@@ -1,0 +1,728 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan716-57d32ddb/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan716-57d32ddb
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 567 items
+
+mcp/tests/test_sec_mcp_011.py::test_case_1_authorized_happy_path_non_regression PASSED [  0%]
+mcp/tests/test_sec_mcp_011.py::test_case_2_sec_mcp_011_exploit_closure PASSED [  0%]
+mcp/tests/test_sec_mcp_011.py::test_case_3_environment_and_mode_compatibility_parity PASSED [  0%]
+mcp/tests/test_sec_mcp_011.py::test_case_4_resource_concurrency_and_boundary_limits PASSED [  0%]
+mcp/tests/test_protocol.py::test_case_1_positive_initialize_and_tools_list PASSED [  0%]
+mcp/tests/test_protocol.py::test_case_3_protocol_negatives PASSED        [  1%]
+mcp/tests/test_protocol.py::test_disallowed_origin_rejection PASSED      [  1%]
+mcp/tests/test_protocol.py::test_case_4_session_store_capacity_and_idle_ttl PASSED [  1%]
+mcp/tests/test_protocol.py::test_case_6_transcript_redaction_unit PASSED [  1%]
+mcp/tests/test_protocol.py::test_protocol_additional_edge_cases PASSED   [  1%]
+mcp/tests/test_protocol.py::test_method_not_allowed_and_tool_result_types PASSED [  1%]
+mcp/tests/test_protocol.py::test_protocol_helper_branches PASSED         [  2%]
+mcp/tests/test_protocol.py::test_protocol_advanced_dispatch_branches PASSED [  2%]
+mcp/tests/test_protocol.py::test_protocol_schema_validation_special_branches PASSED [  2%]
+mcp/tests/test_protocol.py::test_protocol_initialize_and_admin_scope_branches PASSED [  2%]
+mcp/tests/test_protocol.py::test_case_13_protocol_coverage_exhaustion PASSED [  2%]
+mcp/tests/test_protocol.py::test_mcp_protocol_version_negotiation_and_http_methods PASSED [  2%]
+mcp/tests/test_kan586_stateless_and_catalog.py::test_tool_catalog_completeness_across_all_three_surfaces PASSED [  3%]
+mcp/tests/test_kan586_stateless_and_catalog.py::test_stateless_hmac_session_recovery_tombstone_and_surface_binding PASSED [  3%]
+mcp/tests/test_kan586_stateless_and_catalog.py::test_stateless_session_survives_app_restart_and_enforces_surface PASSED [  3%]
+mcp/tests/test_connection_scoping.py::test_case_1_positive_global_meatloaf_bot_flow PASSED [  3%]
+mcp/tests/test_connection_scoping.py::test_case_2_positive_ambiguous_global_key_disambiguation PASSED [  3%]
+mcp/tests/test_connection_scoping.py::test_case_3_positive_project_pinned_repo_config PASSED [  4%]
+mcp/tests/test_connection_scoping.py::test_case_4_security_monotonic_narrowing_and_cross_project_block PASSED [  4%]
+mcp/tests/test_connection_scoping.py::test_case_5_security_conflicting_headers_and_session_replay PASSED [  4%]
+mcp/tests/test_connection_scoping.py::test_scoping_header_path_project_mismatch PASSED [  4%]
+mcp/tests/test_connection_scoping.py::test_intersect_key_and_connection_scope_token_inheritance PASSED [  4%]
+mcp/tests/test_connection_scoping.py::test_intersect_key_and_connection_scope_violations PASSED [  4%]
+mcp/tests/test_connection_scoping.py::test_enforce_connection_scope_auto_fill_and_parent_identifier PASSED [  5%]
+mcp/tests/test_connection_scoping.py::test_enforce_connection_scope_docs_create_and_update_mutating_tools PASSED [  5%]
+mcp/tests/test_connection_scoping.py::test_intersect_key_and_connection_scope_workspace_valid PASSED [  5%]
+mcp/tests/test_connection_scoping.py::test_intersect_key_and_connection_scope_slug_vs_uuid_matching PASSED [  5%]
+mcp/tests/test_connection_scoping.py::test_bare_mcp_routing_and_unauthorized_metadata PASSED [  5%]
+mcp/tests/test_connection_scoping.py::test_path_pinned_tool_argument_no_project_collision PASSED [  5%]
+mcp/tests/test_sec_mcp_004.py::test_case_1_authorized_happy_path_non_regression PASSED [  6%]
+mcp/tests/test_sec_mcp_004.py::test_case_2_exploit_bypass_closure_sec_mcp_004 PASSED [  6%]
+mcp/tests/test_sec_mcp_004.py::test_case_3_environment_and_mode_compatibility_parity PASSED [  6%]
+mcp/tests/test_sec_mcp_004.py::test_case_4_resource_concurrency_and_boundary_limits PASSED [  6%]
+mcp/tests/test_sec_mcp_005.py::test_case_1_authorized_happy_path_non_regression PASSED [  6%]
+mcp/tests/test_sec_mcp_005.py::test_case_2_exploit_bypass_closure_sec_mcp_005 PASSED [  7%]
+mcp/tests/test_sec_mcp_005.py::test_case_3_environment_and_mode_compatibility_parity PASSED [  7%]
+mcp/tests/test_sec_mcp_005.py::test_case_4_resource_concurrency_and_boundary_limits PASSED [  7%]
+mcp/tests/test_sec_mcp_007.py::test_case_1_authorized_happy_path_auth_and_credentials PASSED [  7%]
+mcp/tests/test_sec_mcp_007.py::test_case_1_non_secret_fields_preserved_in_yaml_json_jsonl PASSED [  7%]
+mcp/tests/test_sec_mcp_007.py::test_case_2_cleartext_http_and_oauth_state_rejected PASSED [  7%]
+mcp/tests/test_sec_mcp_007.py::test_case_2_symlink_toctou_and_toml_injection_blocked PASSED [  8%]
+mcp/tests/test_sec_mcp_007.py::test_case_2_at_file_reads_blocked_on_non_prose_fields PASSED [  8%]
+mcp/tests/test_sec_mcp_007.py::test_case_2_json_and_jsonl_redact_secrets PASSED [  8%]
+mcp/tests/test_sec_mcp_007.py::test_case_3_environment_and_mode_compatibility_parity PASSED [  8%]
+mcp/tests/test_sec_mcp_007.py::test_case_4_boundary_limits_and_concurrency PASSED [  8%]
+mcp/tests/test_sec_mcp_007.py::test_case_4_concurrency_and_oauth_failure_branches PASSED [  8%]
+mcp/tests/test_sec_mcp_007.py::test_case_4_schema_cli_pagination_and_array_list_branches PASSED [  9%]
+mcp/tests/test_sec_mcp_010.py::test_case_1_configured_public_origin_and_local_dev_happy_path PASSED [  9%]
+mcp/tests/test_sec_mcp_010.py::test_case_2_host_and_xfh_reflection_blocked_across_untrusted_peers PASSED [  9%]
+mcp/tests/test_sec_mcp_010.py::test_case_3_environment_mode_and_allowlist_parity PASSED [  9%]
+mcp/tests/test_sec_mcp_010.py::test_case_3b_settings_and_deployment_mode_parity PASSED [  9%]
+mcp/tests/test_sec_mcp_010.py::test_case_4_boundary_limits_and_header_smuggling PASSED [ 10%]
+mcp/tests/test_sec_mcp_010.py::test_case_4b_multi_header_hop_limits_and_concurrency PASSED [ 10%]
+mcp/tests/test_sec_mcp_010.py::test_case_4c_concurrent_host_isolation PASSED [ 10%]
+mcp/tests/test_app.py::test_case_5_oversized_response_stream_aborts PASSED [ 10%]
+mcp/tests/test_app.py::test_case_5_plaintext_http_rejected_in_mtls_mode PASSED [ 10%]
+mcp/tests/test_app.py::test_case_5_upstream_problem_status_mapping PASSED [ 10%]
+mcp/tests/test_app.py::test_mtls_client_initialization PASSED            [ 11%]
+mcp/tests/test_app.py::test_network_transport_error_maps_to_upstream_unavailable PASSED [ 11%]
+mcp/tests/test_app.py::test_standalone_inprocess_missing_app_raises PASSED [ 11%]
+mcp/tests/test_app.py::test_successful_request_and_context_manager PASSED [ 11%]
+mcp/tests/test_app.py::test_upstream_fallback_error_mapping PASSED       [ 11%]
+mcp/tests/test_app.py::test_create_mcp_app_structure_and_routes PASSED   [ 11%]
+mcp/tests/test_app.py::test_build_surface_sub_app PASSED                 [ 12%]
+mcp/tests/test_app.py::test_kanban_app_lifespan_and_runtime_bootstrap PASSED [ 12%]
+mcp/tests/test_app.py::test_kanban_app_lifespan_defaults_and_exception_branches PASSED [ 12%]
+mcp/tests/test_app.py::test_kanban_app_mcp_proxy_and_error_handlers PASSED [ 12%]
+mcp/tests/test_app.py::test_internal_client_csrf_and_context_scope PASSED [ 12%]
+mcp/tests/test_app.py::test_internal_client_branches_and_errors PASSED   [ 13%]
+mcp/tests/test_app.py::test_internal_client_edge_branches PASSED         [ 13%]
+mcp/tests/test_auth.py::test_401_challenge_missing_and_blank_bearer PASSED [ 13%]
+mcp/tests/test_auth.py::test_prefix_precheck_local_rejection_zero_network_call PASSED [ 13%]
+mcp/tests/test_auth.py::test_introspection_cache_positive_only_and_ttl PASSED [ 13%]
+mcp/tests/test_auth.py::test_tools_list_filtering_and_tools_call_insufficient_scope PASSED [ 13%]
+mcp/tests/test_auth.py::test_session_token_binding_mismatch_returns_404 PASSED [ 14%]
+mcp/tests/test_auth.py::test_transcript_generation PASSED                [ 14%]
+mcp/tests/test_auth.py::test_introspection_cache_methods PASSED          [ 14%]
+mcp/tests/test_auth.py::test_tool_scope_requirements_registration PASSED [ 14%]
+mcp/tests/test_auth.py::test_auth_disabled_and_non_http_scope PASSED     [ 14%]
+mcp/tests/test_auth.py::test_surface_resolution_from_path PASSED         [ 14%]
+mcp/tests/test_auth.py::test_upstream_client_unavailable_503 PASSED      [ 15%]
+mcp/tests/test_auth.py::test_upstream_introspection_error_paths PASSED   [ 15%]
+mcp/tests/test_auth.py::test_authorization_bearer_whitespace_handling PASSED [ 15%]
+mcp/tests/test_ephemeral_auth.py::test_401_challenge_missing_and_blank_bearer PASSED [ 15%]
+mcp/tests/test_ephemeral_auth.py::test_prefix_precheck_local_rejection_zero_network_call PASSED [ 15%]
+mcp/tests/test_ephemeral_auth.py::test_introspection_cache_positive_only_and_ttl PASSED [ 16%]
+mcp/tests/test_ephemeral_auth.py::test_tools_list_filtering_and_tools_call_insufficient_scope PASSED [ 16%]
+mcp/tests/test_ephemeral_auth.py::test_session_token_binding_mismatch_returns_404 PASSED [ 16%]
+mcp/tests/test_ephemeral_auth.py::test_transcript_generation PASSED      [ 16%]
+mcp/tests/test_ephemeral_auth.py::test_introspection_cache_methods PASSED [ 16%]
+mcp/tests/test_ephemeral_auth.py::test_tool_scope_requirements_registration PASSED [ 16%]
+mcp/tests/test_ephemeral_auth.py::test_auth_disabled_and_non_http_scope PASSED [ 17%]
+mcp/tests/test_ephemeral_auth.py::test_surface_resolution_from_path PASSED [ 17%]
+mcp/tests/test_ephemeral_auth.py::test_upstream_client_unavailable_503 PASSED [ 17%]
+mcp/tests/test_ephemeral_auth.py::test_upstream_introspection_error_paths PASSED [ 17%]
+mcp/tests/test_ephemeral_auth.py::test_authorization_bearer_whitespace_handling PASSED [ 17%]
+mcp/tests/test_ephemeral_auth.py::test_case_1_positive_read_only_lookup_and_tools_list_filtering PASSED [ 17%]
+mcp/tests/test_ephemeral_auth.py::test_case_2_call_budget_exceeded_and_concurrency PASSED [ 18%]
+mcp/tests/test_ephemeral_auth.py::test_case_3_write_tools_and_surface_isolation PASSED [ 18%]
+mcp/tests/test_ephemeral_auth.py::test_case_4_triple_intersection_and_project_pin_confinement PASSED [ 18%]
+mcp/tests/test_ephemeral_auth.py::test_case_5_mtls_mint_boundary PASSED  [ 18%]
+mcp/tests/test_ephemeral_auth.py::test_case_6_kan18_ephemeral_docs_tools_and_security PASSED [ 18%]
+mcp/tests/test_ephemeral_auth.py::test_case_7_internal_client_hmac_and_error_mapping_coverage PASSED [ 19%]
+mcp/tests/test_validation_canary_token.py::test_validation_probe_store_security_and_scrubber PASSED [ 19%]
+mcp/tests/test_validation_canary_token.py::test_validation_probe_store_concurrent_single_call_cap PASSED [ 19%]
+mcp/tests/test_validation_canary_token.py::test_mcp_validation_token_surfaces_cache_bypass_and_single_tool PASSED [ 19%]
+mcp/tests/test_validation_canary_token.py::test_mcp_validation_token_rejects_read_ticket_and_signals_event PASSED [ 19%]
+mcp/tests/test_validation_canary_token.py::test_mcp_protocol_handler_direct_validation_fallback PASSED [ 19%]
+mcp/tests/test_registry_isolation.py::test_case_2_registry_surface_validation_and_freeze PASSED [ 20%]
+mcp/tests/test_registry_isolation.py::test_case_2_cross_surface_tool_call_isolation PASSED [ 20%]
+mcp/tests/test_registry_isolation.py::test_tool_handler_error_scenarios PASSED [ 20%]
+mcp/tests/test_progressive_disclosure_errors.py::test_format_flag_val_and_cli_example PASSED [ 20%]
+mcp/tests/test_progressive_disclosure_errors.py::test_kb_mcp_error_to_yaml_and_fields PASSED [ 20%]
+mcp/tests/test_progressive_disclosure_errors.py::test_protocol_pre_dispatch_unknown_param_semantic_alias PASSED [ 20%]
+mcp/tests/test_progressive_disclosure_errors.py::test_protocol_pre_dispatch_unknown_param_fuzzy_difflib PASSED [ 21%]
+mcp/tests/test_progressive_disclosure_errors.py::test_protocol_pre_dispatch_missing_required_parameter PASSED [ 21%]
+mcp/tests/test_progressive_disclosure_errors.py::test_protocol_pre_dispatch_invalid_enum_value PASSED [ 21%]
+mcp/tests/test_progressive_disclosure_errors.py::test_protocol_pre_dispatch_type_and_pattern_validations PASSED [ 21%]
+mcp/tests/test_progressive_disclosure_errors.py::test_protocol_tool_not_found_progressive_disclosure PASSED [ 21%]
+mcp/tests/test_progressive_disclosure_errors.py::test_enrich_progressive_disclosure_domain_errors PASSED [ 22%]
+mcp/tests/test_progressive_disclosure_errors.py::test_docs_apply_patch_progressive_disclosure PASSED [ 22%]
+mcp/tests/test_progressive_disclosure_errors.py::test_admin_map_cycle_error_progressive_disclosure PASSED [ 22%]
+mcp/tests/test_progressive_disclosure_errors.py::test_jit_help_bypass_pre_dispatch PASSED [ 22%]
+mcp/tests/test_progressive_disclosure_errors.py::test_protocol_pre_dispatch_special_cases PASSED [ 22%]
+mcp/tests/test_progressive_disclosure_errors.py::test_protocol_pre_dispatch_object_type_and_enum_fuzzy PASSED [ 22%]
+mcp/tests/test_progressive_disclosure_errors.py::test_docs_update_sticky_diff_patch_and_links_coverage PASSED [ 23%]
+mcp/tests/test_progressive_disclosure_errors.py::test_not_found_regression_progressive_disclosure PASSED [ 23%]
+mcp/tests/test_docs_kan18_coverage.py::test_auth_resolve_surface_and_origin PASSED [ 23%]
+mcp/tests/test_docs_kan18_coverage.py::test_auth_unauthorized_custom_headers_and_scope PASSED [ 23%]
+mcp/tests/test_docs_kan18_coverage.py::test_auth_cidr_checks_allowed_and_denied PASSED [ 23%]
+mcp/tests/test_docs_kan18_coverage.py::test_protocol_ephemeral_tool_mapping_and_errors PASSED [ 23%]
+mcp/tests/test_admin_scope_requirements_all_12.py::test_all_12_admin_tools_in_scope_requirements PASSED [ 24%]
+mcp/tests/test_admin_scope_requirements_all_12.py::test_scope_requirements_expected_scopes PASSED [ 24%]
+mcp/tests/test_internal_client.py::test_case_5_upstream_problem_status_mapping PASSED [ 24%]
+mcp/tests/test_internal_client.py::test_case_5_plaintext_http_rejected_in_mtls_mode PASSED [ 24%]
+mcp/tests/test_internal_client.py::test_standalone_inprocess_missing_app_raises PASSED [ 24%]
+mcp/tests/test_internal_client.py::test_case_5_oversized_response_stream_aborts PASSED [ 25%]
+mcp/tests/test_internal_client.py::test_successful_request_and_context_manager PASSED [ 25%]
+mcp/tests/test_internal_client.py::test_network_transport_error_maps_to_upstream_unavailable PASSED [ 25%]
+mcp/tests/test_internal_client.py::test_mtls_client_initialization PASSED [ 25%]
+mcp/tests/test_internal_client.py::test_upstream_fallback_error_mapping PASSED [ 25%]
+mcp/tests/test_kan808_coverage.py::test_upsert_doc_coverage_branches PASSED [ 25%]
+mcp/tests/test_kan808_coverage.py::test_link_knowledge_coverage_branches PASSED [ 26%]
+mcp/tests/test_kan808_coverage.py::test_promote_sticky_and_read_doc_branches PASSED [ 26%]
+mcp/tests/test_kan808_coverage.py::test_docs_update_extra_branches PASSED [ 26%]
+mcp/tests/test_kan808_coverage.py::test_ai_and_agent_runners_coverage_branches PASSED [ 26%]
+mcp/tests/test_kan808_coverage.py::test_ai_and_agent_runners_admin_write_branches PASSED [ 26%]
+mcp/tests/test_kan808_coverage.py::test_admin_surface_tools_coverage_branches PASSED [ 26%]
+mcp/tests/test_kan808_coverage.py::test_admin_surface_write_branches PASSED [ 27%]
+mcp/tests/test_kan808_coverage.py::test_admin_surface_scope_fallback_branches PASSED [ 27%]
+mcp/tests/test_kan808_coverage.py::test_agent_tools_coverage_branches PASSED [ 27%]
+mcp/tests/test_kan808_coverage.py::test_schema_cli_coverage_branches PASSED [ 27%]
+mcp/tests/test_key_narrowing.py::test_disabled_tools_omitted_from_tools_list_and_blocked_on_call PASSED [ 27%]
+mcp/tests/test_key_narrowing.py::test_allowed_tools_narrowing PASSED     [ 28%]
+mcp/tests/test_key_narrowing.py::test_cidr_filtering_in_mcp_auth_middleware PASSED [ 28%]
+mcp/tests/test_lod_help.py::test_parse_lod_valid_and_invalid PASSED      [ 28%]
+mcp/tests/test_lod_help.py::test_issue_summary_projection_keys PASSED    [ 28%]
+mcp/tests/test_lod_help.py::test_issue_summary_gate_included_only_when_pending PASSED [ 28%]
+mcp/tests/test_lod_help.py::test_issue_standard_and_full_projections PASSED [ 28%]
+mcp/tests/test_lod_help.py::test_provenance_overridden_boundary_cases PASSED [ 29%]
+mcp/tests/test_lod_help.py::test_compact_access_manifest_unit PASSED     [ 29%]
+mcp/tests/test_lod_help.py::test_doc_sticky_project_entity_projections PASSED [ 29%]
+mcp/tests/test_lod_help.py::test_issue_projections_edge_cases PASSED     [ 29%]
+mcp/tests/test_lod_help.py::test_build_help_with_mock_client PASSED      [ 29%]
+mcp/tests/test_lod_help.py::test_build_help_with_live_project_metadata_success PASSED [ 29%]
+mcp/tests/test_lod_help.py::test_build_help_modules_disabled_omits_modules PASSED [ 30%]
+mcp/tests/test_lod_help.py::test_build_help_yaml_rendering PASSED        [ 30%]
+mcp/tests/test_lod_help.py::test_mcp_transcript_help_and_ambiguity PASSED [ 30%]
+mcp/tests/test_lod_help.py::test_internal_exception_non_disclosure PASSED [ 30%]
+mcp/tests/test_lod_help.py::test_build_help_workflow_tools PASSED        [ 30%]
+mcp/tests/test_lod_help.py::test_build_help_edge_cases PASSED            [ 31%]
+mcp/tests/test_lod_help.py::test_extract_issue_sequence_and_child_framing PASSED [ 31%]
+mcp/tests/test_lod_help.py::test_lod_coverage_boosters PASSED            [ 31%]
+mcp/tests/test_markdown_sections.py::test_extract_atx_headings_ignores_fenced_blocks PASSED [ 31%]
+mcp/tests/test_markdown_sections.py::test_patch_markdown_section_normal_body PASSED [ 31%]
+mcp/tests/test_markdown_sections.py::test_patch_markdown_section_with_replacement_heading PASSED [ 31%]
+mcp/tests/test_markdown_sections.py::test_patch_markdown_section_last_section PASSED [ 32%]
+mcp/tests/test_markdown_sections.py::test_patch_markdown_section_not_found PASSED [ 32%]
+mcp/tests/test_markdown_sections.py::test_patch_markdown_section_ambiguous_identifier PASSED [ 32%]
+mcp/tests/test_markdown_sections.py::test_patch_markdown_section_case_sensitive PASSED [ 32%]
+mcp/tests/test_mcp_rate_limits.py::test_mcp_tools_call_rate_limiting PASSED [ 32%]
+mcp/tests/test_metadata.py::test_protected_resource_metadata_surfaces PASSED [ 32%]
+mcp/tests/test_metadata.py::test_build_protected_resource_metadata_helper PASSED [ 33%]
+mcp/tests/test_metadata.py::test_protected_resource_metadata_endpoint_scoped_paths PASSED [ 33%]
+mcp/tests/test_metadata.py::test_resolve_public_base_url_variations PASSED [ 33%]
+mcp/tests/test_resolver.py::test_resolver_memoization_caches_repeated_calls PASSED [ 33%]
+mcp/tests/test_resolver.py::test_resolver_batch_resolve_many_deduplicates PASSED [ 33%]
+mcp/tests/test_resolver.py::test_resolver_propagates_kb_mcp_error PASSED [ 34%]
+mcp/tests/test_resolver.py::test_resolver_handles_non_dict_response PASSED [ 34%]
+mcp/tests/test_resolver.py::test_resolver_alias_resolves_canonical_key PASSED [ 34%]
+mcp/tests/test_schema_budget.py::test_schema_budget_agent_tools PASSED   [ 34%]
+mcp/tests/test_schema_budget.py::test_schema_budget_docs_tools PASSED    [ 34%]
+mcp/tests/test_smoke.py::test_mcp_smoke PASSED                           [ 34%]
+mcp/tests/test_token_benchmark.py::test_token_benchmark_reduction_threshold PASSED [ 35%]
+mcp/tests/test_token_benchmark.py::test_count_tokens_punctuation_and_words PASSED [ 35%]
+mcp/tests/test_token_benchmark.py::test_run_benchmark_zero_tokens_raises_value_error PASSED [ 35%]
+mcp/tests/test_token_benchmark.py::test_main_cli_exit_zero PASSED        [ 35%]
+mcp/tests/test_token_benchmark.py::test_main_cli_exit_one_on_low_reduction PASSED [ 35%]
+mcp/tests/test_workload_jwt_auth.py::test_workload_jwt_valid_agent_request PASSED [ 35%]
+mcp/tests/test_workload_jwt_auth.py::test_workload_jwt_valid_docs_request PASSED [ 36%]
+mcp/tests/test_workload_jwt_auth.py::test_workload_jwt_surface_mismatch_rejected PASSED [ 36%]
+mcp/tests/test_workload_jwt_auth.py::test_workload_jwt_cidr_allowed_and_denied PASSED [ 36%]
+mcp/tests/test_workload_jwt_auth.py::test_workload_jwt_capability_mask_filtered_in_tools_list PASSED [ 36%]
+mcp/tests/test_workload_jwt_auth.py::test_workload_jwt_expired_token_rejected PASSED [ 36%]
+mcp/tests/test_workload_jwt_auth.py::test_workload_jwt_project_scope_containment PASSED [ 37%]
+mcp/tests/test_yaml_out.py::test_strip_empty_nested_structures PASSED    [ 37%]
+mcp/tests/test_yaml_out.py::test_strip_empty_top_level_empties PASSED    [ 37%]
+mcp/tests/test_yaml_out.py::test_flow_style_for_scalar_lists_and_small_dicts PASSED [ 37%]
+mcp/tests/test_yaml_out.py::test_multiline_markdown_renders_as_literal_block PASSED [ 37%]
+mcp/tests/test_yaml_out.py::test_dump_set_raises_type_error PASSED       [ 37%]
+mcp/tests/test_yaml_out.py::test_dump_custom_class_raises_type_error PASSED [ 38%]
+mcp/tests/test_yaml_out.py::test_dump_empty_cases PASSED                 [ 38%]
+mcp/tests/test_yaml_out.py::test_free_text_secret_scrubbing_in_yaml_and_dict PASSED [ 38%]
+mcp/tests/admin/test_architect_project.py::test_architect_project_help PASSED [ 38%]
+mcp/tests/admin/test_architect_project.py::test_architect_project_unknown_param PASSED [ 38%]
+mcp/tests/admin/test_architect_project.py::test_architect_project_scope_enforcement PASSED [ 38%]
+mcp/tests/admin/test_architect_project.py::test_architect_project_plan_apply_and_roundtrip PASSED [ 39%]
+mcp/tests/admin/test_architect_project.py::test_architect_project_stale_plan PASSED [ 39%]
+mcp/tests/admin/test_architect_project.py::test_architect_project_state_and_priority_in_use PASSED [ 39%]
+mcp/tests/admin/test_architect_project.py::test_architect_project_direct_unit_branches PASSED [ 39%]
+mcp/tests/admin/test_audit_and_purge_links.py::test_tool_help PASSED     [ 39%]
+mcp/tests/admin/test_audit_and_purge_links.py::test_run_audit_positive PASSED [ 40%]
+mcp/tests/admin/test_audit_and_purge_links.py::test_list_flagged_lods_and_filters PASSED [ 40%]
+mcp/tests/admin/test_audit_and_purge_links.py::test_purge_audited_positive PASSED [ 40%]
+mcp/tests/admin/test_audit_and_purge_links.py::test_purge_audited_conflict_link_not_flagged PASSED [ 40%]
+mcp/tests/admin/test_audit_and_purge_links.py::test_security_gates_aal2_and_permissions PASSED [ 40%]
+mcp/tests/admin/test_audit_and_purge_links.py::test_input_validations PASSED [ 40%]
+mcp/tests/admin/test_audit_and_purge_links.py::test_mcp_protocol_http_and_transcript_integration PASSED [ 41%]
+mcp/tests/admin/test_audit_and_purge_links.py::test_audit_and_purge_edge_cases_and_branches PASSED [ 41%]
+mcp/tests/admin/test_bind_project_repo.py::test_mcp_bind_project_repo_lifecycle PASSED [ 41%]
+mcp/tests/admin/test_bind_project_repo.py::test_mcp_bind_project_repo_rejections PASSED [ 41%]
+mcp/tests/admin/test_bind_project_repo.py::test_mcp_bind_project_repo_dns_rebinding_pinned PASSED [ 41%]
+mcp/tests/admin/test_configure_workspace.py::test_configure_workspace_get_defaults PASSED [ 41%]
+mcp/tests/admin/test_configure_workspace.py::test_configure_workspace_update_persists_and_emits_activity PASSED [ 42%]
+mcp/tests/admin/test_configure_workspace.py::test_configure_workspace_validation_boundaries PASSED [ 42%]
+mcp/tests/admin/test_configure_workspace.py::test_configure_workspace_air_gap_toggle_and_aal2 PASSED [ 42%]
+mcp/tests/admin/test_configure_workspace.py::test_configure_workspace_scope_enforcement PASSED [ 42%]
+mcp/tests/admin/test_configure_workspace.py::test_configure_workspace_help_and_full_lod PASSED [ 42%]
+mcp/tests/admin/test_configure_workspace.py::test_configure_workspace_rls_isolation PASSED [ 43%]
+mcp/tests/admin/test_configure_workspace.py::test_configure_workspace_tool_spec_and_direct_invocation PASSED [ 43%]
+mcp/tests/admin/test_configure_workspace.py::test_mcp_configure_workspace_architect_project_and_disabled_errors PASSED [ 43%]
+mcp/tests/admin/test_configure_workspace.py::test_configure_workspace_name_consolidation_and_alias_kan603 PASSED [ 43%]
+mcp/tests/admin/test_destructive_lifecycle.py::test_admin_surface_tools_list PASSED [ 43%]
+mcp/tests/admin/test_destructive_lifecycle.py::test_destructive_lifecycle_help_action PASSED [ 43%]
+mcp/tests/admin/test_destructive_lifecycle.py::test_destructive_lifecycle_positive_issue_trash_and_restore PASSED [ 44%]
+mcp/tests/admin/test_destructive_lifecycle.py::test_destructive_lifecycle_positive_permanent_purge PASSED [ 44%]
+mcp/tests/admin/test_destructive_lifecycle.py::test_destructive_lifecycle_page_subtree_and_module PASSED [ 44%]
+mcp/tests/admin/test_destructive_lifecycle.py::test_destructive_lifecycle_replay_and_caller_binding PASSED [ 44%]
+mcp/tests/admin/test_destructive_lifecycle.py::test_destructive_lifecycle_wrong_phrase_and_target_mismatch PASSED [ 44%]
+mcp/tests/admin/test_destructive_lifecycle.py::test_destructive_lifecycle_blast_hash_changed_toctou PASSED [ 44%]
+mcp/tests/admin/test_destructive_lifecycle.py::test_destructive_lifecycle_validation_and_scope_failures PASSED [ 45%]
+mcp/tests/admin/test_destructive_lifecycle.py::test_mcp_handler_unit_validations PASSED [ 45%]
+mcp/tests/admin/test_manage_access_policies.py::test_manage_access_policies_grant_and_inspect PASSED [ 45%]
+mcp/tests/admin/test_manage_access_policies.py::test_manage_access_policies_deny_and_redaction PASSED [ 45%]
+mcp/tests/admin/test_manage_access_policies.py::test_manage_access_policies_scope_and_validation PASSED [ 45%]
+mcp/tests/admin/test_manage_access_policies.py::test_access_policies_formatting_helpers PASSED [ 46%]
+mcp/tests/admin/test_manage_access_policies.py::test_manage_access_policies_tool_context_and_spec PASSED [ 46%]
+mcp/tests/admin/test_manage_access_policies.py::test_manage_access_policies_inspect_redaction PASSED [ 46%]
+mcp/tests/admin/test_manage_ai_and_agent_runners.py::test_case_2_positive_mcp_upsert_and_list PASSED [ 46%]
+mcp/tests/admin/test_manage_ai_and_agent_runners.py::test_case_3_mcp_security_secret_suppression PASSED [ 46%]
+mcp/tests/admin/test_manage_ai_and_agent_runners.py::test_case_4_mcp_surface_binding_rejection PASSED [ 46%]
+mcp/tests/admin/test_manage_ai_and_agent_runners.py::test_case_8_fault_action_not_available PASSED [ 47%]
+mcp/tests/admin/test_manage_ai_and_agent_runners.py::test_mcp_additional_actions_and_lod PASSED [ 47%]
+mcp/tests/admin/test_manage_ai_and_agent_runners.py::test_mcp_validation_and_error_branches PASSED [ 47%]
+mcp/tests/admin/test_manage_ai_and_agent_runners.py::test_mcp_upstream_error_branches PASSED [ 47%]
+mcp/tests/admin/test_manage_ai_and_agent_runners_full.py::test_mcp_agent_definition_crud_and_yolo_rejection PASSED [ 47%]
+mcp/tests/admin/test_manage_ai_and_agent_runners_full.py::test_mcp_mint_enrollment_token_and_list_runners PASSED [ 47%]
+mcp/tests/admin/test_manage_ai_and_agent_runners_full.py::test_mcp_revoke_remote_runner_confirmation_lifecycle PASSED [ 48%]
+mcp/tests/admin/test_manage_ai_and_agent_runners_full.py::test_mcp_agent_key_rejected_on_admin_surface PASSED [ 48%]
+mcp/tests/admin/test_manage_ai_and_agent_runners_full.py::test_mcp_ai_provider_and_budget_actions PASSED [ 48%]
+mcp/tests/admin/test_manage_auth_cards.py::test_manage_auth_cards_lifecycle_and_secret_redaction PASSED [ 48%]
+mcp/tests/admin/test_manage_auth_cards.py::test_manage_auth_cards_lockout_layers_db_trigger_and_probe PASSED [ 48%]
+mcp/tests/admin/test_manage_auth_cards.py::test_manage_auth_cards_delete_and_confirmation_phrase PASSED [ 49%]
+mcp/tests/admin/test_manage_auth_cards.py::test_manage_auth_cards_boundary_validations PASSED [ 49%]
+mcp/tests/admin/test_manage_auth_cards.py::test_manage_auth_cards_surface_key_mismatch_and_middleware PASSED [ 49%]
+mcp/tests/admin/test_manage_auth_cards.py::test_manage_auth_cards_tool_spec_and_direct_invocation PASSED [ 49%]
+mcp/tests/admin/test_manage_custom_fields_and_scripts.py::test_tool_creation_and_registration PASSED [ 49%]
+mcp/tests/admin/test_manage_custom_fields_and_scripts.py::test_help_action PASSED [ 49%]
+mcp/tests/admin/test_manage_custom_fields_and_scripts.py::test_parameter_validation_and_unknown_action PASSED [ 50%]
+mcp/tests/admin/test_manage_custom_fields_and_scripts.py::test_context_and_surface_checks PASSED [ 50%]
+mcp/tests/admin/test_manage_custom_fields_and_scripts.py::test_scope_checks PASSED [ 50%]
+mcp/tests/admin/test_manage_custom_fields_and_scripts.py::test_list_fields_all_lods PASSED [ 50%]
+mcp/tests/admin/test_manage_custom_fields_and_scripts.py::test_upsert_and_delete_actions PASSED [ 50%]
+mcp/tests/admin/test_manage_custom_fields_and_scripts.py::test_upload_wasm_module_action PASSED [ 50%]
+mcp/tests/admin/test_manage_custom_fields_and_scripts.py::test_escalation_request_and_approve_actions PASSED [ 51%]
+mcp/tests/admin/test_manage_custom_fields_and_scripts.py::test_execute_field_action PASSED [ 51%]
+mcp/tests/admin/test_manage_custom_fields_and_scripts.py::test_call_via_jsonrpc_admin_surface PASSED [ 51%]
+mcp/tests/admin/test_manage_cycles_and_modules.py::test_manage_cycles_and_modules_help PASSED [ 51%]
+mcp/tests/admin/test_manage_cycles_and_modules.py::test_manage_cycles_and_modules_unknown_param PASSED [ 51%]
+mcp/tests/admin/test_manage_cycles_and_modules.py::test_manage_cycles_and_modules_scope_enforcement PASSED [ 52%]
+mcp/tests/admin/test_manage_cycles_and_modules.py::test_manage_cycles_lifecycle_and_monotonicity PASSED [ 52%]
+mcp/tests/admin/test_manage_cycles_and_modules.py::test_manage_cycles_rollover PASSED [ 52%]
+mcp/tests/admin/test_manage_cycles_and_modules.py::test_manage_modules_lifecycle_and_disabled_guard PASSED [ 52%]
+mcp/tests/admin/test_manage_cycles_and_modules.py::test_manage_views_lifecycle PASSED [ 52%]
+mcp/tests/admin/test_manage_cycles_and_modules.py::test_contract_no_bind_or_delete_actions PASSED [ 52%]
+mcp/tests/admin/test_manage_cycles_and_modules.py::test_manage_cycles_and_modules_direct_unit_branches PASSED [ 53%]
+mcp/tests/admin/test_manage_cycles_and_modules.py::test_manage_cycles_and_modules_additional_branch_coverage PASSED [ 53%]
+mcp/tests/admin/test_manage_principals.py::test_manage_principals_lifecycle PASSED [ 53%]
+mcp/tests/admin/test_manage_principals.py::test_manage_principals_scope_and_lockout PASSED [ 53%]
+mcp/tests/admin/test_manage_principals.py::test_manage_principals_boundary_and_validation PASSED [ 53%]
+mcp/tests/admin/test_manage_principals.py::test_manage_principals_operations_coverage PASSED [ 53%]
+mcp/tests/admin/test_manage_principals.py::test_manage_principals_tool_context_and_spec PASSED [ 54%]
+mcp/tests/admin/test_manage_workflow_interceptors.py::test_tool_creation_and_registration PASSED [ 54%]
+mcp/tests/admin/test_manage_workflow_interceptors.py::test_help_action_without_context PASSED [ 54%]
+mcp/tests/admin/test_manage_workflow_interceptors.py::test_help_action_with_context PASSED [ 54%]
+mcp/tests/admin/test_manage_workflow_interceptors.py::test_parameter_validation_and_unknown_action PASSED [ 54%]
+mcp/tests/admin/test_manage_workflow_interceptors.py::test_context_and_surface_checks PASSED [ 55%]
+mcp/tests/admin/test_manage_workflow_interceptors.py::test_scope_checks PASSED [ 55%]
+mcp/tests/admin/test_manage_workflow_interceptors.py::test_list_hooks_all_lods PASSED [ 55%]
+mcp/tests/admin/test_manage_workflow_interceptors.py::test_attach_action_all_kinds PASSED [ 55%]
+mcp/tests/admin/test_manage_workflow_interceptors.py::test_update_action PASSED [ 55%]
+mcp/tests/admin/test_manage_workflow_interceptors.py::test_reorder_action PASSED [ 55%]
+mcp/tests/admin/test_manage_workflow_interceptors.py::test_enable_and_disable_actions PASSED [ 56%]
+mcp/tests/admin/test_manage_workflow_interceptors.py::test_detach_action_two_stage_confirmation PASSED [ 56%]
+mcp/tests/admin/test_manage_workflow_interceptors.py::test_dry_run_action PASSED [ 56%]
+mcp/tests/admin/test_manage_workflow_interceptors.py::test_manage_workflow_interceptors_resolvers_and_missing_params PASSED [ 56%]
+mcp/tests/admin/test_override_ticket_provenance.py::test_tool_help PASSED [ 56%]
+mcp/tests/admin/test_override_ticket_provenance.py::test_override_creator_positive PASSED [ 56%]
+mcp/tests/admin/test_override_ticket_provenance.py::test_override_hard_wip_move_positive PASSED [ 57%]
+mcp/tests/admin/test_override_ticket_provenance.py::test_unarchive_issue_positive PASSED [ 57%]
+mcp/tests/admin/test_override_ticket_provenance.py::test_unarchive_issue_not_archived_conflict PASSED [ 57%]
+mcp/tests/admin/test_override_ticket_provenance.py::test_security_gates_aal2_and_permissions PASSED [ 57%]
+mcp/tests/admin/test_override_ticket_provenance.py::test_creator_override_errors PASSED [ 57%]
+mcp/tests/admin/test_override_ticket_provenance.py::test_input_validations PASSED [ 58%]
+mcp/tests/admin/test_override_ticket_provenance.py::test_mcp_protocol_http_and_transcript_integration PASSED [ 58%]
+mcp/tests/admin/test_override_ticket_provenance.py::test_override_ticket_provenance_edge_cases_and_branches PASSED [ 58%]
+mcp/tests/agent/test_add_comment.py::test_case_1_positive_add_comment PASSED [ 58%]
+mcp/tests/agent/test_add_comment.py::test_case_2_add_comment_help PASSED [ 58%]
+mcp/tests/agent/test_add_comment.py::test_case_3_argument_validation PASSED [ 58%]
+mcp/tests/agent/test_add_comment.py::test_case_4_body_size_boundary_via_rpc PASSED [ 59%]
+mcp/tests/agent/test_add_comment.py::test_case_5_nonexistent_ticket PASSED [ 59%]
+mcp/tests/agent/test_add_comment.py::test_case_6_mention_access_warning_and_ack PASSED [ 59%]
+mcp/tests/agent/test_add_comment.py::test_case_7_add_comment_reply_and_help_action PASSED [ 59%]
+mcp/tests/agent/test_add_comment.py::test_case_8_mcp_transcript_and_canary_exfiltration PASSED [ 59%]
+mcp/tests/agent/test_complete_work.py::test_mcp_verification_proof_schema_makes_reality_checker_optional PASSED [ 59%]
+mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_standalone_omitted_reality_checker_pending_gate PASSED [ 60%]
+mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_standalone_completed_without_gate_block PASSED [ 60%]
+mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_rejects_smuggled_reality_checker_report PASSED [ 60%]
+mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_dual_gate_backward_compatible PASSED [ 60%]
+mcp/tests/agent/test_complete_work.py::test_mcp_complete_work_allows_failed_and_needs_work_substrings_and_null_rc PASSED [ 60%]
+mcp/tests/agent/test_create_ticket.py::test_case_1_positive_create_tree PASSED [ 61%]
+mcp/tests/agent/test_create_ticket.py::test_case_2_atomicity_and_security PASSED [ 61%]
+mcp/tests/agent/test_create_ticket.py::test_case_4_boundary_conditions PASSED [ 61%]
+mcp/tests/agent/test_create_ticket.py::test_case_5_modules_defaults_and_disabled PASSED [ 61%]
+mcp/tests/agent/test_create_ticket.py::test_case_6_hostile_input_sanitization PASSED [ 61%]
+mcp/tests/agent/test_create_ticket.py::test_create_ticket_help PASSED    [ 61%]
+mcp/tests/agent/test_create_ticket.py::test_create_ticket_internal_validations PASSED [ 62%]
+mcp/tests/agent/test_create_ticket.py::test_create_ticket_handler_validation_branches PASSED [ 62%]
+mcp/tests/agent/test_create_ticket.py::test_create_ticket_schema_defs_and_descriptions PASSED [ 62%]
+mcp/tests/agent/test_create_ticket.py::test_create_ticket_child_inheritance_hints PASSED [ 62%]
+mcp/tests/agent/test_create_ticket.py::test_create_ticket_utf16_lone_surrogates PASSED [ 62%]
+mcp/tests/agent/test_create_ticket.py::test_create_ticket_deep_nesting_fails_closed PASSED [ 62%]
+mcp/tests/agent/test_create_ticket.py::test_create_ticket_help_params_and_project_arg PASSED [ 63%]
+mcp/tests/agent/test_gate_wait_seam.py::test_complete_work_returns_sync_verdict_and_requests_wait PASSED [ 63%]
+mcp/tests/agent/test_gate_wait_seam.py::test_transition_sync_verdict_and_timeout_stays_pending PASSED [ 63%]
+mcp/tests/agent/test_kan537_low_context.py::test_pick_started_state PASSED [ 63%]
+mcp/tests/agent/test_kan537_low_context.py::test_grade_plus_minus_and_render PASSED [ 63%]
+mcp/tests/agent/test_kan537_low_context.py::test_single_without_summary_or_proof PASSED [ 64%]
+mcp/tests/agent/test_kan537_low_context.py::test_batch_isolated_failures PASSED [ 64%]
+mcp/tests/agent/test_kan537_low_context.py::test_batch_arg_errors[args0] PASSED [ 64%]
+mcp/tests/agent/test_kan537_low_context.py::test_batch_arg_errors[args1] PASSED [ 64%]
+mcp/tests/agent/test_kan537_low_context.py::test_batch_arg_errors[args2] PASSED [ 64%]
+mcp/tests/agent/test_kan537_low_context.py::test_batch_arg_errors[args3] PASSED [ 64%]
+mcp/tests/agent/test_kan537_low_context.py::test_batch_arg_errors[args4] PASSED [ 65%]
+mcp/tests/agent/test_kan537_low_context.py::test_batch_arg_errors[args5] PASSED [ 65%]
+mcp/tests/agent/test_kan537_low_context.py::test_transition_done_routes_to_complete_work PASSED [ 65%]
+mcp/tests/agent/test_kan537_low_context.py::test_single_arg_validation[extra0] PASSED [ 65%]
+mcp/tests/agent/test_kan537_low_context.py::test_single_arg_validation[extra1] PASSED [ 65%]
+mcp/tests/agent/test_kan537_low_context.py::test_single_arg_validation[extra2] PASSED [ 65%]
+mcp/tests/agent/test_kan537_low_context.py::test_single_arg_validation[extra3] PASSED [ 66%]
+mcp/tests/agent/test_kan537_low_context.py::test_single_arg_validation[extra4] PASSED [ 66%]
+mcp/tests/agent/test_kan537_low_context.py::test_single_arg_validation[extra5] PASSED [ 66%]
+mcp/tests/agent/test_kan537_low_context.py::test_single_arg_validation[extra6] PASSED [ 66%]
+mcp/tests/agent/test_kan537_low_context.py::test_single_arg_validation[extra7] PASSED [ 66%]
+mcp/tests/agent/test_kan537_low_context.py::test_single_arg_validation[extra8] PASSED [ 67%]
+mcp/tests/agent/test_kan537_low_context.py::test_single_optional_passthrough PASSED [ 67%]
+mcp/tests/agent/test_kan537_low_context.py::test_transition_arg_validation[args0] PASSED [ 67%]
+mcp/tests/agent/test_kan537_low_context.py::test_transition_arg_validation[args1] PASSED [ 67%]
+mcp/tests/agent/test_kan537_low_context.py::test_transition_arg_validation[args2] PASSED [ 67%]
+mcp/tests/agent/test_kan537_low_context.py::test_transition_arg_validation[args3] PASSED [ 67%]
+mcp/tests/agent/test_kan537_low_context.py::test_transition_arg_validation[args4] PASSED [ 68%]
+mcp/tests/agent/test_kan537_low_context.py::test_transition_arg_validation[args5] PASSED [ 68%]
+mcp/tests/agent/test_kan537_low_context.py::test_transition_arg_validation[args6] PASSED [ 68%]
+mcp/tests/agent/test_kan537_low_context.py::test_transition_arg_validation[args7] PASSED [ 68%]
+mcp/tests/agent/test_kan537_low_context.py::test_transition_arg_validation[args8] PASSED [ 68%]
+mcp/tests/agent/test_kan537_low_context.py::test_transition_arg_validation[args9] PASSED [ 68%]
+mcp/tests/agent/test_kan537_low_context.py::test_transition_arg_validation[args10] PASSED [ 69%]
+mcp/tests/agent/test_kan537_low_context.py::test_transition_arg_validation[args11] PASSED [ 69%]
+mcp/tests/agent/test_kan537_low_context.py::test_transition_plain_and_gate_hold PASSED [ 69%]
+mcp/tests/agent/test_kan537_low_context.py::test_transition_invalid_options_and_route_extras PASSED [ 69%]
+mcp/tests/agent/test_kan537_low_context.py::test_single_summary_secret_and_bad_report PASSED [ 69%]
+mcp/tests/agent/test_link_objects.py::test_case_1_positive_link_and_remove PASSED [ 70%]
+mcp/tests/agent/test_link_objects.py::test_case_2_link_objects_help PASSED [ 70%]
+mcp/tests/agent/test_link_objects.py::test_case_3_argument_validation PASSED [ 70%]
+mcp/tests/agent/test_link_objects.py::test_case_4_self_link_via_rpc PASSED [ 70%]
+mcp/tests/agent/test_link_objects.py::test_case_5_invalid_link_type_via_rpc PASSED [ 70%]
+mcp/tests/agent/test_link_objects.py::test_case_6_nonexistent_object PASSED [ 70%]
+mcp/tests/agent/test_link_objects.py::test_case_7_link_objects_remove_not_found_and_help PASSED [ 71%]
+mcp/tests/agent/test_link_objects.py::test_case_8_direct_handler_coverage PASSED [ 71%]
+mcp/tests/agent/test_pending_gate_contract.py::test_transition_ticket_pending_agent_gate_contract PASSED [ 71%]
+mcp/tests/agent/test_pending_gate_contract.py::test_complete_work_pending_agent_gate_contract PASSED [ 71%]
+mcp/tests/agent/test_pending_gate_contract.py::test_transition_held_error_mapping PASSED [ 71%]
+mcp/tests/agent/test_read_ticket.py::test_case_1_positive_read_ticket_all_lods PASSED [ 71%]
+mcp/tests/agent/test_read_ticket.py::test_case_2_rls_security_identical_404 PASSED [ 72%]
+mcp/tests/agent/test_read_ticket.py::test_case_3_boundary_validation_read_ticket PASSED [ 72%]
+mcp/tests/agent/test_read_ticket.py::test_case_5_read_ticket_help PASSED [ 72%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_formatting_helpers PASSED [ 72%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_additional_validations PASSED [ 72%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_comments_limit_zero PASSED [ 73%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_links_projection_unit PASSED [ 73%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_empty_links_omitted_standard PASSED [ 73%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_standard_populates_access_from_pill_label PASSED [ 73%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_full_compacts_manifest_activity_provenance PASSED [ 73%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_free_text_secret_scrubbing PASSED [ 73%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_unit_formatters PASSED [ 74%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_load_and_dispatch_branches PASSED [ 74%]
+mcp/tests/agent/test_read_ticket.py::test_read_ticket_additional_coverage_boosters PASSED [ 74%]
+mcp/tests/agent/test_search_tickets.py::test_case_1_positive_search_tickets PASSED [ 74%]
+mcp/tests/agent/test_search_tickets.py::test_case_2_rls_security_search_tickets PASSED [ 74%]
+mcp/tests/agent/test_search_tickets.py::test_case_3_boundary_validation_and_pagination PASSED [ 74%]
+mcp/tests/agent/test_search_tickets.py::test_case_4_lod_hybrid_mode_and_gate_status PASSED [ 75%]
+mcp/tests/agent/test_search_tickets.py::test_search_tickets_additional_validations PASSED [ 75%]
+mcp/tests/agent/test_search_tickets.py::test_tools_list_agent_surface PASSED [ 75%]
+mcp/tests/agent/test_search_tickets.py::test_search_tickets_helper_and_request_coverage PASSED [ 75%]
+mcp/tests/agent/test_search_tickets.py::test_search_tickets_filters_and_missing_project PASSED [ 75%]
+mcp/tests/agent/test_search_tickets.py::test_kan608_custom_states_board_scan_ordering_and_next_hint PASSED [ 76%]
+mcp/tests/agent/test_search_tickets.py::test_kan608_state_groups_filters_and_read_ticket_low PASSED [ 76%]
+mcp/tests/agent/test_search_tickets.py::test_kan608_search_tickets_validation_and_standard_preview_cap PASSED [ 76%]
+mcp/tests/agent/test_sec_mcp_001.py::test_case_1_positive_authorized_workflows_non_regression PASSED [ 76%]
+mcp/tests/agent/test_sec_mcp_001.py::test_case_2a_internal_client_path_validation_blocks_traversal PASSED [ 76%]
+mcp/tests/agent/test_sec_mcp_001.py::test_case_2b_tool_handlers_encode_and_reject_traversal PASSED [ 76%]
+mcp/tests/agent/test_sec_mcp_001.py::test_case_2c_verify_revoke_auth_blocks_mcp_gateway PASSED [ 77%]
+mcp/tests/agent/test_sec_mcp_001.py::test_case_3_mode_compatibility_parity PASSED [ 77%]
+mcp/tests/agent/test_sec_mcp_001.py::test_case_4_boundary_and_validation_limits PASSED [ 77%]
+mcp/tests/agent/test_sec_mcp_001.py::test_case_5_real_asgi_acl_manifest_path_route_and_internal_v1_blocks PASSED [ 77%]
+mcp/tests/agent/test_sec_mcp_001.py::test_case_6a_search_and_agent_handlers_fail_closed PASSED [ 77%]
+mcp/tests/agent/test_sec_mcp_001.py::test_case_6b_docs_handlers_fail_closed PASSED [ 77%]
+mcp/tests/agent/test_sec_mcp_001.py::test_case_6c_admin_handlers_fail_closed PASSED [ 78%]
+mcp/tests/agent/test_sec_mcp_001.py::test_case_7a_workpad_full_coverage PASSED [ 78%]
+mcp/tests/agent/test_sec_mcp_001.py::test_case_7b_validation_propagation_and_extra_branches PASSED [ 78%]
+mcp/tests/agent/test_sec_mcp_001.py::test_case_8a_real_asgi_blocks_slash_segment_sibling_routes PASSED [ 78%]
+mcp/tests/agent/test_sec_mcp_001.py::test_case_8b_read_ticket_subloaders_and_help_propagation PASSED [ 78%]
+mcp/tests/agent/test_sec_mcp_001.py::test_case_8c_search_validation_and_fallback_branches PASSED [ 79%]
+mcp/tests/agent/test_sec_mcp_001.py::test_case_8d_jit_help_asgi_jsonrpc_and_cli_fail_closed PASSED [ 79%]
+mcp/tests/agent/test_sec_mcp_002.py::test_case_1_positive_single_and_multi_project_allowed_paths PASSED [ 79%]
+mcp/tests/agent/test_sec_mcp_002.py::test_case_2a_multi_project_global_widening_blocked PASSED [ 79%]
+mcp/tests/agent/test_sec_mcp_002.py::test_case_2b_boundary_allowlists_block_forbidden_human_keys PASSED [ 79%]
+mcp/tests/agent/test_sec_mcp_002.py::test_case_3_workload_jwt_and_human_key_parity PASSED [ 79%]
+mcp/tests/agent/test_sec_mcp_002.py::test_case_4_boundary_limits_and_edge_branches PASSED [ 80%]
+mcp/tests/agent/test_sec_mcp_003.py::test_case_1_authorized_happy_path_non_regression PASSED [ 80%]
+mcp/tests/agent/test_sec_mcp_003.py::test_case_2a_middleware_jwt_revocation_aud_iss_bypass_closure PASSED [ 80%]
+mcp/tests/agent/test_sec_mcp_003.py::test_case_2b_direct_verify_and_introspect_bypass_closure PASSED [ 80%]
+mcp/tests/agent/test_sec_mcp_003.py::test_case_3_environment_and_mode_compatibility_parity PASSED [ 80%]
+mcp/tests/agent/test_sec_mcp_003.py::test_case_4_resource_concurrency_and_boundary_limits PASSED [ 80%]
+mcp/tests/agent/test_sec_mcp_006.py::test_case_1_authorized_happy_path_non_regression PASSED [ 81%]
+mcp/tests/agent/test_sec_mcp_006.py::test_case_2_exploit_bypass_closure_sec_mcp_006 PASSED [ 81%]
+mcp/tests/agent/test_sec_mcp_006.py::test_case_3_environment_and_mode_compatibility_parity PASSED [ 81%]
+mcp/tests/agent/test_sec_mcp_006.py::test_case_4_resource_concurrency_and_boundary_limits PASSED [ 81%]
+mcp/tests/agent/test_sec_mcp_008.py::test_case_1_authorized_happy_path_non_regression PASSED [ 81%]
+mcp/tests/agent/test_sec_mcp_008.py::test_case_2_exploit_bypass_closure_sec_mcp_008 PASSED [ 82%]
+mcp/tests/agent/test_sec_mcp_008.py::test_case_3_environment_and_mode_compatibility_parity PASSED [ 82%]
+mcp/tests/agent/test_sec_mcp_008.py::test_case_4_resource_concurrency_and_boundary_limits PASSED [ 82%]
+mcp/tests/agent/test_sec_mcp_009.py::test_case_1_exhaustive_admin_scope_table_and_happy_path PASSED [ 82%]
+mcp/tests/agent/test_sec_mcp_009.py::test_case_2a_capability_mask_7_admin_bypass_closed PASSED [ 82%]
+mcp/tests/agent/test_sec_mcp_009.py::test_case_2b_admin_write_rejected_on_all_destructive_actions PASSED [ 82%]
+mcp/tests/agent/test_sec_mcp_009.py::test_case_2c_tool_layer_manage_ai_and_agent_runners_requires_destructive PASSED [ 83%]
+mcp/tests/agent/test_sec_mcp_009.py::test_case_2d_unmapped_action_or_tool_fails_closed_at_protocol_scope_check PASSED [ 83%]
+mcp/tests/agent/test_sec_mcp_009.py::test_case_3_mode_compatibility_auth_disabled_and_non_admin_surfaces PASSED [ 83%]
+mcp/tests/agent/test_sec_mcp_009.py::test_case_4_boundary_masks_and_concurrent_admin_dispatch PASSED [ 83%]
+mcp/tests/agent/test_transition_ticket_gate.py::test_transition_ticket_pending_agent_gate_202 PASSED [ 83%]
+mcp/tests/agent/test_transition_ticket_gate.py::test_transition_ticket_409_transition_pending PASSED [ 83%]
+mcp/tests/agent/test_transition_ticket_gate.py::test_transition_ticket_409_transition_held PASSED [ 84%]
+mcp/tests/agent/test_update_ticket.py::test_case_1_positive_append PASSED [ 84%]
+mcp/tests/agent/test_update_ticket.py::test_case_2_concurrency_stale_etag PASSED [ 84%]
+mcp/tests/agent/test_update_ticket.py::test_case_3_boundary_validations PASSED [ 84%]
+mcp/tests/agent/test_update_ticket.py::test_case_4_assignees_add_and_remove PASSED [ 84%]
+mcp/tests/agent/test_update_ticket.py::test_case_5_update_ticket_help PASSED [ 85%]
+mcp/tests/agent/test_update_ticket.py::test_case_6_scope_insufficient PASSED [ 85%]
+mcp/tests/agent/test_update_ticket.py::test_update_ticket_context_none PASSED [ 85%]
+mcp/tests/agent/test_update_ticket.py::test_update_ticket_formatting_helpers PASSED [ 85%]
+mcp/tests/agent/test_update_ticket.py::test_update_ticket_validation_errors PASSED [ 85%]
+mcp/tests/agent/test_update_ticket.py::test_update_ticket_assignees_and_summary_length PASSED [ 85%]
+mcp/tests/agent/test_update_ticket.py::test_update_ticket_modules_labels_unit_branches PASSED [ 86%]
+mcp/tests/agent/test_update_ticket.py::test_update_ticket_comprehensive_branch_coverage PASSED [ 86%]
+mcp/tests/agent/test_workflow_argument_validation.py::test_begin_work_argument_validation PASSED [ 86%]
+mcp/tests/agent/test_workflow_argument_validation.py::test_transition_ticket_argument_validation PASSED [ 86%]
+mcp/tests/agent/test_workflow_argument_validation.py::test_complete_work_argument_validation PASSED [ 86%]
+mcp/tests/agent/test_workflow_argument_validation.py::test_tool_invocations_without_client PASSED [ 86%]
+mcp/tests/agent/test_workflow_argument_validation.py::test_mocked_upstream_responses PASSED [ 87%]
+mcp/tests/agent/test_workflow_argument_validation.py::test_schema_contracts_and_proof_definitions PASSED [ 87%]
+mcp/tests/agent/test_workflow_tools.py::test_begin_work_help PASSED      [ 87%]
+mcp/tests/agent/test_workflow_tools.py::test_begin_work_validation_errors PASSED [ 87%]
+mcp/tests/agent/test_workflow_tools.py::test_begin_work_positive_execution PASSED [ 87%]
+mcp/tests/agent/test_workflow_tools.py::test_transition_ticket_help_and_guards PASSED [ 88%]
+mcp/tests/agent/test_workflow_tools.py::test_transition_ticket_positive_execution PASSED [ 88%]
+mcp/tests/agent/test_workflow_tools.py::test_transition_ticket_dict_from_state_extraction PASSED [ 88%]
+mcp/tests/agent/test_workflow_tools.py::test_transition_ticket_unknown_state_hints PASSED [ 88%]
+mcp/tests/agent/test_workflow_tools.py::test_complete_work_help_and_validations PASSED [ 88%]
+mcp/tests/agent/test_workflow_tools.py::test_complete_work_positive_execution PASSED [ 88%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_config_precedence PASSED [ 89%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_credentials_file_security_permissions PASSED [ 89%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_auth_commands_flow PASSED [ 89%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_cli_remote_security_loopback_and_https PASSED [ 89%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_utf16_lone_surrogate_rejection PASSED [ 89%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_shell_completions_generation PASSED [ 89%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_cli_prose_file_and_structured_flags PASSED [ 90%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_cli_filter_predicate_delegation PASSED [ 90%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_auth_login_device_flow PASSED [ 90%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_auth_login_pkce_flow PASSED [ 90%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_auth_status_variants PASSED [ 90%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_auth_credentials_corrupt_and_save_types PASSED [ 91%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_main_entry_points_and_interrupt PASSED [ 91%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_cli_subparsers_and_error_routing PASSED [ 91%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_array_and_stdin_and_null_arg_normalization PASSED [ 91%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_auth_edge_cases PASSED [ 91%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_schema_cli_io_and_filter_branches PASSED [ 91%]
+mcp/tests/cli/test_kanban_cli_auth_and_io.py::test_schema_cli_full_branches PASSED [ 92%]
+mcp/tests/cli/test_kanban_cli_parity.py::test_positive_1_to_1_mcp_tool_execution_parity PASSED [ 92%]
+mcp/tests/cli/test_kanban_cli_parity.py::test_negative_self_correcting_error_parity PASSED [ 92%]
+mcp/tests/cli/test_kanban_cli_parity.py::test_100_percent_tool_coverage_inventory PASSED [ 92%]
+mcp/tests/cli/test_kanban_cli_parity.py::test_all_24_mcp_tools_dispatch_roundtrip PASSED [ 92%]
+mcp/tests/cli/test_kanban_cli_parity.py::test_standalone_bin_entry_points PASSED [ 92%]
+mcp/tests/cli/test_kanban_cli_parity.py::test_json_and_jsonl_output_formatting PASSED [ 93%]
+mcp/tests/cli/test_kanban_cli_parity.py::test_snake_and_kebab_case_parity PASSED [ 93%]
+mcp/tests/cli/test_kanban_cli_parity.py::test_docs_and_admin_cli_execution PASSED [ 93%]
+mcp/tests/cli/test_kanban_cli_parity.py::test_standalone_surfaces_execution PASSED [ 93%]
+mcp/tests/cli/test_kanban_cli_parity.py::test_jsonl_streaming_with_cursor PASSED [ 93%]
+mcp/tests/cli/test_kanban_cli_parity.py::test_cli_execution_error_handling PASSED [ 94%]
+mcp/tests/docs/test_docs_surfaces_unit.py::test_manage_stickies_validations PASSED [ 94%]
+mcp/tests/docs/test_docs_surfaces_unit.py::test_manage_stickies_mock_flows PASSED [ 94%]
+mcp/tests/docs/test_docs_surfaces_unit.py::test_read_doc_validations_and_sticky PASSED [ 94%]
+mcp/tests/docs/test_docs_surfaces_unit.py::test_read_doc_pages_and_breadcrumbs PASSED [ 94%]
+mcp/tests/docs/test_docs_surfaces_unit.py::test_search_knowledge_mock PASSED [ 94%]
+mcp/tests/docs/test_docs_surfaces_unit.py::test_upsert_doc_modes_and_validations PASSED [ 95%]
+mcp/tests/docs/test_docs_surfaces_unit.py::test_promote_sticky_parent_resolutions PASSED [ 95%]
+mcp/tests/docs/test_docs_surfaces_unit.py::test_link_knowledge_validations_and_remove PASSED [ 95%]
+mcp/tests/docs/test_docs_surfaces_unit.py::test_docs_additional_edge_branches PASSED [ 95%]
+mcp/tests/docs/test_docs_surfaces_unit.py::test_docs_all_remaining_uncovered_branches PASSED [ 95%]
+mcp/tests/docs/test_docs_surfaces_unit.py::test_create_v2_unit_coverage PASSED [ 95%]
+mcp/tests/docs/test_docs_surfaces_unit.py::test_search_v2_unit_coverage PASSED [ 96%]
+mcp/tests/docs/test_docs_surfaces_unit.py::test_update_v2_unit_coverage PASSED [ 96%]
+mcp/tests/docs/test_docs_tools.py::test_case_1_positive_knowledge_lifecycle PASSED [ 96%]
+mcp/tests/docs/test_docs_tools.py::test_case_2_security_and_permission_isolation PASSED [ 96%]
+mcp/tests/docs/test_docs_tools.py::test_case_4_boundary_and_validation PASSED [ 96%]
+mcp/tests/docs/test_docs_tools.py::test_case_5_isolation_and_token_budget PASSED [ 97%]
+mcp/tests/docs/test_docs_tools.py::test_case_6_handler_exhaustive_branches PASSED [ 97%]
+mcp/tests/docs/test_docs_tools.py::test_case_6_kan18_cleanroom_regressions PASSED [ 97%]
+mcp/tests/docs/test_docs_tools.py::test_case_7_programmatic_contract_sample_generator PASSED [ 97%]
+mcp/tests/surfaces/test_agent_lease_fencing.py::test_begin_work_lease_argument_validation PASSED [ 97%]
+mcp/tests/surfaces/test_agent_lease_fencing.py::test_transition_ticket_lease_argument_validation PASSED [ 97%]
+mcp/tests/surfaces/test_agent_lease_fencing.py::test_complete_work_lease_argument_validation PASSED [ 98%]
+mcp/tests/surfaces/test_agent_lease_fencing.py::test_begin_work_tool_lease_unpacking PASSED [ 98%]
+mcp/tests/surfaces/test_agent_lease_fencing.py::test_transition_ticket_tool_lease_dispatch PASSED [ 98%]
+mcp/tests/surfaces/test_agent_lease_fencing.py::test_complete_work_tool_lease_dispatch PASSED [ 98%]
+mcp/tests/surfaces/test_agent_lease_fencing.py::test_update_ticket_tool_lease_and_fencing PASSED [ 98%]
+mcp/tests/surfaces/test_mcp_secret_push_protection.py::test_mcp_create_ticket_rejects_secrets_in_summary PASSED [ 98%]
+mcp/tests/surfaces/test_mcp_secret_push_protection.py::test_mcp_create_ticket_rejects_secrets_in_description PASSED [ 99%]
+mcp/tests/surfaces/test_mcp_secret_push_protection.py::test_mcp_add_comment_rejects_secrets PASSED [ 99%]
+mcp/tests/surfaces/test_mcp_secret_push_protection.py::test_mcp_complete_work_rejects_secrets_in_summary PASSED [ 99%]
+mcp/tests/surfaces/test_mcp_secret_push_protection.py::test_mcp_docs_create_rejects_secrets PASSED [ 99%]
+mcp/tests/surfaces/test_mcp_secret_push_protection.py::test_mcp_docs_update_rejects_secrets PASSED [ 99%]
+mcp/tests/surfaces/test_mcp_secret_push_protection.py::test_mcp_internal_client_maps_upstream_secret_problem PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                                       Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------------------------------
+mcp/__init__.py                                                8      0      0      0   100%
+mcp/admin/__init__.py                                          1      0      0      0   100%
+mcp/admin/registry.py                                          3      3      0      0     0%   5-13
+mcp/admin/tools/__init__.py                                    3      0      0      0   100%
+mcp/admin/tools/manage_ai_and_agent_runners.py               249      7    148      5    97%   304, 310, 613->622, 619-620, 667, 815-816
+mcp/admin/tools/manage_custom_fields_and_scripts.py          154      0     86      2    99%   269->268, 456->462
+mcp/admin/tools/manage_cycles_and_modules.py                   2      2      0      0     0%   5-11
+mcp/admin/tools/manage_workflow_interceptors.py              240     10    114      8    95%   179-181, 215->234, 227->234, 230->234, 232-233, 245-246, 296->311, 345->344, 349->348, 378-379, 593-594
+mcp/app.py                                                   123      1     38      2    98%   58, 132->139
+mcp/auth.py                                                  460      4    150      6    98%   360, 550-554, 678->680, 688->695, 697->726, 913->915
+mcp/bench/__init__.py                                          0      0      0      0   100%
+mcp/bench/token_benchmark.py                                  42      1      8      1    96%   73
+mcp/cli/__init__.py                                            3      0      0      0   100%
+mcp/cli/auth.py                                              344      7    114      5    97%   252->244, 271-272, 277-279, 363->365, 386->395, 453-454
+mcp/cli/main.py                                               24      0      2      0   100%
+mcp/cli/schema_cli.py                                        555     10    266     14    97%   417, 439->421, 441->421, 444->446, 520->526, 527->526, 631->623, 638->644, 654-656, 668->662, 956, 1022, 1083-1089, 1109
+mcp/context.py                                                40      2      0      0    95%   84-85
+mcp/errors.py                                                 89      0      2      0   100%
+mcp/help.py                                                   61      0     24      0   100%
+mcp/internal_client.py                                       376     12    176      5    97%   49->56, 186, 216, 276-282, 318-319, 634, 731->753
+mcp/lod.py                                                   303      3    198     11    97%   38->45, 209->211, 211->199, 224->223, 240, 244, 246->251, 248->251, 256, 312->315, 333->exit
+mcp/markdown_sections.py                                      73      0     30      1    99%   50->53
+mcp/metadata.py                                              339      2    160      3    99%   134->136, 282, 575
+mcp/protocol.py                                              919     25    426     27    96%   309->308, 565->562, 601->591, 607->exit, 613, 622->exit, 624->exit, 635, 725-727, 779, 783-789, 827, 948, 980, 1013, 1089-1090, 1187, 1203->1219, 1279, 1533->1570, 1640-1645, 1690-1696, 1938->2063, 1950, 2268->2264, 2271, 2309->exit, 2373, 2389->2391
+mcp/registry.py                                               42      0      4      0   100%
+mcp/resolver.py                                               41      1      8      1    96%   69
+mcp/scoping.py                                               383     18    192      9    95%   76, 84, 116-124, 305, 493, 601, 804, 840, 886-893, 935
+mcp/settings.py                                               19      0      0      0   100%
+mcp/surfaces/__init__.py                                       0      0      0      0   100%
+mcp/surfaces/admin/__init__.py                                33      0      0      0   100%
+mcp/surfaces/admin/architect_project.py                       99      0     48      0   100%
+mcp/surfaces/admin/audit_and_purge_object_links.py            72      3     42      4    94%   144, 192, 250->249, 282
+mcp/surfaces/admin/configure_workspace.py                    127      4     78      5    96%   160->164, 213->224, 279-280, 282-283, 308->311
+mcp/surfaces/admin/destructive_lifecycle.py                   92      0     40      0   100%
+mcp/surfaces/admin/manage_access_policies.py                  98      2     48      2    97%   85, 285
+mcp/surfaces/admin/manage_ai_and_agent_runners.py              3      0      0      0   100%
+mcp/surfaces/admin/manage_auth_cards.py                      143      6     78      5    95%   193-194, 197-198, 200-201, 231->233, 321->324
+mcp/surfaces/admin/manage_custom_fields_and_scripts.py         2      0      0      0   100%
+mcp/surfaces/admin/manage_cycles_and_modules.py              361      4    180     11    97%   230->234, 265->269, 267->266, 303->306, 307->306, 378->389, 465->467, 629->632, 719->721, 824-825, 853-854
+mcp/surfaces/admin/manage_principals_and_groups.py           134      1     52      1    99%   401
+mcp/surfaces/admin/manage_workflow_interceptors.py             3      0      0      0   100%
+mcp/surfaces/admin/override_ticket_provenance.py             102      2     60      2    98%   151, 158
+mcp/surfaces/agent/__init__.py                                26      0      0      0   100%
+mcp/surfaces/agent/add_comment.py                             92      0     38      0   100%
+mcp/surfaces/agent/begin_work.py                             114      0     60      0   100%
+mcp/surfaces/agent/complete_work.py                          185      3     90      1    99%   151-152, 298
+mcp/surfaces/agent/create_ticket.py                          135      2     66      2    98%   334->341, 364-365
+mcp/surfaces/agent/link_objects.py                           127      0     68      2    99%   205->222, 224->241
+mcp/surfaces/agent/proof.py                                    5      0      0      0   100%
+mcp/surfaces/agent/read_ticket.py                            303      9    152     14    95%   130->128, 169->171, 188->191, 193->196, 220-221, 239->241, 243->245, 245->248, 279, 302->304, 308->317, 342, 349, 362-363, 376->373, 406-407
+mcp/surfaces/agent/search_tickets.py                         213      0    110      0   100%
+mcp/surfaces/agent/transition_ticket.py                      131      1     62      2    98%   145->147, 169
+mcp/surfaces/agent/update_ticket.py                          287      0    182     11    98%   379->384, 384->389, 401->406, 406->411, 433->468, 445->451, 471->529, 531->575, 586->590, 593->595, 604->606
+mcp/surfaces/agent/workpad.py                                 62      2     28      1    97%   91-92
+mcp/surfaces/docs/__init__.py                                 16      0      0      0   100%
+mcp/surfaces/docs/create.py                                  180      3     82      5    97%   110->125, 115->117, 118->111, 130->127, 347-349
+mcp/surfaces/docs/link_knowledge.py                          121      0     46      2    99%   78->83, 217->228
+mcp/surfaces/docs/manage_stickies.py                         111      0     50      2    99%   135->150, 197->203
+mcp/surfaces/docs/promote_sticky_to_doc.py                    90      0     30      1    99%   87->93
+mcp/surfaces/docs/read_doc.py                                165      0     60      1    99%   97->102
+mcp/surfaces/docs/search.py                                  382      3    182     13    97%   177->184, 180->184, 189->197, 203->208, 212->219, 222->228, 232->238, 236, 295, 397, 487->503, 651->663, 704->716
+mcp/surfaces/docs/search_knowledge.py                         70      5     26      2    91%   74-75, 79-81
+mcp/surfaces/docs/update.py                                  410      5    200     12    97%   169->174, 199->206, 211->219, 225->230, 229, 234->241, 246->252, 257->263, 300->315, 412->432, 442->449, 444-447, 464->450
+mcp/surfaces/docs/upsert_doc.py                              136      0     46      2    99%   106->109, 183->185
+mcp/tests/__init__.py                                          0      0      0      0   100%
+mcp/tests/admin/__init__.py                                    0      0      0      0   100%
+mcp/tests/admin/conftest.py                                  113      0      6      1    99%   171->157
+mcp/tests/admin/test_architect_project.py                    182      0      8      1    99%   43->61
+mcp/tests/admin/test_audit_and_purge_links.py                243      5     26      7    96%   37, 72->74, 103->105, 154, 213, 276, 308
+mcp/tests/admin/test_bind_project_repo.py                     97      1     10      5    94%   35->53, 54->56, 56->58, 58->61, 297
+mcp/tests/admin/test_configure_workspace.py                  276      0     12      2    99%   54->72, 483->489
+mcp/tests/admin/test_destructive_lifecycle.py                294      0      6      2    99%   48->66, 72->75
+mcp/tests/admin/test_manage_access_policies.py               157      4     14      5    95%   50->75, 53, 57, 77, 81
+mcp/tests/admin/test_manage_ai_and_agent_runners.py          213      2      8      4    97%   47->65, 66->68, 69, 71
+mcp/tests/admin/test_manage_ai_and_agent_runners_full.py     145      0      0      0   100%
+mcp/tests/admin/test_manage_auth_cards.py                    190      2     10      3    98%   46->64, 66, 70
+mcp/tests/admin/test_manage_custom_fields_and_scripts.py     228      0      0      0   100%
+mcp/tests/admin/test_manage_cycles_and_modules.py            371      2     24      3    99%   49->67, 984, 987
+mcp/tests/admin/test_manage_principals.py                    156      4     14      5    95%   38->63, 41, 45, 65, 69
+mcp/tests/admin/test_manage_workflow_interceptors.py         293      0      0      0   100%
+mcp/tests/admin/test_override_ticket_provenance.py           294      8     52     10    95%   72->74, 103->105, 155, 214, 251, 284, 523, 746, 775, 801
+mcp/tests/agent/__init__.py                                    0      0      0      0   100%
+mcp/tests/agent/conftest.py                                  125      0      6      0   100%
+mcp/tests/agent/test_add_comment.py                          171      0      4      1    99%   32->50
+mcp/tests/agent/test_complete_work.py                         51      0      0      0   100%
+mcp/tests/agent/test_create_ticket.py                        299      0      6      1    99%   30->48
+mcp/tests/agent/test_gate_wait_seam.py                        35      0      2      0   100%
+mcp/tests/agent/test_kan537_low_context.py                   107      0      8      0   100%
+mcp/tests/agent/test_link_objects.py                         167      0      4      1    99%   31->49
+mcp/tests/agent/test_pending_gate_contract.py                 76      0      2      0   100%
+mcp/tests/agent/test_read_ticket.py                          391      2     20      7    98%   51->69, 444->453, 449->445, 454->468, 458->464, 464->455, 469-470
+mcp/tests/agent/test_search_tickets.py                       389      0     12      0   100%
+mcp/tests/agent/test_sec_mcp_001.py                          577     10     52      0    98%   1086-1087, 1091-1092, 1096-1097, 1101-1102, 1106-1107
+mcp/tests/agent/test_sec_mcp_002.py                          196      0      8      0   100%
+mcp/tests/agent/test_sec_mcp_003.py                          298      5     28      0    98%   220-224
+mcp/tests/agent/test_sec_mcp_006.py                          137      4     12      0    97%   80-81, 84-85
+mcp/tests/agent/test_sec_mcp_008.py                          269      0     34      1    99%   94->96
+mcp/tests/agent/test_sec_mcp_009.py                          273      3     46      1    99%   226, 784-785
+mcp/tests/agent/test_transition_ticket_gate.py                47      0      2      0   100%
+mcp/tests/agent/test_update_ticket.py                        365      7     34      7    96%   37->55, 84->86, 714, 805, 810, 831, 902-904
+mcp/tests/agent/test_workflow_argument_validation.py         141      0      0      0   100%
+mcp/tests/agent/test_workflow_tools.py                       119      0      4      1    99%   83->101
+mcp/tests/cli/__init__.py                                      0      0      0      0   100%
+mcp/tests/cli/test_kanban_cli_auth_and_io.py                 443      2     12      2    99%   312, 362
+mcp/tests/cli/test_kanban_cli_parity.py                      325      3     32      3    98%   88, 144, 174
+mcp/tests/conftest.py                                         70     13     12      2    77%   47-50, 98-115
+mcp/tests/docs/__init__.py                                     0      0      0      0   100%
+mcp/tests/docs/conftest.py                                    63      0      2      1    98%   109->117
+mcp/tests/docs/test_docs_surfaces_unit.py                    968     37    206     32    94%   176, 240, 432, 435, 483, 560, 637, 645, 655, 669-671, 781, 826, 980, 1003, 1036, 1153, 1226, 1253, 1339, 1454-1456, 1571, 1668, 1712, 1737, 1771, 1778, 1816, 1841, 1856, 1874, 1946, 1969, 1995
+mcp/tests/docs/test_docs_tools.py                            490      1      2      1    99%   63
+mcp/tests/surfaces/__init__.py                                 0      0      0      0   100%
+mcp/tests/surfaces/test_agent_lease_fencing.py                97      0      0      0   100%
+mcp/tests/surfaces/test_mcp_secret_push_protection.py         92      0      0      0   100%
+mcp/tests/test_admin_scope_requirements_all_12.py             23      0      2      0   100%
+mcp/tests/test_app.py                                        225      0     10      1    99%   273->exit
+mcp/tests/test_auth.py                                       335     12     10      3    94%   53, 71-74, 145-146, 350, 411, 538, 541, 564
+mcp/tests/test_connection_scoping.py                         352     11     30      3    94%   158-193, 237->272, 273, 300
+mcp/tests/test_docs_kan18_coverage.py                        117      1      8      1    98%   45
+mcp/tests/test_ephemeral_auth.py                             433      7     28      3    98%   100, 155, 158, 192, 244, 286, 852
+mcp/tests/test_internal_client.py                            143      0     14      1    99%   104->exit
+mcp/tests/test_kan586_stateless_and_catalog.py                75      0      4      0   100%
+mcp/tests/test_kan808_coverage.py                            346      0     28      0   100%
+mcp/tests/test_key_narrowing.py                               92      4      4      1    93%   36, 54-57
+mcp/tests/test_lod_help.py                                   310      1      8      2    99%   419, 526->530
+mcp/tests/test_markdown_sections.py                           53      0      0      0   100%
+mcp/tests/test_mcp_capability_mask_and_cidr.py               218    218      0      0     0%   13-595
+mcp/tests/test_mcp_rate_limits.py                             45      1      2      0    98%   40
+mcp/tests/test_metadata.py                                    76      0      0      0   100%
+mcp/tests/test_progressive_disclosure_errors.py              368     10     10      2    97%   115, 163, 209, 256, 307, 373, 561, 598, 679, 751, 752->754
+mcp/tests/test_protocol.py                                   442      0      6      0   100%
+mcp/tests/test_registry_isolation.py                          76      0      0      0   100%
+mcp/tests/test_resolver.py                                    67      1      4      1    97%   46
+mcp/tests/test_schema_budget.py                               27      0      0      0   100%
+mcp/tests/test_sec_mcp_004.py                                174      2     12      3    97%   90-91, 267->278
+mcp/tests/test_sec_mcp_005.py                                200      5     14      3    96%   86-87, 251->262, 409, 412, 415
+mcp/tests/test_sec_mcp_007.py                                408      9     24      6    96%   101, 121, 298-301, 348, 402->404, 791, 813
+mcp/tests/test_sec_mcp_010.py                                266      0     16      0   100%
+mcp/tests/test_sec_mcp_011.py                                333      4     28      3    98%   104, 154, 634, 641
+mcp/tests/test_smoke.py                                        3      0      0      0   100%
+mcp/tests/test_token_benchmark.py                             36      0      0      0   100%
+mcp/tests/test_validation_canary_token.py                    187      2      2      0    99%   41, 282
+mcp/tests/test_workload_jwt_auth.py                          172      4     12      2    97%   102, 105, 143, 167, 174->177
+mcp/tests/test_yaml_out.py                                    67      0      0      0   100%
+mcp/yaml_out.py                                               82      0     40      0   100%
+------------------------------------------------------------------------------------------------------
+TOTAL                                                      25310    570   5406    347    97%
+======================= 567 passed in 220.39s (0:03:40) ========================

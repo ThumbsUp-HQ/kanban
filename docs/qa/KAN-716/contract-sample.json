@@ -1,0 +1,103 @@
+{
+  "ticket": "KAN-716",
+  "title": "SEC-MCP-011: Cross-Surface/Cross-Token DELETE Session Termination and Stateless mcss1. Session Resurrection (CWE-613)",
+  "samples": [
+    {
+      "name": "owning_caller_delete_succeeds_204",
+      "description": "HTTP DELETE with matching surface (/mcp/admin), owning Bearer token SHA-256, and matching scope fingerprint terminates the session and prevents reuse",
+      "request": {
+        "method": "DELETE",
+        "path": "/mcp/admin/w/acme/p/KAN",
+        "headers": {
+          "Authorization": "Bearer kb_adm_<REDACTED>",
+          "Mcp-Session-Id": "mcss1.<REDACTED>"
+        }
+      },
+      "response": {
+        "status_code": 204,
+        "body": ""
+      }
+    },
+    {
+      "name": "cross_surface_delete_rejected_404_victim_preserved",
+      "description": "Authenticated /mcp/agent caller attempting HTTP DELETE on an /mcp/admin Mcp-Session-Id fails closed with HTTP 404 without deleting or tombstoning the victim session",
+      "request": {
+        "method": "DELETE",
+        "path": "/mcp/agent",
+        "headers": {
+          "Authorization": "Bearer kb_agt_<REDACTED>",
+          "Mcp-Session-Id": "mcss1.<ADMIN_SESSION_REDACTED>"
+        }
+      },
+      "response": {
+        "status_code": 404,
+        "headers": {
+          "Content-Type": "text/plain; charset=utf-8"
+        },
+        "body": "Session bound to different surface"
+      }
+    },
+    {
+      "name": "cross_token_delete_rejected_404_victim_preserved",
+      "description": "Different bearer token on the same /mcp/agent surface and scope attempting HTTP DELETE on victim Mcp-Session-Id fails closed with HTTP 404 without deleting or tombstoning the victim session",
+      "request": {
+        "method": "DELETE",
+        "path": "/mcp/agent/w/acme/p/PROJ1",
+        "headers": {
+          "Authorization": "Bearer kb_agt_<ATTACKER_REDACTED>",
+          "Mcp-Session-Id": "mcss1.<VICTIM_SESSION_REDACTED>"
+        }
+      },
+      "response": {
+        "status_code": 404,
+        "headers": {
+          "Content-Type": "text/plain; charset=utf-8"
+        },
+        "body": "Session bound to different token"
+      }
+    },
+    {
+      "name": "cross_scope_delete_rejected_404_victim_preserved",
+      "description": "HTTP DELETE sent with the owning token on a different project/workspace/global scope fails closed with HTTP 404 without deleting or tombstoning the scoped session",
+      "request": {
+        "method": "DELETE",
+        "path": "/mcp/agent/w/acme/p/PROJ2",
+        "headers": {
+          "Authorization": "Bearer kb_agt_<OWNER_REDACTED>",
+          "Mcp-Session-Id": "mcss1.<PROJ1_SESSION_REDACTED>"
+        }
+      },
+      "response": {
+        "status_code": 404,
+        "headers": {
+          "Content-Type": "text/plain; charset=utf-8"
+        },
+        "body": "Session bound to different scope or expired"
+      }
+    },
+    {
+      "name": "deleted_or_idle_expired_mcss1_session_rejected_404",
+      "description": "POST reusing either a deleted mcss1. session (even after 12,000+ unrelated DELETE operations) or an mcss1. session older than idle_ttl_s on a fresh worker fails closed with HTTP 404",
+      "request": {
+        "method": "POST",
+        "path": "/mcp/agent/w/acme/p/PROJ1",
+        "headers": {
+          "Authorization": "Bearer kb_agt_<OWNER_REDACTED>",
+          "Mcp-Session-Id": "mcss1.<DELETED_OR_EXPIRED_REDACTED>"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 3,
+          "method": "ping"
+        }
+      },
+      "response": {
+        "status_code": 404,
+        "headers": {
+          "Content-Type": "text/plain; charset=utf-8"
+        },
+        "body": "Session not found or expired; please re-initialize"
+      }
+    }
+  ]
+}
