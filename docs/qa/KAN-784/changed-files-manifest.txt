@@ -11,3 +11,4 @@ c9c9029dc1498914bd77b99ba961d7b99e17cfd564d4d171f48a7f79d858ca51  docs/qa/KAN-78
 c56c9103cd02c920bc0ad5801a19561671c4717cfde9507a8cc9b4c556ea808f  docs/qa/KAN-784/screenshots/02-sec-webui-006-suppress-desktop.png
 9d5f48b0d93dacfb8416941ab7fbafc12e4707bd6c20199afbb34e56e350cda1  docs/qa/KAN-784/screenshots/02-sec-webui-006-suppress-mobile.png
 5885bebc3a6173b91e8594dd315334dd54fd8f8e6104e8040b54a1931b7558dc  docs/qa/KAN-784/screenshots/02-sec-webui-006-suppress-tablet.png
+e807fc9b697136877365d3efcbf1e210591445ad73886adac7c61b45227c21c3  docs/qa/KAN-784/ui-specialist-review.md
