@@ -1,4 +1,4 @@
-03e98289a8d65de5240b144cc1778dbbf40f9969f6866df6eaa83de96aeca973  docs/qa/KAN-714/build-check.txt
+f31c6fcb4545dc0ace5bf545fbb507a43b86ba8814940cdf6aed8ad6796b8b92  docs/qa/KAN-714/build-check.txt
 65bd36a99a9a1a598cd79b39a1a08c24a8d3d61530f0e710a703c3c3d2895439  docs/qa/KAN-714/contract-sample.json
 fb366412772c117ee85c820c310bf4aa0329000184f55eb9ed99abff0fbd02ae  docs/qa/KAN-714/git-diff.patch
 d4bd91f17c89ea51ffa5b54c2ac4ac48c2ec89fe0bc3123e11f70fccf182b73b  docs/qa/KAN-714/message-to-reality-checker.md

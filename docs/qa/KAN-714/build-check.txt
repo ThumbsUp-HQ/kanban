@@ -1,9 +1,12 @@
-=== ruff check ===
+=== ruff check . ===
 All checks passed!
-=== ruff format --check ===
-4282 files already formatted
-=== mypy mcp/ ===
-Success: no issues found in 142 source files
+EXIT=0
+=== ruff format --check . ===
+4345 files already formatted
+EXIT=0
+=== mypy ===
+Success: no issues found in 1763 source files
+EXIT=0
 === lint-imports ===
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
@@ -20,11 +23,14 @@ Success: no issues found in 142 source files
 Contracts
 ---------
 
-Analyzed 1541 files, 6659 dependencies.
+Analyzed 1557 files, 6811 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-mcp forbidden from importing database KEPT (81 ignored imports)
+mcp forbidden from importing database KEPT (82 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-=== check_no_dashes ===
+EXIT=0
+=== check_no_dashes --all ===
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0
