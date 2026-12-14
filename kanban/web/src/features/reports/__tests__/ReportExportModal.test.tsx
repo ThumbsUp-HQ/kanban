@@ -627,10 +627,10 @@ describe('ReportExportModal', () => {
 
     fireEvent.click(screen.getByTestId('reports-export-submit-btn'));
     expect(screen.getByTestId('report-export-error').textContent).toContain(
-      'Password protection requires at least 4 characters',
+      'Password protection requires at least 12 characters',
     );
 
-    fireEvent.change(passwordInput, { target: { value: 'Secret123!' } });
+    fireEvent.change(passwordInput, { target: { value: 'Secret123456!' } });
     fireEvent.click(screen.getByTestId('reports-export-submit-btn'));
     await waitFor(() => {
       expect(reportsApi.generateReport).toHaveBeenCalled();

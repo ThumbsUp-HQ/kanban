@@ -8,7 +8,7 @@
  * and live sandboxed preview.
  */
 
-import React, { useState, useEffect, type JSX } from 'react';
+import React, { useCallback, useState, useEffect, type JSX } from 'react';
 import { useParams } from 'react-router';
 import { QueryClientContext } from '@tanstack/react-query';
 import { useAuth } from '../auth/AuthContext';
@@ -38,6 +38,8 @@ export interface ReportExportModalProps {
 }
 
 const SUPPORTED_FORMATS = ['PDF', 'XLSX', 'CSV', 'DOCX', 'ODT', 'HTML', 'MD'] as const;
+const MIN_ZIP_PASSWORD_LENGTH = 12;
+const MAX_ZIP_PASSWORD_LENGTH = 128;
 
 export function ReportExportModal({
   isOpen,
@@ -74,8 +76,45 @@ export function ReportExportModal({
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isStudioOpen, setIsStudioOpen] = useState(false);
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
 
-  const backdropDismissProps = useBackdropDismiss(onClose, {
+  if (isOpen !== prevIsOpen) {
+    setPrevIsOpen(isOpen);
+    if (!isOpen) {
+      setZipPassword('');
+    }
+  }
+
+  const handleClose = useCallback(() => {
+    setZipPassword('');
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    return () => {
+      setZipPassword('');
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent): void => {
+      if (exporting || isStudioOpen || isTopLevelOverlayOpen()) {
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, exporting, isStudioOpen, handleClose]);
+
+  const backdropDismissProps = useBackdropDismiss(handleClose, {
     enabled: isOpen,
     shouldDismiss: () => !exporting && !isStudioOpen && !isTopLevelOverlayOpen(),
   });
@@ -185,9 +224,15 @@ export function ReportExportModal({
   const handleExport = async () => {
     /* v8 ignore next */
     if (!activeTemplate) return;
-    if (isZipEncrypted && (!zipPassword || zipPassword.length < 4)) {
-      setError('Password protection requires at least 4 characters.');
-      return;
+    if (isZipEncrypted) {
+      if (!zipPassword || zipPassword.length < MIN_ZIP_PASSWORD_LENGTH) {
+        setError(`Password protection requires at least ${String(MIN_ZIP_PASSWORD_LENGTH)} characters.`);
+        return;
+      }
+      if (zipPassword.length > MAX_ZIP_PASSWORD_LENGTH) {
+        setError(`Password protection must not exceed ${String(MAX_ZIP_PASSWORD_LENGTH)} characters.`);
+        return;
+      }
     }
 
     setExporting(true);
@@ -212,6 +257,7 @@ export function ReportExportModal({
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+      setZipPassword('');
       onClose();
     } catch (err) {
       /* v8 ignore next */
@@ -257,7 +303,7 @@ export function ReportExportModal({
                 type="button"
                 className="reports-modal-close-btn"
                 data-testid="report-export-close-btn"
-                onClick={onClose}
+                onClick={handleClose}
                 aria-label="Close"
               >
                 ✕
@@ -364,7 +410,12 @@ export function ReportExportModal({
                     data-testid="reports-zip-toggle"
                     className="reports-checkbox"
                     checked={isZipEncrypted}
-                    onChange={(e) => { setIsZipEncrypted(e.target.checked); }}
+                    onChange={(e) => {
+                      setIsZipEncrypted(e.target.checked);
+                      if (!e.target.checked) {
+                        setZipPassword('');
+                      }
+                    }}
                   />
                   <span className="reports-checkbox-label">
                     🔒 Encrypt report in AES-256 password-protected ZIP archive
@@ -386,11 +437,28 @@ export function ReportExportModal({
                     data-testid="reports-zip-password-input"
                     aria-label="Archive Password"
                     className="reports-input"
-                    placeholder="Enter encryption passphrase (min 4 characters)"
+                    placeholder="Enter encryption passphrase (min 12 characters)"
+                    minLength={MIN_ZIP_PASSWORD_LENGTH}
+                    maxLength={MAX_ZIP_PASSWORD_LENGTH}
+                    autoComplete="new-password"
+                    spellCheck={false}
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    data-1p-ignore="true"
+                    data-lpignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
                     value={zipPassword}
                     onChange={(e) => { setZipPassword(e.target.value); }}
+                    onCopy={(e) => { e.preventDefault(); }}
+                    onCut={(e) => { e.preventDefault(); }}
                     required
                   />
+                  <span className="reports-checkbox-label" data-testid="reports-zip-password-hint">
+                    {zipPassword.length >= MIN_ZIP_PASSWORD_LENGTH
+                      ? 'Password meets minimum length (12+ characters).'
+                      : `Minimum 12 characters required (${String(zipPassword.length)}/${String(MIN_ZIP_PASSWORD_LENGTH)}).`}
+                  </span>
                 </div>
               )}
             </div>
@@ -432,7 +500,7 @@ export function ReportExportModal({
                 type="button"
                 className="reports-btn reports-btn--secondary"
                 data-testid="reports-cancel-btn"
-                onClick={onClose}
+                onClick={handleClose}
               >
                 Cancel
               </button>

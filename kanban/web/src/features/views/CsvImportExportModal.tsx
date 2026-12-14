@@ -7,7 +7,7 @@
  * 3. 3-tier governance error decoding and minimum 12-char password enforcement.
  */
 
-import React, { useState, useEffect, useRef, type JSX, type SyntheticEvent } from 'react';
+import React, { useCallback, useState, useEffect, useRef, type JSX, type SyntheticEvent } from 'react';
 import { getCsrfToken } from '../../api/client';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import type { ActiveFilters } from './FilterDisplayBar';
@@ -95,7 +95,33 @@ export function CsvImportExportModal({
   const [importSuccessMsg, setImportSuccessMsg] = useState<string | null>(null);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  if (isOpen !== prevIsOpen) {
+    setPrevIsOpen(isOpen);
+    if (!isOpen) {
+      setExportPassword('');
+      setImportPassword('');
+    }
+  }
+
+  const wipeVolatileSecrets = useCallback((): void => {
+    setExportPassword('');
+    setImportPassword('');
+  }, []);
+
+  const handleClose = useCallback((): void => {
+    wipeVolatileSecrets();
+    onClose();
+  }, [wipeVolatileSecrets, onClose]);
+
+  useEffect(() => {
+    return () => {
+      setExportPassword('');
+      setImportPassword('');
+    };
+  }, []);
 
   // Escape key handler (KAN-483)
   useEffect(() => {
@@ -109,7 +135,7 @@ export function CsvImportExportModal({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        handleClose();
       }
     };
 
@@ -117,9 +143,9 @@ export function CsvImportExportModal({
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, handleClose]);
 
-  const backdropDismissProps = useBackdropDismiss(onClose, {
+  const backdropDismissProps = useBackdropDismiss(handleClose, {
     enabled: isOpen,
     shouldDismiss: () => !isExporting && !isImporting && !isTopLevelOverlayOpen(),
   });
@@ -132,6 +158,7 @@ export function CsvImportExportModal({
     setActiveTab(tab);
     setErrorMessage(null);
     setImportSuccessMsg(null);
+    wipeVolatileSecrets();
   };
 
   const handleDownloadTemplate = async (): Promise<void> => {
@@ -163,6 +190,7 @@ export function CsvImportExportModal({
       a.click();
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
+      setExportPassword('');
     } catch (err: unknown) {
       /* v8 ignore next */
       const msg = err instanceof Error ? err.message : 'Failed to download template';
@@ -231,6 +259,7 @@ export function CsvImportExportModal({
       a.click();
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
+      setExportPassword('');
     } catch (err: unknown) {
       /* v8 ignore next */
       const msg = err instanceof Error ? err.message : 'Export failed';
@@ -243,6 +272,9 @@ export function CsvImportExportModal({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>): void => {
     const file = e.target.files?.[0] ?? null;
     setImportFile(file);
+    if (!file?.name.toLowerCase().endsWith('.zip')) {
+      setImportPassword('');
+    }
     setPreviewReport(null);
     setErrorMessage(null);
     setImportSuccessMsg(null);
@@ -301,6 +333,7 @@ export function CsvImportExportModal({
         setImportSuccessMsg(
           `Import complete: ${String(data.creates_count)} created, ${String(data.updates_count)} updated.`,
         );
+        setImportPassword('');
         onImportSuccess?.();
       }
     } catch (err: unknown) {
@@ -343,7 +376,7 @@ export function CsvImportExportModal({
               className="kb-csv-modal-close-btn"
               data-testid="csv-modal-close-btn"
               aria-label="Close"
-              onClick={onClose}
+              onClick={handleClose}
             >
               ✕
             </button>
@@ -387,7 +420,12 @@ export function CsvImportExportModal({
           )}
 
           {activeTab === 'export' && (
-            <form onSubmit={(e) => { void handleExport(e); }} className="kb-csv-modal-section">
+            <form
+              onSubmit={(e) => { void handleExport(e); }}
+              className="kb-csv-modal-section"
+              autoComplete="off"
+              data-form-type="other"
+            >
               <p className="kb-csv-modal-desc">
                 Export matching issues from the active view and filters to canonical RFC 4180 CSV or encrypted ZIP.
               </p>
@@ -401,7 +439,10 @@ export function CsvImportExportModal({
                       name="export-format"
                       value="csv"
                       checked={exportFormat === 'csv'}
-                      onChange={() => { setExportFormat('csv'); }}
+                      onChange={() => {
+                        setExportFormat('csv');
+                        setExportPassword('');
+                      }}
                       data-testid="export-format-csv"
                     />
                     <span className="kb-csv-modal-radio-content">
@@ -443,7 +484,17 @@ export function CsvImportExportModal({
                     data-testid="export-zip-password-input"
                     value={exportPassword}
                     onChange={(e) => { setExportPassword(e.target.value); }}
+                    onCopy={(e) => { e.preventDefault(); }}
+                    onCut={(e) => { e.preventDefault(); }}
                     placeholder="Enter at least 12 characters..."
+                    autoComplete="new-password"
+                    spellCheck={false}
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    data-1p-ignore="true"
+                    data-lpignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
                     required
                   />
                   <div
@@ -461,7 +512,7 @@ export function CsvImportExportModal({
                 <button
                   type="button"
                   className="kb-csv-btn kb-csv-btn-secondary"
-                  onClick={onClose}
+                  onClick={handleClose}
                 >
                   Cancel
                 </button>
@@ -533,7 +584,17 @@ export function CsvImportExportModal({
                     data-testid="import-zip-password-input"
                     value={importPassword}
                     onChange={(e) => { setImportPassword(e.target.value); }}
+                    onCopy={(e) => { e.preventDefault(); }}
+                    onCut={(e) => { e.preventDefault(); }}
                     placeholder="Enter decryption password..."
+                    autoComplete="new-password"
+                    spellCheck={false}
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    data-1p-ignore="true"
+                    data-lpignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
                   />
                 </div>
               )}
