@@ -1,0 +1,43 @@
+$ KB_TEST_DB_PREFIX=kan813 uv run coverage run --branch -m pytest -W error kanban/tests/api/test_sec_pubshr_005.py kanban/tests/api/test_public_shares_api.py kanban/tests/security/test_public_shares_rls_and_scrubbing.py kanban/tests/api/test_sec_pubshr_001.py kanban/tests/api/test_sec_pubshr_002.py kanban/tests/api/test_sec_pubshr_003.py kanban/tests/api/test_sec_pubshr_004.py kanban/tests/api/test_sec_pubshr_008.py kanban/tests/api/test_sec_pubshr_009.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan813-7b9f103a
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 86 items
+
+kanban/tests/api/test_sec_pubshr_005.py ....                             [  4%]
+kanban/tests/api/test_public_shares_api.py ...                           [  8%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py .......    [ 16%]
+kanban/tests/api/test_sec_pubshr_001.py ....                             [ 20%]
+kanban/tests/api/test_sec_pubshr_002.py ..                               [ 23%]
+kanban/tests/api/test_sec_pubshr_003.py ..                               [ 25%]
+kanban/tests/api/test_sec_pubshr_004.py ...                              [ 29%]
+kanban/tests/api/test_sec_pubshr_008.py ........                         [ 38%]
+kanban/tests/api/test_sec_pubshr_009.py ................................ [ 75%]
+.....................                                                    [100%]
+
+============================= 86 passed in 39.10s ==============================
+
+$ uv run coverage report -m --include="kanban/api/v1/public_shares.py,kanban/services/public_share_service.py"
+Name                                      Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------
+kanban/api/v1/public_shares.py              264      5     28      1    98%   107-108, 121, 203->205, 840-841
+kanban/services/public_share_service.py     988     20    404     26    97%   741->745, 938-939, 1041->1039, 1063-1064, 1354, 1488, 1491->1494, 1541->1540, 1620->1615, 1664, 1667->1670, 1730, 1734, 1754, 1782, 1935->1937, 1940->1942, 1988-1989, 2017-2018, 2020, 2098, 2243->2245, 2448->2451, 2499, 2640, 2906->2908, 2908->2910, 2910->2912, 2912->2914, 2915
+-------------------------------------------------------------------------------------
+TOTAL                                      1252     25    432     27    97%
+
+$ KB_TEST_DB_PREFIX=kan813 uv run pytest -W error kanban/tests/test_feature_comparison_parity.py kanban/tests/api/test_sec_auth_001.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan813-7b9f103a
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 14 items
+
+kanban/tests/test_feature_comparison_parity.py ..........                [ 71%]
+kanban/tests/api/test_sec_auth_001.py ....                               [100%]
+
+============================== 14 passed in 8.67s ==============================

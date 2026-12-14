@@ -111,6 +111,7 @@ from kanban.api.v1.schemas.public_share import (
     PublicShareViewKey,
     PublicShareWorkflowState,
 )
+from kanban.auth.mfa.policy import AAL2_LEVEL, require_aal2_freshness
 from kanban.security.envelope import KekProvider, SealedSecret, open_bound, seal_bound
 from kanban.security.permissions import Capability, require_capability
 from kanban.services.activity import ActivityEventType, record_activity
@@ -139,6 +140,11 @@ PUBLIC_SHARE_HEADERS: Final[dict[str, str]] = {
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store, max-age=0",
     "X-Robots-Tag": "noindex, nofollow, noarchive",
+}
+
+ADMIN_PUBLIC_SHARE_HEADERS: Final[dict[str, str]] = {
+    "Cache-Control": "no-store, max-age=0",
+    "Pragma": "no-cache",
 }
 
 # Bounded pagination, analytics, and short-lived server cache limits (SEC-PUBSHR-001)
@@ -669,18 +675,66 @@ async def _ensure_project_share_principal(
     return sp_id
 
 
+async def _caller_has_verified_fresh_aal2(
+    session: AsyncSession,
+    caller: PrincipalContext,
+) -> bool:
+    """Return True ONLY when caller holds verified, fresh AAL2 (fail closed).
+
+    Used to gate live bearer token unsealing on admin read endpoints so AAL1,
+    stale AAL2, un-enrolled MFA, or non-admin-AAL2 credentials receive metadata
+    only with ``share_url=None`` and ``share_path=None``.
+    """
+    if caller.mfa_pending or caller.aal_level < AAL2_LEVEL:
+        return False
+
+    is_verified_admin_key = False
+    if caller.is_mcp_credential or caller.credential_boundary is not None:
+        boundary = caller.credential_boundary
+        if (
+            boundary is None
+            or boundary.surface != "admin"
+            or not getattr(boundary, "has_aal2_provenance", False)
+        ):
+            return False
+        is_verified_admin_key = True
+
+    if not is_verified_admin_key:
+        status_res = await session.execute(
+            text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
+            {"p_id": caller.principal_id},
+        )
+        status_row = status_res.mappings().first()
+        has_active_totp = bool(status_row["has_active_totp"]) if status_row else False
+        unused_codes = int(status_row["unused_recovery_codes"]) if status_row else 0
+        has_webauthn = (
+            int(status_row["webauthn_credential_count"]) > 0
+            if status_row and "webauthn_credential_count" in status_row
+            else False
+        )
+        if not has_active_totp and unused_codes == 0 and not has_webauthn:
+            return False
+
+    try:
+        await require_aal2_freshness(session, caller)
+    except ProblemException:
+        return False
+    return True
+
+
 def _serialize_admin_share(
     row: ProjectPublicShare,
     *,
     kek: KekProvider | None,
     base_url: str,
     known_token: str | None = None,
+    unseal: bool = True,
 ) -> PublicShareAdminResponse:
-    """Serialize a ProjectPublicShare row for admin endpoints (unsealing ONLY active rows)."""
+    """Serialize a ProjectPublicShare row for admin endpoints (active AAL2 only)."""
     is_revoked = row.revoked_at is not None
     share_url: str | None = None
     share_path: str | None = None
-    if not is_revoked:
+    if not is_revoked and unseal:
         token = known_token
         if token is None and kek is not None:
             token = unseal_public_share_token(row, kek)
@@ -718,9 +772,10 @@ async def list_project_public_shares(  # noqa: PLR0913
     kek: KekProvider,
     base_url: str,
 ) -> PublicShareAdminListResponse:
-    """List public shares for a project (PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN)."""
+    """List public shares for a project; unseal tokens ONLY for verified fresh AAL2 callers."""
     project = await get_project_or_404(session, caller, project_ref)
     await require_capability(session, caller, project.id, Capability.ADMIN)
+    can_unseal = await _caller_has_verified_fresh_aal2(session, caller)
 
     stmt = select(ProjectPublicShare).where(ProjectPublicShare.project_id == project.id)
     if not include_revoked:
@@ -740,7 +795,15 @@ async def list_project_public_shares(  # noqa: PLR0913
     )
 
     return PublicShareAdminListResponse(
-        items=[_serialize_admin_share(r, kek=kek, base_url=base_url) for r in rows],
+        items=[
+            _serialize_admin_share(
+                r,
+                kek=kek if can_unseal else None,
+                base_url=base_url,
+                unseal=can_unseal,
+            )
+            for r in rows
+        ],
         active_count=active_count,
         max_active_shares=MAX_ACTIVE_SHARES_PER_PROJECT,
     )
@@ -755,9 +818,10 @@ async def get_project_public_share(  # noqa: PLR0913
     kek: KekProvider,
     base_url: str,
 ) -> PublicShareAdminResponse:
-    """Fetch a single public share preset by ID (PROJECT_ADMIN or higher)."""
+    """Fetch one public share preset; unseal token ONLY for verified fresh AAL2 callers."""
     project = await get_project_or_404(session, caller, project_ref)
     await require_capability(session, caller, project.id, Capability.ADMIN)
+    can_unseal = await _caller_has_verified_fresh_aal2(session, caller)
 
     row = (
         await session.execute(
@@ -770,7 +834,12 @@ async def get_project_public_share(  # noqa: PLR0913
     if row is None:
         not_found()
 
-    return _serialize_admin_share(row, kek=kek, base_url=base_url)
+    return _serialize_admin_share(
+        row,
+        kek=kek if can_unseal else None,
+        base_url=base_url,
+        unseal=can_unseal,
+    )
 
 
 async def create_project_public_share(  # noqa: PLR0913
@@ -783,6 +852,7 @@ async def create_project_public_share(  # noqa: PLR0913
     base_url: str,
 ) -> PublicShareAdminResponse:
     """Create a new public share preset (WORKSPACE_ADMIN/SERVER_ADMIN + AAL2 required)."""
+    await require_aal2_freshness(session, caller)
     await _require_workspace_or_server_admin_in_session(session)
     project = await get_project_or_404(session, caller, project_ref)
 
@@ -902,6 +972,7 @@ async def update_project_public_share(  # noqa: C901, PLR0913
     base_url: str,
 ) -> PublicShareAdminResponse:
     """Update an active public share preset (WORKSPACE_ADMIN/SERVER_ADMIN + AAL2 required)."""
+    await require_aal2_freshness(session, caller)
     await _require_workspace_or_server_admin_in_session(session)
     project = await get_project_or_404(session, caller, project_ref)
 
@@ -1025,6 +1096,7 @@ async def rotate_project_public_share(  # noqa: PLR0913
     base_url: str,
 ) -> PublicShareAdminResponse:
     """Rotate token on an active public share (WORKSPACE_ADMIN/SERVER_ADMIN + AAL2 required)."""
+    await require_aal2_freshness(session, caller)
     await _require_workspace_or_server_admin_in_session(session)
     project = await get_project_or_404(session, caller, project_ref)
 
