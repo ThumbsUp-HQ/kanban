@@ -1,0 +1,64 @@
+{
+  "ticket": "KAN-802",
+  "security_id": "SEC-OPSIO-003",
+  "cwe": "CWE-22",
+  "contracts": {
+    "resolve_bundle_path": {
+      "valid_staged_bundle": {
+        "bundle_name": "jira-single",
+        "behavior": "resolves regular file or directory strictly inside resolve_imports_dir().resolve()"
+      },
+      "sibling_prefix_symlink_rejected": {
+        "bundle_name": "evil-sibling",
+        "target_example": "/var/lib/kanban/data/imports_secret",
+        "response_status": 422,
+        "response_body": {
+          "code": "PATH_TRAVERSAL_DETECTED"
+        }
+      },
+      "non_regular_fifo_rejected": {
+        "bundle_name": "fifo_bundle",
+        "response_status": 422,
+        "response_body": {
+          "code": "BUNDLE_INVALID"
+        }
+      }
+    },
+    "admin_imports_endpoints": {
+      "authorized_jira_github_linear_plane": {
+        "endpoints": [
+          "POST /api/v1/admin/imports/jira",
+          "POST /api/v1/admin/imports/github",
+          "POST /api/v1/admin/imports/linear",
+          "POST /api/v1/admin/imports/plane"
+        ],
+        "response_status": 200,
+        "response_schema": "ImportDiffReport"
+      },
+      "symlinked_bundle_candidate_rejected": {
+        "candidate_files": [
+          "issues.json",
+          "export.json",
+          "bundle.json",
+          "jira.json",
+          "github.json",
+          "linear.json"
+        ],
+        "symlink_target": "/var/lib/kanban/data/secrets/keyring.json",
+        "response_status": 422,
+        "response_body": {
+          "code": "PATH_TRAVERSAL_DETECTED"
+        }
+      },
+      "oversized_staged_file_rejected": {
+        "constant": "MAX_IMPORT_BUNDLE_FILE_BYTES",
+        "default_bytes": 52428800,
+        "exact_cap_status": 200,
+        "cap_plus_one_status": 413,
+        "response_body": {
+          "code": "PAYLOAD_TOO_LARGE"
+        }
+      }
+    }
+  }
+}
