@@ -32,7 +32,7 @@ import {
   ALLOWED_IMAGE_MIME_TYPES,
   convertHtmlToMarkdown,
 } from './clipboard/autoConvertPaste';
-import { pruneHiddenDom } from './clipboard/hiddenDomPruner';
+import { pruneHiddenDom, stripInvisibleUnicode } from './clipboard/hiddenDomPruner';
 import { SanitizedPastePill } from './clipboard/SanitizedPastePill';
 import { EmojiHint } from '../components/emoji/EmojiHint';
 import { useCachedAirGapMode } from '../app/useSystemStatus';
@@ -509,6 +509,9 @@ export function MarkdownEditor({
   };
 
   const handleRawPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>): void => {
+    if (readOnly) {
+      return;
+    }
     const clipboardData = e.clipboardData;
 
     // Check image/svg/pdf files first
@@ -562,6 +565,18 @@ export function MarkdownEditor({
       setSanitizedPill({ prunedHiddenNodes });
       setLiveAnnouncement('Converted HTML to Markdown');
       onAnnounceRef.current?.('Converted HTML to Markdown');
+      return;
+    }
+
+    // Plain-text paste: strip invisible Unicode / BiDi / control characters if present
+    const rawPlainText = clipboardData.getData('text/plain');
+    if (rawPlainText !== '') {
+      const sanitizedPlainText = stripInvisibleUnicode(rawPlainText);
+      if (sanitizedPlainText !== rawPlainText) {
+        e.preventDefault();
+        rawUndoTextRef.current = rawTextRef.current;
+        insertTextInRaw(sanitizedPlainText, '', '');
+      }
     }
   };
 

@@ -34,7 +34,64 @@ import {
   consumeBadgeContextMenuSuppression,
 } from './contextMenuMatrix';
 import { enqueueTelemetryEvent } from '../../features/achievements/telemetryClient';
+import { stripInvisibleUnicode } from '../clipboard/hiddenDomPruner';
 import './sparkle.css';
+
+export const MAX_SPARKLE_PREFIX_CHARS = 1500;
+export const MAX_SPARKLE_SUFFIX_CHARS = 500;
+export const MAX_SPARKLE_PREFIX_BYTES = 6000;
+export const MAX_SPARKLE_SUFFIX_BYTES = 2000;
+
+function trimDanglingSurrogate(text: string, keepTail: boolean): string {
+  if (text.length === 0) {
+    return text;
+  }
+  if (keepTail) {
+    const first = text.charCodeAt(0);
+    if (first >= 0xdc00 && first <= 0xdfff) {
+      return text.slice(1);
+    }
+  } else {
+    const last = text.charCodeAt(text.length - 1);
+    if (last >= 0xd800 && last <= 0xdbff) {
+      return text.slice(0, -1);
+    }
+  }
+  return text;
+}
+
+/**
+ * Sanitizes editor prefix/suffix context before sending to Sparkle LLM completion:
+ * strips invisible Unicode Tag/BiDi/control characters and enforces char + UTF-8 byte caps.
+ */
+export function sanitizeSparkleContext(
+  rawText: string,
+  maxChars: number,
+  maxBytes: number,
+  keepTail: boolean,
+): string {
+  const cleaned = stripInvisibleUnicode(rawText);
+  if (cleaned === '') {
+    return '';
+  }
+
+  let bounded = cleaned;
+  if (bounded.length > maxChars) {
+    bounded = keepTail ? bounded.slice(-maxChars) : bounded.slice(0, maxChars);
+  }
+  bounded = trimDanglingSurrogate(bounded, keepTail);
+
+  // Enforce UTF-8 byte cap while preserving valid character boundaries
+  const encoder = new TextEncoder();
+  while (bounded.length > 0 && encoder.encode(bounded).length > maxBytes) {
+    bounded = trimDanglingSurrogate(
+      keepTail ? bounded.slice(1) : bounded.slice(0, -1),
+      keepTail,
+    );
+  }
+
+  return bounded;
+}
 
 export interface SparklePluginState {
   machine: SparkleState;
@@ -484,8 +541,18 @@ export function createSparkleCompletionPlugin(
         if (!currentSel.empty) return;
         const pos = targetPos ?? currentSel.from;
         const doc = state.doc;
-        const prefix = doc.textBetween(0, pos, '\n', '\n');
-        const suffix = doc.textBetween(pos, doc.content.size, '\n', '\n');
+        const prefix = sanitizeSparkleContext(
+          doc.textBetween(0, pos, '\n', '\n'),
+          MAX_SPARKLE_PREFIX_CHARS,
+          MAX_SPARKLE_PREFIX_BYTES,
+          true,
+        );
+        const suffix = sanitizeSparkleContext(
+          doc.textBetween(pos, doc.content.size, '\n', '\n'),
+          MAX_SPARKLE_SUFFIX_CHARS,
+          MAX_SPARKLE_SUFFIX_BYTES,
+          false,
+        );
 
         abortPriorRequest();
         abortController = new AbortController();

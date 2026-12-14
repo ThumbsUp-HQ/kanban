@@ -1,0 +1,16 @@
+adb3303ef02fb828895b1012e54cdfb642c9e9910c0482ae19dd54b6147141fc  kanban/web/src/editor/clipboard/hiddenDomPruner.ts
+18167699692b5c5c3b1f83df2467e05ded4bdb5837fb492f30261f2931d90134  kanban/web/src/editor/clipboard/autoConvertPaste.ts
+ee9e4184c5d43086443a8b31f0143f6db712f99f3585b99f23214a6273e9c2eb  kanban/web/src/editor/sparkle/SparkleCompletionPlugin.ts
+46187c07c089a56108ef46f99e90060dc8da4c94c1d6ec0ee4e77b3383af6f6c  kanban/web/src/editor/MarkdownEditor.tsx
+cc2af0091b8241575f79e6f99792179c9f5076e272d43e2f1fd98e5814cff732  kanban/web/src/editor/clipboard/__tests__/SEC_WEBUI_004.test.tsx
+5d67a3f4a9102bd3543ccbebe9f8326166479a955d62e73950e04feacaeabdd7  docs/qa/KAN-767/api-specialist-review.md
+c84c75d04a0438e1c5629cb17de7b2a862255d0c813ed53daca9f84515facc55  docs/qa/KAN-767/build-check.txt
+5f39797a703f8f5558b218c0dd423d24353ba19849cf92afe7b75079e7061768  docs/qa/KAN-767/git-diff.patch
+25598d81aae5bfe03bf8eccb1d8006df0b1481936084247489a34da539bbafc0  docs/qa/KAN-767/message-to-reality-checker.md
+19426d2c6d8cb995b5c9b1d852e81522946a8773c15e758cf795f16d50bcc8d9  docs/qa/KAN-767/unit-test-results.txt
+6c64c1ad01102a171b941031146661a89a45a225a99630c11ba186c205c7b6de  docs/qa/KAN-767/screenshots/01-sec-webui-004-paste-desktop.png
+ff134a08cc577e0a7f50710469eb1461e8f36cdb2401fd4333fcf68aebd04368  docs/qa/KAN-767/screenshots/01-sec-webui-004-paste-mobile.png
+e0348fc2bcb834c12f8ae8f5021c887215ec456abdaa279baf3fa4adc8554d14  docs/qa/KAN-767/screenshots/01-sec-webui-004-paste-tablet.png
+dc6714532a0b0b96207f7eb500337f937bcb17066b62f144f5760641c26e8d78  docs/qa/KAN-767/screenshots/02-sec-webui-004-undo-desktop.png
+9347dbfbe5ae02a805b53bcfd69b259308c7b68a3db5f76df402b3f6914cd622  docs/qa/KAN-767/screenshots/02-sec-webui-004-undo-mobile.png
+ea5b48e9d5304b62525cffff5f02acfe691a5893d1a2c9ae1e1d215dabab92bc  docs/qa/KAN-767/screenshots/02-sec-webui-004-undo-tablet.png
