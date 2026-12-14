@@ -7,3 +7,5 @@ c68962cab376838033b7e952022f5699bbe33bf4fb99f8024e25efd16153cfb9  kanban/tests/c
 047da1dbf37f404895d3aaefbc05cbe9f1d90f12c27f276fb32acf755c89bac4  docs/qa/KAN-641/build-check.txt
 c581e9ea69d1b389e2e7687feaed97c622b15320239fa8eecaf1744581e2a013  docs/qa/KAN-641/message-to-reality-checker.md
 d0e70078a3f97cf7159f1bbf0f3c2d3c7b745e1e2cfcc8a663bef1ab651ae9f7  docs/qa/KAN-641/git-diff.patch
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-641/api-specialist-review.md
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-641/ui-specialist-review.md

@@ -5,3 +5,5 @@ a4b3d17fa96324808ec0b7889b02e7ad5f9fd83ef17f411688e370c013b40cfa  docs/qa/KAN-75
 6abadf1485537187ecbde4ea21a5735922ba249350302fcc5d69a61f7aab3de0  docs/qa/KAN-750/unit-test-results.txt
 f2365b08393c44c187bf3f0e801169824931376df125bea9ff984534e0defc2f  docs/qa/KAN-750/build-check.txt
 1c406a58771f34e9f24829dbd7b823d8d72fa473a5a0080126c4de5fa18c1af2  docs/qa/KAN-750/message-to-reality-checker.md
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-750/api-specialist-review.md
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-750/ui-specialist-review.md

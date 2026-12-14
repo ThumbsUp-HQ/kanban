@@ -6,3 +6,5 @@ f146ab687f37bae63a246f1e2c3b72be9f82e8fda820c268e602509dd392dca7  docker-compose
 31888651c4f6e2c8012c723643a2938c648c316bceb1b9f9ebc38548788700c5  docs/qa/KAN-785/build-check.txt
 39a1fac55e161fad12d7096d84b9ea52cdf8b18271e80ebc447b8976b83ea34e  docs/qa/KAN-785/message-to-reality-checker.md
 69dc4c80d91dd49804d796d87543d66c8a6f424f4e9f6cd78d3b3bd4dc077ed2  docs/qa/KAN-785/git-diff.patch
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-785/api-specialist-review.md
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-785/ui-specialist-review.md

@@ -21,3 +21,4 @@ fc20e45584fe5bfc4b592784e3cc6c19201c06983df0c0fe90d2063b346ab304  docs/qa/KAN-76
 320c51ae9940632969f58fa402c2776eba17d9f7b8f1e1498f9112c46cd3d090  docs/qa/KAN-768/screenshots/02-sec-webui-005-svg-mermaid-docs-desktop.png
 9b6ff949a8e62219e25d8408af5e9361577fa1122dfbc7ec57459a869d0cc448  docs/qa/KAN-768/screenshots/02-sec-webui-005-svg-mermaid-docs-tablet.png
 d36df8d633e473c2fd43e1364c91c9cd537303649cee459ddc556980263220c3  docs/qa/KAN-768/screenshots/02-sec-webui-005-svg-mermaid-docs-mobile.png
+f051c2488899f2ea7b7816c344e4c03e42919439ce73626f818c17e0804c1ee5  docs/qa/KAN-768/ui-specialist-review.md

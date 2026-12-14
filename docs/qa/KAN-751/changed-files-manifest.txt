@@ -7,6 +7,6 @@ d33efe7a650a1a27b05104046aa4ccfcc9ade10aca0e78ddc4b2e9adf4355394  kanban/tests/w
 f839813f7a83f34d477f484b010d5db3bd313852f61b170bf402602f91fec953  docs/qa/KAN-751/git-diff.patch
 a7cb7a979c5a3d03a821826d266747d324c849ac716847e00ca5bfe5b257a47b  docs/qa/KAN-751/unit-test-results.txt
 c4406c700a526a0eb74242e782075be85ce04cad38b408f4abcf3489c7e3bac0  docs/qa/KAN-751/build-check.txt
-f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-751/ui-specialist-review.md
-f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-751/api-specialist-review.md
+9475a9725d4c9a8f38bc9c2018ec9a323a62e401b382282518f6e8beed46ea3a  docs/qa/KAN-751/ui-specialist-review.md
+8491e33ca1ce213b356562cba7912d2b522f128f7847c6faa4a6ef7a586f9ae4  docs/qa/KAN-751/api-specialist-review.md
 6e5c1a502cda4b6b919fb5fc1750a927cc89e427942da923b33d55e604c90919  docs/qa/KAN-751/message-to-reality-checker.md
