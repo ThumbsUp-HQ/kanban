@@ -166,6 +166,17 @@
   cursor: pointer;
 }
 
+.kb-connect-oauth-scope-item--disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.kb-connect-oauth-scope-requires {
+  font-size: 0.7rem;
+  color: var(--callout-warning-fg, #d29922);
+  font-weight: 500;
+}
+
 .kb-connect-oauth-endpoints {
   background-color: var(--bg-surface-raised, var(--kb-color-bg-surface, #f8fafc));
   border: 1px solid var(--kb-color-border-subtle, #30363d);

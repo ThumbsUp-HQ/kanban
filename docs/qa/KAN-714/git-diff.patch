@@ -1514,3 +1514,977 @@ index f9540386..79c84273 100644
          caller_scopes=frozenset({"admin:write"}),
      )
      assert res_allowed.status_code == 200
+diff --git a/kanban/web/src/features/settings/ConnectOAuthAppModal.css b/kanban/web/src/features/settings/ConnectOAuthAppModal.css
+index f7216469..d3c4974e 100644
+--- a/kanban/web/src/features/settings/ConnectOAuthAppModal.css
++++ b/kanban/web/src/features/settings/ConnectOAuthAppModal.css
+@@ -166,6 +166,17 @@
+   cursor: pointer;
+ }
+ 
++.kb-connect-oauth-scope-item--disabled {
++  opacity: 0.65;
++  cursor: not-allowed;
++}
++
++.kb-connect-oauth-scope-requires {
++  font-size: 0.7rem;
++  color: var(--callout-warning-fg, #d29922);
++  font-weight: 500;
++}
++
+ .kb-connect-oauth-endpoints {
+   background-color: var(--bg-surface-raised, var(--kb-color-bg-surface, #f8fafc));
+   border: 1px solid var(--kb-color-border-subtle, #30363d);
+diff --git a/kanban/web/src/features/settings/ConnectOAuthAppModal.tsx b/kanban/web/src/features/settings/ConnectOAuthAppModal.tsx
+index 4b5fbcbe..2ea0b185 100644
+--- a/kanban/web/src/features/settings/ConnectOAuthAppModal.tsx
++++ b/kanban/web/src/features/settings/ConnectOAuthAppModal.tsx
+@@ -35,6 +35,12 @@ const SCOPES_BY_SURFACE: Record<SurfaceType, readonly string[]> = {
+   admin: ['admin:read', 'admin:write', 'admin:destructive'],
+ };
+ 
++const DEFAULT_SCOPES_BY_SURFACE: Record<SurfaceType, readonly string[]> = {
++  agent: ['agent:read', 'agent:write'],
++  docs: ['docs:read', 'docs:write'],
++  admin: ['admin:read', 'admin:write'],
++};
++
+ export function ConnectOAuthAppModal({
+   user,
+   workspaceSlug = 'kanban',
+@@ -47,6 +53,9 @@ export function ConnectOAuthAppModal({
+     user?.is_workspace_admin === true ||
+     user?.workspace_role === 'WORKSPACE_ADMIN' ||
+     user?.workspace_role === 'SERVER_ADMIN';
++  const isExplicitNonServerAdmin =
++    user?.is_server_admin === false ||
++    (user?.is_server_admin !== true && user?.workspace_role === 'WORKSPACE_ADMIN');
+ 
+   const [targetScope, setTargetScope] = useState<'workspace' | 'project' | 'server'>(() => {
+     if (scopeTier === 'server') return 'server';
+@@ -119,7 +128,7 @@ export function ConnectOAuthAppModal({
+ 
+   const handleSurfaceChange = (newSurface: SurfaceType): void => {
+     setSurface(newSurface);
+-    setSelectedScopes([...SCOPES_BY_SURFACE[newSurface]]);
++    setSelectedScopes([...DEFAULT_SCOPES_BY_SURFACE[newSurface]]);
+   };
+ 
+   const toggleScope = (scope: string): void => {
+@@ -357,19 +366,37 @@ ${resourceUrl}
+           <div className="kb-connect-oauth-field">
+             <span className="kb-connect-oauth-label">Required Scopes</span>
+             <div className="kb-connect-oauth-scopes" data-testid="scope-picker">
+-              {SCOPES_BY_SURFACE[surface].map((scope) => (
+-                <label key={scope} className="kb-connect-oauth-scope-item">
+-                  <input
+-                    type="checkbox"
+-                    checked={selectedScopes.includes(scope)}
+-                    onChange={() => {
+-                      toggleScope(scope);
+-                    }}
+-                    data-testid={`scope-check-${scope}`}
+-                  />
+-                  <code>{scope}</code>
+-                </label>
+-              ))}
++              {SCOPES_BY_SURFACE[surface].map((scope) => {
++                const isDestructiveDisabled =
++                  scope === 'admin:destructive' && isExplicitNonServerAdmin;
++                return (
++                  <label
++                    key={scope}
++                    className={`kb-connect-oauth-scope-item${isDestructiveDisabled ? ' kb-connect-oauth-scope-item--disabled' : ''}`}
++                  >
++                    <input
++                      type="checkbox"
++                      checked={selectedScopes.includes(scope)}
++                      disabled={isDestructiveDisabled}
++                      onChange={() => {
++                        if (!isDestructiveDisabled) {
++                          toggleScope(scope);
++                        }
++                      }}
++                      data-testid={`scope-check-${scope}`}
++                    />
++                    <code>{scope}</code>
++                    {isDestructiveDisabled && (
++                      <span
++                        className="kb-connect-oauth-scope-requires"
++                        data-testid="oauth-admin-destructive-hint"
++                      >
++                        Requires SERVER_ADMIN
++                      </span>
++                    )}
++                  </label>
++                );
++              })}
+             </div>
+             <span className="kb-connect-oauth-scope-hint" data-testid="scope-hint">
+               Selected scopes: {selectedScopes.join(', ') || 'None'}
+diff --git a/kanban/web/src/features/settings/McpAccessStudio.css b/kanban/web/src/features/settings/McpAccessStudio.css
+index 7f1551eb..5d400afa 100644
+--- a/kanban/web/src/features/settings/McpAccessStudio.css
++++ b/kanban/web/src/features/settings/McpAccessStudio.css
+@@ -960,5 +960,31 @@
+   padding: 2px 6px;
+ }
+ 
++.kb-mcp-admin-scopes-grid {
++  max-height: none;
++}
++
++.kb-mcp-tool-checkbox-label--disabled {
++  opacity: 0.65;
++  cursor: not-allowed;
++}
++
++.kb-mcp-scope-required-badge {
++  font-size: 0.7rem;
++  color: var(--fg-secondary, #8b949e);
++}
++
++.kb-mcp-scope-requires-hint {
++  font-size: 0.7rem;
++  color: var(--callout-warning-fg, #d29922);
++  font-weight: 500;
++}
++
++.kb-mcp-form-hint {
++  font-size: 0.75rem;
++  color: var(--fg-secondary, #8b949e);
++  line-height: 1.4;
++}
++
+ 
+ 
+diff --git a/kanban/web/src/features/settings/McpAccessStudio.tsx b/kanban/web/src/features/settings/McpAccessStudio.tsx
+index 00238a07..cf0108e9 100644
+--- a/kanban/web/src/features/settings/McpAccessStudio.tsx
++++ b/kanban/web/src/features/settings/McpAccessStudio.tsx
+@@ -66,12 +66,17 @@ export const SURFACE_TOOLS: Record<'agent' | 'docs' | 'admin', readonly string[]
+     'link_knowledge',
+   ],
+   admin: [
++    'configure_workspace',
++    'manage_auth_cards',
+     'manage_principals_and_groups',
+     'manage_access_policies',
+-    'audit_links',
++    'architect_project',
++    'manage_cycles_and_modules',
++    'manage_custom_fields_and_scripts',
++    'manage_workflow_interceptors',
++    'manage_ai_and_agent_runners',
+     'override_ticket_provenance',
+     'audit_and_purge_object_links',
+-    'manage_ai_and_agent_runners',
+     'destructive_lifecycle',
+   ],
+ };
+@@ -90,12 +95,17 @@ export const WRITE_MCP_TOOLS = new Set([
+   'manage_stickies',
+   'promote_sticky_to_doc',
+   'link_knowledge',
++  'configure_workspace',
++  'manage_auth_cards',
+   'manage_principals_and_groups',
+   'manage_access_policies',
+-  'audit_links',
++  'architect_project',
++  'manage_cycles_and_modules',
++  'manage_custom_fields_and_scripts',
++  'manage_workflow_interceptors',
++  'manage_ai_and_agent_runners',
+   'override_ticket_provenance',
+   'audit_and_purge_object_links',
+-  'manage_ai_and_agent_runners',
+   'destructive_lifecycle',
+ ]);
+ 
+@@ -169,6 +179,19 @@ export function validateCidrInput(rawInput: string): { valid: boolean; cidrs: st
+   return { valid: true, cidrs: parts };
+ }
+ 
++const ADMIN_CAPABILITY_READ_ONLY = 65; // VIEW (1) | ADMIN (64)
++const ADMIN_CAPABILITY_WRITE = 127; // VIEW..SHARE (63) | ADMIN (64)
++const ADMIN_CAPABILITY_DESTRUCTIVE = 255; // ALL (ADMIN | DELETE)
++const DEFAULT_ADMIN_SCOPES: readonly string[] = ['admin:read', 'admin:write'];
++const ADMIN_SCOPE_OPTIONS: readonly {
++  scope: 'admin:read' | 'admin:write' | 'admin:destructive';
++  label: string;
++}[] = [
++  { scope: 'admin:read', label: 'admin:read' },
++  { scope: 'admin:write', label: 'admin:write' },
++  { scope: 'admin:destructive', label: 'admin:destructive' },
++];
++
+ export function getCapabilityPresetName(mask: number): string {
+   switch (mask) {
+     case 1:
+@@ -177,6 +200,10 @@ export function getCapabilityPresetName(mask: number): string {
+       return 'View + Comment';
+     case 31:
+       return 'Standard Developer Agent';
++    case 65:
++      return 'Read-Only Admin';
++    case 127:
++      return 'Standard Admin';
+     case 255:
+       return 'Full Project Agent';
+     default:
+@@ -442,6 +469,7 @@ export function McpAccessStudio({
+   const [confirmUnlimited, setConfirmUnlimited] = useState<boolean>(false);
+   const [disabledTools, setDisabledTools] = useState<string[]>([]);
+   const [capabilityMask, setCapabilityMask] = useState<number>(31);
++  const [adminScopes, setAdminScopes] = useState<string[]>([...DEFAULT_ADMIN_SCOPES]);
+   const [allowedCidrsInput, setAllowedCidrsInput] = useState<string>('');
+   const [cidrError, setCidrError] = useState<string | null>(null);
+   const [studioError, setStudioError] = useState<string | null>(null);
+@@ -563,16 +591,60 @@ export function McpAccessStudio({
+       initialTier = 'workspace';
+       initialOwner = 'personal_user';
+     }
++    setNewKeySurface('agent');
+     setNewKeyOwnerKind(initialOwner);
+     setNewKeyScopeTier(initialTier);
+     setNewKeyProject(effectiveProjectKey);
+     setCapabilityMask(31);
++    setAdminScopes([...DEFAULT_ADMIN_SCOPES]);
++    setDisabledTools([]);
+     if (maxKeyTtlDays && maxKeyTtlDays > 0 && newKeyExpiry > maxKeyTtlDays) {
+       setNewKeyExpiry(maxKeyTtlDays);
+     }
+     setShowMintModal(true);
+   };
+ 
++  const handleMintSurfaceChange = (nextSurface: 'agent' | 'docs' | 'admin'): void => {
++    setNewKeySurface(nextSurface);
++    setDisabledTools([]);
++    setAdminScopes([...DEFAULT_ADMIN_SCOPES]);
++    if (nextSurface === 'admin') {
++      setCapabilityMask(ADMIN_CAPABILITY_WRITE);
++    } else {
++      setCapabilityMask(31);
++    }
++  };
++
++  const handleAdminScopeToggle = (
++    scope: 'admin:read' | 'admin:write' | 'admin:destructive',
++    checked: boolean,
++  ): void => {
++    if (scope === 'admin:read') {
++      return;
++    }
++    if (scope === 'admin:write') {
++      if (checked) {
++        setAdminScopes(['admin:read', 'admin:write']);
++        setCapabilityMask((prev) => (prev | ADMIN_CAPABILITY_WRITE) & ~128);
++      } else {
++        setAdminScopes(['admin:read']);
++        setCapabilityMask(ADMIN_CAPABILITY_READ_ONLY);
++      }
++      return;
++    }
++    if (isServerAdmin) {
++      if (checked) {
++        setAdminScopes(['admin:read', 'admin:write', 'admin:destructive']);
++        setCapabilityMask((prev) =>
++          prev === ADMIN_CAPABILITY_READ_ONLY ? ADMIN_CAPABILITY_DESTRUCTIVE : prev | 64 | 128,
++        );
++      } else {
++        setAdminScopes(['admin:read', 'admin:write']);
++        setCapabilityMask((prev) => (prev | 64) & ~128);
++      }
++    }
++  };
++
+   const handleMintSubmit = async (e: React.SyntheticEvent): Promise<void> => {
+     e.preventDefault();
+     if (!newKeyLabel.trim()) {
+@@ -604,13 +676,19 @@ export function McpAccessStudio({
+ 
+       const targetProject = newKeyProject.trim() || effectiveProjectKey;
+ 
++      const resolvedScopes =
++        newKeySurface === 'admin'
++          ? isServerAdmin
++            ? adminScopes
++            : adminScopes.filter((s) => s !== 'admin:destructive')
++          : capabilityMask === 1
++            ? [`${newKeySurface}:read`]
++            : [`${newKeySurface}:read`, `${newKeySurface}:write`];
++
+       const payload: MintMcpKeyRequest = {
+         label: newKeyLabel.trim(),
+         surface: newKeySurface,
+-        scopes:
+-          capabilityMask === 1
+-            ? [`${newKeySurface}:read`]
+-            : [`${newKeySurface}:read`, `${newKeySurface}:write`],
++        scopes: resolvedScopes,
+         scope_tier: resolvedScopeTier,
+         owner_kind: newKeyOwnerKind,
+         capability_mask: capabilityMask,
+@@ -642,6 +720,7 @@ export function McpAccessStudio({
+       setDisabledTools([]);
+       setNewKeyExpiry(60);
+       setCapabilityMask(31);
++      setAdminScopes([...DEFAULT_ADMIN_SCOPES]);
+       setAllowedCidrsInput('');
+       setCidrError(null);
+       setMintError(null);
+@@ -1439,8 +1518,7 @@ export function McpAccessStudio({
+                   data-testid="mint-surface-select"
+                   value={newKeySurface}
+                   onChange={(e) => {
+-                    setNewKeySurface(e.target.value as 'agent' | 'docs' | 'admin');
+-                    setDisabledTools([]);
++                    handleMintSurfaceChange(e.target.value as 'agent' | 'docs' | 'admin');
+                   }}
+                 >
+                   <option value="agent">/mcp/agent (Standard Tools)</option>
+@@ -1451,6 +1529,64 @@ export function McpAccessStudio({
+                 </select>
+               </div>
+ 
++              {newKeySurface === 'admin' && (
++                <div className="kb-mcp-form-row" data-testid="mint-admin-scopes-row">
++                  <div className="kb-mcp-form-label-row">
++                    <span className="kb-mcp-form-label">Admin Scopes:</span>
++                  </div>
++                  <div
++                    className="kb-mcp-tools-grid kb-mcp-admin-scopes-grid"
++                    data-testid="mint-admin-scopes-grid"
++                  >
++                    {ADMIN_SCOPE_OPTIONS.map(({ scope, label }) => {
++                      const isReadRequired = scope === 'admin:read';
++                      const isDestructiveBlocked =
++                        scope === 'admin:destructive' && !isServerAdmin;
++                      const isChecked =
++                        adminScopes.includes(scope) && !isDestructiveBlocked;
++                      return (
++                        <label
++                          key={scope}
++                          className={`kb-mcp-tool-checkbox-label${isDestructiveBlocked ? ' kb-mcp-tool-checkbox-label--disabled' : ''}`}
++                          htmlFor={`mint-admin-scope-${scope}`}
++                        >
++                          <input
++                            id={`mint-admin-scope-${scope}`}
++                            type="checkbox"
++                            data-testid={`mint-admin-scope-${scope}`}
++                            checked={isChecked}
++                            disabled={isDestructiveBlocked}
++                            onChange={(e) => {
++                              handleAdminScopeToggle(scope, e.target.checked);
++                            }}
++                          />
++                          <code>{label}</code>
++                          {isReadRequired && (
++                            <span className="kb-mcp-scope-required-badge">(required)</span>
++                          )}
++                          {isDestructiveBlocked && (
++                            <span
++                              className="kb-mcp-scope-requires-hint"
++                              data-testid="mint-admin-destructive-hint"
++                            >
++                              Requires SERVER_ADMIN + AAL2
++                            </span>
++                          )}
++                        </label>
++                      );
++                    })}
++                  </div>
++                  {!isServerAdmin && (
++                    <span
++                      className="kb-mcp-form-hint"
++                      data-testid="mint-admin-scope-policy-hint"
++                    >
++                      Requires SERVER_ADMIN + AAL2 for admin:destructive keys.
++                    </span>
++                  )}
++                </div>
++              )}
++
+               <div className="kb-mcp-form-row">
+                 <div className="kb-mcp-form-label-row">
+                   <label htmlFor="mint-expiry-select" className="kb-mcp-form-label">
+@@ -1535,7 +1671,9 @@ export function McpAccessStudio({
+                 activeOverridesCount={
+                   (allowedCidrsInput.trim() ? 1 : 0) +
+                   (disabledTools.length > 0 ? 1 : 0) +
+-                  (capabilityMask !== 31 ? 1 : 0)
++                  (capabilityMask !== (newKeySurface === 'admin' ? ADMIN_CAPABILITY_WRITE : 31)
++                    ? 1
++                    : 0)
+                 }
+               >
+                 <div className="kb-mcp-form-row">
+@@ -1546,35 +1684,82 @@ export function McpAccessStudio({
+                     <FieldHelpHint
+                       title="Capability Ceiling"
+                       summary="Maximum permission ceiling bitmask allocated to the client."
+-                      defaultValue="31 (Standard Developer Agent)"
++                      defaultValue={
++                        newKeySurface === 'admin'
++                          ? '127 (Standard Admin)'
++                          : '31 (Standard Developer Agent)'
++                      }
+                       docHref="/docs/three-surface-mcp-server-architecture#scope-tiers"
+                       testId="mcp-capability-ceiling-help"
+                     />
+                   </div>
+-                  <select
+-                    id="capability-preset-select"
+-                    className="kb-mcp-form-select"
+-                    data-testid="capability-preset-select"
+-                    value={
+-                      [1, 3, 31, 255].includes(capabilityMask)
+-                        ? String(capabilityMask)
+-                        : 'custom'
+-                    }
+-                    onChange={(e) => {
+-                      const val = e.target.value;
+-                      if (val !== 'custom') {
+-                        setCapabilityMask(Number(val));
++                  {newKeySurface === 'admin' ? (
++                    <select
++                      id="capability-preset-select"
++                      className="kb-mcp-form-select"
++                      data-testid="capability-preset-select"
++                      value={
++                        [
++                          ADMIN_CAPABILITY_READ_ONLY,
++                          ADMIN_CAPABILITY_WRITE,
++                          ...(isServerAdmin ? [ADMIN_CAPABILITY_DESTRUCTIVE] : []),
++                        ].includes(capabilityMask)
++                          ? String(capabilityMask)
++                          : 'custom'
+                       }
+-                    }}
+-                  >
+-                    <option value="1">Read-Only Agent (1)</option>
+-                    <option value="3">View + Comment (3)</option>
+-                    <option value="31">Standard Developer Agent (31)</option>
+-                    <option value="255">Full Project Agent (255)</option>
+-                    {![1, 3, 31, 255].includes(capabilityMask) && (
+-                      <option value="custom">Custom ({capabilityMask})</option>
+-                    )}
+-                  </select>
++                      onChange={(e) => {
++                        const val = e.target.value;
++                        if (val === 'custom') return;
++                        const numericMask = Number(val);
++                        setCapabilityMask(numericMask);
++                        if (numericMask === ADMIN_CAPABILITY_READ_ONLY) {
++                          setAdminScopes(['admin:read']);
++                        } else if (numericMask === ADMIN_CAPABILITY_DESTRUCTIVE && isServerAdmin) {
++                          setAdminScopes(['admin:read', 'admin:write', 'admin:destructive']);
++                        } else {
++                          setAdminScopes(['admin:read', 'admin:write']);
++                        }
++                      }}
++                    >
++                      <option value="65">Read-Only Admin (65)</option>
++                      <option value="127">Standard Admin (Read + Write) (127)</option>
++                      {isServerAdmin && (
++                        <option value="255">Full Admin + Destructive (255)</option>
++                      )}
++                      {![
++                        ADMIN_CAPABILITY_READ_ONLY,
++                        ADMIN_CAPABILITY_WRITE,
++                        ...(isServerAdmin ? [ADMIN_CAPABILITY_DESTRUCTIVE] : []),
++                      ].includes(capabilityMask) && (
++                        <option value="custom">Custom ({capabilityMask})</option>
++                      )}
++                    </select>
++                  ) : (
++                    <select
++                      id="capability-preset-select"
++                      className="kb-mcp-form-select"
++                      data-testid="capability-preset-select"
++                      value={
++                        [1, 3, 31, 255].includes(capabilityMask)
++                          ? String(capabilityMask)
++                          : 'custom'
++                      }
++                      onChange={(e) => {
++                        const val = e.target.value;
++                        if (val !== 'custom') {
++                          setCapabilityMask(Number(val));
++                        }
++                      }}
++                    >
++                      <option value="1">Read-Only Agent (1)</option>
++                      <option value="3">View + Comment (3)</option>
++                      <option value="31">Standard Developer Agent (31)</option>
++                      <option value="255">Full Project Agent (255)</option>
++                      {![1, 3, 31, 255].includes(capabilityMask) && (
++                        <option value="custom">Custom ({capabilityMask})</option>
++                      )}
++                    </select>
++                  )}
+                   <span className="kb-mcp-form-hint">
+                     Sets the maximum permission ceiling. Keys narrow permissions downward without escalating privileges.
+                   </span>
+@@ -1587,19 +1772,34 @@ export function McpAccessStudio({
+                   <div className="kb-mcp-tools-grid" data-testid="capability-bits-grid">
+                     {CAPABILITY_BITS.map(({ bit, name }) => {
+                       const isChecked = (capabilityMask & bit) === bit;
++                      const isBitDisabled =
++                        newKeySurface === 'admin' && bit === 128 && !isServerAdmin;
+                       return (
+-                        <label key={bit} className="kb-mcp-tool-checkbox-label" htmlFor={`cap-bit-${String(bit)}`}>
++                        <label
++                          key={bit}
++                          className={`kb-mcp-tool-checkbox-label${isBitDisabled ? ' kb-mcp-tool-checkbox-label--disabled' : ''}`}
++                          htmlFor={`cap-bit-${String(bit)}`}
++                        >
+                           <input
+                             id={`cap-bit-${String(bit)}`}
+                             type="checkbox"
+                             aria-label={`Capability bit ${name} (${String(bit)})`}
+                             data-testid={`cap-bit-${String(bit)}`}
+                             checked={isChecked}
++                            disabled={isBitDisabled}
+                             onChange={(e) => {
+                               if (e.target.checked) {
+                                 setCapabilityMask((prev) => prev | bit);
++                                if (newKeySurface === 'admin' && bit === 128 && isServerAdmin) {
++                                  setAdminScopes(['admin:read', 'admin:write', 'admin:destructive']);
++                                }
+                               } else {
+                                 setCapabilityMask((prev) => prev & ~bit);
++                                if (newKeySurface === 'admin' && bit === 128) {
++                                  setAdminScopes((prev) =>
++                                    prev.filter((s) => s !== 'admin:destructive'),
++                                  );
++                                }
+                               }
+                             }}
+                           />
+@@ -1720,6 +1920,8 @@ export function McpAccessStudio({
+                     setConfirmUnlimited(false);
+                     setDisabledTools([]);
+                     setCapabilityMask(31);
++                    setNewKeySurface('agent');
++                    setAdminScopes([...DEFAULT_ADMIN_SCOPES]);
+                     setAllowedCidrsInput('');
+                     setCidrError(null);
+                   }}
+diff --git a/kanban/web/src/features/settings/__tests__/ConnectOAuthAppModal.test.tsx b/kanban/web/src/features/settings/__tests__/ConnectOAuthAppModal.test.tsx
+index f81f7e1f..2576d1db 100644
+--- a/kanban/web/src/features/settings/__tests__/ConnectOAuthAppModal.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/ConnectOAuthAppModal.test.tsx
+@@ -1064,4 +1064,96 @@ describe('ConnectOAuthAppModal (KAN-28)', () => {
+       expect(onClose).toHaveBeenCalledTimes(1);
+     });
+   });
++
++  describe('Admin Surface Least-Privilege Scope Defaults (KAN-714)', () => {
++    it('defaults admin surface scopes to admin:read + admin:write with admin:destructive opt-in for SERVER_ADMIN', async () => {
++      render(
++        <MemoryRouter>
++          <ConnectOAuthAppModal
++            user={{ is_server_admin: true }}
++            workspaceSlug="admin-ws"
++            projectKey="ADM"
++            onClose={vi.fn()}
++          />
++        </MemoryRouter>,
++      );
++
++      await act(async () => {
++        await Promise.resolve();
++      });
++
++      fireEvent.change(screen.getByTestId('surface-select'), { target: { value: 'admin' } });
++
++      const readCb = screen.getByTestId<HTMLInputElement>('scope-check-admin:read');
++      const writeCb = screen.getByTestId<HTMLInputElement>('scope-check-admin:write');
++      const destructiveCb = screen.getByTestId<HTMLInputElement>('scope-check-admin:destructive');
++
++      expect(readCb.checked).toBe(true);
++      expect(writeCb.checked).toBe(true);
++      expect(destructiveCb.checked).toBe(false);
++      expect(destructiveCb.disabled).toBe(false);
++      expect(screen.queryByTestId('oauth-admin-destructive-hint')).toBeNull();
++      expect(screen.getByTestId('scope-hint').textContent).toBe(
++        'Selected scopes: admin:read, admin:write',
++      );
++
++      // Opt in to admin:destructive
++      fireEvent.click(destructiveCb);
++      expect(destructiveCb.checked).toBe(true);
++      expect(screen.getByTestId('scope-hint').textContent).toBe(
++        'Selected scopes: admin:read, admin:write, admin:destructive',
++      );
++    });
++
++    it('disables scope-check-admin:destructive with Requires SERVER_ADMIN hint for explicit non-server admin', async () => {
++      render(
++        <MemoryRouter>
++          <ConnectOAuthAppModal
++            user={{ is_server_admin: false, is_workspace_admin: true }}
++            workspaceSlug="ws-adm"
++            onClose={vi.fn()}
++          />
++        </MemoryRouter>,
++      );
++
++      await act(async () => {
++        await Promise.resolve();
++      });
++
++      fireEvent.change(screen.getByTestId('surface-select'), { target: { value: 'admin' } });
++
++      const destructiveCb = screen.getByTestId<HTMLInputElement>('scope-check-admin:destructive');
++      expect(destructiveCb.checked).toBe(false);
++      expect(destructiveCb.disabled).toBe(true);
++      expect(screen.getByTestId('oauth-admin-destructive-hint').textContent).toContain(
++        'Requires SERVER_ADMIN',
++      );
++      expect(screen.getByTestId('scope-hint').textContent).toBe(
++        'Selected scopes: admin:read, admin:write',
++      );
++    });
++
++    it('keeps scope-check-admin:destructive enabled when is_server_admin is omitted on is_workspace_admin fixture', async () => {
++      render(
++        <MemoryRouter>
++          <ConnectOAuthAppModal
++            user={{ is_workspace_admin: true }}
++            workspaceSlug="ws-omitted"
++            onClose={vi.fn()}
++          />
++        </MemoryRouter>,
++      );
++
++      await act(async () => {
++        await Promise.resolve();
++      });
++
++      fireEvent.change(screen.getByTestId('surface-select'), { target: { value: 'admin' } });
++
++      const destructiveCb = screen.getByTestId<HTMLInputElement>('scope-check-admin:destructive');
++      expect(destructiveCb.checked).toBe(false);
++      expect(destructiveCb.disabled).toBe(false);
++      expect(screen.queryByTestId('oauth-admin-destructive-hint')).toBeNull();
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/settings/__tests__/McpAccessStudio.test.tsx b/kanban/web/src/features/settings/__tests__/McpAccessStudio.test.tsx
+index 21fe1b92..b23f5203 100644
+--- a/kanban/web/src/features/settings/__tests__/McpAccessStudio.test.tsx
++++ b/kanban/web/src/features/settings/__tests__/McpAccessStudio.test.tsx
+@@ -10,6 +10,8 @@ import { MemoryRouter, Routes, Route } from 'react-router';
+ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+ import {
+   McpAccessStudio,
++  SURFACE_TOOLS,
++  WRITE_MCP_TOOLS,
+   validateCidrInput,
+   getCapabilityPresetName,
+   formatMintKeySummary,
+@@ -2851,4 +2853,300 @@ describe('McpAccessStudio & McpConfigSnippetModal (KB-P4-16)', () => {
+       expect(children[1]?.getAttribute('data-testid')).toBe('mcp-studio-doc-link');
+     });
+   });
++
++  describe('KAN-714 (SEC-MCP-009) Admin Surface Scope & Capability Mask Alignment', () => {
++    it('exports canonical 12-tool SURFACE_TOOLS.admin catalog without stale audit_links', () => {
++      const expectedAdminTools = [
++        'configure_workspace',
++        'manage_auth_cards',
++        'manage_principals_and_groups',
++        'manage_access_policies',
++        'architect_project',
++        'manage_cycles_and_modules',
++        'manage_custom_fields_and_scripts',
++        'manage_workflow_interceptors',
++        'manage_ai_and_agent_runners',
++        'override_ticket_provenance',
++        'audit_and_purge_object_links',
++        'destructive_lifecycle',
++      ];
++
++      expect(SURFACE_TOOLS.admin).toEqual(expectedAdminTools);
++      expect(SURFACE_TOOLS.admin).toHaveLength(12);
++      expect(SURFACE_TOOLS.admin).not.toContain('audit_links');
++      expect(WRITE_MCP_TOOLS.has('audit_links')).toBe(false);
++      for (const toolName of expectedAdminTools) {
++        expect(WRITE_MCP_TOOLS.has(toolName)).toBe(true);
++      }
++    });
++
++    it('renders explicit /mcp/admin scope checkboxes, syncs capabilityMask, and supports admin:destructive opt-in for SERVER_ADMIN', async () => {
++      vi.spyOn(settingsApi, 'fetchUnifiedMcpKeys').mockResolvedValue([]);
++      vi.spyOn(settingsApi, 'fetchConnectedApps').mockResolvedValue([]);
++      const mintSpy = vi.spyOn(settingsApi, 'mintUnifiedMcpKey').mockResolvedValue({
++        id: 'key-admin-1',
++        label: 'Server Admin Key',
++        display_hint: 'adm1',
++        surface: 'admin',
++        scope_tier: 'global',
++        scopes: ['admin:read', 'admin:write'],
++        allowed_projects: null,
++        capability_mask: 127,
++        created_at: new Date().toISOString(),
++        expires_at: new Date().toISOString(),
++        last_used_at: null,
++        revoked_at: null,
++        raw_key: 'kb_adm_mock_token',
++      });
++
++      render(
++        <MemoryRouter initialEntries={['/settings/mcp']}>
++          <McpAccessStudio user={{ is_server_admin: true, is_workspace_admin: true }} />
++        </MemoryRouter>,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByText(/No active MCP keys configured/i)).toBeDefined();
++      });
++
++      // Open modal -> defaults to agent, mask 31, no admin checkboxes
++      fireEvent.click(screen.getByTestId('mint-key-button'));
++      expect(screen.queryByTestId('mint-admin-scopes-row')).toBeNull();
++
++      // Switch to admin surface
++      const surfaceSelect = screen.getByTestId<HTMLSelectElement>('mint-surface-select');
++      fireEvent.change(surfaceSelect, { target: { value: 'admin' } });
++
++      // Explicit /mcp/admin scope checkboxes rendered with least-privilege defaults
++      const readCb = screen.getByTestId<HTMLInputElement>('mint-admin-scope-admin:read');
++      const writeCb = screen.getByTestId<HTMLInputElement>('mint-admin-scope-admin:write');
++      const destructiveCb = screen.getByTestId<HTMLInputElement>('mint-admin-scope-admin:destructive');
++      expect(readCb.checked).toBe(true);
++      expect(writeCb.checked).toBe(true);
++      expect(destructiveCb.checked).toBe(false);
++      expect(destructiveCb.disabled).toBe(false);
++
++      // Summary reflects capabilityMask=127 (Capability.ADMIN set, DELETE cleared)
++      expect(getCapabilityPresetName(65)).toBe('Read-Only Admin');
++      expect(getCapabilityPresetName(127)).toBe('Standard Admin');
++      expect(screen.getByTestId('mint-key-summary').textContent).toContain('(Standard Admin)');
++
++      // Attempt to uncheck admin:read keeps admin:read required
++      fireEvent.click(readCb);
++      expect(readCb.checked).toBe(true);
++
++      // Uncheck admin:write -> switches to read-only admin (65, VIEW | ADMIN)
++      fireEvent.click(writeCb);
++      expect(writeCb.checked).toBe(false);
++      expect(screen.getByTestId('mint-key-summary').textContent).toContain('(Read-Only Admin)');
++
++      // Re-check admin:write -> switches back to standard admin (127)
++      fireEvent.click(writeCb);
++      expect(writeCb.checked).toBe(true);
++      expect(screen.getByTestId('mint-key-summary').textContent).toContain('(Standard Admin)');
++
++      // Uncheck admin:write again, then check admin:destructive from read-only state -> enables both + mask 255
++      fireEvent.click(writeCb);
++      expect(screen.getByTestId('mint-key-summary').textContent).toContain('(Read-Only Admin)');
++      fireEvent.click(destructiveCb);
++      expect(readCb.checked).toBe(true);
++      expect(writeCb.checked).toBe(true);
++      expect(destructiveCb.checked).toBe(true);
++      expect(screen.getByTestId('mint-key-summary').textContent).toContain('(Full Project Agent)');
++
++      // Uncheck admin:destructive -> clears Capability.DELETE (127)
++      fireEvent.click(destructiveCb);
++      expect(destructiveCb.checked).toBe(false);
++      expect(screen.getByTestId('mint-key-summary').textContent).toContain('(Standard Admin)');
++
++      // Re-check admin:destructive and submit default/destructive payload
++      fireEvent.click(destructiveCb);
++      fireEvent.change(screen.getByTestId('mint-label-input'), {
++        target: { value: 'Server Admin Destructive Key' },
++      });
++      fireEvent.click(screen.getByTestId('mint-submit-btn'));
++
++      await waitFor(() => {
++        expect(mintSpy).toHaveBeenCalledWith(
++          expect.objectContaining({
++            label: 'Server Admin Destructive Key',
++            surface: 'admin',
++            scopes: ['admin:read', 'admin:write', 'admin:destructive'],
++            capability_mask: 255,
++          }),
++        );
++      });
++
++      // Close snippet modal and re-open mint modal -> resets to agent + mask 31
++      fireEvent.click(screen.getByTestId('modal-close-button'));
++      fireEvent.click(screen.getByTestId('mint-key-button'));
++      expect(screen.getByTestId<HTMLSelectElement>('mint-surface-select').value).toBe('agent');
++      expect(screen.queryByTestId('mint-admin-scopes-row')).toBeNull();
++      expect(screen.getByTestId('mint-key-summary').textContent).toContain('(Standard Developer Agent)');
++    });
++
++    it('synchronizes admin presets, granular bits, canonical 12 tool checkboxes, and surface switch-back reset', async () => {
++      vi.spyOn(settingsApi, 'fetchUnifiedMcpKeys').mockResolvedValue([]);
++      vi.spyOn(settingsApi, 'fetchConnectedApps').mockResolvedValue([]);
++      const mintSpy = vi.spyOn(settingsApi, 'mintUnifiedMcpKey').mockResolvedValue({
++        id: 'key-admin-ro',
++        label: 'Admin Read Key',
++        display_hint: 'aro1',
++        surface: 'admin',
++        scope_tier: 'workspace',
++        scopes: ['admin:read'],
++        allowed_projects: null,
++        capability_mask: 65,
++        created_at: new Date().toISOString(),
++        expires_at: new Date().toISOString(),
++        last_used_at: null,
++        revoked_at: null,
++        raw_key: 'kb_adm_ro_token',
++      });
++
++      render(
++        <MemoryRouter initialEntries={['/settings/mcp']}>
++          <McpAccessStudio user={{ is_server_admin: true, is_workspace_admin: true }} />
++        </MemoryRouter>,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByText(/No active MCP keys configured/i)).toBeDefined();
++      });
++
++      fireEvent.click(screen.getByTestId('mint-key-button'));
++      fireEvent.change(screen.getByTestId('mint-surface-select'), { target: { value: 'admin' } });
++      fireEvent.click(screen.getByTestId('advanced-capability-restrictions-toggle'));
++
++      // Verify all 12 canonical admin tool checkboxes rendered and audit_links absent
++      expect(screen.queryByTestId('disable-tool-audit_links')).toBeNull();
++      for (const toolName of SURFACE_TOOLS.admin) {
++        expect(screen.getByTestId(`disable-tool-${toolName}`)).toBeDefined();
++      }
++
++      // Admin presets include 65, 127, 255
++      const presetSelect = screen.getByTestId<HTMLSelectElement>('capability-preset-select');
++      expect(presetSelect.value).toBe('127');
++
++      // Select Full Admin + Destructive (255)
++      fireEvent.change(presetSelect, { target: { value: '255' } });
++      expect(screen.getByTestId<HTMLInputElement>('mint-admin-scope-admin:destructive').checked).toBe(true);
++
++      // Uncheck cap-bit-128 -> clears admin:destructive
++      fireEvent.click(screen.getByTestId('cap-bit-128'));
++      expect(screen.getByTestId<HTMLInputElement>('mint-admin-scope-admin:destructive').checked).toBe(false);
++
++      // Re-check cap-bit-128 -> re-enables admin:destructive
++      fireEvent.click(screen.getByTestId('cap-bit-128'));
++      expect(screen.getByTestId<HTMLInputElement>('mint-admin-scope-admin:destructive').checked).toBe(true);
++
++      // Select Read-Only Admin (65) preset -> scopes=['admin:read'], mask=65
++      fireEvent.change(presetSelect, { target: { value: '65' } });
++      expect(screen.getByTestId<HTMLInputElement>('mint-admin-scope-admin:write').checked).toBe(false);
++      expect(screen.getByTestId<HTMLInputElement>('mint-admin-scope-admin:destructive').checked).toBe(false);
++
++      // Select Standard Admin (127) preset -> scopes=['admin:read', 'admin:write'], mask=127
++      fireEvent.change(presetSelect, { target: { value: '127' } });
++      expect(screen.getByTestId<HTMLInputElement>('mint-admin-scope-admin:write').checked).toBe(true);
++      expect(screen.getByTestId<HTMLInputElement>('mint-admin-scope-admin:destructive').checked).toBe(false);
++
++      // Toggle bit 16 off -> custom mask (111), and selecting 'custom' is a no-op
++      fireEvent.click(screen.getByTestId('cap-bit-16'));
++      expect(presetSelect.value).toBe('custom');
++      fireEvent.change(presetSelect, { target: { value: 'custom' } });
++      expect(presetSelect.value).toBe('custom');
++
++      // Switch back to docs -> resets capabilityMask cleanly to 31, then switch back to admin and submit 65
++      fireEvent.change(screen.getByTestId('mint-surface-select'), { target: { value: 'docs' } });
++      expect(screen.getByTestId<HTMLSelectElement>('capability-preset-select').value).toBe('31');
++
++      fireEvent.change(screen.getByTestId('mint-surface-select'), { target: { value: 'admin' } });
++      fireEvent.change(presetSelect, { target: { value: '65' } });
++      fireEvent.change(screen.getByTestId('mint-label-input'), {
++        target: { value: 'Admin Read Key' },
++      });
++      fireEvent.click(screen.getByTestId('mint-submit-btn'));
++
++      await waitFor(() => {
++        expect(mintSpy).toHaveBeenCalledWith(
++          expect.objectContaining({
++            label: 'Admin Read Key',
++            surface: 'admin',
++            scopes: ['admin:read'],
++            capability_mask: 65,
++          }),
++        );
++      });
++    });
++
++    it('disables admin:destructive with SERVER_ADMIN + AAL2 hint for non-server workspace admin', async () => {
++      vi.spyOn(settingsApi, 'fetchUnifiedMcpKeys').mockResolvedValue([]);
++      vi.spyOn(settingsApi, 'fetchConnectedApps').mockResolvedValue([]);
++      const mintSpy = vi.spyOn(settingsApi, 'mintUnifiedMcpKey').mockResolvedValue({
++        id: 'key-ws-adm',
++        label: 'Workspace Admin Key',
++        display_hint: 'wsa1',
++        surface: 'admin',
++        scope_tier: 'workspace',
++        scopes: ['admin:read', 'admin:write'],
++        allowed_projects: null,
++        capability_mask: 127,
++        created_at: new Date().toISOString(),
++        expires_at: new Date().toISOString(),
++        last_used_at: null,
++        revoked_at: null,
++        raw_key: 'kb_adm_wsa_token',
++      });
++
++      render(
++        <MemoryRouter initialEntries={['/settings/mcp']}>
++          <McpAccessStudio
++            maxKeyTtlDays={45}
++            user={{
++              is_server_admin: false,
++              is_workspace_admin: true,
++              workspace_role: 'WORKSPACE_ADMIN',
++            }}
++          />
++        </MemoryRouter>,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByText(/No active MCP keys configured/i)).toBeDefined();
++      });
++
++      fireEvent.click(screen.getByTestId('mint-key-button'));
++      fireEvent.change(screen.getByTestId('mint-surface-select'), { target: { value: 'admin' } });
++
++      const destructiveCb = screen.getByTestId<HTMLInputElement>('mint-admin-scope-admin:destructive');
++      expect(destructiveCb.disabled).toBe(true);
++      expect(destructiveCb.checked).toBe(false);
++      expect(screen.getByTestId('mint-admin-destructive-hint').textContent).toContain(
++        'Requires SERVER_ADMIN + AAL2',
++      );
++
++      // Expand Advanced -> preset 255 is omitted and cap-bit-128 is disabled
++      fireEvent.click(screen.getByTestId('advanced-capability-restrictions-toggle'));
++      const presetOptions = Array.from(
++        screen.getByTestId('capability-preset-select').querySelectorAll('option'),
++      ).map((opt) => opt.value);
++      expect(presetOptions).toEqual(['65', '127']);
++      expect(screen.getByTestId<HTMLInputElement>('cap-bit-128').disabled).toBe(true);
++
++      fireEvent.change(screen.getByTestId('mint-label-input'), {
++        target: { value: 'Workspace Admin Key' },
++      });
++      fireEvent.click(screen.getByTestId('mint-submit-btn'));
++
++      await waitFor(() => {
++        expect(mintSpy).toHaveBeenCalledWith(
++          expect.objectContaining({
++            surface: 'admin',
++            scopes: ['admin:read', 'admin:write'],
++            capability_mask: 127,
++          }),
++        );
++      });
++    });
++  });
+ });
