@@ -1,4 +1,4 @@
-65b58740e49b5060a7e2524240ec334510b888f082421a7c5aa0ae9730052e3a  kanban/services/public_share_service.py
+2c17291bdee7b1be85bfec48e2da17548e84ab51286ef295678e577b2a73b00d  kanban/services/public_share_service.py
 a127b31557001e9238aff6ed40ff6636eaf16f8fc5493ae131dd8123a824e686  kanban/tests/api/test_sec_pubshr_009.py
 dfa00000250a19038ee2e3d77b5e4f45d9406f789bc0fb172d1770d7cfdea60a  docs/qa/KAN-635/api-specialist-review.md
 45c25c219193c2f9cd00b2af9093aa83d8576329c2c41f04602c46de9a2dda44  docs/qa/KAN-635/build-check.txt

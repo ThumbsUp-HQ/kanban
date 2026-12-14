@@ -1,15 +1,12 @@
-=== ruff check ===
+=== ruff check . ===
 All checks passed!
-=== ruff format --check ===
-4288 files already formatted
-=== mypy (KAN-753 scoped) ===
-Success: no issues found in 4 source files
-=== mypy (repo-wide; note pre-existing main errors in untouched test_sec_opsio_007.py) ===
-kanban/tests/ops/test_sec_opsio_007.py:989: error: Argument 2 to "_unpack_archive_for_restore" has incompatible type "SimpleNamespace"; expected "KeySource"  [arg-type]
-kanban/tests/ops/test_sec_opsio_007.py:990: error: Unused "type: ignore" comment  [unused-ignore]
-kanban/tests/ops/test_sec_opsio_007.py:998: error: Argument 2 to "_unpack_archive_for_restore" has incompatible type "SimpleNamespace"; expected "KeySource"  [arg-type]
-kanban/tests/ops/test_sec_opsio_007.py:999: error: Unused "type: ignore" comment  [unused-ignore]
-Found 4 errors in 1 file (checked 1732 source files)
+EXIT=0
+=== ruff format --check . ===
+4334 files already formatted
+EXIT=0
+=== mypy ===
+Success: no issues found in 1760 source files
+EXIT=0
 === lint-imports ===
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
@@ -26,12 +23,14 @@ Found 4 errors in 1 file (checked 1732 source files)
 Contracts
 ---------
 
-Analyzed 1541 files, 6658 dependencies.
+Analyzed 1555 files, 6791 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-mcp forbidden from importing database KEPT (81 ignored imports)
+mcp forbidden from importing database KEPT (82 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-=== check_no_dashes ===
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan753-231f42e9/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0
+=== check_no_dashes --all ===
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0

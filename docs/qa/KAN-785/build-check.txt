@@ -1,19 +1,12 @@
-=== ruff check ===
+=== ruff check . ===
 All checks passed!
-RUFF_CHECK_EXIT=0
-=== ruff format --check ===
-4283 files already formatted
-RUFF_FORMAT_EXIT=0
-=== mypy (KAN-785 touched Python files) ===
-Success: no issues found in 3 source files
-MYPY_SCOPED_EXIT=0
-=== mypy (repo-wide) ===
-kanban/tests/ops/test_sec_opsio_007.py:989: error: Argument 2 to "_unpack_archive_for_restore" has incompatible type "SimpleNamespace"; expected "KeySource"  [arg-type]
-kanban/tests/ops/test_sec_opsio_007.py:990: error: Unused "type: ignore" comment  [unused-ignore]
-kanban/tests/ops/test_sec_opsio_007.py:998: error: Argument 2 to "_unpack_archive_for_restore" has incompatible type "SimpleNamespace"; expected "KeySource"  [arg-type]
-kanban/tests/ops/test_sec_opsio_007.py:999: error: Unused "type: ignore" comment  [unused-ignore]
-Found 4 errors in 1 file (checked 1731 source files)
-MYPY_REPO_EXIT=1
+EXIT=0
+=== ruff format --check . ===
+4334 files already formatted
+EXIT=0
+=== mypy ===
+Success: no issues found in 1760 source files
+EXIT=0
 === lint-imports ===
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
@@ -30,20 +23,17 @@ MYPY_REPO_EXIT=1
 Contracts
 ---------
 
-Analyzed 1540 files, 6648 dependencies.
+Analyzed 1555 files, 6791 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-mcp forbidden from importing database KEPT (81 ignored imports)
+mcp forbidden from importing database KEPT (82 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-LINT_IMPORTS_EXIT=0
-=== check_no_dashes ===
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan785-e91e9f0c/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-CHECK_NO_DASHES_EXIT=0
-=== check_compose_networks (docker-compose.yml) ===
+EXIT=0
+=== check_no_dashes --all ===
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0
+=== check_compose_networks ===
 PASS: Docker Compose network isolation and hardening policies verified.
-COMPOSE_ROOT_EXIT=0
-=== check_compose_networks (deploy/compose/docker-compose.yml) ===
-PASS: Docker Compose network isolation and hardening policies verified.
-COMPOSE_DEPLOY_EXIT=0
+EXIT=0
