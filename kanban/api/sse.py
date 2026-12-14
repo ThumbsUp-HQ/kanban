@@ -116,7 +116,7 @@ async def _resolve_authenticated_session(
         return None
 
     cookie_header = request.headers.get("cookie")
-    cookie_val = extract_session_cookie(cookie_header)
+    cookie_val = extract_session_cookie(cookie_header, request=request)
     if not cookie_val:
         return None
 

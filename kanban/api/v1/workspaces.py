@@ -508,9 +508,13 @@ async def switch_workspace_endpoint(
         if session_service is not None:
             cookie_hdr = request.headers.get("cookie")
             existing_sess = (
-                extract_session_cookie(cookie_hdr)
+                extract_session_cookie(cookie_hdr, request=request)
                 or request.cookies.get(SESSION_COOKIE_NAME)
-                or request.cookies.get(FALLBACK_SESSION_COOKIE_NAME)
+                or (
+                    request.cookies.get(FALLBACK_SESSION_COOKIE_NAME)
+                    if is_plain_http(request)
+                    else None
+                )
             )
             orig_session = getattr(request.state, "user_session", None)
             try:

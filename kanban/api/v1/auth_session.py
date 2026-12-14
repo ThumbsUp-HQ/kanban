@@ -219,7 +219,7 @@ async def get_session_info(request: Request) -> JSONResponse:  # noqa: C901, PLR
 
     response = JSONResponse(content=data)
     has_dead_session = not authenticated and bool(
-        extract_session_cookie(request.headers.get("cookie"))
+        extract_session_cookie(request.headers.get("cookie"), request=request)
     )
     _append_session_and_csrf_cookies(
         response,
@@ -415,7 +415,7 @@ async def logout(request: Request) -> JSONResponse:
     response.raw_headers.append((b"set-cookie", build_clear_cookie_header().encode("latin-1")))
     response.raw_headers.append((b"set-cookie", build_clear_csrf_cookie_header().encode("latin-1")))
     host_name = (request.headers.get("host") or "").split(":")[0].lower()
-    if request.url.scheme == "http" and host_name not in ("testserver", "test"):
+    if is_plain_http(request) and host_name not in ("testserver", "test"):
         response.raw_headers.append(
             (b"set-cookie", build_clear_fallback_cookie_header().encode("latin-1"))
         )

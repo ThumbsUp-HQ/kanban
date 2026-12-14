@@ -1,3 +1,137 @@
+diff --git a/kanban/api/sse.py b/kanban/api/sse.py
+index bd535467..1cfbbe84 100644
+--- a/kanban/api/sse.py
++++ b/kanban/api/sse.py
+@@ -116,7 +116,7 @@ async def _resolve_authenticated_session(
+         return None
+ 
+     cookie_header = request.headers.get("cookie")
+-    cookie_val = extract_session_cookie(cookie_header)
++    cookie_val = extract_session_cookie(cookie_header, request=request)
+     if not cookie_val:
+         return None
+ 
+diff --git a/kanban/api/v1/auth_local.py b/kanban/api/v1/auth_local.py
+index 9db37a3a..9742fdb1 100644
+--- a/kanban/api/v1/auth_local.py
++++ b/kanban/api/v1/auth_local.py
+@@ -83,7 +83,7 @@ async def local_login(request: Request, body: LocalLoginRequest) -> JSONResponse
+ 
+     login_service = _get_login_service(request)
+     client_ip = resolve_client_ip(request.scope)
+-    existing_cookie = extract_session_cookie(request.headers.get("cookie"))
++    existing_cookie = extract_session_cookie(request.headers.get("cookie"), request=request)
+ 
+     anon_ctx = RLSContext(
+         principal_id=uuid.UUID(int=0),
+diff --git a/kanban/api/v1/auth_oidc.py b/kanban/api/v1/auth_oidc.py
+index 2b471279..8dbd2552 100644
+--- a/kanban/api/v1/auth_oidc.py
++++ b/kanban/api/v1/auth_oidc.py
+@@ -23,6 +23,7 @@ from kanban.auth.oidc.flow import (
+     FALLBACK_BROWSER_BINDING_COOKIE_NAME,
+     OidcFlow,
+ )
++from kanban.auth.sessions.cookies import is_plain_http
+ from kanban.security.keys import load_key_material
+ 
+ if TYPE_CHECKING:
+@@ -157,8 +158,10 @@ async def oidc_callback(  # noqa: PLR0913, PLR0917
+ ) -> Response:
+     """Handle IdP callback redirect, validate state and token, and establish session."""
+     bind_request_log_user(request, f"oidc:{slug}")
+-    browser_binding = request.cookies.get(BROWSER_BINDING_COOKIE_NAME) or request.cookies.get(
+-        FALLBACK_BROWSER_BINDING_COOKIE_NAME
++    browser_binding = request.cookies.get(BROWSER_BINDING_COOKIE_NAME) or (
++        request.cookies.get(FALLBACK_BROWSER_BINDING_COOKIE_NAME)
++        if is_plain_http(request)
++        else None
+     )
+     try:
+         return await flow.callback(
+diff --git a/kanban/api/v1/auth_session.py b/kanban/api/v1/auth_session.py
+index c8b2ce60..ae73b566 100644
+--- a/kanban/api/v1/auth_session.py
++++ b/kanban/api/v1/auth_session.py
+@@ -219,7 +219,7 @@ async def get_session_info(request: Request) -> JSONResponse:  # noqa: C901, PLR
+ 
+     response = JSONResponse(content=data)
+     has_dead_session = not authenticated and bool(
+-        extract_session_cookie(request.headers.get("cookie"))
++        extract_session_cookie(request.headers.get("cookie"), request=request)
+     )
+     _append_session_and_csrf_cookies(
+         response,
+@@ -415,7 +415,7 @@ async def logout(request: Request) -> JSONResponse:
+     response.raw_headers.append((b"set-cookie", build_clear_cookie_header().encode("latin-1")))
+     response.raw_headers.append((b"set-cookie", build_clear_csrf_cookie_header().encode("latin-1")))
+     host_name = (request.headers.get("host") or "").split(":")[0].lower()
+-    if request.url.scheme == "http" and host_name not in ("testserver", "test"):
++    if is_plain_http(request) and host_name not in ("testserver", "test"):
+         response.raw_headers.append(
+             (b"set-cookie", build_clear_fallback_cookie_header().encode("latin-1"))
+         )
+diff --git a/kanban/api/v1/auth_webauthn.py b/kanban/api/v1/auth_webauthn.py
+index 376a333b..2830bef4 100644
+--- a/kanban/api/v1/auth_webauthn.py
++++ b/kanban/api/v1/auth_webauthn.py
+@@ -762,7 +762,7 @@ async def login_verify(request: Request) -> JSONResponse:
+ 
+     _, credential_payload, remember_me = await _parse_credential_body(request)
+     service = _get_webauthn_service(request)
+-    existing_cookie = extract_session_cookie(request.headers.get("cookie"))
++    existing_cookie = extract_session_cookie(request.headers.get("cookie"), request=request)
+     limiter = _get_rate_limiter(request)
+ 
+     account_limit_key: bytes | None = None
+diff --git a/kanban/api/v1/workspaces.py b/kanban/api/v1/workspaces.py
+index 60f9e611..5f7cfc45 100644
+--- a/kanban/api/v1/workspaces.py
++++ b/kanban/api/v1/workspaces.py
+@@ -508,9 +508,13 @@ async def switch_workspace_endpoint(
+         if session_service is not None:
+             cookie_hdr = request.headers.get("cookie")
+             existing_sess = (
+-                extract_session_cookie(cookie_hdr)
++                extract_session_cookie(cookie_hdr, request=request)
+                 or request.cookies.get(SESSION_COOKIE_NAME)
+-                or request.cookies.get(FALLBACK_SESSION_COOKIE_NAME)
++                or (
++                    request.cookies.get(FALLBACK_SESSION_COOKIE_NAME)
++                    if is_plain_http(request)
++                    else None
++                )
+             )
+             orig_session = getattr(request.state, "user_session", None)
+             try:
+diff --git a/kanban/api/ws.py b/kanban/api/ws.py
+index 82e09220..f8baa52c 100644
+--- a/kanban/api/ws.py
++++ b/kanban/api/ws.py
+@@ -282,7 +282,7 @@ async def _resolve_authenticated_session(
+         return None
+ 
+     cookie_header = websocket.headers.get("cookie")
+-    cookie_val = extract_session_cookie(cookie_header)
++    cookie_val = extract_session_cookie(cookie_header, request=websocket)
+     if not cookie_val:
+         return None
+ 
+diff --git a/kanban/auth/ldap/router.py b/kanban/auth/ldap/router.py
+index 3ba51bef..7b265597 100644
+--- a/kanban/auth/ldap/router.py
++++ b/kanban/auth/ldap/router.py
+@@ -213,7 +213,9 @@ async def _handle_ldap_login(
+             response_data["aal_level"] = resolved.aal_level
+ 
+             if session_service is not None:
+-                existing_cookie = extract_session_cookie(request.headers.get("cookie"))
++                existing_cookie = extract_session_cookie(
++                    request.headers.get("cookie"), request=request
++                )
+                 issued_session = await session_service.create_after_login(
+                     session,
+                     principal_id=resolved.principal_id,
 diff --git a/kanban/auth/oidc/flow.py b/kanban/auth/oidc/flow.py
 index f4b26e54..6504b6d6 100644
 --- a/kanban/auth/oidc/flow.py
@@ -399,7 +533,7 @@ index f4b26e54..6504b6d6 100644
                  else None
              )
 diff --git a/kanban/auth/sessions/cookies.py b/kanban/auth/sessions/cookies.py
-index eb1bad15..0f6c7506 100644
+index eb1bad15..b2468742 100644
 --- a/kanban/auth/sessions/cookies.py
 +++ b/kanban/auth/sessions/cookies.py
 @@ -8,11 +8,26 @@ import base64
@@ -439,7 +573,7 @@ index eb1bad15..0f6c7506 100644
  ]
  
  SESSION_COOKIE_NAME: Final[str] = "__Host-kb_session"
-@@ -105,13 +122,163 @@ def parse_session_cookie(cookie_val: str, session_hmac_key: bytes) -> bytes | No
+@@ -105,13 +122,171 @@ def parse_session_cookie(cookie_val: str, session_hmac_key: bytes) -> bytes | No
      return token
  
  
@@ -562,9 +696,9 @@ index eb1bad15..0f6c7506 100644
 +
 +    if not proto_candidates:
 +        return None
-+    if all(proto == "https" for proto in proto_candidates):
++    if all(proto in ("https", "wss") for proto in proto_candidates):
 +        return "https"
-+    if all(proto == "http" for proto in proto_candidates):
++    if all(proto in ("http", "ws") for proto in proto_candidates):
 +        return "http"
 +    return "invalid"
 +
@@ -576,7 +710,15 @@ index eb1bad15..0f6c7506 100644
 +        raw_scope_scheme = scope.get("scheme")
 +        if isinstance(raw_scope_scheme, str) and raw_scope_scheme.strip():
 +            return raw_scope_scheme.strip().lower()
-+    url = getattr(request, "url", None)
++    try:
++        url = getattr(request, "url", None)
++    except KeyError:
++        scope_type = scope.get("type") if isinstance(scope, Mapping) else None
++        if scope_type == "http":
++            return "http"
++        if scope_type == "websocket":
++            return "ws"
++        return ""
 +    raw_url_scheme = getattr(url, "scheme", None)
 +    if isinstance(raw_url_scheme, str) and raw_url_scheme.strip():
 +        return raw_url_scheme.strip().lower()
@@ -608,7 +750,7 @@ index eb1bad15..0f6c7506 100644
      """
      if not cookie_header:
          return None
-@@ -121,7 +288,7 @@ def extract_session_cookie(cookie_header: str | None) -> str | None:
+@@ -121,7 +296,7 @@ def extract_session_cookie(cookie_header: str | None) -> str | None:
      # Split on semicolon to get individual cookie declarations
      for item in cookie_header.split(";"):
          stripped = item.strip()
@@ -617,7 +759,7 @@ index eb1bad15..0f6c7506 100644
              continue
          key, val = stripped.split("=", 1)
          key = key.strip()
-@@ -132,15 +299,18 @@ def extract_session_cookie(cookie_header: str | None) -> str | None:
+@@ -132,15 +307,18 @@ def extract_session_cookie(cookie_header: str | None) -> str | None:
              fallback_values.append(clean_val)
  
      # Ambiguity check: duplicate __Host-kb_session cookies must fail closed
@@ -642,7 +784,7 @@ index eb1bad15..0f6c7506 100644
  
      return None
  
-@@ -217,21 +387,26 @@ def build_set_fallback_cookie_header(
+@@ -217,21 +395,26 @@ def build_set_fallback_cookie_header(
  
  
  def is_plain_http(request: object | None) -> bool:
@@ -678,16 +820,51 @@ index eb1bad15..0f6c7506 100644
 +    if trusted_proto is not None:
 +        return trusted_proto == "http"
 +
-+    return direct_scheme == "http"
++    return direct_scheme in ("http", "ws")
  
  
  def attach_session_and_csrf_cookies(
+diff --git a/kanban/auth/sessions/csrf.py b/kanban/auth/sessions/csrf.py
+index 78f0fe8d..37212f45 100644
+--- a/kanban/auth/sessions/csrf.py
++++ b/kanban/auth/sessions/csrf.py
+@@ -129,6 +129,8 @@ def extract_csrf_cookie(request: Request) -> str | None:
+     host_cookie = request.cookies.get(CSRF_COOKIE_NAME)
+     if host_cookie:
+         return host_cookie
++    if not is_plain_http(request):
++        return None
+     fallback_cookie = request.cookies.get(FALLBACK_CSRF_COOKIE_NAME)
+     header_token = request.headers.get(CSRF_HEADER_NAME)
+     if header_token and fallback_cookie and hmac.compare_digest(header_token, fallback_cookie):
+@@ -365,7 +367,7 @@ class CsrfMiddleware(BaseHTTPMiddleware):
+ 
+         # Internal service or token-authenticated requests bypass ambient cookie CSRF
+         cookie_header = request.headers.get("cookie")
+-        has_session_cookie = bool(extract_session_cookie(cookie_header))
++        has_session_cookie = bool(extract_session_cookie(cookie_header, request=request))
+         auth_hdr = request.headers.get("authorization") or ""
+         has_bearer_token = auth_hdr.lower().startswith("bearer ") and bool(auth_hdr[7:].strip())
+         if (
+diff --git a/kanban/auth/sessions/resolver.py b/kanban/auth/sessions/resolver.py
+index e0461bb6..74751b1d 100644
+--- a/kanban/auth/sessions/resolver.py
++++ b/kanban/auth/sessions/resolver.py
+@@ -109,7 +109,7 @@ class SessionCookieResolver:
+             return await self._resolve_subject_token(request)
+ 
+         cookie_header = request.headers.get("cookie")
+-        cookie_val = extract_session_cookie(cookie_header)
++        cookie_val = extract_session_cookie(cookie_header, request=request)
+         if not cookie_val:
+             return None
+ 
 diff --git a/kanban/tests/api/test_sec_auth_019.py b/kanban/tests/api/test_sec_auth_019.py
 new file mode 100644
-index 00000000..b973849d
+index 00000000..84eae1e2
 --- /dev/null
 +++ b/kanban/tests/api/test_sec_auth_019.py
-@@ -0,0 +1,1102 @@
+@@ -0,0 +1,1925 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Security and non-regression tests for KAN-811 (SEC-AUTH-019, CWE-614).
@@ -702,13 +879,14 @@ index 00000000..b973849d
 +
 +from __future__ import annotations
 +
++import asyncio
 +import base64
 +import json
 +import urllib.parse
 +import uuid
 +from datetime import UTC, datetime, timedelta
 +from types import SimpleNamespace
-+from typing import TYPE_CHECKING, Any
++from typing import TYPE_CHECKING, Any, cast
 +from unittest.mock import MagicMock
 +
 +import httpx
@@ -718,12 +896,18 @@ index 00000000..b973849d
 +from starlette.datastructures import Headers
 +from starlette.requests import Request
 +from starlette.responses import Response
++from starlette.websockets import WebSocket, WebSocketDisconnect
 +
 +from database.models.workload_identity import WorkloadIdentityPolicy
 +from database.session import RLSContext, RLSSessionFactory
++from kanban.api.deps import PrincipalContext
++from kanban.api.v1.workspaces import switch_workspace_endpoint
++from kanban.api.ws import WS_CLOSE_UNAUTHENTICATED
 +from kanban.auth.cards.repository import admin_upsert
 +from kanban.auth.identity import ExternalIdentityAssertion, ResolvedLogin
 +from kanban.auth.oidc.flow import (
++    BROWSER_BINDING_COOKIE_NAME,
++    FALLBACK_BROWSER_BINDING_COOKIE_NAME,
 +    OidcFlow,
 +    _get_direct_request_scheme,
 +    _get_headers_view,
@@ -754,18 +938,23 @@ index 00000000..b973849d
 +    CSRF_COOKIE_NAME,
 +    CSRF_HEADER_NAME,
 +    FALLBACK_CSRF_COOKIE_NAME,
++    CsrfMiddleware,
++    extract_csrf_cookie,
 +    generate_csrf_token,
 +    validate_csrf_token,
 +)
 +from kanban.auth.sessions.resolver import SessionCookieResolver
 +from kanban.auth.sessions.service import SessionService
++from kanban.realtime.hub import RealtimeHub
 +from kanban.security.envelope import StaticKekProvider, seal_card_secret
 +from kanban.security.keys import KeyMaterial, derive_subkey
 +from kanban.settings import Settings, get_settings
 +from kanban.tests.fixtures.fake_idp import FakeIdP
++from kanban.tests.realtime.conftest import AsyncSSETestClient
++from kanban.tests.security.helpers import create_workspace
 +
 +if TYPE_CHECKING:
-+    from collections.abc import Awaitable, Callable
++    from collections.abc import Awaitable, Callable, MutableMapping
 +
 +    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 +
@@ -869,7 +1058,7 @@ index 00000000..b973849d
 +    slug: str,
 +) -> uuid.UUID:
 +    card_id = uuid.uuid4()
-+    sealed = seal_card_secret(card_id, "OIDC", b"oidc-client-secret-019", kek_provider)
++    sealed = seal_card_secret(card_id, "OIDC", fake_idp.client_secret.encode("utf-8"), kek_provider)
 +    factory = RLSSessionFactory(pg_worker_db)
 +    async with factory.session(
 +        RLSContext(principal_id=admin.id, workspace_id=admin.workspace_id, aal_level=2)
@@ -1790,8 +1979,819 @@ index 00000000..b973849d
 +            "role": "kanban_app",
 +            "rejected_tossed": True,
 +        }
++
++
++# ---------------------------------------------------------------------------
++# 5. Round-2 End-to-End ASGI HTTP / SSE / WebSocket / CSRF / OIDC / Logout
++# ---------------------------------------------------------------------------
++
++
++class _ScopedASGIApp:
++    """Wrap ASGI app to inject explicit scheme and client peer per request."""
++
++    def __init__(
++        self,
++        app: Any,  # noqa: ANN401
++        *,
++        scheme: str,
++        client: tuple[str, int],
++    ) -> None:
++        self._app = app
++        self._scheme = scheme
++        self._client = client
++
++    async def __call__(
++        self,
++        scope: MutableMapping[str, Any],
++        receive: Callable[[], Awaitable[MutableMapping[str, Any]]],
++        send: Callable[[MutableMapping[str, Any]], Awaitable[None]],
++    ) -> None:
++        patched = dict(scope)
++        patched["scheme"] = self._scheme
++        patched["client"] = self._client
++        await self._app(patched, receive, send)
++
++
++async def _probe_ws_handshake(
++    app: Any,  # noqa: ANN401
++    *,
++    scheme: str = "ws",
++    client: tuple[str, int] = ("127.0.0.1", 50000),
++    headers: list[tuple[bytes, bytes]],
++) -> dict[str, Any]:
++    """Run an in-process ASGI WebSocket handshake and return accept or raise WebSocketDisconnect."""
++    in_q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
++    out_q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
++    scope: dict[str, Any] = {
++        "type": "websocket",
++        "path": "/ws",
++        "raw_path": b"/ws",
++        "root_path": "",
++        "scheme": scheme,
++        "query_string": b"",
++        "headers": headers,
++        "client": client,
++        "server": ("localhost", 8080),
++    }
++    task = asyncio.create_task(app(scope, in_q.get, out_q.put))
++    await in_q.put({"type": "websocket.connect"})
++    try:
++        async with asyncio.timeout(3.0):
++            msg = await out_q.get()
++        if msg["type"] == "websocket.close":
++            raise WebSocketDisconnect(code=msg.get("code", 1000), reason=msg.get("reason", ""))
++        return msg
++    finally:
++        await in_q.put({"type": "websocket.disconnect", "code": 1000})
++        try:
++            async with asyncio.timeout(1.0):
++                await task
++        except (TimeoutError, asyncio.CancelledError):
++            task.cancel()
++
++
++async def _probe_sse_status(
++    app: Any,  # noqa: ANN401
++    *,
++    scheme: str,
++    client: tuple[str, int],
++    headers: dict[str, str],
++) -> int:
++    """Connect to /sse with explicit ASGI scheme and client peer and return HTTP status."""
++    scoped_app = _ScopedASGIApp(app, scheme=scheme, client=client)
++    async with AsyncSSETestClient(scoped_app, "/sse", headers=headers) as sse_client:
++        return sse_client.status_code
++
++
++def test_sec_auth_019_r2_websocket_ws_wss_scheme_and_proxy_proto(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify is_plain_http and _extract_trusted_proxy_proto handle ws/wss accurately."""
++
++    async def _noop_recv() -> dict[str, Any]:
++        return {"type": "websocket.disconnect", "code": 1000}
++
++    async def _noop_send(_msg: object) -> None:
++        return None
++
++    def _ws(
++        *,
++        scheme: str,
++        headers: list[tuple[bytes, bytes]],
++        client: tuple[str, int],
++    ) -> WebSocket:
++        return WebSocket(
++            {
++                "type": "websocket",
++                "path": "/ws",
++                "scheme": scheme,
++                "headers": headers,
++                "client": client,
++            },
++            receive=_noop_recv,
++            send=_noop_send,
++        )
++
++    ws_local = _ws(
++        scheme="ws",
++        headers=[(b"host", b"localhost:8080")],
++        client=("127.0.0.1", 51000),
++    )
++    assert is_plain_http(ws_local) is True
++
++    wss_direct = _ws(
++        scheme="wss",
++        headers=[(b"host", b"board.example.com")],
++        client=("203.0.113.10", 51001),
++    )
++    assert is_plain_http(wss_direct) is False
++
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "172.28.0.10/32")
++    ws_proxy_https = _ws(
++        scheme="ws",
++        headers=[(b"host", b"board.example.com"), (b"x-forwarded-proto", b"https")],
++        client=("172.28.0.10", 51002),
++    )
++    assert _extract_trusted_proxy_proto(ws_proxy_https) == "https"
++    assert is_plain_http(ws_proxy_https) is False
++
++    ws_proxy_wss = _ws(
++        scheme="ws",
++        headers=[(b"host", b"board.example.com"), (b"x-forwarded-proto", b"wss")],
++        client=("172.28.0.10", 51003),
++    )
++    assert _extract_trusted_proxy_proto(ws_proxy_wss) == "https"
++    assert is_plain_http(ws_proxy_wss) is False
++
++    ws_proxy_ws = _ws(
++        scheme="ws",
++        headers=[(b"host", b"localhost:8080"), (b"x-forwarded-proto", b"ws")],
++        client=("172.28.0.10", 51004),
++    )
++    assert _extract_trusted_proxy_proto(ws_proxy_ws) == "http"
++    assert is_plain_http(ws_proxy_ws) is True
++
++    ws_proxy_conflict = _ws(
++        scheme="ws",
++        headers=[
++            (b"host", b"board.example.com"),
++            (b"x-forwarded-proto", b"ws"),
++            (b"x-forwarded-scheme", b"wss"),
++        ],
++        client=("172.28.0.10", 51005),
++    )
++    assert _extract_trusted_proxy_proto(ws_proxy_conflict) == "invalid"
++    assert is_plain_http(ws_proxy_conflict) is False
++
++    # Minimal ASGI scopes omitting 'path' must not raise KeyError in _get_direct_scheme
++    min_http_req = Request({"type": "http", "headers": []})
++    assert _get_direct_scheme(min_http_req) == "http"
++    assert is_plain_http(min_http_req) is True
++    min_ws_req = WebSocket(
++        {"type": "websocket", "headers": []}, receive=_noop_recv, send=_noop_send
++    )
++    assert _get_direct_scheme(min_ws_req) == "ws"
++    assert is_plain_http(min_ws_req) is True
++    assert _get_direct_scheme(SimpleNamespace(scope={"type": "lifespan"}, url=None)) == ""
++
++    class _KeyErrorUrlReq:
++        def __init__(self) -> None:
++            self.scope = {"type": "lifespan"}
++
++        @property
++        def url(self) -> object:
++            key_name = "path"
++            raise KeyError(key_name)
++
++    assert _get_direct_scheme(_KeyErrorUrlReq()) == ""
++
++
++async def _assert_https_mode_rejections(  # noqa: PLR0913
++    app: Any,  # noqa: ANN401
++    *,
++    mode_label: str,
++    scheme: str,
++    peer: tuple[str, int],
++    extra_hdrs: dict[str, str],
++    admin_id: uuid.UUID,
++    issued: SimpleNamespace,
++    fake_idp: FakeIdP,
++    slug: str,
++) -> None:
++    """Assert HTTPS HTTP, CSRF, OIDC, SSE, and WS endpoints reject fallback cookies."""
++    scoped_http = _ScopedASGIApp(app, scheme=scheme, client=peer)
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=scoped_http),
++        base_url=f"{scheme}://board.example.com",
++    ) as client:
++        me_401 = await client.get(
++            "/api/v1/auth/me",
++            headers={
++                "Host": "board.example.com",
++                "Cookie": f"{FALLBACK_SESSION_COOKIE_NAME}={issued.cookie_val}",
++                **extra_hdrs,
++            },
++        )
++        assert me_401.status_code == 401, mode_label
++
++        me_200 = await client.get(
++            "/api/v1/auth/me",
++            headers={
++                "Host": "board.example.com",
++                "Cookie": f"{SESSION_COOKIE_NAME}={issued.cookie_val}",
++                **extra_hdrs,
++            },
++        )
++        assert me_200.status_code == 200, mode_label
++        assert me_200.json()["principal_id"] == str(admin_id)
++
++        csrf_req = _make_request(
++            scheme=scheme,
++            host="board.example.com",
++            client=peer,
++            headers=[
++                (k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in extra_hdrs.items()
++            ]
++            + [
++                (
++                    b"cookie",
++                    f"{FALLBACK_CSRF_COOKIE_NAME}={issued.csrf_token}".encode("latin-1"),
++                )
++            ],
++            app=app,
++        )
++        assert extract_csrf_cookie(csrf_req) is None
++
++        post_403 = await client.post(
++            "/api/v1/auth/aal2/touch",
++            headers={
++                "Host": "board.example.com",
++                "Origin": "https://board.example.com",
++                CSRF_HEADER_NAME: issued.csrf_token,
++                "Cookie": (
++                    f"{SESSION_COOKIE_NAME}={issued.cookie_val}; "
++                    f"{FALLBACK_CSRF_COOKIE_NAME}={issued.csrf_token}"
++                ),
++                **extra_hdrs,
++            },
++        )
++        assert post_403.status_code == 403, mode_label
++
++        start_res = await client.get(
++            f"/api/v1/auth/oidc/{slug}/start",
++            headers={"Host": "board.example.com", **extra_hdrs},
++            follow_redirects=False,
++        )
++        assert start_res.status_code == 302, mode_label
++        loc_q = dict(
++            urllib.parse.parse_qsl(urllib.parse.urlsplit(start_res.headers["Location"]).query)
++        )
++        cb_url = fake_idp.authorize_url_for_params(
++            client_id=loc_q["client_id"],
++            redirect_uri=loc_q["redirect_uri"],
++            state=loc_q["state"],
++            nonce=loc_q["nonce"],
++            code_challenge=loc_q["code_challenge"],
++        )
++        cb_q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(cb_url).query))
++        auth_code, state_val = cb_q["code"], cb_q["state"]
++        host_oidc_cookie = start_res.cookies.get(BROWSER_BINDING_COOKIE_NAME)
++        assert host_oidc_cookie
++        assert not any(
++            c.startswith(f"{FALLBACK_BROWSER_BINDING_COOKIE_NAME}=")
++            for c in start_res.headers.get_list("set-cookie")
++        )
++
++        cb_400 = await client.get(
++            f"/api/v1/auth/oidc/{slug}/callback?code={auth_code}&state={state_val}",
++            headers={
++                "Host": "board.example.com",
++                "Cookie": f"{FALLBACK_BROWSER_BINDING_COOKIE_NAME}={host_oidc_cookie}",
++                **extra_hdrs,
++            },
++            follow_redirects=False,
++        )
++        assert cb_400.status_code == 400, mode_label
++        assert cb_400.json()["code"] == "OIDC_STATE_INVALID"
++
++        cb_302 = await client.get(
++            f"/api/v1/auth/oidc/{slug}/callback?code={auth_code}&state={state_val}",
++            headers={
++                "Host": "board.example.com",
++                "Cookie": f"{BROWSER_BINDING_COOKIE_NAME}={host_oidc_cookie}",
++                **extra_hdrs,
++            },
++            follow_redirects=False,
++        )
++        assert cb_302.status_code == 302, mode_label
++        cb_cookies = cb_302.headers.get_list("set-cookie")
++        assert all("Secure" in c for c in cb_cookies)
++        assert not any(c.startswith(f"{FALLBACK_SESSION_COOKIE_NAME}=") for c in cb_cookies)
++
++        sess_info = await client.get(
++            "/api/v1/auth/session",
++            headers={
++                "Host": "board.example.com",
++                "Cookie": f"{FALLBACK_SESSION_COOKIE_NAME}={issued.cookie_val}",
++                **extra_hdrs,
++            },
++        )
++        assert sess_info.status_code == 200
++        assert sess_info.json()["authenticated"] is False
++        assert all("Secure" in c for c in sess_info.headers.get_list("set-cookie"))
++
++    sse_401 = await _probe_sse_status(
++        app,
++        scheme=scheme,
++        client=peer,
++        headers={
++            "Host": "board.example.com",
++            "Cookie": f"{FALLBACK_SESSION_COOKIE_NAME}={issued.cookie_val}",
++            **extra_hdrs,
++        },
++    )
++    assert sse_401 == 401, mode_label
++
++    sse_200 = await _probe_sse_status(
++        app,
++        scheme=scheme,
++        client=peer,
++        headers={
++            "Host": "board.example.com",
++            "Cookie": f"{SESSION_COOKIE_NAME}={issued.cookie_val}",
++            **extra_hdrs,
++        },
++    )
++    assert sse_200 == 200, mode_label
++
++    ws_scheme = "wss" if scheme == "https" else "ws"
++    ws_extra = [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in extra_hdrs.items()]
++    tossed_ws_hdr = f"{FALLBACK_SESSION_COOKIE_NAME}={issued.cookie_val}".encode("latin-1")
++    with pytest.raises(WebSocketDisconnect) as ws_exc:
++        await _probe_ws_handshake(
++            app,
++            scheme=ws_scheme,
++            client=peer,
++            headers=[
++                (b"host", b"board.example.com"),
++                (b"origin", b"https://board.example.com"),
++                (b"cookie", tossed_ws_hdr),
++                *ws_extra,
++            ],
++        )
++    assert ws_exc.value.code == WS_CLOSE_UNAUTHENTICATED, mode_label
++
++    ws_ok = await _probe_ws_handshake(
++        app,
++        scheme=ws_scheme,
++        client=peer,
++        headers=[
++            (b"host", b"board.example.com"),
++            (b"origin", b"https://board.example.com"),
++            (b"cookie", f"{SESSION_COOKIE_NAME}={issued.cookie_val}".encode("latin-1")),
++            *ws_extra,
++        ],
++    )
++    assert ws_ok["type"] == "websocket.accept", mode_label
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_019_r2_e2e_https_rejects_fallback_cookies_without_public_origin(
++    api_env: ApiEnv,
++    pg_worker_db: AsyncEngine,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """E2E ASGI HTTPS rejects fallback cookies when PUBLIC_ORIGIN is unset."""
++    monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
++    monkeypatch.delenv("KANBAN_PUBLIC_ORIGIN", raising=False)
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "172.28.0.10/32")
++    get_settings.cache_clear()
++
++    admin = await make_user(f"s019_r2_https_{uuid.uuid4().hex[:6]}", workspace_role="SERVER_ADMIN")
++    factory = RLSSessionFactory(pg_worker_db)
++    hmac_key = b"s" * 32
++    km = KeyMaterial(
++        master_kek=b"k" * 32,
++        auth_pepper=b"p" * 32,
++        session_hmac_key=hmac_key,
++        master_kek_kid="test-kid-1",
++    )
++    sess_svc = SessionService(hmac_key)
++    async with factory.session(
++        RLSContext(principal_id=admin.id, workspace_id=admin.workspace_id, aal_level=2)
++    ) as db_sess:
++        issued = await sess_svc.create_after_login(
++            db_sess, principal_id=admin.id, workspace_id=admin.workspace_id, aal_level=2
++        )
++
++    fake_idp = FakeIdP(issuer="https://idp.example.com")
++    slug = f"r2-oidc-{uuid.uuid4().hex[:6]}"
++    kek_prov = StaticKekProvider.from_key_material(km)
++    await _seed_oidc_card(pg_worker_db, admin, kek_prov, fake_idp, slug)
++
++    app = cast("Any", api_env.client._transport).app  # noqa: SLF001
++    app_factory = app.state.session_factory
++    app.state.settings = Settings(
++        deployment_mode="production",
++        public_origin=None,
++        public_base_url="https://board.example.com",
++        trusted_proxies="172.28.0.10/32",
++    )
++    app.state.key_material = km
++    app.state.session_service = sess_svc
++    app.state.principal_resolver = SessionCookieResolver(sess_svc, app_factory)
++    app.state.realtime_hub = RealtimeHub(
++        broker=None, session_factory=app_factory, session_service=sess_svc
++    )
++
++    async with httpx.AsyncClient(transport=fake_idp.as_transport()) as idp_http:
++        app.state.oidc_flow = OidcFlow(
++            key_material=km,
++            identity_resolver=_StaticIdentityResolver(admin.id, admin.workspace_id),
++            session_service=sess_svc,
++            http_client=idp_http,
++            dns_resolver=lambda _h: ["93.184.216.34"],
++        )
++        for mode_label, scheme, peer, extra_hdrs in (
++            ("direct_https", "https", ("198.51.100.10", 41001), {}),
++            (
++                "trusted_proxy_https",
++                "http",
++                ("172.28.0.10", 41002),
++                {"X-Forwarded-Proto": "https"},
++            ),
++        ):
++            await _assert_https_mode_rejections(
++                app,
++                mode_label=mode_label,
++                scheme=scheme,
++                peer=peer,
++                extra_hdrs=extra_hdrs,
++                admin_id=admin.id,
++                issued=issued,  # type: ignore[arg-type]
++                fake_idp=fake_idp,
++                slug=slug,
++            )
++
++        scoped_proxy = _ScopedASGIApp(app, scheme="http", client=("172.28.0.10", 41003))
++        async with httpx.AsyncClient(
++            transport=httpx.ASGITransport(app=scoped_proxy),
++            base_url="http://board.example.com",
++        ) as proxy_client:
++            logout_res = await proxy_client.post(
++                "/api/v1/auth/logout",
++                headers={
++                    "Host": "board.example.com",
++                    "Origin": "https://board.example.com",
++                    "X-Forwarded-Proto": "https",
++                    CSRF_HEADER_NAME: issued.csrf_token,
++                    "Cookie": (
++                        f"{SESSION_COOKIE_NAME}={issued.cookie_val}; "
++                        f"{CSRF_COOKIE_NAME}={issued.csrf_token}"
++                    ),
++                },
++            )
++            assert logout_res.status_code == 200
++            logout_cookies = logout_res.headers.get_list("set-cookie")
++            assert len(logout_cookies) == 3
++            assert all("Secure" in c for c in logout_cookies)
++            assert not any(c.startswith(f"{FALLBACK_SESSION_COOKIE_NAME}=") for c in logout_cookies)
++            assert not any(c.startswith(f"{FALLBACK_CSRF_COOKIE_NAME}=") for c in logout_cookies)
++            assert any(
++                c.startswith(f"{SESSION_COOKIE_NAME}=;") and "Max-Age=0" in c
++                for c in logout_cookies
++            )
++            assert any(
++                c.startswith(f"{CSRF_COOKIE_NAME}=;") and "Max-Age=0" in c for c in logout_cookies
++            )
++
++
++async def _assert_local_http_session_and_oidc(  # noqa: PLR0913
++    app: Any,  # noqa: ANN401
++    *,
++    admin_id: uuid.UUID,
++    ws2_id: uuid.UUID,
++    issued: SimpleNamespace,
++    fake_idp: FakeIdP,
++    slug: str,
++) -> None:
++    """Assert plain-HTTP me, workspace switch, logout, and OIDC callback succeed."""
++    scoped_http = _ScopedASGIApp(app, scheme="http", client=("127.0.0.1", 52003))
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=scoped_http),
++        base_url="http://localhost:8080",
++    ) as local_client:
++        me_res = await local_client.get(
++            "/api/v1/auth/me",
++            headers={
++                "Host": "localhost:8080",
++                "Cookie": f"{FALLBACK_SESSION_COOKIE_NAME}={issued.cookie_val}",
++            },
++        )
++        assert me_res.status_code == 200
++        assert me_res.json()["principal_id"] == str(admin_id)
++
++        switch_res = await local_client.post(
++            f"/api/v1/workspaces/{ws2_id}/switch",
++            headers={
++                "Host": "localhost:8080",
++                "Origin": "http://localhost:8080",
++                CSRF_HEADER_NAME: issued.csrf_token,
++                "Cookie": (
++                    f"{FALLBACK_SESSION_COOKIE_NAME}={issued.cookie_val}; "
++                    f"{FALLBACK_CSRF_COOKIE_NAME}={issued.csrf_token}"
++                ),
++            },
++        )
++        assert switch_res.status_code == 200, switch_res.text
++        switched_data = switch_res.json()
++        assert switched_data["workspace_id"] == str(ws2_id)
++        new_csrf = switched_data["csrf_token"]
++        new_sess = switch_res.cookies.get(FALLBACK_SESSION_COOKIE_NAME)
++        assert new_sess
++
++        logout_res = await local_client.post(
++            "/api/v1/auth/logout",
++            headers={
++                "Host": "localhost:8080",
++                "Origin": "http://localhost:8080",
++                CSRF_HEADER_NAME: new_csrf,
++                "Cookie": (
++                    f"{FALLBACK_SESSION_COOKIE_NAME}={new_sess}; "
++                    f"{FALLBACK_CSRF_COOKIE_NAME}={new_csrf}"
++                ),
++            },
++        )
++        assert logout_res.status_code == 200
++        logout_cookies = logout_res.headers.get_list("set-cookie")
++        assert any(
++            c.startswith(f"{FALLBACK_SESSION_COOKIE_NAME}=;") and "Max-Age=0" in c
++            for c in logout_cookies
++        )
++        assert any(
++            c.startswith(f"{FALLBACK_CSRF_COOKIE_NAME}=;") and "Max-Age=0" in c
++            for c in logout_cookies
++        )
++
++        start_res = await local_client.get(
++            f"/api/v1/auth/oidc/{slug}/start",
++            headers={"Host": "localhost:8080"},
++            follow_redirects=False,
++        )
++        assert start_res.status_code == 302
++        loc_q = dict(
++            urllib.parse.parse_qsl(urllib.parse.urlsplit(start_res.headers["Location"]).query)
++        )
++        assert loc_q["redirect_uri"] == f"http://localhost:8080/api/v1/auth/oidc/{slug}/callback"
++        cb_url = fake_idp.authorize_url_for_params(
++            client_id=loc_q["client_id"],
++            redirect_uri=loc_q["redirect_uri"],
++            state=loc_q["state"],
++            nonce=loc_q["nonce"],
++            code_challenge=loc_q["code_challenge"],
++        )
++        cb_q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(cb_url).query))
++        fb_oidc = start_res.cookies.get(FALLBACK_BROWSER_BINDING_COOKIE_NAME)
++        assert fb_oidc
++
++        cb_res = await local_client.get(
++            f"/api/v1/auth/oidc/{slug}/callback?code={cb_q['code']}&state={cb_q['state']}",
++            headers={
++                "Host": "localhost:8080",
++                "Cookie": f"{FALLBACK_BROWSER_BINDING_COOKIE_NAME}={fb_oidc}",
++            },
++            follow_redirects=False,
++        )
++        assert cb_res.status_code == 302
++        cb_cookies = cb_res.headers.get_list("set-cookie")
++        assert any(c.startswith(f"{FALLBACK_SESSION_COOKIE_NAME}=") for c in cb_cookies)
++        assert any(c.startswith(f"{FALLBACK_CSRF_COOKIE_NAME}=") for c in cb_cookies)
++        assert any(
++            c.startswith(f"{FALLBACK_BROWSER_BINDING_COOKIE_NAME}=;") and "Max-Age=0" in c
++            for c in cb_cookies
++        )
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_019_r2_e2e_plain_http_standalone_full_flows(
++    api_env: ApiEnv,
++    pg_worker_db: AsyncEngine,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """E2E plain-HTTP standalone (localhost:8080 & ws://) succeeds with fallback cookies."""
++    monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
++    monkeypatch.delenv("KANBAN_PUBLIC_ORIGIN", raising=False)
++    get_settings.cache_clear()
++
++    admin = await make_user(f"s019_r2_http_{uuid.uuid4().hex[:6]}", workspace_role="SERVER_ADMIN")
++    ws2_id = await create_workspace(api_env.seed, name="R2 Target WS")
++    await api_env.seed.commit()
++
++    factory = RLSSessionFactory(pg_worker_db)
++    hmac_key = b"s" * 32
++    km = KeyMaterial(
++        master_kek=b"k" * 32,
++        auth_pepper=b"p" * 32,
++        session_hmac_key=hmac_key,
++        master_kek_kid="test-kid-1",
++    )
++    sess_svc = SessionService(hmac_key)
++    async with factory.session(
++        RLSContext(principal_id=admin.id, workspace_id=admin.workspace_id, aal_level=1)
++    ) as db_sess:
++        issued = await sess_svc.create_after_login(
++            db_sess, principal_id=admin.id, workspace_id=admin.workspace_id, aal_level=1
++        )
++
++    fake_idp = FakeIdP(issuer="https://idp.example.com")
++    slug = f"r2-local-oidc-{uuid.uuid4().hex[:6]}"
++    kek_prov = StaticKekProvider.from_key_material(km)
++    await _seed_oidc_card(pg_worker_db, admin, kek_prov, fake_idp, slug)
++
++    app = cast("Any", api_env.client._transport).app  # noqa: SLF001
++    app_factory = app.state.session_factory
++    app.state.settings = Settings(
++        deployment_mode="standalone",
++        public_origin=None,
++        standalone_cleartext_hosts=frozenset({"localhost", "127.0.0.1", "[::1]"}),
++    )
++    app.state.key_material = km
++    app.state.session_service = sess_svc
++    app.state.principal_resolver = SessionCookieResolver(sess_svc, app_factory)
++    app.state.realtime_hub = RealtimeHub(
++        broker=None, session_factory=app_factory, session_service=sess_svc
++    )
++
++    ws_ok = await _probe_ws_handshake(
++        app,
++        scheme="ws",
++        client=("127.0.0.1", 52001),
++        headers=[
++            (b"host", b"localhost:8080"),
++            (b"origin", b"http://localhost:8080"),
++            (b"cookie", f"{FALLBACK_SESSION_COOKIE_NAME}={issued.cookie_val}".encode("latin-1")),
++        ],
++    )
++    assert ws_ok["type"] == "websocket.accept"
++
++    sse_200 = await _probe_sse_status(
++        app,
++        scheme="http",
++        client=("127.0.0.1", 52002),
++        headers={
++            "Host": "localhost:8080",
++            "Cookie": f"{FALLBACK_SESSION_COOKIE_NAME}={issued.cookie_val}",
++        },
++    )
++    assert sse_200 == 200
++
++    async with httpx.AsyncClient(transport=fake_idp.as_transport()) as idp_http:
++        app.state.oidc_flow = OidcFlow(
++            key_material=km,
++            identity_resolver=_StaticIdentityResolver(admin.id, admin.workspace_id),
++            session_service=sess_svc,
++            http_client=idp_http,
++            dns_resolver=lambda _h: ["93.184.216.34"],
++        )
++        await _assert_local_http_session_and_oidc(
++            app,
++            admin_id=admin.id,
++            ws2_id=ws2_id,
++            issued=issued,  # type: ignore[arg-type]
++            fake_idp=fake_idp,
++            slug=slug,
++        )
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_019_r2_csrf_middleware_and_workspace_switch_https_fallback_rejection(
++    api_env: ApiEnv,
++    pg_worker_db: AsyncEngine,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify CsrfMiddleware and switch_workspace_endpoint reject fallback cookies over HTTPS."""
++    monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
++    monkeypatch.delenv("KANBAN_PUBLIC_ORIGIN", raising=False)
++    monkeypatch.setenv("KB_TRUSTED_PROXIES", "172.28.0.10/32")
++    get_settings.cache_clear()
++
++    admin = await make_user(f"s019_r2_sw_{uuid.uuid4().hex[:6]}", workspace_role="SERVER_ADMIN")
++    ws2_id = await create_workspace(api_env.seed, name="R2 Switch HTTPS WS")
++    await api_env.seed.commit()
++
++    hmac_key = b"s" * 32
++    sess_svc = SessionService(hmac_key)
++    factory = RLSSessionFactory(pg_worker_db)
++    async with factory.session(
++        RLSContext(principal_id=admin.id, workspace_id=admin.workspace_id, aal_level=2)
++    ) as db_sess:
++        issued = await sess_svc.create_after_login(
++            db_sess, principal_id=admin.id, workspace_id=admin.workspace_id, aal_level=2
++        )
++
++    # 1. CsrfMiddleware: Bearer + tossed kb_session over HTTPS ignores kb_session & bypasses CSRF
++    from fastapi import FastAPI  # noqa: PLC0415
++
++    mini_app = FastAPI()
++    mini_app.state.settings = Settings(
++        deployment_mode="production",
++        public_origin=None,
++        trusted_proxies="172.28.0.10/32",
++    )
++    mini_app.state.key_material = KeyMaterial(
++        master_kek=b"k" * 32,
++        auth_pepper=b"p" * 32,
++        session_hmac_key=hmac_key,
++        master_kek_kid="test-kid-1",
++    )
++    mini_app.add_middleware(CsrfMiddleware, session_hmac_key=hmac_key)
++
++    @mini_app.post("/api/v1/echo")
++    async def _echo() -> dict[str, bool]:
++        return {"ok": True}
++
++    scoped_proxy = _ScopedASGIApp(mini_app, scheme="http", client=("172.28.0.10", 53001))
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=scoped_proxy),
++        base_url="http://board.example.com",
++    ) as csrf_client:
++        bearer_res = await csrf_client.post(
++            "/api/v1/echo",
++            headers={
++                "Host": "board.example.com",
++                "X-Forwarded-Proto": "https",
++                "Authorization": "Bearer kb_api_token_123",
++                "Cookie": f"{FALLBACK_SESSION_COOKIE_NAME}={issued.cookie_val}",
++            },
++        )
++        assert bearer_res.status_code == 200
++        assert bearer_res.headers.get_list("set-cookie") == []
++
++        rejected_res = await csrf_client.post(
++            "/api/v1/echo",
++            headers={
++                "Host": "board.example.com",
++                "Origin": "https://board.example.com",
++                "X-Forwarded-Proto": "https",
++                "Cookie": f"{FALLBACK_SESSION_COOKIE_NAME}={issued.cookie_val}",
++            },
++        )
++        assert rejected_res.status_code == 403
++        assert rejected_res.headers.get_list("set-cookie") == []
++
++    # 2. switch_workspace_endpoint over HTTPS ignores kb_session fallback when rotating
++    observed_existing: list[str | None] = []
++
++    class _SpySwitchSessionService:
++        async def rotate_for_workspace_switch(
++            self, _sess: object, **kwargs: object
++        ) -> SimpleNamespace:
++            raw = kwargs.get("existing_cookie")
++            observed_existing.append(raw if isinstance(raw, str) else None)
++            return _make_issued_session(hmac_key)
++
++    app = cast("Any", api_env.client._transport).app  # noqa: SLF001
++    app.state.settings = Settings(
++        deployment_mode="production",
++        public_origin=None,
++        trusted_proxies="172.28.0.10/32",
++    )
++    app.state.session_service = _SpySwitchSessionService()
++    mock_db_sess = MagicMock()
++
++    async def _exec_proc(_stmt: object, _params: object = None) -> MagicMock:
++        return MagicMock(first=lambda: SimpleNamespace(principal_id=admin.id))
++
++    async def _noop_commit() -> None:
++        return None
++
++    mock_db_sess.execute = _exec_proc
++    mock_db_sess.commit = _noop_commit
++    caller = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=admin.workspace_id,
++        session_id=issued.session_id,
++        aal_level=2,
++        token_scopes=("session",),
++    )
++    https_tossed_req = _make_request(
++        scheme="http",
++        host="board.example.com",
++        client=("172.28.0.10", 53002),
++        headers=[
++            (b"x-forwarded-proto", b"https"),
++            (b"cookie", f"{FALLBACK_SESSION_COOKIE_NAME}={issued.cookie_val}".encode("latin-1")),
++        ],
++        app=app,
++    )
++    resp_sw = await switch_workspace_endpoint(ws2_id, caller, mock_db_sess, https_tossed_req)
++    assert resp_sw.status_code == 200
++    assert observed_existing == [None]
 diff --git a/kanban/tests/auth/test_kan27_targeted_coverage.py b/kanban/tests/auth/test_kan27_targeted_coverage.py
-index 74cc785f..c909e5f7 100644
+index 74cc785f..e6174654 100644
 --- a/kanban/tests/auth/test_kan27_targeted_coverage.py
 +++ b/kanban/tests/auth/test_kan27_targeted_coverage.py
 @@ -5,7 +5,6 @@
@@ -1883,7 +2883,10 @@ index 74cc785f..c909e5f7 100644
 +    """Exercise OidcFlow._resolve_public_origin base_url fallback for safe loopback."""
      km = KeyMaterial(master_kek=b"m" * 32, auth_pepper=b"p" * 32, session_hmac_key=b"s" * 32)
 -    flow = OidcFlow(key_material=km, public_origin="https://default.example.com")
--
++    monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
++    monkeypatch.delenv("KANBAN_PUBLIC_ORIGIN", raising=False)
++    flow = OidcFlow(key_material=km)
+ 
 -    orig_env = os.environ.pop("KANBAN_PUBLIC_ORIGIN", None)
 -    try:
 -        req = MagicMock()
@@ -1894,10 +2897,6 @@ index 74cc785f..c909e5f7 100644
 -    finally:
 -        if orig_env:
 -            os.environ["KANBAN_PUBLIC_ORIGIN"] = orig_env
-+    monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
-+    monkeypatch.delenv("KANBAN_PUBLIC_ORIGIN", raising=False)
-+    flow = OidcFlow(key_material=km)
-+
 +    req = MagicMock()
 +    req.scope = {}
 +    req.app = None
@@ -1908,3 +2907,16 @@ index 74cc785f..c909e5f7 100644
  
  
  @pytest.mark.asyncio
+@@ -1499,7 +1501,11 @@ async def test_oidc_callback_github_and_token_error_branches() -> None:
+ async def test_oidc_callback_default_client_branches() -> None:
+     """Exercise OidcFlow.callback lines 558-559, 677-678, 714, 745-746, 764-766."""
+     km = KeyMaterial(master_kek=b"m" * 32, auth_pepper=b"p" * 32, session_hmac_key=b"s" * 32)
+-    flow_default = OidcFlow(key_material=km, http_client=None)
++    flow_default = OidcFlow(
++        key_material=km,
++        http_client=None,
++        dns_resolver=lambda _h: ["140.82.121.4"],
++    )
+ 
+     card_id = uuid.uuid4()
+     sub_key = derive_subkey(km.master_kek, "oidc/code-verifier")

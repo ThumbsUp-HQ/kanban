@@ -213,7 +213,9 @@ async def _handle_ldap_login(
             response_data["aal_level"] = resolved.aal_level
 
             if session_service is not None:
-                existing_cookie = extract_session_cookie(request.headers.get("cookie"))
+                existing_cookie = extract_session_cookie(
+                    request.headers.get("cookie"), request=request
+                )
                 issued_session = await session_service.create_after_login(
                     session,
                     principal_id=resolved.principal_id,

@@ -762,7 +762,7 @@ async def login_verify(request: Request) -> JSONResponse:
 
     _, credential_payload, remember_me = await _parse_credential_body(request)
     service = _get_webauthn_service(request)
-    existing_cookie = extract_session_cookie(request.headers.get("cookie"))
+    existing_cookie = extract_session_cookie(request.headers.get("cookie"), request=request)
     limiter = _get_rate_limiter(request)
 
     account_limit_key: bytes | None = None

@@ -1501,7 +1501,11 @@ async def test_oidc_callback_github_and_token_error_branches() -> None:
 async def test_oidc_callback_default_client_branches() -> None:
     """Exercise OidcFlow.callback lines 558-559, 677-678, 714, 745-746, 764-766."""
     km = KeyMaterial(master_kek=b"m" * 32, auth_pepper=b"p" * 32, session_hmac_key=b"s" * 32)
-    flow_default = OidcFlow(key_material=km, http_client=None)
+    flow_default = OidcFlow(
+        key_material=km,
+        http_client=None,
+        dns_resolver=lambda _h: ["140.82.121.4"],
+    )
 
     card_id = uuid.uuid4()
     sub_key = derive_subkey(km.master_kek, "oidc/code-verifier")

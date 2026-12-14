@@ -282,7 +282,7 @@ async def _resolve_authenticated_session(
         return None
 
     cookie_header = websocket.headers.get("cookie")
-    cookie_val = extract_session_cookie(cookie_header)
+    cookie_val = extract_session_cookie(cookie_header, request=websocket)
     if not cookie_val:
         return None
 
