@@ -93,7 +93,13 @@ from kanban.oauth.device import (
     reset_rate_limits,
 )
 from kanban.oauth.jwt import verify_access_token
-from kanban.oauth.server import OAuth2Error, generate_consent_csrf_token, hash_client_secret
+from kanban.oauth.server import (
+    OAuth2Error,
+    generate_consent_csrf_token,
+    hash_client_secret,
+    hash_token,
+)
+from kanban.tests.security.helpers import create_workspace
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -638,7 +644,25 @@ async def test_sec_auth_015_concurrent_device_code_race_closes_cwe362(
     assert r_rt.status_code == 200
 
 
-async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(
+async def _fetch_device_poll_state(
+    session: AsyncSession,
+    device_code_raw: str,
+) -> tuple[datetime | None, int, str]:
+    """Read persisted last_polled_at, interval_sec, and status from PostgreSQL."""
+    row = (
+        await session.execute(
+            text(
+                "SELECT last_polled_at, interval_sec, status "
+                "FROM lookup_oauth_device_code_by_hash(:sha)"
+            ),
+            {"sha": hash_token(device_code_raw)},
+        )
+    ).first()
+    assert row is not None
+    return (row[0], int(row[1]), str(row[2]))
+
+
+async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(  # noqa: PLR0915
     api_env: ApiEnv,
     make_user: Callable[..., Awaitable[SeededUser]],
 ) -> None:
@@ -662,6 +686,8 @@ async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(
     assert r_dev.status_code == 200
     device_code = r_dev.json()["device_code"]
     user_code = r_dev.json()["user_code"]
+    pending_state_before = await _fetch_device_poll_state(api_env.seed, device_code)
+    assert pending_state_before == (None, 5, "pending")
 
     # 1. Confidential client polling WITHOUT secret while pending -> 401 invalid_client
     r_no_sec_pending = await api_env.client.post(
@@ -686,7 +712,161 @@ async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(
     assert r_no_cid.status_code == 401
     assert r_no_cid.json()["error"] == "invalid_client"
 
-    # Approve the device code
+    # 2b. Confidential client polling PENDING device code WITH WRONG non-empty secret
+    #     (client_secret_post and HTTP Basic, repeated) -> 401 invalid_client, DB untouched
+    for _ in range(2):
+        r_pend_bad_post = await api_env.client.post(
+            "/oauth/token",
+            data={
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                "client_id": conf["client_id"],
+                "client_secret": "kb_ocs_wrong_pending_secret",
+                "device_code": device_code,
+            },
+        )
+        assert r_pend_bad_post.status_code == 401
+        assert r_pend_bad_post.json()["error"] == "invalid_client"
+
+        r_pend_bad_basic = await api_env.client.post(
+            "/oauth/token",
+            headers=_basic_auth_header(conf["client_id"], "kb_ocs_wrong_pending_basic"),
+            data={
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                "device_code": device_code,
+            },
+        )
+        assert r_pend_bad_basic.status_code == 401
+        assert r_pend_bad_basic.json()["error"] == "invalid_client"
+
+    assert await _fetch_device_poll_state(api_env.seed, device_code) == pending_state_before
+
+    # 2c. Confidential client polling DENIED device code WITH WRONG non-empty secret -> 401
+    r_dev_denied = await api_env.client.post(
+        "/oauth/device/authorize",
+        data={"client_id": conf["client_id"], "resource": ws_resource},
+    )
+    assert r_dev_denied.status_code == 200
+    denied_dev_code = r_dev_denied.json()["device_code"]
+    denied_user_code = r_dev_denied.json()["user_code"]
+
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=user.id,
+        workspace_id=user.workspace_id,
+        token_scopes=("session",),
+        aal_level=2,
+    )
+    r_deny_act = await api_env.client.post(
+        "/api/v1/oauth/device/activate",
+        json={"user_code": denied_user_code, "approved": False},
+    )
+    assert r_deny_act.status_code == 200
+    api_env.resolver.principal = None
+
+    denied_state_before = await _fetch_device_poll_state(api_env.seed, denied_dev_code)
+    assert denied_state_before == (None, 5, "denied")
+
+    r_denied_bad_post = await api_env.client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            "client_id": conf["client_id"],
+            "client_secret": "kb_ocs_wrong_denied_secret",
+            "device_code": denied_dev_code,
+        },
+    )
+    assert r_denied_bad_post.status_code == 401
+    assert r_denied_bad_post.json()["error"] == "invalid_client"
+
+    r_denied_bad_basic = await api_env.client.post(
+        "/oauth/token",
+        headers=_basic_auth_header(conf["client_id"], "kb_ocs_wrong_denied_basic"),
+        data={
+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            "device_code": denied_dev_code,
+        },
+    )
+    assert r_denied_bad_basic.status_code == 401
+    assert r_denied_bad_basic.json()["error"] == "invalid_client"
+    assert await _fetch_device_poll_state(api_env.seed, denied_dev_code) == denied_state_before
+
+    # 2d. Confidential client polling UNAPPROVED EXPIRED device code WITH WRONG non-empty secret
+    #     (both expires_at<=now and explicit status='expired') -> 401 invalid_client, untouched
+    r_dev_exp = await api_env.client.post(
+        "/oauth/device/authorize",
+        data={"client_id": conf["client_id"], "resource": ws_resource},
+    )
+    assert r_dev_exp.status_code == 200
+    exp_dev_code = r_dev_exp.json()["device_code"]
+    exp_user_code = r_dev_exp.json()["user_code"]
+
+    await api_env.seed.execute(
+        update(OAuthDeviceCode)
+        .where(OAuthDeviceCode.user_code == exp_user_code)
+        .values(expires_at=datetime.now(UTC) - timedelta(minutes=5))
+    )
+    await api_env.seed.commit()
+    exp_state_before = await _fetch_device_poll_state(api_env.seed, exp_dev_code)
+    assert exp_state_before == (None, 5, "pending")
+
+    for bad_sec in ("kb_ocs_wrong_exp_post",):
+        r_exp_bad_post = await api_env.client.post(
+            "/oauth/token",
+            data={
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                "client_id": conf["client_id"],
+                "client_secret": bad_sec,
+                "device_code": exp_dev_code,
+            },
+        )
+        assert r_exp_bad_post.status_code == 401
+        assert r_exp_bad_post.json()["error"] == "invalid_client"
+
+    r_exp_bad_basic = await api_env.client.post(
+        "/oauth/token",
+        headers=_basic_auth_header(conf["client_id"], "kb_ocs_wrong_exp_basic"),
+        data={
+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            "device_code": exp_dev_code,
+        },
+    )
+    assert r_exp_bad_basic.status_code == 401
+    assert r_exp_bad_basic.json()["error"] == "invalid_client"
+    assert await _fetch_device_poll_state(api_env.seed, exp_dev_code) == exp_state_before
+
+    await api_env.seed.execute(
+        update(OAuthDeviceCode)
+        .where(OAuthDeviceCode.user_code == exp_user_code)
+        .values(status="expired", expires_at=datetime.now(UTC) + timedelta(minutes=5))
+    )
+    await api_env.seed.commit()
+    exp_status_state_before = await _fetch_device_poll_state(api_env.seed, exp_dev_code)
+    assert exp_status_state_before == (None, 5, "expired")
+
+    r_exp_stat_post = await api_env.client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            "client_id": conf["client_id"],
+            "client_secret": "kb_ocs_wrong_exp_status_secret",
+            "device_code": exp_dev_code,
+        },
+    )
+    assert r_exp_stat_post.status_code == 401
+    assert r_exp_stat_post.json()["error"] == "invalid_client"
+
+    r_exp_stat_basic = await api_env.client.post(
+        "/oauth/token",
+        headers=_basic_auth_header(conf["client_id"], "kb_ocs_wrong_exp_status_basic"),
+        data={
+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            "device_code": exp_dev_code,
+        },
+    )
+    assert r_exp_stat_basic.status_code == 401
+    assert r_exp_stat_basic.json()["error"] == "invalid_client"
+    assert await _fetch_device_poll_state(api_env.seed, exp_dev_code) == exp_status_state_before
+
+    # Approve the original pending device code
     api_env.resolver.principal = PrincipalContext(
         principal_id=user.id,
         workspace_id=user.workspace_id,
@@ -775,6 +955,61 @@ async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(
     )
     assert r_ok.status_code == 200, r_ok.text
     assert "access_token" in r_ok.json()
+
+    # 6. Cross-workspace admin-registered confidential OAuthClient resolves via SECURITY DEFINER
+    other_ws_id = await create_workspace(
+        api_env.seed,
+        slug=f"s15-other-{uuid.uuid4().hex[:8]}",
+        name="S15 Other Workspace",
+    )
+    cross_secret = "kb_ocs_cross_ws_secret_123456"
+    cross_client = OAuthClient(
+        client_id=f"kb_cli_cross_{uuid.uuid4().hex[:10]}",
+        client_name="S15 Cross Workspace CLI",
+        client_type="confidential",
+        client_secret_hash=hash_client_secret(cross_secret),
+        client_secret_prefix="kb_ocs_cro...",  # noqa: S106
+        redirect_uris=["http://127.0.0.1:8080/callback"],
+        status="active",
+        workspace_id=other_ws_id,
+    )
+    api_env.seed.add(cross_client)
+    await api_env.seed.commit()
+
+    cross_dev_code, cross_user_code = await _create_and_approve_device_code(
+        api_env,
+        user,
+        client_id=cross_client.client_id,
+        resource=ws_resource,
+    )
+    await api_env.seed.execute(
+        update(OAuthDeviceCode)
+        .where(OAuthDeviceCode.user_code == cross_user_code)
+        .values(workspace_id=user.workspace_id)
+    )
+    await api_env.seed.commit()
+    r_cross_bad = await api_env.client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            "client_id": cross_client.client_id,
+            "client_secret": "kb_ocs_wrong_cross_secret",
+            "device_code": cross_dev_code,
+        },
+    )
+    assert r_cross_bad.status_code == 401
+    assert r_cross_bad.json()["error"] == "invalid_client"
+
+    r_cross_ok = await api_env.client.post(
+        "/oauth/token",
+        headers=_basic_auth_header(cross_client.client_id, cross_secret),
+        data={
+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            "device_code": cross_dev_code,
+        },
+    )
+    assert r_cross_ok.status_code == 200, r_cross_ok.text
+    assert "access_token" in r_cross_ok.json()
 
 
 # =========================================================================
@@ -1032,7 +1267,6 @@ async def test_sec_auth_015_pg_for_update_row_locks_and_boundary_cases(  # noqa:
             None,
             client_id_str="c1",
             client_secret=None,
-            require_secret_hash_check=False,
         )
     assert exc_none_cli.value.error == "invalid_client"
 
@@ -1220,7 +1454,7 @@ async def test_sec_auth_015_pg_for_update_row_locks_and_boundary_cases(  # noqa:
         "cli-exp",
         "CLI",
         "public",
-        ["http://127.0.0.1/cb"],
+        None,
         "active",
         True,
     )
@@ -1230,6 +1464,19 @@ async def test_sec_auth_015_pg_for_update_row_locks_and_boundary_cases(  # noqa:
         with pytest.raises(OAuth2Error) as exc_pg_exp:
             await poll_device_code(pg_exp_sess, device_code="exp_code", client_id_str="cli-exp")
     assert exc_pg_exp.value.error == "expired_token"
+
+    # Missing client row from lookup_oauth_client_for_token_auth on PG mock -> 401 invalid_client
+    pg_missing_cli_sess = AsyncMock()
+    res_cli_none = MagicMock()
+    res_cli_none.first.return_value = None
+    pg_missing_cli_sess.execute.side_effect = [res_pg_exp, res_cli_none]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(device_mod, "_is_real_pg_session", lambda s: s is pg_missing_cli_sess)
+        with pytest.raises(OAuth2Error) as exc_pg_missing_cli:
+            await poll_device_code(
+                pg_missing_cli_sess, device_code="exp_code", client_id_str="cli-exp"
+            )
+    assert exc_pg_missing_cli.value.error == "invalid_client"
 
 
 async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
@@ -1920,3 +2167,427 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
     resp_ws_err = await oauth_authorize_decision(req_dec, caller, sess_dec2)
     assert resp_ws_err.status_code == 302
     assert "access_denied" in resp_ws_err.headers["location"]
+
+
+async def test_sec_auth_015_oauth_dcr_authorize_and_admin_lifecycle(  # noqa: PLR0915
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+) -> None:
+    """Case 4d: Live ASGI coverage for DCR errors, authorize errors, and admin client CRUD."""
+    admin = await make_user("s15_adm_life", workspace_role="WORKSPACE_ADMIN")
+    member = await make_user("s15_mem_life", workspace_role="WORKSPACE_MEMBER")
+    ws_slug = await _get_workspace_slug(api_env.seed, admin.workspace_id)
+    ws_resource = f"http://test/mcp/agent/w/{ws_slug}"
+
+    # 1. DCR validation rejections (/oauth/register)
+    r_bad_uri = await api_env.client.post(
+        "/oauth/register",
+        json={"client_name": "Bad URI", "redirect_uris": ["http://evil.example/cb"]},
+    )
+    assert r_bad_uri.status_code == 400
+
+    r_empty_gt = await api_env.client.post(
+        "/oauth/register",
+        json={
+            "client_name": "Empty GT",
+            "redirect_uris": ["http://127.0.0.1:8080/cb"],
+            "grant_types": [],
+        },
+    )
+    assert r_empty_gt.status_code == 400
+
+    r_bad_gt = await api_env.client.post(
+        "/oauth/register",
+        json={
+            "client_name": "Bad GT",
+            "redirect_uris": ["http://127.0.0.1:8080/cb"],
+            "grant_types": ["implicit"],
+        },
+    )
+    assert r_bad_gt.status_code == 400
+
+    r_bad_auth = await api_env.client.post(
+        "/oauth/register",
+        json={
+            "client_name": "Bad Auth",
+            "redirect_uris": ["http://127.0.0.1:8080/cb"],
+            "token_endpoint_auth_method": "bogus_method",
+        },
+    )
+    assert r_bad_auth.status_code == 400
+
+    # 2. Enroll MFA factor for admin, then register public & confidential clients
+    await api_env.seed.execute(
+        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'test-kid-1')"),
+        {
+            "p_id": admin.id,
+            "blob": b"\x01" + b"\x00" * 28,
+            "dek": b"\x01" + b"\x00" * 44,
+        },
+    )
+    res_mfa = await api_env.seed.execute(
+        text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
+        {"p_id": admin.id},
+    )
+    p_row = res_mfa.mappings().first()
+    if p_row:
+        await api_env.seed.execute(
+            text("SELECT kb_auth.totp_confirm(:p_fid, 100)"),
+            {"p_fid": p_row["id"]},
+        )
+    await api_env.seed.commit()
+
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=admin.id,
+        workspace_id=admin.workspace_id,
+        token_scopes=("session",),
+        aal_level=2,
+    )
+    r_adm_pub = await api_env.client.post(
+        "/api/v1/admin/oauth-clients",
+        json={
+            "client_name": "S15 Admin Pub",
+            "redirect_uris": ["https://app.example/cb"],
+            "client_type": "public",
+            "token_endpoint_auth_method": "none",
+        },
+    )
+    assert r_adm_pub.status_code == 201, r_adm_pub.text
+    adm_pub_id = r_adm_pub.json()["client_id"]
+
+    r_adm_conf = await api_env.client.post(
+        "/api/v1/admin/oauth-clients",
+        json={
+            "client_name": "S15 Admin Conf",
+            "redirect_uris": ["https://conf.example/cb"],
+            "client_type": "confidential",
+            "token_endpoint_auth_method": "client_secret_basic",
+        },
+    )
+    assert r_adm_conf.status_code == 201
+    adm_conf_id = r_adm_conf.json()["client_id"]
+
+    r_list_env = await api_env.client.get(
+        "/api/v1/admin/oauth-clients",
+        params={"status": "active", "q": "S15 Admin", "envelope": "true"},
+    )
+    assert r_list_env.status_code == 200
+    assert r_list_env.json()["total"] >= 2
+
+    r_list_raw = await api_env.client.get("/api/v1/admin/oauth-clients")
+    assert r_list_raw.status_code == 200
+    assert isinstance(r_list_raw.json(), list)
+
+    # Create code + grant on adm_conf_id, then patch disabled and permanent delete
+    code_c, verifier_c = await _issue_auth_code(
+        api_env,
+        admin,
+        client_id=adm_conf_id,
+        redirect_uri="https://conf.example/cb",
+        resource=ws_resource,
+    )
+    r_tok_c = await api_env.client.post(
+        "/oauth/token",
+        headers=_basic_auth_header(adm_conf_id, r_adm_conf.json()["client_secret"]),
+        data={
+            "grant_type": "authorization_code",
+            "code": code_c,
+            "code_verifier": verifier_c,
+            "redirect_uri": "https://conf.example/cb",
+            "resource": ws_resource,
+        },
+    )
+    assert r_tok_c.status_code == 200
+
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=admin.id,
+        workspace_id=admin.workspace_id,
+        token_scopes=("session",),
+        aal_level=2,
+    )
+    r_patch = await api_env.client.patch(
+        f"/api/v1/admin/oauth-clients/{adm_conf_id}",
+        json={
+            "client_name": "S15 Admin Conf Updated",
+            "redirect_uris": ["https://conf2.example/cb"],
+            "status": "disabled",
+        },
+    )
+    assert r_patch.status_code == 200
+    assert r_patch.json()["status"] == "disabled"
+
+    # Soft-revoke adm_pub_id, then bulk-delete empty (400) and purge
+    r_soft_del = await api_env.client.delete(f"/api/v1/admin/oauth-clients/{adm_pub_id}")
+    assert r_soft_del.status_code == 204
+
+    r_bulk_empty = await api_env.client.post(
+        "/api/v1/admin/oauth-clients/bulk-delete",
+        json={},
+    )
+    assert r_bulk_empty.status_code == 400
+
+    dcr_unused = await _register_client(api_env, name="S15 Stale DCR")
+    r_bulk_ok = await api_env.client.post(
+        "/api/v1/admin/oauth-clients/bulk-delete",
+        json={
+            "client_ids": [dcr_unused["client_id"]],
+            "purge_unused_dcr": True,
+            "purge_revoked": True,
+        },
+    )
+    assert r_bulk_ok.status_code == 200
+    assert dcr_unused["client_id"] in r_bulk_ok.json()["deleted_client_ids"]
+
+    r_perm_del = await api_env.client.delete(
+        f"/api/v1/admin/oauth-clients/{adm_conf_id}",
+        params={"permanent": "true"},
+    )
+    assert r_perm_del.status_code == 204
+    api_env.resolver.principal = None
+
+    # 3. /oauth/authorize & /oauth/authorize/decision validation & redirect branches
+    pub = await _register_client(api_env, name="S15 Authz Edge")
+    _, challenge = _generate_pkce()
+
+    # redirect_uri mismatch, bad challenge method, bad challenge len
+    assert (
+        await api_env.client.get(
+            "/oauth/authorize",
+            params={
+                "response_type": "code",
+                "client_id": pub["client_id"],
+                "redirect_uri": "http://127.0.0.1:8080/wrong",
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+                "state": "st0",
+            },
+        )
+    ).status_code == 400
+
+    assert (
+        await api_env.client.get(
+            "/oauth/authorize",
+            params={
+                "response_type": "code",
+                "client_id": pub["client_id"],
+                "redirect_uri": pub["redirect_uri"],
+                "code_challenge": challenge,
+                "code_challenge_method": "plain",
+                "state": "st0",
+            },
+        )
+    ).status_code == 400
+
+    assert (
+        await api_env.client.get(
+            "/oauth/authorize",
+            params={
+                "response_type": "code",
+                "client_id": pub["client_id"],
+                "redirect_uri": pub["redirect_uri"],
+                "code_challenge": "short",
+                "code_challenge_method": "S256",
+                "state": "st0",
+            },
+        )
+    ).status_code == 400
+
+    # Unauthenticated JSON vs browser redirect
+    r_unauth_json = await api_env.client.get(
+        "/oauth/authorize",
+        headers={"Accept": "application/json"},
+        params={
+            "response_type": "code",
+            "client_id": pub["client_id"],
+            "redirect_uri": pub["redirect_uri"],
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "scope": "agent:read",
+            "state": "st0",
+        },
+        follow_redirects=False,
+    )
+    assert r_unauth_json.status_code == 401
+
+    r_unauth_html = await api_env.client.get(
+        "/oauth/authorize",
+        headers={"Accept": "text/html"},
+        params={
+            "response_type": "code",
+            "client_id": pub["client_id"],
+            "redirect_uri": pub["redirect_uri"],
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": "st0",
+        },
+        follow_redirects=False,
+    )
+    assert r_unauth_html.status_code == 302
+    assert r_unauth_html.headers["location"].startswith("/login")
+
+    # Authenticated AAL1 member: admin surface denied, invalid_scope, unknown workspace
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=member.id,
+        workspace_id=member.workspace_id,
+        token_scopes=("session",),
+        aal_level=1,
+    )
+    r_adm_aal1 = await api_env.client.get(
+        "/oauth/authorize",
+        params={
+            "response_type": "code",
+            "client_id": pub["client_id"],
+            "redirect_uri": pub["redirect_uri"],
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "resource": "http://test/mcp/admin",
+            "state": "st1",
+        },
+        follow_redirects=False,
+    )
+    assert r_adm_aal1.status_code == 302
+    assert "access_denied" in r_adm_aal1.headers["location"]
+
+    r_bad_scope = await api_env.client.get(
+        "/oauth/authorize",
+        params={
+            "response_type": "code",
+            "client_id": pub["client_id"],
+            "redirect_uri": pub["redirect_uri"],
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "resource": ws_resource,
+            "scope": "admin:destructive",
+            "state": "st2",
+        },
+        follow_redirects=False,
+    )
+    assert r_bad_scope.status_code == 302
+    assert "invalid_scope" in r_bad_scope.headers["location"]
+
+    r_bad_ws = await api_env.client.get(
+        "/oauth/authorize",
+        params={
+            "response_type": "code",
+            "client_id": pub["client_id"],
+            "redirect_uri": pub["redirect_uri"],
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "resource": "http://test/mcp/agent/w/missing-ws-slug",
+            "state": "st3",
+        },
+        follow_redirects=False,
+    )
+    assert r_bad_ws.status_code == 302
+    assert "access_denied" in r_bad_ws.headers["location"]
+
+    # Fetch valid consent CSRF token, then test deny and cross-origin CSRF rejection
+    r_auth_ok = await api_env.client.get(
+        "/oauth/authorize",
+        params={
+            "response_type": "code",
+            "client_id": pub["client_id"],
+            "redirect_uri": pub["redirect_uri"],
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "resource": ws_resource,
+            "state": "st4",
+        },
+        follow_redirects=False,
+    )
+    assert r_auth_ok.status_code == 200
+    csrf_tok = _extract_csrf(r_auth_ok.text)
+
+    r_cross_origin = await api_env.client.post(
+        "/oauth/authorize/decision",
+        data={
+            "client_id": pub["client_id"],
+            "redirect_uri": pub["redirect_uri"],
+            "resource": ws_resource,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": "st4",
+            "action": "deny",
+            "csrf_token": csrf_tok,
+        },
+        headers={"Origin": "https://evil.example"},
+        follow_redirects=False,
+    )
+    assert r_cross_origin.status_code == 403
+
+    r_bad_csrf = await api_env.client.post(
+        "/oauth/authorize/decision",
+        data={
+            "client_id": pub["client_id"],
+            "redirect_uri": pub["redirect_uri"],
+            "resource": ws_resource,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": "st4",
+            "action": "deny",
+            "csrf_token": "tampered_csrf",
+        },
+        headers={"Origin": "http://test"},
+        follow_redirects=False,
+    )
+    assert r_bad_csrf.status_code == 403
+
+    r_deny = await api_env.client.post(
+        "/oauth/authorize/decision",
+        data={
+            "client_id": pub["client_id"],
+            "redirect_uri": pub["redirect_uri"],
+            "resource": ws_resource,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": "st4",
+            "action": "deny",
+            "csrf_token": csrf_tok,
+            "scopes": "agent:read",
+        },
+        headers={"Origin": "http://test"},
+        follow_redirects=False,
+    )
+    assert r_deny.status_code == 302
+    assert "access_denied" in r_deny.headers["location"]
+
+    # Inactive client redirect on /oauth/authorize & /oauth/authorize/decision
+    await api_env.seed.execute(
+        update(OAuthClient)
+        .where(OAuthClient.client_id == pub["client_id"])
+        .values(status="disabled")
+    )
+    await api_env.seed.commit()
+    r_inact_get = await api_env.client.get(
+        "/oauth/authorize",
+        params={
+            "response_type": "code",
+            "client_id": pub["client_id"],
+            "redirect_uri": pub["redirect_uri"],
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": "st5",
+        },
+        follow_redirects=False,
+    )
+    assert r_inact_get.status_code == 302
+    assert "unauthorized_client" in r_inact_get.headers["location"]
+
+    r_inact_post = await api_env.client.post(
+        "/oauth/authorize/decision",
+        data={
+            "client_id": pub["client_id"],
+            "redirect_uri": pub["redirect_uri"],
+            "resource": ws_resource,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": "st4",
+            "action": "approve",
+            "csrf_token": csrf_tok,
+        },
+        headers={"Origin": "http://test"},
+        follow_redirects=False,
+    )
+    assert r_inact_post.status_code == 302
+    assert "unauthorized_client" in r_inact_post.headers["location"]
+    api_env.resolver.principal = None

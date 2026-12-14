@@ -1,6 +1,6 @@
 All checks passed!
-4262 files already formatted
-Success: no issues found in 1725 source files
+4359 files already formatted
+Success: no issues found in 1757 source files
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -16,11 +16,12 @@ Success: no issues found in 1725 source files
 Contracts
 ---------
 
-Analyzed 1534 files, 6580 dependencies.
+Analyzed 1564 files, 6864 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-mcp forbidden from importing database KEPT (77 ignored imports)
+mcp forbidden from importing database KEPT (82 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan775-ce0bab57/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan775-r2-36031cd5/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+OK: All 123 migrations valid. Single head: p6_56_oauth_client_token_auth_lookup
