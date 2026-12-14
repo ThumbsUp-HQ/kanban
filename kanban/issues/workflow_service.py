@@ -14,7 +14,7 @@ from sqlalchemy import or_, select, text
 from database.models.issue_lease import IssueLease  # noqa: TC001
 from database.models.issues import Issue, IssueAssignee, IssueComment
 from database.models.projects import Cycle, Project, WorkflowState
-from database.models.workflow import WorkflowTransitionHook
+from database.models.workflow import WorkflowTransitionExecution, WorkflowTransitionHook
 from kanban.api.problems import ProblemException
 from kanban.content import ContentNormalizeError, normalize_to_markdown
 from kanban.issues.lease_service import (
@@ -276,6 +276,23 @@ async def _get_enabled_transition_hook_kinds(
     return list(hooks_res.scalars().all())
 
 
+async def _refresh_pending_gate_snapshot(
+    session: AsyncSession,
+    issue: Issue,
+    gate_hold: GateHoldResult | None,
+) -> None:
+    """Recompute composite TOCTOU snapshot after dispatch-transaction comment creation."""
+    if gate_hold is None:
+        return
+    from kanban.workflows.engine import compute_issue_toctou_snapshot_digest  # noqa: PLC0415
+
+    exec_row = await session.get(WorkflowTransitionExecution, gate_hold.execution_id)
+    if exec_row is not None and exec_row.status == "pending_async":
+        exec_row.issue_body_sha256_snapshot = await compute_issue_toctou_snapshot_digest(
+            session, issue
+        )
+
+
 async def _execute_hooks_or_gate(  # noqa: PLR0913
     session: AsyncSession,
     caller: PrincipalContext,
@@ -534,6 +551,7 @@ async def begin_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         session.add(comment)
         await session.flush()
         await session.refresh(comment)
+        await _refresh_pending_gate_snapshot(session, issue, gate_hold)
 
         await record_activity(
             session,
@@ -658,6 +676,7 @@ async def transition_ticket(  # noqa: PLR0913, PLR0917
         )
         session.add(c)
         await session.flush()
+        await _refresh_pending_gate_snapshot(session, issue, gate_hold)
         await record_activity(
             session,
             workspace_id=caller.workspace_id,
@@ -1004,6 +1023,7 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     )
     session.add(comment)
     await session.flush()
+    await _refresh_pending_gate_snapshot(session, issue, gate_hold)
     await record_activity(
         session,
         workspace_id=caller.workspace_id,
