@@ -127,6 +127,7 @@ class WebSocketConnection:
     token_sha256: bytes | None = None
     mcp_session_id: str | None = None
     subscribed_channels: set[str] = field(default_factory=set)
+    channel_aliases: dict[str, str] = field(default_factory=dict)
     connected_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     last_pong_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     send_queue_maxsize: int = DEFAULT_WS_SEND_QUEUE_MAXSIZE
@@ -295,6 +296,7 @@ class SSEConnection:
     token_sha256: bytes | None = None
     mcp_session_id: str | None = None
     subscribed_channels: set[str] = field(default_factory=set)
+    channel_aliases: dict[str, str] = field(default_factory=dict)
     queue: asyncio.Queue[str | None] = field(default_factory=lambda: asyncio.Queue(maxsize=1024))
     connected_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     closed: bool = False
@@ -1168,6 +1170,38 @@ class RealtimeHub:
             if not (can_stickies if is_stickies else can_basic):
                 resolved[ch] = None
 
+    @staticmethod
+    def _get_channel_aliases(conn: RealtimeConnection) -> dict[str, str]:
+        """Return connection alias->canonical mapping, or empty dict for minimal test doubles."""
+        aliases = getattr(conn, "channel_aliases", None)
+        return aliases if isinstance(aliases, dict) else {}
+
+    @staticmethod
+    def _purge_aliases_for_canonical(conn: RealtimeConnection, canonical_ch: str) -> None:
+        """Remove all aliases on conn that map to canonical_ch."""
+        aliases = getattr(conn, "channel_aliases", None)
+        if not isinstance(aliases, dict) or not aliases:
+            return
+        to_delete = [alias for alias, target in aliases.items() if target == canonical_ch]
+        for alias in to_delete:
+            aliases.pop(alias, None)
+
+    @classmethod
+    def bind_connection_channel(
+        cls,
+        conn: RealtimeConnection,
+        requested_ch: str,
+        canonical_ch: str,
+    ) -> bool:
+        """Store only canonical_ch in subscribed_channels and record any non-canonical alias."""
+        is_new = canonical_ch not in conn.subscribed_channels
+        conn.subscribed_channels.add(canonical_ch)
+        if requested_ch != canonical_ch:
+            aliases = getattr(conn, "channel_aliases", None)
+            if isinstance(aliases, dict):
+                aliases[requested_ch] = canonical_ch
+        return is_new
+
     async def handle_subscribe(
         self,
         session: AsyncSession,
@@ -1184,7 +1218,15 @@ class RealtimeHub:
         )
 
         for ch in channels:
-            if len(conn.subscribed_channels) >= MAX_CHANNELS_PER_CONNECTION:
+            resolved = resolved_map.get(ch)
+            canonical_ch = resolved[0] if resolved is not None else None
+            already_subscribed = (
+                canonical_ch is not None and canonical_ch in conn.subscribed_channels
+            )
+            if (
+                not already_subscribed
+                and len(conn.subscribed_channels) >= MAX_CHANNELS_PER_CONNECTION
+            ):
                 await conn.send_json(
                     {
                         "code": "CHANNEL_LIMIT_EXCEEDED",
@@ -1195,8 +1237,7 @@ class RealtimeHub:
                 )
                 continue
 
-            resolved = resolved_map.get(ch)
-            if resolved is None:
+            if resolved is None or canonical_ch is None:
                 await conn.send_json(
                     {
                         "code": "NOT_FOUND",
@@ -1207,12 +1248,7 @@ class RealtimeHub:
                 )
                 continue
 
-            canonical_ch, _, _ = resolved
-            is_new = (
-                ch not in conn.subscribed_channels and canonical_ch not in conn.subscribed_channels
-            )
-            conn.subscribed_channels.add(ch)
-            conn.subscribed_channels.add(canonical_ch)
+            is_new = self.bind_connection_channel(conn, ch, canonical_ch)
             successful_channels.append(ch)
             if is_new:
                 newly_subscribed_channels.append(ch)
@@ -1247,28 +1283,116 @@ class RealtimeHub:
                 for event in replay_res.events:
                     await conn.send_json(event.to_dict())
 
+    @staticmethod
+    def _needs_db_channel_resolution(channel: str) -> bool:
+        """Return True when channel is a key/slug alias requiring DB resolution."""
+        parsed = RealtimeHub._parse_channel_request(channel)
+        if parsed is None:
+            return False
+        kind, raw_id = parsed
+        if kind == "workspace":
+            return raw_id != "stickies" and RealtimeHub._try_parse_uuid(raw_id) is None
+        if kind in ("project", "issue"):
+            return RealtimeHub._try_parse_uuid(raw_id) is None
+        return False
+
+    @staticmethod
+    def _resolve_unsubscribe_canonical(
+        channel: str,
+        conn: RealtimeConnection,
+        aliases: dict[str, str],
+        fallback_resolved: dict[str, str],
+    ) -> str | None:
+        """Resolve an unsubscribe channel string to its canonical subscribed key if known."""
+        if channel in aliases:
+            return aliases[channel]
+        if channel in fallback_resolved:
+            return fallback_resolved[channel]
+        parsed = RealtimeHub._parse_channel_request(channel)
+        if parsed is not None:
+            kind, raw_id = parsed
+            parsed_uuid = RealtimeHub._try_parse_uuid(raw_id)
+            if parsed_uuid is not None and kind in ("workspace", "project", "issue", "doc", "user"):
+                if kind == "workspace" and parsed_uuid != conn.workspace_id:
+                    return None
+                if kind == "user" and parsed_uuid != conn.principal_id:
+                    return None
+                return f"{kind}:{parsed_uuid}"
+        return None
+
+    async def _resolve_unsubscribe_fallbacks(
+        self,
+        conn: RealtimeConnection,
+        channels: Sequence[str],
+        aliases: dict[str, str],
+    ) -> dict[str, str]:
+        """Resolve unmapped key/slug unsubscribe targets via DB when session_factory exists."""
+        if not conn.subscribed_channels or self._session_factory is None:
+            return {}
+        user_chan = f"user:{conn.principal_id}"
+        unresolved = [
+            ch
+            for ch in channels
+            if ch not in ("notifications:self", user_chan)
+            and ch not in conn.subscribed_channels
+            and ch not in aliases
+            and self._needs_db_channel_resolution(ch)
+        ]
+        if not unresolved:
+            return {}
+
+        resolved_map: dict[str, str] = {}
+        ctx = RLSContext(
+            principal_id=conn.principal_id,
+            workspace_id=conn.workspace_id,
+            token_scopes=("realtime",),
+            aal_level=1,
+        )
+        async with self._session_factory.session(ctx) as session:
+            for ch in dict.fromkeys(unresolved):
+                resolved = await self.resolve_channel(
+                    session, conn.workspace_id, conn.principal_id, ch
+                )
+                if resolved is not None:
+                    resolved_map[ch] = resolved[0]
+        return resolved_map
+
     async def handle_unsubscribe(
         self,
         conn: RealtimeConnection,
         req_id: str,
         channels: Sequence[str],
     ) -> None:
-        """Handle client unsubscribe request."""
+        """Handle client unsubscribe request, removing canonical keys and all matching aliases."""
         unsubscribed: list[str] = []
         user_chan = f"user:{conn.principal_id}"
+        aliases = self._get_channel_aliases(conn)
+        fallback_resolved = await self._resolve_unsubscribe_fallbacks(conn, channels, aliases)
+
         for ch in channels:
             if ch in ("notifications:self", user_chan):
                 if (
-                    ch in conn.subscribed_channels
+                    user_chan in conn.subscribed_channels
                     or "notifications:self" in conn.subscribed_channels
-                    or user_chan in conn.subscribed_channels
+                    or aliases.get("notifications:self") == user_chan
                 ):
                     conn.subscribed_channels.discard("notifications:self")
                     conn.subscribed_channels.discard(user_chan)
+                    self._purge_aliases_for_canonical(conn, user_chan)
                     unsubscribed.append(ch)
+                continue
+
+            canonical_ch = self._resolve_unsubscribe_canonical(ch, conn, aliases, fallback_resolved)
+            if canonical_ch is not None and canonical_ch in conn.subscribed_channels:
+                conn.subscribed_channels.remove(canonical_ch)
+                self._purge_aliases_for_canonical(conn, canonical_ch)
+                unsubscribed.append(ch)
             elif ch in conn.subscribed_channels:
                 conn.subscribed_channels.remove(ch)
+                self._purge_aliases_for_canonical(conn, ch)
                 unsubscribed.append(ch)
+            elif canonical_ch is not None:
+                self._purge_aliases_for_canonical(conn, canonical_ch)
 
         await conn.send_json(
             {
@@ -1320,16 +1444,23 @@ class RealtimeHub:
             return_exceptions=True,
         )
 
-    @staticmethod
+    @classmethod
     def _match_channel(
+        cls,
         conn: RealtimeConnection,
         channels: tuple[str | None, ...],
         ws_chan: str,
         *,
         is_sticky: bool = False,
     ) -> str | None:
+        aliases = cls._get_channel_aliases(conn)
         for chan in channels:
-            if chan and chan in conn.subscribed_channels:
+            if not chan:
+                continue
+            if chan in conn.subscribed_channels:
+                return chan
+            canonical = aliases.get(chan)
+            if canonical is not None and canonical in conn.subscribed_channels:
                 return chan
         if is_sticky and "workspace:stickies" in conn.subscribed_channels:
             return "workspace:stickies"
@@ -1358,7 +1489,11 @@ class RealtimeHub:
         for conn in user_conns:
             if conn.workspace_id != envelope.workspace_id or conn.principal_id != recipient_uuid:
                 continue
-            if "notifications:self" in conn.subscribed_channels:
+            aliases = self._get_channel_aliases(conn)
+            if (
+                aliases.get("notifications:self") == user_chan
+                and user_chan in conn.subscribed_channels
+            ) or "notifications:self" in conn.subscribed_channels:
                 notif_candidates.append((conn, "notifications:self"))
             elif user_chan in conn.subscribed_channels:
                 notif_candidates.append((conn, user_chan))
@@ -1476,6 +1611,7 @@ class RealtimeHub:
 
             if revoked_chan is not None:
                 conn.subscribed_channels.remove(revoked_chan)
+                cls._purge_aliases_for_canonical(conn, revoked_chan)
                 revoked_frame = {"type": "channel.revoked", "channel": revoked_chan}
                 return await cls._send_json_nonblocking(conn, revoked_frame)
         except Exception:

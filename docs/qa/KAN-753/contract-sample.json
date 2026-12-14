@@ -1,0 +1,93 @@
+{
+  "ticket": "KAN-753",
+  "requirement_id": "SEC-RLTIME-010",
+  "cwe": "CWE-672",
+  "title": "Orphaned Key-Based Channel Aliases on Unsubscribe, Mid-Session Revocation, and SSE Channel Cap",
+  "authorized_happy_path": {
+    "ws_subscribe_alias": {
+      "request": {
+        "op": "subscribe",
+        "req_id": "sub-alias",
+        "channels": ["issue:KAN-1", "project:KAN"]
+      },
+      "wire_response": {
+        "type": "subscribe_ack",
+        "req_id": "sub-alias",
+        "channels": ["issue:KAN-1", "project:KAN"]
+      },
+      "internal_connection_state": {
+        "subscribed_channels": ["issue:<issue_uuid>", "project:<project_uuid>"],
+        "channel_aliases": {
+          "issue:KAN-1": "issue:<issue_uuid>",
+          "project:KAN": "project:<project_uuid>"
+        }
+      },
+      "live_event_channel": "issue:KAN-1"
+    },
+    "sse_subscribe_64_aliases": {
+      "request": "GET /sse?channels=issue:KAN-1,...,issue:KAN-64",
+      "response_status": 200,
+      "internal_connection_state": {
+        "subscribed_channels_count": 64,
+        "channel_aliases_count": 64,
+        "only_canonical_uuids_in_subscribed_channels": true
+      }
+    }
+  },
+  "rejected_hostile_or_revoked_inputs": {
+    "unsubscribe_via_alias_or_canonical": {
+      "subscribe": "issue:KAN-1",
+      "unsubscribe_request": {
+        "op": "unsubscribe",
+        "req_id": "u1",
+        "channels": ["issue:KAN-1"]
+      },
+      "wire_response": {
+        "type": "unsubscribe_ack",
+        "req_id": "u1",
+        "channels": ["issue:KAN-1"]
+      },
+      "post_unsubscribe_state": {
+        "subscribed_channels": [],
+        "channel_aliases": {},
+        "subsequent_events_delivered": 0,
+        "subsequent_db_queries": 0
+      }
+    },
+    "mid_session_access_revocation": {
+      "trigger": "effective_resource_access deny_mask=VIEW followed by dispatch_envelope",
+      "wire_response": {
+        "type": "channel.revoked",
+        "channel": "issue:<issue_uuid>"
+      },
+      "post_revocation_state": {
+        "subscribed_channels": [],
+        "channel_aliases": {},
+        "subsequent_candidate_matches": 0,
+        "subsequent_authorize_event_recipients_calls": 0
+      }
+    },
+    "sse_over_64_channels": {
+      "request": "GET /sse?channels=issue:KAN-1,...,issue:KAN-65",
+      "response_status": 422,
+      "body": {
+        "code": "CHANNEL_LIMIT_EXCEEDED",
+        "status": 422
+      }
+    },
+    "ws_over_64_distinct_channels": {
+      "request": {
+        "op": "subscribe",
+        "req_id": "req-overflow",
+        "channels": ["issue:<65th_uuid>"]
+      },
+      "wire_response": {
+        "type": "subscribe_error",
+        "req_id": "req-overflow",
+        "channel": "issue:<65th_uuid>",
+        "code": "CHANNEL_LIMIT_EXCEEDED"
+      }
+    }
+  },
+  "visual_screenshots": "N/A - Non-UI Ticket (zero frontend component/style changes)"
+}

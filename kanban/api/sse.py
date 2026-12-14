@@ -163,8 +163,12 @@ async def _bind_sse_channels(
                     )
                     if resolved is not None:
                         canonical_ch, _, _ = resolved
-                        conn.subscribed_channels.add(ch)
-                        conn.subscribed_channels.add(canonical_ch)
+                        if (
+                            canonical_ch not in conn.subscribed_channels
+                            and len(conn.subscribed_channels) >= MAX_CHANNELS_PER_CONNECTION
+                        ):
+                            continue
+                        hub.bind_connection_channel(conn, ch, canonical_ch)
     except BaseException:
         await hub.unregister_connection(conn.id)
         raise
@@ -189,11 +193,12 @@ async def _stream_replay_frames(
         aal_level=1,
     )
     async with session_factory.session(replay_ctx) as replay_session:
+        replay_channels = list(dict.fromkeys([*conn.subscribed_channels, *conn.channel_aliases]))
         replay_res = await hub.replayer.replay_events(
             replay_session,
             workspace_id=conn.workspace_id,
             principal_id=conn.principal_id,
-            channels=list(conn.subscribed_channels),
+            channels=replay_channels,
             last_event_id=last_event_id,
         )
 
