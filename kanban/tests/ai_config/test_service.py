@@ -619,7 +619,11 @@ async def test_probe_provider_gemini_and_headers(
     }
 
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("93.184.216.34"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get,
     ):
         mock_get.return_value = mock_resp
@@ -643,7 +647,11 @@ async def test_probe_provider_gemini_and_headers(
     mock_auth_fail.text = "API key not valid"
 
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("93.184.216.34"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get,
     ):
         mock_get.return_value = mock_auth_fail
@@ -746,7 +754,11 @@ async def test_probe_provider_openai_and_network_errors(  # noqa: PLR0915
     resp_500.status_code = 500
     resp_500.text = "Internal error"
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("93.184.216.34"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get,
     ):
         mock_get.return_value = resp_500
@@ -759,7 +771,11 @@ async def test_probe_provider_openai_and_network_errors(  # noqa: PLR0915
 
     # 9. OpenAI HTTP 500 error
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("127.0.0.1"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get,
     ):
         mock_get.return_value = resp_500
@@ -940,7 +956,11 @@ async def test_probe_provider_gemini_aq_key_fallback(
     mock_post_resp.json.return_value = {"totalTokens": 1}
 
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("93.184.216.34"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get,
         mock.patch.object(httpx.AsyncClient, "post", new_callable=mock.AsyncMock) as mock_post,
     ):
@@ -977,7 +997,11 @@ async def test_probe_provider_exception_scrubs_secrets(
     service = AIProviderConfigService(db_session, kek_provider)
 
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("93.184.216.34"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get,
     ):
         mock_get.side_effect = RuntimeError(
@@ -1046,7 +1070,11 @@ async def test_service_coverage_branches(
 
     # 4. probe_provider with nonexistent config_id handles AIConfigNotFoundError gracefully
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("93.184.216.34"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get,
     ):
         mock_resp = mock.MagicMock(spec=httpx.Response)
@@ -1079,7 +1107,11 @@ async def test_probe_provider_strict_timeout_cutoff(
     service = AIProviderConfigService(db_session, kek_provider)
 
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("127.0.0.1"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get,
     ):
         mock_get.side_effect = httpx.TimeoutException("Read timed out")
@@ -1186,7 +1218,11 @@ async def test_probe_provider_openwebui_url_variants_html_fallback_and_excluded_
         "http://127.0.0.1:3000/api/v1",
     ):
         with (
-            mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+            mock.patch(
+                "kanban.ai_config.service.resolve_and_pin",
+                new_callable=mock.AsyncMock,
+                return_value=ipaddress.ip_address("127.0.0.1"),
+            ),
             mock.patch.object(httpx.AsyncClient, "get", side_effect=fake_get),
             mock.patch.object(httpx.AsyncClient, "post", side_effect=fake_post),
         ):
@@ -1229,7 +1265,11 @@ async def test_probe_provider_vllm_llamacpp_and_gemini_metadata(
         return _fake_httpx_resp(404)
 
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("127.0.0.1"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", side_effect=llamacpp_get),
     ):
         llama_res = await service.probe_provider(
@@ -1269,7 +1309,11 @@ async def test_probe_provider_vllm_llamacpp_and_gemini_metadata(
         )
 
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("93.184.216.34"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", side_effect=gemini_get),
     ):
         gem_res = await service.probe_provider(provider_kind="gemini", api_key="gem-key")
@@ -1420,7 +1464,11 @@ async def test_probe_provider_ollama_show_capabilities_and_errors(
         raise httpx.ConnectError(err_msg)
 
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("127.0.0.1"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", side_effect=ollama_get),
         mock.patch.object(httpx.AsyncClient, "post", side_effect=ollama_post),
     ):
@@ -1473,7 +1521,11 @@ async def test_probe_provider_openwebui_show_capabilities_and_errors(
         raise RuntimeError(err_msg)
 
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("127.0.0.1"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", side_effect=owui_get),
         mock.patch.object(httpx.AsyncClient, "post", side_effect=owui_post),
     ):
@@ -1509,7 +1561,11 @@ async def test_probe_provider_openai_error_paths_and_daily_budget(
         return _fake_httpx_resp(401, text="unauthorized")
 
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("93.184.216.34"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", side_effect=get_401),
     ):
         r401 = await service.probe_provider(provider_kind="openai", api_key="bad")
@@ -1521,7 +1577,11 @@ async def test_probe_provider_openai_error_paths_and_daily_budget(
         )
 
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("93.184.216.34"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", side_effect=get_html),
     ):
         r_html = await service.probe_provider(provider_kind="openai", api_key="k")
@@ -1536,7 +1596,11 @@ async def test_probe_provider_openai_error_paths_and_daily_budget(
         raise RuntimeError(err_msg)
 
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("127.0.0.1"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", side_effect=get_llama_err),
     ):
         r_llama = await service.probe_provider(

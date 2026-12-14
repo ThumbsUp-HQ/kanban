@@ -299,6 +299,31 @@ _HTTP_FORBIDDEN = 403
 _HTTP_NOT_FOUND = 404
 
 
+def _validate_pinned_ip(
+    raw_pinned: object,
+    host: str,
+) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """Validate resolve_and_pin output as a concrete, non-hard-denied IP address."""
+    pinned_ip: ipaddress.IPv4Address | ipaddress.IPv6Address
+    if isinstance(raw_pinned, (ipaddress.IPv4Address, ipaddress.IPv6Address)):
+        pinned_ip = raw_pinned
+    elif isinstance(raw_pinned, str):
+        cleaned = raw_pinned.strip().strip("[]")
+        try:
+            pinned_ip = ipaddress.ip_address(cleaned)
+        except ValueError as exc:
+            msg = f"Invalid pinned IP '{raw_pinned}' resolved for host '{host}'"
+            raise SSRFBlockedError(msg, code="SSRF_BLOCKED") from exc
+    else:
+        msg = f"Unexpected pinned IP value resolved for host '{host}'"
+        raise SSRFBlockedError(msg, code="SSRF_BLOCKED")
+
+    if is_hard_denied(pinned_ip):
+        msg = f"Host '{host}' resolved to hard-denied IP '{pinned_ip}'"
+        raise SSRFBlockedError(msg, code="SSRF_BLOCKED")
+    return pinned_ip
+
+
 class AIProviderConfigService:
     """Service managing envelope-encrypted AI provider configurations and air-gap policy."""
 
@@ -1286,11 +1311,7 @@ class AIProviderConfigService:
                 allowed_cidrs=allowed_cidrs,
                 resolver=active_resolver,
             )
-            pinned_ip: ipaddress.IPv4Address | ipaddress.IPv6Address
-            if isinstance(raw_pinned, (ipaddress.IPv4Address, ipaddress.IPv6Address)):
-                pinned_ip = raw_pinned
-            else:
-                pinned_ip = ipaddress.ip_address("127.0.0.1")
+            pinned_ip = _validate_pinned_ip(raw_pinned, host)
 
             if not is_https and not is_local_or_private_ip(pinned_ip):
                 msg = (
@@ -1418,14 +1439,7 @@ class AIProviderConfigService:
                                 allowed_cidrs=allowed_cidrs,
                                 resolver=active_resolver,
                             )
-                            v_pinned_ip = (
-                                v_raw_pinned
-                                if isinstance(
-                                    v_raw_pinned,
-                                    (ipaddress.IPv4Address, ipaddress.IPv6Address),
-                                )
-                                else ipaddress.ip_address("127.0.0.1")
-                            )
+                            v_pinned_ip = _validate_pinned_ip(v_raw_pinned, v_host)
                             v_host_repr = (
                                 f"[{v_pinned_ip}]"
                                 if v_pinned_ip.version == _IPV6_VERSION
@@ -1468,6 +1482,15 @@ class AIProviderConfigService:
                                     "message": msg,
                                     "backend_flavor": "gemini",
                                 }
+                        except EgressDeniedError as v_egress_exc:
+                            return {
+                                "ok": False,
+                                "latency_ms": round((time.monotonic() - start_time) * 1000.0, 2),
+                                "models": [],
+                                "model_count": 0,
+                                "error_code": v_egress_exc.code,
+                                "message": str(v_egress_exc),
+                            }
                         except Exception as v_exc:  # noqa: BLE001
                             logger.debug(
                                 "Vertex express fallback probe failed: %s",

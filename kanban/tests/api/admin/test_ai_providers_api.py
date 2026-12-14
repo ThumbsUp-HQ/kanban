@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import base64
+import ipaddress
 import uuid
 from typing import TYPE_CHECKING
 from unittest import mock
@@ -826,7 +827,11 @@ async def test_case_admin_ai_providers_probe_and_test_connection(  # noqa: PLR09
 
     # 1. Ad-hoc probe models
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("127.0.0.1"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get,
     ):
         mock_get.return_value = mock_resp
@@ -845,7 +850,11 @@ async def test_case_admin_ai_providers_probe_and_test_connection(  # noqa: PLR09
 
     # 2. Ad-hoc test connection
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("127.0.0.1"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get,
     ):
         mock_get.return_value = mock_resp
@@ -876,7 +885,11 @@ async def test_case_admin_ai_providers_probe_and_test_connection(  # noqa: PLR09
 
     # 4. Saved provider probe models
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("127.0.0.1"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get,
     ):
         mock_get.return_value = mock_resp
@@ -891,7 +904,11 @@ async def test_case_admin_ai_providers_probe_and_test_connection(  # noqa: PLR09
 
     # 5. Saved provider test connection
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("127.0.0.1"),
+        ),
         mock.patch.object(httpx.AsyncClient, "get", new_callable=mock.AsyncMock) as mock_get,
     ):
         mock_get.return_value = mock_resp

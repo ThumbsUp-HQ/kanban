@@ -14,6 +14,7 @@ Verifies:
 from __future__ import annotations
 
 import base64
+import ipaddress
 from typing import TYPE_CHECKING
 from unittest import mock
 
@@ -205,7 +206,11 @@ async def test_case_5_probe_keyless_provider_under_kanban_app(
     mock_client.__aexit__.return_value = False
     mock_client.get.return_value = mock_resp
     with (
-        mock.patch("kanban.ai_config.service.resolve_and_pin", new_callable=mock.AsyncMock),
+        mock.patch(
+            "kanban.ai_config.service.resolve_and_pin",
+            new_callable=mock.AsyncMock,
+            return_value=ipaddress.ip_address("127.0.0.1"),
+        ),
         mock.patch("kanban.ai_config.service.httpx.AsyncClient", return_value=mock_client),
     ):
         probe_res = await svc.probe_provider("ollama", config_id=cfg_ollama.id)
