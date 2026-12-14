@@ -499,7 +499,10 @@ async def _seed_mixed_archive_project(
             project_id=proj_id,
             sequence_id=seq2,
             summary="Live Public Issue",
-            description_markdown=f"Live desc attachment://att_{att_ids['live_desc']}",
+            description_markdown=(
+                f"Live desc attachment://att_{att_ids['live_desc']} "
+                f"![att](attachment://att_{att_ids['live_attached']})"
+            ),
             state_id=st_open,
             priority_id=pr_id,
             created_by_id=admin.id,

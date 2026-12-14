@@ -1343,7 +1343,9 @@ async def test_public_shares_edge_cases_filters_attachments_rate_limit_and_empty
             project_id=proj_id,
             sequence_id=seq1,
             summary="Parent Issue",
-            description_markdown=f"Ref desc attachment://att_{a_desc}",
+            description_markdown=(
+                f"Ref desc attachment://att_{a_desc} ![vec](attachment://att_{a_svg})"
+            ),
             state_id=st_id,
             priority_id=pr_id,
             created_by_id=ws_admin.id,

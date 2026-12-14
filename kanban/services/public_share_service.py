@@ -3067,18 +3067,19 @@ async def _has_live_attachment_source(
         )
     if "page" in refs_by_type:
         doc_obj = aliased(ObjectRecord)
+        page_obj = aliased(ObjectRecord)
         surface_queries["page"] = (
             select(Page.id)
             .join(Doc, Doc.id == Page.doc_id)
             .join(doc_obj, doc_obj.id == Doc.id)
-            .join(ObjectRecord, ObjectRecord.id == Page.id)
+            .join(page_obj, page_obj.id == Page.id)
             .where(
                 Page.id.in_(refs_by_type["page"]),
                 Doc.project_id == project_id,
                 doc_obj.deleted_at.is_(None),
                 doc_obj.archived_at.is_(None),
-                ObjectRecord.deleted_at.is_(None),
-                ObjectRecord.archived_at.is_(None),
+                page_obj.deleted_at.is_(None),
+                page_obj.archived_at.is_(None),
             )
             .limit(1)
         )
@@ -3101,6 +3102,230 @@ async def _has_live_attachment_source(
     return False
 
 
+_RE_ATTACHMENT_REF_ID: Final[re.Pattern[str]] = re.compile(
+    r"(?:attachment://(?:att_)?|/api/v1/(?:public/shares/[^/\s]+/)?attachments/(?:att_)?)"
+    r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
+    re.IGNORECASE,
+)
+
+
+def _text_references_attachment(text_val: str | None, attachment_id: uuid.UUID) -> bool:
+    """Return True if text_val contains a URI-02 attachment reference targeting attachment_id."""
+    if not text_val:
+        return False
+    for match in _RE_ATTACHMENT_REF_ID.finditer(text_val):
+        if uuid.UUID(match.group(1)) == attachment_id:
+            return True
+    return False
+
+
+def _value_references_attachment(val: object, attachment_id: uuid.UUID) -> bool:
+    """Return True if a sanitized custom field value references attachment_id."""
+    if isinstance(val, str):
+        return _text_references_attachment(val, attachment_id)
+    if isinstance(val, list):
+        return any(_value_references_attachment(item, attachment_id) for item in val)
+    if isinstance(val, dict):
+        return any(_value_references_attachment(v, attachment_id) for v in val.values())
+    return False
+
+
+def _any_cf_row_references_attachment(
+    cf_rows: Any,  # noqa: ANN401
+    policy: PublicShareMetadataPolicy,
+    attachment_id: uuid.UUID,
+) -> bool:
+    """Return True if any non-omitted editable custom field row references attachment_id."""
+    for out_fmt, val_json in cf_rows:
+        sanitized_val = _sanitize_public_custom_field_value(
+            val_json,
+            output_format=str(out_fmt),
+            policy=policy,
+        )
+        if sanitized_val is not _OMIT_CUSTOM_FIELD and _value_references_attachment(
+            sanitized_val, attachment_id
+        ):
+            return True
+    return False
+
+
+async def _issue_desc_references_attachment(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    issue_id: uuid.UUID,
+    description_markdown: str | None,
+    attachment_id: uuid.UUID,
+) -> bool:
+    """Return True if an issue's description or indexed issue ref targets attachment_id."""
+    if _text_references_attachment(description_markdown, attachment_id):
+        return True
+    desc_ref = (
+        await session.execute(
+            select(AttachmentReference.attachment_id)
+            .where(
+                AttachmentReference.project_id == project_id,
+                AttachmentReference.attachment_id == attachment_id,
+                AttachmentReference.source_type == "issue",
+                AttachmentReference.source_id == issue_id,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return desc_ref is not None
+
+
+async def _issue_comment_references_attachment(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    issue_id: uuid.UUID,
+    attachment_id: uuid.UUID,
+) -> bool:
+    """Return True if any non-deleted comment on issue_id references attachment_id."""
+    comment_ref = (
+        await session.execute(
+            select(IssueComment.id)
+            .join(
+                AttachmentReference,
+                (AttachmentReference.source_type == "issue_comment")
+                & (AttachmentReference.source_id == IssueComment.id),
+            )
+            .where(
+                IssueComment.issue_id == issue_id,
+                IssueComment.deleted_at.is_(None),
+                AttachmentReference.project_id == project_id,
+                AttachmentReference.attachment_id == attachment_id,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if comment_ref is not None:
+        return True
+
+    comment_bodies = (
+        await session.execute(
+            select(IssueComment.body_markdown).where(
+                IssueComment.issue_id == issue_id,
+                IssueComment.deleted_at.is_(None),
+            )
+        )
+    ).scalars()
+    return any(_text_references_attachment(body, attachment_id) for body in comment_bodies)
+
+
+async def _is_issue_bound_attachment_referenced(
+    bundle: PublicShareSessionBundle,
+    attachment: Attachment,
+) -> bool:
+    """Verify issue-bound attachment is referenced on an enabled, non-deleted issue surface."""
+    session = bundle.session
+    project_id = bundle.project.id
+    policy = bundle.share.metadata_policy
+    issue_id = attachment.issue_id
+    if issue_id is None or not (
+        policy.show_descriptions or policy.show_comments or policy.show_fields
+    ):
+        return False
+
+    issue_row = (
+        await session.execute(
+            select(Issue.id, Issue.description_markdown)
+            .join(ObjectRecord, ObjectRecord.id == Issue.id)
+            .where(
+                Issue.id == issue_id,
+                Issue.project_id == project_id,
+                ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
+            )
+        )
+    ).first()
+    if issue_row is None:
+        return False
+
+    if policy.show_descriptions and await _issue_desc_references_attachment(
+        session, project_id, issue_id, issue_row.description_markdown, attachment.id
+    ):
+        return True
+
+    if policy.show_comments and await _issue_comment_references_attachment(
+        session, project_id, issue_id, attachment.id
+    ):
+        return True
+
+    if not policy.show_fields:
+        return False
+
+    cf_rows = (
+        await session.execute(
+            select(
+                CustomFieldDefinition.output_format,
+                IssueCustomFieldValue.value_json,
+            )
+            .join(
+                CustomFieldDefinition,
+                CustomFieldDefinition.id == IssueCustomFieldValue.field_id,
+            )
+            .where(
+                IssueCustomFieldValue.issue_id == issue_id,
+                CustomFieldDefinition.project_id == project_id,
+                CustomFieldDefinition.field_kind == "editable",
+                CustomFieldDefinition.is_enabled.is_(True),
+            )
+        )
+    ).all()
+    return _any_cf_row_references_attachment(cf_rows, policy, attachment.id)
+
+
+async def _is_unattached_custom_field_referenced(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    policy: PublicShareMetadataPolicy,
+    attachment_id: uuid.UUID,
+) -> bool:
+    """Verify whether an unattached attachment is referenced in an active issue editable field."""
+    cf_rows = (
+        await session.execute(
+            select(
+                CustomFieldDefinition.output_format,
+                IssueCustomFieldValue.value_json,
+            )
+            .join(
+                CustomFieldDefinition,
+                CustomFieldDefinition.id == IssueCustomFieldValue.field_id,
+            )
+            .join(Issue, Issue.id == IssueCustomFieldValue.issue_id)
+            .join(ObjectRecord, ObjectRecord.id == Issue.id)
+            .where(
+                Issue.project_id == project_id,
+                ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
+                CustomFieldDefinition.project_id == project_id,
+                CustomFieldDefinition.field_kind == "editable",
+                CustomFieldDefinition.is_enabled.is_(True),
+            )
+        )
+    ).all()
+    return _any_cf_row_references_attachment(cf_rows, policy, attachment_id)
+
+
+def _allowed_unattached_reference_sources(
+    bundle: PublicShareSessionBundle,
+    *,
+    issues_enabled: bool,
+) -> list[str]:
+    """Build allowlist of AttachmentReference source_types permitted by share views & policy."""
+    policy = bundle.share.metadata_policy
+    allowed: list[str] = []
+    if issues_enabled and policy.show_descriptions:
+        allowed.append("issue")
+    if issues_enabled and policy.show_comments:
+        allowed.append("issue_comment")
+    if "project_docs" in bundle.effective_views:
+        allowed.extend(("doc", "page"))
+    if "project_stickies" in bundle.effective_views:
+        allowed.append("sticky")
+    return allowed
+
+
 async def _is_attachment_actively_referenced(
     bundle: PublicShareSessionBundle,
     attachment: Attachment,
@@ -3114,52 +3339,35 @@ async def _is_attachment_actively_referenced(
     if attachment.issue_id is not None:
         if not issues_enabled:
             return False
-        visible_issue = (
-            await session.execute(
-                select(Issue.id)
-                .join(ObjectRecord, ObjectRecord.id == Issue.id)
-                .where(
-                    Issue.id == attachment.issue_id,
-                    Issue.project_id == project_id,
-                    ObjectRecord.deleted_at.is_(None),
-                    ObjectRecord.archived_at.is_(None),
-                )
-            )
-        ).scalar_one_or_none()
-        return visible_issue is not None
+        return await _is_issue_bound_attachment_referenced(bundle, attachment)
 
     # Unattached (project-scoped) attachment must be actively referenced via indexed tracking
-    allowed_sources: list[str] = []
-    if issues_enabled and policy.show_descriptions:
-        allowed_sources.append("issue")
-    if issues_enabled and policy.show_comments:
-        allowed_sources.append("issue_comment")
-    if "project_docs" in bundle.effective_views:
-        allowed_sources.extend(("doc", "page"))
-    if "project_stickies" in bundle.effective_views:
-        allowed_sources.append("sticky")
-    if not allowed_sources:
-        return False
-
-    ref_rows = (
-        await session.execute(
-            select(AttachmentReference.source_type, AttachmentReference.source_id)
-            .where(
-                AttachmentReference.project_id == project_id,
-                AttachmentReference.attachment_id == attachment.id,
-                AttachmentReference.source_type.in_(allowed_sources),
+    allowed_sources = _allowed_unattached_reference_sources(bundle, issues_enabled=issues_enabled)
+    if allowed_sources:
+        ref_rows = (
+            await session.execute(
+                select(AttachmentReference.source_type, AttachmentReference.source_id)
+                .where(
+                    AttachmentReference.project_id == project_id,
+                    AttachmentReference.attachment_id == attachment.id,
+                    AttachmentReference.source_type.in_(allowed_sources),
+                )
+                .limit(500)
             )
-            .limit(500)
+        ).all()
+        if ref_rows:
+            refs_by_type: dict[str, list[uuid.UUID]] = {}
+            for stype, sid in ref_rows:
+                refs_by_type.setdefault(str(stype), []).append(sid)
+            if await _has_live_attachment_source(session, project_id, refs_by_type):
+                return True
+
+    if issues_enabled and policy.show_fields:
+        return await _is_unattached_custom_field_referenced(
+            session, project_id, policy, attachment.id
         )
-    ).all()
-    if not ref_rows:
-        return False
 
-    refs_by_type: dict[str, list[uuid.UUID]] = {}
-    for stype, sid in ref_rows:
-        refs_by_type.setdefault(str(stype), []).append(sid)
-
-    return await _has_live_attachment_source(session, project_id, refs_by_type)
+    return False
 
 
 async def get_public_attachment_or_404(
