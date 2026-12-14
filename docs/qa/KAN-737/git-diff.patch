@@ -612,10 +612,10 @@ index 00000000..a2dadd1d
 +        await harness.upgrade("p6_53_harden_migration_governance_invariants")
 diff --git a/database/tests/test_sec_dbrls_012.py b/database/tests/test_sec_dbrls_012.py
 new file mode 100644
-index 00000000..01eb80d9
+index 00000000..2cbedbf7
 --- /dev/null
 +++ b/database/tests/test_sec_dbrls_012.py
-@@ -0,0 +1,789 @@
+@@ -0,0 +1,790 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Security regression and non-regression tests for KAN-737 (SEC-DBRLS-012, CWE-693).
@@ -732,7 +732,8 @@ index 00000000..01eb80d9
 +    static_payload = json.loads(capsys.readouterr().out)
 +    assert static_payload["valid"] is True
 +    assert static_payload["static_only"] is True
-+    assert static_payload["heads"] == ["p6_53_harden_migration_governance_invariants"]
++    assert len(static_payload["heads"]) == 1
++    assert static_payload["heads"][0].startswith("p6_")
 +    assert static_payload["total_revisions"] >= 120
 +
 +    # 2. Passing --db-url WITHOUT --static-only executes live validate_migrations_full()

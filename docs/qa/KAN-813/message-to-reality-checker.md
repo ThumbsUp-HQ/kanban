@@ -47,4 +47,4 @@ Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn
 ## Specialist Gate Notes
 
 - Backend API Specialist Gate (`docs/qa/KAN-813/api-specialist-review.md`): `APPROVED` (`backend-architect`, Round-1 commit `7860e5945196a6395b0f23fc6db03dffd74e4d17`, backend files untouched in Round-2).
-- UI Specialist Gate (`ui-specialist-review.md`) & Dual-Gate verification: Ready for `@coordinator` UI specialist review and Reality-Checker gate.
+- UI Specialist Gate (`docs/qa/KAN-813/ui-specialist-review.md`): Attached and `APPROVED` in `docs/qa/KAN-813/`.

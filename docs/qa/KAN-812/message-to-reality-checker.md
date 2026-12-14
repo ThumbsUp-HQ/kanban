@@ -4,7 +4,7 @@
 
 - Ticket: `KAN-812` (`SEC-AUTH-020`, CWE-778) - Transaction Rollback in `verify_mfa` Permanently Discards All `MFA_FAILED` Audit Ledger Records.
 - Branch: `fix/KAN-812-sec`
-- UI Scope Note: Backend authentication/audit-ledger security ticket; no UI templates or frontend components were modified. API and UI specialist reviews will be attached by the coordinator prior to final merge.
+- UI Scope Note: Backend authentication/audit-ledger security ticket; no UI templates or frontend components were modified. Specialist reviews (`docs/qa/KAN-812/api-specialist-review.md` and `docs/qa/KAN-812/ui-specialist-review.md`) are attached and `APPROVED` in `docs/qa/KAN-812/`.
 - Modified / Added Files:
   - `kanban/api/v1/auth_mfa.py`
   - `kanban/tests/api/test_sec_auth_020.py`

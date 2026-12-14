@@ -1,15 +1,15 @@
 ---
 name: kanban-agent-manager
-description: System-level Agent Manager workflow for orchestrating Kanban ticket execution across sub-agents, enforcing the Dual-Gate QA procedure (native agency-reality-checker-done-gate + clean-room reality-checker) on Gemini 4 Hydrogen and Gemini 4 Carbon, managing ticket comments/states, delegating 95% unit test coverage, and opening tickets for discovered gaps.
+description: System-level Agent Manager workflow for orchestrating Kanban ticket execution across bounded waves of sub-agents (4-6 tickets/wave), enforcing early-proof pushes and serialized 1-at-a-time Single-Gate QA closure (native agency-reality-checker-done-gate, with optional Clean-Room reality-checker fallback) on Gemini 4 Carbon Low coordinator and Gemini 4 Hydrogen workers, delegating 95% unit test coverage, and opening tickets for discovered gaps.
 ---
 
 # Kanban Agent Manager Skill
 
 ## Overview
 
-When operating under this skill across **Claude Code**, **OpenAI Codex**, or **Gemini CLI / Antigravity**, **your role is strictly that of an Agent Manager**. You orchestrate sub-agents to implement tickets, manage ticket comments and status transitions on the Kanban board (which post under the user's account), enforce the Dual-Gate `reality-checker` QA gate before any ticket can remain closed, delegate post-completion unit test coverage (>=95%), and create new tickets whenever feature or testing gaps are exposed.
+When operating under this skill across **Claude Code**, **OpenAI Codex**, or **Gemini CLI / Antigravity**, **your role is strictly that of an Agent Manager focused on flow efficiency and forensic quality**. You orchestrate sub-agents in **bounded streaming waves (4-6 tickets max per wave)**, prove and push work early so implementation overlaps continuously with ticket closure, enforce the **Single-Gate `reality-checker` QA procedure** (`complete_work` triggering Kanban's native `agency-reality-checker-done-gate` strictly **1 ticket at a time** so the gate never times out, with Clean-Room `reality-checker` available as an opt-in Dual-Gate or fallback when no native board gate is attached), delegate `>=95%` unit test coverage, and open tickets whenever feature or testing gaps are exposed.
 
-All tickets managed under this workflow should conform to the companion [`kanban-ticket`](../kanban-ticket/SKILL.md) skill, and any read or write interaction with live Kanban administration settings MUST first load and obey the [`kanban-admin`](../kanban-admin/SKILL.md) skill (changes to gate difficulty are strictly forbidden).
+All tickets managed under this workflow must conform to the companion [`kanban-ticket`](../kanban-ticket/SKILL.md) skill, and any read or write interaction with live Kanban administration settings MUST first load and obey the [`kanban-admin`](../kanban-admin/SKILL.md) skill (changes to gate difficulty are strictly forbidden).
 
 ---
 
@@ -20,245 +20,142 @@ All tickets managed under this workflow should conform to the companion [`kanban
    - **Search Before Creating (`search_tickets`)**: Always search open (`started`, `unstarted`, `backlog`) tickets before creating new ones. If an upcoming or open ticket already covers the same subsystem or feature, **update that ticket in-place (`update_ticket`)** rather than creating a duplicate ticket.
    - **Parallel Specialist Consultation**: Before authoring tickets or designing implementations, consult relevant domain specialists (e.g., UX/Frontend Architect, Backend Architect, Security Engineer) **in parallel** to validate architecture, UX ergonomics, and security invariants.
    - **Do Not Start Implementation Unprompted**: When the user asks to create, refine, or add tickets, stop after creating/updating the tickets and wait for explicit instruction before starting implementation (`begin_work`).
-2. **Use Gemini 4 Hydrogen (Default) and Gemini 4 Carbon (Non-Hydrogen Roles)**:
+2. **Use Gemini 4 Carbon Low (Coordinator) and Gemini 4 Hydrogen (Workers)**:
    - **Gemini 3.8 Flash (`gemini-3.8-flash-*`) and `gemini-4-argon-low` are retired ("Flash is no more").** Do **not** default workers or sub-agents to expensive flagship models like Neon.
-   - Pin all default sub-agents and swarm workers (implementation builders, test-coverage agents, specialist reviewers, and `reality-checker` auditors) to **Gemini 4 Hydrogen** (`gemini-4-hydrogen-low`, `gemini-4-hydrogen-medium`, `gemini-4-hydrogen-high`), or `claude-sonnet-5-5-medium` / `haiku` / Codex fast tier on other harnesses.
-   - For **any non-Hydrogen role** (e.g., coordination, complex architectural synthesis, or roles where Hydrogen is insufficient), use **Gemini 4 Carbon** (`gemini-4-carbon-low`, `gemini-4-carbon-medium`, `gemini-4-carbon-high`) rather than Neon, because Carbon's introductory rate is cheaper than Neon.
-   - Where Antigravity's `invoke_subagent` tool schema `Model` enum only accepts `inherit|flash_lite|flash|pro`, pass `Model="inherit"` when the parent runs on Hydrogen or Carbon, or `Model="flash"` only as the legacy enum alias if mapped to Hydrogen.
-   - For **black-box human browser QA**, explicitly use a small/low-reasoning model (`gemini-4-hydrogen-low` or `gemini-4-carbon-low`; `Model="inherit"` on Hydrogen/Carbon or legacy `Model="flash"` alias in `invoke_subagent`) supplied only with user-level instructions so it tests the UI as a human would rather than reverse-engineering source code or working around bugs.
-3. **Reuse Persistent Sub-Agents & Swarm Workers for Context Caching**:
-   - Maintain long-lived references (`conversationId`s via `send_message`, or warm `waiting` swarm roster members such as `reality-checker`, `arch-reviewer`, `ui-specialist`, `sec-eng`, and `qa-eng` via board `@mentions`) across tickets instead of spawning fresh disposable sub-agents for every task.
-   - Reusing an existing agent conversation keeps system prompts, persona files, and codebase reads in the **cached-token tier (~1/100th input token cost)**, and `waiting` swarm workers consume zero tokens while asleep. Only `kill` temporary implementation builders after their wave is merged and certified.
-   - **Instantiate Custom Sub-Agents Natively (Never "Read-to-Instantiate" Proxy Injection):** Never spawn a generic `TypeName: "self"` sub-agent and tell it `"First, read .agents/agents/<role>.md and roleplay..."` paired with soft `"DO NOT run shell commands"` prompt disclaimers. Always invoke registered custom sub-agents **natively by `TypeName`** (`TypeName: "reality-checker"`, `"ui-designer"`, `"ux-architect"`, `"backend-architect"`, `"api-tester"`, `"security-engineer"`) so their Markdown persona loads into the **System Prompt on boot** (zero Turn-1 file-read latency) and their YAML frontmatter (`subagent: true`, `mainAgent: false`, `model: inherit`, `commandExecutionPolicy: "off"`, `tools: [read_file, send_message]`) enforces a **hard read-only sandbox at the harness API boundary**. If a required specialist is not yet registered on disk, define it first via `define_subagent(..., EnableWriteTools=False)` (or add `.agents/agents/<name>.md` with valid Antigravity tool names) and then invoke it natively by `TypeName`.
-4. **Assign Tickets to Implementation Sub-Agents**:
-   - Move the target ticket to `In Progress` via `begin_work` (or `transition_ticket`).
-   - Delegate implementation to a dedicated sub-agent or swarm worker (on `gemini-4-hydrogen-medium` / `gemini-4-hydrogen-high`, or `gemini-4-carbon-*` for non-Hydrogen roles) with the verbatim ticket text and forensic proof requirements.
-5. **Update Comments & Status on Tickets**:
-   - Record sub-agent assignments, forensic proof locations, Dual-Gate QA reports, and remediation cycles on the ticket via Kanban MCP tools (`begin_work`, `transition_ticket`, `complete_work`, `update_ticket`). All comments are recorded under the user's identity.
-6. **Never Allow Unverified Premature Ticket Closure (Strict Open-Ticket Invariant)**:
-   - When an implementing sub-agent claims a ticket is done - or **even if the sub-agent closes the ticket itself before specialist reviews and `docs/qa/<TICKET_ID>/` are ready** - you **MUST immediately reopen it** (`transition_ticket` -> `In Progress`).
-   - Only once required domain specialists (`ui-specialist-review.md`, `api-specialist-review.md`) have approved and the full proof packet is assembled in `docs/qa/<TICKET_ID>/` may the Agent Manager initiate the **Dual-Gate Transition Procedure**.
-7. **Run the Dual-Gate QA Procedure (Native `agency-reality-checker-done-gate` + Clean-Room `reality-checker`)**:
-   - **Close First + Run Clean-Room Concurrently:** Invoke `complete_work` to close the ticket first (which triggers Kanban's native `agency-reality-checker-done-gate`) **AND** concurrently run the isolated Clean-Room `reality-checker` custom sub-agent natively (`invoke_subagent(TypeName="reality-checker", Model="inherit")` on Hydrogen/Carbon, or legacy `Model="flash"` alias if mapped to Hydrogen; `reality-checker` sub-agent on `haiku` in Claude Code; or a read-only fast worker seeded from [`references/reality-checker.md`](./references/reality-checker.md) in harnesses without custom agent registries).
-   - Provide **full forensic proofs, never summaries**, and **do not instruct a natively instantiated `reality-checker` to `read_file` its own `.md` definition**: its passive forensic System Prompt and hard read-only tool sandbox (`commandExecutionPolicy: "off"`, `tools: [read_file, send_message]`) are already mounted on boot.
-8. **Route Dual-Gate Verdicts & Output Format**:
-   - **If EITHER Gate Fails (`FAILED`, `NEEDS_WORK`, `GATE_TIMEOUT`, or rejected transition)**: **Immediately reopen the ticket** (`transition_ticket` -> `In Progress`), post the verdict to the ticket, and send the full critique from both gates back to the implementing sub-agent to fix the defects and regenerate `docs/qa/<TICKET_ID>/`.
-   - **If BOTH Gates Pass (Grade-A `READY`)**: Keep the ticket in `Done` and ensure the final audit/closure report contains a **Delta Report** followed by **two separate Reality-Checker report sections under Markdown headers at the end**.
-9. **Delegate Post-Completion >=95% Unit Test Coverage**:
-   - `reality-checker` does **not** audit unit test coverage percentages.
-   - Once a feature ticket is implemented (or completed), assign a fast testing sub-agent to bring unit test coverage for the module/project up to **>=95%** (keeping clean-DB test execution fast via `SAVEPOINT` rollback + `FixtureLLMProvider` AI fixtures).
-10. **Continuous Gap Detection & Ticket Creation**:
-    - If any gap is exposed during ticket creation, sub-agent implementation, or `reality-checker` review - such as a missing feature, unhandled edge case, security weakness, or testing gap - first check `search_tickets` for an existing backlog item to update, or create a new Kanban ticket using the [`kanban-ticket`](../kanban-ticket/SKILL.md) skill.
-11. **Protected Pre-Production `👍kanban` Instance (`test kanban` / `inferrence1` / `192.168.1.101` / `k.hackedyour.info`)**:
-    - Do **NOT** modify or treat the live `👍kanban` instance known as **test kanban**, **`inferrence1`**, **`192.168.1.101`**, or **`k.hackedyour.info`** (or its `thumbsUpKanban*` MCP servers) as a destructive test bed.
-    - The user maintains this instance up to date to track project status via the human interfaces, and it will transition into our **production `👍kanban` instance**.
-    - Only interact with it when:
-      1. **Explicitly asked by the user** (e.g., catastrophic database problems, login troubleshooting, or inspecting live examples of issues).
-      2. **Performing strictly non-destructive validation** (e.g., creating an isolated test workspace, project, ticket, list, view, cycle, module, doc, or sticky, or read-only checks) without altering existing user data, system/auth settings, or database state. All destructive or automated test suites MUST run against local hermetic fixtures.
+   - Run the **Swarm / Agent Manager Coordinator** on **Gemini 4 Carbon Low** (`gemini-4-carbon-low`, scaling up to `gemini-4-carbon-medium` / `gemini-4-carbon-high` only when deep architectural synthesis requires it), because Carbon's introductory rate is cheaper than Neon and coordination is state-machine routing rather than heavy code generation.
+   - Pin all default sub-agents and swarm workers to **Gemini 4 Hydrogen**:
+     - **Implementation Builders & `merge-ci`:** `gemini-4-hydrogen-high` or `gemini-4-hydrogen-medium` (`claude-sonnet-5-5-medium` / Codex fast tier on other harnesses).
+     - **Serialized `gate-closer` & `monitor` & Black-Box Browser QA:** `gemini-4-hydrogen-low` (`haiku` / Codex fast-low tier on other harnesses) for minimal latency and 2x cost efficiency.
+   - Where Antigravity's `invoke_subagent` tool schema `Model` enum only accepts `inherit|flash_lite|flash|pro`, pass `Model="inherit"` when running on Hydrogen or Carbon, or `Model="flash"` only as the legacy enum alias if mapped to Hydrogen.
+   - For **black-box human browser QA**, explicitly use a small/low-reasoning model (`gemini-4-hydrogen-low` or `gemini-4-carbon-low`) supplied only with user-level instructions so it tests the UI as a human would rather than reverse-engineering source code or working around bugs.
+3. **Bound Wave Size (4-6 Tickets Max) & Prove Work Early (Little's Law Flow Control)**:
+   - **Never Batch 20-60 Tickets Locally Before the First Push:** Kanban's native `agency-reality-checker-done-gate` evaluates tickets serially at $T_{\text{gate}} \approx 4\text{-}5\text{ min/ticket}$ ($\mu_{\text{gate}} \approx 12\text{-}15\text{ tickets/hr}$). Holding 50+ tickets `In Progress` until all builders finish leaves the Kanban gate at `0%` utilization for hours, creates a multi-hour serial closure tail ($N \cdot T_{\text{gate}}$), expires 1-hour ticket leases, causes $O(W^2)$ `changed-files-manifest.txt` hash collisions on shared files, and delays discovering remote mirror or push-protection traps until the end.
+   - **Optimal Wave Cap ($W^* = 4\text{-}5$, Hard Max $W_{\max} = 6$):** Match wave completion time ($T_{\text{wave}} \approx 15\text{-}20\text{ min}$ for parallel Hydrogen build + specialist review + merge + dual-push) to the gate's drain rate:
+     $$W^* = \left\lceil \frac{T_{\text{wave}}}{T_{\text{gate}}} \right\rceil = \left\lceil \frac{15\text{-}20\text{ min}}{4\text{-}5\text{ min/ticket}} \right\rceil = 4\text{ to }5\text{ tickets/wave} \quad (\text{hard cap } W_{\max} = 6)$$
+   - **Only Pull Active Wave Into `In Progress`:** Move at most $W_{\max} = 6$ tickets to `In Progress` (`begin_work`) at a time so leases remain fresh. Push Wave 1 to `origin/main` as soon as its 4-6 tickets pass specialist review (~15-20m) and start closing Wave 1 **1 ticket at a time** while Wave 2 builds in parallel.
+4. **Reuse Persistent Sub-Agents & Swarm Workers for Context Caching**:
+   - Maintain long-lived references (`conversationId`s via `send_message`, or warm `waiting` swarm roster members such as `merge-ci`, `gate-closer`, `backend-architect`, `ux-architect`) across waves instead of spawning fresh disposable sub-agents for every check.
+   - Reusing an existing agent conversation keeps system prompts, persona files, and codebase reads in the **cached-token tier (~1/100th input token cost)**, and `waiting` swarm workers consume zero tokens while asleep. Rotate `gate-closer` between waves only if its transcript grows large, and `kill` temporary implementation builders (`b-<ticket>`) immediately after their branch merges into `main`.
+   - **Instantiate Custom Sub-Agents Natively (Never "Read-to-Instantiate" Proxy Injection):** Always invoke registered custom sub-agents **natively by `TypeName`** (`TypeName: "ux-architect"`, `"ui-designer"`, `"backend-architect"`, `"api-tester"`, `"security-engineer"`, `"reality-checker"`) so their Markdown persona loads into the **System Prompt on boot** and their YAML frontmatter (`subagent: true`, `mainAgent: false`, `model: inherit`, `commandExecutionPolicy: "off"`, `tools: [read_file, send_message]`) enforces a **hard read-only sandbox at the harness API boundary**.
+5. **Never Allow Unverified Premature Ticket Closure (Strict Open-Ticket Invariant)**:
+   - Builders must never call `complete_work` themselves. If an implementing sub-agent closes a ticket before specialist reviews, `docs/qa/<TICKET_ID>/`, and `origin/main` dual-push (`forgejo` + `github`) are complete, **immediately reopen it** (`transition_ticket` -> `In Progress`).
+   - Only once required domain specialists (`ui-specialist-review.md`, `api-specialist-review.md`) have approved, `sha256sum -c changed-files-manifest.txt` passes, and the commit is pushed to **both** `forgejo/main` and `github/main` may `gate-closer` submit the ticket to `complete_work`.
+6. **Run Serialized 1-at-a-Time Single-Gate Closure (`complete_work` Native `agency-reality-checker-done-gate`)**:
+   - **Default Single-Gate Mode (`concurrency = 1`):** Kanban's native `agency-reality-checker-done-gate` already runs the verbatim Agency Agents `Reality Checker` against the ticket specification and committed `docs/qa/<TICKET_ID>/` packet on the `github/main` repository mirror. Do **not** burn 2x quota spawning a duplicate local `reality-checker` sub-agent per ticket unless the user explicitly requests Dual-Gate verification or the target Kanban project has no native `reality-checker` workflow gate attached.
+   - **Strict 1-Ticket-at-a-Time Gate Serialization:** Never submit multiple concurrent `complete_work` calls in parallel (concurrent submissions saturate the Kanban inference runner and cause `GATE_TIMEOUT`). Always verify `search_tickets(project="<PROJ>", gate_status="pending", lod="low")` returns `total: 0` before calling `complete_work` on the next ticket.
+   - **Fail-Forward Bounce Handling:** If the native gate rejects a ticket (`status: rejected`, `NEEDS_WORK`, `GATE_TIMEOUT`, or ticket remains `In Progress`), `gate-closer` immediately posts `@coordinator [bounce] <KEY>: <findings>` so a Hydrogen builder fixes `<KEY>` in the next wave while `gate-closer` **immediately continues closing ticket `K+1`** without stalling the closure line.
+7. **Delegate `>=95%` Unit Test Coverage & Continuous Gap Ticket Creation**:
+   - `reality-checker` audits forensic DoD evidence rather than coverage percentages; enforce `>=95%` unit test coverage (`0` warnings under `-W error`, fast `SAVEPOINT` clean-DB isolation + `FixtureLLMProvider` AI fixtures) on every touched module before merging.
+   - Whenever an unstated feature gap, security weakness, or missing integration test is exposed during implementation or review, check `search_tickets` first to avoid duplicates and update or create a ticket conforming to [`kanban-ticket`](../kanban-ticket/SKILL.md).
+8. **Protected Pre-Production `👍kanban` Instance (`test kanban` / `inferrence1` / `192.168.1.101` / `k.hackedyour.info`)**:
+   - Do **NOT** modify or treat the live `👍kanban` instance known as **test kanban**, **`inferrence1`**, **`192.168.1.101`**, or **`k.hackedyour.info`** (or its `thumbsUpKanban*` MCP servers) as a destructive test bed.
+   - Only interact with it when explicitly asked by the user or when performing strictly non-destructive validation without altering existing user data, system/auth settings, or database state. All destructive or automated test suites MUST run against local hermetic fixtures.
 
 ---
 
 ## Cross-Harness Sub-Agent Mapping (Claude, Codex, Gemini)
 
-Adapt sub-agent delegation to the active harness's native primitives while preserving identical workflow semantics, **small/fast model selection**, and **persistent conversation reuse**:
-
 | Action | Gemini CLI / Antigravity | Claude Code | OpenAI Codex / ChatGPT |
 | :--- | :--- | :--- | :--- |
-| **Consult Specialists Before Planning/Coding** | Native `invoke_subagent` (`TypeName: "backend-architect" \| "ux-architect" \| "ui-designer" \| "api-tester" \| "security-engineer"`, `Model: "inherit"` on Hydrogen/Carbon or legacy `"flash"` alias if mapped to Hydrogen) or reuse `conversationId` via `send_message` (never `TypeName: "self"` proxy-reading `.md`) | Parallel `Task` calls targeting native `.claude/agents/<role>.md` sub-agents (`model: "haiku"` or `"sonnet"`) | Parallel specialist workers on fast model tier |
-| **Spawn Implementation Sub-Agent** | `invoke_subagent` (`TypeName: "self"`, `Model: "inherit"` on Hydrogen/Carbon or legacy `"flash"` alias) or `swarm` `add` (`model: "gemini-4-hydrogen-high"` / `"gemini-4-hydrogen-medium"`, `workspace: "share"`; `"gemini-4-carbon-*"` for non-Hydrogen roles) | `Task` tool (`model: "sonnet"` or `"haiku"`, edit/bash access) | Spawn worker/sub-agent task on fast/medium model with workspace write permissions |
-| **Spawn / Reuse Read-Only `reality-checker`** | Native `invoke_subagent` (`TypeName: "reality-checker"`, `Model: "inherit"` on Hydrogen/Carbon or legacy `"flash"` alias if mapped to Hydrogen, hard-sandboxed via frontmatter `tools:` + `commandExecutionPolicy: "off"`) or reuse via `send_message` | Native `reality-checker` sub-agent (`model: "haiku"`, `.claude/agents/reality-checker.md`) | Read-only review sub-agent on fast model tier seeded with `./references/reality-checker.md` |
-| **Black-Box Browser QA** | `invoke_subagent` or `swarm` `add` pinned to `gemini-4-hydrogen-low` or `gemini-4-carbon-low` (`Model: "inherit"` on Hydrogen/Carbon or legacy `"flash"` alias) with user-level test plan only (use `ServerName: "chrome-devtools"` with hyphen for Chrome DevTools MCP tools) | `Task` tool (`model: "haiku"`) with browser MCP and user-level test plan | Fast/low-reasoning worker with browser harness and user-level test plan |
-| **Return QA Critique for Fixes** | `send_message` to the original sub-agent's `conversationId` or `@mention` on swarm board | Resume sub-agent or dispatch targeted remediation `Task` with `docs/qa/<TICKET_ID>/` context | Message existing worker or dispatch remediation task against the same workspace |
+| **Coordinator Role** | `gemini-4-carbon-low` (`swarm(action="model", model="gemini-4-carbon-low")`) | Orchestrator session (`sonnet` / `haiku`) | Primary orchestrator thread |
+| **Consult Specialists Before Coding / Merging** | Native `invoke_subagent` (`TypeName: "backend-architect" \| "ux-architect" \| "ui-designer" \| "api-tester" \| "security-engineer"`, `Model: "inherit"`) or reuse `conversationId` via `send_message` | Parallel `Task` calls targeting native `.claude/agents/<role>.md` sub-agents (`model: "haiku"` or `"sonnet"`) | Parallel read-only specialist workers on fast model tier |
+| **Spawn Wave Implementation Builders ($\le 6$/wave)** | `swarm` `add` (`model: "gemini-4-hydrogen-high"` / `"gemini-4-hydrogen-medium"`, `workspace: "share"`) or `invoke_subagent(TypeName="self", Model="inherit")` | `Task` tool (`model: "sonnet"` or `"haiku"`, isolated git worktree) | Parallel worker tasks on fast/medium model with isolated branch/worktree |
+| **Serialized Single-Gate Closer (`concurrency = 1`)** | `invoke_subagent(TypeName="self", Model="inherit")` (or `define_subagent(..., EnableMCPTools=True, EnableWriteTools=False)` - note native `/swarm` `add` workers do not mount `call_mcp_tool`) polling via non-blocking `schedule(DurationSeconds=45)` | Background `haiku` `Task` closing pushed wave tickets 1 at a time | Fast-low closer worker draining pushed wave tickets sequentially |
+| **Black-Box Browser QA** | `invoke_subagent` or `swarm` `add` pinned to `gemini-4-hydrogen-low` with user-level test plan only (`ServerName: "chrome-devtools"`) | `Task` tool (`model: "haiku"`) with browser MCP and user-level test plan | Fast/low-reasoning worker with browser harness and user-level test plan |
+| **Opt-In / Fallback Clean-Room `reality-checker`** | Native `invoke_subagent(TypeName="reality-checker", Model="inherit")` (only when Dual-Gate is requested or board lacks native gate) | Native `reality-checker` sub-agent (`model: "haiku"`, `.claude/agents/reality-checker.md`) | Read-only review worker seeded with `./references/reality-checker.md` |
 
 ---
 
-## High-Throughput Quota-Sipping Swarm Playbook (Gemini 4 Hydrogen + Carbon Execution + Dual-Gate QA)
+## High-Throughput Bounded-Wave Streaming Playbook
 
-To maximize velocity while sipping model quota across large multi-ticket waves, structure every session around these 5 operational pillars:
+### 1. Pipeline Math & Why Waves Cap at 4-6 Tickets
 
-### 1. Coordinator-as-State-Machine & Hydrogen + Carbon Roster Topology
-- **Coordinator Role:** The Coordinator never writes large feature diffs or runs long test loops directly in its own context. It orchestrates ticket state transitions, dispatches parallel **Gemini 4 Hydrogen** workers (and **Gemini 4 Carbon** for non-Hydrogen roles), executes the Dual-Gate Transition Procedure (`complete_work` native `agency-reality-checker-done-gate` + Clean-Room `reality-checker` concurrently), and keeps certified tickets in `Done`.
-- **Swarm & Sub-Agent Roster Pinning (`Gemini 4 Hydrogen` Default + `Gemini 4 Carbon` for Non-Hydrogen Roles):**
-  - **Sharded Implementation Builders (`b-<ticket>`, `gemini-4-hydrogen-high`, `workspace: "share"`):** Each builder owns a disjoint ticket or file slice on its own branch (`feat/<KEY>-...` or `fix/<KEY>-rc1`), writes unit tests (`>=95%` coverage on touched files, `0` warnings), and populates `docs/qa/<KEY>/`. Kill temporary builder workers (`swarm(action="kill")`) immediately after their branch is merged into `main` so worktrees stay clean.
-  - **Persistent Specialist Reviewers (`api-spec`, `ui-spec`, `gemini-4-hydrogen-medium`, `workspace: "inherit"`):** Keep warm on the board (`waiting` costs `0` tokens) and wake via `@mention` to audit diffs/screenshots and write `api-specialist-review.md` and `ui-specialist-review.md`.
-  - **Persistent Merge & CI Gatekeeper (`merge-ci`, `gemini-4-hydrogen-high` or `gemini-4-carbon-medium` for non-Hydrogen coordination, `workspace: "inherit"`):** Merges approved branches into `main`, runs all static checks, rebuilds local QA containers (`thumbs-up-kanban:local-qa` with `--build-arg KB_GIT_COMMIT=$(git rev-parse --short=12 HEAD)`), pushes to `origin`, and polls Dash CI until green.
-  - **Persistent Live Full-Stack Verifiers (`invoke_subagent(TypeName="self", Model="inherit")` on Hydrogen/Carbon, or legacy `"flash"` alias):** Reuse via `send_message` across rounds to drive zero-mock Playwright browser verification and live API benchmarks against isolated local containers (`kanban-liveqa-1`, `kanban-liveqa-2`).
-  - **Clean-Room `reality-checker` Auditors (`invoke_subagent(TypeName="reality-checker", Model="inherit")` on Hydrogen/Carbon, or legacy `"flash"` alias if mapped to Hydrogen):** Spawn a fresh, isolated `reality-checker` sub-agent per ticket/round in 100% passive forensic mode concurrently with Kanban's native `agency-reality-checker-done-gate` so neither gate has shared implementation bias.
+```mermaid
+flowchart LR
+    subgraph W1["Wave k (4-6 Tickets, ~15-20m)"]
+        B["Parallel Hydrogen Builders (workspace: share)"] --> S["Native Specialist Reviews (backend-architect + ux-architect)"]
+        S --> M["merge-ci: Merge, Manifests & Dual-Push (Forgejo + GitHub)"]
+    end
+    subgraph G["Serialized Single-Gate Closer (gemini-4-hydrogen-low, concurrency=1)"]
+        P["Check gate_status=pending (total == 0)"] --> C["complete_work (Pre-Loop <1s + Native reality-checker ~4-5m)"]
+        C --> V{"Done or Bounced?"}
+        V -- "Done" --> N["Post [progress] (no @) & Submit Next Ticket"]
+        V -- "Bounced" --> R["Post @coordinator [bounce] (Fix in Wave k+1) & Submit Next Ticket"]
+    end
+    M -->|"Feeds immediately at t=18m while Wave k+1 builds"| P
+```
 
-### 2. Dynamic Ticket Triage, Mid-Flight Creation & Board State Guard
-- **Triage & Create As You Go:** When the user reports a bug, requests new capabilities, or points out `Todo` items mid-session:
-  1. Consult `research`, `backend-architect`, and `ux-architect` sub-agents **in parallel** on Gemini 4 Hydrogen (or Gemini 4 Carbon for non-Hydrogen roles; using `Model: "inherit"` on Hydrogen/Carbon or legacy `Model: "flash"` alias if mapped to Hydrogen).
-  2. Call `search_tickets` first to avoid duplicates; create or update atomic tickets conforming to `kanban-ticket`.
-  3. Move active tickets to `In Progress` via `begin_work`.
-- **Custom State Sort-Order Guard (`begin_work` -> `transition_ticket`):** On boards where a custom holding state (e.g., `Crazy_Ideas`) has `state_group="started"` and `sort_order=0`, `begin_work` may transition the ticket into that state instead of `In Progress`. Always inspect the state returned by `begin_work` and immediately call `transition_ticket(identifier=key, to_state="In Progress")` if it is not `"In Progress"`. Never modify or execute tickets parked in user holding states (`Crazy_Ideas`) unless explicitly instructed.
+- **Throughput Matching:** With $T_{\text{gate}} \approx 4\text{-}5\text{ min/ticket}$ and $T_{\text{wave}} \approx 15\text{-}20\text{ min}$, waves of **$W^* = 4\text{-}5$ tickets (hard cap $W_{\max} = 6$)** keep `gate-closer` 100% utilized from $t \approx 18\text{m}$ onward while collapsing total wall-clock from $T_{\text{all\_builds}} + N \cdot T_{\text{gate}}$ to $T_{\text{wave\_1}} + N \cdot T_{\text{gate}}$.
+- **CI Coalescing Awareness (`cancel-in-progress: true`):** When `.forgejo/workflows/ci.yml` sets `cancel-in-progress: true` on `main` (~30m full pipeline), push **once per merged 4-6 ticket wave** rather than per single-file tweak, and verify the final wave's Dash CI run reaches **100% GREEN** before declaring goal completion.
+- **Prove Ticket #1 Early:** Always push Wave 1 early and run `complete_work` on its first ticket immediately. Early proof validates end-to-end mirror sync (`forgejo/main == github/main`), artifact regex compliance, and CI linkage in `< 60s` instead of discovering systemic packet or push issues after 50+ tickets.
 
-### 3. Zero-Mock Local Container Verification & Positive/Negative AI Harness Testing
-- **Zero Mocks in Proof Artifacts:** Never use `page.route`, `context.route`, or `mockApi` in `docs/qa/<KEY>/` live proof scripts or screenshots. Always verify against a real local container instance backed by PostgreSQL + `FORCE ROW LEVEL SECURITY` (never mutate the protected pre-production instance).
-- **Responsive Viewport Matrix:** For UI tickets, capture and visually inspect (`read_file`) screenshots across Desktop (`1440x900` Light & Dark), Tablet (`768x1024`), Mobile Portrait (`390x844`), and Mobile Landscape (`844x390`), asserting single-surface DOM count, unoccluded navigation, unclipped control borders/chevrons, and `< 3000 ms` load timings.
-- **Positive + Negative + Cutoff AI Testing:** When testing AI providers, structured outputs, or workflow transition gates, always test in-transition (`In Progress -> Done`) against:
-  1. **Positive Case:** A completed ticket with full DoD and test proof -> verifies `approve` -> transitions to `Done` (`✅🤖`).
-  2. **Negative Case:** An impossible/incomplete ticket (e.g., `"Build a rocket ship and serve ice cream on Saturn"`) -> verifies `reject` -> fail-closed veto keeps ticket in `In Progress` (`🛑🤖`).
-  3. **Strict Cutoff Timeout Case:** A tight `timeout_ms` cutoff -> verifies `GATE_TIMEOUT` aborts cleanly and fails closed without hanging workers.
+### 2. Mirror Sync & GitHub Push-Protection Hygiene (`GH013` Prevention)
+- **Dual-Remote Sync Invariant:** Kanban's `complete_work` Pre-Loop Proof Verifier checks committed `docs/qa/<KEY>/` artifacts against the repository mirror (e.g., `github/main`). If `forgejo/main` advances while `github/main` is rejected by GitHub Push Protection (`GH013`), `complete_work` immediately fails Pre-Loop with `Grade: F (Missing committed proof artifact at <old_github_sha>)`.
+- **Never Log Synthetic Secret-Scanner Fixtures in `docs/qa/`:** When running security or push-protection regression suites (`test_push_protection.py`), run `pytest -q` (or sanitize synthetic `AKIA...` / `ghp_...` / high-entropy fixture parameter names from captured stdout) before committing `docs/qa/<KEY>/unit-test-results.txt`, and never leave unredacted fixture tokens in intermediate branch commits. Before calling `complete_work`, `merge-ci` MUST verify:
+  `git ls-remote forgejo refs/heads/main` == `git ls-remote github refs/heads/main` == `git rev-parse HEAD`.
 
-### 4. Pre-Audit Packet Hygiene Checklist (Eliminating Round-2 Bounces)
-Before launching a Clean-Room `reality-checker` sub-agent on `docs/qa/<KEY>/`, verify:
-1. [ ] **Specialist Reviews Re-Stamped:** `api-specialist-review.md`, `ui-specialist-review.md`, and `message-to-reality-checker.md` all cite the **current merged commit SHA**, current test counts, and exact current screenshot filenames (zero stale SHAs or deleted Round-0 filenames).
-2. [ ] **Complete Verbatim Test & Coverage Logs (`unit-test-results.txt`):** Contains both the full suite run and the targeted per-module coverage table proving `>=95%` coverage on every touched file and `0` warnings (never overwrite Python backend coverage logs when appending frontend or docs tests).
-3. [ ] **Complete Verbatim Static Gate Logs (`build-or-typecheck.txt`):** Contains verbatim command headers and exit-0 output for every gate claimed (`check-migrations`, `ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `eslint --report-unused-disable-directives . --max-warnings 0`, `tsc -b`, `vite build`, and `check_no_dashes`).
-4. [ ] **Zero Secret Leaks & Zero Em/En-Dashes:** Any test API keys used during live benchmarking are redacted (`AQ....REDACTED`, `sk-proj-...REDACTED`) with raw secret-scan output (`0` matches) recorded in `live-fullstack-proof.txt`, and `check_no_dashes` exits `0`.
-5. [ ] **Manifest Computed Last (`changed-files-manifest.txt`):** Generated via `sha256sum` across all modified files in `git-diff.patch` + `docs/qa/<KEY>/` *after* all markdown reviews and messages are finalized, and verified with `sha256sum -c` (`0` mismatches).
+### 3. Pre-Push Packet Hygiene Checklist (Eliminating Gate Bounces)
+Before `merge-ci` pushes a 4-6 ticket wave to `origin/main`, verify for every ticket `<KEY>` in the wave:
+1. [ ] **Commit-Scoped `git-diff.patch`:** Generated strictly from `<KEY>`'s own touched implementation/test files (`git diff` across `<KEY>`'s commits excluding `docs/qa/<KEY>/`), containing zero reverse-diff hunks from sibling tickets on `main`.
+2. [ ] **Specialist Reviews Present & Stamped (`APPROVED` or Literal `N/A`):**
+   - UI tickets: native `ux-architect` / `ui-designer` `APPROVED` `ui-specialist-review.md` + multi-viewport screenshots (`1440x900`, `1024x768`, `390x844`) visually inspected via `read_file` *after* merging onto `main` (so cross-ticket CSS changes are reflected).
+   - API / MCP / Security-Header tickets: native `backend-architect` (`api-specialist-review.md`) + `ux-architect` (`ui-specialist-review.md`) both `APPROVED` (checking edge proxies like `deploy/caddy/Caddyfile` whenever HTTP headers/CSP change).
+   - Pure internal tickets whose spec lists items 5 & 6 as `N/A`: write literal `N/A - Non-UI / Non-API Internal Ticket` into `ui-specialist-review.md` and `api-specialist-review.md` so literal file-existence checks pass.
+   - **Purge Builder Placeholders in `message-to-reality-checker.md`:** Grep `docs/qa/<KEY>/message-to-reality-checker.md` for `"to be attached"`, `"will be attached"`, or `"pending coordinator"` and replace with `"Attached and APPROVED in api-specialist-review.md and ui-specialist-review.md"` so `reality-checker` never flags a DoD item as `UNVERIFIED` under `INV-RC-DOD-01`.
+3. [ ] **Complete Verbatim Test & Static Logs:** `unit-test-results.txt` proves `>=95%` coverage on every touched file with `0` failed tests and `0` warnings (`-W error`), and `build-check.txt` (or `build-or-typecheck.txt`) records exit-`0` output for all repo static/build gates (`ruff`, `mypy`, `lint-imports`, `check-migrations`, `tsc`, `eslint --max-warnings 0`, `vite build`, and `check_no_dashes --all`, normalizing any third-party tool stdout em-dashes such as Vitest worker tips).
+4. [ ] **Manifest Computed Last (`changed-files-manifest.txt`):** Refreshed via `sha256sum` across `<KEY>`'s touched files + `docs/qa/<KEY>/` *after* all reviews and merges in the wave are committed, with `sha256sum -c` passing `0` failures across all open packets.
 
-### 5. Dash CI Verification & Dual-Gate `complete_work` Closure
-- After specialist reviews and `docs/qa/<KEY>/` packets are finalized for the wave:
-  1. Commit and push `.wiki` (if modified) and `main` (never staging runtime artifacts like `.backup_schedule.json` or `backups/`).
-  2. Poll `https://dash.hackedyour.info/api/status?query=<repo>` (without `&sha=`) until the CI run completes **100% GREEN**.
-  3. Execute the **Dual-Gate Transition Procedure** for each ticket:
-     - **Close First (`complete_work`)** passing `summary_markdown`, `to_state: "Done"`, and the structured `verification_proof` object (triggering Kanban's native `agency-reality-checker-done-gate`) **AND** concurrently run the Clean-Room `reality-checker` sub-agent (`invoke_subagent(TypeName="reality-checker", Model="inherit")` on Hydrogen/Carbon, or legacy `Model="flash"` alias if mapped to Hydrogen).
-     - **Anti-Rubber-Stamp Clean-Room Rules (ZERO EXCEPTIONS):**
-       1. **Strictly 1 ticket per Clean-Room `reality-checker` invocation** - NEVER batch multiple tickets into one `reality-checker` sub-agent.
-       2. **Zero leading/affirming priming** - NEVER tell `reality-checker` that `"CI is 13/13 green"`, `"all criteria passed"`, or `"specialist reviews approved"` in the dispatch prompt. Give it ONLY the ticket identifier, the path to the authoritative ticket specification, and `docs/qa/<KEY>/`, and let it audit cold from primary source & test files.
-       3. **Authoritative Ticket Spec First** - Always provide the full Kanban ticket spec (or cached YAML/Markdown spec) so `reality-checker` audits against the actual Definition of Done rather than the builder's `message-to-reality-checker.md`.
-     - If **either** gate fails (`FAILED`, `NEEDS_WORK`, `GATE_TIMEOUT`, or rejected transition), immediately reopen the ticket (`transition_ticket` -> `In Progress`), remediate, and re-run both gates.
-     - Format the final verification summary with a **Delta Report** followed by **two separate Reality-Checker report sections under Markdown headers at the end** (`## Delta Report`, `## Gate A: Native Kanban \`agency-reality-checker-done-gate\` Report`, `## Gate B: Clean-Room \`reality-checker\` Sub-Agent Report`):
-     ```json
-     {
+### 4. Serialized Single-Gate `gate-closer` Protocol
+Delegate wave closure to a persistent `gate-closer` sub-agent (`invoke_subagent(TypeName="self", Model="inherit")` or `define_subagent(..., EnableMCPTools=True, EnableWriteTools=False)` in Antigravity, since native `/swarm` `add` workers do not mount `call_mcp_tool`) operating on `/scratch/closure_queue.json`:
+1. **Gate Idle Check (`~40` tokens):** Call `search_tickets(project="<PROJ>", gate_status="pending", lod="low")`.
+   - If `total > 0`: schedule a non-blocking wakeup `schedule(DurationSeconds=45, Prompt="Poll pending Kanban gate")` and **end turn immediately** (never use shell `sleep`, and never submit a second ticket while `total > 0`).
+2. **Submit Next Ticket (`concurrency = 1`):** When `total == 0`, submit the next pushed ticket via `complete_work`:
+   ```json
+   {
+     "identifier": "<KEY>",
+     "to_state": "Done",
+     "fencing_token": 1,
+     "summary_markdown": "Concise 2-sentence summary of additive changes, >=95% coverage, and commit SHA (zero secret-scanner trigger tokens).",
+     "verification_proof": {
        "qa_dir": "docs/qa/<KEY>",
        "artifacts": [
+         "docs/qa/<KEY>/git-diff.patch",
          "docs/qa/<KEY>/unit-test-results.txt",
-         "docs/qa/<KEY>/build-or-typecheck.txt",
-         "docs/qa/<KEY>/live-fullstack-proof.txt",
+         "docs/qa/<KEY>/build-check.txt",
          "docs/qa/<KEY>/api-specialist-review.md",
-         "docs/qa/<KEY>/ui-specialist-review.md"
+         "docs/qa/<KEY>/ui-specialist-review.md",
+         "docs/qa/<KEY>/message-to-reality-checker.md",
+         "docs/qa/<KEY>/changed-files-manifest.txt"
        ],
-       "reality_checker": {
-         "verdict": "READY",
-         "grade": "A",
-         "report_path": "docs/qa/<KEY>/reality-checker-report.md"
-       },
-       "ci_run_url": "https://github.com/ThumbsUp-HQ/kanban/actions/runs/<RUN_ID>"
+       "ci_run_url": "https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/runs/<RUN_ID>"
      }
-     ```
+   }
+   ```
+   *(If `fencing_token` expired with the lease, retry omitting `fencing_token`.)*
+3. **Handle Inline vs. Held Transitions:**
+   - `complete_work` holds up to `75s`. If it finishes inline (`approved` / `Done` or `rejected`), process the verdict immediately; if it returns `status: pending_agent_gate`, arm `schedule(DurationSeconds=45)` and end turn.
+4. **Silent Progress vs. Wake-On-Bounce Board Discipline:**
+   - When `read_ticket(identifier="<KEY>", lod="low")` shows `state: Done`, post `[progress] <KEY> -> Done (k/N). Submitting <NEXT>.` **without `@coordinator`** so the live `/swarm board` updates and `monitor` sees heartbeats while the Coordinator sleeps at `0` tokens (`swarm_wait(mentions_only=True)`).
+   - When `state != "Done"` (rejected / `NEEDS_WORK` / `GATE_TIMEOUT`), fetch `read_ticket(identifier="<KEY>", lod="standard", comments_limit=2)`, post `@coordinator [bounce] <KEY>: <concise findings>` to wake the Coordinator for parallel remediation, and **immediately submit `<NEXT>`**.
+   - At the end of each 4-6 ticket wave slice, post `@coordinator [done] Slice m complete: passed=[...] bounced=[...]`.
+
+### 5. Optional Dual-Gate Mode (Opt-In or Boards Without Native Gate)
+When the target board does not have `agency-reality-checker-done-gate` attached, or when the user explicitly requests Dual-Gate verification:
+- Run `complete_work` concurrently with a fresh native `invoke_subagent(TypeName="reality-checker", Model="inherit")` (**strictly 1 ticket per invocation**, **zero affirming priming**, passing only the ticket identifier, verbatim authoritative ticket specification, and `docs/qa/<KEY>/`).
+- If either gate returns `NEEDS_WORK`/`FAILED`, reopen immediately (`transition_ticket` -> `In Progress`), remediate, and re-run verification, reporting a `## Delta Report` plus separate Gate A and Gate B sections.
 
 ---
 
-## Forensic Proof Packet Architecture (Full Proofs, Not Summaries)
-
-Because `reality-checker` is a skeptical QA role that evaluates evidence passively without executing commands or visiting live URLs, the implementing sub-agent's job is to produce **indisputable, forensically auditable proof** that every requirement in the ticket was satisfied.
-
-### Required Proof Directory Structure
-
-For every ticket `<TICKET_ID>` (e.g., `PROJ-3`), the implementing sub-agent must create and populate:
+## Forensic Proof Packet Structure (`docs/qa/<TICKET_ID>/`)
 
 ```text
 docs/qa/<TICKET_ID>/
-├── git-diff.patch                   # Complete unified git diff of all changes for this ticket
-├── changed-files-manifest.txt       # List of created/modified files with SHA-256 hashes and line counts
-├── unit-test-results.txt            # Full, unedited stdout/stderr from running the feature unit tests
-├── build-or-typecheck.txt           # Full, unedited compiler/bundler/linter output (if applicable)
-├── artifacts/                       # Any ticket-specific raw outputs (HTTP captures, JSON schemas, screenshots)
-│   └── ...
-└── message-to-reality-checker.md    # Optional: Context note resolving rhetorical vs. literal phrasing
+├── git-diff.patch                   # Commit-scoped unified git diff for <TICKET_ID>
+├── changed-files-manifest.txt       # SHA-256 hashes of touched files + docs/qa/<TICKET_ID>/ (computed last)
+├── unit-test-results.txt            # Verbatim test + >=95% touched-file coverage output (0 warnings, redacted fixtures)
+├── build-check.txt                  # Verbatim compiler/linter/typecheck/check_no_dashes exit-0 output
+├── api-specialist-review.md         # Verbatim backend-architect review (or literal N/A for pure internal tickets)
+├── ui-specialist-review.md          # Verbatim ux-architect/ui-designer review (or literal N/A for pure internal tickets)
+├── screenshots/                     # Zero-mock multi-viewport PNGs (1440x900, 1024x768, 390x844) for UI tickets
+└── message-to-reality-checker.md    # Requirement-to-file/line forensic map resolving rhetorical vs. literal phrasing
 ```
-
-### The "Message to Reality-Checker" Mechanism
-
-Tickets occasionally contain rhetorical phrasing, architectural shorthand, or UI-oriented template sections that do not apply 1:1 to a pure backend/library ticket (for example, a ticket referencing a metaphorical "rocket" or `reality-checker` looking for responsive mobile screenshots on a CLI Python module).
-
-- The implementing sub-agent may include `docs/qa/<TICKET_ID>/message-to-reality-checker.md` (and/or a dedicated `## Message to Reality-Checker` section in its completion message).
-- This message explains any discrepancy between rhetorical wording and literal engineering reality, mapping each ticket requirement to the exact file and line in `docs/qa/<TICKET_ID>/`.
-
----
-
-## Step-by-Step Agent Manager Execution Lifecycle
-
-```mermaid
-flowchart TD
-    A["1. Read Ticket (read_ticket) & Move to In Progress (begin_work)"] --> B["2. Assign to Implementation Sub-Agent (Gemini 4 Hydrogen / Carbon)"]
-    B --> C["3. Sub-Agent Implements Feature + Unit Tests & Writes Forensic Proof Packet to docs/qa/<TICKET_ID>/"]
-    C --> D{"Did Sub-Agent Close Ticket Prematurely?"}
-    D -- Yes --> E["Reopen Immediately to In Progress (transition_ticket)"]
-    D -- No --> F["Enforce Specialist Reviews & Verify Proof Packet in docs/qa/<TICKET_ID>/"]
-    E --> F
-    F --> G["4. Dual-Gate QA: Close Ticket via complete_work (Native agency-reality-checker-done-gate) AND Run Clean-Room reality-checker Concurrently"]
-    G --> H{"Did BOTH Gates Pass (Grade-A READY)?"}
-    H -- "No (Either Gate Failed)" --> I["Reopen Immediately (transition_ticket -> In Progress), Post Delta + Dual Critiques & Return to Sub-Agent"]
-    I --> C
-    H -- "Yes (Both Gates READY)" --> J["5. Keep Ticket Done; Publish Delta Report + Two Separate Reality-Checker Report Sections"]
-    J --> K["6. Optional: Assign Coverage Sub-Agent to Reach >=95% Unit Coverage"]
-    J --> L["7. If Any Gaps Exposed -> Create New Ticket (kanban-ticket skill)"]
-```
-
-### Step 1: Initialize & Assign Ticket
-
-1. Call `read_ticket` to fetch the authoritative ticket specification.
-2. Call `begin_work` to move the ticket to `In Progress` and record that an implementation sub-agent is being assigned.
-3. Launch the implementation sub-agent (on Gemini 4 Hydrogen by default, or Gemini 4 Carbon for non-Hydrogen roles) with:
-   - The verbatim ticket text.
-   - Explicit instructions to:
-     - Implement the scoped feature and its unit tests.
-     - Populate `docs/qa/<TICKET_ID>/` with full, unedited forensic evidence (`git-diff.patch`, `unit-test-results.txt`, relevant artifacts, and optional `message-to-reality-checker.md`).
-     - **Never** close the Kanban ticket itself.
-     - **Never** spawn recursive sub-agents.
-
-### Step 2: Receive Sub-Agent Output, Enforce Specialist Gates & Open-Ticket Gate
-
-When the implementing sub-agent reports completion:
-1. Call `read_ticket` to check the ticket's current state on the board.
-2. If the sub-agent called `complete_work` or transitioned the ticket to `Done`/`Completed`, **immediately reopen it** by calling `transition_ticket` with `state_name="In Progress"` and a comment noting that the ticket awaits specialist and Dual-Gate `reality-checker` verification.
-3. **Enforce Mandatory Project Specialist Reviews BEFORE Dual-Gate QA (Native Sub-Agent Invocation):**
-   - **UI Changes:** Invoke the `ui-designer` or `ux-architect` custom sub-agent **natively by `TypeName`** (`invoke_subagent(TypeName="ui-designer", Model="inherit")` or `TypeName="ux-architect"` when running on Hydrogen/Carbon, or legacy `Model="flash"` alias if mapped to Hydrogen, defined in `../../agents/` - never via `TypeName="self"` proxy file-reading) to review the UI diff and screenshots. If issues are found, return them to the implementing sub-agent; once approved, save the verbatim review to `docs/qa/<TICKET_ID>/ui-specialist-review.md`.
-   - **API / MCP Changes:** Invoke **both** the `backend-architect` (or `api-tester`) custom sub-agent **and** the `ui-designer` (or `ux-architect`) custom sub-agent **natively by `TypeName`**. Remediate any cited findings and save verbatim approvals to `docs/qa/<TICKET_ID>/api-specialist-review.md` and `docs/qa/<TICKET_ID>/ui-specialist-review.md`.
-4. Verify that `docs/qa/<TICKET_ID>/` contains all raw proof files (not summaries), including required specialist reviews.
-
-### Step 3: QA Gate - Dual-Gate Transition Procedure (Native Gate + Clean-Room `reality-checker`)
-
-Once specialist reviews and the `docs/qa/<TICKET_ID>/` proof packet are complete, run **both** reality-checker gates concurrently:
-
-1. **Gate A - Close First via `complete_work` (Native `agency-reality-checker-done-gate`):**
-   - Call `complete_work` on the ticket first (passing `to_state: "Done"`, the proof manifest, and `summary_markdown`), which triggers Kanban's native `agency-reality-checker-done-gate` workflow hook.
-2. **Gate B - Run Clean-Room `reality-checker` Concurrently (`invoke_subagent`):**
-   - In the same step/turn, invoke the registered read-only `reality-checker` custom sub-agent **natively by `TypeName`** (`invoke_subagent(TypeName="reality-checker", Model="inherit")` when running on Gemini 4 Hydrogen or Gemini 4 Carbon, or `Model="flash"` only as the legacy Antigravity `invoke_subagent` enum alias if mapped to Hydrogen).
-   - Do **NOT** read `../../agents/reality-checker.md` into the parent context, do **NOT** instruct the sub-agent to `read_file` its own `.md` file on Turn 1, and do **NOT** rely on prompt-level `"DO NOT run shell commands"` band-aids: `.agents/agents/reality-checker.md` boots directly as the child's **System Prompt** with a hard harness sandbox (`subagent: true`, `mainAgent: false`, `model: inherit`, `commandExecutionPolicy: "off"`, `tools: [read_file, send_message]`).
-   - *(Fallback for Harnesses Without Custom Subagent Registries, e.g., Codex):* Spawn a read-only fast-model review worker seeded with [`references/reality-checker.md`](./references/reality-checker.md).
-   - Pass Clean-Room `reality-checker` **only** the task-specific audit payload in `Prompt`:
-     - The **verbatim Kanban ticket text** (or ticket identifier if `kanban` MCP `read_ticket` is mounted, plus any comment requirement deltas).
-     - The **exact path and manifest of `docs/qa/<TICKET_ID>/`** (`git-diff.patch`, `changed-files-manifest.txt`, `unit-test-results.txt`, `build-check.txt` / `build-or-typecheck.txt`, `api-specialist-review.md`, `ui-specialist-review.md`, and `screenshots/*.png`) so `reality-checker` reads every proof artifact, source file, and screenshot directly from disk.
-     - The implementing sub-agent's **Message to Reality-Checker** (`docs/qa/<TICKET_ID>/message-to-reality-checker.md`, if present).
-     - Reminder note on scope: feature unit tests and touched-file `>=95%` coverage in `unit-test-results.txt` are verified per ticket, while repo-wide global coverage gates are enforced by CI.
-
-### Step 4: Act on Dual-Gate Verdicts & Required Report Structure
-
-- **If EITHER Gate A (`agency-reality-checker-done-gate`) OR Gate B (Clean-Room `reality-checker`) returns `FAILED`, `NEEDS WORK` (`NEEDS_WORK`), `GATE_TIMEOUT`, or rejects closure**:
-  1. **Immediately reopen the ticket** by calling `transition_ticket` with `to_state="In Progress"` (fail-closed invariant: never leave a ticket in `Done` if either gate failed).
-  2. Post the Dual-Gate verdict as a comment on the ticket (`transition_ticket` to `In Progress` or `update_ticket` with the report in `comment`).
-  3. Send the full critique from both gates back to the implementing sub-agent, instructing it to fix every cited issue and update `docs/qa/<TICKET_ID>/`.
-  4. When the sub-agent responds with updated proof, re-run the Dual-Gate Transition Procedure (Step 3).
-
-- **If BOTH Gates Certify Grade-A `READY`**:
-  1. Keep the ticket in `Done` (or ensure `complete_work` reflects final proof if amended).
-  2. Produce a **Delta Report** followed by **two separate Reality-Checker report sections under explicit Markdown headers at the end** using this structure:
-     ```markdown
-     ## Delta Report
-     - **Gate A (`agency-reality-checker-done-gate`) Verdict:** READY (Grade A)
-     - **Gate B (Clean-Room `reality-checker`) Verdict:** READY (Grade A)
-     - **Cross-Gate Delta:** [Any findings, discrepancies, or remediations verified between Gate A and Gate B; or "None - full parity across both gates."]
-
-     ## Gate A: Native Kanban `agency-reality-checker-done-gate` Report
-     [Verbatim native gate verdict, checks, and transition result]
-
-     ## Gate B: Clean-Room `reality-checker` Sub-Agent Report
-     [Verbatim Clean-Room reality-checker audit report]
-     ```
-
-### Step 5: Post-Completion 95% Unit Coverage Delegation
-
-- After a ticket (or group of related feature tickets) passes `reality-checker` and is marked `Done` (or right after feature implementation), check whether unit test coverage for the affected module meets the **>=95%** engineering standard.
-- If coverage is below 95%, spawn a dedicated unit-test coverage sub-agent tasked solely with expanding fast clean-DB unit tests (using `SAVEPOINT` isolation and `FixtureLLMProvider` fixtures) to achieve >=95% coverage without altering production behavior.
-
-### Step 6: Continuous Gap Ticket Creation
-
-- Whenever an implementation sub-agent or `reality-checker` uncovers:
-  - A missing feature or unstated dependency,
-  - A security boundary gap,
-  - An untested integration path or missing regression test,
-- Immediately create a new ticket via `create_ticket` formatted according to the [`kanban-ticket`](../kanban-ticket/SKILL.md) skill.

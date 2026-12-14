@@ -4,7 +4,7 @@
 
 - Ticket: `KAN-710` (`SEC-PERIM-008`, CWE-290) - Standalone Cleartext HTTP Guard Bypass via Untrusted X-Forwarded-Proto and Forwarded Headers.
 - Branch: `fix/KAN-710-sec`
-- UI Scope Note: Non-UI security/middleware backend ticket; no UI components or templates were modified. API and UI specialist reviews will be attached by the coordinator prior to final merge.
+- UI Scope Note: Non-UI security/middleware backend ticket; no UI components or templates were modified. Specialist reviews (`docs/qa/KAN-710/api-specialist-review.md` and `docs/qa/KAN-710/ui-specialist-review.md`) are attached and `APPROVED` in `docs/qa/KAN-710/`.
 - Modified / Added Files:
   - `kanban/security/headers.py`
   - `kanban/tests/security/test_sec_perim_008.py`

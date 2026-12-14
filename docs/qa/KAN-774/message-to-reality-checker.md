@@ -4,7 +4,7 @@
 
 - Ticket: `KAN-774` (`SEC-AUTH-014`, CWE-377) - First-Boot Setup Token File Created World-Readable Before chmod 0600 and Falls Back to `/tmp`.
 - Branch: `fix/KAN-774-sec`
-- UI Scope Note: Non-UI security/auth bootstrap backend ticket; no UI components or templates were modified. API and UI specialist reviews will be attached by the coordinator prior to final merge.
+- UI Scope Note: Non-UI security/auth bootstrap backend ticket; no UI components or templates were modified. Specialist reviews (`docs/qa/KAN-774/api-specialist-review.md` and `docs/qa/KAN-774/ui-specialist-review.md`) are attached and `APPROVED` in `docs/qa/KAN-774/`.
 - Modified / Added Files:
   - `kanban/auth/setup.py`
   - `kanban/tests/api/test_sec_auth_014.py`

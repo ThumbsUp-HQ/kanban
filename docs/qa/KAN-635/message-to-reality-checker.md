@@ -13,7 +13,7 @@ Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn
 
 - **Ticket:** KAN-635 (`SEC-PUBSHR-009`, Medium, `CWE-200`)
 - **Branch:** `fix/KAN-635-sec`
-- **UI / API Scope:** Non-UI API/service scope only (zero frontend component, layout, or stylesheet changes). API and UI specialist reviews (`api-specialist-review.md` and `ui-specialist-review.md`) will be attached by the coordinator. Visual screenshots: `N/A - Non-UI Service/API Ticket`.
+- **UI / API Scope:** Non-UI API/service scope only (zero frontend component, layout, or stylesheet changes). Specialist reviews (`docs/qa/KAN-635/api-specialist-review.md` and `docs/qa/KAN-635/ui-specialist-review.md`) are attached and `APPROVED` in `docs/qa/KAN-635/`. Visual screenshots: `N/A - Non-UI Service/API Ticket`.
 
 ## Requirement-to-Implementation Mapping
 

@@ -1,7 +1,7 @@
 02832895500b137baa3cb4eb3d472fafb302939e074ca64ce9252f15423e3852  docs/qa/KAN-716/build-check.txt
 a1fe636d04be348fdb8159c4a0059eedd8d056c033b8b08f8be60cfe512b3055  docs/qa/KAN-716/contract-sample.json
 4ceec762681c5b4f7e87a442f20bd029e1b4b5b91cf1b345ab9b628f82a5b1d8  docs/qa/KAN-716/git-diff.patch
-9ffa1db9dea8158ed93e6bec1c248c789c0b89f2bcd93e14e8c468074e31e19f  docs/qa/KAN-716/message-to-reality-checker.md
+bcd13158455826989c425671f6c9013c47c26c5bf9ddd1c26aa5fe1e16508151  docs/qa/KAN-716/message-to-reality-checker.md
 13389c2bdf4208ff5fc032fda6a5d8ce3845e4a1b69cc5674ea9c1b471930366  docs/qa/KAN-716/unit-test-results.txt
 cfc117f90b6b07674eea3526e83d66f3c9e4f41339b821a67c416e432e83f941  mcp/protocol.py
 092416d02554a5db9eddc9383ee06d88e3b4eceadc7fdc921443de817c1a4692  mcp/tests/test_sec_mcp_011.py

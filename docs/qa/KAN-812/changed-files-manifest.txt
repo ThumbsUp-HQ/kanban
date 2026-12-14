@@ -4,6 +4,6 @@ de584fa2631fa1088ecdd727e069767e7d63fba2c1f901b42f9dbe5c002f427b  kanban/api/v1/
 08ba93d92d527490459aef404bf7c1588db902c425cd1ea94b31115ac70da865  docs/qa/KAN-812/build-check.txt
 f047b692038f093a2cf6d42b11519b6fd5060ef93686d5c8a57c89afaa4cd19b  docs/qa/KAN-812/contract-sample.json
 cf5b0acfba146aba1387acd4529f888cef5d092d1792a7df0771ba2595a627aa  docs/qa/KAN-812/git-diff.patch
-ad08578ad728d544276dc3d57ddcea4e037e6d27b5d08030825409912159ec9f  docs/qa/KAN-812/message-to-reality-checker.md
+504a59d5e6358e250c614abe5d6022f645105088fe204784a20eaf7102af3ca8  docs/qa/KAN-812/message-to-reality-checker.md
 947616ca7aad78634425e82ea5b50db68620060b52661a5e6edc5b3d431a2cbf  docs/qa/KAN-812/ui-specialist-review.md
 08fba9ff227758e304de2c6fd80eca929d505d479929e2b5b14a800268e8cd6f  docs/qa/KAN-812/unit-test-results.txt

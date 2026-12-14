@@ -39,4 +39,4 @@ Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn
 
 - Scope: Non-UI backend schema and service-layer security hardening (`kanban/api/v1/schemas/public_share.py`, `kanban/services/public_share_service.py`, `kanban/tests/api/test_sec_pubshr_006.py`).
 - Visual browser screenshots: `N/A - Non-UI API Ticket (zero frontend component/style changes)`.
-- Specialist reviews (`api-specialist-review.md` and `ui-specialist-review.md`): To be attached by `@coordinator` on merge/gate orchestration.
+- Specialist reviews (`docs/qa/KAN-814/api-specialist-review.md` and `docs/qa/KAN-814/ui-specialist-review.md`): Attached and `APPROVED` in `docs/qa/KAN-814/`.

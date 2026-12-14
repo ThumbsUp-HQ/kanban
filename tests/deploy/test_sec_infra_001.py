@@ -1394,6 +1394,53 @@ def test_sec_infra_001_keys_oserror_wrapped_as_key_material_error(
             validate_keyring_file_permissions(custom_kr)
 
 
+def _apply_unreadable_keyring_patches(
+    mp: pytest.MonkeyPatch,
+    data_dir: Path,
+    secrets_dir: Path,
+    kr_path: Path,
+) -> None:
+    """Simulate EACCES on secrets_dir and kr_path when running as root (uid == 0)."""
+    orig_exists = Path.exists
+    orig_open = os.open
+    data_st = data_dir.stat()
+    secrets_st = secrets_dir.stat()
+    data_id = (data_st.st_dev, data_st.st_ino)
+    secrets_id = (secrets_st.st_dev, secrets_st.st_ino)
+
+    def _guarded_open(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        raw = os.fspath(path)
+        name = raw.decode() if isinstance(raw, bytes) else raw
+        if dir_fd is None:
+            if Path(name) in (secrets_dir, kr_path):
+                raise PermissionError(errno.EACCES, "EACCES")
+            return orig_open(path, flags, mode)
+        fd_st = os.fstat(dir_fd)
+        fd_id = (fd_st.st_dev, fd_st.st_ino)
+        if (fd_id == data_id and name == secrets_dir.name) or (
+            fd_id == secrets_id and name == kr_path.name
+        ):
+            raise PermissionError(errno.EACCES, "EACCES")
+        return orig_open(path, flags, mode, dir_fd=dir_fd)
+
+    mp.setattr(
+        Path,
+        "exists",
+        lambda self: (
+            (_ for _ in ()).throw(PermissionError(errno.EACCES, "EACCES"))
+            if self in (secrets_dir, kr_path)
+            else orig_exists(self)
+        ),
+    )
+    mp.setattr(os, "open", _guarded_open)
+
+
 @pytest.mark.asyncio
 async def test_sec_infra_001_llms_skills_unreadable_secrets_no_500(
     tmp_path: Path,
@@ -1465,17 +1512,8 @@ async def test_sec_infra_001_llms_skills_unreadable_secrets_no_500(
         finally:
             secrets_dir.chmod(0o700)
     else:
-        orig_exists = Path.exists
         with monkeypatch.context() as mp:
-            mp.setattr(
-                Path,
-                "exists",
-                lambda self: (
-                    (_ for _ in ()).throw(PermissionError("EACCES"))
-                    if self == kr_path
-                    else orig_exists(self)
-                ),
-            )
+            _apply_unreadable_keyring_patches(mp, data_dir, secrets_dir, kr_path)
             await _exercise_routes()
 
 

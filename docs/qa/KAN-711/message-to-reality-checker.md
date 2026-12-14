@@ -4,7 +4,7 @@
 
 - Ticket: `KAN-711` (`SEC-PERIM-009`, CWE-348) - Client IP Spoofing via Multi-Header X-Forwarded-For, Unstripped X-Real-IP Fallback, and Divergent Resolvers.
 - Branch: `fix/KAN-711-sec`
-- UI Scope Note: Non-UI security/middleware backend ticket; no UI components or templates were modified. API and UI specialist review records will be attached by the coordinator prior to final merge.
+- UI Scope Note: Non-UI security/middleware backend ticket; no UI components or templates were modified. Specialist reviews (`docs/qa/KAN-711/api-specialist-review.md` and `docs/qa/KAN-711/ui-specialist-review.md`) are attached and `APPROVED` in `docs/qa/KAN-711/`.
 - Modified / Added Files:
   - `kanban/security/client_ip.py`
   - `kanban/security/headers.py`

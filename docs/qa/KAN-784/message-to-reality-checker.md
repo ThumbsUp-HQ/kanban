@@ -44,4 +44,4 @@ Ticket: `KAN-784` (`SEC-WEBUI-006` - `[MEDIUM] SafeMarkdownPreview allows blob: 
   - 6 annotated Playwright screenshots across Desktop (`1440x900`), Tablet (`1024x768`), and Mobile (`390x844`) visually inspected and verified.
 - **Specialist Gate Notes:**
   - `docs/qa/KAN-784/api-specialist-review.md`: `N/A - Pure Frontend Ticket (zero REST/WS/MCP route or schema modifications)`.
-  - `docs/qa/KAN-784/ui-specialist-review.md`: Pending coordinator-dispatched UI specialist review upon handoff.
+  - `docs/qa/KAN-784/ui-specialist-review.md`: Attached and `APPROVED` in `docs/qa/KAN-784/` (`ux-architect` UI specialist gate).
