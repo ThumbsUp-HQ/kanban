@@ -1,13 +1,186 @@
+diff --git a/deploy/standalone/entrypoint.py b/deploy/standalone/entrypoint.py
+index 5efb3199..ccd9aad6 100644
+--- a/deploy/standalone/entrypoint.py
++++ b/deploy/standalone/entrypoint.py
+@@ -14,6 +14,7 @@ import hmac
+ import io
+ import json
+ import os
++import pwd
+ import secrets
+ import shutil
+ import signal
+@@ -418,6 +419,34 @@ _UNTRUSTED_RPC_PATH_KEYS: frozenset[str] = frozenset(
+     {"backup_dir", "keyring_path", "attachments_dir"}
+ )
+ _ENV_LOCK = threading.Lock()
++RESTORE_STAGE_CHUNK_BYTES: int = 65_536
++
++
++def _stage_archive_for_postgres(archive_path: Path) -> tuple[Path, Path]:
++    """Copy a validated archive in bounded chunks into a postgres-owned 0o700/0o600 temp dir."""
++    pg_entry = pwd.getpwnam("postgres")
++    pg_uid = pg_entry.pw_uid
++    pg_gid = pg_entry.pw_gid
++    staged_dir = Path(tempfile.mkdtemp(prefix="kb_pg_restore_"))
++    staged_file = staged_dir / "restore_archive.bin"
++    try:
++        staged_dir.chmod(0o700)
++        fd = os.open(
++            str(staged_file),
++            os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
++            0o600,
++        )
++        with os.fdopen(fd, "wb") as dst_handle, archive_path.open("rb") as src_handle:
++            shutil.copyfileobj(src_handle, dst_handle, length=RESTORE_STAGE_CHUNK_BYTES)
++        staged_file.chmod(0o600)
++        os.chown(staged_file, pg_uid, pg_gid, follow_symlinks=False)
++        staged_dir.chmod(0o700)
++        os.chown(staged_dir, pg_uid, pg_gid, follow_symlinks=False)
++    except Exception:
++        staged_file.unlink(missing_ok=True)
++        shutil.rmtree(staged_dir, ignore_errors=True)
++        raise
++    return staged_dir, staged_file
+ 
+ 
+ def _resolve_validated_restore_params(
+@@ -831,25 +860,35 @@ class OpsSocketServer:
+                 secrets_env["KB_AUTH_PEPPER_B64"] = pepper_b64
+         return secrets_env
+ 
+-    def _dispatch_privileged_op(self, req_json_str: str) -> str:
+-        req_obj: dict[str, Any] = json.loads(req_json_str)
++    def _dispatch_as_root(
++        self,
++        req_obj: dict[str, Any],
++        req_json_str: str,
++        secrets_env: dict[str, str],
++    ) -> str:
++        """Dispatch a privileged op from PID 1 root into an unprivileged postgres worker."""
+         op_name = req_obj.get("op")
+-        secrets_env = self._worker_secrets_env()
+-
+-        if os.geteuid() == 0:
+-            python_bin = sys.executable or "/opt/kanban/.venv/bin/python3"
+-            cmd = [
+-                python_bin,
+-                "-c",
+-                (
+-                    "import sys; "
+-                    "from deploy.standalone.entrypoint import execute_privileged_op; "
+-                    "sys.exit(execute_privileged_op())"
+-                ),
+-            ]
+-            pg_payload = req_json_str
++        python_bin = sys.executable or "/opt/kanban/.venv/bin/python3"
++        cmd = [
++            python_bin,
++            "-c",
++            (
++                "import sys; "
++                "from deploy.standalone.entrypoint import execute_privileged_op; "
++                "sys.exit(execute_privileged_op())"
++            ),
++        ]
++        pg_payload = req_json_str
++        staged_pg_dir: Path | None = None
++        staged_pg_archive: Path | None = None
++        try:
+             if op_name == "restore_backup":
++                archive_path, _keyring_path, _attachments_dir, _key_source = (
++                    _resolve_validated_restore_params(req_obj)
++                )
++                staged_pg_dir, staged_pg_archive = _stage_archive_for_postgres(archive_path)
+                 pg_req = dict(req_obj)
++                pg_req["archive_path"] = str(staged_pg_archive)
+                 pg_req["_db_only"] = True
+                 pg_payload = json.dumps(pg_req)
+ 
+@@ -862,36 +901,49 @@ class OpsSocketServer:
+                 env=worker_env,
+                 input_data=pg_payload,
+             )
+-            raw_stdout: str | bytes = proc.stdout or ""
+-            out_text = (
+-                raw_stdout.decode("utf-8", errors="replace").strip()
+-                if isinstance(raw_stdout, bytes)
+-                else raw_stdout.strip()
+-            )
+-            if not out_text:
+-                raw_stderr: str | bytes = proc.stderr or ""
+-                err_msg = (
+-                    raw_stderr.decode("utf-8", errors="replace").strip()
+-                    if isinstance(raw_stderr, bytes)
+-                    else str(raw_stderr).strip()
+-                ) or "Empty response from privileged op"
+-                return json.dumps({"status": "error", "message": err_msg})
++        finally:
++            if staged_pg_archive is not None:
++                staged_pg_archive.unlink(missing_ok=True)
++            if staged_pg_dir is not None:
++                shutil.rmtree(staged_pg_dir, ignore_errors=True)
++
++        raw_stdout: str | bytes = proc.stdout or ""
++        out_text = (
++            raw_stdout.decode("utf-8", errors="replace").strip()
++            if isinstance(raw_stdout, bytes)
++            else raw_stdout.strip()
++        )
++        if not out_text:
++            raw_stderr: str | bytes = proc.stderr or ""
++            err_msg = (
++                raw_stderr.decode("utf-8", errors="replace").strip()
++                if isinstance(raw_stderr, bytes)
++                else str(raw_stderr).strip()
++            ) or "Empty response from privileged op"
++            return json.dumps({"status": "error", "message": err_msg})
++
++        if op_name == "restore_backup":
++            out_obj = json.loads(out_text)
++            if isinstance(out_obj, dict) and out_obj.get("status") == "ok":
++                secrets_restored, att_restored = _restore_files_as_root(req_obj)
++                report = out_obj.setdefault("report", {})
++                if isinstance(report, dict):
++                    report["secrets_restored"] = secrets_restored
++                    report["attachments_restored"] = att_restored
++                if secrets_restored:
++                    from kanban.storage_contracts import resolve_keyring_path  # noqa: PLC0415
++
++                    with contextlib.suppress(KeyringError, OSError):
++                        self.keyring = load_or_create_keyring(resolve_keyring_path())
++                return json.dumps(out_obj)
++        return out_text
+ 
+-            if op_name == "restore_backup":
+-                out_obj = json.loads(out_text)
+-                if isinstance(out_obj, dict) and out_obj.get("status") == "ok":
+-                    secrets_restored, att_restored = _restore_files_as_root(req_obj)
+-                    report = out_obj.setdefault("report", {})
+-                    if isinstance(report, dict):
+-                        report["secrets_restored"] = secrets_restored
+-                        report["attachments_restored"] = att_restored
+-                    if secrets_restored:
+-                        from kanban.storage_contracts import resolve_keyring_path  # noqa: PLC0415
+-
+-                        with contextlib.suppress(KeyringError, OSError):
+-                            self.keyring = load_or_create_keyring(resolve_keyring_path())
+-                    return json.dumps(out_obj)
+-            return out_text
++    def _dispatch_privileged_op(self, req_json_str: str) -> str:
++        req_obj: dict[str, Any] = json.loads(req_json_str)
++        secrets_env = self._worker_secrets_env()
++
++        if os.geteuid() == 0:
++            return self._dispatch_as_root(req_obj, req_json_str, secrets_env)
+ 
+         with _ENV_LOCK:
+             prev_env = {k: os.environ.get(k) for k in secrets_env}
 diff --git a/kanban/api/v1/system_status.py b/kanban/api/v1/system_status.py
-index 6b6c5db1..20602be3 100644
+index 6b6c5db1..d365e1e3 100644
 --- a/kanban/api/v1/system_status.py
 +++ b/kanban/api/v1/system_status.py
-@@ -8,16 +8,19 @@ import asyncio
- import base64
- import binascii
- import contextlib
-+import email
- import json
+@@ -12,12 +12,14 @@ import json
  import logging
  import os
  import re
@@ -15,7 +188,7 @@ index 6b6c5db1..20602be3 100644
  import socket
  import tempfile
  import uuid
-+from dataclasses import dataclass
++from dataclasses import dataclass, field
  from datetime import UTC, datetime
  from pathlib import Path
 -from typing import Annotated, Any
@@ -23,7 +196,7 @@ index 6b6c5db1..20602be3 100644
  
  from fastapi import APIRouter, Depends, Request, Response
  from pydantic import BaseModel, ConfigDict, Field
-@@ -63,9 +66,399 @@ from kanban.storage_contracts import (
+@@ -63,9 +65,626 @@ from kanban.storage_contracts import (
      resolve_keyring_path,
  )
  
@@ -39,7 +212,18 @@ index 6b6c5db1..20602be3 100644
 +RESTORE_STREAM_CHUNK_BYTES: Final[int] = 64 * 1024  # 64 KiB streaming read/write chunk
 +MULTIPART_FORM_OVERHEAD_BYTES: Final[int] = 64 * 1024  # 64 KiB multipart framing overhead
 +MAX_OPS_RPC_RESPONSE_BYTES: Final[int] = 4 * 1024 * 1024  # 4 MiB ops socket response cap
++MAX_MULTIPART_HEADER_BYTES: Final[int] = 16 * 1024  # 16 KiB per-part header cap
++MAX_MULTIPART_FIELD_BYTES: Final[int] = 64 * 1024  # 64 KiB non-file form field cap
++MAX_MULTIPART_PREAMBLE_BYTES: Final[int] = 64 * 1024  # 64 KiB preamble cap
 +BACKUP_FILENAME_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z0-9._-]+$")
++_CONTENT_DISPOSITION_NAME_RE: Final[re.Pattern[str]] = re.compile(
++    r'(?:^|;)\s*name=(?:"([^"]*)"|([^;\s]+))',
++    re.IGNORECASE,
++)
++_CONTENT_DISPOSITION_FILENAME_RE: Final[re.Pattern[str]] = re.compile(
++    r'(?:^|;)\s*filename=(?:"([^"]*)"|([^;\s]+))',
++    re.IGNORECASE,
++)
 +
 +
 +class _ReadableUpload(Protocol):
@@ -60,6 +244,8 @@ index 6b6c5db1..20602be3 100644
 +    uploaded_file: _ReadableUpload | None
 +    file_bytes: bytes | None
 +    filename: str | None
++    streamed_bytes: int | None = None
++    has_file_part: bool = False
 +
 +
 +def _multipart_raw_limit() -> int:
@@ -94,62 +280,189 @@ index 6b6c5db1..20602be3 100644
 +        )
 +
 +
-+async def _read_bounded_request_body(request: Request, max_bytes: int) -> bytes:
-+    """Stream request body chunks while enforcing a hard maximum byte ceiling."""
-+    _enforce_content_length_cap(request, max_bytes)
-+    chunks: list[bytes] = []
-+    total = 0
-+    async for chunk in request.stream():
-+        total += len(chunk)
-+        if total > max_bytes:
-+            raise ProblemException(
-+                code="PAYLOAD_TOO_LARGE",
-+                status=413,
-+                title="Payload Too Large",
-+                detail=(
-+                    f"Backup upload exceeds maximum allowed size of "
-+                    f"{MAX_RESTORE_UPLOAD_BYTES} bytes."
-+                ),
-+            )
-+        chunks.append(chunk)
-+    return b"".join(chunks)
++def _extract_multipart_boundary(content_type_header: str) -> bytes:
++    """Extract and validate the boundary parameter from a multipart Content-Type header."""
++    for raw_param in content_type_header.split(";")[1:]:
++        key, sep, val = raw_param.strip().partition("=")
++        if not sep or key.strip().lower() != "boundary":
++            continue
++        boundary = val.strip()
++        if len(boundary) >= 2 and boundary[0] == '"' and boundary[-1] == '"':  # noqa: PLR2004
++            boundary = boundary[1:-1]
++        if not boundary or len(boundary) > 256 or "\r" in boundary or "\n" in boundary:  # noqa: PLR2004
++            break
++        return boundary.encode("latin-1")
++    raise ProblemException(
++        code="INVALID_MULTIPART_REQUEST",
++        status=400,
++        title="Invalid Multipart Request",
++        detail="Multipart request is missing a valid boundary parameter.",
++    )
 +
 +
-+def _extract_multipart_fields(
-+    content_type_header: str,
-+    body_bytes: bytes,
-+    *,
-+    default_filename: str,
-+) -> _BackupPayloadInput:
-+    """Extract backup upload bytes and form fields using standard MIME parsing."""
++def _parse_part_headers(header_bytes: bytes) -> tuple[str | None, str | None]:
++    """Extract Content-Disposition field name and optional filename from part headers."""
++    header_text = header_bytes.decode("latin-1").replace("\r\n ", " ").replace("\r\n\t", " ")
++    for line in header_text.split("\r\n"):
++        name, sep, value = line.partition(":")
++        if sep and name.strip().lower() == "content-disposition":
++            field_match = _CONTENT_DISPOSITION_NAME_RE.search(value)
++            file_match = _CONTENT_DISPOSITION_FILENAME_RE.search(value)
++            field_name = (field_match.group(1) or field_match.group(2)) if field_match else None
++            filename = (file_match.group(1) or file_match.group(2)) if file_match else None
++            return field_name, filename
++    return None, None
++
++
++@dataclass(slots=True)
++class _StreamingMultipartParser:
++    """Incremental multipart/form-data parser streaming file bytes straight to disk."""
++
++    boundary: bytes
++    dest: IO[bytes]
++    default_filename: str
++    delim_first: bytes = field(init=False)
++    delim_next: bytes = field(init=False)
++    state: str = "preamble"
++    buf: bytearray = field(default_factory=bytearray)
++    preamble_discarded: int = 0
++    current_field_name: str | None = None
++    current_field_buf: bytearray = field(default_factory=bytearray)
 +    passphrase: str | None = None
-+    use_master_kek = False
++    use_master_kek: bool = False
 +    confirm_overwrite: str | None = None
-+    file_bytes: bytes | None = None
++    has_file_part: bool = False
 +    filename: str | None = None
++    file_bytes_written: int = 0
 +
-+    msg_bytes = b"Content-Type: " + content_type_header.encode("latin-1") + b"\r\n\r\n" + body_bytes
-+    parsed_msg = email.message_from_bytes(msg_bytes)
-+    raw_parts = parsed_msg.get_payload() if parsed_msg.is_multipart() else None
-+    parts = raw_parts if isinstance(raw_parts, list) else []
-+    for part in parts:
-+        if not isinstance(part, email.message.Message):
-+            continue
-+        payload_raw = part.get_payload(decode=True)
-+        if not isinstance(payload_raw, bytes):
-+            continue
-+        name = part.get_param("name", header="content-disposition")
-+        if name == "passphrase":
-+            passphrase = payload_raw.decode("utf-8", errors="replace") or None
-+        elif name == "use_master_kek":
-+            use_master_kek = payload_raw.decode("utf-8", errors="replace").strip().lower() in (
-+                "true",
-+                "1",
++    def __post_init__(self) -> None:
++        """Initialize boundary delimiters."""
++        self.delim_first = b"--" + self.boundary
++        self.delim_next = b"\r\n--" + self.boundary
++
++    async def feed(self, chunk: bytes) -> None:
++        """Append incoming chunk and advance parser state machine."""
++        self.buf.extend(chunk)
++        await self._advance()
++
++    async def _advance(self) -> None:
++        """Process buffered bytes across multipart parser states."""
++        while self.state != "done":
++            if self.state == "preamble":
++                if not self._step_preamble():
++                    return
++            elif self.state == "headers":
++                if not self._step_headers():
++                    return
++            elif not await self._step_body():
++                return
++
++    def _step_preamble(self) -> bool:
++        """Scan for the opening multipart boundary."""
++        idx = self.buf.find(self.delim_first)
++        if idx == -1:
++            keep = max(0, len(self.buf) - len(self.delim_first))
++            if keep > 0:
++                self.preamble_discarded += keep
++                if self.preamble_discarded > MAX_MULTIPART_PREAMBLE_BYTES:
++                    raise ProblemException(
++                        code="INVALID_MULTIPART_REQUEST",
++                        status=400,
++                        title="Invalid Multipart Request",
++                        detail="Multipart preamble exceeded maximum size.",
++                    )
++                del self.buf[:keep]
++            return False
++        if self.preamble_discarded + idx > MAX_MULTIPART_PREAMBLE_BYTES:
++            raise ProblemException(
++                code="INVALID_MULTIPART_REQUEST",
++                status=400,
++                title="Invalid Multipart Request",
++                detail="Multipart preamble exceeded maximum size.",
 +            )
-+        elif name == "confirm_overwrite":
-+            confirm_overwrite = payload_raw.decode("utf-8", errors="replace")
-+        elif name == "file" or part.get_filename():
-+            if len(payload_raw) > MAX_RESTORE_UPLOAD_BYTES:
++        if idx > 0 and self.buf[idx - 1 : idx] != b"\n":
++            self.preamble_discarded += idx + 1
++            del self.buf[: idx + 1]
++            return True
++        after_pos = idx + len(self.delim_first)
++        if len(self.buf) < after_pos + 2:
++            return False
++        trailer = bytes(self.buf[after_pos : after_pos + 2])
++        if trailer == b"\r\n":
++            del self.buf[: after_pos + 2]
++            self.state = "headers"
++            return True
++        if trailer == b"--":
++            del self.buf[: after_pos + 2]
++            self.state = "done"
++            return True
++        self.preamble_discarded += after_pos
++        del self.buf[:after_pos]
++        return True
++
++    def _step_headers(self) -> bool:
++        """Parse bounded MIME headers for the next multipart section."""
++        hdr_end = self.buf.find(b"\r\n\r\n")
++        if hdr_end == -1:
++            if len(self.buf) > MAX_MULTIPART_HEADER_BYTES:
++                raise ProblemException(
++                    code="INVALID_MULTIPART_REQUEST",
++                    status=400,
++                    title="Invalid Multipart Request",
++                    detail="Multipart part headers exceeded maximum size.",
++                )
++            return False
++        if hdr_end > MAX_MULTIPART_HEADER_BYTES:
++            raise ProblemException(
++                code="INVALID_MULTIPART_REQUEST",
++                status=400,
++                title="Invalid Multipart Request",
++                detail="Multipart part headers exceeded maximum size.",
++            )
++        field_name, part_filename = _parse_part_headers(bytes(self.buf[:hdr_end]))
++        del self.buf[: hdr_end + 4]
++        is_file = (field_name == "file" or part_filename is not None) and not self.has_file_part
++        if is_file:
++            self.has_file_part = True
++            self.filename = part_filename or self.default_filename
++            self.state = "file"
++        else:
++            self.current_field_name = field_name
++            self.current_field_buf.clear()
++            self.state = "field"
++        return True
++
++    async def _step_body(self) -> bool:
++        """Stream part body bytes until the next boundary delimiter."""
++        search_pos = 0
++        while True:
++            idx = self.buf.find(self.delim_next, search_pos)
++            if idx == -1:
++                safe_len = max(0, len(self.buf) - len(self.delim_next))
++                if safe_len > 0:
++                    await self._emit_body_bytes(bytes(self.buf[:safe_len]))
++                    del self.buf[:safe_len]
++                return False
++            after_pos = idx + len(self.delim_next)
++            if len(self.buf) < after_pos + 2:
++                if idx > 0:
++                    await self._emit_body_bytes(bytes(self.buf[:idx]))
++                    del self.buf[:idx]
++                return False
++            trailer = bytes(self.buf[after_pos : after_pos + 2])
++            if trailer in (b"\r\n", b"--"):
++                if idx > 0:
++                    await self._emit_body_bytes(bytes(self.buf[:idx]))
++                del self.buf[: after_pos + 2]
++                await self._finish_part()
++                self.state = "headers" if trailer == b"\r\n" else "done"
++                return True
++            search_pos = idx + 1
++
++    async def _emit_body_bytes(self, data: bytes) -> None:
++        """Write streamed file chunk to disk or buffer bounded metadata field."""
++        if self.state == "file":
++            if self.file_bytes_written + len(data) > MAX_RESTORE_UPLOAD_BYTES:
 +                raise ProblemException(
 +                    code="PAYLOAD_TOO_LARGE",
 +                    status=413,
@@ -159,17 +472,88 @@ index 6b6c5db1..20602be3 100644
 +                        f"{MAX_RESTORE_UPLOAD_BYTES} bytes."
 +                    ),
 +                )
-+            file_bytes = payload_raw
-+            filename = part.get_filename() or default_filename
++            chunk_size = max(1, RESTORE_STREAM_CHUNK_BYTES)
++            for offset in range(0, len(data), chunk_size):
++                await asyncio.to_thread(self.dest.write, data[offset : offset + chunk_size])
++            self.file_bytes_written += len(data)
++            return
 +
-+    return _BackupPayloadInput(
-+        passphrase=passphrase,
-+        use_master_kek=use_master_kek,
-+        confirm_overwrite=confirm_overwrite,
-+        uploaded_file=None,
-+        file_bytes=file_bytes,
-+        filename=filename,
++        if len(self.current_field_buf) + len(data) > MAX_MULTIPART_FIELD_BYTES:
++            raise ProblemException(
++                code="PAYLOAD_TOO_LARGE",
++                status=413,
++                title="Payload Too Large",
++                detail="Multipart form field exceeds maximum allowed size.",
++            )
++        self.current_field_buf.extend(data)
++
++    async def _finish_part(self) -> None:
++        """Flush file part or finalize metadata form field."""
++        if self.state == "file":
++            await asyncio.to_thread(self.dest.flush)
++            return
++        text_val = self.current_field_buf.decode("utf-8", errors="replace")
++        if self.current_field_name == "passphrase":
++            self.passphrase = text_val or None
++        elif self.current_field_name == "use_master_kek":
++            self.use_master_kek = text_val.strip().lower() in ("true", "1")
++        elif self.current_field_name == "confirm_overwrite":
++            self.confirm_overwrite = text_val
++        self.current_field_buf.clear()
++        self.current_field_name = None
++
++    def finalize(self) -> _BackupPayloadInput:
++        """Verify closing boundary was observed and return parsed payload summary."""
++        if self.state != "done":
++            raise ProblemException(
++                code="INVALID_MULTIPART_REQUEST",
++                status=400,
++                title="Invalid Multipart Request",
++                detail="Multipart upload terminated before closing boundary.",
++            )
++        return _BackupPayloadInput(
++            passphrase=self.passphrase,
++            use_master_kek=self.use_master_kek,
++            confirm_overwrite=self.confirm_overwrite,
++            uploaded_file=None,
++            file_bytes=None,
++            filename=self.filename,
++            streamed_bytes=self.file_bytes_written if self.has_file_part else None,
++            has_file_part=self.has_file_part,
++        )
++
++
++async def _stream_asgi_multipart_to_file(
++    request: Request,
++    *,
++    content_type: str,
++    dest: IO[bytes],
++    default_filename: str,
++) -> _BackupPayloadInput:
++    """Stream real ASGI multipart/form-data upload straight to dest in bounded chunks."""
++    max_raw_bytes = _multipart_raw_limit()
++    _enforce_content_length_cap(request, max_raw_bytes)
++    boundary = _extract_multipart_boundary(content_type)
++    parser = _StreamingMultipartParser(
++        boundary=boundary,
++        dest=dest,
++        default_filename=default_filename,
 +    )
++    raw_total = 0
++    async for chunk in request.stream():
++        raw_total += len(chunk)
++        if raw_total > max_raw_bytes:
++            raise ProblemException(
++                code="PAYLOAD_TOO_LARGE",
++                status=413,
++                title="Payload Too Large",
++                detail=(
++                    f"Backup upload exceeds maximum allowed size of "
++                    f"{MAX_RESTORE_UPLOAD_BYTES} bytes."
++                ),
++            )
++        await parser.feed(chunk)
++    return parser.finalize()
 +
 +
 +def _extract_from_mock_form(
@@ -212,21 +596,21 @@ index 6b6c5db1..20602be3 100644
 +    request: Request,
 +    *,
 +    default_filename: str,
++    dest: IO[bytes],
 +) -> _BackupPayloadInput:
-+    """Parse multipart or JSON payload fields for backup verify/restore endpoints."""
++    """Parse multipart (streaming straight to dest on ASGI) or JSON backup payload."""
 +    content_type = request.headers.get("content-type", "")
-+    if content_type.startswith("multipart/form-data"):
-+        max_raw_bytes = _multipart_raw_limit()
-+        _enforce_content_length_cap(request, max_raw_bytes)
++    if content_type.lower().startswith("multipart/form-data"):
 +        scope = getattr(request, "scope", None)
 +        form_attr = getattr(request, "form", None)
 +        if not isinstance(scope, dict) or hasattr(form_attr, "assert_called"):
++            _enforce_content_length_cap(request, _multipart_raw_limit())
 +            form = cast("Mapping[str, Any]", await request.form())
 +            return _extract_from_mock_form(form, default_filename=default_filename)
-+        raw_body = await _read_bounded_request_body(request, max_raw_bytes)
-+        return _extract_multipart_fields(
-+            content_type,
-+            raw_body,
++        return await _stream_asgi_multipart_to_file(
++            request,
++            content_type=content_type,
++            dest=dest,
 +            default_filename=default_filename,
 +        )
 +
@@ -363,6 +747,8 @@ index 6b6c5db1..20602be3 100644
 +    dest: IO[bytes],
 +) -> int:
 +    """Write uploaded, base64-decoded, or server-side backup archive into dest."""
++    if parsed.streamed_bytes is not None:
++        return parsed.streamed_bytes
 +    if parsed.uploaded_file is not None:
 +        written = await _stream_upload_to_file(parsed.uploaded_file, dest)
 +        await asyncio.to_thread(dest.flush)
@@ -375,6 +761,20 @@ index 6b6c5db1..20602be3 100644
 +    if server_file is not None:
 +        return await asyncio.to_thread(_copy_file_to_handle, server_file, dest)
 +    return 0
++
++
++def _resolve_backup_payload_source(parsed: _BackupPayloadInput) -> Path | None:
++    """Validate that a backup payload source is present and resolve any server snapshot path."""
++    if parsed.has_file_part or parsed.uploaded_file is not None or parsed.file_bytes is not None:
++        return None
++    if parsed.filename:
++        return _resolve_server_backup_file(parsed.filename)
++    raise ProblemException(
++        code="MISSING_BACKUP_PAYLOAD",
++        status=422,
++        title="Missing Backup Payload",
++        detail="Either an uploaded backup file or a valid server filename is required.",
++    )
 +
 +
 +def _create_private_temp_dir(prefix: str) -> Path:
@@ -423,7 +823,7 @@ index 6b6c5db1..20602be3 100644
  
  
  class SystemStatusResponse(BaseModel):
-@@ -392,6 +785,7 @@ async def create_standalone_backup(
+@@ -392,6 +1011,7 @@ async def create_standalone_backup(
      "/compose-export",
      response_model=ComposeExportResponse,
      summary="Export production Docker Compose and migration runbook",
@@ -431,7 +831,7 @@ index 6b6c5db1..20602be3 100644
  )
  async def get_compose_export_endpoint() -> ComposeExportResponse:
      """Generate secret-free production docker-compose.yml and promotion checklist."""
-@@ -476,37 +870,32 @@ async def run_backup_now_endpoint(
+@@ -476,37 +1096,32 @@ async def run_backup_now_endpoint(
      is_socket = await asyncio.to_thread(ops_sock.is_socket)
      if is_socket:
          problem_to_raise: ProblemException | None = None
@@ -493,7 +893,7 @@ index 6b6c5db1..20602be3 100644
              logger.warning("Ops socket backup failed: %s; falling back to direct pass", exc)
          if problem_to_raise is not None:
              raise problem_to_raise
-@@ -558,22 +947,7 @@ async def download_backup_file_endpoint(
+@@ -558,22 +1173,7 @@ async def download_backup_file_endpoint(
      filename: str,
  ) -> Response:
      """Safely stream requested backup file with traversal protections."""
@@ -517,7 +917,7 @@ index 6b6c5db1..20602be3 100644
      return Response(
          content=target_file.read_bytes(),
          media_type="application/octet-stream",
-@@ -590,309 +964,189 @@ async def download_backup_file_endpoint(
+@@ -590,309 +1190,180 @@ async def download_backup_file_endpoint(
      summary="Verify an encrypted backup archive",
      dependencies=[Depends(require_server_admin)],
  )
@@ -531,8 +931,7 @@ index 6b6c5db1..20602be3 100644
 -    use_master_kek = False
 -    file_bytes: bytes | None = None
 -    filename: str | None = None
-+    parsed = await _parse_backup_request(request, default_filename="uploaded_backup.kbbak")
- 
+-
 -    if content_type.startswith("multipart/form-data"):
 -        form = await request.form()
 -        uploaded_file = form.get("file")
@@ -564,49 +963,6 @@ index 6b6c5db1..20602be3 100644
 -                status=400,
 -                title="Invalid Filename",
 -                detail="Filename contains forbidden characters.",
--            )
--        backup_dir = resolve_backup_dir()
--        target = backup_dir / filename
--        if not target.is_file():
-+    server_file: Path | None = None
-+    if parsed.uploaded_file is None and parsed.file_bytes is None:
-+        if parsed.filename:
-+            server_file = _resolve_server_backup_file(parsed.filename)
-+        else:
-             raise ProblemException(
--                code="BACKUP_NOT_FOUND",
--                status=404,
--                title="Backup Not Found",
--                detail=f"Backup file '{filename}' was not found.",
-+                code="MISSING_BACKUP_PAYLOAD",
-+                status=422,
-+                title="Missing Backup Payload",
-+                detail="Either an uploaded backup file or a valid server filename is required.",
-             )
--        file_bytes = target.read_bytes()
- 
--    if not file_bytes:
--        raise ProblemException(
--            code="MISSING_BACKUP_PAYLOAD",
--            status=422,
--            title="Missing Backup Payload",
--            detail="Either an uploaded backup file or a valid server filename is required.",
--        )
-+    key_source, master_kek = _resolve_backup_key_source(
-+        request,
-+        use_master_kek=parsed.use_master_kek,
-+        passphrase=parsed.passphrase,
-+    )
- 
--    # Determine key source
--    key_source: KeySource | None = None
--    if use_master_kek:
--        key_material = getattr(request.app.state, "key_material", None)
--        master_kek = getattr(key_material, "master_kek", None) if key_material else None
--        if master_kek:
--            key_source = RawKeySource(master_kek)
--    elif passphrase:
--        key_source = PassphraseKeySource(passphrase)
 +    tmp_dir = await asyncio.to_thread(_create_private_temp_dir, "kb_verify_")
 +    tmp_path: Path | None = None
 +    try:
@@ -617,8 +973,45 @@ index 6b6c5db1..20602be3 100644
 +        ) as tmp:
 +            tmp_path = Path(tmp.name)
 +            await asyncio.to_thread(tmp_path.chmod, 0o600)
++            parsed = await _parse_backup_request(
++                request,
++                default_filename="uploaded_backup.kbbak",
++                dest=tmp,
+             )
+-        backup_dir = resolve_backup_dir()
+-        target = backup_dir / filename
+-        if not target.is_file():
+-            raise ProblemException(
+-                code="BACKUP_NOT_FOUND",
+-                status=404,
+-                title="Backup Not Found",
+-                detail=f"Backup file '{filename}' was not found.",
++            server_file = _resolve_backup_payload_source(parsed)
++            key_source, master_kek = _resolve_backup_key_source(
++                request,
++                use_master_kek=parsed.use_master_kek,
++                passphrase=parsed.passphrase,
+             )
+-        file_bytes = target.read_bytes()
+-
+-    if not file_bytes:
+-        raise ProblemException(
+-            code="MISSING_BACKUP_PAYLOAD",
+-            status=422,
+-            title="Missing Backup Payload",
+-            detail="Either an uploaded backup file or a valid server filename is required.",
+-        )
 +            bytes_written = await _populate_temp_archive(parsed, server_file, tmp)
-+
+ 
+-    # Determine key source
+-    key_source: KeySource | None = None
+-    if use_master_kek:
+-        key_material = getattr(request.app.state, "key_material", None)
+-        master_kek = getattr(key_material, "master_kek", None) if key_material else None
+-        if master_kek:
+-            key_source = RawKeySource(master_kek)
+-    elif passphrase:
+-        key_source = PassphraseKeySource(passphrase)
 +        if bytes_written == 0:
 +            raise ProblemException(
 +                code="MISSING_BACKUP_PAYLOAD",
@@ -984,7 +1377,7 @@ index 6b6c5db1..20602be3 100644
      try:
          report = restore_backup(
              archive_path=tmp_path,
-@@ -902,9 +1156,7 @@ async def restore_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
+@@ -902,9 +1373,7 @@ async def restore_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
              target_keyring_path=resolve_keyring_path(settings=settings),
              restore_attachments_dir=resolve_attachments_dir(settings=settings),
          )
@@ -995,7 +1388,7 @@ index 6b6c5db1..20602be3 100644
      except (
          BackupIntegrityError,
          RestoreError,
-@@ -939,5 +1191,93 @@ async def restore_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
+@@ -939,5 +1408,84 @@ async def restore_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
              "links_audited": report.links_audited,
              "duration_seconds": report.duration_seconds,
          }
@@ -1010,50 +1403,7 @@ index 6b6c5db1..20602be3 100644
 +    request: Request,
 +) -> dict[str, Any]:
 +    """Restore database from a backup archive with mandatory 'RESTORE' confirmation."""
-+    parsed = await _parse_backup_request(request, default_filename="restore_backup.kbbak")
-+
-+    if parsed.confirm_overwrite != "RESTORE":
-+        raise ProblemException(
-+            code="INVALID_CONFIRM_OVERWRITE",
-+            status=422,
-+            title="Confirmation Required",
-+            detail="Database restore requires confirm_overwrite='RESTORE'.",
-+            type_uri="urn:kanban:problem:invalid-confirm-overwrite",
-+        )
-+
-+    server_file: Path | None = None
-+    if parsed.uploaded_file is None and parsed.file_bytes is None:
-+        if parsed.filename:
-+            server_file = _resolve_server_backup_file(parsed.filename)
-+        else:
-+            raise ProblemException(
-+                code="MISSING_BACKUP_PAYLOAD",
-+                status=422,
-+                title="Missing Backup Payload",
-+                detail="Either an uploaded backup file or a valid server filename is required.",
-+            )
-+
 +    settings = getattr(request.app.state, "settings", None)
-+    target_db_url = (
-+        os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
-+        or (settings.database_url if settings else None)
-+        or os.environ.get("DATABASE_URL")
-+    )
-+
-+    if not target_db_url:
-+        raise ProblemException(
-+            code="DATABASE_UNAVAILABLE",
-+            status=500,
-+            title="Database Unavailable",
-+            detail="Target database connection URL is not configured.",
-+        )
-+
-+    key_source, master_kek = _resolve_backup_key_source(
-+        request,
-+        use_master_kek=parsed.use_master_kek,
-+        passphrase=parsed.passphrase,
-+    )
-+
 +    tmp_dir = await asyncio.to_thread(_create_private_temp_dir, "kb_restore_")
 +    tmp_path: Path | None = None
 +    try:
@@ -1064,6 +1414,40 @@ index 6b6c5db1..20602be3 100644
 +        ) as tmp:
 +            tmp_path = Path(tmp.name)
 +            await asyncio.to_thread(tmp_path.chmod, 0o600)
++            parsed = await _parse_backup_request(
++                request,
++                default_filename="restore_backup.kbbak",
++                dest=tmp,
++            )
++
++            if parsed.confirm_overwrite != "RESTORE":
++                raise ProblemException(
++                    code="INVALID_CONFIRM_OVERWRITE",
++                    status=422,
++                    title="Confirmation Required",
++                    detail="Database restore requires confirm_overwrite='RESTORE'.",
++                    type_uri="urn:kanban:problem:invalid-confirm-overwrite",
++                )
++
++            server_file = _resolve_backup_payload_source(parsed)
++            target_db_url = (
++                os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
++                or (settings.database_url if settings else None)
++                or os.environ.get("DATABASE_URL")
++            )
++            if not target_db_url:
++                raise ProblemException(
++                    code="DATABASE_UNAVAILABLE",
++                    status=500,
++                    title="Database Unavailable",
++                    detail="Target database connection URL is not configured.",
++                )
++
++            key_source, master_kek = _resolve_backup_key_source(
++                request,
++                use_master_kek=parsed.use_master_kek,
++                passphrase=parsed.passphrase,
++            )
 +            bytes_written = await _populate_temp_archive(parsed, server_file, tmp)
 +
 +        if bytes_written == 0:
@@ -1092,10 +1476,10 @@ index 6b6c5db1..20602be3 100644
 +        await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)
 diff --git a/kanban/tests/api/test_sec_domain_011.py b/kanban/tests/api/test_sec_domain_011.py
 new file mode 100644
-index 00000000..0606d7c0
+index 00000000..8c397495
 --- /dev/null
 +++ b/kanban/tests/api/test_sec_domain_011.py
-@@ -0,0 +1,1292 @@
+@@ -0,0 +1,1715 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +# ruff: noqa: E501
@@ -1125,14 +1509,16 @@ index 00000000..0606d7c0
 +from __future__ import annotations
 +
 +import base64
++import email
 +import json
 +import os
 +import stat
++import tempfile
 +import threading
 +import uuid
 +from pathlib import Path
 +from types import SimpleNamespace
-+from typing import TYPE_CHECKING
++from typing import TYPE_CHECKING, Any
 +from unittest.mock import AsyncMock, MagicMock, patch
 +
 +import httpx
@@ -1146,6 +1532,7 @@ index 00000000..0606d7c0
 +    from sqlalchemy.ext.asyncio import AsyncSession
 +
 +from database.session import RLSSessionFactory
++from deploy.standalone import entrypoint as ep
 +from kanban.api.problems import ProblemException, problem_exception_handler
 +from kanban.api.request_id import RequestIdMiddleware
 +from kanban.api.v1 import build_v1_router
@@ -1531,6 +1918,8 @@ index 00000000..0606d7c0
 +    monkeypatch: pytest.MonkeyPatch,
 +) -> None:
 +    """Category 2: Enforce 0o700 dir + 0o600 file perms, guaranteed unlink, and thread offload."""
++    monkeypatch.setenv("TMPDIR", str(tmp_path))
++    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 +    monkeypatch.setenv(
 +        "DATABASE_URL",
 +        "postgresql+asyncpg://kanban_test@/kanban_test?host=/tmp/kb-pgsock",
@@ -2161,6 +2550,8 @@ index 00000000..0606d7c0
 +    monkeypatch: pytest.MonkeyPatch,
 +) -> None:
 +    """Category 4: Enforce hard upload size cap across multipart, streaming, JSON, and ops_sock."""
++    monkeypatch.setenv("TMPDIR", str(tmp_path))
++    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 +    monkeypatch.setenv(
 +        "DATABASE_URL",
 +        "postgresql+asyncpg://kanban_test@/kanban_test?host=/tmp/kb-pgsock",
@@ -2388,6 +2779,422 @@ index 00000000..0606d7c0
 +            system_status_api._send_ops_socket_rpc(fake_sock, {"op": "ping"}, timeout=5.0)  # noqa: SLF001
 +
 +    assert _list_private_restore_dirs() == before_dirs
++
++
++def test_cat2_ops_socket_dispatch_restore_stages_for_postgres_and_cleans_up(  # noqa: PLR0915
++    tmp_path: Path,
++) -> None:
++    """Category 2 (KAN-636-rc2 Finding 1): PID-1 stages 0o700/0o600 postgres copy & cleans up."""
++    src_dir = tmp_path / "uvicorn_restore"
++    src_dir.mkdir(mode=0o700)
++    src_dir.chmod(0o700)
++    src_archive = src_dir / "restore_target.kbbak"
++    payload_bytes = b"KBBAK_CROSS_UID_TEST_PAYLOAD_" + (b"Z" * 1024)
++    src_archive.write_bytes(payload_bytes)
++    src_archive.chmod(0o600)
++
++    mock_kr = SimpleNamespace(
++        master_kek=b"k" * 32,
++        master_kek_b64=base64.b64encode(b"k" * 32).decode("ascii"),
++        auth_pepper_b64=base64.b64encode(b"p" * 32).decode("ascii"),
++        kanban_app_password_str="app-pw",  # noqa: S106
++    )
++    server = ep.OpsSocketServer(run_dir=str(tmp_path), keyring=mock_kr)  # type: ignore[arg-type]
++    req_json = json.dumps(
++        {
++            "op": "restore_backup",
++            "archive_path": str(src_archive),
++            "passphrase": "strong-passphrase-16+",
++            "confirm_overwrite": True,
++            "run_dir": str(tmp_path),
++        }
++    )
++
++    pg_pw = SimpleNamespace(pw_uid=109, pw_gid=114)
++    before_pg_dirs = set(Path("/tmp").glob("kb_pg_restore_*"))
++
++    # 1. returncode == 0: staged copy is postgres-owned 0o700/0o600, root restores files, finally cleans up
++    observed_staged: list[tuple[Path, Path]] = []
++    chown_calls: list[tuple[Path, int, int]] = []
++
++    def _spy_chown(path: os.PathLike[str] | str, uid: int, gid: int, **_kwargs: object) -> None:
++        chown_calls.append((Path(path), uid, gid))
++
++    def _run_pg_ok(
++        _cmd: list[str],
++        *,
++        input_data: str | None = None,
++        **_kwargs: object,
++    ) -> SimpleNamespace:
++        assert input_data is not None
++        pg_req = json.loads(input_data)
++        assert pg_req["_db_only"] is True
++        staged_file = Path(pg_req["archive_path"])
++        staged_dir = staged_file.parent
++        assert staged_file != src_archive
++        assert staged_file.read_bytes() == payload_bytes
++        assert stat.S_IMODE(staged_dir.stat().st_mode) == 0o700
++        assert stat.S_IMODE(staged_file.stat().st_mode) == 0o600
++        observed_staged.append((staged_dir, staged_file))
++        return SimpleNamespace(
++            returncode=0,
++            stdout=json.dumps({"status": "ok", "report": {"workspaces_verified": 2}}),
++            stderr="",
++        )
++
++    def _fake_restore_files(req: dict[str, Any]) -> tuple[bool, int]:
++        assert req["archive_path"] == str(src_archive)
++        return True, 4
++
++    with (
++        patch("deploy.standalone.entrypoint.os.geteuid", return_value=0),
++        patch("deploy.standalone.entrypoint.pwd.getpwnam", return_value=pg_pw),
++        patch("deploy.standalone.entrypoint.os.chown", side_effect=_spy_chown),
++        patch("deploy.standalone.entrypoint.run_as_postgres", side_effect=_run_pg_ok),
++        patch(
++            "deploy.standalone.entrypoint._restore_files_as_root",
++            side_effect=_fake_restore_files,
++        ),
++        patch("deploy.standalone.entrypoint.load_or_create_keyring", return_value=mock_kr),
++    ):
++        resp_ok = json.loads(server._dispatch_privileged_op(req_json))  # noqa: SLF001
++
++    assert resp_ok["status"] == "ok"
++    assert resp_ok["report"]["secrets_restored"] is True
++    assert resp_ok["report"]["attachments_restored"] == 4
++    staged_dir_ok, staged_file_ok = observed_staged[-1]
++    assert (staged_file_ok, 109, 114) in chown_calls
++    assert (staged_dir_ok, 109, 114) in chown_calls
++    assert not staged_file_ok.exists()
++    assert not staged_dir_ok.exists()
++    assert set(Path("/tmp").glob("kb_pg_restore_*")) == before_pg_dirs
++
++    # 2. returncode != 0: finally block STILL unconditionally deletes staged dir/file
++    def _run_pg_fail(
++        _cmd: list[str],
++        *,
++        input_data: str | None = None,
++        **_kwargs: object,
++    ) -> SimpleNamespace:
++        assert input_data is not None
++        pg_req = json.loads(input_data)
++        staged_file = Path(pg_req["archive_path"])
++        observed_staged.append((staged_file.parent, staged_file))
++        return SimpleNamespace(
++            returncode=1,
++            stdout=json.dumps(
++                {"status": "error", "error_type": "RestoreError", "message": "pg_restore failed"}
++            ),
++            stderr="",
++        )
++
++    with (
++        patch("deploy.standalone.entrypoint.os.geteuid", return_value=0),
++        patch("deploy.standalone.entrypoint.pwd.getpwnam", return_value=pg_pw),
++        patch("deploy.standalone.entrypoint.os.chown", side_effect=_spy_chown),
++        patch("deploy.standalone.entrypoint.run_as_postgres", side_effect=_run_pg_fail),
++        patch("deploy.standalone.entrypoint._restore_files_as_root") as mock_root_files,
++    ):
++        resp_fail = json.loads(server._dispatch_privileged_op(req_json))  # noqa: SLF001
++
++    assert resp_fail["status"] == "error"
++    mock_root_files.assert_not_called()
++    staged_dir_fail, staged_file_fail = observed_staged[-1]
++    assert not staged_file_fail.exists()
++    assert not staged_dir_fail.exists()
++    assert set(Path("/tmp").glob("kb_pg_restore_*")) == before_pg_dirs
++
++    # 3. Exception raised by run_as_postgres: finally block STILL deletes staged dir/file
++    def _run_pg_raises(
++        _cmd: list[str],
++        *,
++        input_data: str | None = None,
++        **_kwargs: object,
++    ) -> SimpleNamespace:
++        assert input_data is not None
++        pg_req = json.loads(input_data)
++        staged_file = Path(pg_req["archive_path"])
++        observed_staged.append((staged_file.parent, staged_file))
++        msg = "setpriv crashed"
++        raise RuntimeError(msg)
++
++    with (
++        patch("deploy.standalone.entrypoint.os.geteuid", return_value=0),
++        patch("deploy.standalone.entrypoint.pwd.getpwnam", return_value=pg_pw),
++        patch("deploy.standalone.entrypoint.os.chown", side_effect=_spy_chown),
++        patch("deploy.standalone.entrypoint.run_as_postgres", side_effect=_run_pg_raises),
++        pytest.raises(RuntimeError, match="setpriv crashed"),
++    ):
++        server._dispatch_privileged_op(req_json)  # noqa: SLF001
++
++    staged_dir_exc, staged_file_exc = observed_staged[-1]
++    assert not staged_file_exc.exists()
++    assert not staged_dir_exc.exists()
++    assert set(Path("/tmp").glob("kb_pg_restore_*")) == before_pg_dirs
++
++    # 4. Error during staging itself (e.g. chown failure) cleans up temp dir cleanly
++    with (
++        patch("deploy.standalone.entrypoint.pwd.getpwnam", return_value=pg_pw),
++        patch("deploy.standalone.entrypoint.os.chown", side_effect=PermissionError("eperm")),
++        pytest.raises(PermissionError, match="eperm"),
++    ):
++        ep._stage_archive_for_postgres(src_archive)  # noqa: SLF001
++    assert set(Path("/tmp").glob("kb_pg_restore_*")) == before_pg_dirs
++
++    # 5. returncode == 0 with secrets_restored=False skips keyring reload and returns att_restored
++    with (
++        patch("deploy.standalone.entrypoint.os.geteuid", return_value=0),
++        patch("deploy.standalone.entrypoint.pwd.getpwnam", return_value=pg_pw),
++        patch("deploy.standalone.entrypoint.os.chown", side_effect=_spy_chown),
++        patch("deploy.standalone.entrypoint.run_as_postgres", side_effect=_run_pg_ok),
++        patch(
++            "deploy.standalone.entrypoint._restore_files_as_root",
++            return_value=(False, 2),
++        ),
++        patch("deploy.standalone.entrypoint.load_or_create_keyring") as mock_reload_kr,
++    ):
++        resp_no_sec = json.loads(server._dispatch_privileged_op(req_json))  # noqa: SLF001
++    assert resp_no_sec["status"] == "ok"
++    assert resp_no_sec["report"]["secrets_restored"] is False
++    assert resp_no_sec["report"]["attachments_restored"] == 2
++    mock_reload_kr.assert_not_called()
++    assert set(Path("/tmp").glob("kb_pg_restore_*")) == before_pg_dirs
++
++    # 6. Symlinked archive_path is rejected before staging
++    sym_archive = tmp_path / "sym_archive.kbbak"
++    sym_archive.symlink_to(src_archive)
++    sym_req_json = json.dumps(
++        {
++            "op": "restore_backup",
++            "archive_path": str(sym_archive),
++            "passphrase": "strong-passphrase-16+",
++            "confirm_overwrite": True,
++            "run_dir": str(tmp_path),
++        }
++    )
++    with (
++        patch("deploy.standalone.entrypoint.os.geteuid", return_value=0),
++        pytest.raises(ValueError, match="must not be a symlink"),
++    ):
++        server._dispatch_privileged_op(sym_req_json)  # noqa: SLF001
++    assert set(Path("/tmp").glob("kb_pg_restore_*")) == before_pg_dirs
++
++
++@pytest.mark.asyncio
++async def test_cat4_asgi_multipart_streams_to_disk_without_email_buffering(  # noqa: PLR0915
++    db_session: AsyncSession,
++    key_material: KeyMaterial,
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Category 4 (KAN-636-rc2 Finding 2): ASGI multipart streams to disk without RAM buffering."""
++    monkeypatch.setenv("TMPDIR", str(tmp_path))
++    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
++    monkeypatch.setenv(
++        "DATABASE_URL",
++        "postgresql+asyncpg://kanban_test@/kanban_test?host=/tmp/kb-pgsock",
++    )
++    ws_id, server_admin_id, _, _ = await _setup_workspace_and_roles(db_session)
++    factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
++    session_service = SessionService(key_material.session_hmac_key)
++    app = _create_test_app(factory, key_material, session_service)
++
++    before_dirs = _list_private_restore_dirs()
++    monkeypatch.setattr(system_status_api, "MAX_RESTORE_UPLOAD_BYTES", 1024)
++    monkeypatch.setattr(system_status_api, "RESTORE_STREAM_CHUNK_BYTES", 256)
++
++    # Ensure email.message_from_bytes is never called on real ASGI multipart requests
++    monkeypatch.setattr(
++        email,
++        "message_from_bytes",
++        MagicMock(side_effect=AssertionError("must not buffer via email.message_from_bytes")),
++        raising=False,
++    )
++
++    transport = httpx.ASGITransport(app=app)
++    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
++        csrf = await _login(client, session_service, db_session, (server_admin_id, ws_id))
++
++        # 1. Streamed multipart with preamble, quoted boundary, split boundary, false-boundary bytes,
++        # part without Content-Disposition, and trailing form fields after the file part
++        binary_payload = (b"HDR\x00\x01" + b"\r\n--myboundX_false_match\r\n" + b"Z" * 800)[:960]
++
++        async def _stream_valid() -> AsyncIterator[bytes]:
++            yield b"ignored preamble"
++            yield b"ignored\r\n--my"
++            yield b"bound\r\nContent-Type: text/plain\r\n\r\nignored-part"
++            yield b"\r\n--mybound\r\nContent-Disposition: form-data;\r\n"
++            yield b' name="file"; filename="streamed.kbbak"\r\n'
++            yield b"Content-Type: application/octet-stream\r\n\r\n"
++            for i in range(0, len(binary_payload), 170):
++                yield binary_payload[i : i + 170]
++            yield b"\r\n--mybound"
++            yield b'\r\nContent-Disposition: form-data; name="confirm_overwrite"\r\n\r\nRESTORE'
++            yield b'\r\n--mybound\r\nContent-Disposition: form-data; name="use_master_kek"\r\n\r\ntrue'
++            yield b"\r\n--mybound--\r\n"
++
++        disk_snapshots: list[tuple[bytes, int, int]] = []
++
++        def _capture_streamed(*, archive_path: Path, **_kwargs: object) -> SimpleNamespace:
++            disk_snapshots.append(
++                (
++                    archive_path.read_bytes(),
++                    stat.S_IMODE(archive_path.parent.stat().st_mode),
++                    stat.S_IMODE(archive_path.stat().st_mode),
++                )
++            )
++            return SimpleNamespace(workspaces_verified=1, links_audited=2, duration_seconds=0.1)
++
++        with patch("kanban.api.v1.system_status.restore_backup", side_effect=_capture_streamed):
++            r_ok = await client.post(
++                "/api/v1/admin/standalone/restore",
++                content=_stream_valid(),
++                headers={
++                    CSRF_HEADER_NAME: csrf,
++                    "Content-Type": 'multipart/form-data; boundary="mybound"',
++                },
++            )
++        assert r_ok.status_code == 200
++        assert r_ok.json()["links_audited"] == 2
++        assert disk_snapshots[-1] == (binary_payload, 0o700, 0o600)
++        assert _list_private_restore_dirs() == before_dirs
++
++        # 2. Oversized file stream (> MAX_RESTORE_UPLOAD_BYTES) aborts mid-stream with 413 and removes tmp_dir
++        chunks_yielded = 0
++
++        async def _stream_over_cap() -> AsyncIterator[bytes]:
++            nonlocal chunks_yielded
++            yield b'--capbound\r\nContent-Disposition: form-data; name="file"; filename="big.kbbak"\r\n\r\n'
++            for _ in range(10):
++                chunks_yielded += 1
++                yield b"Q" * 300
++            yield b"\r\n--capbound--\r\n"
++
++        r_over = await client.post(
++            "/api/v1/admin/standalone/restore",
++            content=_stream_over_cap(),
++            headers={
++                CSRF_HEADER_NAME: csrf,
++                "Content-Type": "multipart/form-data; boundary=capbound",
++            },
++        )
++        assert r_over.status_code == 413
++        assert r_over.json()["code"] == "PAYLOAD_TOO_LARGE"
++        assert _list_private_restore_dirs() == before_dirs
++
++        # 3. Multipart edge/error cases: missing/empty boundary, truncated body, oversized field/headers/preamble
++        r_no_boundary = await client.post(
++            "/api/v1/admin/standalone/restore",
++            content=b"--abc\r\n",
++            headers={
++                CSRF_HEADER_NAME: csrf,
++                "Content-Type": "multipart/form-data; charset=utf-8; boundary=",
++            },
++        )
++        assert r_no_boundary.status_code == 400
++        assert r_no_boundary.json()["code"] == "INVALID_MULTIPART_REQUEST"
++        assert _list_private_restore_dirs() == before_dirs
++
++        r_truncated = await client.post(
++            "/api/v1/admin/standalone/restore",
++            content=b'--trunc\r\nContent-Disposition: form-data; name="file"\r\n\r\nPARTIAL',
++            headers={
++                CSRF_HEADER_NAME: csrf,
++                "Content-Type": "multipart/form-data; boundary=trunc",
++            },
++        )
++        assert r_truncated.status_code == 400
++        assert r_truncated.json()["code"] == "INVALID_MULTIPART_REQUEST"
++        assert _list_private_restore_dirs() == before_dirs
++
++        # Oversized non-file field (> MAX_MULTIPART_FIELD_BYTES)
++        monkeypatch.setattr(system_status_api, "MAX_MULTIPART_FIELD_BYTES", 32)
++        r_big_field = await client.post(
++            "/api/v1/admin/standalone/restore",
++            content=(
++                b'--fld\r\nContent-Disposition: form-data; name="passphrase"\r\n\r\n'
++                + b"P" * 128
++                + b"\r\n--fld--\r\n"
++            ),
++            headers={
++                CSRF_HEADER_NAME: csrf,
++                "Content-Type": "multipart/form-data; boundary=fld",
++            },
++        )
++        assert r_big_field.status_code == 413
++        assert _list_private_restore_dirs() == before_dirs
++
++        # Oversized part headers (> MAX_MULTIPART_HEADER_BYTES), both single-chunk and streaming
++        monkeypatch.setattr(system_status_api, "MAX_MULTIPART_HEADER_BYTES", 32)
++        r_big_hdr = await client.post(
++            "/api/v1/admin/standalone/restore",
++            content=(
++                b'--hdr\r\nContent-Disposition: form-data; name="passphrase"; extra="'
++                + b"H" * 64
++                + b'"\r\n\r\nval\r\n--hdr--\r\n'
++            ),
++            headers={
++                CSRF_HEADER_NAME: csrf,
++                "Content-Type": "multipart/form-data; boundary=hdr",
++            },
++        )
++        assert r_big_hdr.status_code == 400
++        assert _list_private_restore_dirs() == before_dirs
++
++        async def _stream_big_hdr() -> AsyncIterator[bytes]:
++            yield b'--hdr\r\nContent-Disposition: form-data; name="passphrase"; extra="'
++            yield b"H" * 64
++
++        r_big_hdr_stream = await client.post(
++            "/api/v1/admin/standalone/restore",
++            content=_stream_big_hdr(),
++            headers={
++                CSRF_HEADER_NAME: csrf,
++                "Content-Type": "multipart/form-data; boundary=hdr",
++            },
++        )
++        assert r_big_hdr_stream.status_code == 400
++        assert _list_private_restore_dirs() == before_dirs
++
++        # Oversized preamble (> MAX_MULTIPART_PREAMBLE_BYTES), both single-chunk and streaming
++        monkeypatch.setattr(system_status_api, "MAX_MULTIPART_PREAMBLE_BYTES", 32)
++        r_big_pre = await client.post(
++            "/api/v1/admin/standalone/restore",
++            content=(b"X" * 128) + b"\r\n--pre--\r\n",
++            headers={
++                CSRF_HEADER_NAME: csrf,
++                "Content-Type": "multipart/form-data; boundary=pre",
++            },
++        )
++        assert r_big_pre.status_code == 400
++        assert _list_private_restore_dirs() == before_dirs
++
++        async def _stream_big_pre() -> AsyncIterator[bytes]:
++            for _ in range(4):
++                yield b"X" * 24
++
++        r_big_pre_stream = await client.post(
++            "/api/v1/admin/standalone/restore",
++            content=_stream_big_pre(),
++            headers={
++                CSRF_HEADER_NAME: csrf,
++                "Content-Type": "multipart/form-data; boundary=pre",
++            },
++        )
++        assert r_big_pre_stream.status_code == 400
++        assert _list_private_restore_dirs() == before_dirs
++
++        # Immediate closing boundary (--empty--) yields 422 missing payload
++        r_close_only = await client.post(
++            "/api/v1/admin/standalone/restore",
++            content=b"--empty--\r\n",
++            headers={
++                CSRF_HEADER_NAME: csrf,
++                "Content-Type": "multipart/form-data; boundary=empty",
++            },
++        )
++        assert r_close_only.status_code == 422
++        assert _list_private_restore_dirs() == before_dirs
 diff --git a/kanban/tests/api/test_system_status.py b/kanban/tests/api/test_system_status.py
 index 1aa0e46d..4a3ce3f5 100644
 --- a/kanban/tests/api/test_system_status.py

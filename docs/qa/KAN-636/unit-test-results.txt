@@ -1,11 +1,11 @@
-=== Command: KB_TEST_DB_PREFIX=kanban_test_kan636 uv run --no-sync coverage run --branch -m pytest kanban/tests/api/test_sec_domain_011.py kanban/tests/api/test_system_status.py kanban/tests/api/test_system_about.py kanban/tests/standalone/test_entrypoint_env.py -W error -v ===
+=== Command: KB_TEST_DB_PREFIX=kanban_test_kan636_rc2 uv run --no-sync coverage run --branch -m pytest kanban/tests/api/test_sec_domain_011.py kanban/tests/api/test_system_status.py kanban/tests/api/test_system_about.py kanban/tests/standalone/test_entrypoint_env.py -W error -v ===
 ============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan636-7890d8c6/.venv/bin/python
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan636-7890d8c6
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan636-r2-8e3692ee/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan636-r2-8e3692ee
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 58 items
+collecting ... collected 60 items
 
 kanban/tests/api/test_sec_domain_011.py::test_cat1_authorized_happy_path_non_regression PASSED [  1%]
 kanban/tests/api/test_sec_domain_011.py::test_cat2_temp_archive_perms_cleanup_and_ops_sock_thread_offload PASSED [  3%]
@@ -13,65 +13,68 @@ kanban/tests/api/test_sec_domain_011.py::test_cat2_missing_master_kek_fails_clos
 kanban/tests/api/test_sec_domain_011.py::test_cat2_compose_export_and_standalone_admin_rbac_guards PASSED [  6%]
 kanban/tests/api/test_sec_domain_011.py::test_cat3_environment_and_mode_compatibility_parity PASSED [  8%]
 kanban/tests/api/test_sec_domain_011.py::test_cat4_upload_size_cap_streaming_boundaries_and_cleanup PASSED [ 10%]
-kanban/tests/api/test_system_status.py::test_case_1_system_status_admin_full_fields_and_member_redaction PASSED [ 12%]
-kanban/tests/api/test_system_status.py::test_case_1b_missing_status_file_defaults_to_production_multi_container PASSED [ 13%]
-kanban/tests/api/test_system_status.py::test_case_2_standalone_encrypted_backup_and_zero_shell PASSED [ 15%]
-kanban/tests/api/test_system_status.py::test_case_3_compose_export_secret_audit_and_network_topology PASSED [ 17%]
-kanban/tests/api/test_system_status.py::test_case_4_backup_encryption_and_decryption_edge_cases PASSED [ 18%]
-kanban/tests/api/test_system_status.py::test_case_5_run_pg_dump_execution_and_errors PASSED [ 20%]
-kanban/tests/api/test_system_status.py::test_case_6_standalone_status_edge_cases PASSED [ 22%]
-kanban/tests/api/test_system_status.py::test_case_7_api_backup_error_branches PASSED [ 24%]
-kanban/tests/api/test_system_status.py::test_case_8_backup_schedule_and_snapshots_api PASSED [ 25%]
-kanban/tests/api/test_system_status.py::test_case_9_backup_verify_and_restore_api PASSED [ 27%]
-kanban/tests/api/test_system_status.py::test_assert_admin_routes_protected_compliance PASSED [ 29%]
-kanban/tests/api/test_system_status.py::test_system_status_workspace_air_gap_sqlalchemy_error PASSED [ 31%]
-kanban/tests/api/test_system_status.py::test_run_backup_now_ops_socket_oserror_fallback PASSED [ 32%]
-kanban/tests/api/test_system_status.py::test_restore_backup_ops_socket_engine_dispose PASSED [ 34%]
-kanban/tests/api/test_system_status.py::test_require_server_admin_forbidden PASSED [ 36%]
-kanban/tests/api/test_system_about.py::test_system_about_unauthenticated_returns_401 PASSED [ 37%]
-kanban/tests/api/test_system_about.py::test_system_about_authenticated_returns_full_metadata PASSED [ 39%]
-kanban/tests/api/test_system_about.py::test_system_sbom_unauthenticated_returns_401 PASSED [ 41%]
-kanban/tests/api/test_system_about.py::test_system_sbom_authenticated_inline_json PASSED [ 43%]
-kanban/tests/api/test_system_about.py::test_system_sbom_authenticated_download_attachment PASSED [ 44%]
-kanban/tests/api/test_system_about.py::test_live_app_docs_and_openapi_endpoints_resolve_200 PASSED [ 46%]
-kanban/tests/api/test_system_about.py::test_platform_summary_endpoints PASSED [ 48%]
-kanban/tests/api/test_system_about.py::test_build_info_resolve_git_commit PASSED [ 50%]
-kanban/tests/api/test_system_about.py::test_build_info_resolve_build_timestamp PASSED [ 51%]
-kanban/tests/api/test_system_about.py::test_build_info_compute_openapi_bundle_hash PASSED [ 53%]
-kanban/tests/api/test_system_about.py::test_build_info_resolve_frontend_bundle_hash PASSED [ 55%]
-kanban/tests/api/test_system_about.py::test_build_info_get_build_info PASSED [ 56%]
-kanban/tests/api/test_system_about.py::test_assemble_system_status_response_server_admin_and_member PASSED [ 58%]
-kanban/tests/api/test_system_about.py::test_resolve_git_commit_count PASSED [ 60%]
-kanban/tests/api/test_system_about.py::test_resolve_platform_version PASSED [ 62%]
-kanban/tests/standalone/test_entrypoint_env.py::test_passthrough_env_vars_includes_attachment_dir PASSED [ 63%]
-kanban/tests/standalone/test_entrypoint_env.py::test_build_child_env_attachment_dir_default PASSED [ 65%]
-kanban/tests/standalone/test_entrypoint_env.py::test_build_child_env_attachment_dir_override PASSED [ 67%]
-kanban/tests/standalone/test_entrypoint_env.py::test_build_child_env_kb_ops_sock_and_no_migrator_url PASSED [ 68%]
-kanban/tests/standalone/test_entrypoint_env.py::test_attachments_directory_permissions_and_ownership PASSED [ 70%]
-kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_unknown_op PASSED [ 72%]
-kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_restore_restricted_path PASSED [ 74%]
-kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_restore_not_found PASSED [ 75%]
-kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_pg_dump_raw PASSED [ 77%]
-kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_restore_backup_success PASSED [ 79%]
+kanban/tests/api/test_sec_domain_011.py::test_cat2_ops_socket_dispatch_restore_stages_for_postgres_and_cleans_up PASSED [ 11%]
+kanban/tests/api/test_sec_domain_011.py::test_cat4_asgi_multipart_streams_to_disk_without_email_buffering PASSED [ 13%]
+kanban/tests/api/test_system_status.py::test_case_1_system_status_admin_full_fields_and_member_redaction PASSED [ 15%]
+kanban/tests/api/test_system_status.py::test_case_1b_missing_status_file_defaults_to_production_multi_container PASSED [ 16%]
+kanban/tests/api/test_system_status.py::test_case_2_standalone_encrypted_backup_and_zero_shell PASSED [ 18%]
+kanban/tests/api/test_system_status.py::test_case_3_compose_export_secret_audit_and_network_topology PASSED [ 20%]
+kanban/tests/api/test_system_status.py::test_case_4_backup_encryption_and_decryption_edge_cases PASSED [ 21%]
+kanban/tests/api/test_system_status.py::test_case_5_run_pg_dump_execution_and_errors PASSED [ 23%]
+kanban/tests/api/test_system_status.py::test_case_6_standalone_status_edge_cases PASSED [ 25%]
+kanban/tests/api/test_system_status.py::test_case_7_api_backup_error_branches PASSED [ 26%]
+kanban/tests/api/test_system_status.py::test_case_8_backup_schedule_and_snapshots_api PASSED [ 28%]
+kanban/tests/api/test_system_status.py::test_case_9_backup_verify_and_restore_api PASSED [ 30%]
+kanban/tests/api/test_system_status.py::test_assert_admin_routes_protected_compliance PASSED [ 31%]
+kanban/tests/api/test_system_status.py::test_system_status_workspace_air_gap_sqlalchemy_error PASSED [ 33%]
+kanban/tests/api/test_system_status.py::test_run_backup_now_ops_socket_oserror_fallback PASSED [ 35%]
+kanban/tests/api/test_system_status.py::test_restore_backup_ops_socket_engine_dispose PASSED [ 36%]
+kanban/tests/api/test_system_status.py::test_require_server_admin_forbidden PASSED [ 38%]
+kanban/tests/api/test_system_about.py::test_system_about_unauthenticated_returns_401 PASSED [ 40%]
+kanban/tests/api/test_system_about.py::test_system_about_authenticated_returns_full_metadata PASSED [ 41%]
+kanban/tests/api/test_system_about.py::test_system_sbom_unauthenticated_returns_401 PASSED [ 43%]
+kanban/tests/api/test_system_about.py::test_system_sbom_authenticated_inline_json PASSED [ 45%]
+kanban/tests/api/test_system_about.py::test_system_sbom_authenticated_download_attachment PASSED [ 46%]
+kanban/tests/api/test_system_about.py::test_live_app_docs_and_openapi_endpoints_resolve_200 PASSED [ 48%]
+kanban/tests/api/test_system_about.py::test_platform_summary_endpoints PASSED [ 50%]
+kanban/tests/api/test_system_about.py::test_build_info_resolve_git_commit PASSED [ 51%]
+kanban/tests/api/test_system_about.py::test_build_info_resolve_build_timestamp PASSED [ 53%]
+kanban/tests/api/test_system_about.py::test_build_info_compute_openapi_bundle_hash PASSED [ 55%]
+kanban/tests/api/test_system_about.py::test_build_info_resolve_frontend_bundle_hash PASSED [ 56%]
+kanban/tests/api/test_system_about.py::test_build_info_get_build_info PASSED [ 58%]
+kanban/tests/api/test_system_about.py::test_assemble_system_status_response_server_admin_and_member PASSED [ 60%]
+kanban/tests/api/test_system_about.py::test_resolve_git_commit_count PASSED [ 61%]
+kanban/tests/api/test_system_about.py::test_resolve_platform_version PASSED [ 63%]
+kanban/tests/standalone/test_entrypoint_env.py::test_passthrough_env_vars_includes_attachment_dir PASSED [ 65%]
+kanban/tests/standalone/test_entrypoint_env.py::test_build_child_env_attachment_dir_default PASSED [ 66%]
+kanban/tests/standalone/test_entrypoint_env.py::test_build_child_env_attachment_dir_override PASSED [ 68%]
+kanban/tests/standalone/test_entrypoint_env.py::test_build_child_env_kb_ops_sock_and_no_migrator_url PASSED [ 70%]
+kanban/tests/standalone/test_entrypoint_env.py::test_attachments_directory_permissions_and_ownership PASSED [ 71%]
+kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_unknown_op PASSED [ 73%]
+kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_restore_restricted_path PASSED [ 75%]
+kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_restore_not_found PASSED [ 76%]
+kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_pg_dump_raw PASSED [ 78%]
+kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_restore_backup_success PASSED [ 80%]
 kanban/tests/standalone/test_entrypoint_env.py::test_execute_privileged_op_scheduled_backup_success PASSED [ 81%]
-kanban/tests/standalone/test_entrypoint_env.py::test_ops_socket_server_lifecycle_and_rpc PASSED [ 82%]
-kanban/tests/standalone/test_entrypoint_env.py::test_ops_socket_export_service_dump PASSED [ 84%]
+kanban/tests/standalone/test_entrypoint_env.py::test_ops_socket_server_lifecycle_and_rpc PASSED [ 83%]
+kanban/tests/standalone/test_entrypoint_env.py::test_ops_socket_export_service_dump PASSED [ 85%]
 kanban/tests/standalone/test_entrypoint_env.py::test_ops_socket_system_status_endpoints PASSED [ 86%]
-kanban/tests/standalone/test_entrypoint_env.py::test_log_phase PASSED    [ 87%]
-kanban/tests/standalone/test_entrypoint_env.py::test_run_as_postgres_helpers PASSED [ 89%]
+kanban/tests/standalone/test_entrypoint_env.py::test_log_phase PASSED    [ 88%]
+kanban/tests/standalone/test_entrypoint_env.py::test_run_as_postgres_helpers PASSED [ 90%]
 kanban/tests/standalone/test_entrypoint_env.py::test_initialize_cluster PASSED [ 91%]
 kanban/tests/standalone/test_entrypoint_env.py::test_start_and_stop_postgres PASSED [ 93%]
-kanban/tests/standalone/test_entrypoint_env.py::test_database_bootstrap_and_migrations PASSED [ 94%]
+kanban/tests/standalone/test_entrypoint_env.py::test_database_bootstrap_and_migrations PASSED [ 95%]
 kanban/tests/standalone/test_entrypoint_env.py::test_process_lifecycle_helpers PASSED [ 96%]
 kanban/tests/standalone/test_entrypoint_env.py::test_entrypoint_main_flows PASSED [ 98%]
 kanban/tests/standalone/test_entrypoint_env.py::test_resolve_status_path PASSED [100%]
 
-======================== 58 passed in 88.71s (0:01:28) =========================
-=== Coverage Report (kanban/api/v1/system_status.py) ===
+======================== 60 passed in 97.25s (0:01:37) =========================
+=== Coverage Report (kanban/api/v1/system_status.py, deploy/standalone/entrypoint.py, kanban/tests/api/test_sec_domain_011.py) ===
 Name                                      Stmts   Miss Branch BrPart  Cover   Missing
 -------------------------------------------------------------------------------------
-kanban/api/v1/system_status.py              520      4    134     11    98%   176, 179, 190->174, 227->230, 370->372, 416, 448, 454->445, 624->626, 1046->1048, 1281->1283
-kanban/tests/api/test_sec_domain_011.py     484      3     10      2    99%   92->exit, 654-655, 1127
+deploy/standalone/entrypoint.py             775    128    230     42    80%   356, 409, 495-523, 528-549, 564->566, 599, 616, 646, 666-667, 670-671, 723, 726-727, 733-734, 740-746, 760->763, 763->767, 768->exit, 772->exit, 774, 777-778, 781-783, 786-789, 793, 798-799, 805-806, 815-816, 835-836, 840-841, 846->848, 849, 930->933, 960-963, 1130-1131, 1133->1139, 1163->1168, 1184, 1209->1213, 1214, 1221-1235, 1253-1270, 1281->1283, 1290-1291, 1293, 1318-1319, 1324->1326, 1333, 1338, 1379, 1435, 1459->1464, 1493
+kanban/api/v1/system_status.py              658     10    194     16    97%   150->160, 230->240, 249-251, 254, 264-266, 313->316, 411, 437->440, 580->582, 622->625, 628, 674, 680->671, 850->852, 1263->1265, 1489->1491
+kanban/tests/api/test_sec_domain_011.py     663      5     16      4    99%   95->exit, 659-660, 1134, 1589, 1664, 1691->exit
 -------------------------------------------------------------------------------------
-TOTAL                                      1004      7    144     13    98%
+TOTAL                                      2096    143    440     62    91%
 TEST_EXIT_CODE=0 COV_EXIT_CODE=0
