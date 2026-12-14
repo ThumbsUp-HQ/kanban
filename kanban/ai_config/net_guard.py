@@ -34,8 +34,11 @@ __all__ = [
 ]
 
 _GETADDRINFO_TUPLE_LEN: int = 5
+_DNS_RESOLVE_TIMEOUT_SECONDS: float = 2.0
+_NAT64_PREFIX: IPv6Network = ipaddress.IPv6Network("64:ff9b::/96")
+_NAT64_LOCAL_PREFIX: IPv6Network = ipaddress.IPv6Network("64:ff9b:1::/48")
 
-# Hard-denied network ranges protecting cloud metadata, link-local, and multicast
+# Hard-denied network ranges protecting cloud metadata, link-local, reserved, and multicast
 HARD_DENIED_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
     ipaddress.ip_network("169.254.0.0/16"),
     ipaddress.ip_network("fe80::/10"),
@@ -43,7 +46,11 @@ HARD_DENIED_NETWORKS: tuple[IPv4Network | IPv6Network, ...] = (
     ipaddress.ip_network("fd00:ec2::254/128"),
     ipaddress.ip_network("0.0.0.0/8"),
     ipaddress.ip_network("::/128"),
+    ipaddress.ip_network("198.18.0.0/15"),
     ipaddress.ip_network("224.0.0.0/4"),
+    ipaddress.ip_network("240.0.0.0/4"),
+    ipaddress.ip_network("255.255.255.255/32"),
+    ipaddress.ip_network("fec0::/10"),
     ipaddress.ip_network("ff00::/8"),
     ipaddress.ip_network("::ffff:169.254.0.0/112"),
     ipaddress.ip_network("::ffff:100.64.0.0/106"),
@@ -108,17 +115,30 @@ class SSRFBlockedError(EgressDeniedError):
         super().__init__(message, code=code)
 
 
+def _unwrap_nat64_ip(ip: IPv4Address | IPv6Address) -> IPv4Address | None:
+    """Extract embedded IPv4 address from RFC 6052 / RFC 8215 NAT64 IPv6 prefixes."""
+    if isinstance(ip, ipaddress.IPv6Address) and (ip in _NAT64_PREFIX or ip in _NAT64_LOCAL_PREFIX):
+        return ipaddress.IPv4Address(ip.packed[-4:])
+    return None
+
+
 def is_hard_denied(ip: IPv4Address | IPv6Address) -> bool:
     """Check if an IP address belongs to any unconditionally denied metadata/link-local network."""
-    for network in HARD_DENIED_NETWORKS:
-        if ip in network:
-            return True
+    if any(ip in network for network in HARD_DENIED_NETWORKS):
+        return True
 
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        mapped = ip.ipv4_mapped
-        for network in HARD_DENIED_NETWORKS:
-            if mapped in network:
-                return True
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None and any(
+            ip.ipv4_mapped in network for network in HARD_DENIED_NETWORKS
+        ):
+            return True
+        nat64_v4 = _unwrap_nat64_ip(ip)
+        if nat64_v4 is not None and (
+            ip in _NAT64_LOCAL_PREFIX
+            or any(nat64_v4 in network for network in HARD_DENIED_NETWORKS)
+            or any(nat64_v4 in network for network in PRIVATE_LAN_NETWORKS)
+        ):
+            return True
 
     return False
 
@@ -278,11 +298,18 @@ async def _resolve_ips(
     port: int,
     resolver: Resolver | None,
 ) -> list[IPv4Address | IPv6Address]:
-    if resolver is not None:
-        raw_results = await resolver(host, port)
-    else:
-        loop = asyncio.get_running_loop()
-        raw_results = await loop.getaddrinfo(host, port)
+    try:
+        async with asyncio.timeout(_DNS_RESOLVE_TIMEOUT_SECONDS):
+            if resolver is not None:
+                raw_results = await resolver(host, port)
+            else:
+                loop = asyncio.get_running_loop()
+                raw_results = await loop.getaddrinfo(host, port)
+    except TimeoutError as err:
+        msg = (
+            f"DNS resolution timed out for host '{host}' after {_DNS_RESOLVE_TIMEOUT_SECONDS:.1f}s"
+        )
+        raise SSRFBlockedError(msg, code="SSRF_BLOCKED") from err
 
     if not raw_results:
         msg = f"DNS resolution for '{host}' returned zero addresses"
