@@ -48,19 +48,27 @@ async def test_auth_resolve_surface_and_origin() -> None:
 
 
 @pytest.mark.asyncio
-async def test_auth_unauthorized_custom_headers_and_scope() -> None:
-    """Test custom forwarded headers and connection scope in unauthorized response."""
+async def test_auth_unauthorized_custom_headers_and_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test custom forwarded headers from trusted proxy and connection scope in 401 response."""
     settings = McpSettings(mode="standalone_inprocess", auth_enabled=True)
     base_app = create_mcp_app(settings)
     dynamic_mw = McpAuthMiddleware(base_app, surface=None, settings=settings)
 
+    monkeypatch.setenv("KB_TRUSTED_PROXIES", "10.0.0.1/32")
+    monkeypatch.setenv("KB_ALLOWED_HOSTS", "mcp.example.com")
     fwd_headers = StarletteHeaders(
         headers={"x-forwarded-host": "mcp.example.com", "x-forwarded-proto": "https"}
     )
     resp_fwd = dynamic_mw._unauthorized_response(  # noqa: SLF001
-        Surface.DOCS, headers=fwd_headers
+        Surface.DOCS,
+        headers=fwd_headers,
+        scope={"type": "http", "client": ("10.0.0.1", 443)},
     )
     assert "https://mcp.example.com" in resp_fwd.headers["www-authenticate"]
+    monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
+    monkeypatch.delenv("KB_ALLOWED_HOSTS", raising=False)
 
     resp_none = dynamic_mw._unauthorized_response(Surface.ADMIN, headers=None)  # noqa: SLF001
     assert resp_none.status_code == 401
