@@ -7,13 +7,16 @@ import base64
 import contextlib
 import difflib
 import hashlib
+import heapq
 import hmac
 import inspect
 import json
 import logging
+import math
 import os
 import re
 import secrets
+import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, replace
@@ -408,23 +411,36 @@ class InMemorySessionStore:
         time_provider: Callable[[], float] = time.time,
         clock: Callable[[], float] | None = None,
         hmac_key: bytes | None = None,
-        stateless_max_age_s: float = 86400.0,
+        stateless_max_age_s: float | None = None,
         max_sessions_per_principal: int = DEFAULT_MAX_SESSIONS_PER_PRINCIPAL,
+        max_tombstones: int | None = None,
     ) -> None:
         """Initialize session store with eviction constraints and HMAC signing key."""
         self._max_sessions: Final[int] = max_sessions
         self._max_sessions_per_principal: Final[int] = max_sessions_per_principal
-        self._idle_ttl_s: Final[float] = ttl_s if ttl_s is not None else idle_ttl_s
-        self._stateless_max_age_s: Final[float] = stateless_max_age_s
+        self._idle_ttl_s: Final[float] = max(0.0, ttl_s if ttl_s is not None else idle_ttl_s)
+        self._stateless_max_age_s: Final[float] = (
+            self._idle_ttl_s
+            if stateless_max_age_s is None
+            else min(max(0.0, stateless_max_age_s), self._idle_ttl_s)
+        )
+        self._max_tombstones: Final[int] = (
+            max(1, max_tombstones)
+            if max_tombstones is not None
+            else max(self._max_sessions * 10, 100_000)
+        )
         self._time_provider: Final[Callable[[], float]] = (
             clock if clock is not None else time_provider
         )
         self._hmac_key: Final[bytes] = (
             hmac_key if hmac_key is not None else _resolve_mcp_session_hmac_key()
         )
+        self._lock: Final[threading.RLock] = threading.RLock()
         self._sessions: OrderedDict[str, Session] = OrderedDict()
         self._principal_sessions: dict[str, OrderedDict[str, None]] = {}
-        self._terminated: OrderedDict[str, float] = OrderedDict()
+        self._terminated: dict[bytes, float] = {}
+        self._terminated_heap: list[tuple[float, bool, bytes]] = []
+        self._stateless_revocation_cutoff_iat: float | None = None
         self._local_evicted: OrderedDict[str, float] = OrderedDict()
 
     def _mint_session_id(
@@ -464,18 +480,24 @@ class InMemorySessionStore:
         sig_b64 = base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")
         return f"{self._TOKEN_PREFIX}{payload_b64}.{sig_b64}"
 
-    def _verify_stateless_session(  # noqa: C901, PLR0911
-        self, session_id: str, now: float
-    ) -> Session | None:
+    @staticmethod
+    def _decode_stateless_b64_bytes(raw: object) -> bytes | None:
+        if not raw:
+            return None
+        if not isinstance(raw, str):
+            msg = "stateless field must be str"
+            raise TypeError(msg)
+        padded = raw + "=" * ((4 - len(raw) % 4) % 4)
+        return base64.urlsafe_b64decode(padded.encode("ascii"))
+
+    def _decode_stateless_payload(self, session_id: str) -> dict[str, Any] | None:
+        """Verify HMAC signature and decode JSON payload from an mcss1. session ID."""
         if not session_id.startswith(self._TOKEN_PREFIX):
             return None
-        rest = session_id[len(self._TOKEN_PREFIX) :]
-        parts = rest.split(".")
-        if len(parts) != 2:  # noqa: PLR2004
+        parts = session_id[len(self._TOKEN_PREFIX) :].split(".")
+        if len(parts) != 2 or not parts[0] or not parts[1]:  # noqa: PLR2004
             return None
         payload_b64, sig_b64 = parts
-        if not payload_b64 or not sig_b64:
-            return None
         expected_sig = hmac.new(
             self._hmac_key, payload_b64.encode("ascii"), hashlib.sha256
         ).digest()
@@ -487,7 +509,13 @@ class InMemorySessionStore:
             payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
         except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
             return None
-        if not isinstance(payload, dict) or payload.get("v") != 1:
+        return payload if isinstance(payload, dict) and payload.get("v") == 1 else None
+
+    def _verify_stateless_session(  # noqa: PLR0911
+        self, session_id: str, now: float
+    ) -> Session | None:
+        payload = self._decode_stateless_payload(session_id)
+        if payload is None:
             return None
         surf_raw = payload.get("s")
         proto_raw = payload.get("pv")
@@ -500,36 +528,85 @@ class InMemorySessionStore:
             surface = Surface(surf_raw)
         except ValueError:
             return None
-        if (now - float(iat_raw)) > self._stateless_max_age_s or float(iat_raw) > (now + 60.0):
+        iat_val = float(iat_raw)
+        if not math.isfinite(iat_val):
             return None
-        tok_raw = payload.get("t") or ""
-        fp_raw = payload.get("f") or ""
+        if (
+            self._stateless_revocation_cutoff_iat is not None
+            and iat_val <= self._stateless_revocation_cutoff_iat
+        ):
+            return None
+        if (now - iat_val) > self._stateless_max_age_s or iat_val > (now + 60.0):
+            return None
         try:
-            tok_bytes = (
-                base64.urlsafe_b64decode(
-                    (tok_raw + "=" * ((4 - len(tok_raw) % 4) % 4)).encode("ascii")
-                )
-                if tok_raw
-                else None
-            )
-            fp_bytes = (
-                base64.urlsafe_b64decode(
-                    (fp_raw + "=" * ((4 - len(fp_raw) % 4) % 4)).encode("ascii")
-                )
-                if fp_raw
-                else None
-            )
-        except ValueError:
+            tok_bytes = self._decode_stateless_b64_bytes(payload.get("t"))
+            fp_bytes = self._decode_stateless_b64_bytes(payload.get("f"))
+        except (ValueError, TypeError):
             return None
         return Session(
             session_id=session_id,
             surface=surface,
-            created_at_s=float(iat_raw),
+            created_at_s=iat_val,
             last_seen_s=now,
             token_sha256=tok_bytes,
             scope_fingerprint=fp_bytes,
             protocol_version=proto_raw,
         )
+
+    @staticmethod
+    def _tombstone_key(session_id: str) -> bytes:
+        return hashlib.sha256(session_id.encode("utf-8", errors="replace")).digest()
+
+    def _prune_expired_tombstones(self, now: float) -> None:
+        """Remove tombstones whose stateless max-age window has elapsed."""
+        while self._terminated_heap and self._terminated_heap[0][0] < now:
+            exp_at, _is_stateless, digest = heapq.heappop(self._terminated_heap)
+            current_exp = self._terminated.get(digest)
+            if current_exp is not None and current_exp <= exp_at:
+                self._terminated.pop(digest, None)
+
+    def _is_terminated(self, session_id: str, now: float) -> bool:
+        """Return True if session_id has an active (unexpired) DELETE tombstone."""
+        digest = self._tombstone_key(session_id)
+        exp_at = self._terminated.get(digest)
+        if exp_at is None:
+            return False
+        if exp_at < now:
+            self._prune_expired_tombstones(now)
+            return False
+        return True
+
+    def _record_tombstone(
+        self,
+        session_id: str,
+        *,
+        expires_at: float,
+        now: float,
+        is_stateless: bool,
+    ) -> None:
+        """Record a DELETE tombstone, pruning expired entries before capacity checks."""
+        self._prune_expired_tombstones(now)
+        digest = self._tombstone_key(session_id)
+        if digest not in self._terminated:
+            while len(self._terminated) >= self._max_tombstones and self._terminated_heap:
+                evicted_exp, evicted_stateless, evicted_digest = heapq.heappop(
+                    self._terminated_heap
+                )
+                current_exp = self._terminated.get(evicted_digest)
+                if current_exp is None or current_exp > evicted_exp:
+                    continue
+                self._terminated.pop(evicted_digest, None)
+                if evicted_stateless:
+                    evicted_iat = evicted_exp - self._stateless_max_age_s
+                    if (
+                        self._stateless_revocation_cutoff_iat is None
+                        or evicted_iat > self._stateless_revocation_cutoff_iat
+                    ):
+                        self._stateless_revocation_cutoff_iat = evicted_iat
+        existing_exp = self._terminated.get(digest)
+        if existing_exp is None or expires_at > existing_exp:
+            self._terminated[digest] = expires_at
+            heapq.heappush(self._terminated_heap, (expires_at, is_stateless, digest))
 
     def _record_bounded(self, store: OrderedDict[str, float], key: str, value: float) -> None:
         if len(store) >= self._max_sessions:
@@ -573,103 +650,143 @@ class InMemorySessionStore:
         principal_key: str | None = None,
     ) -> Session:
         """Create and store a new session with HMAC-signed ID, enforcing per-principal quota."""
-        now = self._time_provider()
-        if principal_key is not None:
-            self._prune_expired_principal_sessions(principal_key, now)
-            active_for_principal = self._principal_sessions.get(principal_key)
-            if (
-                active_for_principal is not None
-                and len(active_for_principal) >= self._max_sessions_per_principal
-            ):
-                msg = (
-                    "Active MCP session quota exceeded for caller "
-                    f"(limit={self._max_sessions_per_principal})"
-                )
-                raise SessionQuotaExceededError(msg)
+        with self._lock:
+            now = self._time_provider()
+            if principal_key is not None:
+                self._prune_expired_principal_sessions(principal_key, now)
+                active_for_principal = self._principal_sessions.get(principal_key)
+                if (
+                    active_for_principal is not None
+                    and len(active_for_principal) >= self._max_sessions_per_principal
+                ):
+                    msg = (
+                        "Active MCP session quota exceeded for caller "
+                        f"(limit={self._max_sessions_per_principal})"
+                    )
+                    raise SessionQuotaExceededError(msg)
 
-        session_id = self._mint_session_id(
-            surface=surface,
-            protocol_version=protocol_version,
-            token_sha256=token_sha256,
-            scope_fingerprint=scope_fingerprint,
-            issued_at=now,
-        )
-        session = Session(
-            session_id=session_id,
-            surface=surface,
-            created_at_s=now,
-            last_seen_s=now,
-            token_sha256=token_sha256,
-            scope_fingerprint=scope_fingerprint,
-            protocol_version=protocol_version,
-            principal_key=principal_key,
-        )
+            session_id = self._mint_session_id(
+                surface=surface,
+                protocol_version=protocol_version,
+                token_sha256=token_sha256,
+                scope_fingerprint=scope_fingerprint,
+                issued_at=now,
+            )
+            session = Session(
+                session_id=session_id,
+                surface=surface,
+                created_at_s=now,
+                last_seen_s=now,
+                token_sha256=token_sha256,
+                scope_fingerprint=scope_fingerprint,
+                protocol_version=protocol_version,
+                principal_key=principal_key,
+            )
 
-        # LRU eviction: if full, evict oldest session (first in OrderedDict)
-        if len(self._sessions) >= self._max_sessions:
-            evicted_id, evicted_sess = self._sessions.popitem(last=False)
-            self._drop_principal_index(evicted_id, evicted_sess)
-            self._record_bounded(self._local_evicted, evicted_id, now)
-
-        self._sessions[session_id] = session
-        if principal_key is not None:
-            self._principal_sessions.setdefault(principal_key, OrderedDict())[session_id] = None
-        return session
-
-    def get_session(self, session_id: str) -> Session | None:
-        """Retrieve session if valid and not expired; recovers stateless HMAC sessions."""
-        if session_id in self._terminated or session_id in self._local_evicted:
-            return None
-
-        now = self._time_provider()
-        session = self._sessions.get(session_id)
-        if session is None:
-            recovered = self._verify_stateless_session(session_id, now)
-            if recovered is None:
-                return None
+            # LRU eviction: if full, evict oldest session (first in OrderedDict)
             if len(self._sessions) >= self._max_sessions:
                 evicted_id, evicted_sess = self._sessions.popitem(last=False)
                 self._drop_principal_index(evicted_id, evicted_sess)
                 self._record_bounded(self._local_evicted, evicted_id, now)
-            self._sessions[session_id] = recovered
-            return recovered
 
-        if (now - session.last_seen_s) > self._idle_ttl_s:
-            # Expired
-            self._sessions.pop(session_id, None)
-            self._drop_principal_index(session_id, session)
-            self._record_bounded(self._local_evicted, session_id, now)
-            return None
+            self._sessions[session_id] = session
+            if principal_key is not None:
+                self._principal_sessions.setdefault(principal_key, OrderedDict())[session_id] = None
+            return session
 
-        # Move to end (most recently used)
-        self._sessions.move_to_end(session_id)
-        return session
+    def peek_session(self, session_id: str) -> Session | None:
+        """Inspect an active or stateless session without mutating store state or LRU order."""
+        with self._lock:
+            now = self._time_provider()
+            if self._is_terminated(session_id, now) or session_id in self._local_evicted:
+                return None
+
+            session = self._sessions.get(session_id)
+            if session is not None:
+                if (now - session.last_seen_s) > self._idle_ttl_s:
+                    return None
+                return session
+
+            return self._verify_stateless_session(session_id, now)
+
+    def get_session(self, session_id: str) -> Session | None:
+        """Retrieve session if valid and not expired; recovers stateless HMAC sessions."""
+        with self._lock:
+            now = self._time_provider()
+            if self._is_terminated(session_id, now) or session_id in self._local_evicted:
+                return None
+
+            session = self._sessions.get(session_id)
+            if session is None:
+                recovered = self._verify_stateless_session(session_id, now)
+                if recovered is None:
+                    return None
+                if len(self._sessions) >= self._max_sessions:
+                    evicted_id, evicted_sess = self._sessions.popitem(last=False)
+                    self._drop_principal_index(evicted_id, evicted_sess)
+                    self._record_bounded(self._local_evicted, evicted_id, now)
+                self._sessions[session_id] = recovered
+                return recovered
+
+            if (now - session.last_seen_s) > self._idle_ttl_s:
+                # Expired
+                self._sessions.pop(session_id, None)
+                self._drop_principal_index(session_id, session)
+                self._record_bounded(self._local_evicted, session_id, now)
+                return None
+
+            # Move to end (most recently used)
+            self._sessions.move_to_end(session_id)
+            return session
 
     def touch_session(self, session_id: str) -> None:
         """Refresh last_seen_s timestamp and mark as recently used."""
-        session = self._sessions.get(session_id)
-        if session is not None:
-            now = self._time_provider()
-            refreshed = replace(session, last_seen_s=now)
-            self._sessions[session_id] = refreshed
-            self._sessions.move_to_end(session_id)
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if session is not None:
+                now = self._time_provider()
+                refreshed = replace(session, last_seen_s=now)
+                self._sessions[session_id] = refreshed
+                self._sessions.move_to_end(session_id)
 
     def delete_session(self, session_id: str) -> bool:
         """Terminate and remove a session from storage, recording a DELETE tombstone."""
-        if session_id in self._terminated:
-            return False
-        now = self._time_provider()
-        popped = self._sessions.pop(session_id, None)
-        existed = popped is not None
-        self._drop_principal_index(session_id, popped)
-        if not existed:
-            existed = (
-                session_id not in self._local_evicted
-                and self._verify_stateless_session(session_id, now) is not None
+        with self._lock:
+            now = self._time_provider()
+            if self._is_terminated(session_id, now):
+                return False
+            popped = self._sessions.pop(session_id, None)
+            self._drop_principal_index(session_id, popped)
+            if popped is not None:
+                if (now - popped.last_seen_s) > self._idle_ttl_s:
+                    self._record_bounded(self._local_evicted, session_id, now)
+                    return False
+                is_stateless = session_id.startswith(self._TOKEN_PREFIX)
+                expires_at = (
+                    popped.created_at_s + self._stateless_max_age_s
+                    if is_stateless
+                    else now + self._stateless_max_age_s
+                )
+                self._record_tombstone(
+                    session_id,
+                    expires_at=expires_at,
+                    now=now,
+                    is_stateless=is_stateless,
+                )
+                return True
+
+            if session_id in self._local_evicted:
+                return False
+            recovered = self._verify_stateless_session(session_id, now)
+            if recovered is None:
+                return False
+            self._record_tombstone(
+                session_id,
+                expires_at=recovered.created_at_s + self._stateless_max_age_s,
+                now=now,
+                is_stateless=True,
             )
-        if existed:
-            self._record_bounded(self._terminated, session_id, now)
-        return existed
+            return True
 
 
 class McpProtocolHandler:
@@ -897,7 +1014,129 @@ class McpProtocolHandler:
 
         return await self._process_valid_payload(payload, request)
 
-    async def _process_valid_payload(  # noqa: C901, PLR0911, PLR0912, PLR0915
+    @staticmethod
+    def _extract_subject_token_and_sha256(request: Request) -> tuple[str | None, bytes | None]:
+        """Extract raw subject/bearer token and its SHA-256 digest from request state/headers."""
+        raw_auth = request.headers.get("x-kb-subject-token") or request.headers.get("authorization")
+        subject_token: str | None = None
+        if raw_auth:
+            parts = raw_auth.strip().split(maxsplit=1)
+            if len(parts) == 2 and parts[0].lower() == "bearer":  # noqa: PLR2004
+                subject_token = parts[1].strip()
+            else:
+                subject_token = raw_auth.strip()
+
+        token_sha256 = getattr(request.state, "mcp_token_sha256", None)
+        if token_sha256 is None and subject_token:
+            with contextlib.suppress(UnicodeEncodeError):
+                token_sha256 = hash_mcp_api_key(subject_token)
+        return subject_token, token_sha256
+
+    def _resolve_and_verify_session(  # noqa: PLR0911
+        self,
+        request: Request,
+        *,
+        req_id: object = None,
+        mutate_store: bool = True,
+    ) -> tuple[
+        str | None,
+        str | None,
+        bytes | None,
+        ConnectionScope | None,
+        Response | None,
+    ]:
+        """Resolve Mcp-Session-Id and enforce surface, token_sha256, and scope binding."""
+        session_id = request.headers.get("mcp-session-id")
+        if not session_id:
+            return (
+                None,
+                None,
+                None,
+                None,
+                Response("Session not found or expired; please re-initialize", status_code=404),
+            )
+
+        session = (
+            self.session_store.peek_session(session_id)
+            if (not mutate_store and isinstance(self.session_store, InMemorySessionStore))
+            else self.session_store.get_session(session_id)
+        )
+        if session is None:
+            return (
+                None,
+                None,
+                None,
+                None,
+                Response("Session not found or expired; please re-initialize", status_code=404),
+            )
+        if session.surface != self.surface:
+            return (
+                None,
+                None,
+                None,
+                None,
+                Response("Session bound to different surface", status_code=404),
+            )
+
+        subject_token, current_token_sha256 = self._extract_subject_token_and_sha256(request)
+
+        conn_scope = getattr(request.state, "connection_scope", None)
+        if conn_scope is None:
+            from mcp.scoping import parse_connection_scope  # noqa: PLC0415
+
+            try:
+                conn_scope = parse_connection_scope(request.url.path, request.headers)
+            except KbMcpError as exc:
+                return (
+                    None,
+                    None,
+                    None,
+                    None,
+                    JSONResponse(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": -32602, "message": exc.message},
+                        },
+                        status_code=400,
+                    ),
+                )
+
+        from mcp.scoping import compute_session_fingerprint  # noqa: PLC0415
+
+        current_fingerprint = compute_session_fingerprint(
+            current_token_sha256 or b"",
+            conn_scope.workspace_id or conn_scope.workspace_slug,
+            conn_scope.project_id or conn_scope.project_key,
+        )
+
+        # Enforce session token binding: if session was bound to a token, token must match
+        if session.token_sha256 is not None and (
+            current_token_sha256 is None
+            or not hmac.compare_digest(session.token_sha256, current_token_sha256)
+        ):
+            return (
+                None,
+                None,
+                None,
+                None,
+                Response("Session bound to different token", status_code=404),
+            )
+
+        if session.scope_fingerprint is not None and not hmac.compare_digest(
+            session.scope_fingerprint, current_fingerprint
+        ):
+            return (
+                None,
+                None,
+                None,
+                None,
+                Response("Session bound to different scope or expired", status_code=404),
+            )
+
+        return session_id, subject_token, current_token_sha256, conn_scope, None
+
+    async def _process_valid_payload(  # noqa: C901, PLR0912
         self,
         payload: dict[str, Any],
         request: Request,
@@ -920,66 +1159,17 @@ class McpProtocolHandler:
         if method == "initialize":
             return await self._handle_initialize(req_id, params=params, request=request)
 
-        session_id = request.headers.get("mcp-session-id")
-        if not session_id:
-            return Response("Session not found or expired; please re-initialize", status_code=404)
-
-        session = self.session_store.get_session(session_id)
-        if session is None:
-            return Response("Session not found or expired; please re-initialize", status_code=404)
-        if session.surface != self.surface:
-            return Response("Session bound to different surface", status_code=404)
-
-        raw_auth = request.headers.get("x-kb-subject-token") or request.headers.get("authorization")
-        subject_token: str | None = None
-        if raw_auth:
-            parts = raw_auth.strip().split(maxsplit=1)
-            if len(parts) == 2 and parts[0].lower() == "bearer":  # noqa: PLR2004
-                subject_token = parts[1].strip()
-            else:
-                subject_token = raw_auth.strip()
-
-        current_token_sha256 = getattr(request.state, "mcp_token_sha256", None)
-        if current_token_sha256 is None and subject_token:
-            with contextlib.suppress(UnicodeEncodeError):
-                current_token_sha256 = hash_mcp_api_key(subject_token)
-
-        conn_scope = getattr(request.state, "connection_scope", None)
-        if conn_scope is None:
-            from mcp.scoping import parse_connection_scope  # noqa: PLC0415
-
-            try:
-                conn_scope = parse_connection_scope(request.url.path, request.headers)
-            except KbMcpError as exc:
-                return JSONResponse(
-                    {
-                        "jsonrpc": "2.0",
-                        "id": req_id,
-                        "error": {"code": -32602, "message": exc.message},
-                    },
-                    status_code=400,
-                )
-
-        from mcp.scoping import compute_session_fingerprint  # noqa: PLC0415
-
-        current_fingerprint = compute_session_fingerprint(
-            current_token_sha256 or b"",
-            conn_scope.workspace_id or conn_scope.workspace_slug,
-            conn_scope.project_id or conn_scope.project_key,
-        )
-
-        # Enforce session token binding: if session was bound to a token, token must match
-        if (
-            session.token_sha256 is not None
-            and current_token_sha256 is not None
-            and not hmac.compare_digest(session.token_sha256, current_token_sha256)
-        ):
-            return Response("Session bound to different token", status_code=404)
-
-        if session.scope_fingerprint is not None and not hmac.compare_digest(
-            session.scope_fingerprint, current_fingerprint
-        ):
-            return Response("Session bound to different scope or expired", status_code=404)
+        (
+            session_id,
+            subject_token,
+            current_token_sha256,
+            conn_scope,
+            session_err,
+        ) = self._resolve_and_verify_session(request, req_id=req_id, mutate_store=True)
+        if session_err is not None or session_id is None or conn_scope is None:
+            return session_err or Response(
+                "Session not found or expired; please re-initialize", status_code=404
+            )
 
         self.session_store.touch_session(session_id)
 
@@ -1063,7 +1253,12 @@ class McpProtocolHandler:
         )
 
     def _handle_delete_session(self, request: Request) -> Response:
-        session_id = request.headers.get("mcp-session-id")
+        """Verify surface, token, and scope binding before terminating an MCP session."""
+        session_id, _subject_token, _token_sha, _conn_scope, err_resp = (
+            self._resolve_and_verify_session(request, mutate_store=False)
+        )
+        if err_resp is not None:
+            return err_resp
         if not session_id or not self.session_store.delete_session(session_id):
             return Response("Session not found", status_code=404)
         return Response(status_code=204)
