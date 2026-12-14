@@ -1,8 +1,2 @@
-9ac72d6d84431c11691edc9784aa48019e5f110683dad7097fee1914180b1ed8  kanban/api/v1/schemas/public_share.py
-422ecebe9285efb818ad8d5dff40b08cdbe2a251d10d21256dc2657a67d35d0c  kanban/services/public_share_service.py
-24d4fdb7ea3e88b3d2ad54e8b38f1a53af2fd402990cde0b10b7fcf5e5520ec5  kanban/tests/api/test_sec_pubshr_006.py
-ea095b87d32bf5383aa832adfc01349596eb34f6bb6d9640fd212e54b12330b8  docs/qa/KAN-814/unit-test-results.txt
-06b1d2d169dfcfc7bbe0a8f4c2708683561c63494d275e4a59387a98f88d45f9  docs/qa/KAN-814/build-check.txt
-9b83f3649a783ebc586217406122d4d0bd1eb4c46d691fc300cc3bb77e2ea8ee  docs/qa/KAN-814/contract-sample.json
-5a94805c933e47c546d63e297649b016fa6008631e11ce778a750da148f5a4ad  docs/qa/KAN-814/message-to-reality-checker.md
-3d9910319d3a89fc6f1a3b26a1741e5a5b4f2cec9191f9c9745cd3ffa95715b3  docs/qa/KAN-814/git-diff.patch
+09d23bfcf9a645da789227ebe8007e8eecaf0a6a51f35d40a015ba6fc313fc59  docs/qa/KAN-814/api-specialist-review.md
+96321f41c6581b6cd47725e868b0ad83ff31a92700045d0d584eaeb07c26e441  docs/qa/KAN-814/ui-specialist-review.md
