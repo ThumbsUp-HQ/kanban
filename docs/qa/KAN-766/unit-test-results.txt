@@ -1,0 +1,91 @@
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan766-a826ee94/kanban/web
+      Coverage enabled with v8
+
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/views/__tests__/CsvImportExportModal.test.tsx (18 tests) 722ms
+Not implemented: navigation to another Document
+stderr | src/features/reports/__tests__/ReportExportModal.test.tsx > ReportExportModal > renders live preview and handles preview/export/load errors
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/reports/__tests__/ReportExportModal.test.tsx > ReportExportModal > renders live preview and handles preview/export/load errors
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/reports/__tests__/ReportExportModal.test.tsx > ReportExportModal > renders live preview and handles preview/export/load errors
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/reports/__tests__/ReportExportModal.test.tsx > ReportExportModal > renders live preview and handles preview/export/load errors
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/reports/__tests__/ReportExportModal.test.tsx > ReportExportModal > renders live preview and handles preview/export/load errors
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/workflows/__tests__/GitRepoBindingsSection.test.tsx (19 tests) 1557ms
+   ✓ GitRepoBindingsSection (19)
+     ✓ opens modal, validates slug and URL, and submits successfully 417ms
+ ✓ src/features/reports/__tests__/ReportExportModal.test.tsx (25 tests) 1239ms
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/admin-auth/__tests__/SEC_WEBUI_003.test.tsx (12 tests) 4028ms
+   ✓ SEC-WEBUI-003: Cross-Browser Secret Masking, Suppression, Length & Volatile Wiping (CWE-549) (12)
+     ✓ Category 1: Authorized Happy-Path Non-Regression (2)
+       ✓ submits OIDC client secret and LDAP bind password cleanly in AuthCardEditorDrawer 1198ms
+       ✓ submits Git PAT, 12+ char encrypted CSV export/import, and 12+ char Report export 308ms
+     ✓ Category 2: Exploit / Bypass Closure (Firefox Masking, Suppression, Wiping, 12-Char Min) (7)
+       ✓ masks OIDC client secret & LDAP bind password with bullets on Firefox and never exposes cleartext in DOM 788ms
+       ✓ unconditionally wipes AuthCardEditorDrawer secret across Cancel, Close, Escape, Backdrop, isOpen=false, and Unmount 1098ms
+ ✓ src/features/admin-auth/AuthCardEditorDrawer.test.tsx (72 tests) 20132ms
+   ✓ AuthCardEditorDrawer (KB-P3-36) (72)
+     ✓ renders write-only secret field empty on edit, omits secret_input unless replace checked (Mandatory Test Case 2) 875ms
+     ✓ rejects OIDC with http:// URL and invalid slug before network call (Mandatory Test Case 3) 513ms
+     ✓ forces StartTLS = true when LDAP server_url starts with ldap:// and rejects 63-hex SPKI pin 1314ms
+     ✓ supports OAuth2 provider configuration with issuer_url 587ms
+     ✓ validates required LDAP fields: empty serverUrl, wrong protocol, missing DNs 656ms
+     ✓ displays form error when onSave throws an error 525ms
+     ✓ edits an LDAP card with CA PEM, user filter, and replaces bind DN password 473ms
+     ✓ updates metadata fields: icon preset, button subtext, auto-provision, domains, and scopes 897ms
+     ✓ validates maximum lengths for display name and button subtext 372ms
+     ✓ validates empty slug on create and allows typing secret on create 598ms
+     ✓ handles non-Error rejection and toggles StartTLS on ldaps:// 915ms
+     ✓ creates an LDAP card with ldap:// scheme forcing start_tls true 783ms
+     ✓ handles empty public_config gracefully when loading OIDC and LDAP cards 389ms
+     ✓ Google OAuth JSON Importer (KB-AUTH-JSON / KANBA-185) (22)
+       ✓ copies expected callback URL on mismatch warning 314ms
+       ✓ creates LDAP card with ldap:// scheme, startTls, and restricted groups 1195ms
+       ✓ covers access policy defaults from allowlists and default handshake functions 312ms
+     ✓ Progressive Disclosure & AdvancedSection (KAN-319) (17)
+       ✓ applies 1-click provider presets correctly (Google, GitHub, Active Directory, OpenLDAP, Custom OAuth) 876ms
+       ✓ allows editing AdvancedSection allowlists, attributes, and file upload trigger 411ms
+       ✓ surfaces validation errors on AdvancedSection hasErrors prop when slug or subtext or SPKI is invalid 403ms
+       ✓ covers payload construction and error handling branches 453ms
+       ✓ validates CA PEM header requires -----BEGIN CERTIFICATE----- (KAN-407) 354ms
+
+ Test Files  5 passed (5)
+      Tests  146 passed (146)
+   Start at  19:55:56
+   Duration  22.34s (tests 76%, environment 15%, import 6%, transform 2%, worker 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   99.39 |    95.98 |   99.06 |   99.35 |                   
+ ...nents/security |     100 |      100 |     100 |     100 |                   
+  maskedSecret.ts  |     100 |      100 |     100 |     100 |                   
+ ...res/admin-auth |   99.22 |    95.65 |   98.14 |   99.14 |                   
+  ...torDrawer.tsx |   99.22 |    95.65 |   98.14 |   99.14 | 658,722,1302-1303 
+ features/reports  |    99.2 |    96.73 |     100 |   99.15 |                   
+  ...portModal.tsx |    99.2 |    96.73 |     100 |   99.15 | 103               
+ features/views    |   99.41 |    96.55 |     100 |    99.4 |                   
+  ...portModal.tsx |   99.41 |    96.55 |     100 |    99.4 | 342               
+ ...ures/workflows |     100 |    95.09 |     100 |     100 |                   
+  ...gsSection.tsx |     100 |    95.09 |     100 |     100 | 88,98,197,285     
+-------------------|---------|----------|---------|---------|-------------------

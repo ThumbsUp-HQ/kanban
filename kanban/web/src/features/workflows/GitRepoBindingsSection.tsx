@@ -1,10 +1,19 @@
 // Copyright 2026 Kanban Platform Contributors
 // Apache-2.0 License. See LICENSE for details.
 
-import React, { useState, type JSX } from 'react';
+import React, { useCallback, useEffect, useState, type JSX } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAal2StepUpCancelled } from '../../api/client';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+import {
+  getMaskedSecretDisplayValue,
+  resolveNextSecretValue,
+  supportsWebkitTextSecurity,
+} from '../../components/security/maskedSecret';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import './workflows.css';
 import {
   fetchRepoBindings,
@@ -48,6 +57,7 @@ export function GitRepoBindingsSection({
   const [urlValidation, setUrlValidation] = useState<{ valid: boolean; error?: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isWebkitMasked = supportsWebkitTextSecurity();
 
   const bindingsQuery = useQuery({
     queryKey: ['project-repo-bindings', projectKey],
@@ -57,7 +67,7 @@ export function GitRepoBindingsSection({
   const bindings = bindingsQuery.data ?? [];
   const isLoading = bindingsQuery.isLoading;
 
-  const resetForm = () => {
+  const resetForm = useCallback(() => {
     setSlug('');
     setRemoteUrl('');
     setDefaultRef('main');
@@ -67,19 +77,46 @@ export function GitRepoBindingsSection({
     setUrlValidation(null);
     setFormError(null);
     setIsSubmitting(false);
-  };
+  }, []);
 
   const handleOpenModal = () => {
     resetForm();
     setIsModalOpen(true);
   };
 
-  const handleCloseModal = () => {
+  const handleCloseModal = useCallback(() => {
     if (!isSubmitting) {
       setIsModalOpen(false);
       resetForm();
     }
-  };
+  }, [isSubmitting, resetForm]);
+
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent): void => {
+      if (isTopLevelOverlayOpen()) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleCloseModal();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isModalOpen, handleCloseModal]);
+
+  useEffect(() => {
+    return () => {
+      setPatToken('');
+    };
+  }, []);
+
+  const backdropDismissProps = useBackdropDismiss(handleCloseModal, {
+    enabled: isModalOpen,
+    shouldDismiss: () => !isSubmitting && !isTopLevelOverlayOpen(),
+  });
 
   const handleUrlChange = (value: string) => {
     setRemoteUrl(value);
@@ -320,12 +357,13 @@ export function GitRepoBindingsSection({
 
       {/* Bind Git Repository Modal */}
       {isModalOpen && (
-        <div className="workflow-modal-backdrop" role="presentation">
+        <div className="workflow-modal-backdrop" role="presentation" {...backdropDismissProps}>
           <div
             className="workflow-dialog"
             role="dialog"
             aria-modal="true"
             aria-labelledby="bind-repo-title"
+            onClick={(e) => { e.stopPropagation(); }}
           >
             <div className="workflow-dialog-header">
               <h2 id="bind-repo-title" className="workflow-dialog-title">
@@ -333,7 +371,12 @@ export function GitRepoBindingsSection({
               </h2>
             </div>
 
-            <form onSubmit={(e) => { void handleCreateSubmit(e); }} className="workflow-dialog-form">
+            <form
+              onSubmit={(e) => { void handleCreateSubmit(e); }}
+              className="workflow-dialog-form"
+              autoComplete="off"
+              data-form-type="other"
+            >
               <div className="workflow-dialog-body">
                 {formError && (
                   <div className="workflow-alert workflow-alert-danger" role="alert">
@@ -462,7 +505,12 @@ export function GitRepoBindingsSection({
                     id="repo-cred-select"
                     className="workflow-form-control"
                     value={credential}
-                    onChange={(e) => { setCredential(e.target.value); }}
+                    onChange={(e) => {
+                      setCredential(e.target.value);
+                      if (e.target.value !== 'workspace-pat') {
+                        setPatToken('');
+                      }
+                    }}
                   >
                     <option value="">None (Public Repository)</option>
                     <option value="workspace-pat">Workspace Personal Access Token (PAT)</option>
@@ -481,9 +529,25 @@ export function GitRepoBindingsSection({
                       className="workflow-form-control kb-masked-api-key"
                       data-testid="repo-pat-input"
                       placeholder="ghp_... or glpat-..."
-                      value={patToken}
-                      onChange={(e) => { setPatToken(e.target.value); }}
+                      value={getMaskedSecretDisplayValue(patToken, false, isWebkitMasked)}
+                      onChange={(e) => {
+                        setPatToken(
+                          resolveNextSecretValue(
+                            patToken,
+                            e.target.value,
+                            e.target.selectionStart,
+                            false,
+                            isWebkitMasked,
+                          ),
+                        );
+                      }}
+                      onCopy={(e) => { e.preventDefault(); }}
+                      onCut={(e) => { e.preventDefault(); }}
                       autoComplete="off"
+                      spellCheck={false}
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      inputMode="text"
                       data-1p-ignore="true"
                       data-lpignore="true"
                       data-bwignore="true"

@@ -1,0 +1,1905 @@
+diff --git a/kanban/web/src/components/security/maskedSecret.ts b/kanban/web/src/components/security/maskedSecret.ts
+new file mode 100644
+index 00000000..cb1ec606
+--- /dev/null
++++ b/kanban/web/src/components/security/maskedSecret.ts
+@@ -0,0 +1,112 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++/**
++ * Shared cross-browser secret masking & password-manager suppression helpers (SEC-WEBUI-003).
++ *
++ * Ensures write-only secrets rendered inside `type="text"` inputs (to avoid browser password-save
++ * prompts on admin API keys, OAuth client secrets, LDAP bind passwords, and Git PATs) never leak
++ * cleartext on browsers without `-webkit-text-security` support (e.g. Firefox / Gecko).
++ */
++
++export const SECRET_MASK_BULLET = '\u2022';
++
++/**
++ * Returns true when the current environment supports CSS `-webkit-text-security: disc`.
++ * Falls back to false on Firefox / Gecko so callers substitute bullet characters (`•`).
++ */
++export function supportsWebkitTextSecurity(): boolean {
++  if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function') {
++    return CSS.supports('-webkit-text-security', 'disc');
++  }
++  if (typeof navigator !== 'undefined' && /\bfirefox\b/i.test(navigator.userAgent)) {
++    return false;
++  }
++  return true;
++}
++
++/**
++ * Reconstructs the real secret value when editing a bullet-masked input in non-WebKit browsers.
++ */
++export function computeNextMaskedSecret(
++  prevSecret: string,
++  nextDisplay: string,
++  cursorPos?: number | null,
++): string {
++  if (!nextDisplay) {
++    return '';
++  }
++  if (!prevSecret) {
++    return nextDisplay;
++  }
++  const oldMask = SECRET_MASK_BULLET.repeat(prevSecret.length);
++  if (nextDisplay === oldMask) {
++    return prevSecret;
++  }
++
++  const isAllBullets = Array.from(nextDisplay).every((ch) => ch === SECRET_MASK_BULLET);
++  if (isAllBullets && nextDisplay.length < oldMask.length) {
++    const deletedCount = oldMask.length - nextDisplay.length;
++    if (
++      cursorPos !== undefined &&
++      cursorPos !== null &&
++      cursorPos >= 0 &&
++      cursorPos <= prevSecret.length
++    ) {
++      return prevSecret.slice(0, cursorPos) + prevSecret.slice(cursorPos + deletedCount);
++    }
++    return prevSecret.slice(0, prevSecret.length - deletedCount);
++  }
++
++  let prefixLen = 0;
++  while (
++    prefixLen < oldMask.length &&
++    prefixLen < nextDisplay.length &&
++    oldMask[prefixLen] === nextDisplay[prefixLen]
++  ) {
++    prefixLen++;
++  }
++
++  let suffixLen = 0;
++  while (
++    suffixLen < oldMask.length - prefixLen &&
++    suffixLen < nextDisplay.length - prefixLen &&
++    oldMask[oldMask.length - 1 - suffixLen] === nextDisplay[nextDisplay.length - 1 - suffixLen]
++  ) {
++    suffixLen++;
++  }
++
++  const inserted = nextDisplay.slice(prefixLen, nextDisplay.length - suffixLen);
++  const delEnd = prevSecret.length - suffixLen;
++  return prevSecret.slice(0, prefixLen) + inserted + prevSecret.slice(delEnd);
++}
++
++/**
++ * Returns the DOM input value to render for a masked secret field.
++ */
++export function getMaskedSecretDisplayValue(
++  secret: string,
++  isRevealed = false,
++  webkitSupported: boolean = supportsWebkitTextSecurity(),
++): string {
++  if (!webkitSupported && !isRevealed) {
++    return SECRET_MASK_BULLET.repeat(secret.length);
++  }
++  return secret;
++}
++
++/**
++ * Resolves the next underlying secret value from an input change event.
++ */
++export function resolveNextSecretValue(
++  prevSecret: string,
++  nextDisplay: string,
++  cursorPos?: number | null,
++  isRevealed = false,
++  webkitSupported: boolean = supportsWebkitTextSecurity(),
++): string {
++  if (!webkitSupported && !isRevealed) {
++    return computeNextMaskedSecret(prevSecret, nextDisplay, cursorPos);
++  }
++  return nextDisplay;
++}
+diff --git a/kanban/web/src/features/admin-auth/AuthCardEditorDrawer.tsx b/kanban/web/src/features/admin-auth/AuthCardEditorDrawer.tsx
+index 5dbba9e8..c04a5d02 100644
+--- a/kanban/web/src/features/admin-auth/AuthCardEditorDrawer.tsx
++++ b/kanban/web/src/features/admin-auth/AuthCardEditorDrawer.tsx
+@@ -1,4 +1,9 @@
+-import React, { useState, useRef, type JSX } from 'react';
++import React, { useCallback, useEffect, useState, useRef, type JSX } from 'react';
++import {
++  getMaskedSecretDisplayValue,
++  resolveNextSecretValue,
++  supportsWebkitTextSecurity,
++} from '../../components/security/maskedSecret';
+ import { EmojiHint } from '../../components/emoji/EmojiHint';
+ import { AdvancedSection } from '../../ui/AdvancedSection';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
+@@ -163,6 +168,8 @@ export function AuthCardEditorDrawer({
+   const [secretInput, setSecretInput] = useState('');
+   const [replaceSecret, setReplaceSecret] = useState(() => !card);
+   const [copiedCallback, setCopiedCallback] = useState(false);
++  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
++  const isWebkitMasked = supportsWebkitTextSecurity();
+ 
+   // Submission & Validation errors
+   const [isSubmitting, setIsSubmitting] = useState(false);
+@@ -227,10 +234,45 @@ export function AuthCardEditorDrawer({
+ 
+     setSecretInput('');
+     setReplaceSecret(!card);
++    setGoogleJsonPasteText('');
++    setGoogleJsonError(null);
+     setFormError(null);
+     setFieldErrors({});
+   }
+ 
++  // SEC-WEBUI-003: Unconditionally wipe volatile secret state whenever drawer closes or reopens
++  if (isOpen !== prevIsOpen) {
++    setPrevIsOpen(isOpen);
++    if (!isOpen) {
++      setSecretInput('');
++      setReplaceSecret(!card);
++      setGoogleJsonPasteText('');
++      setGoogleJsonError(null);
++    }
++  }
++
++  const wipeVolatileSecrets = useCallback(() => {
++    setSecretInput('');
++    setReplaceSecret(!card);
++    setGoogleJsonPasteText('');
++    setGoogleJsonError(null);
++    if (fileInputRef.current) {
++      fileInputRef.current.value = '';
++    }
++  }, [card]);
++
++  useEffect(() => {
++    return () => {
++      setSecretInput('');
++      setGoogleJsonPasteText('');
++    };
++  }, []);
++
++  const handleClose = useCallback(() => {
++    wipeVolatileSecrets();
++    onClose();
++  }, [wipeVolatileSecrets, onClose]);
++
+   const isDirty = React.useMemo(() => {
+     if (!isOpen) return false;
+     if (!card) {
+@@ -294,10 +336,10 @@ export function AuthCardEditorDrawer({
+   // Accessibility: unified focus trap, initial primary input focus, & layered Escape (KAN-560)
+   useFocusTrap(isOpen, drawerRef, {
+     autoFocus: true,
+-    onEscape: onClose,
++    onEscape: handleClose,
+   });
+ 
+-  const backdropDismissProps = useBackdropDismiss(onClose, {
++  const backdropDismissProps = useBackdropDismiss(handleClose, {
+     enabled: isOpen,
+     shouldDismiss: () => !isSubmitting && !isTopLevelOverlayOpen(),
+   });
+@@ -673,7 +715,7 @@ export function AuthCardEditorDrawer({
+         await onSave(payload, false);
+       }
+ 
+-      setSecretInput('');
++      wipeVolatileSecrets();
+       onClose();
+     } catch (err: unknown) {
+       if (isAal2StepUpCancelled(err)) {
+@@ -755,7 +797,7 @@ export function AuthCardEditorDrawer({
+             <button
+               type="button"
+               className="auth-btn-secondary"
+-              onClick={onClose}
++              onClick={handleClose}
+               aria-label="Close drawer"
+             >
+               ×
+@@ -823,7 +865,12 @@ export function AuthCardEditorDrawer({
+           </div>
+         ) : null}
+ 
+-        <form onSubmit={(e) => { void handleSubmit(e); }} noValidate>
++        <form
++          onSubmit={(e) => { void handleSubmit(e); }}
++          noValidate
++          autoComplete="off"
++          data-form-type="other"
++        >
+           {card?.provider_kind === 'LOCAL_ADMIN' ? (
+             <div>
+               <div className="auth-editor-section-title">Local Administrator Security Policy</div>
+@@ -1100,14 +1147,28 @@ export function AuthCardEditorDrawer({
+                       type="text"
+                       className="auth-editor-input kb-masked-api-key"
+                       autoComplete="off"
++                      spellCheck={false}
++                      autoCorrect="off"
++                      autoCapitalize="off"
++                      inputMode="text"
+                       data-1p-ignore="true"
+                       data-lpignore="true"
+                       data-bwignore="true"
+                       data-form-type="other"
+-                      value={secretInput}
++                      value={getMaskedSecretDisplayValue(secretInput, false, isWebkitMasked)}
+                       onChange={(e) => {
+-                        setSecretInput(e.target.value);
++                        setSecretInput(
++                          resolveNextSecretValue(
++                            secretInput,
++                            e.target.value,
++                            e.target.selectionStart,
++                            false,
++                            isWebkitMasked,
++                          ),
++                        );
+                       }}
++                      onCopy={(e) => { e.preventDefault(); }}
++                      onCut={(e) => { e.preventDefault(); }}
+                       disabled={isSubmitting || (isEdit && !replaceSecret)}
+                       placeholder={secretPlaceholder}
+                     />
+@@ -1218,14 +1279,28 @@ export function AuthCardEditorDrawer({
+                       type="text"
+                       className="auth-editor-input kb-masked-api-key"
+                       autoComplete="off"
++                      spellCheck={false}
++                      autoCorrect="off"
++                      autoCapitalize="off"
++                      inputMode="text"
+                       data-1p-ignore="true"
+                       data-lpignore="true"
+                       data-bwignore="true"
+                       data-form-type="other"
+-                      value={secretInput}
++                      value={getMaskedSecretDisplayValue(secretInput, false, isWebkitMasked)}
+                       onChange={(e) => {
+-                        setSecretInput(e.target.value);
++                        setSecretInput(
++                          resolveNextSecretValue(
++                            secretInput,
++                            e.target.value,
++                            e.target.selectionStart,
++                            false,
++                            isWebkitMasked,
++                          ),
++                        );
+                       }}
++                      onCopy={(e) => { e.preventDefault(); }}
++                      onCut={(e) => { e.preventDefault(); }}
+                       disabled={isSubmitting || (isEdit && !replaceSecret)}
+                       placeholder={secretPlaceholder}
+                     />
+@@ -2013,7 +2088,7 @@ export function AuthCardEditorDrawer({
+               <button
+                 type="button"
+                 className="auth-btn-secondary"
+-                onClick={onClose}
++                onClick={handleClose}
+                 disabled={isSubmitting}
+               >
+                 Cancel
+diff --git a/kanban/web/src/features/admin-auth/__tests__/SEC_WEBUI_003.test.tsx b/kanban/web/src/features/admin-auth/__tests__/SEC_WEBUI_003.test.tsx
+new file mode 100644
+index 00000000..027a2acd
+--- /dev/null
++++ b/kanban/web/src/features/admin-auth/__tests__/SEC_WEBUI_003.test.tsx
+@@ -0,0 +1,1066 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import React from 'react';
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++import { render, screen, fireEvent, waitFor } from '@testing-library/react';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import { AuthCardEditorDrawer } from '../AuthCardEditorDrawer';
++import { GitRepoBindingsSection } from '../../workflows/GitRepoBindingsSection';
++import * as workflowsApi from '../../workflows/api';
++import { ReportExportModal } from '../../reports/ReportExportModal';
++import * as reportsApi from '../../reports/reportsApi';
++import { CsvImportExportModal } from '../../views/CsvImportExportModal';
++import * as clientModule from '../../../api/client';
++import {
++  SECRET_MASK_BULLET,
++  computeNextMaskedSecret,
++  getMaskedSecretDisplayValue,
++  resolveNextSecretValue,
++  supportsWebkitTextSecurity,
++} from '../../../components/security/maskedSecret';
++
++const MOCK_TEMPLATES: reportsApi.ReportTemplate[] = [
++  {
++    id: '11111111-1111-1111-1111-111111111111',
++    workspace_id: 'ws-sec-003',
++    slug: 'security-assessment-report',
++    name: 'Security Assessment Report',
++    description: 'Security audit report',
++    is_builtin: true,
++    template_markdown: '# Security Assessment Report',
++    parameters_schema_json: [],
++    csv_columns_json: [],
++    allowed_formats: ['PDF', 'XLSX', 'CSV', 'DOCX', 'ODT', 'HTML', 'MD'],
++    created_at: '2026-11-22T00:00:00Z',
++    updated_at: '2026-11-22T00:00:00Z',
++  },
++];
++
++async function withFirefoxCssMock(fn: () => Promise<void> | void): Promise<void> {
++  const origCSS = globalThis.CSS;
++  globalThis.CSS = {
++    supports: vi.fn().mockImplementation((prop: string, val: string) => {
++      if (prop === '-webkit-text-security' && val === 'disc') {
++        return false;
++      }
++      return false;
++    }),
++  } as unknown as typeof CSS;
++
++  try {
++    await fn();
++  } finally {
++    globalThis.CSS = origCSS;
++  }
++}
++
++async function withChromiumCssMock(fn: () => Promise<void> | void): Promise<void> {
++  const origCSS = globalThis.CSS;
++  globalThis.CSS = {
++    supports: vi.fn().mockImplementation((prop: string, val: string) => {
++      return prop === '-webkit-text-security' && val === 'disc';
++    }),
++  } as unknown as typeof CSS;
++
++  try {
++    await fn();
++  } finally {
++    globalThis.CSS = origCSS;
++  }
++}
++
++function renderGitSection(
++  queryClient: QueryClient,
++): ReturnType<typeof render> {
++  return render(
++    <QueryClientProvider client={queryClient}>
++      <GitRepoBindingsSection projectKey="SEC" isUserAdmin={true} />
++    </QueryClientProvider>,
++  );
++}
++
++describe('SEC-WEBUI-003: Cross-Browser Secret Masking, Suppression, Length & Volatile Wiping (CWE-549)', () => {
++  beforeEach(() => {
++    vi.restoreAllMocks();
++    window.URL.createObjectURL = vi.fn().mockReturnValue('blob:http://localhost/sec-003');
++    window.URL.revokeObjectURL = vi.fn();
++  });
++
++  afterEach(() => {
++    vi.restoreAllMocks();
++  });
++
++  // =========================================================================
++  // 1. Authorized Happy-Path Non-Regression
++  // =========================================================================
++  describe('Category 1: Authorized Happy-Path Non-Regression', () => {
++    it('submits OIDC client secret and LDAP bind password cleanly in AuthCardEditorDrawer', async () => {
++      await withChromiumCssMock(async () => {
++        const onSave = vi.fn().mockResolvedValue(undefined);
++        const onClose = vi.fn();
++
++        const { rerender } = render(
++          <AuthCardEditorDrawer
++            isOpen={true}
++            card={null}
++            onClose={onClose}
++            onSave={onSave}
++          />,
++        );
++
++        fireEvent.change(screen.getByLabelText(/Slug Identifier/i, { selector: 'input' }), {
++          target: { value: 'sec-oidc' },
++        });
++        fireEvent.change(screen.getByLabelText(/Display Name/i, { selector: 'input' }), {
++          target: { value: 'Sec OIDC' },
++        });
++        fireEvent.change(screen.getByLabelText(/Issuer URL/i, { selector: 'input' }), {
++          target: { value: 'https://sso.example.com' },
++        });
++        fireEvent.change(screen.getByLabelText(/Client ID/i, { selector: 'input' }), {
++          target: { value: 'oidc-client-1' },
++        });
++        fireEvent.change(screen.getByLabelText(/Client Secret/i, { selector: 'input' }), {
++          target: { value: 'oidc-super-secret-xyz' },
++        });
++
++        fireEvent.click(screen.getByTestId('drawer-save-btn'));
++
++        await waitFor(() => {
++          expect(onSave).toHaveBeenCalledWith(
++            expect.objectContaining({
++              slug: 'sec-oidc',
++              secret: 'oidc-super-secret-xyz',
++            }),
++            false,
++          );
++          expect(onClose).toHaveBeenCalled();
++        });
++
++        onSave.mockClear();
++        onClose.mockClear();
++        rerender(
++          <AuthCardEditorDrawer
++            isOpen={true}
++            card={null}
++            onClose={onClose}
++            onSave={onSave}
++          />,
++        );
++
++        fireEvent.click(screen.getByTestId('preset-openldap'));
++        fireEvent.change(screen.getByLabelText(/^Bind DN(?!\s*Password)/i, { selector: 'input' }), {
++          target: { value: 'cn=svc,dc=example,dc=com' },
++        });
++        fireEvent.change(screen.getByLabelText(/Base DN/i, { selector: 'input' }), {
++          target: { value: 'dc=example,dc=com' },
++        });
++        fireEvent.change(screen.getByLabelText(/Bind DN Password/i, { selector: 'input' }), {
++          target: { value: 'ldap-bind-secret-999' },
++        });
++
++        fireEvent.click(screen.getByTestId('drawer-save-btn'));
++
++        await waitFor(() => {
++          expect(onSave).toHaveBeenCalledWith(
++            expect.objectContaining({
++              provider_kind: 'LDAP',
++              secret: 'ldap-bind-secret-999',
++            }),
++            false,
++          );
++        });
++      });
++    });
++
++    it('submits Git PAT, 12+ char encrypted CSV export/import, and 12+ char Report export', async () => {
++      vi.spyOn(workflowsApi, 'fetchRepoBindings').mockResolvedValue([]);
++      const createRepoSpy = vi.spyOn(workflowsApi, 'createRepoBinding').mockResolvedValue({
++        id: 'repo-new',
++        slug: 'sec-mirror',
++        remote_url: 'https://github.com/org/sec.git',
++        default_ref: 'main',
++        access_mode: 'ro_vfs_mount',
++      });
++
++      const queryClient = new QueryClient({
++        defaultOptions: { queries: { retry: false } },
++      });
++      renderGitSection(queryClient);
++
++      fireEvent.click(await screen.findByText('+ Bind Git Repository'));
++      fireEvent.change(screen.getByLabelText(/Repository Identifier \/ Slug/i), {
++        target: { value: 'sec-mirror' },
++      });
++      fireEvent.change(screen.getByLabelText(/Remote Git URL/i), {
++        target: { value: 'https://github.com/org/sec.git' },
++      });
++      fireEvent.change(screen.getByLabelText(/Authentication Credential/i), {
++        target: { value: 'workspace-pat' },
++      });
++      fireEvent.change(screen.getByTestId('repo-pat-input'), {
++        target: { value: 'ghp_HappyPathToken12345' },
++      });
++      fireEvent.click(screen.getByText('Bind Repository'));
++
++      await waitFor(() => {
++        expect(createRepoSpy).toHaveBeenCalledWith(
++          'SEC',
++          expect.objectContaining({
++            slug: 'sec-mirror',
++            credential: 'ghp_HappyPathToken12345',
++          }),
++        );
++      });
++
++      // CSV export & import
++      vi.spyOn(clientModule, 'getCsrfToken').mockReturnValue('csrf-sec-003');
++      const fetchMock = vi.fn().mockResolvedValue({
++        ok: true,
++        blob: () => Promise.resolve(new Blob(['zipbytes'])),
++        json: () =>
++          Promise.resolve({
++            total_rows: 1,
++            creates_count: 1,
++            updates_count: 0,
++            error_count: 0,
++            items: [],
++            errors: [],
++          }),
++      });
++      vi.stubGlobal('fetch', fetchMock);
++
++      const csvOnClose = vi.fn();
++      const { unmount: unmountCsv } = render(
++        <CsvImportExportModal
++          isOpen={true}
++          onClose={csvOnClose}
++          projectKey="SEC"
++          initialExportFormat="zip_csv"
++        />,
++      );
++
++      fireEvent.change(screen.getByTestId('export-zip-password-input'), {
++        target: { value: 'ValidTwelve12' },
++      });
++      fireEvent.click(screen.getByTestId('export-submit-btn'));
++
++      await waitFor(() => {
++        expect(fetchMock).toHaveBeenCalledWith(
++          '/api/v1/projects/SEC/issues/export',
++          expect.objectContaining({
++            method: 'POST',
++            body: expect.stringContaining('"zip_password":"ValidTwelve12"') as unknown,
++          }),
++        );
++      });
++
++      fireEvent.click(screen.getByTestId('csv-modal-tab-import'));
++      const zipFile = new File(['PK\x03\x04'], 'sec.zip', { type: 'application/zip' });
++      fireEvent.change(screen.getByTestId('import-file-input'), {
++        target: { files: [zipFile] },
++      });
++      fireEvent.change(screen.getByTestId('import-zip-password-input'), {
++        target: { value: 'ValidTwelve12' },
++      });
++      fireEvent.click(screen.getByTestId('import-preview-btn'));
++      await waitFor(() => {
++        expect(screen.getByTestId('import-preview-table')).toBeDefined();
++      });
++      fireEvent.click(screen.getByTestId('import-confirm-btn'));
++      await waitFor(() => {
++        expect(screen.getByTestId('import-success-banner')).toBeDefined();
++      });
++      unmountCsv();
++
++      // Report export
++      vi.spyOn(reportsApi, 'fetchReportTemplates').mockResolvedValue(MOCK_TEMPLATES);
++      const genSpy = vi.spyOn(reportsApi, 'generateReport').mockResolvedValue({
++        blob: new Blob(['zip'], { type: 'application/zip' }),
++        filename: 'report.zip',
++      });
++
++      render(
++        <ReportExportModal
++          isOpen={true}
++          onClose={vi.fn()}
++          projectKey="SEC"
++          workspaceSlug="ws-sec-003"
++        />,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByTestId('reports-zip-toggle')).toBeDefined();
++      });
++      fireEvent.click(screen.getByTestId('reports-zip-toggle'));
++      fireEvent.change(screen.getByTestId('reports-zip-password-input'), {
++        target: { value: 'ReportPass12!' },
++      });
++      fireEvent.click(screen.getByTestId('reports-export-submit-btn'));
++
++      await waitFor(() => {
++        expect(genSpy).toHaveBeenCalledWith(
++          { projectRef: 'SEC', workspaceRef: 'ws-sec-003' },
++          expect.objectContaining({ zip_password: 'ReportPass12!' }),
++        );
++      });
++    });
++  });
++
++  // =========================================================================
++  // 2. Exploit / Bypass Closure (SEC-WEBUI-003 Negative Security Invariant)
++  // =========================================================================
++  describe('Category 2: Exploit / Bypass Closure (Firefox Masking, Suppression, Wiping, 12-Char Min)', () => {
++    it('masks OIDC client secret & LDAP bind password with bullets on Firefox and never exposes cleartext in DOM', async () => {
++      await withFirefoxCssMock(async () => {
++        const onSave = vi.fn().mockResolvedValue(undefined);
++        const { container, rerender } = render(
++          <AuthCardEditorDrawer
++            isOpen={true}
++            card={null}
++            onClose={vi.fn()}
++            onSave={onSave}
++          />,
++        );
++
++        const oidcSecretInput = container.querySelector<HTMLInputElement>('#card-secret');
++        expect(oidcSecretInput).not.toBeNull();
++        expect(oidcSecretInput?.getAttribute('data-1p-ignore')).toBe('true');
++        expect(oidcSecretInput?.getAttribute('data-lpignore')).toBe('true');
++        expect(oidcSecretInput?.getAttribute('data-bwignore')).toBe('true');
++        expect(oidcSecretInput?.getAttribute('data-form-type')).toBe('other');
++        expect(oidcSecretInput?.getAttribute('spellcheck')).toBe('false');
++        expect(oidcSecretInput?.getAttribute('autocorrect')).toBe('off');
++        expect(oidcSecretInput?.getAttribute('autocapitalize')).toBe('off');
++
++        fireEvent.change(screen.getByLabelText(/Slug Identifier/i, { selector: 'input' }), {
++          target: { value: 'ff-oidc' },
++        });
++        fireEvent.change(screen.getByLabelText(/Display Name/i, { selector: 'input' }), {
++          target: { value: 'FF OIDC' },
++        });
++        fireEvent.change(screen.getByLabelText(/Issuer URL/i, { selector: 'input' }), {
++          target: { value: 'https://sso.firefox.test' },
++        });
++        fireEvent.change(screen.getByLabelText(/Client ID/i, { selector: 'input' }), {
++          target: { value: 'ff-client' },
++        });
++
++        // Type secret -> incremental typing over bullet mask
++        const rawOidcSecret = 'ff-secret-abc123';
++        const oidcSecretEl = screen.getByLabelText<HTMLInputElement>(/Client Secret/i, {
++          selector: 'input',
++        });
++        fireEvent.change(oidcSecretEl, {
++          target: { value: 'ff-secret-abc' },
++        });
++        expect(oidcSecretEl.value).toBe(SECRET_MASK_BULLET.repeat(13));
++        expect(oidcSecretEl.value).not.toContain('ff-secret');
++
++        fireEvent.change(oidcSecretEl, {
++          target: { value: `${SECRET_MASK_BULLET.repeat(13)}123`, selectionStart: 16 },
++        });
++        expect(oidcSecretInput?.value).toBe(SECRET_MASK_BULLET.repeat(rawOidcSecret.length));
++
++        // Copy / cut blocked
++        const copyEv = new Event('copy', { bubbles: true, cancelable: true });
++        oidcSecretInput?.dispatchEvent(copyEv);
++        expect(copyEv.defaultPrevented).toBe(true);
++
++        const cutEv = new Event('cut', { bubbles: true, cancelable: true });
++        oidcSecretInput?.dispatchEvent(cutEv);
++        expect(cutEv.defaultPrevented).toBe(true);
++
++        fireEvent.click(screen.getByTestId('drawer-save-btn'));
++        await waitFor(() => {
++          expect(onSave).toHaveBeenCalledWith(
++            expect.objectContaining({
++              secret: rawOidcSecret,
++            }),
++            false,
++          );
++        });
++
++        // LDAP Bind DN password in Firefox mode
++        onSave.mockClear();
++        rerender(
++          <AuthCardEditorDrawer
++            isOpen={true}
++            card={null}
++            onClose={vi.fn()}
++            onSave={onSave}
++          />,
++        );
++        fireEvent.click(screen.getByTestId('preset-openldap'));
++        const ldapSecretInput = container.querySelector<HTMLInputElement>('#card-secret');
++        expect(ldapSecretInput?.getAttribute('data-1p-ignore')).toBe('true');
++        expect(ldapSecretInput?.getAttribute('data-lpignore')).toBe('true');
++        expect(ldapSecretInput?.getAttribute('data-bwignore')).toBe('true');
++
++        fireEvent.change(screen.getByLabelText(/^Bind DN(?!\s*Password)/i, { selector: 'input' }), {
++          target: { value: 'cn=bind,dc=test' },
++        });
++        fireEvent.change(screen.getByLabelText(/Base DN/i, { selector: 'input' }), {
++          target: { value: 'dc=test' },
++        });
++        const ldapSecretEl = screen.getByLabelText<HTMLInputElement>(/Bind DN Password/i, {
++          selector: 'input',
++        });
++        fireEvent.change(ldapSecretEl, {
++          target: { value: 'ldap-ff-pass-99' },
++        });
++        expect(ldapSecretInput?.value).toBe(SECRET_MASK_BULLET.repeat(15));
++        expect(ldapSecretInput?.value).not.toContain('ldap-ff-pass');
++
++        fireEvent.click(screen.getByTestId('drawer-save-btn'));
++        await waitFor(() => {
++          expect(onSave).toHaveBeenCalledWith(
++            expect.objectContaining({
++              secret: 'ldap-ff-pass-99',
++            }),
++            false,
++          );
++        });
++      });
++    });
++
++    it('masks Git PAT with bullets on Firefox and never exposes cleartext in DOM', async () => {
++      await withFirefoxCssMock(async () => {
++        vi.spyOn(workflowsApi, 'fetchRepoBindings').mockResolvedValue([]);
++        const createSpy = vi.spyOn(workflowsApi, 'createRepoBinding').mockResolvedValue({
++          id: 'r-ff',
++          slug: 'ff-repo',
++          remote_url: 'https://github.com/org/ff.git',
++          default_ref: 'main',
++          access_mode: 'ro_vfs_mount',
++        });
++
++        const queryClient = new QueryClient({
++          defaultOptions: { queries: { retry: false } },
++        });
++        renderGitSection(queryClient);
++
++        fireEvent.click(await screen.findByText('+ Bind Git Repository'));
++        fireEvent.change(screen.getByLabelText(/Repository Identifier \/ Slug/i), {
++          target: { value: 'ff-repo' },
++        });
++        fireEvent.change(screen.getByLabelText(/Remote Git URL/i), {
++          target: { value: 'https://github.com/org/ff.git' },
++        });
++        fireEvent.change(screen.getByLabelText(/Authentication Credential/i), {
++          target: { value: 'workspace-pat' },
++        });
++
++        const patInput = screen.getByTestId<HTMLInputElement>('repo-pat-input');
++        expect(patInput.getAttribute('data-1p-ignore')).toBe('true');
++        expect(patInput.getAttribute('data-lpignore')).toBe('true');
++        expect(patInput.getAttribute('data-bwignore')).toBe('true');
++        expect(patInput.getAttribute('data-form-type')).toBe('other');
++        expect(patInput.getAttribute('spellcheck')).toBe('false');
++
++        const rawPat = 'ghp_FirefoxSecretToken987';
++        fireEvent.change(patInput, { target: { value: rawPat } });
++        expect(patInput.value).toBe(SECRET_MASK_BULLET.repeat(rawPat.length));
++        expect(patInput.value).not.toContain('ghp_');
++
++        const copyEv = new Event('copy', { bubbles: true, cancelable: true });
++        patInput.dispatchEvent(copyEv);
++        expect(copyEv.defaultPrevented).toBe(true);
++
++        const cutEv = new Event('cut', { bubbles: true, cancelable: true });
++        patInput.dispatchEvent(cutEv);
++        expect(cutEv.defaultPrevented).toBe(true);
++
++        fireEvent.click(screen.getByText('Bind Repository'));
++        await waitFor(() => {
++          expect(createSpy).toHaveBeenCalledWith(
++            'SEC',
++            expect.objectContaining({
++              credential: rawPat,
++            }),
++          );
++        });
++      });
++    });
++
++    it('enforces native type="password", autoComplete="new-password", and ignore attrs on CSV and Report ZIP inputs', async () => {
++      await withFirefoxCssMock(async () => {
++        vi.spyOn(reportsApi, 'fetchReportTemplates').mockResolvedValue(MOCK_TEMPLATES);
++
++        render(
++          <CsvImportExportModal
++            isOpen={true}
++            onClose={vi.fn()}
++            projectKey="SEC"
++            initialExportFormat="zip_csv"
++          />,
++        );
++
++        const csvExportPass = screen.getByTestId<HTMLInputElement>('export-zip-password-input');
++        expect(csvExportPass.getAttribute('type')).toBe('password');
++        expect(csvExportPass.getAttribute('autocomplete')).toBe('new-password');
++        expect(csvExportPass.getAttribute('data-1p-ignore')).toBe('true');
++        expect(csvExportPass.getAttribute('data-lpignore')).toBe('true');
++        expect(csvExportPass.getAttribute('data-bwignore')).toBe('true');
++        expect(csvExportPass.getAttribute('data-form-type')).toBe('other');
++        expect(csvExportPass.getAttribute('spellcheck')).toBe('false');
++
++        const csvCopy = new Event('copy', { bubbles: true, cancelable: true });
++        csvExportPass.dispatchEvent(csvCopy);
++        expect(csvCopy.defaultPrevented).toBe(true);
++
++        const csvCut = new Event('cut', { bubbles: true, cancelable: true });
++        csvExportPass.dispatchEvent(csvCut);
++        expect(csvCut.defaultPrevented).toBe(true);
++
++        fireEvent.click(screen.getByTestId('csv-modal-tab-import'));
++        const zipFile = new File(['PK'], 'sec.zip', { type: 'application/zip' });
++        fireEvent.change(screen.getByTestId('import-file-input'), {
++          target: { files: [zipFile] },
++        });
++
++        const csvImportPass = screen.getByTestId<HTMLInputElement>('import-zip-password-input');
++        expect(csvImportPass.getAttribute('type')).toBe('password');
++        expect(csvImportPass.getAttribute('autocomplete')).toBe('new-password');
++        expect(csvImportPass.getAttribute('data-1p-ignore')).toBe('true');
++        expect(csvImportPass.getAttribute('data-lpignore')).toBe('true');
++        expect(csvImportPass.getAttribute('data-bwignore')).toBe('true');
++        expect(csvImportPass.getAttribute('data-form-type')).toBe('other');
++
++        const importCopy = new Event('copy', { bubbles: true, cancelable: true });
++        csvImportPass.dispatchEvent(importCopy);
++        expect(importCopy.defaultPrevented).toBe(true);
++
++        const importCut = new Event('cut', { bubbles: true, cancelable: true });
++        csvImportPass.dispatchEvent(importCut);
++        expect(importCut.defaultPrevented).toBe(true);
++
++        render(
++          <ReportExportModal
++            isOpen={true}
++            onClose={vi.fn()}
++            projectKey="SEC"
++            workspaceSlug="ws-sec-003"
++          />,
++        );
++        await waitFor(() => {
++          expect(screen.getByTestId('reports-zip-toggle')).toBeDefined();
++        });
++        fireEvent.click(screen.getByTestId('reports-zip-toggle'));
++        const reportPass = screen.getByTestId<HTMLInputElement>('reports-zip-password-input');
++        expect(reportPass.getAttribute('type')).toBe('password');
++        expect(reportPass.getAttribute('autocomplete')).toBe('new-password');
++        expect(reportPass.getAttribute('data-1p-ignore')).toBe('true');
++        expect(reportPass.getAttribute('data-lpignore')).toBe('true');
++        expect(reportPass.getAttribute('data-bwignore')).toBe('true');
++        expect(reportPass.getAttribute('data-form-type')).toBe('other');
++        expect(reportPass.getAttribute('spellcheck')).toBe('false');
++        expect(reportPass.getAttribute('placeholder')).toContain('min 12 characters');
++
++        const repCopy = new Event('copy', { bubbles: true, cancelable: true });
++        reportPass.dispatchEvent(repCopy);
++        expect(repCopy.defaultPrevented).toBe(true);
++
++        const repCut = new Event('cut', { bubbles: true, cancelable: true });
++        reportPass.dispatchEvent(repCut);
++        expect(repCut.defaultPrevented).toBe(true);
++      });
++    });
++
++    it('unconditionally wipes AuthCardEditorDrawer secret across Cancel, Close, Escape, Backdrop, isOpen=false, and Unmount', async () => {
++      await withChromiumCssMock(() => {
++        const onClose = vi.fn();
++        const { container, rerender, unmount } = render(
++          <AuthCardEditorDrawer
++            isOpen={true}
++            card={null}
++            onClose={onClose}
++            onSave={vi.fn()}
++          />,
++        );
++
++        const getSecretEl = () =>
++          screen.getByLabelText<HTMLInputElement>(/Client Secret/i, { selector: 'input' });
++
++        // 1. Cancel wipes secret
++        fireEvent.change(getSecretEl(), { target: { value: 'retained-1' } });
++        expect(getSecretEl().value).toBe('retained-1');
++        fireEvent.click(screen.getByRole('button', { name: /Cancel/i }));
++        expect(onClose).toHaveBeenCalledTimes(1);
++        expect(getSecretEl().value).toBe('');
++
++        // 2. Close button wipes secret
++        fireEvent.change(getSecretEl(), { target: { value: 'retained-2' } });
++        fireEvent.click(screen.getByRole('button', { name: /Close drawer/i }));
++        expect(onClose).toHaveBeenCalledTimes(2);
++        expect(getSecretEl().value).toBe('');
++
++        // 3. Escape key wipes secret
++        fireEvent.change(getSecretEl(), { target: { value: 'retained-3' } });
++        fireEvent.keyDown(window, { key: 'Escape' });
++        expect(onClose).toHaveBeenCalledTimes(3);
++        expect(getSecretEl().value).toBe('');
++
++        // 4. Backdrop click wipes secret
++        fireEvent.change(getSecretEl(), { target: { value: 'retained-4' } });
++        const backdrop = container.querySelector('.auth-drawer-backdrop');
++        if (!backdrop) {
++          throw new Error('Expected .auth-drawer-backdrop');
++        }
++        fireEvent.click(backdrop);
++        expect(onClose).toHaveBeenCalledTimes(4);
++        expect(getSecretEl().value).toBe('');
++
++        // 5. External isOpen=false -> isOpen=true transition with same card=null wipes secret
++        fireEvent.change(getSecretEl(), { target: { value: 'retained-5' } });
++        rerender(
++          <AuthCardEditorDrawer
++            isOpen={false}
++            card={null}
++            onClose={onClose}
++            onSave={vi.fn()}
++          />,
++        );
++        rerender(
++          <AuthCardEditorDrawer
++            isOpen={true}
++            card={null}
++            onClose={onClose}
++            onSave={vi.fn()}
++          />,
++        );
++        expect(getSecretEl().value).toBe('');
++
++        // 6. Unmount leaves no retained state
++        fireEvent.change(getSecretEl(), { target: { value: 'retained-6' } });
++        unmount();
++      });
++    });
++
++    it('unconditionally wipes GitRepoBindingsSection patToken across Cancel, Escape, Backdrop, credential switch, and Unmount', async () => {
++      vi.spyOn(workflowsApi, 'fetchRepoBindings').mockResolvedValue([]);
++      const queryClient = new QueryClient({
++        defaultOptions: { queries: { retry: false } },
++      });
++      const { container, unmount } = renderGitSection(queryClient);
++
++      const openAndEnterPat = async (pat: string) => {
++        fireEvent.click(await screen.findByText('+ Bind Git Repository'));
++        fireEvent.change(screen.getByLabelText(/Authentication Credential/i), {
++          target: { value: 'workspace-pat' },
++        });
++        fireEvent.change(screen.getByTestId('repo-pat-input'), {
++          target: { value: pat },
++        });
++      };
++
++      const reopenAndAssertPatEmpty = () => {
++        fireEvent.click(screen.getByText('+ Bind Git Repository'));
++        fireEvent.change(screen.getByLabelText(/Authentication Credential/i), {
++          target: { value: 'workspace-pat' },
++        });
++        expect(screen.getByTestId<HTMLInputElement>('repo-pat-input').value).toBe('');
++      };
++
++      // 1. Cancel
++      await openAndEnterPat('ghp_secret_cancel');
++      fireEvent.click(screen.getByText('Cancel'));
++      expect(screen.queryByRole('dialog')).toBeNull();
++      reopenAndAssertPatEmpty();
++
++      // 2. Escape yields when top-level overlay is open, otherwise wipes PAT
++      const overlay = document.createElement('div');
++      overlay.className = 'kb-help-drawer';
++      document.body.appendChild(overlay);
++      try {
++        fireEvent.change(screen.getByTestId('repo-pat-input'), { target: { value: 'ghp_secret_esc' } });
++        fireEvent.keyDown(window, { key: 'Escape' });
++        expect(screen.getByRole('dialog')).toBeDefined();
++      } finally {
++        document.body.removeChild(overlay);
++      }
++      fireEvent.keyDown(window, { key: 'Escape' });
++      expect(screen.queryByRole('dialog')).toBeNull();
++      reopenAndAssertPatEmpty();
++
++      // 3. Backdrop
++      fireEvent.change(screen.getByTestId('repo-pat-input'), { target: { value: 'ghp_secret_bg' } });
++      const backdrop = container.querySelector('.workflow-modal-backdrop');
++      if (!backdrop) {
++        throw new Error('Expected .workflow-modal-backdrop');
++      }
++      fireEvent.click(backdrop);
++      expect(screen.queryByRole('dialog')).toBeNull();
++      reopenAndAssertPatEmpty();
++
++      // 4. Credential switch clears PAT
++      fireEvent.change(screen.getByTestId('repo-pat-input'), { target: { value: 'ghp_secret_cred' } });
++      fireEvent.change(screen.getByLabelText(/Authentication Credential/i), {
++        target: { value: 'ssh-key' },
++      });
++      fireEvent.change(screen.getByLabelText(/Authentication Credential/i), {
++        target: { value: 'workspace-pat' },
++      });
++      expect(screen.getByTestId<HTMLInputElement>('repo-pat-input').value).toBe('');
++
++      // 5. Unmount cleanup
++      fireEvent.change(screen.getByTestId('repo-pat-input'), { target: { value: 'ghp_secret_unmount' } });
++      unmount();
++    });
++
++    it('unconditionally wipes CsvImportExportModal exportPassword and importPassword across close, cancel, Escape, isOpen=false, and completion', async () => {
++      const fetchMock = vi.fn().mockResolvedValue({
++        ok: true,
++        blob: () => Promise.resolve(new Blob(['zip'])),
++        json: () =>
++          Promise.resolve({
++            total_rows: 1,
++            creates_count: 1,
++            updates_count: 0,
++            error_count: 0,
++            items: [],
++            errors: [],
++          }),
++      });
++      vi.stubGlobal('fetch', fetchMock);
++
++      const onClose = vi.fn();
++      const { rerender, unmount } = render(
++        <CsvImportExportModal
++          isOpen={true}
++          onClose={onClose}
++          projectKey="SEC"
++          initialExportFormat="zip_csv"
++        />,
++      );
++
++      // 1. Export password cleared on Cancel
++      fireEvent.change(screen.getByTestId('export-zip-password-input'), {
++        target: { value: 'ExportSecret123' },
++      });
++      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
++      expect(screen.getByTestId<HTMLInputElement>('export-zip-password-input').value).toBe('');
++
++      // 2. Export password cleared on Close button
++      fireEvent.change(screen.getByTestId('export-zip-password-input'), {
++        target: { value: 'ExportSecret456' },
++      });
++      fireEvent.click(screen.getByTestId('csv-modal-close-btn'));
++      expect(screen.getByTestId<HTMLInputElement>('export-zip-password-input').value).toBe('');
++
++      // 3. Export password cleared on isOpen=false -> isOpen=true
++      fireEvent.change(screen.getByTestId('export-zip-password-input'), {
++        target: { value: 'ExportSecret789' },
++      });
++      rerender(
++        <CsvImportExportModal
++          isOpen={false}
++          onClose={onClose}
++          projectKey="SEC"
++          initialExportFormat="zip_csv"
++        />,
++      );
++      rerender(
++        <CsvImportExportModal
++          isOpen={true}
++          onClose={onClose}
++          projectKey="SEC"
++          initialExportFormat="zip_csv"
++        />,
++      );
++      expect(screen.getByTestId<HTMLInputElement>('export-zip-password-input').value).toBe('');
++
++      // 4. Export password cleared on export completion
++      fireEvent.change(screen.getByTestId('export-zip-password-input'), {
++        target: { value: 'ExportSecretComplete1' },
++      });
++      fireEvent.click(screen.getByTestId('export-submit-btn'));
++      await waitFor(() => {
++        expect(screen.getByTestId<HTMLInputElement>('export-zip-password-input').value).toBe('');
++      });
++
++      // 5. Switching to CSV format clears export password
++      fireEvent.change(screen.getByTestId('export-zip-password-input'), {
++        target: { value: 'ExportSecretSwitch1' },
++      });
++      fireEvent.click(screen.getByTestId('export-format-csv'));
++      fireEvent.click(screen.getByTestId('export-format-zip'));
++      expect(screen.getByTestId<HTMLInputElement>('export-zip-password-input').value).toBe('');
++
++      // 6. Import password cleared on Escape and on import completion (but retained across dryRun preview)
++      fireEvent.click(screen.getByTestId('csv-modal-tab-import'));
++      const zipFile = new File(['PK'], 'sec.zip', { type: 'application/zip' });
++      fireEvent.change(screen.getByTestId('import-file-input'), { target: { files: [zipFile] } });
++      fireEvent.change(screen.getByTestId('import-zip-password-input'), {
++        target: { value: 'ImportSecret123' },
++      });
++      fireEvent.keyDown(window, { key: 'Escape' });
++      expect(screen.getByTestId<HTMLInputElement>('import-zip-password-input').value).toBe('');
++
++      fireEvent.change(screen.getByTestId('import-zip-password-input'), {
++        target: { value: 'ImportSecretRun1' },
++      });
++      fireEvent.click(screen.getByTestId('import-preview-btn'));
++      await waitFor(() => {
++        expect(screen.getByTestId('import-preview-table')).toBeDefined();
++      });
++      expect(screen.getByTestId<HTMLInputElement>('import-zip-password-input').value).toBe('ImportSecretRun1');
++
++      fireEvent.click(screen.getByTestId('import-confirm-btn'));
++      await waitFor(() => {
++        expect(screen.getByTestId<HTMLInputElement>('import-zip-password-input').value).toBe('');
++      });
++
++      // 7. Selecting non-zip file clears import password
++      fireEvent.change(screen.getByTestId('import-zip-password-input'), {
++        target: { value: 'ImportSecretCsvClear' },
++      });
++      const csvFile = new File(['a,b'], 'sec.csv', { type: 'text/csv' });
++      fireEvent.change(screen.getByTestId('import-file-input'), { target: { files: [csvFile] } });
++      fireEvent.change(screen.getByTestId('import-file-input'), { target: { files: [zipFile] } });
++      expect(screen.getByTestId<HTMLInputElement>('import-zip-password-input').value).toBe('');
++
++      unmount();
++    });
++
++    it('unconditionally wipes ReportExportModal zipPassword and rejects <12 char passwords while accepting 12+ char passwords', async () => {
++      vi.spyOn(reportsApi, 'fetchReportTemplates').mockResolvedValue(MOCK_TEMPLATES);
++      const genSpy = vi.spyOn(reportsApi, 'generateReport').mockResolvedValue({
++        blob: new Blob(['zip'], { type: 'application/zip' }),
++        filename: 'report.zip',
++      });
++
++      const onClose = vi.fn();
++      const { rerender, unmount } = render(
++        <ReportExportModal
++          isOpen={true}
++          onClose={onClose}
++          projectKey="SEC"
++          workspaceSlug="ws-sec-003"
++        />,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByTestId('reports-zip-toggle')).toBeDefined();
++      });
++
++      fireEvent.click(screen.getByTestId('reports-zip-toggle'));
++      const pwInput = () => screen.getByTestId<HTMLInputElement>('reports-zip-password-input');
++
++      // Rejects 4-char password
++      fireEvent.change(pwInput(), { target: { value: '1234' } });
++      fireEvent.click(screen.getByTestId('reports-export-submit-btn'));
++      expect(screen.getByTestId('report-export-error').textContent).toContain(
++        'Password protection requires at least 12 characters.',
++      );
++      expect(genSpy).not.toHaveBeenCalled();
++
++      // Rejects 11-char password
++      fireEvent.change(pwInput(), { target: { value: '12345678901' } });
++      fireEvent.click(screen.getByTestId('reports-export-submit-btn'));
++      expect(screen.getByTestId('report-export-error').textContent).toContain(
++        'Password protection requires at least 12 characters.',
++      );
++      expect(genSpy).not.toHaveBeenCalled();
++
++      // Cancel wipes zipPassword
++      fireEvent.click(screen.getByTestId('reports-cancel-btn'));
++      expect(pwInput().value).toBe('');
++
++      // Escape wipes zipPassword
++      fireEvent.change(pwInput(), { target: { value: 'EscapeWipe123' } });
++      fireEvent.keyDown(window, { key: 'Escape' });
++      expect(pwInput().value).toBe('');
++
++      // Close button wipes zipPassword
++      fireEvent.change(pwInput(), { target: { value: 'CloseBtnWipe1' } });
++      fireEvent.click(screen.getByTestId('report-export-close-btn'));
++      expect(pwInput().value).toBe('');
++
++      // Backdrop wipes zipPassword
++      fireEvent.change(pwInput(), { target: { value: 'BackdropWipe1' } });
++      fireEvent.click(screen.getByTestId('report-export-backdrop'));
++      expect(pwInput().value).toBe('');
++
++      // Uncheck encryption wipes zipPassword
++      fireEvent.change(pwInput(), { target: { value: 'UncheckWipe12' } });
++      fireEvent.click(screen.getByTestId('reports-zip-toggle'));
++      fireEvent.click(screen.getByTestId('reports-zip-toggle'));
++      expect(pwInput().value).toBe('');
++
++      // isOpen=false -> isOpen=true wipes zipPassword
++      fireEvent.change(pwInput(), { target: { value: 'ToggleOpen123' } });
++      rerender(
++        <ReportExportModal
++          isOpen={false}
++          onClose={onClose}
++          projectKey="SEC"
++          workspaceSlug="ws-sec-003"
++        />,
++      );
++      rerender(
++        <ReportExportModal
++          isOpen={true}
++          onClose={onClose}
++          projectKey="SEC"
++          workspaceSlug="ws-sec-003"
++        />,
++      );
++      await waitFor(() => {
++        expect(screen.getByTestId('reports-zip-password-input')).toBeDefined();
++      });
++      expect(pwInput().value).toBe('');
++
++      // Valid 12-char password succeeds and wipes zipPassword upon completion
++      fireEvent.change(pwInput(), { target: { value: 'TwelveChars!' } });
++      fireEvent.click(screen.getByTestId('reports-export-submit-btn'));
++      await waitFor(() => {
++        expect(genSpy).toHaveBeenCalledWith(
++          { projectRef: 'SEC', workspaceRef: 'ws-sec-003' },
++          expect.objectContaining({ zip_password: 'TwelveChars!' }),
++        );
++      });
++      expect(pwInput().value).toBe('');
++
++      unmount();
++    });
++  });
++
++  // =========================================================================
++  // 3. Environment & Mode Compatibility Parity
++  // =========================================================================
++  describe('Category 3: Environment & Mode Compatibility Parity', () => {
++    it('supports both Firefox (CSS.supports false / Firefox UA) and Chromium (CSS.supports true) and renders zero inline styles', async () => {
++      // Firefox UA fallback when CSS is undefined
++      const origCSS = globalThis.CSS;
++      const origUA = navigator.userAgent;
++      Object.defineProperty(globalThis, 'CSS', { value: undefined, configurable: true });
++      Object.defineProperty(navigator, 'userAgent', {
++        value: 'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0',
++        configurable: true,
++      });
++      try {
++        expect(supportsWebkitTextSecurity()).toBe(false);
++        expect(getMaskedSecretDisplayValue('abc', false)).toBe('•••');
++        expect(getMaskedSecretDisplayValue('abc', true)).toBe('abc');
++        expect(resolveNextSecretValue('abc', '•••d', 4, false)).toBe('abcd');
++        expect(resolveNextSecretValue('abc', 'abcd', 4, true)).toBe('abcd');
++      } finally {
++        Object.defineProperty(globalThis, 'CSS', { value: origCSS, configurable: true });
++        Object.defineProperty(navigator, 'userAgent', { value: origUA, configurable: true });
++      }
++
++      // Dark theme parity with zero inline style attributes
++      vi.spyOn(reportsApi, 'fetchReportTemplates').mockResolvedValue(MOCK_TEMPLATES);
++      const { container } = render(
++        <div data-theme="dark">
++          <AuthCardEditorDrawer isOpen={true} card={null} onClose={vi.fn()} onSave={vi.fn()} />
++          <ReportExportModal isOpen={true} onClose={vi.fn()} projectKey="SEC" workspaceSlug="ws-sec-003" />
++          <CsvImportExportModal isOpen={true} onClose={vi.fn()} projectKey="SEC" initialExportFormat="zip_csv" />
++        </div>,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByTestId('reports-zip-toggle')).toBeDefined();
++      });
++      fireEvent.click(screen.getByTestId('reports-zip-toggle'));
++
++      const inlineStyled = container.querySelectorAll('[style]');
++      expect(inlineStyled.length).toBe(0);
++    });
++  });
++
++  // =========================================================================
++  // 4. Resource, Concurrency & Boundary Limits
++  // =========================================================================
++  describe('Category 4: Resource, Concurrency & Boundary Limits', () => {
++    it('enforces exact 11/12/128/129 password length boundaries on ReportExportModal and CsvImportExportModal', async () => {
++      vi.spyOn(reportsApi, 'fetchReportTemplates').mockResolvedValue(MOCK_TEMPLATES);
++      const genSpy = vi.spyOn(reportsApi, 'generateReport').mockResolvedValue({
++        blob: new Blob(['zip'], { type: 'application/zip' }),
++        filename: 'report.zip',
++      });
++
++      render(
++        <ReportExportModal
++          isOpen={true}
++          onClose={vi.fn()}
++          projectKey="SEC"
++          workspaceSlug="ws-sec-003"
++        />,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByTestId('reports-zip-toggle')).toBeDefined();
++      });
++      fireEvent.click(screen.getByTestId('reports-zip-toggle'));
++      const pwInput = screen.getByTestId<HTMLInputElement>('reports-zip-password-input');
++      const hint = screen.getByTestId('reports-zip-password-hint');
++
++      // 11 chars -> rejected
++      fireEvent.change(pwInput, { target: { value: 'a'.repeat(11) } });
++      expect(hint.textContent).toContain('11/12');
++      fireEvent.click(screen.getByTestId('reports-export-submit-btn'));
++      expect(screen.getByTestId('report-export-error').textContent).toContain('at least 12 characters');
++      expect(genSpy).not.toHaveBeenCalled();
++
++      // 12 chars -> accepted
++      fireEvent.change(pwInput, { target: { value: 'a'.repeat(12) } });
++      expect(hint.textContent).toContain('12+ characters');
++      fireEvent.click(screen.getByTestId('reports-export-submit-btn'));
++      await waitFor(() => {
++        expect(genSpy).toHaveBeenCalledTimes(1);
++      });
++
++      // 129 chars -> rejected
++      genSpy.mockClear();
++      fireEvent.change(pwInput, { target: { value: 'b'.repeat(129) } });
++      fireEvent.click(screen.getByTestId('reports-export-submit-btn'));
++      expect(screen.getByTestId('report-export-error').textContent).toContain('must not exceed 128 characters');
++      expect(genSpy).not.toHaveBeenCalled();
++
++      // 128 chars -> accepted
++      fireEvent.change(pwInput, { target: { value: 'b'.repeat(128) } });
++      fireEvent.click(screen.getByTestId('reports-export-submit-btn'));
++      await waitFor(() => {
++        expect(genSpy).toHaveBeenCalledTimes(1);
++      });
++
++      // CsvImportExportModal 11 vs 12 boundary
++      render(
++        <CsvImportExportModal
++          isOpen={true}
++          onClose={vi.fn()}
++          projectKey="SEC"
++          initialExportFormat="zip_csv"
++        />,
++      );
++      const csvInput = screen.getByTestId<HTMLInputElement>('export-zip-password-input');
++      const csvSubmit = screen.getByTestId<HTMLButtonElement>('export-submit-btn');
++
++      fireEvent.change(csvInput, { target: { value: 'c'.repeat(11) } });
++      expect(csvSubmit.disabled).toBe(true);
++
++      fireEvent.change(csvInput, { target: { value: 'c'.repeat(12) } });
++      expect(csvSubmit.disabled).toBe(false);
++    });
++
++    it('reconstructs masked secrets accurately across deletions, middle edits, and long 256-char secrets', () => {
++      expect(computeNextMaskedSecret('secret', '')).toBe('');
++      expect(computeNextMaskedSecret('', 'abc')).toBe('abc');
++      expect(computeNextMaskedSecret('abc', '•••')).toBe('abc');
++      // Backspace at cursor position 1 in 'abc' -> 'ac'
++      expect(computeNextMaskedSecret('abc', '••', 1)).toBe('ac');
++      // Backspace without cursorPos -> 'ab'
++      expect(computeNextMaskedSecret('abc', '••')).toBe('ab');
++      // Middle insertion into 'abcd' -> 'abXYcd'
++      expect(computeNextMaskedSecret('abcd', '••XY••')).toBe('abXYcd');
++      // 256-char secret append
++      const longSecret = 's'.repeat(255);
++      expect(computeNextMaskedSecret(longSecret, `${SECRET_MASK_BULLET.repeat(255)}Z`)).toBe(
++        `${longSecret}Z`,
++      );
++    });
++  });
++});
+diff --git a/kanban/web/src/features/reports/ReportExportModal.tsx b/kanban/web/src/features/reports/ReportExportModal.tsx
+index ecc75193..1b083652 100644
+--- a/kanban/web/src/features/reports/ReportExportModal.tsx
++++ b/kanban/web/src/features/reports/ReportExportModal.tsx
+@@ -8,7 +8,7 @@
+  * and live sandboxed preview.
+  */
+ 
+-import React, { useState, useEffect, type JSX } from 'react';
++import React, { useCallback, useState, useEffect, type JSX } from 'react';
+ import { useParams } from 'react-router';
+ import { QueryClientContext } from '@tanstack/react-query';
+ import { useAuth } from '../auth/AuthContext';
+@@ -38,6 +38,8 @@ export interface ReportExportModalProps {
+ }
+ 
+ const SUPPORTED_FORMATS = ['PDF', 'XLSX', 'CSV', 'DOCX', 'ODT', 'HTML', 'MD'] as const;
++const MIN_ZIP_PASSWORD_LENGTH = 12;
++const MAX_ZIP_PASSWORD_LENGTH = 128;
+ 
+ export function ReportExportModal({
+   isOpen,
+@@ -74,8 +76,45 @@ export function ReportExportModal({
+   const [exporting, setExporting] = useState(false);
+   const [error, setError] = useState<string | null>(null);
+   const [isStudioOpen, setIsStudioOpen] = useState(false);
++  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
+ 
+-  const backdropDismissProps = useBackdropDismiss(onClose, {
++  if (isOpen !== prevIsOpen) {
++    setPrevIsOpen(isOpen);
++    if (!isOpen) {
++      setZipPassword('');
++    }
++  }
++
++  const handleClose = useCallback(() => {
++    setZipPassword('');
++    onClose();
++  }, [onClose]);
++
++  useEffect(() => {
++    return () => {
++      setZipPassword('');
++    };
++  }, []);
++
++  useEffect(() => {
++    if (!isOpen) return;
++    const handleKeyDown = (e: KeyboardEvent): void => {
++      if (exporting || isStudioOpen || isTopLevelOverlayOpen()) {
++        return;
++      }
++      if (e.key === 'Escape') {
++        e.preventDefault();
++        e.stopPropagation();
++        handleClose();
++      }
++    };
++    window.addEventListener('keydown', handleKeyDown);
++    return () => {
++      window.removeEventListener('keydown', handleKeyDown);
++    };
++  }, [isOpen, exporting, isStudioOpen, handleClose]);
++
++  const backdropDismissProps = useBackdropDismiss(handleClose, {
+     enabled: isOpen,
+     shouldDismiss: () => !exporting && !isStudioOpen && !isTopLevelOverlayOpen(),
+   });
+@@ -185,9 +224,15 @@ export function ReportExportModal({
+   const handleExport = async () => {
+     /* v8 ignore next */
+     if (!activeTemplate) return;
+-    if (isZipEncrypted && (!zipPassword || zipPassword.length < 4)) {
+-      setError('Password protection requires at least 4 characters.');
+-      return;
++    if (isZipEncrypted) {
++      if (!zipPassword || zipPassword.length < MIN_ZIP_PASSWORD_LENGTH) {
++        setError(`Password protection requires at least ${String(MIN_ZIP_PASSWORD_LENGTH)} characters.`);
++        return;
++      }
++      if (zipPassword.length > MAX_ZIP_PASSWORD_LENGTH) {
++        setError(`Password protection must not exceed ${String(MAX_ZIP_PASSWORD_LENGTH)} characters.`);
++        return;
++      }
+     }
+ 
+     setExporting(true);
+@@ -212,6 +257,7 @@ export function ReportExportModal({
+       a.click();
+       document.body.removeChild(a);
+       URL.revokeObjectURL(url);
++      setZipPassword('');
+       onClose();
+     } catch (err) {
+       /* v8 ignore next */
+@@ -257,7 +303,7 @@ export function ReportExportModal({
+                 type="button"
+                 className="reports-modal-close-btn"
+                 data-testid="report-export-close-btn"
+-                onClick={onClose}
++                onClick={handleClose}
+                 aria-label="Close"
+               >
+                 ✕
+@@ -364,7 +410,12 @@ export function ReportExportModal({
+                     data-testid="reports-zip-toggle"
+                     className="reports-checkbox"
+                     checked={isZipEncrypted}
+-                    onChange={(e) => { setIsZipEncrypted(e.target.checked); }}
++                    onChange={(e) => {
++                      setIsZipEncrypted(e.target.checked);
++                      if (!e.target.checked) {
++                        setZipPassword('');
++                      }
++                    }}
+                   />
+                   <span className="reports-checkbox-label">
+                     🔒 Encrypt report in AES-256 password-protected ZIP archive
+@@ -386,11 +437,28 @@ export function ReportExportModal({
+                     data-testid="reports-zip-password-input"
+                     aria-label="Archive Password"
+                     className="reports-input"
+-                    placeholder="Enter encryption passphrase (min 4 characters)"
++                    placeholder="Enter encryption passphrase (min 12 characters)"
++                    minLength={MIN_ZIP_PASSWORD_LENGTH}
++                    maxLength={MAX_ZIP_PASSWORD_LENGTH}
++                    autoComplete="new-password"
++                    spellCheck={false}
++                    autoCorrect="off"
++                    autoCapitalize="off"
++                    data-1p-ignore="true"
++                    data-lpignore="true"
++                    data-bwignore="true"
++                    data-form-type="other"
+                     value={zipPassword}
+                     onChange={(e) => { setZipPassword(e.target.value); }}
++                    onCopy={(e) => { e.preventDefault(); }}
++                    onCut={(e) => { e.preventDefault(); }}
+                     required
+                   />
++                  <span className="reports-checkbox-label" data-testid="reports-zip-password-hint">
++                    {zipPassword.length >= MIN_ZIP_PASSWORD_LENGTH
++                      ? 'Password meets minimum length (12+ characters).'
++                      : `Minimum 12 characters required (${String(zipPassword.length)}/${String(MIN_ZIP_PASSWORD_LENGTH)}).`}
++                  </span>
+                 </div>
+               )}
+             </div>
+@@ -432,7 +500,7 @@ export function ReportExportModal({
+                 type="button"
+                 className="reports-btn reports-btn--secondary"
+                 data-testid="reports-cancel-btn"
+-                onClick={onClose}
++                onClick={handleClose}
+               >
+                 Cancel
+               </button>
+diff --git a/kanban/web/src/features/reports/__tests__/ReportExportModal.test.tsx b/kanban/web/src/features/reports/__tests__/ReportExportModal.test.tsx
+index d17ff6da..7c839c00 100644
+--- a/kanban/web/src/features/reports/__tests__/ReportExportModal.test.tsx
++++ b/kanban/web/src/features/reports/__tests__/ReportExportModal.test.tsx
+@@ -627,10 +627,10 @@ describe('ReportExportModal', () => {
+ 
+     fireEvent.click(screen.getByTestId('reports-export-submit-btn'));
+     expect(screen.getByTestId('report-export-error').textContent).toContain(
+-      'Password protection requires at least 4 characters',
++      'Password protection requires at least 12 characters',
+     );
+ 
+-    fireEvent.change(passwordInput, { target: { value: 'Secret123!' } });
++    fireEvent.change(passwordInput, { target: { value: 'Secret123456!' } });
+     fireEvent.click(screen.getByTestId('reports-export-submit-btn'));
+     await waitFor(() => {
+       expect(reportsApi.generateReport).toHaveBeenCalled();
+diff --git a/kanban/web/src/features/views/CsvImportExportModal.tsx b/kanban/web/src/features/views/CsvImportExportModal.tsx
+index 4df86368..76d66ccb 100644
+--- a/kanban/web/src/features/views/CsvImportExportModal.tsx
++++ b/kanban/web/src/features/views/CsvImportExportModal.tsx
+@@ -7,7 +7,7 @@
+  * 3. 3-tier governance error decoding and minimum 12-char password enforcement.
+  */
+ 
+-import React, { useState, useEffect, useRef, type JSX, type SyntheticEvent } from 'react';
++import React, { useCallback, useState, useEffect, useRef, type JSX, type SyntheticEvent } from 'react';
+ import { getCsrfToken } from '../../api/client';
+ import { StudioDocLink } from '../../components/help/StudioDocLink';
+ import type { ActiveFilters } from './FilterDisplayBar';
+@@ -95,8 +95,34 @@ export function CsvImportExportModal({
+   const [importSuccessMsg, setImportSuccessMsg] = useState<string | null>(null);
+ 
+   const [errorMessage, setErrorMessage] = useState<string | null>(null);
++  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
+   const fileInputRef = useRef<HTMLInputElement>(null);
+ 
++  if (isOpen !== prevIsOpen) {
++    setPrevIsOpen(isOpen);
++    if (!isOpen) {
++      setExportPassword('');
++      setImportPassword('');
++    }
++  }
++
++  const wipeVolatileSecrets = useCallback((): void => {
++    setExportPassword('');
++    setImportPassword('');
++  }, []);
++
++  const handleClose = useCallback((): void => {
++    wipeVolatileSecrets();
++    onClose();
++  }, [wipeVolatileSecrets, onClose]);
++
++  useEffect(() => {
++    return () => {
++      setExportPassword('');
++      setImportPassword('');
++    };
++  }, []);
++
+   // Escape key handler (KAN-483)
+   useEffect(() => {
+     if (!isOpen) return;
+@@ -109,7 +135,7 @@ export function CsvImportExportModal({
+       if (e.key === 'Escape') {
+         e.preventDefault();
+         e.stopPropagation();
+-        onClose();
++        handleClose();
+       }
+     };
+ 
+@@ -117,9 +143,9 @@ export function CsvImportExportModal({
+     return () => {
+       window.removeEventListener('keydown', handleKeyDown);
+     };
+-  }, [isOpen, onClose]);
++  }, [isOpen, handleClose]);
+ 
+-  const backdropDismissProps = useBackdropDismiss(onClose, {
++  const backdropDismissProps = useBackdropDismiss(handleClose, {
+     enabled: isOpen,
+     shouldDismiss: () => !isExporting && !isImporting && !isTopLevelOverlayOpen(),
+   });
+@@ -132,6 +158,7 @@ export function CsvImportExportModal({
+     setActiveTab(tab);
+     setErrorMessage(null);
+     setImportSuccessMsg(null);
++    wipeVolatileSecrets();
+   };
+ 
+   const handleDownloadTemplate = async (): Promise<void> => {
+@@ -163,6 +190,7 @@ export function CsvImportExportModal({
+       a.click();
+       window.URL.revokeObjectURL(url);
+       document.body.removeChild(a);
++      setExportPassword('');
+     } catch (err: unknown) {
+       /* v8 ignore next */
+       const msg = err instanceof Error ? err.message : 'Failed to download template';
+@@ -231,6 +259,7 @@ export function CsvImportExportModal({
+       a.click();
+       window.URL.revokeObjectURL(url);
+       document.body.removeChild(a);
++      setExportPassword('');
+     } catch (err: unknown) {
+       /* v8 ignore next */
+       const msg = err instanceof Error ? err.message : 'Export failed';
+@@ -243,6 +272,9 @@ export function CsvImportExportModal({
+   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>): void => {
+     const file = e.target.files?.[0] ?? null;
+     setImportFile(file);
++    if (!file?.name.toLowerCase().endsWith('.zip')) {
++      setImportPassword('');
++    }
+     setPreviewReport(null);
+     setErrorMessage(null);
+     setImportSuccessMsg(null);
+@@ -301,6 +333,7 @@ export function CsvImportExportModal({
+         setImportSuccessMsg(
+           `Import complete: ${String(data.creates_count)} created, ${String(data.updates_count)} updated.`,
+         );
++        setImportPassword('');
+         onImportSuccess?.();
+       }
+     } catch (err: unknown) {
+@@ -343,7 +376,7 @@ export function CsvImportExportModal({
+               className="kb-csv-modal-close-btn"
+               data-testid="csv-modal-close-btn"
+               aria-label="Close"
+-              onClick={onClose}
++              onClick={handleClose}
+             >
+               ✕
+             </button>
+@@ -387,7 +420,12 @@ export function CsvImportExportModal({
+           )}
+ 
+           {activeTab === 'export' && (
+-            <form onSubmit={(e) => { void handleExport(e); }} className="kb-csv-modal-section">
++            <form
++              onSubmit={(e) => { void handleExport(e); }}
++              className="kb-csv-modal-section"
++              autoComplete="off"
++              data-form-type="other"
++            >
+               <p className="kb-csv-modal-desc">
+                 Export matching issues from the active view and filters to canonical RFC 4180 CSV or encrypted ZIP.
+               </p>
+@@ -401,7 +439,10 @@ export function CsvImportExportModal({
+                       name="export-format"
+                       value="csv"
+                       checked={exportFormat === 'csv'}
+-                      onChange={() => { setExportFormat('csv'); }}
++                      onChange={() => {
++                        setExportFormat('csv');
++                        setExportPassword('');
++                      }}
+                       data-testid="export-format-csv"
+                     />
+                     <span className="kb-csv-modal-radio-content">
+@@ -443,7 +484,17 @@ export function CsvImportExportModal({
+                     data-testid="export-zip-password-input"
+                     value={exportPassword}
+                     onChange={(e) => { setExportPassword(e.target.value); }}
++                    onCopy={(e) => { e.preventDefault(); }}
++                    onCut={(e) => { e.preventDefault(); }}
+                     placeholder="Enter at least 12 characters..."
++                    autoComplete="new-password"
++                    spellCheck={false}
++                    autoCorrect="off"
++                    autoCapitalize="off"
++                    data-1p-ignore="true"
++                    data-lpignore="true"
++                    data-bwignore="true"
++                    data-form-type="other"
+                     required
+                   />
+                   <div
+@@ -461,7 +512,7 @@ export function CsvImportExportModal({
+                 <button
+                   type="button"
+                   className="kb-csv-btn kb-csv-btn-secondary"
+-                  onClick={onClose}
++                  onClick={handleClose}
+                 >
+                   Cancel
+                 </button>
+@@ -533,7 +584,17 @@ export function CsvImportExportModal({
+                     data-testid="import-zip-password-input"
+                     value={importPassword}
+                     onChange={(e) => { setImportPassword(e.target.value); }}
++                    onCopy={(e) => { e.preventDefault(); }}
++                    onCut={(e) => { e.preventDefault(); }}
+                     placeholder="Enter decryption password..."
++                    autoComplete="new-password"
++                    spellCheck={false}
++                    autoCorrect="off"
++                    autoCapitalize="off"
++                    data-1p-ignore="true"
++                    data-lpignore="true"
++                    data-bwignore="true"
++                    data-form-type="other"
+                   />
+                 </div>
+               )}
+diff --git a/kanban/web/src/features/workflows/GitRepoBindingsSection.tsx b/kanban/web/src/features/workflows/GitRepoBindingsSection.tsx
+index 6c9c4948..9319db6b 100644
+--- a/kanban/web/src/features/workflows/GitRepoBindingsSection.tsx
++++ b/kanban/web/src/features/workflows/GitRepoBindingsSection.tsx
+@@ -1,10 +1,19 @@
+ // Copyright 2026 Kanban Platform Contributors
+ // Apache-2.0 License. See LICENSE for details.
+ 
+-import React, { useState, type JSX } from 'react';
++import React, { useCallback, useEffect, useState, type JSX } from 'react';
+ import { useQuery, useQueryClient } from '@tanstack/react-query';
+ import { isAal2StepUpCancelled } from '../../api/client';
+ import { FieldHelpHint } from '../../components/help/FieldHelpHint';
++import {
++  getMaskedSecretDisplayValue,
++  resolveNextSecretValue,
++  supportsWebkitTextSecurity,
++} from '../../components/security/maskedSecret';
++import {
++  isTopLevelOverlayOpen,
++  useBackdropDismiss,
++} from '../../hooks/useBackdropDismiss';
+ import './workflows.css';
+ import {
+   fetchRepoBindings,
+@@ -48,6 +57,7 @@ export function GitRepoBindingsSection({
+   const [urlValidation, setUrlValidation] = useState<{ valid: boolean; error?: string } | null>(null);
+   const [formError, setFormError] = useState<string | null>(null);
+   const [isSubmitting, setIsSubmitting] = useState(false);
++  const isWebkitMasked = supportsWebkitTextSecurity();
+ 
+   const bindingsQuery = useQuery({
+     queryKey: ['project-repo-bindings', projectKey],
+@@ -57,7 +67,7 @@ export function GitRepoBindingsSection({
+   const bindings = bindingsQuery.data ?? [];
+   const isLoading = bindingsQuery.isLoading;
+ 
+-  const resetForm = () => {
++  const resetForm = useCallback(() => {
+     setSlug('');
+     setRemoteUrl('');
+     setDefaultRef('main');
+@@ -67,19 +77,46 @@ export function GitRepoBindingsSection({
+     setUrlValidation(null);
+     setFormError(null);
+     setIsSubmitting(false);
+-  };
++  }, []);
+ 
+   const handleOpenModal = () => {
+     resetForm();
+     setIsModalOpen(true);
+   };
+ 
+-  const handleCloseModal = () => {
++  const handleCloseModal = useCallback(() => {
+     if (!isSubmitting) {
+       setIsModalOpen(false);
+       resetForm();
+     }
+-  };
++  }, [isSubmitting, resetForm]);
++
++  useEffect(() => {
++    if (!isModalOpen) return;
++    const handleKeyDown = (e: KeyboardEvent): void => {
++      if (isTopLevelOverlayOpen()) return;
++      if (e.key === 'Escape') {
++        e.preventDefault();
++        e.stopPropagation();
++        handleCloseModal();
++      }
++    };
++    window.addEventListener('keydown', handleKeyDown);
++    return () => {
++      window.removeEventListener('keydown', handleKeyDown);
++    };
++  }, [isModalOpen, handleCloseModal]);
++
++  useEffect(() => {
++    return () => {
++      setPatToken('');
++    };
++  }, []);
++
++  const backdropDismissProps = useBackdropDismiss(handleCloseModal, {
++    enabled: isModalOpen,
++    shouldDismiss: () => !isSubmitting && !isTopLevelOverlayOpen(),
++  });
+ 
+   const handleUrlChange = (value: string) => {
+     setRemoteUrl(value);
+@@ -320,12 +357,13 @@ export function GitRepoBindingsSection({
+ 
+       {/* Bind Git Repository Modal */}
+       {isModalOpen && (
+-        <div className="workflow-modal-backdrop" role="presentation">
++        <div className="workflow-modal-backdrop" role="presentation" {...backdropDismissProps}>
+           <div
+             className="workflow-dialog"
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="bind-repo-title"
++            onClick={(e) => { e.stopPropagation(); }}
+           >
+             <div className="workflow-dialog-header">
+               <h2 id="bind-repo-title" className="workflow-dialog-title">
+@@ -333,7 +371,12 @@ export function GitRepoBindingsSection({
+               </h2>
+             </div>
+ 
+-            <form onSubmit={(e) => { void handleCreateSubmit(e); }} className="workflow-dialog-form">
++            <form
++              onSubmit={(e) => { void handleCreateSubmit(e); }}
++              className="workflow-dialog-form"
++              autoComplete="off"
++              data-form-type="other"
++            >
+               <div className="workflow-dialog-body">
+                 {formError && (
+                   <div className="workflow-alert workflow-alert-danger" role="alert">
+@@ -462,7 +505,12 @@ export function GitRepoBindingsSection({
+                     id="repo-cred-select"
+                     className="workflow-form-control"
+                     value={credential}
+-                    onChange={(e) => { setCredential(e.target.value); }}
++                    onChange={(e) => {
++                      setCredential(e.target.value);
++                      if (e.target.value !== 'workspace-pat') {
++                        setPatToken('');
++                      }
++                    }}
+                   >
+                     <option value="">None (Public Repository)</option>
+                     <option value="workspace-pat">Workspace Personal Access Token (PAT)</option>
+@@ -481,9 +529,25 @@ export function GitRepoBindingsSection({
+                       className="workflow-form-control kb-masked-api-key"
+                       data-testid="repo-pat-input"
+                       placeholder="ghp_... or glpat-..."
+-                      value={patToken}
+-                      onChange={(e) => { setPatToken(e.target.value); }}
++                      value={getMaskedSecretDisplayValue(patToken, false, isWebkitMasked)}
++                      onChange={(e) => {
++                        setPatToken(
++                          resolveNextSecretValue(
++                            patToken,
++                            e.target.value,
++                            e.target.selectionStart,
++                            false,
++                            isWebkitMasked,
++                          ),
++                        );
++                      }}
++                      onCopy={(e) => { e.preventDefault(); }}
++                      onCut={(e) => { e.preventDefault(); }}
+                       autoComplete="off"
++                      spellCheck={false}
++                      autoCorrect="off"
++                      autoCapitalize="off"
++                      inputMode="text"
+                       data-1p-ignore="true"
+                       data-lpignore="true"
+                       data-bwignore="true"

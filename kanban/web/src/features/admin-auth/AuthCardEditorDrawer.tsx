@@ -1,4 +1,9 @@
-import React, { useState, useRef, type JSX } from 'react';
+import React, { useCallback, useEffect, useState, useRef, type JSX } from 'react';
+import {
+  getMaskedSecretDisplayValue,
+  resolveNextSecretValue,
+  supportsWebkitTextSecurity,
+} from '../../components/security/maskedSecret';
 import { EmojiHint } from '../../components/emoji/EmojiHint';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
@@ -163,6 +168,8 @@ export function AuthCardEditorDrawer({
   const [secretInput, setSecretInput] = useState('');
   const [replaceSecret, setReplaceSecret] = useState(() => !card);
   const [copiedCallback, setCopiedCallback] = useState(false);
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
+  const isWebkitMasked = supportsWebkitTextSecurity();
 
   // Submission & Validation errors
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -227,9 +234,44 @@ export function AuthCardEditorDrawer({
 
     setSecretInput('');
     setReplaceSecret(!card);
+    setGoogleJsonPasteText('');
+    setGoogleJsonError(null);
     setFormError(null);
     setFieldErrors({});
   }
+
+  // SEC-WEBUI-003: Unconditionally wipe volatile secret state whenever drawer closes or reopens
+  if (isOpen !== prevIsOpen) {
+    setPrevIsOpen(isOpen);
+    if (!isOpen) {
+      setSecretInput('');
+      setReplaceSecret(!card);
+      setGoogleJsonPasteText('');
+      setGoogleJsonError(null);
+    }
+  }
+
+  const wipeVolatileSecrets = useCallback(() => {
+    setSecretInput('');
+    setReplaceSecret(!card);
+    setGoogleJsonPasteText('');
+    setGoogleJsonError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  }, [card]);
+
+  useEffect(() => {
+    return () => {
+      setSecretInput('');
+      setGoogleJsonPasteText('');
+    };
+  }, []);
+
+  const handleClose = useCallback(() => {
+    wipeVolatileSecrets();
+    onClose();
+  }, [wipeVolatileSecrets, onClose]);
 
   const isDirty = React.useMemo(() => {
     if (!isOpen) return false;
@@ -294,10 +336,10 @@ export function AuthCardEditorDrawer({
   // Accessibility: unified focus trap, initial primary input focus, & layered Escape (KAN-560)
   useFocusTrap(isOpen, drawerRef, {
     autoFocus: true,
-    onEscape: onClose,
+    onEscape: handleClose,
   });
 
-  const backdropDismissProps = useBackdropDismiss(onClose, {
+  const backdropDismissProps = useBackdropDismiss(handleClose, {
     enabled: isOpen,
     shouldDismiss: () => !isSubmitting && !isTopLevelOverlayOpen(),
   });
@@ -673,7 +715,7 @@ export function AuthCardEditorDrawer({
         await onSave(payload, false);
       }
 
-      setSecretInput('');
+      wipeVolatileSecrets();
       onClose();
     } catch (err: unknown) {
       if (isAal2StepUpCancelled(err)) {
@@ -755,7 +797,7 @@ export function AuthCardEditorDrawer({
             <button
               type="button"
               className="auth-btn-secondary"
-              onClick={onClose}
+              onClick={handleClose}
               aria-label="Close drawer"
             >
               ×
@@ -823,7 +865,12 @@ export function AuthCardEditorDrawer({
           </div>
         ) : null}
 
-        <form onSubmit={(e) => { void handleSubmit(e); }} noValidate>
+        <form
+          onSubmit={(e) => { void handleSubmit(e); }}
+          noValidate
+          autoComplete="off"
+          data-form-type="other"
+        >
           {card?.provider_kind === 'LOCAL_ADMIN' ? (
             <div>
               <div className="auth-editor-section-title">Local Administrator Security Policy</div>
@@ -1100,14 +1147,28 @@ export function AuthCardEditorDrawer({
                       type="text"
                       className="auth-editor-input kb-masked-api-key"
                       autoComplete="off"
+                      spellCheck={false}
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      inputMode="text"
                       data-1p-ignore="true"
                       data-lpignore="true"
                       data-bwignore="true"
                       data-form-type="other"
-                      value={secretInput}
+                      value={getMaskedSecretDisplayValue(secretInput, false, isWebkitMasked)}
                       onChange={(e) => {
-                        setSecretInput(e.target.value);
+                        setSecretInput(
+                          resolveNextSecretValue(
+                            secretInput,
+                            e.target.value,
+                            e.target.selectionStart,
+                            false,
+                            isWebkitMasked,
+                          ),
+                        );
                       }}
+                      onCopy={(e) => { e.preventDefault(); }}
+                      onCut={(e) => { e.preventDefault(); }}
                       disabled={isSubmitting || (isEdit && !replaceSecret)}
                       placeholder={secretPlaceholder}
                     />
@@ -1218,14 +1279,28 @@ export function AuthCardEditorDrawer({
                       type="text"
                       className="auth-editor-input kb-masked-api-key"
                       autoComplete="off"
+                      spellCheck={false}
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      inputMode="text"
                       data-1p-ignore="true"
                       data-lpignore="true"
                       data-bwignore="true"
                       data-form-type="other"
-                      value={secretInput}
+                      value={getMaskedSecretDisplayValue(secretInput, false, isWebkitMasked)}
                       onChange={(e) => {
-                        setSecretInput(e.target.value);
+                        setSecretInput(
+                          resolveNextSecretValue(
+                            secretInput,
+                            e.target.value,
+                            e.target.selectionStart,
+                            false,
+                            isWebkitMasked,
+                          ),
+                        );
                       }}
+                      onCopy={(e) => { e.preventDefault(); }}
+                      onCut={(e) => { e.preventDefault(); }}
                       disabled={isSubmitting || (isEdit && !replaceSecret)}
                       placeholder={secretPlaceholder}
                     />
@@ -2013,7 +2088,7 @@ export function AuthCardEditorDrawer({
               <button
                 type="button"
                 className="auth-btn-secondary"
-                onClick={onClose}
+                onClick={handleClose}
                 disabled={isSubmitting}
               >
                 Cancel
