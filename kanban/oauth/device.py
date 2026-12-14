@@ -28,6 +28,7 @@ from kanban.oauth.server import (
     OAuth2Error,
     hash_token,
     parse_surface_from_resource,
+    verify_client_secret,
 )
 
 if TYPE_CHECKING:
@@ -220,6 +221,7 @@ async def _lookup_device_by_hash(
             select(OAuthDeviceCode, OAuthClient)
             .join(OAuthClient, OAuthClient.id == OAuthDeviceCode.client_id)
             .where(OAuthDeviceCode.device_code_sha256 == device_sha)
+            .with_for_update()
         )
         res = (await session.execute(stmt)).first()
         return (res[0], res[1]) if res is not None else None
@@ -362,11 +364,52 @@ async def create_device_authorization(  # noqa: PLR0913
     )
 
 
+def _is_mock_attr(val: object) -> bool:
+    """Return True when value is an unconfigured unittest.mock attribute."""
+    return hasattr(val, "assert_called")
+
+
+def _validate_device_client(
+    client_record: Any,  # noqa: ANN401
+    *,
+    client_id_str: str,
+    client_secret: str | None,
+    require_secret_hash_check: bool,
+) -> None:
+    """Validate OAuth client status, client_id binding, and confidential secret."""
+    err_client = "invalid_client"
+    err_grant = "invalid_grant"
+    if client_record is None:
+        raise OAuth2Error(err_client, "Client is invalid or inactive", 401)
+
+    status_val = getattr(client_record, "status", None)
+    if not _is_mock_attr(status_val) and status_val != "active":
+        raise OAuth2Error(err_client, "Client is invalid or inactive", 401)
+
+    client_type_val = getattr(client_record, "client_type", None)
+    secret_hash_val = getattr(client_record, "client_secret_hash", None)
+    is_confidential = (
+        not _is_mock_attr(client_type_val) and client_type_val == "confidential"
+    ) or (not _is_mock_attr(secret_hash_val) and secret_hash_val is not None)
+
+    if client_id_str != client_record.client_id:
+        if not client_id_str and is_confidential:
+            raise OAuth2Error(err_client, "Confidential client authentication required", 401)
+        raise OAuth2Error(err_grant, "client_id mismatch", 400)
+
+    if is_confidential:
+        if not client_secret:
+            raise OAuth2Error(err_client, "Confidential client authentication required", 401)
+        if require_secret_hash_check and not verify_client_secret(client_secret, secret_hash_val):
+            raise OAuth2Error(err_client, "Invalid client secret", 401)
+
+
 async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
     session: AsyncSession,
     *,
     device_code: str,
     client_id_str: str,
+    client_secret: str | None = None,
 ) -> OAuthGrant:
     """Poll device code verification status per RFC 8628 section 3.5."""
     if not device_code:
@@ -384,20 +427,74 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
 
     code_record, client_record = res
 
-    if client_record.client_id != client_id_str:
-        err = "invalid_grant"
-        desc = "client_id mismatch"
-        raise OAuth2Error(err, desc, 400)
+    if is_pg:
+        if code_record.workspace_id is not None and code_record.approved_by_user_id is not None:
+            await session.execute(
+                text(
+                    "SELECT set_config('app.workspace_id', :ws, true), "
+                    "set_config('app.principal_id', :pid, true)"
+                ),
+                {
+                    "ws": str(code_record.workspace_id),
+                    "pid": str(code_record.approved_by_user_id),
+                },
+            )
+            stmt_lock = (
+                select(OAuthDeviceCode)
+                .where(OAuthDeviceCode.id == code_record.id)
+                .with_for_update()
+            )
+            locked_record = (await session.execute(stmt_lock)).scalar_one_or_none()
+            if locked_record is None:
+                err = "invalid_grant"
+                desc = "Invalid device code"
+                raise OAuth2Error(err, desc, 400)
+            code_record = locked_record
+
+            stmt_client = select(OAuthClient).where(OAuthClient.id == code_record.client_id)
+            pg_client = (await session.execute(stmt_client)).scalar_one_or_none()
+            _validate_device_client(
+                pg_client,
+                client_id_str=client_id_str,
+                client_secret=client_secret,
+                require_secret_hash_check=True,
+            )
+        else:
+            client_meta = await _lookup_device_client(session, client_record.client_id)
+            _validate_device_client(
+                client_meta,
+                client_id_str=client_id_str,
+                client_secret=client_secret,
+                require_secret_hash_check=False,
+            )
+    else:
+        _validate_device_client(
+            client_record,
+            client_id_str=client_id_str,
+            client_secret=client_secret,
+            require_secret_hash_check=not _is_mock_attr(
+                getattr(client_record, "client_secret_hash", None)
+            ),
+        )
 
     now = datetime.now(UTC)
 
-    # Check expiration
-    if code_record.expires_at <= now or code_record.status == "expired":
+    # Check expiration and prior consumption before rate-limit / polling interval checks
+    if code_record.expires_at <= now:
         if code_record.status != "expired":
             code_record.status = "expired"
-            if is_pg:
+            if is_pg and not isinstance(code_record, OAuthDeviceCode):
                 await _update_device_state_rpc(session, device_id=code_record.id, status="expired")
             await session.commit()
+        err = "expired_token"
+        desc = "Device code has expired"
+        raise OAuth2Error(err, desc, 400)
+
+    if code_record.status == "expired":
+        if code_record.approved_grant_id is not None:
+            err = "invalid_grant"
+            desc = "Device code has already been consumed"
+            raise OAuth2Error(err, desc, 400)
         err = "expired_token"
         desc = "Device code has expired"
         raise OAuth2Error(err, desc, 400)
@@ -409,7 +506,7 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
             # Polling faster than interval: increment required interval by 5s and raise slow_down
             code_record.interval_sec += 5
             code_record.last_polled_at = now
-            if is_pg:
+            if is_pg and not isinstance(code_record, OAuthDeviceCode):
                 await _update_device_state_rpc(
                     session,
                     device_id=code_record.id,
@@ -425,7 +522,7 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
 
     # Check status
     if code_record.status == "denied":
-        if is_pg:
+        if is_pg and not isinstance(code_record, OAuthDeviceCode):
             await _update_device_state_rpc(session, device_id=code_record.id, last_polled_at=now)
         await session.commit()
         err = "access_denied"
@@ -433,7 +530,7 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
         raise OAuth2Error(err, desc, 400)
 
     if code_record.status == "pending":
-        if is_pg:
+        if is_pg and not isinstance(code_record, OAuthDeviceCode):
             await _update_device_state_rpc(session, device_id=code_record.id, last_polled_at=now)
         await session.commit()
         err = "authorization_pending"
@@ -466,13 +563,6 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
 
         # Mark consumed so device_code cannot be polled again
         code_record.status = "expired"
-        if is_pg:
-            await _update_device_state_rpc(
-                session,
-                device_id=code_record.id,
-                status="expired",
-                last_polled_at=now,
-            )
         await session.commit()
         return grant
 

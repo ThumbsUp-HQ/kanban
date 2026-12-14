@@ -1,0 +1,221 @@
+$ KB_TEST_DB_PREFIX=kanban_test_kan775 uv run pytest kanban/tests/api/test_sec_auth_015.py kanban/tests/oauth/test_device_flow.py kanban/tests/oauth/test_oauth_flow.py kanban/tests/oauth/test_oauth_unit.py kanban/tests/api/test_sec_auth_003.py kanban/tests/api/test_sec_auth_004.py kanban/tests/api/test_sec_auth_010.py kanban/tests/api/test_sec_auth_011.py kanban/tests/api/test_sec_auth_012.py kanban/tests/auth/test_workload_oidc_exchange.py kanban/tests/oauth/test_kan586_mcp_bearer_oauth2_e2e.py --cov=kanban.api.v1 --cov=kanban.oauth.device --cov-report=term-missing -W error -v
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan775-ce0bab57/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan775-ce0bab57
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 88 items
+
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_happy_path_non_regression PASSED [  1%]
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_concurrent_authorization_code_race_closes_cwe362 PASSED [  2%]
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_concurrent_refresh_token_race_closes_cwe362 PASSED [  3%]
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_concurrent_device_code_race_closes_cwe362 PASSED [  4%]
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_confidential_and_inactive_device_polling_rejected PASSED [  5%]
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_rfc8628_error_and_auth_method_parity PASSED [  6%]
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_pg_for_update_row_locks_and_boundary_cases PASSED [  7%]
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_oauth_endpoint_defensive_branches PASSED [  9%]
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_oauth_coverage_completeness PASSED [ 10%]
+kanban/tests/oauth/test_device_flow.py::test_user_code_generator_and_normalizer PASSED [ 11%]
+kanban/tests/oauth/test_device_flow.py::test_rate_limiting_helpers PASSED [ 12%]
+kanban/tests/oauth/test_device_flow.py::test_case_1_positive_device_flow PASSED [ 13%]
+kanban/tests/oauth/test_device_flow.py::test_case_2_device_flow_abuse_and_security PASSED [ 14%]
+kanban/tests/oauth/test_device_flow.py::test_case_3_personal_mcp_keys_lifecycle PASSED [ 15%]
+kanban/tests/oauth/test_device_flow.py::test_device_flow_edge_cases PASSED [ 17%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_1_positive_oauth_flow PASSED [ 18%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_2_pkce_security PASSED  [ 19%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_3_audience_binding_and_alg_confusion PASSED [ 20%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_4_boundary_conditions PASSED [ 21%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_5_admin_aal_and_approval_gate PASSED [ 22%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_6_consent_narrowing_and_deauthorization PASSED [ 23%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_7_metadata_and_security_invariants PASSED [ 25%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_8_rfc7591_dynamic_registration_metadata_and_validation PASSED [ 26%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_9_unauthenticated_authorize_browser_redirect_vs_json_api PASSED [ 27%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_10_scoped_resource_indicators_and_bare_mcp PASSED [ 28%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_11_mcp_api_key_label_and_project_scoping PASSED [ 29%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_12_decision_csrf_and_policy_hardening PASSED [ 30%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_13_admin_register_oauth_client PASSED [ 31%]
+kanban/tests/oauth/test_oauth_flow.py::test_oauth_authorize_decision_origin_null_referrer_policy_security PASSED [ 32%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_15_confidential_client_full_lifecycle_and_gemini_16_dcr PASSED [ 34%]
+kanban/tests/oauth/test_oauth_flow.py::test_gemini_oauth_handshake_flow_with_long_state_and_query_redirect PASSED [ 35%]
+kanban/tests/oauth/test_oauth_flow.py::test_gemini_oauth_cross_workspace_scoping_and_mcp_gates PASSED [ 36%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_19_oauth_admin_revoke_purge_and_pagination PASSED [ 37%]
+kanban/tests/oauth/test_oauth_unit.py::test_verify_pkce_s256_boundaries PASSED [ 38%]
+kanban/tests/oauth/test_oauth_unit.py::test_validate_redirect_uri PASSED [ 39%]
+kanban/tests/oauth/test_oauth_unit.py::test_validate_registration_redirect_uris_errors PASSED [ 40%]
+kanban/tests/oauth/test_oauth_unit.py::test_client_secret_generation_hashing_and_verification PASSED [ 42%]
+kanban/tests/oauth/test_oauth_unit.py::test_registration_rate_limiter PASSED [ 43%]
+kanban/tests/oauth/test_oauth_unit.py::test_parse_surface_from_resource PASSED [ 44%]
+kanban/tests/oauth/test_oauth_unit.py::test_render_consent_screen_with_projects PASSED [ 45%]
+kanban/tests/oauth/test_oauth_unit.py::test_verify_access_token_branches PASSED [ 46%]
+kanban/tests/oauth/test_oauth_unit.py::test_get_jwks_cache PASSED        [ 47%]
+kanban/tests/oauth/test_oauth_unit.py::test_validate_registration_redirect_uris_fragments_and_userinfo PASSED [ 48%]
+kanban/tests/oauth/test_oauth_unit.py::test_parse_resource_target_scenarios PASSED [ 50%]
+kanban/tests/oauth/test_oauth_unit.py::test_render_consent_screen_with_descriptions_and_principal PASSED [ 51%]
+kanban/tests/oauth/test_oauth_unit.py::test_auth_card_config_normalizers PASSED [ 52%]
+kanban/tests/oauth/test_oauth_unit.py::test_format_validation_error PASSED [ 53%]
+kanban/tests/oauth/test_oauth_unit.py::test_consent_csrf_token_lifecycle PASSED [ 54%]
+kanban/tests/oauth/test_oauth_unit.py::test_render_consent_screen_security_headers_and_admin_surface PASSED [ 55%]
+kanban/tests/oauth/test_oauth_unit.py::test_oauth_server_helpers_coverage PASSED [ 56%]
+kanban/tests/oauth/test_oauth_unit.py::test_verify_same_origin_request_scenarios PASSED [ 57%]
+kanban/tests/oauth/test_oauth_unit.py::test_resolve_public_base_url_and_parse_target PASSED [ 59%]
+kanban/tests/oauth/test_oauth_unit.py::test_oauth_authorize_fail_closed_missing_key_material PASSED [ 60%]
+kanban/tests/oauth/test_oauth_unit.py::test_oauth_authorize_rejects_inactive_client_statuses PASSED [ 61%]
+kanban/tests/oauth/test_oauth_unit.py::test_oauth_authorize_state_length_boundaries_4096_accepted_4097_rejected PASSED [ 62%]
+kanban/tests/oauth/test_oauth_unit.py::test_redirect_with_params_handles_existing_query_params PASSED [ 63%]
+kanban/tests/oauth/test_oauth_unit.py::test_gemini_long_state_csrf_hmac_and_tamper_detection PASSED [ 64%]
+kanban/tests/oauth/test_oauth_unit.py::test_resolve_public_base_url_reverse_proxy_comma_separated PASSED [ 65%]
+kanban/tests/api/test_sec_auth_003.py::test_sec_auth_003_authorized_happy_path_non_regression PASSED [ 67%]
+kanban/tests/api/test_sec_auth_003.py::test_sec_auth_003_exploit_and_bypass_closure PASSED [ 68%]
+kanban/tests/api/test_sec_auth_003.py::test_sec_auth_003_environment_and_mode_compatibility PASSED [ 69%]
+kanban/tests/api/test_sec_auth_003.py::test_sec_auth_003_resource_and_boundary_limits PASSED [ 70%]
+kanban/tests/api/test_sec_auth_004.py::test_sec_auth_004_authorized_happy_path_non_regression PASSED [ 71%]
+kanban/tests/api/test_sec_auth_004.py::test_sec_auth_004_exploit_and_bypass_closure PASSED [ 72%]
+kanban/tests/api/test_sec_auth_004.py::test_sec_auth_004_environment_and_mode_compatibility PASSED [ 73%]
+kanban/tests/api/test_sec_auth_004.py::test_sec_auth_004_resource_and_boundary_limits PASSED [ 75%]
+kanban/tests/api/test_sec_auth_010.py::test_case_1_authorized_workload_exchange_and_oauth_revoke_parity PASSED [ 76%]
+kanban/tests/api/test_sec_auth_010.py::test_case_2a_workload_impersonation_and_revocation_vectors PASSED [ 77%]
+kanban/tests/api/test_sec_auth_010.py::test_case_2b_revoke_db_error_fails_closed_and_edge_claims PASSED [ 78%]
+kanban/tests/api/test_sec_auth_010.py::test_case_3_mode_compatibility_and_legacy_mock_parity PASSED [ 79%]
+kanban/tests/api/test_sec_auth_010.py::test_case_4_rls_kanban_app_isolation_and_concurrency PASSED [ 80%]
+kanban/tests/api/test_sec_auth_011.py::test_authorized_happy_path_non_regression PASSED [ 81%]
+kanban/tests/api/test_sec_auth_011.py::test_exploit_and_bypass_closure PASSED [ 82%]
+kanban/tests/api/test_sec_auth_011.py::test_environment_and_mode_compatibility PASSED [ 84%]
+kanban/tests/api/test_sec_auth_011.py::test_resource_and_boundary_limits PASSED [ 85%]
+kanban/tests/api/test_sec_auth_012.py::test_authorized_happy_path_non_regression PASSED [ 86%]
+kanban/tests/api/test_sec_auth_012.py::test_exploit_and_bypass_closure PASSED [ 87%]
+kanban/tests/api/test_sec_auth_012.py::test_environment_and_mode_compatibility PASSED [ 88%]
+kanban/tests/api/test_sec_auth_012.py::test_resource_and_boundary_limits PASSED [ 89%]
+kanban/tests/auth/test_workload_oidc_exchange.py::test_validate_workload_jwt_valid_rs256 PASSED [ 90%]
+kanban/tests/auth/test_workload_oidc_exchange.py::test_validate_workload_jwt_forbidden_algs PASSED [ 92%]
+kanban/tests/auth/test_workload_oidc_exchange.py::test_validate_workload_jwt_claims_enforcement PASSED [ 93%]
+kanban/tests/auth/test_workload_oidc_exchange.py::test_validate_workload_jwt_atomic_jti_replay_defense PASSED [ 94%]
+kanban/tests/auth/test_workload_oidc_exchange.py::test_oauth_token_exchange_endpoint PASSED [ 95%]
+kanban/tests/auth/test_workload_oidc_exchange.py::test_admin_workload_identities_crud PASSED [ 96%]
+kanban/tests/auth/test_workload_oidc_exchange.py::test_validate_workload_jwt_edge_cases_and_coverage PASSED [ 97%]
+kanban/tests/oauth/test_kan586_mcp_bearer_oauth2_e2e.py::test_agy_bearer_e2e_routing_capabilities_and_workpad PASSED [ 98%]
+kanban/tests/oauth/test_kan586_mcp_bearer_oauth2_e2e.py::test_google_gemini_app_oauth2_e2e_and_security_invariants PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                            Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------------
+kanban/api/v1/__init__.py                         169      0      0      0   100%
+kanban/api/v1/achievements.py                     234    147     60      0    30%   127-130, 134-137, 141-144, 148-152, 157-179, 184-195, 204-216, 226-272, 293-297, 317-344, 361-446
+kanban/api/v1/activity.py                          19      4      0      0    79%   52-53, 87-88
+kanban/api/v1/admin/__init__.py                     4      0      0      0   100%
+kanban/api/v1/admin/acl.py                         35      3      0      0    91%   86, 108, 129
+kanban/api/v1/admin/ai_providers.py               486    398     90      0    15%   57-87, 92-93, 117-179, 191-204, 209-217, 222-239, 259-297, 319-327, 341-399, 414-426, 441-453, 469-477, 499-507, 527-534, 551-605, 621-630, 651-675, 690-715, 730-744, 768-818, 844-856, 874-883, 901-956, 971-1031, 1047-1060, 1076-1089, 1105-1120, 1145-1192, 1212-1215, 1230-1238, 1255-1265, 1287-1313, 1336-1361, 1378-1387, 1410-1419
+kanban/api/v1/admin/ai_schemas.py                 166     35     22      0    70%   22-46, 119-122, 127, 161-164, 169, 232-235, 240, 258-261, 266
+kanban/api/v1/admin/audit_shred.py                 55      4      0      0    93%   106-114, 139-149
+kanban/api/v1/admin/auth_cards.py                  87     44      6      0    46%   43-52, 67-81, 89, 109-110, 124, 138-149, 174, 195-203, 218, 241-249, 265, 285-286, 304, 324-333
+kanban/api/v1/admin/default_workflow_hooks.py     465    343    192      0    19%   85-89, 95-99, 105-110, 137-143, 149-155, 161-166, 196-203, 212-214, 238-254, 264-273, 291-328, 359-380, 398-615, 633-911, 925-957, 968-982, 997-1027, 1043-1047, 1063-1068, 1083-1088
+kanban/api/v1/admin/destructive.py                135     56     26      0    49%   143-150, 176-186, 209-216, 257-363, 379-390
+kanban/api/v1/admin/diagnostics.py                599    352     74      0    37%   370-379, 387-396, 401-412, 417-455, 460-502, 516-551, 556-577, 584-762, 782-1287, 1315-1357, 1372-1422
+kanban/api/v1/admin/exports.py                     40     21      6      0    41%   62-107
+kanban/api/v1/admin/imports.py                    163    115     40      0    24%   66-99, 108-147, 175-229, 263-291, 310-340, 354-384, 398-428
+kanban/api/v1/admin/link_auditor.py                29     10      0      0    66%   43, 60-62, 94-96, 118-120
+kanban/api/v1/admin/mcp_keys.py                   201    101     58      0    39%   62-69, 145-210, 250-256, 263-268, 283-344, 385-421
+kanban/api/v1/admin/principals.py                 207    112     52      0    37%   136-148, 165-168, 187-248, 267, 285-293, 314, 333, 351, 371, 390-399, 420-429, 476-484, 488-495, 501-537, 557-575, 605-628, 654-735, 752-770
+kanban/api/v1/admin/project_blueprint.py           43      5      0      0    88%   83, 97-98, 116-117
+kanban/api/v1/admin/rbac.py                       220    145     74      0    26%   123-124, 128-135, 139-144, 148, 162-210, 230-326, 356-393, 421-455, 468-485, 499-583, 600-682
+kanban/api/v1/admin/system_settings.py             35     10      4      0    64%   56-57, 75-82
+kanban/api/v1/admin/webhooks.py                   165     86     28      0    41%   115-156, 175-184, 213-239, 264-273, 299-335, 360-371, 386-406
+kanban/api/v1/admin/workload_identities.py        267     55     44     10    75%   51-52, 60-61, 70-72, 78-92, 97-100, 106-107, 114, 121, 132-133, 151, 156-157, 207, 213, 266, 273-274, 281, 287, 293, 299, 305, 369-386, 485-493
+kanban/api/v1/admin/workspace_settings.py         224    147     76      0    26%   111-114, 122, 144-178, 186-194, 233-237, 251-608
+kanban/api/v1/agent_definitions.py                185    111     40      0    33%   68-74, 92-109, 118-137, 146-161, 170-195, 200-204, 213-238, 255-258, 273, 289-290, 305-308, 322-325, 342-343, 359, 374-377, 385, 396-398, 406-408, 425-426
+kanban/api/v1/archive.py                            3      3      0      0     0%   3-7
+kanban/api/v1/assignees.py                         28     10      0      0    64%   41-44, 59-62, 85-86
+kanban/api/v1/attachments.py                      235    189     84      0    14%   51-52, 57-92, 100-127, 135-154, 162-177, 182-203, 212-232, 248-324, 346-364, 379-387, 402-410, 431-469, 491-555
+kanban/api/v1/auth_cards_public.py                 58     36     12      0    31%   41-52, 69-70, 89-144
+kanban/api/v1/auth_identities.py                  120     86     34      0    22%   39-79, 87-151, 176-192, 202-229, 239-262, 272-288
+kanban/api/v1/auth_ldap.py                          3      0      0      0   100%
+kanban/api/v1/auth_local.py                        73     52     22      0    22%   43-73, 79-149
+kanban/api/v1/auth_mcp_keys.py                    143     12     30      6    87%   146-152, 156, 192->195, 238, 249, 278, 323
+kanban/api/v1/auth_mfa.py                         322    257    100      0    15%   73-102, 107-124, 129-152, 160-168, 179, 193-228, 233-242, 250-265, 274-311, 332-370, 389-463, 476, 488-508, 527-578, 590-594, 607-634, 643-661, 671-729, 745-773
+kanban/api/v1/auth_oidc.py                         85     58     18      0    26%   45-47, 52-63, 68-85, 102-144, 159-205
+kanban/api/v1/auth_session.py                     168     97     58      7    35%   63-92, 105-107, 111->exit, 115->exit, 132->138, 135->138, 150-151, 156-188, 240, 263-294, 303-317, 326, 339, 352, 369, 382-433
+kanban/api/v1/auth_setup.py                        84     37      6      0    52%   110-114, 120-124, 128-131, 135-139, 143, 152-159, 173-229
+kanban/api/v1/auth_webauthn.py                    347    272     98      0    17%   86-101, 106-115, 120-126, 135-150, 160-180, 188-256, 263-264, 271-318, 332-389, 405-494, 517-546, 563-636, 653-672, 678-754, 776-793, 821-856, 886-922
+kanban/api/v1/comments.py                          59     30      2      0    48%   39-40, 56-58, 83-100, 117-127, 141-147, 162-170, 185-192
+kanban/api/v1/custom_field_approvals.py            24      6      0      0    75%   41-42, 57-58, 72-73
+kanban/api/v1/custom_field_execution.py           121     80     26      0    28%   57, 76-91, 107-108, 129-138, 160-202, 221-280, 303-353
+kanban/api/v1/custom_fields.py                     30     11      0      0    63%   38-39, 57-62, 79-80, 97-99
+kanban/api/v1/cycles.py                            66     29      0      0    56%   49-50, 67-70, 84-85, 100-101, 115-116, 130-131, 146-147, 162-163, 177-179, 193-195, 210-212, 226-227
+kanban/api/v1/deps.py                               3      3      0      0     0%   5-9
+kanban/api/v1/docs.py                             110     61      6      0    42%   47-48, 59-62, 72-73, 86-87, 103-107, 121-128, 145-148, 165-168, 180-185, 199-201, 211-212, 235-237, 252-253, 269-270, 281, 293-298, 312-314, 324-325
+kanban/api/v1/flow_metrics.py                      21      5      0      0    76%   85-90
+kanban/api/v1/health.py                             9      2      0      0    78%   13, 19
+kanban/api/v1/issue_archive.py                     34     12      0      0    65%   55-59, 76-93
+kanban/api/v1/issue_copy.py                        18      5      0      0    72%   35-39
+kanban/api/v1/issue_csv.py                        316    255    132      0    14%   111-160, 176-200, 220-244, 268-307, 320-350, 360-386, 397-529, 544-596, 615-682, 694-719, 729-749, 768-867
+kanban/api/v1/issue_delete.py                      44     19      0      0    57%   41-45, 80-86, 102-103, 121-122, 138-142
+kanban/api/v1/issue_move.py                        21      6      0      0    71%   42-54
+kanban/api/v1/issue_provenance.py                  19      5      0      0    74%   37-41
+kanban/api/v1/issue_trees.py                       18      5      0      0    72%   37-41
+kanban/api/v1/issue_workflow.py                   204    131     28      0    31%   48-49, 58-65, 81, 97-117, 185-242, 262-317, 337-395, 409-419, 443-452, 469-532
+kanban/api/v1/issue_workpad.py                     46      8      4      1    78%   46-48, 64-78
+kanban/api/v1/issues.py                           100     52     38      9    41%   48->51, 68, 74, 76, 78, 80, 87-97, 100-119, 143, 172-204, 223-236, 263-271
+kanban/api/v1/kek_deps.py                          27     18      6      0    27%   33-65
+kanban/api/v1/links.py                             54     29     12      0    38%   50-59, 75-80, 95-100, 119-121, 136-145
+kanban/api/v1/mcp_keys.py                         265     86    102     26    60%   62, 82->exit, 84->86, 125-135, 142-143, 153-156, 162-165, 171-174, 219-223, 231-232, 234, 268-281, 288, 290, 312, 323-345, 352, 354, 362, 370, 372, 424, 444, 447-463, 467, 499-506, 560, 579-580, 583-603
+kanban/api/v1/media_proxy.py                       51     32     14      0    29%   32-35, 72-149
+kanban/api/v1/modules.py                           50     22      0      0    56%   40-41, 58-61, 75-76, 91-92, 106-108, 123-125, 140-142, 157-159
+kanban/api/v1/notifications.py                     28      8      0      0    71%   28, 51, 65-67, 81-83
+kanban/api/v1/oauth.py                           1152     25    396     25    97%   146, 852, 1135, 1165->1170, 1168-1169, 1171-1172, 1454->1457, 1457->1461, 1461->1464, 1545, 1599->1607, 1628->1631, 1744->1752, 1864->1874, 1999, 2001, 2006->2005, 2027-2029, 2038-2039, 2081-2085, 2183->2190, 2195->2206, 2271-2278, 2546, 2887->2890, 3007, 3029
+kanban/api/v1/objects_access.py                   105     70     36      0    25%   40-44, 63-164, 201-224, 242-264, 280-326
+kanban/api/v1/project_config.py                    74     34      0      0    54%   48-49, 63-66, 81-82, 97-98, 112-113, 136-137, 154-157, 174-175, 190-191, 206-207, 219-222, 234-235, 250-251, 266-267
+kanban/api/v1/projects.py                         111     67      2      0    39%   52-55, 69, 84, 93-95, 106-109, 124-127, 139-140, 156-159, 174-177, 182-183, 201-234, 251-271, 286-299
+kanban/api/v1/public_shares.py                    244    150     24      0    35%   93-121, 126-130, 135-136, 163-165, 191-204, 209, 217, 228-236, 256-268, 308-311, 335-347, 361-364, 380-383, 407-420, 436-448, 463-466, 484-488, 508-512, 533-537, 555-559, 582-586, 608-612, 629-633, 650-654, 671-675, 700-704, 728-732, 745-773, 790-816
+kanban/api/v1/remote_runners.py                   520    412    148      0    16%   137-145, 172-201, 222-233, 256-263, 279-307, 317-321, 336-350, 358-365, 379-400, 412-422, 436-549, 559-580, 585-596, 601-621, 626-636, 651-670, 675-676, 685-704, 714-749, 757-1016
+kanban/api/v1/repo_bindings.py                    184    113     36      0    32%   78-81, 87-93, 98-106, 133-138, 143-144, 154-170, 184-198, 232-327, 355-395, 423-458
+kanban/api/v1/reports.py                          304    248     90      0    14%   63-80, 94-116, 130-150, 165-232, 242-247, 261-281, 297-360, 375-390, 406-471, 486-489, 505-558, 573-599, 614-658, 676-748, 762-837
+kanban/api/v1/resolve.py                           31      9      2      0    67%   69-88
+kanban/api/v1/router.py                             7      7      0      0     0%   5-15
+kanban/api/v1/schemas/__init__.py                   0      0      0      0   100%
+kanban/api/v1/schemas/activity.py                  75     16     10      0    69%   129-136, 143-150
+kanban/api/v1/schemas/assignees.py                 45      5      2      0    85%   29-38
+kanban/api/v1/schemas/attachments.py               24      0      0      0   100%
+kanban/api/v1/schemas/comments.py                  55      0      0      0   100%
+kanban/api/v1/schemas/custom_fields.py            162     10      6      0    90%   216-219, 223-228
+kanban/api/v1/schemas/cycles.py                    76     12      6      0    78%   30-34, 50-56
+kanban/api/v1/schemas/docs.py                     103      0      0      0   100%
+kanban/api/v1/schemas/features.py                  81      8      4      0    86%   137-140, 188-191
+kanban/api/v1/schemas/flow_metrics.py             103      0      0      0   100%
+kanban/api/v1/schemas/issue_copy.py                23      0      0      0   100%
+kanban/api/v1/schemas/issue_delete.py              52      0      0      0   100%
+kanban/api/v1/schemas/issue_move.py                29      0      0      0   100%
+kanban/api/v1/schemas/issue_provenance.py          24      0      0      0   100%
+kanban/api/v1/schemas/issue_trees.py               37      0      0      0   100%
+kanban/api/v1/schemas/issues.py                   179     44     30      1    65%   152-160, 165-173, 221-229, 234-242, 353->356, 363-370
+kanban/api/v1/schemas/link_auditor.py              44      0      0      0   100%
+kanban/api/v1/schemas/links.py                     45      0      0      0   100%
+kanban/api/v1/schemas/modules.py                   99     34     20      0    55%   25-42, 76-84, 89, 93-100, 118-128, 133-135, 164-177
+kanban/api/v1/schemas/notifications.py             73     22     18      0    56%   55-81, 96-120
+kanban/api/v1/schemas/project_config.py           152     18     12      0    82%   52-61, 81-90, 126-128, 146-148
+kanban/api/v1/schemas/projects.py                 106      4      2      0    94%   131-134
+kanban/api/v1/schemas/public_share.py             395     60     36      0    78%   108-111, 161-165, 170-178, 183-192, 196-199, 216-222, 227-235, 242-253
+kanban/api/v1/schemas/reports.py                   64      0      0      0   100%
+kanban/api/v1/schemas/search.py                    91      1      0      0    99%   117
+kanban/api/v1/schemas/stickies.py                  71      0      0      0   100%
+kanban/api/v1/schemas/views.py                    257     72     50      0    60%   36-45, 95-132, 173-180, 186-201, 215-222, 273-281, 315-325, 416-425, 444-449
+kanban/api/v1/search.py                            28      5      2      1    80%   54-56, 78->80, 99-100
+kanban/api/v1/sparkle.py                           12     12      4      0     0%   5-21
+kanban/api/v1/stickies.py                          65     35      2      0    45%   46-47, 70-74, 93-94, 115-120, 141-144, 161-162, 178-181, 199-203, 220-224
+kanban/api/v1/sticky_promo_ai.py                  159    124     50      0    17%   45, 52-56, 65-99, 112-182, 187-197, 208-209, 218-234, 244-295, 317-424
+kanban/api/v1/subscriptions.py                     29      8      0      0    72%   41, 57-58, 74-75, 89-91
+kanban/api/v1/system.py                           138     28      4      0    77%   313-314, 334-344, 385-395, 410, 421, 435-446
+kanban/api/v1/system_status.py                    658    477    194      0    21%   118-119, 124-125, 130-138, 150-160, 170-179, 205-206, 210-211, 215-223, 227-266, 270-298, 302-325, 329-353, 357-368, 372-379, 399-421, 430-450, 467-508, 520-536, 546-558, 563, 568-598, 603-606, 615-628, 633-637, 647-649, 654-655, 665-687, 784-794, 811-863, 896, 910, 931-999, 1018-1019, 1036-1037, 1050-1071, 1082, 1094-1158, 1176-1177, 1197-1265, 1270-1290, 1300-1302, 1312-1356, 1367-1404, 1422-1491
+kanban/api/v1/telemetry_metrics.py                104     74     36      0    21%   53-54, 58-62, 66-69, 78-105, 113-155, 163-177, 185-210, 217-236, 243-248, 256-265, 283-299
+kanban/api/v1/transitions.py                       98     48     16      0    44%   82-90, 110-163, 184-188, 207-210, 225-228
+kanban/api/v1/trash.py                              2      2      0      0     0%   3-11
+kanban/api/v1/user_settings.py                    640    480    186      0    19%   75-77, 92-135, 150-164, 218-226, 231-235, 243-484, 518-559, 564-584, 594-620, 639-718, 728-739, 749-760, 772-831, 846-972, 987-1010, 1075-1078, 1083-1105, 1110-1139, 1144-1150, 1154-1156, 1203-1221, 1237-1294, 1306-1343, 1351-1390, 1402-1404, 1415-1419, 1438-1527, 1548-1557, 1586-1605
+kanban/api/v1/views.py                             47     18      0      0    62%   42-43, 59-60, 74-76, 91-92, 107-109, 125-126, 147-148, 169-170
+kanban/api/v1/webhooks_scm.py                     457    383    190      0    11%   63, 81-97, 102-109, 123-124, 134-143, 148-167, 172-174, 185-191, 201-223, 228-237, 246-283, 288-341, 346-358, 363-375, 385-398, 407-415, 420-423, 428-447, 467-500, 505-521, 538-556, 568-663, 672-686, 698-715, 724-755, 764-805, 814-842, 858-981
+kanban/api/v1/workflow_hooks.py                    77     44      2      0    42%   47-48, 64-67, 82-85, 102-105, 122-125, 142-145, 160-163, 178-179, 193-206, 223-235
+kanban/api/v1/workspaces.py                       453    333    146      0    20%   149-153, 159-163, 186, 194-199, 204-212, 222-224, 248-258, 263-264, 280-317, 326-352, 371-417, 435-470, 485-560, 574-616, 626-657, 700-790, 819-831, 846-863, 878-895, 904-944, 959-965, 981-1080, 1089-1115, 1125-1155, 1168-1195, 1219-1265, 1294-1321, 1345-1362
+kanban/oauth/device.py                            364     12    140     12    95%   310->315, 509->516, 525->527, 533->535, 569-571, 659->664, 661->663, 714, 751-752, 840-843, 866->868, 874-875
+-------------------------------------------------------------------------------------------
+TOTAL                                           16168   7857   3626     98    45%
+======================== 88 passed in 104.74s (0:01:44) ========================
