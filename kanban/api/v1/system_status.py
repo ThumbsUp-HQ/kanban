@@ -8,7 +8,6 @@ import asyncio
 import base64
 import binascii
 import contextlib
-import email
 import json
 import logging
 import os
@@ -17,7 +16,7 @@ import shutil
 import socket
 import tempfile
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Annotated, Any, Final, Protocol, cast
@@ -78,7 +77,18 @@ MAX_RESTORE_UPLOAD_BYTES: Final[int] = 512 * 1024 * 1024  # 512 MiB hard upload 
 RESTORE_STREAM_CHUNK_BYTES: Final[int] = 64 * 1024  # 64 KiB streaming read/write chunk
 MULTIPART_FORM_OVERHEAD_BYTES: Final[int] = 64 * 1024  # 64 KiB multipart framing overhead
 MAX_OPS_RPC_RESPONSE_BYTES: Final[int] = 4 * 1024 * 1024  # 4 MiB ops socket response cap
+MAX_MULTIPART_HEADER_BYTES: Final[int] = 16 * 1024  # 16 KiB per-part header cap
+MAX_MULTIPART_FIELD_BYTES: Final[int] = 64 * 1024  # 64 KiB non-file form field cap
+MAX_MULTIPART_PREAMBLE_BYTES: Final[int] = 64 * 1024  # 64 KiB preamble cap
 BACKUP_FILENAME_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z0-9._-]+$")
+_CONTENT_DISPOSITION_NAME_RE: Final[re.Pattern[str]] = re.compile(
+    r'(?:^|;)\s*name=(?:"([^"]*)"|([^;\s]+))',
+    re.IGNORECASE,
+)
+_CONTENT_DISPOSITION_FILENAME_RE: Final[re.Pattern[str]] = re.compile(
+    r'(?:^|;)\s*filename=(?:"([^"]*)"|([^;\s]+))',
+    re.IGNORECASE,
+)
 
 
 class _ReadableUpload(Protocol):
@@ -99,6 +109,8 @@ class _BackupPayloadInput:
     uploaded_file: _ReadableUpload | None
     file_bytes: bytes | None
     filename: str | None
+    streamed_bytes: int | None = None
+    has_file_part: bool = False
 
 
 def _multipart_raw_limit() -> int:
@@ -133,62 +145,189 @@ def _enforce_content_length_cap(request: Request, max_bytes: int) -> None:
         )
 
 
-async def _read_bounded_request_body(request: Request, max_bytes: int) -> bytes:
-    """Stream request body chunks while enforcing a hard maximum byte ceiling."""
-    _enforce_content_length_cap(request, max_bytes)
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > max_bytes:
-            raise ProblemException(
-                code="PAYLOAD_TOO_LARGE",
-                status=413,
-                title="Payload Too Large",
-                detail=(
-                    f"Backup upload exceeds maximum allowed size of "
-                    f"{MAX_RESTORE_UPLOAD_BYTES} bytes."
-                ),
-            )
-        chunks.append(chunk)
-    return b"".join(chunks)
+def _extract_multipart_boundary(content_type_header: str) -> bytes:
+    """Extract and validate the boundary parameter from a multipart Content-Type header."""
+    for raw_param in content_type_header.split(";")[1:]:
+        key, sep, val = raw_param.strip().partition("=")
+        if not sep or key.strip().lower() != "boundary":
+            continue
+        boundary = val.strip()
+        if len(boundary) >= 2 and boundary[0] == '"' and boundary[-1] == '"':  # noqa: PLR2004
+            boundary = boundary[1:-1]
+        if not boundary or len(boundary) > 256 or "\r" in boundary or "\n" in boundary:  # noqa: PLR2004
+            break
+        return boundary.encode("latin-1")
+    raise ProblemException(
+        code="INVALID_MULTIPART_REQUEST",
+        status=400,
+        title="Invalid Multipart Request",
+        detail="Multipart request is missing a valid boundary parameter.",
+    )
 
 
-def _extract_multipart_fields(
-    content_type_header: str,
-    body_bytes: bytes,
-    *,
-    default_filename: str,
-) -> _BackupPayloadInput:
-    """Extract backup upload bytes and form fields using standard MIME parsing."""
+def _parse_part_headers(header_bytes: bytes) -> tuple[str | None, str | None]:
+    """Extract Content-Disposition field name and optional filename from part headers."""
+    header_text = header_bytes.decode("latin-1").replace("\r\n ", " ").replace("\r\n\t", " ")
+    for line in header_text.split("\r\n"):
+        name, sep, value = line.partition(":")
+        if sep and name.strip().lower() == "content-disposition":
+            field_match = _CONTENT_DISPOSITION_NAME_RE.search(value)
+            file_match = _CONTENT_DISPOSITION_FILENAME_RE.search(value)
+            field_name = (field_match.group(1) or field_match.group(2)) if field_match else None
+            filename = (file_match.group(1) or file_match.group(2)) if file_match else None
+            return field_name, filename
+    return None, None
+
+
+@dataclass(slots=True)
+class _StreamingMultipartParser:
+    """Incremental multipart/form-data parser streaming file bytes straight to disk."""
+
+    boundary: bytes
+    dest: IO[bytes]
+    default_filename: str
+    delim_first: bytes = field(init=False)
+    delim_next: bytes = field(init=False)
+    state: str = "preamble"
+    buf: bytearray = field(default_factory=bytearray)
+    preamble_discarded: int = 0
+    current_field_name: str | None = None
+    current_field_buf: bytearray = field(default_factory=bytearray)
     passphrase: str | None = None
-    use_master_kek = False
+    use_master_kek: bool = False
     confirm_overwrite: str | None = None
-    file_bytes: bytes | None = None
+    has_file_part: bool = False
     filename: str | None = None
+    file_bytes_written: int = 0
 
-    msg_bytes = b"Content-Type: " + content_type_header.encode("latin-1") + b"\r\n\r\n" + body_bytes
-    parsed_msg = email.message_from_bytes(msg_bytes)
-    raw_parts = parsed_msg.get_payload() if parsed_msg.is_multipart() else None
-    parts = raw_parts if isinstance(raw_parts, list) else []
-    for part in parts:
-        if not isinstance(part, email.message.Message):
-            continue
-        payload_raw = part.get_payload(decode=True)
-        if not isinstance(payload_raw, bytes):
-            continue
-        name = part.get_param("name", header="content-disposition")
-        if name == "passphrase":
-            passphrase = payload_raw.decode("utf-8", errors="replace") or None
-        elif name == "use_master_kek":
-            use_master_kek = payload_raw.decode("utf-8", errors="replace").strip().lower() in (
-                "true",
-                "1",
+    def __post_init__(self) -> None:
+        """Initialize boundary delimiters."""
+        self.delim_first = b"--" + self.boundary
+        self.delim_next = b"\r\n--" + self.boundary
+
+    async def feed(self, chunk: bytes) -> None:
+        """Append incoming chunk and advance parser state machine."""
+        self.buf.extend(chunk)
+        await self._advance()
+
+    async def _advance(self) -> None:
+        """Process buffered bytes across multipart parser states."""
+        while self.state != "done":
+            if self.state == "preamble":
+                if not self._step_preamble():
+                    return
+            elif self.state == "headers":
+                if not self._step_headers():
+                    return
+            elif not await self._step_body():
+                return
+
+    def _step_preamble(self) -> bool:
+        """Scan for the opening multipart boundary."""
+        idx = self.buf.find(self.delim_first)
+        if idx == -1:
+            keep = max(0, len(self.buf) - len(self.delim_first))
+            if keep > 0:
+                self.preamble_discarded += keep
+                if self.preamble_discarded > MAX_MULTIPART_PREAMBLE_BYTES:
+                    raise ProblemException(
+                        code="INVALID_MULTIPART_REQUEST",
+                        status=400,
+                        title="Invalid Multipart Request",
+                        detail="Multipart preamble exceeded maximum size.",
+                    )
+                del self.buf[:keep]
+            return False
+        if self.preamble_discarded + idx > MAX_MULTIPART_PREAMBLE_BYTES:
+            raise ProblemException(
+                code="INVALID_MULTIPART_REQUEST",
+                status=400,
+                title="Invalid Multipart Request",
+                detail="Multipart preamble exceeded maximum size.",
             )
-        elif name == "confirm_overwrite":
-            confirm_overwrite = payload_raw.decode("utf-8", errors="replace")
-        elif name == "file" or part.get_filename():
-            if len(payload_raw) > MAX_RESTORE_UPLOAD_BYTES:
+        if idx > 0 and self.buf[idx - 1 : idx] != b"\n":
+            self.preamble_discarded += idx + 1
+            del self.buf[: idx + 1]
+            return True
+        after_pos = idx + len(self.delim_first)
+        if len(self.buf) < after_pos + 2:
+            return False
+        trailer = bytes(self.buf[after_pos : after_pos + 2])
+        if trailer == b"\r\n":
+            del self.buf[: after_pos + 2]
+            self.state = "headers"
+            return True
+        if trailer == b"--":
+            del self.buf[: after_pos + 2]
+            self.state = "done"
+            return True
+        self.preamble_discarded += after_pos
+        del self.buf[:after_pos]
+        return True
+
+    def _step_headers(self) -> bool:
+        """Parse bounded MIME headers for the next multipart section."""
+        hdr_end = self.buf.find(b"\r\n\r\n")
+        if hdr_end == -1:
+            if len(self.buf) > MAX_MULTIPART_HEADER_BYTES:
+                raise ProblemException(
+                    code="INVALID_MULTIPART_REQUEST",
+                    status=400,
+                    title="Invalid Multipart Request",
+                    detail="Multipart part headers exceeded maximum size.",
+                )
+            return False
+        if hdr_end > MAX_MULTIPART_HEADER_BYTES:
+            raise ProblemException(
+                code="INVALID_MULTIPART_REQUEST",
+                status=400,
+                title="Invalid Multipart Request",
+                detail="Multipart part headers exceeded maximum size.",
+            )
+        field_name, part_filename = _parse_part_headers(bytes(self.buf[:hdr_end]))
+        del self.buf[: hdr_end + 4]
+        is_file = (field_name == "file" or part_filename is not None) and not self.has_file_part
+        if is_file:
+            self.has_file_part = True
+            self.filename = part_filename or self.default_filename
+            self.state = "file"
+        else:
+            self.current_field_name = field_name
+            self.current_field_buf.clear()
+            self.state = "field"
+        return True
+
+    async def _step_body(self) -> bool:
+        """Stream part body bytes until the next boundary delimiter."""
+        search_pos = 0
+        while True:
+            idx = self.buf.find(self.delim_next, search_pos)
+            if idx == -1:
+                safe_len = max(0, len(self.buf) - len(self.delim_next))
+                if safe_len > 0:
+                    await self._emit_body_bytes(bytes(self.buf[:safe_len]))
+                    del self.buf[:safe_len]
+                return False
+            after_pos = idx + len(self.delim_next)
+            if len(self.buf) < after_pos + 2:
+                if idx > 0:
+                    await self._emit_body_bytes(bytes(self.buf[:idx]))
+                    del self.buf[:idx]
+                return False
+            trailer = bytes(self.buf[after_pos : after_pos + 2])
+            if trailer in (b"\r\n", b"--"):
+                if idx > 0:
+                    await self._emit_body_bytes(bytes(self.buf[:idx]))
+                del self.buf[: after_pos + 2]
+                await self._finish_part()
+                self.state = "headers" if trailer == b"\r\n" else "done"
+                return True
+            search_pos = idx + 1
+
+    async def _emit_body_bytes(self, data: bytes) -> None:
+        """Write streamed file chunk to disk or buffer bounded metadata field."""
+        if self.state == "file":
+            if self.file_bytes_written + len(data) > MAX_RESTORE_UPLOAD_BYTES:
                 raise ProblemException(
                     code="PAYLOAD_TOO_LARGE",
                     status=413,
@@ -198,17 +337,88 @@ def _extract_multipart_fields(
                         f"{MAX_RESTORE_UPLOAD_BYTES} bytes."
                     ),
                 )
-            file_bytes = payload_raw
-            filename = part.get_filename() or default_filename
+            chunk_size = max(1, RESTORE_STREAM_CHUNK_BYTES)
+            for offset in range(0, len(data), chunk_size):
+                await asyncio.to_thread(self.dest.write, data[offset : offset + chunk_size])
+            self.file_bytes_written += len(data)
+            return
 
-    return _BackupPayloadInput(
-        passphrase=passphrase,
-        use_master_kek=use_master_kek,
-        confirm_overwrite=confirm_overwrite,
-        uploaded_file=None,
-        file_bytes=file_bytes,
-        filename=filename,
+        if len(self.current_field_buf) + len(data) > MAX_MULTIPART_FIELD_BYTES:
+            raise ProblemException(
+                code="PAYLOAD_TOO_LARGE",
+                status=413,
+                title="Payload Too Large",
+                detail="Multipart form field exceeds maximum allowed size.",
+            )
+        self.current_field_buf.extend(data)
+
+    async def _finish_part(self) -> None:
+        """Flush file part or finalize metadata form field."""
+        if self.state == "file":
+            await asyncio.to_thread(self.dest.flush)
+            return
+        text_val = self.current_field_buf.decode("utf-8", errors="replace")
+        if self.current_field_name == "passphrase":
+            self.passphrase = text_val or None
+        elif self.current_field_name == "use_master_kek":
+            self.use_master_kek = text_val.strip().lower() in ("true", "1")
+        elif self.current_field_name == "confirm_overwrite":
+            self.confirm_overwrite = text_val
+        self.current_field_buf.clear()
+        self.current_field_name = None
+
+    def finalize(self) -> _BackupPayloadInput:
+        """Verify closing boundary was observed and return parsed payload summary."""
+        if self.state != "done":
+            raise ProblemException(
+                code="INVALID_MULTIPART_REQUEST",
+                status=400,
+                title="Invalid Multipart Request",
+                detail="Multipart upload terminated before closing boundary.",
+            )
+        return _BackupPayloadInput(
+            passphrase=self.passphrase,
+            use_master_kek=self.use_master_kek,
+            confirm_overwrite=self.confirm_overwrite,
+            uploaded_file=None,
+            file_bytes=None,
+            filename=self.filename,
+            streamed_bytes=self.file_bytes_written if self.has_file_part else None,
+            has_file_part=self.has_file_part,
+        )
+
+
+async def _stream_asgi_multipart_to_file(
+    request: Request,
+    *,
+    content_type: str,
+    dest: IO[bytes],
+    default_filename: str,
+) -> _BackupPayloadInput:
+    """Stream real ASGI multipart/form-data upload straight to dest in bounded chunks."""
+    max_raw_bytes = _multipart_raw_limit()
+    _enforce_content_length_cap(request, max_raw_bytes)
+    boundary = _extract_multipart_boundary(content_type)
+    parser = _StreamingMultipartParser(
+        boundary=boundary,
+        dest=dest,
+        default_filename=default_filename,
     )
+    raw_total = 0
+    async for chunk in request.stream():
+        raw_total += len(chunk)
+        if raw_total > max_raw_bytes:
+            raise ProblemException(
+                code="PAYLOAD_TOO_LARGE",
+                status=413,
+                title="Payload Too Large",
+                detail=(
+                    f"Backup upload exceeds maximum allowed size of "
+                    f"{MAX_RESTORE_UPLOAD_BYTES} bytes."
+                ),
+            )
+        await parser.feed(chunk)
+    return parser.finalize()
 
 
 def _extract_from_mock_form(
@@ -251,21 +461,21 @@ async def _parse_backup_request(
     request: Request,
     *,
     default_filename: str,
+    dest: IO[bytes],
 ) -> _BackupPayloadInput:
-    """Parse multipart or JSON payload fields for backup verify/restore endpoints."""
+    """Parse multipart (streaming straight to dest on ASGI) or JSON backup payload."""
     content_type = request.headers.get("content-type", "")
-    if content_type.startswith("multipart/form-data"):
-        max_raw_bytes = _multipart_raw_limit()
-        _enforce_content_length_cap(request, max_raw_bytes)
+    if content_type.lower().startswith("multipart/form-data"):
         scope = getattr(request, "scope", None)
         form_attr = getattr(request, "form", None)
         if not isinstance(scope, dict) or hasattr(form_attr, "assert_called"):
+            _enforce_content_length_cap(request, _multipart_raw_limit())
             form = cast("Mapping[str, Any]", await request.form())
             return _extract_from_mock_form(form, default_filename=default_filename)
-        raw_body = await _read_bounded_request_body(request, max_raw_bytes)
-        return _extract_multipart_fields(
-            content_type,
-            raw_body,
+        return await _stream_asgi_multipart_to_file(
+            request,
+            content_type=content_type,
+            dest=dest,
             default_filename=default_filename,
         )
 
@@ -402,6 +612,8 @@ async def _populate_temp_archive(
     dest: IO[bytes],
 ) -> int:
     """Write uploaded, base64-decoded, or server-side backup archive into dest."""
+    if parsed.streamed_bytes is not None:
+        return parsed.streamed_bytes
     if parsed.uploaded_file is not None:
         written = await _stream_upload_to_file(parsed.uploaded_file, dest)
         await asyncio.to_thread(dest.flush)
@@ -414,6 +626,20 @@ async def _populate_temp_archive(
     if server_file is not None:
         return await asyncio.to_thread(_copy_file_to_handle, server_file, dest)
     return 0
+
+
+def _resolve_backup_payload_source(parsed: _BackupPayloadInput) -> Path | None:
+    """Validate that a backup payload source is present and resolve any server snapshot path."""
+    if parsed.has_file_part or parsed.uploaded_file is not None or parsed.file_bytes is not None:
+        return None
+    if parsed.filename:
+        return _resolve_server_backup_file(parsed.filename)
+    raise ProblemException(
+        code="MISSING_BACKUP_PAYLOAD",
+        status=422,
+        title="Missing Backup Payload",
+        detail="Either an uploaded backup file or a valid server filename is required.",
+    )
 
 
 def _create_private_temp_dir(prefix: str) -> Path:
@@ -968,26 +1194,6 @@ async def verify_backup_endpoint(
     request: Request,
 ) -> dict[str, Any]:
     """Verify cryptographic integrity and manifest of a backup archive."""
-    parsed = await _parse_backup_request(request, default_filename="uploaded_backup.kbbak")
-
-    server_file: Path | None = None
-    if parsed.uploaded_file is None and parsed.file_bytes is None:
-        if parsed.filename:
-            server_file = _resolve_server_backup_file(parsed.filename)
-        else:
-            raise ProblemException(
-                code="MISSING_BACKUP_PAYLOAD",
-                status=422,
-                title="Missing Backup Payload",
-                detail="Either an uploaded backup file or a valid server filename is required.",
-            )
-
-    key_source, master_kek = _resolve_backup_key_source(
-        request,
-        use_master_kek=parsed.use_master_kek,
-        passphrase=parsed.passphrase,
-    )
-
     tmp_dir = await asyncio.to_thread(_create_private_temp_dir, "kb_verify_")
     tmp_path: Path | None = None
     try:
@@ -998,6 +1204,17 @@ async def verify_backup_endpoint(
         ) as tmp:
             tmp_path = Path(tmp.name)
             await asyncio.to_thread(tmp_path.chmod, 0o600)
+            parsed = await _parse_backup_request(
+                request,
+                default_filename="uploaded_backup.kbbak",
+                dest=tmp,
+            )
+            server_file = _resolve_backup_payload_source(parsed)
+            key_source, master_kek = _resolve_backup_key_source(
+                request,
+                use_master_kek=parsed.use_master_kek,
+                passphrase=parsed.passphrase,
+            )
             bytes_written = await _populate_temp_archive(parsed, server_file, tmp)
 
         if bytes_written == 0:
@@ -1202,50 +1419,7 @@ async def restore_backup_endpoint(
     request: Request,
 ) -> dict[str, Any]:
     """Restore database from a backup archive with mandatory 'RESTORE' confirmation."""
-    parsed = await _parse_backup_request(request, default_filename="restore_backup.kbbak")
-
-    if parsed.confirm_overwrite != "RESTORE":
-        raise ProblemException(
-            code="INVALID_CONFIRM_OVERWRITE",
-            status=422,
-            title="Confirmation Required",
-            detail="Database restore requires confirm_overwrite='RESTORE'.",
-            type_uri="urn:kanban:problem:invalid-confirm-overwrite",
-        )
-
-    server_file: Path | None = None
-    if parsed.uploaded_file is None and parsed.file_bytes is None:
-        if parsed.filename:
-            server_file = _resolve_server_backup_file(parsed.filename)
-        else:
-            raise ProblemException(
-                code="MISSING_BACKUP_PAYLOAD",
-                status=422,
-                title="Missing Backup Payload",
-                detail="Either an uploaded backup file or a valid server filename is required.",
-            )
-
     settings = getattr(request.app.state, "settings", None)
-    target_db_url = (
-        os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
-        or (settings.database_url if settings else None)
-        or os.environ.get("DATABASE_URL")
-    )
-
-    if not target_db_url:
-        raise ProblemException(
-            code="DATABASE_UNAVAILABLE",
-            status=500,
-            title="Database Unavailable",
-            detail="Target database connection URL is not configured.",
-        )
-
-    key_source, master_kek = _resolve_backup_key_source(
-        request,
-        use_master_kek=parsed.use_master_kek,
-        passphrase=parsed.passphrase,
-    )
-
     tmp_dir = await asyncio.to_thread(_create_private_temp_dir, "kb_restore_")
     tmp_path: Path | None = None
     try:
@@ -1256,6 +1430,40 @@ async def restore_backup_endpoint(
         ) as tmp:
             tmp_path = Path(tmp.name)
             await asyncio.to_thread(tmp_path.chmod, 0o600)
+            parsed = await _parse_backup_request(
+                request,
+                default_filename="restore_backup.kbbak",
+                dest=tmp,
+            )
+
+            if parsed.confirm_overwrite != "RESTORE":
+                raise ProblemException(
+                    code="INVALID_CONFIRM_OVERWRITE",
+                    status=422,
+                    title="Confirmation Required",
+                    detail="Database restore requires confirm_overwrite='RESTORE'.",
+                    type_uri="urn:kanban:problem:invalid-confirm-overwrite",
+                )
+
+            server_file = _resolve_backup_payload_source(parsed)
+            target_db_url = (
+                os.environ.get("KANBAN_MIGRATOR_DATABASE_URL")
+                or (settings.database_url if settings else None)
+                or os.environ.get("DATABASE_URL")
+            )
+            if not target_db_url:
+                raise ProblemException(
+                    code="DATABASE_UNAVAILABLE",
+                    status=500,
+                    title="Database Unavailable",
+                    detail="Target database connection URL is not configured.",
+                )
+
+            key_source, master_kek = _resolve_backup_key_source(
+                request,
+                use_master_kek=parsed.use_master_kek,
+                passphrase=parsed.passphrase,
+            )
             bytes_written = await _populate_temp_archive(parsed, server_file, tmp)
 
         if bytes_written == 0:
