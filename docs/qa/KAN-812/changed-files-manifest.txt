@@ -1,7 +1,9 @@
 de584fa2631fa1088ecdd727e069767e7d63fba2c1f901b42f9dbe5c002f427b  kanban/api/v1/auth_mfa.py
 62ce39dfe0040ca6f7e44818a54dc178ab1faf7f14927f547c06eab4161218a0  kanban/tests/api/test_sec_auth_020.py
-08fba9ff227758e304de2c6fd80eca929d505d479929e2b5b14a800268e8cd6f  docs/qa/KAN-812/unit-test-results.txt
+1166b1cb2654f08a9b08a9ba9bbdbfc6a34f71febe44178ba782ab93d6d3d6c3  docs/qa/KAN-812/api-specialist-review.md
 08ba93d92d527490459aef404bf7c1588db902c425cd1ea94b31115ac70da865  docs/qa/KAN-812/build-check.txt
 f047b692038f093a2cf6d42b11519b6fd5060ef93686d5c8a57c89afaa4cd19b  docs/qa/KAN-812/contract-sample.json
-ad08578ad728d544276dc3d57ddcea4e037e6d27b5d08030825409912159ec9f  docs/qa/KAN-812/message-to-reality-checker.md
 cf5b0acfba146aba1387acd4529f888cef5d092d1792a7df0771ba2595a627aa  docs/qa/KAN-812/git-diff.patch
+ad08578ad728d544276dc3d57ddcea4e037e6d27b5d08030825409912159ec9f  docs/qa/KAN-812/message-to-reality-checker.md
+947616ca7aad78634425e82ea5b50db68620060b52661a5e6edc5b3d431a2cbf  docs/qa/KAN-812/ui-specialist-review.md
+08fba9ff227758e304de2c6fd80eca929d505d479929e2b5b14a800268e8cd6f  docs/qa/KAN-812/unit-test-results.txt
