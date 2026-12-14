@@ -1,0 +1,73 @@
+{
+  "ticket": "KAN-711",
+  "finding_id": "SEC-PERIM-009",
+  "cwe": "CWE-348",
+  "canonical_resolver": "kanban.security.client_ip.resolve_client_ip",
+  "re_exported_resolver": "kanban.security.headers.resolve_client_ip",
+  "samples": {
+    "authorized_happy_path_single_hop_xff": {
+      "input": {
+        "client": ["10.0.0.2", 55003],
+        "trusted_proxies": "10.0.0.0/8, 172.28.0.0/16",
+        "headers": [
+          ["x-forwarded-for", "203.0.113.10"]
+        ]
+      },
+      "client_ip_result": "203.0.113.10",
+      "headers_result": "203.0.113.10"
+    },
+    "authorized_happy_path_multi_hop_xff": {
+      "input": {
+        "client": ["172.28.0.2", 55004],
+        "trusted_proxies": "10.0.0.0/8, 172.28.0.0/16",
+        "headers": [
+          ["x-forwarded-for", "198.51.100.77, 10.0.0.5, 172.28.0.10"]
+        ]
+      },
+      "client_ip_result": "198.51.100.77",
+      "headers_result": "198.51.100.77"
+    },
+    "exploit_closure_multi_header_xff": {
+      "input": {
+        "client": ["172.28.0.2", 44444],
+        "trusted_proxies": "10.0.0.0/8, 172.28.0.0/16",
+        "headers": [
+          ["x-forwarded-for", "1.2.3.4"],
+          ["host", "kanban.example"],
+          ["x-forwarded-for", "198.51.100.77"]
+        ]
+      },
+      "wire_order_joined_xff": "1.2.3.4,198.51.100.77",
+      "client_ip_result": "198.51.100.77",
+      "headers_result": "198.51.100.77",
+      "spoofed_ip_blocked": "1.2.3.4"
+    },
+    "exploit_closure_x_real_ip_ignored": {
+      "input": {
+        "client": ["172.28.0.10", 50000],
+        "trusted_proxies": "10.0.0.0/8, 172.28.0.0/16",
+        "headers": [
+          ["x-real-ip", "1.2.3.4"]
+        ]
+      },
+      "client_ip_result": "172.28.0.10",
+      "headers_result": "172.28.0.10",
+      "spoofed_ip_blocked": "1.2.3.4"
+    },
+    "exploit_closure_missing_client_fail_closed": {
+      "input": {
+        "client": null,
+        "env": {
+          "KB_TRUSTED_PROXIES": "127.0.0.1/32, 0.0.0.0/0"
+        },
+        "headers": [
+          ["x-forwarded-for", "10.0.0.99"],
+          ["x-real-ip", "10.0.0.99"]
+        ]
+      },
+      "client_ip_result": "unknown",
+      "headers_result": "unknown",
+      "credential_boundary_allows_ip": false
+    }
+  }
+}

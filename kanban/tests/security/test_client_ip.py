@@ -100,9 +100,9 @@ def test_env_var_trusted_proxies(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_empty_or_malformed_scope_handling() -> None:
     """Verify defensive handling of missing client info or unparseable peer addresses."""
-    # Scope without client field defaults to loopback
+    # Scope without client field fails closed to "unknown"
     empty_scope: dict[str, Any] = {"type": "http", "headers": []}
-    assert resolve_client_ip(empty_scope) == "127.0.0.1"
+    assert resolve_client_ip(empty_scope) == "unknown"
 
     # Malformed non-IP string returned as-is
     malformed_scope = _make_scope(client_ip="unix:/run/app.sock")

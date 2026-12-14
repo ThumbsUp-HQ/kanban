@@ -181,8 +181,8 @@ def test_resolve_client_ip_trusted_peer_traverses_xff() -> None:
     assert resolved == "198.51.100.12"
 
 
-def test_resolve_client_ip_trusted_peer_uses_x_real_ip_when_xff_absent() -> None:
-    """Action 3: Verify X-Real-IP is trusted when immediate peer is within trusted_proxies."""
+def test_resolve_client_ip_trusted_peer_ignores_x_real_ip_when_xff_absent() -> None:
+    """Verify untrusted X-Real-IP fallback is removed even when peer is in trusted_proxies."""
     trusted = ["172.28.0.0/16"]
     proxy_peer_ip = "172.28.0.10"
 
@@ -195,7 +195,7 @@ def test_resolve_client_ip_trusted_peer_uses_x_real_ip_when_xff_absent() -> None
     }
 
     resolved = resolve_client_ip(scope, trusted)
-    assert resolved == "203.0.113.45"
+    assert resolved == proxy_peer_ip
 
 
 def test_resolve_client_ip_xff_takes_precedence_over_x_real_ip() -> None:
@@ -263,13 +263,13 @@ def test_resolve_client_ip_ipv4_mapped_ipv6_normalization() -> None:
     }
     assert resolve_client_ip(scope_xff, trusted) == "198.51.100.22"
 
-    # 2. In X-Real-IP
+    # 2. X-Real-IP is ignored and falls back to direct peer
     scope_real_ip: dict[str, Any] = {
         "type": "http",
         "client": (proxy_peer_ip, 45123),
         "headers": [(b"x-real-ip", b"::ffff:198.51.100.33")],
     }
-    assert resolve_client_ip(scope_real_ip, trusted) == "198.51.100.33"
+    assert resolve_client_ip(scope_real_ip, trusted) == proxy_peer_ip
 
     # 3. In direct peer
     scope_peer: dict[str, Any] = {
@@ -285,12 +285,12 @@ def test_resolve_client_ip_ipv6_subnet_bucketing() -> None:
     trusted = "10.0.0.0/8"
     proxy_peer_ip = "10.0.0.2"
 
-    scope_real_ip: dict[str, Any] = {
+    scope_xff: dict[str, Any] = {
         "type": "http",
         "client": (proxy_peer_ip, 45123),
-        "headers": [(b"x-real-ip", b"2001:0db8:85a3:0000:0000:8a2e:0370:7334")],
+        "headers": [(b"x-forwarded-for", b"2001:0db8:85a3:0000:0000:8a2e:0370:7334")],
     }
-    assert resolve_client_ip(scope_real_ip, trusted) == "2001:db8:85a3::/64"
+    assert resolve_client_ip(scope_xff, trusted) == "2001:db8:85a3::/64"
 
 
 def test_resolve_client_ip_environment_variable_configuration(
@@ -303,7 +303,7 @@ def test_resolve_client_ip_environment_variable_configuration(
     scope: dict[str, Any] = {
         "type": "http",
         "client": (proxy_peer_ip, 50000),
-        "headers": [(b"x-real-ip", client_ip.encode("ascii"))],
+        "headers": [(b"x-forwarded-for", client_ip.encode("ascii"))],
     }
 
     # 1. With KB_TRUSTED_PROXIES
@@ -324,8 +324,8 @@ def test_resolve_client_ip_environment_variable_configuration(
 
 def test_resolve_client_ip_edge_scopes() -> None:
     """Verify edge cases: missing client info, unix domain sockets, and Request wrappers."""
-    # Empty scope defaults to 127.0.0.1
-    assert resolve_client_ip({}) == "127.0.0.1"
+    # Empty scope fails closed to "unknown"
+    assert resolve_client_ip({}) == "unknown"
 
     # Unix domain socket returned as-is
     unix_scope: dict[str, Any] = {
@@ -343,7 +343,7 @@ def test_resolve_client_ip_edge_scopes() -> None:
         {
             "type": "http",
             "client": ("10.0.0.2", 12345),
-            "headers": [(b"x-real-ip", b"198.51.100.99")],
+            "headers": [(b"x-forwarded-for", b"198.51.100.99")],
         }
     )
     assert resolve_client_ip(dummy, "10.0.0.0/8") == "198.51.100.99"  # type: ignore[arg-type]
