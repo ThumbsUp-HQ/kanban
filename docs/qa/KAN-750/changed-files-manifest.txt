@@ -1,0 +1,7 @@
+7c0dd1f15427e4c9127bd3d9ccff6c3215b80649ba7b5feae9684e79ce1f90d9  kanban/workflows/async_gate.py
+23d819b5a7d60f264c6166685468b9493d29467ed1020e426f9b5985baac9e81  kanban/security/ephemeral_mcp_tokens.py
+264be556e9050f9522f21755f2823b51b4efcab8e009409e010ebe861467c022  kanban/tests/workflows/test_sec_sndbx_012.py
+a4b3d17fa96324808ec0b7889b02e7ad5f9fd83ef17f411688e370c013b40cfa  docs/qa/KAN-750/git-diff.patch
+6abadf1485537187ecbde4ea21a5735922ba249350302fcc5d69a61f7aab3de0  docs/qa/KAN-750/unit-test-results.txt
+f2365b08393c44c187bf3f0e801169824931376df125bea9ff984534e0defc2f  docs/qa/KAN-750/build-check.txt
+1c406a58771f34e9f24829dbd7b823d8d72fa473a5a0080126c4de5fa18c1af2  docs/qa/KAN-750/message-to-reality-checker.md
