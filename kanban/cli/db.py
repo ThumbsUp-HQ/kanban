@@ -103,8 +103,8 @@ def register_db_subparsers(
     check_p.add_argument(
         "--static-only",
         action="store_true",
-        default=True,
-        help="Run fast offline static checks without connecting to PostgreSQL (default: True)",
+        default=False,
+        help="Run fast offline static checks without connecting to PostgreSQL",
     )
     check_p.add_argument(
         "--db-url",

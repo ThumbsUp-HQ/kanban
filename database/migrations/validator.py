@@ -21,7 +21,7 @@ import json
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -34,6 +34,37 @@ if TYPE_CHECKING:
 
 MIGRATION_REVISION_PATTERN = re.compile(r"^p[0-9]_[0-9]{2}[a-z]?_[a-z0-9_]+$")
 SQL_FILE_PATTERN = re.compile(r"^p[0-9]_[0-9]{2}[a-z]?_[a-z0-9_]+\.(up|down)\.sql$")
+
+# Documented historical SQL migrations predating KAN-737 static SQL safety enforcement.
+# p6_09 adds enum values and inserts rows referencing them (PG 55P04 requires COMMIT; BEGIN;).
+LEGACY_TRANSACTION_CONTROL_EXEMPTIONS: Final[frozenset[str]] = frozenset(
+    {
+        "p6_09_scm_webhooks_and_outbound_bus.up.sql",
+    }
+)
+# p4_18 and p2_03 contain historical EXCEPTION WHEN OTHERS blocks without RAISE/RETURN.
+LEGACY_SILENT_EXCEPTION_EXEMPTIONS: Final[frozenset[str]] = frozenset(
+    {
+        "p2_03_auth_provider_cards.down.sql",
+        "p4_18_oauth_mcp_scoping.up.sql",
+    }
+)
+
+_DOLLAR_TAG_RE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)?\$")
+_CODE_DOLLAR_PREFIX_RE = re.compile(r"\b(?:DO|AS)\s*$", re.IGNORECASE)
+_TRANSACTION_CONTROL_RE = re.compile(
+    r"\b(?:COMMIT(?:\s+(?:WORK|TRANSACTION))?|BEGIN(?:\s+(?:WORK|TRANSACTION))?|"
+    r"ROLLBACK(?:\s+(?:WORK|TRANSACTION))?|END\s+(?:WORK|TRANSACTION))\s*;|"
+    r"\bSTART\s+TRANSACTION\b",
+    re.IGNORECASE,
+)
+_EXCEPTION_WHEN_OTHERS_RE = re.compile(
+    r"\bEXCEPTION\s+WHEN\b(?:\s+[A-Za-z0-9_]+\s+OR)*\s+OTHERS\b"
+    r"(?:\s+OR\s+[A-Za-z0-9_]+)*\s+THEN\b",
+    re.IGNORECASE,
+)
+_PLPGSQL_TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|;")
+_HANDLER_RAISE_OR_RETURN_RE = re.compile(r"\b(?:RAISE|RETURN)\b")
 
 
 @dataclass
@@ -118,6 +149,147 @@ def _check_ast_sql_calls(
     return referenced
 
 
+def _consume_block_comment(sql: str, start: int) -> tuple[int, int]:
+    """Advance past a possibly nested /* ... */ comment, returning (next_idx, newlines)."""
+    idx = start + 2
+    depth = 1
+    newlines = 0
+    length = len(sql)
+    while idx < length and depth > 0:
+        if sql[idx : idx + 2] == "/*":
+            depth += 1
+            idx += 2
+        elif sql[idx : idx + 2] == "*/":
+            depth -= 1
+            idx += 2
+        else:
+            if sql[idx] == "\n":
+                newlines += 1
+            idx += 1
+    return idx, newlines
+
+
+def _consume_single_quoted(sql: str, start: int) -> tuple[int, int]:
+    """Advance past a single-quoted SQL string literal, returning (next_idx, newlines)."""
+    idx = start + 1
+    newlines = 0
+    length = len(sql)
+    while idx < length:
+        if sql[idx] == "'":
+            if idx + 1 < length and sql[idx + 1] == "'":
+                idx += 2
+            else:
+                return idx + 1, newlines
+        else:
+            if sql[idx] == "\n":
+                newlines += 1
+            idx += 1
+    return idx, newlines
+
+
+def _strip_sql_comments_and_literals(sql: str) -> str:
+    """Strip SQL comments and string literals while keeping DO/AS PL/pgSQL code blocks."""
+    out: list[str] = []
+    idx = 0
+    length = len(sql)
+    while idx < length:
+        ch = sql[idx]
+        if ch == "-" and idx + 1 < length and sql[idx + 1] == "-":
+            newline_idx = sql.find("\n", idx)
+            if newline_idx == -1:
+                break
+            out.append("\n")
+            idx = newline_idx + 1
+        elif ch == "/" and idx + 1 < length and sql[idx + 1] == "*":
+            idx, newlines = _consume_block_comment(sql, idx)
+            out.append("\n" * newlines + " ")
+        elif ch == "'":
+            idx, newlines = _consume_single_quoted(sql, idx)
+            out.append(" ''" + ("\n" * newlines) + " ")
+        elif ch == "$":
+            tag_match = _DOLLAR_TAG_RE.match(sql, idx)
+            if tag_match is None:
+                out.append(ch)
+                idx += 1
+                continue
+            tag = tag_match.group(0)
+            close_idx = sql.find(tag, idx + len(tag))
+            if close_idx == -1:
+                out.append(ch)
+                idx += 1
+                continue
+            prefix = "".join(out[-20:])
+            if _CODE_DOLLAR_PREFIX_RE.search(prefix) is not None:
+                inner = sql[idx + len(tag) : close_idx]
+                out.append(" " + _strip_sql_comments_and_literals(inner) + " ")
+            else:
+                out.append(" $$ ")
+            idx = close_idx + len(tag)
+        else:
+            out.append(ch)
+            idx += 1
+    return "".join(out)
+
+
+def _extract_exception_handler_tokens(rest: str) -> str:
+    """Collect uppercase tokens inside an EXCEPTION WHEN OTHERS handler up to END/WHEN."""
+    depth = 0
+    tokens: list[str] = []
+    for tok_match in _PLPGSQL_TOKEN_RE.finditer(rest):
+        tok = tok_match.group(0).upper()
+        tokens.append(tok)
+        if tok in {"BEGIN", "IF", "LOOP", "CASE"}:
+            depth += 1
+        elif tok == "END":
+            if depth == 0:
+                break
+            depth -= 1
+        elif tok == "WHEN" and depth == 0:
+            break
+    return " ".join(tokens)
+
+
+def _check_migration_sql_safety(
+    sql_name: str,
+    sql_path: Path,
+    issues: list[ValidationIssue],
+) -> None:
+    """Reject transaction-breaking statements and silent EXCEPTION WHEN OTHERS blocks."""
+    cleaned = _strip_sql_comments_and_literals(sql_path.read_text(encoding="utf-8"))
+
+    if sql_name not in LEGACY_TRANSACTION_CONTROL_EXEMPTIONS:
+        tx_match = _TRANSACTION_CONTROL_RE.search(cleaned)
+        if tx_match is not None:
+            issues.append(
+                ValidationIssue(
+                    check="transaction_control_in_migration",
+                    severity="error",
+                    message=(
+                        f"SQL file '{sql_name}' contains forbidden transaction-control statement "
+                        f"'{tx_match.group(0).strip()}' that breaks migration atomicity."
+                    ),
+                    target=sql_name,
+                )
+            )
+
+    if sql_name not in LEGACY_SILENT_EXCEPTION_EXEMPTIONS:
+        for exc_match in _EXCEPTION_WHEN_OTHERS_RE.finditer(cleaned):
+            handler_body = _extract_exception_handler_tokens(cleaned[exc_match.end() :])
+            if _HANDLER_RAISE_OR_RETURN_RE.search(handler_body) is None:
+                issues.append(
+                    ValidationIssue(
+                        check="silent_exception_when_others",
+                        severity="error",
+                        message=(
+                            f"SQL file '{sql_name}' contains silent EXCEPTION WHEN OTHERS "
+                            "block without RAISE or RETURN."
+                        ),
+                        target=sql_name,
+                    )
+                )
+                break
+
+
 def validate_migrations_static(
     *,
     alembic_ini_path: Path | str = "database/alembic.ini",
@@ -194,6 +366,10 @@ def validate_migrations_static(
         )
         for orphan in sorted(orphaned)
     )
+
+    # 6. Check SQL files for transaction-breaking statements and silent EXCEPTION WHEN OTHERS
+    for sql_name, sql_path in sorted(all_sql_files.items()):
+        _check_migration_sql_safety(sql_name, sql_path, issues)
 
     valid = not any(issue.severity == "error" for issue in issues)
     return ValidationReport(

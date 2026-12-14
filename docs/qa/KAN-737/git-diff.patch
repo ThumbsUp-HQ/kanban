@@ -1,0 +1,1541 @@
+diff --git a/database/bootstrap/__init__.py b/database/bootstrap/__init__.py
+index a03f8844..1237b5da 100644
+--- a/database/bootstrap/__init__.py
++++ b/database/bootstrap/__init__.py
+@@ -1,7 +1,5 @@
+ """Database cluster bootstrap routines."""
+ 
+-import fcntl
+-import os
+ from pathlib import Path
+ from typing import Any
+ 
+@@ -9,6 +7,7 @@ import asyncpg  # type: ignore[import-untyped]  # asyncpg does not distribute PE
+ from sqlalchemy.engine.url import make_url
+ 
+ BOOTSTRAP_DIR = Path(__file__).resolve().parent
++_BOOTSTRAP_ADVISORY_LOCK_KEY = "kb_bootstrap_cluster"
+ 
+ 
+ def _to_asyncpg_kwargs(dsn: str) -> dict[str, Any]:
+@@ -33,17 +32,19 @@ async def bootstrap_cluster(superuser_dsn: str) -> None:
+     kwargs = _to_asyncpg_kwargs(superuser_dsn)
+     conn = await asyncpg.connect(**kwargs)
+     try:
+-        lock_fd = os.open("/tmp/.kb_bootstrap_cluster.lock", os.O_CREAT | os.O_WRONLY, 0o600)  # noqa: S108
++        await conn.execute(
++            "SELECT pg_advisory_lock(hashtext($1))",
++            _BOOTSTRAP_ADVISORY_LOCK_KEY,
++        )
+         try:
+-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+-            try:
+-                roles_sql = (BOOTSTRAP_DIR / "roles.sql").read_text(encoding="utf-8")
+-                await conn.execute(roles_sql)
+-            finally:
+-                fcntl.flock(lock_fd, fcntl.LOCK_UN)
++            roles_sql = (BOOTSTRAP_DIR / "roles.sql").read_text(encoding="utf-8")
++            await conn.execute(roles_sql)
++            ext_sql = (BOOTSTRAP_DIR / "extensions.sql").read_text(encoding="utf-8")
++            await conn.execute(ext_sql)
+         finally:
+-            os.close(lock_fd)
+-        ext_sql = (BOOTSTRAP_DIR / "extensions.sql").read_text(encoding="utf-8")
+-        await conn.execute(ext_sql)
++            await conn.execute(
++                "SELECT pg_advisory_unlock(hashtext($1))",
++                _BOOTSTRAP_ADVISORY_LOCK_KEY,
++            )
+     finally:
+         await conn.close()
+diff --git a/database/migrations/cli.py b/database/migrations/cli.py
+index b15fba1d..c52e704b 100644
+--- a/database/migrations/cli.py
++++ b/database/migrations/cli.py
+@@ -13,12 +13,16 @@ import argparse
+ import asyncio
+ import json
+ import sys
+-from typing import TYPE_CHECKING, Any
++from typing import TYPE_CHECKING
+ 
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ from database.migrations.scaffold import scaffold_migration
+-from database.migrations.validator import validate_migrations_full, validate_migrations_static
++from database.migrations.validator import (
++    ValidationReport,
++    validate_migrations_full,
++    validate_migrations_static,
++)
+ from database.session import create_rls_engine
+ 
+ if TYPE_CHECKING:
+@@ -64,15 +68,18 @@ def _cmd_new_migration(args: argparse.Namespace) -> int:
+     return 0
+ 
+ 
+-async def _run_full_validation(args: argparse.Namespace) -> Any:  # noqa: ANN401
++async def _run_full_validation(args: argparse.Namespace) -> ValidationReport:
+     """Run full validation connecting to PostgreSQL."""
+     engine = create_rls_engine(args.db_url)
+-    async with AsyncSession(engine) as session:
+-        return await validate_migrations_full(
+-            session,
+-            alembic_ini_path=args.alembic_ini,
+-            base_dir=args.base_dir,
+-        )
++    try:
++        async with AsyncSession(engine) as session:
++            return await validate_migrations_full(
++                session,
++                alembic_ini_path=args.alembic_ini,
++                base_dir=args.base_dir,
++            )
++    finally:
++        await engine.dispose()
+ 
+ 
+ def _cmd_check_migrations(args: argparse.Namespace) -> int:
+@@ -160,8 +167,8 @@ def build_parser() -> argparse.ArgumentParser:
+     check_p.add_argument(
+         "--static-only",
+         action="store_true",
+-        default=True,
+-        help="Run fast offline static checks without connecting to PostgreSQL (default: True)",
++        default=False,
++        help="Run fast offline static checks without connecting to PostgreSQL",
+     )
+     check_p.add_argument(
+         "--db-url",
+diff --git a/database/migrations/env.py b/database/migrations/env.py
+index d2f377dc..a49649c7 100644
+--- a/database/migrations/env.py
++++ b/database/migrations/env.py
+@@ -3,6 +3,7 @@
+ import asyncio
+ import logging
+ import os
++import re
+ from logging.config import fileConfig
+ 
+ from alembic import context
+@@ -10,7 +11,9 @@ from sqlalchemy import pool, text
+ from sqlalchemy.engine import Connection
+ from sqlalchemy.ext.asyncio import async_engine_from_config
+ 
+-config = context.config
++MIGRATOR_ROLE_PATTERN = re.compile(r"^[a-z_][a-z0-9_-]{0,62}$")
++
++config = getattr(context, "config", None)
+ 
+ 
+ class _AlembicSemanticFormatter(logging.Formatter):
+@@ -28,7 +31,7 @@ class _AlembicSemanticFormatter(logging.Formatter):
+         return msg
+ 
+ 
+-if config.config_file_name is not None:
++if config is not None and config.config_file_name is not None:
+     fileConfig(config.config_file_name, disable_existing_loggers=False)
+     for h in logging.getLogger().handlers:
+         if isinstance(h, logging.StreamHandler):
+@@ -42,6 +45,25 @@ if config.config_file_name is not None:
+ target_metadata = None
+ 
+ 
++def validate_migrator_role(role: str) -> str:
++    """Validate KANBAN_MIGRATOR_SET_ROLE strictly against safe PostgreSQL role pattern."""
++    if not MIGRATOR_ROLE_PATTERN.fullmatch(role):
++        msg = (
++            f"Invalid KANBAN_MIGRATOR_SET_ROLE {role!r}: must match {MIGRATOR_ROLE_PATTERN.pattern}"
++        )
++        raise ValueError(msg)
++    return role
++
++
++def quote_pg_identifier(identifier: str, connection: Connection | None = None) -> str:
++    """Safely double-quote a validated PostgreSQL identifier."""
++    preparer = getattr(getattr(connection, "dialect", None), "identifier_preparer", None)
++    if preparer is not None:
++        return str(preparer.quote_identifier(identifier))
++    escaped = identifier.replace('"', '""')
++    return f'"{escaped}"'
++
++
+ def run_migrations_offline() -> None:
+     """Offline migration execution is prohibited."""
+     msg = "Offline mode is disabled; execute migrations online"
+@@ -52,7 +74,9 @@ def do_run_migrations(connection: Connection) -> None:
+     """Execute migrations within an active database connection."""
+     set_role = os.environ.get("KANBAN_MIGRATOR_SET_ROLE")
+     if set_role:
+-        connection.execute(text(f"SET ROLE {set_role}"))
++        validated_role = validate_migrator_role(set_role)
++        quoted_role = quote_pg_identifier(validated_role, connection)
++        connection.execute(text(f"SET ROLE {quoted_role}"))
+ 
+     connection.execute(
+         text(
+@@ -83,6 +107,9 @@ async def run_async_migrations() -> None:
+     if not dsn:
+         msg = "KANBAN_MIGRATOR_DATABASE_URL is required"
+         raise RuntimeError(msg)
++    if config is None:
++        msg = "Alembic config is not initialized"
++        raise RuntimeError(msg)
+ 
+     section = config.get_section(config.config_ini_section) or {}
+     configuration = dict(section)
+@@ -106,7 +133,8 @@ def run_migrations_online() -> None:
+     asyncio.run(run_async_migrations())
+ 
+ 
+-if context.is_offline_mode():
+-    run_migrations_offline()
+-else:
+-    run_migrations_online()
++if getattr(context, "_proxy", None) is not None:
++    if context.is_offline_mode():
++        run_migrations_offline()
++    else:
++        run_migrations_online()
+diff --git a/database/migrations/sql/p6_53_harden_migration_governance_invariants.down.sql b/database/migrations/sql/p6_53_harden_migration_governance_invariants.down.sql
+new file mode 100644
+index 00000000..55d3e064
+--- /dev/null
++++ b/database/migrations/sql/p6_53_harden_migration_governance_invariants.down.sql
+@@ -0,0 +1,5 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++-- Idempotent RLS/grant re-assertion only; preserves FORCE ROW LEVEL SECURITY and grants on downgrade.
++
++SELECT 1;
+diff --git a/database/migrations/sql/p6_53_harden_migration_governance_invariants.up.sql b/database/migrations/sql/p6_53_harden_migration_governance_invariants.up.sql
+new file mode 100644
+index 00000000..42fffe1a
+--- /dev/null
++++ b/database/migrations/sql/p6_53_harden_migration_governance_invariants.up.sql
+@@ -0,0 +1,70 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++-- KAN-737 (SEC-DBRLS-012): Idempotently re-assert FORCE ROW LEVEL SECURITY and grants on
++-- p6_09 SCM/webhook tables and normalize legacy auth_provider_cards sort_rank without
++-- transaction-breaking COMMIT/BEGIN statements or silent EXCEPTION WHEN OTHERS handlers.
++
++ALTER TABLE scm_artifacts ENABLE ROW LEVEL SECURITY;
++ALTER TABLE scm_artifacts FORCE ROW LEVEL SECURITY;
++
++ALTER TABLE scm_webhook_deliveries ENABLE ROW LEVEL SECURITY;
++ALTER TABLE scm_webhook_deliveries FORCE ROW LEVEL SECURITY;
++
++ALTER TABLE webhook_subscriptions ENABLE ROW LEVEL SECURITY;
++ALTER TABLE webhook_subscriptions FORCE ROW LEVEL SECURITY;
++
++ALTER TABLE webhook_deliveries ENABLE ROW LEVEL SECURITY;
++ALTER TABLE webhook_deliveries FORCE ROW LEVEL SECURITY;
++
++ALTER TABLE scm_artifacts OWNER TO kanban_migrator;
++ALTER TABLE scm_webhook_deliveries OWNER TO kanban_migrator;
++ALTER TABLE webhook_subscriptions OWNER TO kanban_migrator;
++ALTER TABLE webhook_deliveries OWNER TO kanban_migrator;
++
++GRANT SELECT, INSERT, UPDATE, DELETE ON scm_artifacts TO kanban_app;
++GRANT SELECT, INSERT, UPDATE, DELETE ON scm_webhook_deliveries TO kanban_app;
++GRANT SELECT, INSERT, UPDATE, DELETE ON webhook_subscriptions TO kanban_app;
++GRANT SELECT, INSERT, UPDATE, DELETE ON webhook_deliveries TO kanban_app;
++
++GRANT SELECT ON scm_artifacts TO app_rls_reader;
++GRANT SELECT ON scm_webhook_deliveries TO app_rls_reader;
++GRANT SELECT ON webhook_subscriptions TO app_rls_reader;
++GRANT SELECT ON webhook_deliveries TO app_rls_reader;
++
++-- Re-assert legacy '0' sort_rank normalization on auth_provider_cards with explicit RAISE.
++DO $$
++DECLARE
++    v_prev_role TEXT := current_user;
++BEGIN
++    SET LOCAL ROLE kb_auth_owner;
++    UPDATE auth_provider_cards SET sort_rank = '0001' WHERE sort_rank ~ '0$';
++    EXECUTE format('SET LOCAL ROLE %I', v_prev_role);
++EXCEPTION
++    WHEN OTHERS THEN
++        EXECUTE format('SET LOCAL ROLE %I', v_prev_role);
++        RAISE;
++END $$;
++
++-- Fail-closed catalog assertion: all p6_09 tables must have ENABLE + FORCE RLS active.
++DO $$
++DECLARE
++    v_missing_count INT;
++BEGIN
++    SELECT count(*)
++    INTO v_missing_count
++    FROM pg_class c
++    JOIN pg_namespace n ON n.oid = c.relnamespace
++    WHERE n.nspname = 'public'
++      AND c.relname IN (
++          'scm_artifacts',
++          'scm_webhook_deliveries',
++          'webhook_subscriptions',
++          'webhook_deliveries'
++      )
++      AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity);
++
++    IF v_missing_count <> 0 THEN
++        RAISE EXCEPTION 'P6_09_FORCE_RLS_ASSERTION_FAILED'
++            USING ERRCODE = 'P0001';
++    END IF;
++END $$;
+diff --git a/database/migrations/sqlfile.py b/database/migrations/sqlfile.py
+index 64b97a79..f1e221ca 100644
+--- a/database/migrations/sqlfile.py
++++ b/database/migrations/sqlfile.py
+@@ -10,7 +10,7 @@ from sqlalchemy.util import await_only
+ 
+ SQL_DIR = Path(__file__).resolve().parent / "sql"
+ NAME_PATTERN = re.compile(r"^p[0-9]_[0-9]{2}[a-z]?_[a-z0-9_]+\.(up|down)\.sql$")
+-ROLE_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
++ROLE_PATTERN = re.compile(r"^[a-z_][a-z0-9_-]{0,62}$")
+ 
+ 
+ def execute_sql_file(name: str) -> None:
+@@ -28,12 +28,15 @@ def execute_sql_file(name: str) -> None:
+     bind: Any = op.get_bind()
+     raw: Any = bind.connection.dbapi_connection.driver_connection
+     set_role = os.environ.get("KANBAN_MIGRATOR_SET_ROLE")
++    quoted_role = ""
+     if set_role:
+-        if not ROLE_PATTERN.match(set_role):
+-            msg = f"Invalid KANBAN_MIGRATOR_SET_ROLE: {set_role}"
++        if not ROLE_PATTERN.fullmatch(set_role):
++            msg = f"Invalid KANBAN_MIGRATOR_SET_ROLE: {set_role!r}"
+             raise ValueError(msg)
+-        await_only(raw.execute(f"SET ROLE {set_role}"))
++        escaped_role = set_role.replace('"', '""')
++        quoted_role = f'"{escaped_role}"'
++        await_only(raw.execute(f"SET ROLE {quoted_role}"))
+     await_only(raw.execute(sql))
+     if set_role:
+         # Re-assert session role so a historical migration's RESET ROLE never leaks superuser.
+-        await_only(raw.execute(f"SET ROLE {set_role}"))
++        await_only(raw.execute(f"SET ROLE {quoted_role}"))
+diff --git a/database/migrations/validator.py b/database/migrations/validator.py
+index d0adac67..595da23a 100644
+--- a/database/migrations/validator.py
++++ b/database/migrations/validator.py
+@@ -21,7 +21,7 @@ import json
+ import re
+ from dataclasses import asdict, dataclass, field
+ from pathlib import Path
+-from typing import TYPE_CHECKING, Any
++from typing import TYPE_CHECKING, Any, Final
+ 
+ from alembic.config import Config
+ from alembic.script import ScriptDirectory
+@@ -35,6 +35,37 @@ if TYPE_CHECKING:
+ MIGRATION_REVISION_PATTERN = re.compile(r"^p[0-9]_[0-9]{2}[a-z]?_[a-z0-9_]+$")
+ SQL_FILE_PATTERN = re.compile(r"^p[0-9]_[0-9]{2}[a-z]?_[a-z0-9_]+\.(up|down)\.sql$")
+ 
++# Documented historical SQL migrations predating KAN-737 static SQL safety enforcement.
++# p6_09 adds enum values and inserts rows referencing them (PG 55P04 requires COMMIT; BEGIN;).
++LEGACY_TRANSACTION_CONTROL_EXEMPTIONS: Final[frozenset[str]] = frozenset(
++    {
++        "p6_09_scm_webhooks_and_outbound_bus.up.sql",
++    }
++)
++# p4_18 and p2_03 contain historical EXCEPTION WHEN OTHERS blocks without RAISE/RETURN.
++LEGACY_SILENT_EXCEPTION_EXEMPTIONS: Final[frozenset[str]] = frozenset(
++    {
++        "p2_03_auth_provider_cards.down.sql",
++        "p4_18_oauth_mcp_scoping.up.sql",
++    }
++)
++
++_DOLLAR_TAG_RE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)?\$")
++_CODE_DOLLAR_PREFIX_RE = re.compile(r"\b(?:DO|AS)\s*$", re.IGNORECASE)
++_TRANSACTION_CONTROL_RE = re.compile(
++    r"\b(?:COMMIT(?:\s+(?:WORK|TRANSACTION))?|BEGIN(?:\s+(?:WORK|TRANSACTION))?|"
++    r"ROLLBACK(?:\s+(?:WORK|TRANSACTION))?|END\s+(?:WORK|TRANSACTION))\s*;|"
++    r"\bSTART\s+TRANSACTION\b",
++    re.IGNORECASE,
++)
++_EXCEPTION_WHEN_OTHERS_RE = re.compile(
++    r"\bEXCEPTION\s+WHEN\b(?:\s+[A-Za-z0-9_]+\s+OR)*\s+OTHERS\b"
++    r"(?:\s+OR\s+[A-Za-z0-9_]+)*\s+THEN\b",
++    re.IGNORECASE,
++)
++_PLPGSQL_TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|;")
++_HANDLER_RAISE_OR_RETURN_RE = re.compile(r"\b(?:RAISE|RETURN)\b")
++
+ 
+ @dataclass
+ class ValidationIssue:
+@@ -118,6 +149,147 @@ def _check_ast_sql_calls(
+     return referenced
+ 
+ 
++def _consume_block_comment(sql: str, start: int) -> tuple[int, int]:
++    """Advance past a possibly nested /* ... */ comment, returning (next_idx, newlines)."""
++    idx = start + 2
++    depth = 1
++    newlines = 0
++    length = len(sql)
++    while idx < length and depth > 0:
++        if sql[idx : idx + 2] == "/*":
++            depth += 1
++            idx += 2
++        elif sql[idx : idx + 2] == "*/":
++            depth -= 1
++            idx += 2
++        else:
++            if sql[idx] == "\n":
++                newlines += 1
++            idx += 1
++    return idx, newlines
++
++
++def _consume_single_quoted(sql: str, start: int) -> tuple[int, int]:
++    """Advance past a single-quoted SQL string literal, returning (next_idx, newlines)."""
++    idx = start + 1
++    newlines = 0
++    length = len(sql)
++    while idx < length:
++        if sql[idx] == "'":
++            if idx + 1 < length and sql[idx + 1] == "'":
++                idx += 2
++            else:
++                return idx + 1, newlines
++        else:
++            if sql[idx] == "\n":
++                newlines += 1
++            idx += 1
++    return idx, newlines
++
++
++def _strip_sql_comments_and_literals(sql: str) -> str:
++    """Strip SQL comments and string literals while keeping DO/AS PL/pgSQL code blocks."""
++    out: list[str] = []
++    idx = 0
++    length = len(sql)
++    while idx < length:
++        ch = sql[idx]
++        if ch == "-" and idx + 1 < length and sql[idx + 1] == "-":
++            newline_idx = sql.find("\n", idx)
++            if newline_idx == -1:
++                break
++            out.append("\n")
++            idx = newline_idx + 1
++        elif ch == "/" and idx + 1 < length and sql[idx + 1] == "*":
++            idx, newlines = _consume_block_comment(sql, idx)
++            out.append("\n" * newlines + " ")
++        elif ch == "'":
++            idx, newlines = _consume_single_quoted(sql, idx)
++            out.append(" ''" + ("\n" * newlines) + " ")
++        elif ch == "$":
++            tag_match = _DOLLAR_TAG_RE.match(sql, idx)
++            if tag_match is None:
++                out.append(ch)
++                idx += 1
++                continue
++            tag = tag_match.group(0)
++            close_idx = sql.find(tag, idx + len(tag))
++            if close_idx == -1:
++                out.append(ch)
++                idx += 1
++                continue
++            prefix = "".join(out[-20:])
++            if _CODE_DOLLAR_PREFIX_RE.search(prefix) is not None:
++                inner = sql[idx + len(tag) : close_idx]
++                out.append(" " + _strip_sql_comments_and_literals(inner) + " ")
++            else:
++                out.append(" $$ ")
++            idx = close_idx + len(tag)
++        else:
++            out.append(ch)
++            idx += 1
++    return "".join(out)
++
++
++def _extract_exception_handler_tokens(rest: str) -> str:
++    """Collect uppercase tokens inside an EXCEPTION WHEN OTHERS handler up to END/WHEN."""
++    depth = 0
++    tokens: list[str] = []
++    for tok_match in _PLPGSQL_TOKEN_RE.finditer(rest):
++        tok = tok_match.group(0).upper()
++        tokens.append(tok)
++        if tok in {"BEGIN", "IF", "LOOP", "CASE"}:
++            depth += 1
++        elif tok == "END":
++            if depth == 0:
++                break
++            depth -= 1
++        elif tok == "WHEN" and depth == 0:
++            break
++    return " ".join(tokens)
++
++
++def _check_migration_sql_safety(
++    sql_name: str,
++    sql_path: Path,
++    issues: list[ValidationIssue],
++) -> None:
++    """Reject transaction-breaking statements and silent EXCEPTION WHEN OTHERS blocks."""
++    cleaned = _strip_sql_comments_and_literals(sql_path.read_text(encoding="utf-8"))
++
++    if sql_name not in LEGACY_TRANSACTION_CONTROL_EXEMPTIONS:
++        tx_match = _TRANSACTION_CONTROL_RE.search(cleaned)
++        if tx_match is not None:
++            issues.append(
++                ValidationIssue(
++                    check="transaction_control_in_migration",
++                    severity="error",
++                    message=(
++                        f"SQL file '{sql_name}' contains forbidden transaction-control statement "
++                        f"'{tx_match.group(0).strip()}' that breaks migration atomicity."
++                    ),
++                    target=sql_name,
++                )
++            )
++
++    if sql_name not in LEGACY_SILENT_EXCEPTION_EXEMPTIONS:
++        for exc_match in _EXCEPTION_WHEN_OTHERS_RE.finditer(cleaned):
++            handler_body = _extract_exception_handler_tokens(cleaned[exc_match.end() :])
++            if _HANDLER_RAISE_OR_RETURN_RE.search(handler_body) is None:
++                issues.append(
++                    ValidationIssue(
++                        check="silent_exception_when_others",
++                        severity="error",
++                        message=(
++                            f"SQL file '{sql_name}' contains silent EXCEPTION WHEN OTHERS "
++                            "block without RAISE or RETURN."
++                        ),
++                        target=sql_name,
++                    )
++                )
++                break
++
++
+ def validate_migrations_static(
+     *,
+     alembic_ini_path: Path | str = "database/alembic.ini",
+@@ -195,6 +367,10 @@ def validate_migrations_static(
+         for orphan in sorted(orphaned)
+     )
+ 
++    # 6. Check SQL files for transaction-breaking statements and silent EXCEPTION WHEN OTHERS
++    for sql_name, sql_path in sorted(all_sql_files.items()):
++        _check_migration_sql_safety(sql_name, sql_path, issues)
++
+     valid = not any(issue.severity == "error" for issue in issues)
+     return ValidationReport(
+         valid=valid,
+diff --git a/database/migrations/versions/p6_53_harden_migration_governance_invariants.py b/database/migrations/versions/p6_53_harden_migration_governance_invariants.py
+new file mode 100644
+index 00000000..89f48c3e
+--- /dev/null
++++ b/database/migrations/versions/p6_53_harden_migration_governance_invariants.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Re-assert FORCE RLS and grants on p6_09 SCM/webhook tables without transaction breaks.
++
++Revision ID: p6_53_harden_migration_governance_invariants
++Revises: p6_52_restore_agency_agents_reality_checker
++Create Date: 2026-12-14 00:08:04.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_53_harden_migration_governance_invariants"
++down_revision: str | None = "p6_52_restore_agency_agents_reality_checker"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_53_harden_migration_governance_invariants migration."""
++    execute_sql_file("p6_53_harden_migration_governance_invariants.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_53_harden_migration_governance_invariants migration."""
++    execute_sql_file("p6_53_harden_migration_governance_invariants.down.sql")
+diff --git a/database/tests/migrations/test_p6_53_harden_migration_governance_invariants_migration.py b/database/tests/migrations/test_p6_53_harden_migration_governance_invariants_migration.py
+new file mode 100644
+index 00000000..a2dadd1d
+--- /dev/null
++++ b/database/tests/migrations/test_p6_53_harden_migration_governance_invariants_migration.py
+@@ -0,0 +1,40 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle test for p6_53_harden_migration_governance_invariants."""
++
++from __future__ import annotations
++
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_53_harden_migration_governance_invariants_migration_lifecycle() -> None:
++    """Verify p6_53 upgrade re-asserts FORCE RLS and downgrades cleanly."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_53_harden_migration_governance_invariants")
++        assert prev_rev == "p6_52_restore_agency_agents_reality_checker"
++
++        # 1. Upgrade to p6_53_harden_migration_governance_invariants
++        await harness.upgrade("p6_53_harden_migration_governance_invariants")
++
++        rows = await harness.fetch(
++            "SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity "
++            "FROM pg_class c "
++            "JOIN pg_namespace n ON n.oid = c.relnamespace "
++            "WHERE n.nspname = 'public' "
++            "  AND c.relname IN ("
++            "      'scm_artifacts', 'scm_webhook_deliveries',"
++            "      'webhook_subscriptions', 'webhook_deliveries'"
++            "  ) "
++            "ORDER BY c.relname"
++        )
++        assert len(rows) == 4
++        assert all(bool(r["relrowsecurity"]) and bool(r["relforcerowsecurity"]) for r in rows)
++
++        # 2. Downgrade to previous revision
++        await harness.downgrade(prev_rev)
++
++        # 3. Upgrade back to head
++        await harness.upgrade("p6_53_harden_migration_governance_invariants")
+diff --git a/database/tests/test_sec_dbrls_012.py b/database/tests/test_sec_dbrls_012.py
+new file mode 100644
+index 00000000..01eb80d9
+--- /dev/null
++++ b/database/tests/test_sec_dbrls_012.py
+@@ -0,0 +1,789 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression and non-regression tests for KAN-737 (SEC-DBRLS-012, CWE-693).
++
++Covers all 4 mandatory test categories:
++1. Authorized Happy-Path Non-Regression (cli --static-only / --db-url, valid SET ROLE,
++   bootstrap_cluster advisory lock, valid SQL migration bodies)
++2. Exploit / Bypass Closure (SET ROLE SQL injection fail-closed, --db-url not shadowed by
++   default=True, COMMIT/BEGIN and silent EXCEPTION WHEN OTHERS rejected, /tmp lock symlink
++   attack prevented)
++3. Environment & Mode Compatibility Parity (kanban-ctl db parity, offline/missing-DSN guards,
++   unset/empty role, JSON output, comment/string literal SQL immunity)
++4. Resource, Concurrency & Boundary Limits (AsyncEngine.dispose() in finally on success &
++   error, SAVEPOINT-isolated kanban_app FORCE RLS on p6_09/p6_53 tables, concurrent
++   bootstrap_cluster serialization and unlock-on-error)
++"""
++
++from __future__ import annotations
++
++import asyncio
++import json
++import logging
++import os
++import uuid
++from contextlib import contextmanager
++from typing import TYPE_CHECKING
++from unittest.mock import AsyncMock, MagicMock, patch
++
++import asyncpg  # type: ignore[import-untyped]
++import pytest
++from sqlalchemy import text
++
++from database.bootstrap import BOOTSTRAP_DIR, _to_asyncpg_kwargs, bootstrap_cluster
++from database.migrations import env as migrations_env
++from database.migrations import sqlfile as migrations_sqlfile
++from database.migrations.cli import build_parser
++from database.migrations.cli import main as migrations_cli_main
++from database.migrations.validator import (
++    LEGACY_SILENT_EXCEPTION_EXEMPTIONS,
++    LEGACY_TRANSACTION_CONTROL_EXEMPTIONS,
++    ValidationIssue,
++    _check_ast_sql_calls,
++    validate_migrations_full,
++    validate_migrations_static,
++)
++from database.rls.context import RLSContext
++from database.session import RLSSessionFactory, create_rls_engine
++from database.testing.pg_harness import build_dsn
++
++if TYPE_CHECKING:
++    from collections.abc import Iterator
++    from pathlib import Path
++
++    from sqlalchemy.engine import Connection
++    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
++
++
++def _worker_superuser_dsn(pg_worker_db: AsyncEngine) -> str:
++    """Build Unix-socket superuser DSN targeting the active worker test DB."""
++    db_name = pg_worker_db.url.database or "kanban_test"
++    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    user = os.environ.get("KB_TEST_PGUSER", "kanban_test")
++    return build_dsn(database=db_name, host=socket_dir, user=user)
++
++
++def _create_min_migration_repo(
++    tmp_path: Path,
++    sql_body: str,
++    *,
++    down_sql: str = "SELECT 1;\n",
++) -> tuple[Path, Path]:
++    """Create a minimal single-revision Alembic repo in tmp_path for validator tests."""
++    db_dir = tmp_path / "database"
++    versions_dir = db_dir / "migrations" / "versions"
++    sql_dir = db_dir / "migrations" / "sql"
++    versions_dir.mkdir(parents=True)
++    sql_dir.mkdir(parents=True)
++
++    (versions_dir / "p1_01_test_rev.py").write_text(
++        "from database.migrations.sqlfile import execute_sql_file\n"
++        'revision = "p1_01_test_rev"\n'
++        "down_revision = None\n"
++        "def upgrade() -> None:\n"
++        '    execute_sql_file("p1_01_test_rev.up.sql")\n'
++        "def downgrade() -> None:\n"
++        '    execute_sql_file("p1_01_test_rev.down.sql")\n',
++        encoding="utf-8",
++    )
++    (sql_dir / "p1_01_test_rev.up.sql").write_text(sql_body, encoding="utf-8")
++    (sql_dir / "p1_01_test_rev.down.sql").write_text(down_sql, encoding="utf-8")
++
++    alembic_ini = tmp_path / "alembic.ini"
++    alembic_ini.write_text(
++        f"[alembic]\nscript_location = {db_dir / 'migrations'}\nfile_template = %%(rev)s\n",
++        encoding="utf-8",
++    )
++    return alembic_ini, db_dir
++
++
++# ---------------------------------------------------------------------------
++# Category 1: Authorized Happy-Path Non-Regression
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_cat1_positive_cli_static_and_live_full_validation(
++    pg_worker_db: AsyncEngine,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Category 1 (Positive): --static-only runs static; --db-url runs full validation."""
++    # 1. Explicit --static-only succeeds offline
++    rc_static = migrations_cli_main(["check-migrations", "--static-only", "--json-out"])
++    assert rc_static == 0
++    static_payload = json.loads(capsys.readouterr().out)
++    assert static_payload["valid"] is True
++    assert static_payload["static_only"] is True
++    assert static_payload["heads"] == ["p6_53_harden_migration_governance_invariants"]
++    assert static_payload["total_revisions"] >= 120
++
++    # 2. Passing --db-url WITHOUT --static-only executes live validate_migrations_full()
++    dsn = _worker_superuser_dsn(pg_worker_db)
++    rc_full = await asyncio.to_thread(
++        migrations_cli_main,
++        ["check-migrations", "--db-url", dsn, "--json-out"],
++    )
++    assert rc_full == 0
++    full_payload = json.loads(capsys.readouterr().out)
++    assert full_payload["valid"] is True
++    assert full_payload["static_only"] is False
++    assert full_payload["issues"] == []
++
++
++@pytest.mark.asyncio
++async def test_cat1_positive_valid_set_role_and_bootstrap_cluster(
++    pg_worker_db: AsyncEngine,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Category 1 (Positive): valid SET ROLE quotes safely; bootstrap uses PG advisory lock."""
++    # 1. Valid role patterns accepted and safely double-quoted
++    for role in ("kanban_migrator", "_role_1", "custom-migrator_2"):
++        assert migrations_env.validate_migrator_role(role) == role
++        assert migrations_env.quote_pg_identifier(role) == f'"{role}"'
++
++    # 2. do_run_migrations executes quoted SET ROLE on a real PostgreSQL connection
++    dsn = _worker_superuser_dsn(pg_worker_db)
++    engine = create_rls_engine(dsn, pool_size=1, max_overflow=0)
++    monkeypatch.setenv("KANBAN_MIGRATOR_SET_ROLE", "kanban_migrator")
++    executed_roles: list[str] = []
++
++    @contextmanager
++    def _noop_tx() -> Iterator[None]:
++        yield
++
++    mock_ctx = MagicMock()
++    mock_ctx.begin_transaction.side_effect = _noop_tx
++
++    try:
++        async with engine.connect() as conn:
++
++            def _sync_exec(sync_conn: Connection) -> None:
++                with patch.object(migrations_env, "context", mock_ctx):
++                    migrations_env.do_run_migrations(sync_conn)
++                row = sync_conn.execute(text("SELECT current_user")).scalar_one()
++                executed_roles.append(str(row))
++
++            await conn.run_sync(_sync_exec)
++            await conn.rollback()
++    finally:
++        await engine.dispose()
++
++    assert executed_roles == ["kanban_migrator"]
++    mock_ctx.configure.assert_called_once()
++    mock_ctx.run_migrations.assert_called_once()
++
++    # 3. bootstrap_cluster succeeds idempotently without creating /tmp/.kb_bootstrap_cluster.lock
++    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    user = os.environ.get("KB_TEST_PGUSER", "kanban_test")
++    pg_dsn = build_dsn(database="postgres", host=socket_dir, user=user)
++    await bootstrap_cluster(pg_dsn)
++
++
++def test_cat1_positive_valid_plpgsql_and_raise_exceptions_pass_validator(tmp_path: Path) -> None:
++    """Category 1 (Positive): valid PL/pgSQL BEGIN...END and RAISE/RETURN handlers pass."""
++    sql = """
++    DO $$
++    DECLARE
++        v_prev TEXT := current_user;
++    BEGIN
++        PERFORM 1;
++    EXCEPTION
++        WHEN OTHERS THEN
++            EXECUTE format('SET LOCAL ROLE %I', v_prev);
++            RAISE;
++    END $$;
++
++    CREATE OR REPLACE FUNCTION test_valid_fn() RETURNS BOOLEAN
++    LANGUAGE plpgsql AS $$
++    BEGIN
++        RETURN TRUE;
++    EXCEPTION
++        WHEN OTHERS THEN
++            RETURN FALSE;
++    END $$;
++    """
++    alembic_ini, db_dir = _create_min_migration_repo(tmp_path, sql)
++    report = validate_migrations_static(alembic_ini_path=alembic_ini, base_dir=db_dir)
++    assert report.valid is True, f"Unexpected issues: {report.issues}"
++
++
++# ---------------------------------------------------------------------------
++# Category 2: Exploit / Bypass Closure (SEC-DBRLS-012 Negative Security Invariant)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.parametrize(
++    "malicious_role",
++    [
++        "kanban_migrator; DROP TABLE users--",
++        'kanban_migrator"; SELECT 1--',
++        "kanban_migrator\nSET ROLE postgres",
++        "kanban_migrator\n",
++        "1starts_with_digit",
++        "-starts_with_dash",
++        "UPPERCASE_ROLE",
++        "role with spaces",
++        "   ",
++        "a" * 64,
++    ],
++)
++def test_cat2_exploit_set_role_sql_injection_rejected_fail_closed(
++    malicious_role: str,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Category 2 (Exploit): SQL injection and invalid role payloads fail closed."""
++    monkeypatch.setenv("KANBAN_MIGRATOR_SET_ROLE", malicious_role)
++    mock_conn = MagicMock()
++
++    with pytest.raises(ValueError, match="Invalid KANBAN_MIGRATOR_SET_ROLE"):
++        migrations_env.do_run_migrations(mock_conn)
++
++    mock_conn.execute.assert_not_called()
++
++    # sqlfile.execute_sql_file also rejects invalid KANBAN_MIGRATOR_SET_ROLE fail-closed
++    mock_bind = MagicMock()
++    with (
++        patch("database.migrations.sqlfile.op.get_bind", return_value=mock_bind),
++        pytest.raises(ValueError, match="Invalid KANBAN_MIGRATOR_SET_ROLE"),
++    ):
++        migrations_sqlfile.execute_sql_file("p6_53_harden_migration_governance_invariants.up.sql")
++    mock_bind.connection.dbapi_connection.driver_connection.execute.assert_not_called()
++
++
++def test_cat2_exploit_cli_static_only_not_shadowed_by_default() -> None:
++    """Category 2 (Exploit): --static-only defaults to False so --db-url enforces live gate."""
++    parser = build_parser()
++    args = parser.parse_args(["check-migrations", "--db-url", "postgresql+asyncpg://localhost/db"])
++    assert args.static_only is False
++
++
++@pytest.mark.asyncio
++async def test_cat2_exploit_live_validation_catches_unprotected_table_when_db_url_passed(
++    pg_worker_db: AsyncEngine,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Category 2 (Exploit): check-migrations --db-url detects missing FORCE RLS in live catalog."""
++    dsn = _worker_superuser_dsn(pg_worker_db)
++    # Create an unprotected table inside pg_worker_db temporarily, run CLI, then clean up
++    engine = create_rls_engine(dsn, pool_size=1, max_overflow=0)
++    temp_table = f"sec_dbrls_012_probe_{uuid.uuid4().hex[:8]}"
++    try:
++        async with engine.begin() as conn:
++            await conn.execute(text(f"CREATE TABLE public.{temp_table} (id INT PRIMARY KEY)"))
++
++        rc = await asyncio.to_thread(
++            migrations_cli_main,
++            ["check-migrations", "--db-url", dsn, "--json-out"],
++        )
++        assert rc == 1
++        payload = json.loads(capsys.readouterr().out)
++        assert payload["valid"] is False
++        assert payload["static_only"] is False
++        assert any(
++            issue["check"] == "force_rls_catalog" and issue["target"] == temp_table
++            for issue in payload["issues"]
++        )
++    finally:
++        async with engine.begin() as conn:
++            await conn.execute(text(f"DROP TABLE IF EXISTS public.{temp_table}"))
++        await engine.dispose()
++
++
++@pytest.mark.parametrize(
++    "bad_tx_sql",
++    [
++        "ALTER TYPE object_kind ADD VALUE 'x';\nCOMMIT;\nBEGIN;\nSELECT 1;\n",
++        "BEGIN TRANSACTION;\nSELECT 1;\nCOMMIT WORK;\n",
++        "START TRANSACTION;\nSELECT 1;\nEND TRANSACTION;\n",
++        "ROLLBACK;\n",
++        "DO $$ BEGIN COMMIT; END $$;",
++    ],
++)
++def test_cat2_exploit_validator_rejects_transaction_control_sql(
++    tmp_path: Path,
++    bad_tx_sql: str,
++) -> None:
++    """Category 2 (Exploit): COMMIT/BEGIN/START TRANSACTION/ROLLBACK fail static gate."""
++    alembic_ini, db_dir = _create_min_migration_repo(tmp_path, bad_tx_sql)
++    report = validate_migrations_static(alembic_ini_path=alembic_ini, base_dir=db_dir)
++    assert report.valid is False
++    assert any(issue.check == "transaction_control_in_migration" for issue in report.issues)
++
++
++@pytest.mark.parametrize(
++    "silent_exc_sql",
++    [
++        "DO $$ BEGIN PERFORM 1; EXCEPTION WHEN OTHERS THEN NULL; END $$;",
++        (
++            "DO $$ DECLARE v TEXT := current_user; BEGIN PERFORM 1; "
++            "EXCEPTION WHEN OTHERS THEN EXECUTE format('SET LOCAL ROLE %I', v); END $$;"
++        ),
++        "DO $$ BEGIN PERFORM 1; EXCEPTION WHEN division_by_zero OR OTHERS THEN PERFORM 2; END $$;",
++    ],
++)
++def test_cat2_exploit_validator_rejects_silent_exception_when_others(
++    tmp_path: Path,
++    silent_exc_sql: str,
++) -> None:
++    """Category 2 (Exploit): silent EXCEPTION WHEN OTHERS without RAISE/RETURN fails."""
++    alembic_ini, db_dir = _create_min_migration_repo(tmp_path, silent_exc_sql)
++    report = validate_migrations_static(alembic_ini_path=alembic_ini, base_dir=db_dir)
++    assert report.valid is False
++    assert any(issue.check == "silent_exception_when_others" for issue in report.issues)
++
++
++@pytest.mark.asyncio
++async def test_cat2_exploit_bootstrap_cluster_immune_to_tmp_symlink_lock_attack(
++    tmp_path: Path,
++) -> None:
++    """Category 2 (Exploit): bootstrap_cluster never touches /tmp lock or os.open."""
++    victim = tmp_path / "victim.txt"
++    victim.write_text("UNTOUCHED", encoding="utf-8")
++
++    # Verify source has zero /tmp lock path or os.open usage
++    bootstrap_src = (BOOTSTRAP_DIR / "__init__.py").read_text(encoding="utf-8")
++    assert "/tmp/.kb_bootstrap_cluster.lock" not in bootstrap_src
++    assert "pg_advisory_lock" in bootstrap_src
++
++    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    user = os.environ.get("KB_TEST_PGUSER", "kanban_test")
++    pg_dsn = build_dsn(database="postgres", host=socket_dir, user=user)
++
++    msg = "os.open must never be called by bootstrap_cluster"
++    with patch("os.open", side_effect=AssertionError(msg)):
++        await bootstrap_cluster(pg_dsn)
++
++    assert victim.read_text(encoding="utf-8") == "UNTOUCHED"
++
++
++# ---------------------------------------------------------------------------
++# Category 3: Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++def test_cat3_env_mode_parity_static_fallback_and_comments_immunity(
++    tmp_path: Path,
++    capsys: pytest.CaptureFixture[str],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Category 3 (Parity): --static-only + --db-url stays static; comments/literals are ignored."""
++    # 1. --static-only overrides --db-url (does not connect to invalid DB URL)
++    rc = migrations_cli_main(
++        [
++            "check-migrations",
++            "--static-only",
++            "--db-url",
++            "postgresql+asyncpg://nonexistent-host-invalid:5432/no_db",
++        ]
++    )
++    assert rc == 0
++    out = capsys.readouterr().out
++    assert "OK:" in out
++
++    # 2. Omitting --db-url runs static validation cleanly
++    rc_no_url = migrations_cli_main(["check-migrations"])
++    assert rc_no_url == 0
++    assert "OK:" in capsys.readouterr().out
++
++    # 3. Comments, single-quoted strings, and non-code dollar strings with COMMIT/BEGIN pass
++    safe_sql = """
++    -- COMMIT; BEGIN; EXCEPTION WHEN OTHERS THEN NULL;
++    /* Nested /* COMMIT; */ BEGIN; */
++    SELECT 'COMMIT; BEGIN; EXCEPTION WHEN OTHERS THEN NULL;';
++    UPDATE agent_definitions
++    SET system_instructions_md = $doc$
++    # Sample doc
++    COMMIT;
++    BEGIN;
++    EXCEPTION WHEN OTHERS THEN NULL;
++    $doc$
++    WHERE FALSE;
++    """
++    alembic_ini, db_dir = _create_min_migration_repo(tmp_path, safe_sql)
++    report = validate_migrations_static(alembic_ini_path=alembic_ini, base_dir=db_dir)
++    assert report.valid is True, f"Unexpected issues: {report.issues}"
++
++    # 4. Offline mode & missing DSN guards fail closed
++    with pytest.raises(RuntimeError, match="Offline mode is disabled"):
++        migrations_env.run_migrations_offline()
++
++    monkeypatch.delenv("KANBAN_MIGRATOR_DATABASE_URL", raising=False)
++    with pytest.raises(RuntimeError, match="KANBAN_MIGRATOR_DATABASE_URL is required"):
++        asyncio.run(migrations_env.run_async_migrations())
++
++    # 5. Formatter & unset/empty KANBAN_MIGRATOR_SET_ROLE compatibility
++    formatter = migrations_env._AlembicSemanticFormatter("%(message)s")  # noqa: SLF001
++    info_rec = logging.LogRecord("alembic", logging.INFO, "", 0, "ok", (), None)
++    warn_rec = logging.LogRecord("alembic", logging.WARNING, "", 0, "warn", (), None)
++    err_rec = logging.LogRecord("alembic", logging.ERROR, "", 0, "err", (), None)
++    already_rec = logging.LogRecord("alembic", logging.INFO, "", 0, "👍 already", (), None)
++    assert formatter.format(info_rec).startswith("👍 ")
++    assert formatter.format(warn_rec).startswith("⛔ ")
++    assert formatter.format(err_rec).startswith("❌ ")
++    assert formatter.format(already_rec) == "👍 already"
++
++    monkeypatch.delenv("KANBAN_MIGRATOR_SET_ROLE", raising=False)
++    mock_conn = MagicMock()
++    mock_ctx = MagicMock()
++
++    @contextmanager
++    def _noop_tx() -> Iterator[None]:
++        yield
++
++    mock_ctx.begin_transaction.side_effect = _noop_tx
++    with patch.object(migrations_env, "context", mock_ctx):
++        migrations_env.do_run_migrations(mock_conn)
++    executed_sql = [str(c.args[0]) for c in mock_conn.execute.call_args_list]
++    assert not any("SET ROLE" in s for s in executed_sql)
++    assert migrations_env.quote_pg_identifier('ab"cd') == '"ab""cd"'
++
++
++def test_cat3_legacy_exemption_sets_are_minimal_and_documented() -> None:
++    """Category 3 (Parity): legacy exemption sets cover only the 3 known historical SQL files."""
++    expected_tx = frozenset({"p6_09_scm_webhooks_and_outbound_bus.up.sql"})
++    expected_exc = frozenset(
++        {
++            "p2_03_auth_provider_cards.down.sql",
++            "p4_18_oauth_mcp_scoping.up.sql",
++        }
++    )
++    assert set(LEGACY_TRANSACTION_CONTROL_EXEMPTIONS) == set(expected_tx)
++    assert set(LEGACY_SILENT_EXCEPTION_EXEMPTIONS) == set(expected_exc)
++
++
++# ---------------------------------------------------------------------------
++# Category 4: Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++def test_cat4_cli_disposes_engine_on_success_and_exception(
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Category 4 (Resources): _run_full_validation disposes AsyncEngine on success & error."""
++    mock_engine = MagicMock()
++    mock_engine.dispose = AsyncMock()
++    mock_session_cm = MagicMock()
++    mock_session_cm.__aenter__ = AsyncMock(return_value=MagicMock())
++    mock_session_cm.__aexit__ = AsyncMock(return_value=False)
++
++    fake_report = MagicMock()
++    fake_report.valid = True
++    fake_report.heads = ["p6_53_harden_migration_governance_invariants"]
++    fake_report.total_revisions = 120
++    fake_report.issues = []
++
++    with (
++        patch("database.migrations.cli.create_rls_engine", return_value=mock_engine),
++        patch("database.migrations.cli.AsyncSession", return_value=mock_session_cm),
++        patch(
++            "database.migrations.cli.validate_migrations_full",
++            new=AsyncMock(return_value=fake_report),
++        ),
++    ):
++        rc = migrations_cli_main(
++            ["check-migrations", "--db-url", "postgresql+asyncpg://u@localhost/db"]
++        )
++        assert rc == 0
++        assert mock_engine.dispose.await_count == 1
++        assert "OK:" in capsys.readouterr().out
++
++    mock_engine.dispose.reset_mock()
++    with (
++        patch("database.migrations.cli.create_rls_engine", return_value=mock_engine),
++        patch("database.migrations.cli.AsyncSession", return_value=mock_session_cm),
++        patch(
++            "database.migrations.cli.validate_migrations_full",
++            new=AsyncMock(side_effect=RuntimeError("boom")),
++        ),
++        pytest.raises(RuntimeError, match="boom"),
++    ):
++        migrations_cli_main(["check-migrations", "--db-url", "postgresql+asyncpg://u@localhost/db"])
++
++    assert mock_engine.dispose.await_count == 1
++
++
++@pytest.mark.asyncio
++async def test_cat4_savepoint_rls_isolation_on_p6_09_p6_53_tables(
++    pg_worker_db: AsyncEngine,
++    db_session: AsyncSession,
++) -> None:
++    """Category 4 (Boundary): SAVEPOINT-isolated kanban_app FORCE RLS holds on p6_09/p6_53."""
++    # Verify FORCE RLS catalog bits on all 4 p6_09 tables under current DB
++    res = await db_session.execute(
++        text(
++            "SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity "
++            "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
++            "WHERE n.nspname = 'public' "
++            "  AND c.relname IN ('scm_artifacts', 'scm_webhook_deliveries', "
++            "'webhook_subscriptions', 'webhook_deliveries')"
++        )
++    )
++    rows = res.mappings().all()
++    assert len(rows) == 4
++    assert all(bool(r["relrowsecurity"]) and bool(r["relforcerowsecurity"]) for r in rows)
++
++    # Verify least-privilege kanban_app + RLSSessionFactory fails closed across workspaces
++    db_name = pg_worker_db.url.database or "kanban_test"
++    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    app_engine = create_rls_engine(
++        build_dsn(database=db_name, host=socket_dir, user="kanban_app"),
++        pool_size=2,
++        max_overflow=0,
++    )
++    factory = RLSSessionFactory(app_engine)
++    ctx = RLSContext(principal_id=uuid.uuid4(), workspace_id=uuid.uuid4())
++    try:
++        async with factory.session(ctx) as sess:
++            for stmt in (
++                "SELECT count(*) FROM scm_artifacts",
++                "SELECT count(*) FROM scm_webhook_deliveries",
++                "SELECT count(*) FROM webhook_subscriptions",
++                "SELECT count(*) FROM webhook_deliveries",
++            ):
++                count = await sess.scalar(text(stmt))
++                assert count == 0
++    finally:
++        await app_engine.dispose()
++
++
++@pytest.mark.asyncio
++async def test_cat4_concurrency_bootstrap_cluster_advisory_lock_and_unlock_on_error() -> None:
++    """Category 4 (Concurrency): concurrent bootstrap_cluster calls serialize & unlock."""
++    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    user = os.environ.get("KB_TEST_PGUSER", "kanban_test")
++    pg_dsn = build_dsn(database="postgres", host=socket_dir, user=user)
++
++    # 1. Concurrent runs serialize cleanly without lock errors
++    await asyncio.gather(*(bootstrap_cluster(pg_dsn) for _ in range(3)))
++
++    # 2. Verify advisory lock is always unlocked even if SQL execution fails
++    mock_conn = MagicMock()
++    calls: list[str] = []
++
++    async def _fake_execute(sql: str, *_args: object) -> None:
++        calls.append(sql)
++        if "CREATE ROLE" in sql or "ALTER ROLE" in sql:
++            err_msg = "simulated_sql_error"
++            raise RuntimeError(err_msg)
++
++    mock_conn.execute = AsyncMock(side_effect=_fake_execute)
++    mock_conn.close = AsyncMock()
++
++    with (
++        patch.object(asyncpg, "connect", new=AsyncMock(return_value=mock_conn)),
++        pytest.raises(RuntimeError, match="simulated_sql_error"),
++    ):
++        await bootstrap_cluster("postgresql+asyncpg://postgres@localhost/postgres")
++
++    assert any("pg_advisory_lock" in c for c in calls)
++    assert any("pg_advisory_unlock" in c for c in calls)
++    mock_conn.close.assert_awaited_once()
++    parsed = _to_asyncpg_kwargs("postgresql+asyncpg://postgres@localhost:5432/postgres")
++    assert parsed["port"] == 5432
++
++
++def test_cat4_cli_new_migration_and_failure_reporting(
++    tmp_path: Path,
++    capsys: pytest.CaptureFixture[str],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Category 4 (Coverage): cover cli new-migration, failure stderr, and sqlfile SET ROLE."""
++    alembic_ini, db_dir = _create_min_migration_repo(tmp_path, "SELECT 1;\n")
++
++    # 1. new-migration text output
++    rc_new = migrations_cli_main(
++        [
++            "new-migration",
++            "p1_02_added_tbl",
++            "-m",
++            "Add table",
++            "--alembic-ini",
++            str(alembic_ini),
++            "--base-dir",
++            str(db_dir),
++        ]
++    )
++    assert rc_new == 0
++    assert "Successfully generated migration 'p1_02_added_tbl'" in capsys.readouterr().out
++
++    # 2. new-migration --json-out
++    rc_json = migrations_cli_main(
++        [
++            "new-migration",
++            "p1_03_added_json",
++            "-m",
++            "Add json table",
++            "--alembic-ini",
++            str(alembic_ini),
++            "--base-dir",
++            str(db_dir),
++            "--json-out",
++        ]
++    )
++    assert rc_json == 0
++    created_payload = json.loads(capsys.readouterr().out)
++    assert created_payload["status"] == "created"
++    assert created_payload["rev_id"] == "p1_03_added_json"
++
++    # 3. new-migration invalid rev_id returns exit code 2
++    rc_err = migrations_cli_main(
++        [
++            "new-migration",
++            "bad_rev",
++            "-m",
++            "Invalid",
++            "--alembic-ini",
++            str(alembic_ini),
++            "--base-dir",
++            str(db_dir),
++        ]
++    )
++    assert rc_err == 2
++    assert "Error creating migration" in capsys.readouterr().err
++
++    # 4. check-migrations failure text output (non-json) prints FAILED to stderr
++    (db_dir / "migrations" / "sql" / "orphan_bad.sql").write_text("COMMIT;\n", encoding="utf-8")
++    rc_fail = migrations_cli_main(
++        [
++            "check-migrations",
++            "--static-only",
++            "--alembic-ini",
++            str(alembic_ini),
++            "--base-dir",
++            str(db_dir),
++        ]
++    )
++    assert rc_fail == 1
++    err_out = capsys.readouterr().err
++    assert "FAILED: Found" in err_out
++    assert "sql_file_naming" in err_out
++
++    # 5. sqlfile.execute_sql_file quotes valid KANBAN_MIGRATOR_SET_ROLE before & after SQL
++    monkeypatch.setenv("KANBAN_MIGRATOR_SET_ROLE", "kanban_migrator")
++    executed_raw: list[str] = []
++
++    async def _fake_raw_exec(sql: str) -> None:
++        executed_raw.append(sql)
++
++    mock_bind = MagicMock()
++    mock_bind.connection.dbapi_connection.driver_connection.execute = _fake_raw_exec
++    with (
++        patch("database.migrations.sqlfile.op.get_bind", return_value=mock_bind),
++        patch.object(migrations_sqlfile, "await_only", side_effect=asyncio.run),
++    ):
++        migrations_sqlfile.execute_sql_file("p6_53_harden_migration_governance_invariants.down.sql")
++
++    assert executed_raw[0] == 'SET ROLE "kanban_migrator"'
++    assert executed_raw[-1] == 'SET ROLE "kanban_migrator"'
++
++
++@pytest.mark.asyncio
++async def test_cat4_validator_static_edge_cases_and_orm_drift_branches(tmp_path: Path) -> None:
++    """Category 4 (Coverage): cover static edge cases and ORM drift branches."""
++    db_dir = tmp_path / "database"
++    versions_dir = db_dir / "migrations" / "versions"
++    sql_dir = db_dir / "migrations" / "sql"
++    versions_dir.mkdir(parents=True)
++    sql_dir.mkdir(parents=True)
++
++    # Multiple heads + bad rev naming + syntax error + missing SQL + orphaned SQL
++    (versions_dir / "__init__.py").write_text("", encoding="utf-8")
++    (versions_dir / "bad_rev_a.py").write_text(
++        "from database.migrations.sqlfile import execute_sql_file\n"
++        'revision = "bad_rev_a"\n'
++        "down_revision = None\n"
++        "def upgrade() -> None:\n"
++        '    execute_sql_file("p1_01_missing.up.sql")\n',
++        encoding="utf-8",
++    )
++    (versions_dir / "p1_02_head_two.py").write_text(
++        "from database.migrations.sqlfile import execute_sql_file\n"
++        'revision = "p1_02_head_two"\n'
++        "down_revision = None\n"
++        "def upgrade() -> None:\n"
++        '    execute_sql_file("p1_02_head_two.up.sql")\n',
++        encoding="utf-8",
++    )
++    (sql_dir / "p1_02_head_two.up.sql").write_text(
++        """
++        /* outer /* nested */ comment */
++        SELECT 'it''s fine', $unclosed, $a, $$
++        ;
++        DO $$
++        BEGIN
++            IF TRUE THEN
++                LOOP
++                    EXIT;
++                END LOOP;
++            END IF;
++        EXCEPTION
++            WHEN OTHERS THEN
++                IF TRUE THEN
++                    RAISE;
++                END IF;
++        END $$;
++        DO $$
++        BEGIN
++            PERFORM 1;
++        EXCEPTION
++            WHEN OTHERS THEN
++                NULL;
++            WHEN division_by_zero THEN
++                RAISE;
++        END $$;
++        """,
++        encoding="utf-8",
++    )
++    (sql_dir / "p1_02_head_two.down.sql").write_text("-- eof comment", encoding="utf-8")
++
++    alembic_ini = tmp_path / "alembic.ini"
++    alembic_ini.write_text(
++        f"[alembic]\nscript_location = {db_dir / 'migrations'}\nfile_template = %%(rev)s\n",
++        encoding="utf-8",
++    )
++
++    report = validate_migrations_static(alembic_ini_path=alembic_ini, base_dir=db_dir)
++    assert report.valid is False
++    checks = {issue.check for issue in report.issues}
++    assert {
++        "single_head",
++        "revision_id_naming",
++        "missing_sql_file",
++        "orphaned_sql_file",
++        "silent_exception_when_others",
++    } <= checks
++
++    # Also test _check_ast_sql_calls syntax error path directly
++    broken_py = tmp_path / "broken_syntax.py"
++    broken_py.write_text("def broken(:\n", encoding="utf-8")
++    syntax_issues: list[ValidationIssue] = []
++    _check_ast_sql_calls(broken_py, set(), syntax_issues)
++    assert any(i.check == "python_syntax" for i in syntax_issues)
++
++    # Cover validate_migrations_full ORM drift branches
++    alembic_ini2, db_dir2 = _create_min_migration_repo(tmp_path / "full", "SELECT 1;\n")
++    mock_session = MagicMock()
++    rls_res = MagicMock()
++    rls_res.mappings.return_value.all.return_value = [
++        {"relname": "bad_tbl", "relrowsecurity": False, "relforcerowsecurity": False}
++    ]
++    cols_res = MagicMock()
++    cols_res.mappings.return_value.all.return_value = [
++        {"table_name": "workspaces", "column_name": "id", "is_nullable": "YES"},
++        {"table_name": "workspaces", "column_name": "extra_col", "is_nullable": "YES"},
++    ]
++    mock_session.execute = AsyncMock(side_effect=[rls_res, cols_res])
++
++    full_report = await validate_migrations_full(
++        mock_session,
++        alembic_ini_path=alembic_ini2,
++        base_dir=db_dir2,
++    )
++    assert full_report.valid is False
++    full_checks = {issue.check for issue in full_report.issues}
++    assert {
++        "force_rls_catalog",
++        "orm_table_existence",
++        "orm_column_drift",
++        "orm_nullability_drift",
++    } <= full_checks
+diff --git a/kanban/cli/db.py b/kanban/cli/db.py
+index 8e367e1f..f19aa0fa 100644
+--- a/kanban/cli/db.py
++++ b/kanban/cli/db.py
+@@ -103,8 +103,8 @@ def register_db_subparsers(
+     check_p.add_argument(
+         "--static-only",
+         action="store_true",
+-        default=True,
+-        help="Run fast offline static checks without connecting to PostgreSQL (default: True)",
++        default=False,
++        help="Run fast offline static checks without connecting to PostgreSQL",
+     )
+     check_p.add_argument(
+         "--db-url",
+diff --git a/kanban/tests/cli/test_db_cli_sec_dbrls_012.py b/kanban/tests/cli/test_db_cli_sec_dbrls_012.py
+new file mode 100644
+index 00000000..97f1c76c
+--- /dev/null
++++ b/kanban/tests/cli/test_db_cli_sec_dbrls_012.py
+@@ -0,0 +1,113 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security regression tests for kanban-ctl db check-migrations (KAN-737 / SEC-DBRLS-012)."""
++
++from __future__ import annotations
++
++import argparse
++import asyncio
++import json
++import os
++from typing import TYPE_CHECKING
++from unittest.mock import AsyncMock, patch
++
++import pytest
++
++from database.testing.pg_harness import build_dsn
++from kanban.cli.ctl import main as ctl_main
++from kanban.cli.db import register_db_subparsers
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncEngine
++
++
++def test_kanban_ctl_db_check_migrations_static_only_defaults_false() -> None:
++    """Verify kanban-ctl db check-migrations --static-only defaults to False."""
++    parser = argparse.ArgumentParser(prog="kanban-ctl")
++    subparsers = parser.add_subparsers(dest="subcommand", required=True)
++    register_db_subparsers(subparsers)
++
++    args_db = parser.parse_args(
++        ["db", "check-migrations", "--db-url", "postgresql+asyncpg://u@h/d"]
++    )
++    assert args_db.static_only is False
++
++    args_static = parser.parse_args(["db", "check-migrations", "--static-only"])
++    assert args_static.static_only is True
++
++
++@pytest.mark.asyncio
++async def test_kanban_ctl_db_check_migrations_db_url_runs_full_validation(
++    pg_worker_db: AsyncEngine,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Verify kanban-ctl db check-migrations --db-url executes live full validation."""
++    db_name = pg_worker_db.url.database or "kanban_test"
++    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    user = os.environ.get("KB_TEST_PGUSER", "kanban_test")
++    dsn = build_dsn(database=db_name, host=socket_dir, user=user)
++
++    rc = await asyncio.to_thread(
++        ctl_main,
++        ["db", "check-migrations", "--db-url", dsn, "--json-out"],
++    )
++    assert rc == 0
++    payload = json.loads(capsys.readouterr().out)
++    assert payload["valid"] is True
++    assert payload["static_only"] is False
++    assert payload["issues"] == []
++
++
++def test_kanban_ctl_db_check_migrations_static_only_skips_db_connection(
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Verify kanban-ctl db check-migrations --static-only stays offline even with --db-url."""
++    with patch("database.migrations.cli.validate_migrations_full", new=AsyncMock()) as full_mock:
++        rc = ctl_main(
++            [
++                "db",
++                "check-migrations",
++                "--static-only",
++                "--db-url",
++                "postgresql+asyncpg://invalid:5432/db",
++                "--json-out",
++            ]
++        )
++    assert rc == 0
++    full_mock.assert_not_awaited()
++    payload = json.loads(capsys.readouterr().out)
++    assert payload["valid"] is True
++    assert payload["static_only"] is True
++
++
++def test_kanban_ctl_db_seed_achievements_paths(
++    capsys: pytest.CaptureFixture[str],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify kanban-ctl db seed-achievements handles missing DSN and success output."""
++    for env_key in ("KANBAN_MIGRATOR_DATABASE_URL", "DATABASE_URL", "KB_DATABASE_URL"):
++        monkeypatch.delenv(env_key, raising=False)
++
++    rc_missing = ctl_main(["db", "seed-achievements"])
++    assert rc_missing == 1
++    assert "Missing --db-url" in capsys.readouterr().err
++
++    with patch(
++        "kanban.cli.db.seed_achievement_definitions_from_url",
++        new=AsyncMock(return_value=76),
++    ):
++        rc_json = ctl_main(
++            [
++                "db",
++                "seed-achievements",
++                "--db-url",
++                "postgresql+asyncpg://u@h/d",
++                "--json-out",
++            ]
++        )
++        assert rc_json == 0
++        assert json.loads(capsys.readouterr().out) == {"seeded": 76}
++
++        rc_text = ctl_main(["db", "seed-achievements", "--db-url", "postgresql+asyncpg://u@h/d"])
++        assert rc_text == 0
++        assert "Seeded 76" in capsys.readouterr().out

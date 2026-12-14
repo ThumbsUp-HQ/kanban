@@ -1,7 +1,5 @@
 """Database cluster bootstrap routines."""
 
-import fcntl
-import os
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +7,7 @@ import asyncpg  # type: ignore[import-untyped]  # asyncpg does not distribute PE
 from sqlalchemy.engine.url import make_url
 
 BOOTSTRAP_DIR = Path(__file__).resolve().parent
+_BOOTSTRAP_ADVISORY_LOCK_KEY = "kb_bootstrap_cluster"
 
 
 def _to_asyncpg_kwargs(dsn: str) -> dict[str, Any]:
@@ -33,17 +32,19 @@ async def bootstrap_cluster(superuser_dsn: str) -> None:
     kwargs = _to_asyncpg_kwargs(superuser_dsn)
     conn = await asyncpg.connect(**kwargs)
     try:
-        lock_fd = os.open("/tmp/.kb_bootstrap_cluster.lock", os.O_CREAT | os.O_WRONLY, 0o600)  # noqa: S108
+        await conn.execute(
+            "SELECT pg_advisory_lock(hashtext($1))",
+            _BOOTSTRAP_ADVISORY_LOCK_KEY,
+        )
         try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
-            try:
-                roles_sql = (BOOTSTRAP_DIR / "roles.sql").read_text(encoding="utf-8")
-                await conn.execute(roles_sql)
-            finally:
-                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            roles_sql = (BOOTSTRAP_DIR / "roles.sql").read_text(encoding="utf-8")
+            await conn.execute(roles_sql)
+            ext_sql = (BOOTSTRAP_DIR / "extensions.sql").read_text(encoding="utf-8")
+            await conn.execute(ext_sql)
         finally:
-            os.close(lock_fd)
-        ext_sql = (BOOTSTRAP_DIR / "extensions.sql").read_text(encoding="utf-8")
-        await conn.execute(ext_sql)
+            await conn.execute(
+                "SELECT pg_advisory_unlock(hashtext($1))",
+                _BOOTSTRAP_ADVISORY_LOCK_KEY,
+            )
     finally:
         await conn.close()

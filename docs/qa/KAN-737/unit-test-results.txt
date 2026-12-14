@@ -1,0 +1,99 @@
+=== Primary Feature, Catalog, ORM Parity & Migration Lifecycle Suite ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan737-f1a94ae6/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan737-f1a94ae6
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 61 items
+
+database/tests/test_sec_dbrls_012.py::test_cat1_positive_cli_static_and_live_full_validation PASSED [  1%]
+database/tests/test_sec_dbrls_012.py::test_cat1_positive_valid_set_role_and_bootstrap_cluster PASSED [  3%]
+database/tests/test_sec_dbrls_012.py::test_cat1_positive_valid_plpgsql_and_raise_exceptions_pass_validator PASSED [  4%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[kanban_migrator; DROP TABLE users--] PASSED [  6%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[kanban_migrator"; SELECT 1--] PASSED [  8%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[kanban_migrator\nSET ROLE postgres] PASSED [  9%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[kanban_migrator\n] PASSED [ 11%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[1starts_with_digit] PASSED [ 13%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[-starts_with_dash] PASSED [ 14%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[UPPERCASE_ROLE] PASSED [ 16%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[role with spaces] PASSED [ 18%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[   ] PASSED [ 19%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa] PASSED [ 21%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_cli_static_only_not_shadowed_by_default PASSED [ 22%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_live_validation_catches_unprotected_table_when_db_url_passed PASSED [ 24%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_validator_rejects_transaction_control_sql[ALTER TYPE object_kind ADD VALUE 'x';\nCOMMIT;\nBEGIN;\nSELECT 1;\n] PASSED [ 26%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_validator_rejects_transaction_control_sql[BEGIN TRANSACTION;\nSELECT 1;\nCOMMIT WORK;\n] PASSED [ 27%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_validator_rejects_transaction_control_sql[START TRANSACTION;\nSELECT 1;\nEND TRANSACTION;\n] PASSED [ 29%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_validator_rejects_transaction_control_sql[ROLLBACK;\n] PASSED [ 31%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_validator_rejects_transaction_control_sql[DO $$ BEGIN COMMIT; END $$;] PASSED [ 32%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_validator_rejects_silent_exception_when_others[DO $$ BEGIN PERFORM 1; EXCEPTION WHEN OTHERS THEN NULL; END $$;] PASSED [ 34%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_validator_rejects_silent_exception_when_others[silent_exc_sql1] PASSED [ 36%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_validator_rejects_silent_exception_when_others[DO $$ BEGIN PERFORM 1; EXCEPTION WHEN division_by_zero OR OTHERS THEN PERFORM 2; END $$;] PASSED [ 37%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_bootstrap_cluster_immune_to_tmp_symlink_lock_attack PASSED [ 39%]
+database/tests/test_sec_dbrls_012.py::test_cat3_env_mode_parity_static_fallback_and_comments_immunity PASSED [ 40%]
+database/tests/test_sec_dbrls_012.py::test_cat3_legacy_exemption_sets_are_minimal_and_documented PASSED [ 42%]
+database/tests/test_sec_dbrls_012.py::test_cat4_cli_disposes_engine_on_success_and_exception PASSED [ 44%]
+database/tests/test_sec_dbrls_012.py::test_cat4_savepoint_rls_isolation_on_p6_09_p6_53_tables PASSED [ 45%]
+database/tests/test_sec_dbrls_012.py::test_cat4_concurrency_bootstrap_cluster_advisory_lock_and_unlock_on_error PASSED [ 47%]
+database/tests/test_sec_dbrls_012.py::test_cat4_cli_new_migration_and_failure_reporting PASSED [ 49%]
+database/tests/test_sec_dbrls_012.py::test_cat4_validator_static_edge_cases_and_orm_drift_branches PASSED [ 50%]
+kanban/tests/cli/test_db_cli_sec_dbrls_012.py::test_kanban_ctl_db_check_migrations_static_only_defaults_false PASSED [ 52%]
+kanban/tests/cli/test_db_cli_sec_dbrls_012.py::test_kanban_ctl_db_check_migrations_db_url_runs_full_validation PASSED [ 54%]
+kanban/tests/cli/test_db_cli_sec_dbrls_012.py::test_kanban_ctl_db_check_migrations_static_only_skips_db_connection PASSED [ 55%]
+kanban/tests/cli/test_db_cli_sec_dbrls_012.py::test_kanban_ctl_db_seed_achievements_paths PASSED [ 57%]
+database/tests/test_p1_14_rls_catalog.py::test_06_rls_catalog_gate PASSED [ 59%]
+database/tests/test_p1_17_models.py::test_orm_schema_parity PASSED       [ 60%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_issues_and_knowledge PASSED [ 62%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_stickies_views_and_links PASSED [ 63%]
+database/tests/test_p1_17_models.py::test_ltree_type_validation PASSED   [ 65%]
+database/tests/test_p1_17_models.py::test_supply_chain_checks PASSED     [ 67%]
+database/tests/test_p1_17_models.py::test_commit_attestation_and_repo_truststore_roundtrip PASSED [ 68%]
+database/tests/test_p1_17_models.py::test_issue_workpad_model_roundtrip PASSED [ 70%]
+database/tests/test_p1_17_models.py::test_issue_custom_field_value_model_roundtrip PASSED [ 72%]
+database/tests/test_p1_17_models.py::test_workflow_state_custom_emoji_roundtrip PASSED [ 73%]
+database/tests/test_migration_consistency_static.py::test_migrations_static_consistency_gate PASSED [ 75%]
+database/tests/test_migration_consistency_static.py::test_scaffold_migration_validates_rev_id_pattern PASSED [ 77%]
+database/tests/test_migration_consistency_static.py::test_scaffold_migration_generates_tenant_template PASSED [ 78%]
+database/tests/test_migration_consistency_static.py::test_scaffold_migration_generates_isolated_template PASSED [ 80%]
+database/tests/test_migration_consistency_static.py::test_scaffold_migration_generates_func_template PASSED [ 81%]
+database/tests/test_sqlfile.py::test_07_negative_sqlfile_path_validation PASSED [ 83%]
+database/tests/test_sqlfile.py::test_name_pattern_conformance PASSED     [ 85%]
+database/tests/test_p1_01_baseline.py::test_01_role_attributes PASSED    [ 86%]
+database/tests/test_p1_01_baseline.py::test_02_extensions_installed PASSED [ 88%]
+database/tests/test_p1_01_baseline.py::test_03_uuidv7_properties PASSED  [ 90%]
+database/tests/test_p1_01_baseline.py::test_04_security_kanban_app_restrictions PASSED [ 91%]
+database/tests/test_p1_01_baseline.py::test_05_security_bootstrap_attribute_reassertion PASSED [ 93%]
+database/tests/test_p1_01_baseline.py::test_06_boundary_app_current_principal_and_workspace PASSED [ 95%]
+database/tests/test_p1_01_baseline.py::test_to_asyncpg_kwargs_parsing PASSED [ 96%]
+database/tests/migrations/test_p6_53_harden_migration_governance_invariants_migration.py::test_p6_53_harden_migration_governance_invariants_migration_lifecycle PASSED [ 98%]
+database/tests/migrations/test_p6_11_git_truststore_and_attestations_migration.py::test_p6_11_git_truststore_and_attestations_migration_lifecycle PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                               Stmts   Miss  Cover   Missing
+----------------------------------------------------------------
+database/bootstrap/__init__.py        29      0   100%
+database/migrations/cli.py            71      1    99%   206
+database/migrations/sqlfile.py        32      0   100%
+database/migrations/validator.py     204      2    99%   167, 187
+kanban/cli/db.py                      41      0   100%
+----------------------------------------------------------------
+TOTAL                                377      3    99%
+============================== 61 passed in 9.62s ==============================
+PYTEST_EXIT=0
+
+=== database/migrations/env.py Coverage Run ===
+...............................                                          [100%]
+31 passed in 5.14s
+ENV_PYTEST_EXIT=0
+Name                               Stmts   Miss  Cover   Missing
+----------------------------------------------------------------
+database/bootstrap/__init__.py        29      1    97%   21
+database/migrations/cli.py            71      1    99%   206
+database/migrations/env.py            71      3    96%   111-112, 138
+database/migrations/sqlfile.py        32      4    88%   19-20, 24-25
+database/migrations/validator.py     204      2    99%   167, 187
+----------------------------------------------------------------
+TOTAL                                407     11    97%
