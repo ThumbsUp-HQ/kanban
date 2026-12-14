@@ -35,6 +35,12 @@ const SCOPES_BY_SURFACE: Record<SurfaceType, readonly string[]> = {
   admin: ['admin:read', 'admin:write', 'admin:destructive'],
 };
 
+const DEFAULT_SCOPES_BY_SURFACE: Record<SurfaceType, readonly string[]> = {
+  agent: ['agent:read', 'agent:write'],
+  docs: ['docs:read', 'docs:write'],
+  admin: ['admin:read', 'admin:write'],
+};
+
 export function ConnectOAuthAppModal({
   user,
   workspaceSlug = 'kanban',
@@ -47,6 +53,9 @@ export function ConnectOAuthAppModal({
     user?.is_workspace_admin === true ||
     user?.workspace_role === 'WORKSPACE_ADMIN' ||
     user?.workspace_role === 'SERVER_ADMIN';
+  const isExplicitNonServerAdmin =
+    user?.is_server_admin === false ||
+    (user?.is_server_admin !== true && user?.workspace_role === 'WORKSPACE_ADMIN');
 
   const [targetScope, setTargetScope] = useState<'workspace' | 'project' | 'server'>(() => {
     if (scopeTier === 'server') return 'server';
@@ -119,7 +128,7 @@ export function ConnectOAuthAppModal({
 
   const handleSurfaceChange = (newSurface: SurfaceType): void => {
     setSurface(newSurface);
-    setSelectedScopes([...SCOPES_BY_SURFACE[newSurface]]);
+    setSelectedScopes([...DEFAULT_SCOPES_BY_SURFACE[newSurface]]);
   };
 
   const toggleScope = (scope: string): void => {
@@ -357,19 +366,37 @@ ${resourceUrl}
           <div className="kb-connect-oauth-field">
             <span className="kb-connect-oauth-label">Required Scopes</span>
             <div className="kb-connect-oauth-scopes" data-testid="scope-picker">
-              {SCOPES_BY_SURFACE[surface].map((scope) => (
-                <label key={scope} className="kb-connect-oauth-scope-item">
-                  <input
-                    type="checkbox"
-                    checked={selectedScopes.includes(scope)}
-                    onChange={() => {
-                      toggleScope(scope);
-                    }}
-                    data-testid={`scope-check-${scope}`}
-                  />
-                  <code>{scope}</code>
-                </label>
-              ))}
+              {SCOPES_BY_SURFACE[surface].map((scope) => {
+                const isDestructiveDisabled =
+                  scope === 'admin:destructive' && isExplicitNonServerAdmin;
+                return (
+                  <label
+                    key={scope}
+                    className={`kb-connect-oauth-scope-item${isDestructiveDisabled ? ' kb-connect-oauth-scope-item--disabled' : ''}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selectedScopes.includes(scope)}
+                      disabled={isDestructiveDisabled}
+                      onChange={() => {
+                        if (!isDestructiveDisabled) {
+                          toggleScope(scope);
+                        }
+                      }}
+                      data-testid={`scope-check-${scope}`}
+                    />
+                    <code>{scope}</code>
+                    {isDestructiveDisabled && (
+                      <span
+                        className="kb-connect-oauth-scope-requires"
+                        data-testid="oauth-admin-destructive-hint"
+                      >
+                        Requires SERVER_ADMIN
+                      </span>
+                    )}
+                  </label>
+                );
+              })}
             </div>
             <span className="kb-connect-oauth-scope-hint" data-testid="scope-hint">
               Selected scopes: {selectedScopes.join(', ') || 'None'}

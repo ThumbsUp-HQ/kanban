@@ -1064,4 +1064,96 @@ describe('ConnectOAuthAppModal (KAN-28)', () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('Admin Surface Least-Privilege Scope Defaults (KAN-714)', () => {
+    it('defaults admin surface scopes to admin:read + admin:write with admin:destructive opt-in for SERVER_ADMIN', async () => {
+      render(
+        <MemoryRouter>
+          <ConnectOAuthAppModal
+            user={{ is_server_admin: true }}
+            workspaceSlug="admin-ws"
+            projectKey="ADM"
+            onClose={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      fireEvent.change(screen.getByTestId('surface-select'), { target: { value: 'admin' } });
+
+      const readCb = screen.getByTestId<HTMLInputElement>('scope-check-admin:read');
+      const writeCb = screen.getByTestId<HTMLInputElement>('scope-check-admin:write');
+      const destructiveCb = screen.getByTestId<HTMLInputElement>('scope-check-admin:destructive');
+
+      expect(readCb.checked).toBe(true);
+      expect(writeCb.checked).toBe(true);
+      expect(destructiveCb.checked).toBe(false);
+      expect(destructiveCb.disabled).toBe(false);
+      expect(screen.queryByTestId('oauth-admin-destructive-hint')).toBeNull();
+      expect(screen.getByTestId('scope-hint').textContent).toBe(
+        'Selected scopes: admin:read, admin:write',
+      );
+
+      // Opt in to admin:destructive
+      fireEvent.click(destructiveCb);
+      expect(destructiveCb.checked).toBe(true);
+      expect(screen.getByTestId('scope-hint').textContent).toBe(
+        'Selected scopes: admin:read, admin:write, admin:destructive',
+      );
+    });
+
+    it('disables scope-check-admin:destructive with Requires SERVER_ADMIN hint for explicit non-server admin', async () => {
+      render(
+        <MemoryRouter>
+          <ConnectOAuthAppModal
+            user={{ is_server_admin: false, is_workspace_admin: true }}
+            workspaceSlug="ws-adm"
+            onClose={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      fireEvent.change(screen.getByTestId('surface-select'), { target: { value: 'admin' } });
+
+      const destructiveCb = screen.getByTestId<HTMLInputElement>('scope-check-admin:destructive');
+      expect(destructiveCb.checked).toBe(false);
+      expect(destructiveCb.disabled).toBe(true);
+      expect(screen.getByTestId('oauth-admin-destructive-hint').textContent).toContain(
+        'Requires SERVER_ADMIN',
+      );
+      expect(screen.getByTestId('scope-hint').textContent).toBe(
+        'Selected scopes: admin:read, admin:write',
+      );
+    });
+
+    it('keeps scope-check-admin:destructive enabled when is_server_admin is omitted on is_workspace_admin fixture', async () => {
+      render(
+        <MemoryRouter>
+          <ConnectOAuthAppModal
+            user={{ is_workspace_admin: true }}
+            workspaceSlug="ws-omitted"
+            onClose={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      fireEvent.change(screen.getByTestId('surface-select'), { target: { value: 'admin' } });
+
+      const destructiveCb = screen.getByTestId<HTMLInputElement>('scope-check-admin:destructive');
+      expect(destructiveCb.checked).toBe(false);
+      expect(destructiveCb.disabled).toBe(false);
+      expect(screen.queryByTestId('oauth-admin-destructive-hint')).toBeNull();
+    });
+  });
 });

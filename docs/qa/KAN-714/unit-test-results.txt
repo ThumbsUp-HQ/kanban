@@ -579,3 +579,79 @@ mcp/protocol.py                                    829     32    386     26    9
 mcp/scoping.py                                     383      6    192      6    98%   305, 493, 601, 804, 840, 935
 --------------------------------------------------------------------------------------------
 TOTAL                                             1461     45    726     37    96%
+
+=== Round-2 Frontend Vitest Unit & Coverage Run (KAN-714-r2) ===
+
+> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan714-r2-6fb8c930/kanban/web
+> vitest run --run --coverage src/features/settings/__tests__/McpAccessStudio.test.tsx src/features/settings/__tests__/ConnectOAuthAppModal.test.tsx
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan714-r2-6fb8c930/kanban/web
+      Coverage enabled with v8
+
+stderr | src/features/settings/__tests__/ConnectOAuthAppModal.test.tsx > ConnectOAuthAppModal (KAN-28) > Default Scope Option with FieldHelpHint (KAN-519) > blocks sloppy highlight drag from snippet pre onto backdrop and allows subsequent clean click (KAN-559)
+An update to ConnectOAuthAppModal inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/settings/__tests__/ConnectOAuthAppModal.test.tsx (30 tests) 1401ms
+stderr | src/features/settings/__tests__/McpAccessStudio.test.tsx > McpAccessStudio & McpConfigSnippetModal (KB-P4-16) > KAN-714 (SEC-MCP-009) Admin Surface Scope & Capability Mask Alignment > renders explicit /mcp/admin scope checkboxes, syncs capabilityMask, and supports admin:destructive opt-in for SERVER_ADMIN
+An update to McpAccessStudio inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to McpAccessStudio inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to McpAccessStudio inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/settings/__tests__/McpAccessStudio.test.tsx (61 tests) 6646ms
+   ✓ McpAccessStudio & McpConfigSnippetModal (KB-P4-16) (61)
+     ✓ renders scope tiers correctly across all 4 mount routes 307ms
+     ✓ mints key, opens snippet modal with plaintext, copies, and wipes secret on close (Test Case 3) 322ms
+     ✓ covers custom preset selection, project datalist fallback, and snippet modal projectKey branch 304ms
+     ✓ KAN-714 (SEC-MCP-009) Admin Surface Scope & Capability Mask Alignment (4)
+       ✓ renders explicit /mcp/admin scope checkboxes, syncs capabilityMask, and supports admin:destructive opt-in for SERVER_ADMIN 306ms
+
+ Test Files  2 passed (2)
+      Tests  91 passed (91)
+   Start at  20:22:29
+   Duration  10.33s (tests 64%, environment 16%, import 13%, transform 6%, worker 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   98.84 |       95 |   99.24 |   99.63 |                   
+ ...thAppModal.tsx |     100 |    95.41 |     100 |     100 | ...06-109,117,382 
+ ...cessStudio.tsx |    98.6 |    94.92 |   99.02 |   99.56 | 444-445           
+-------------------|---------|----------|---------|---------|-------------------
