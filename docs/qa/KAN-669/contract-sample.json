@@ -1,0 +1,78 @@
+{
+  "ticket_id": "KAN-669",
+  "finding": "SEC-DOMAIN-014",
+  "cwe": "CWE-1236",
+  "formula_neutralization_hardening": {
+    "targets": [
+      "kanban.reports.renderers.neutralize_formula",
+      "kanban.csv.issue_csv.sanitize_cell_for_export",
+      "kanban.csv.issue_csv.desanitize_cell_from_import"
+    ],
+    "whitespace_stripped": "space, tab (\\t), CR (\\r), LF (\\n), vertical tab (\\x0b), form feed (\\x0c)",
+    "multiline_inspection": "inspects text_val.lstrip(...) and every line in text_val.splitlines() (both raw and whitespace-stripped) against formula trigger prefixes ('=', '+', '-', '@', '\\t', '\\r')",
+    "xlsx_metadata_hardening": {
+      "target_function": "kanban.reports.renderers.render_xlsx",
+      "neutralized_fields": [
+        "context.workspace_name",
+        "Date: {context.generated_at}",
+        "context.mission",
+        "context.boilerplate",
+        "context.executive_summary",
+        "context.appendix",
+        "issue cells"
+      ]
+    }
+  },
+  "zip_password_policy_hardening": {
+    "target_schema": "kanban.api.v1.schemas.reports.ReportGenerateRequest",
+    "field": "zip_password",
+    "previous_min_length": 4,
+    "enforced_min_length": 12,
+    "max_length": 128
+  },
+  "authorized_happy_path_samples": {
+    "benign_text": {
+      "input": "Release v2.0.0 - Q4",
+      "neutralize_formula": "Release v2.0.0 - Q4",
+      "sanitize_cell_for_export": "Release v2.0.0 - Q4"
+    },
+    "report_generate_zip_12plus": {
+      "endpoint": "POST /api/v1/projects/{project_id}/reports/generate",
+      "format": "XLSX",
+      "zip_password_length": 20,
+      "status": 200,
+      "content_type": "application/zip"
+    }
+  },
+  "rejected_and_neutralized_hostile_samples": {
+    "leading_whitespace_formula": {
+      "input": " =CMD()",
+      "neutralize_formula": "' =CMD()",
+      "sanitize_cell_for_export": "' =CMD()"
+    },
+    "newline_formula": {
+      "input": "\n=1+1",
+      "neutralize_formula": "'\n=1+1",
+      "sanitize_cell_for_export": "'\n=1+1"
+    },
+    "tab_plus_formula": {
+      "input": "\t+cmd",
+      "neutralize_formula": "'\t+cmd",
+      "sanitize_cell_for_export": "'\t+cmd"
+    },
+    "multiline_hyperlink_formula": {
+      "input": "line1\n=HYPERLINK(\"http://evil.example\",\"click\")",
+      "neutralize_formula": "'line1\n=HYPERLINK(\"http://evil.example\",\"click\")",
+      "sanitize_cell_for_export": "'line1\n=HYPERLINK(\"http://evil.example\",\"click\")"
+    },
+    "xlsx_hostile_workspace_name": {
+      "workspace_name": " =CMD()",
+      "sheet1_cell": "' =CMD()"
+    },
+    "short_zip_password_rejected": {
+      "endpoint": "POST /api/v1/workspaces/{workspace_id}/reports/generate",
+      "zip_password_lengths_tested": [4, 8, 11],
+      "status": 422
+    }
+  }
+}

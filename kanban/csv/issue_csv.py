@@ -60,6 +60,7 @@ CSV_COLUMNS: Final[list[str]] = [
 ]
 
 FORMULA_TRIGGERS: Final[tuple[str, ...]] = ("=", "+", "-", "@", "\t", "\r")
+_FORMULA_WHITESPACE: Final[str] = " \t\r\n\x0b\x0c"
 _MAX_PG_INT32: Final[int] = 2_147_483_647
 
 
@@ -133,19 +134,39 @@ def validate_no_surrogates(text_val: str) -> None:
             raise ContentNormalizeError(msg)
 
 
+def _needs_formula_neutralization(text_val: str) -> bool:
+    """Return True if text or any line (after leading whitespace) starts with a formula trigger."""
+    if not text_val:
+        return False
+    if text_val[0] in FORMULA_TRIGGERS:
+        return True
+    stripped = text_val.lstrip(_FORMULA_WHITESPACE)
+    if stripped and stripped[0] in FORMULA_TRIGGERS:
+        return True
+    for line in text_val.splitlines():
+        if not line:
+            continue
+        if line[0] in FORMULA_TRIGGERS:
+            return True
+        line_stripped = line.lstrip(_FORMULA_WHITESPACE)
+        if line_stripped and line_stripped[0] in FORMULA_TRIGGERS:
+            return True
+    return False
+
+
 def sanitize_cell_for_export(val: object) -> str:
     """Neutralize CWE-1236 formula injection when writing cells to CSV."""
     if val is None:
         return ""
     text_val = "; ".join(str(x) for x in val) if isinstance(val, (list, tuple, set)) else str(val)
-    if text_val and text_val[0] in FORMULA_TRIGGERS:
+    if _needs_formula_neutralization(text_val):
         return f"'{text_val}"
     return text_val
 
 
 def desanitize_cell_from_import(val: str) -> str:
     """Strip leading formula defense quote when reading imported CSV cells."""
-    if val.startswith("'") and len(val) > 1 and val[1] in FORMULA_TRIGGERS:
+    if val.startswith("'") and len(val) > 1 and _needs_formula_neutralization(val[1:]):
         return val[1:]
     return val
 

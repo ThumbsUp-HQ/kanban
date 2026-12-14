@@ -30,17 +30,40 @@ from kanban.reports.sandbox import ReportContext, ReportIssueRow, build_report_s
 ReportFormat = Literal["md", "html", "csv", "xlsx", "docx", "odt", "pdf"]
 
 _FORMULA_PREFIXES: Final[frozenset[str]] = frozenset({"=", "+", "-", "@", "\t", "\r"})
+_FORMULA_WHITESPACE: Final[str] = " \t\r\n\x0b\x0c"
+
+
+def _needs_formula_neutralization(text_val: str) -> bool:
+    """Return True if text or any line (after leading whitespace) starts with a formula trigger."""
+    if not text_val:
+        return False
+    if text_val[0] in _FORMULA_PREFIXES:
+        return True
+    stripped = text_val.lstrip(_FORMULA_WHITESPACE)
+    if stripped and stripped[0] in _FORMULA_PREFIXES:
+        return True
+    for line in text_val.splitlines():
+        if not line:
+            continue
+        if line[0] in _FORMULA_PREFIXES:
+            return True
+        line_stripped = line.lstrip(_FORMULA_WHITESPACE)
+        if line_stripped and line_stripped[0] in _FORMULA_PREFIXES:
+            return True
+    return False
 
 
 def neutralize_formula(value: Any) -> str:
     """Neutralize formula injection (CWE-1236) by prepending a single quote.
 
-    Targets dangerous leading characters: '=', '+', '-', '@', '\\t', '\\r'.
+    Inspects leading characters after whitespace stripping (spaces, tabs,
+    vertical tabs, form feeds, CR/LF) and every line following CR/LF against
+    dangerous formula prefixes: '=', '+', '-', '@', '\\t', '\\r'.
     """
     if value is None:
         return ""
     str_val = str(value)
-    if str_val and str_val[0] in _FORMULA_PREFIXES:
+    if _needs_formula_neutralization(str_val):
         return f"'{str_val}"
     return str_val
 
@@ -417,7 +440,12 @@ def render_xlsx(_rendered_text: str, context: ReportContext) -> bytes:
         stats = context.stats or build_report_stats(context.issues)
         sh1_rows: list[str] = [
             _xlsx_row(
-                1, ["Executive Summary", context.workspace_name, f"Date: {context.generated_at}"]
+                1,
+                [
+                    "Executive Summary",
+                    neutralize_formula(context.workspace_name),
+                    neutralize_formula(f"Date: {context.generated_at}"),
+                ],
             ),
             _xlsx_row(2, ["Mission", neutralize_formula(context.mission)]),
             _xlsx_row(3, ["Boilerplate", neutralize_formula(context.boilerplate)]),
