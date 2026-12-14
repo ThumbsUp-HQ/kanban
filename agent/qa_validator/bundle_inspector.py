@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
+import errno
+import os
 import re
+import stat
 import struct
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
@@ -50,6 +53,44 @@ _DIMS_END: Final[int] = 24
 
 _MIN_FRONTMATTER_PARTS: Final[int] = 2
 _MIN_SCREENSHOTS: Final[int] = 3
+_READ_CHUNK_BYTES: Final[int] = 65_536
+
+_RE_NEGATED_APPROVAL_VERDICT: Final[re.Pattern[str]] = re.compile(
+    r"(?im)(?:^|[\s*>|])(?:\*{1,2})?(?:verdict|status|decision|sign[- ]?off)(?:\*{1,2})?\s*:\s*"
+    r"(?:\*{1,2}|`)?(?:not\s+approved|unapproved|never\s+approved|disapproved|"
+    r"needs[_ ]work|rejected)\b"
+)
+_RE_NEGATED_APPROVAL_STANDALONE: Final[re.Pattern[str]] = re.compile(
+    r"(?im)^\s*(?:[-*]\s*)?(?:\*{1,2}|`)?(?:not\s+approved|unapproved|never\s+approved|"
+    r"disapproved|needs[_ ]work|rejected)(?:\*{1,2}|`)?\s*$"
+)
+_RE_EXPLICIT_NOT_APPROVED: Final[re.Pattern[str]] = re.compile(
+    r"(?i)\b(?:not|never|no\s+longer)\s+approved\b|\bdisapproved\b"
+)
+_RE_NEGATION_PREFIX: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|[\s(>\"'`:/\-*_])(?:not|never|no(?:\s+longer)?|non)\s*[-*_` ]?\s*$",
+    re.IGNORECASE,
+)
+_RE_POSITIVE_APPROVED: Final[re.Pattern[str]] = re.compile(
+    r"(?i)(?<!not\s)(?<!non\s)(?<!non-)\b(?<!un)(?<!dis)approved\b"
+)
+
+
+def _is_specialist_approved(review_text: str) -> bool:
+    """Return True only when review_text grants unambiguous non-negated approval."""
+    if (
+        _RE_NEGATED_APPROVAL_VERDICT.search(review_text)
+        or _RE_NEGATED_APPROVAL_STANDALONE.search(review_text)
+        or _RE_EXPLICIT_NOT_APPROVED.search(review_text)
+    ):
+        return False
+
+    for match in _RE_POSITIVE_APPROVED.finditer(review_text):
+        prefix = review_text[max(0, match.start() - 24) : match.start()]
+        if _RE_NEGATION_PREFIX.search(prefix):
+            continue
+        return True
+    return False
 
 
 class ProofInspectionError(ProviderPolicyError):
@@ -171,21 +212,77 @@ def _extract_dods(frontmatter_dict: dict[str, Any], body_markdown: str) -> tuple
     return ("All acceptance criteria and Definition of Done items met",)
 
 
+def _open_regular_file_nofollow(file_path: Path) -> int:
+    """Validate non-symlink regular file via lstat and open with O_NOFOLLOW + O_NONBLOCK."""
+    try:
+        lstat_res = os.lstat(file_path)
+    except FileNotFoundError:
+        msg = f"Ticket file does not exist: {file_path}"
+        raise FileNotFoundError(msg) from None
+
+    if stat.S_ISLNK(lstat_res.st_mode):
+        msg = f"Ticket path must not be a symlink: {file_path}"
+        raise ProofInspectionError(_CODE_SYMLINK_ESCAPE, msg)
+    if stat.S_ISDIR(lstat_res.st_mode):
+        msg = f"Ticket path is a directory, expected file: {file_path}"
+        raise IsADirectoryError(msg)
+    if not stat.S_ISREG(lstat_res.st_mode):
+        msg = f"Ticket path is not a regular file: {file_path}"
+        raise ProofInspectionError(_CODE_INVALID_ENTRY, msg)
+
+    open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        return os.open(file_path, open_flags)
+    except OSError as err:
+        if err.errno == errno.ELOOP:
+            msg = f"Ticket path must not be a symlink: {file_path}"
+            raise ProofInspectionError(_CODE_SYMLINK_ESCAPE, msg) from err
+        if err.errno == errno.EISDIR:
+            msg = f"Ticket path is a directory, expected file: {file_path}"
+            raise IsADirectoryError(msg) from err
+        if err.errno == errno.ENOENT:
+            msg = f"Ticket file does not exist: {file_path}"
+            raise FileNotFoundError(msg) from err
+        msg = f"Failed to open ticket file safely: {file_path} ({err})"
+        raise ProofInspectionError(_CODE_INVALID_ENTRY, msg) from err
+
+
+def _read_regular_file_bounded(file_path: Path, max_bytes: int) -> str:
+    """Safely open regular file without following symlinks and read bounded UTF-8 bytes."""
+    fd = _open_regular_file_nofollow(file_path)
+    try:
+        st = os.fstat(fd)
+        if stat.S_ISDIR(st.st_mode):
+            msg = f"Ticket path is a directory, expected file: {file_path}"
+            raise IsADirectoryError(msg)
+        if not stat.S_ISREG(st.st_mode):
+            msg = f"Ticket path is not a regular file: {file_path}"
+            raise ProofInspectionError(_CODE_INVALID_ENTRY, msg)
+        if st.st_size > max_bytes:
+            msg = f"Ticket file size {st.st_size} exceeds {max_bytes} bytes"
+            raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
+
+        chunks: list[bytes] = []
+        total_read = 0
+        while True:
+            to_read = min(_READ_CHUNK_BYTES, max_bytes + 1 - total_read)
+            chunk = os.read(fd, to_read)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total_read += len(chunk)
+            if total_read > max_bytes:
+                msg = f"Ticket file size {total_read} exceeds {max_bytes} bytes"
+                raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
+    finally:
+        os.close(fd)
+
+    return b"".join(chunks).decode("utf-8")
+
+
 def parse_ticket_file(ticket_path: Path) -> TicketSpecInput:
     """Parse ticket specification from either YAML file or Markdown with frontmatter."""
-    if not ticket_path.exists():
-        msg = f"Ticket file does not exist: {ticket_path}"
-        raise FileNotFoundError(msg)
-    if ticket_path.is_dir():
-        msg = f"Ticket path is a directory, expected file: {ticket_path}"
-        raise IsADirectoryError(msg)
-
-    st = ticket_path.stat()
-    if st.st_size > MAX_FILE_BYTES:
-        msg = f"Ticket file size {st.st_size} exceeds {MAX_FILE_BYTES} bytes"
-        raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
-
-    raw_text = ticket_path.read_text(encoding="utf-8")
+    raw_text = _read_regular_file_bounded(ticket_path, MAX_FILE_BYTES)
     frontmatter_dict, body_markdown = _extract_frontmatter_and_body(raw_text)
 
     ticket_id = str(
@@ -419,14 +516,7 @@ def _check_ui_specialist_gate(
         )
 
     rev_text = rev_entry.content
-    has_approval = bool(
-        re.search(
-            r"\b(APPROVED|Verdict:\s*APPROVED|Status:\s*APPROVED)\b",
-            rev_text,
-            re.IGNORECASE,
-        )
-    )
-    if not has_approval:
+    if not _is_specialist_approved(rev_text):
         return DeterministicCheckResult(
             check_id="UI_SPECIALIST_GATE",
             passed=False,
@@ -462,7 +552,7 @@ def _check_api_specialist_gate(
             passed=False,
             detail="api-specialist-review.md is missing or empty.",
         )
-    if not re.search(r"\b(APPROVED|Verdict:\s*APPROVED)\b", api_entry.content, re.IGNORECASE):
+    if not _is_specialist_approved(api_entry.content):
         return DeterministicCheckResult(
             check_id="API_SPECIALIST_GATE",
             passed=False,
@@ -478,7 +568,7 @@ def _check_api_specialist_gate(
                 "API + UI Dual Specialist Gate requires ui-specialist-review.md (missing or empty)."
             ),
         )
-    if not re.search(r"\b(APPROVED|Verdict:\s*APPROVED)\b", ui_entry.content, re.IGNORECASE):
+    if not _is_specialist_approved(ui_entry.content):
         return DeterministicCheckResult(
             check_id="API_SPECIALIST_GATE",
             passed=False,
