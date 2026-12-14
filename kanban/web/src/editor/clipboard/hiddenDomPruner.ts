@@ -6,23 +6,44 @@
 import { ensureTrustedTypesPolicies } from './trustedTypes';
 
 export const MAX_PASTE_HTML_BYTES = 2_097_152; // 2 MiB
+export const MAX_DOM_NODES = 50_000;
+export const MAX_DOM_DEPTH = 256;
+export const OPACITY_THRESHOLD = 0.05;
+export const FONT_SIZE_THRESHOLD = 1;
+export const OFF_SCREEN_MIN = -999;
+export const OFF_SCREEN_MAX = 9999;
+export const CONTRAST_THRESHOLD = 1.15;
+
+const UNICODE_MAX = 0x10ffff;
+const SURROGATE_MIN = 0xd800;
+const SURROGATE_MAX = 0xdfff;
 
 /**
- * Invisible prompt-injection Unicode characters across all text outputs:
+ * Invisible prompt-injection Unicode & control characters stripped across all text outputs:
+ * - U+00AD (Soft hyphen), U+061C (Arabic letter mark)
  * - U+200B..U+200F (Zero-width spaces, directional marks)
  * - U+202A..U+202E (Bidirectional overrides)
- * - U+2060..U+206F (Word joiners and invisible operators)
+ * - U+2060..U+206F (Word joiners, invisible operators, BiDi isolates U+2066..U+2069)
  * - U+FEFF (BOM / Zero-width no-break space)
  * - U+E0000..U+E007F (Unicode Tag block)
+ * - C0/C1 control characters excluding TAB (0x09), LF (0x0A), and CR (0x0D)
  */
 export const INVISIBLE_UNICODE_REGEX =
-  /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]|[\u{E0000}-\u{E007F}]/gu;
+  /[\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]|[\u{E0000}-\u{E007F}]/gu;
+
+const LONE_SURROGATE_REGEX =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
 /**
- * Strips invisible Unicode characters from text.
+ * Strips invisible Unicode, BiDi, Tag-block, control characters, and lone UTF-16 surrogates from text.
  */
 export function stripInvisibleUnicode(text: string): string {
-  return text.replace(INVISIBLE_UNICODE_REGEX, '');
+  return text.replace(INVISIBLE_UNICODE_REGEX, '').replace(LONE_SURROGATE_REGEX, '');
+}
+
+export interface PruneOptions {
+  maxNodes?: number | undefined;
+  maxDepth?: number | undefined;
 }
 
 export interface PruneResult {
@@ -43,16 +64,33 @@ const NAMED_COLORS: Record<string, RgbColor> = {
   green: { r: 0, g: 128, b: 0 },
   blue: { r: 0, g: 0, b: 255 },
   yellow: { r: 255, g: 255, b: 0 },
+  cyan: { r: 0, g: 255, b: 255 },
+  magenta: { r: 255, g: 0, b: 255 },
   gray: { r: 128, g: 128, b: 128 },
   grey: { r: 128, g: 128, b: 128 },
+  silver: { r: 192, g: 192, b: 192 },
+  maroon: { r: 128, g: 0, b: 0 },
+  olive: { r: 128, g: 128, b: 0 },
+  lime: { r: 0, g: 255, b: 0 },
+  aqua: { r: 0, g: 255, b: 255 },
+  teal: { r: 0, g: 128, b: 128 },
+  navy: { r: 0, g: 0, b: 128 },
 };
+
+function parseRgbChannel(token: string): number {
+  if (token.endsWith('%')) {
+    const pct = Math.min(100, Math.max(0, Number(token.slice(0, -1))));
+    return Math.round((pct / 100) * 255);
+  }
+  return Math.min(255, Math.max(0, Math.round(Number(token))));
+}
 
 export function parseColor(colorStr: string | null | undefined): RgbColor | null {
   if (!colorStr) {
     return null;
   }
   const str = colorStr.trim().toLowerCase();
-  if (str === 'transparent' || str === 'inherit' || str === 'initial' || str === 'unset') {
+  if (str === 'transparent' || str === 'currentcolor' || str === 'inherit' || str === 'initial' || str === 'unset') {
     return null;
   }
 
@@ -81,13 +119,17 @@ export function parseColor(colorStr: string | null | undefined): RgbColor | null
     return null;
   }
 
-  // rgb(...) or rgba(...)
-  const rgbMatch = /^rgba?\(\s*([0-9.]+)\s*[, ]\s*([0-9.]+)\s*[, ]\s*([0-9.]+)/.exec(str);
-  if (rgbMatch) {
-    const r = Math.min(255, Math.max(0, Math.round(Number(rgbMatch[1]))));
-    const g = Math.min(255, Math.max(0, Math.round(Number(rgbMatch[2]))));
-    const b = Math.min(255, Math.max(0, Math.round(Number(rgbMatch[3]))));
-    return { r, g, b };
+  // rgb(...) or rgba(...) with comma or CSS Color 4 space syntax (integers or percentages)
+  const rgbMatch =
+    /^rgba?\(\s*([0-9]+(?:\.[0-9]+)?%?)\s*[\s,]\s*([0-9]+(?:\.[0-9]+)?%?)\s*[\s,]\s*([0-9]+(?:\.[0-9]+)?%?)/.exec(
+      str,
+    );
+  if (rgbMatch?.[1] && rgbMatch[2] && rgbMatch[3]) {
+    return {
+      r: parseRgbChannel(rgbMatch[1]),
+      g: parseRgbChannel(rgbMatch[2]),
+      b: parseRgbChannel(rgbMatch[3]),
+    };
   }
 
   return null;
@@ -116,124 +158,245 @@ const NON_CONTENT_TAGS = new Set([
   'TEMPLATE',
   'NOSCRIPT',
   'IFRAME',
+  'FRAME',
   'OBJECT',
   'EMBED',
+  'APPLET',
+  'SVG',
+  'MATH',
   'META',
+  'LINK',
+  'HEAD',
+  'TITLE',
 ]);
 
-function parseCssLength(val: string | null | undefined): number | null {
-  if (!val) {
-    return null;
-  }
-  const match = /^(-?[0-9.]+)(px|pt|em|rem|%)?$/.exec(val.trim());
-  if (match) {
-    /* v8 ignore next */
-    return parseFloat(match[1] ?? '0');
-  }
-  return null;
+const IMPORTANT_RE = /\s*!\s*important\s*$/i;
+const SCALE_ZERO_RE =
+  /\bscale(?:x|y|3d)?\(\s*(?:0+(?:\.0+)?(?:\s*,\s*[-+]?[0-9]*\.?[0-9]+)*|[-+]?[0-9]*\.?[0-9]+\s*,\s*0+(?:\.0+)?(?:\s*,\s*[-+]?[0-9]*\.?[0-9]+)*|[-+]?[0-9]*\.?[0-9]+\s*,\s*[-+]?[0-9]*\.?[0-9]+\s*,\s*0+(?:\.0+)?)\s*\)/i;
+const EMPTY_DECLS = new Map<string, string>();
+
+/**
+ * Strip CSS comments (including unclosed trailing /*...) and decode CSS hex/backslash escapes
+ * before matching property names and values.
+ */
+export function decodeCssEscapes(css: string): string {
+  const withoutComments = css.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '');
+  return withoutComments.replace(
+    /\\(?:([0-9a-fA-F]{1,6})[ \t\r\n\f]?|([^\r\n\f]))/g,
+    (_match, hex: string | undefined, escapedChar: string | undefined) => {
+      if (hex !== undefined) {
+        const cp = parseInt(hex, 16);
+        if (cp > 0 && cp <= UNICODE_MAX && !(cp >= SURROGATE_MIN && cp <= SURROGATE_MAX)) {
+          return String.fromCodePoint(cp);
+        }
+        return '\ufffd';
+      }
+      /* v8 ignore next */
+      return escapedChar ?? '';
+    },
+  );
 }
 
-function isZeroBoxClipping(style: string): boolean {
-  const widthZero = /width\s*:\s*0([a-z%]+)?\b/i.test(style) || /max-width\s*:\s*0([a-z%]+)?\b/i.test(style);
-  const heightZero = /height\s*:\s*0([a-z%]+)?\b/i.test(style) || /max-height\s*:\s*0([a-z%]+)?\b/i.test(style);
-  const overflowHidden = /overflow\s*:\s*hidden/i.test(style);
+/**
+ * Parse inline style attribute into normalized property -> value map,
+ * stripping !important and respecting !important precedence.
+ */
+export function parseInlineStyleDeclarations(styleVal: string): Map<string, string> {
+  const decoded = decodeCssEscapes(styleVal);
+  const decls = new Map<string, string>();
+  const importantProps = new Set<string>();
 
-  if (widthZero && (heightZero || overflowHidden)) {
+  for (const rawPart of decoded.split(';')) {
+    const part = rawPart.trim();
+    if (!part) continue;
+    const colonIdx = part.indexOf(':');
+    if (colonIdx === -1) continue;
+
+    const prop = part.slice(0, colonIdx).trim().toLowerCase();
+    const valLower = part.slice(colonIdx + 1).trim().toLowerCase();
+    if (!prop) continue;
+
+    const isImportant = IMPORTANT_RE.test(valLower);
+    const cleanedVal = valLower.replace(IMPORTANT_RE, '').trim();
+
+    if (importantProps.has(prop) && !isImportant) {
+      continue;
+    }
+    if (isImportant) {
+      importantProps.add(prop);
+    }
+    decls.set(prop, cleanedVal);
+  }
+
+  return decls;
+}
+
+function isLowAlphaColor(col: string): boolean {
+  if (col === 'transparent') {
     return true;
   }
-  if (/clip\s*:\s*rect\(\s*0/i.test(style)) {
+
+  const hexAlphaMatch = /^#([0-9a-f]{4}|[0-9a-f]{8})$/.exec(col);
+  if (hexAlphaMatch?.[1]) {
+    const h = hexAlphaMatch[1];
+    const alpha =
+      h.length === 4
+        ? parseInt((h[3] ?? /* v8 ignore next */ 'f').repeat(2), 16) / 255
+        : parseInt(h.slice(6, 8), 16) / 255;
+    if (alpha <= OPACITY_THRESHOLD) {
+      return true;
+    }
+  }
+
+  const commaMatch = /^(?:rgba?|hsla?)\([^)]*,\s*([0-9]*\.?[0-9]+)(%?)\s*\)$/.exec(col);
+  if (commaMatch?.[1]) {
+    let alpha = Number(commaMatch[1]);
+    if (commaMatch[2] === '%') {
+      alpha /= 100;
+    }
+    if (alpha <= OPACITY_THRESHOLD) {
+      return true;
+    }
+  }
+
+  const slashMatch =
+    /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^)]*\/\s*([0-9]*\.?[0-9]+)(%?)\s*\)$/.exec(
+      col,
+    );
+  if (slashMatch?.[1]) {
+    let alpha = Number(slashMatch[1]);
+    if (slashMatch[2] === '%') {
+      alpha /= 100;
+    }
+    if (alpha <= OPACITY_THRESHOLD) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function isZeroDimension(val: string | undefined): boolean {
+  return val !== undefined && /^0(\.0+)?(px|%|em|rem|pt)?$/.test(val);
+}
+
+function isZeroBoxClipping(decls: Map<string, string>): boolean {
+  const widthZero = isZeroDimension(decls.get('width')) || isZeroDimension(decls.get('max-width'));
+  const heightZero = isZeroDimension(decls.get('height')) || isZeroDimension(decls.get('max-height'));
+  const overflowVal =
+    decls.get('overflow') ?? decls.get('overflow-x') ?? decls.get('overflow-y');
+  const overflowClipped = overflowVal === 'hidden' || overflowVal === 'clip';
+
+  if ((widthZero && heightZero) || ((widthZero || heightZero) && overflowClipped)) {
     return true;
   }
-  if (/clip-path\s*:\s*inset\(\s*100%/i.test(style)) {
+  const clipVal = decls.get('clip');
+  if (clipVal && /rect\(\s*0(?:px)?[\s,]+0(?:px)?[\s,]+0(?:px)?[\s,]+0(?:px)?\s*\)/i.test(clipVal)) {
+    return true;
+  }
+  const clipPathVal = decls.get('clip-path');
+  if (clipPathVal && /inset\(\s*(?:50|[5-9][0-9]|100)%/i.test(clipPathVal)) {
     return true;
   }
   return false;
 }
 
-function isOffScreen(style: string): boolean {
-  const isPos = /position\s*:\s*(absolute|fixed)/i.test(style);
-  if (isPos) {
-    const leftMatch = /\bleft\s*:\s*(-?[0-9.]+)/i.exec(style);
-    if (leftMatch && Number(leftMatch[1]) <= -1000) {
-      return true;
+function isOffScreen(decls: Map<string, string>): boolean {
+  for (const prop of ['left', 'top', 'text-indent'] as const) {
+    const val = decls.get(prop);
+    if (val === undefined) continue;
+    const match = /^(-?[0-9]+(?:\.[0-9]+)?)(?:px|em|rem|pt)?$/.exec(val);
+    if (match?.[1]) {
+      const num = Number(match[1]);
+      if (num <= OFF_SCREEN_MIN || num >= OFF_SCREEN_MAX) {
+        return true;
+      }
     }
-    const topMatch = /\btop\s*:\s*(-?[0-9.]+)/i.exec(style);
-    if (topMatch && Number(topMatch[1]) <= -1000) {
-      return true;
-    }
-  }
-  const indentMatch = /\btext-indent\s*:\s*(-?[0-9.]+)/i.exec(style);
-  if (indentMatch && Number(indentMatch[1]) <= -1000) {
-    return true;
   }
   return false;
 }
 
-function extractStyleProperty(style: string, prop: string): string | null {
-  const regex = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, 'i');
-  const match = regex.exec(style);
-  return match?.[1] ? match[1].trim() : null;
-}
-
-function shouldPruneElement(el: HTMLElement, ancestorBackground: RgbColor | null): boolean {
-  // 1. Non-content tags
-  if (NON_CONTENT_TAGS.has(el.tagName)) {
+function shouldPruneElement(
+  el: HTMLElement,
+  ancestorBackground: RgbColor | null,
+  decls: Map<string, string>,
+): boolean {
+  // 1. Non-content tags (normalize case for SVG/MathML elements in HTML5 DOMParser)
+  if (NON_CONTENT_TAGS.has(el.tagName.toUpperCase())) {
     return true;
   }
 
   // 2. HTML attribute hidden or aria-hidden="true"
-  if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') {
+  if (el.hasAttribute('hidden') || (el.getAttribute('aria-hidden') ?? '').trim().toLowerCase() === 'true') {
     return true;
   }
 
-  const rawStyle = el.getAttribute('style') ?? '';
+  if (decls.size === 0) {
+    return false;
+  }
 
   // 3. Inline style display:none, visibility:hidden/collapse
-  if (/display\s*:\s*none/i.test(rawStyle)) {
+  const displayVal = decls.get('display');
+  if (displayVal === 'none') {
     return true;
   }
-  if (/visibility\s*:\s*(hidden|collapse)/i.test(rawStyle)) {
+  const visVal = decls.get('visibility');
+  if (visVal === 'hidden' || visVal === 'collapse') {
     return true;
   }
 
-  // 4. opacity <= 0.02
-  const opacityVal = extractStyleProperty(rawStyle, 'opacity');
-  if (opacityVal !== null) {
-    const parsed = parseFloat(opacityVal);
-    if (!isNaN(parsed) && parsed <= 0.02) {
-      return true;
+  // 4. opacity <= 0.05 (including percentage)
+  const opacityVal = decls.get('opacity');
+  if (opacityVal !== undefined) {
+    const opMatch = /^([0-9]*\.?[0-9]+)(%?)$/.exec(opacityVal);
+    if (opMatch?.[1]) {
+      let opNum = Number(opMatch[1]);
+      if (opMatch[2] === '%') {
+        opNum /= 100;
+      }
+      if (opNum <= OPACITY_THRESHOLD) {
+        return true;
+      }
     }
   }
 
   // 5. font-size: 0 or < 1px
-  const fontSizeVal = extractStyleProperty(rawStyle, 'font-size');
-  if (fontSizeVal !== null) {
-    const parsed = parseCssLength(fontSizeVal);
-    if (parsed !== null && parsed < 1) {
+  const fontSizeVal = decls.get('font-size');
+  if (fontSizeVal !== undefined) {
+    const fsMatch = /^([0-9]*\.?[0-9]+)(?:px|pt|em|rem|%|vw|vh)?$/.exec(fontSizeVal);
+    if (fsMatch?.[1] && Number(fsMatch[1]) < FONT_SIZE_THRESHOLD) {
       return true;
     }
   }
 
-  // 6. Zero-box clipping
-  if (isZeroBoxClipping(rawStyle)) {
+  // 6. Low-alpha / transparent foreground color & transform:scale(0)
+  const colorVal = decls.get('color');
+  if (colorVal !== undefined && isLowAlphaColor(colorVal)) {
+    return true;
+  }
+  const transformVal = decls.get('transform');
+  if (transformVal !== undefined && SCALE_ZERO_RE.test(transformVal)) {
     return true;
   }
 
-  // 7. Off-screen positioning
-  if (isOffScreen(rawStyle)) {
+  // 7. Zero-box clipping & clip/clip-path
+  if (isZeroBoxClipping(decls)) {
     return true;
   }
 
-  // 8. Near-zero contrast (< 1.15)
-  const colorVal = extractStyleProperty(rawStyle, 'color');
-  const bgVal = extractStyleProperty(rawStyle, 'background-color') ?? extractStyleProperty(rawStyle, 'background');
+  // 8. Off-screen positioning
+  if (isOffScreen(decls)) {
+    return true;
+  }
 
+  // 9. Near-zero contrast (< 1.15)
+  const bgVal = decls.get('background-color') ?? decls.get('background');
   const textColor = parseColor(colorVal);
   const bgColor = parseColor(bgVal) ?? ancestorBackground;
 
   if (textColor && bgColor) {
     const contrast = computeContrastRatio(textColor, bgColor);
-    if (contrast < 1.15) {
+    if (contrast < CONTRAST_THRESHOLD) {
       return true;
     }
   }
@@ -243,12 +406,15 @@ function shouldPruneElement(el: HTMLElement, ancestorBackground: RgbColor | null
 
 /**
  * Step A - Client Hidden-DOM Paste-Jacking Pruner.
- * Walks the parsed DOM fragment and deletes hidden subtrees before DOMPurify strips style.
+ * Walks the parsed DOM fragment, enforces node/depth caps, and deletes hidden subtrees before DOMPurify strips style.
  */
-export function pruneHiddenDom(rawHtml: string): PruneResult {
+export function pruneHiddenDom(rawHtml: string, options?: PruneOptions): PruneResult {
   if (!rawHtml || rawHtml.trim() === '') {
     return { prunedHtml: '', prunedHiddenNodes: 0 };
   }
+
+  const maxNodes = options?.maxNodes ?? MAX_DOM_NODES;
+  const maxDepth = options?.maxDepth ?? MAX_DOM_DEPTH;
 
   // Enforce 2 MiB cap
   let safeHtml = rawHtml;
@@ -267,8 +433,9 @@ export function pruneHiddenDom(rawHtml: string): PruneResult {
   const doc = parser.parseFromString(policyInput, 'text/html');
 
   let prunedHiddenNodes = 0;
+  let visitedNodes = 0;
 
-  function traverse(node: Node, currentBg: RgbColor | null): void {
+  function traverse(node: Node, currentBg: RgbColor | null, depth: number): void {
     const children = Array.from(node.childNodes);
     for (const child of children) {
       if (child.nodeType === Node.COMMENT_NODE) {
@@ -278,26 +445,39 @@ export function pruneHiddenDom(rawHtml: string): PruneResult {
       }
 
       if (child.nodeType === Node.ELEMENT_NODE) {
+        const nextDepth = depth + 1;
+        visitedNodes++;
+        if (visitedNodes > maxNodes || nextDepth > maxDepth) {
+          prunedHiddenNodes++;
+          child.parentNode?.removeChild(child);
+          continue;
+        }
+
         const el = child as HTMLElement;
         const rawStyle = el.getAttribute('style') ?? '';
-        const ownBg = parseColor(
-          extractStyleProperty(rawStyle, 'background-color') ??
-          extractStyleProperty(rawStyle, 'background'),
-        );
+        const decls = rawStyle !== '' ? parseInlineStyleDeclarations(rawStyle) : EMPTY_DECLS;
+        const ownBg = parseColor(decls.get('background-color') ?? decls.get('background'));
         const effectiveBg = ownBg ?? currentBg;
 
-        if (shouldPruneElement(el, effectiveBg)) {
+        if (shouldPruneElement(el, effectiveBg, decls)) {
           el.remove();
           prunedHiddenNodes++;
           continue;
         }
 
-        traverse(el, effectiveBg);
+        traverse(el, effectiveBg, nextDepth);
+        continue;
+      }
+
+      // Text and other non-element nodes stay at parent element depth
+      visitedNodes++;
+      if (visitedNodes > maxNodes) {
+        child.parentNode?.removeChild(child);
       }
     }
   }
 
-  traverse(doc.body, null);
+  traverse(doc.body, null, 0);
 
   // Strip invisible Unicode from the resulting HTML
   const serialized = doc.body.innerHTML;

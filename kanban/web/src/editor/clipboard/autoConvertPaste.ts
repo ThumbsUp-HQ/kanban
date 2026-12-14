@@ -96,12 +96,74 @@ export async function defaultUploadAttachment(
   };
 }
 
+const BLOCK_TEXT_TAGS = new Set([
+  'ADDRESS',
+  'ARTICLE',
+  'ASIDE',
+  'BLOCKQUOTE',
+  'DD',
+  'DIV',
+  'DL',
+  'DT',
+  'FIGCAPTION',
+  'FIGURE',
+  'FOOTER',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'HEADER',
+  'LI',
+  'MAIN',
+  'NAV',
+  'OL',
+  'P',
+  'PRE',
+  'SECTION',
+  'TABLE',
+  'TR',
+  'UL',
+]);
+
 /**
- * Converts rich HTML to canonical GFM Markdown via AST transformation pipeline.
+ * Positive URI scheme allowlist for pasted hyperlinks:
+ * permits https://, http://, mailto:, attachment://, and safe relative / or # paths (excluding // and /\).
  */
-export function convertHtmlToMarkdown(html: string): string {
+export function isSafeHref(rawHref: string | null | undefined): boolean {
+  if (!rawHref) {
+    return false;
+  }
+  const cleaned = stripInvisibleUnicode(rawHref).trim();
+  if (cleaned === '') {
+    return false;
+  }
+  // Reject whitespace/control characters embedded inside scheme prefix
+  if (/[\s]/.test(cleaned) && !cleaned.startsWith('/') && !cleaned.startsWith('#')) {
+    const colonIdx = cleaned.indexOf(':');
+    if (colonIdx !== -1 && /\s/.test(cleaned.slice(0, colonIdx))) {
+      return false;
+    }
+  }
+  if (cleaned.startsWith('#')) {
+    return true;
+  }
+  if (cleaned.startsWith('/')) {
+    return !cleaned.startsWith('//') && !cleaned.startsWith('/\\');
+  }
+  const lower = cleaned.toLowerCase();
+  return (
+    lower.startsWith('https://') ||
+    lower.startsWith('http://') ||
+    lower.startsWith('mailto:') ||
+    lower.startsWith('attachment://')
+  );
+}
+
+function sanitizeHtmlToFragment(html: string): DocumentFragment | null {
   if (!html || html.trim() === '') {
-    return '';
+    return null;
   }
 
   const { sanitizerPolicy } = ensureTrustedTypesPolicies();
@@ -111,12 +173,11 @@ export function convertHtmlToMarkdown(html: string): string {
   const parser = new DOMParser();
   const doc = parser.parseFromString(initialPolicyInput, 'text/html');
 
-  // 1. Unwrap or disarm non-allowlisted links (e.g. javascript:)
+  // 1. Disarm links outside the explicit safe URI scheme allowlist
   const anchors = Array.from(doc.body.querySelectorAll('a'));
   for (const a of anchors) {
-    const href = a.getAttribute('href') ?? '';
-    const lower = href.trim().toLowerCase();
-    if (!href || lower.startsWith('javascript:') || lower.startsWith('data:') || lower.startsWith('vbscript:')) {
+    const href = a.getAttribute('href');
+    if (!isSafeHref(href)) {
       const text = a.textContent;
       a.replaceWith(doc.createTextNode(text));
     }
@@ -135,12 +196,15 @@ export function convertHtmlToMarkdown(html: string): string {
   const policyInput = sanitizerPolicy ? sanitizerPolicy.createHTML(doc.body.innerHTML) : doc.body.innerHTML;
 
   const purify = getDomPurify();
-  const clean = purify.sanitize(policyInput, {
+  return purify.sanitize(policyInput, {
     RETURN_DOM_FRAGMENT: true,
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|attachment):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
     FORBID_TAGS: ['style', 'script', 'iframe', 'form'],
     FORBID_ATTR: ['style', 'onerror', 'onload', 'onclick', 'onmouseover'],
   });
+}
 
+function fragmentToMarkdown(clean: DocumentFragment): string {
   const hast = fromDom(clean);
   const mdast = toMdast(hast);
   /* v8 ignore next 3 */
@@ -155,7 +219,76 @@ export function convertHtmlToMarkdown(html: string): string {
 
   const markdown = processor.stringify(rootNode as never);
 
-  return markdown.trim();
+  return stripInvisibleUnicode(markdown.trim());
+}
+
+function extractVisiblePlainText(fragment: DocumentFragment): string {
+  const parts: string[] = [];
+
+  function walk(node: Node): void {
+    if (node.nodeType === Node.TEXT_NODE) {
+      parts.push(node.textContent ?? '');
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) {
+      return;
+    }
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const tag = (node as Element).tagName.toUpperCase();
+      if (tag === 'BR' || tag === 'HR') {
+        parts.push('\n');
+        return;
+      }
+      if (tag === 'TR') {
+        const cells = Array.from(node.childNodes).filter(
+          (c) =>
+            c.nodeType === Node.ELEMENT_NODE &&
+            ((c as Element).tagName.toUpperCase() === 'TD' ||
+              (c as Element).tagName.toUpperCase() === 'TH'),
+        );
+        if (cells.length > 0) {
+          cells.forEach((cell, idx) => {
+            if (idx > 0) {
+              parts.push(' | ');
+            }
+            for (const cellChild of Array.from(cell.childNodes)) {
+              walk(cellChild);
+            }
+          });
+          parts.push('\n');
+          return;
+        }
+      }
+      const isBlock = BLOCK_TEXT_TAGS.has(tag);
+      if (isBlock && parts.length > 0 && !parts[parts.length - 1]?.endsWith('\n')) {
+        parts.push('\n\n');
+      }
+      for (const child of Array.from(node.childNodes)) {
+        walk(child);
+      }
+      if (isBlock) {
+        parts.push('\n\n');
+      }
+      return;
+    }
+    for (const child of Array.from(node.childNodes)) {
+      walk(child);
+    }
+  }
+
+  walk(fragment);
+  return stripInvisibleUnicode(parts.join('').replace(/\n{3,}/g, '\n\n').trim());
+}
+
+/**
+ * Converts rich HTML to canonical GFM Markdown via AST transformation pipeline.
+ */
+export function convertHtmlToMarkdown(html: string): string {
+  const clean = sanitizeHtmlToFragment(html);
+  if (!clean) {
+    return '';
+  }
+  return fragmentToMarkdown(clean);
 }
 
 /**
@@ -297,29 +430,47 @@ export function handleClipboardPaste(
   const rawHtml = clipboardData.getData('text/html');
   if (rawHtml.trim().length > 0) {
     const { prunedHtml, prunedHiddenNodes } = pruneHiddenDom(rawHtml);
-    const convertedMarkdown = convertHtmlToMarkdown(prunedHtml);
-    const plainText = stripInvisibleUnicode(clipboardData.getData('text/plain'));
+    const cleanFragment = sanitizeHtmlToFragment(prunedHtml);
+    const convertedMarkdown = cleanFragment ? fragmentToMarkdown(cleanFragment) : '';
 
     if (convertedMarkdown.length > 0) {
+      // Derive 2-step undo plain text strictly from the pruned & sanitized DOM, never raw text/plain
+      const sanitizedPlainText = cleanFragment ? extractVisiblePlainText(cleanFragment) : '';
       applyTwoStepPaste(
         view,
-        plainText !== '' ? plainText : convertedMarkdown,
+        sanitizedPlainText !== '' ? sanitizedPlainText : convertedMarkdown,
         convertedMarkdown,
       );
+      options?.onConverted?.({ kind: 'html', prunedHiddenNodes });
+      return true;
+    }
+
+    if (prunedHiddenNodes > 0 && clipboardData.getData('text/plain').trim().length > 0) {
       options?.onConverted?.({ kind: 'html', prunedHiddenNodes });
       return true;
     }
   }
 
   // Branch 4: Raw Markdown in text/plain
-  const plainText = stripInvisibleUnicode(clipboardData.getData('text/plain'));
+  const rawPlainText = clipboardData.getData('text/plain');
+  const plainText = stripInvisibleUnicode(rawPlainText);
   if (plainText.length > 0 && isStructuralMarkdown(plainText)) {
     applyTwoStepPaste(view, plainText, plainText);
     options?.onConverted?.({ kind: 'markdown', prunedHiddenNodes: 0 });
     return true;
   }
 
-  // Branch 5: Fall through to default plain-text insertion
+  // Branch 5: Plain text fallback — strip invisible Unicode/BiDi/control chars if present
+  if (rawPlainText !== '' && plainText !== rawPlainText) {
+    const { from, to } = view.state.selection;
+    if (plainText.length > 0) {
+      view.dispatch(view.state.tr.insertText(plainText, from, to));
+    } else if (from !== to) {
+      view.dispatch(view.state.tr.delete(from, to));
+    }
+    return true;
+  }
+
   return false;
 }
 
