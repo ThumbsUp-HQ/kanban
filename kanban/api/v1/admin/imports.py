@@ -4,10 +4,14 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
+import os
 import re
-from typing import Annotated, Any
+import stat
+from pathlib import Path
+from typing import Annotated, Any, Final, NoReturn
 
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
@@ -28,6 +32,15 @@ from kanban.storage_contracts import resolve_attachments_dir, resolve_imports_di
 logger = logging.getLogger(__name__)
 
 SAFE_BUNDLE_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
+MAX_IMPORT_BUNDLE_FILE_BYTES: int = 50 * 1024 * 1024  # 50 MiB hard cap per staged import file
+_GENERIC_BUNDLE_CANDIDATES: Final[tuple[str, ...]] = (
+    "issues.json",
+    "export.json",
+    "bundle.json",
+    "jira.json",
+    "github.json",
+    "linear.json",
+)
 
 router = APIRouter(
     prefix="/admin",
@@ -61,7 +74,27 @@ class AdminPlaneImportRequest(BaseModel):
     )
 
 
-def _resolve_bundle_path(bundle_name: str) -> Any:  # noqa: ANN401
+def _raise_traversal(detail: str) -> NoReturn:
+    """Raise a canonical RFC 7807 path traversal error."""
+    raise ProblemException(
+        code="PATH_TRAVERSAL_DETECTED",
+        status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        title="Path Traversal Detected",
+        detail=detail,
+    )
+
+
+def _raise_payload_too_large(name: str, limit: int) -> NoReturn:
+    """Raise a canonical RFC 7807 payload size cap error."""
+    raise ProblemException(
+        code="PAYLOAD_TOO_LARGE",
+        status=413,
+        title="Payload Too Large",
+        detail=f"Import file '{name}' exceeds maximum allowed size of {limit} bytes.",
+    )
+
+
+def _resolve_bundle_path(bundle_name: str) -> Path:
     """Validate bundle name preventing traversal and resolve in imports root."""
     if (
         not SAFE_BUNDLE_NAME_RE.match(bundle_name)
@@ -69,34 +102,156 @@ def _resolve_bundle_path(bundle_name: str) -> Any:  # noqa: ANN401
         or "/" in bundle_name
         or "\\" in bundle_name
     ):
-        raise ProblemException(
-            code="PATH_TRAVERSAL_DETECTED",
-            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            title="Path Traversal Detected",
-            detail="Bundle name must be a simple alphanumeric token without path separators.",
-        )
+        _raise_traversal("Bundle name must be a simple alphanumeric token without path separators.")
 
     # CASCADING CONTRACT [STOR-05]: Resolve import bundles under unified canonical imports root.
-    base_dir = resolve_imports_dir().resolve()
-    target_path = (base_dir / bundle_name).resolve()
+    imports_dir = resolve_imports_dir()
+    if imports_dir.is_symlink():
+        _raise_traversal("Imports root directory must not be a symlink.")
+    base_dir = imports_dir.resolve()
+    raw_target = base_dir / bundle_name
+    if raw_target.is_symlink():
+        _raise_traversal("Symlinked import bundles are not permitted.")
 
-    if not str(target_path).startswith(str(base_dir)):
-        raise ProblemException(
-            code="PATH_TRAVERSAL_DETECTED",
-            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            title="Path Traversal Detected",
-            detail="Resolved path escapes allowed imports directory.",
-        )
+    target_path = raw_target.resolve()
+    if not target_path.is_relative_to(base_dir) or target_path == base_dir:
+        _raise_traversal("Resolved path escapes allowed imports directory.")
 
-    if not target_path.is_dir() and not target_path.is_file():
+    try:
+        st = os.lstat(target_path)
+    except FileNotFoundError as exc:
         raise ProblemException(
             code="BUNDLE_NOT_FOUND",
             status=status.HTTP_404_NOT_FOUND,
             title="Bundle Not Found",
             detail=f"Import bundle directory '{bundle_name}' not found under imports storage.",
+        ) from exc
+
+    if not stat.S_ISDIR(st.st_mode) and not stat.S_ISREG(st.st_mode):
+        raise ProblemException(
+            code="BUNDLE_INVALID",
+            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            title="Bundle Invalid",
+            detail=f"Import bundle '{bundle_name}' must be a regular file or directory.",
         )
 
     return target_path
+
+
+def _open_regular_import_fd(file_path: Path) -> int:
+    """Open file_path read-only without following symlinks or blocking on FIFOs."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        return os.open(file_path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            _raise_traversal(f"Symlinked import file '{file_path.name}' is not permitted.")
+        if exc.errno == errno.ENOENT:
+            raise ProblemException(
+                code="BUNDLE_NOT_FOUND",
+                status=status.HTTP_404_NOT_FOUND,
+                title="Bundle Not Found",
+                detail=f"Import file '{file_path.name}' not found.",
+            ) from exc
+        raise ProblemException(
+            code="BUNDLE_INVALID",
+            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            title="Bundle Invalid",
+            detail=f"Unable to open import file '{file_path.name}'.",
+        ) from exc
+
+
+def _read_fd_bounded(fd: int, *, name: str, limit: int) -> bytes:
+    """Read an open regular file descriptor up to limit bytes, failing closed on overflow."""
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        raise ProblemException(
+            code="BUNDLE_INVALID",
+            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            title="Bundle Invalid",
+            detail=f"Import file '{name}' must be a regular file.",
+        )
+    if st.st_size > limit:
+        _raise_payload_too_large(name, limit)
+
+    chunks: list[bytes] = []
+    total_read = 0
+    chunk_size = 65_536
+    while True:
+        remaining = (limit - total_read) + 1
+        chunk = os.read(fd, min(chunk_size, remaining))
+        if not chunk:
+            break
+        total_read += len(chunk)
+        if total_read > limit:
+            _raise_payload_too_large(name, limit)
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _read_bounded_import_file(
+    file_path: Path,
+    *,
+    base_dir: Path,
+    max_bytes: int | None = None,
+) -> bytes:
+    """Open and read a regular import file inside base_dir without following symlinks."""
+    limit = MAX_IMPORT_BUNDLE_FILE_BYTES if max_bytes is None else max_bytes
+    if limit < 0:
+        raise ProblemException(
+            code="BUNDLE_INVALID",
+            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            title="Bundle Invalid",
+            detail="Configured import bundle size limit must be non-negative.",
+        )
+
+    if file_path.is_symlink():
+        _raise_traversal(f"Symlinked import file '{file_path.name}' is not permitted.")
+
+    resolved_file = file_path.resolve()
+    if not resolved_file.is_relative_to(base_dir) or resolved_file == base_dir:
+        _raise_traversal("Resolved import file path escapes allowed imports directory.")
+
+    fd = _open_regular_import_fd(file_path)
+    try:
+        return _read_fd_bounded(fd, name=file_path.name, limit=limit)
+    finally:
+        os.close(fd)
+
+
+def _validate_plane_bundle_tree(bundle_dir: Path, *, base_dir: Path) -> None:
+    """Verify a Plane bundle tree has no symlinks, special files, or oversized files."""
+    if not bundle_dir.is_dir():
+        return
+    stack = [bundle_dir]
+    while stack:
+        current = stack.pop()
+        with os.scandir(current) as it:
+            for entry in it:
+                entry_path = Path(entry.path)
+                if entry.is_symlink():
+                    _raise_traversal(
+                        f"Symlinked entry '{entry.name}' is not permitted in import bundle."
+                    )
+                if not entry_path.resolve().is_relative_to(base_dir):
+                    _raise_traversal(
+                        "Resolved import bundle entry escapes allowed imports directory."
+                    )
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(entry_path)
+                elif entry.is_file(follow_symlinks=False):
+                    if entry.stat(follow_symlinks=False).st_size > MAX_IMPORT_BUNDLE_FILE_BYTES:
+                        _raise_payload_too_large(entry.name, MAX_IMPORT_BUNDLE_FILE_BYTES)
+                else:
+                    raise ProblemException(
+                        code="BUNDLE_INVALID",
+                        status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        title="Bundle Invalid",
+                        detail=(
+                            f"Import bundle entry '{entry.name}' must be a regular file "
+                            "or directory."
+                        ),
+                    )
 
 
 async def _resolve_target_context(
@@ -178,6 +333,7 @@ async def import_plane_bundle(
             bundle = client.load_bundle_from_dict(req.bundle_data)
         elif req.bundle_name is not None:
             bundle_dir = _resolve_bundle_path(req.bundle_name)
+            _validate_plane_bundle_tree(bundle_dir, base_dir=resolve_imports_dir().resolve())
             bundle = client.load_bundle_from_dir(bundle_dir)
         else:
             raise ProblemException(
@@ -258,41 +414,74 @@ class AdminGenericImportRequest(BaseModel):
     )
 
 
-def _load_generic_data(bundle_name: str | None, bundle_data: Any | None) -> Any:  # noqa: ANN401
-    """Extract import data from either in-memory payload or storage path."""
-    if bundle_data is not None:
-        return bundle_data
-    if bundle_name is not None:
-        target = _resolve_bundle_path(bundle_name)
-        if target.is_file():
-            content = target.read_text(encoding="utf-8")
-            try:
-                return json.loads(content)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                return content
-        elif target.is_dir():
-            for cand in (
-                "issues.json",
-                "export.json",
-                "bundle.json",
-                "jira.json",
-                "github.json",
-                "linear.json",
-            ):
-                cand_path = target / cand
-                if cand_path.is_file():
-                    return json.loads(cand_path.read_text(encoding="utf-8"))
+def _load_generic_file(target: Path, *, bundle_name: str, base_dir: Path) -> Any:  # noqa: ANN401
+    """Load JSON or CSV text from a single staged import file."""
+    raw_bytes = _read_bounded_import_file(target, base_dir=base_dir)
+    try:
+        content = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ProblemException(
+            code="BUNDLE_INVALID",
+            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            title="Bundle Invalid",
+            detail=f"Import bundle '{bundle_name}' is not valid UTF-8.",
+        ) from exc
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError:
+        return content
+
+
+def _load_generic_dir(target: Path, *, bundle_name: str, base_dir: Path) -> Any:  # noqa: ANN401
+    """Load JSON data from the first matching candidate inside a staged bundle directory."""
+    for cand in _GENERIC_BUNDLE_CANDIDATES:
+        cand_path = target / cand
+        if cand_path.is_symlink():
+            _raise_traversal(f"Symlinked import file '{cand}' is not permitted.")
+        if not cand_path.exists():
+            continue
+        raw_bytes = _read_bounded_import_file(cand_path, base_dir=base_dir)
+        try:
+            return json.loads(raw_bytes.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             raise ProblemException(
                 code="BUNDLE_INVALID",
                 status=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 title="Bundle Invalid",
-                detail=f"No JSON export file found in bundle directory '{bundle_name}'.",
-            )
+                detail=f"Invalid JSON in import bundle file '{cand}'.",
+            ) from exc
     raise ProblemException(
-        code="BUNDLE_REQUIRED",
+        code="BUNDLE_INVALID",
         status=status.HTTP_422_UNPROCESSABLE_CONTENT,
-        title="Bundle Required",
-        detail="Either bundle_name or bundle_data must be provided.",
+        title="Bundle Invalid",
+        detail=f"No JSON export file found in bundle directory '{bundle_name}'.",
+    )
+
+
+def _load_generic_data(bundle_name: str | None, bundle_data: Any | None) -> Any:  # noqa: ANN401
+    """Extract import data from either in-memory payload or storage path."""
+    if bundle_data is not None:
+        return bundle_data
+    if bundle_name is None:
+        raise ProblemException(
+            code="BUNDLE_REQUIRED",
+            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            title="Bundle Required",
+            detail="Either bundle_name or bundle_data must be provided.",
+        )
+    base_dir = resolve_imports_dir().resolve()
+    target = _resolve_bundle_path(bundle_name)
+    if target.is_symlink() or not target.resolve().is_relative_to(base_dir):
+        _raise_traversal("Resolved path escapes allowed imports directory.")
+    if target.is_file():
+        return _load_generic_file(target, bundle_name=bundle_name, base_dir=base_dir)
+    if target.is_dir():
+        return _load_generic_dir(target, bundle_name=bundle_name, base_dir=base_dir)
+    raise ProblemException(
+        code="BUNDLE_INVALID",
+        status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        title="Bundle Invalid",
+        detail=f"Import bundle '{bundle_name}' must be a regular file or directory.",
     )
 
 
