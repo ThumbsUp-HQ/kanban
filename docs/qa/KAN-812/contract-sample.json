@@ -1,0 +1,78 @@
+{
+  "ticket": "KAN-812",
+  "finding_id": "SEC-AUTH-020",
+  "cwe": "CWE-778",
+  "module": "kanban.api.v1.auth_mfa",
+  "samples": {
+    "authorized_happy_path_totp_verify": {
+      "endpoint": "POST /api/v1/auth/mfa/verify",
+      "request": {
+        "method": "totp",
+        "code": "123456"
+      },
+      "http_status": 200,
+      "response_dto": {
+        "verified": true,
+        "status": "authenticated",
+        "aal_level": 2,
+        "session_id": "<rotated-session-uuid>",
+        "csrf_token": "<rotated-csrf-token>"
+      },
+      "committed_activity_events": ["MFA_VERIFIED"],
+      "session_elevated_to_aal2": true
+    },
+    "authorized_happy_path_recovery_verify": {
+      "endpoint": "POST /api/v1/auth/mfa/verify",
+      "request": {
+        "method": "recovery",
+        "code": "ABCDE-FGHJK"
+      },
+      "http_status": 200,
+      "response_dto": {
+        "verified": true,
+        "status": "authenticated",
+        "aal_level": 2,
+        "session_id": "<rotated-session-uuid>",
+        "csrf_token": "<rotated-csrf-token>"
+      },
+      "committed_activity_events": ["MFA_VERIFIED", "RECOVERY_CODE_USED"],
+      "session_elevated_to_aal2": true
+    },
+    "exploit_closure_invalid_totp_commits_mfa_failed": {
+      "endpoint": "POST /api/v1/auth/mfa/verify",
+      "request": {
+        "method": "totp",
+        "code": "999999"
+      },
+      "http_status": 401,
+      "problem_code": "MFA_INVALID",
+      "committed_activity_events": [
+        {
+          "event_type": "MFA_FAILED",
+          "payload": {"method": "totp"}
+        }
+      ],
+      "verify_activity_chain_is_valid": true,
+      "session_elevated_to_aal2": false,
+      "session_aal_level_in_db": 1
+    },
+    "exploit_closure_invalid_recovery_commits_mfa_failed": {
+      "endpoint": "POST /api/v1/auth/mfa/verify",
+      "request": {
+        "method": "recovery",
+        "code": "00000-00000"
+      },
+      "http_status": 401,
+      "problem_code": "MFA_INVALID",
+      "committed_activity_events": [
+        {
+          "event_type": "MFA_FAILED",
+          "payload": {"method": "recovery"}
+        }
+      ],
+      "verify_activity_chain_is_valid": true,
+      "session_elevated_to_aal2": false,
+      "unused_recovery_codes_remaining": 10
+    }
+  }
+}
