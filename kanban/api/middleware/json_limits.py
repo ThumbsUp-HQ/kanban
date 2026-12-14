@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 DEFAULT_MAX_BODY_BYTES: Final[int] = 2 * 1024 * 1024  # 2 MiB
 ICON_MAX_BODY_BYTES: Final[int] = 2 * 1024 * 1024 + 65_536  # 2 MiB + 64 KiB multipart overhead
 LARGE_UPLOAD_MAX_BODY_BYTES: Final[int] = 25 * 1024 * 1024  # 25 MiB
+# Matches MAX_RESTORE_UPLOAD_BYTES (512 MiB) + MULTIPART_FORM_OVERHEAD_BYTES (64 KiB).
+BACKUP_UPLOAD_MAX_BODY_BYTES: Final[int] = 512 * 1024 * 1024 + 65_536
 MAX_JSON_DEPTH: Final[int] = 32
 MAX_JSON_KEYS: Final[int] = 5000
 
@@ -29,6 +31,9 @@ _LARGE_UPLOAD_PATH_RE: Final[re.Pattern[str]] = re.compile(
     r"|admin/imports/(?:plane|jira|github|linear)"
     r"|admin/import/plane/(?:preview|execute)"
     r")$"
+)
+_BACKUP_UPLOAD_PATH_RE: Final[re.Pattern[str]] = re.compile(
+    r"^/api/v1/admin/standalone/(?:restore|backup/verify)$"
 )
 _JSON_MEDIA_TYPES: Final[frozenset[str]] = frozenset(
     {"application/json", "text/json", "application/x-json"}
@@ -140,12 +145,21 @@ def is_icon_upload_path(path: str) -> bool:
     return _ICON_UPLOAD_PATH_RE.match(path) is not None
 
 
-def max_body_bytes_for_path(path: str) -> int:
+def is_backup_upload_path(path: str) -> bool:
+    """Check if request path matches standalone backup verify or restore upload routes."""
+    if ".." in path.split("/"):
+        return False
+    return _BACKUP_UPLOAD_PATH_RE.match(path) is not None
+
+
+def max_body_bytes_for_path(path: str, *, media_type: str | None = None) -> int:
     """Return the streaming request body byte ceiling for ``path``."""
     if is_large_upload_path(path):
         return LARGE_UPLOAD_MAX_BODY_BYTES
     if is_icon_upload_path(path):
         return ICON_MAX_BODY_BYTES
+    if is_backup_upload_path(path) and media_type == "multipart/form-data":
+        return BACKUP_UPLOAD_MAX_BODY_BYTES
     return DEFAULT_MAX_BODY_BYTES
 
 
@@ -400,7 +414,6 @@ class JsonLimitsMiddleware:
             return
 
         path = scope.get("path", "")
-        max_bytes = max_body_bytes_for_path(path)
 
         try:
             content_type, content_length = _extract_request_headers(scope)
@@ -408,6 +421,11 @@ class JsonLimitsMiddleware:
             resp = _make_problem_response(err)
             await resp(scope, receive, send)
             return
+
+        media_type = content_type.split(";")[0].strip()
+        # Grant 512 MiB + 64 KiB on standalone backup verify/restore ONLY for streaming
+        # multipart/form-data; buffered JSON stays capped at DEFAULT_MAX_BODY_BYTES (2 MiB).
+        max_bytes = max_body_bytes_for_path(path, media_type=media_type)
 
         if content_length is not None and content_length > max_bytes:
             cl_err_msg = (
@@ -417,7 +435,6 @@ class JsonLimitsMiddleware:
             await resp(scope, receive, send)
             return
 
-        media_type = content_type.split(";")[0].strip()
         is_json = media_type in _JSON_MEDIA_TYPES or media_type.endswith("+json")
         is_missing_ct_api = (
             not media_type

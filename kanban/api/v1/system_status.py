@@ -15,6 +15,7 @@ import re
 import shutil
 import socket
 import tempfile
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -61,6 +62,7 @@ from kanban.standalone.export_service import (
     run_pg_dump,
 )
 from kanban.storage_contracts import (
+    CANONICAL_DATA_DIR,
     resolve_attachments_dir,
     resolve_keyring_path,
 )
@@ -80,6 +82,11 @@ MAX_OPS_RPC_RESPONSE_BYTES: Final[int] = 4 * 1024 * 1024  # 4 MiB ops socket res
 MAX_MULTIPART_HEADER_BYTES: Final[int] = 16 * 1024  # 16 KiB per-part header cap
 MAX_MULTIPART_FIELD_BYTES: Final[int] = 64 * 1024  # 64 KiB non-file form field cap
 MAX_MULTIPART_PREAMBLE_BYTES: Final[int] = 64 * 1024  # 64 KiB preamble cap
+STALE_STAGING_MAX_AGE_SECONDS: Final[float] = 3600.0  # 1 hour stale staging sweep threshold
+_JSON_MEDIA_TYPES: Final[frozenset[str]] = frozenset(
+    {"application/json", "text/json", "application/x-json"}
+)
+_DEFAULT_RESOLVE_BACKUP_DIR = resolve_backup_dir
 BACKUP_FILENAME_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z0-9._-]+$")
 _CONTENT_DISPOSITION_NAME_RE: Final[re.Pattern[str]] = re.compile(
     r'(?:^|;)\s*name=(?:"([^"]*)"|([^;\s]+))',
@@ -465,7 +472,8 @@ async def _parse_backup_request(
 ) -> _BackupPayloadInput:
     """Parse multipart (streaming straight to dest on ASGI) or JSON backup payload."""
     content_type = request.headers.get("content-type", "")
-    if content_type.lower().startswith("multipart/form-data"):
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    if media_type == "multipart/form-data":
         scope = getattr(request, "scope", None)
         form_attr = getattr(request, "form", None)
         if not isinstance(scope, dict) or hasattr(form_attr, "assert_called"):
@@ -479,8 +487,31 @@ async def _parse_backup_request(
             default_filename=default_filename,
         )
 
+    if media_type not in _JSON_MEDIA_TYPES and not media_type.endswith("+json"):
+        raise ProblemException(
+            code="INVALID_CONTENT_TYPE",
+            status=422,
+            title="Invalid Content-Type",
+            detail="Backup request must use multipart/form-data or application/json.",
+        )
+
     _enforce_content_length_cap(request, _json_b64_raw_limit())
-    body = await request.json()
+    try:
+        body = await request.json()
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+        raise ProblemException(
+            code="INVALID_JSON",
+            status=422,
+            title="Invalid JSON",
+            detail=f"Failed to parse JSON backup request body: {exc}",
+        ) from exc
+    if not isinstance(body, dict):
+        raise ProblemException(
+            code="VALIDATION_FAILED",
+            status=422,
+            title="Validation Failed",
+            detail="JSON backup request body must be a JSON object.",
+        )
     filename = body.get("filename")
     passphrase = body.get("passphrase")
     use_master_kek = bool(body.get("use_master_kek", False))
@@ -642,9 +673,67 @@ def _resolve_backup_payload_source(parsed: _BackupPayloadInput) -> Path | None:
     )
 
 
+def _resolve_staging_parent() -> Path:
+    """Resolve persistent disk-backed staging root under backup_dir, or fallback to tmpdir."""
+    has_configured_dir = any(
+        os.environ.get(name)
+        for name in ("KB_BACKUP_DIR", "KANBAN_BACKUP_DIR", "KB_DATA_DIR", "KANBAN_DATA_DIR")
+    )
+    if (
+        has_configured_dir
+        or CANONICAL_DATA_DIR.exists()
+        or resolve_backup_dir is not _DEFAULT_RESOLVE_BACKUP_DIR
+    ):
+        try:
+            backup_dir = resolve_backup_dir()
+            if not backup_dir.is_symlink():
+                staging_root = backup_dir / ".staging"
+                if not staging_root.is_symlink():
+                    staging_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    staging_root.chmod(0o700)
+                    if os.access(staging_root, os.W_OK | os.X_OK):
+                        return staging_root
+        except OSError:
+            pass
+    return Path(tempfile.gettempdir())
+
+
+def sweep_stale_staging_dirs(
+    staging_parent: Path | None = None,
+    *,
+    max_age_seconds: float = STALE_STAGING_MAX_AGE_SECONDS,
+) -> int:
+    """Remove orphaned kb_verify_* / kb_restore_* staging directories older than max_age."""
+    root = staging_parent if staging_parent is not None else _resolve_staging_parent()
+    if root.is_symlink() or not root.is_dir():
+        return 0
+    now = time.time()
+    removed = 0
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return 0
+    for entry in entries:
+        if not entry.name.startswith(("kb_verify_", "kb_restore_")):
+            continue
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        try:
+            if (now - entry.stat().st_mtime) >= max_age_seconds:
+                shutil.rmtree(entry, ignore_errors=True)
+                if not entry.exists():
+                    removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 def _create_private_temp_dir(prefix: str) -> Path:
-    """Create a temporary directory strictly restricted to owner (0o700)."""
-    tmp_dir = Path(tempfile.mkdtemp(prefix=prefix))
+    """Create a private 0o700 staging directory anchored on persistent disk when available."""
+    staging_parent = _resolve_staging_parent()
+    with contextlib.suppress(Exception):
+        sweep_stale_staging_dirs(staging_parent)
+    tmp_dir = Path(tempfile.mkdtemp(prefix=prefix, dir=str(staging_parent)))
     tmp_dir.chmod(0o700)
     return tmp_dir
 

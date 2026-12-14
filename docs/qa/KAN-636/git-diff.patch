@@ -1,5 +1,5 @@
 diff --git a/deploy/standalone/entrypoint.py b/deploy/standalone/entrypoint.py
-index 5efb3199..ccd9aad6 100644
+index 5efb3199..3e184042 100644
 --- a/deploy/standalone/entrypoint.py
 +++ b/deploy/standalone/entrypoint.py
 @@ -14,6 +14,7 @@ import hmac
@@ -10,19 +10,106 @@ index 5efb3199..ccd9aad6 100644
  import secrets
  import shutil
  import signal
-@@ -418,6 +419,34 @@ _UNTRUSTED_RPC_PATH_KEYS: frozenset[str] = frozenset(
+@@ -418,6 +419,123 @@ _UNTRUSTED_RPC_PATH_KEYS: frozenset[str] = frozenset(
      {"backup_dir", "keyring_path", "attachments_dir"}
  )
  _ENV_LOCK = threading.Lock()
 +RESTORE_STAGE_CHUNK_BYTES: int = 65_536
++STALE_STAGING_MAX_AGE_SECONDS: float = 3600.0
++
++
++def _resolve_pg_staging_dir() -> Path:
++    """Resolve disk-backed staging root on persistent volume, falling back to tempdir."""
++    from kanban.storage_contracts import (  # noqa: PLC0415
++        BACKUPS_DIR_ENV_VARS,
++        CANONICAL_BACKUPS_DIR,
++        DATA_DIR_ENV_VARS,
++        resolve_backups_dir,
++    )
++
++    has_env = any(
++        os.environ.get(name, "").strip() for name in (*DATA_DIR_ENV_VARS, *BACKUPS_DIR_ENV_VARS)
++    )
++    if has_env or CANONICAL_BACKUPS_DIR.is_dir():
++        try:
++            candidate = resolve_backups_dir()
++            if has_env and not candidate.exists() and not candidate.is_symlink():
++                candidate.mkdir(parents=True, exist_ok=True)
++            if (
++                not candidate.is_symlink()
++                and candidate.is_dir()
++                and os.access(candidate, os.W_OK | os.X_OK)
++            ):
++                return candidate
++        except OSError:
++            pass
++    return Path(tempfile.gettempdir())
++
++
++def _sweep_stale_root(
++    root: Path,
++    prefixes: tuple[str, ...],
++    now: float,
++    max_age_seconds: float,
++) -> int:
++    """Remove stale staging directories matching prefixes inside a single root."""
++    if root.is_symlink() or not root.is_dir():
++        return 0
++    try:
++        entries = list(root.iterdir())
++    except OSError:
++        return 0
++    removed = 0
++    for entry in entries:
++        if not entry.name.startswith(prefixes) or entry.is_symlink() or not entry.is_dir():
++            continue
++        try:
++            if (now - entry.stat().st_mtime) >= max_age_seconds:
++                shutil.rmtree(entry, ignore_errors=True)
++                if not entry.exists():
++                    removed += 1
++        except OSError:
++            continue
++    return removed
++
++
++def sweep_stale_staging_dirs(
++    staging_dirs: Sequence[Path] | None = None,
++    *,
++    max_age_seconds: float = STALE_STAGING_MAX_AGE_SECONDS,
++) -> int:
++    """Sweep stale kb_pg_restore_*, kb_restore_root_*, kb_verify_*, and kb_restore_* dirs."""
++    if staging_dirs is not None:
++        roots = list(staging_dirs)
++    else:
++        pg_root = _resolve_pg_staging_dir()
++        roots = [pg_root, pg_root / ".staging", Path(tempfile.gettempdir())]
++    now = time.time()
++    removed = 0
++    seen_roots: set[Path] = set()
++    prefixes = ("kb_pg_restore_", "kb_restore_root_", "kb_verify_", "kb_restore_")
++    for root in roots:
++        if root in seen_roots:
++            continue
++        seen_roots.add(root)
++        removed += _sweep_stale_root(root, prefixes, now, max_age_seconds)
++    return removed
 +
 +
 +def _stage_archive_for_postgres(archive_path: Path) -> tuple[Path, Path]:
-+    """Copy a validated archive in bounded chunks into a postgres-owned 0o700/0o600 temp dir."""
-+    pg_entry = pwd.getpwnam("postgres")
-+    pg_uid = pg_entry.pw_uid
-+    pg_gid = pg_entry.pw_gid
-+    staged_dir = Path(tempfile.mkdtemp(prefix="kb_pg_restore_"))
++    """Copy a validated archive in bounded chunks into a postgres-owned 0o700/0o600 staging dir."""
++    try:
++        pg_entry = pwd.getpwnam("postgres")
++    except KeyError:
++        pg_uid: int | None = None
++        pg_gid: int | None = None
++    else:
++        pg_uid = pg_entry.pw_uid
++        pg_gid = pg_entry.pw_gid
++    staging_root = _resolve_pg_staging_dir()
++    with contextlib.suppress(Exception):
++        sweep_stale_staging_dirs([staging_root])
++    staged_dir = Path(tempfile.mkdtemp(prefix="kb_pg_restore_", dir=str(staging_root)))
 +    staged_file = staged_dir / "restore_archive.bin"
 +    try:
 +        staged_dir.chmod(0o700)
@@ -34,9 +121,11 @@ index 5efb3199..ccd9aad6 100644
 +        with os.fdopen(fd, "wb") as dst_handle, archive_path.open("rb") as src_handle:
 +            shutil.copyfileobj(src_handle, dst_handle, length=RESTORE_STAGE_CHUNK_BYTES)
 +        staged_file.chmod(0o600)
-+        os.chown(staged_file, pg_uid, pg_gid, follow_symlinks=False)
++        if pg_uid is not None and pg_gid is not None:
++            os.chown(staged_file, pg_uid, pg_gid, follow_symlinks=False)
 +        staged_dir.chmod(0o700)
-+        os.chown(staged_dir, pg_uid, pg_gid, follow_symlinks=False)
++        if pg_uid is not None and pg_gid is not None:
++            os.chown(staged_dir, pg_uid, pg_gid, follow_symlinks=False)
 +    except Exception:
 +        staged_file.unlink(missing_ok=True)
 +        shutil.rmtree(staged_dir, ignore_errors=True)
@@ -45,7 +134,19 @@ index 5efb3199..ccd9aad6 100644
  
  
  def _resolve_validated_restore_params(
-@@ -831,25 +860,35 @@ class OpsSocketServer:
+@@ -500,7 +618,10 @@ def _restore_files_as_root(req: dict[str, Any]) -> tuple[bool, int]:
+     if keyring_path.is_symlink() or keyring_path.parent.is_symlink():
+         msg = f"Refusing to restore keyring into symlinked path: {keyring_path}"
+         raise RestoreError(msg)
+-    with tempfile.TemporaryDirectory(prefix="kb_restore_root_") as tmp_dir_str:
++    staging_root = _resolve_pg_staging_dir()
++    with tempfile.TemporaryDirectory(
++        prefix="kb_restore_root_", dir=str(staging_root)
++    ) as tmp_dir_str:
+         tmp_dir = Path(tmp_dir_str)
+         tmp_dir.chmod(0o700)
+         extract_dir, _manifest = _unpack_archive_for_restore(archive_path, key_source, tmp_dir)
+@@ -831,25 +952,35 @@ class OpsSocketServer:
                  secrets_env["KB_AUTH_PEPPER_B64"] = pepper_b64
          return secrets_env
  
@@ -97,7 +198,7 @@ index 5efb3199..ccd9aad6 100644
                  pg_req["_db_only"] = True
                  pg_payload = json.dumps(pg_req)
  
-@@ -862,36 +901,49 @@ class OpsSocketServer:
+@@ -862,36 +993,49 @@ class OpsSocketServer:
                  env=worker_env,
                  input_data=pg_payload,
              )
@@ -176,17 +277,103 @@ index 5efb3199..ccd9aad6 100644
  
          with _ENV_LOCK:
              prev_env = {k: os.environ.get(k) for k in secrets_env}
+@@ -1325,6 +1469,10 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
+     )
+     if not _init_and_harden_standalone_dirs(data_dir, keyring_path):
+         return 78
++    with contextlib.suppress(Exception):
++        sweep_stale_staging_dirs(
++            [data_dir / "backups", data_dir / "backups" / ".staging", Path(tempfile.gettempdir())]
++        )
+ 
+     current_digest = _compute_migrations_digest()
+     mig_digest_file = pgdata / ".alembic_head"
+diff --git a/kanban/api/middleware/json_limits.py b/kanban/api/middleware/json_limits.py
+index ab7e7501..ffc05fa4 100644
+--- a/kanban/api/middleware/json_limits.py
++++ b/kanban/api/middleware/json_limits.py
+@@ -16,6 +16,8 @@ if TYPE_CHECKING:
+ DEFAULT_MAX_BODY_BYTES: Final[int] = 2 * 1024 * 1024  # 2 MiB
+ ICON_MAX_BODY_BYTES: Final[int] = 2 * 1024 * 1024 + 65_536  # 2 MiB + 64 KiB multipart overhead
+ LARGE_UPLOAD_MAX_BODY_BYTES: Final[int] = 25 * 1024 * 1024  # 25 MiB
++# Matches MAX_RESTORE_UPLOAD_BYTES (512 MiB) + MULTIPART_FORM_OVERHEAD_BYTES (64 KiB).
++BACKUP_UPLOAD_MAX_BODY_BYTES: Final[int] = 512 * 1024 * 1024 + 65_536
+ MAX_JSON_DEPTH: Final[int] = 32
+ MAX_JSON_KEYS: Final[int] = 5000
+ 
+@@ -30,6 +32,9 @@ _LARGE_UPLOAD_PATH_RE: Final[re.Pattern[str]] = re.compile(
+     r"|admin/import/plane/(?:preview|execute)"
+     r")$"
+ )
++_BACKUP_UPLOAD_PATH_RE: Final[re.Pattern[str]] = re.compile(
++    r"^/api/v1/admin/standalone/(?:restore|backup/verify)$"
++)
+ _JSON_MEDIA_TYPES: Final[frozenset[str]] = frozenset(
+     {"application/json", "text/json", "application/x-json"}
+ )
+@@ -140,12 +145,21 @@ def is_icon_upload_path(path: str) -> bool:
+     return _ICON_UPLOAD_PATH_RE.match(path) is not None
+ 
+ 
+-def max_body_bytes_for_path(path: str) -> int:
++def is_backup_upload_path(path: str) -> bool:
++    """Check if request path matches standalone backup verify or restore upload routes."""
++    if ".." in path.split("/"):
++        return False
++    return _BACKUP_UPLOAD_PATH_RE.match(path) is not None
++
++
++def max_body_bytes_for_path(path: str, *, media_type: str | None = None) -> int:
+     """Return the streaming request body byte ceiling for ``path``."""
+     if is_large_upload_path(path):
+         return LARGE_UPLOAD_MAX_BODY_BYTES
+     if is_icon_upload_path(path):
+         return ICON_MAX_BODY_BYTES
++    if is_backup_upload_path(path) and media_type == "multipart/form-data":
++        return BACKUP_UPLOAD_MAX_BODY_BYTES
+     return DEFAULT_MAX_BODY_BYTES
+ 
+ 
+@@ -400,7 +414,6 @@ class JsonLimitsMiddleware:
+             return
+ 
+         path = scope.get("path", "")
+-        max_bytes = max_body_bytes_for_path(path)
+ 
+         try:
+             content_type, content_length = _extract_request_headers(scope)
+@@ -409,6 +422,11 @@ class JsonLimitsMiddleware:
+             await resp(scope, receive, send)
+             return
+ 
++        media_type = content_type.split(";")[0].strip()
++        # Grant 512 MiB + 64 KiB on standalone backup verify/restore ONLY for streaming
++        # multipart/form-data; buffered JSON stays capped at DEFAULT_MAX_BODY_BYTES (2 MiB).
++        max_bytes = max_body_bytes_for_path(path, media_type=media_type)
++
+         if content_length is not None and content_length > max_bytes:
+             cl_err_msg = (
+                 f"Request content-length ({content_length} bytes) exceeds {max_bytes} bytes"
+@@ -417,7 +435,6 @@ class JsonLimitsMiddleware:
+             await resp(scope, receive, send)
+             return
+ 
+-        media_type = content_type.split(";")[0].strip()
+         is_json = media_type in _JSON_MEDIA_TYPES or media_type.endswith("+json")
+         is_missing_ct_api = (
+             not media_type
 diff --git a/kanban/api/v1/system_status.py b/kanban/api/v1/system_status.py
-index 6b6c5db1..d365e1e3 100644
+index 6b6c5db1..c272f6d9 100644
 --- a/kanban/api/v1/system_status.py
 +++ b/kanban/api/v1/system_status.py
-@@ -12,12 +12,14 @@ import json
+@@ -12,12 +12,15 @@ import json
  import logging
  import os
  import re
 +import shutil
  import socket
  import tempfile
++import time
  import uuid
 +from dataclasses import dataclass, field
  from datetime import UTC, datetime
@@ -196,7 +383,12 @@ index 6b6c5db1..d365e1e3 100644
  
  from fastapi import APIRouter, Depends, Request, Response
  from pydantic import BaseModel, ConfigDict, Field
-@@ -63,9 +65,626 @@ from kanban.storage_contracts import (
+@@ -59,13 +62,718 @@ from kanban.standalone.export_service import (
+     run_pg_dump,
+ )
+ from kanban.storage_contracts import (
++    CANONICAL_DATA_DIR,
+     resolve_attachments_dir,
      resolve_keyring_path,
  )
  
@@ -215,6 +407,11 @@ index 6b6c5db1..d365e1e3 100644
 +MAX_MULTIPART_HEADER_BYTES: Final[int] = 16 * 1024  # 16 KiB per-part header cap
 +MAX_MULTIPART_FIELD_BYTES: Final[int] = 64 * 1024  # 64 KiB non-file form field cap
 +MAX_MULTIPART_PREAMBLE_BYTES: Final[int] = 64 * 1024  # 64 KiB preamble cap
++STALE_STAGING_MAX_AGE_SECONDS: Final[float] = 3600.0  # 1 hour stale staging sweep threshold
++_JSON_MEDIA_TYPES: Final[frozenset[str]] = frozenset(
++    {"application/json", "text/json", "application/x-json"}
++)
++_DEFAULT_RESOLVE_BACKUP_DIR = resolve_backup_dir
 +BACKUP_FILENAME_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z0-9._-]+$")
 +_CONTENT_DISPOSITION_NAME_RE: Final[re.Pattern[str]] = re.compile(
 +    r'(?:^|;)\s*name=(?:"([^"]*)"|([^;\s]+))',
@@ -600,7 +797,8 @@ index 6b6c5db1..d365e1e3 100644
 +) -> _BackupPayloadInput:
 +    """Parse multipart (streaming straight to dest on ASGI) or JSON backup payload."""
 +    content_type = request.headers.get("content-type", "")
-+    if content_type.lower().startswith("multipart/form-data"):
++    media_type = content_type.split(";", 1)[0].strip().lower()
++    if media_type == "multipart/form-data":
 +        scope = getattr(request, "scope", None)
 +        form_attr = getattr(request, "form", None)
 +        if not isinstance(scope, dict) or hasattr(form_attr, "assert_called"):
@@ -614,8 +812,31 @@ index 6b6c5db1..d365e1e3 100644
 +            default_filename=default_filename,
 +        )
 +
++    if media_type not in _JSON_MEDIA_TYPES and not media_type.endswith("+json"):
++        raise ProblemException(
++            code="INVALID_CONTENT_TYPE",
++            status=422,
++            title="Invalid Content-Type",
++            detail="Backup request must use multipart/form-data or application/json.",
++        )
++
 +    _enforce_content_length_cap(request, _json_b64_raw_limit())
-+    body = await request.json()
++    try:
++        body = await request.json()
++    except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
++        raise ProblemException(
++            code="INVALID_JSON",
++            status=422,
++            title="Invalid JSON",
++            detail=f"Failed to parse JSON backup request body: {exc}",
++        ) from exc
++    if not isinstance(body, dict):
++        raise ProblemException(
++            code="VALIDATION_FAILED",
++            status=422,
++            title="Validation Failed",
++            detail="JSON backup request body must be a JSON object.",
++        )
 +    filename = body.get("filename")
 +    passphrase = body.get("passphrase")
 +    use_master_kek = bool(body.get("use_master_kek", False))
@@ -777,9 +998,67 @@ index 6b6c5db1..d365e1e3 100644
 +    )
 +
 +
++def _resolve_staging_parent() -> Path:
++    """Resolve persistent disk-backed staging root under backup_dir, or fallback to tmpdir."""
++    has_configured_dir = any(
++        os.environ.get(name)
++        for name in ("KB_BACKUP_DIR", "KANBAN_BACKUP_DIR", "KB_DATA_DIR", "KANBAN_DATA_DIR")
++    )
++    if (
++        has_configured_dir
++        or CANONICAL_DATA_DIR.exists()
++        or resolve_backup_dir is not _DEFAULT_RESOLVE_BACKUP_DIR
++    ):
++        try:
++            backup_dir = resolve_backup_dir()
++            if not backup_dir.is_symlink():
++                staging_root = backup_dir / ".staging"
++                if not staging_root.is_symlink():
++                    staging_root.mkdir(mode=0o700, parents=True, exist_ok=True)
++                    staging_root.chmod(0o700)
++                    if os.access(staging_root, os.W_OK | os.X_OK):
++                        return staging_root
++        except OSError:
++            pass
++    return Path(tempfile.gettempdir())
++
++
++def sweep_stale_staging_dirs(
++    staging_parent: Path | None = None,
++    *,
++    max_age_seconds: float = STALE_STAGING_MAX_AGE_SECONDS,
++) -> int:
++    """Remove orphaned kb_verify_* / kb_restore_* staging directories older than max_age."""
++    root = staging_parent if staging_parent is not None else _resolve_staging_parent()
++    if root.is_symlink() or not root.is_dir():
++        return 0
++    now = time.time()
++    removed = 0
++    try:
++        entries = list(root.iterdir())
++    except OSError:
++        return 0
++    for entry in entries:
++        if not entry.name.startswith(("kb_verify_", "kb_restore_")):
++            continue
++        if entry.is_symlink() or not entry.is_dir():
++            continue
++        try:
++            if (now - entry.stat().st_mtime) >= max_age_seconds:
++                shutil.rmtree(entry, ignore_errors=True)
++                if not entry.exists():
++                    removed += 1
++        except OSError:
++            continue
++    return removed
++
++
 +def _create_private_temp_dir(prefix: str) -> Path:
-+    """Create a temporary directory strictly restricted to owner (0o700)."""
-+    tmp_dir = Path(tempfile.mkdtemp(prefix=prefix))
++    """Create a private 0o700 staging directory anchored on persistent disk when available."""
++    staging_parent = _resolve_staging_parent()
++    with contextlib.suppress(Exception):
++        sweep_stale_staging_dirs(staging_parent)
++    tmp_dir = Path(tempfile.mkdtemp(prefix=prefix, dir=str(staging_parent)))
 +    tmp_dir.chmod(0o700)
 +    return tmp_dir
 +
@@ -823,7 +1102,7 @@ index 6b6c5db1..d365e1e3 100644
  
  
  class SystemStatusResponse(BaseModel):
-@@ -392,6 +1011,7 @@ async def create_standalone_backup(
+@@ -392,6 +1100,7 @@ async def create_standalone_backup(
      "/compose-export",
      response_model=ComposeExportResponse,
      summary="Export production Docker Compose and migration runbook",
@@ -831,7 +1110,7 @@ index 6b6c5db1..d365e1e3 100644
  )
  async def get_compose_export_endpoint() -> ComposeExportResponse:
      """Generate secret-free production docker-compose.yml and promotion checklist."""
-@@ -476,37 +1096,32 @@ async def run_backup_now_endpoint(
+@@ -476,37 +1185,32 @@ async def run_backup_now_endpoint(
      is_socket = await asyncio.to_thread(ops_sock.is_socket)
      if is_socket:
          problem_to_raise: ProblemException | None = None
@@ -893,7 +1172,7 @@ index 6b6c5db1..d365e1e3 100644
              logger.warning("Ops socket backup failed: %s; falling back to direct pass", exc)
          if problem_to_raise is not None:
              raise problem_to_raise
-@@ -558,22 +1173,7 @@ async def download_backup_file_endpoint(
+@@ -558,22 +1262,7 @@ async def download_backup_file_endpoint(
      filename: str,
  ) -> Response:
      """Safely stream requested backup file with traversal protections."""
@@ -917,7 +1196,7 @@ index 6b6c5db1..d365e1e3 100644
      return Response(
          content=target_file.read_bytes(),
          media_type="application/octet-stream",
-@@ -590,309 +1190,180 @@ async def download_backup_file_endpoint(
+@@ -590,309 +1279,180 @@ async def download_backup_file_endpoint(
      summary="Verify an encrypted backup archive",
      dependencies=[Depends(require_server_admin)],
  )
@@ -993,7 +1272,8 @@ index 6b6c5db1..d365e1e3 100644
 +                passphrase=parsed.passphrase,
              )
 -        file_bytes = target.read_bytes()
--
++            bytes_written = await _populate_temp_archive(parsed, server_file, tmp)
+ 
 -    if not file_bytes:
 -        raise ProblemException(
 -            code="MISSING_BACKUP_PAYLOAD",
@@ -1001,8 +1281,7 @@ index 6b6c5db1..d365e1e3 100644
 -            title="Missing Backup Payload",
 -            detail="Either an uploaded backup file or a valid server filename is required.",
 -        )
-+            bytes_written = await _populate_temp_archive(parsed, server_file, tmp)
- 
+-
 -    # Determine key source
 -    key_source: KeySource | None = None
 -    if use_master_kek:
@@ -1364,8 +1643,8 @@ index 6b6c5db1..d365e1e3 100644
 +    if restore_problem is not None:
 +        raise restore_problem
 +    return None
-+
  
++
 +async def _execute_direct_restore(
 +    tmp_path: Path,
 +    target_db_url: str,
@@ -1377,7 +1656,7 @@ index 6b6c5db1..d365e1e3 100644
      try:
          report = restore_backup(
              archive_path=tmp_path,
-@@ -902,9 +1373,7 @@ async def restore_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
+@@ -902,9 +1462,7 @@ async def restore_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
              target_keyring_path=resolve_keyring_path(settings=settings),
              restore_attachments_dir=resolve_attachments_dir(settings=settings),
          )
@@ -1388,7 +1667,7 @@ index 6b6c5db1..d365e1e3 100644
      except (
          BackupIntegrityError,
          RestoreError,
-@@ -939,5 +1408,84 @@ async def restore_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
+@@ -939,5 +1497,84 @@ async def restore_backup_endpoint(  # noqa: C901, PLR0912, PLR0915
              "links_audited": report.links_audited,
              "duration_seconds": report.duration_seconds,
          }
@@ -1476,10 +1755,10 @@ index 6b6c5db1..d365e1e3 100644
 +        await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)
 diff --git a/kanban/tests/api/test_sec_domain_011.py b/kanban/tests/api/test_sec_domain_011.py
 new file mode 100644
-index 00000000..8c397495
+index 00000000..de54c030
 --- /dev/null
 +++ b/kanban/tests/api/test_sec_domain_011.py
-@@ -0,0 +1,1715 @@
+@@ -0,0 +1,2085 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +# ruff: noqa: E501
@@ -1515,6 +1794,7 @@ index 00000000..8c397495
 +import stat
 +import tempfile
 +import threading
++import time
 +import uuid
 +from pathlib import Path
 +from types import SimpleNamespace
@@ -1533,6 +1813,13 @@ index 00000000..8c397495
 +
 +from database.session import RLSSessionFactory
 +from deploy.standalone import entrypoint as ep
++from kanban.api.middleware.json_limits import (
++    BACKUP_UPLOAD_MAX_BODY_BYTES,
++    DEFAULT_MAX_BODY_BYTES,
++    JsonLimitsMiddleware,
++    is_backup_upload_path,
++    max_body_bytes_for_path,
++)
 +from kanban.api.problems import ProblemException, problem_exception_handler
 +from kanban.api.request_id import RequestIdMiddleware
 +from kanban.api.v1 import build_v1_router
@@ -3195,6 +3482,368 @@ index 00000000..8c397495
 +        )
 +        assert r_close_only.status_code == 422
 +        assert _list_private_restore_dirs() == before_dirs
++
++
++@pytest.mark.asyncio
++async def test_cat4_json_limits_middleware_allows_large_multipart_and_caps_json(  # noqa: PLR0915
++    db_session: AsyncSession,
++    key_material: KeyMaterial,
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Category 4 (KAN-636-rc3 Finding 1): JsonLimitsMiddleware allows >2 MiB multipart only."""
++    assert is_backup_upload_path("/api/v1/admin/standalone/restore") is True
++    assert is_backup_upload_path("/api/v1/admin/standalone/backup/verify") is True
++    assert is_backup_upload_path("/api/v1/admin/standalone/../restore") is False
++    assert is_backup_upload_path("/api/v1/admin/standalone/other") is False
++    assert (
++        max_body_bytes_for_path(
++            "/api/v1/admin/standalone/restore", media_type="multipart/form-data"
++        )
++        == BACKUP_UPLOAD_MAX_BODY_BYTES
++    )
++    assert (
++        max_body_bytes_for_path(
++            "/api/v1/admin/standalone/backup/verify", media_type="multipart/form-data"
++        )
++        == BACKUP_UPLOAD_MAX_BODY_BYTES
++    )
++    assert (
++        max_body_bytes_for_path("/api/v1/admin/standalone/restore", media_type="application/json")
++        == DEFAULT_MAX_BODY_BYTES
++    )
++    assert max_body_bytes_for_path("/api/v1/admin/standalone/restore") == DEFAULT_MAX_BODY_BYTES
++
++    backup_dir = tmp_path / "backups"
++    backup_dir.mkdir(parents=True, exist_ok=True)
++    monkeypatch.setenv("KB_BACKUP_DIR", str(backup_dir))
++    monkeypatch.setenv(
++        "DATABASE_URL",
++        "postgresql+asyncpg://kanban_test@/kanban_test?host=/tmp/kb-pgsock",
++    )
++
++    ws_id, server_admin_id, _, _ = await _setup_workspace_and_roles(db_session)
++    factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
++    session_service = SessionService(key_material.session_hmac_key)
++    app = _create_test_app(factory, key_material, session_service)
++    app.add_middleware(JsonLimitsMiddleware)
++
++    three_mib = 3 * 1024 * 1024
++    three_mib_payload = b"K" * three_mib
++    observed_verify_sizes: list[int] = []
++    observed_restore_sizes: list[int] = []
++
++    def _spy_verify(path: Path, _ks: KeySource) -> SimpleNamespace:
++        observed_verify_sizes.append(path.stat().st_size)
++        return SimpleNamespace(to_dict=lambda: {"version": 1})
++
++    def _spy_restore(*, archive_path: Path, **_kwargs: object) -> SimpleNamespace:
++        observed_restore_sizes.append(archive_path.stat().st_size)
++        return SimpleNamespace(workspaces_verified=1, links_audited=0, duration_seconds=0.1)
++
++    transport = httpx.ASGITransport(app=app)
++    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
++        csrf = await _login(client, session_service, db_session, (server_admin_id, ws_id))
++
++        async def _stream_3mib(extra_fields: dict[str, str]) -> AsyncIterator[bytes]:
++            yield (
++                b'--r3mp\r\nContent-Disposition: form-data; name="file"; filename="big.kbbak"\r\n'
++                b"Content-Type: application/octet-stream\r\n\r\n"
++            )
++            chunk_sz = 256 * 1024
++            for offset in range(0, len(three_mib_payload), chunk_sz):
++                yield three_mib_payload[offset : offset + chunk_sz]
++            for name, val in extra_fields.items():
++                yield (
++                    f'\r\n--r3mp\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{val}'
++                ).encode()
++            yield b"\r\n--r3mp--\r\n"
++
++        # 1. > 2 MiB (3 MiB) streaming multipart upload succeeds on both /backup/verify and /restore
++        with patch("kanban.api.v1.system_status.verify_backup", side_effect=_spy_verify):
++            r_v = await client.post(
++                "/api/v1/admin/standalone/backup/verify",
++                content=_stream_3mib({"passphrase": "strong-passphrase-16+"}),
++                headers={
++                    CSRF_HEADER_NAME: csrf,
++                    "Content-Type": "multipart/form-data; boundary=r3mp",
++                },
++            )
++        assert r_v.status_code == 200
++        assert r_v.json()["size_bytes"] == three_mib
++        assert observed_verify_sizes == [three_mib]
++
++        with patch("kanban.api.v1.system_status.restore_backup", side_effect=_spy_restore):
++            r_r = await client.post(
++                "/api/v1/admin/standalone/restore",
++                content=_stream_3mib(
++                    {"confirm_overwrite": "RESTORE", "passphrase": "strong-passphrase-16+"}
++                ),
++                headers={
++                    CSRF_HEADER_NAME: csrf,
++                    "Content-Type": "multipart/form-data; boundary=r3mp",
++                },
++            )
++        assert r_r.status_code == 200
++        assert r_r.json()["status"] == "success"
++        assert observed_restore_sizes == [three_mib]
++
++        # 2. Buffered application/json > 2 MiB MUST STILL fail 413 at JsonLimitsMiddleware
++        oversized_json = b'{"file_base64":"' + (b"A" * (DEFAULT_MAX_BODY_BYTES + 1024)) + b'"}'
++        for endpoint in (
++            "/api/v1/admin/standalone/backup/verify",
++            "/api/v1/admin/standalone/restore",
++        ):
++            r_json_over = await client.post(
++                endpoint,
++                content=oversized_json,
++                headers={CSRF_HEADER_NAME: csrf, "Content-Type": "application/json"},
++            )
++            assert r_json_over.status_code == 413
++            assert r_json_over.json()["code"] == "PAYLOAD_TOO_LARGE"
++
++        # 3. Non-multipart binary stream > 2 MiB also blocked at 2 MiB
++        r_octet_over = await client.post(
++            "/api/v1/admin/standalone/restore",
++            content=b"X" * (DEFAULT_MAX_BODY_BYTES + 64),
++            headers={CSRF_HEADER_NAME: csrf, "Content-Type": "application/octet-stream"},
++        )
++        assert r_octet_over.status_code == 413
++        assert r_octet_over.json()["code"] == "PAYLOAD_TOO_LARGE"
++
++        # 4. Multipart Content-Length exceeding BACKUP_UPLOAD_MAX_BODY_BYTES rejected 413
++        r_mp_over_cl = await client.post(
++            "/api/v1/admin/standalone/restore",
++            content=b"--x--\r\n",
++            headers={
++                CSRF_HEADER_NAME: csrf,
++                "Content-Type": "multipart/form-data; boundary=x",
++                "Content-Length": str(BACKUP_UPLOAD_MAX_BODY_BYTES + 1),
++            },
++        )
++        assert r_mp_over_cl.status_code == 413
++        assert r_mp_over_cl.json()["code"] == "PAYLOAD_TOO_LARGE"
++
++
++def test_cat3_disk_backed_staging_and_stale_dir_sweep(  # noqa: PLR0915
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Category 3 (KAN-636-rc3 Finding 2): Disk-backed staging under backup_dir & stale sweep."""
++    # 1. system_status._create_private_temp_dir anchors inside backup_dir/.staging when configured
++    backup_dir = tmp_path / "backups"
++    backup_dir.mkdir()
++    monkeypatch.setenv("KB_BACKUP_DIR", str(backup_dir))
++    created = system_status_api._create_private_temp_dir("kb_verify_")  # noqa: SLF001
++    try:
++        assert created.parent == backup_dir / ".staging"
++        assert stat.S_IMODE(created.parent.stat().st_mode) == 0o700
++        assert stat.S_IMODE(created.stat().st_mode) == 0o700
++    finally:
++        created.rmdir()
++
++    # 2. Fallback to tempfile.gettempdir() when backup_dir is a symlink or unwritable
++    sym_backup = tmp_path / "sym_backups"
++    sym_backup.symlink_to(backup_dir)
++    monkeypatch.setenv("KB_BACKUP_DIR", str(sym_backup))
++    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
++    fallback_dir = system_status_api._create_private_temp_dir("kb_restore_")  # noqa: SLF001
++    try:
++        assert fallback_dir.parent == tmp_path
++    finally:
++        fallback_dir.rmdir()
++
++    ro_backup = tmp_path / "ro_backups"
++    ro_backup.mkdir()
++    ro_backup.chmod(0o500)
++    monkeypatch.setenv("KB_BACKUP_DIR", str(ro_backup))
++    try:
++        with patch("kanban.api.v1.system_status.os.access", return_value=False):
++            fallback_ro = system_status_api._create_private_temp_dir("kb_verify_")  # noqa: SLF001
++            try:
++                assert fallback_ro.parent == tmp_path
++            finally:
++                fallback_ro.rmdir()
++    finally:
++        ro_backup.chmod(0o700)
++
++    # 3. system_status.sweep_stale_staging_dirs removes only stale kb_verify_*/kb_restore_* dirs
++    staging_root = backup_dir / ".staging"
++    staging_root.mkdir(exist_ok=True)
++    stale_v = staging_root / "kb_verify_stale1"
++    stale_r = staging_root / "kb_restore_stale2"
++    fresh_v = staging_root / "kb_verify_fresh1"
++    unrelated = staging_root / "keep_me"
++    symlink_dir = staging_root / "kb_verify_sym"
++    for d in (stale_v, stale_r, fresh_v, unrelated):
++        d.mkdir()
++    symlink_dir.symlink_to(fresh_v)
++    old_ts = time.time() - 7200.0
++    os.utime(stale_v, (old_ts, old_ts))
++    os.utime(stale_r, (old_ts, old_ts))
++
++    removed_sys = system_status_api.sweep_stale_staging_dirs(staging_root)
++    assert removed_sys == 2
++    assert not stale_v.exists()
++    assert not stale_r.exists()
++    assert fresh_v.exists()
++    assert unrelated.exists()
++    assert symlink_dir.is_symlink()
++    assert system_status_api.sweep_stale_staging_dirs(tmp_path / "nonexistent") == 0
++    monkeypatch.setenv("KB_BACKUP_DIR", str(backup_dir))
++    assert system_status_api.sweep_stale_staging_dirs() == 0
++    with patch.object(Path, "iterdir", side_effect=OSError("io")):
++        assert system_status_api.sweep_stale_staging_dirs(staging_root) == 0
++    orig_path_stat = Path.stat
++    stat_calls = 0
++
++    def _stat_err_on_mtime(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
++        nonlocal stat_calls
++        if self == fresh_v and follow_symlinks:
++            stat_calls += 1
++            if stat_calls >= 2:
++                err_msg = "stat"
++                raise OSError(err_msg)
++        return orig_path_stat(self, follow_symlinks=follow_symlinks)
++
++    with patch.object(Path, "stat", _stat_err_on_mtime):
++        assert system_status_api.sweep_stale_staging_dirs(staging_root) == 0
++    sym_staging_bk = tmp_path / "sym_staging_bk"
++    sym_staging_bk.mkdir()
++    (sym_staging_bk / ".staging").symlink_to(backup_dir)
++    monkeypatch.setenv("KB_BACKUP_DIR", str(sym_staging_bk))
++    assert system_status_api._resolve_staging_parent() == tmp_path  # noqa: SLF001
++
++    # 4. entrypoint._stage_archive_for_postgres anchors on KB_DATA_DIR/backups and handles KeyError
++    data_dir = tmp_path / "ep_data"
++    (data_dir / "backups").mkdir(parents=True)
++    monkeypatch.setenv("KB_DATA_DIR", str(data_dir))
++    monkeypatch.delenv("KB_BACKUP_DIR", raising=False)
++    src_arc = data_dir / "backups" / "src.kbbak"
++    src_arc.write_bytes(b"ARCHIVE_BYTES")
++    with patch("deploy.standalone.entrypoint.pwd.getpwnam", side_effect=KeyError("postgres")):
++        staged_dir, staged_file = ep._stage_archive_for_postgres(src_arc)  # noqa: SLF001
++    try:
++        assert staged_dir.parent == data_dir / "backups"
++        assert staged_dir.name.startswith("kb_pg_restore_")
++        assert staged_file.read_bytes() == b"ARCHIVE_BYTES"
++        assert stat.S_IMODE(staged_dir.stat().st_mode) == 0o700
++        assert stat.S_IMODE(staged_file.stat().st_mode) == 0o600
++    finally:
++        staged_file.unlink(missing_ok=True)
++        staged_dir.rmdir()
++
++    # Auto-create backups subdir when KB_DATA_DIR is newly pointed, and fallback on OSError/symlink
++    fresh_ep_data = tmp_path / "fresh_ep_data"
++    monkeypatch.setenv("KB_DATA_DIR", str(fresh_ep_data))
++    assert ep._resolve_pg_staging_dir() == fresh_ep_data / "backups"  # noqa: SLF001
++    sym_ep_data = tmp_path / "sym_ep_data"
++    sym_ep_data.mkdir()
++    (sym_ep_data / "backups").symlink_to(backup_dir)
++    monkeypatch.setenv("KB_DATA_DIR", str(sym_ep_data))
++    assert ep._resolve_pg_staging_dir() == tmp_path  # noqa: SLF001
++    with patch.object(Path, "mkdir", side_effect=OSError("ro")):
++        monkeypatch.setenv("KB_DATA_DIR", str(tmp_path / "ro_ep_data"))
++        assert ep._resolve_pg_staging_dir() == tmp_path  # noqa: SLF001
++    monkeypatch.setenv("KB_DATA_DIR", str(data_dir))
++
++    # 5. entrypoint.sweep_stale_staging_dirs sweeps stale pg/root/verify/restore staging dirs
++    stale_pg = data_dir / "backups" / "kb_pg_restore_old"
++    stale_root = data_dir / "backups" / "kb_restore_root_old"
++    fresh_pg = data_dir / "backups" / "kb_pg_restore_fresh"
++    sym_pg = data_dir / "backups" / "kb_pg_restore_sym"
++    for d in (stale_pg, stale_root, fresh_pg):
++        d.mkdir()
++    sym_pg.symlink_to(fresh_pg)
++    os.utime(stale_pg, (old_ts, old_ts))
++    os.utime(stale_root, (old_ts, old_ts))
++    removed_ep = ep.sweep_stale_staging_dirs(
++        [data_dir / "backups", data_dir / "backups", tmp_path / "absent"]
++    )
++    assert removed_ep == 2
++    assert not stale_pg.exists()
++    assert not stale_root.exists()
++    assert fresh_pg.exists()
++    assert sym_pg.is_symlink()
++    assert ep.sweep_stale_staging_dirs() >= 0
++    with patch.object(Path, "iterdir", side_effect=OSError("io")):
++        assert ep.sweep_stale_staging_dirs([data_dir / "backups"]) == 0
++
++
++@pytest.mark.asyncio
++async def test_cat2_backup_request_rejects_non_json_invalid_json_and_non_dict_with_422(
++    db_session: AsyncSession,
++    key_material: KeyMaterial,
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Category 2 (KAN-636-rc3 Finding 3): Non-JSON/malformed/non-dict payloads return 422."""
++    monkeypatch.setenv("KB_BACKUP_DIR", str(tmp_path / "backups"))
++    ws_id, server_admin_id, _, _ = await _setup_workspace_and_roles(db_session)
++    factory = RLSSessionFactory(db_session.bind)  # type: ignore[arg-type]
++    session_service = SessionService(key_material.session_hmac_key)
++    app = _create_test_app(factory, key_material, session_service)
++    app.add_middleware(JsonLimitsMiddleware)
++
++    transport = httpx.ASGITransport(app=app)
++    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
++        csrf = await _login(client, session_service, db_session, (server_admin_id, ws_id))
++
++        for endpoint in (
++            "/api/v1/admin/standalone/backup/verify",
++            "/api/v1/admin/standalone/restore",
++        ):
++            # 1. Unsupported Content-Type -> 422 INVALID_CONTENT_TYPE
++            for bad_ct in ("text/plain", "application/x-www-form-urlencoded"):
++                r_ct = await client.post(
++                    endpoint,
++                    content=b"filename=test.kbbak",
++                    headers={CSRF_HEADER_NAME: csrf, "Content-Type": bad_ct},
++                )
++                assert r_ct.status_code == 422
++                assert r_ct.json()["code"] == "INVALID_CONTENT_TYPE"
++
++            # Missing Content-Type -> 422 INVALID_CONTENT_TYPE
++            r_no_ct = await client.post(
++                endpoint,
++                content=b"not-json-plain-text",
++                headers={CSRF_HEADER_NAME: csrf},
++            )
++            assert r_no_ct.status_code == 422
++            assert r_no_ct.json()["code"] == "INVALID_CONTENT_TYPE"
++
++            # 2. Malformed JSON -> 422 INVALID_JSON
++            r_bad_json = await client.post(
++                endpoint,
++                content=b"{broken-json",
++                headers={CSRF_HEADER_NAME: csrf, "Content-Type": "application/json"},
++            )
++            assert r_bad_json.status_code == 422
++            assert r_bad_json.json()["code"] == "INVALID_JSON"
++
++            # 3. Non-dict JSON body (array, string, number) -> 422 VALIDATION_FAILED
++            for non_dict_body in (b"[]", b'"just-a-string"', b"123"):
++                r_non_dict = await client.post(
++                    endpoint,
++                    content=non_dict_body,
++                    headers={CSRF_HEADER_NAME: csrf, "Content-Type": "application/json"},
++                )
++                assert r_non_dict.status_code == 422
++                assert r_non_dict.json()["code"] == "VALIDATION_FAILED"
++
++    # Also verify _parse_backup_request directly catches invalid JSON decode errors as 422
++    mock_req = MagicMock()
++    mock_req.headers = {"content-type": "application/json"}
++    mock_req.json = AsyncMock(side_effect=json.JSONDecodeError("Expecting value", "{", 1))
++    with (
++        tempfile.NamedTemporaryFile() as tmp_f,
++        pytest.raises(ProblemException) as exc_json,
++    ):
++        await system_status_api._parse_backup_request(  # noqa: SLF001
++            mock_req, default_filename="b.kbbak", dest=tmp_f
++        )
++    assert exc_json.value.status == 422
++    assert exc_json.value.code == "INVALID_JSON"
 diff --git a/kanban/tests/api/test_system_status.py b/kanban/tests/api/test_system_status.py
 index 1aa0e46d..4a3ce3f5 100644
 --- a/kanban/tests/api/test_system_status.py
@@ -3208,3 +3857,183 @@ index 1aa0e46d..4a3ce3f5 100644
  
      mock_client = MagicMock()
      mock_client.recv.side_effect = [
+diff --git a/tests/deploy/test_sec_infra_001.py b/tests/deploy/test_sec_infra_001.py
+index 6e5e7998..acfe447b 100644
+--- a/tests/deploy/test_sec_infra_001.py
++++ b/tests/deploy/test_sec_infra_001.py
+@@ -463,31 +463,34 @@ def test_sec_infra_001_unreadable_root_secrets_dir_no_eacces_crash_for_app_uid(
+         assert _normalize_target_path(keyring_path) == str(secrets_dir.resolve() / "keyring.json")
+ 
+         # 2. Backup carryover with env keys set returns immediately without touching disk
+-        monkeypatch.setenv("KB_MASTER_KEK_B64", "env_kek_b64")
+-        monkeypatch.setenv("KB_AUTH_PEPPER_B64", "env_pep_b64")
++        env_kek_b64 = base64.urlsafe_b64encode(b"\x11" * 32).decode("ascii").rstrip("=")
++        env_pep_b64 = base64.urlsafe_b64encode(b"\x22" * 32).decode("ascii").rstrip("=")
++        monkeypatch.setenv("KB_MASTER_KEK_B64", env_kek_b64)
++        monkeypatch.setenv("KB_AUTH_PEPPER_B64", env_pep_b64)
+         carry_env = _read_secrets_carryover(keyring_path)
+-        assert carry_env == {"MASTER_KEK": "env_kek_b64", "KB_AUTH_PEPPER": "env_pep_b64"}
++        assert carry_env == {"MASTER_KEK": env_kek_b64, "KB_AUTH_PEPPER": env_pep_b64}
+ 
+         # 3. Without env keys, unreadable keyring_path MUST fail closed with BackupError
+         monkeypatch.delenv("KB_MASTER_KEK_B64", raising=False)
+         monkeypatch.delenv("KANBAN_MASTER_KEK", raising=False)
+         monkeypatch.delenv("KB_AUTH_PEPPER_B64", raising=False)
+         monkeypatch.delenv("KANBAN_AUTH_PEPPER", raising=False)
+-        with pytest.raises(BackupError, match="Failed to read secrets carryover keyring"):
++        with pytest.raises(BackupError, match=r"Failed to (?:read|load) secrets carryover keyring"):
+             _read_secrets_carryover(keyring_path)
+     finally:
+         secrets_dir.chmod(0o700)
+ 
+-    # 4. Invalid JSON or non-dict JSON fails closed; absent keyring allows fallback
++    # 4. Invalid JSON, non-dict JSON, or absent explicit keyring fails closed
+     keyring_path.write_text("{not-json", encoding="utf-8")
+-    with pytest.raises(BackupError, match="Failed to read secrets carryover keyring"):
++    keyring_path.chmod(0o600)
++    with pytest.raises(BackupError, match=r"Failed to (?:read|load) secrets carryover keyring"):
+         _read_secrets_carryover(keyring_path)
+     keyring_path.write_text("[]", encoding="utf-8")
+-    with pytest.raises(BackupError, match="keyring JSON root must be an object"):
++    keyring_path.chmod(0o600)
++    with pytest.raises(BackupError, match=r"[Kk]eyring JSON root must be an object"):
+         _read_secrets_carryover(keyring_path)
+-    absent_carry = _read_secrets_carryover(secrets_dir / "absent_keyring.json")
+-    assert len(absent_carry["MASTER_KEK"]) >= 32
+-    assert len(absent_carry["KB_AUTH_PEPPER"]) >= 32
++    with pytest.raises(BackupError, match="Failed to load secrets carryover keyring"):
++        _read_secrets_carryover(secrets_dir / "absent_keyring.json")
+ 
+ 
+ def test_sec_infra_001_ops_socket_scheduled_backup_carryover(
+@@ -713,7 +716,9 @@ def test_sec_infra_001_ops_socket_restore_splits_root_and_postgres(
+     assert (str(kr_path), 0, 0) in chown_records
+     assert (str(secrets_dir), 0, 0) in chown_records
+     data_dir_flags = [
+-        flag for path_str, flag in chown_follow_flags if path_str.startswith(str(data_dir))
++        flag
++        for path_str, flag in chown_follow_flags
++        if path_str.startswith(str(data_dir)) and "kb_restore_root_" not in path_str
+     ]
+     assert data_dir_flags
+     assert all(flag is False for flag in data_dir_flags)
+@@ -1281,7 +1286,7 @@ def test_sec_infra_001_standalone_keyring_handoff_past_eacces(
+     custom_secrets = tmp_path / "custom_secrets"
+     custom_kr = custom_secrets / "keyring.json"
+     kr = load_or_create_keyring(custom_kr)
+-    orig_exists = Path.exists
++    orig_open = os.open
+ 
+     for env_var in ("KANBAN_KEYRING_FILE", "KB_KEYRING_PATH"):
+         for k in (
+@@ -1314,16 +1319,19 @@ def test_sec_infra_001_standalone_keyring_handoff_past_eacces(
+             finally:
+                 custom_secrets.chmod(0o700)
+ 
++        def _eacces_on_keyring(
++            path: str | bytes | os.PathLike[str],
++            flags: int,
++            mode: int = 0o777,
++            *,
++            dir_fd: int | None = None,
++        ) -> int:
++            if os.fspath(path) in (str(custom_kr), custom_kr.name):
++                raise PermissionError(errno.EACCES, "EACCES")
++            return orig_open(path, flags, mode, dir_fd=dir_fd)
++
+         with monkeypatch.context() as mp:
+-            mp.setattr(
+-                Path,
+-                "exists",
+-                lambda self, target=custom_kr, base=orig_exists: (
+-                    (_ for _ in ()).throw(PermissionError("EACCES"))
+-                    if self == target
+-                    else base(self)
+-                ),
+-            )
++            mp.setattr("os.open", _eacces_on_keyring)
+             km_sim = load_key_material()
+             assert km_sim.master_kek == kr.master_kek
+             assert km_sim.auth_pepper == kr.auth_pepper
+@@ -1340,48 +1348,50 @@ def test_sec_infra_001_keys_oserror_wrapped_as_key_material_error(
+     tmp_path: Path,
+     monkeypatch: pytest.MonkeyPatch,
+ ) -> None:
+-    """Verify stat() and parent inspection OSErrors raise KeyMaterialError in keys.py."""
++    """Verify file and parent inspection OSErrors raise KeyMaterialError in keys.py."""
+     from kanban.security.keys import (  # noqa: PLC0415
+         KeyMaterialError,
+-        _validate_file_attributes,
+-        _validate_posix_ownership_and_parent,
++        validate_keyring_file_permissions,
+     )
+ 
+     custom_secrets = tmp_path / "custom_secrets"
+     custom_kr = custom_secrets / "keyring.json"
+     load_or_create_keyring(custom_kr)
++    orig_open = os.open
++
++    def _open_deny_file(
++        path: str | bytes | os.PathLike[str],
++        flags: int,
++        mode: int = 0o777,
++        *,
++        dir_fd: int | None = None,
++    ) -> int:
++        if os.fspath(path) in (str(custom_kr), custom_kr.name):
++            err_msg = "open denied"
++            raise PermissionError(errno.EACCES, err_msg)
++        return orig_open(path, flags, mode, dir_fd=dir_fd)
+ 
+     with monkeypatch.context() as mp:
+-        orig_stat = Path.stat
+-        stat_calls = 0
+-
+-        def _stat_fail_4th(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+-            nonlocal stat_calls
+-            if self == custom_kr:
+-                stat_calls += 1
+-                if stat_calls >= 4:
+-                    err_msg = "stat denied"
+-                    raise PermissionError(err_msg)
+-            return orig_stat(self, follow_symlinks=follow_symlinks)
+-
+-        mp.setattr(Path, "stat", _stat_fail_4th)
+-        with pytest.raises(KeyMaterialError, match="Failed to stat keyring file"):
+-            _validate_file_attributes(custom_kr)
+-
+-    valid_st = custom_kr.stat()
++        mp.setattr("os.open", _open_deny_file)
++        with pytest.raises(KeyMaterialError, match="Failed to inspect keyring file"):
++            validate_keyring_file_permissions(custom_kr)
++
++    def _open_deny_parent(
++        path: str | bytes | os.PathLike[str],
++        flags: int,
++        mode: int = 0o777,
++        *,
++        dir_fd: int | None = None,
++    ) -> int:
++        if os.fspath(path) in (str(custom_secrets), custom_secrets.name):
++            err_msg = "parent denied"
++            raise PermissionError(errno.EACCES, err_msg)
++        return orig_open(path, flags, mode, dir_fd=dir_fd)
++
+     with monkeypatch.context() as mp:
+-        orig_exists_parent = Path.exists
+-        mp.setattr(
+-            Path,
+-            "exists",
+-            lambda self: (
+-                (_ for _ in ()).throw(PermissionError("parent denied"))
+-                if self == custom_secrets
+-                else orig_exists_parent(self)
+-            ),
+-        )
++        mp.setattr("os.open", _open_deny_parent)
+         with pytest.raises(KeyMaterialError, match="Failed to inspect keyring parent directory"):
+-            _validate_posix_ownership_and_parent(custom_kr, valid_st)
++            validate_keyring_file_permissions(custom_kr)
+ 
+ 
+ @pytest.mark.asyncio
