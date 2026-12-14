@@ -1,5 +1,5 @@
-896cbfc6db6824da340cc359dea0ead7db3f6793c50a7dab5023e2344840c836  kanban/realtime/hub.py
-fd282738e427b40a31ab26f42f9ed4344fa667981ea6e241f7350bd59c760a82  kanban/api/sse.py
+ceeaec6c65ebc90378369307000cdc2516c37def4bf3e84cc1c67f79db9194f2  kanban/realtime/hub.py
+39cfc937e0c7b32b2d200f0ead6f4b7d944d571e12ded6f83f5b0cd798039d59  kanban/api/sse.py
 1ba619f0205dbb087a14b77aeb0156503496a360e48f73bc5ee988cdd283f1f5  kanban/tests/realtime/test_sec_rltime_009.py
 ed69d744a31642fa7e33a7bd82c01df1faaf69d08e2a5c3f60a9baa649770512  docs/qa/KAN-752/api-specialist-review.md
 5d73ad0b2e5173ebce62fefcda82c2ac64febcfd28225d1ae00f1855d763ab43  docs/qa/KAN-752/build-check.txt
