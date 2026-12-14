@@ -197,6 +197,36 @@ async def _lookup_device_client(session: AsyncSession, client_id_str: str) -> OA
     )
 
 
+async def _lookup_device_client_for_token_auth(
+    session: AsyncSession,
+    client_uuid: uuid.UUID,
+) -> OAuthClient | None:
+    """Lookup OAuth client (with secret hash) via SECURITY DEFINER RPC for token auth."""
+    c_row = (
+        await session.execute(
+            text(
+                "SELECT id, workspace_id, client_id, client_name, client_type, "
+                "client_secret_hash, status, pkce_enforce "
+                "FROM lookup_oauth_client_for_token_auth(:cid_uuid)"
+            ),
+            {"cid_uuid": client_uuid},
+        )
+    ).first()
+    if c_row is None:
+        return None
+    return OAuthClient(
+        id=c_row[0],
+        workspace_id=c_row[1],
+        client_id=c_row[2],
+        client_name=c_row[3],
+        client_type=c_row[4],
+        client_secret_hash=c_row[5],
+        redirect_uris=[],
+        status=c_row[6],
+        pkce_enforce=c_row[7],
+    )
+
+
 async def _user_code_exists(session: AsyncSession, user_code: str) -> bool:
     """Check whether user_code already exists."""
     if _is_real_pg_session(session):
@@ -374,7 +404,6 @@ def _validate_device_client(
     *,
     client_id_str: str,
     client_secret: str | None,
-    require_secret_hash_check: bool,
 ) -> None:
     """Validate OAuth client status, client_id binding, and confidential secret."""
     err_client = "invalid_client"
@@ -400,7 +429,9 @@ def _validate_device_client(
     if is_confidential:
         if not client_secret:
             raise OAuth2Error(err_client, "Confidential client authentication required", 401)
-        if require_secret_hash_check and not verify_client_secret(client_secret, secret_hash_val):
+        if not isinstance(secret_hash_val, str) or not verify_client_secret(
+            client_secret, secret_hash_val
+        ):
             raise OAuth2Error(err_client, "Invalid client secret", 401)
 
 
@@ -451,30 +482,17 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
                 raise OAuth2Error(err, desc, 400)
             code_record = locked_record
 
-            stmt_client = select(OAuthClient).where(OAuthClient.id == code_record.client_id)
-            pg_client = (await session.execute(stmt_client)).scalar_one_or_none()
-            _validate_device_client(
-                pg_client,
-                client_id_str=client_id_str,
-                client_secret=client_secret,
-                require_secret_hash_check=True,
-            )
-        else:
-            client_meta = await _lookup_device_client(session, client_record.client_id)
-            _validate_device_client(
-                client_meta,
-                client_id_str=client_id_str,
-                client_secret=client_secret,
-                require_secret_hash_check=False,
-            )
+        pg_client = await _lookup_device_client_for_token_auth(session, code_record.client_id)
+        _validate_device_client(
+            pg_client,
+            client_id_str=client_id_str,
+            client_secret=client_secret,
+        )
     else:
         _validate_device_client(
             client_record,
             client_id_str=client_id_str,
             client_secret=client_secret,
-            require_secret_hash_check=not _is_mock_attr(
-                getattr(client_record, "client_secret_hash", None)
-            ),
         )
 
     now = datetime.now(UTC)
