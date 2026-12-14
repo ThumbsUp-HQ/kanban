@@ -23,6 +23,17 @@
   padding: 12px 16px;
 }
 
+/* Reserve bottom breathing room while floating SanitizedPastePill is mounted */
+.kb-editor.kb-editor--with-sanitized-pill {
+  padding-bottom: 58px;
+}
+
+@media (max-width: 640px) {
+  .kb-editor.kb-editor--with-sanitized-pill {
+    padding-bottom: 84px;
+  }
+}
+
 .kb-editor:focus-within {
   border-color: var(--focus-ring);
 }

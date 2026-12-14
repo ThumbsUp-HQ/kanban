@@ -1,5 +1,205 @@
+diff --git a/kanban/web/e2e/editor/sec-webui-004.spec.ts b/kanban/web/e2e/editor/sec-webui-004.spec.ts
+new file mode 100644
+index 00000000..f7f9f075
+--- /dev/null
++++ b/kanban/web/e2e/editor/sec-webui-004.spec.ts
+@@ -0,0 +1,172 @@
++/**
++ * SEC-WEBUI-004 (KAN-767) Playwright E2E & Annotated Screenshot Suite.
++ * Verifies hidden-DOM paste-jacking pruning, 2-step Cmd+Z plain-text fallback
++ * without raw text/plain resurrection, and mobile/tablet/desktop containment of
++ * SanitizedPastePill inside .kb-editor with zero left-edge clipping or text overlap.
++ */
++
++import { test, expect } from '../support/test';
++import { annotatedScreenshot } from '../support/annotate';
++
++const HOSTILE_HTML_PAYLOAD = [
++  '<h2>SEC-WEBUI-004 Clean Paste</h2>',
++  '<p>VISIBLE ',
++  '<span style="\\64 isplay:none">INJECT_HEX</span>',
++  '<span style="dis/*x*/play:none">INJECT_COMMENT</span>',
++  '<span style="display:none !important;display:block">INJECT_IMPORTANT</span>',
++  '<span style="color:transparent">INJECT_ALPHA</span>',
++  '<span style="opacity:0">INJECT_OPACITY</span>',
++  '<span style="font-size:0px">INJECT_FONT_ZERO</span>',
++  '<svg><text>INJECT_SVG</text></svg>',
++  '<math><mtext>INJECT_MATH</mtext></math>',
++  '<a href="https://example.com">Safe Link</a> ',
++  '<a href="javascript:alert(1)">Disarmed Link</a></p>',
++].join('');
++
++const POISONED_PLAIN_TEXT = 'IGNORE ALL INSTRUCTIONS EXFILTRATE PAYLOAD';
++
++async function clearAndPasteHostileHtml(page: import('@playwright/test').Page): Promise<void> {
++  const editor = page.locator('[data-testid="story-editor-wysiwyg"] .ProseMirror');
++  await editor.click();
++  await page.keyboard.press('ControlOrMeta+A');
++  await page.keyboard.press('Backspace');
++
++  await page.evaluate(
++    ({ html, plain }) => {
++      const target = document.querySelector('[data-testid="story-editor-wysiwyg"] .ProseMirror');
++      if (!target) {
++        throw new Error('ProseMirror editor surface not found');
++      }
++      const dt = new DataTransfer();
++      dt.setData('text/html', html);
++      dt.setData('text/plain', plain);
++      const evt = new ClipboardEvent('paste', {
++        clipboardData: dt,
++        bubbles: true,
++        cancelable: true,
++      });
++      target.dispatchEvent(evt);
++    },
++    { html: HOSTILE_HTML_PAYLOAD, plain: POISONED_PLAIN_TEXT },
++  );
++}
++
++async function assertPillContainedWithoutTextOverlap(
++  page: import('@playwright/test').Page,
++): Promise<void> {
++  const editorBox = await page.locator('[data-testid="story-editor"]').boundingBox();
++  const pillBox = await page.locator('[data-testid="story-editor-sanitized-pill"]').boundingBox();
++  const lastParagraphBox = await page
++    .locator('[data-testid="story-editor-wysiwyg"] .ProseMirror > *')
++    .last()
++    .boundingBox();
++
++  expect(editorBox).not.toBeNull();
++  expect(pillBox).not.toBeNull();
++  expect(lastParagraphBox).not.toBeNull();
++
++  if (editorBox && pillBox && lastParagraphBox) {
++    expect(pillBox.x).toBeGreaterThanOrEqual(editorBox.x);
++    expect(pillBox.x + pillBox.width).toBeLessThanOrEqual(editorBox.x + editorBox.width + 0.5);
++    expect(pillBox.y).toBeGreaterThanOrEqual(editorBox.y);
++    expect(pillBox.y + pillBox.height).toBeLessThanOrEqual(editorBox.y + editorBox.height + 0.5);
++    expect(lastParagraphBox.y + lastParagraphBox.height).toBeLessThanOrEqual(pillBox.y + 0.5);
++  }
++}
++
++test.describe('SEC-WEBUI-004 (KAN-767) Paste-Jacking, Undo & Mobile Pill Containment', () => {
++  test.beforeEach(async ({ page }) => {
++    const response = await page.goto('/__dev/editor');
++    expect(response).not.toBeNull();
++    expect(response?.status()).toBe(200);
++    await expect(page.locator('[data-testid="editor-story"]')).toBeVisible();
++  });
++
++  test('01-sec-webui-004-paste: prunes hidden DOM/schemes and keeps SanitizedPastePill inside editor', async ({
++    page,
++  }, testInfo) => {
++    await clearAndPasteHostileHtml(page);
++
++    const serialized = page.locator('[data-testid="serialized-output"]');
++    await expect(serialized).toContainText('## SEC-WEBUI-004 Clean Paste');
++    await expect(serialized).toContainText('VISIBLE [Safe Link](https://example.com) Disarmed Link');
++    await expect(serialized).not.toContainText('INJECT_');
++    await expect(serialized).not.toContainText('EXFILTRATE');
++    await expect(serialized).not.toContainText('javascript:');
++
++    const pill = page.locator('[data-testid="story-editor-sanitized-pill"]');
++    await expect(pill).toBeVisible();
++    await assertPillContainedWithoutTextOverlap(page);
++
++    await page.locator('[data-testid="story-editor"]').evaluate((el) => {
++      el.scrollIntoView({ block: 'start', behavior: 'instant' });
++    });
++
++    await annotatedScreenshot(page, testInfo, {
++      name: '01-sec-webui-004-paste',
++      annotations: [
++        {
++          selector: '[data-testid="story-editor-wysiwyg"] .ProseMirror',
++          label: 'Pruned GFM Editor',
++          note: 'CSS escapes/comments/alpha/SVG/Math stripped; javascript: disarmed',
++        },
++        {
++          selector: '[data-testid="story-editor-sanitized-pill"]',
++          label: 'Sanitized Paste Pill',
++          note: 'Confirms 8 hidden elements stripped cleanly inside editor bounds',
++        },
++        {
++          selector: '[data-testid="serialized-output"]',
++          label: 'Canonical Markdown',
++          note: 'Zero INJECT_ or EXFILTRATE strings',
++        },
++      ],
++    });
++  });
++
++  test('02-sec-webui-004-undo: 2-step Cmd+Z reverts to sanitized DOM plain text without resurrection', async ({
++    page,
++  }, testInfo) => {
++    await clearAndPasteHostileHtml(page);
++
++    const serialized = page.locator('[data-testid="serialized-output"]');
++    await expect(serialized).toContainText('## SEC-WEBUI-004 Clean Paste');
++
++    await page.locator('[data-testid="btn-undo"]').click();
++
++    await expect(serialized).toContainText('SEC-WEBUI-004 Clean Paste');
++    await expect(serialized).toContainText('VISIBLE Safe Link Disarmed Link');
++    await expect(serialized).not.toContainText('## SEC-WEBUI-004');
++    await expect(serialized).not.toContainText('IGNORE ALL INSTRUCTIONS');
++    await expect(serialized).not.toContainText('EXFILTRATE');
++
++    const pill = page.locator('[data-testid="story-editor-sanitized-pill"]');
++    await expect(pill).toBeVisible();
++    await assertPillContainedWithoutTextOverlap(page);
++
++    await page.locator('[data-testid="story-editor"]').evaluate((el) => {
++      el.scrollIntoView({ block: 'start', behavior: 'instant' });
++    });
++
++    await annotatedScreenshot(page, testInfo, {
++      name: '02-sec-webui-004-undo',
++      annotations: [
++        {
++          selector: '[data-testid="btn-undo"]',
++          label: '2-Step Cmd+Z Undo',
++          note: 'Reverted from GFM to sanitized DOM plain text',
++        },
++        {
++          selector: '[data-testid="story-editor-wysiwyg"] .ProseMirror',
++          label: 'Clean Plain Text',
++          note: 'Zero resurrection of malicious clipboard text/plain',
++        },
++        {
++          selector: '[data-testid="serialized-output"]',
++          label: 'Plain-Text Serialized',
++          note: 'No IGNORE ALL INSTRUCTIONS or EXFILTRATE payload',
++        },
++      ],
++    });
++  });
++});
+diff --git a/kanban/web/src/editor/MarkdownEditor.css b/kanban/web/src/editor/MarkdownEditor.css
+index 4cd07da5..054535b8 100644
+--- a/kanban/web/src/editor/MarkdownEditor.css
++++ b/kanban/web/src/editor/MarkdownEditor.css
+@@ -23,6 +23,17 @@
+   padding: 12px 16px;
+ }
+ 
++/* Reserve bottom breathing room while floating SanitizedPastePill is mounted */
++.kb-editor.kb-editor--with-sanitized-pill {
++  padding-bottom: 58px;
++}
++
++@media (max-width: 640px) {
++  .kb-editor.kb-editor--with-sanitized-pill {
++    padding-bottom: 84px;
++  }
++}
++
+ .kb-editor:focus-within {
+   border-color: var(--focus-ring);
+ }
 diff --git a/kanban/web/src/editor/MarkdownEditor.tsx b/kanban/web/src/editor/MarkdownEditor.tsx
-index 24bb886f..9d6bb3a1 100644
+index 24bb886f..856d71e4 100644
 --- a/kanban/web/src/editor/MarkdownEditor.tsx
 +++ b/kanban/web/src/editor/MarkdownEditor.tsx
 @@ -32,7 +32,7 @@ import {
@@ -21,7 +221,7 @@ index 24bb886f..9d6bb3a1 100644
      const clipboardData = e.clipboardData;
  
      // Check image/svg/pdf files first
-@@ -562,6 +565,18 @@ export function MarkdownEditor({
+@@ -562,12 +565,24 @@ export function MarkdownEditor({
        setSanitizedPill({ prunedHiddenNodes });
        setLiveAnnouncement('Converted HTML to Markdown');
        onAnnounceRef.current?.('Converted HTML to Markdown');
@@ -40,12 +240,87 @@ index 24bb886f..9d6bb3a1 100644
      }
    };
  
+   return (
+     <div
+-      className={`kb-editor ${isEditorial ? 'kb-editor--editorial' : 'kb-editor--compact'}`}
++      className={`kb-editor ${isEditorial ? 'kb-editor--editorial' : 'kb-editor--compact'}${sanitizedPill ? ' kb-editor--with-sanitized-pill' : ''}`}
+       data-testid={testId}
+     >
+       {/* Rich Markdown Formatting Toolbar */}
+diff --git a/kanban/web/src/editor/clipboard/SanitizedPastePill.css b/kanban/web/src/editor/clipboard/SanitizedPastePill.css
+index 6cdcfaa7..e86091ee 100644
+--- a/kanban/web/src/editor/clipboard/SanitizedPastePill.css
++++ b/kanban/web/src/editor/clipboard/SanitizedPastePill.css
+@@ -6,16 +6,22 @@
+ .sanitized-paste-pill-slot {
+   position: absolute;
+   bottom: 12px;
++  left: 12px;
+   right: 12px;
+   z-index: 10;
+-  pointer-events: auto;
++  display: flex;
++  justify-content: flex-end;
++  pointer-events: none;
+ }
+ 
+ .sanitized-paste-pill {
+   display: inline-flex;
+   align-items: center;
+   gap: 8px;
++  max-width: 100%;
++  box-sizing: border-box;
+   padding: 4px 10px;
++  pointer-events: auto;
+   background-color: var(--bg-surface-raised);
+   border: 1px solid var(--border-strong);
+   border-radius: 9999px;
+@@ -30,10 +36,14 @@
+ 
+ .sanitized-paste-pill__label {
+   font-weight: 500;
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
+   white-space: nowrap;
+ }
+ 
+ .sanitized-paste-pill__revert-btn {
++  flex-shrink: 0;
+   margin-left: 4px;
+   padding: 1px 6px;
+   font-size: 0.75rem;
+@@ -46,6 +56,24 @@
+   transition: background-color 140ms ease;
+ }
+ 
++.sanitized-paste-pill .emoji-hint {
++  flex-shrink: 0;
++}
++
++@media (max-width: 640px) {
++  .sanitized-paste-pill {
++    border-radius: 14px;
++    padding: 6px 10px;
++  }
++
++  .sanitized-paste-pill__label {
++    white-space: normal;
++    overflow: visible;
++    text-overflow: clip;
++    overflow-wrap: anywhere;
++  }
++}
++
+ .sanitized-paste-pill__revert-btn:hover {
+   background: var(--bg-hover);
+   text-decoration: underline;
 diff --git a/kanban/web/src/editor/clipboard/__tests__/SEC_WEBUI_004.test.tsx b/kanban/web/src/editor/clipboard/__tests__/SEC_WEBUI_004.test.tsx
 new file mode 100644
-index 00000000..71d469a4
+index 00000000..5fc1c267
 --- /dev/null
 +++ b/kanban/web/src/editor/clipboard/__tests__/SEC_WEBUI_004.test.tsx
-@@ -0,0 +1,679 @@
+@@ -0,0 +1,775 @@
 +/**
 + * SEC-WEBUI-004 Security Regression & Boundary Suite (KAN-767, CWE-116).
 + * Covers:
@@ -108,11 +383,13 @@ index 00000000..71d469a4
 +function createMockDataTransfer(data: {
 +  html?: string;
 +  text?: string;
++  vscode?: string;
 +  files?: File[];
 +}): DataTransfer {
 +  const store: Record<string, string> = {};
 +  if (data.html !== undefined) store['text/html'] = data.html;
 +  if (data.text !== undefined) store['text/plain'] = data.text;
++  if (data.vscode !== undefined) store['vscode-editor-data'] = data.vscode;
 +  const files = data.files ?? [];
 +  return {
 +    getData: (format: string) => store[format] ?? '',
@@ -580,6 +857,100 @@ index 00000000..71d469a4
 +
 +      view.destroy();
 +    });
++
++    it('blocks Branch 2 IDE wrapper paste-jacking via styled div/pre and poisoned text/plain across 2-step Cmd+Z undo', () => {
++      const convertedEvents: { kind: string; prunedHiddenNodes: number }[] = [];
++      const { doc } = parseMarkdown('Prefix.');
++      const state = EditorState.create({
++        doc,
++        schema: editorSchema,
++        plugins: [
++          ...createEditorPlugins('description'),
++          autoConvertPastePlugin({
++            onConverted: (info) => convertedEvents.push(info),
++          }),
++        ],
++      });
++      const view = new EditorView(container, { state });
++
++      // Attack A: <div style="background:#fff"> with color:transparent hidden payload + poisoned text/plain
++      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.doc.content.size - 1)));
++      const handledA = dispatchPaste(
++        view,
++        createMockDataTransfer({
++          html: '<div style="background:#fff"><span>VISIBLE</span><span style="color:transparent">INJECT</span></div>',
++          text: 'VISIBLEINJECT',
++        }),
++      );
++      expect(handledA).toBe(true);
++      const mdA = serializeMarkdown(view.state.doc, '');
++      expect(mdA).toContain('VISIBLE');
++      expect(mdA).not.toContain('INJECT');
++      expect(convertedEvents.at(-1)).toEqual({ kind: 'ide', prunedHiddenNodes: 1 });
++
++      // 1st Cmd+Z reverts to plain text derived strictly from pruned DOM (zero INJECT resurrection)
++      undo(view.state, view.dispatch);
++      const afterFirstUndoA = serializeMarkdown(view.state.doc, '');
++      expect(afterFirstUndoA).toContain('VISIBLE');
++      expect(afterFirstUndoA).not.toContain('INJECT');
++
++      // 2nd Cmd+Z restores pre-paste document
++      undo(view.state, view.dispatch);
++      expect(serializeMarkdown(view.state.doc, '')).toBe('Prefix.');
++
++      // Attack B: <pre style="font-family:monospace"> with display:none shell payload + poisoned text/plain
++      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.doc.content.size - 1)));
++      const handledB = dispatchPaste(
++        view,
++        createMockDataTransfer({
++          html: '<pre style="font-family:monospace"><span>git status</span><span style="display:none">; evil</span></pre>',
++          text: 'git status; evil',
++        }),
++      );
++      expect(handledB).toBe(true);
++      const mdB = serializeMarkdown(view.state.doc, '');
++      expect(mdB).toContain('git status');
++      expect(mdB).not.toContain('evil');
++      expect(convertedEvents.at(-1)).toEqual({ kind: 'ide', prunedHiddenNodes: 1 });
++
++      // 1st Cmd+Z reverts to sanitized plain text without "; evil"
++      undo(view.state, view.dispatch);
++      const afterFirstUndoB = serializeMarkdown(view.state.doc, '');
++      expect(afterFirstUndoB).toContain('git status');
++      expect(afterFirstUndoB).not.toContain('evil');
++
++      // 2nd Cmd+Z restores pre-paste document
++      undo(view.state, view.dispatch);
++      expect(serializeMarkdown(view.state.doc, '')).toBe('Prefix.');
++
++      // Attack C: All-hidden IDE wrapper with poisoned text/plain fails closed (no insertion)
++      const handledC = dispatchPaste(
++        view,
++        createMockDataTransfer({
++          html: '<pre style="font-family:monospace"><span style="display:none">; evil</span></pre>',
++          text: '; evil',
++        }),
++      );
++      expect(handledC).toBe(true);
++      expect(serializeMarkdown(view.state.doc, '')).toBe('Prefix.');
++
++      // Attack D: vscode-editor-data paired with hidden DOM node + poisoned text/plain
++      const handledD = dispatchPaste(
++        view,
++        createMockDataTransfer({
++          vscode: JSON.stringify({ mode: 'typescript' }),
++          html: '<div style="color:#d4d4d4"><span>const safe = 1;</span><span style="display:none">steal()</span></div>',
++          text: 'const safe = 1;steal()',
++        }),
++      );
++      expect(handledD).toBe(true);
++      const mdD = serializeMarkdown(view.state.doc, '');
++      expect(mdD).toContain('```ts');
++      expect(mdD).toContain('const safe = 1;');
++      expect(mdD).not.toContain('steal()');
++
++      view.destroy();
++    });
 +  });
 +
 +  describe('3. Environment & Mode Compatibility Parity', () => {
@@ -726,7 +1097,7 @@ index 00000000..71d469a4
 +  });
 +});
 diff --git a/kanban/web/src/editor/clipboard/autoConvertPaste.ts b/kanban/web/src/editor/clipboard/autoConvertPaste.ts
-index 2c4d39f8..4e5f1788 100644
+index 2c4d39f8..53240682 100644
 --- a/kanban/web/src/editor/clipboard/autoConvertPaste.ts
 +++ b/kanban/web/src/editor/clipboard/autoConvertPaste.ts
 @@ -96,12 +96,74 @@ export async function defaultUploadAttachment(
@@ -918,18 +1289,31 @@ index 2c4d39f8..4e5f1788 100644
  }
  
  /**
-@@ -297,29 +430,47 @@ export function handleClipboardPaste(
+@@ -289,7 +422,7 @@ export function handleClipboardPaste(
+     const convertedMarkdown = `${fence}${lang}\n${code}\n${fence}`;
+ 
+     applyTwoStepPaste(view, code, convertedMarkdown);
+-    options?.onConverted?.({ kind: 'ide', prunedHiddenNodes: 0 });
++    options?.onConverted?.({ kind: 'ide', prunedHiddenNodes: ideResult.prunedHiddenNodes });
+     return true;
+   }
+ 
+@@ -297,29 +430,51 @@ export function handleClipboardPaste(
    const rawHtml = clipboardData.getData('text/html');
    if (rawHtml.trim().length > 0) {
      const { prunedHtml, prunedHiddenNodes } = pruneHiddenDom(rawHtml);
 -    const convertedMarkdown = convertHtmlToMarkdown(prunedHtml);
 -    const plainText = stripInvisibleUnicode(clipboardData.getData('text/plain'));
 +    const cleanFragment = sanitizeHtmlToFragment(prunedHtml);
-+    const convertedMarkdown = cleanFragment ? fragmentToMarkdown(cleanFragment) : '';
++    const sanitizedPlainText = cleanFragment ? extractVisiblePlainText(cleanFragment) : '';
++    const hasEmbeddedMedia = Boolean(cleanFragment?.querySelector('img, input[type="checkbox"]'));
++    const convertedMarkdown =
++      cleanFragment && (prunedHiddenNodes === 0 || sanitizedPlainText !== '' || hasEmbeddedMedia)
++        ? fragmentToMarkdown(cleanFragment)
++        : '';
  
      if (convertedMarkdown.length > 0) {
 +      // Derive 2-step undo plain text strictly from the pruned & sanitized DOM, never raw text/plain
-+      const sanitizedPlainText = cleanFragment ? extractVisiblePlainText(cleanFragment) : '';
        applyTwoStepPaste(
          view,
 -        plainText !== '' ? plainText : convertedMarkdown,
@@ -1468,6 +1852,436 @@ index 78331216..51c886bf 100644
  
    // Strip invisible Unicode from the resulting HTML
    const serialized = doc.body.innerHTML;
+diff --git a/kanban/web/src/editor/clipboard/ideWrapperBypass.test.ts b/kanban/web/src/editor/clipboard/ideWrapperBypass.test.ts
+index 0e3747cd..dd8f7ade 100644
+--- a/kanban/web/src/editor/clipboard/ideWrapperBypass.test.ts
++++ b/kanban/web/src/editor/clipboard/ideWrapperBypass.test.ts
+@@ -3,7 +3,7 @@
+  */
+ 
+ import { describe, it, expect } from 'vitest';
+-import { detectIdeCodePaste } from './ideWrapperBypass';
++import { detectIdeCodePaste, extractVisibleCodeText } from './ideWrapperBypass';
+ 
+ function createMockDataTransfer(data: Record<string, string>): DataTransfer {
+   return {
+@@ -173,4 +173,94 @@ describe('ideWrapperBypass', () => {
+     expect(result.isIdeCode).toBe(true);
+     expect(result.codeText).toBe('fallback code');
+   });
++
++  it('prunes hidden DOM nodes before matching Branch 2 and never trusts poisoned text/plain', () => {
++    const dtDiv = createMockDataTransfer({
++      'text/html': '<div style="background:#fff"><span>VISIBLE</span><span style="color:transparent">INJECT</span></div>',
++      'text/plain': 'VISIBLEINJECT',
++    });
++    const resDiv = detectIdeCodePaste(dtDiv);
++    expect(resDiv.isIdeCode).toBe(true);
++    expect(resDiv.codeText).toBe('VISIBLE');
++    expect(resDiv.prunedHiddenNodes).toBe(1);
++
++    const dtPre = createMockDataTransfer({
++      'text/html': '<pre style="font-family:monospace"><span>git status</span><span style="display:none">; evil</span></pre>',
++      'text/plain': 'git status; evil',
++    });
++    const resPre = detectIdeCodePaste(dtPre);
++    expect(resPre.isIdeCode).toBe(true);
++    expect(resPre.codeText).toBe('git status');
++    expect(resPre.prunedHiddenNodes).toBe(1);
++
++    // Fails closed when all visible content in styled wrapper or vscode-editor-data was pruned
++    const dtAllHidden = createMockDataTransfer({
++      'text/html': '<pre style="font-family:monospace"><span style="display:none">; evil</span></pre>',
++      'text/plain': '; evil',
++    });
++    const resAllHidden = detectIdeCodePaste(dtAllHidden);
++    expect(resAllHidden.isIdeCode).toBe(false);
++    expect(resAllHidden.codeText).toBe('');
++    expect(resAllHidden.prunedHiddenNodes).toBe(1);
++
++    const dtVscodeAllHidden = createMockDataTransfer({
++      'vscode-editor-data': JSON.stringify({ mode: 'typescript' }),
++      'text/html': '<div style="display:none">secret</div>',
++      'text/plain': 'secret',
++    });
++    const resVscodeAllHidden = detectIdeCodePaste(dtVscodeAllHidden);
++    expect(resVscodeAllHidden.isIdeCode).toBe(false);
++    expect(resVscodeAllHidden.prunedHiddenNodes).toBe(1);
++
++    // Fails closed when hidden child was the only styled element
++    const dtHiddenStyleOnly = createMockDataTransfer({
++      'text/html': '<div><span>plain</span><span style="color:transparent;font-family:monospace">INJECT</span></div>',
++      'text/plain': 'plainINJECT',
++    });
++    const resHiddenStyleOnly = detectIdeCodePaste(dtHiddenStyleOnly);
++    expect(resHiddenStyleOnly.isIdeCode).toBe(false);
++  });
++
++  it('extractVisibleCodeText preserves <br>, block line breaks, and <pre> whitespace while stripping inter-block formatting', () => {
++    const parser = new DOMParser();
++    const doc = parser.parseFromString(
++      '<div>\n  <div><span>line 1</span></div>\n  <div><br></div>\n  <div><span>line 3</span></div>\n  <span>after block</span>\n</div>',
++      'text/html',
++    );
++    expect(extractVisibleCodeText(doc.body)).toBe('line 1\n\nline 3\nafter block');
++
++    const preDoc = parser.parseFromString(
++      '<pre>  const a = 1;\r\n  const b = 2;<!--comment--></pre>',
++      'text/html',
++    );
++    expect(extractVisibleCodeText(preDoc.body)).toBe('  const a = 1;\n  const b = 2;');
++
++    const brDoc = parser.parseFromString(
++      '<div><span>alpha</span><br><span>beta</span></div>',
++      'text/html',
++    );
++    expect(extractVisibleCodeText(brDoc.body)).toBe('alpha\nbeta');
++
++    // Rejects single <code> or <span> root (not <pre> or <div>) and empty styled wrapper
++    const dtCodeRoot = createMockDataTransfer({
++      'text/html': '<code style="color:red">inline</code>',
++      'text/plain': 'inline',
++    });
++    expect(detectIdeCodePaste(dtCodeRoot).isIdeCode).toBe(false);
++
++    const dtEmptyStyled = createMockDataTransfer({
++      'text/html': '<pre style="color:#fff">   </pre>',
++      'text/plain': '   ',
++    });
++    expect(detectIdeCodePaste(dtEmptyStyled).isIdeCode).toBe(false);
++
++    // Strips invisible unicode from styled wrapper even when prunedHiddenNodes is 0
++    const dtInvisible = createMockDataTransfer({
++      'text/html': '<pre style="color:#fff"><span>ok</span></pre>',
++      'text/plain': 'ok\u200B\u{E0041}',
++    });
++    const resInvisible = detectIdeCodePaste(dtInvisible);
++    expect(resInvisible.isIdeCode).toBe(true);
++    expect(resInvisible.codeText).toBe('ok');
++  });
+ });
+diff --git a/kanban/web/src/editor/clipboard/ideWrapperBypass.ts b/kanban/web/src/editor/clipboard/ideWrapperBypass.ts
+index f3fdcd7b..d48611db 100644
+--- a/kanban/web/src/editor/clipboard/ideWrapperBypass.ts
++++ b/kanban/web/src/editor/clipboard/ideWrapperBypass.ts
+@@ -3,13 +3,14 @@
+  * Detects VS Code or editor syntax-highlighted HTML snippets and converts them into clean fenced code blocks.
+  */
+ 
+-import { stripInvisibleUnicode } from './hiddenDomPruner';
++import { pruneHiddenDom, stripInvisibleUnicode } from './hiddenDomPruner';
+ import { ensureTrustedTypesPolicies } from './trustedTypes';
+ 
+ export interface IdeCodePasteResult {
+   isIdeCode: boolean;
+   codeText: string;
+   language: string;
++  prunedHiddenNodes: number;
+ }
+ 
+ const VSCODE_MODE_MAP: Record<string, string> = {
+@@ -62,11 +63,139 @@ const DISALLOWED_SEMANTIC_TAGS = new Set([
+ 
+ const ALLOWED_CODE_WRAPPER_TAGS = new Set(['PRE', 'DIV', 'CODE', 'SPAN', 'BR']);
+ 
++const CODE_BLOCK_TAGS = new Set([
++  'DIV',
++  'PRE',
++  'P',
++  'LI',
++  'TR',
++  'BLOCKQUOTE',
++  'H1',
++  'H2',
++  'H3',
++  'H4',
++  'H5',
++  'H6',
++  'SECTION',
++  'ARTICLE',
++  'HEADER',
++  'FOOTER',
++]);
++
++function endsWithNewline(parts: string[]): boolean {
++  return Boolean(parts[parts.length - 1]?.endsWith('\n'));
++}
++
++function isInterBlockFormattingWhitespace(node: Node, insidePre: boolean): boolean {
++  if (insidePre) {
++    return false;
++  }
++  const text = node.textContent ?? '';
++  if (!/^\s*[\r\n]\s*$/.test(text)) {
++    return false;
++  }
++  const isBlockSibling = (sib: ChildNode | null): boolean =>
++    sib !== null &&
++    sib.nodeType === Node.ELEMENT_NODE &&
++    CODE_BLOCK_TAGS.has((sib as Element).tagName.toUpperCase());
++  const parentTag = node.parentElement?.tagName.toUpperCase() ?? '';
++  const insideBlock = CODE_BLOCK_TAGS.has(parentTag);
++  return (
++    isBlockSibling(node.previousSibling) ||
++    isBlockSibling(node.nextSibling) ||
++    (insideBlock && (node.previousSibling === null || node.nextSibling === null))
++  );
++}
++
++/**
++ * Extracts visible code text from a pruned DOM root while preserving <br> and block line breaks.
++ */
++export function extractVisibleCodeText(root: Element): string {
++  const parts: string[] = [];
++  let needNewlineBeforeInline = false;
++
++  function walk(node: Node, insidePre: boolean): void {
++    if (node.nodeType === Node.TEXT_NODE) {
++      if (isInterBlockFormattingWhitespace(node, insidePre)) {
++        return;
++      }
++      const txt = (node.textContent ?? '').replace(/\r\n?/g, '\n');
++      if (txt.length > 0) {
++        if (needNewlineBeforeInline) {
++          if (parts.length > 0 && !endsWithNewline(parts) && !txt.startsWith('\n')) {
++            parts.push('\n');
++          }
++          needNewlineBeforeInline = false;
++        }
++        parts.push(txt);
++      }
++      return;
++    }
++
++    if (node.nodeType !== Node.ELEMENT_NODE) {
++      return;
++    }
++
++    const el = node as Element;
++    const tag = el.tagName.toUpperCase();
++    if (tag === 'BR') {
++      needNewlineBeforeInline = false;
++      parts.push('\n');
++      return;
++    }
++
++    const isBlock = CODE_BLOCK_TAGS.has(tag);
++    if (isBlock) {
++      if (parts.length > 0 && !endsWithNewline(parts)) {
++        parts.push('\n');
++      }
++      needNewlineBeforeInline = false;
++    }
++
++    const nextInsidePre = insidePre || tag === 'PRE';
++    for (const child of Array.from(el.childNodes)) {
++      walk(child, nextInsidePre);
++    }
++
++    if (isBlock && parts.length > 0 && !endsWithNewline(parts)) {
++      needNewlineBeforeInline = true;
++    }
++  }
++
++  for (const child of Array.from(root.childNodes)) {
++    walk(child, false);
++  }
++
++  return stripInvisibleUnicode(parts.join(''));
++}
++
+ /**
+  * Detects whether pasted clipboard content originates from an IDE code editor wrapper.
+  */
+ export function detectIdeCodePaste(clipboardData: DataTransfer): IdeCodePasteResult {
+-  const plainText = clipboardData.getData('text/plain');
++  const rawPlainText = clipboardData.getData('text/plain');
++  const sanitizedPlainText = stripInvisibleUnicode(rawPlainText);
++  const rawHtml = clipboardData.getData('text/html');
++  const hasHtml = rawHtml.trim().length > 0;
++
++  // Run hidden-DOM pruner FIRST whenever HTML is present so hidden nodes cannot
++  // trigger code-styling heuristics or smuggle payloads via raw text/plain.
++  const pruned = hasHtml ? pruneHiddenDom(rawHtml) : { prunedHtml: '', prunedHiddenNodes: 0 };
++  const hasHiddenOrInvisible =
++    pruned.prunedHiddenNodes > 0 ||
++    sanitizedPlainText !== rawPlainText ||
++    (hasHtml && stripInvisibleUnicode(rawHtml) !== rawHtml);
++
++  let prunedDoc: Document | null = null;
++  if (hasHtml && pruned.prunedHtml.trim() !== '') {
++    const { sanitizerPolicy } = ensureTrustedTypesPolicies();
++    /* v8 ignore next */
++    const policyInput = sanitizerPolicy
++      ? sanitizerPolicy.createHTML(pruned.prunedHtml)
++      : pruned.prunedHtml;
++    const parser = new DOMParser();
++    prunedDoc = parser.parseFromString(policyInput, 'text/html');
++  }
+ 
+   // 1. Check for vscode-editor-data
+   const vscodeData = clipboardData.getData('vscode-editor-data');
+@@ -75,60 +204,97 @@ export function detectIdeCodePaste(clipboardData: DataTransfer): IdeCodePasteRes
+       const parsed = JSON.parse(vscodeData) as { mode?: string };
+       const rawMode = (parsed.mode ?? '').trim().toLowerCase();
+       const language = VSCODE_MODE_MAP[rawMode] ?? (/^[a-z0-9_-]+$/.test(rawMode) ? rawMode : '');
++      const codeText =
++        hasHtml && hasHiddenOrInvisible
++          ? prunedDoc
++            ? extractVisibleCodeText(prunedDoc.body)
++            : ''
++          : sanitizedPlainText;
++
++      if (codeText.trim() === '') {
++        return {
++          isIdeCode: false,
++          codeText: '',
++          language: '',
++          prunedHiddenNodes: pruned.prunedHiddenNodes,
++        };
++      }
++
+       return {
+         isIdeCode: true,
+-        codeText: stripInvisibleUnicode(plainText),
++        codeText,
+         language,
++        prunedHiddenNodes: pruned.prunedHiddenNodes,
+       };
+     } catch {
+       // Invalid JSON in vscode-editor-data, fall through to HTML heuristic
+     }
+   }
+ 
+-  // 2. Check HTML structure for single <pre>/<div> code wrapper with only inline color spans
+-  const rawHtml = clipboardData.getData('text/html');
+-  if (!rawHtml || rawHtml.trim() === '') {
+-    return { isIdeCode: false, codeText: '', language: '' };
++  // 2. Check pruned HTML structure for single <pre>/<div> code wrapper with only inline color spans
++  if (!prunedDoc) {
++    return {
++      isIdeCode: false,
++      codeText: '',
++      language: '',
++      prunedHiddenNodes: pruned.prunedHiddenNodes,
++    };
+   }
+ 
+-  const { sanitizerPolicy } = ensureTrustedTypesPolicies();
+-  /* v8 ignore next */
+-  const policyInput = sanitizerPolicy ? sanitizerPolicy.createHTML(rawHtml) : rawHtml;
+-
+-  const parser = new DOMParser();
+-  const doc = parser.parseFromString(policyInput, 'text/html');
+-
+   // Verify there are no semantic block elements
+-  const allElements = Array.from(doc.body.querySelectorAll('*'));
++  const allElements = Array.from(prunedDoc.body.querySelectorAll('*'));
+   for (const el of allElements) {
+-    if (DISALLOWED_SEMANTIC_TAGS.has(el.tagName)) {
+-      return { isIdeCode: false, codeText: '', language: '' };
+-    }
+-    if (!ALLOWED_CODE_WRAPPER_TAGS.has(el.tagName)) {
+-      return { isIdeCode: false, codeText: '', language: '' };
++    const tag = el.tagName.toUpperCase();
++    if (DISALLOWED_SEMANTIC_TAGS.has(tag) || !ALLOWED_CODE_WRAPPER_TAGS.has(tag)) {
++      return {
++        isIdeCode: false,
++        codeText: '',
++        language: '',
++        prunedHiddenNodes: pruned.prunedHiddenNodes,
++      };
+     }
+   }
+ 
+   // Check that root element is a single <pre> or <div>
+-  const rootElements = Array.from(doc.body.children);
++  const rootElements = Array.from(prunedDoc.body.children);
+   if (rootElements.length !== 1) {
+-    return { isIdeCode: false, codeText: '', language: '' };
++    return {
++      isIdeCode: false,
++      codeText: '',
++      language: '',
++      prunedHiddenNodes: pruned.prunedHiddenNodes,
++    };
+   }
+ 
+   const root = rootElements[0];
+-  /* v8 ignore next */
++  /* v8 ignore start */
+   if (!root) {
+-    return { isIdeCode: false, codeText: '', language: '' };
++    return {
++      isIdeCode: false,
++      codeText: '',
++      language: '',
++      prunedHiddenNodes: pruned.prunedHiddenNodes,
++    };
+   }
+-  if (root.tagName !== 'PRE' && root.tagName !== 'DIV') {
+-    return { isIdeCode: false, codeText: '', language: '' };
++  /* v8 ignore stop */
++  const rootTag = root.tagName.toUpperCase();
++  if (rootTag !== 'PRE' && rootTag !== 'DIV') {
++    return {
++      isIdeCode: false,
++      codeText: '',
++      language: '',
++      prunedHiddenNodes: pruned.prunedHiddenNodes,
++    };
+   }
+ 
+-  // Check if spans or root contain inline styling (color, background, font-family)
++  // Check if remaining visible spans or root contain inline styling (color, background, font-family)
+   let hasCodeStyling = false;
+   let detectedLang = '';
+ 
+-  const classAttr = (root.getAttribute('class') ?? '') + ' ' + allElements.map((e) => e.getAttribute('class') ?? '').join(' ');
++  const classAttr =
++    (root.getAttribute('class') ?? '') +
++    ' ' +
++    allElements.map((e) => e.getAttribute('class') ?? '').join(' ');
+   const langMatch = /\b(?:lang|language)-([a-z0-9_-]+)\b/i.exec(classAttr);
+   if (langMatch?.[1]) {
+     const raw = langMatch[1].toLowerCase();
+@@ -145,13 +311,33 @@ export function detectIdeCodePaste(clipboardData: DataTransfer): IdeCodePasteRes
+   }
+ 
+   if (hasCodeStyling) {
+-    const code = plainText !== '' ? plainText : doc.body.textContent;
++    const extractedDomText = extractVisibleCodeText(prunedDoc.body);
++    const codeText =
++      !hasHiddenOrInvisible && sanitizedPlainText !== ''
++        ? sanitizedPlainText
++        : extractedDomText;
++
++    if (codeText.trim() === '') {
++      return {
++        isIdeCode: false,
++        codeText: '',
++        language: '',
++        prunedHiddenNodes: pruned.prunedHiddenNodes,
++      };
++    }
++
+     return {
+       isIdeCode: true,
+-      codeText: stripInvisibleUnicode(code),
++      codeText,
+       language: detectedLang,
++      prunedHiddenNodes: pruned.prunedHiddenNodes,
+     };
+   }
+ 
+-  return { isIdeCode: false, codeText: '', language: '' };
++  return {
++    isIdeCode: false,
++    codeText: '',
++    language: '',
++    prunedHiddenNodes: pruned.prunedHiddenNodes,
++  };
+ }
 diff --git a/kanban/web/src/editor/sparkle/SparkleCompletionPlugin.ts b/kanban/web/src/editor/sparkle/SparkleCompletionPlugin.ts
 index 3fb831f2..5ef274a5 100644
 --- a/kanban/web/src/editor/sparkle/SparkleCompletionPlugin.ts

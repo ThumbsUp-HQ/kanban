@@ -422,7 +422,7 @@ export function handleClipboardPaste(
     const convertedMarkdown = `${fence}${lang}\n${code}\n${fence}`;
 
     applyTwoStepPaste(view, code, convertedMarkdown);
-    options?.onConverted?.({ kind: 'ide', prunedHiddenNodes: 0 });
+    options?.onConverted?.({ kind: 'ide', prunedHiddenNodes: ideResult.prunedHiddenNodes });
     return true;
   }
 
@@ -431,11 +431,15 @@ export function handleClipboardPaste(
   if (rawHtml.trim().length > 0) {
     const { prunedHtml, prunedHiddenNodes } = pruneHiddenDom(rawHtml);
     const cleanFragment = sanitizeHtmlToFragment(prunedHtml);
-    const convertedMarkdown = cleanFragment ? fragmentToMarkdown(cleanFragment) : '';
+    const sanitizedPlainText = cleanFragment ? extractVisiblePlainText(cleanFragment) : '';
+    const hasEmbeddedMedia = Boolean(cleanFragment?.querySelector('img, input[type="checkbox"]'));
+    const convertedMarkdown =
+      cleanFragment && (prunedHiddenNodes === 0 || sanitizedPlainText !== '' || hasEmbeddedMedia)
+        ? fragmentToMarkdown(cleanFragment)
+        : '';
 
     if (convertedMarkdown.length > 0) {
       // Derive 2-step undo plain text strictly from the pruned & sanitized DOM, never raw text/plain
-      const sanitizedPlainText = cleanFragment ? extractVisiblePlainText(cleanFragment) : '';
       applyTwoStepPaste(
         view,
         sanitizedPlainText !== '' ? sanitizedPlainText : convertedMarkdown,

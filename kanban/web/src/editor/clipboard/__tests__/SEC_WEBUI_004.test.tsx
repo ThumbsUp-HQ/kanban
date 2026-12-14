@@ -60,11 +60,13 @@ const SafeClipboardEvent =
 function createMockDataTransfer(data: {
   html?: string;
   text?: string;
+  vscode?: string;
   files?: File[];
 }): DataTransfer {
   const store: Record<string, string> = {};
   if (data.html !== undefined) store['text/html'] = data.html;
   if (data.text !== undefined) store['text/plain'] = data.text;
+  if (data.vscode !== undefined) store['vscode-editor-data'] = data.vscode;
   const files = data.files ?? [];
   return {
     getData: (format: string) => store[format] ?? '',
@@ -529,6 +531,100 @@ describe('SEC-WEBUI-004 (KAN-767) Paste-Jacking, Undo & Sparkle Hardening', () =
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       expect(fetchSpy.mock.calls[0]?.[0]?.prefix).toBe('Hello');
       expect(fetchSpy.mock.calls[0]?.[0]?.suffix).toBe('World');
+
+      view.destroy();
+    });
+
+    it('blocks Branch 2 IDE wrapper paste-jacking via styled div/pre and poisoned text/plain across 2-step Cmd+Z undo', () => {
+      const convertedEvents: { kind: string; prunedHiddenNodes: number }[] = [];
+      const { doc } = parseMarkdown('Prefix.');
+      const state = EditorState.create({
+        doc,
+        schema: editorSchema,
+        plugins: [
+          ...createEditorPlugins('description'),
+          autoConvertPastePlugin({
+            onConverted: (info) => convertedEvents.push(info),
+          }),
+        ],
+      });
+      const view = new EditorView(container, { state });
+
+      // Attack A: <div style="background:#fff"> with color:transparent hidden payload + poisoned text/plain
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.doc.content.size - 1)));
+      const handledA = dispatchPaste(
+        view,
+        createMockDataTransfer({
+          html: '<div style="background:#fff"><span>VISIBLE</span><span style="color:transparent">INJECT</span></div>',
+          text: 'VISIBLEINJECT',
+        }),
+      );
+      expect(handledA).toBe(true);
+      const mdA = serializeMarkdown(view.state.doc, '');
+      expect(mdA).toContain('VISIBLE');
+      expect(mdA).not.toContain('INJECT');
+      expect(convertedEvents.at(-1)).toEqual({ kind: 'ide', prunedHiddenNodes: 1 });
+
+      // 1st Cmd+Z reverts to plain text derived strictly from pruned DOM (zero INJECT resurrection)
+      undo(view.state, view.dispatch);
+      const afterFirstUndoA = serializeMarkdown(view.state.doc, '');
+      expect(afterFirstUndoA).toContain('VISIBLE');
+      expect(afterFirstUndoA).not.toContain('INJECT');
+
+      // 2nd Cmd+Z restores pre-paste document
+      undo(view.state, view.dispatch);
+      expect(serializeMarkdown(view.state.doc, '')).toBe('Prefix.');
+
+      // Attack B: <pre style="font-family:monospace"> with display:none shell payload + poisoned text/plain
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.doc.content.size - 1)));
+      const handledB = dispatchPaste(
+        view,
+        createMockDataTransfer({
+          html: '<pre style="font-family:monospace"><span>git status</span><span style="display:none">; evil</span></pre>',
+          text: 'git status; evil',
+        }),
+      );
+      expect(handledB).toBe(true);
+      const mdB = serializeMarkdown(view.state.doc, '');
+      expect(mdB).toContain('git status');
+      expect(mdB).not.toContain('evil');
+      expect(convertedEvents.at(-1)).toEqual({ kind: 'ide', prunedHiddenNodes: 1 });
+
+      // 1st Cmd+Z reverts to sanitized plain text without "; evil"
+      undo(view.state, view.dispatch);
+      const afterFirstUndoB = serializeMarkdown(view.state.doc, '');
+      expect(afterFirstUndoB).toContain('git status');
+      expect(afterFirstUndoB).not.toContain('evil');
+
+      // 2nd Cmd+Z restores pre-paste document
+      undo(view.state, view.dispatch);
+      expect(serializeMarkdown(view.state.doc, '')).toBe('Prefix.');
+
+      // Attack C: All-hidden IDE wrapper with poisoned text/plain fails closed (no insertion)
+      const handledC = dispatchPaste(
+        view,
+        createMockDataTransfer({
+          html: '<pre style="font-family:monospace"><span style="display:none">; evil</span></pre>',
+          text: '; evil',
+        }),
+      );
+      expect(handledC).toBe(true);
+      expect(serializeMarkdown(view.state.doc, '')).toBe('Prefix.');
+
+      // Attack D: vscode-editor-data paired with hidden DOM node + poisoned text/plain
+      const handledD = dispatchPaste(
+        view,
+        createMockDataTransfer({
+          vscode: JSON.stringify({ mode: 'typescript' }),
+          html: '<div style="color:#d4d4d4"><span>const safe = 1;</span><span style="display:none">steal()</span></div>',
+          text: 'const safe = 1;steal()',
+        }),
+      );
+      expect(handledD).toBe(true);
+      const mdD = serializeMarkdown(view.state.doc, '');
+      expect(mdD).toContain('```ts');
+      expect(mdD).toContain('const safe = 1;');
+      expect(mdD).not.toContain('steal()');
 
       view.destroy();
     });

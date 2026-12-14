@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { detectIdeCodePaste } from './ideWrapperBypass';
+import { detectIdeCodePaste, extractVisibleCodeText } from './ideWrapperBypass';
 
 function createMockDataTransfer(data: Record<string, string>): DataTransfer {
   return {
@@ -172,5 +172,95 @@ describe('ideWrapperBypass', () => {
     const result = detectIdeCodePaste(dt);
     expect(result.isIdeCode).toBe(true);
     expect(result.codeText).toBe('fallback code');
+  });
+
+  it('prunes hidden DOM nodes before matching Branch 2 and never trusts poisoned text/plain', () => {
+    const dtDiv = createMockDataTransfer({
+      'text/html': '<div style="background:#fff"><span>VISIBLE</span><span style="color:transparent">INJECT</span></div>',
+      'text/plain': 'VISIBLEINJECT',
+    });
+    const resDiv = detectIdeCodePaste(dtDiv);
+    expect(resDiv.isIdeCode).toBe(true);
+    expect(resDiv.codeText).toBe('VISIBLE');
+    expect(resDiv.prunedHiddenNodes).toBe(1);
+
+    const dtPre = createMockDataTransfer({
+      'text/html': '<pre style="font-family:monospace"><span>git status</span><span style="display:none">; evil</span></pre>',
+      'text/plain': 'git status; evil',
+    });
+    const resPre = detectIdeCodePaste(dtPre);
+    expect(resPre.isIdeCode).toBe(true);
+    expect(resPre.codeText).toBe('git status');
+    expect(resPre.prunedHiddenNodes).toBe(1);
+
+    // Fails closed when all visible content in styled wrapper or vscode-editor-data was pruned
+    const dtAllHidden = createMockDataTransfer({
+      'text/html': '<pre style="font-family:monospace"><span style="display:none">; evil</span></pre>',
+      'text/plain': '; evil',
+    });
+    const resAllHidden = detectIdeCodePaste(dtAllHidden);
+    expect(resAllHidden.isIdeCode).toBe(false);
+    expect(resAllHidden.codeText).toBe('');
+    expect(resAllHidden.prunedHiddenNodes).toBe(1);
+
+    const dtVscodeAllHidden = createMockDataTransfer({
+      'vscode-editor-data': JSON.stringify({ mode: 'typescript' }),
+      'text/html': '<div style="display:none">secret</div>',
+      'text/plain': 'secret',
+    });
+    const resVscodeAllHidden = detectIdeCodePaste(dtVscodeAllHidden);
+    expect(resVscodeAllHidden.isIdeCode).toBe(false);
+    expect(resVscodeAllHidden.prunedHiddenNodes).toBe(1);
+
+    // Fails closed when hidden child was the only styled element
+    const dtHiddenStyleOnly = createMockDataTransfer({
+      'text/html': '<div><span>plain</span><span style="color:transparent;font-family:monospace">INJECT</span></div>',
+      'text/plain': 'plainINJECT',
+    });
+    const resHiddenStyleOnly = detectIdeCodePaste(dtHiddenStyleOnly);
+    expect(resHiddenStyleOnly.isIdeCode).toBe(false);
+  });
+
+  it('extractVisibleCodeText preserves <br>, block line breaks, and <pre> whitespace while stripping inter-block formatting', () => {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(
+      '<div>\n  <div><span>line 1</span></div>\n  <div><br></div>\n  <div><span>line 3</span></div>\n  <span>after block</span>\n</div>',
+      'text/html',
+    );
+    expect(extractVisibleCodeText(doc.body)).toBe('line 1\n\nline 3\nafter block');
+
+    const preDoc = parser.parseFromString(
+      '<pre>  const a = 1;\r\n  const b = 2;<!--comment--></pre>',
+      'text/html',
+    );
+    expect(extractVisibleCodeText(preDoc.body)).toBe('  const a = 1;\n  const b = 2;');
+
+    const brDoc = parser.parseFromString(
+      '<div><span>alpha</span><br><span>beta</span></div>',
+      'text/html',
+    );
+    expect(extractVisibleCodeText(brDoc.body)).toBe('alpha\nbeta');
+
+    // Rejects single <code> or <span> root (not <pre> or <div>) and empty styled wrapper
+    const dtCodeRoot = createMockDataTransfer({
+      'text/html': '<code style="color:red">inline</code>',
+      'text/plain': 'inline',
+    });
+    expect(detectIdeCodePaste(dtCodeRoot).isIdeCode).toBe(false);
+
+    const dtEmptyStyled = createMockDataTransfer({
+      'text/html': '<pre style="color:#fff">   </pre>',
+      'text/plain': '   ',
+    });
+    expect(detectIdeCodePaste(dtEmptyStyled).isIdeCode).toBe(false);
+
+    // Strips invisible unicode from styled wrapper even when prunedHiddenNodes is 0
+    const dtInvisible = createMockDataTransfer({
+      'text/html': '<pre style="color:#fff"><span>ok</span></pre>',
+      'text/plain': 'ok\u200B\u{E0041}',
+    });
+    const resInvisible = detectIdeCodePaste(dtInvisible);
+    expect(resInvisible.isIdeCode).toBe(true);
+    expect(resInvisible.codeText).toBe('ok');
   });
 });
