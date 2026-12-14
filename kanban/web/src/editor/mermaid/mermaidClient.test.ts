@@ -6,9 +6,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   MermaidWorkerClient,
   MAX_MERMAID_CACHE_ENTRIES,
-  _resetWorkerWrapperForTesting,
-  _installTrustedWorkerWrapperForTesting,
+  getMermaidWorkerUrl,
 } from './mermaidClient';
+import { _resetPolicyForTesting } from '../clipboard/trustedTypes';
 
 class FakeWorker implements Worker {
   public postMessage = vi.fn();
@@ -395,56 +395,60 @@ describe('MermaidWorkerClient', () => {
     }
   });
 
-  it('instantiates default client and default worker factory safely', async () => {
+  it('instantiates default client and default worker factory safely without monkey-patching window.Worker', async () => {
+    _resetPolicyForTesting();
     const originalWorker = global.Worker;
+    const origTrustedTypes = (window as unknown as { trustedTypes?: unknown }).trustedTypes;
+    const capturedArgs: { url: unknown; options: unknown }[] = [];
+
+    class CapturingWorker extends FakeWorker {
+      public constructor(url: string | URL, options?: WorkerOptions) {
+        super();
+        capturedArgs.push({ url, options });
+      }
+    }
+
+    const strictTrustedTypes = {
+      createPolicy: vi.fn(
+        (name: string, rules: { createHTML?: (s: string) => string; createScriptURL?: (u: string) => string }) => ({
+          name,
+          createHTML: rules.createHTML,
+          createScriptURL: (u: string) => ({
+            __brand: 'TrustedScriptURL',
+            toString: () => rules.createScriptURL?.(u) ?? u,
+          }),
+        }),
+      ),
+    };
+
     try {
-      global.Worker = FakeWorker;
+      (window as unknown as { trustedTypes: unknown }).trustedTypes = strictTrustedTypes;
+      global.Worker = CapturingWorker;
       const client = new MermaidWorkerClient();
       expect(client.getCacheSize()).toBe(0);
       const p = client.render('graph TD\n  A --> B');
+      // window.Worker must remain untouched (no global monkey-patch)
+      expect(global.Worker).toBe(CapturingWorker);
+      expect(window.Worker).toBe(CapturingWorker);
+      expect(capturedArgs).toHaveLength(1);
+      expect(String(capturedArgs[0]?.url)).toBe(getMermaidWorkerUrl().href);
+      expect(capturedArgs[0]?.options).toEqual({ type: 'module' });
       client.destroy();
       await p;
     } finally {
       global.Worker = originalWorker;
+      (window as unknown as { trustedTypes?: unknown }).trustedTypes = origTrustedTypes;
+      _resetPolicyForTesting();
     }
   });
 
-  it('installs trusted worker wrapper when trustedTypes is available', () => {
-    _resetWorkerWrapperForTesting();
-    const origWorker = window.Worker;
-    const origTrustedTypes = (window as unknown as { trustedTypes?: unknown }).trustedTypes;
+  it('resolves static Mermaid worker URL when import.meta.url is http(s) vs file://', () => {
+    const url = getMermaidWorkerUrl();
+    expect(url.pathname).toBe('/src/editor/mermaid/mermaid.worker.ts');
+    expect(url.origin).toBe(window.location.origin);
 
-    try {
-      (window as unknown as { trustedTypes?: unknown }).trustedTypes = {};
-      window.Worker = FakeWorker;
-
-      _installTrustedWorkerWrapperForTesting();
-      expect(window.Worker).not.toBe(FakeWorker);
-
-      // Subsequent call does nothing
-      _installTrustedWorkerWrapperForTesting();
-
-      // Test patched constructor creates worker
-      const constructed = new window.Worker('http://localhost/worker.js');
-      expect(constructed).toBeDefined();
-    } finally {
-      window.Worker = origWorker;
-      (window as unknown as { trustedTypes?: unknown }).trustedTypes = origTrustedTypes;
-      _resetWorkerWrapperForTesting();
-    }
-  });
-
-  it('skips worker wrapper when trustedTypes is absent', () => {
-    _resetWorkerWrapperForTesting();
-    const origTrustedTypes = (window as unknown as { trustedTypes?: unknown }).trustedTypes;
-
-    try {
-      delete (window as unknown as { trustedTypes?: unknown }).trustedTypes;
-      _installTrustedWorkerWrapperForTesting();
-      expect(_resetWorkerWrapperForTesting).toBeDefined();
-    } finally {
-      (window as unknown as { trustedTypes?: unknown }).trustedTypes = origTrustedTypes;
-      _resetWorkerWrapperForTesting();
-    }
+    const fromFile = getMermaidWorkerUrl(new URL('file:///workspace/src/editor/mermaid/mermaid.worker.ts'));
+    expect(fromFile.pathname).toBe('/src/editor/mermaid/mermaid.worker.ts');
+    expect(fromFile.origin).toBe(window.location.origin);
   });
 });

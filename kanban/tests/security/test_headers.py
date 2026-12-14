@@ -47,6 +47,8 @@ def dummy_dist(tmp_path: Path) -> Path:
 async def test_security_headers_present_and_manifest_src(dummy_dist: Path) -> None:
     """Test all responses carry canonical CSP with manifest-src 'self' and hardening headers."""
     assert "manifest-src 'self';" in CSP_POLICY
+    assert "trusted-types kanban-sanitizer kanban-worker dompurify;" in CSP_POLICY
+    assert "'allow-duplicates'" not in CSP_POLICY
 
     settings = Settings(web_dist=dummy_dist, deployment_mode="production")
     app = create_app(settings)

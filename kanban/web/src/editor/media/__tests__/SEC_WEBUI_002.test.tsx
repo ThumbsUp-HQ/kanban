@@ -195,7 +195,10 @@ describe('SEC-WEBUI-002 (KAN-694): Safe SVG DAG & Attribute Hardening', () => {
           noUrlApiRes.revoke();
         }).not.toThrow();
       }
-      expect(toTrustedScriptUrl('/assets/worker.js')).toBe('/assets/worker.js');
+      expect(toTrustedScriptUrl('/assets/mermaid.worker-abc123.js')).toBe(
+        `${window.location.origin}/assets/mermaid.worker-abc123.js`,
+      );
+      expect(() => toTrustedScriptUrl('/assets/worker.js')).toThrow(TypeError);
     } finally {
       if (origCreateDesc) {
         Object.defineProperty(URL, 'createObjectURL', origCreateDesc);
