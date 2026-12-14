@@ -1,0 +1,79 @@
+{
+  "ticket": "KAN-815",
+  "rule_id": "SEC-PUBSHR-007",
+  "cwe": "CWE-863",
+  "authorized_active_surface_download_200": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/public/shares/shr_example_redacted_token_placeholder/attachments/00000000-0000-0000-0000-000000000001",
+      "policy": {
+        "show_descriptions": true,
+        "show_fields": false,
+        "show_comments": false,
+        "show_attachments": true
+      }
+    },
+    "status": 200,
+    "headers": {
+      "content-security-policy": "default-src 'none'; sandbox",
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store, max-age=0",
+      "referrer-policy": "no-referrer",
+      "x-robots-tag": "noindex, nofollow, noarchive"
+    },
+    "note": "Attachment is bound to active issue and referenced in description_markdown while show_descriptions=true."
+  },
+  "blocked_deleted_parent_doc_child_page_404": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/public/shares/shr_example_redacted_token_placeholder/attachments/00000000-0000-0000-0000-000000000002",
+      "shared_views": ["board", "list", "project_docs"],
+      "policy": {
+        "show_descriptions": true,
+        "show_fields": true,
+        "show_comments": true,
+        "show_attachments": true
+      }
+    },
+    "status": 404,
+    "headers": {
+      "content-type": "application/problem+json",
+      "cache-control": "no-store, max-age=0",
+      "referrer-policy": "no-referrer",
+      "x-robots-tag": "noindex, nofollow, noarchive"
+    },
+    "body": {
+      "type": "urn:kanban:problem:NOT_FOUND",
+      "title": "Not Found",
+      "status": 404,
+      "code": "NOT_FOUND"
+    },
+    "note": "Child Page ObjectRecord is active (deleted_at=null, archived_at=null), but parent Doc ObjectRecord has deleted_at or archived_at set; _has_live_attachment_source joins both Doc and Page ObjectRecord aliases and denies 404."
+  },
+  "blocked_hidden_issue_surface_or_deleted_comment_404": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/public/shares/shr_example_redacted_token_placeholder/attachments/00000000-0000-0000-0000-000000000003",
+      "policy": {
+        "show_descriptions": false,
+        "show_fields": false,
+        "show_comments": false,
+        "show_attachments": true
+      }
+    },
+    "status": 404,
+    "headers": {
+      "content-type": "application/problem+json",
+      "cache-control": "no-store, max-age=0",
+      "referrer-policy": "no-referrer",
+      "x-robots-tag": "noindex, nofollow, noarchive"
+    },
+    "body": {
+      "type": "urn:kanban:problem:NOT_FOUND",
+      "title": "Not Found",
+      "status": 404,
+      "code": "NOT_FOUND"
+    },
+    "note": "Issue-bound attachment is rejected 404 when no enabled active surface references it (all surfaces disabled, description-only with show_descriptions=false, comment-only with show_comments=false, soft-deleted comment with show_comments=true, or unreferenced orphan on active issue)."
+  }
+}
