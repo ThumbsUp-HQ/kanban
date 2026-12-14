@@ -4,8 +4,10 @@ f69ef8057e3d7e223534c82f2266e1768dd872d26574200d7787b20f045b2049  deploy/standal
 1e379326fa62500a1eac082b28065bb901ec441cb37f825b8fbf3d07c71a7b4c  kanban/tests/api/test_sec_domain_011.py
 b6f4aa634e503342454ae2b8138a6b1a093bf8bfef8d2f00464a3860bfeb15d2  kanban/tests/api/test_system_status.py
 0bd61d0eae6b113b20d2387bb5755dc9677342d2a20be360d7080732ae8dc774  tests/deploy/test_sec_infra_001.py
-d004aa20ac7ae21c4629c40b21d09f508e17a21ba8793f2bd5b42871a94431e6  docs/qa/KAN-636/unit-test-results.txt
+89f5ac805c73e9fe63d0e24d227691c8e0ccd56794ba5f39c09f8d168483d2c1  docs/qa/KAN-636/api-specialist-review.md
 41503a6adfea2b5f9a903e6f78b485678d33f9e96b2f256fb6cac4d844b81ef3  docs/qa/KAN-636/build-check.txt
 66f22724ab8b40ccce331818cb14e28873e32c5ec83b0ccfe2b09aeb69cba70e  docs/qa/KAN-636/contract-sample.json
-e0e2607b01f6680381f99835edc5bc6540943229e990ff47f991292470492c9a  docs/qa/KAN-636/message-to-reality-checker.md
 45beed1b97bf4ba26247d46609b5748cc35c390905b99cf6d3132fc381c8d79c  docs/qa/KAN-636/git-diff.patch
+e0e2607b01f6680381f99835edc5bc6540943229e990ff47f991292470492c9a  docs/qa/KAN-636/message-to-reality-checker.md
+a355556cc5b39bcb81651e2e702c1b232a566a246228032420df436a9e642bd6  docs/qa/KAN-636/ui-specialist-review.md
+d004aa20ac7ae21c4629c40b21d09f508e17a21ba8793f2bd5b42871a94431e6  docs/qa/KAN-636/unit-test-results.txt
