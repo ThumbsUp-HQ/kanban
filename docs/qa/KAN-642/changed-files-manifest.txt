@@ -1,0 +1,8 @@
+92fe2413cc128c46d30751eb4f27e4d2982942aacbac56f939460835e2e7098f  kanban/ops/compose_export.py
+2ebaef0900646927696ac96bd1a79def7dfaf8a7a4496bccf98d72350dfaed82  kanban/tests/ops/test_sec_opsio_010.py
+6fe8e93257543c3785cc089ce7b0a0d55e3854195381f1e6a60a932712668f70  docs/qa/KAN-642/unit-test-results.txt
+c63f27966fac295927cfe858109bc5c04b11e997212b75899403d0906f78fbde  docs/qa/KAN-642/build-check.txt
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-642/ui-specialist-review.md
+f7945eaa3b5843731f627da33f2133a333752f146a0154bc890a8a75a8bf6190  docs/qa/KAN-642/api-specialist-review.md
+faaa4ebde30f8911bf9cacbbda83f98b483f8e40ac05a35e263b7a49e8c8d6e6  docs/qa/KAN-642/message-to-reality-checker.md
+0d83c7570b84e835a64f18c73baf25fcd032d8baf1f4aaba8bcee7754ab48491  docs/qa/KAN-642/git-diff.patch

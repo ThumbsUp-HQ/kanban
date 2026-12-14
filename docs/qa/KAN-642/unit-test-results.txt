@@ -1,0 +1,27 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan642-31bd04e8
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 138 items
+
+kanban/tests/ops/test_sec_opsio_010.py ................................. [ 23%]
+..........                                                               [ 31%]
+kanban/tests/ops/test_sec_opsio_007.py ....................              [ 45%]
+kanban/tests/ops/test_sec_opsio_009.py ....                              [ 48%]
+kanban/tests/ops/test_sec_opsio_011.py ..............................    [ 70%]
+kanban/tests/ops/test_compose_export.py ....                             [ 73%]
+kanban/tests/ops/test_ops_coverage.py ..........................         [ 92%]
+kanban/tests/contracts/test_storage_and_url_contracts.py ...........     [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                           Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------
+kanban/ops/compose_export.py     176      0     38      0   100%
+--------------------------------------------------------------------------
+TOTAL                            176      0     38      0   100%
+============================= 138 passed in 15.87s =============================
+PYTEST_EXIT=0
