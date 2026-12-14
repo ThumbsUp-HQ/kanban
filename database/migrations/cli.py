@@ -13,12 +13,16 @@ import argparse
 import asyncio
 import json
 import sys
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.migrations.scaffold import scaffold_migration
-from database.migrations.validator import validate_migrations_full, validate_migrations_static
+from database.migrations.validator import (
+    ValidationReport,
+    validate_migrations_full,
+    validate_migrations_static,
+)
 from database.session import create_rls_engine
 
 if TYPE_CHECKING:
@@ -64,15 +68,18 @@ def _cmd_new_migration(args: argparse.Namespace) -> int:
     return 0
 
 
-async def _run_full_validation(args: argparse.Namespace) -> Any:  # noqa: ANN401
+async def _run_full_validation(args: argparse.Namespace) -> ValidationReport:
     """Run full validation connecting to PostgreSQL."""
     engine = create_rls_engine(args.db_url)
-    async with AsyncSession(engine) as session:
-        return await validate_migrations_full(
-            session,
-            alembic_ini_path=args.alembic_ini,
-            base_dir=args.base_dir,
-        )
+    try:
+        async with AsyncSession(engine) as session:
+            return await validate_migrations_full(
+                session,
+                alembic_ini_path=args.alembic_ini,
+                base_dir=args.base_dir,
+            )
+    finally:
+        await engine.dispose()
 
 
 def _cmd_check_migrations(args: argparse.Namespace) -> int:
@@ -160,8 +167,8 @@ def build_parser() -> argparse.ArgumentParser:
     check_p.add_argument(
         "--static-only",
         action="store_true",
-        default=True,
-        help="Run fast offline static checks without connecting to PostgreSQL (default: True)",
+        default=False,
+        help="Run fast offline static checks without connecting to PostgreSQL",
     )
     check_p.add_argument(
         "--db-url",

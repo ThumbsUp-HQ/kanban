@@ -10,7 +10,7 @@ from sqlalchemy.util import await_only
 
 SQL_DIR = Path(__file__).resolve().parent / "sql"
 NAME_PATTERN = re.compile(r"^p[0-9]_[0-9]{2}[a-z]?_[a-z0-9_]+\.(up|down)\.sql$")
-ROLE_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+ROLE_PATTERN = re.compile(r"^[a-z_][a-z0-9_-]{0,62}$")
 
 
 def execute_sql_file(name: str) -> None:
@@ -28,12 +28,15 @@ def execute_sql_file(name: str) -> None:
     bind: Any = op.get_bind()
     raw: Any = bind.connection.dbapi_connection.driver_connection
     set_role = os.environ.get("KANBAN_MIGRATOR_SET_ROLE")
+    quoted_role = ""
     if set_role:
-        if not ROLE_PATTERN.match(set_role):
-            msg = f"Invalid KANBAN_MIGRATOR_SET_ROLE: {set_role}"
+        if not ROLE_PATTERN.fullmatch(set_role):
+            msg = f"Invalid KANBAN_MIGRATOR_SET_ROLE: {set_role!r}"
             raise ValueError(msg)
-        await_only(raw.execute(f"SET ROLE {set_role}"))
+        escaped_role = set_role.replace('"', '""')
+        quoted_role = f'"{escaped_role}"'
+        await_only(raw.execute(f"SET ROLE {quoted_role}"))
     await_only(raw.execute(sql))
     if set_role:
         # Re-assert session role so a historical migration's RESET ROLE never leaks superuser.
-        await_only(raw.execute(f"SET ROLE {set_role}"))
+        await_only(raw.execute(f"SET ROLE {quoted_role}"))

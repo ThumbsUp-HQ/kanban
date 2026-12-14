@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+import re
 from logging.config import fileConfig
 
 from alembic import context
@@ -10,7 +11,9 @@ from sqlalchemy import pool, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-config = context.config
+MIGRATOR_ROLE_PATTERN = re.compile(r"^[a-z_][a-z0-9_-]{0,62}$")
+
+config = getattr(context, "config", None)
 
 
 class _AlembicSemanticFormatter(logging.Formatter):
@@ -28,7 +31,7 @@ class _AlembicSemanticFormatter(logging.Formatter):
         return msg
 
 
-if config.config_file_name is not None:
+if config is not None and config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
     for h in logging.getLogger().handlers:
         if isinstance(h, logging.StreamHandler):
@@ -42,6 +45,25 @@ if config.config_file_name is not None:
 target_metadata = None
 
 
+def validate_migrator_role(role: str) -> str:
+    """Validate KANBAN_MIGRATOR_SET_ROLE strictly against safe PostgreSQL role pattern."""
+    if not MIGRATOR_ROLE_PATTERN.fullmatch(role):
+        msg = (
+            f"Invalid KANBAN_MIGRATOR_SET_ROLE {role!r}: must match {MIGRATOR_ROLE_PATTERN.pattern}"
+        )
+        raise ValueError(msg)
+    return role
+
+
+def quote_pg_identifier(identifier: str, connection: Connection | None = None) -> str:
+    """Safely double-quote a validated PostgreSQL identifier."""
+    preparer = getattr(getattr(connection, "dialect", None), "identifier_preparer", None)
+    if preparer is not None:
+        return str(preparer.quote_identifier(identifier))
+    escaped = identifier.replace('"', '""')
+    return f'"{escaped}"'
+
+
 def run_migrations_offline() -> None:
     """Offline migration execution is prohibited."""
     msg = "Offline mode is disabled; execute migrations online"
@@ -52,7 +74,9 @@ def do_run_migrations(connection: Connection) -> None:
     """Execute migrations within an active database connection."""
     set_role = os.environ.get("KANBAN_MIGRATOR_SET_ROLE")
     if set_role:
-        connection.execute(text(f"SET ROLE {set_role}"))
+        validated_role = validate_migrator_role(set_role)
+        quoted_role = quote_pg_identifier(validated_role, connection)
+        connection.execute(text(f"SET ROLE {quoted_role}"))
 
     connection.execute(
         text(
@@ -83,6 +107,9 @@ async def run_async_migrations() -> None:
     if not dsn:
         msg = "KANBAN_MIGRATOR_DATABASE_URL is required"
         raise RuntimeError(msg)
+    if config is None:
+        msg = "Alembic config is not initialized"
+        raise RuntimeError(msg)
 
     section = config.get_section(config.config_ini_section) or {}
     configuration = dict(section)
@@ -106,7 +133,8 @@ def run_migrations_online() -> None:
     asyncio.run(run_async_migrations())
 
 
-if context.is_offline_mode():
-    run_migrations_offline()
-else:
-    run_migrations_online()
+if getattr(context, "_proxy", None) is not None:
+    if context.is_offline_mode():
+        run_migrations_offline()
+    else:
+        run_migrations_online()
