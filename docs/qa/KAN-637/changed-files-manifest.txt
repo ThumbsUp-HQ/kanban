@@ -1,4 +1,4 @@
-fb87c2c4a66776796f9b625475089e00adb3ee0600466c2c1302f8b10940346f  kanban/csv/issue_csv.py
+702bbd1bc09ed33823137fc6b48a2244e635643713d0b6300c47f1d53322e0d3  kanban/csv/issue_csv.py
 0938daddc29db46039b8f5641d036d6f75381aa2a2542b4b3cddd48b0db3b035  kanban/api/v1/issue_csv.py
 c004cc5a5502b200598279e3c273ad51e41fb96beaeb3505c2cff71080dc482f  kanban/tests/api/test_sec_domain_012.py
 08ff5c4facd94d58d13e78ef42670ec3c4b96dcd37f796eaa28638f090d35268  docs/qa/KAN-637/api-specialist-review.md
