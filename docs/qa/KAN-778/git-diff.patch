@@ -1,0 +1,1665 @@
+diff --git a/database/migrations/sql/p6_55_global_workload_jti_issuer_uniqueness.down.sql b/database/migrations/sql/p6_55_global_workload_jti_issuer_uniqueness.down.sql
+new file mode 100644
+index 00000000..31932132
+--- /dev/null
++++ b/database/migrations/sql/p6_55_global_workload_jti_issuer_uniqueness.down.sql
+@@ -0,0 +1,52 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++CREATE OR REPLACE FUNCTION record_workload_jti_replay(
++    p_workspace_id UUID,
++    p_policy_id UUID,
++    p_jti TEXT,
++    p_expires_at TIMESTAMPTZ
++)
++RETURNS UUID
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_id UUID;
++BEGIN
++    IF p_workspace_id IS NULL OR p_policy_id IS NULL OR p_jti IS NULL OR btrim(p_jti) = '' THEN
++        RETURN NULL;
++    END IF;
++    IF NOT EXISTS (
++        SELECT 1
++        FROM public.workload_identity_policies wp
++        WHERE wp.id = p_policy_id
++          AND wp.workspace_id = p_workspace_id
++          AND wp.is_enabled = TRUE
++    ) THEN
++        RETURN NULL;
++    END IF;
++
++    INSERT INTO public.workload_jti_replays (workspace_id, policy_id, jti, expires_at)
++    VALUES (p_workspace_id, p_policy_id, p_jti, p_expires_at)
++    ON CONFLICT (policy_id, jti) DO NOTHING
++    RETURNING id INTO v_id;
++
++    RETURN v_id;
++END;
++$$;
++
++ALTER FUNCTION record_workload_jti_replay(UUID, UUID, TEXT, TIMESTAMPTZ) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION record_workload_jti_replay(UUID, UUID, TEXT, TIMESTAMPTZ) FROM PUBLIC, app_rls_reader, kanban_relay;
++GRANT EXECUTE ON FUNCTION record_workload_jti_replay(UUID, UUID, TEXT, TIMESTAMPTZ) TO kanban_app, kanban_migrator;
++
++DROP TRIGGER IF EXISTS workload_jti_replays_populate_issuer_bi_trg ON public.workload_jti_replays;
++DROP FUNCTION IF EXISTS workload_jti_replays_populate_issuer_bi();
++
++ALTER TABLE public.workload_jti_replays
++    DROP CONSTRAINT IF EXISTS uq_workload_jti_replays_issuer_jti;
++ALTER TABLE public.workload_jti_replays
++    DROP CONSTRAINT IF EXISTS chk_workload_jti_replays_issuer_len;
++ALTER TABLE public.workload_jti_replays
++    DROP COLUMN IF EXISTS issuer;
+diff --git a/database/migrations/sql/p6_55_global_workload_jti_issuer_uniqueness.up.sql b/database/migrations/sql/p6_55_global_workload_jti_issuer_uniqueness.up.sql
+new file mode 100644
+index 00000000..46ae42b3
+--- /dev/null
++++ b/database/migrations/sql/p6_55_global_workload_jti_issuer_uniqueness.up.sql
+@@ -0,0 +1,136 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++-- KAN-778 (SEC-AUTH-018, CWE-294):
++--   Enforce server-wide global (issuer, jti) uniqueness on workload_jti_replays so an
++--   external OIDC JWT cannot be replayed across multiple WorkloadIdentityPolicy rows
++--   (same workspace or cross-workspace) sharing the same external issuer.
++
++-- 1. Add normalized issuer column to public.workload_jti_replays
++ALTER TABLE public.workload_jti_replays
++    ADD COLUMN IF NOT EXISTS issuer TEXT;
++
++-- 2. Backfill normalized issuer from parent workload_identity_policies
++UPDATE public.workload_jti_replays AS r
++SET issuer = rtrim(wp.issuer, '/')
++FROM public.workload_identity_policies AS wp
++WHERE r.policy_id = wp.id
++  AND (r.issuer IS NULL OR btrim(r.issuer) = '');
++
++-- 3. Deduplicate any pre-existing cross-policy (issuer, jti) collisions
++DELETE FROM public.workload_jti_replays AS r
++USING (
++    SELECT id,
++           ROW_NUMBER() OVER (PARTITION BY issuer, jti ORDER BY created_at ASC, id ASC) AS rn
++    FROM public.workload_jti_replays
++) AS dup
++WHERE r.id = dup.id
++  AND dup.rn > 1;
++
++-- 4. Enforce NOT NULL, non-empty bounded length, and global UNIQUE (issuer, jti)
++ALTER TABLE public.workload_jti_replays
++    ALTER COLUMN issuer SET NOT NULL;
++
++DO $$
++BEGIN
++    IF NOT EXISTS (
++        SELECT 1
++        FROM pg_constraint
++        WHERE conrelid = 'public.workload_jti_replays'::regclass
++          AND conname = 'chk_workload_jti_replays_issuer_len'
++    ) THEN
++        ALTER TABLE public.workload_jti_replays
++            ADD CONSTRAINT chk_workload_jti_replays_issuer_len
++            CHECK (char_length(btrim(issuer)) BETWEEN 1 AND 500);
++    END IF;
++
++    IF NOT EXISTS (
++        SELECT 1
++        FROM pg_constraint
++        WHERE conrelid = 'public.workload_jti_replays'::regclass
++          AND conname = 'uq_workload_jti_replays_issuer_jti'
++    ) THEN
++        ALTER TABLE public.workload_jti_replays
++            ADD CONSTRAINT uq_workload_jti_replays_issuer_jti
++            UNIQUE (issuer, jti);
++    END IF;
++END $$;
++
++-- 5. Normalize/populate issuer from policy_id on direct INSERT/UPDATE
++CREATE OR REPLACE FUNCTION workload_jti_replays_populate_issuer_bi()
++RETURNS TRIGGER
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_issuer TEXT;
++BEGIN
++    SELECT rtrim(wp.issuer, '/')
++      INTO v_issuer
++      FROM public.workload_identity_policies wp
++     WHERE wp.id = NEW.policy_id;
++
++    IF FOUND AND v_issuer IS NOT NULL AND btrim(v_issuer) <> '' THEN
++        NEW.issuer := v_issuer;
++    ELSIF NEW.issuer IS NOT NULL THEN
++        NEW.issuer := rtrim(NEW.issuer, '/');
++    END IF;
++
++    RETURN NEW;
++END;
++$$;
++
++ALTER FUNCTION workload_jti_replays_populate_issuer_bi() OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION workload_jti_replays_populate_issuer_bi() FROM PUBLIC, app_rls_reader, kanban_relay;
++
++DROP TRIGGER IF EXISTS workload_jti_replays_populate_issuer_bi_trg ON public.workload_jti_replays;
++CREATE TRIGGER workload_jti_replays_populate_issuer_bi_trg
++    BEFORE INSERT OR UPDATE ON public.workload_jti_replays
++    FOR EACH ROW
++    EXECUTE FUNCTION workload_jti_replays_populate_issuer_bi();
++
++-- 6. Update SECURITY DEFINER record_workload_jti_replay RPC (preserving 4-arg signature)
++--    to resolve normalized issuer from workload_identity_policies and enforce global (issuer, jti) uniqueness.
++CREATE OR REPLACE FUNCTION record_workload_jti_replay(
++    p_workspace_id UUID,
++    p_policy_id UUID,
++    p_jti TEXT,
++    p_expires_at TIMESTAMPTZ
++)
++RETURNS UUID
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_id UUID;
++    v_issuer TEXT;
++BEGIN
++    IF p_workspace_id IS NULL OR p_policy_id IS NULL OR p_jti IS NULL OR btrim(p_jti) = '' THEN
++        RETURN NULL;
++    END IF;
++
++    SELECT rtrim(wp.issuer, '/')
++      INTO v_issuer
++      FROM public.workload_identity_policies wp
++     WHERE wp.id = p_policy_id
++       AND wp.workspace_id = p_workspace_id
++       AND wp.is_enabled = TRUE;
++
++    IF NOT FOUND OR v_issuer IS NULL OR btrim(v_issuer) = '' THEN
++        RETURN NULL;
++    END IF;
++
++    INSERT INTO public.workload_jti_replays (workspace_id, policy_id, issuer, jti, expires_at)
++    VALUES (p_workspace_id, p_policy_id, v_issuer, p_jti, p_expires_at)
++    ON CONFLICT DO NOTHING
++    RETURNING id INTO v_id;
++
++    RETURN v_id;
++END;
++$$;
++
++ALTER FUNCTION record_workload_jti_replay(UUID, UUID, TEXT, TIMESTAMPTZ) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION record_workload_jti_replay(UUID, UUID, TEXT, TIMESTAMPTZ) FROM PUBLIC, app_rls_reader, kanban_relay;
++GRANT EXECUTE ON FUNCTION record_workload_jti_replay(UUID, UUID, TEXT, TIMESTAMPTZ) TO kanban_app, kanban_migrator;
+diff --git a/database/migrations/versions/p6_55_global_workload_jti_issuer_uniqueness.py b/database/migrations/versions/p6_55_global_workload_jti_issuer_uniqueness.py
+new file mode 100644
+index 00000000..d0a992e9
+--- /dev/null
++++ b/database/migrations/versions/p6_55_global_workload_jti_issuer_uniqueness.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Enforce global (issuer, jti) uniqueness on workload_jti_replays (KAN-778, SEC-AUTH-018).
++
++Revision ID: p6_55_global_workload_jti_issuer_uniqueness
++Revises: p6_54_harden_activity_ledger_chain_integrity
++Create Date: 2026-12-14 00:48:39.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_55_global_workload_jti_issuer_uniqueness"
++down_revision: str | None = "p6_54_harden_activity_ledger_chain_integrity"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_55_global_workload_jti_issuer_uniqueness migration."""
++    execute_sql_file("p6_55_global_workload_jti_issuer_uniqueness.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_55_global_workload_jti_issuer_uniqueness migration."""
++    execute_sql_file("p6_55_global_workload_jti_issuer_uniqueness.down.sql")
+diff --git a/database/models/workload_identity.py b/database/models/workload_identity.py
+index 4888e002..d1be1e51 100644
+--- a/database/models/workload_identity.py
++++ b/database/models/workload_identity.py
+@@ -140,6 +140,7 @@ class WorkloadJtiReplay(Base):
+     __tablename__ = "workload_jti_replays"
+     __table_args__ = (
+         UniqueConstraint("policy_id", "jti", name="uq_workload_jti_replays_policy_jti"),
++        UniqueConstraint("issuer", "jti", name="uq_workload_jti_replays_issuer_jti"),
+     )
+ 
+     id: Mapped[uuid.UUID] = mapped_column(
+@@ -158,6 +159,10 @@ class WorkloadJtiReplay(Base):
+         ForeignKey("workload_identity_policies.id", ondelete="CASCADE"),
+         nullable=False,
+     )
++    issuer: Mapped[str] = mapped_column(
++        String(500),
++        nullable=False,
++    )
+     jti: Mapped[str] = mapped_column(
+         String(500),
+         nullable=False,
+diff --git a/database/tests/migrations/test_p6_55_global_workload_jti_issuer_uniqueness_migration.py b/database/tests/migrations/test_p6_55_global_workload_jti_issuer_uniqueness_migration.py
+new file mode 100644
+index 00000000..8c8bf8b7
+--- /dev/null
++++ b/database/tests/migrations/test_p6_55_global_workload_jti_issuer_uniqueness_migration.py
+@@ -0,0 +1,63 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle test for p6_55_global_workload_jti_issuer_uniqueness."""
++
++from __future__ import annotations
++
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_55_global_workload_jti_issuer_uniqueness_migration_lifecycle() -> None:
++    """Verify p6_55 upgrade adds issuer + UNIQUE(issuer, jti) and reverts cleanly."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_55_global_workload_jti_issuer_uniqueness")
++        assert prev_rev == "p6_54_harden_activity_ledger_chain_integrity"
++
++        async def _assert_upgraded() -> None:
++            col_nullable = await harness.fetchval(
++                "SELECT is_nullable FROM information_schema.columns "
++                "WHERE table_schema = 'public' AND table_name = 'workload_jti_replays' "
++                "  AND column_name = 'issuer'"
++            )
++            assert col_nullable == "NO"
++
++            uq_cnt = await harness.fetchval(
++                "SELECT count(*) FROM pg_constraint "
++                "WHERE conrelid = 'public.workload_jti_replays'::regclass "
++                "  AND conname = 'uq_workload_jti_replays_issuer_jti'"
++            )
++            assert uq_cnt == 1
++
++            trg_cnt = await harness.fetchval(
++                "SELECT count(*) FROM pg_trigger "
++                "WHERE tgrelid = 'public.workload_jti_replays'::regclass "
++                "  AND tgname = 'workload_jti_replays_populate_issuer_bi_trg'"
++            )
++            assert trg_cnt == 1
++
++        # 1. Upgrade to p6_55_global_workload_jti_issuer_uniqueness
++        await harness.upgrade("p6_55_global_workload_jti_issuer_uniqueness")
++        await _assert_upgraded()
++
++        # 2. Downgrade to previous revision
++        await harness.downgrade(prev_rev)
++        col_cnt_down = await harness.fetchval(
++            "SELECT count(*) FROM information_schema.columns "
++            "WHERE table_schema = 'public' AND table_name = 'workload_jti_replays' "
++            "  AND column_name = 'issuer'"
++        )
++        assert col_cnt_down == 0
++
++        uq_cnt_down = await harness.fetchval(
++            "SELECT count(*) FROM pg_constraint "
++            "WHERE conrelid = 'public.workload_jti_replays'::regclass "
++            "  AND conname = 'uq_workload_jti_replays_issuer_jti'"
++        )
++        assert uq_cnt_down == 0
++
++        # 3. Upgrade back to head
++        await harness.upgrade("p6_55_global_workload_jti_issuer_uniqueness")
++        await _assert_upgraded()
+diff --git a/kanban/auth/oidc/workload.py b/kanban/auth/oidc/workload.py
+index 2f96b22c..06e1d6a7 100644
+--- a/kanban/auth/oidc/workload.py
++++ b/kanban/auth/oidc/workload.py
+@@ -245,10 +245,11 @@ async def validate_workload_jwt(  # noqa: C901, PLR0912, PLR0913, PLR0915
+             .values(
+                 workspace_id=policy.workspace_id,
+                 policy_id=policy.id,
++                issuer=configured_iss,
+                 jti=token_jti,
+                 expires_at=datetime.fromtimestamp(float(token_exp), tz=UTC),
+             )
+-            .on_conflict_do_nothing(index_elements=["policy_id", "jti"])
++            .on_conflict_do_nothing()
+             .returning(WorkloadJtiReplay.id)
+         )
+         res_replay = (await session.execute(stmt_replay)).scalar_one_or_none()
+diff --git a/kanban/oauth/jwt.py b/kanban/oauth/jwt.py
+index 3892d18c..332ed8c6 100644
+--- a/kanban/oauth/jwt.py
++++ b/kanban/oauth/jwt.py
+@@ -7,6 +7,7 @@ from __future__ import annotations
+ import time
+ import uuid
+ from typing import TYPE_CHECKING, Any, Final
++from urllib.parse import urlsplit
+ 
+ from cryptography.hazmat.primitives import serialization
+ from cryptography.hazmat.primitives.asymmetric import ec
+@@ -21,6 +22,7 @@ if TYPE_CHECKING:
+ 
+ ACCESS_TOKEN_TTL_SECONDS: Final[int] = 900
+ P256_ORDER: Final[int] = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
++_ALLOWED_MCP_SURFACES: Final[frozenset[str]] = frozenset({"agent", "docs", "admin"})
+ 
+ 
+ class OAuthTokenError(Exception):
+@@ -105,15 +107,70 @@ def mint_access_token(  # noqa: PLR0913, PLR0917
+     return jwt.encode(header, claims, key)
+ 
+ 
+-def _validate_issuer_and_audience(
++def _is_canonical_mcp_rel_path(rel_path: str) -> bool:
++    """Return True if rel_path is a canonical /mcp resource path."""
++    if rel_path == "/mcp":
++        return True
++    if not rel_path.startswith("/mcp/"):
++        return False
++
++    segments = [s for s in rel_path[len("/mcp") :].strip("/").split("/") if s]
++    if segments and segments[0] in _ALLOWED_MCP_SURFACES:
++        segments = segments[1:]
++    if not segments:
++        return True
++    if len(segments) == 2 and segments[0] == "w":  # noqa: PLR2004
++        return True
++    return len(segments) == 4 and segments[0] == "w" and segments[2] == "p"  # noqa: PLR2004
++
++
++def _is_canonical_audience(aud: str, expected_issuer: str) -> bool:
++    """Return True if aud matches a canonical server surface or API URL under expected_issuer."""
++    clean_aud = aud.strip().rstrip("/")
++    clean_iss = expected_issuer.strip().rstrip("/")
++    if not clean_aud or not clean_iss:
++        return False
++
++    parsed_aud = urlsplit(clean_aud)
++    parsed_iss = urlsplit(clean_iss)
++    same_origin = (
++        bool(parsed_aud.scheme)
++        and bool(parsed_aud.netloc)
++        and parsed_aud.scheme.lower() == parsed_iss.scheme.lower()
++        and parsed_aud.netloc.lower() == parsed_iss.netloc.lower()
++        and parsed_aud.username is None
++        and parsed_aud.password is None
++        and not parsed_aud.query
++        and not parsed_aud.fragment
++    )
++    if not same_origin:
++        return False
++
++    iss_base_path = parsed_iss.path.rstrip("/")
++    aud_path = parsed_aud.path.rstrip("/")
++    if iss_base_path:
++        if aud_path == iss_base_path:
++            rel_path = ""
++        elif aud_path.startswith(f"{iss_base_path}/"):
++            rel_path = aud_path[len(iss_base_path) :]
++        else:
++            return False
++    else:
++        rel_path = aud_path
++
++    return rel_path in ("", "/api") or _is_canonical_mcp_rel_path(rel_path)
++
++
++def _validate_issuer_and_audience(  # noqa: C901, PLR0912, PLR0913
+     claims: dict[str, Any],
+     *,
+     expected_surface_url: str | None,
+     expected_issuer: str | None,
+     require_issuer: bool,
+     require_audience: bool,
++    expected_audiences: Sequence[str] | None = None,
+ ) -> None:
+-    """Validate optional/required issuer and surface audience URL claims."""
++    """Validate optional/required issuer and surface/canonical audience URL claims."""
+     if require_issuer and (expected_issuer is None or not expected_issuer.strip()):
+         msg = "Expected issuer is required for token verification"
+         raise OAuthTokenError(msg, code="invalid_token")
+@@ -143,6 +200,17 @@ def _validate_issuer_and_audience(
+         if not isinstance(aud, str) or aud.strip().rstrip("/") != clean_expected_aud:
+             msg = f"Audience mismatch: expected {expected_surface_url}, got {aud}"
+             raise OAuthTokenError(msg, code="SURFACE_KEY_MISMATCH")
++    elif expected_audiences is not None:
++        allowed = {a.strip().rstrip("/") for a in expected_audiences if a.strip()}
++        aud = claims.get("aud")
++        if not allowed or not isinstance(aud, str) or aud.strip().rstrip("/") not in allowed:
++            msg = f"Audience {aud!r} not in expected server audiences"
++            raise OAuthTokenError(msg, code="SURFACE_KEY_MISMATCH")
++    elif require_audience and expected_issuer is not None:
++        aud = claims.get("aud")
++        if not isinstance(aud, str) or not _is_canonical_audience(aud, expected_issuer):
++            msg = f"Audience {aud!r} is not a canonical surface/API audience for {expected_issuer}"
++            raise OAuthTokenError(msg, code="SURFACE_KEY_MISMATCH")
+ 
+ 
+ def verify_access_token(  # noqa: PLR0913
+@@ -153,6 +221,7 @@ def verify_access_token(  # noqa: PLR0913
+     *,
+     require_issuer: bool = False,
+     require_audience: bool = False,
++    expected_audiences: Sequence[str] | None = None,
+ ) -> dict[str, Any]:
+     """Verify an ES256 JWT access token and return validated claims dict."""
+     current_time = time.time() if now is None else now
+@@ -186,5 +255,6 @@ def verify_access_token(  # noqa: PLR0913
+         expected_issuer=expected_issuer,
+         require_issuer=require_issuer,
+         require_audience=require_audience,
++        expected_audiences=expected_audiences,
+     )
+     return claims
+diff --git a/kanban/security/mcp_keys.py b/kanban/security/mcp_keys.py
+index a94329a3..d6ced730 100644
+--- a/kanban/security/mcp_keys.py
++++ b/kanban/security/mcp_keys.py
+@@ -842,6 +842,7 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+         from urllib.parse import urlsplit  # noqa: PLC0415
+ 
+         from kanban.oauth.jwt import OAuthTokenError, verify_access_token  # noqa: PLC0415
++        from kanban.oauth.server import resolve_public_base_url  # noqa: PLC0415
+ 
+         eff_issuer = expected_issuer
+         if eff_issuer is None:
+@@ -850,17 +851,21 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+                 "KANBAN_PUBLIC_ORIGIN",
+                 "KB_PUBLIC_BASE_URL",
+                 "KANBAN_PUBLIC_BASE_URL",
++                "PUBLIC_BASE_URL",
+             ):
+                 env_val = os.environ.get(env_key, "").strip()
+                 if env_val:
+                     eff_issuer = env_val.rstrip("/")
+                     break
++        if eff_issuer is None:
++            eff_issuer = resolve_public_base_url()
+ 
+         try:
+             claims = verify_access_token(
+                 token,
+                 expected_surface_url=expected_surface_url,
+                 expected_issuer=eff_issuer,
++                require_issuer=True,
+                 require_audience=True,
+             )
+         except OAuthTokenError as exc:
+@@ -883,28 +888,32 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+         if surface is not None and (token_surface != surface or aud_surface != surface):
+             return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
+ 
+-        if eff_issuer is not None:
+-            parsed_aud = urlsplit(token_aud)
+-            parsed_iss = urlsplit(eff_issuer.rstrip("/"))
+-            if (
+-                not parsed_aud.scheme
+-                or not parsed_aud.netloc
+-                or parsed_aud.scheme.lower() != parsed_iss.scheme.lower()
+-                or parsed_aud.netloc.lower() != parsed_iss.netloc.lower()
+-            ):
++        if surface is None and aud_surface is not None and token_surface != aud_surface:
++            return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
++
++        clean_eff_iss = eff_issuer.strip().rstrip("/")
++        parsed_aud = urlsplit(token_aud)
++        parsed_iss = urlsplit(clean_eff_iss)
++        if (
++            not parsed_aud.scheme
++            or not parsed_aud.netloc
++            or parsed_aud.scheme.lower() != parsed_iss.scheme.lower()
++            or parsed_aud.netloc.lower() != parsed_iss.netloc.lower()
++        ):
++            return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
++        if claims.get("token_kind") == "workload":
++            target_wl_surface = surface if surface is not None else token_surface
++            if target_wl_surface not in ("agent", "docs"):
++                return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
++            expected_wl_aud = f"{clean_eff_iss}/mcp/{target_wl_surface}"
++            if token_aud != expected_wl_aud:
+                 return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
+-            if claims.get("token_kind") == "workload" and surface is not None:
+-                expected_wl_aud = f"{eff_issuer.rstrip('/')}/mcp/{surface}"
+-                if token_aud != expected_wl_aud:
+-                    return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
+ 
+         jti_ok, jti_uuid = _parse_optional_uuid_claim(claims.get("jti"))
+         if not jti_ok:
+             return McpIntrospectionResult(active=False)
+ 
+         if claims.get("token_kind") == "workload":
+-            if token_surface not in ("agent", "docs"):
+-                return McpIntrospectionResult(active=False, reason="SURFACE_KEY_MISMATCH")
+             if jti_uuid is None:
+                 return McpIntrospectionResult(active=False)
+ 
+diff --git a/kanban/tests/achievements/test_token_attribution.py b/kanban/tests/achievements/test_token_attribution.py
+index c52c7836..a241d885 100644
+--- a/kanban/tests/achievements/test_token_attribution.py
++++ b/kanban/tests/achievements/test_token_attribution.py
+@@ -50,6 +50,7 @@ def setup_test_key_material(monkeypatch: pytest.MonkeyPatch) -> None:
+     monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
+     monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
+     monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
++    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "https://kanban.local")
+ 
+ 
+ def test_principal_context_actor_channel_resolution() -> None:
+diff --git a/kanban/tests/api/test_sec_auth_002.py b/kanban/tests/api/test_sec_auth_002.py
+index 164ed5a9..62bacddd 100644
+--- a/kanban/tests/api/test_sec_auth_002.py
++++ b/kanban/tests/api/test_sec_auth_002.py
+@@ -83,6 +83,7 @@ def _setup_env_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+     monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
+     monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
+     monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
++    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "https://test.local")
+ 
+ 
+ async def _enroll_totp(session: AsyncSession, user_id: uuid.UUID) -> None:
+diff --git a/kanban/tests/api/test_sec_auth_004.py b/kanban/tests/api/test_sec_auth_004.py
+index d9d0fe8a..517f334c 100644
+--- a/kanban/tests/api/test_sec_auth_004.py
++++ b/kanban/tests/api/test_sec_auth_004.py
+@@ -80,6 +80,8 @@ def _setup_env_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+     monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
+     monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
+     monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
++    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "standalone")
++    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "http://test")
+ 
+ 
+ async def _get_workspace_slug(session: AsyncSession, workspace_id: uuid.UUID) -> str:
+diff --git a/kanban/tests/api/test_sec_auth_010.py b/kanban/tests/api/test_sec_auth_010.py
+index fd7b6086..d4b0c714 100644
+--- a/kanban/tests/api/test_sec_auth_010.py
++++ b/kanban/tests/api/test_sec_auth_010.py
+@@ -87,6 +87,8 @@ def _setup_env_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+     monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
+     monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
+     monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
++    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "standalone")
++    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "http://test")
+ 
+ 
+ async def _get_ws_slug(session: AsyncSession, workspace_id: uuid.UUID) -> str:
+diff --git a/kanban/tests/api/test_sec_auth_012.py b/kanban/tests/api/test_sec_auth_012.py
+index ba071a95..1bd883aa 100644
+--- a/kanban/tests/api/test_sec_auth_012.py
++++ b/kanban/tests/api/test_sec_auth_012.py
+@@ -90,6 +90,8 @@ def _setup_env_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+     monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
+     monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
+     monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
++    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "standalone")
++    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "http://test")
+ 
+ 
+ async def _get_ws_slug(session: AsyncSession, workspace_id: uuid.UUID) -> str:
+diff --git a/kanban/tests/api/test_sec_auth_013.py b/kanban/tests/api/test_sec_auth_013.py
+index cc5cc322..588dbb9b 100644
+--- a/kanban/tests/api/test_sec_auth_013.py
++++ b/kanban/tests/api/test_sec_auth_013.py
+@@ -89,6 +89,8 @@ def _setup_env_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+     monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
+     monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
+     monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
++    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "standalone")
++    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "http://test")
+ 
+ 
+ async def _bind_admin_and_mint_key(
+diff --git a/kanban/tests/api/test_sec_auth_018.py b/kanban/tests/api/test_sec_auth_018.py
+new file mode 100644
+index 00000000..7d505cd1
+--- /dev/null
++++ b/kanban/tests/api/test_sec_auth_018.py
+@@ -0,0 +1,984 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security and non-regression tests for KAN-778 (SEC-AUTH-018, CWE-294).
++
++Covers:
++1. Authorized Happy-Path Non-Regression (Positive):
++   - Valid single-use workload OIDC token exchange (POST /oauth/token) succeeds.
++   - Valid minted OAuth access token and workload JWT introspection succeed across
++     surface='agent'|'docs'|'admin' and REST surface=None (SessionCookieResolver).
++2. Exploit / Bypass Closure (SEC-AUTH-018 Negative Security Invariants):
++   - Cross-policy workload JTI replay (same-workspace and cross-workspace, including
++     trailing-slash issuer normalization) fails closed with 401 WORKLOAD_TOKEN_REPLAYED.
++   - Mismatched issuer or non-canonical audience in introspect_subject_token(..., surface=None)
++     and REST Authorization: Bearer requests fails closed (active=False / 401).
++3. Environment & Mode Compatibility Parity:
++   - Standalone localhost (http://localhost:8000) vs production KB_PUBLIC_ORIGIN /
++     KANBAN_PUBLIC_ORIGIN / KB_PUBLIC_BASE_URL / KANBAN_PUBLIC_BASE_URL / PUBLIC_BASE_URL.
++4. Resource, Concurrency & Boundary Limits:
++   - Concurrent cross-policy replay race via asyncio.gather yields strictly 1 success.
++   - kanban_app FORCE ROW LEVEL SECURITY preserves global (issuer, jti) uniqueness.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import base64
++import time
++import uuid
++from datetime import UTC, datetime, timedelta
++from typing import TYPE_CHECKING, Any
++from unittest.mock import AsyncMock, MagicMock, patch
++
++import httpx
++import pytest
++from joserfc import jwt as joserfc_jwt
++from joserfc.jwk import KeySet
++from sqlalchemy import text
++
++import kanban.auth.oidc.workload as workload_module
++from database.models.workload_identity import WorkloadIdentityPolicy
++from kanban.auth.oidc.discovery import JwksCache
++from kanban.auth.oidc.workload import validate_workload_jwt
++from kanban.auth.sessions.resolver import SessionCookieResolver
++from kanban.auth.sessions.service import SessionService
++from kanban.oauth.jwt import (
++    OAuthTokenError,
++    _get_signing_eckey,
++    _is_canonical_audience,
++    get_jwks,
++    mint_access_token,
++    verify_access_token,
++)
++from kanban.oauth.server import OAuth2Error
++from kanban.security.mcp_keys import introspect_subject_token
++from kanban.tests.fixtures.fake_idp import FakeIdP
++from kanban.tests.security.helpers import (
++    add_role_binding,
++    create_user,
++    create_workspace,
++    rebuild_era,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable, Iterator
++
++    from fastapi import FastAPI
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++_PUBLIC_ORIGIN_ENV_KEYS: tuple[str, ...] = (
++    "KB_PUBLIC_ORIGIN",
++    "KANBAN_PUBLIC_ORIGIN",
++    "KB_PUBLIC_BASE_URL",
++    "KANBAN_PUBLIC_BASE_URL",
++    "PUBLIC_BASE_URL",
++)
++
++
++def _b64(raw: bytes) -> str:
++    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
++
++
++def _get_app(api_env: ApiEnv) -> FastAPI:
++    return api_env.client._transport.app  # type: ignore[attr-defined,no-any-return]  # noqa: SLF001
++
++
++@pytest.fixture(autouse=True)
++def _setup_env(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Configure deterministic test key material and clear public origin env vars."""
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.setenv("KANBAN_MASTER_KEK", _b64(b"k" * 32))
++    monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
++    monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-018")
++    for key in _PUBLIC_ORIGIN_ENV_KEYS:
++        monkeypatch.delenv(key, raising=False)
++
++
++@pytest.fixture
++def fake_idp() -> FakeIdP:
++    """Provide an in-memory RS256 OIDC IdP."""
++    return FakeIdP(
++        issuer="https://token.actions.githubusercontent.com",
++        client_id="https://kanban.example.com",
++    )
++
++
++@pytest.fixture
++def idp_client(fake_idp: FakeIdP) -> Iterator[httpx.AsyncClient]:
++    """Provide AsyncClient routed to FakeIdP."""
++    client = httpx.AsyncClient(transport=fake_idp.as_transport(), base_url=fake_idp.issuer)
++    workload_module._test_workload_client = client  # noqa: SLF001
++    yield client
++    workload_module._test_workload_client = None  # noqa: SLF001
++
++
++def _install_real_resolver(api_env: ApiEnv) -> None:
++    app = _get_app(api_env)
++    sess_svc = getattr(app.state, "session_service", None)
++    if not isinstance(sess_svc, SessionService):
++        sess_svc = SessionService(b"s" * 32)
++        app.state.session_service = sess_svc
++    real_resolver = SessionCookieResolver(sess_svc, app.state.session_factory)
++    api_env.resolver.resolve = real_resolver.resolve  # type: ignore[method-assign]
++    api_env.resolver.principal = None
++
++
++def _sign_server_jwt(claims: dict[str, Any]) -> str:
++    eckey, kid = _get_signing_eckey()
++    return str(joserfc_jwt.encode({"alg": "ES256", "typ": "JWT", "kid": kid}, claims, eckey))
++
++
++async def _seed_oauth_grant(
++    session: AsyncSession,
++    *,
++    workspace_id: uuid.UUID,
++    principal_id: uuid.UUID,
++    surface: str = "agent",
++    scope_tier: str = "workspace",
++) -> tuple[str, uuid.UUID]:
++    client_uuid = uuid.uuid4()
++    client_id_str = f"cli-018-{client_uuid.hex[:8]}"
++    grant_uuid = uuid.uuid4()
++    await session.execute(
++        text(
++            "INSERT INTO oauth_clients "
++            "(id, workspace_id, client_id, client_name, client_type, "
++            " redirect_uris, pkce_enforce, status) "
++            "VALUES (:id, :ws, :cid, 'SEC018 Client', 'public', "
++            " ARRAY['http://127.0.0.1/cb'], true, 'active')"
++        ),
++        {"id": client_uuid, "ws": workspace_id, "cid": client_id_str},
++    )
++    await session.execute(
++        text(
++            "INSERT INTO oauth_grants "
++            "(id, workspace_id, client_id, principal_id, surface, scopes, scope_tier) "
++            "VALUES (:gid, :ws, :cid, :pid, :surf, ARRAY[:scope], :tier)"
++        ),
++        {
++            "gid": grant_uuid,
++            "ws": workspace_id,
++            "cid": client_uuid,
++            "pid": principal_id,
++            "surf": surface,
++            "scope": f"{surface}:read",
++            "tier": scope_tier,
++        },
++    )
++    await session.commit()
++    return client_id_str, grant_uuid
++
++
++async def _seed_workload_policy(  # noqa: PLR0913
++    session: AsyncSession,
++    *,
++    workspace_id: uuid.UUID,
++    creator_id: uuid.UUID,
++    name: str,
++    issuer: str = "https://token.actions.githubusercontent.com",
++    client_id: str = "https://kanban.example.com",
++) -> WorkloadIdentityPolicy:
++    await session.execute(
++        text(
++            "SELECT set_config('app.principal_id', :pid, true), "
++            "set_config('app.workspace_id', :ws, true), "
++            "set_config('app.aal_level', '2', true)"
++        ),
++        {"pid": str(creator_id), "ws": str(workspace_id)},
++    )
++    pol = WorkloadIdentityPolicy(
++        id=uuid.uuid4(),
++        workspace_id=workspace_id,
++        name=name,
++        issuer=issuer,
++        client_id=client_id,
++        subject_pattern="repo:org/*",
++        required_claims_json={},
++        surface="agent",
++        scopes=["agent:read"],
++        capability_mask=15,
++        max_ttl_seconds=900,
++        is_enabled=True,
++        created_by_id=creator_id,
++    )
++    session.add(pol)
++    await session.commit()
++    return pol
++
++
++# ---------------------------------------------------------------------------
++# Category 1: Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_018_happy_path_non_regression(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    fake_idp: FakeIdP,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Valid workload exchange and canonical OAuth JWTs (surface=agent|docs|admin|None) succeed."""
++    origin = "http://localhost:8000"
++    admin = await make_user("s18_happy", workspace_role="WORKSPACE_ADMIN")
++    ws_slug = str(
++        (
++            await api_env.seed.execute(
++                text("SELECT resolve_workspace_slug(:ws_id)"),
++                {"ws_id": admin.workspace_id},
++            )
++        ).scalar_one()
++    )
++
++    # 1. Workload OIDC token exchange succeeds once and returns Bearer JWT
++    pol = await _seed_workload_policy(
++        api_env.seed,
++        workspace_id=admin.workspace_id,
++        creator_id=admin.id,
++        name="SEC018 Happy Policy",
++    )
++    now = int(time.time())
++    id_token = fake_idp.create_id_token(
++        subject="repo:org/app:ref:main",
++        issuer="https://token.actions.githubusercontent.com",
++        audience="https://kanban.example.com",
++        iat=now,
++        exp=now + 300,
++        custom_claims={"jti": f"happy-jti-{uuid.uuid4()}"},
++    )
++    mock_doc = AsyncMock()
++    mock_doc.jwks_uri = "https://token.actions.githubusercontent.com/.well-known/jwks.json"
++    keyset = KeySet.import_key_set({"keys": [fake_idp.jwk_public_dict]})
++
++    monkeypatch.setenv("KB_PUBLIC_ORIGIN", origin)
++    with (
++        patch("kanban.auth.oidc.workload.fetch_discovery", return_value=mock_doc),
++        patch.object(JwksCache, "get_keyset", return_value=keyset),
++    ):
++        ex_resp = await api_env.client.post(
++            "/oauth/token",
++            data={
++                "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
++                "subject_token": id_token,
++                "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
++                "policy_id": str(pol.id),
++            },
++        )
++    assert ex_resp.status_code == 200, ex_resp.text
++    ex_json = ex_resp.json()
++    assert ex_json["token_type"] == "Bearer"
++    assert ex_json["issued_token_type"] == "urn:ietf:params:oauth:token-type:access_token"
++    assert "refresh_token" not in ex_json
++
++    wl_tok = ex_json["access_token"]
++    wl_claims = verify_access_token(
++        wl_tok, expected_issuer=origin, require_issuer=True, require_audience=True
++    )
++    assert wl_claims["iss"] == origin
++    assert wl_claims["aud"] == f"{origin}/mcp/agent"
++
++    # Workload JWT introspects cleanly for both surface="agent" and surface=None
++    for surf in ("agent", None):
++        wl_intro = await introspect_subject_token(api_env.seed, wl_tok, surface=surf)
++        assert wl_intro.active is True
++        assert wl_intro.token_kind == "workload"
++        assert wl_intro.surface == "agent"
++
++    # 2. Minted OAuth JWTs across all canonical surfaces & audiences pass surface=None/explicit
++    for surf in ("agent", "docs", "admin"):
++        cid, gid = await _seed_oauth_grant(
++            api_env.seed,
++            workspace_id=admin.workspace_id,
++            principal_id=admin.id,
++            surface=surf,
++            scope_tier="workspace",
++        )
++        tok = mint_access_token(
++            issuer=origin,
++            subject=admin.id,
++            audience=f"{origin}/mcp/{surf}/w/{ws_slug}",
++            surface=surf,
++            scopes=[f"{surf}:read"],
++            client_id=cid,
++            grant_id=gid,
++            workspace_id=admin.workspace_id,
++            scope_tier="workspace",
++        )
++        res_explicit = await introspect_subject_token(
++            api_env.seed,
++            tok,
++            surface=surf,
++            expected_surface_url=f"{origin}/mcp/{surf}/w/{ws_slug}",
++        )
++        assert res_explicit.active is True
++        assert res_explicit.surface == surf
++
++        res_rest = await introspect_subject_token(api_env.seed, tok, surface=None)
++        assert res_rest.active is True
++        assert res_rest.token_kind == "oauth"
++
++    # Canonical {origin}/api, {origin}, and {origin}/mcp audiences succeed with surface=None
++    cid_api, gid_api = await _seed_oauth_grant(
++        api_env.seed,
++        workspace_id=admin.workspace_id,
++        principal_id=admin.id,
++        surface="agent",
++        scope_tier="workspace",
++    )
++    for aud_url in (f"{origin}/api", origin, f"{origin}/mcp", f"{origin}/mcp/w/{ws_slug}"):
++        api_tok = mint_access_token(
++            issuer=origin,
++            subject=admin.id,
++            audience=aud_url,
++            surface="agent",
++            scopes=["agent:read"],
++            client_id=cid_api,
++            grant_id=gid_api,
++            workspace_id=admin.workspace_id,
++            scope_tier="workspace",
++        )
++        res_api = await introspect_subject_token(api_env.seed, api_tok, surface=None)
++        assert res_api.active is True, f"Expected active for canonical audience {aud_url}"
++
++    # End-to-end REST API bearer introspection via SessionCookieResolver succeeds
++    _install_real_resolver(api_env)
++    rest_tok = mint_access_token(
++        issuer=origin,
++        subject=admin.id,
++        audience=f"{origin}/mcp/agent",
++        surface="agent",
++        scopes=["agent:read"],
++        client_id=cid_api,
++        grant_id=gid_api,
++        workspace_id=admin.workspace_id,
++        scope_tier="workspace",
++    )
++    r_rest = await api_env.client.get(
++        "/api/v1/workspaces",
++        headers={"Authorization": f"Bearer {rest_tok}"},
++    )
++    assert r_rest.status_code == 200, r_rest.text
++
++
++# ---------------------------------------------------------------------------
++# Category 2: Exploit / Bypass Closure (SEC-AUTH-018 Negative Security Invariant)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_018_cross_policy_workload_jti_replay_same_and_cross_workspace(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    fake_idp: FakeIdP,
++) -> None:
++    """Replaying external (issuer, jti) across policies (same/cross workspace) fails closed 401."""
++    admin_a = await make_user("s18_replay_a", workspace_role="WORKSPACE_ADMIN")
++    ws_b = await create_workspace(api_env.seed, name="SEC018 Tenant B")
++    admin_b = await create_user(api_env.seed, ws_b, handle="@s18_replay_b", display_name="Admin B")
++    await add_role_binding(
++        api_env.seed, ws_b, admin_b, role="WORKSPACE_ADMIN", scope_type="workspace"
++    )
++    await rebuild_era(api_env.seed, ws_b)
++    await api_env.seed.commit()
++
++    # Two policies in SAME workspace (Policy B has trailing slash on issuer) + one in Workspace B
++    pol_a1 = await _seed_workload_policy(
++        api_env.seed,
++        workspace_id=admin_a.workspace_id,
++        creator_id=admin_a.id,
++        name="Same-WS Policy A",
++        issuer="https://token.actions.githubusercontent.com",
++        client_id="https://kanban.example.com",
++    )
++    pol_a2 = await _seed_workload_policy(
++        api_env.seed,
++        workspace_id=admin_a.workspace_id,
++        creator_id=admin_a.id,
++        name="Same-WS Policy B",
++        issuer="https://token.actions.githubusercontent.com/",
++        client_id="https://kanban.example.com",
++    )
++    pol_b1 = await _seed_workload_policy(
++        api_env.seed,
++        workspace_id=ws_b,
++        creator_id=admin_b,
++        name="Cross-WS Policy B",
++        issuer="https://token.actions.githubusercontent.com",
++        client_id="https://kanban.example.com",
++    )
++
++    mock_doc = AsyncMock()
++    mock_doc.jwks_uri = "https://token.actions.githubusercontent.com/.well-known/jwks.json"
++    keyset = KeySet.import_key_set({"keys": [fake_idp.jwk_public_dict]})
++    now = int(time.time())
++
++    with (
++        patch("kanban.auth.oidc.workload.fetch_discovery", return_value=mock_doc),
++        patch.object(JwksCache, "get_keyset", return_value=keyset),
++    ):
++        # 1. Redeem same-workspace token against Policy A1 -> 200 OK
++        tok_same = fake_idp.create_id_token(
++            subject="repo:org/repo:ref:main",
++            issuer="https://token.actions.githubusercontent.com",
++            audience="https://kanban.example.com",
++            iat=now,
++            exp=now + 300,
++            custom_claims={"jti": "jti-same-ws-123"},
++        )
++        r_ok1 = await api_env.client.post(
++            "/oauth/token",
++            data={
++                "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
++                "subject_token": tok_same,
++                "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
++                "policy_id": str(pol_a1.id),
++            },
++        )
++        assert r_ok1.status_code == 200, r_ok1.text
++
++        # Replay SAME JWT against Policy A2 (same workspace, trailing-slash issuer) -> 401 REPLAYED
++        r_rep_same = await api_env.client.post(
++            "/oauth/token",
++            data={
++                "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
++                "subject_token": tok_same,
++                "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
++                "policy_id": str(pol_a2.id),
++            },
++        )
++        assert r_rep_same.status_code == 401, r_rep_same.text
++        assert r_rep_same.json()["error"] == "WORKLOAD_TOKEN_REPLAYED"
++
++        # 2. Redeem cross-workspace token against Policy A1 -> 200 OK
++        tok_cross = fake_idp.create_id_token(
++            subject="repo:org/repo:ref:main",
++            issuer="https://token.actions.githubusercontent.com",
++            audience="https://kanban.example.com",
++            iat=now,
++            exp=now + 300,
++            custom_claims={"jti": "jti-cross-ws-123"},
++        )
++        r_ok2 = await api_env.client.post(
++            "/oauth/token",
++            data={
++                "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
++                "subject_token": tok_cross,
++                "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
++                "policy_id": str(pol_a1.id),
++            },
++        )
++        assert r_ok2.status_code == 200, r_ok2.text
++
++        # Replay SAME JWT against Policy B1 in Workspace B -> 401 WORKLOAD_TOKEN_REPLAYED
++        r_rep_cross = await api_env.client.post(
++            "/oauth/token",
++            data={
++                "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
++                "subject_token": tok_cross,
++                "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
++                "policy_id": str(pol_b1.id),
++            },
++        )
++        assert r_rep_cross.status_code == 401, r_rep_cross.text
++        assert r_rep_cross.json()["error"] == "WORKLOAD_TOKEN_REPLAYED"
++
++        # Non-PG mock session fallback also includes normalized issuer and enforces replay
++        seen_issuers: set[tuple[str, str]] = set()
++        mock_sess = AsyncMock()
++
++        async def _mock_exec(stmt: object, _params: dict[str, Any] | None = None) -> MagicMock:
++            compiled = stmt.compile()  # type: ignore[attr-defined]
++            params = compiled.params
++            key_pair = (str(params["issuer"]), str(params["jti"]))
++            res = MagicMock()
++            if key_pair in seen_issuers:
++                res.scalar_one_or_none.return_value = None
++            else:
++                seen_issuers.add(key_pair)
++                res.scalar_one_or_none.return_value = uuid.uuid4()
++            return res
++
++        mock_sess.execute.side_effect = _mock_exec
++        tok_mock = fake_idp.create_id_token(
++            subject="repo:org/repo:ref:main",
++            issuer="https://token.actions.githubusercontent.com",
++            audience="https://kanban.example.com",
++            iat=now,
++            exp=now + 300,
++            custom_claims={"jti": "jti-mock-018"},
++        )
++        claims_mock = await validate_workload_jwt(
++            session=mock_sess, raw_jwt=tok_mock, policy=pol_a1, now=now
++        )
++        assert claims_mock["jti"] == "jti-mock-018"
++        with pytest.raises(OAuth2Error) as exc_mock_rep:
++            await validate_workload_jwt(session=mock_sess, raw_jwt=tok_mock, policy=pol_b1, now=now)
++        assert exc_mock_rep.value.status_code == 401
++        assert exc_mock_rep.value.error == "WORKLOAD_TOKEN_REPLAYED"
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_018_rejects_mismatched_issuer_and_noncanonical_audience_surface_none(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++) -> None:
++    """Mismatched iss or non-canonical aud fails closed on surface=None introspection & REST."""
++    admin = await make_user("s18_jwt_atk", workspace_role="WORKSPACE_ADMIN")
++    cid, gid = await _seed_oauth_grant(
++        api_env.seed,
++        workspace_id=admin.workspace_id,
++        principal_id=admin.id,
++        surface="agent",
++        scope_tier="workspace",
++    )
++    _install_real_resolver(api_env)
++
++    default_origin = "http://localhost:8000"
++    now = int(time.time())
++
++    # 1. Mismatched issuer (even with canonical audience and valid ES256 signature)
++    bad_iss_tok = _sign_server_jwt(
++        {
++            "iss": "https://other-issuer.example",
++            "sub": str(admin.id),
++            "aud": f"{default_origin}/mcp/agent",
++            "surface": "agent",
++            "scope": "agent:read",
++            "client_id": cid,
++            "grant_id": str(gid),
++            "ws": str(admin.workspace_id),
++            "scope_tier": "workspace",
++            "jti": str(uuid.uuid4()),
++            "iat": now,
++            "exp": now + 300,
++        }
++    )
++    res_bad_iss = await introspect_subject_token(api_env.seed, bad_iss_tok, surface=None)
++    assert res_bad_iss.active is False
++    r_bad_iss_rest = await api_env.client.get(
++        "/api/v1/workspaces",
++        headers={"Authorization": f"Bearer {bad_iss_tok}"},
++    )
++    assert r_bad_iss_rest.status_code == 401
++
++    # 2. Non-canonical audiences (foreign origin, unrelated path, path smuggling, query/fragment)
++    non_canonical_auds = (
++        "https://unrelated-service.example/api",
++        f"{default_origin}/unrelated",
++        f"{default_origin}/api/v1/other",
++        f"{default_origin}/evil/mcp/agent",
++        f"{default_origin}/mcp/unknown",
++        f"{default_origin}/mcp/agent/w/ws/extra",
++        f"{default_origin}/mcp/agent?smuggle=1",
++        f"{default_origin}/mcp/agent#frag",
++        "http://user@localhost:8000/mcp/agent",
++    )
++    for bad_aud in non_canonical_auds:
++        bad_aud_tok = _sign_server_jwt(
++            {
++                "iss": default_origin,
++                "sub": str(admin.id),
++                "aud": bad_aud,
++                "surface": "agent",
++                "scope": "agent:read",
++                "client_id": cid,
++                "grant_id": str(gid),
++                "ws": str(admin.workspace_id),
++                "scope_tier": "workspace",
++                "jti": str(uuid.uuid4()),
++                "iat": now,
++                "exp": now + 300,
++            }
++        )
++        res_bad_aud = await introspect_subject_token(api_env.seed, bad_aud_tok, surface=None)
++        assert res_bad_aud.active is False, f"Expected failure for {bad_aud}"
++        assert res_bad_aud.reason == "SURFACE_KEY_MISMATCH"
++        r_bad_aud_rest = await api_env.client.get(
++            "/api/v1/workspaces",
++            headers={"Authorization": f"Bearer {bad_aud_tok}"},
++        )
++        assert r_bad_aud_rest.status_code == 401
++
++    # 3. surface=None still rejects cross-surface aud vs surface claim and invalid workload aud
++    cross_surf_tok = _sign_server_jwt(
++        {
++            "iss": default_origin,
++            "sub": str(admin.id),
++            "aud": f"{default_origin}/mcp/docs",
++            "surface": "agent",
++            "scope": "agent:read",
++            "client_id": cid,
++            "grant_id": str(gid),
++            "ws": str(admin.workspace_id),
++            "scope_tier": "workspace",
++            "jti": str(uuid.uuid4()),
++            "iat": now,
++            "exp": now + 300,
++        }
++    )
++    res_cross = await introspect_subject_token(api_env.seed, cross_surf_tok, surface=None)
++    assert res_cross.active is False
++    assert res_cross.reason == "SURFACE_KEY_MISMATCH"
++
++    wl_ws_suffix_tok = _sign_server_jwt(
++        {
++            "iss": default_origin,
++            "sub": str(admin.id),
++            "aud": f"{default_origin}/mcp/agent/w/acme",
++            "surface": "agent",
++            "token_kind": "workload",
++            "scope": "agent:read",
++            "ws": str(admin.workspace_id),
++            "jti": str(uuid.uuid4()),
++            "iat": now,
++            "exp": now + 300,
++        }
++    )
++    assert (
++        await introspect_subject_token(api_env.seed, wl_ws_suffix_tok, surface=None)
++    ).reason == "SURFACE_KEY_MISMATCH"
++
++    # Empty expected_issuer fails closed
++    valid_tok = mint_access_token(
++        issuer=default_origin,
++        subject=admin.id,
++        audience=f"{default_origin}/mcp/agent",
++        surface="agent",
++        scopes=["agent:read"],
++        client_id=cid,
++        grant_id=gid,
++        workspace_id=admin.workspace_id,
++    )
++    assert (
++        await introspect_subject_token(api_env.seed, valid_tok, surface=None, expected_issuer="")
++    ).active is False
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_018_verify_access_token_canonical_and_subpath_edges(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++) -> None:
++    """Direct verify_access_token enforces expected_audiences, subpath issuer, and foreign aud."""
++    admin = await make_user("s18_jwt_edges", workspace_role="WORKSPACE_ADMIN")
++    cid, gid = await _seed_oauth_grant(
++        api_env.seed,
++        workspace_id=admin.workspace_id,
++        principal_id=admin.id,
++        surface="agent",
++        scope_tier="workspace",
++    )
++    default_origin = "http://localhost:8000"
++    now = int(time.time())
++    valid_tok = mint_access_token(
++        issuer=default_origin,
++        subject=admin.id,
++        audience=f"{default_origin}/mcp/agent",
++        surface="agent",
++        scopes=["agent:read"],
++        client_id=cid,
++        grant_id=gid,
++        workspace_id=admin.workspace_id,
++    )
++
++    assert get_jwks()["keys"]
++    claims_exp_aud = verify_access_token(
++        valid_tok,
++        expected_issuer=default_origin,
++        require_issuer=True,
++        expected_audiences=[f"{default_origin}/mcp/agent", f"{default_origin}/api"],
++    )
++    assert claims_exp_aud["sub"] == str(admin.id)
++
++    with pytest.raises(OAuthTokenError) as exc_aud_list:
++        verify_access_token(
++            valid_tok,
++            expected_issuer=default_origin,
++            require_issuer=True,
++            expected_audiences=[f"{default_origin}/mcp/docs"],
++        )
++    assert exc_aud_list.value.code == "SURFACE_KEY_MISMATCH"
++
++    assert _is_canonical_audience("", default_origin) is False
++    assert _is_canonical_audience(f"{default_origin}/mcp/agent", "") is False
++
++    with pytest.raises(OAuthTokenError):
++        verify_access_token(valid_tok, expected_issuer="   ", require_issuer=False)
++    with pytest.raises(OAuthTokenError):
++        verify_access_token(valid_tok, expected_surface_url="   ")
++
++    no_aud_tok = _sign_server_jwt({"iss": default_origin, "sub": str(admin.id), "exp": now + 300})
++    with pytest.raises(OAuthTokenError) as exc_no_aud:
++        verify_access_token(no_aud_tok, require_audience=True)
++    assert exc_no_aud.value.code == "SURFACE_KEY_MISMATCH"
++
++    with pytest.raises(OAuthTokenError):
++        verify_access_token("not.a.jwt")
++
++    subpath_iss = "https://auth.example.com/tenant"
++    subpath_tok = mint_access_token(
++        issuer=subpath_iss,
++        subject=admin.id,
++        audience=f"{subpath_iss}/mcp/agent",
++        surface="agent",
++        scopes=["agent:read"],
++        client_id=cid,
++        grant_id=gid,
++        workspace_id=admin.workspace_id,
++        allowed_projects=[uuid.uuid4()],
++    )
++    assert (
++        verify_access_token(
++            subpath_tok,
++            expected_issuer=subpath_iss,
++            require_issuer=True,
++            require_audience=True,
++        )["aud"]
++        == f"{subpath_iss}/mcp/agent"
++    )
++    subpath_root_tok = mint_access_token(
++        issuer=subpath_iss,
++        subject=admin.id,
++        audience=subpath_iss,
++        surface="agent",
++        scopes=["agent:read"],
++        client_id=cid,
++        grant_id=gid,
++        workspace_id=admin.workspace_id,
++    )
++    assert (
++        verify_access_token(
++            subpath_root_tok,
++            expected_issuer=subpath_iss,
++            require_issuer=True,
++            require_audience=True,
++        )["aud"]
++        == subpath_iss
++    )
++    bad_subpath_tok = mint_access_token(
++        issuer=subpath_iss,
++        subject=admin.id,
++        audience="https://auth.example.com/other/mcp/agent",
++        surface="agent",
++        scopes=["agent:read"],
++        client_id=cid,
++        grant_id=gid,
++        workspace_id=admin.workspace_id,
++    )
++    with pytest.raises(OAuthTokenError) as exc_subpath:
++        verify_access_token(
++            bad_subpath_tok,
++            expected_issuer=subpath_iss,
++            require_issuer=True,
++            require_audience=True,
++        )
++    assert exc_subpath.value.code == "SURFACE_KEY_MISMATCH"
++
++    # Expected surface URL with foreign origin still rejected by origin guard
++    assert (
++        await introspect_subject_token(
++            api_env.seed,
++            _sign_server_jwt(
++                {
++                    "iss": default_origin,
++                    "sub": str(admin.id),
++                    "aud": "https://foreign.example/mcp/agent",
++                    "surface": "agent",
++                    "token_kind": "workload",
++                    "ws": str(admin.workspace_id),
++                    "jti": str(uuid.uuid4()),
++                    "iat": now,
++                    "exp": now + 300,
++                }
++            ),
++            surface="agent",
++            expected_surface_url="https://foreign.example/mcp/agent",
++        )
++    ).reason == "SURFACE_KEY_MISMATCH"
++
++
++# ---------------------------------------------------------------------------
++# Category 3: Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_018_environment_mode_parity_standalone_vs_production(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Standalone http://localhost:8000 and production public origin env vars stay in parity."""
++    admin = await make_user("s18_parity", workspace_role="WORKSPACE_ADMIN")
++    cid, gid = await _seed_oauth_grant(
++        api_env.seed,
++        workspace_id=admin.workspace_id,
++        principal_id=admin.id,
++        surface="agent",
++        scope_tier="workspace",
++    )
++
++    # 1. Standalone default (no env vars set) accepts http://localhost:8000 and rejects prod origin
++    sa_tok = mint_access_token(
++        issuer="http://localhost:8000",
++        subject=admin.id,
++        audience="http://localhost:8000/mcp/agent",
++        surface="agent",
++        scopes=["agent:read"],
++        client_id=cid,
++        grant_id=gid,
++        workspace_id=admin.workspace_id,
++    )
++    assert (await introspect_subject_token(api_env.seed, sa_tok, surface=None)).active is True
++
++    # 2. Production env vars enforce configured public origin and reject standalone localhost token
++    prod_origin = "https://kanban.prod.example"
++    for env_var in _PUBLIC_ORIGIN_ENV_KEYS:
++        for k in _PUBLIC_ORIGIN_ENV_KEYS:
++            monkeypatch.delenv(k, raising=False)
++        monkeypatch.setenv(env_var, prod_origin)
++
++        prod_tok = mint_access_token(
++            issuer=prod_origin,
++            subject=admin.id,
++            audience=f"{prod_origin}/mcp/agent",
++            surface="agent",
++            scopes=["agent:read"],
++            client_id=cid,
++            grant_id=gid,
++            workspace_id=admin.workspace_id,
++        )
++        assert (await introspect_subject_token(api_env.seed, prod_tok, surface=None)).active is True
++        assert (await introspect_subject_token(api_env.seed, sa_tok, surface=None)).active is False
++
++
++# ---------------------------------------------------------------------------
++# Category 4: Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_sec_auth_018_concurrent_cross_policy_replay_and_rls_isolation(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    fake_idp: FakeIdP,
++    db_session: AsyncSession,
++) -> None:
++    """Concurrent cross-policy race yields 1 success; kanban_app FORCE RLS enforces global JTI."""
++    admin_a = await make_user("s18_conc_a", workspace_role="WORKSPACE_ADMIN")
++    ws_b = await create_workspace(api_env.seed, name="SEC018 Conc Tenant B")
++    admin_b = await create_user(api_env.seed, ws_b, handle="@s18_conc_b", display_name="Conc B")
++    await add_role_binding(
++        api_env.seed, ws_b, admin_b, role="WORKSPACE_ADMIN", scope_type="workspace"
++    )
++    await rebuild_era(api_env.seed, ws_b)
++    await api_env.seed.commit()
++
++    pol_a = await _seed_workload_policy(
++        api_env.seed,
++        workspace_id=admin_a.workspace_id,
++        creator_id=admin_a.id,
++        name="Conc Policy A",
++    )
++    pol_b = await _seed_workload_policy(
++        api_env.seed,
++        workspace_id=ws_b,
++        creator_id=admin_b,
++        name="Conc Policy B",
++    )
++
++    now = int(time.time())
++    race_tok = fake_idp.create_id_token(
++        subject="repo:org/repo:ref:main",
++        issuer="https://token.actions.githubusercontent.com",
++        audience="https://kanban.example.com",
++        iat=now,
++        exp=now + 300,
++        custom_claims={"jti": f"race-jti-{uuid.uuid4()}"},
++    )
++    mock_doc = AsyncMock()
++    mock_doc.jwks_uri = "https://token.actions.githubusercontent.com/.well-known/jwks.json"
++    keyset = KeySet.import_key_set({"keys": [fake_idp.jwk_public_dict]})
++
++    with (
++        patch("kanban.auth.oidc.workload.fetch_discovery", return_value=mock_doc),
++        patch.object(JwksCache, "get_keyset", return_value=keyset),
++    ):
++        resp_a, resp_b = await asyncio.gather(
++            api_env.client.post(
++                "/oauth/token",
++                data={
++                    "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
++                    "subject_token": race_tok,
++                    "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
++                    "policy_id": str(pol_a.id),
++                },
++            ),
++            api_env.client.post(
++                "/oauth/token",
++                data={
++                    "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
++                    "subject_token": race_tok,
++                    "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
++                    "policy_id": str(pol_b.id),
++                },
++            ),
++        )
++
++    statuses = sorted([resp_a.status_code, resp_b.status_code])
++    assert statuses == [200, 401], (resp_a.text, resp_b.text)
++    loser = resp_a if resp_a.status_code == 401 else resp_b
++    assert loser.json()["error"] == "WORKLOAD_TOKEN_REPLAYED"
++
++    # SAVEPOINT-isolated kanban_app FORCE RLS check for record_workload_jti_replay
++    rls_ws_a = await create_workspace(db_session, name="RLS A")
++    rls_ws_b = await create_workspace(db_session, name="RLS B")
++    rls_pol_a = WorkloadIdentityPolicy(
++        id=uuid.uuid4(),
++        workspace_id=rls_ws_a,
++        name="RLS Pol A",
++        issuer="https://rls.idp.example",
++        client_id="cid",
++        subject_pattern="*",
++        surface="agent",
++        is_enabled=True,
++    )
++    rls_pol_b = WorkloadIdentityPolicy(
++        id=uuid.uuid4(),
++        workspace_id=rls_ws_b,
++        name="RLS Pol B",
++        issuer="https://rls.idp.example/",
++        client_id="cid",
++        subject_pattern="*",
++        surface="agent",
++        is_enabled=True,
++    )
++    db_session.add_all([rls_pol_a, rls_pol_b])
++    await db_session.flush()
++
++    await db_session.execute(text("SET LOCAL ROLE kanban_app"))
++    await db_session.execute(
++        text("SELECT set_config('app.workspace_id', :ws, true)"),
++        {"ws": str(rls_ws_a)},
++    )
++    exp_dt = datetime.now(UTC) + timedelta(minutes=5)
++    first_id = await db_session.scalar(
++        text("SELECT record_workload_jti_replay(:ws, :pid, :jti, :exp)"),
++        {"ws": rls_ws_a, "pid": rls_pol_a.id, "jti": "rls-global-jti", "exp": exp_dt},
++    )
++    assert isinstance(first_id, uuid.UUID)
++
++    await db_session.execute(
++        text("SELECT set_config('app.workspace_id', :ws, true)"),
++        {"ws": str(rls_ws_b)},
++    )
++    second_id = await db_session.scalar(
++        text("SELECT record_workload_jti_replay(:ws, :pid, :jti, :exp)"),
++        {"ws": rls_ws_b, "pid": rls_pol_b.id, "jti": "rls-global-jti", "exp": exp_dt},
++    )
++    assert second_id is None
+diff --git a/kanban/tests/oauth/test_oauth_flow.py b/kanban/tests/oauth/test_oauth_flow.py
+index 0c2f9d1f..4632676d 100644
+--- a/kanban/tests/oauth/test_oauth_flow.py
++++ b/kanban/tests/oauth/test_oauth_flow.py
+@@ -69,6 +69,8 @@ def setup_test_key_material(monkeypatch: pytest.MonkeyPatch) -> None:
+     monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
+     monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
+     monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
++    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "standalone")
++    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "http://test")
+ 
+ 
+ class _InternalAuthTransport(httpx.AsyncBaseTransport):
+@@ -2338,8 +2340,10 @@ async def test_gemini_oauth_handshake_flow_with_long_state_and_query_redirect(
+     api_env: ApiEnv,
+     make_user: Callable[..., Any],
+     as_principal: Callable[..., Any],
++    monkeypatch: pytest.MonkeyPatch,
+ ) -> None:
+     """Full Gemini MCP OAuth 2.1 handshake with 1200-char state & proxy (KAN-395)."""
++    monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
+     client = api_env.client
+ 
+     ws_slug_row = (
+@@ -2472,6 +2476,7 @@ async def test_gemini_oauth_handshake_flow_with_long_state_and_query_redirect(
+ 
+     # 7. POST /oauth/token -> Exchange code for token
+     api_env.resolver.principal = None
++    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "https://k.hackedyour.info")
+     resp_token = await client.post(
+         "/oauth/token",
+         data={
+@@ -2491,6 +2496,7 @@ async def test_gemini_oauth_handshake_flow_with_long_state_and_query_redirect(
+     access_token = token_json["access_token"]
+ 
+     # 8. Unauthenticated 401 on /mcp/agent/w/{ws} returns RFC 9728 WWW-Authenticate
++    monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
+     resp_mcp_unauth = await client.post(
+         f"/mcp/agent/w/{ws_slug}",
+         headers={
+@@ -2508,6 +2514,7 @@ async def test_gemini_oauth_handshake_flow_with_long_state_and_query_redirect(
+     assert expected_meta in www_auth
+ 
+     # 9. In-process MCP server validation: HEAD, GET, and POST streamable HTTP tools/list
++    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "https://k.hackedyour.info")
+     raw_app = getattr(client._transport, "app", None)  # noqa: SLF001
+     assert raw_app is not None
+     mcp_client, _ = _setup_mcp_app(httpx.ASGITransport(app=raw_app), surface="agent")

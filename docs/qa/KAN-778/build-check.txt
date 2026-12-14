@@ -1,0 +1,27 @@
+All checks passed!
+4319 files already formatted
+Success: no issues found in 359 source files
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1551 files, 6736 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (81 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan778-67ed42ef/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+OK: All 122 migrations valid. Single head: p6_55_global_workload_jti_issuer_uniqueness

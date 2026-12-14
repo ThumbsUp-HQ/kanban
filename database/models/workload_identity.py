@@ -140,6 +140,7 @@ class WorkloadJtiReplay(Base):
     __tablename__ = "workload_jti_replays"
     __table_args__ = (
         UniqueConstraint("policy_id", "jti", name="uq_workload_jti_replays_policy_jti"),
+        UniqueConstraint("issuer", "jti", name="uq_workload_jti_replays_issuer_jti"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -156,6 +157,10 @@ class WorkloadJtiReplay(Base):
     policy_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("workload_identity_policies.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    issuer: Mapped[str] = mapped_column(
+        String(500),
         nullable=False,
     )
     jti: Mapped[str] = mapped_column(

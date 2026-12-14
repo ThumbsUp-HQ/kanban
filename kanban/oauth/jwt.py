@@ -7,6 +7,7 @@ from __future__ import annotations
 import time
 import uuid
 from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
 
 ACCESS_TOKEN_TTL_SECONDS: Final[int] = 900
 P256_ORDER: Final[int] = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+_ALLOWED_MCP_SURFACES: Final[frozenset[str]] = frozenset({"agent", "docs", "admin"})
 
 
 class OAuthTokenError(Exception):
@@ -105,15 +107,70 @@ def mint_access_token(  # noqa: PLR0913, PLR0917
     return jwt.encode(header, claims, key)
 
 
-def _validate_issuer_and_audience(
+def _is_canonical_mcp_rel_path(rel_path: str) -> bool:
+    """Return True if rel_path is a canonical /mcp resource path."""
+    if rel_path == "/mcp":
+        return True
+    if not rel_path.startswith("/mcp/"):
+        return False
+
+    segments = [s for s in rel_path[len("/mcp") :].strip("/").split("/") if s]
+    if segments and segments[0] in _ALLOWED_MCP_SURFACES:
+        segments = segments[1:]
+    if not segments:
+        return True
+    if len(segments) == 2 and segments[0] == "w":  # noqa: PLR2004
+        return True
+    return len(segments) == 4 and segments[0] == "w" and segments[2] == "p"  # noqa: PLR2004
+
+
+def _is_canonical_audience(aud: str, expected_issuer: str) -> bool:
+    """Return True if aud matches a canonical server surface or API URL under expected_issuer."""
+    clean_aud = aud.strip().rstrip("/")
+    clean_iss = expected_issuer.strip().rstrip("/")
+    if not clean_aud or not clean_iss:
+        return False
+
+    parsed_aud = urlsplit(clean_aud)
+    parsed_iss = urlsplit(clean_iss)
+    same_origin = (
+        bool(parsed_aud.scheme)
+        and bool(parsed_aud.netloc)
+        and parsed_aud.scheme.lower() == parsed_iss.scheme.lower()
+        and parsed_aud.netloc.lower() == parsed_iss.netloc.lower()
+        and parsed_aud.username is None
+        and parsed_aud.password is None
+        and not parsed_aud.query
+        and not parsed_aud.fragment
+    )
+    if not same_origin:
+        return False
+
+    iss_base_path = parsed_iss.path.rstrip("/")
+    aud_path = parsed_aud.path.rstrip("/")
+    if iss_base_path:
+        if aud_path == iss_base_path:
+            rel_path = ""
+        elif aud_path.startswith(f"{iss_base_path}/"):
+            rel_path = aud_path[len(iss_base_path) :]
+        else:
+            return False
+    else:
+        rel_path = aud_path
+
+    return rel_path in ("", "/api") or _is_canonical_mcp_rel_path(rel_path)
+
+
+def _validate_issuer_and_audience(  # noqa: C901, PLR0912, PLR0913
     claims: dict[str, Any],
     *,
     expected_surface_url: str | None,
     expected_issuer: str | None,
     require_issuer: bool,
     require_audience: bool,
+    expected_audiences: Sequence[str] | None = None,
 ) -> None:
-    """Validate optional/required issuer and surface audience URL claims."""
+    """Validate optional/required issuer and surface/canonical audience URL claims."""
     if require_issuer and (expected_issuer is None or not expected_issuer.strip()):
         msg = "Expected issuer is required for token verification"
         raise OAuthTokenError(msg, code="invalid_token")
@@ -143,6 +200,17 @@ def _validate_issuer_and_audience(
         if not isinstance(aud, str) or aud.strip().rstrip("/") != clean_expected_aud:
             msg = f"Audience mismatch: expected {expected_surface_url}, got {aud}"
             raise OAuthTokenError(msg, code="SURFACE_KEY_MISMATCH")
+    elif expected_audiences is not None:
+        allowed = {a.strip().rstrip("/") for a in expected_audiences if a.strip()}
+        aud = claims.get("aud")
+        if not allowed or not isinstance(aud, str) or aud.strip().rstrip("/") not in allowed:
+            msg = f"Audience {aud!r} not in expected server audiences"
+            raise OAuthTokenError(msg, code="SURFACE_KEY_MISMATCH")
+    elif require_audience and expected_issuer is not None:
+        aud = claims.get("aud")
+        if not isinstance(aud, str) or not _is_canonical_audience(aud, expected_issuer):
+            msg = f"Audience {aud!r} is not a canonical surface/API audience for {expected_issuer}"
+            raise OAuthTokenError(msg, code="SURFACE_KEY_MISMATCH")
 
 
 def verify_access_token(  # noqa: PLR0913
@@ -153,6 +221,7 @@ def verify_access_token(  # noqa: PLR0913
     *,
     require_issuer: bool = False,
     require_audience: bool = False,
+    expected_audiences: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Verify an ES256 JWT access token and return validated claims dict."""
     current_time = time.time() if now is None else now
@@ -186,5 +255,6 @@ def verify_access_token(  # noqa: PLR0913
         expected_issuer=expected_issuer,
         require_issuer=require_issuer,
         require_audience=require_audience,
+        expected_audiences=expected_audiences,
     )
     return claims

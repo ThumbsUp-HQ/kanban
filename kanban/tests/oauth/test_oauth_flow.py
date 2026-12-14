@@ -69,6 +69,8 @@ def setup_test_key_material(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
     monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
     monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
+    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "standalone")
+    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "http://test")
 
 
 class _InternalAuthTransport(httpx.AsyncBaseTransport):
@@ -2338,8 +2340,10 @@ async def test_gemini_oauth_handshake_flow_with_long_state_and_query_redirect(  
     api_env: ApiEnv,
     make_user: Callable[..., Any],
     as_principal: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Full Gemini MCP OAuth 2.1 handshake with 1200-char state & proxy (KAN-395)."""
+    monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
     client = api_env.client
 
     ws_slug_row = (
@@ -2472,6 +2476,7 @@ async def test_gemini_oauth_handshake_flow_with_long_state_and_query_redirect(  
 
     # 7. POST /oauth/token -> Exchange code for token
     api_env.resolver.principal = None
+    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "https://k.hackedyour.info")
     resp_token = await client.post(
         "/oauth/token",
         data={
@@ -2491,6 +2496,7 @@ async def test_gemini_oauth_handshake_flow_with_long_state_and_query_redirect(  
     access_token = token_json["access_token"]
 
     # 8. Unauthenticated 401 on /mcp/agent/w/{ws} returns RFC 9728 WWW-Authenticate
+    monkeypatch.delenv("KB_PUBLIC_ORIGIN", raising=False)
     resp_mcp_unauth = await client.post(
         f"/mcp/agent/w/{ws_slug}",
         headers={
@@ -2508,6 +2514,7 @@ async def test_gemini_oauth_handshake_flow_with_long_state_and_query_redirect(  
     assert expected_meta in www_auth
 
     # 9. In-process MCP server validation: HEAD, GET, and POST streamable HTTP tools/list
+    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "https://k.hackedyour.info")
     raw_app = getattr(client._transport, "app", None)  # noqa: SLF001
     assert raw_app is not None
     mcp_client, _ = _setup_mcp_app(httpx.ASGITransport(app=raw_app), surface="agent")

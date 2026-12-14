@@ -87,6 +87,8 @@ def _setup_env_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
     monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
     monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
+    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "standalone")
+    monkeypatch.setenv("KB_PUBLIC_ORIGIN", "http://test")
 
 
 async def _get_ws_slug(session: AsyncSession, workspace_id: uuid.UUID) -> str:
