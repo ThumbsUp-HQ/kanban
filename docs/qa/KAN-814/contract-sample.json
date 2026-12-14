@@ -1,0 +1,122 @@
+{
+  "ticket": "KAN-814",
+  "rule_id": "SEC-PUBSHR-006",
+  "public_issue_restricted_policy_200": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/public/shares/shr_example_redacted_token_placeholder/issues/P6S-1",
+      "policy": {
+        "show_descriptions": true,
+        "show_fields": true,
+        "show_assignees": false,
+        "show_comments": false,
+        "show_reactions": false,
+        "show_history": false,
+        "show_attachments": false
+      }
+    },
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store, max-age=0",
+      "referrer-policy": "no-referrer",
+      "x-robots-tag": "noindex, nofollow, noarchive"
+    },
+    "body": {
+      "key": "P6S-1",
+      "custom_fields": [
+        {
+          "slug": "md-leak",
+          "name": "MD Leak",
+          "output_format": "text",
+          "value": "Keep https://example.org/ok   bare "
+        },
+        {
+          "slug": "url-att",
+          "name": "Attachment URL",
+          "output_format": "url",
+          "value": ""
+        },
+        {
+          "slug": "url-http-att",
+          "name": "HTTP Attachment URL",
+          "output_format": "url",
+          "value": ""
+        },
+        {
+          "slug": "list-att",
+          "name": "List Att",
+          "output_format": "multi_select",
+          "value": ["safe-item", "", "", ""]
+        },
+        {
+          "slug": "dict-att",
+          "name": "Dict Att",
+          "output_format": "select",
+          "value": {
+            "value": "opt",
+            "label": "See ",
+            "href": ""
+          }
+        },
+        {
+          "slug": "email-text",
+          "name": "Contact",
+          "output_format": "text",
+          "value": "Escalation owner: [REDACTED:EMAIL]"
+        }
+      ],
+      "notes": "principal-obj and principal-list are omitted when show_assignees=false; attachment:// and /api/v1/attachments/ URIs are stripped when show_attachments=false."
+    }
+  },
+  "public_issue_assignees_enabled_private_keys_stripped_200": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/public/shares/shr_example_redacted_token_placeholder/issues/P6S-1",
+      "policy": {
+        "show_fields": true,
+        "show_assignees": true,
+        "show_attachments": false
+      }
+    },
+    "status": 200,
+    "body": {
+      "key": "P6S-1",
+      "custom_fields": [
+        {
+          "slug": "principal-obj",
+          "name": "Owner Info",
+          "output_format": "text",
+          "value": {
+            "display_name": "Alice Secret",
+            "kind": "member"
+          }
+        },
+        {
+          "slug": "principal-list",
+          "name": "Reviewers Info",
+          "output_format": "multi_select",
+          "value": [
+            {
+              "display_name": "Bob Secret",
+              "kind": "member"
+            }
+          ]
+        }
+      ],
+      "notes": "email, principal_id, user_id, password_hash, and oauth_subject remain stripped even when show_assignees=true."
+    }
+  },
+  "schema_validation_rejection_unit": {
+    "model": "PublicShareCustomFieldValue",
+    "rejected_inputs": [
+      "object()",
+      "set/tuple/bytes/UUID/datetime",
+      "float('nan') / float('inf')",
+      "nested dict {'nested': {'deep': 'nope'}}",
+      "nested list [['nested_list']]",
+      "oversized list (>64 items) or dict (>32 keys)"
+    ],
+    "error_type": "pydantic.ValidationError"
+  }
+}
