@@ -1,0 +1,1913 @@
+diff --git a/kanban/importer/plane_client.py b/kanban/importer/plane_client.py
+index 3bc5f1c2..7402643d 100644
+--- a/kanban/importer/plane_client.py
++++ b/kanban/importer/plane_client.py
+@@ -8,21 +8,57 @@ import asyncio
+ import ipaddress
+ import json
+ import logging
++import math
+ import os
++import re
+ import socket
+ from dataclasses import dataclass, field
++from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
+ from pathlib import Path
+-from typing import Any, TypeVar
+-from urllib.parse import urlparse
++from typing import TYPE_CHECKING, Any, Final, TypeVar
++from urllib.parse import quote, urlparse
+ 
+ import httpx
+-from pydantic import BaseModel, ConfigDict, Field
++from pydantic import BaseModel, ConfigDict, Field, ValidationError
++
++from kanban.api.problems import ProblemException
++from kanban.security.ssrf import (
++    DefaultAsyncHostResolver,
++    SSRFBlockedError,
++    is_public_global_ip,
++    resolve_and_select_pinned_ip,
++    validate_not_redirect,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable, Sequence
+ 
+ logger = logging.getLogger(__name__)
+ 
+ MAX_PAGE_BYTES: int = 25 * 1024 * 1024  # 25 MiB limit per page / attachment
+ DEFAULT_TIMEOUT_SECONDS: float = 15.0
+ 
++_STREAM_CHUNK_SIZE: Final[int] = 65536
++_MAX_PORT: Final[int] = 65535
++_MAX_RETRY_DELAY_SECONDS: Final[float] = 10.0
++_ERROR_SNIPPET_BYTES: Final[int] = 200
++_HTTP_DEFAULT_PORT: Final[int] = 80
++_HTTPS_DEFAULT_PORT: Final[int] = 443
++_ASCII_CONTROL_UPPER: Final[int] = 0x20
++_ASCII_DEL: Final[int] = 0x7F
++
++_LOOPBACK_HOSTNAMES: Final[frozenset[str]] = frozenset({"localhost", "127.0.0.1", "::1"})
++_BLOCKED_METADATA_HOSTS: Final[frozenset[str]] = frozenset(
++    {"metadata.google.internal", "metadata.azure.internal", "metadata"}
++)
++_RFC1918_AND_ULA_NETWORKS: Final[tuple[IPv4Network | IPv6Network, ...]] = (
++    ipaddress.ip_network("10.0.0.0/8"),
++    ipaddress.ip_network("172.16.0.0/12"),
++    ipaddress.ip_network("192.168.0.0/16"),
++    ipaddress.ip_network("fc00::/7"),
++)
++_SAFE_PATH_SEGMENT_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
++
+ 
+ class PlaneClientError(Exception):
+     """Base exception for Plane client and bundle reading failures."""
+@@ -188,6 +224,46 @@ class PlaneBundle:
+ 
+ T = TypeVar("T", bound=BaseModel)
+ 
++type PlaneHostResolver = Callable[
++    [str],
++    (
++        Sequence[str | IPv4Address | IPv6Address]
++        | Awaitable[Sequence[str | IPv4Address | IPv6Address]]
++    ),
++]
++
++
++def _has_control_or_whitespace(value: str) -> bool:
++    return any(
++        ch.isspace() or ord(ch) < _ASCII_CONTROL_UPPER or ord(ch) == _ASCII_DEL for ch in value
++    )
++
++
++def validate_path_segment(value: str, field_name: str = "segment") -> str:
++    """Validate a Plane workspace, identifier, or ID token for safe URL path interpolation."""
++    if not value:
++        msg = f"Invalid {field_name}: must be a non-empty path-safe token."
++        raise PlaneSecurityError(msg)
++    if (
++        _has_control_or_whitespace(value)
++        or any(ch in value for ch in ("/", "\\", "%", "?", "#"))
++        or ".." in value
++    ):
++        msg = f"Invalid {field_name} {value!r}: path traversal or delimiter injection rejected."
++        raise PlaneSecurityError(msg)
++    if not _SAFE_PATH_SEGMENT_RE.fullmatch(value):
++        msg = f"Invalid {field_name} {value!r}: contains disallowed characters or exceeds length."
++        raise PlaneSecurityError(msg)
++    return value
++
++
++def _is_ip_literal(host: str) -> bool:
++    try:
++        ipaddress.ip_address(host.strip("[]"))
++    except ValueError:
++        return False
++    return True
++
+ 
+ def _validate_scheme(
+     scheme: str,
+@@ -206,28 +282,39 @@ def _validate_scheme(
+ 
+ 
+ def _check_ip_security(
+-    ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address,
++    ip_obj: IPv4Address | IPv6Address,
+     *,
+     allow_loopback_http: bool,
+     is_loopback_host: bool,
++    allow_private_cidr: bool = False,
+ ) -> None:
++    if is_public_global_ip(ip_obj):
++        return
++
+     ip_str = str(ip_obj)
+     if ip_obj.is_loopback:
+-        if not (allow_loopback_http and is_loopback_host):
+-            msg = f"Target resolved to loopback IP {ip_str}, which is blocked."
+-            raise PlaneSecurityError(msg)
+-    elif ip_obj.is_private or ip_obj.is_link_local or ip_obj.is_reserved or ip_obj.is_multicast:
+-        msg = f"Target resolved to blocked private/reserved IP {ip_str}."
++        if allow_loopback_http and is_loopback_host:
++            return
++        msg = f"Target resolved to loopback IP {ip_str}, which is blocked."
+         raise PlaneSecurityError(msg)
+ 
++    if allow_private_cidr and any(ip_obj in net for net in _RFC1918_AND_ULA_NETWORKS):
++        return
+ 
+-def validate_target_url(
++    msg = f"Target resolved to blocked private/reserved IP {ip_str}."
++    raise PlaneSecurityError(msg)
++
++
++def _parse_and_validate_url_parts(
+     url: str,
+     *,
+-    allow_loopback_http: bool = False,
+-    allow_private_cidr: bool = False,
+-) -> tuple[str, list[str]]:
+-    """Validate URL scheme and resolve target hostname with strict SSRF defenses."""
++    allow_loopback_http: bool,
++    allow_query_or_fragment: bool = True,
++) -> tuple[str, str, int, int | None, bool]:
++    if not url or _has_control_or_whitespace(url):
++        msg = f"Invalid URL: empty or contains control/whitespace characters in {url!r}"
++        raise PlaneSecurityError(msg)
++
+     parsed = urlparse(url)
+     scheme = parsed.scheme.lower()
+     hostname = parsed.hostname
+@@ -236,7 +323,30 @@ def validate_target_url(
+         msg = f"Invalid URL: missing hostname in {url!r}"
+         raise PlaneSecurityError(msg)
+ 
+-    is_loopback_host = hostname in ("localhost", "127.0.0.1", "::1")
++    if parsed.username is not None or parsed.password is not None:
++        msg = f"Invalid URL: embedded credentials are forbidden in {url!r}"
++        raise PlaneSecurityError(msg)
++
++    if not allow_query_or_fragment and (parsed.query or parsed.fragment):
++        msg = f"Invalid base URL: query and fragment are forbidden in {url!r}"
++        raise PlaneSecurityError(msg)
++
++    try:
++        explicit_port = parsed.port
++    except ValueError as exc:
++        msg = f"Invalid port in URL {url!r}: {exc}"
++        raise PlaneSecurityError(msg) from exc
++
++    if explicit_port is not None and (explicit_port < 1 or explicit_port > _MAX_PORT):
++        msg = f"Invalid out-of-range port {explicit_port} in URL {url!r}"
++        raise PlaneSecurityError(msg)
++
++    clean_host = hostname.strip("[]").rstrip(".").lower()
++    if not clean_host or clean_host in _BLOCKED_METADATA_HOSTS:
++        msg = f"Blocked or invalid hostname {hostname!r} in URL {url!r}"
++        raise PlaneSecurityError(msg)
++
++    is_loopback_host = clean_host in _LOOPBACK_HOSTNAMES
+     _validate_scheme(
+         scheme,
+         url,
+@@ -244,32 +354,266 @@ def validate_target_url(
+         is_loopback_host=is_loopback_host,
+     )
+ 
+-    port = parsed.port or (443 if scheme == "https" else 80)
+-    resolved_ips: list[str] = []
++    default_port = _HTTPS_DEFAULT_PORT if scheme == "https" else _HTTP_DEFAULT_PORT
++    effective_port = explicit_port if explicit_port is not None else default_port
++    return scheme, clean_host, effective_port, explicit_port, is_loopback_host
++
++
++def _coerce_ip_records(
++    raw_records: Sequence[str | IPv4Address | IPv6Address],
++    hostname: str,
++) -> list[IPv4Address | IPv6Address]:
++    records: list[IPv4Address | IPv6Address] = []
++    for rec in raw_records:
++        if isinstance(rec, (IPv4Address, IPv6Address)):
++            records.append(rec)
++        else:
++            cleaned = str(rec).strip().strip("[]").split("%")[0]
++            try:
++                records.append(ipaddress.ip_address(cleaned))
++            except ValueError as exc:
++                msg = f"Invalid IP record {rec!r} returned for hostname {hostname!r}"
++                raise PlaneSecurityError(msg) from exc
++    return records
++
++
++def validate_target_url(
++    url: str,
++    *,
++    allow_loopback_http: bool = False,
++    allow_private_cidr: bool = False,
++) -> tuple[str, list[str]]:
++    """Validate URL scheme and resolve target hostname with strict SSRF defenses."""
++    _scheme, clean_host, port, _explicit_port, is_loopback_host = _parse_and_validate_url_parts(
++        url,
++        allow_loopback_http=allow_loopback_http,
++    )
+ 
+     try:
+-        ip_obj = ipaddress.ip_address(hostname)
+-        ip_list = [ip_obj]
++        ip_obj = ipaddress.ip_address(clean_host)
++        ip_list: list[IPv4Address | IPv6Address] = [ip_obj]
+     except ValueError:
+-        try:
+-            addr_infos = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
+-            ip_list = [ipaddress.ip_address(info[4][0]) for info in addr_infos]
+-        except socket.gaierror as exc:
+-            msg = f"DNS resolution failed for hostname {hostname!r}: {exc}"
+-            raise PlaneSecurityError(msg) from exc
++        if clean_host == "localhost":
++            ip_list = [ipaddress.ip_address("127.0.0.1")]
++        else:
++            try:
++                addr_infos = socket.getaddrinfo(clean_host, port, proto=socket.IPPROTO_TCP)
++                ip_list = _coerce_ip_records(
++                    [str(info[4][0]) for info in addr_infos],
++                    clean_host,
++                )
++            except OSError as exc:
++                msg = f"DNS resolution failed for hostname {clean_host!r}: {exc}"
++                raise PlaneSecurityError(msg) from exc
++
++    if not ip_list:
++        msg = f"DNS resolution returned zero records for hostname {clean_host!r}"
++        raise PlaneSecurityError(msg)
+ 
++    resolved_ips: list[str] = []
+     for ip_item in ip_list:
+-        ip_str = str(ip_item)
+-        resolved_ips.append(ip_str)
+-
+-        if not allow_private_cidr:
+-            _check_ip_security(
+-                ip_item,
+-                allow_loopback_http=allow_loopback_http,
+-                is_loopback_host=is_loopback_host,
++        _check_ip_security(
++            ip_item,
++            allow_loopback_http=allow_loopback_http,
++            is_loopback_host=is_loopback_host,
++            allow_private_cidr=allow_private_cidr,
++        )
++        resolved_ips.append(str(ip_item))
++
++    return clean_host, resolved_ips
++
++
++async def _run_async_resolver(
++    active_resolver: object,
++    host: str,
++) -> list[IPv4Address | IPv6Address]:
++    if hasattr(active_resolver, "resolve"):
++        raw_res = active_resolver.resolve(host)
++    elif callable(active_resolver):
++        raw_res = active_resolver(host)
++    else:
++        msg = f"Invalid DNS resolver: {active_resolver!r}"
++        raise PlaneSecurityError(msg)
++
++    if asyncio.iscoroutine(raw_res) or hasattr(raw_res, "__await__"):
++        raw_records = await raw_res
++    else:
++        raw_records = raw_res
++    return _coerce_ip_records(raw_records, host)
++
++
++async def _resolve_override_records(
++    clean_host: str,
++    port: int,
++    resolver: object | None,
++) -> list[IPv4Address | IPv6Address]:
++    """Resolve hostname records when operator SSRF override flags are enabled."""
++    if resolver is not None:
++        return await _run_async_resolver(resolver, clean_host)
++    if _is_ip_literal(clean_host):
++        return [ipaddress.ip_address(clean_host)]
++    if clean_host == "localhost":
++        return [ipaddress.ip_address("127.0.0.1")]
++    try:
++        default_records = await DefaultAsyncHostResolver(port=port).resolve(clean_host)
++    except ProblemException as exc:
++        raise PlaneSecurityError(exc.detail) from exc
++    return list(default_records)
++
++
++async def _resolve_target_pinned_ip(
++    url: str,
++    *,
++    allow_loopback_http: bool = False,
++    allow_private_cidr: bool = False,
++    resolver: object | None = None,
++    allow_query_or_fragment: bool = True,
++) -> tuple[IPv4Address | IPv6Address, str, str]:
++    """Validate URL, resolve all DNS records once, and return a pinned IP."""
++    scheme, clean_host, port, _explicit_port, is_loopback_host = _parse_and_validate_url_parts(
++        url,
++        allow_loopback_http=allow_loopback_http,
++        allow_query_or_fragment=allow_query_or_fragment,
++    )
++
++    if not allow_loopback_http and not allow_private_cidr:
++        effective_resolver: object
++        if resolver is not None:
++            effective_resolver = resolver
++        elif _is_ip_literal(clean_host):
++            literal_ip = ipaddress.ip_address(clean_host)
++            effective_resolver = lambda _h: [literal_ip]  # noqa: E731
++        else:
++            effective_resolver = DefaultAsyncHostResolver(port=port)
++
++        try:
++            pinned_ip = await resolve_and_select_pinned_ip(
++                clean_host,
++                resolver=effective_resolver,  # type: ignore[arg-type]
+             )
++        except (SSRFBlockedError, ProblemException) as exc:
++            raise PlaneSecurityError(exc.detail) from exc
++        return pinned_ip, scheme, clean_host
++
++    records = await _resolve_override_records(clean_host, port, resolver)
++    if not records:
++        msg = f"DNS resolution returned zero records for hostname {clean_host!r}"
++        raise PlaneSecurityError(msg)
++
++    for ip_item in records:
++        _check_ip_security(
++            ip_item,
++            allow_loopback_http=allow_loopback_http,
++            is_loopback_host=is_loopback_host,
++            allow_private_cidr=allow_private_cidr,
++        )
++
++    return records[0], scheme, clean_host
++
++
++def _build_pinned_request_parts(
++    request_url: httpx.URL,
++    headers: httpx.Headers,
++    extensions: dict[str, Any],
++    *,
++    pinned_ip: IPv4Address | IPv6Address,
++    orig_host: str,
++) -> tuple[httpx.URL, httpx.Headers, dict[str, Any]]:
++    scheme = request_url.scheme.lower()
++    host_in_header = f"[{orig_host}]" if ":" in orig_host else orig_host
++    host_header = (
++        f"{host_in_header}:{request_url.port}" if request_url.port is not None else host_in_header
++    )
++    pinned_headers = httpx.Headers(headers)
++    pinned_headers["host"] = host_header
+ 
+-    return hostname, resolved_ips
++    pinned_extensions = dict(extensions)
++    if scheme == "https" and not _is_ip_literal(orig_host):
++        pinned_extensions["sni_hostname"] = orig_host
++
++    pinned_url = request_url.copy_with(host=str(pinned_ip))
++    return pinned_url, pinned_headers, pinned_extensions
++
++
++@dataclass(frozen=True, slots=True)
++class PinnedTargetPolicy:
++    """Validated target pinning policy for PinnedPlaneTransport."""
++
++    pinned_ip: IPv4Address | IPv6Address
++    expected_host: str
++    expected_scheme: str = "https"
++    allow_loopback_http: bool = False
++    allow_private_cidr: bool = False
++
++
++class PinnedPlaneTransport(httpx.AsyncBaseTransport):
++    """HTTPX transport pinning requests to a validated IP literal with Host and SNI preserved."""
++
++    def __init__(
++        self,
++        policy: PinnedTargetPolicy,
++        *,
++        inner_transport: httpx.AsyncBaseTransport | None = None,
++    ) -> None:
++        """Initialize pinned transport with target policy and optional inner transport."""
++        self.pinned_ip = policy.pinned_ip
++        self.expected_host = policy.expected_host.strip("[]").rstrip(".").lower()
++        self.expected_scheme = policy.expected_scheme.lower()
++        self.allow_loopback_http = policy.allow_loopback_http
++        self.allow_private_cidr = policy.allow_private_cidr
++        self._inner: httpx.AsyncBaseTransport = (
++            inner_transport if inner_transport is not None else httpx.AsyncHTTPTransport()
++        )
++
++    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
++        """Pin outbound HTTP request to self.pinned_ip without re-resolving DNS."""
++        scheme = request.url.scheme.lower()
++        if scheme != self.expected_scheme:
++            msg = f"Scheme mismatch in pinned transport: {scheme!r} != {self.expected_scheme!r}"
++            raise PlaneSecurityError(msg)
++
++        if request.url.username or request.url.password:
++            msg = "Target URL must not embed credentials."
++            raise PlaneSecurityError(msg)
++
++        req_host = (request.url.host or "").strip("[]").rstrip(".").lower()
++        if req_host != self.expected_host:
++            msg = f"Host mismatch in pinned transport: {req_host!r} != {self.expected_host!r}"
++            raise PlaneSecurityError(msg)
++
++        is_loopback_host = req_host in _LOOPBACK_HOSTNAMES
++        _validate_scheme(
++            scheme,
++            str(request.url),
++            allow_loopback_http=self.allow_loopback_http,
++            is_loopback_host=is_loopback_host,
++        )
++        _check_ip_security(
++            self.pinned_ip,
++            allow_loopback_http=self.allow_loopback_http,
++            is_loopback_host=is_loopback_host,
++            allow_private_cidr=self.allow_private_cidr,
++        )
++
++        pinned_url, pinned_headers, pinned_extensions = _build_pinned_request_parts(
++            request.url,
++            request.headers,
++            dict(request.extensions),
++            pinned_ip=self.pinned_ip,
++            orig_host=req_host,
++        )
++        pinned_request = httpx.Request(
++            method=request.method,
++            url=pinned_url,
++            headers=pinned_headers,
++            stream=request.stream,
++            extensions=pinned_extensions,
++        )
++        return await self._inner.handle_async_request(pinned_request)
++
++    async def aclose(self) -> None:
++        """Close the wrapped HTTPX transport."""
++        await self._inner.aclose()
+ 
+ 
+ class PlaneClient:
+@@ -281,11 +625,15 @@ class PlaneClient:
+         allow_loopback_http: bool = False,
+         allow_private_cidr: bool = False,
+         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
++        transport: httpx.AsyncBaseTransport | None = None,
++        resolver: object | None = None,
+     ) -> None:
+-        """Initialize PlaneClient with security flags and timeout."""
++        """Initialize PlaneClient with security flags, timeout, and optional transport/resolver."""
+         self.allow_loopback_http = allow_loopback_http
+         self.allow_private_cidr = allow_private_cidr
+         self.timeout_seconds = timeout_seconds
++        self._transport = transport
++        self._resolver = resolver
+ 
+     def _load_entities(self, dir_path: Path, filename: str, model_cls: type[T]) -> list[T]:
+         f = dir_path / filename
+@@ -390,7 +738,7 @@ class PlaneClient:
+             msg = f"Failed to parse JSON file {file_path}: {exc}"
+             raise PlaneClientError(msg) from exc
+ 
+-    async def fetch_snapshot(
++    async def fetch_snapshot(  # noqa: PLR0913
+         self,
+         *,
+         base_url: str,
+@@ -398,6 +746,8 @@ class PlaneClient:
+         project_identifier: str,
+         out_dir: Path | str,
+         api_key: str | None = None,
++        transport: httpx.AsyncBaseTransport | None = None,
++        resolver: object | None = None,
+     ) -> Path:
+         """Fetch project snapshot from a live Plane instance and save as bundle directory."""
+         effective_api_key = api_key or os.environ.get("PLANE_API_KEY")
+@@ -405,11 +755,17 @@ class PlaneClient:
+             msg = "PLANE_API_KEY environment variable or api_key parameter is required."
+             raise PlaneClientError(msg)
+ 
++        valid_workspace_slug = validate_path_segment(workspace_slug, "workspace_slug")
++        valid_project_identifier = validate_path_segment(project_identifier, "project_identifier")
++
+         normalized_base = base_url.rstrip("/")
+-        validate_target_url(
++        effective_resolver = resolver if resolver is not None else self._resolver
++        pinned_ip, scheme, clean_host = await _resolve_target_pinned_ip(
+             normalized_base,
+             allow_loopback_http=self.allow_loopback_http,
+             allow_private_cidr=self.allow_private_cidr,
++            resolver=effective_resolver,
++            allow_query_or_fragment=False,
+         )
+ 
+         out_path = await asyncio.to_thread(self._prepare_snapshot_dir, out_dir)
+@@ -426,33 +782,78 @@ class PlaneClient:
+             read=self.timeout_seconds,
+         )
+ 
++        effective_transport = transport if transport is not None else self._transport
++        pinned_transport = PinnedPlaneTransport(
++            PinnedTargetPolicy(
++                pinned_ip=pinned_ip,
++                expected_host=clean_host,
++                expected_scheme=scheme,
++                allow_loopback_http=self.allow_loopback_http,
++                allow_private_cidr=self.allow_private_cidr,
++            ),
++            inner_transport=effective_transport,
++        )
++
++        ws_seg = quote(valid_workspace_slug, safe="")
++        ident_seg = quote(valid_project_identifier, safe="")
++
+         async with httpx.AsyncClient(
+-            headers=headers, timeout=timeout, follow_redirects=False
++            headers=headers,
++            timeout=timeout,
++            follow_redirects=False,
++            trust_env=False,
++            transport=pinned_transport,
+         ) as client:
+-            proj_url = f"/api/v1/workspaces/{workspace_slug}/projects/{project_identifier}/"
+-            proj_data = await self._get_endpoint(client, normalized_base, proj_url)
++            proj_url = f"/api/v1/workspaces/{ws_seg}/projects/{ident_seg}/"
++            proj_data = await self._get_endpoint(
++                client,
++                normalized_base,
++                proj_url,
++                pinned_ip=pinned_ip,
++                orig_host=clean_host,
++            )
++            try:
++                project_obj = PlaneProject.model_validate(json.loads(proj_data))
++            except (json.JSONDecodeError, ValidationError) as exc:
++                msg = f"Invalid project payload returned from {proj_url}: {exc}"
++                raise PlaneClientError(msg) from exc
++
++            valid_project_id = validate_path_segment(project_obj.id, "project_obj.id")
+             (out_path / "project.json").write_bytes(proj_data)
+-            project_obj = PlaneProject.model_validate(json.loads(proj_data))
+-            project_id = project_obj.id
+ 
+-            proj_prefix = f"/api/v1/workspaces/{workspace_slug}/projects/{project_id}"
++            proj_id_seg = quote(valid_project_id, safe="")
++            proj_prefix = f"/api/v1/workspaces/{ws_seg}/projects/{proj_id_seg}"
+             endpoints = [
+                 (f"{proj_prefix}/states/", "states.json"),
+                 (f"{proj_prefix}/issue-labels/", "labels.json"),
+                 (f"{proj_prefix}/cycles/", "cycles.json"),
+                 (f"{proj_prefix}/modules/", "modules.json"),
+                 (f"{proj_prefix}/issues/", "issues.json"),
+-                (f"/api/v1/workspaces/{workspace_slug}/members/", "members.json"),
++                (f"/api/v1/workspaces/{ws_seg}/members/", "members.json"),
+             ]
+             for ep_url, ep_file in endpoints:
+-                ep_data = await self._get_endpoint(client, normalized_base, ep_url)
++                ep_data = await self._get_endpoint(
++                    client,
++                    normalized_base,
++                    ep_url,
++                    pinned_ip=pinned_ip,
++                    orig_host=clean_host,
++                )
+                 (out_path / ep_file).write_bytes(ep_data)
+ 
+             # Optional links endpoint
+-            links_url = f"/api/v1/workspaces/{workspace_slug}/projects/{project_id}/links/"
++            links_url = f"{proj_prefix}/links/"
+             try:
+-                links_data = await self._get_endpoint(client, normalized_base, links_url)
++                links_data = await self._get_endpoint(
++                    client,
++                    normalized_base,
++                    links_url,
++                    pinned_ip=pinned_ip,
++                    orig_host=clean_host,
++                )
+                 (out_path / "links.json").write_bytes(links_data)
++            except PlaneSecurityError:
++                raise
+             except PlaneClientError:
+                 (out_path / "links.json").write_text("[]", encoding="utf-8")
+ 
+@@ -467,43 +868,124 @@ class PlaneClient:
+         (out_path / "attachments").mkdir(parents=True, exist_ok=True)
+         return out_path
+ 
++    @staticmethod
++    def _compute_retry_delay(retry_after_hdr: str | None, attempt: int) -> float:
++        default_delay = min(float(2**attempt), _MAX_RETRY_DELAY_SECONDS)
++        if not retry_after_hdr:
++            return default_delay
++        try:
++            parsed = float(retry_after_hdr)
++        except ValueError:
++            return default_delay
++        if not math.isfinite(parsed) or parsed < 0.0:
++            return default_delay
++        return min(parsed, _MAX_RETRY_DELAY_SECONDS)
++
++    @staticmethod
++    def _validate_content_length(raw_cl: str | None, rel_url: str) -> None:
++        if raw_cl is None:
++            return
++        try:
++            content_length = int(raw_cl)
++        except ValueError as exc:
++            msg = f"Invalid Content-Length header from {rel_url}: {raw_cl!r}"
++            raise PlaneClientError(msg) from exc
++        if content_length < 0:
++            msg = f"Invalid negative Content-Length header from {rel_url}: {raw_cl!r}"
++            raise PlaneClientError(msg)
++        if content_length > MAX_PAGE_BYTES:
++            msg = f"Response from {rel_url} exceeded 25 MiB limit."
++            raise PlaneClientError(msg)
++
++    @staticmethod
++    async def _read_bounded_stream(resp: httpx.Response, rel_url: str) -> bytes:
++        buf = bytearray()
++        async for chunk in resp.aiter_bytes(chunk_size=_STREAM_CHUNK_SIZE):
++            if len(buf) + len(chunk) > MAX_PAGE_BYTES:
++                msg = f"Response from {rel_url} exceeded 25 MiB limit."
++                raise PlaneClientError(msg)
++            buf.extend(chunk)
++        return bytes(buf)
++
++    @staticmethod
++    async def _read_error_snippet(resp: httpx.Response) -> str:
++        err_buf = bytearray()
++        async for chunk in resp.aiter_bytes(chunk_size=_STREAM_CHUNK_SIZE):
++            remaining = _ERROR_SNIPPET_BYTES - len(err_buf)
++            err_buf.extend(chunk[:remaining])
++            if len(err_buf) >= _ERROR_SNIPPET_BYTES:
++                break
++        return bytes(err_buf).decode("utf-8", errors="replace")
++
+     async def _get_endpoint(
+         self,
+         client: httpx.AsyncClient,
+         base_url: str,
+         rel_url: str,
++        *,
++        pinned_ip: IPv4Address | IPv6Address | None = None,
++        orig_host: str | None = None,
+     ) -> bytes:
+         http_ok = 200
+         http_rate_limit = 429
+         max_retries = 3
+ 
++        if not rel_url.startswith("/") or _has_control_or_whitespace(rel_url):
++            msg = f"Invalid relative endpoint path: {rel_url!r}"
++            raise PlaneSecurityError(msg)
++
+         url = f"{base_url}{rel_url}"
+-        validate_target_url(
+-            url,
+-            allow_loopback_http=self.allow_loopback_http,
+-            allow_private_cidr=self.allow_private_cidr,
++        resolved_ip = pinned_ip
++        resolved_host = orig_host
++        if resolved_ip is None:
++            resolved_ip, _scheme, resolved_host = await _resolve_target_pinned_ip(
++                url,
++                allow_loopback_http=self.allow_loopback_http,
++                allow_private_cidr=self.allow_private_cidr,
++                resolver=self._resolver,
++            )
++
++        host_for_msg = resolved_host or urlparse(url).hostname or ""
++        uses_pinned_transport = isinstance(
++            getattr(client, "_transport", None), PinnedPlaneTransport
+         )
++        stream_kwargs: dict[str, Any] = {}
++        target_url = url
++        if not uses_pinned_transport:
++            parsed_httpx = httpx.URL(url)
++            pinned_url, pinned_headers, pinned_extensions = _build_pinned_request_parts(
++                parsed_httpx,
++                client.headers,
++                {},
++                pinned_ip=resolved_ip,
++                orig_host=host_for_msg,
++            )
++            target_url = str(pinned_url)
++            stream_kwargs = {"headers": pinned_headers, "extensions": pinned_extensions}
+ 
+         for attempt in range(max_retries):
+-            resp = await client.get(url)
+-            if resp.status_code in (301, 302, 307, 308):
+-                msg = f"Redirect rejected for {url}: received status {resp.status_code}"
+-                raise PlaneSecurityError(msg)
+-            if resp.status_code == http_rate_limit:
+-                retry_after_hdr = resp.headers.get("Retry-After")
+-                delay = float(retry_after_hdr) if retry_after_hdr else (2.0**attempt)
+-                await asyncio.sleep(min(delay, 10.0))
+-                continue
+-            if resp.status_code != http_ok:
+-                msg = (
+-                    f"HTTP request to {rel_url} failed with status "
+-                    f"{resp.status_code}: {resp.text[:200]}"
+-                )
+-                raise PlaneClientError(msg)
+-            content = resp.content
+-            if len(content) > MAX_PAGE_BYTES:
+-                msg = f"Response from {rel_url} exceeded 25 MiB limit."
+-                raise PlaneClientError(msg)
+-            return content
++            async with client.stream("GET", target_url, **stream_kwargs) as resp:
++                try:
++                    validate_not_redirect(resp.status_code, original_host=host_for_msg)
++                except SSRFBlockedError as exc:
++                    msg = f"Redirect rejected for {url}: received status {resp.status_code}"
++                    raise PlaneSecurityError(msg) from exc
++
++                if resp.status_code == http_rate_limit:
++                    delay = self._compute_retry_delay(resp.headers.get("Retry-After"), attempt)
++                    await asyncio.sleep(delay)
++                    continue
++
++                if resp.status_code != http_ok:
++                    snippet = await self._read_error_snippet(resp)
++                    msg = (
++                        f"HTTP request to {rel_url} failed with status "
++                        f"{resp.status_code}: {snippet}"
++                    )
++                    raise PlaneClientError(msg)
++
++                self._validate_content_length(resp.headers.get("content-length"), rel_url)
++                return await self._read_bounded_stream(resp, rel_url)
++
+         msg = f"Exceeded max retries for {rel_url} due to rate limiting (429)."
+         raise PlaneClientError(msg)
+diff --git a/kanban/tests/importer/test_plane_client.py b/kanban/tests/importer/test_plane_client.py
+index 3b12195b..40e55c40 100644
+--- a/kanban/tests/importer/test_plane_client.py
++++ b/kanban/tests/importer/test_plane_client.py
+@@ -2,13 +2,15 @@
+ # Apache-2.0 License. See LICENSE for details.
+ """Unit tests for Plane client, SSRF defenses, and bundle parser (KB-P6-01)."""
+ 
+-# ruff: noqa: ARG001, PLC0415, SIM117
++# ruff: noqa: PLC0415, SIM117
+ 
+ from __future__ import annotations
+ 
+ import json
++from contextlib import asynccontextmanager
+ from pathlib import Path
+-from unittest.mock import AsyncMock, patch
++from typing import TYPE_CHECKING
++from unittest.mock import patch
+ 
+ import httpx
+ import pytest
+@@ -21,6 +23,9 @@ from kanban.importer.plane_client import (
+     validate_target_url,
+ )
+ 
++if TYPE_CHECKING:
++    from collections.abc import AsyncIterator, Callable
++
+ FIXTURE_DIR = Path("tests/fixtures/plane_export_kanba").resolve()
+ 
+ 
+@@ -103,20 +108,55 @@ def test_load_bundle_oversized_file(tmp_path: Path) -> None:
+         client.load_bundle_from_dir(tmp_path)
+ 
+ 
++def _make_stream_response(
++    *,
++    status_code: int,
++    content: bytes = b"",
++    headers: dict[str, str] | None = None,
++) -> httpx.Response:
++    """Create a streaming-compatible httpx.Response without buffering in memory via get()."""
++
++    class _ByteStream(httpx.AsyncByteStream):
++        async def __aiter__(self) -> AsyncIterator[bytes]:
++            if content:
++                yield content
++
++    return httpx.Response(
++        status_code=status_code,
++        headers=headers,
++        stream=_ByteStream(),
++        request=httpx.Request("GET", "http://127.0.0.1/api"),
++    )
++
++
++def _mock_stream_factory(
++    handler: Callable[[str], httpx.Response],
++) -> Callable[..., object]:
++    """Return an AsyncClient.stream replacement context manager."""
++
++    @asynccontextmanager
++    async def _stream(
++        _self: object,
++        _method: str,
++        url: str,
++        **_kwargs: object,
++    ) -> AsyncIterator[httpx.Response]:
++        yield handler(url)
++
++    return _stream
++
++
+ @pytest.mark.asyncio
+ async def test_fetch_snapshot_redirect_rejection(tmp_path: Path) -> None:
+     """Test Case 4: fetch_snapshot rejects 302 redirects fail-closed."""
+     client = PlaneClient(allow_loopback_http=True)
+ 
+-    mock_resp = httpx.Response(
++    mock_resp = _make_stream_response(
+         status_code=302,
+         headers={"Location": "https://evil.example/other"},
+-        request=httpx.Request("GET", "http://127.0.0.1/api"),
+     )
+ 
+-    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+-        mock_get.return_value = mock_resp
+-
++    with patch("httpx.AsyncClient.stream", new=_mock_stream_factory(lambda _u: mock_resp)):
+         with pytest.raises(PlaneSecurityError, match="Redirect rejected"):
+             await client.fetch_snapshot(
+                 base_url="http://127.0.0.1:8000",
+@@ -132,34 +172,23 @@ async def test_fetch_snapshot_rate_limit_backoff(tmp_path: Path) -> None:
+     """Verify exponential backoff retry on HTTP 429."""
+     client = PlaneClient(allow_loopback_http=True)
+ 
+-    resp_429 = httpx.Response(
+-        status_code=429,
+-        headers={"Retry-After": "0.01"},
+-        request=httpx.Request("GET", "http://127.0.0.1/api"),
+-    )
+-    resp_200 = httpx.Response(
+-        status_code=200,
+-        text=json.dumps({"id": "p-1", "identifier": "KANBA", "name": "Kanban"}),
+-        request=httpx.Request("GET", "http://127.0.0.1/api"),
+-    )
+-    resp_empty = httpx.Response(
+-        status_code=200,
+-        text="[]",
+-        request=httpx.Request("GET", "http://127.0.0.1/api"),
+-    )
+-
+     call_count = 0
+ 
+-    async def mock_get(url: str, **kwargs: object) -> httpx.Response:
++    def mock_handler(url: str) -> httpx.Response:
+         nonlocal call_count
+         call_count += 1
+         if call_count == 1:
+-            return resp_429
+-        if "project" in url:
+-            return resp_200
+-        return resp_empty
++            return _make_stream_response(status_code=429, headers={"Retry-After": "0.01"})
++        if "project" in url and url.endswith("/KANBA/"):
++            return _make_stream_response(
++                status_code=200,
++                content=json.dumps({"id": "p-1", "identifier": "KANBA", "name": "Kanban"}).encode(
++                    "utf-8"
++                ),
++            )
++        return _make_stream_response(status_code=200, content=b"[]")
+ 
+-    with patch("httpx.AsyncClient.get", side_effect=mock_get):
++    with patch("httpx.AsyncClient.stream", new=_mock_stream_factory(mock_handler)):
+         out_dir = tmp_path / "fetched"
+         result_dir = await client.fetch_snapshot(
+             base_url="http://127.0.0.1:8000",
+@@ -219,12 +248,11 @@ def test_load_bundle_with_subdirectories_and_links_file(tmp_path: Path) -> None:
+ async def test_fetch_snapshot_http_error(tmp_path: Path) -> None:
+     """Verify fetch_snapshot raises PlaneClientError on HTTP 500 error."""
+     client = PlaneClient(allow_loopback_http=True)
+-    resp_500 = httpx.Response(
++    resp_500 = _make_stream_response(
+         status_code=500,
+-        text="Internal Server Error",
+-        request=httpx.Request("GET", "http://127.0.0.1/api"),
++        content=b"Internal Server Error",
+     )
+-    with patch("httpx.AsyncClient.get", return_value=resp_500):
++    with patch("httpx.AsyncClient.stream", new=_mock_stream_factory(lambda _u: resp_500)):
+         with pytest.raises(PlaneClientError, match="failed with status 500"):
+             await client.fetch_snapshot(
+                 base_url="http://127.0.0.1:8000",
+@@ -239,12 +267,11 @@ async def test_fetch_snapshot_http_error(tmp_path: Path) -> None:
+ async def test_fetch_snapshot_oversized_response(tmp_path: Path) -> None:
+     """Verify fetch_snapshot raises PlaneClientError on oversized page content."""
+     client = PlaneClient(allow_loopback_http=True)
+-    resp_large = httpx.Response(
++    resp_large = _make_stream_response(
+         status_code=200,
+         content=b"x" * (MAX_PAGE_BYTES + 1),
+-        request=httpx.Request("GET", "http://127.0.0.1/api"),
+     )
+-    with patch("httpx.AsyncClient.get", return_value=resp_large):
++    with patch("httpx.AsyncClient.stream", new=_mock_stream_factory(lambda _u: resp_large)):
+         with pytest.raises(PlaneClientError, match="exceeded 25 MiB limit"):
+             await client.fetch_snapshot(
+                 base_url="http://127.0.0.1:8000",
+@@ -259,12 +286,11 @@ async def test_fetch_snapshot_oversized_response(tmp_path: Path) -> None:
+ async def test_fetch_snapshot_max_retries_exceeded(tmp_path: Path) -> None:
+     """Verify fetch_snapshot raises PlaneClientError when 429 retries are exhausted."""
+     client = PlaneClient(allow_loopback_http=True)
+-    resp_429 = httpx.Response(
++    resp_429 = _make_stream_response(
+         status_code=429,
+         headers={"Retry-After": "0.001"},
+-        request=httpx.Request("GET", "http://127.0.0.1/api"),
+     )
+-    with patch("httpx.AsyncClient.get", return_value=resp_429):
++    with patch("httpx.AsyncClient.stream", new=_mock_stream_factory(lambda _u: resp_429)):
+         with pytest.raises(PlaneClientError, match="Exceeded max retries"):
+             await client.fetch_snapshot(
+                 base_url="http://127.0.0.1:8000",
+diff --git a/kanban/tests/ops/test_sec_opsio_004.py b/kanban/tests/ops/test_sec_opsio_004.py
+new file mode 100644
+index 00000000..f658ef1c
+--- /dev/null
++++ b/kanban/tests/ops/test_sec_opsio_004.py
+@@ -0,0 +1,949 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++r"""Security regression and boundary tests for SEC-OPSIO-004 (KAN-803).
++
++Covers:
++1. Authorized Happy-Path Non-Regression (Positive): full PlaneClient.fetch_snapshot
++   with valid workspace slug, project identifier, UUID project_obj.id, pinned public
++   IPv4/IPv6 TLS SNI + Host preservation, and bundle loading parity.
++2. Exploit / Bypass Closure (SEC-OPSIO-004 Negative Security Invariant):
++   - DNS-rebinding TOCTOU prevention via single-resolution PinnedPlaneTransport.
++   - Fail-closed rejection of IPv4-mapped IPv6 (::ffff:...), NAT64 (64:ff9b::/96),
++     CGNAT (100.64.0.0/10), unspecified (0.0.0.0, ::), loopback, link-local/IMDS,
++     multicast, reserved, metadata hostnames, embedded credentials, and mixed DNS.
++   - Hostile remote project_obj.id (../admin, /../../secrets, %2e%2e) rejected
++     fail-closed before any follow-up X-API-Key request is sent.
++   - Hostile workspace_slug and project_identifier traversal rejected pre-network.
++3. Environment & Mode Compatibility Parity: custom MockTransport injection,
++   operator allow_private_cidr / allow_loopback_http modes (still blocking IMDS,
++   CGNAT, NAT64, IPv4-mapped), redirect rejection (301/302/303/307/308), and
++   standalone _get_endpoint pinning.
++4. Resource, Concurrency & Boundary Limits: upfront Content-Length > MAX_PAGE_BYTES
++   abort (0 chunks read), mid-stream abort after MAX_PAGE_BYTES + 1 without reading
++   trailing chunks into RAM, exact MAX_PAGE_BYTES success, and bounded 500 error body.
++"""
++
++from __future__ import annotations
++
++import ipaddress
++import json
++from typing import TYPE_CHECKING
++from unittest.mock import patch
++
++import httpx
++import pytest
++
++from kanban.importer.plane_client import (
++    MAX_PAGE_BYTES,
++    PinnedPlaneTransport,
++    PinnedTargetPolicy,
++    PlaneClient,
++    PlaneClientError,
++    PlaneSecurityError,
++    validate_path_segment,
++    validate_target_url,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import AsyncIterator, Callable, Sequence
++    from pathlib import Path
++
++_PUBLIC_IPV4 = "93.184.216.34"
++_PUBLIC_IPV6 = "2001:4860:4860::8888"
++_VALID_UUID = "550e8400-e29b-41d4-a716-446655440000"
++
++
++class _ChunkedAsyncStream(httpx.AsyncByteStream):
++    """Async byte stream tracking yielded chunk count for mid-stream abort assertions."""
++
++    def __init__(self, chunks: Sequence[bytes], on_yield: Callable[[], None] | None = None) -> None:
++        self._chunks = chunks
++        self._on_yield = on_yield
++
++    async def __aiter__(self) -> AsyncIterator[bytes]:
++        for chunk in self._chunks:
++            if self._on_yield is not None:
++                self._on_yield()
++            yield chunk
++
++
++def _make_snapshot_handler(
++    *,
++    project_id: str = _VALID_UUID,
++    recorded_requests: list[httpx.Request] | None = None,
++    links_status: int = 200,
++) -> httpx.MockTransport:
++    """Create a MockTransport serving valid Plane snapshot endpoints."""
++    payloads: dict[str, object] = {
++        "/projects/KANBA/": {
++            "id": project_id,
++            "identifier": "KANBA",
++            "name": "Kanban Platform",
++            "description": "Core project",
++        },
++        "/issues/": [
++            {
++                "id": "iss-1",
++                "sequence_id": 1,
++                "name": "Harden PlaneClient SSRF",
++                "project": project_id,
++            }
++        ],
++        "/states/": [{"id": "st-1", "name": "Todo", "group": "unstarted", "project": project_id}],
++        "/issue-labels/": [{"id": "lbl-1", "name": "security"}],
++        "/cycles/": [{"id": "cyc-1", "name": "Cycle 1"}],
++        "/modules/": [{"id": "mod-1", "name": "Importer"}],
++        "/members/": [{"id": "mem-1", "email": "sec@example.com"}],
++        "/links/": [{"id": "rel-1", "issue": "iss-1"}],
++    }
++
++    async def _handler(request: httpx.Request) -> httpx.Response:
++        if recorded_requests is not None:
++            recorded_requests.append(request)
++
++        path = request.url.path
++        if path.endswith("/links/") and links_status != 200:
++            return httpx.Response(links_status, text="links redirect or missing")
++        for suffix, body in payloads.items():
++            if path.endswith(suffix):
++                return httpx.Response(200, json=body)
++        return httpx.Response(404, text=f"Unexpected path: {path}")
++
++    return httpx.MockTransport(_handler)
++
++
++# ---------------------------------------------------------------------------
++# 1. Authorized Happy-Path Non-Regression (Positive)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_fetch_snapshot_happy_path_pinned_public_ipv4(tmp_path: Path) -> None:
++    """Valid snapshot fetches cleanly over HTTPS with pinned IP, Host header, and TLS SNI."""
++    recorded: list[httpx.Request] = []
++    resolve_calls: list[str] = []
++
++    async def _resolver(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
++        resolve_calls.append(host)
++        return [ipaddress.ip_address(_PUBLIC_IPV4)]
++
++    transport = _make_snapshot_handler(recorded_requests=recorded)
++    client = PlaneClient(transport=transport, resolver=_resolver)
++
++    out_dir = tmp_path / "snapshot"
++    res = await client.fetch_snapshot(
++        base_url="https://plane.example.com",
++        workspace_slug="ws-alpha",
++        project_identifier="KANBA",
++        out_dir=out_dir,
++        api_key="plane_api_test_token",
++    )
++
++    assert res == out_dir.resolve()
++    assert resolve_calls == ["plane.example.com"]
++    assert len(recorded) == 8
++
++    for req in recorded:
++        assert req.url.host == _PUBLIC_IPV4
++        assert req.headers["host"] == "plane.example.com"
++        assert req.headers["x-api-key"] == "plane_api_test_token"
++        assert req.extensions.get("sni_hostname") == "plane.example.com"
++
++    bundle = client.load_bundle_from_dir(out_dir)
++    assert len(bundle.projects) == 1
++    assert bundle.projects[0].id == _VALID_UUID
++    assert len(bundle.issues) == 1
++    assert len(bundle.states) == 1
++    assert len(bundle.labels) == 1
++    assert len(bundle.cycles) == 1
++    assert len(bundle.modules) == 1
++    assert len(bundle.members) == 1
++    assert len(bundle.relations) == 1
++
++
++@pytest.mark.asyncio
++async def test_fetch_snapshot_happy_path_pinned_public_ipv6_and_optional_links_404(
++    tmp_path: Path,
++) -> None:
++    """Public IPv6 pinned IP preserves Host/port/SNI and 404 links falls back to []."""
++    recorded: list[httpx.Request] = []
++
++    async def _resolver(_host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
++        return [ipaddress.ip_address(_PUBLIC_IPV6)]
++
++    transport = _make_snapshot_handler(recorded_requests=recorded, links_status=404)
++    client = PlaneClient()
++
++    out_dir = await client.fetch_snapshot(
++        base_url="https://plane.example.com:8443",
++        workspace_slug="ws-v6",
++        project_identifier="KANBA",
++        out_dir=tmp_path / "snap-v6",
++        api_key="key-v6",
++        transport=transport,
++        resolver=_resolver,
++    )
++
++    assert len(recorded) == 8
++    assert recorded[0].url.host == _PUBLIC_IPV6
++    assert recorded[0].url.port == 8443
++    assert recorded[0].headers["host"] == "plane.example.com:8443"
++    assert recorded[0].extensions.get("sni_hostname") == "plane.example.com"
++    assert (out_dir / "links.json").read_text(encoding="utf-8") == "[]"
++
++
++def test_load_bundle_from_dict_and_error_branches(tmp_path: Path) -> None:
++    """Verify load_bundle_from_dict and invalid JSON/bundle error branches."""
++    client = PlaneClient()
++    with pytest.raises(PlaneClientError, match="must be a JSON object dictionary"):
++        client.load_bundle_from_dict(["not", "a", "dict"])
++
++    bundle = client.load_bundle_from_dict(
++        {
++            "project": {"0": {"id": _VALID_UUID, "identifier": "KAN", "name": "Kanban"}},
++            "issues": "invalid-not-list",
++            "links": [{"id": "l-1", "issue": "i-1"}],
++        }
++    )
++    assert len(bundle.projects) == 1
++    assert bundle.issues == []
++    assert len(bundle.relations) == 1
++
++    bad_json = tmp_path / "projects.json"
++    bad_json.write_text("{corrupt", encoding="utf-8")
++    with pytest.raises(PlaneClientError, match="Failed to parse JSON file"):
++        client.load_bundle_from_dir(tmp_path)
++
++
++# ---------------------------------------------------------------------------
++# 2. Exploit / Bypass Closure (SEC-OPSIO-004 Negative Security Invariant)
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_dns_rebinding_toctou_prevented_by_single_pinned_resolution(tmp_path: Path) -> None:
++    """DNS returning public IP then rebinding to 169.254.169.254/127.0.0.1 cannot hijack fetch."""
++    dns_answers = [
++        [ipaddress.ip_address(_PUBLIC_IPV4)],
++        [ipaddress.ip_address("169.254.169.254")],
++        [ipaddress.ip_address("127.0.0.1")],
++    ]
++    call_idx = 0
++
++    async def _rebinding_resolver(
++        _host: str,
++    ) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
++        nonlocal call_idx
++        idx = min(call_idx, len(dns_answers) - 1)
++        call_idx += 1
++        return dns_answers[idx]
++
++    recorded: list[httpx.Request] = []
++    transport = _make_snapshot_handler(recorded_requests=recorded)
++    client = PlaneClient(transport=transport, resolver=_rebinding_resolver)
++
++    await client.fetch_snapshot(
++        base_url="https://rebind.attacker.example",
++        workspace_slug="ws",
++        project_identifier="KANBA",
++        out_dir=tmp_path / "rebind",
++        api_key="secret-token",
++    )
++
++    assert call_idx == 1
++    assert len(recorded) == 8
++    assert all(req.url.host == _PUBLIC_IPV4 for req in recorded)
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize(
++    "blocked_ips",
++    [
++        ["93.184.216.34", "127.0.0.1"],
++        ["93.184.216.34", "169.254.169.254"],
++        ["93.184.216.34", "::ffff:127.0.0.1"],
++        ["93.184.216.34", "::ffff:169.254.169.254"],
++        ["64:ff9b::a9fe:a9fe"],
++        ["100.64.0.1"],
++        [],
++    ],
++)
++async def test_mixed_or_empty_dns_responses_rejected_before_http(
++    tmp_path: Path,
++    blocked_ips: list[str],
++) -> None:
++    """Any non-public or empty DNS answer fails closed before any HTTP request is issued."""
++    recorded: list[httpx.Request] = []
++    transport = _make_snapshot_handler(recorded_requests=recorded)
++
++    async def _resolver(_host: str) -> list[str]:
++        return blocked_ips
++
++    client = PlaneClient(transport=transport, resolver=_resolver)
++    with pytest.raises(PlaneSecurityError):
++        await client.fetch_snapshot(
++            base_url="https://mixed-dns.example",
++            workspace_slug="ws",
++            project_identifier="KANBA",
++            out_dir=tmp_path / "mixed",
++            api_key="secret-token",
++        )
++
++    assert recorded == []
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize(
++    "host_literal",
++    [
++        "[::ffff:127.0.0.1]",
++        "[::ffff:169.254.169.254]",
++        "[::ffff:10.0.0.1]",
++        "[::ffff:100.64.0.1]",
++        "[::ffff:0.0.0.0]",
++        "[64:ff9b::a9fe:a9fe]",
++        "[64:ff9b::7f00:1]",
++        "[64:ff9b::0a00:0001]",
++        "[64:ff9b::6440:0001]",
++        "100.64.0.1",
++        "100.127.255.254",
++        "0.0.0.0",  # noqa: S104
++        "[::]",
++        "127.0.0.1",
++        "[::1]",
++        "169.254.169.254",
++        "[fe80::1]",
++        "224.0.0.1",
++        "[ff02::1]",
++        "240.0.0.1",
++        "10.0.0.1",
++        "172.16.0.1",
++        "192.168.1.1",
++        "[fc00::1]",
++        "metadata.google.internal",
++        "metadata.azure.internal",
++        "metadata",
++    ],
++)
++async def test_incomplete_ip_blocklist_and_metadata_hosts_blocked_fail_closed(
++    tmp_path: Path,
++    host_literal: str,
++) -> None:
++    """Verify IPv4-mapped, NAT64, CGNAT, unspecified, link-local, multicast, reserved blocked."""
++    recorded: list[httpx.Request] = []
++    client = PlaneClient(transport=_make_snapshot_handler(recorded_requests=recorded))
++    target_url = f"https://{host_literal}"
++
++    with pytest.raises(PlaneSecurityError):
++        validate_target_url(target_url)
++
++    with pytest.raises(PlaneSecurityError):
++        await client.fetch_snapshot(
++            base_url=target_url,
++            workspace_slug="ws",
++            project_identifier="KANBA",
++            out_dir=tmp_path / "blocked",
++            api_key="secret-token",
++        )
++    assert recorded == []
++
++
++@pytest.mark.parametrize(
++    "bad_url",
++    [
++        "",
++        "https://user:pass@plane.example.com",
++        "https://plane.example.com\n/evil",
++        "https://plane.example.com:99999",
++        "https://plane.example.com:0",
++    ],
++)
++def test_validate_target_url_rejects_userinfo_control_chars_and_bad_ports(bad_url: str) -> None:
++    """Reject embedded credentials, control chars, empty URL, and invalid ports."""
++    with pytest.raises(PlaneSecurityError):
++        validate_target_url(bad_url)
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize(
++    "evil_project_id",
++    [
++        "../admin",
++        "/../../secrets",
++        "../../users",
++        "%2e%2e%2fadmin",
++        "proj\\..\\admin",
++        "proj id",
++        "proj\x00id",
++        "proj?admin=1",
++        "proj#frag",
++        "",
++        ".",
++        "..",
++        "-leading-dash",
++    ],
++)
++async def test_hostile_remote_project_id_rejected_before_followup_requests(
++    tmp_path: Path,
++    evil_project_id: str,
++) -> None:
++    """Hostile remote project_obj.id aborts fail-closed before any follow-up X-API-Key request."""
++    recorded: list[httpx.Request] = []
++    transport = _make_snapshot_handler(
++        project_id=evil_project_id,
++        recorded_requests=recorded,
++    )
++
++    async def _resolver(_host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
++        return [ipaddress.ip_address(_PUBLIC_IPV4)]
++
++    client = PlaneClient(transport=transport, resolver=_resolver)
++    with pytest.raises(PlaneSecurityError, match=r"project_obj\.id"):
++        await client.fetch_snapshot(
++            base_url="https://plane.example.com",
++            workspace_slug="ws-alpha",
++            project_identifier="KANBA",
++            out_dir=tmp_path / "evil-proj-id",
++            api_key="secret-token",
++        )
++
++    assert len(recorded) == 1
++    assert recorded[0].url.path == "/api/v1/workspaces/ws-alpha/projects/KANBA/"
++    assert not (tmp_path / "evil-proj-id" / "project.json").exists()
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize(
++    "evil_segment",
++    [
++        "",
++        ".",
++        "..",
++        "../admin",
++        "ws/../../admin",
++        "ws\\..\\admin",
++        "ws%2e%2e",
++        "ws%2fadmin",
++        "ws space",
++        "ws\nnewline",
++        "ws\x00nul",
++        "ws?q=1",
++        "ws#frag",
++        "a" * 129,
++    ],
++)
++async def test_hostile_workspace_slug_and_project_identifier_rejected_pre_network(
++    tmp_path: Path,
++    evil_segment: str,
++) -> None:
++    """Path traversal/injection in workspace_slug or project_identifier fails before DNS/HTTP."""
++    recorded: list[httpx.Request] = []
++    dns_called = False
++
++    async def _resolver(_host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
++        nonlocal dns_called
++        dns_called = True
++        return [ipaddress.ip_address(_PUBLIC_IPV4)]
++
++    client = PlaneClient(
++        transport=_make_snapshot_handler(recorded_requests=recorded),
++        resolver=_resolver,
++    )
++
++    with pytest.raises(PlaneSecurityError):
++        validate_path_segment(evil_segment, "workspace_slug")
++
++    with pytest.raises(PlaneSecurityError):
++        await client.fetch_snapshot(
++            base_url="https://plane.example.com",
++            workspace_slug=evil_segment,
++            project_identifier="KANBA",
++            out_dir=tmp_path / "bad-ws",
++            api_key="secret-token",
++        )
++
++    with pytest.raises(PlaneSecurityError):
++        await client.fetch_snapshot(
++            base_url="https://plane.example.com",
++            workspace_slug="ws-ok",
++            project_identifier=evil_segment,
++            out_dir=tmp_path / "bad-ident",
++            api_key="secret-token",
++        )
++
++    assert not dns_called
++    assert recorded == []
++
++
++@pytest.mark.asyncio
++async def test_pinned_plane_transport_rejects_mismatched_host_scheme_and_userinfo() -> None:
++    """PinnedPlaneTransport rejects scheme/host mismatch, userinfo, and blocked pinned IPs."""
++    transport = PinnedPlaneTransport(
++        PinnedTargetPolicy(
++            pinned_ip=ipaddress.ip_address(_PUBLIC_IPV4),
++            expected_host="plane.example.com",
++            expected_scheme="https",
++        ),
++        inner_transport=httpx.MockTransport(lambda _r: httpx.Response(200)),
++    )
++
++    with pytest.raises(PlaneSecurityError, match="Scheme mismatch"):
++        await transport.handle_async_request(httpx.Request("GET", "http://plane.example.com/"))
++
++    with pytest.raises(PlaneSecurityError, match="Host mismatch"):
++        await transport.handle_async_request(httpx.Request("GET", "https://other.example.com/"))
++
++    with pytest.raises(PlaneSecurityError, match="credentials"):
++        await transport.handle_async_request(httpx.Request("GET", "https://u:p@plane.example.com/"))
++
++    bad_ip_transport = PinnedPlaneTransport(
++        PinnedTargetPolicy(
++            pinned_ip=ipaddress.ip_address("169.254.169.254"),
++            expected_host="plane.example.com",
++            expected_scheme="https",
++        ),
++        inner_transport=httpx.MockTransport(lambda _r: httpx.Response(200)),
++    )
++    with pytest.raises(PlaneSecurityError, match="blocked private/reserved IP"):
++        await bad_ip_transport.handle_async_request(
++            httpx.Request("GET", "https://plane.example.com/")
++        )
++
++
++# ---------------------------------------------------------------------------
++# 3. Environment & Mode Compatibility Parity
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_operator_allow_private_cidr_allows_rfc1918_and_ula_but_blocks_imds_cgnat_nat64(
++    tmp_path: Path,
++) -> None:
++    """allow_private_cidr=True permits RFC1918/ULA HTTPS while still blocking IMDS/CGNAT/NAT64."""
++    client = PlaneClient(allow_private_cidr=True)
++
++    # RFC1918 & IPv6 ULA over HTTPS succeed
++    recorded: list[httpx.Request] = []
++    out_dir = await client.fetch_snapshot(
++        base_url="https://10.20.30.40",
++        workspace_slug="ws-lan",
++        project_identifier="KANBA",
++        out_dir=tmp_path / "lan",
++        api_key="lan-key",
++        transport=_make_snapshot_handler(recorded_requests=recorded),
++    )
++    assert (out_dir / "project.json").is_file()
++    assert recorded[0].url.host == "10.20.30.40"
++    assert "sni_hostname" not in recorded[0].extensions
++
++    assert validate_target_url("https://[fd00::1]/api", allow_private_cidr=True)[0] == "fd00::1"
++
++    # Plain HTTP to RFC1918 still blocked without allow_loopback_http
++    with pytest.raises(PlaneSecurityError, match="HTTP scheme forbidden"):
++        validate_target_url("http://10.20.30.40/api", allow_private_cidr=True)
++
++    # IMDS, CGNAT, NAT64, IPv4-mapped IMDS, unspecified, multicast MUST remain blocked
++    for forbidden in (
++        "https://169.254.169.254",
++        "https://[fe80::1]",
++        "https://100.64.0.1",
++        "https://[::ffff:169.254.169.254]",
++        "https://[64:ff9b::a9fe:a9fe]",
++        "https://0.0.0.0",
++        "https://[::]",
++        "https://224.0.0.1",
++    ):
++        with pytest.raises(PlaneSecurityError):
++            await client.fetch_snapshot(
++                base_url=forbidden,
++                workspace_slug="ws-lan",
++                project_identifier="KANBA",
++                out_dir=tmp_path / "denied",
++                api_key="lan-key",
++                transport=_make_snapshot_handler(),
++            )
++
++
++@pytest.mark.asyncio
++async def test_operator_allow_loopback_http_parity_blocks_external_domain_to_loopback(
++    tmp_path: Path,
++) -> None:
++    """allow_loopback_http allows localhost/127.0.0.1/::1 but blocks external -> 127.0.0.1."""
++    assert validate_target_url("http://localhost:8000/api", allow_loopback_http=True)[0] == (
++        "localhost"
++    )
++    assert validate_target_url("http://[::1]:8000/api", allow_loopback_http=True)[0] == "::1"
++
++    async def _evil_loopback_resolver(
++        _host: str,
++    ) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
++        return [ipaddress.ip_address("127.0.0.1")]
++
++    client = PlaneClient(
++        allow_loopback_http=True,
++        transport=_make_snapshot_handler(),
++        resolver=_evil_loopback_resolver,
++    )
++    with pytest.raises(PlaneSecurityError, match="loopback IP"):
++        await client.fetch_snapshot(
++            base_url="https://evil.example.com",
++            workspace_slug="ws",
++            project_identifier="KANBA",
++            out_dir=tmp_path / "evil-loop",
++            api_key="token",
++        )
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize("redirect_code", [301, 302, 303, 307, 308])
++async def test_redirect_rejection_across_all_3xx_codes_and_links_endpoint(
++    tmp_path: Path,
++    redirect_code: int,
++) -> None:
++    """All 3xx redirect codes fail closed on primary and optional links endpoints."""
++
++    async def _resolver(_host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
++        return [ipaddress.ip_address(_PUBLIC_IPV4)]
++
++    # 1. Primary endpoint redirect
++    client = PlaneClient(
++        transport=httpx.MockTransport(
++            lambda _r: httpx.Response(
++                redirect_code, headers={"Location": "https://169.254.169.254/"}
++            )
++        ),
++        resolver=_resolver,
++    )
++    with pytest.raises(PlaneSecurityError, match="Redirect rejected"):
++        await client.fetch_snapshot(
++            base_url="https://plane.example.com",
++            workspace_slug="ws",
++            project_identifier="KANBA",
++            out_dir=tmp_path / f"redir-{redirect_code}",
++            api_key="token",
++        )
++
++    # 2. Optional links endpoint redirect must NOT be swallowed as PlaneClientError
++    links_redir_client = PlaneClient(
++        transport=_make_snapshot_handler(links_status=redirect_code),
++        resolver=_resolver,
++    )
++    with pytest.raises(PlaneSecurityError, match="Redirect rejected"):
++        await links_redir_client.fetch_snapshot(
++            base_url="https://plane.example.com",
++            workspace_slug="ws",
++            project_identifier="KANBA",
++            out_dir=tmp_path / f"links-redir-{redirect_code}",
++            api_key="token",
++        )
++
++
++@pytest.mark.asyncio
++async def test_standalone_get_endpoint_pins_raw_async_client() -> None:
++    """Calling _get_endpoint directly with an unpinned AsyncClient resolves and pins IP."""
++    seen: list[httpx.Request] = []
++
++    async def _handler(req: httpx.Request) -> httpx.Response:
++        seen.append(req)
++        return httpx.Response(200, json={"ok": True})
++
++    async def _resolver(_host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
++        return [ipaddress.ip_address(_PUBLIC_IPV4)]
++
++    client = PlaneClient(resolver=_resolver)
++    async with httpx.AsyncClient(transport=httpx.MockTransport(_handler)) as raw_client:
++        data = await client._get_endpoint(  # noqa: SLF001
++            raw_client,
++            "https://plane.example.com",
++            "/api/v1/health/",
++        )
++
++    assert json.loads(data) == {"ok": True}
++    assert len(seen) == 1
++    assert seen[0].url.host == _PUBLIC_IPV4
++    assert seen[0].headers["host"] == "plane.example.com"
++    assert seen[0].extensions.get("sni_hostname") == "plane.example.com"
++
++    async with httpx.AsyncClient(transport=httpx.MockTransport(_handler)) as raw_client:
++        with pytest.raises(PlaneSecurityError, match="Invalid relative endpoint path"):
++            await client._get_endpoint(  # noqa: SLF001
++                raw_client,
++                "https://plane.example.com",
++                "relative-no-slash",
++            )
++
++
++# ---------------------------------------------------------------------------
++# 4. Resource, Concurrency & Boundary Limits
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_streaming_aborts_mid_stream_at_max_page_bytes_plus_one(tmp_path: Path) -> None:
++    """Streaming response exceeding MAX_PAGE_BYTES aborts immediately without draining stream."""
++    chunks_yielded = 0
++    one_mib = 1024 * 1024
++    # 30 chunks * 1 MiB = 30 MiB > 25 MiB MAX_PAGE_BYTES
++    chunks = [b"A" * one_mib for _ in range(30)]
++
++    def _on_yield() -> None:
++        nonlocal chunks_yielded
++        chunks_yielded += 1
++
++    def _handler(_req: httpx.Request) -> httpx.Response:
++        return httpx.Response(200, stream=_ChunkedAsyncStream(chunks, on_yield=_on_yield))
++
++    async def _resolver(_host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
++        return [ipaddress.ip_address(_PUBLIC_IPV4)]
++
++    client = PlaneClient(transport=httpx.MockTransport(_handler), resolver=_resolver)
++    with pytest.raises(PlaneClientError, match="exceeded 25 MiB limit"):
++        await client.fetch_snapshot(
++            base_url="https://plane.example.com",
++            workspace_slug="ws",
++            project_identifier="KANBA",
++            out_dir=tmp_path / "stream-abort",
++            api_key="token",
++        )
++
++    # Chunk 26 pushes accumulated bytes from 25 MiB to 26 MiB; remaining 4 chunks are never read
++    assert chunks_yielded == 26
++
++
++@pytest.mark.asyncio
++async def test_streaming_aborts_upfront_on_oversized_content_length(tmp_path: Path) -> None:
++    """Content-Length > MAX_PAGE_BYTES rejects before reading any stream chunks."""
++    chunks_yielded = 0
++
++    def _on_yield() -> None:
++        nonlocal chunks_yielded
++        chunks_yielded += 1
++
++    def _handler(_req: httpx.Request) -> httpx.Response:
++        return httpx.Response(
++            200,
++            headers={"Content-Length": str(MAX_PAGE_BYTES + 1)},
++            stream=_ChunkedAsyncStream([b"should-not-read"], on_yield=_on_yield),
++        )
++
++    async def _resolver(_host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
++        return [ipaddress.ip_address(_PUBLIC_IPV4)]
++
++    client = PlaneClient(transport=httpx.MockTransport(_handler), resolver=_resolver)
++    with pytest.raises(PlaneClientError, match="exceeded 25 MiB limit"):
++        await client.fetch_snapshot(
++            base_url="https://plane.example.com",
++            workspace_slug="ws",
++            project_identifier="KANBA",
++            out_dir=tmp_path / "cl-abort",
++            api_key="token",
++        )
++
++    assert chunks_yielded == 0
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize("bad_cl", ["not-an-int", "-5"])
++async def test_invalid_content_length_headers_rejected(tmp_path: Path, bad_cl: str) -> None:
++    """Non-numeric or negative Content-Length headers fail closed."""
++
++    def _handler(_req: httpx.Request) -> httpx.Response:
++        return httpx.Response(
++            200,
++            headers={"Content-Length": bad_cl},
++            stream=_ChunkedAsyncStream([b"{}"]),
++        )
++
++    async def _resolver(_host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
++        return [ipaddress.ip_address(_PUBLIC_IPV4)]
++
++    client = PlaneClient(transport=httpx.MockTransport(_handler), resolver=_resolver)
++    with pytest.raises(PlaneClientError, match="Content-Length"):
++        await client.fetch_snapshot(
++            base_url="https://plane.example.com",
++            workspace_slug="ws",
++            project_identifier="KANBA",
++            out_dir=tmp_path / "bad-cl",
++            api_key="token",
++        )
++
++
++@pytest.mark.asyncio
++async def test_exact_max_page_bytes_succeeds() -> None:
++    """Streaming payload of exactly MAX_PAGE_BYTES (25 MiB) succeeds cleanly."""
++    payload_prefix = b'{"id":"550e8400-e29b-41d4-a716-446655440000","identifier":"KANBA","name":"'
++    payload_suffix = b'"}'
++    pad_len = MAX_PAGE_BYTES - len(payload_prefix) - len(payload_suffix)
++    chunks = [
++        payload_prefix,
++        b"X" * (pad_len // 2),
++        b"Y" * (pad_len - (pad_len // 2)),
++        payload_suffix,
++    ]
++
++    def _handler(_req: httpx.Request) -> httpx.Response:
++        return httpx.Response(
++            200,
++            headers={"Content-Length": str(MAX_PAGE_BYTES)},
++            stream=_ChunkedAsyncStream(chunks),
++        )
++
++    async def _resolver(_host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
++        return [ipaddress.ip_address(_PUBLIC_IPV4)]
++
++    client = PlaneClient(transport=httpx.MockTransport(_handler), resolver=_resolver)
++    async with httpx.AsyncClient(transport=httpx.MockTransport(_handler)) as raw_client:
++        result = await client._get_endpoint(  # noqa: SLF001
++            raw_client,
++            "https://plane.example.com",
++            "/api/v1/workspaces/ws/projects/KANBA/",
++        )
++
++    assert len(result) == MAX_PAGE_BYTES
++    parsed = json.loads(result)
++    assert parsed["identifier"] == "KANBA"
++
++
++@pytest.mark.asyncio
++async def test_missing_api_key_and_bounded_500_error_snippet(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Missing API key fails before network; HTTP 500 reads only bounded error snippet."""
++    monkeypatch.delenv("PLANE_API_KEY", raising=False)
++    client = PlaneClient()
++    with pytest.raises(PlaneClientError, match="PLANE_API_KEY"):
++        await client.fetch_snapshot(
++            base_url="https://plane.example.com",
++            workspace_slug="ws",
++            project_identifier="KANBA",
++            out_dir=tmp_path / "no-key",
++        )
++
++    chunks_yielded = 0
++
++    def _on_yield() -> None:
++        nonlocal chunks_yielded
++        chunks_yielded += 1
++
++    huge_err_chunks = [b"E" * 70_000, b"F" * 70_000, b"G" * 70_000]
++
++    async def _resolver(_host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
++        return [ipaddress.ip_address(_PUBLIC_IPV4)]
++
++    err_client = PlaneClient(
++        transport=httpx.MockTransport(
++            lambda _r: httpx.Response(
++                500, stream=_ChunkedAsyncStream(huge_err_chunks, on_yield=_on_yield)
++            )
++        ),
++        resolver=_resolver,
++    )
++    with pytest.raises(PlaneClientError, match="failed with status 500"):
++        await err_client.fetch_snapshot(
++            base_url="https://plane.example.com",
++            workspace_slug="ws",
++            project_identifier="KANBA",
++            out_dir=tmp_path / "err-500",
++            api_key="token",
++        )
++    assert chunks_yielded == 1
++
++
++def test_retry_after_invalid_and_nan_values_bounded() -> None:
++    """Invalid, negative, missing, and NaN Retry-After headers fall back to bounded backoff."""
++    assert PlaneClient._compute_retry_delay(None, 0) == 1.0  # noqa: SLF001
++    assert PlaneClient._compute_retry_delay("nan", 0) == 1.0  # noqa: SLF001
++    assert PlaneClient._compute_retry_delay("-5", 1) == 2.0  # noqa: SLF001
++    assert PlaneClient._compute_retry_delay("invalid", 2) == 4.0  # noqa: SLF001
++    assert PlaneClient._compute_retry_delay("9999", 0) == 10.0  # noqa: SLF001
++    assert PlaneClient._compute_retry_delay("0.01", 0) == 0.01  # noqa: SLF001
++
++
++@pytest.mark.asyncio
++async def test_additional_edge_cases_base_url_query_invalid_json_and_oversized_attachment(
++    tmp_path: Path,
++) -> None:
++    """Cover query/fragment rejection in base_url, invalid JSON project payload, and attachments."""
++    client = PlaneClient(
++        transport=httpx.MockTransport(lambda _r: httpx.Response(200, content=b"{not-json")),
++        resolver=lambda _h: [ipaddress.ip_address(_PUBLIC_IPV4)],
++    )
++
++    with pytest.raises(PlaneSecurityError, match="query and fragment are forbidden"):
++        await client.fetch_snapshot(
++            base_url="https://plane.example.com?foo=bar",
++            workspace_slug="ws",
++            project_identifier="KANBA",
++            out_dir=tmp_path / "bad-q",
++            api_key="token",
++        )
++
++    with pytest.raises(PlaneClientError, match="Invalid project payload"):
++        await client.fetch_snapshot(
++            base_url="https://plane.example.com",
++            workspace_slug="ws",
++            project_identifier="KANBA",
++            out_dir=tmp_path / "bad-json",
++            api_key="token",
++        )
++
++    # Empty getaddrinfo and invalid IP coercion in validate_target_url
++    with (
++        patch("socket.getaddrinfo", return_value=[]),
++        pytest.raises(PlaneSecurityError, match="zero records"),
++    ):
++        validate_target_url("https://empty.example.com/api")
++
++    with (
++        patch(
++            "socket.getaddrinfo",
++            return_value=[(2, 1, 6, "", ("not-an-ip", 443))],
++        ),
++        pytest.raises(PlaneSecurityError, match="Invalid IP record"),
++    ):
++        validate_target_url("https://bad-rec.example.com/api")
++
++    # Sync/object resolver in override mode + invalid/empty resolver
++    class _ObjResolver:
++        async def resolve(self, _host: str) -> list[str]:
++            return ["10.0.0.5"]
++
++    priv_client = PlaneClient(
++        allow_private_cidr=True,
++        transport=_make_snapshot_handler(),
++        resolver=_ObjResolver(),
++    )
++    out_obj = await priv_client.fetch_snapshot(
++        base_url="https://plane.internal",
++        workspace_slug="ws",
++        project_identifier="KANBA",
++        out_dir=tmp_path / "obj-res",
++        api_key="token",
++    )
++    assert (out_obj / "project.json").is_file()
++
++    with pytest.raises(PlaneSecurityError, match="Invalid DNS resolver"):
++        await PlaneClient(allow_private_cidr=True, resolver="bad").fetch_snapshot(
++            base_url="https://plane.internal",
++            workspace_slug="ws",
++            project_identifier="KANBA",
++            out_dir=tmp_path / "bad-res",
++            api_key="token",
++        )
++
++    with pytest.raises(PlaneSecurityError, match="zero records"):
++        await PlaneClient(allow_private_cidr=True, resolver=lambda _h: []).fetch_snapshot(
++            base_url="https://plane.internal",
++            workspace_slug="ws",
++            project_identifier="KANBA",
++            out_dir=tmp_path / "empty-res",
++            api_key="token",
++        )
++
++    # Oversized attachment in local bundle directory
++    att_bundle = tmp_path / "att_bundle"
++    (att_bundle / "attachments").mkdir(parents=True)
++    (att_bundle / "attachments" / "huge.bin").write_bytes(b"A" * (MAX_PAGE_BYTES + 1))
++    with pytest.raises(PlaneClientError, match="exceeds maximum allowable size"):
++        client.load_bundle_from_dir(att_bundle)

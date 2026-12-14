@@ -2,13 +2,15 @@
 # Apache-2.0 License. See LICENSE for details.
 """Unit tests for Plane client, SSRF defenses, and bundle parser (KB-P6-01)."""
 
-# ruff: noqa: ARG001, PLC0415, SIM117
+# ruff: noqa: PLC0415, SIM117
 
 from __future__ import annotations
 
 import json
+from contextlib import asynccontextmanager
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from typing import TYPE_CHECKING
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -20,6 +22,9 @@ from kanban.importer.plane_client import (
     PlaneSecurityError,
     validate_target_url,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Callable
 
 FIXTURE_DIR = Path("tests/fixtures/plane_export_kanba").resolve()
 
@@ -103,20 +108,55 @@ def test_load_bundle_oversized_file(tmp_path: Path) -> None:
         client.load_bundle_from_dir(tmp_path)
 
 
+def _make_stream_response(
+    *,
+    status_code: int,
+    content: bytes = b"",
+    headers: dict[str, str] | None = None,
+) -> httpx.Response:
+    """Create a streaming-compatible httpx.Response without buffering in memory via get()."""
+
+    class _ByteStream(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            if content:
+                yield content
+
+    return httpx.Response(
+        status_code=status_code,
+        headers=headers,
+        stream=_ByteStream(),
+        request=httpx.Request("GET", "http://127.0.0.1/api"),
+    )
+
+
+def _mock_stream_factory(
+    handler: Callable[[str], httpx.Response],
+) -> Callable[..., object]:
+    """Return an AsyncClient.stream replacement context manager."""
+
+    @asynccontextmanager
+    async def _stream(
+        _self: object,
+        _method: str,
+        url: str,
+        **_kwargs: object,
+    ) -> AsyncIterator[httpx.Response]:
+        yield handler(url)
+
+    return _stream
+
+
 @pytest.mark.asyncio
 async def test_fetch_snapshot_redirect_rejection(tmp_path: Path) -> None:
     """Test Case 4: fetch_snapshot rejects 302 redirects fail-closed."""
     client = PlaneClient(allow_loopback_http=True)
 
-    mock_resp = httpx.Response(
+    mock_resp = _make_stream_response(
         status_code=302,
         headers={"Location": "https://evil.example/other"},
-        request=httpx.Request("GET", "http://127.0.0.1/api"),
     )
 
-    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
-        mock_get.return_value = mock_resp
-
+    with patch("httpx.AsyncClient.stream", new=_mock_stream_factory(lambda _u: mock_resp)):
         with pytest.raises(PlaneSecurityError, match="Redirect rejected"):
             await client.fetch_snapshot(
                 base_url="http://127.0.0.1:8000",
@@ -132,34 +172,23 @@ async def test_fetch_snapshot_rate_limit_backoff(tmp_path: Path) -> None:
     """Verify exponential backoff retry on HTTP 429."""
     client = PlaneClient(allow_loopback_http=True)
 
-    resp_429 = httpx.Response(
-        status_code=429,
-        headers={"Retry-After": "0.01"},
-        request=httpx.Request("GET", "http://127.0.0.1/api"),
-    )
-    resp_200 = httpx.Response(
-        status_code=200,
-        text=json.dumps({"id": "p-1", "identifier": "KANBA", "name": "Kanban"}),
-        request=httpx.Request("GET", "http://127.0.0.1/api"),
-    )
-    resp_empty = httpx.Response(
-        status_code=200,
-        text="[]",
-        request=httpx.Request("GET", "http://127.0.0.1/api"),
-    )
-
     call_count = 0
 
-    async def mock_get(url: str, **kwargs: object) -> httpx.Response:
+    def mock_handler(url: str) -> httpx.Response:
         nonlocal call_count
         call_count += 1
         if call_count == 1:
-            return resp_429
-        if "project" in url:
-            return resp_200
-        return resp_empty
+            return _make_stream_response(status_code=429, headers={"Retry-After": "0.01"})
+        if "project" in url and url.endswith("/KANBA/"):
+            return _make_stream_response(
+                status_code=200,
+                content=json.dumps({"id": "p-1", "identifier": "KANBA", "name": "Kanban"}).encode(
+                    "utf-8"
+                ),
+            )
+        return _make_stream_response(status_code=200, content=b"[]")
 
-    with patch("httpx.AsyncClient.get", side_effect=mock_get):
+    with patch("httpx.AsyncClient.stream", new=_mock_stream_factory(mock_handler)):
         out_dir = tmp_path / "fetched"
         result_dir = await client.fetch_snapshot(
             base_url="http://127.0.0.1:8000",
@@ -219,12 +248,11 @@ def test_load_bundle_with_subdirectories_and_links_file(tmp_path: Path) -> None:
 async def test_fetch_snapshot_http_error(tmp_path: Path) -> None:
     """Verify fetch_snapshot raises PlaneClientError on HTTP 500 error."""
     client = PlaneClient(allow_loopback_http=True)
-    resp_500 = httpx.Response(
+    resp_500 = _make_stream_response(
         status_code=500,
-        text="Internal Server Error",
-        request=httpx.Request("GET", "http://127.0.0.1/api"),
+        content=b"Internal Server Error",
     )
-    with patch("httpx.AsyncClient.get", return_value=resp_500):
+    with patch("httpx.AsyncClient.stream", new=_mock_stream_factory(lambda _u: resp_500)):
         with pytest.raises(PlaneClientError, match="failed with status 500"):
             await client.fetch_snapshot(
                 base_url="http://127.0.0.1:8000",
@@ -239,12 +267,11 @@ async def test_fetch_snapshot_http_error(tmp_path: Path) -> None:
 async def test_fetch_snapshot_oversized_response(tmp_path: Path) -> None:
     """Verify fetch_snapshot raises PlaneClientError on oversized page content."""
     client = PlaneClient(allow_loopback_http=True)
-    resp_large = httpx.Response(
+    resp_large = _make_stream_response(
         status_code=200,
         content=b"x" * (MAX_PAGE_BYTES + 1),
-        request=httpx.Request("GET", "http://127.0.0.1/api"),
     )
-    with patch("httpx.AsyncClient.get", return_value=resp_large):
+    with patch("httpx.AsyncClient.stream", new=_mock_stream_factory(lambda _u: resp_large)):
         with pytest.raises(PlaneClientError, match="exceeded 25 MiB limit"):
             await client.fetch_snapshot(
                 base_url="http://127.0.0.1:8000",
@@ -259,12 +286,11 @@ async def test_fetch_snapshot_oversized_response(tmp_path: Path) -> None:
 async def test_fetch_snapshot_max_retries_exceeded(tmp_path: Path) -> None:
     """Verify fetch_snapshot raises PlaneClientError when 429 retries are exhausted."""
     client = PlaneClient(allow_loopback_http=True)
-    resp_429 = httpx.Response(
+    resp_429 = _make_stream_response(
         status_code=429,
         headers={"Retry-After": "0.001"},
-        request=httpx.Request("GET", "http://127.0.0.1/api"),
     )
-    with patch("httpx.AsyncClient.get", return_value=resp_429):
+    with patch("httpx.AsyncClient.stream", new=_mock_stream_factory(lambda _u: resp_429)):
         with pytest.raises(PlaneClientError, match="Exceeded max retries"):
             await client.fetch_snapshot(
                 base_url="http://127.0.0.1:8000",

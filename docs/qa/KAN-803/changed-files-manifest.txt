@@ -1,0 +1,7 @@
+9fd1383921357c02df21b485a47894bd9ba5fff76d07d455f4f394536a400ec5  kanban/importer/plane_client.py
+e4510fe9ecea819c9717ef735cc14d076b893d348ad715a1f6b24a6599a2e08e  kanban/tests/importer/test_plane_client.py
+82079fb0799dc714a2e2047f7e7b188ba1446aa18a5aeb5c986666bfc79c6c7a  kanban/tests/ops/test_sec_opsio_004.py
+af0b4e6a14b81dd79f8ee2fd6531f8aed0160855f0d3192f200ecd786b20b5ad  docs/qa/KAN-803/unit-test-results.txt
+82fc3ae233ca88fcc7dacaa597a5c41ce3e097e8f8ea13943dfee3b656c5f609  docs/qa/KAN-803/build-check.txt
+852109eea65c9f4384e584e7075af79b42c0abcc5854baf500b0846c7431db04  docs/qa/KAN-803/message-to-reality-checker.md
+a8ce91454a1f57c1a807ae02c59235d6c5e5e3b6d4991708aa7f28b6031a9a4e  docs/qa/KAN-803/git-diff.patch
