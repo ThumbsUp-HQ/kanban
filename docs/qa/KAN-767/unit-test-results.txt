@@ -1,43 +1,37 @@
-
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan767-0ae8a5fd/kanban/web
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/89c2f626-f19b-422b-b2bc-d21f1fc0a76b/swarm-b-kan767-r2-3a7c10ab/kanban/web
       Coverage enabled with v8
-
- ✓ src/editor/sparkle/__tests__/sparkleMachine.test.ts (32 tests) 53ms
- ✓ src/editor/sparkle/__tests__/sparkleClient.test.ts (18 tests) 140ms
- ✓ src/editor/clipboard/ideWrapperBypass.test.ts (14 tests) 168ms
- ✓ src/editor/clipboard/markdownDensity.test.ts (6 tests) 77ms
- ✓ src/editor/sparkle/__tests__/SparkleCompletionPlugin.test.ts (9 tests) 247ms
- ✓ src/editor/sparkle/__tests__/contextMenuMatrix.test.ts (25 tests) 85ms
- ✓ src/editor/clipboard/trustedTypes.test.ts (3 tests) 35ms
- ✓ src/editor/sparkle/__tests__/SparkleOverlayPortal.test.tsx (4 tests) 206ms
- ✓ src/editor/sparkle/__tests__/contextMenuPlugin.test.ts (9 tests) 388ms
- ✓ src/editor/clipboard/SanitizedPastePill.test.tsx (9 tests) 188ms
- ✓ src/editor/sparkle/__tests__/sparkleCoverage.test.tsx (13 tests) 288ms
- ✓ src/editor/clipboard/autoConvertPaste.test.tsx (28 tests) 582ms
- ✓ src/editor/clipboard/hiddenDomPruner.test.ts (13 tests) 874ms
+ ✓ src/editor/sparkle/__tests__/sparkleMachine.test.ts (32 tests) 21ms
+ ✓ src/editor/clipboard/trustedTypes.test.ts (3 tests) 40ms
+ ✓ src/editor/sparkle/__tests__/contextMenuMatrix.test.ts (25 tests) 76ms
+ ✓ src/editor/clipboard/ideWrapperBypass.test.ts (16 tests) 233ms
+ ✓ src/editor/sparkle/__tests__/SparkleCompletionPlugin.test.ts (9 tests) 146ms
+ ✓ src/editor/clipboard/markdownDensity.test.ts (6 tests) 56ms
+ ✓ src/editor/sparkle/__tests__/SparkleOverlayPortal.test.tsx (4 tests) 199ms
+ ✓ src/editor/sparkle/__tests__/sparkleClient.test.ts (18 tests) 117ms
+ ✓ src/editor/clipboard/SanitizedPastePill.test.tsx (9 tests) 159ms
+ ✓ src/editor/sparkle/__tests__/contextMenuPlugin.test.ts (9 tests) 315ms
+ ✓ src/editor/sparkle/__tests__/sparkleCoverage.test.tsx (13 tests) 267ms
+ ✓ src/editor/clipboard/hiddenDomPruner.test.ts (13 tests) 709ms
    ✓ hiddenDomPruner (13)
-     ✓ truncates oversized HTML input exceeding 2 MiB cap 724ms
- ✓ src/editor/MarkdownEditor.test.tsx (14 tests) 1460ms
-   ✓ MarkdownEditor Component (14)
-     ✓ connects toolbar buttons (Bold, Italic, Code, Link, Tasklist, Mermaid, Media, Raw) in WYSIWYG and Raw modes 433ms
- ✓ src/editor/clipboard/__tests__/SEC_WEBUI_004.test.tsx (15 tests) 2556ms
-   ✓ SEC-WEBUI-004 (KAN-767) Paste-Jacking, Undo & Sparkle Hardening (15)
+     ✓ truncates oversized HTML input exceeding 2 MiB cap 560ms
+ ✓ src/editor/clipboard/autoConvertPaste.test.tsx (28 tests) 418ms
+ ✓ src/editor/MarkdownEditor.test.tsx (14 tests) 1075ms
+ ✓ src/editor/clipboard/__tests__/SEC_WEBUI_004.test.tsx (16 tests) 2008ms
+   ✓ SEC-WEBUI-004 (KAN-767) Paste-Jacking, Undo & Sparkle Hardening (16)
      ✓ 4. Resource, Concurrency & Boundary Limits (3)
-       ✓ enforces DOM node-count cap at default MAX_DOM_NODES (50,000) and custom boundary 1912ms
-
  Test Files  15 passed (15)
-      Tests  212 passed (212)
-   Start at  19:51:38
-   Duration  6.55s (environment 66%, tests 17%, import 11%, worker 4%, transform 2%)
-
+      Tests  215 passed (215)
+   Start at  20:35:19
+   Duration  4.72s (environment 65%, tests 18%, import 11%, worker 4%, transform 3%)
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |      99 |    95.28 |     100 |   99.71 |                   
- clipboard         |      99 |    95.12 |     100 |   99.74 |                   
-  ...nvertPaste.ts |   99.44 |    94.16 |     100 |   99.44 | 234               
+All files          |   99.13 |    95.49 |     100 |   99.75 |                   
+ clipboard         |   99.21 |    95.46 |     100 |    99.8 |                   
+  ...nvertPaste.ts |   99.45 |    95.03 |     100 |   99.45 | 234               
   ...nDomPruner.ts |   98.64 |    95.81 |     100 |     100 | ...46,257,271,309 
+  ...pperBypass.ts |     100 |    95.41 |     100 |     100 | ...01,122,125,206 
  sparkle           |      99 |    95.58 |     100 |   99.66 |                   
   ...tionPlugin.ts |      99 |    95.58 |     100 |   99.66 | 47                
 -------------------|---------|----------|---------|---------|-------------------

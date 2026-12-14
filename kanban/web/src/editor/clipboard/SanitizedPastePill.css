@@ -6,16 +6,22 @@
 .sanitized-paste-pill-slot {
   position: absolute;
   bottom: 12px;
+  left: 12px;
   right: 12px;
   z-index: 10;
-  pointer-events: auto;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
 }
 
 .sanitized-paste-pill {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 4px 10px;
+  pointer-events: auto;
   background-color: var(--bg-surface-raised);
   border: 1px solid var(--border-strong);
   border-radius: 9999px;
@@ -30,10 +36,14 @@
 
 .sanitized-paste-pill__label {
   font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .sanitized-paste-pill__revert-btn {
+  flex-shrink: 0;
   margin-left: 4px;
   padding: 1px 6px;
   font-size: 0.75rem;
@@ -44,6 +54,24 @@
   color: var(--accent-primary, #58a6ff);
   cursor: pointer;
   transition: background-color 140ms ease;
+}
+
+.sanitized-paste-pill .emoji-hint {
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .sanitized-paste-pill {
+    border-radius: 14px;
+    padding: 6px 10px;
+  }
+
+  .sanitized-paste-pill__label {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
 }
 
 .sanitized-paste-pill__revert-btn:hover {

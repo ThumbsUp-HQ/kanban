@@ -582,7 +582,7 @@ export function MarkdownEditor({
 
   return (
     <div
-      className={`kb-editor ${isEditorial ? 'kb-editor--editorial' : 'kb-editor--compact'}`}
+      className={`kb-editor ${isEditorial ? 'kb-editor--editorial' : 'kb-editor--compact'}${sanitizedPill ? ' kb-editor--with-sanitized-pill' : ''}`}
       data-testid={testId}
     >
       {/* Rich Markdown Formatting Toolbar */}
