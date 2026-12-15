@@ -1,0 +1,9 @@
+b97b48dec5902730d1f3b78c51d70896807e75ee99f0d621a063c3f200bbf893  README.md
+8e7355daed8bdfa06c3f6f5b2f21cf2e36f044b1185b5615cda6ff8a5e6049cf  deploy/dockerhub/README.md
+498df7ed52e01b76074a86bb03efc866f0f397050f6dff771598a7f45f49a8aa  kanban/tests/docs/test_readme_trust_badges.py
+ccfa23d607730527ad0e0a7f2cbdf8ccd0b8b8984aa5d3e4215f8a3214dfaa56  docs/qa/KAN-836/api-specialist-review.md
+6feb07448c4369bc915f8f548d9234fb5f4288151e83a878671c01fe18757384  docs/qa/KAN-836/build-check.txt
+2b4053bfc9f6cfc768a8477f6fb7938d77206b3aa197fa49dcf21314acabfa5b  docs/qa/KAN-836/git-diff.patch
+0487b92bafe570928fdc3bee0fb377d901b62919ef5bdf6cfe93dd87d8ee6dd4  docs/qa/KAN-836/message-to-reality-checker.md
+f479e50e699bc21c7c575203324131279c5bb3e138bc711c90f84940aafcd14f  docs/qa/KAN-836/ui-specialist-review.md
+4216482b8323ba27bb085cd7af8bc3c0c161f55fee2473471e30984609749224  docs/qa/KAN-836/unit-test-results.txt

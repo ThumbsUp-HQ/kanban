@@ -1,0 +1,359 @@
+diff --git a/README.md b/README.md
+index 114f0b20..f068e811 100644
+--- a/README.md
++++ b/README.md
+@@ -4,16 +4,36 @@
+ 
+ *Enterprise boards, hierarchical docs, and stickies backed by PostgreSQL `FORCE RLS`, 25 low-token MCP tools across 3 isolated surfaces, and zero SaaS AI paywalls.*
+ 
+-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
+-[![Python 3.12+ | FastAPI](https://img.shields.io/badge/Python-3.12%2B%20%7C%20FastAPI-009688.svg)](./pyproject.toml)
+-[![PostgreSQL 16 | FORCE RLS](https://img.shields.io/badge/PostgreSQL%2016-FORCE%20RLS-336791.svg)](./docs/SECURITY.md)
+-[![MCP 2025-06-18 | 3 Surfaces](https://img.shields.io/badge/MCP%202025--06--18-3%20Surfaces%20%7C%2025%20Tools-6f42c1.svg)](https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture)
++[![Release](https://img.shields.io/github/v/release/ThumbsUp-HQ/kanban?include_prereleases&sort=semver&style=flat-square&label=Release&labelColor=111827&color=2563eb)](https://github.com/ThumbsUp-HQ/kanban/releases)
++[![Docker Hub](https://img.shields.io/docker/pulls/adamoutler/thumbs-up-kanban?style=flat-square&label=Docker%20Hub&labelColor=111827&color=0ea5e9)](https://hub.docker.com/r/adamoutler/thumbs-up-kanban)
++[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2563eb?style=flat-square&labelColor=111827)](./LICENSE)
++[![Python 3.12+ | FastAPI](https://img.shields.io/badge/Python-3.12%2B%20%7C%20FastAPI-009688?style=flat-square&labelColor=111827)](./pyproject.toml)
++[![PostgreSQL 16 | FORCE RLS](https://img.shields.io/badge/PostgreSQL%2016-FORCE%20RLS-336791?style=flat-square&labelColor=111827)](./docs/SECURITY.md)
++[![MCP 2025-06-18 | 3 Surfaces | 25 Tools](https://img.shields.io/badge/MCP%202025--06--18-3%20Surfaces%20%7C%2025%20Tools-6f42c1?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture)
++<br/>
++[![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
++[![Dash CI: 12-Job Verified Logs](https://img.shields.io/badge/Dash%20CI-12--Job%20Verified%20Logs-16a34a?style=flat-square&labelColor=111827)](https://dash.hackedyour.info)
++[![Combined Coverage (>=95% Gate)](https://img.shields.io/sonar/coverage/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Coverage%20%28%3E%3D95%25%20Gate%29&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
++[![STRIDE & FORCE RLS Security Gate](https://img.shields.io/badge/Security%20Gate-STRIDE%20%26%20FORCE%20RLS-15803d?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
++[![<20ms RLS SLA Perf Budgets](https://img.shields.io/badge/Perf%20Budgets-%3C20ms%20RLS%20SLA-0f766e?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
++<br/>
++[![Sonar Quality Gate](https://img.shields.io/sonar/quality_gate/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Sonar%20Quality%20Gate&labelColor=111827)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban)
++[![Security Rating](https://img.shields.io/sonar/security_rating/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Security%20Rating&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=security_rating)
++[![Reliability Rating](https://img.shields.io/sonar/reliability_rating/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Reliability%20Rating&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=reliability_rating)
++[![Maintainability Rating](https://img.shields.io/sonar/sqale_rating/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Maintainability&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=sqale_rating)
++[![Vulnerabilities](https://img.shields.io/sonar/vulnerabilities/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Vulnerabilities&labelColor=111827)](https://sonarcloud.io/project/issues?id=ThumbsUp-HQ_kanban&types=VULNERABILITY&resolved=false)
++[![Duplicated Lines %](https://img.shields.io/sonar/duplicated_lines_density/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Duplicated%20Lines&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=duplicated_lines_density)
++<br/>
++[![CycloneDX 1.5 SBOM & SHA-256 Checksums](https://img.shields.io/badge/SBOM-CycloneDX%201.5%20%2B%20SHA--256-1d4ed8?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/releases)
++[![Container SEC-INFRA-006 Zero-Secrets Verified](https://img.shields.io/badge/SEC--INFRA--006-Zero--Secrets%20Verified-16a34a?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
++[![Zero Copyleft Supply-Chain Gate](https://img.shields.io/badge/Supply%20Chain-Zero%20Copyleft%20Gate-15803d?style=flat-square&labelColor=111827)](./scripts/license_gate.py)
++[![SHA-384 Frontend SRI & Zero-Telemetry CSP](https://img.shields.io/badge/Browser%20Hardening-SHA--384%20SRI%20%26%20CSP-0f766e?style=flat-square&labelColor=111827)](./docs/SECURITY.md)
+ 
+ Most issue trackers bolt AI onto a per-seat SaaS paywall and wrap 70 to 120+ REST endpoints into a context-burning MCP server. **👍kanban** (`thumbs-up-kanban`) flips the stack: **Security is Priority #0**, **Agent-First Ergonomics are Priority #1**, and **Breathable UI is Priority #2**. Run a full 5-view engineering workspace (`Board`, `List`, `Table`, `Calendar`, `Timeline`), `ltree` Docs, and Project Stickies in one `Apache-2.0` container with embedded PostgreSQL 16 + `pgvector`, Multi-Card OIDC/LDAPS/Passkeys, and native `OpenAI`, `Gemini`, `Ollama`, `Codex`, `Claude Code`, and `Antigravity` workflow gates.
+ 
+ > **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
+ 
+-[Getting Started](#getting-started) | [Quick Start (60s)](#quick-start-in-60-seconds) | [Full Start Guide (Wiki)](#full-start-guide-and-documentation) | [Feature Comparison](#features-comparison) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Architecture](#system-architecture) | [Local Dev & CLI](#local-development-and-cli-validation)
++[Getting Started](#getting-started) | [Quick Start (60s)](#quick-start-in-60-seconds) | [Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) | [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) | [CI/CD Status](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions) | [Full Start Guide (Wiki)](#full-start-guide-and-documentation) | [Feature Comparison](#features-comparison) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Architecture](#system-architecture) | [Local Dev & CLI](#local-development-and-cli-validation)
+ 
+ ![👍kanban 2D swimlane board showing State columns, Priority lanes (Urgent and High), and active filter chips](kanban/web/public/docs-images/29-filter-and-2d-swimlanes.png)
+ *2D swimlane board (`State` x `Priority`) with active `Urgent` and `High` filter chips across `Backlog`, `Todo`, `In Progress`, and `In Review`.*
+@@ -42,16 +62,18 @@ Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally
+ 
+ ### Quick Start in 60 Seconds
+ 
+-Launch the standalone all-in-one runtime with persistent PostgreSQL 16 + `pgvector` storage in one command:
++Launch the standalone all-in-one runtime from [Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) with persistent PostgreSQL 16 + `pgvector` storage in one command:
+ 
+ ```bash
+ docker run -d \
+   --name thumbs-up-kanban \
+   -p 8080:8080 \
+   -v kanban_data:/var/lib/kanban/data \
+-  thumbs-up-kanban:latest
++  adamoutler/thumbs-up-kanban:latest
+ ```
+ 
++> **Pinning a Stable Release Tag:** For production or deterministic upgrades, pin an immutable SemVer release tag `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `adamoutler/thumbs-up-kanban:0.1.0`) published alongside CycloneDX 1.5 SBOM and SHA-256 checksums on [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) and [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags).
++
+ ### First-Boot Claim Flow (Zero Default Passwords)
+ 
+ 👍kanban refuses to ship default `admin/admin` credentials and intentionally redacts the setup token (`[REDACTED:SETUP_TOKEN]`) from `docker logs` stdout.
+@@ -69,7 +91,7 @@ docker run -d \
+    - Create the initial `SERVER_ADMIN` account (14+ character password minimum) and first workspace/project.
+    - Enroll mandatory MFA (WebAuthn Passkey or TOTP authenticator) and store your 10 one-time recovery codes.
+ 
+-> **Deployment Accuracy Note:** `thumbs-up-kanban:latest` runs this repository's `Dockerfile` `standalone` stage on port `8080` with persistent state (`STOR-01..08` under `KB_DATA_DIR=/var/lib/kanban/data/*`: PostgreSQL `pgdata`, `0600` CSPRNG keyring, `attachments_data`, `git_mirrors_data`, `backups_data`, and `imports_data`, with zero `/tmp` production defaults) stored in `/var/lib/kanban/data`. Omitting `-v kanban_data:/var/lib/kanban/data` triggers an ephemeral storage warning in logs and the UI header. You can build the exact standalone image from source with `docker build -t thumbs-up-kanban:latest .` (repository CI publishes `${DOCKERHUB_USERNAME}/thumbs-up-kanban:latest`). Standalone is the turnkey single-container runtime today; for hardened 5-network production topology and encrypted `KBBAK1` promotion (with `MASTER_KEK`/`KB_AUTH_PEPPER` carryover on DB restore), see the [Full Start Guide on the Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
++> **Deployment Accuracy Note:** `adamoutler/thumbs-up-kanban:latest` runs this repository's `Dockerfile` `standalone` stage on port `8080` with persistent state (`STOR-01..08` under `KB_DATA_DIR=/var/lib/kanban/data/*`: PostgreSQL `pgdata`, `0600` CSPRNG keyring, `attachments_data`, `git_mirrors_data`, `backups_data`, and `imports_data`, with zero `/tmp` production defaults) stored in `/var/lib/kanban/data`. Omitting `-v kanban_data:/var/lib/kanban/data` triggers an ephemeral storage warning in logs and the UI header. You can build the exact standalone image from source with `docker build -t adamoutler/thumbs-up-kanban:latest .` (repository Forgejo CI publishes `adamoutler/thumbs-up-kanban:latest` and SemVer tags `adamoutler/thumbs-up-kanban:<X.Y.Z>`). Standalone is the turnkey single-container runtime today; for hardened 5-network production topology and encrypted `KBBAK1` promotion (with `MASTER_KEK`/`KB_AUTH_PEPPER` carryover on DB restore), see the [Full Start Guide on the Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
+ 
+ ### Connect Your Agent via /llms.txt on Your Deployment
+ 
+@@ -247,6 +269,9 @@ For the 15-scenario transition-gate calibration suite, Dual-Gate A/B comparison
+ 
+ ## Security, Contributing, and License
+ 
++- **Docker Hub & Container Tags:** Pull prebuilt multi-target images from [Docker Hub (`adamoutler/thumbs-up-kanban`)](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) (`latest`, `<X.Y.Z>`, `runtime-slim`, `agent-runner`, `sandbox`).
++- **GitHub Releases & SBOM Artifacts:** Download tagged releases, CycloneDX 1.5 SBOMs, and SHA-256 checksum manifests from [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases).
++- **CI/CD Status & Telemetry:** Inspect live pipelines on [Primary Forgejo Actions](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions), verified build logs on [Dash CI](https://dash.hackedyour.info), and code quality metrics on [SonarQube Cloud](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban).
+ - **Security Disclosure:** Please report suspected vulnerabilities privately to **`security@hackedyour.info`** (do not open public GitHub issues for security bugs). Read [`docs/SECURITY.md`](./docs/SECURITY.md) for our STRIDE threat model, network boundaries, and 24-hour triage SLA.
+ - **Contributing:** Pull requests are welcome. Before opening a PR, verify `make check`, `make license`, and `uv run python -m scripts.check_no_dashes --all` pass cleanly (all public docs use plain ASCII hyphens instead of Unicode em-dashes or en-dashes).
+ - **License:** Licensed under the **[Apache License 2.0](./LICENSE)** (see [`NOTICE`](./NOTICE)). Zero `GPL`, `AGPL`, `LGPL`, or `SSPL` runtime dependencies (`Valkey 8` BSD-3 replaces Redis).
+diff --git a/deploy/dockerhub/README.md b/deploy/dockerhub/README.md
+index ba42a08f..441ad600 100644
+--- a/deploy/dockerhub/README.md
++++ b/deploy/dockerhub/README.md
+@@ -2,11 +2,22 @@
+ 
+ **The Apache-2.0, Zero-Trust Kanban Built for Humans and Coding Agents**
+ 
++[![Release](https://img.shields.io/github/v/release/ThumbsUp-HQ/kanban?include_prereleases&sort=semver&style=flat-square&label=Release&labelColor=111827&color=2563eb)](https://github.com/ThumbsUp-HQ/kanban/releases)
++[![Sonar Quality Gate](https://img.shields.io/sonar/quality_gate/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Sonar%20Quality%20Gate&labelColor=111827)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban)
++[![Combined Coverage (>=95% Gate)](https://img.shields.io/sonar/coverage/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Coverage%20%28%3E%3D95%25%20Gate%29&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
++[![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
++[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2563eb?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/blob/main/LICENSE)
++
+ Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed by PostgreSQL 16 + `pgvector` with `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), a 25-tool 3-surface MCP server (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), Multi-Card Auth + Passkey step-up MFA (AAL2), and Clean-Room Agent Transition Gates. Zero SaaS AI or SSO paywalls.
+ 
+ > **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
+ 
+-- **Source Repository:** <https://github.com/ThumbsUp-HQ/kanban>
++- **Docker Hub:** <https://hub.docker.com/r/adamoutler/thumbs-up-kanban>
++- **Source Repository (GitHub Mirror):** <https://github.com/ThumbsUp-HQ/kanban>
++- **GitHub Releases (SBOM & Checksums):** <https://github.com/ThumbsUp-HQ/kanban/releases>
++- **Primary Forgejo Git & CI:** <https://git.adamoutler.com/ThumbsUp-HQ/kanban> ([CI Actions](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions))
++- **Dash CI Verified Logs:** <https://dash.hackedyour.info>
++- **SonarQube Cloud Certification:** <https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban>
+ - **Documentation Wiki:** <https://github.com/ThumbsUp-HQ/kanban/wiki>
+ - **MCP & Agent Onboarding:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture>
+ - **Issue Tracker:** <https://github.com/ThumbsUp-HQ/kanban/issues>
+@@ -63,10 +74,10 @@ docker run -d \
+   --health-timeout=5s \
+   --health-retries=3 \
+   --health-start-period=45s \
+-  <dockerhub-namespace>/thumbs-up-kanban:latest
++  adamoutler/thumbs-up-kanban:latest
+ ```
+ 
+-> Replace `<dockerhub-namespace>` with your Docker Hub namespace (for example `adamoutler` or your organization handle). For production HTTPS deployments behind a reverse proxy, set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_WEBAUTHN_RP_ID=kanban.example.com`.
++> Pin an immutable SemVer release tag such as `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `adamoutler/thumbs-up-kanban:0.1.0`) from [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) or [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags) for deterministic production upgrades. For production HTTPS deployments behind a reverse proxy, set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_WEBAUTHN_RP_ID=kanban.example.com`.
+ 
+ ---
+ 
+@@ -77,7 +88,7 @@ Save this `docker-compose.yml` into an empty directory and run `docker compose u
+ ```yaml
+ services:
+   kanban:
+-    image: <dockerhub-namespace>/thumbs-up-kanban:latest
++    image: adamoutler/thumbs-up-kanban:latest
+     container_name: thumbs-up-kanban
+     restart: unless-stopped
+     ports:
+@@ -184,6 +195,11 @@ In `standalone` mode, mount `-v kanban_data:/var/lib/kanban/data` to persist all
+ 
+ ## Project Links & Resources
+ 
++- **Docker Hub Registry:** <https://hub.docker.com/r/adamoutler/thumbs-up-kanban>
++- **GitHub Releases & SBOMs:** <https://github.com/ThumbsUp-HQ/kanban/releases>
++- **Primary Forgejo Git & CI:** <https://git.adamoutler.com/ThumbsUp-HQ/kanban> ([Actions](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions))
++- **Dash CI Verified Logs:** <https://dash.hackedyour.info>
++- **SonarQube Cloud:** <https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban>
+ - **GitHub Repository:** <https://github.com/ThumbsUp-HQ/kanban>
+ - **Full Wiki & Runbooks:** <https://github.com/ThumbsUp-HQ/kanban/wiki>
+ - **MCP Server Architecture & `/llms.txt`:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture> ([`llms_txt.py`](https://github.com/ThumbsUp-HQ/kanban/blob/main/kanban/ops/llms_txt.py))
+diff --git a/kanban/tests/docs/test_readme_trust_badges.py b/kanban/tests/docs/test_readme_trust_badges.py
+new file mode 100644
+index 00000000..12c3bffa
+--- /dev/null
++++ b/kanban/tests/docs/test_readme_trust_badges.py
+@@ -0,0 +1,205 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Verification tests for README 4-row certification badge matrix and Docker Hub sync."""
++
++from __future__ import annotations
++
++import re
++from pathlib import Path
++from typing import Final
++
++import pytest
++
++from scripts.ci import sync_dockerhub_readme
++
++REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[3]
++ROOT_README: Final[Path] = REPO_ROOT / "README.md"
++DOCKERHUB_README: Final[Path] = REPO_ROOT / "deploy" / "dockerhub" / "README.md"
++
++LINKED_BADGE_RE: Final[re.Pattern[str]] = re.compile(r"\[!\[([^\]]+)\]\(([^)]+)\)\]\(([^)]+)\)")
++MD_LINK_RE: Final[re.Pattern[str]] = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
++DOCKER_RUN_BLOCK_RE: Final[re.Pattern[str]] = re.compile(
++    r"```bash\n(docker run\b.*?)```",
++    re.DOTALL,
++)
++PRIVATE_IPV4_RE: Final[re.Pattern[str]] = re.compile(
++    r"\b(?:10\.(?:\d{1,3}\.){2}\d{1,3}"
++    r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
++    r"|192\.168\.\d{1,3}\.\d{1,3})\b"
++)
++INTERNAL_HOSTNAMES: Final[tuple[str, ...]] = ("k.hackedyour.info", "inferrence1")
++DEAD_GH_ACTIONS_PREFIX: Final[str] = "github.com/ThumbsUp-HQ/kanban/actions/workflows/"
++
++EXPECTED_SONAR_METRICS: Final[tuple[str, ...]] = (
++    "quality_gate",
++    "security_rating",
++    "reliability_rating",
++    "sqale_rating",
++    "vulnerabilities",
++    "duplicated_lines_density",
++    "coverage",
++)
++EXPECTED_RELATIVE_BADGE_TARGETS: Final[tuple[str, ...]] = (
++    "./LICENSE",
++    "./pyproject.toml",
++    "./docs/SECURITY.md",
++    "./.forgejo/workflows/ci.yml",
++    "./scripts/license_gate.py",
++)
++
++
++def extract_badge_matrix_rows(readme_text: str) -> list[list[tuple[str, str, str]]]:
++    """Extract consecutive linked-badge rows separated by ``<br/>`` in ``README.md``."""
++    lines = readme_text.splitlines()
++    start_idx = next(idx for idx, line in enumerate(lines) if line.startswith("[!["))
++    matrix_lines: list[str] = []
++    for line in lines[start_idx:]:
++        stripped = line.strip()
++        if not stripped:
++            break
++        matrix_lines.append(stripped)
++
++    raw_rows = "\n".join(matrix_lines).split("<br/>")
++    return [LINKED_BADGE_RE.findall(chunk) for chunk in raw_rows if chunk.strip()]
++
++
++def find_security_hygiene_violations(text: str) -> list[str]:
++    """Return any private IP, internal hostname, dead GitHub Actions, or dash violations."""
++    violations: list[str] = []
++    if ip_hits := PRIVATE_IPV4_RE.findall(text):
++        violations.append(f"Private RFC-1918 IPv4 address(es): {ip_hits}")
++    lowered = text.lower()
++    violations.extend(
++        f"Internal pre-production hostname found: {host}"
++        for host in INTERNAL_HOSTNAMES
++        if host in lowered
++    )
++    if DEAD_GH_ACTIONS_PREFIX.lower() in lowered:
++        violations.append(f"Dead GitHub Actions workflow URL found: {DEAD_GH_ACTIONS_PREFIX}")
++    if "\u2014" in text or "\u2013" in text:
++        violations.append("Unicode em-dash (U+2014) or en-dash (U+2013) found")
++    return violations
++
++
++def test_readme_four_row_certification_badge_matrix() -> None:
++    """Verify README.md renders 4 uniform badge rows (>=20 badges) with Sonar, CI, and Hub."""
++    text = ROOT_README.read_text(encoding="utf-8")
++    rows = extract_badge_matrix_rows(text)
++    assert len(rows) == 4, f"Expected 4 badge rows separated by <br/>, got {len(rows)}"
++
++    for row_idx, row in enumerate(rows, start=1):
++        assert 4 <= len(row) <= 6, (
++            f"Row {row_idx} must contain 4-6 badges to prevent mid-row wrap, got {len(row)}"
++        )
++
++    all_badges = [badge for row in rows for badge in row]
++    assert len(all_badges) >= 20, f"Expected >= 20 linked badges, got {len(all_badges)}"
++
++    img_urls = [img_url for _, img_url, _ in all_badges]
++    link_urls = [link_url for _, _, link_url in all_badges]
++
++    for img_url in img_urls:
++        if "img.shields.io" in img_url:
++            assert "style=flat-square" in img_url, f"Missing flat-square style: {img_url}"
++            assert "labelColor=111827" in img_url, f"Missing labelColor=111827: {img_url}"
++
++    for metric in EXPECTED_SONAR_METRICS:
++        assert any(
++            f"/sonar/{metric}/ThumbsUp-HQ_kanban" in url
++            and "server=https%3A%2F%2Fsonarcloud.io" in url
++            for url in img_urls
++        ), f"Missing SonarQube Cloud badge for metric '{metric}'"
++
++    assert (
++        "https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main"
++        in img_urls
++    )
++    assert "https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions" in link_urls
++    assert "https://dash.hackedyour.info" in link_urls
++    assert "https://github.com/ThumbsUp-HQ/kanban/releases" in link_urls
++    assert "https://hub.docker.com/r/adamoutler/thumbs-up-kanban" in link_urls
++
++    # Verify top Quick-Jump nav bar and bottom project links expose Docker Hub, Releases, and CI
++    for required_link in (
++        "[Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban)",
++        "[GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases)",
++        "[CI/CD Status](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)",
++    ):
++        assert required_link in text, f"Missing Quick-Jump nav link: {required_link}"
++
++
++def test_readme_quickstart_dockerhub_image_and_relative_badge_targets() -> None:
++    """Verify Quick Start uses pullable adamoutler/thumbs-up-kanban and all relative files exist."""
++    text = ROOT_README.read_text(encoding="utf-8")
++    docker_run_match = DOCKER_RUN_BLOCK_RE.search(text)
++    assert docker_run_match is not None, "Missing ```bash docker run block in README.md"
++    docker_run_snippet = docker_run_match.group(1)
++    assert "adamoutler/thumbs-up-kanban:" in docker_run_snippet
++    assert not re.search(r"(?<![/\w-])thumbs-up-kanban:latest\b", docker_run_snippet)
++    assert "adamoutler/thumbs-up-kanban:<X.Y.Z>" in text
++
++    rows = extract_badge_matrix_rows(text)
++    relative_links = {
++        link_url for row in rows for _, _, link_url in row if link_url.startswith("./")
++    }
++    for expected_target in EXPECTED_RELATIVE_BADGE_TARGETS:
++        assert expected_target in relative_links, f"Missing badge link target {expected_target}"
++    for rel_target in relative_links:
++        resolved = REPO_ROOT / rel_target.removeprefix("./")
++        assert resolved.exists(), f"Badge target path missing on disk: {rel_target}"
++
++    dockerhub_text = DOCKERHUB_README.read_text(encoding="utf-8")
++    assert "<dockerhub-namespace>" not in dockerhub_text
++    assert "adamoutler/thumbs-up-kanban:latest" in dockerhub_text
++    for expected_url in (
++        "https://github.com/ThumbsUp-HQ/kanban/releases",
++        "https://git.adamoutler.com/ThumbsUp-HQ/kanban",
++        "https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions",
++        "https://dash.hackedyour.info",
++        "https://hub.docker.com/r/adamoutler/thumbs-up-kanban",
++        "https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban",
++    ):
++        assert expected_url in dockerhub_text
++
++
++def test_readmes_zero_internal_leaks_dead_badges_or_dashes() -> None:
++    """Reject RFC-1918 IPs, internal hostnames, dead GH Actions URLs, and Unicode dashes."""
++    for path in (ROOT_README, DOCKERHUB_README):
++        violations = find_security_hygiene_violations(path.read_text(encoding="utf-8"))
++        assert not violations, f"Hygiene violations in {path.name}: {violations}"
++
++    synthetic_bad = (
++        "Host 10.0.1.42 and 172.16.5.9 and 192.168.1.101 "
++        "on k.hackedyour.info / inferrence1 with "
++        "https://github.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml "
++        "and bad\u2014dash."
++    )
++    synthetic_hits = find_security_hygiene_violations(synthetic_bad)
++    assert len(synthetic_hits) == 5
++    assert len(extract_badge_matrix_rows("[![a](https://a)](https://b)")) == 1
++
++
++def test_dockerhub_readme_payload_budget_and_absolute_links_boundary() -> None:
++    """Validate deploy/dockerhub/README.md stays <=24,000 UTF-8 bytes with 0 relative links."""
++    dockerhub_text = DOCKERHUB_README.read_text(encoding="utf-8")
++    byte_count = sync_dockerhub_readme.validate_payload(
++        dockerhub_text,
++        sync_dockerhub_readme.DEFAULT_SHORT_DESCRIPTION,
++    )
++    assert 0 < byte_count <= sync_dockerhub_readme.MAX_README_BYTES
++    assert sync_dockerhub_readme.main(["--readme", str(DOCKERHUB_README), "--dry-run"]) == 0
++
++    for match in MD_LINK_RE.finditer(dockerhub_text):
++        target = match.group(1).strip()
++        assert target.startswith("https://"), f"Relative or non-HTTPS link forbidden: {target}"
++
++    badge_row = LINKED_BADGE_RE.findall(dockerhub_text)
++    assert len(badge_row) >= 5, (
++        "Expected >=5 absolute-HTTPS certification badges in Docker Hub README"
++    )
++
++    with pytest.raises(sync_dockerhub_readme.DockerHubValidationError, match="24000"):
++        sync_dockerhub_readme.validate_payload(
++            "x" * (sync_dockerhub_readme.MAX_README_BYTES + 1),
++            sync_dockerhub_readme.DEFAULT_SHORT_DESCRIPTION,
++        )
