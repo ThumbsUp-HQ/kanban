@@ -33,7 +33,7 @@ Most issue trackers bolt AI onto a per-seat SaaS paywall and wrap 70 to 120+ RES
 
 > **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
 
-[Getting Started](#getting-started) | [Quick Start (60s)](#quick-start-in-60-seconds) | [Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) | [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) | [CI/CD Status](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions) | [Full Start Guide (Wiki)](#full-start-guide-and-documentation) | [Feature Comparison](#features-comparison) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Architecture](#system-architecture) | [Local Dev & CLI](#local-development-and-cli-validation)
+[Getting Started](#getting-started) | [Quick Start (60s)](#quick-start-in-60-seconds) | [Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) | [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) | [CI/CD Status](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions) | [Full Start Guide (Wiki)](#full-start-guide-and-documentation) | [Feature Comparison](#features-comparison) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Architecture](#system-architecture) | [Engineering & CI/CD](#how-we-engineer-and-certify-every-commit) | [Local Dev & CLI](#local-development-and-cli-validation)
 
 ![👍kanban 2D swimlane board showing State columns, Priority lanes (Urgent and High), and active filter chips](kanban/web/public/docs-images/29-filter-and-2d-swimlanes.png)
 *2D swimlane board (`State` x `Priority`) with active `Urgent` and `High` filter chips across `Backlog`, `Todo`, `In Progress`, and `In Review`.*
@@ -220,6 +220,71 @@ flowchart LR
 | **`kanban/`** | FastAPI app (`328` paths, `435` operations, `458` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
 | **`mcp/`** | 3 isolated Streamable HTTP surfaces (`10` agent + `3` docs + `12` admin = `25` tools), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` detail-tier (LOD) YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
 | **`agent/`** | LLM `ProviderRouter` (`openai`, `gemini`, `ollama`, `fixture`), Inline Editor AI Autocomplete (Sparkle `1.5s` cloud / `3s` Ollama), stdin-pipe CLI & mTLS `remote_runner` | `AirGapGuard` fail-closed egress, direct stdin-pipe `execve`, `kanban-agent validate-*` offline test workbench |
+
+---
+
+## How We Engineer and Certify Every Commit
+
+Primary source control and continuous integration run on our self-hosted **[Forgejo Git server](https://git.adamoutler.com/ThumbsUp-HQ/kanban)** using dedicated bare-metal and ephemeral PR sandbox runners (`KAN-627`). The public GitHub repository (`github.com/ThumbsUp-HQ/kanban`) is an automatically synchronized code and release mirror where **GitHub Actions is intentionally disabled** (`.github/workflows/` is enforced empty) to eliminate third-party hosted-runner and fork-workflow attack surfaces (`pull_request_target` and secret exfiltration risks). Read the full specification in [`docs/ENGINEERING_AND_RELEASE_PROCESS.md`](./docs/ENGINEERING_AND_RELEASE_PROCESS.md).
+
+```mermaid
+flowchart LR
+    S1["1. Scoped Ticket & Specialist Design"] --> S2["2. Primary Forgejo Git (git.adamoutler.com)"]
+    S2 --> S3["3. 12-Job CI & Dash Telemetry (>=95% FORCE RLS Cov, STRIDE, Perf)"]
+    S3 --> S4["4. SonarQube Cloud & Zero-Secrets Image Cert"]
+    S4 --> S5["5. Dual-Gate Reality Checker QA"]
+    S5 --> S6["6. Tagged GitHub Release & Docker Hub Promotion"]
+```
+
+### System of Record & Public Proof
+
+| Lifecycle Stage | Enforced Gate & Invariant | Public Proof & Reference |
+| :--- | :--- | :--- |
+| **Primary Git & Workflow Runs** | Self-hosted Forgejo primary origin; GitHub Actions disabled (`KAN-627`), 40-hex SHA-pinned actions, `<=20m` bounded jobs | [Forgejo Repo](https://git.adamoutler.com/ThumbsUp-HQ/kanban) \| [Forgejo Actions](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions) |
+| **Live CI/CD Log Telemetry** | 12 concurrent verification jobs (`lint-type`, `license-gate`, web, 4 `FORCE RLS` Python shards, `coverage-gate >=95%`, `stride-security-gate`, `perf-budgets`, `docker-build`) streamed with `if: always()` to Dash | [Dash CI Telemetry](https://dash.hackedyour.info) \| [`ci.yml`](./.forgejo/workflows/ci.yml) |
+| **Independent Static & Coverage Certification** | Unified Python Cobertura (`>=95%` combined gate) + Web LCOV coverage, security/reliability/maintainability ratings, zero new vulnerabilities | [SonarQube Cloud (`ThumbsUp-HQ_kanban`)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban) |
+| **Dual-Gate `Reality Checker` Forensic QA** | Independent clean-room `Reality Checker` (`Gate B`) + calibrated `GATELAB` harness (`Gate A`) verifying `docs/qa/<TICKET>/` proof packets | [GATELAB Evaluation](./docs/GATELAB_EVALUATION.md) \| [Engineering & Release Process](./docs/ENGINEERING_AND_RELEASE_PROCESS.md) |
+| **Stable Releases & Container Registry** | Tag-driven (`v*`) Cosign `@sha256` signatures (`cosign.pub`), CycloneDX 1.5 SBOM, OpenAPI JSON, Compose bundle, `SHA256SUMS.txt`, and multi-target Docker images | [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) \| [Docker Hub (`adamoutler/thumbs-up-kanban`)](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) |
+
+### Verify Release and Container Integrity
+
+Verify downloaded release bundles against `SHA256SUMS.txt` (and optionally `SHA256SUMS.txt.sigstore.json` via [`cosign.pub`](./cosign.pub)), then cross-check a running container's live build hashes and CycloneDX 1.5 SBOM:
+
+```bash
+# 1. Download a SemVer release checksum manifest and CycloneDX 1.5 SBOM from GitHub Releases
+export VERSION="v0.1.0"
+curl -fsSLO "https://github.com/ThumbsUp-HQ/kanban/releases/download/${VERSION}/SHA256SUMS.txt"
+curl -fsSLO "https://github.com/ThumbsUp-HQ/kanban/releases/download/${VERSION}/thumbs-up-kanban-${VERSION}-sbom.cdx.json"
+curl -fsSLO "https://github.com/ThumbsUp-HQ/kanban/releases/download/${VERSION}/thumbs-up-kanban-${VERSION}-openapi.json"
+curl -fsSLO "https://github.com/ThumbsUp-HQ/kanban/releases/download/${VERSION}/thumbs-up-kanban-${VERSION}-compose-bundle.tar.gz"
+
+# 2. Verify cryptographic SHA-256 integrity of all downloaded release artifacts
+sha256sum -c SHA256SUMS.txt
+
+# 3. Query a running container (authenticated) to verify live build provenance and CycloneDX 1.5 SBOM
+curl -fsS -H "Authorization: Bearer ${KANBAN_TOKEN}" http://localhost:8080/api/v1/system/about \
+  | jq '{version, git_commit, openapi_bundle_hash, frontend_bundle_hash}'
+curl -fsS -H "Authorization: Bearer ${KANBAN_TOKEN}" http://localhost:8080/api/v1/system/sbom \
+  | jq '{bomFormat, specVersion, components_count: (.components | length)}'
+```
+
+<details>
+<summary><strong>12-Job Forgejo CI Shard Breakdown (Click to Expand)</strong></summary>
+
+1. `lint-type`: `ruff check .`, `ruff format --check .`, strict `mypy`, `lint-imports`, `scripts.check_no_dashes --all`, `scripts.check_docs_taxonomy`, and static Alembic single-head migration checks.
+2. `license-gate`: `scripts.license_gate` verifying Apache-2.0 allowlist parity across Python and `pnpm` dependencies (zero GPL/AGPL/SSPL).
+3. `web-check-build`: `pnpm --dir kanban/web` `typecheck`, `lint`, `check:api` OpenAPI schema parity, and Vite + SRI production bundle build.
+4. `web-unit`: Vitest suite with LCOV coverage (`kanban/web/coverage/lcov.info`) exported to shared CI coverage aggregation.
+5. `py-unit-fast`: Non-DB Python unit, MCP, CI, docs, sandbox, and utility test shard (`KB_TEST_SKIP_PG_CHECK=1`).
+6. `py-db-tests`: `database/tests` against isolated `tmpfs` PostgreSQL 16 verifying `FORCE ROW LEVEL SECURITY` (`kanban_app` `NOBYPASSRLS`).
+7. `py-kanban-api`: `kanban/tests/api`, `kanban/tests/mcp`, and DB-backed `mcp/tests` under bound `FORCE RLS` session context.
+8. `py-kanban-core`: Core `kanban/tests`, `agent/tests`, and workflow engine suites against `tmpfs` PostgreSQL 16.
+9. `coverage-gate`: Combines all 4 Python `.coverage.*` shards + web `lcov.info`, enforces `--fail-under=95`, and publishes Cobertura/LCOV reports to SonarQube Cloud on `main` and `v*` tags.
+10. `stride-security-gate`: `tests/security` STRIDE suite and Alembic upgrade/downgrade/upgrade migration lifecycle verification.
+11. `perf-budgets`: `tests/perf` SLA latency suite (`<20ms` RLS context retrieval) and `scripts/perf_budget_gate.py --evaluate-only`.
+12. `docker-build`: Builds `runtime-slim` and `standalone` images, validates `SEC-INFRA-006` (zero `deploy/secrets` inside images), and executes the Trivy + OpenVEX `CRITICAL,HIGH` vulnerability gate (`docker-push` then promotes `main` images and Cosign `@sha256` signatures).
+
+</details>
 
 ---
 
