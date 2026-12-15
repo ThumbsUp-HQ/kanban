@@ -1,0 +1,3150 @@
+diff --git a/.forgejo/workflows/release.yml b/.forgejo/workflows/release.yml
+new file mode 100644
+index 00000000..1f3e84d1
+--- /dev/null
++++ b/.forgejo/workflows/release.yml
+@@ -0,0 +1,389 @@
++name: release
++
++on:
++  push:
++    tags:
++      - "v*"
++
++permissions:
++  contents: read
++
++env:
++  GITHUB_EVENT_NAME: ${{ github.event_name }}
++  CI_RUNNER_SANDBOX_MODE: trusted-push
++
++concurrency:
++  group: release-${{ github.ref }}
++  cancel-in-progress: false
++
++jobs:
++  lint-type:
++    runs-on: [inferrence1]
++    timeout-minutes: 20
++    env:
++      CI_JOB_NAME: lint-type
++    steps:
++      - name: Checkout repository
++        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++        with:
++          fetch-depth: 0
++
++      - name: Validate SemVer release tag
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ github.ref }}
++        run: |
++          scripts/ci/run_and_log.sh validate-tag -- \
++            python3 -m scripts.release.compute_release_tags --ref "${RELEASE_TAG_REF}" --json
++
++      - name: Lint, docs taxonomy anchor gate, and type checks (cached ci-base)
++        shell: bash
++        run: |
++          # shellcheck disable=SC2016
++          scripts/ci/run_and_log.sh make-check -- \
++            scripts/ci/with_ci_base.sh 'uv sync --locked --no-build-isolation && make check'
++
++      - name: Upload logs to Dash
++        if: always()
++        shell: bash
++        env:
++          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
++        run: scripts/ci/upload_dash_log.sh lint-type
++
++  license-gate:
++    runs-on: [inferrence1]
++    timeout-minutes: 20
++    env:
++      CI_JOB_NAME: license-gate
++    steps:
++      - name: Checkout repository
++        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++
++      - name: License gate (cached ci-base)
++        shell: bash
++        run: |
++          # shellcheck disable=SC2016
++          scripts/ci/run_and_log.sh license -- \
++            scripts/ci/with_ci_base.sh '
++              uv sync --locked --no-build-isolation &&
++              pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
++              make license
++            '
++
++      - name: Upload logs to Dash
++        if: always()
++        shell: bash
++        env:
++          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
++        run: scripts/ci/upload_dash_log.sh license-gate
++
++  py-unit-fast:
++    runs-on: [inferrence1]
++    timeout-minutes: 20
++    env:
++      CI_JOB_NAME: py-unit-fast
++      KB_TEST_SKIP_PG_CHECK: "1"
++    steps:
++      - name: Checkout repository
++        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++
++      - name: Run fast non-DB Python unit tests (cached ci-base)
++        shell: bash
++        run: |
++          # shellcheck disable=SC2016
++          scripts/ci/run_and_log.sh py-unit-fast -- \
++            scripts/ci/with_ci_base.sh '
++              uv sync --locked --no-build-isolation &&
++              uv run --no-sync pytest -n 2 --dist=loadscope \
++                scripts/tests \
++                mcp/tests \
++                --ignore=mcp/tests/admin \
++                --ignore=mcp/tests/agent \
++                --ignore=mcp/tests/docs/test_docs_tools.py \
++                --ignore=mcp/tests/test_ephemeral_auth.py \
++                tests/test_workspace_layout.py \
++                tests/unit \
++                tests/integration \
++                tests/deploy \
++                --ignore=tests/deploy/test_standalone_container.py \
++                kanban/tests/ci \
++                kanban/tests/content \
++                kanban/tests/docs \
++                kanban/tests/sandbox \
++                kanban/tests/util -q
++            '
++
++      - name: Upload logs to Dash
++        if: always()
++        shell: bash
++        env:
++          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
++        run: scripts/ci/upload_dash_log.sh py-unit-fast
++
++  web-check-build:
++    runs-on: [inferrence1]
++    timeout-minutes: 20
++    env:
++      CI_JOB_NAME: web-check-build
++    steps:
++      - name: Checkout repository
++        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++
++      - name: Run web typecheck, lint, OpenAPI schema check, and Vite/SBOM build (cached ci-base)
++        shell: bash
++        run: |
++          # shellcheck disable=SC2016
++          scripts/ci/run_and_log.sh web-check-build -- \
++            scripts/ci/with_ci_base.sh '
++              pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
++              pnpm --dir kanban/web typecheck &&
++              pnpm --dir kanban/web lint &&
++              pnpm --dir kanban/web check:api &&
++              pnpm --dir kanban/web build
++            '
++
++      - name: Upload logs to Dash
++        if: always()
++        shell: bash
++        env:
++          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
++        run: scripts/ci/upload_dash_log.sh web-check-build
++
++  web-unit:
++    runs-on: [inferrence1]
++    timeout-minutes: 20
++    env:
++      CI_JOB_NAME: web-unit
++    steps:
++      - name: Checkout repository
++        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++
++      - name: Run web Vitest unit tests with coverage (cached ci-base)
++        shell: bash
++        run: |
++          # shellcheck disable=SC2016
++          scripts/ci/run_and_log.sh web-unit -- \
++            scripts/ci/with_ci_base.sh '
++              pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
++              pnpm --dir kanban/web test:unit --coverage --maxWorkers=4
++            '
++
++      - name: Upload logs to Dash
++        if: always()
++        shell: bash
++        env:
++          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
++        run: scripts/ci/upload_dash_log.sh web-unit
++
++  release-db-gate:
++    runs-on: [inferrence1]
++    timeout-minutes: 20
++    env:
++      CI_JOB_NAME: release-db-gate
++    steps:
++      - name: Checkout repository
++        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++
++      - name: Start test database
++        shell: bash
++        run: scripts/ci/run_and_log.sh testdb-up -- make testdb-up
++
++      - name: Run DB, API, core, and STRIDE security verification suite (cached ci-base)
++        shell: bash
++        run: |
++          # shellcheck disable=SC2016
++          scripts/ci/run_and_log.sh release-db-gate -- \
++            scripts/ci/with_ci_base.sh '
++              uv sync --locked --no-build-isolation &&
++              uv run --no-sync pytest -n 2 --dist=loadscope \
++                database/tests \
++                kanban/tests/api \
++                kanban/tests/mcp \
++                tests/security -q
++            '
++
++      - name: Stop test database
++        if: always()
++        shell: bash
++        run: scripts/ci/run_and_log.sh testdb-down -- make testdb-down || true
++
++      - name: Upload logs to Dash
++        if: always()
++        shell: bash
++        env:
++          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
++        run: scripts/ci/upload_dash_log.sh release-db-gate
++
++  docker-release-push:
++    needs: [lint-type, license-gate, py-unit-fast, web-check-build, web-unit, release-db-gate]
++    runs-on: [inferrence1]
++    timeout-minutes: 20
++    env:
++      CI_JOB_NAME: docker-release-push
++    steps:
++      - name: Checkout repository
++        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++        with:
++          fetch-depth: 0
++
++      - name: Plan SemVer multi-target Docker Hub tags
++        id: tag_plan
++        shell: bash
++        env:
++          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
++          RELEASE_TAG_REF: ${{ github.ref }}
++        run: |
++          scripts/ci/run_and_log.sh compute-tags -- \
++            python3 -m scripts.release.compute_release_tags \
++              --ref "${RELEASE_TAG_REF}" \
++              --namespace "${DOCKERHUB_USERNAME:-adamoutler}" \
++              --github-output "${GITHUB_OUTPUT}"
++
++      - name: Compute immutable build provenance metadata
++        id: build_meta
++        shell: bash
++        run: |
++          {
++            echo "git_commit_count=$(git rev-list --count HEAD)"
++            echo "build_timestamp=$(git show -s --format=%cI HEAD)"
++          } >> "${GITHUB_OUTPUT}"
++
++      - name: Set up Docker Buildx
++        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
++
++      - name: Log in to Docker Hub
++        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
++        with:
++          username: ${{ secrets.DOCKERHUB_USERNAME }}
++          password: ${{ secrets.DOCKERHUB_TOKEN }}
++
++      - name: Build and push standalone image
++        id: push_standalone
++        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
++        with:
++          context: .
++          target: standalone
++          push: true
++          tags: ${{ steps.tag_plan.outputs.standalone_tags }}
++          build-args: |
++            KB_VERSION=${{ steps.tag_plan.outputs.version }}
++            KB_GIT_COMMIT=${{ github.sha }}
++            KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
++            KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
++
++      - name: Build and push runtime-slim image
++        id: push_runtime_slim
++        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
++        with:
++          context: .
++          target: runtime-slim
++          push: true
++          tags: ${{ steps.tag_plan.outputs.runtime_slim_tags }}
++          build-args: |
++            KB_VERSION=${{ steps.tag_plan.outputs.version }}
++            KB_GIT_COMMIT=${{ github.sha }}
++            KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
++            KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
++
++      - name: Build and push agent-runner image
++        id: push_agent_runner
++        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
++        with:
++          context: .
++          target: agent-runner
++          push: true
++          tags: ${{ steps.tag_plan.outputs.agent_runner_tags }}
++          build-args: |
++            KB_VERSION=${{ steps.tag_plan.outputs.version }}
++            KB_GIT_COMMIT=${{ github.sha }}
++            KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
++            KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
++
++      - name: Build and push sandbox image
++        id: push_sandbox
++        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
++        with:
++          context: .
++          target: sandbox
++          push: true
++          tags: ${{ steps.tag_plan.outputs.sandbox_tags }}
++          build-args: |
++            KB_VERSION=${{ steps.tag_plan.outputs.version }}
++            KB_GIT_COMMIT=${{ github.sha }}
++            KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
++            KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
++
++      - name: Sync Docker Hub README
++        if: steps.tag_plan.outputs.updates_latest == 'true'
++        shell: bash
++        env:
++          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
++          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
++        run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py --allow-insufficient-scope
++
++      - name: Upload logs to Dash
++        if: always()
++        shell: bash
++        env:
++          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
++        run: scripts/ci/upload_dash_log.sh docker-release-push
++
++  publish-github-release:
++    needs: [docker-release-push]
++    runs-on: [inferrence1]
++    timeout-minutes: 20
++    env:
++      CI_JOB_NAME: publish-github-release
++    steps:
++      - name: Checkout repository
++        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++        with:
++          fetch-depth: 0
++
++      - name: Stage validated release tag plan
++        shell: bash
++        env:
++          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
++          RELEASE_TAG_REF: ${{ github.ref }}
++        run: |
++          scripts/ci/run_and_log.sh stage-tag-plan -- \
++            python3 -m scripts.release.compute_release_tags \
++              --ref "${RELEASE_TAG_REF}" \
++              --namespace "${DOCKERHUB_USERNAME:-adamoutler}" \
++              --json-out .release-plan.json
++
++      - name: Build deterministic SBOM, OpenAPI, Compose bundle, and SHA256SUMS.txt
++        shell: bash
++        run: |
++          # shellcheck disable=SC2016
++          scripts/ci/run_and_log.sh stage-release-assets -- \
++            scripts/ci/with_ci_base.sh '
++              uv sync --locked --no-build-isolation &&
++              TAG=$(/opt/ci-venv/bin/python -c "import json; print(json.load(open(\".release-plan.json\"))[\"tag\"])") &&
++              NS=$(/opt/ci-venv/bin/python -c "import json; print(json.load(open(\".release-plan.json\"))[\"namespace\"])") &&
++              uv run --no-sync python -m scripts.release.publish_github_release \
++                --tag "${TAG}" \
++                --namespace "${NS}" \
++                --dry-run \
++                --output-dir .release-artifacts
++            '
++
++      - name: Publish immutable GitHub Release
++        shell: bash
++        env:
++          GITHUB_RELEASE_TOKEN: ${{ secrets.GITHUB_RELEASE_TOKEN }}
++          RELEASE_TAG_REF: ${{ github.ref }}
++        run: |
++          scripts/ci/run_and_log.sh publish-release -- \
++            python3 -m scripts.release.publish_github_release \
++              --tag "${RELEASE_TAG_REF}" \
++              --from-dir .release-artifacts \
++              --target-commitish "${GITHUB_SHA}" \
++              --allow-idempotent-retry
++
++      - name: Upload logs to Dash
++        if: always()
++        shell: bash
++        env:
++          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
++        run: scripts/ci/upload_dash_log.sh publish-github-release
+diff --git a/docs/CI.md b/docs/CI.md
+index c51e363e..6dcdcdf1 100644
+--- a/docs/CI.md
++++ b/docs/CI.md
+@@ -80,15 +80,32 @@ A red `main` is an emergency: halt all other work and fix it before anything els
+ ## Local validation
+ 
+ ```bash
+-uv run pytest scripts/tests/test_ci_workflow.py scripts/tests/test_run_and_log.py \
+-  scripts/tests/test_upload_dash_log.py kanban/tests/ci/test_github_workflows.py -q
++uv run pytest scripts/tests/test_ci_workflow.py scripts/tests/test_release_pipeline.py \
++  scripts/tests/test_run_and_log.py scripts/tests/test_upload_dash_log.py \
++  kanban/tests/ci/test_github_workflows.py -q
+ docker run --rm -v "$PWD:/repo" -w /repo \
+   rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 \
+-  -config-file .github/actionlint.yaml -no-color .forgejo/workflows/ci.yml
++  -config-file .github/actionlint.yaml -no-color .forgejo/workflows/ci.yml .forgejo/workflows/release.yml
+ ```
+ 
+ The runner label `inferrence1` is declared in `.github/actionlint.yaml`.
+ 
+ ## Updating pinned actions
+ 
+-Resolve the new tag to a commit SHA (peel annotated tags: use the `^{}` line from `git ls-remote --tags https://github.com/<owner>/<repo>.git`), update every occurrence in `.forgejo/workflows/ci.yml`, keep the `# vX.Y.Z` comment, and re-run the tests above.
++Resolve the new tag to a commit SHA (peel annotated tags: use the `^{}` line from `git ls-remote --tags https://github.com/<owner>/<repo>.git`), update every occurrence in `.forgejo/workflows/ci.yml` and `.forgejo/workflows/release.yml`, keep the `# vX.Y.Z` comment, and re-run the tests above.
++
++## Tag-Driven Release Pipeline (`.forgejo/workflows/release.yml`)
++
++Annotated SemVer Git tags (`vX.Y.Z` and `vX.Y.Z-rc.N`) pushed to Forgejo trigger `.forgejo/workflows/release.yml` (`on: push: tags: ['v*']`) on `inferrence1` while `.github/workflows/` stays empty (`KAN-627`):
++
++1. **Verification Prerequisites (`t = 0`):** `lint-type` (including strict SemVer tag validation via `scripts/release/compute_release_tags.py`), `license-gate`, `py-unit-fast`, `web-check-build`, `web-unit`, and `release-db-gate` must all pass before any artifact or container image is published.
++2. **Multi-Target SemVer Docker Hub Publishing (`docker-release-push`):** `scripts/release/compute_release_tags.py` validates tags against `^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.[1-9]\d*)?$` and computes tags across all 4 `Dockerfile` stages (`standalone`, `runtime-slim`, `agent-runner`, `sandbox`), passing `KB_VERSION`, `KB_GIT_COMMIT`, `KB_GIT_COMMIT_COUNT`, and `KB_BUILD_TIMESTAMP`:
++   - Pre-releases (`v1.2.0-rc.1`) publish only `<ver>` and `<ver>-<stage>` (`prerelease=True`) and never mutate `:latest` or floating stage tags.
++   - Stable releases (`v1.2.0`) publish exact, minor (`1.2`), and major (`1`, omitted for `0.x`) tags plus floating `latest`, `runtime-slim`, `agent-runner`, and `sandbox` only when the pushed tag is `>=` the highest existing SemVer tag in Git history (blocking `:latest` downgrades when cutting older-branch hotfixes).
++3. **Immutable GitHub Release Bundle (`publish-github-release`):** `scripts/release/publish_github_release.py` uses Python stdlib (`urllib.request`, `tarfile`, `hashlib`) to build deterministic release artifacts:
++   - `thumbs-up-kanban-<vX.Y.Z>-sbom.cdx.json` (CycloneDX 1.5 SBOM stamped with `KB_VERSION`)
++   - `thumbs-up-kanban-<vX.Y.Z>-openapi.json` (sorted-key OpenAPI 3.1 JSON + `x-openapi-bundle-hash`)
++   - `thumbs-up-kanban-<vX.Y.Z>-compose-bundle.tar.gz` (normalized `mtime=0`, `uid=0`, `gid=0` archive of `deploy/compose/`, `deploy/caddy/Caddyfile`, `deploy/seccomp/`, and `docs/PROMOTION_AND_BACKUP.md` with zero symlinks and zero `deploy/secrets` files)
++   - `SHA256SUMS.txt` (SHA-256 digests of the 3 attached release assets)
++   - ASCII-hyphen-only release notes listing categorized commits since the previous SemVer tag, multi-target `docker pull` commands, Alembic head revision ID, and `sha256sum -c SHA256SUMS.txt` verification commands.
++   - Reads `GITHUB_RELEASE_TOKEN` strictly from `os.environ`, restricts requests to `https://api.github.com` and `https://uploads.github.com`, scrubs tokens/Bearer headers from errors, and fails closed if a non-draft release already exists with mismatched `SHA256SUMS.txt` (even under `--allow-idempotent-retry`). Local offline staging is supported via `--dry-run --output-dir <path>`.
+diff --git a/scripts/release/__init__.py b/scripts/release/__init__.py
+new file mode 100644
+index 00000000..f1c0eabe
+--- /dev/null
++++ b/scripts/release/__init__.py
+@@ -0,0 +1,71 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Release tag planning, deterministic artifact bundling, and GitHub Release publishing."""
++
++from __future__ import annotations
++
++import importlib
++
++_TAG_EXPORTS: frozenset[str] = frozenset(
++    {
++        "DEFAULT_DOCKERHUB_NAMESPACE",
++        "DEFAULT_REPOSITORY_NAME",
++        "DOCKERFILE_STAGES",
++        "SEMVER_TAG_RE",
++        "ReleaseTagError",
++        "ReleaseTagPlan",
++        "SemVerTag",
++        "list_existing_semver_tags",
++        "parse_semver_tag",
++        "strip_tag_ref_prefix",
++    }
++)
++_PUBLISH_EXPORTS: frozenset[str] = frozenset(
++    {
++        "ALLOWED_GITHUB_API_HOSTS",
++        "DEFAULT_GITHUB_OWNER",
++        "DEFAULT_GITHUB_REPO",
++        "ReleaseArtifacts",
++        "ReleaseBundleError",
++        "ReleasePublishError",
++        "build_release_artifacts",
++        "publish_release",
++        "scrub_secrets",
++        "validate_github_api_url",
++    }
++)
++
++__all__ = [
++    "ALLOWED_GITHUB_API_HOSTS",
++    "DEFAULT_DOCKERHUB_NAMESPACE",
++    "DEFAULT_GITHUB_OWNER",
++    "DEFAULT_GITHUB_REPO",
++    "DEFAULT_REPOSITORY_NAME",
++    "DOCKERFILE_STAGES",
++    "SEMVER_TAG_RE",
++    "ReleaseArtifacts",
++    "ReleaseBundleError",
++    "ReleasePublishError",
++    "ReleaseTagError",
++    "ReleaseTagPlan",
++    "SemVerTag",
++    "build_release_artifacts",
++    "list_existing_semver_tags",
++    "parse_semver_tag",
++    "publish_release",
++    "scrub_secrets",
++    "strip_tag_ref_prefix",
++    "validate_github_api_url",
++]
++
++
++def __getattr__(name: str) -> object:
++    """Lazily resolve package exports without eagerly loading CLI submodules for runpy."""
++    if name in _TAG_EXPORTS:
++        mod = importlib.import_module("scripts.release.compute_release_tags")
++        return getattr(mod, name)
++    if name in _PUBLISH_EXPORTS:
++        mod = importlib.import_module("scripts.release.publish_github_release")
++        return getattr(mod, name)
++    msg = f"module {__name__!r} has no attribute {name!r}"
++    raise AttributeError(msg)
+diff --git a/scripts/release/compute_release_tags.py b/scripts/release/compute_release_tags.py
+new file mode 100644
+index 00000000..c9439169
+--- /dev/null
++++ b/scripts/release/compute_release_tags.py
+@@ -0,0 +1,449 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Strict SemVer Git tag parser and multi-target Docker Hub tag planner (KAN-835)."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import os
++import re
++import shutil
++import subprocess
++import sys
++from dataclasses import dataclass
++from pathlib import Path
++from typing import TYPE_CHECKING, Any, Final
++
++if TYPE_CHECKING:
++    from collections.abc import Iterable, Sequence
++
++SEMVER_TAG_RE: Final[re.Pattern[str]] = re.compile(
++    r"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.([1-9]\d*))?\Z",
++    re.ASCII,
++)
++NAMESPACE_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}\Z", re.ASCII)
++MAX_TAG_LENGTH: Final[int] = 64
++_ASCII_SPACE_ORD: Final[int] = 0x20
++_ASCII_DEL_ORD: Final[int] = 0x7F
++
++DEFAULT_DOCKERHUB_NAMESPACE: Final[str] = "adamoutler"
++DEFAULT_REPOSITORY_NAME: Final[str] = "thumbs-up-kanban"
++DOCKERFILE_STAGES: Final[tuple[str, ...]] = (
++    "standalone",
++    "runtime-slim",
++    "agent-runner",
++    "sandbox",
++)
++_REF_TAG_PREFIX: Final[str] = "refs/tags/"
++
++
++class ReleaseTagError(ValueError):
++    """Raised when a release Git tag or container namespace violates strict SemVer rules."""
++
++
++@dataclass(frozen=True, slots=True)
++class SemVerTag:
++    """Validated SemVer Git tag (`vX.Y.Z` or `vX.Y.Z-rc.N`).
++
++    Behavioral contract:
++    - `raw` retains the leading `v` (e.g. `v1.2.0-rc.1`).
++    - `version` strips the leading `v` (e.g. `1.2.0-rc.1`), matching `KAN-833` `KB_VERSION`.
++    - Ordering implements SemVer 2.0.0 precedence (`1.2.0-rc.1 < 1.2.0`).
++    """
++
++    raw: str
++    version: str
++    major: int
++    minor: int
++    patch: int
++    rc: int | None = None
++
++    @property
++    def prerelease(self) -> bool:
++        """Return True when this tag represents a `-rc.N` pre-release."""
++        return self.rc is not None
++
++    @property
++    def sort_key(self) -> tuple[int, int, int, int, int]:
++        """Return SemVer 2.0.0 ordering key where pre-releases precede final releases."""
++        return (self.major, self.minor, self.patch, 0 if self.rc is not None else 1, self.rc or 0)
++
++    def __lt__(self, other: object) -> bool:
++        """Compare SemVer precedence."""
++        if not isinstance(other, SemVerTag):
++            return NotImplemented
++        return self.sort_key < other.sort_key
++
++    def __le__(self, other: object) -> bool:
++        """Compare SemVer precedence."""
++        if not isinstance(other, SemVerTag):
++            return NotImplemented
++        return self.sort_key <= other.sort_key
++
++    def __gt__(self, other: object) -> bool:
++        """Compare SemVer precedence."""
++        if not isinstance(other, SemVerTag):
++            return NotImplemented
++        return self.sort_key > other.sort_key
++
++    def __ge__(self, other: object) -> bool:
++        """Compare SemVer precedence."""
++        if not isinstance(other, SemVerTag):
++            return NotImplemented
++        return self.sort_key >= other.sort_key
++
++
++@dataclass(frozen=True, slots=True)
++class ReleaseTagPlan:
++    """Deterministic multi-target Docker Hub tag plan for a SemVer release tag."""
++
++    tag: str
++    version: str
++    major: int
++    minor: int
++    patch: int
++    rc: int | None
++    prerelease: bool
++    updates_latest: bool
++    namespace: str
++    repository: str
++    image: str
++    stage_tags: dict[str, tuple[str, ...]]
++    short_stage_tags: dict[str, tuple[str, ...]]
++
++    @property
++    def all_tags(self) -> tuple[str, ...]:
++        """Return flattened ordered tuple of all image tags across all 4 Dockerfile stages."""
++        ordered: list[str] = []
++        for stage in DOCKERFILE_STAGES:
++            ordered.extend(self.stage_tags.get(stage, ()))
++        return tuple(ordered)
++
++    def to_dict(self) -> dict[str, Any]:
++        """Serialize tag plan to a JSON-compatible dictionary."""
++        return {
++            "tag": self.tag,
++            "version": self.version,
++            "major": self.major,
++            "minor": self.minor,
++            "patch": self.patch,
++            "rc": self.rc,
++            "prerelease": self.prerelease,
++            "updates_latest": self.updates_latest,
++            "namespace": self.namespace,
++            "repository": self.repository,
++            "image": self.image,
++            "stage_tags": {k: list(v) for k, v in self.stage_tags.items()},
++            "short_stage_tags": {k: list(v) for k, v in self.short_stage_tags.items()},
++            "all_tags": list(self.all_tags),
++        }
++
++
++def strip_tag_ref_prefix(raw_ref: str) -> str:
++    """Strip an optional single `refs/tags/` prefix before strict SemVer validation."""
++    if raw_ref.startswith(_REF_TAG_PREFIX):
++        return raw_ref[len(_REF_TAG_PREFIX) :]
++    return raw_ref
++
++
++def parse_semver_tag(raw_tag: str) -> SemVerTag:
++    """Validate and parse a Git tag strictly against `vX.Y.Z` or `vX.Y.Z-rc.N`."""
++    if not raw_tag or len(raw_tag) > MAX_TAG_LENGTH:
++        msg = f"Invalid release tag length: must be 1..{MAX_TAG_LENGTH} characters."
++        raise ReleaseTagError(msg)
++    if any(ord(ch) < _ASCII_SPACE_ORD or ord(ch) == _ASCII_DEL_ORD for ch in raw_tag):
++        msg = "Release tag must not contain control characters."
++        raise ReleaseTagError(msg)
++
++    match = SEMVER_TAG_RE.fullmatch(raw_tag)
++    if match is None:
++        msg = (
++            f"Invalid SemVer release tag {raw_tag!r}: expected "
++            "`v<major>.<minor>.<patch>` or `v<major>.<minor>.<patch>-rc.<N>`."
++        )
++        raise ReleaseTagError(msg)
++
++    major = int(match.group(1))
++    minor = int(match.group(2))
++    patch = int(match.group(3))
++    rc_str = match.group(4)
++    rc = int(rc_str) if rc_str is not None else None
++    return SemVerTag(
++        raw=raw_tag,
++        version=raw_tag[1:],
++        major=major,
++        minor=minor,
++        patch=patch,
++        rc=rc,
++    )
++
++
++def validate_namespace(namespace: str) -> str:
++    """Validate Docker Hub namespace slug against strict lowercase DNS/slug characters."""
++    cleaned = namespace.strip()
++    if not NAMESPACE_RE.fullmatch(cleaned):
++        msg = (
++            f"Invalid Docker Hub namespace {namespace!r}: "
++            "must match ^[a-z0-9][a-z0-9._-]{{0,127}}$."
++        )
++        raise ReleaseTagError(msg)
++    return cleaned
++
++
++def list_existing_semver_tags(cwd: Path | None = None) -> list[SemVerTag]:
++    """Return all valid SemVer tags present in local Git history, sorted ascending."""
++    git_bin = shutil.which("git") or "/usr/bin/git"
++    repo_dir = cwd or Path(__file__).resolve().parents[2]
++    try:
++        proc = subprocess.run(  # noqa: S603
++            [git_bin, "tag", "--list", "v*"],
++            cwd=repo_dir,
++            capture_output=True,
++            text=True,
++            check=False,
++            timeout=10,
++        )
++    except (subprocess.SubprocessError, OSError) as exc:
++        msg = f"Failed to list Git tags: {exc}"
++        raise ReleaseTagError(msg) from exc
++
++    if proc.returncode != 0:
++        msg = f"git tag --list failed with exit {proc.returncode}: {proc.stderr.strip()}"
++        raise ReleaseTagError(msg)
++
++    parsed: list[SemVerTag] = []
++    for line in proc.stdout.splitlines():
++        candidate = line.strip()
++        if not candidate:
++            continue
++        try:
++            parsed.append(parse_semver_tag(candidate))
++        except ReleaseTagError:
++            # Non-SemVer operational tags (e.g. pentest baselines) are ignored.
++            continue
++    parsed.sort()
++    return parsed
++
++
++def _normalize_existing_tags(
++    existing_tags: Iterable[str | SemVerTag] | None,
++    *,
++    cwd: Path | None,
++) -> list[SemVerTag]:
++    if existing_tags is None:
++        return list_existing_semver_tags(cwd=cwd)
++
++    normalized: list[SemVerTag] = []
++    for item in existing_tags:
++        if isinstance(item, SemVerTag):
++            normalized.append(item)
++        else:
++            try:
++                normalized.append(parse_semver_tag(item.strip()))
++            except ReleaseTagError:
++                continue
++    normalized.sort()
++    return normalized
++
++
++def compute_release_tags(
++    raw_tag: str,
++    *,
++    namespace: str = DEFAULT_DOCKERHUB_NAMESPACE,
++    repository: str = DEFAULT_REPOSITORY_NAME,
++    existing_tags: Iterable[str | SemVerTag] | None = None,
++    cwd: Path | None = None,
++) -> ReleaseTagPlan:
++    """Compute multi-target Docker Hub tags for all 4 Dockerfile stages.
++
++    Rules:
++    - Pre-releases (`vX.Y.Z-rc.N`): emits `<ver>`, `<ver>-runtime-slim`,
++      `<ver>-agent-runner`, `<ver>-sandbox`; `prerelease=True`, `updates_latest=False`.
++    - Stable (`vX.Y.Z`): emits `<ver>`, `<major>.<minor>` (if highest stable in that
++      minor line), `<major>` (if `major > 0` and highest stable in that major line),
++      `<ver>-runtime-slim`, `<ver>-agent-runner`, `<ver>-sandbox`, plus floating
++      `latest`, `runtime-slim`, `agent-runner`, `sandbox` **only** when `parsed >= max(existing)`.
++    """
++    parsed = parse_semver_tag(raw_tag)
++    clean_ns = validate_namespace(namespace)
++    clean_repo = validate_namespace(repository)
++    image = f"{clean_ns}/{clean_repo}"
++    history = _normalize_existing_tags(existing_tags, cwd=cwd)
++
++    if parsed.prerelease:
++        short_stage_tags: dict[str, tuple[str, ...]] = {
++            "standalone": (parsed.version,),
++            "runtime-slim": (f"{parsed.version}-runtime-slim",),
++            "agent-runner": (f"{parsed.version}-agent-runner",),
++            "sandbox": (f"{parsed.version}-sandbox",),
++        }
++        updates_latest = False
++    else:
++        highest_overall = max(history) if history else None
++        updates_latest = highest_overall is None or parsed >= highest_overall
++
++        same_major_stable = [t for t in history if not t.prerelease and t.major == parsed.major]
++        is_highest_major = not same_major_stable or parsed >= max(same_major_stable)
++
++        same_minor_stable = [
++            t
++            for t in history
++            if not t.prerelease and t.major == parsed.major and t.minor == parsed.minor
++        ]
++        is_highest_minor = not same_minor_stable or parsed >= max(same_minor_stable)
++
++        standalone_list: list[str] = [parsed.version]
++        if is_highest_minor:
++            standalone_list.append(f"{parsed.major}.{parsed.minor}")
++        if parsed.major > 0 and is_highest_major:
++            standalone_list.append(str(parsed.major))
++        if updates_latest:
++            standalone_list.append("latest")
++
++        slim_list = [f"{parsed.version}-runtime-slim"]
++        runner_list = [f"{parsed.version}-agent-runner"]
++        sandbox_list = [f"{parsed.version}-sandbox"]
++        if updates_latest:
++            slim_list.append("runtime-slim")
++            runner_list.append("agent-runner")
++            sandbox_list.append("sandbox")
++
++        short_stage_tags = {
++            "standalone": tuple(standalone_list),
++            "runtime-slim": tuple(slim_list),
++            "agent-runner": tuple(runner_list),
++            "sandbox": tuple(sandbox_list),
++        }
++
++    stage_tags = {
++        stage: tuple(f"{image}:{tag}" for tag in tags) for stage, tags in short_stage_tags.items()
++    }
++    return ReleaseTagPlan(
++        tag=parsed.raw,
++        version=parsed.version,
++        major=parsed.major,
++        minor=parsed.minor,
++        patch=parsed.patch,
++        rc=parsed.rc,
++        prerelease=parsed.prerelease,
++        updates_latest=updates_latest,
++        namespace=clean_ns,
++        repository=clean_repo,
++        image=image,
++        stage_tags=stage_tags,
++        short_stage_tags=short_stage_tags,
++    )
++
++
++def _write_github_output(output_path: Path, plan: ReleaseTagPlan) -> None:
++    lines = [
++        f"tag={plan.tag}",
++        f"version={plan.version}",
++        f"prerelease={'true' if plan.prerelease else 'false'}",
++        f"updates_latest={'true' if plan.updates_latest else 'false'}",
++        f"image={plan.image}",
++        f"standalone_tags={','.join(plan.stage_tags['standalone'])}",
++        f"runtime_slim_tags={','.join(plan.stage_tags['runtime-slim'])}",
++        f"agent_runner_tags={','.join(plan.stage_tags['agent-runner'])}",
++        f"sandbox_tags={','.join(plan.stage_tags['sandbox'])}",
++    ]
++    with output_path.open("a", encoding="utf-8") as fh:
++        fh.write("\n".join(lines) + "\n")
++
++
++def build_parser() -> argparse.ArgumentParser:
++    """Build CLI argument parser for release tag calculation."""
++    parser = argparse.ArgumentParser(
++        prog="scripts.release.compute_release_tags",
++        description="Validate SemVer release tag and plan multi-target Docker Hub tags.",
++    )
++    parser.add_argument(
++        "--tag",
++        default=None,
++        help="Strict SemVer tag (vX.Y.Z or vX.Y.Z-rc.N).",
++    )
++    parser.add_argument(
++        "--ref",
++        default=None,
++        help="Git tag ref (accepts optional refs/tags/ prefix before strict SemVer check).",
++    )
++    parser.add_argument(
++        "--namespace",
++        default=os.environ.get("DOCKERHUB_NAMESPACE")
++        or os.environ.get("DOCKERHUB_USERNAME")
++        or DEFAULT_DOCKERHUB_NAMESPACE,
++        help=f"Docker Hub namespace (default: {DEFAULT_DOCKERHUB_NAMESPACE}).",
++    )
++    parser.add_argument(
++        "--existing-tags-json",
++        default=None,
++        help="Optional JSON array of existing tags to evaluate against instead of git tag --list.",
++    )
++    parser.add_argument(
++        "--github-output",
++        default=None,
++        help="Optional path to append GitHub/Forgejo Actions step outputs.",
++    )
++    parser.add_argument(
++        "--json",
++        action="store_true",
++        help="Emit JSON tag plan to stdout.",
++    )
++    parser.add_argument(
++        "--json-out",
++        default=None,
++        help="Optional file path to write JSON tag plan.",
++    )
++    return parser
++
++
++def main(argv: Sequence[str] | None = None) -> int:
++    """Execute CLI entrypoint for release tag planning."""
++    parser = build_parser()
++    args = parser.parse_args(argv)
++
++    if args.tag is not None:
++        raw_tag = str(args.tag)
++    elif args.ref is not None:
++        raw_tag = strip_tag_ref_prefix(str(args.ref))
++    else:
++        env_ref = os.environ.get("GITHUB_REF_NAME") or os.environ.get("GITHUB_REF") or ""
++        if not env_ref:
++            sys.stderr.write("Error: --tag, --ref, or GITHUB_REF_NAME must be provided.\n")
++            return 2
++        raw_tag = strip_tag_ref_prefix(env_ref)
++
++    existing_tags: list[str] | None = None
++    if args.existing_tags_json is not None:
++        loaded = json.loads(args.existing_tags_json)
++        if not isinstance(loaded, list) or not all(isinstance(x, str) for x in loaded):
++            sys.stderr.write("Error: --existing-tags-json must be a JSON array of strings.\n")
++            return 2
++        existing_tags = loaded
++
++    try:
++        plan = compute_release_tags(
++            raw_tag,
++            namespace=args.namespace,
++            existing_tags=existing_tags,
++        )
++    except ReleaseTagError as exc:
++        sys.stderr.write(f"Error: {exc}\n")
++        return 2
++
++    if args.github_output:
++        _write_github_output(Path(args.github_output), plan)
++
++    rendered_json = json.dumps(plan.to_dict(), indent=2, sort_keys=True) + "\n"
++    if args.json_out:
++        Path(args.json_out).write_text(rendered_json, encoding="utf-8")
++
++    if args.json or (not args.github_output and not args.json_out):
++        sys.stdout.write(rendered_json)
++
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/scripts/release/publish_github_release.py b/scripts/release/publish_github_release.py
+new file mode 100644
+index 00000000..d2b94fd4
+--- /dev/null
++++ b/scripts/release/publish_github_release.py
+@@ -0,0 +1,1200 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Deterministic release asset builder and GitHub Releases API publisher (KAN-835)."""
++
++from __future__ import annotations
++
++import argparse
++import gzip
++import hashlib
++import hmac
++import json
++import os
++import re
++import shutil
++import subprocess
++import sys
++import tarfile
++import tempfile
++import urllib.error
++import urllib.parse
++import urllib.request
++import uuid
++from dataclasses import dataclass
++from pathlib import Path
++from typing import TYPE_CHECKING, Any, Final
++
++from scripts.release.compute_release_tags import (
++    DEFAULT_DOCKERHUB_NAMESPACE,
++    DEFAULT_REPOSITORY_NAME,
++    DOCKERFILE_STAGES,
++    ReleaseTagPlan,
++    SemVerTag,
++    compute_release_tags,
++    list_existing_semver_tags,
++    parse_semver_tag,
++    strip_tag_ref_prefix,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Iterable, Sequence
++
++DEFAULT_GITHUB_OWNER: Final[str] = "ThumbsUp-HQ"
++DEFAULT_GITHUB_REPO: Final[str] = "kanban"
++DEFAULT_RELEASES_API_URL: Final[str] = (
++    f"https://api.github.com/repos/{DEFAULT_GITHUB_OWNER}/{DEFAULT_GITHUB_REPO}/releases"
++)
++ALLOWED_GITHUB_API_HOSTS: Final[frozenset[str]] = frozenset(
++    {"api.github.com", "uploads.github.com"}
++)
++DEFAULT_TIMEOUT_SECONDS: Final[float] = 30.0
++_ASCII_SPACE_ORD: Final[int] = 0x20
++_ASCII_DEL_ORD: Final[int] = 0x7F
++_SHA256SUMS_PARTS: Final[int] = 2
++_HTTP_NOT_FOUND: Final[int] = 404
++_REPO_SLUG_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z", re.ASCII)
++_BEARER_RE: Final[re.Pattern[str]] = re.compile(
++    r"((?:Bearer|token)\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE
++)
++_COMMIT_TYPE_BUCKETS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
++    ("Features", ("feat",)),
++    ("Bug Fixes", ("fix",)),
++    ("Security", ("security", "sec")),
++    ("Performance", ("perf",)),
++    ("Documentation", ("docs",)),
++    ("CI, Build & Maintenance", ("ci", "build", "chore", "refactor", "test")),
++)
++_CONVENTIONAL_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
++    r"^([a-zA-Z]+)(?:\([^)]+\))?(!)?:\s*(.+)\Z"
++)
++
++
++class ReleaseBundleError(RuntimeError):
++    """Raised when deterministic release bundle generation fails validation."""
++
++
++class ReleasePublishError(RuntimeError):
++    """Raised when GitHub Releases API validation, safety checks, or HTTP calls fail."""
++
++    def __init__(self, message: str, *, status_code: int | None = None, body: str = "") -> None:
++        """Initialize release publish error with optional HTTP status and scrubbed body."""
++        super().__init__(message)
++        self.status_code = status_code
++        self.body = body
++
++
++@dataclass(frozen=True, slots=True)
++class ReleaseArtifacts:
++    """Paths and cryptographic metadata for a staged release asset bundle."""
++
++    tag: str
++    version: str
++    output_dir: Path
++    sbom_path: Path
++    openapi_path: Path
++    compose_bundle_path: Path
++    checksums_path: Path
++    notes_path: Path
++    openapi_bundle_hash: str
++    alembic_head: str
++    checksums: dict[str, str]
++    release_notes: str
++
++    @property
++    def upload_paths(self) -> tuple[Path, ...]:
++        """Return the exact 4 release assets uploaded to GitHub Releases."""
++        return (
++            self.sbom_path,
++            self.openapi_path,
++            self.compose_bundle_path,
++            self.checksums_path,
++        )
++
++
++@dataclass(frozen=True, slots=True)
++class _HttpRequestOptions:
++    """Internal HTTP request specification for GitHub API calls."""
++
++    url: str
++    method: str
++    token: str
++    data: bytes | None = None
++    headers: dict[str, str] | None = None
++    timeout: float = DEFAULT_TIMEOUT_SECONDS
++
++
++@dataclass(frozen=True, slots=True)
++class _ReleasePublishContext:
++    """Internal validated context for publishing or reconciling a GitHub Release."""
++
++    artifacts: ReleaseArtifacts
++    prerelease: bool
++    token: str
++    owner: str
++    repo: str
++    base_releases_url: str
++    target_commitish: str | None
++    allow_idempotent_retry: bool
++    timeout: float
++
++
++def scrub_secrets(text: str, secrets: Iterable[str] = ()) -> str:
++    """Redact GITHUB_RELEASE_TOKEN, Bearer headers, and token strings from output."""
++    cleaned = _BEARER_RE.sub(r"\1[REDACTED]", text)
++    for secret in secrets:
++        if secret:
++            cleaned = cleaned.replace(secret, "[REDACTED]")
++    return cleaned
++
++
++def _sanitize_ascii_dashes(text: str) -> str:
++    """Replace Unicode em-dashes and en-dashes with plain ASCII hyphens."""
++    return text.replace("\u2014", "-").replace("\u2013", "-")
++
++
++def validate_github_api_url(url: str) -> str:
++    """Validate that a GitHub API/upload URL uses HTTPS on an allowlisted GitHub host."""
++    if not url.strip():
++        msg = "GitHub API URL must be a non-empty string."
++        raise ReleasePublishError(msg)
++    if any(ord(ch) <= _ASCII_SPACE_ORD or ord(ch) == _ASCII_DEL_ORD for ch in url):
++        msg = "GitHub API URL contains control characters or whitespace."
++        raise ReleasePublishError(msg)
++
++    parsed = urllib.parse.urlsplit(url)
++    if parsed.scheme != "https":
++        msg = f"Refusing non-HTTPS GitHub API URL: {url!r}"
++        raise ReleasePublishError(msg)
++    if parsed.username is not None or parsed.password is not None:
++        msg = "Refusing GitHub API URL with embedded userinfo."
++        raise ReleasePublishError(msg)
++    if parsed.port is not None:
++        msg = "Refusing GitHub API URL with non-standard port."
++        raise ReleasePublishError(msg)
++    hostname = (parsed.hostname or "").lower()
++    if hostname not in ALLOWED_GITHUB_API_HOSTS:
++        msg = (
++            f"Refusing non-GitHub API host {hostname!r}; "
++            f"allowed hosts: {sorted(ALLOWED_GITHUB_API_HOSTS)}"
++        )
++        raise ReleasePublishError(msg)
++    return url
++
++
++def _validate_repo_slug(value: str, label: str) -> str:
++    cleaned = value.strip()
++    if not _REPO_SLUG_RE.fullmatch(cleaned):
++        msg = f"Invalid GitHub {label} {value!r}."
++        raise ReleasePublishError(msg)
++    return cleaned
++
++
++def _resolve_git_commit_timestamp(repo_root: Path) -> str | None:
++    env_ts = os.environ.get("KB_BUILD_TIMESTAMP", "").strip()
++    if env_ts:
++        return env_ts
++    git_bin = shutil.which("git") or "/usr/bin/git"
++    try:
++        proc = subprocess.run(  # noqa: S603
++            [git_bin, "show", "-s", "--format=%cI", "HEAD"],
++            cwd=repo_root,
++            capture_output=True,
++            text=True,
++            check=False,
++            timeout=5,
++        )
++        if proc.returncode == 0 and proc.stdout.strip():
++            return proc.stdout.strip()
++    except (subprocess.SubprocessError, OSError):
++        return None
++    return None
++
++
++def _resolve_git_head_sha(repo_root: Path) -> str | None:
++    git_bin = shutil.which("git") or "/usr/bin/git"
++    try:
++        proc = subprocess.run(  # noqa: S603
++            [git_bin, "rev-parse", "HEAD"],
++            cwd=repo_root,
++            capture_output=True,
++            text=True,
++            check=False,
++            timeout=5,
++        )
++        if proc.returncode == 0 and proc.stdout.strip():
++            return proc.stdout.strip()
++    except (subprocess.SubprocessError, OSError):
++        return None
++    return None
++
++
++def resolve_alembic_head(repo_root: Path) -> str:
++    """Resolve the single Alembic head migration revision ID offline."""
++    # Lazy import keeps --from-dir upload mode zero-dependency stdlib-only.
++    from alembic.config import Config  # noqa: PLC0415
++    from alembic.script import ScriptDirectory  # noqa: PLC0415
++
++    ini_candidates = (repo_root / "database" / "alembic.ini", repo_root / "alembic.ini")
++    ini_path = next((p for p in ini_candidates if p.is_file()), None)
++    if ini_path is None:
++        msg = f"Alembic configuration not found under {repo_root}."
++        raise ReleaseBundleError(msg)
++
++    cfg = Config(str(ini_path))
++    if ini_path == repo_root / "alembic.ini":
++        cfg.set_main_option("script_location", str(repo_root / "database" / "migrations"))
++    script_dir = ScriptDirectory.from_config(cfg)
++    heads = list(script_dir.get_heads())
++    if len(heads) != 1:
++        msg = f"Expected exactly 1 Alembic head revision, found {heads}."
++        raise ReleaseBundleError(msg)
++    return str(heads[0])
++
++
++def _write_deterministic_sbom(
++    parsed_tag: SemVerTag,
++    repo_root: Path,
++    dest_path: Path,
++) -> None:
++    # Lazy import keeps --from-dir upload mode zero-dependency stdlib-only.
++    from kanban.ops.sbom import PLATFORM_SLUG, generate_cyclonedx_1_5  # noqa: PLC0415
++
++    serial_uuid = uuid.uuid5(
++        uuid.NAMESPACE_URL,
++        (
++            f"https://github.com/{DEFAULT_GITHUB_OWNER}/{DEFAULT_GITHUB_REPO}"
++            f"/releases/tag/{parsed_tag.raw}"
++        ),
++    )
++    prev_version = os.environ.get("KB_VERSION")
++    os.environ["KB_VERSION"] = parsed_tag.version
++    try:
++        sbom_doc = generate_cyclonedx_1_5(serial_number=f"urn:uuid:{serial_uuid}")
++    finally:
++        if prev_version is None:
++            os.environ.pop("KB_VERSION", None)
++        else:
++            os.environ["KB_VERSION"] = prev_version
++
++    metadata = sbom_doc.setdefault("metadata", {})
++    commit_ts = _resolve_git_commit_timestamp(repo_root)
++    if commit_ts is not None:
++        metadata["timestamp"] = commit_ts
++    tools = metadata.get("tools")
++    if isinstance(tools, list):
++        for tool in tools:
++            if isinstance(tool, dict):
++                tool["version"] = parsed_tag.version
++    component = metadata.get("component")
++    if isinstance(component, dict):
++        component["version"] = parsed_tag.version
++        component["purl"] = f"pkg:generic/{PLATFORM_SLUG}@{parsed_tag.version}"
++
++    dest_path.write_text(
++        json.dumps(sbom_doc, indent=2, sort_keys=True) + "\n",
++        encoding="utf-8",
++    )
++
++
++def _write_deterministic_openapi(
++    parsed_tag: SemVerTag,
++    dest_path: Path,
++) -> str:
++    # Lazy import keeps --from-dir upload mode zero-dependency stdlib-only.
++    from kanban.ops.build_info import compute_openapi_bundle_hash  # noqa: PLC0415
++    from kanban.tools.export_openapi import export_openapi  # noqa: PLC0415
++
++    prev_version = os.environ.get("KB_VERSION")
++    os.environ["KB_VERSION"] = parsed_tag.version
++    try:
++        raw_json = export_openapi()
++    finally:
++        if prev_version is None:
++            os.environ.pop("KB_VERSION", None)
++        else:
++            os.environ["KB_VERSION"] = prev_version
++
++    doc = json.loads(raw_json)
++    if not isinstance(doc, dict):
++        msg = "Exported OpenAPI schema must be a JSON object."
++        raise ReleaseBundleError(msg)
++    info = doc.setdefault("info", {})
++    if isinstance(info, dict):
++        info["version"] = parsed_tag.version
++        bundle_hash = str(info.get("x-openapi-bundle-hash") or compute_openapi_bundle_hash(doc))
++        info["x-openapi-bundle-hash"] = bundle_hash
++    else:
++        bundle_hash = compute_openapi_bundle_hash(doc)
++
++    dest_path.write_text(
++        json.dumps(doc, indent=2, sort_keys=True) + "\n",
++        encoding="utf-8",
++    )
++    return bundle_hash
++
++
++def _assert_safe_repo_path(path: Path, resolved_root: Path, *, kind: str = "file") -> None:
++    """Reject symlinks and paths escaping the repository root."""
++    if path.is_symlink():
++        msg = f"Refusing symlink {kind} in compose bundle: {path}"
++        raise ReleaseBundleError(msg)
++    if path.exists() and not path.resolve().is_relative_to(resolved_root):
++        msg = f"Refusing path escaping repository root: {path}"
++        raise ReleaseBundleError(msg)
++
++
++def _collect_caddy_files(repo_root: Path, resolved_root: Path) -> list[Path]:
++    found: list[Path] = []
++    for caddy_path in (
++        repo_root / "deploy" / "compose" / "Caddyfile",
++        repo_root / "deploy" / "caddy" / "Caddyfile",
++    ):
++        _assert_safe_repo_path(caddy_path, resolved_root)
++        if caddy_path.is_file():
++            found.append(caddy_path)
++    if not found:
++        msg = "Missing Caddyfile under deploy/compose/Caddyfile or deploy/caddy/Caddyfile."
++        raise ReleaseBundleError(msg)
++    return found
++
++
++def _collect_seccomp_files(repo_root: Path, resolved_root: Path) -> list[Path]:
++    seccomp_dir = repo_root / "deploy" / "seccomp"
++    _assert_safe_repo_path(seccomp_dir, resolved_root, kind="directory")
++    if not seccomp_dir.is_dir():
++        msg = f"Missing required seccomp directory: {seccomp_dir}"
++        raise ReleaseBundleError(msg)
++
++    seccomp_files: list[Path] = []
++    for root_str, dirnames, filenames in os.walk(seccomp_dir, followlinks=False):
++        root_path = Path(root_str)
++        for dirname in dirnames:
++            _assert_safe_repo_path(root_path / dirname, resolved_root, kind="directory")
++        for fname in filenames:
++            fpath = root_path / fname
++            _assert_safe_repo_path(fpath, resolved_root)
++            if fpath.is_file():
++                seccomp_files.append(fpath)
++    if not seccomp_files:
++        msg = f"No regular files found under {seccomp_dir}."
++        raise ReleaseBundleError(msg)
++    return seccomp_files
++
++
++def collect_compose_bundle_files(repo_root: Path) -> list[tuple[Path, str]]:
++    """Collect and validate files for the deterministic production Compose tarball."""
++    resolved_root = repo_root.resolve()
++    candidates: list[Path] = []
++
++    for req in (
++        repo_root / "deploy" / "compose" / "docker-compose.yml",
++        repo_root / "docs" / "PROMOTION_AND_BACKUP.md",
++    ):
++        _assert_safe_repo_path(req, resolved_root)
++        if not req.is_file():
++            msg = f"Missing required compose bundle file: {req}"
++            raise ReleaseBundleError(msg)
++        candidates.append(req)
++
++    init_db = repo_root / "deploy" / "compose" / "init-db-roles.sh"
++    _assert_safe_repo_path(init_db, resolved_root)
++    if init_db.is_file():
++        candidates.append(init_db)
++
++    candidates.extend(_collect_caddy_files(repo_root, resolved_root))
++    candidates.extend(_collect_seccomp_files(repo_root, resolved_root))
++
++    entries: list[tuple[Path, str]] = []
++    seen_arcnames: set[str] = set()
++    for src in candidates:
++        rel = src.relative_to(repo_root)
++        arcname = rel.as_posix()
++        if "secrets" in rel.parts or arcname.startswith("deploy/secrets"):
++            msg = f"Refusing secret material in compose bundle: {arcname}"
++            raise ReleaseBundleError(msg)
++        if arcname not in seen_arcnames:
++            seen_arcnames.add(arcname)
++            entries.append((src, arcname))
++
++    entries.sort(key=lambda item: item[1])
++    return entries
++
++
++def write_deterministic_compose_bundle(*, repo_root: Path, dest_path: Path) -> None:
++    """Write a normalized (`mtime=0`, `uid=0`, `gid=0`) deterministic compose tarball."""
++    entries = collect_compose_bundle_files(repo_root)
++    with (
++        dest_path.open("wb") as raw_fh,
++        gzip.GzipFile(filename="", fileobj=raw_fh, mode="wb", mtime=0, compresslevel=9) as gz_fh,
++        tarfile.open(fileobj=gz_fh, mode="w", dereference=False) as tf,
++    ):
++        for src_path, arcname in entries:
++            data = src_path.read_bytes()
++            info = tarfile.TarInfo(name=arcname)
++            info.size = len(data)
++            info.mtime = 0
++            info.uid = 0
++            info.gid = 0
++            info.uname = "root"
++            info.gname = "root"
++            info.mode = 0o755 if arcname.endswith(".sh") else 0o644
++            with src_path.open("rb") as src_fh:
++                tf.addfile(info, fileobj=src_fh)
++
++
++def _sha256_file(path: Path) -> str:
++    digest = hashlib.sha256()
++    with path.open("rb") as fh:
++        for chunk in iter(lambda: fh.read(65536), b""):
++            digest.update(chunk)
++    return digest.hexdigest()
++
++
++def _find_previous_semver_tag(
++    target: SemVerTag,
++    history: Sequence[SemVerTag],
++) -> SemVerTag | None:
++    if not target.prerelease:
++        earlier_stable = [t for t in history if not t.prerelease and t < target]
++        if earlier_stable:
++            return max(earlier_stable)
++    earlier_any = [t for t in history if t < target]
++    return max(earlier_any) if earlier_any else None
++
++
++def _collect_commits_since_tag(
++    repo_root: Path,
++    previous_tag: SemVerTag | None,
++) -> list[tuple[str, str]]:
++    git_bin = shutil.which("git") or "/usr/bin/git"
++    rev_range = f"{previous_tag.raw}..HEAD" if previous_tag is not None else "HEAD"
++    try:
++        proc = subprocess.run(  # noqa: S603
++            [git_bin, "log", "--no-merges", "--max-count=200", "--format=%h%x00%s", rev_range],
++            cwd=repo_root,
++            capture_output=True,
++            text=True,
++            check=False,
++            timeout=10,
++        )
++    except (subprocess.SubprocessError, OSError):
++        return []
++    if proc.returncode != 0:
++        return []
++
++    commits: list[tuple[str, str]] = []
++    for line in proc.stdout.splitlines():
++        if "\x00" not in line:
++            continue
++        short_sha, subject = line.split("\x00", 1)
++        clean_subject = _sanitize_ascii_dashes(subject.strip())
++        if short_sha.strip() and clean_subject:
++            commits.append((short_sha.strip(), clean_subject))
++    return commits
++
++
++def _categorize_commits(commits: Sequence[tuple[str, str]]) -> dict[str, list[str]]:
++    buckets: dict[str, list[str]] = {label: [] for label, _ in _COMMIT_TYPE_BUCKETS}
++    buckets["Other Changes"] = []
++
++    for short_sha, subject in commits:
++        match = _CONVENTIONAL_PREFIX_RE.fullmatch(subject)
++        assigned = "Other Changes"
++        if match is not None:
++            ctype = match.group(1).lower()
++            for label, prefixes in _COMMIT_TYPE_BUCKETS:
++                if ctype in prefixes:
++                    assigned = label
++                    break
++        buckets[assigned].append(f"- `{short_sha}` {subject}")
++    return {label: items for label, items in buckets.items() if items}
++
++
++@dataclass(frozen=True, slots=True)
++class ReleaseNotesContext:
++    """Inputs for rendering ASCII-only Markdown release notes."""
++
++    plan: ReleaseTagPlan
++    commits: Sequence[tuple[str, str]]
++    previous_tag: SemVerTag | None
++    alembic_head: str
++    openapi_bundle_hash: str
++    checksums: dict[str, str]
++
++
++def render_release_notes(ctx: ReleaseNotesContext) -> str:
++    """Render ASCII-hyphen-only Markdown release notes."""
++    lines: list[str] = [f"# 👍kanban {ctx.plan.tag}", ""]
++    if ctx.plan.prerelease:
++        lines.extend(
++            [
++                (
++                    "> **Pre-release Candidate:** This tag is a release candidate (`-rc.N`). "
++                    "Floating `:latest` container tags are not updated."
++                ),
++                "",
++            ]
++        )
++
++    lines.extend(
++        [
++            "## Release Provenance",
++            f"- **Version (`KB_VERSION`):** `{ctx.plan.version}`",
++            f"- **Alembic Head Revision:** `{ctx.alembic_head}`",
++            (
++                "- **OpenAPI 3.1 Bundle Hash (`x-openapi-bundle-hash`):** "
++                f"`{ctx.openapi_bundle_hash}`"
++            ),
++            "",
++            "## Multi-Target Docker Hub Images",
++            "```bash",
++        ]
++    )
++    lines.extend(f"docker pull {ctx.plan.stage_tags[stage][0]}" for stage in DOCKERFILE_STAGES)
++    lines.extend(["```", ""])
++
++    since_label = f"`{ctx.previous_tag.raw}`" if ctx.previous_tag is not None else "initial commit"
++    lines.append(f"## Changes Since {since_label}")
++    categorized = _categorize_commits(ctx.commits)
++    if categorized:
++        for heading, items in categorized.items():
++            lines.append(f"### {heading}")
++            lines.extend(items)
++            lines.append("")
++    else:
++        lines.extend(["- No new commits recorded in range.", ""])
++
++    lines.extend(
++        [
++            "## Cryptographic Verification",
++            "Download all release assets and `SHA256SUMS.txt`, then verify checksums:",
++            "```bash",
++            "sha256sum -c SHA256SUMS.txt",
++            f"tar -tzf thumbs-up-kanban-{ctx.plan.tag}-compose-bundle.tar.gz",
++            "```",
++            "",
++            "| Asset | SHA-256 |",
++            "| :--- | :--- |",
++        ]
++    )
++    lines.extend(
++        f"| `{filename}` | `{ctx.checksums[filename]}` |" for filename in sorted(ctx.checksums)
++    )
++    lines.append("")
++
++    rendered = _sanitize_ascii_dashes("\n".join(lines))
++    if "\u2014" in rendered or "\u2013" in rendered:  # pragma: no cover
++        msg = "Release notes contained forbidden Unicode dash characters."
++        raise ReleaseBundleError(msg)
++    return rendered
++
++
++def build_release_artifacts(  # noqa: PLR0913
++    raw_tag: str,
++    *,
++    output_dir: Path,
++    namespace: str = DEFAULT_DOCKERHUB_NAMESPACE,
++    repository: str = DEFAULT_REPOSITORY_NAME,
++    repo_root: Path | None = None,
++    existing_tags: Iterable[str | SemVerTag] | None = None,
++) -> ReleaseArtifacts:
++    """Build deterministic SBOM, OpenAPI, Compose bundle, SHA256SUMS.txt, and notes."""
++    parsed_tag = parse_semver_tag(raw_tag)
++    root = (repo_root or Path(__file__).resolve().parents[2]).resolve()
++    plan = compute_release_tags(
++        parsed_tag.raw,
++        namespace=namespace,
++        repository=repository,
++        existing_tags=existing_tags,
++        cwd=root,
++    )
++
++    output_dir.mkdir(parents=True, exist_ok=True)
++    sbom_path = output_dir / f"thumbs-up-kanban-{parsed_tag.raw}-sbom.cdx.json"
++    openapi_path = output_dir / f"thumbs-up-kanban-{parsed_tag.raw}-openapi.json"
++    compose_bundle_path = output_dir / f"thumbs-up-kanban-{parsed_tag.raw}-compose-bundle.tar.gz"
++    checksums_path = output_dir / "SHA256SUMS.txt"
++    notes_path = output_dir / "release-notes.md"
++
++    _write_deterministic_sbom(parsed_tag, root, sbom_path)
++    openapi_bundle_hash = _write_deterministic_openapi(parsed_tag, openapi_path)
++    write_deterministic_compose_bundle(repo_root=root, dest_path=compose_bundle_path)
++    alembic_head = resolve_alembic_head(root)
++
++    asset_paths = sorted(
++        [sbom_path, openapi_path, compose_bundle_path],
++        key=lambda p: p.name,
++    )
++    checksums: dict[str, str] = {}
++    sum_lines: list[str] = []
++    for asset in asset_paths:
++        digest = _sha256_file(asset)
++        checksums[asset.name] = digest
++        sum_lines.append(f"{digest}  {asset.name}")
++    checksums_path.write_text("\n".join(sum_lines) + "\n", encoding="utf-8")
++
++    history = (
++        [t if isinstance(t, SemVerTag) else parse_semver_tag(t) for t in existing_tags]
++        if existing_tags is not None
++        else list_existing_semver_tags(cwd=root)
++    )
++    previous_tag = _find_previous_semver_tag(parsed_tag, history)
++    commits = _collect_commits_since_tag(root, previous_tag)
++    release_notes = render_release_notes(
++        ReleaseNotesContext(
++            plan=plan,
++            commits=commits,
++            previous_tag=previous_tag,
++            alembic_head=alembic_head,
++            openapi_bundle_hash=openapi_bundle_hash,
++            checksums=checksums,
++        )
++    )
++    notes_path.write_text(release_notes, encoding="utf-8")
++
++    return ReleaseArtifacts(
++        tag=parsed_tag.raw,
++        version=parsed_tag.version,
++        output_dir=output_dir,
++        sbom_path=sbom_path,
++        openapi_path=openapi_path,
++        compose_bundle_path=compose_bundle_path,
++        checksums_path=checksums_path,
++        notes_path=notes_path,
++        openapi_bundle_hash=openapi_bundle_hash,
++        alembic_head=alembic_head,
++        checksums=checksums,
++        release_notes=release_notes,
++    )
++
++
++def load_staged_artifacts(raw_tag: str, *, staging_dir: Path) -> ReleaseArtifacts:
++    """Load and verify previously staged release artifacts from disk."""
++    parsed_tag = parse_semver_tag(raw_tag)
++    sbom_path = staging_dir / f"thumbs-up-kanban-{parsed_tag.raw}-sbom.cdx.json"
++    openapi_path = staging_dir / f"thumbs-up-kanban-{parsed_tag.raw}-openapi.json"
++    compose_bundle_path = staging_dir / f"thumbs-up-kanban-{parsed_tag.raw}-compose-bundle.tar.gz"
++    checksums_path = staging_dir / "SHA256SUMS.txt"
++    notes_path = staging_dir / "release-notes.md"
++
++    for required in (sbom_path, openapi_path, compose_bundle_path, checksums_path, notes_path):
++        if not required.is_file():
++            msg = f"Missing staged release artifact: {required}"
++            raise ReleaseBundleError(msg)
++
++    checksums: dict[str, str] = {}
++    for line in checksums_path.read_text(encoding="utf-8").splitlines():
++        stripped = line.strip()
++        if not stripped:
++            continue
++        parts = stripped.split("  ", 1)
++        if len(parts) != _SHA256SUMS_PARTS:
++            msg = f"Malformed SHA256SUMS.txt line: {line!r}"
++            raise ReleaseBundleError(msg)
++        checksums[parts[1]] = parts[0]
++
++    for asset in (sbom_path, openapi_path, compose_bundle_path):
++        actual = _sha256_file(asset)
++        expected = checksums.get(asset.name)
++        if expected != actual:
++            msg = f"Checksum mismatch for staged artifact {asset.name}: {actual} != {expected}"
++            raise ReleaseBundleError(msg)
++
++    openapi_doc = json.loads(openapi_path.read_text(encoding="utf-8"))
++    info = openapi_doc.get("info", {}) if isinstance(openapi_doc, dict) else {}
++    openapi_bundle_hash = str(info.get("x-openapi-bundle-hash", ""))
++    notes_text = _sanitize_ascii_dashes(notes_path.read_text(encoding="utf-8"))
++
++    return ReleaseArtifacts(
++        tag=parsed_tag.raw,
++        version=parsed_tag.version,
++        output_dir=staging_dir,
++        sbom_path=sbom_path,
++        openapi_path=openapi_path,
++        compose_bundle_path=compose_bundle_path,
++        checksums_path=checksums_path,
++        notes_path=notes_path,
++        openapi_bundle_hash=openapi_bundle_hash,
++        alembic_head="staged",
++        checksums=checksums,
++        release_notes=notes_text,
++    )
++
++
++def _request_bytes(opts: _HttpRequestOptions) -> tuple[int, bytes]:
++    validated_url = validate_github_api_url(opts.url)
++    req_headers: dict[str, str] = {
++        "Accept": "application/vnd.github+json",
++        "Authorization": f"Bearer {opts.token}",
++        "X-GitHub-Api-Version": "2022-11-28",
++        "User-Agent": "thumbs-up-kanban-release-publisher/1.0",
++    }
++    if opts.headers:
++        req_headers.update(opts.headers)
++
++    req = urllib.request.Request(  # noqa: S310
++        validated_url,
++        data=opts.data,
++        method=opts.method,
++        headers=req_headers,
++    )
++    secrets = (opts.token,)
++    try:
++        with urllib.request.urlopen(req, timeout=opts.timeout) as resp:  # noqa: S310
++            return int(resp.status), bytes(resp.read())
++    except urllib.error.HTTPError as exc:
++        err_body = ""
++        try:
++            err_body = exc.read().decode("utf-8", errors="replace")
++        except OSError:
++            err_body = ""
++        scrubbed_body = scrub_secrets(err_body, secrets)[:500]
++        scrubbed_reason = scrub_secrets(str(exc), secrets)
++        msg = (
++            f"GitHub API {opts.method} {validated_url} failed with HTTP {exc.code}: "
++            f"{scrubbed_reason} {scrubbed_body}".strip()
++        )
++        raise ReleasePublishError(msg, status_code=int(exc.code), body=scrubbed_body) from None
++    except urllib.error.URLError as exc:
++        reason = scrub_secrets(str(exc.reason), secrets)
++        msg = f"GitHub API {opts.method} {validated_url} network error: {reason}"
++        raise ReleasePublishError(msg) from None
++
++
++def _request_json(
++    opts: _HttpRequestOptions,
++    *,
++    payload: dict[str, Any] | None = None,
++) -> dict[str, Any]:
++    raw_data = json.dumps(payload).encode("utf-8") if payload is not None else None
++    headers = {"Content-Type": "application/json"} if payload is not None else None
++    _status, body = _request_bytes(
++        _HttpRequestOptions(
++            url=opts.url,
++            method=opts.method,
++            token=opts.token,
++            data=raw_data,
++            headers=headers,
++            timeout=opts.timeout,
++        )
++    )
++    if not body.strip():
++        return {}
++    parsed = json.loads(body.decode("utf-8"))
++    if not isinstance(parsed, dict):
++        msg = f"Unexpected non-object JSON response from {opts.url}."
++        raise ReleasePublishError(msg)
++    return parsed
++
++
++def _content_type_for_asset(path: Path) -> str:
++    if path.name.endswith(".json"):
++        return "application/json"
++    if path.name.endswith(".tar.gz"):
++        return "application/gzip"
++    return "text/plain; charset=utf-8"
++
++
++def _upload_asset(
++    upload_url_template: str,
++    asset_path: Path,
++    *,
++    token: str,
++    timeout: float,
++) -> dict[str, Any]:
++    base_upload_url = upload_url_template.split("{", 1)[0]
++    encoded_name = urllib.parse.quote(asset_path.name, safe="")
++    separator = "&" if "?" in base_upload_url else "?"
++    upload_url = f"{base_upload_url}{separator}name={encoded_name}"
++    validate_github_api_url(upload_url)
++    _status, body = _request_bytes(
++        _HttpRequestOptions(
++            url=upload_url,
++            method="POST",
++            token=token,
++            data=asset_path.read_bytes(),
++            headers={"Content-Type": _content_type_for_asset(asset_path)},
++            timeout=timeout,
++        )
++    )
++    if not body.strip():
++        return {}
++    parsed = json.loads(body.decode("utf-8"))
++    return parsed if isinstance(parsed, dict) else {}
++
++
++def _verify_existing_release_checksums(
++    existing_release: dict[str, Any],
++    ctx: _ReleasePublishContext,
++) -> set[str]:
++    raw_assets = existing_release.get("assets")
++    assets: list[object] = raw_assets if isinstance(raw_assets, list) else []
++    by_name: dict[str, dict[str, Any]] = {
++        str(a["name"]): a for a in assets if isinstance(a, dict) and "name" in a
++    }
++    sums_asset = by_name.get("SHA256SUMS.txt")
++    if sums_asset is None:
++        msg = (
++            f"Non-draft release {ctx.artifacts.tag} exists without SHA256SUMS.txt; "
++            "refusing idempotent retry."
++        )
++        raise ReleasePublishError(msg)
++
++    asset_url = str(sums_asset.get("url") or "")
++    if not asset_url:
++        asset_id = sums_asset.get("id")
++        if asset_id is None:
++            msg = "Existing SHA256SUMS.txt asset is missing both url and id."
++            raise ReleasePublishError(msg)
++        asset_url = (
++            f"https://api.github.com/repos/{ctx.owner}/{ctx.repo}/releases/assets/{int(asset_id)}"
++        )
++
++    _status, remote_sums_bytes = _request_bytes(
++        _HttpRequestOptions(
++            url=asset_url,
++            method="GET",
++            token=ctx.token,
++            headers={"Accept": "application/octet-stream"},
++            timeout=ctx.timeout,
++        )
++    )
++    local_sums_bytes = ctx.artifacts.checksums_path.read_bytes()
++    if not hmac.compare_digest(remote_sums_bytes, local_sums_bytes):
++        msg = (
++            f"Fail-closed: existing non-draft release {ctx.artifacts.tag} has divergent "
++            "SHA256SUMS.txt checksums."
++        )
++        raise ReleasePublishError(msg)
++    return set(by_name)
++
++
++def _reconcile_draft_release(
++    existing: dict[str, Any],
++    ctx: _ReleasePublishContext,
++) -> dict[str, Any]:
++    release_id = int(existing["id"])
++    patch_url = f"{ctx.base_releases_url.rstrip('/')}/{release_id}"
++    release_obj = _request_json(
++        _HttpRequestOptions(
++            url=patch_url,
++            method="PATCH",
++            token=ctx.token,
++            timeout=ctx.timeout,
++        ),
++        payload={
++            "tag_name": ctx.artifacts.tag,
++            "name": ctx.artifacts.tag,
++            "body": ctx.artifacts.release_notes,
++            "draft": False,
++            "prerelease": ctx.prerelease,
++        },
++    )
++    raw_assets = release_obj.get("assets")
++    if isinstance(raw_assets, list):
++        upload_names = {p.name for p in ctx.artifacts.upload_paths}
++        for item in raw_assets:
++            if isinstance(item, dict) and item.get("name") in upload_names:
++                asset_id = int(item["id"])
++                del_url = (
++                    f"https://api.github.com/repos/{ctx.owner}/{ctx.repo}"
++                    f"/releases/assets/{asset_id}"
++                )
++                _request_bytes(
++                    _HttpRequestOptions(
++                        url=del_url,
++                        method="DELETE",
++                        token=ctx.token,
++                        timeout=ctx.timeout,
++                    )
++                )
++    return release_obj
++
++
++def _create_new_release(ctx: _ReleasePublishContext) -> dict[str, Any]:
++    create_payload: dict[str, Any] = {
++        "tag_name": ctx.artifacts.tag,
++        "name": ctx.artifacts.tag,
++        "body": ctx.artifacts.release_notes,
++        "draft": False,
++        "prerelease": ctx.prerelease,
++    }
++    if ctx.target_commitish:
++        create_payload["target_commitish"] = ctx.target_commitish
++    return _request_json(
++        _HttpRequestOptions(
++            url=ctx.base_releases_url,
++            method="POST",
++            token=ctx.token,
++            timeout=ctx.timeout,
++        ),
++        payload=create_payload,
++    )
++
++
++def _resolve_or_create_release(ctx: _ReleasePublishContext) -> tuple[dict[str, Any], set[str]]:
++    encoded_tag = urllib.parse.quote(ctx.artifacts.tag, safe="")
++    tag_lookup_url = f"{ctx.base_releases_url.rstrip('/')}/tags/{encoded_tag}"
++    validate_github_api_url(tag_lookup_url)
++
++    existing: dict[str, Any] | None = None
++    try:
++        existing = _request_json(
++            _HttpRequestOptions(
++                url=tag_lookup_url,
++                method="GET",
++                token=ctx.token,
++                timeout=ctx.timeout,
++            )
++        )
++    except ReleasePublishError as exc:
++        if exc.status_code != _HTTP_NOT_FOUND:
++            raise
++
++    if existing is None:
++        return _create_new_release(ctx), set()
++
++    if bool(existing.get("draft", False)):
++        return _reconcile_draft_release(existing, ctx), set()
++
++    if not ctx.allow_idempotent_retry:
++        msg = (
++            f"Fail-closed: non-draft GitHub Release already exists for {ctx.artifacts.tag}. "
++            "Pass --allow-idempotent-retry only when SHA256SUMS.txt matches."
++        )
++        raise ReleasePublishError(msg)
++
++    existing_asset_names = _verify_existing_release_checksums(existing, ctx)
++    return existing, existing_asset_names
++
++
++def publish_release(  # noqa: PLR0913
++    artifacts: ReleaseArtifacts,
++    *,
++    prerelease: bool,
++    token: str,
++    owner: str = DEFAULT_GITHUB_OWNER,
++    repo: str = DEFAULT_GITHUB_REPO,
++    releases_api_url: str | None = None,
++    target_commitish: str | None = None,
++    allow_idempotent_retry: bool = False,
++    timeout: float = DEFAULT_TIMEOUT_SECONDS,
++) -> dict[str, Any]:
++    """Create or safely reconcile a GitHub Release and upload all 4 deterministic assets."""
++    if not token or not token.strip():
++        msg = "GITHUB_RELEASE_TOKEN environment variable is required for release publishing."
++        raise ReleasePublishError(msg)
++    if any(ord(ch) < _ASCII_SPACE_ORD or ord(ch) == _ASCII_DEL_ORD for ch in token):
++        msg = "GITHUB_RELEASE_TOKEN contains invalid control characters."
++        raise ReleasePublishError(msg)
++
++    clean_owner = _validate_repo_slug(owner, "owner")
++    clean_repo = _validate_repo_slug(repo, "repo")
++    base_releases_url = releases_api_url or (
++        f"https://api.github.com/repos/{clean_owner}/{clean_repo}/releases"
++    )
++    validate_github_api_url(base_releases_url)
++
++    ctx = _ReleasePublishContext(
++        artifacts=artifacts,
++        prerelease=prerelease,
++        token=token,
++        owner=clean_owner,
++        repo=clean_repo,
++        base_releases_url=base_releases_url,
++        target_commitish=target_commitish,
++        allow_idempotent_retry=allow_idempotent_retry,
++        timeout=timeout,
++    )
++    release_obj, existing_asset_names = _resolve_or_create_release(ctx)
++
++    upload_url = str(release_obj.get("upload_url") or "")
++    if not upload_url:
++        msg = "GitHub Release response did not include an upload_url."
++        raise ReleasePublishError(msg)
++
++    uploaded_assets: list[str] = []
++    for asset_path in artifacts.upload_paths:
++        if asset_path.name in existing_asset_names:
++            continue
++        _upload_asset(upload_url, asset_path, token=token, timeout=timeout)
++        uploaded_assets.append(asset_path.name)
++
++    return {
++        "tag": artifacts.tag,
++        "release_id": release_obj.get("id"),
++        "html_url": release_obj.get("html_url"),
++        "prerelease": prerelease,
++        "uploaded_assets": uploaded_assets,
++        "skipped_existing_assets": sorted(existing_asset_names),
++    }
++
++
++def build_parser() -> argparse.ArgumentParser:
++    """Build CLI argument parser for deterministic release bundling and publication."""
++    parser = argparse.ArgumentParser(
++        prog="scripts.release.publish_github_release",
++        description="Build deterministic release assets and publish an immutable GitHub Release.",
++    )
++    parser.add_argument(
++        "--tag",
++        required=True,
++        help="Strict SemVer tag (vX.Y.Z or vX.Y.Z-rc.N).",
++    )
++    parser.add_argument(
++        "--namespace",
++        default=os.environ.get("DOCKERHUB_NAMESPACE")
++        or os.environ.get("DOCKERHUB_USERNAME")
++        or DEFAULT_DOCKERHUB_NAMESPACE,
++        help=f"Docker Hub namespace for pull commands (default: {DEFAULT_DOCKERHUB_NAMESPACE}).",
++    )
++    parser.add_argument(
++        "--owner",
++        default=DEFAULT_GITHUB_OWNER,
++        help=f"GitHub repository owner (default: {DEFAULT_GITHUB_OWNER}).",
++    )
++    parser.add_argument(
++        "--repo",
++        default=DEFAULT_GITHUB_REPO,
++        help=f"GitHub repository name (default: {DEFAULT_GITHUB_REPO}).",
++    )
++    parser.add_argument(
++        "--api-url",
++        default=None,
++        help=f"GitHub Releases API endpoint (default: {DEFAULT_RELEASES_API_URL}).",
++    )
++    parser.add_argument(
++        "--output-dir",
++        default=None,
++        help="Staging directory to write deterministic release artifacts.",
++    )
++    parser.add_argument(
++        "--from-dir",
++        default=None,
++        help="Publish pre-staged release artifacts from an existing directory without rebuilding.",
++    )
++    parser.add_argument(
++        "--dry-run",
++        action="store_true",
++        help="Build deterministic release artifacts locally without calling GitHub API.",
++    )
++    parser.add_argument(
++        "--allow-idempotent-retry",
++        action="store_true",
++        help="Allow re-running against an existing release only if SHA256SUMS.txt matches.",
++    )
++    parser.add_argument(
++        "--target-commitish",
++        default=None,
++        help="Optional commit SHA for tag creation if tag does not yet exist on GitHub.",
++    )
++    parser.add_argument(
++        "--timeout",
++        type=float,
++        default=DEFAULT_TIMEOUT_SECONDS,
++        help="HTTP request timeout in seconds (default: 30).",
++    )
++    return parser
++
++
++def _finalize_release_run(
++    artifacts: ReleaseArtifacts,
++    *,
++    args: argparse.Namespace,
++    parsed_tag: SemVerTag,
++    repo_root: Path,
++    dry_run_mode: str,
++) -> int:
++    if args.dry_run:
++        summary: dict[str, Any] = {
++            "mode": dry_run_mode,
++            "tag": artifacts.tag,
++            "version": artifacts.version,
++            "prerelease": parsed_tag.prerelease,
++            "output_dir": str(artifacts.output_dir),
++            "assets": [p.name for p in artifacts.upload_paths],
++            "alembic_head": artifacts.alembic_head,
++            "openapi_bundle_hash": artifacts.openapi_bundle_hash,
++            "checksums": artifacts.checksums,
++        }
++        sys.stdout.write(json.dumps(summary, indent=2, sort_keys=True) + "\n")
++        return 0
++
++    token = os.environ.get("GITHUB_RELEASE_TOKEN", "")
++    result = publish_release(
++        artifacts,
++        prerelease=parsed_tag.prerelease,
++        token=token,
++        owner=args.owner,
++        repo=args.repo,
++        releases_api_url=args.api_url,
++        target_commitish=args.target_commitish or _resolve_git_head_sha(repo_root),
++        allow_idempotent_retry=bool(args.allow_idempotent_retry),
++        timeout=float(args.timeout),
++    )
++    sys.stdout.write(json.dumps(result, indent=2, sort_keys=True) + "\n")
++    return 0
++
++
++def main(argv: Sequence[str] | None = None) -> int:
++    """Execute CLI entrypoint for release bundling and GitHub Release publication."""
++    parser = build_parser()
++    args = parser.parse_args(argv)
++
++    repo_root = Path(__file__).resolve().parents[2]
++    try:
++        raw_tag = strip_tag_ref_prefix(str(args.tag))
++        parsed_tag = parse_semver_tag(raw_tag)
++        if args.api_url is not None:
++            validate_github_api_url(str(args.api_url))
++
++        if args.from_dir is not None:
++            artifacts = load_staged_artifacts(
++                parsed_tag.raw,
++                staging_dir=Path(str(args.from_dir)),
++            )
++            return _finalize_release_run(
++                artifacts,
++                args=args,
++                parsed_tag=parsed_tag,
++                repo_root=repo_root,
++                dry_run_mode="dry-run-staged",
++            )
++
++        if args.output_dir is not None:
++            artifacts = build_release_artifacts(
++                parsed_tag.raw,
++                output_dir=Path(str(args.output_dir)),
++                namespace=args.namespace,
++                repo_root=repo_root,
++            )
++            return _finalize_release_run(
++                artifacts,
++                args=args,
++                parsed_tag=parsed_tag,
++                repo_root=repo_root,
++                dry_run_mode="dry-run",
++            )
++
++        with tempfile.TemporaryDirectory(prefix="kb-release-") as tmp_dir:
++            artifacts = build_release_artifacts(
++                parsed_tag.raw,
++                output_dir=Path(tmp_dir),
++                namespace=args.namespace,
++                repo_root=repo_root,
++            )
++            return _finalize_release_run(
++                artifacts,
++                args=args,
++                parsed_tag=parsed_tag,
++                repo_root=repo_root,
++                dry_run_mode="dry-run",
++            )
++    except (ValueError, ReleaseBundleError, ReleasePublishError) as exc:
++        token = os.environ.get("GITHUB_RELEASE_TOKEN", "")
++        sys.stderr.write(f"Error: {scrub_secrets(str(exc), (token,))}\n")
++        return 2
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/scripts/tests/test_release_pipeline.py b/scripts/tests/test_release_pipeline.py
+new file mode 100644
+index 00000000..61db1b42
+--- /dev/null
++++ b/scripts/tests/test_release_pipeline.py
+@@ -0,0 +1,970 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Tests for SemVer tag planning, deterministic bundling, GitHub publishing, and workflow."""
++
++from __future__ import annotations
++
++import hashlib
++import io
++import json
++import os
++import re
++import shutil
++import subprocess
++import tarfile
++import urllib.error
++import urllib.request
++from email.message import Message
++from pathlib import Path
++from typing import Any, Self, cast
++
++import pytest
++import yaml
++
++import scripts.release.compute_release_tags as tag_mod
++import scripts.release.publish_github_release as pub_mod
++
++REPO_ROOT = Path(__file__).resolve().parents[2]
++RELEASE_WORKFLOW = REPO_ROOT / ".forgejo" / "workflows" / "release.yml"
++GITHUB_WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
++CI_DOCS = REPO_ROOT / "docs" / "CI.md"
++SHA_PIN_LINE_RE = re.compile(r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$")
++
++
++class _FakeResponse:
++    """Minimal urllib HTTP response context manager for offline release tests."""
++
++    def __init__(self, status: int, body: bytes) -> None:
++        self.status = status
++        self._body = body
++
++    def read(self) -> bytes:
++        return self._body
++
++    def __enter__(self) -> Self:
++        return self
++
++    def __exit__(self, *_args: object) -> None:
++        return None
++
++
++def _http_error(url: str, code: int, body: bytes) -> urllib.error.HTTPError:
++    return urllib.error.HTTPError(
++        url=url,
++        code=code,
++        msg="err",
++        hdrs=Message(),
++        fp=io.BytesIO(body),
++    )
++
++
++def _copy_compose_fixture_tree(tmp_path: Path) -> Path:
++    """Create a minimal repository fixture tree for fast isolated compose-bundle tests."""
++    (tmp_path / "deploy" / "compose").mkdir(parents=True)
++    (tmp_path / "deploy" / "caddy").mkdir(parents=True)
++    (tmp_path / "deploy" / "seccomp").mkdir(parents=True)
++    (tmp_path / "docs").mkdir(parents=True)
++
++    (tmp_path / "deploy" / "compose" / "docker-compose.yml").write_text(
++        "services:\n  kanban-api:\n    image: kanban:runtime-slim\n",
++        encoding="utf-8",
++    )
++    (tmp_path / "deploy" / "compose" / "init-db-roles.sh").write_text(
++        "#!/usr/bin/env sh\necho ok\n",
++        encoding="utf-8",
++    )
++    (tmp_path / "deploy" / "caddy" / "Caddyfile").write_text(
++        ":80 {\n  respond 200\n}\n",
++        encoding="utf-8",
++    )
++    (tmp_path / "deploy" / "seccomp" / "sandbox-profile.json").write_text(
++        '{"defaultAction":"SCMP_ACT_ERRNO"}\n',
++        encoding="utf-8",
++    )
++    (tmp_path / "docs" / "PROMOTION_AND_BACKUP.md").write_text(
++        "# Promotion Runbook\n",
++        encoding="utf-8",
++    )
++    return tmp_path
++
++
++def _create_staged_fixture(base_dir: Path, tag: str = "v1.0.0") -> tuple[Path, Path]:
++    """Create a valid staged release bundle directory for mocked API tests."""
++    fixture_repo = _copy_compose_fixture_tree(base_dir / "repo")
++    staging = base_dir / "staged"
++    staging.mkdir(parents=True, exist_ok=True)
++    sbom_p = staging / f"thumbs-up-kanban-{tag}-sbom.cdx.json"
++    openapi_p = staging / f"thumbs-up-kanban-{tag}-openapi.json"
++    bundle_p = staging / f"thumbs-up-kanban-{tag}-compose-bundle.tar.gz"
++    sums_p = staging / "SHA256SUMS.txt"
++    notes_p = staging / "release-notes.md"
++
++    sbom_p.write_text('{"bomFormat":"CycloneDX"}\n', encoding="utf-8")
++    openapi_p.write_text('{"info":{"x-openapi-bundle-hash":"abc"}}\n', encoding="utf-8")
++    pub_mod.write_deterministic_compose_bundle(repo_root=fixture_repo, dest_path=bundle_p)
++    lines = [
++        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}"
++        for p in sorted([sbom_p, openapi_p, bundle_p], key=lambda item: item.name)
++    ]
++    sums_p.write_text("\n" + "\n".join(lines) + "\n\n", encoding="utf-8")
++    notes_p.write_text(f"# Release {tag}\n", encoding="utf-8")
++    return staging, sums_p
++
++
++# --- 1. Positive SemVer Tag & Multi-Target Docker Tag Tests ---
++
++
++def test_compute_release_tags_matrices_and_downgrade_protection() -> None:
++    """Positive: exact matrices for v0.3.0, v1.0.0, v1.2.0-rc.1, and v1.1.9 downgrade guard."""
++    plan_030 = tag_mod.compute_release_tags("v0.3.0", namespace="adamoutler", existing_tags=[])
++    assert plan_030.version == "0.3.0"
++    assert plan_030.prerelease is False
++    assert plan_030.updates_latest is True
++    assert plan_030.short_stage_tags["standalone"] == ("0.3.0", "0.3", "latest")
++    assert plan_030.short_stage_tags["runtime-slim"] == ("0.3.0-runtime-slim", "runtime-slim")
++    assert plan_030.short_stage_tags["agent-runner"] == ("0.3.0-agent-runner", "agent-runner")
++    assert plan_030.short_stage_tags["sandbox"] == ("0.3.0-sandbox", "sandbox")
++    assert plan_030.stage_tags["standalone"] == (
++        "adamoutler/thumbs-up-kanban:0.3.0",
++        "adamoutler/thumbs-up-kanban:0.3",
++        "adamoutler/thumbs-up-kanban:latest",
++    )
++    assert len(plan_030.all_tags) == 9
++
++    plan_100 = tag_mod.compute_release_tags(
++        "v1.0.0",
++        namespace="adamoutler",
++        existing_tags=["v0.3.0", "pentest-baseline-2026-11-19"],
++    )
++    assert plan_100.updates_latest is True
++    assert plan_100.short_stage_tags["standalone"] == ("1.0.0", "1.0", "1", "latest")
++    assert plan_100.short_stage_tags["runtime-slim"] == ("1.0.0-runtime-slim", "runtime-slim")
++
++    plan_rc = tag_mod.compute_release_tags(
++        "v1.2.0-rc.1",
++        namespace="adamoutler",
++        existing_tags=["v1.0.0"],
++    )
++    assert plan_rc.prerelease is True
++    assert plan_rc.updates_latest is False
++    assert plan_rc.short_stage_tags == {
++        "standalone": ("1.2.0-rc.1",),
++        "runtime-slim": ("1.2.0-rc.1-runtime-slim",),
++        "agent-runner": ("1.2.0-rc.1-agent-runner",),
++        "sandbox": ("1.2.0-rc.1-sandbox",),
++    }
++
++    plan_hotfix = tag_mod.compute_release_tags(
++        "v1.1.9",
++        namespace="adamoutler",
++        existing_tags=["v1.0.0", "v1.2.0"],
++    )
++    assert plan_hotfix.prerelease is False
++    assert plan_hotfix.updates_latest is False
++    assert plan_hotfix.short_stage_tags["standalone"] == ("1.1.9", "1.1")
++    assert plan_hotfix.short_stage_tags["runtime-slim"] == ("1.1.9-runtime-slim",)
++    assert plan_hotfix.short_stage_tags["agent-runner"] == ("1.1.9-agent-runner",)
++    assert plan_hotfix.short_stage_tags["sandbox"] == ("1.1.9-sandbox",)
++
++
++def test_semver_ordering_and_cli_outputs(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Positive: SemVer ordering, git tag discovery, and compute_release_tags CLI flags."""
++    t_rc1 = tag_mod.parse_semver_tag("v1.2.0-rc.1")
++    t_rc2 = tag_mod.parse_semver_tag("v1.2.0-rc.2")
++    t_final = tag_mod.parse_semver_tag("v1.2.0")
++    assert t_rc1 < t_rc2 < t_final
++    assert t_final > t_rc2
++    assert t_final >= t_rc2
++    assert t_rc1 <= t_rc2
++    assert t_rc1 != cast("object", "v1.2.0-rc.1")
++
++    tags_in_repo = tag_mod.list_existing_semver_tags(cwd=REPO_ROOT)
++    assert isinstance(tags_in_repo, list)
++
++    gh_out = tmp_path / "github_output.txt"
++    json_out = tmp_path / "plan.json"
++    rc = tag_mod.main(
++        [
++            "--ref",
++            "refs/tags/v1.2.0",
++            "--namespace",
++            "adamoutler",
++            "--existing-tags-json",
++            '["v1.0.0", "v1.2.0-rc.1"]',
++            "--github-output",
++            str(gh_out),
++            "--json-out",
++            str(json_out),
++            "--json",
++        ]
++    )
++    assert rc == 0
++    stdout_doc = json.loads(capsys.readouterr().out)
++    assert stdout_doc["version"] == "1.2.0"
++    assert stdout_doc["updates_latest"] is True
++    assert json.loads(json_out.read_text(encoding="utf-8")) == stdout_doc
++    gh_text = gh_out.read_text(encoding="utf-8")
++    assert "version=1.2.0\n" in gh_text
++    assert "standalone_tags=adamoutler/thumbs-up-kanban:1.2.0," in gh_text
++
++    monkeypatch.setenv("GITHUB_REF_NAME", "v0.3.0-rc.1")
++    assert tag_mod.main(["--existing-tags-json", "[]"]) == 0
++    monkeypatch.delenv("GITHUB_REF_NAME", raising=False)
++    monkeypatch.delenv("GITHUB_REF", raising=False)
++    assert tag_mod.main([]) == 2
++    assert tag_mod.main(["--tag", "bad-tag"]) == 2
++    assert tag_mod.main(["--tag", "v1.0.0", "--existing-tags-json", "{}"]) == 2
++
++
++# --- 2. Positive Deterministic Release Bundle & Dry-Run CLI Tests ---
++
++
++def test_publish_github_release_dry_run_sbom_and_openapi(
++    tmp_path: Path,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Positive: dry-run generates valid CycloneDX 1.5 SBOM, OpenAPI 3.1, and release notes."""
++    out_dir = tmp_path / "run1"
++    rc1 = pub_mod.main(
++        [
++            "--tag",
++            "v0.3.0-rc.1",
++            "--namespace",
++            "adamoutler",
++            "--dry-run",
++            "--output-dir",
++            str(out_dir),
++        ]
++    )
++    assert rc1 == 0
++    summary = json.loads(capsys.readouterr().out)
++    assert summary["mode"] == "dry-run"
++    assert summary["tag"] == "v0.3.0-rc.1"
++    assert summary["version"] == "0.3.0-rc.1"
++    assert summary["prerelease"] is True
++    assert len(summary["assets"]) == 4
++
++    sbom_doc = json.loads(
++        (out_dir / "thumbs-up-kanban-v0.3.0-rc.1-sbom.cdx.json").read_text(encoding="utf-8")
++    )
++    assert sbom_doc["bomFormat"] == "CycloneDX"
++    assert sbom_doc["specVersion"] == "1.5"
++    assert sbom_doc["metadata"]["component"]["version"] == "0.3.0-rc.1"
++    assert sbom_doc["metadata"]["tools"][0]["version"] == "0.3.0-rc.1"
++    assert sbom_doc["metadata"]["component"]["purl"] == "pkg:generic/thumbs-up-kanban@0.3.0-rc.1"
++
++    openapi_doc = json.loads(
++        (out_dir / "thumbs-up-kanban-v0.3.0-rc.1-openapi.json").read_text(encoding="utf-8")
++    )
++    assert openapi_doc["openapi"].startswith("3.1")
++    assert openapi_doc["info"]["version"] == "0.3.0-rc.1"
++    assert len(openapi_doc["info"]["x-openapi-bundle-hash"]) == 64
++
++    notes_text = (out_dir / "release-notes.md").read_text(encoding="utf-8")
++    assert "\u2014" not in notes_text
++    assert "\u2013" not in notes_text
++    assert "docker pull adamoutler/thumbs-up-kanban:0.3.0-rc.1" in notes_text
++    assert "docker pull adamoutler/thumbs-up-kanban:0.3.0-rc.1-runtime-slim" in notes_text
++    assert "docker pull adamoutler/thumbs-up-kanban:0.3.0-rc.1-agent-runner" in notes_text
++    assert "docker pull adamoutler/thumbs-up-kanban:0.3.0-rc.1-sandbox" in notes_text
++    assert "sha256sum -c SHA256SUMS.txt" in notes_text
++    assert summary["alembic_head"] in notes_text
++
++    assert pub_mod.main(["--tag", "v0.3.0-rc.1", "--from-dir", str(out_dir), "--dry-run"]) == 0
++    staged_summary = json.loads(capsys.readouterr().out)
++    assert staged_summary["mode"] == "dry-run-staged"
++
++
++def test_compose_bundle_normalization_and_determinism(tmp_path: Path) -> None:
++    """Positive: compose bundle tarball is normalized (mtime=0, uid=0, gid=0) and reproducible."""
++    bundle_1 = tmp_path / "bundle1.tar.gz"
++    bundle_2 = tmp_path / "bundle2.tar.gz"
++    pub_mod.write_deterministic_compose_bundle(repo_root=REPO_ROOT, dest_path=bundle_1)
++    pub_mod.write_deterministic_compose_bundle(repo_root=REPO_ROOT, dest_path=bundle_2)
++    assert bundle_1.read_bytes() == bundle_2.read_bytes()
++
++    with tarfile.open(bundle_1, "r:gz") as tf:
++        members = tf.getmembers()
++        names = [m.name for m in members]
++        assert "deploy/compose/docker-compose.yml" in names
++        assert "deploy/caddy/Caddyfile" in names
++        assert "deploy/seccomp/sandbox-profile.json" in names
++        assert "docs/PROMOTION_AND_BACKUP.md" in names
++        for member in members:
++            assert not member.issym()
++            assert not member.islnk()
++            assert "deploy/secrets" not in member.name
++            assert member.mtime == 0
++            assert member.uid == 0
++            assert member.gid == 0
++            assert member.uname == "root"
++            assert member.gname == "root"
++
++
++# --- 3. Negative, Security & API Error Scrubbing Tests ---
++
++
++@pytest.mark.parametrize(
++    "bad_tag",
++    [
++        "",
++        "v1.2",
++        "1.2.3",
++        "v1.2.3;rm",
++        "../v1.0.0",
++        "v01.2.0",
++        "v1.2.0-rc.0",
++        "v1.2.0\n",
++        "v1.2.0-alpha.1",
++        "v" + "1." * 35 + "0",
++    ],
++)
++def test_rejects_malformed_and_injection_tags(bad_tag: str) -> None:
++    """Negative/Security: malformed tags, traversal, and metacharacters raise ReleaseTagError."""
++    with pytest.raises(tag_mod.ReleaseTagError):
++        tag_mod.parse_semver_tag(bad_tag)
++
++
++@pytest.mark.parametrize("bad_ns", ["", "../evil", "UPPER", "ns;id", "ns with space"])
++def test_rejects_invalid_dockerhub_namespace(bad_ns: str) -> None:
++    """Negative/Security: invalid container namespace raises ReleaseTagError."""
++    with pytest.raises(tag_mod.ReleaseTagError):
++        tag_mod.compute_release_tags("v1.0.0", namespace=bad_ns, existing_tags=[])
++
++
++@pytest.mark.parametrize(
++    "bad_url",
++    [
++        "",
++        "http://api.github.com/repos/ThumbsUp-HQ/kanban/releases",
++        "https://evil.example.com/repos/ThumbsUp-HQ/kanban/releases",
++        "https://api.github.com.evil.example/repos/ThumbsUp-HQ/kanban/releases",
++        "https://user:pass@api.github.com/repos/ThumbsUp-HQ/kanban/releases",
++        "https://api.github.com:8443/repos/ThumbsUp-HQ/kanban/releases",
++        "https://api.github.com/repos/foo\nbar",
++    ],
++)
++def test_rejects_non_github_api_urls(bad_url: str) -> None:
++    """Negative/Security: non-GitHub or malformed API URLs raise ReleasePublishError."""
++    with pytest.raises(pub_mod.ReleasePublishError):
++        pub_mod.validate_github_api_url(bad_url)
++
++
++def test_compose_bundle_rejects_symlinks_and_secrets(tmp_path: Path) -> None:
++    """Security: compose bundle builder refuses symlinks and deploy/secrets entries."""
++    fixture = _copy_compose_fixture_tree(tmp_path / "sym-case")
++    caddy = fixture / "deploy" / "caddy" / "Caddyfile"
++    caddy.unlink()
++    caddy.symlink_to(fixture / "docs" / "PROMOTION_AND_BACKUP.md")
++
++    with pytest.raises(pub_mod.ReleaseBundleError, match="symlink"):
++        pub_mod.collect_compose_bundle_files(fixture)
++
++    fixture2 = _copy_compose_fixture_tree(tmp_path / "sec-case")
++    (fixture2 / "deploy" / "seccomp" / "secrets").mkdir()
++    (fixture2 / "deploy" / "seccomp" / "secrets" / "key.txt").write_text("x", encoding="utf-8")
++    with pytest.raises(pub_mod.ReleaseBundleError, match="secret"):
++        pub_mod.collect_compose_bundle_files(fixture2)
++
++
++def test_publish_release_scrubs_tokens_on_http_and_url_errors(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Security: HTTPError and URLError scrub GITHUB_RELEASE_TOKEN and Bearer strings."""
++    staging, _ = _create_staged_fixture(tmp_path)
++    artifacts = pub_mod.load_staged_artifacts("v1.0.0", staging_dir=staging)
++    secret_val = "test-release-credential-value-9988"
++
++    def _raise_http_err(_req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
++        _ = timeout
++        api_url = "https://api.github.com/repos/ThumbsUp-HQ/kanban/releases"
++        raise _http_error(
++            api_url,
++            401,
++            f"Authorization: Bearer {secret_val} rejected ({secret_val})".encode(),
++        )
++
++    monkeypatch.setattr(urllib.request, "urlopen", _raise_http_err)
++    with pytest.raises(pub_mod.ReleasePublishError) as exc_http:
++        pub_mod.publish_release(artifacts, prerelease=False, token=secret_val)
++    assert secret_val not in str(exc_http.value)
++    assert "[REDACTED]" in str(exc_http.value)
++
++    def _raise_url_err(_req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
++        _ = timeout
++        err_msg = f"proxy failed with Bearer {secret_val}"
++        raise urllib.error.URLError(err_msg)
++
++    monkeypatch.setattr(urllib.request, "urlopen", _raise_url_err)
++    with pytest.raises(pub_mod.ReleasePublishError) as exc_url:
++        pub_mod.publish_release(artifacts, prerelease=False, token=secret_val)
++    assert secret_val not in str(exc_url.value)
++    assert "[REDACTED]" in str(exc_url.value)
++
++
++def test_publish_release_creates_new_release(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Positive: creates release on 404 lookup and uploads all 4 deterministic assets."""
++    staging, _ = _create_staged_fixture(tmp_path)
++    artifacts = pub_mod.load_staged_artifacts("v1.0.0", staging_dir=staging)
++    auth_val = "test-release-credential-value-1122"
++
++    def _mock_create(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
++        _ = timeout
++        method = req.get_method()
++        url = req.full_url
++        if method == "GET" and url.endswith("/tags/v1.0.0"):
++            raise _http_error(url, 404, b'{"message":"Not Found"}')
++        if method == "POST" and url.endswith("/releases"):
++            payload = {
++                "id": 42,
++                "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v1.0.0",
++                "upload_url": (
++                    "https://uploads.github.com/repos/ThumbsUp-HQ/kanban/releases/42/assets{?name}"
++                ),
++            }
++            return _FakeResponse(201, json.dumps(payload).encode("utf-8"))
++        if method == "POST" and "uploads.github.com" in url:
++            return _FakeResponse(201, b'{"id":1}')
++        unexpected = f"Unexpected call {method} {url}"
++        raise AssertionError(unexpected)
++
++    monkeypatch.setattr(urllib.request, "urlopen", _mock_create)
++    res_new = pub_mod.publish_release(
++        artifacts,
++        prerelease=False,
++        token=auth_val,
++        target_commitish="deadbeef",
++    )
++    assert res_new["release_id"] == 42
++    assert len(res_new["uploaded_assets"]) == 4
++
++
++def test_publish_release_idempotency_guards(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Negative & Positive: fails closed on mismatch; succeeds on matching retry."""
++    staging, sums_p = _create_staged_fixture(tmp_path)
++    artifacts = pub_mod.load_staged_artifacts("v1.0.0", staging_dir=staging)
++    auth_val = "test-release-credential-value-1122"
++
++    existing_release = {
++        "id": 42,
++        "draft": False,
++        "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v1.0.0",
++        "upload_url": (
++            "https://uploads.github.com/repos/ThumbsUp-HQ/kanban/releases/42/assets{?name}"
++        ),
++        "assets": [
++            {"id": 99, "name": "SHA256SUMS.txt"},
++            {"id": 100, "name": "thumbs-up-kanban-v1.0.0-sbom.cdx.json"},
++        ],
++    }
++
++    def _mock_divergent(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
++        _ = timeout
++        if req.get_method() == "GET" and req.full_url.endswith("/tags/v1.0.0"):
++            return _FakeResponse(200, json.dumps(existing_release).encode("utf-8"))
++        if req.get_method() == "GET" and req.full_url.endswith("/releases/assets/99"):
++            return _FakeResponse(200, b"0000  tampered\n")
++        unexpected = f"Unexpected call {req.get_method()} {req.full_url}"
++        raise AssertionError(unexpected)
++
++    monkeypatch.setattr(urllib.request, "urlopen", _mock_divergent)
++    with pytest.raises(pub_mod.ReleasePublishError, match="already exists"):
++        pub_mod.publish_release(
++            artifacts,
++            prerelease=False,
++            token=auth_val,
++            allow_idempotent_retry=False,
++        )
++    with pytest.raises(pub_mod.ReleasePublishError, match="divergent"):
++        pub_mod.publish_release(
++            artifacts,
++            prerelease=False,
++            token=auth_val,
++            allow_idempotent_retry=True,
++        )
++
++    def _mock_matching(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
++        _ = timeout
++        if req.get_method() == "GET" and req.full_url.endswith("/tags/v1.0.0"):
++            return _FakeResponse(200, json.dumps(existing_release).encode("utf-8"))
++        if req.get_method() == "GET" and req.full_url.endswith("/releases/assets/99"):
++            return _FakeResponse(200, sums_p.read_bytes())
++        if req.get_method() == "POST" and "uploads.github.com" in req.full_url:
++            return _FakeResponse(201, b'{"id":2}')
++        unexpected = f"Unexpected call {req.get_method()} {req.full_url}"
++        raise AssertionError(unexpected)
++
++    monkeypatch.setattr(urllib.request, "urlopen", _mock_matching)
++    res_retry = pub_mod.publish_release(
++        artifacts,
++        prerelease=False,
++        token=auth_val,
++        allow_idempotent_retry=True,
++    )
++    assert res_retry["skipped_existing_assets"] == [
++        "SHA256SUMS.txt",
++        "thumbs-up-kanban-v1.0.0-sbom.cdx.json",
++    ]
++    assert set(res_retry["uploaded_assets"]) == {
++        "thumbs-up-kanban-v1.0.0-openapi.json",
++        "thumbs-up-kanban-v1.0.0-compose-bundle.tar.gz",
++    }
++
++    (staging / "thumbs-up-kanban-v1.0.0-openapi.json").write_text(
++        '{"tampered":true}\n', encoding="utf-8"
++    )
++    with pytest.raises(pub_mod.ReleaseBundleError, match="Checksum mismatch"):
++        pub_mod.load_staged_artifacts("v1.0.0", staging_dir=staging)
++
++    monkeypatch.delenv("GITHUB_RELEASE_TOKEN", raising=False)
++    assert pub_mod.main(["--tag", "v1.0.0", "--api-url", "http://evil.example/releases"]) == 2
++
++
++# --- 4. Forgejo Release Workflow Contract Tests ---
++
++
++def test_forgejo_release_workflow_security_and_structure() -> None:
++    """Workflow Contract: validates release.yml triggers, SHA pins, secrets, and Dash upload."""
++    assert RELEASE_WORKFLOW.is_file(), f"Missing {RELEASE_WORKFLOW}"
++    raw_text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
++    assert "\u2014" not in raw_text
++    assert "\u2013" not in raw_text
++
++    parsed = cast("dict[str, Any]", yaml.safe_load(raw_text))
++    raw_map = cast("dict[Any, Any]", parsed)
++    triggers = cast("dict[str, Any]", raw_map.get("on", raw_map.get(True)))
++    assert triggers == {"push": {"tags": ["v*"]}}
++    assert parsed.get("permissions") == {"contents": "read"}
++
++    jobs = cast("dict[str, dict[str, Any]]", parsed["jobs"])
++    assert "docker-release-push" in jobs
++    assert "publish-github-release" in jobs
++
++    for job_name, job in jobs.items():
++        assert "permissions" not in job, job_name
++        assert job["runs-on"] == ["inferrence1"], job_name
++        assert 0 < job["timeout-minutes"] <= 20, job_name
++        assert job["env"]["CI_JOB_NAME"] == job_name
++
++        steps = cast("list[dict[str, Any]]", job["steps"])
++        for step in steps:
++            if "uses" in step:
++                assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", step["uses"]), step["uses"]
++            assert "${{ secrets." not in str(step.get("run", "")), (
++                job_name,
++                step.get("name"),
++            )
++            assert not str(step.get("uses", "")).startswith("actions/upload-artifact@"), job_name
++
++        dash_step = steps[-1]
++        assert dash_step["name"] == "Upload logs to Dash", job_name
++        assert dash_step["if"] == "always()", job_name
++        assert dash_step["env"] == {"DASH_TOKEN": "${{ secrets.DASH_TOKEN }}"}, job_name
++        assert dash_step["run"] == f"scripts/ci/upload_dash_log.sh {job_name}", job_name
++
++    for line in raw_text.splitlines():
++        if "uses:" in line:
++            assert SHA_PIN_LINE_RE.search(line.strip()), line
++
++    docker_job = jobs["docker-release-push"]
++    push_steps = [
++        s
++        for s in docker_job["steps"]
++        if str(s.get("uses", "")).startswith("docker/build-push-action@")
++    ]
++    assert len(push_steps) == 4
++    targets = {s["with"]["target"] for s in push_steps}
++    assert targets == {"standalone", "runtime-slim", "agent-runner", "sandbox"}
++    for step in push_steps:
++        assert step["with"]["push"] is True
++        build_args = str(step["with"]["build-args"])
++        for arg_name in (
++            "KB_VERSION=",
++            "KB_GIT_COMMIT=",
++            "KB_GIT_COMMIT_COUNT=",
++            "KB_BUILD_TIMESTAMP=",
++        ):
++            assert arg_name in build_args
++
++    if GITHUB_WORKFLOWS_DIR.exists():
++        assert not [p for p in GITHUB_WORKFLOWS_DIR.iterdir() if p.is_file()]
++    ci_docs_text = CI_DOCS.read_text(encoding="utf-8")
++    assert "\u2014" not in ci_docs_text
++    assert "\u2013" not in ci_docs_text
++    assert "publish_github_release.py" in ci_docs_text
++    assert "compute_release_tags.py" in ci_docs_text
++
++
++def test_release_notes_categorize_commits_and_sanitize_dashes(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Positive & Security: release notes categorize commits and strip Unicode dashes."""
++    plan = tag_mod.compute_release_tags("v1.2.0", namespace="adamoutler", existing_tags=["v1.1.0"])
++
++    def _fake_git_log(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
++        stdout = (
++            "abc1234\x00feat(api): add release endpoints \u2014 verified\n"
++            "def5678\x00fix(auth): guard nonce \u2013 strict\n"
++            "1112223\x00security(rls): enforce tenant check\n"
++            "4445556\x00misc cleanup commit\n"
++        )
++        return subprocess.CompletedProcess(["git"], 0, stdout=stdout, stderr="")
++
++    monkeypatch.setattr(subprocess, "run", _fake_git_log)
++    commits = pub_mod._collect_commits_since_tag(  # noqa: SLF001
++        tmp_path, tag_mod.parse_semver_tag("v1.1.0")
++    )
++    notes = pub_mod.render_release_notes(
++        pub_mod.ReleaseNotesContext(
++            plan=plan,
++            commits=commits,
++            previous_tag=tag_mod.parse_semver_tag("v1.1.0"),
++            alembic_head="p6_56_oauth_client_token_auth_lookup",
++            openapi_bundle_hash="a" * 64,
++            checksums={"SHA256SUMS.txt": "b" * 64},
++        )
++    )
++    assert "\u2014" not in notes
++    assert "\u2013" not in notes
++    assert "### Features" in notes
++    assert "### Bug Fixes" in notes
++    assert "### Security" in notes
++    assert "### Other Changes" in notes
++    assert "Changes Since `v1.1.0`" in notes
++
++
++def test_compute_release_tags_edge_and_error_paths(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Boundary & Error: SemVerTag comparisons, git tag failures, and CLI edge paths."""
++    t1 = tag_mod.parse_semver_tag("v1.0.0")
++    assert t1.__lt__("not-a-tag") is NotImplemented
++    assert t1.__le__("not-a-tag") is NotImplemented
++    assert t1.__gt__("not-a-tag") is NotImplemented
++    assert t1.__ge__("not-a-tag") is NotImplemented
++
++    assert tag_mod.strip_tag_ref_prefix("v1.0.0") == "v1.0.0"
++    assert tag_mod.strip_tag_ref_prefix("refs/tags/v1.0.0") == "v1.0.0"
++
++    with pytest.raises(tag_mod.ReleaseTagError, match="control"):
++        tag_mod.parse_semver_tag("v1.0.0\x00")
++
++    plan = tag_mod.compute_release_tags(
++        "v1.2.0",
++        existing_tags=[t1, "not-semver", "v1.1.0"],
++    )
++    assert plan.updates_latest is True
++
++    def _mock_git_ok(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
++        return subprocess.CompletedProcess(
++            ["git"], 0, stdout="v0.1.0\n\ninvalid-tag\nv0.2.0-rc.1\n", stderr=""
++        )
++
++    monkeypatch.setattr(subprocess, "run", _mock_git_ok)
++    listed = tag_mod.list_existing_semver_tags(cwd=tmp_path)
++    assert [t.raw for t in listed] == ["v0.1.0", "v0.2.0-rc.1"]
++
++    def _mock_git_fail(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
++        return subprocess.CompletedProcess(["git"], 128, stdout="", stderr="not a git repo")
++
++    monkeypatch.setattr(subprocess, "run", _mock_git_fail)
++    with pytest.raises(tag_mod.ReleaseTagError, match="git tag --list failed"):
++        tag_mod.list_existing_semver_tags(cwd=tmp_path)
++
++    def _mock_git_oserror(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
++        err_msg = "git missing"
++        raise OSError(err_msg)
++
++    monkeypatch.setattr(subprocess, "run", _mock_git_oserror)
++    with pytest.raises(tag_mod.ReleaseTagError, match="Failed to list Git tags"):
++        tag_mod.list_existing_semver_tags(cwd=tmp_path)
++
++
++def test_compose_bundle_and_alembic_validation_errors(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Boundary & Error: missing compose/caddy/seccomp files, path escape, alembic fallback."""
++    empty_repo = tmp_path / "empty-repo"
++    empty_repo.mkdir()
++    with pytest.raises(pub_mod.ReleaseBundleError, match="Missing required compose bundle file"):
++        pub_mod.collect_compose_bundle_files(empty_repo)
++
++    no_caddy = _copy_compose_fixture_tree(tmp_path / "no-caddy")
++    (no_caddy / "deploy" / "caddy" / "Caddyfile").unlink()
++    with pytest.raises(pub_mod.ReleaseBundleError, match="Missing Caddyfile"):
++        pub_mod.collect_compose_bundle_files(no_caddy)
++
++    no_seccomp = _copy_compose_fixture_tree(tmp_path / "no-seccomp")
++    shutil.rmtree(no_seccomp / "deploy" / "seccomp")
++    with pytest.raises(pub_mod.ReleaseBundleError, match="Missing required seccomp"):
++        pub_mod.collect_compose_bundle_files(no_seccomp)
++
++    empty_seccomp = _copy_compose_fixture_tree(tmp_path / "empty-seccomp")
++    (empty_seccomp / "deploy" / "seccomp" / "sandbox-profile.json").unlink()
++    with pytest.raises(pub_mod.ReleaseBundleError, match="No regular files"):
++        pub_mod.collect_compose_bundle_files(empty_seccomp)
++
++    root_dir = tmp_path / "root"
++    root_dir.mkdir()
++    outside = tmp_path / "outside.txt"
++    outside.write_text("x", encoding="utf-8")
++    with pytest.raises(pub_mod.ReleaseBundleError, match="escaping"):
++        pub_mod._assert_safe_repo_path(outside, root_dir.resolve())  # noqa: SLF001
++
++    with pytest.raises(pub_mod.ReleaseBundleError, match="Alembic configuration not found"):
++        pub_mod.resolve_alembic_head(empty_repo)
++
++    root_ini_repo = tmp_path / "ini-repo"
++    root_ini_repo.mkdir()
++    (root_ini_repo / "alembic.ini").write_text("[alembic]\n", encoding="utf-8")
++    (root_ini_repo / "database" / "migrations" / "versions").mkdir(parents=True)
++    with pytest.raises(pub_mod.ReleaseBundleError, match="Expected exactly 1 Alembic head"):
++        pub_mod.resolve_alembic_head(root_ini_repo)
++
++    monkeypatch.setenv("KB_BUILD_TIMESTAMP", "2026-12-15T00:00:00Z")
++    assert pub_mod._resolve_git_commit_timestamp(empty_repo) == "2026-12-15T00:00:00Z"  # noqa: SLF001
++    monkeypatch.delenv("KB_BUILD_TIMESTAMP")
++    assert pub_mod._resolve_git_commit_timestamp(empty_repo) is None  # noqa: SLF001
++    assert pub_mod._resolve_git_head_sha(empty_repo) is None  # noqa: SLF001
++
++
++def test_staged_artifacts_and_token_validation(tmp_path: Path) -> None:
++    """Boundary & Error: staged artifact validation and token/slug guards."""
++    bad_stage = tmp_path / "bad-stage"
++    bad_stage.mkdir()
++    with pytest.raises(pub_mod.ReleaseBundleError, match="Missing staged release artifact"):
++        pub_mod.load_staged_artifacts("v1.0.0", staging_dir=bad_stage)
++
++    (bad_stage / "thumbs-up-kanban-v1.0.0-sbom.cdx.json").write_text("{}", encoding="utf-8")
++    (bad_stage / "thumbs-up-kanban-v1.0.0-openapi.json").write_text("{}", encoding="utf-8")
++    (bad_stage / "thumbs-up-kanban-v1.0.0-compose-bundle.tar.gz").write_bytes(b"gz")
++    (bad_stage / "SHA256SUMS.txt").write_text("malformed-line\n", encoding="utf-8")
++    (bad_stage / "release-notes.md").write_text("# notes\n", encoding="utf-8")
++    with pytest.raises(pub_mod.ReleaseBundleError, match=r"Malformed SHA256SUMS\.txt"):
++        pub_mod.load_staged_artifacts("v1.0.0", staging_dir=bad_stage)
++
++    staging, _ = _create_staged_fixture(tmp_path)
++    artifacts = pub_mod.load_staged_artifacts("v1.0.0", staging_dir=staging)
++    sample_cred = "test-draft-credential-55"
++    bad_ctrl = "val\n1"
++
++    with pytest.raises(pub_mod.ReleasePublishError, match="required"):
++        pub_mod.publish_release(artifacts, prerelease=False, token="")
++    with pytest.raises(pub_mod.ReleasePublishError, match="control"):
++        pub_mod.publish_release(artifacts, prerelease=False, token=bad_ctrl)
++    with pytest.raises(pub_mod.ReleasePublishError, match="Invalid GitHub owner"):
++        pub_mod.publish_release(artifacts, prerelease=False, token=sample_cred, owner="../bad")
++
++
++def test_draft_release_reconciliation_and_missing_upload_url(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Boundary & Error: draft release PATCH+DELETE, missing SHA256SUMS, and missing upload_url."""
++    staging, sums_p = _create_staged_fixture(tmp_path)
++    artifacts = pub_mod.load_staged_artifacts("v1.0.0", staging_dir=staging)
++    sample_cred = "test-draft-credential-55"
++
++    deleted_ids: list[str] = []
++
++    def _mock_draft_flow(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
++        _ = timeout
++        method = req.get_method()
++        url = req.full_url
++        if method == "GET" and url.endswith("/tags/v1.0.0"):
++            return _FakeResponse(200, json.dumps({"id": 77, "draft": True}).encode("utf-8"))
++        if method == "PATCH" and url.endswith("/releases/77"):
++            payload = {
++                "id": 77,
++                "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v1.0.0",
++                "upload_url": (
++                    "https://uploads.github.com/repos/ThumbsUp-HQ/kanban/releases/77/assets{?name}"
++                ),
++                "assets": [{"id": 501, "name": "thumbs-up-kanban-v1.0.0-sbom.cdx.json"}],
++            }
++            return _FakeResponse(200, json.dumps(payload).encode("utf-8"))
++        if method == "DELETE" and url.endswith("/releases/assets/501"):
++            deleted_ids.append("501")
++            return _FakeResponse(204, b"")
++        if method == "POST" and "uploads.github.com" in url:
++            return _FakeResponse(201, b"{}")
++        unexpected = f"Unexpected call {method} {url}"
++        raise AssertionError(unexpected)
++
++    monkeypatch.setattr(urllib.request, "urlopen", _mock_draft_flow)
++    monkeypatch.setenv("GITHUB_RELEASE_TOKEN", sample_cred)
++    assert pub_mod.main(["--tag", "v1.0.0", "--from-dir", str(staging)]) == 0
++    assert deleted_ids == ["501"]
++    live_out = json.loads(capsys.readouterr().out)
++    assert live_out["release_id"] == 77
++    assert len(live_out["uploaded_assets"]) == 4
++
++    def _mock_no_sums(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
++        _ = timeout
++        if req.get_method() == "GET":
++            return _FakeResponse(
++                200,
++                json.dumps({"id": 88, "draft": False, "assets": []}).encode("utf-8"),
++            )
++        unexpected = "Should fail before upload"
++        raise AssertionError(unexpected)
++
++    monkeypatch.setattr(urllib.request, "urlopen", _mock_no_sums)
++    with pytest.raises(pub_mod.ReleasePublishError, match=r"without SHA256SUMS\.txt"):
++        pub_mod.publish_release(
++            artifacts,
++            prerelease=False,
++            token=sample_cred,
++            allow_idempotent_retry=True,
++        )
++
++    # Missing upload_url on existing matching release
++    def _mock_missing_upload_url(
++        req: urllib.request.Request, timeout: float = 30.0
++    ) -> _FakeResponse:
++        _ = timeout
++        if "tags/" in req.full_url:
++            body = json.dumps(
++                {"id": 9, "draft": False, "assets": [{"id": 1, "name": "SHA256SUMS.txt"}]}
++            ).encode("utf-8")
++            return _FakeResponse(200, body)
++        return _FakeResponse(200, sums_p.read_bytes())
++
++    monkeypatch.setattr(urllib.request, "urlopen", _mock_missing_upload_url)
++    with pytest.raises(pub_mod.ReleasePublishError, match="upload_url"):
++        pub_mod.publish_release(
++            artifacts,
++            prerelease=False,
++            token=sample_cred,
++            allow_idempotent_retry=True,
++        )
++
++
++def test_git_error_fallbacks_and_temp_dry_run_cli(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Boundary: git OSError fallbacks, empty commit notes, HTTP non-dict, and temp dry-run."""
++
++    def _raise_oserror(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
++        err_msg = "git unavailable"
++        raise OSError(err_msg)
++
++    monkeypatch.setattr(subprocess, "run", _raise_oserror)
++    assert pub_mod._resolve_git_commit_timestamp(tmp_path) is None  # noqa: SLF001
++    assert pub_mod._resolve_git_head_sha(tmp_path) is None  # noqa: SLF001
++    assert pub_mod._collect_commits_since_tag(tmp_path, None) == []  # noqa: SLF001
++
++    def _git_bad_format(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
++        return subprocess.CompletedProcess(["git"], 0, stdout="no-null-byte\n", stderr="")
++
++    monkeypatch.setattr(subprocess, "run", _git_bad_format)
++    assert pub_mod._collect_commits_since_tag(tmp_path, None) == []  # noqa: SLF001
++
++    def _git_fail(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
++        return subprocess.CompletedProcess(["git"], 1, stdout="", stderr="err")
++
++    monkeypatch.setattr(subprocess, "run", _git_fail)
++    assert pub_mod._collect_commits_since_tag(tmp_path, None) == []  # noqa: SLF001
++
++    t_rc = tag_mod.parse_semver_tag("v1.0.0-rc.1")
++    t_final = tag_mod.parse_semver_tag("v1.0.0")
++    assert pub_mod._find_previous_semver_tag(t_final, [t_rc]) == t_rc  # noqa: SLF001
++    assert pub_mod._find_previous_semver_tag(t_final, []) is None  # noqa: SLF001
++
++    plan = tag_mod.compute_release_tags("v1.0.0", existing_tags=[])
++    notes_empty = pub_mod.render_release_notes(
++        pub_mod.ReleaseNotesContext(
++            plan=plan,
++            commits=[],
++            previous_tag=None,
++            alembic_head="rev1",
++            openapi_bundle_hash="h" * 64,
++            checksums={"SHA256SUMS.txt": "c" * 64},
++        )
++    )
++    assert "No new commits recorded in range." in notes_empty
++
++    staging, _ = _create_staged_fixture(tmp_path)
++    sbom_p = staging / "thumbs-up-kanban-v1.0.0-sbom.cdx.json"
++    req_opts = pub_mod._HttpRequestOptions(  # noqa: SLF001
++        url="https://api.github.com/repos/ThumbsUp-HQ/kanban/releases",
++        method="GET",
++        token="local-test-val",  # noqa: S106
++    )
++
++    monkeypatch.setattr(
++        urllib.request,
++        "urlopen",
++        lambda *_a, **_kw: _FakeResponse(200, b""),
++    )
++    assert pub_mod._request_json(req_opts) == {}  # noqa: SLF001
++    assert (
++        pub_mod._upload_asset(  # noqa: SLF001
++            "https://uploads.github.com/repos/ThumbsUp-HQ/kanban/releases/1/assets{?name}",
++            sbom_p,
++            token="local-test-val",  # noqa: S106
++            timeout=5.0,
++        )
++        == {}
++    )
++
++    monkeypatch.setattr(
++        urllib.request,
++        "urlopen",
++        lambda *_a, **_kw: _FakeResponse(200, b"[]"),
++    )
++    with pytest.raises(pub_mod.ReleasePublishError, match="Unexpected non-object JSON"):
++        pub_mod._request_json(req_opts)  # noqa: SLF001
++
++    class _UnreadableHTTPError(urllib.error.HTTPError):
++        def read(self, _amt: int = -1) -> bytes:
++            err_msg = "broken pipe"
++            raise OSError(err_msg)
++
++    def _raise_unreadable(*_a: object, **_kw: object) -> _FakeResponse:
++        err_url = "https://api.github.com/repos/ThumbsUp-HQ/kanban/releases"
++        raise _UnreadableHTTPError(
++            err_url,
++            502,
++            "Bad Gateway",
++            Message(),
++            None,
++        )
++
++    monkeypatch.setattr(urllib.request, "urlopen", _raise_unreadable)
++    with pytest.raises(pub_mod.ReleasePublishError, match="HTTP 502"):
++        pub_mod._request_json(req_opts)  # noqa: SLF001
++
++    monkeypatch.undo()
++    monkeypatch.setenv("KB_VERSION", "0.3.0-rc.1")
++    assert pub_mod.main(["--tag", "v0.3.0-rc.1", "--dry-run"]) == 0
++    assert os.environ.get("KB_VERSION") == "0.3.0-rc.1"
++    monkeypatch.delenv("KB_VERSION")
++    capsys.readouterr()
++
++
++def test_release_package_lazy_exports_and_runpy_clean() -> None:
++    """Positive: package lazy exports work and __getattr__ raises AttributeError on unknown."""
++    import scripts.release as release_pkg  # noqa: PLC0415
++
++    assert release_pkg.ReleaseTagError is tag_mod.ReleaseTagError
++    assert release_pkg.ReleasePublishError is pub_mod.ReleasePublishError
++    with pytest.raises(AttributeError, match="has no attribute"):
++        _ = release_pkg.__getattr__("DOES_NOT_EXIST")

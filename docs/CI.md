@@ -80,15 +80,32 @@ A red `main` is an emergency: halt all other work and fix it before anything els
 ## Local validation
 
 ```bash
-uv run pytest scripts/tests/test_ci_workflow.py scripts/tests/test_run_and_log.py \
-  scripts/tests/test_upload_dash_log.py kanban/tests/ci/test_github_workflows.py -q
+uv run pytest scripts/tests/test_ci_workflow.py scripts/tests/test_release_pipeline.py \
+  scripts/tests/test_run_and_log.py scripts/tests/test_upload_dash_log.py \
+  kanban/tests/ci/test_github_workflows.py -q
 docker run --rm -v "$PWD:/repo" -w /repo \
   rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 \
-  -config-file .github/actionlint.yaml -no-color .forgejo/workflows/ci.yml
+  -config-file .github/actionlint.yaml -no-color .forgejo/workflows/ci.yml .forgejo/workflows/release.yml
 ```
 
 The runner label `inferrence1` is declared in `.github/actionlint.yaml`.
 
 ## Updating pinned actions
 
-Resolve the new tag to a commit SHA (peel annotated tags: use the `^{}` line from `git ls-remote --tags https://github.com/<owner>/<repo>.git`), update every occurrence in `.forgejo/workflows/ci.yml`, keep the `# vX.Y.Z` comment, and re-run the tests above.
+Resolve the new tag to a commit SHA (peel annotated tags: use the `^{}` line from `git ls-remote --tags https://github.com/<owner>/<repo>.git`), update every occurrence in `.forgejo/workflows/ci.yml` and `.forgejo/workflows/release.yml`, keep the `# vX.Y.Z` comment, and re-run the tests above.
+
+## Tag-Driven Release Pipeline (`.forgejo/workflows/release.yml`)
+
+Annotated SemVer Git tags (`vX.Y.Z` and `vX.Y.Z-rc.N`) pushed to Forgejo trigger `.forgejo/workflows/release.yml` (`on: push: tags: ['v*']`) on `inferrence1` while `.github/workflows/` stays empty (`KAN-627`):
+
+1. **Verification Prerequisites (`t = 0`):** `lint-type` (including strict SemVer tag validation via `scripts/release/compute_release_tags.py`), `license-gate`, `py-unit-fast`, `web-check-build`, `web-unit`, and `release-db-gate` must all pass before any artifact or container image is published.
+2. **Multi-Target SemVer Docker Hub Publishing (`docker-release-push`):** `scripts/release/compute_release_tags.py` validates tags against `^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.[1-9]\d*)?$` and computes tags across all 4 `Dockerfile` stages (`standalone`, `runtime-slim`, `agent-runner`, `sandbox`), passing `KB_VERSION`, `KB_GIT_COMMIT`, `KB_GIT_COMMIT_COUNT`, and `KB_BUILD_TIMESTAMP`:
+   - Pre-releases (`v1.2.0-rc.1`) publish only `<ver>` and `<ver>-<stage>` (`prerelease=True`) and never mutate `:latest` or floating stage tags.
+   - Stable releases (`v1.2.0`) publish exact, minor (`1.2`), and major (`1`, omitted for `0.x`) tags plus floating `latest`, `runtime-slim`, `agent-runner`, and `sandbox` only when the pushed tag is `>=` the highest existing SemVer tag in Git history (blocking `:latest` downgrades when cutting older-branch hotfixes).
+3. **Immutable GitHub Release Bundle (`publish-github-release`):** `scripts/release/publish_github_release.py` uses Python stdlib (`urllib.request`, `tarfile`, `hashlib`) to build deterministic release artifacts:
+   - `thumbs-up-kanban-<vX.Y.Z>-sbom.cdx.json` (CycloneDX 1.5 SBOM stamped with `KB_VERSION`)
+   - `thumbs-up-kanban-<vX.Y.Z>-openapi.json` (sorted-key OpenAPI 3.1 JSON + `x-openapi-bundle-hash`)
+   - `thumbs-up-kanban-<vX.Y.Z>-compose-bundle.tar.gz` (normalized `mtime=0`, `uid=0`, `gid=0` archive of `deploy/compose/`, `deploy/caddy/Caddyfile`, `deploy/seccomp/`, and `docs/PROMOTION_AND_BACKUP.md` with zero symlinks and zero `deploy/secrets` files)
+   - `SHA256SUMS.txt` (SHA-256 digests of the 3 attached release assets)
+   - ASCII-hyphen-only release notes listing categorized commits since the previous SemVer tag, multi-target `docker pull` commands, Alembic head revision ID, and `sha256sum -c SHA256SUMS.txt` verification commands.
+   - Reads `GITHUB_RELEASE_TOKEN` strictly from `os.environ`, restricts requests to `https://api.github.com` and `https://uploads.github.com`, scrubs tokens/Bearer headers from errors, and fails closed if a non-draft release already exists with mismatched `SHA256SUMS.txt` (even under `--allow-idempotent-retry`). Local offline staging is supported via `--dry-run --output-dir <path>`.

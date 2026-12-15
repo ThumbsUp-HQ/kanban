@@ -1,0 +1,68 @@
+=== make check (ruff, ruff-format, mypy, lint-imports, check_no_dashes, check_docs_taxonomy, check-migrations) ===
+All checks passed!
+4419 files already formatted
+Success: no issues found in 1771 source files
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1570 files, 6924 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (82 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-835/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-835/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+OK: All 123 migrations valid. Single head: p6_56_oauth_client_token_auth_lookup
+MAKE_CHECK_EXIT=0
+
+=== actionlint .forgejo/workflows/ci.yml .forgejo/workflows/release.yml ===
+ACTIONLINT_EXIT=0
+
+=== publish_github_release -W error --tag v0.3.0-rc.1 --dry-run --output-dir /tmp/kb-release-dryrun ===
+{
+  "alembic_head": "p6_56_oauth_client_token_auth_lookup",
+  "assets": [
+    "thumbs-up-kanban-v0.3.0-rc.1-sbom.cdx.json",
+    "thumbs-up-kanban-v0.3.0-rc.1-openapi.json",
+    "thumbs-up-kanban-v0.3.0-rc.1-compose-bundle.tar.gz",
+    "SHA256SUMS.txt"
+  ],
+  "checksums": {
+    "thumbs-up-kanban-v0.3.0-rc.1-compose-bundle.tar.gz": "b6429d61ff804e38c8837720aecaf457af7981ac7e55221afec0f19145d3117f",
+    "thumbs-up-kanban-v0.3.0-rc.1-openapi.json": "2f4a0a5299362f219cac3e4d4a045f62f6352c915154bc34520b1c9c46f7aed2",
+    "thumbs-up-kanban-v0.3.0-rc.1-sbom.cdx.json": "909fb23f649cdb1ee09412ee10639118bb19a00d5862f05e0bd2fc40a32dc350"
+  },
+  "mode": "dry-run",
+  "openapi_bundle_hash": "056d38aeb276c2eb71af9affea4be6b48123e0de0db298ae648a74e90de2e42f",
+  "output_dir": "/tmp/kb-release-dryrun",
+  "prerelease": true,
+  "tag": "v0.3.0-rc.1",
+  "version": "0.3.0-rc.1"
+}
+DRYRUN_EXIT=0
+
+=== /tmp/kb-release-dryrun/SHA256SUMS.txt ===
+b6429d61ff804e38c8837720aecaf457af7981ac7e55221afec0f19145d3117f  thumbs-up-kanban-v0.3.0-rc.1-compose-bundle.tar.gz
+2f4a0a5299362f219cac3e4d4a045f62f6352c915154bc34520b1c9c46f7aed2  thumbs-up-kanban-v0.3.0-rc.1-openapi.json
+909fb23f649cdb1ee09412ee10639118bb19a00d5862f05e0bd2fc40a32dc350  thumbs-up-kanban-v0.3.0-rc.1-sbom.cdx.json
+
+=== sha256sum -c SHA256SUMS.txt ===
+thumbs-up-kanban-v0.3.0-rc.1-compose-bundle.tar.gz: OK
+thumbs-up-kanban-v0.3.0-rc.1-openapi.json: OK
+thumbs-up-kanban-v0.3.0-rc.1-sbom.cdx.json: OK
+SHA256SUM_CHECK_EXIT=0
