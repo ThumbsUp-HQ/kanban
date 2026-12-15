@@ -1,0 +1,53 @@
+{
+  "mode": "standalone",
+  "strict_storage": false,
+  "passed": true,
+  "exit_code": 0,
+  "checks": [
+    {
+      "id": "PROC-UID-65532",
+      "status": "PASS",
+      "detail": "Verified uvicorn (kanban.app:create_app) PID(s) 42 running with Uid 65532 65532 65532 65532 and NoNewPrivs 1"
+    },
+    {
+      "id": "KEYRING-0600",
+      "status": "PASS",
+      "detail": "Keyring /tmp/tmprqxatkqo/secrets/keyring.json verified (regular non-symlink, mode 0600/0400, parent 0o700, valid 32-byte keys)"
+    },
+    {
+      "id": "PG-FORCE-RLS",
+      "status": "PASS",
+      "detail": "Verified relrowsecurity=true and relforcerowsecurity=true across 3 public tenant table(s) and non-bypass role invariants"
+    },
+    {
+      "id": "NET-ZERO-TCP-PG",
+      "status": "PASS",
+      "detail": "Zero TCP 5432 (:1538) LISTEN sockets in /proc/net/tcp* and PostgreSQL listen_addresses=''"
+    },
+    {
+      "id": "BUNDLE-SRI-STOR",
+      "status": "PASS",
+      "detail": "Verified 2 SRI asset(s) under /tmp/tmprqxatkqo/dist; ephemeral storage warnings: STOR-06"
+    }
+  ],
+  "build_info": {
+    "git_commit": "843746d34073",
+    "build_timestamp": null,
+    "openapi_version": "0.2.3243",
+    "version": "0.2.3243",
+    "git_commit_count": 3243,
+    "openapi_bundle_hash": null,
+    "frontend_bundle_hash": "2aaf01368042e0c7db257b7df4471a504720d71e1d0191f3ec11262c69d6b37c"
+  },
+  "storage_findings": [
+    {
+      "contract_id": "STOR-06",
+      "name": "Platform Root Keyring File",
+      "resolved_path": "/tmp/tmprqxatkqo/secrets/keyring.json",
+      "mount_point": "/tmp",
+      "fstype": "tmpfs",
+      "reason": "ephemeral /tmp path",
+      "warning": "EPHEMERAL_STORAGE_WARNING [STOR-06] Platform Root Keyring File: path '/tmp/tmprqxatkqo/secrets/keyring.json' resolves to ephemeral /tmp path (mount='/tmp', fstype='tmpfs'). Persists MASTER_KEK, KB_AUTH_PEPPER, and SESSION_HMAC_KEY. Losing or regenerating MASTER_KEK or KB_AUTH_PEPPER permanently bricks encrypted provider secrets and Argon2id Local Admin password hashes."
+    }
+  ]
+}

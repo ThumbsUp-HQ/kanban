@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal, cast
 
 from kanban.cli.auth import register_auth_subparsers
 from kanban.cli.db import register_db_subparsers
@@ -22,12 +23,12 @@ from kanban.cli.ops import (
 )
 from kanban.cli.verify_cutover import register_cutover_subparsers
 from kanban.logging import configure_logging
+from kanban.ops.verify_install import run_install_verification
 from kanban.security.keys import load_key_material
 from kanban.storage_contracts import resolve_keyring_path
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from pathlib import Path
 
     from kanban.security.keys import KeyMaterial
 
@@ -37,6 +38,57 @@ def load_ctl_keyring(keyring_path: str | Path | None = None) -> KeyMaterial:
     # CASCADING CONTRACT [STOR-06]: Resolve keyring path via resolve_keyring_path().
     target = resolve_keyring_path(override=keyring_path)
     return load_key_material(target)
+
+
+def _handle_verify_install(args: argparse.Namespace) -> int:
+    """Execute post-deployment runtime security, RLS, keyring, and SRI self-audit."""
+    mode = cast("Literal['auto', 'standalone', 'slim']", args.mode)
+    report = run_install_verification(
+        mode=mode,
+        strict_storage=bool(args.strict_storage),
+    )
+
+    json_out = getattr(args, "json_out", None)
+    if json_out == "-":
+        sys.stdout.write(report.to_json() + "\n")
+    elif json_out:
+        out_path = Path(json_out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(report.to_json() + "\n", encoding="utf-8")
+        sys.stdout.write(report.format_table())
+        sys.stdout.write(f"Wrote verification report JSON to {out_path}\n")
+    else:
+        sys.stdout.write(report.format_table())
+
+    return report.exit_code
+
+
+def register_verify_install_subparser(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    """Register the 'verify-install' runtime security audit subcommand."""
+    verify_p = subparsers.add_parser(
+        "verify-install",
+        help="Verify runtime UID 65532 privilege drop, FORCE RLS, keyring, and SRI integrity",
+    )
+    verify_p.add_argument(
+        "--mode",
+        choices=["auto", "standalone", "slim"],
+        default="auto",
+        help="Deployment mode to audit (default: auto)",
+    )
+    verify_p.add_argument(
+        "--strict-storage",
+        action="store_true",
+        default=False,
+        help="Fail verification if any EphemeralStorageFinding is detected",
+    )
+    verify_p.add_argument(
+        "--json-out",
+        default=None,
+        help="Write structured JSON report to file path or '-' for stdout",
+    )
+    verify_p.set_defaults(func=_handle_verify_install)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -60,6 +112,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     register_import_subparsers(subparsers)
     register_cutover_subparsers(subparsers)
     register_db_subparsers(subparsers)
+    register_verify_install_subparser(subparsers)
 
     try:
         args = parser.parse_args(raw_argv)
