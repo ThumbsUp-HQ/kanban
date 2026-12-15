@@ -1,0 +1,85 @@
+=== GET /.well-known/security.txt (KB_PUBLIC_ORIGIN=https://kanban.example.com) ===
+HTTP/1.1 200
+access-control-allow-origin: *
+cache-control: public, max-age=86400
+content-length: 226
+content-security-policy: default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://kanban.example.com; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer kanban-worker dompurify;
+content-type: text/plain; charset=utf-8
+cross-origin-opener-policy: same-origin
+cross-origin-resource-policy: cross-origin
+permissions-policy: camera=(), microphone=(), geolocation=()
+referrer-policy: no-referrer
+strict-transport-security: max-age=63072000; includeSubDomains
+vary: Origin, Host, X-Forwarded-Host, X-Forwarded-Proto
+x-content-type-options: nosniff
+x-frame-options: DENY
+x-request-id: 85900318ffd44b0285db40e76fc4e3d6
+
+Contact: mailto:security@hackedyour.info
+Expires: 2027-06-01T00:00:00Z
+Preferred-Languages: en
+Canonical: https://kanban.example.com/.well-known/security.txt
+Policy: https://github.com/ThumbsUp-HQ/kanban/blob/main/SECURITY.md
+
+=== HEAD /.well-known/security.txt (KB_PUBLIC_ORIGIN=https://kanban.example.com) ===
+HTTP/1.1 200
+access-control-allow-origin: *
+cache-control: public, max-age=86400
+content-length: 226
+content-security-policy: default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://kanban.example.com; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer kanban-worker dompurify;
+content-type: text/plain; charset=utf-8
+cross-origin-opener-policy: same-origin
+cross-origin-resource-policy: cross-origin
+permissions-policy: camera=(), microphone=(), geolocation=()
+referrer-policy: no-referrer
+strict-transport-security: max-age=63072000; includeSubDomains
+vary: Origin, Host, X-Forwarded-Host, X-Forwarded-Proto
+x-content-type-options: nosniff
+x-frame-options: DENY
+x-request-id: 0da4a9290c1d47b1bbed9fab2c65f7c7
+
+<empty body>
+
+=== GET /.well-known/security.txt (Host: attacker.evil.tld) ===
+HTTP/1.1 200
+access-control-allow-origin: *
+cache-control: public, max-age=86400
+content-length: 226
+content-security-policy: default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://kanban.example.com; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer kanban-worker dompurify;
+content-type: text/plain; charset=utf-8
+cross-origin-opener-policy: same-origin
+cross-origin-resource-policy: cross-origin
+permissions-policy: camera=(), microphone=(), geolocation=()
+referrer-policy: no-referrer
+strict-transport-security: max-age=63072000; includeSubDomains
+vary: Origin, Host, X-Forwarded-Host, X-Forwarded-Proto
+x-content-type-options: nosniff
+x-frame-options: DENY
+x-request-id: 209e6040873e4bd3b24592d03aec2aa1
+
+Contact: mailto:security@hackedyour.info
+Expires: 2027-06-01T00:00:00Z
+Preferred-Languages: en
+Canonical: https://kanban.example.com/.well-known/security.txt
+Policy: https://github.com/ThumbsUp-HQ/kanban/blob/main/SECURITY.md
+
+=== GET /.well-known/security.txt (standalone http://localhost:8080) ===
+HTTP/1.1 200
+access-control-allow-origin: *
+cache-control: public, max-age=86400
+content-length: 163
+content-security-policy: default-src 'none'; manifest-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types kanban-sanitizer kanban-worker dompurify;
+content-type: text/plain; charset=utf-8
+cross-origin-opener-policy: same-origin
+cross-origin-resource-policy: cross-origin
+permissions-policy: camera=(), microphone=(), geolocation=()
+referrer-policy: no-referrer
+vary: Origin, Host, X-Forwarded-Host, X-Forwarded-Proto
+x-content-type-options: nosniff
+x-frame-options: DENY
+x-request-id: 1bf02d46e61f4c37bc2fde57df124aea
+
+Contact: mailto:security@hackedyour.info
+Expires: 2027-06-01T00:00:00Z
+Preferred-Languages: en
+Policy: https://github.com/ThumbsUp-HQ/kanban/blob/main/SECURITY.md

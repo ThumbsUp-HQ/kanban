@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
@@ -23,6 +25,25 @@ __all__ = [
 ]
 
 MAX_TRASH_RETENTION_DAYS: Final[int] = 365
+MAX_SECURITY_CONTACT_LENGTH: Final[int] = 256
+_ASCII_CONTROL_LIMIT: Final[int] = 0x20
+_ASCII_DEL: Final[int] = 0x7F
+_UTF16_SURROGATE_START: Final[int] = 0xD800
+_UTF16_SURROGATE_END: Final[int] = 0xDFFF
+_SECURITY_EXPIRES_RE: Final[re.Pattern[str]] = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+
+def reject_control_or_surrogate_chars(value: str, field_name: str) -> None:
+    """Reject ASCII control characters, DEL, and UTF-16 surrogates in config strings."""
+    for ch in value:
+        code = ord(ch)
+        if (
+            code < _ASCII_CONTROL_LIMIT
+            or code == _ASCII_DEL
+            or _UTF16_SURROGATE_START <= code <= _UTF16_SURROGATE_END
+        ):
+            msg = f"{field_name} contains forbidden control character or UTF-16 surrogate"
+            raise ValueError(msg)
 
 
 class Settings(BaseSettings):
@@ -83,6 +104,22 @@ class Settings(BaseSettings):
             "KANBAN_PUBLIC_ORIGIN",
             "PUBLIC_BASE_URL",
             "public_origin",
+        ),
+    )
+    security_contact: str = Field(
+        default="mailto:security@hackedyour.info",
+        validation_alias=AliasChoices(
+            "KB_SECURITY_CONTACT",
+            "KANBAN_SECURITY_CONTACT",
+            "security_contact",
+        ),
+    )
+    security_expires: str = Field(
+        default="2027-06-01T00:00:00Z",
+        validation_alias=AliasChoices(
+            "KB_SECURITY_EXPIRES",
+            "KANBAN_SECURITY_EXPIRES",
+            "security_expires",
         ),
     )
     webauthn_rp_name: str = Field(
@@ -252,6 +289,57 @@ class Settings(BaseSettings):
             msg = f"trash_retention_days must be between 1 and {MAX_TRASH_RETENTION_DAYS}, got {v}"
             raise ValueError(msg)
         return v
+
+    @field_validator("security_contact")
+    @classmethod
+    def _validate_security_contact(cls, v: str) -> str:
+        reject_control_or_surrogate_chars(v, "security_contact")
+        cleaned = v.strip(" ")
+        if not cleaned or any(ch.isspace() for ch in cleaned):
+            msg = "security_contact must be a non-empty URI or email without whitespace"
+            raise ValueError(msg)
+        if (
+            ":" not in cleaned
+            and "/" not in cleaned
+            and "?" not in cleaned
+            and "#" not in cleaned
+            and "@" in cleaned
+        ):
+            local, sep, domain = cleaned.partition("@")
+            if sep and local and domain:
+                cleaned = f"mailto:{cleaned}"
+        if len(cleaned) > MAX_SECURITY_CONTACT_LENGTH:
+            msg = f"security_contact exceeds {MAX_SECURITY_CONTACT_LENGTH} characters"
+            raise ValueError(msg)
+        parsed = urlparse(cleaned)
+        scheme = parsed.scheme.lower()
+        if scheme not in ("mailto", "https"):
+            msg = f"security_contact scheme {scheme!r} must be 'mailto' or 'https'"
+            raise ValueError(msg)
+        if scheme == "mailto":
+            local, sep, domain = parsed.path.partition("@")
+            if parsed.netloc or not (sep and local and domain):
+                msg = "security_contact mailto URI must include a valid user@domain address"
+                raise ValueError(msg)
+        elif not parsed.netloc or not parsed.hostname:
+            msg = "security_contact https URI must include a valid host"
+            raise ValueError(msg)
+        return cleaned
+
+    @field_validator("security_expires")
+    @classmethod
+    def _validate_security_expires(cls, v: str) -> str:
+        reject_control_or_surrogate_chars(v, "security_expires")
+        cleaned = v.strip(" ")
+        if not _SECURITY_EXPIRES_RE.fullmatch(cleaned):
+            msg = "security_expires must use strict RFC 3339 UTC format YYYY-MM-DDTHH:MM:SSZ"
+            raise ValueError(msg)
+        try:
+            datetime.strptime(cleaned, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        except ValueError as err:
+            msg = f"security_expires is not a valid UTC timestamp: {cleaned!r}"
+            raise ValueError(msg) from err
+        return cleaned
 
     @field_validator("standalone_cleartext_hosts", mode="before")
     @classmethod
