@@ -1,0 +1,132 @@
+=== make check ===
+uv run ruff check .
+All checks passed!
+uv run ruff format --check .
+4465 files already formatted
+uv run mypy
+Success: no issues found in 1792 source files
+uv run lint-imports
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1578 files, 6949 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (82 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-842/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+uv run python -m scripts.check_docs_taxonomy
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-842/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+uv run python -m database.migrations.cli check-migrations --static-only
+OK: All 123 migrations valid. Single head: p6_56_oauth_client_token_auth_lookup
+MAKE_CHECK_EXIT=0
+
+=== make compose-check ===
+PASS: Docker Compose network isolation and hardening policies verified.
+COMPOSE_CHECK_EXIT=0
+
+=== docker compose -f deploy/standalone/compose.yaml config ===
+name: standalone
+services:
+  kanban:
+    restart: unless-stopped
+    container_name: thumbs-up-kanban
+    environment:
+      KB_PUBLIC_ORIGIN: http://localhost:8080
+    image: adamoutler/thumbs-up-kanban:latest
+    networks:
+      default: null
+    stop_grace_period: 15s
+    tmpfs:
+      - /run/kanban:rw,noexec,nosuid,nodev,size=16m
+    volumes:
+      - type: volume
+        source: kanban_data
+        target: /var/lib/kanban/data
+        volume: {}
+    healthcheck:
+      test:
+        - CMD
+        - /opt/kanban/.venv/bin/python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz',
+          timeout=3)
+      timeout: 5s
+      interval: 30s
+      retries: 3
+      start_period: 45s
+    ports:
+      - mode: ingress
+        target: 8080
+        published: "8080"
+        protocol: tcp
+networks:
+  default:
+    name: standalone_default
+volumes:
+  kanban_data:
+    name: standalone_kanban_data
+STANDALONE_COMPOSE_CONFIG_EXIT=0
+
+=== pnpm --dir kanban/web typecheck ===
+
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-842/kanban/web
+> tsc -b --noEmit
+
+TYPECHECK_EXIT=0
+
+=== pnpm --dir kanban/web lint ===
+
+> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-842/kanban/web
+> eslint . --max-warnings 0
+
+LINT_EXIT=0
+
+=== pnpm --dir kanban/web build ===
+
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-842/kanban/web
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 820 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             0.52 kB │ gzip:     0.32 kB
+dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
+dist/assets/index-CxFoWZ9q.css            872.01 kB │ gzip:   122.37 kB
+dist/assets/index-BtaRxJVc.js           3,627.90 kB │ gzip: 1,002.37 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1.30s
+BUILD_EXIT=0
+
+=== uv run python -m scripts.ci.sync_dockerhub_readme --dry-run ===
+[dry-run] Validated deploy/dockerhub/README.md (18425/24000 UTF-8 bytes) and short description (93/100 chars) for <unset>/thumbs-up-kanban.
+SYNC_DRYRUN_EXIT=0
+
+=== uv run python -m scripts.check_no_dashes on touched files ===
+CHECK_NO_DASHES_EXIT=0
+
+=== actionlint -config-file .github/actionlint.yaml .forgejo/workflows/ci.yml ===
+ACTIONLINT_EXIT=0

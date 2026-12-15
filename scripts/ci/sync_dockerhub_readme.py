@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 DEFAULT_README_PATH: Final[Path] = Path("deploy/dockerhub/README.md")
 DEFAULT_SHORT_DESCRIPTION: Final[str] = (
-    "Apache-2.0 Zero-Trust Kanban with PostgreSQL FORCE RLS, 24-tool MCP, and AI Transition Gates."
+    "Apache-2.0 Zero-Trust Kanban with PostgreSQL FORCE RLS, 25-tool MCP, and AI Transition Gates."
 )
 DEFAULT_REPOSITORY_NAME: Final[str] = "thumbs-up-kanban"
 MAX_README_BYTES: Final[int] = 24_000

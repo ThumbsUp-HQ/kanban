@@ -1,0 +1,878 @@
+diff --git a/.forgejo/workflows/ci.yml b/.forgejo/workflows/ci.yml
+index beed2ad5..157d96bb 100644
+--- a/.forgejo/workflows/ci.yml
++++ b/.forgejo/workflows/ci.yml
+@@ -530,6 +530,17 @@ jobs:
+     steps:
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++        with:
++          fetch-depth: 0
++
++      - name: Compute build provenance metadata
++        id: build_meta
++        shell: bash
++        run: |
++          {
++            echo "git_commit_count=$(git rev-list --count HEAD)"
++            echo "build_timestamp=$(git show -s --format=%cI HEAD)"
++          } >> "${GITHUB_OUTPUT}"
+ 
+       - name: Record push context
+         shell: bash
+@@ -555,6 +566,8 @@ jobs:
+           tags: ${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:latest
+           build-args: |
+             KB_GIT_COMMIT=${{ github.sha }}
++            KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
++            KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
+ 
+       - name: Sign pushed container digest with Cosign
+         shell: bash
+diff --git a/README.md b/README.md
+index f068e811..0c278bac 100644
+--- a/README.md
++++ b/README.md
+@@ -57,22 +57,130 @@ Most issue trackers bolt AI onto a per-seat SaaS paywall and wrap 70 to 120+ RES
+ Using **Claude Code**, **OpenAI Codex**, **Gemini CLI / Antigravity**, or **Cursor**? Copy and paste this prompt to have your coding agent read this README, deploy 👍kanban, and guide you through first-boot setup:
+ 
+ ```text
+-Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (standalone all-in-one container or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token, and walk me through completing /setup and connecting my coding agent via /llms.txt.
++Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose from Docker Hub, Option 2 direct GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token to build the /setup?token=... claim URL, and walk me through completing the setup wizard and connecting my coding agent via /llms.txt.
+ ```
+ 
+ ### Quick Start in 60 Seconds
+ 
+-Launch the standalone all-in-one runtime from [Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) with persistent PostgreSQL 16 + `pgvector` storage in one command:
++Choose one of three validated single-container installation tracks below. All three tracks start the same container name (`thumbs-up-kanban`) on port `8080` with persistent PostgreSQL 16 + `pgvector` storage in `kanban_data:/var/lib/kanban/data`, ephemeral runtime state in `/run/kanban` (`tmpfs`), and a shared first-boot claim flow.
++
++#### Option 1: Docker Compose from Docker Hub (Recommended Premier Path)
++
++Save the following standalone `compose.yaml` into an **empty directory** (or use [`deploy/standalone/compose.yaml`](./deploy/standalone/compose.yaml) from a cloned repository) and run `docker compose up -d --wait`:
++
++```yaml
++services:
++  kanban:
++    image: "${KB_IMAGE:-adamoutler/thumbs-up-kanban:latest}"
++    container_name: thumbs-up-kanban
++    restart: unless-stopped
++    stop_grace_period: 15s
++    ports:
++      - "8080:8080"
++    environment:
++      KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-http://localhost:8080}"
++    volumes:
++      - kanban_data:/var/lib/kanban/data
++    tmpfs:
++      - /run/kanban:rw,noexec,nosuid,nodev,size=16m
++    healthcheck:
++      test:
++        [
++          "CMD",
++          "/opt/kanban/.venv/bin/python",
++          "-c",
++          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)",
++        ]
++      interval: 30s
++      timeout: 5s
++      retries: 3
++      start_period: 45s
++
++volumes:
++  kanban_data:
++```
++
++```bash
++# In an empty directory containing the standalone compose.yaml above:
++docker compose up -d --wait
++
++# Or from a cloned repository root, always target deploy/standalone/compose.yaml:
++docker compose -f deploy/standalone/compose.yaml up -d --wait
++```
++
++> **Warning (Cloned Repo Root `docker-compose.yml`):** Do **not** run bare `docker compose up -d` in the cloned repository root. The root `docker-compose.yml` defines the 9-service, 5-network production stack (requiring `deploy/secrets/` and Caddy TLS). Always pass `-f deploy/standalone/compose.yaml` when running from the repository checkout.
++
++> **Pinning a Stable Release Tag:** For production or deterministic upgrades, pin an immutable SemVer release tag `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `KB_IMAGE=adamoutler/thumbs-up-kanban:0.1.0` or `vX.Y.Z` release tags) published alongside CycloneDX 1.5 SBOM and SHA-256 checksums on [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) and [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags). Notice `KB_WEBAUTHN_RP_ID` is intentionally omitted so `effective_rp_id` auto-derives from `KB_PUBLIC_ORIGIN` without startup `ValueError` mismatches.
++
++Prefer plain `docker run` from Docker Hub without Compose? Run:
+ 
+ ```bash
+ docker run -d \
+   --name thumbs-up-kanban \
++  --restart unless-stopped \
++  --stop-timeout 15 \
+   -p 8080:8080 \
++  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
+   -v kanban_data:/var/lib/kanban/data \
++  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
++  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
++  --health-interval=30s \
++  --health-timeout=5s \
++  --health-retries=3 \
++  --health-start-period=45s \
+   adamoutler/thumbs-up-kanban:latest
+ ```
+ 
+-> **Pinning a Stable Release Tag:** For production or deterministic upgrades, pin an immutable SemVer release tag `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `adamoutler/thumbs-up-kanban:0.1.0`) published alongside CycloneDX 1.5 SBOM and SHA-256 checksums on [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) and [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags).
++#### Option 2: Build and Run Directly from GitHub (`docker run`, Zero Clone Required)
++
++Build the `standalone` image directly from GitHub without cloning locally. Pass the `.git` repository URL (`https://github.com/ThumbsUp-HQ/kanban.git#main`), because `docker build` requires a Git remote URL rather than a GitHub archive tarball URL:
++
++```bash
++docker build --target standalone -t thumbs-up-kanban:github https://github.com/ThumbsUp-HQ/kanban.git#main
++
++docker run -d \
++  --name thumbs-up-kanban \
++  --restart unless-stopped \
++  --stop-timeout 15 \
++  -p 8080:8080 \
++  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
++  -v kanban_data:/var/lib/kanban/data \
++  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
++  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
++  --health-interval=30s \
++  --health-timeout=5s \
++  --health-retries=3 \
++  --health-start-period=45s \
++  thumbs-up-kanban:github
++```
++
++#### Option 3: Build and Run from Local Source (`docker run` with Git Provenance)
++
++From a local `git clone`, embed commit SHA, commit count, and UTC build timestamp into the `standalone` image:
++
++```bash
++docker build \
++  --target standalone \
++  --build-arg KB_GIT_COMMIT="$(git rev-parse --short=12 HEAD)" \
++  --build-arg KB_GIT_COMMIT_COUNT="$(git rev-list --count HEAD)" \
++  --build-arg KB_BUILD_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
++  -t thumbs-up-kanban:local .
++
++docker run -d \
++  --name thumbs-up-kanban \
++  --restart unless-stopped \
++  --stop-timeout 15 \
++  -p 8080:8080 \
++  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
++  -v kanban_data:/var/lib/kanban/data \
++  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
++  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
++  --health-interval=30s \
++  --health-timeout=5s \
++  --health-retries=3 \
++  --health-start-period=45s \
++  thumbs-up-kanban:local
++```
+ 
+ ### First-Boot Claim Flow (Zero Default Passwords)
+ 
+@@ -82,16 +190,21 @@ docker run -d \
+    ```bash
+    docker logs -f thumbs-up-kanban
+    ```
+-2. **Retrieve the single-use 256-bit claim token** (`kb_setup_*`, 60-minute TTL, written mode `0600`):
++2. **Print the single-use 256-bit setup URL** (`kb_setup_*`, 60-minute TTL, mode `0600`) with newline-safe `printf`:
+    ```bash
+-   docker exec thumbs-up-kanban cat /run/kanban/setup_token
++   printf 'http://localhost:8080/setup?token=%s\n' "$(docker exec thumbs-up-kanban cat /run/kanban/setup_token)"
+    ```
+-3. **Complete `/setup` in your browser:**
+-   - Open `http://localhost:8080/setup` (or `http://localhost:8080/setup?token=<TOKEN>`).
+-   - Create the initial `SERVER_ADMIN` account (14+ character password minimum) and first workspace/project.
+-   - Enroll mandatory MFA (WebAuthn Passkey or TOTP authenticator) and store your 10 one-time recovery codes.
+-
+-> **Deployment Accuracy Note:** `adamoutler/thumbs-up-kanban:latest` runs this repository's `Dockerfile` `standalone` stage on port `8080` with persistent state (`STOR-01..08` under `KB_DATA_DIR=/var/lib/kanban/data/*`: PostgreSQL `pgdata`, `0600` CSPRNG keyring, `attachments_data`, `git_mirrors_data`, `backups_data`, and `imports_data`, with zero `/tmp` production defaults) stored in `/var/lib/kanban/data`. Omitting `-v kanban_data:/var/lib/kanban/data` triggers an ephemeral storage warning in logs and the UI header. You can build the exact standalone image from source with `docker build -t adamoutler/thumbs-up-kanban:latest .` (repository Forgejo CI publishes `adamoutler/thumbs-up-kanban:latest` and SemVer tags `adamoutler/thumbs-up-kanban:<X.Y.Z>`). Standalone is the turnkey single-container runtime today; for hardened 5-network production topology and encrypted `KBBAK1` promotion (with `MASTER_KEK`/`KB_AUTH_PEPPER` carryover on DB restore), see the [Full Start Guide on the Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
++   (If you set a custom `KB_PUBLIC_ORIGIN`, replace `http://localhost:8080` with that exact origin.)
++3. **Open the full `/setup?token=<TOKEN>` URL in your browser** (never navigate to bare `/setup` without `?token=...`, which displays an invalid link screen; the page strips `?token=` from browser history immediately after loading):
++   - **`http://localhost:8080`:** Both **Passkeys (WebAuthn)** and **Authenticator App (TOTP)** are supported.
++   - **`http://127.0.0.1:8080` or `http://<LAN_IP>:8080`:** Select **Authenticator App (TOTP)** in Step 2. W3C WebAuthn forbids non-localhost plain HTTP origins and raw IP `rp.id` values (`127.0.0.1` or LAN IPs), and the wizard automatically selects TOTP on plain non-localhost HTTP. Set `KB_PUBLIC_ORIGIN=http://<LAN_IP>:8080` and leave `KB_WEBAUTHN_RP_ID` unset so `effective_rp_id` derives cleanly.
++   - **HTTPS FQDN Reverse Proxy:** Set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_TRUSTED_PROXIES=<PROXY_CIDR>` (empty `""` / disabled by default; for example `127.0.0.1/32` or your proxy CIDR). Both Passkeys and TOTP work cleanly.
++4. **Complete all 3 wizard steps:**
++   - Step 1: Create the initial `SERVER_ADMIN` account (14+ character password minimum) and first workspace/project.
++   - Step 2: Enroll mandatory MFA (WebAuthn Passkey or Authenticator App / TOTP).
++   - Step 3: Store your 10 one-time recovery codes before entering the workspace.
++
++> **Deployment Accuracy Note:** `adamoutler/thumbs-up-kanban:latest` runs this repository's `Dockerfile` `standalone` stage on port `8080` with persistent state (`STOR-01..08` under `KB_DATA_DIR=/var/lib/kanban/data/*`: PostgreSQL `pgdata`, `0600` CSPRNG keyring, `attachments_data`, `git_mirrors_data`, `backups_data`, and `imports_data`, with zero `/tmp` production defaults) stored in `/var/lib/kanban/data`. Omitting `-v kanban_data:/var/lib/kanban/data` triggers an ephemeral storage warning in logs and the UI header. Repository Forgejo CI publishes `adamoutler/thumbs-up-kanban:latest` and SemVer tags `adamoutler/thumbs-up-kanban:<X.Y.Z>`. Standalone is the turnkey single-container runtime today; for hardened 5-network production topology and encrypted `KBBAK1` promotion (with `MASTER_KEK`/`KB_AUTH_PEPPER` carryover on DB restore), see the [Full Start Guide on the Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
+ 
+ ### Connect Your Agent via /llms.txt on Your Deployment
+ 
+diff --git a/deploy/dockerhub/README.md b/deploy/dockerhub/README.md
+index 441ad600..6980af94 100644
+--- a/deploy/dockerhub/README.md
++++ b/deploy/dockerhub/README.md
+@@ -42,7 +42,7 @@ Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed
+ Using **Claude Code**, **OpenAI Codex**, **Gemini CLI / Antigravity**, or **Cursor**? Copy and paste this prompt to have your coding agent read the [👍kanban repository README](https://github.com/ThumbsUp-HQ/kanban), deploy 👍kanban, and guide you through first-boot setup:
+ 
+ ```text
+-Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (standalone all-in-one container or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token, and walk me through completing /setup and connecting my coding agent via /llms.txt.
++Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose from Docker Hub, Option 2 direct GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token to build the /setup?token=... claim URL, and walk me through completing the setup wizard and connecting my coding agent via /llms.txt.
+ ```
+ 
+ ### Connect Your Agent via /llms.txt on Your Deployment
+@@ -57,47 +57,25 @@ Read http://localhost:8080/llms.txt, learn 👍kanban's ticket workflow and MCP
+ 
+ ---
+ 
+-## Quick Start: `docker run`
++## Option 1: Docker Compose from Docker Hub (Recommended)
+ 
+-Run the standalone all-in-one image (embedded PostgreSQL 16 + `pgvector`, FastAPI backend, and React 19 SPA on port `8080`) with persistent storage and a built-in Python `urllib.request` healthcheck:
+-
+-```bash
+-docker run -d \
+-  --name thumbs-up-kanban \
+-  --restart unless-stopped \
+-  -p 8080:8080 \
+-  -v kanban_data:/var/lib/kanban/data \
+-  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
+-  -e KB_WEBAUTHN_RP_ID=localhost \
+-  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
+-  --health-interval=30s \
+-  --health-timeout=5s \
+-  --health-retries=3 \
+-  --health-start-period=45s \
+-  adamoutler/thumbs-up-kanban:latest
+-```
+-
+-> Pin an immutable SemVer release tag such as `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `adamoutler/thumbs-up-kanban:0.1.0`) from [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) or [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags) for deterministic production upgrades. For production HTTPS deployments behind a reverse proxy, set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_WEBAUTHN_RP_ID=kanban.example.com`.
+-
+----
+-
+-## Quick Start: `docker-compose.yml` (Standalone)
+-
+-Save this `docker-compose.yml` into an empty directory and run `docker compose up -d`:
++Save this `compose.yaml` into an **empty directory** (or use [`deploy/standalone/compose.yaml`](https://github.com/ThumbsUp-HQ/kanban/blob/main/deploy/standalone/compose.yaml) from a cloned repository) and run `docker compose up -d --wait`:
+ 
+ ```yaml
+ services:
+   kanban:
+-    image: adamoutler/thumbs-up-kanban:latest
++    image: "${KB_IMAGE:-adamoutler/thumbs-up-kanban:latest}"
+     container_name: thumbs-up-kanban
+     restart: unless-stopped
++    stop_grace_period: 15s
+     ports:
+       - "8080:8080"
+     environment:
+       KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-http://localhost:8080}"
+-      KB_WEBAUTHN_RP_ID: "${KB_WEBAUTHN_RP_ID:-localhost}"
+     volumes:
+       - kanban_data:/var/lib/kanban/data
++    tmpfs:
++      - /run/kanban:rw,noexec,nosuid,nodev,size=16m
+     healthcheck:
+       test:
+         [
+@@ -115,6 +93,88 @@ volumes:
+   kanban_data:
+ ```
+ 
++```bash
++# In an empty directory containing compose.yaml:
++docker compose up -d --wait
++
++# Or from a cloned repo root, pass -f deploy/standalone/compose.yaml (do NOT run bare docker compose up -d on the 5-network root docker-compose.yml):
++docker compose -f deploy/standalone/compose.yaml up -d --wait
++```
++
++> Pin an immutable SemVer release tag such as `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `KB_IMAGE=adamoutler/thumbs-up-kanban:0.1.0` or `vX.Y.Z` release tags) from [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) or [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags) for deterministic production upgrades. Omit `KB_WEBAUTHN_RP_ID` unless intentionally pinning a parent domain, so `effective_rp_id` auto-derives from `KB_PUBLIC_ORIGIN` without startup `ValueError` mismatches.
++
++---
++
++## `docker run` from Docker Hub & Build from Source
++
++### Option 1B: `docker run` from Docker Hub
++
++Run the standalone all-in-one image (embedded PostgreSQL 16 + `pgvector`, FastAPI backend, and React 19 SPA on port `8080`) with persistent storage and a built-in Python `urllib.request` healthcheck:
++
++```bash
++docker run -d \
++  --name thumbs-up-kanban \
++  --restart unless-stopped \
++  --stop-timeout 15 \
++  -p 8080:8080 \
++  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
++  -v kanban_data:/var/lib/kanban/data \
++  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
++  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
++  --health-interval=30s \
++  --health-timeout=5s \
++  --health-retries=3 \
++  --health-start-period=45s \
++  adamoutler/thumbs-up-kanban:latest
++```
++
++### Option 2: Build and Run Directly from GitHub (Zero Clone Required)
++
++Pass the `.git` URL (`docker build` requires `.git` rather than a GitHub archive tarball):
++
++```bash
++docker build --target standalone -t thumbs-up-kanban:github https://github.com/ThumbsUp-HQ/kanban.git#main
++docker run -d \
++  --name thumbs-up-kanban \
++  --restart unless-stopped \
++  --stop-timeout 15 \
++  -p 8080:8080 \
++  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
++  -v kanban_data:/var/lib/kanban/data \
++  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
++  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
++  --health-interval=30s \
++  --health-timeout=5s \
++  --health-retries=3 \
++  --health-start-period=45s \
++  thumbs-up-kanban:github
++```
++
++### Option 3: Build and Run from Local Source (with Git Provenance)
++
++```bash
++docker build \
++  --target standalone \
++  --build-arg KB_GIT_COMMIT="$(git rev-parse --short=12 HEAD)" \
++  --build-arg KB_GIT_COMMIT_COUNT="$(git rev-list --count HEAD)" \
++  --build-arg KB_BUILD_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
++  -t thumbs-up-kanban:local .
++docker run -d \
++  --name thumbs-up-kanban \
++  --restart unless-stopped \
++  --stop-timeout 15 \
++  -p 8080:8080 \
++  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
++  -v kanban_data:/var/lib/kanban/data \
++  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
++  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
++  --health-interval=30s \
++  --health-timeout=5s \
++  --health-retries=3 \
++  --health-start-period=45s \
++  thumbs-up-kanban:local
++```
++
+ ### Multi-Container 5-Network Production Topology
+ 
+ For hardened production deployments with external PostgreSQL 16 + `pgvector`, Valkey 8, Caddy TLS 1.3, and isolated internal networks (`edge_net`, `app_net`, `data_net`, `sandbox_net`, `egress_llm_net`), use the reference [`deploy/compose/docker-compose.yml`](https://github.com/ThumbsUp-HQ/kanban/blob/main/deploy/compose/docker-compose.yml) and the [System Topology Guide](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
+@@ -137,14 +197,19 @@ Canonical `STOR-01..07` named volumes in the multi-container stack:
+    ```bash
+    docker logs -f thumbs-up-kanban
+    ```
+-2. **Retrieve the single-use 256-bit setup token** (`kb_setup_*`, 60-minute TTL, mode `0600`):
++2. **Print the single-use 256-bit setup URL** (`kb_setup_*`, 60-minute TTL, mode `0600`) with newline-safe `printf`:
+    ```bash
+-   docker exec thumbs-up-kanban cat /run/kanban/setup_token
++   printf 'http://localhost:8080/setup?token=%s\n' "$(docker exec thumbs-up-kanban cat /run/kanban/setup_token)"
+    ```
+-3. **Complete `/setup` in your browser:**
+-   - Open `${KB_PUBLIC_ORIGIN}/setup` (for example `http://localhost:8080/setup`).
++   (If you configured a custom `KB_PUBLIC_ORIGIN`, replace `http://localhost:8080` with that exact origin.)
++3. **Open the full `/setup?token=<TOKEN>` URL in your browser** (never open bare `/setup` without `?token=...`; the page immediately strips `?token=` from browser history after loading):
++   - **`http://localhost:8080`:** Supports both **Passkey (WebAuthn)** and **Authenticator App (TOTP)**.
++   - **`http://127.0.0.1:8080` or `http://<LAN_IP>:8080`:** Select **Authenticator App (TOTP)** (W3C WebAuthn forbids non-localhost plain HTTP and raw IP `rp.id` values; set `KB_PUBLIC_ORIGIN=http://<LAN_IP>:8080` and omit `KB_WEBAUTHN_RP_ID`).
++   - **HTTPS FQDN Reverse Proxy:** Set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_TRUSTED_PROXIES=<PROXY_CIDR>` (empty `""` / disabled by default). Both Passkeys and TOTP are supported.
++4. **Complete all 3 wizard steps:**
+    - Create the initial `SERVER_ADMIN` account (14+ character password minimum) and first workspace/project.
+-   - Enroll mandatory MFA (WebAuthn Passkey or TOTP authenticator) and store your 10 one-time recovery codes.
++   - Enroll mandatory MFA (WebAuthn Passkey or Authenticator App / TOTP).
++   - Store your 10 one-time recovery codes before continuing to the workspace.
+ 
+ ---
+ 
+@@ -184,7 +249,7 @@ In `standalone` mode, mount `-v kanban_data:/var/lib/kanban/data` to persist all
+ | `KB_PUBLIC_ORIGIN` | `None` (inferred) | External HTTPS/HTTP origin for OAuth 2.1, MCP metadata, and WebAuthn origins |
+ | `KB_WEBAUTHN_RP_ID` | `None` (from origin) | Strict ASCII FQDN for WebAuthn Passkeys (for example `kanban.example.com`) |
+ | `KB_WEBAUTHN_RP_NAME` | `👍kanban` | Human-readable WebAuthn Relying Party display name |
+-| `KB_TRUSTED_PROXIES` | `127.0.0.1/32` | Trusted reverse-proxy CIDRs allowed to supply `X-Forwarded-*` headers |
++| `KB_TRUSTED_PROXIES` | `""` (empty / disabled) | Trusted reverse-proxy CIDRs allowed to supply `X-Forwarded-*` headers |
+ | `KB_BLOCK_CLEARTEXT_HTTP` | `false` | Reject non-loopback cleartext HTTP requests when `true` |
+ | `KB_DATA_DIR` | `/var/lib/kanban/data` | Root directory for persistent platform state (`STOR-01`) |
+ | `KB_BACKUP_DIR` | `/var/lib/kanban/data/backups` | Encrypted `.kbbak` backup archive directory (`STOR-04`) |
+diff --git a/deploy/standalone/compose.yaml b/deploy/standalone/compose.yaml
+new file mode 100644
+index 00000000..74290188
+--- /dev/null
++++ b/deploy/standalone/compose.yaml
+@@ -0,0 +1,29 @@
++services:
++  kanban:
++    image: "${KB_IMAGE:-adamoutler/thumbs-up-kanban:latest}"
++    container_name: thumbs-up-kanban
++    restart: unless-stopped
++    stop_grace_period: 15s
++    ports:
++      - "8080:8080"
++    environment:
++      KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-http://localhost:8080}"
++    volumes:
++      - kanban_data:/var/lib/kanban/data
++    tmpfs:
++      - /run/kanban:rw,noexec,nosuid,nodev,size=16m
++    healthcheck:
++      test:
++        [
++          "CMD",
++          "/opt/kanban/.venv/bin/python",
++          "-c",
++          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)",
++        ]
++      interval: 30s
++      timeout: 5s
++      retries: 3
++      start_period: 45s
++
++volumes:
++  kanban_data:
+diff --git a/kanban/tests/docs/test_first_run_onboarding.py b/kanban/tests/docs/test_first_run_onboarding.py
+new file mode 100644
+index 00000000..cd3f56d8
+--- /dev/null
++++ b/kanban/tests/docs/test_first_run_onboarding.py
+@@ -0,0 +1,183 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression and contract tests for 3-track first-run onboarding and /setup parity (KAN-842)."""
++
++from __future__ import annotations
++
++import re
++from pathlib import Path
++from typing import TYPE_CHECKING, Any, Final, cast
++
++import pytest
++import yaml
++
++from scripts.ci import sync_dockerhub_readme
++
++if TYPE_CHECKING:
++    from collections.abc import Callable
++
++REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[3]
++ROOT_README: Final[Path] = REPO_ROOT / "README.md"
++DOCKERHUB_README: Final[Path] = REPO_ROOT / "deploy" / "dockerhub" / "README.md"
++STANDALONE_COMPOSE: Final[Path] = REPO_ROOT / "deploy" / "standalone" / "compose.yaml"
++FORGEJO_CI: Final[Path] = REPO_ROOT / ".forgejo" / "workflows" / "ci.yml"
++SYNC_SCRIPT: Final[Path] = REPO_ROOT / "scripts" / "ci" / "sync_dockerhub_readme.py"
++SETUP_CLAIM_TSX: Final[Path] = (
++    REPO_ROOT / "kanban" / "web" / "src" / "features" / "auth" / "SetupClaimPage.tsx"
++)
++SETUP_CLAIM_TEST_TSX: Final[Path] = (
++    REPO_ROOT / "kanban" / "web" / "src" / "features" / "auth" / "SetupClaimPage.test.tsx"
++)
++AUTH_SETUP_PY: Final[Path] = REPO_ROOT / "kanban" / "api" / "v1" / "auth_setup.py"
++
++_YAML_BLOCK_RE: Final[re.Pattern[str]] = re.compile(r"```yaml\n(.*?)```", re.DOTALL)
++_MD_LINK_RE: Final[re.Pattern[str]] = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
++
++
++def _assert_valid_standalone_compose(compose_data: dict[str, Any], source_label: str) -> None:
++    """Assert standalone Compose dict satisfies KAN-842 runtime and healthcheck contracts."""
++    services = cast("dict[str, Any]", compose_data["services"])
++    svc = cast("dict[str, Any]", services["kanban"])
++
++    assert "adamoutler/thumbs-up-kanban:latest" in str(svc["image"]), source_label
++    assert svc["container_name"] == "thumbs-up-kanban", source_label
++    assert svc["restart"] == "unless-stopped", source_label
++    assert svc["stop_grace_period"] == "15s", source_label
++    assert "8080:8080" in svc["ports"], source_label
++
++    env = cast("dict[str, Any]", svc["environment"])
++    assert "http://localhost:8080" in str(env["KB_PUBLIC_ORIGIN"]), source_label
++    assert "KB_WEBAUTHN_RP_ID" not in env, source_label
++
++    assert "kanban_data:/var/lib/kanban/data" in svc["volumes"], source_label
++    assert any(str(entry).startswith("/run/kanban:") for entry in svc["tmpfs"]), source_label
++
++    healthcheck = cast("dict[str, Any]", svc["healthcheck"])
++    hc_cmd = " ".join(str(part) for part in healthcheck["test"])
++    assert "urllib.request" in hc_cmd, source_label
++    assert "/api/v1/healthz" in hc_cmd, source_label
++    assert "curl" not in hc_cmd.lower(), source_label
++
++    volumes = cast("dict[str, Any]", compose_data["volumes"])
++    assert "kanban_data" in volumes, source_label
++
++
++def _extract_first_yaml_block(path: Path) -> str:
++    """Return the first fenced YAML block from a Markdown document."""
++    match = _YAML_BLOCK_RE.search(path.read_text(encoding="utf-8"))
++    assert match is not None, f"Missing ```yaml block in {path}"
++    return match.group(1)
++
++
++@pytest.mark.parametrize(
++    ("source_name", "loader"),
++    [
++        ("deploy/standalone/compose.yaml", lambda: STANDALONE_COMPOSE.read_text(encoding="utf-8")),
++        ("README.md", lambda: _extract_first_yaml_block(ROOT_README)),
++        ("deploy/dockerhub/README.md", lambda: _extract_first_yaml_block(DOCKERHUB_README)),
++    ],
++)
++def test_standalone_compose_yamls_match_contract(
++    source_name: str,
++    loader: Callable[[], str],
++) -> None:
++    """Positive: Standalone Compose file and Option 1 README YAML blocks match KAN-842 spec."""
++    parsed = cast("dict[str, Any]", yaml.safe_load(loader()))
++    _assert_valid_standalone_compose(parsed, source_name)
++
++
++def test_readme_documents_three_tracks_and_query_token_setup_flow() -> None:
++    """Positive: README.md documents all 3 tracks in order and requires /setup?token= flow."""
++    text = ROOT_README.read_text(encoding="utf-8")
++
++    opt1_idx = text.index("#### Option 1: Docker Compose from Docker Hub")
++    opt2_idx = text.index("#### Option 2: Build and Run Directly from GitHub")
++    opt3_idx = text.index("#### Option 3: Build and Run from Local Source")
++    claim_idx = text.index("### First-Boot Claim Flow (Zero Default Passwords)")
++    assert opt1_idx < opt2_idx < opt3_idx < claim_idx
++
++    assert "deploy/standalone/compose.yaml" in text
++    assert "docker compose -f deploy/standalone/compose.yaml up -d --wait" in text
++    assert "https://github.com/ThumbsUp-HQ/kanban.git#main" in text
++    assert "thumbs-up-kanban:github" in text
++    assert "KB_GIT_COMMIT=" in text
++    assert "KB_GIT_COMMIT_COUNT=" in text
++    assert "KB_BUILD_TIMESTAMP=" in text
++    assert "thumbs-up-kanban:local" in text
++
++    claim_section = text[claim_idx:]
++    assert "printf 'http://localhost:8080/setup?token=%s\\n'" in claim_section
++    assert "$(docker exec thumbs-up-kanban cat /run/kanban/setup_token)" in claim_section
++    assert "never navigate to bare `/setup` without `?token=...`" in claim_section
++    assert "127.0.0.1" in claim_section
++    assert "Authenticator App (TOTP)" in claim_section
++    assert "KB_TRUSTED_PROXIES" in claim_section
++
++
++def test_dockerhub_readme_onboarding_order_hygiene_and_trusted_proxies_default() -> None:
++    """Negative/Security: Docker Hub README passes byte cap, zero curl, Option 1, empty proxies."""
++    text = DOCKERHUB_README.read_text(encoding="utf-8")
++    assert 0 < len(text.encode("utf-8")) <= sync_dockerhub_readme.MAX_README_BYTES
++    assert "curl" not in text.lower()
++
++    opt1_idx = text.index("## Option 1: Docker Compose from Docker Hub")
++    docker_run_idx = text.index("### Option 1B: `docker run` from Docker Hub")
++    opt2_idx = text.index("### Option 2: Build and Run Directly from GitHub")
++    opt3_idx = text.index("### Option 3: Build and Run from Local Source")
++    assert opt1_idx < docker_run_idx < opt2_idx < opt3_idx
++
++    assert "printf 'http://localhost:8080/setup?token=%s\\n'" in text
++    assert "$(docker exec thumbs-up-kanban cat /run/kanban/setup_token)" in text
++    assert "never open bare `/setup` without `?token=...`" in text
++    assert '| `KB_TRUSTED_PROXIES` | `""` (empty / disabled) |' in text
++
++    for match in _MD_LINK_RE.finditer(text):
++        assert match.group(1).strip().startswith("https://")
++
++
++def test_client_server_setup_regex_parity_and_zero_unicode_dashes() -> None:
++    """Negative/Security: SetupClaimPage regexes match auth_setup.py with zero Unicode dashes."""
++    backend_text = AUTH_SETUP_PY.read_text(encoding="utf-8")
++    frontend_text = SETUP_CLAIM_TSX.read_text(encoding="utf-8")
++
++    assert 'pattern=r"^[a-z0-9][a-z0-9._-]{2,62}$"' in backend_text
++    assert 'pattern=r"^[a-z0-9][a-z0-9-]{1,62}$"' in backend_text
++    assert "USERNAME_REGEX = /^[a-z0-9][a-z0-9._-]{2,62}$/;" in frontend_text
++    assert "WORKSPACE_SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,62}$/;" in frontend_text
++    assert "[^a-z0-9_-]" not in frontend_text
++    assert "3-64 characters" not in frontend_text
++
++    touched_files = (
++        ROOT_README,
++        DOCKERHUB_README,
++        STANDALONE_COMPOSE,
++        FORGEJO_CI,
++        SYNC_SCRIPT,
++        SETUP_CLAIM_TSX,
++        SETUP_CLAIM_TEST_TSX,
++        Path(__file__),
++    )
++    for path in touched_files:
++        content = path.read_text(encoding="utf-8")
++        assert "\u2014" not in content, f"Em-dash found in {path}"
++        assert "\u2013" not in content, f"En-dash found in {path}"
++
++
++def test_ci_build_arg_parity_and_sync_short_description() -> None:
++    """CI Build-Arg Parity: docker-push passes git provenance args and sync reports 25-tool MCP."""
++    ci_cfg = cast("dict[str, Any]", yaml.safe_load(FORGEJO_CI.read_text(encoding="utf-8")))
++    push_steps = cast("list[dict[str, Any]]", ci_cfg["jobs"]["docker-push"]["steps"])
++
++    checkout = next(s for s in push_steps if s.get("name") == "Checkout repository")
++    assert checkout["with"]["fetch-depth"] == 0
++
++    build_push = next(s for s in push_steps if s.get("name") == "Build and push Docker image")
++    build_args = str(build_push["with"]["build-args"])
++    assert "KB_GIT_COMMIT=${{ github.sha }}" in build_args
++    assert "KB_GIT_COMMIT_COUNT=" in build_args
++    assert "KB_BUILD_TIMESTAMP=" in build_args
++
++    desc = sync_dockerhub_readme.DEFAULT_SHORT_DESCRIPTION
++    assert "25-tool MCP" in desc
++    assert "24-tool MCP" not in desc
++    assert len(desc) <= sync_dockerhub_readme.MAX_SHORT_DESCRIPTION_CHARS
+diff --git a/kanban/web/src/features/auth/SetupClaimPage.test.tsx b/kanban/web/src/features/auth/SetupClaimPage.test.tsx
+index df02ebea..cbdf01c4 100644
+--- a/kanban/web/src/features/auth/SetupClaimPage.test.tsx
++++ b/kanban/web/src/features/auth/SetupClaimPage.test.tsx
+@@ -230,7 +230,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+ 
+     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+     expect(
+-      screen.getByText(/Username must be 3-64 characters/i),
++      screen.getByText(/Username must be 3-63 characters/i),
+     ).toBeDefined();
+ 
+     // Invalid display name (empty)
+@@ -700,7 +700,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     fireEvent.change(screen.getByLabelText(/^Confirm Password/i), { target: { value: 'ValidPassword14Long!' } });
+     fireEvent.change(screen.getByLabelText(/Server Administrator Username/i), { target: { value: '!' } });
+     submitForm(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+-    expect(screen.getByText(/Username must be 3-64 characters/i)).toBeDefined();
++    expect(screen.getByText(/Username must be 3-63 characters/i)).toBeDefined();
+ 
+     // Reset username, invalid display name
+     fireEvent.change(screen.getByLabelText(/Server Administrator Username/i), { target: { value: 'admin' } });
+@@ -1096,4 +1096,160 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+       });
+     });
+   });
++
++  describe('KAN-842: Client/server setup claim regex parity', () => {
++    it('strips underscores from workspace slug input and auto-slugified workspace names', () => {
++      render(<SetupClaimPage initialToken={validToken43} />);
++
++      const wsNameInput = screen.getByTestId<HTMLInputElement>('setup-workspace-name');
++      const slugInput = screen.getByTestId<HTMLInputElement>('setup-workspace-slug');
++
++      // Auto-slugify replaces underscores with hyphens rather than preserving '_'
++      fireEvent.change(wsNameInput, { target: { value: 'My_Team Space' } });
++      expect(slugInput.value).toBe('my-team-space');
++      expect(slugInput.value).not.toContain('_');
++
++      // Manual slug input strips underscores and caps at 63 chars
++      fireEvent.change(slugInput, { target: { value: 'my_team' } });
++      expect(slugInput.value).toBe('myteam');
++      expect(slugInput.value).not.toContain('_');
++
++      fireEvent.change(slugInput, { target: { value: 'a'.repeat(70) } });
++      expect(slugInput.value).toHaveLength(63);
++    });
++
++    it('rejects 64-char usernames (>63 limit) and invalid workspace slugs to match auth_setup.py', () => {
++      const submitClaimSpy = vi.spyOn(authApi, 'submitSetupClaim');
++      render(<SetupClaimPage initialToken={validToken43} />);
++
++      fireEvent.change(screen.getByLabelText(/^Master Password/i, { selector: 'input' }), {
++        target: { value: 'ValidBreakGlassMaster14!' },
++      });
++      fireEvent.change(screen.getByLabelText(/^Confirm Password/i), {
++        target: { value: 'ValidBreakGlassMaster14!' },
++      });
++
++      const usernameInput = screen.getByLabelText<HTMLInputElement>(/Server Administrator Username/i);
++      fireEvent.change(usernameInput, { target: { value: 'a'.repeat(64) } });
++
++      const form = usernameInput.closest('form');
++      expect(form).not.toBeNull();
++      if (form) fireEvent.submit(form);
++
++      expect(screen.getByText(/Username must be 3-63 characters/i)).toBeDefined();
++      expect(submitClaimSpy).not.toHaveBeenCalled();
++
++      // Fix username to 63 chars, then test invalid workspace slug ('a' < 2 chars and '-bad' starts with '-')
++      fireEvent.change(usernameInput, { target: { value: 'a'.repeat(63) } });
++      const slugInput = screen.getByTestId<HTMLInputElement>('setup-workspace-slug');
++      fireEvent.change(slugInput, { target: { value: '-bad' } });
++      if (form) fireEvent.submit(form);
++
++      expect(
++        screen.getByText(/Workspace slug must be 2-63 lowercase alphanumeric characters or hyphens/i),
++      ).toBeDefined();
++      expect(submitClaimSpy).not.toHaveBeenCalled();
++    });
++
++    it('auto-selects and starts Authenticator App (TOTP) in Step 2 on plain non-localhost HTTP', async () => {
++      const originalLocation = window.location;
++      Object.defineProperty(window, 'location', {
++        writable: true,
++        value: {
++          protocol: 'http:',
++          hostname: 'kanban-lan.local',
++          search: '',
++          pathname: '/setup',
++        },
++      });
++
++      vi.spyOn(authApi, 'submitSetupClaim').mockResolvedValue({
++        status: 'enrollment_required',
++        enrollment_id: 'enr-http-totp',
++      });
++      const enrollTotpSpy = vi.spyOn(authApi, 'enrollTotp').mockResolvedValue({
++        secret_base32: 'JBSWY3DPEHPK3PXP',
++        otpauth_uri: 'otpauth://totp/kanban:admin?secret=JBSWY3DPEHPK3PXP',
++      });
++
++      render(<SetupClaimPage initialToken={validToken43} />);
++
++      fireEvent.change(screen.getByLabelText(/^Master Password/i, { selector: 'input' }), {
++        target: { value: 'ValidBreakGlassMaster14!' },
++      });
++      fireEvent.change(screen.getByLabelText(/^Confirm Password/i), {
++        target: { value: 'ValidBreakGlassMaster14!' },
++      });
++      fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
++
++      await waitFor(() => {
++        expect(screen.getByText('Step 2 of 3')).toBeDefined();
++        expect(enrollTotpSpy).toHaveBeenCalledWith({ enrollment_id: 'enr-http-totp' });
++        expect(screen.getByText('JBSW Y3DP EHPK 3PXP')).toBeDefined();
++      });
++
++      Object.defineProperty(window, 'location', {
++        writable: true,
++        value: originalLocation,
++      });
++    });
++
++    it('handles empty username placeholder and failed clipboard copy in Step 3', async () => {
++      vi.spyOn(authApi, 'submitSetupClaim').mockResolvedValue({
++        status: 'enrollment_required',
++        enrollment_id: 'enr-clip-fail',
++      });
++      vi.spyOn(authApi, 'enrollTotp').mockResolvedValue({
++        secret_base32: 'JBSWY3DPEHPK3PXP',
++        otpauth_uri: 'otpauth://totp/kanban:admin?secret=JBSWY3DPEHPK3PXP',
++      });
++      vi.spyOn(authApi, 'verifyTotpEnrollment').mockResolvedValue({
++        status: 'enrolled',
++        recovery_codes: ['rc-1'],
++      });
++      Object.defineProperty(navigator, 'clipboard', {
++        writable: true,
++        value: { writeText: vi.fn().mockRejectedValue(new Error('Clipboard denied')) },
++      });
++
++      render(<SetupClaimPage initialToken={validToken43} />);
++
++      const usernameInput = screen.getByLabelText(/Server Administrator Username/i);
++      fireEvent.change(usernameInput, { target: { value: '   ' } });
++      expect(screen.getByPlaceholderText('admin@local.kanban')).toBeDefined();
++
++      fireEvent.change(usernameInput, { target: { value: 'admin' } });
++      fireEvent.change(screen.getByLabelText(/^Master Password/i, { selector: 'input' }), {
++        target: { value: 'ValidBreakGlassMaster14!' },
++      });
++      fireEvent.change(screen.getByLabelText(/^Confirm Password/i), {
++        target: { value: 'ValidBreakGlassMaster14!' },
++      });
++      fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
++
++      await waitFor(() => {
++        expect(screen.getByText('Step 2 of 3')).toBeDefined();
++      });
++
++      fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
++      await waitFor(() => {
++        expect(screen.getByTestId('copy-secret-btn')).toBeDefined();
++      });
++      fireEvent.click(screen.getByTestId('copy-secret-btn'));
++
++      fireEvent.change(screen.getByLabelText(/Verify 6-digit Code/i), {
++        target: { value: '123456' },
++      });
++      fireEvent.click(screen.getByRole('button', { name: /Verify & Continue/i }));
++
++      await waitFor(() => {
++        expect(screen.getByText('Step 3 of 3')).toBeDefined();
++      });
++
++      fireEvent.click(screen.getByRole('button', { name: /Copy all/i }));
++      await waitFor(() => {
++        expect(screen.queryByText('Copied All!')).toBeNull();
++      });
++    });
++  });
+ });
+diff --git a/kanban/web/src/features/auth/SetupClaimPage.tsx b/kanban/web/src/features/auth/SetupClaimPage.tsx
+index 483ff6dd..171a3153 100644
+--- a/kanban/web/src/features/auth/SetupClaimPage.tsx
++++ b/kanban/web/src/features/auth/SetupClaimPage.tsx
+@@ -22,7 +22,8 @@ import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
+ import './auth.css';
+ 
+ const TOKEN_REGEX = /^kb_setup_[A-Za-z0-9_-]{43}$/;
+-const USERNAME_REGEX = /^[a-z0-9][a-z0-9._-]{2,63}$/;
++const USERNAME_REGEX = /^[a-z0-9][a-z0-9._-]{2,62}$/;
++const WORKSPACE_SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,62}$/;
+ 
+ export interface SetupClaimPageProps {
+   initialToken?: string;
+@@ -96,7 +97,7 @@ export function SetupClaimPage({
+   const alertRef = useRef<HTMLDivElement | null>(null);
+ 
+   const slugify = (text: string): string => {
+-    return text.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
++    return text.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
+   };
+ 
+   const handleWorkspaceNameChange = (val: string) => {
+@@ -178,7 +179,7 @@ export function SetupClaimPage({
+ 
+     if (!USERNAME_REGEX.test(username)) {
+       setError({
+-        message: 'Username must be 3-64 characters (lowercase letters, digits, ., _, -).',
++        message: 'Username must be 3-63 characters (lowercase letters, digits, ., _, -).',
+         code: 'INVALID_CREDENTIALS',
+       });
+       return;
+@@ -208,6 +209,15 @@ export function SetupClaimPage({
+       return;
+     }
+ 
++    const cleanWorkspaceSlug = workspaceSlug.trim();
++    if (!WORKSPACE_SLUG_REGEX.test(cleanWorkspaceSlug)) {
++      setError({
++        message: 'Workspace slug must be 2-63 lowercase alphanumeric characters or hyphens, starting with a letter or digit.',
++        code: 'INVALID_CREDENTIALS',
++      });
++      return;
++    }
++
+     const cleanProjectKey = projectKey.trim().toUpperCase();
+     if (!/^[A-Z][A-Z0-9]{1,9}$/.test(cleanProjectKey)) {
+       setError({
+@@ -229,7 +239,7 @@ export function SetupClaimPage({
+         display_name: displayName.trim(),
+         password,
+         workspace_name: workspaceName.trim(),
+-        workspace_slug: workspaceSlug.trim(),
++        workspace_slug: cleanWorkspaceSlug,
+         project_name: projectName.trim(),
+         project_key: cleanProjectKey,
+         ...(trimmedEmail.length > 0 ? { email: trimmedEmail } : {}),
+@@ -569,9 +579,9 @@ export function SetupClaimPage({
+                 value={workspaceSlug}
+                 onChange={(e) => {
+                   setSlugTouched(true);
+-                  setWorkspaceSlug(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''));
++                  setWorkspaceSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 63));
+                 }}
+-                maxLength={64}
++                maxLength={63}
+                 required
+                 disabled={isSubmitting}
+               />
+diff --git a/scripts/ci/sync_dockerhub_readme.py b/scripts/ci/sync_dockerhub_readme.py
+index f382e510..d9a9f6e9 100644
+--- a/scripts/ci/sync_dockerhub_readme.py
++++ b/scripts/ci/sync_dockerhub_readme.py
+@@ -20,7 +20,7 @@ if TYPE_CHECKING:
+ 
+ DEFAULT_README_PATH: Final[Path] = Path("deploy/dockerhub/README.md")
+ DEFAULT_SHORT_DESCRIPTION: Final[str] = (
+-    "Apache-2.0 Zero-Trust Kanban with PostgreSQL FORCE RLS, 24-tool MCP, and AI Transition Gates."
++    "Apache-2.0 Zero-Trust Kanban with PostgreSQL FORCE RLS, 25-tool MCP, and AI Transition Gates."
+ )
+ DEFAULT_REPOSITORY_NAME: Final[str] = "thumbs-up-kanban"
+ MAX_README_BYTES: Final[int] = 24_000
