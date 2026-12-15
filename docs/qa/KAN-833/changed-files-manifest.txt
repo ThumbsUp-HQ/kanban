@@ -1,0 +1,10 @@
+5da4592c33900f5f05f420039025d99e234291bb0f9f0388d86e9f92fd2e1ff6  Dockerfile
+e0b421d30655b529f5cb6a76eabb1819cade58bf63d610cef2d9334357524b21  SECURITY.md
+75eac8b85ce548e3949cfc2055cefdfdd2dbaccfbcf28d0403245415f90a36b8  kanban/ops/build_info.py
+5029cb12f6e697f67d9bdd504110076320c111fd2637b7fc061a5d4359a3efb6  kanban/tests/util/test_build_info_semver.py
+41a2d4189c44eb5d9165926cdfb85c894a8d31af66718a449e3f5836efd918f5  docs/qa/KAN-833/api-specialist-review.md
+f866df7e19c43891421f02dab86a07a48a815161ce86fe6ded1d438fa84f6437  docs/qa/KAN-833/build-check.txt
+48916be311bc5812b057feb77ab036f5edc14694bad9ea6eae58266634d11a6b  docs/qa/KAN-833/git-diff.patch
+83124be5c27d469e740a7ef6bbed00ceba0f32d6214a0fe81d0bbf7540fd67c5  docs/qa/KAN-833/message-to-reality-checker.md
+bbe8a8f80ab20d59b2d12e6f3d726b695740de7368e991f70e9f0ab8b1f34fbd  docs/qa/KAN-833/ui-specialist-review.md
+dad9c2b36434d0203b85469743cf7d45da794f4801df8430db913e9e0fe414b7  docs/qa/KAN-833/unit-test-results.txt

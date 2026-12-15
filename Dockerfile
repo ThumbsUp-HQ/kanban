@@ -25,12 +25,22 @@ RUN uv sync --locked --no-dev --no-install-workspace --no-build-isolation && \
 
 # Stage 3: runtime-slim (python:3.12-slim-bookworm + tini + libpq5 + git, USER 65532:65532)
 FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df AS runtime-slim
+ARG KB_VERSION=""
+ENV KB_VERSION=${KB_VERSION}
 ARG KB_GIT_COMMIT=""
 ENV KB_GIT_COMMIT=${KB_GIT_COMMIT}
 ARG KB_BUILD_TIMESTAMP=""
 ENV KB_BUILD_TIMESTAMP=${KB_BUILD_TIMESTAMP}
 ARG KB_GIT_COMMIT_COUNT=""
 ENV KB_GIT_COMMIT_COUNT=${KB_GIT_COMMIT_COUNT}
+LABEL org.opencontainers.image.title="thumbs-up-kanban" \
+      org.opencontainers.image.description="Apache-2.0 Zero-Trust Kanban with PostgreSQL FORCE RLS and 3-Surface MCP" \
+      org.opencontainers.image.url="https://github.com/ThumbsUp-HQ/kanban" \
+      org.opencontainers.image.source="https://github.com/ThumbsUp-HQ/kanban" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.version="${KB_VERSION}" \
+      org.opencontainers.image.revision="${KB_GIT_COMMIT}" \
+      org.opencontainers.image.created="${KB_BUILD_TIMESTAMP}"
 WORKDIR /opt/kanban
 # Base image digest is cryptographically pinned; allowing Debian security updates to flow
 # hadolint ignore=DL3008

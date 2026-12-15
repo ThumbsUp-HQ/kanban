@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -14,6 +15,23 @@ from pathlib import Path
 from typing import Any
 
 CURRENT_RELEASE_VERSION = os.environ.get("KB_RELEASE_VERSION", "2").strip() or "2"
+MAX_SEMVER_LEN = 64
+_ASCII_SPACE_ORD = 0x20
+_ASCII_DEL_ORD = 0x7F
+_C1_MIN_ORD = 0x80
+_C1_MAX_ORD = 0x9F
+_SURROGATE_MIN_ORD = 0xD800
+_SURROGATE_MAX_ORD = 0xDFFF
+
+_STRICT_SEMVER_RE = re.compile(
+    r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\Z",
+    re.ASCII,
+)
+_GIT_RELEASE_TAG_RE = re.compile(
+    r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.[1-9][0-9]*)?\Z",
+    re.ASCII,
+)
 
 
 @dataclass(frozen=True)
@@ -77,11 +95,70 @@ def resolve_git_commit_count(cwd: Path | None = None) -> int:
     return 0
 
 
+def _has_control_or_surrogate(value: str) -> bool:
+    """Return True when value contains control characters or UTF-16 surrogates."""
+    return any(
+        ord(ch) < _ASCII_SPACE_ORD
+        or ord(ch) == _ASCII_DEL_ORD
+        or _C1_MIN_ORD <= ord(ch) <= _C1_MAX_ORD
+        or _SURROGATE_MIN_ORD <= ord(ch) <= _SURROGATE_MAX_ORD
+        for ch in value
+    )
+
+
+def normalize_semver_tag(raw: str) -> str:
+    """Validate and normalize a SemVer tag or version string without a leading 'v'.
+
+    Raises ValueError if the input exceeds 64 characters, contains control or
+    UTF-16 surrogate characters, or fails strict SemVer 2.0.0 validation.
+    """
+    if len(raw) > MAX_SEMVER_LEN:
+        msg = f"Version string exceeds maximum length of {MAX_SEMVER_LEN} characters"
+        raise ValueError(msg)
+    if _has_control_or_surrogate(raw):
+        msg = "Version string contains control or UTF-16 surrogate characters"
+        raise ValueError(msg)
+
+    candidate = raw.strip().removeprefix("v")
+    if not _STRICT_SEMVER_RE.fullmatch(candidate):
+        msg = f"Invalid SemVer version string: {candidate!r}"
+        raise ValueError(msg)
+    return candidate
+
+
+def _resolve_exact_git_tag(cwd: Path | None = None) -> str | None:
+    """Resolve an exact SemVer release tag on HEAD, or None if untagged or non-SemVer."""
+    git_bin = shutil.which("git") or "/usr/bin/git"
+    try:
+        res = subprocess.run(  # noqa: S603
+            [git_bin, "describe", "--tags", "--exact-match", "HEAD"],
+            cwd=cwd or Path(__file__).resolve().parents[2],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+    except (subprocess.SubprocessError, OSError):
+        return None
+
+    if res.returncode != 0:
+        return None
+
+    tag = res.stdout.strip()
+    if not _GIT_RELEASE_TAG_RE.fullmatch(tag):
+        return None
+    return normalize_semver_tag(tag)
+
+
 def resolve_platform_version(cwd: Path | None = None) -> str:
-    """Resolve dynamic platform release version in 0.<release>.<commits> format."""
+    """Resolve platform version from KB_VERSION, exact Git tag, or dev fallback."""
     env_ver = os.environ.get("KB_VERSION")
-    if env_ver and env_ver.strip():
-        return env_ver.strip()
+    if env_ver:
+        return normalize_semver_tag(env_ver)
+
+    git_tag_ver = _resolve_exact_git_tag(cwd=cwd)
+    if git_tag_ver is not None:
+        return git_tag_ver
 
     release_ver = (
         os.environ.get("KB_RELEASE_VERSION", CURRENT_RELEASE_VERSION).strip()
