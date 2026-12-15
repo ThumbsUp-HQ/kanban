@@ -198,24 +198,26 @@ def validate_public_key_pem(pem_text: str) -> str:
     return _validate_spki_algorithm(alg_bytes, key_bytes)
 
 
-def _is_within_root(real_target: str, real_root: str) -> bool:
-    if real_target == real_root:
-        return True
-    prefix = real_root if real_root == os.sep else real_root + os.sep
-    return real_target.startswith(prefix)
-
-
-def _resolve_allowed_path(path: Path, *, label: str) -> Path:
-    raw = str(path)
+def _check_raw_path_text(raw: str, *, label: str) -> None:
     if not raw.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):  # noqa: PLR2004
         msg = f"Invalid {label} path: {raw!r}"
         raise ValueError(msg)
+
+
+def _resolve_allowed_path(path: Path, *, label: str) -> Path:
+    _check_raw_path_text(str(path), label=label)
     if path.is_symlink():
         msg = f"Symlink refused for {label}: {path}"
         raise ValueError(msg)
     real_target = os.path.realpath(path)
-    allowed = (_REPO_ROOT_ANCHOR, Path.cwd(), Path(tempfile.gettempdir()))
-    if not any(_is_within_root(real_target, os.path.realpath(r)) for r in allowed):
+    repo_dir = os.path.realpath(_REPO_ROOT_ANCHOR)
+    if real_target == repo_dir or real_target.startswith(repo_dir + os.sep):
+        return Path(real_target)
+    cwd_dir = os.path.realpath(Path.cwd())
+    if real_target == cwd_dir or real_target.startswith(cwd_dir + os.sep):
+        return Path(real_target)
+    tmp_dir = os.path.realpath(tempfile.gettempdir())
+    if real_target != tmp_dir and not real_target.startswith(tmp_dir + os.sep):
         msg = f"{label} escapes allowed roots: {path}"
         raise ValueError(msg)
     return Path(real_target)

@@ -31,13 +31,6 @@ def _validate_raw_text(raw: str | Path, *, label: str) -> str:
     return text
 
 
-def _is_within_root(real_target: str, real_root: str) -> bool:
-    if real_target == real_root:
-        return True
-    prefix = real_root if real_root == os.sep else real_root + os.sep
-    return real_target.startswith(prefix)
-
-
 def resolve_repo_relative_path(
     base_dir: Path,
     rel_path: str | Path,
@@ -60,7 +53,7 @@ def resolve_repo_relative_path(
 
     real_base = os.path.realpath(base_dir)
     real_target = os.path.realpath(candidate)
-    if not _is_within_root(real_target, real_base):
+    if real_target != real_base and not real_target.startswith(real_base + os.sep):
         msg = f"{label} escapes base directory {base_dir}: {rel_path}"
         raise ValueError(msg)
     if not allow_base and real_target == real_base:
@@ -86,8 +79,14 @@ def resolve_cli_io_path(
 
     real_target = os.path.realpath(raw_obj)
     if allowed_roots is not None:
-        real_roots = [os.path.realpath(root) for root in allowed_roots]
-        if not any(_is_within_root(real_target, real_root) for real_root in real_roots):
+        in_allowed = False
+        for root in allowed_roots:
+            real_root = os.path.realpath(root)
+            prefix = real_root if real_root == os.sep else real_root + os.sep
+            if real_target == real_root or real_target.startswith(prefix):
+                in_allowed = True
+                break
+        if not in_allowed:
             msg = f"{label} is outside allowed roots: {raw}"
             raise ValueError(msg)
     elif not raw_obj.is_absolute() and ".." in raw_obj.parts:

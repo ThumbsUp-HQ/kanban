@@ -177,24 +177,29 @@ def validate_compose_dict(config: dict[str, Any]) -> list[str]:
     return violations
 
 
-def _is_within_root(real_target: str, real_root: str) -> bool:
-    if real_target == real_root:
-        return True
-    prefix = real_root if real_root == os.sep else real_root + os.sep
-    return real_target.startswith(prefix)
-
-
-def _load_config_from_file(file_path: str) -> dict[str, Any] | None:
+def _resolve_config_json_path(file_path: str) -> Path | None:
     if not file_path.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in file_path):  # noqa: PLR2004
         sys.stderr.write(f"Invalid JSON config path: {file_path!r}\n")
         return None
     real_target = os.path.realpath(file_path)
-    allowed = (_REPO_ROOT_ANCHOR, Path.cwd(), Path(tempfile.gettempdir()))
-    if not any(_is_within_root(real_target, os.path.realpath(r)) for r in allowed):
+    repo_dir = os.path.realpath(_REPO_ROOT_ANCHOR)
+    if real_target == repo_dir or real_target.startswith(repo_dir + os.sep):
+        return Path(real_target)
+    cwd_dir = os.path.realpath(Path.cwd())
+    if real_target == cwd_dir or real_target.startswith(cwd_dir + os.sep):
+        return Path(real_target)
+    tmp_dir = os.path.realpath(tempfile.gettempdir())
+    if real_target != tmp_dir and not real_target.startswith(tmp_dir + os.sep):
         sys.stderr.write(f"JSON config path escapes allowed roots: {file_path}\n")
         return None
+    return Path(real_target)
+
+
+def _load_config_from_file(file_path: str) -> dict[str, Any] | None:
+    path = _resolve_config_json_path(file_path)
+    if path is None:
+        return None
     try:
-        path = Path(real_target)
         with path.open(encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, json.JSONDecodeError) as err:

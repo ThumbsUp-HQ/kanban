@@ -114,39 +114,43 @@ def scrub_secrets(text: str, secrets: Iterable[str]) -> str:
     return cleaned
 
 
-def _is_within_real_root(real_target: str, real_root: str) -> bool:
-    if real_target == real_root:
-        return True
-    prefix = real_root if real_root == os.sep else real_root + os.sep
-    return real_target.startswith(prefix)
-
-
-def _validate_cli_path(
-    path: Path,
-    *,
-    allowed_roots: tuple[Path, ...],
-    label: str,
-) -> Path:
-    raw = str(path)
+def _check_raw_path_text(raw: str, *, label: str) -> None:
     if not raw.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):  # noqa: PLR2004
         msg = f"Invalid {label} path: {raw!r}"
         raise SonarConfigError(msg)
+
+
+def _resolve_allowed_cli_path(path: Path, *, anchor_root: Path, label: str) -> Path:
+    _check_raw_path_text(str(path), label=label)
+    resolved = os.path.realpath(path)
+    anchor_dir = os.path.realpath(anchor_root)
+    if resolved == anchor_dir or resolved.startswith(anchor_dir + os.sep):
+        return Path(resolved)
+    cwd_dir = os.path.realpath(Path.cwd())
+    if resolved == cwd_dir or resolved.startswith(cwd_dir + os.sep):
+        return Path(resolved)
+    tmp_dir = os.path.realpath(tempfile.gettempdir())
+    if resolved != tmp_dir and not resolved.startswith(tmp_dir + os.sep):
+        msg = f"{label} escapes allowed roots: {path}"
+        raise SonarConfigError(msg)
+    return Path(resolved)
+
+
+def _resolve_within_repo(path: Path, *, repo_root: Path, label: str) -> Path:
+    _check_raw_path_text(str(path), label=label)
+    real_root = os.path.realpath(repo_root)
     real_target = os.path.realpath(path)
-    real_roots = [os.path.realpath(root) for root in allowed_roots]
-    if not any(_is_within_real_root(real_target, r) for r in real_roots):
-        msg = f"{label} path escapes allowed roots: {path}"
+    if real_target != real_root and not real_target.startswith(real_root + os.sep):
+        msg = f"{label} escapes repository root: {path}"
         raise SonarConfigError(msg)
     return Path(real_target)
 
 
 def parse_sonar_properties(config_path: Path) -> dict[str, str]:
     """Parse a SonarQube key=value properties file."""
-    allowed = (_REPO_ROOT_ANCHOR, Path.cwd(), Path(tempfile.gettempdir()))
-    real_cfg = os.path.realpath(config_path)
-    if not any(_is_within_real_root(real_cfg, os.path.realpath(r)) for r in allowed):
-        msg = f"Sonar config path escapes allowed roots: {config_path}"
-        raise SonarConfigError(msg)
-    safe_cfg = Path(real_cfg)
+    safe_cfg = _resolve_allowed_cli_path(
+        config_path, anchor_root=_REPO_ROOT_ANCHOR, label="Sonar config path"
+    )
     if not safe_cfg.is_file():
         msg = f"Sonar config file not found: {config_path}"
         raise SonarConfigError(msg)
@@ -262,12 +266,7 @@ def validate_sonar_config(
 def normalize_coverage_xml(coverage_path: Path, repo_root: Path) -> None:
     """Normalize Cobertura XML <source> elements and absolute filenames to repo-relative."""
     real_root = os.path.realpath(repo_root)
-    real_cov = os.path.realpath(coverage_path)
-    if not _is_within_real_root(real_cov, real_root):
-        msg = f"Coverage XML escapes repository root: {coverage_path}"
-        raise SonarConfigError(msg)
-
-    safe_cov = Path(real_cov)
+    safe_cov = _resolve_within_repo(coverage_path, repo_root=repo_root, label="Coverage XML")
     raw_xml = safe_cov.read_text(encoding="utf-8")
     if _XML_UNSAFE_DECL_RE.search(raw_xml):
         msg = "Rejected XML DTD/ENTITY declaration in coverage XML."
@@ -303,12 +302,7 @@ def normalize_lcov_report(
 ) -> None:
     """Normalize Vite/Vitest LCOV SF paths so SonarScanner maps them from repo root."""
     real_root = os.path.realpath(repo_root)
-    real_lcov = os.path.realpath(lcov_path)
-    if not _is_within_real_root(real_lcov, real_root):
-        msg = f"LCOV report escapes repository root: {lcov_path}"
-        raise SonarConfigError(msg)
-
-    safe_lcov = Path(real_lcov)
+    safe_lcov = _resolve_within_repo(lcov_path, repo_root=repo_root, label="LCOV report")
     raw_lcov = safe_lcov.read_text(encoding="utf-8")
     root_posix = Path(real_root).as_posix().rstrip("/")
     root_prefix = f"{root_posix}/"
@@ -482,6 +476,24 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _prepare_coverage_reports(args: argparse.Namespace, repo_root: Path) -> str | None:
+    cov_file = _resolve_within_repo(
+        repo_root / args.coverage_xml, repo_root=repo_root, label="Python coverage XML"
+    )
+    if not cov_file.is_file() or cov_file.stat().st_size == 0:
+        return f"Error: missing or empty Python coverage XML: {args.coverage_xml}\n"
+
+    lcov_file = _resolve_within_repo(
+        repo_root / args.lcov_info, repo_root=repo_root, label="frontend LCOV report"
+    )
+    if not lcov_file.is_file() or lcov_file.stat().st_size == 0:
+        return f"Error: missing or empty frontend LCOV report: {args.lcov_info}\n"
+
+    normalize_coverage_xml(cov_file, repo_root)
+    normalize_lcov_report(lcov_file, repo_root)
+    return None
+
+
 def _prepare_scan_command(
     args: argparse.Namespace,
     *,
@@ -522,22 +534,10 @@ def _prepare_scan_command(
         ),
     )
 
-    real_root = os.path.realpath(repo_root)
-    for label, rel_path in (
-        ("Python coverage XML", args.coverage_xml),
-        ("frontend LCOV report", args.lcov_info),
-    ):
-        real_report = os.path.realpath(Path(real_root) / rel_path)
-        if not _is_within_real_root(real_report, real_root):
-            msg = f"Invalid {label} path escaping repository root: {rel_path}"
-            raise SonarConfigError(msg)
-        report_file = Path(real_report)
-        if not report_file.is_file() or report_file.stat().st_size == 0:
-            sys.stderr.write(f"Error: missing or empty {label}: {rel_path}\n")
-            return (2, [], "")
-
-    normalize_coverage_xml(Path(real_root) / args.coverage_xml, Path(real_root))
-    normalize_lcov_report(Path(real_root) / args.lcov_info, Path(real_root))
+    report_err = _prepare_coverage_reports(args, repo_root)
+    if report_err is not None:
+        sys.stderr.write(report_err)
+        return (2, [], "")
 
     return (None, cmd, sonar_token)
 
@@ -572,14 +572,14 @@ def _run_docker_process(
 
 def _run_normalize_only(args: argparse.Namespace, repo_root: Path) -> int:
     try:
-        cov_path = _validate_cli_path(
+        cov_path = _resolve_within_repo(
             repo_root / args.coverage_xml,
-            allowed_roots=(repo_root,),
+            repo_root=repo_root,
             label="--coverage-xml",
         )
-        lcov_path = _validate_cli_path(
+        lcov_path = _resolve_within_repo(
             repo_root / args.lcov_info,
-            allowed_roots=(repo_root,),
+            repo_root=repo_root,
             label="--lcov-info",
         )
         if cov_path.is_file():
@@ -600,15 +600,15 @@ def _execute_sonar_scan(
     use_volumes_from: bool | None = None,
 ) -> int:
     try:
-        repo_root = _validate_cli_path(
+        repo_root = _resolve_allowed_cli_path(
             args.repo_root,
-            allowed_roots=(_REPO_ROOT_ANCHOR, Path.cwd(), Path(tempfile.gettempdir())),
+            anchor_root=_REPO_ROOT_ANCHOR,
             label="--repo-root",
         )
         safe_config = (
-            _validate_cli_path(
+            _resolve_allowed_cli_path(
                 args.config,
-                allowed_roots=(repo_root, Path.cwd(), Path(tempfile.gettempdir())),
+                anchor_root=repo_root,
                 label="--config",
             )
             if args.config is not None

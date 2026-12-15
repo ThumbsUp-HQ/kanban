@@ -401,25 +401,32 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _is_within_root(real_target: str, real_root: str) -> bool:
-    if real_target == real_root:
-        return True
-    prefix = real_root if real_root == os.sep else real_root + os.sep
-    return real_target.startswith(prefix)
+def _check_raw_output_text(raw_path: str, *, label: str) -> None:
+    if not raw_path.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_path):  # noqa: PLR2004
+        msg = f"Invalid {label} path: {raw_path!r}"
+        raise ReleaseTagError(msg)
 
 
 def _resolve_allowed_output_path(
     raw_path: str,
     *,
     label: str,
-    extra_roots: tuple[Path, ...] = (),
+    extra_root: Path | None = None,
 ) -> Path:
-    if not raw_path.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_path):  # noqa: PLR2004
-        msg = f"Invalid {label} path: {raw_path!r}"
-        raise ReleaseTagError(msg)
+    _check_raw_output_text(raw_path, label=label)
     real_target = os.path.realpath(raw_path)
-    allowed = (_REPO_ROOT_ANCHOR, Path.cwd(), Path(tempfile.gettempdir()), *extra_roots)
-    if not any(_is_within_root(real_target, os.path.realpath(r)) for r in allowed):
+    repo_dir = os.path.realpath(_REPO_ROOT_ANCHOR)
+    if real_target == repo_dir or real_target.startswith(repo_dir + os.sep):
+        return Path(real_target)
+    cwd_dir = os.path.realpath(Path.cwd())
+    if real_target == cwd_dir or real_target.startswith(cwd_dir + os.sep):
+        return Path(real_target)
+    if extra_root is not None:
+        extra_dir = os.path.realpath(extra_root)
+        if real_target == extra_dir or real_target.startswith(extra_dir + os.sep):
+            return Path(real_target)
+    tmp_dir = os.path.realpath(tempfile.gettempdir())
+    if real_target != tmp_dir and not real_target.startswith(tmp_dir + os.sep):
         msg = f"{label} escapes allowed roots: {raw_path}"
         raise ReleaseTagError(msg)
     return Path(real_target)
@@ -444,9 +451,9 @@ def _write_plan_outputs(
 ) -> None:
     if github_output:
         env_gh_out = os.environ.get("GITHUB_OUTPUT", "").strip()
-        extra = (Path(env_gh_out).parent,) if env_gh_out else ()
+        extra_root = Path(env_gh_out).parent if env_gh_out else None
         safe_gh_out = _resolve_allowed_output_path(
-            github_output, label="--github-output", extra_roots=extra
+            github_output, label="--github-output", extra_root=extra_root
         )
         _write_github_output(safe_gh_out, plan)
 

@@ -14,24 +14,27 @@ from kanban.app import create_app
 _REPO_ROOT_ANCHOR: Final[Path] = Path(__file__).resolve().parents[2]
 
 
-def _is_within_root(real_target: str, real_root: str) -> bool:
-    if real_target == real_root:
-        return True
-    prefix = real_root if real_root == os.sep else real_root + os.sep
-    return real_target.startswith(prefix)
-
-
-def _resolve_output_path(raw_path: str) -> Path:
+def _check_raw_path_text(raw_path: str) -> None:
     if not raw_path.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_path):  # noqa: PLR2004
         msg = f"Invalid OpenAPI output path: {raw_path!r}"
         raise ValueError(msg)
+
+
+def _resolve_output_path(raw_path: str) -> Path:
+    _check_raw_path_text(raw_path)
     candidate = Path(raw_path)
     if candidate.is_symlink():
         msg = f"Refusing symlink OpenAPI output path: {raw_path}"
         raise ValueError(msg)
     real_target = os.path.realpath(candidate)
-    allowed = (_REPO_ROOT_ANCHOR, Path.cwd(), Path(tempfile.gettempdir()))
-    if not any(_is_within_root(real_target, os.path.realpath(r)) for r in allowed):
+    repo_dir = os.path.realpath(_REPO_ROOT_ANCHOR)
+    if real_target == repo_dir or real_target.startswith(repo_dir + os.sep):
+        return Path(real_target)
+    cwd_dir = os.path.realpath(Path.cwd())
+    if real_target == cwd_dir or real_target.startswith(cwd_dir + os.sep):
+        return Path(real_target)
+    tmp_dir = os.path.realpath(tempfile.gettempdir())
+    if real_target != tmp_dir and not real_target.startswith(tmp_dir + os.sep):
         msg = f"OpenAPI output path escapes allowed roots: {raw_path}"
         raise ValueError(msg)
     return Path(real_target)

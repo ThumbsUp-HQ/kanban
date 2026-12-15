@@ -1136,20 +1136,23 @@ def _finalize_release_run(
     return 0
 
 
-def _is_within_root(real_target: str, real_root: str) -> bool:
-    if real_target == real_root:
-        return True
-    prefix = real_root if real_root == os.sep else real_root + os.sep
-    return real_target.startswith(prefix)
-
-
-def _resolve_allowed_dir(raw_path: str, *, repo_root: Path, label: str) -> Path:
+def _check_raw_dir_text(raw_path: str, *, label: str) -> None:
     if not raw_path.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_path):  # noqa: PLR2004
         msg = f"Invalid {label} directory path: {raw_path!r}"
         raise ReleaseBundleError(msg)
+
+
+def _resolve_allowed_dir(raw_path: str, *, repo_root: Path, label: str) -> Path:
+    _check_raw_dir_text(raw_path, label=label)
     real_target = os.path.realpath(raw_path)
-    allowed = (repo_root, Path.cwd(), Path(tempfile.gettempdir()))
-    if not any(_is_within_root(real_target, os.path.realpath(r)) for r in allowed):
+    repo_dir = os.path.realpath(repo_root)
+    if real_target == repo_dir or real_target.startswith(repo_dir + os.sep):
+        return Path(real_target)
+    cwd_dir = os.path.realpath(Path.cwd())
+    if real_target == cwd_dir or real_target.startswith(cwd_dir + os.sep):
+        return Path(real_target)
+    tmp_dir = os.path.realpath(tempfile.gettempdir())
+    if real_target != tmp_dir and not real_target.startswith(tmp_dir + os.sep):
         msg = f"{label} escapes allowed roots: {raw_path}"
         raise ReleaseBundleError(msg)
     return Path(real_target)

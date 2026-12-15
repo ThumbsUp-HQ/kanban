@@ -804,20 +804,23 @@ export function getChapter(slugOrAlias: string): WikiChapter | undefined {{
     return sanitize_dashes(ts_code)
 
 
-def _is_within_root(real_target: str, real_root: str) -> bool:
-    if real_target == real_root:
-        return True
-    prefix = real_root if real_root == os.sep else real_root + os.sep
-    return real_target.startswith(prefix)
-
-
-def _resolve_allowed_cli_path(raw_path: str, *, label: str) -> Path:
+def _check_raw_cli_text(raw_path: str, *, label: str) -> None:
     if not raw_path.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_path):  # noqa: PLR2004
         msg = f"Invalid {label} path: {raw_path!r}"
         raise ValueError(msg)
+
+
+def _resolve_allowed_cli_path(raw_path: str, *, label: str) -> Path:
+    _check_raw_cli_text(raw_path, label=label)
     real_target = os.path.realpath(raw_path)
-    allowed = (_REPO_ROOT_ANCHOR, Path.cwd(), Path(tempfile.gettempdir()))
-    if not any(_is_within_root(real_target, os.path.realpath(r)) for r in allowed):
+    repo_dir = os.path.realpath(_REPO_ROOT_ANCHOR)
+    if real_target == repo_dir or real_target.startswith(repo_dir + os.sep):
+        return Path(real_target)
+    cwd_dir = os.path.realpath(Path.cwd())
+    if real_target == cwd_dir or real_target.startswith(cwd_dir + os.sep):
+        return Path(real_target)
+    tmp_dir = os.path.realpath(tempfile.gettempdir())
+    if real_target != tmp_dir and not real_target.startswith(tmp_dir + os.sep):
         msg = f"{label} escapes allowed roots: {raw_path}"
         raise ValueError(msg)
     return Path(real_target)
