@@ -1,0 +1,56 @@
+$ uv run pytest -W error scripts/tests/test_trivy_gate.py scripts/tests/test_ci_workflow.py --cov=scripts.ci.run_trivy_gate --cov-report=term-missing -v
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-839/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-839
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 31 items
+
+scripts/tests/test_trivy_gate.py::test_validate_openvex_baseline_and_cli_mode PASSED [  3%]
+scripts/tests/test_trivy_gate.py::test_validate_openvex_accepts_all_not_affected_justifications_and_statuses PASSED [  6%]
+scripts/tests/test_trivy_gate.py::test_run_trivy_gate_ephemeral_pr_scans_lockfiles_and_images_with_pinned_trivy PASSED [  9%]
+scripts/tests/test_trivy_gate.py::test_run_trivy_gate_trusted_push_mounts_shared_cache_and_uses_flock PASSED [ 12%]
+scripts/tests/test_trivy_gate.py::test_trusted_push_docker_volume_lock_fallback_paths PASSED [ 16%]
+scripts/tests/test_trivy_gate.py::test_openvex_negative_validation_cases PASSED [ 19%]
+scripts/tests/test_trivy_gate.py::test_sandbox_mode_and_input_validation_fail_closed PASSED [ 22%]
+scripts/tests/test_trivy_gate.py::test_trivy_nonzero_exit_propagates_immediately PASSED [ 25%]
+scripts/tests/test_trivy_gate.py::test_forgejo_workflow_and_ci_docs_wire_trivy_gate_before_dash_upload PASSED [ 29%]
+scripts/tests/test_ci_workflow.py::test_forgejo_jobs_t0_fanout_and_unique_job_names PASSED [ 32%]
+scripts/tests/test_ci_workflow.py::test_forgejo_enforces_minimal_read_permissions PASSED [ 35%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_job_has_bounded_timeout PASSED [ 38%]
+scripts/tests/test_ci_workflow.py::test_forgejo_concurrency_cancels_superseded_runs PASSED [ 41%]
+scripts/tests/test_ci_workflow.py::test_forgejo_triggers_exclude_pull_request_target PASSED [ 45%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_uses_is_pinned_to_a_full_commit_sha PASSED [ 48%]
+scripts/tests/test_ci_workflow.py::test_forgejo_secrets_are_scoped_to_their_jobs PASSED [ 51%]
+scripts/tests/test_ci_workflow.py::test_forgejo_coverage_gate_and_docker_push_fanin PASSED [ 54%]
+scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_upload_artifact PASSED [ 58%]
+scripts/tests/test_ci_workflow.py::test_forgejo_dash_upload_runs_always_as_last_step PASSED [ 61%]
+scripts/tests/test_ci_workflow.py::test_forgejo_shard_worker_bounds_and_db_isolation PASSED [ 64%]
+scripts/tests/test_ci_workflow.py::test_all_repo_test_files_mapped_to_ci_shards PASSED [ 67%]
+scripts/tests/test_ci_workflow.py::test_negative_orphan_test_file_detected PASSED [ 70%]
+scripts/tests/test_ci_workflow.py::test_github_workflows_absent_and_local_tooling_gitignored PASSED [ 74%]
+scripts/tests/test_ci_workflow.py::test_ci_scripts_declare_shared_lock_and_cov_volumes PASSED [ 77%]
+scripts/tests/test_ci_workflow.py::test_upload_dash_log_flock_serializes_concurrent_uploads PASSED [ 80%]
+scripts/tests/test_ci_workflow.py::test_with_ci_base_flock_serializes_cold_image_build PASSED [ 83%]
+scripts/tests/test_ci_workflow.py::test_combine_and_check_coverage_fail_closed_cases PASSED [ 87%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_prewarms_once_and_fails_closed PASSED [ 90%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_cli_branches_and_hook_install PASSED [ 93%]
+scripts/tests/test_ci_workflow.py::test_pg_harness_identifier_validation_and_prewarm_guards PASSED [ 96%]
+scripts/tests/test_ci_workflow.py::test_ci_doc_has_required_sections PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                           Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------
+scripts/ci/run_trivy_gate.py     324      5    102      6    97%   148->158, 213->exit, 308-309, 430, 432, 694
+--------------------------------------------------------------------------
+TOTAL                            324      5    102      6    97%
+============================== 31 passed in 4.79s ==============================
+
+$ uv run pytest -W error scripts/tests tests/deploy/test_sec_infra_006.py tests/deploy/test_sec_infra_007.py kanban/tests/ci -q
+........................................................................ [ 44%]
+........................................................................ [ 88%]
+...................                                                      [100%]
+163 passed in 7.09s

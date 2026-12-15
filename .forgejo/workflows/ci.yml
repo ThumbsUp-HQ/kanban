@@ -438,6 +438,14 @@ jobs:
           scripts/ci/run_and_log.sh verify-standalone-no-secrets -- \
             docker run --rm --entrypoint /bin/sh "kanban:standalone-${{ github.sha }}" -c 'test ! -e /opt/kanban/deploy/secrets'
 
+      - name: Trivy lockfile and container vulnerability gate (OpenVEX)
+        shell: bash
+        run: |
+          scripts/ci/run_and_log.sh trivy-vuln-gate -- \
+            python3 scripts/ci/run_trivy_gate.py \
+            --runtime-image "kanban:runtime-slim-${GITHUB_SHA}" \
+            --standalone-image "kanban:standalone-${GITHUB_SHA}"
+
       - name: List built images
         shell: bash
         run: scripts/ci/run_and_log.sh image-list -- docker image ls kanban

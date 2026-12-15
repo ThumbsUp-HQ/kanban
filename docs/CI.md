@@ -26,14 +26,23 @@ All 11 verification/build jobs start concurrently at `t = 0` (`no needs:` depend
 | `py-kanban-core` | `t = 0` | `make testdb-up`; remaining `kanban/tests`, `agent/tests`, and `tests/{agent,mcp,workflows}` with `-n 2 --dist=loadscope` writing `.coverage.py-kanban-core`; `make testdb-down` (`if: always()`) |
 | `stride-security-gate` | `t = 0` | `make testdb-up`; `tests/security` + migration lifecycle tests (`-n 2 --dist=loadscope`); `make testdb-down` (`if: always()`) |
 | `perf-budgets` | `t = 0` | `make testdb-up`; `tests/perf` SLA suite + `scripts/perf_budget_gate.py --evaluate-only`; `make testdb-down` (`if: always()`) |
-| `docker-build` | `t = 0` | Warm `kanban-ci-base`, build `kanban:runtime-slim-${{ github.sha }}` and `kanban:standalone-${{ github.sha }}` |
+| `docker-build` | `t = 0` | Warm `kanban-ci-base`, build `kanban:runtime-slim-${{ github.sha }}` and `kanban:standalone-${{ github.sha }}`, verify `SEC-INFRA-006`, and run `scripts/ci/run_trivy_gate.py` (`trivy-vuln-gate`) |
 | `coverage-gate` | Fan-in 1 | `needs: [py-unit-fast, py-db-tests, py-kanban-api, py-kanban-core]`; validates all 4 shards, runs `coverage combine --keep` + `coverage report --fail-under=95`, and cleans `/ci-cov/${GITHUB_SHA}` (`if: always()`) |
 | `docker-push` | Fan-in 2 | `needs` all 11 verification/build jobs + `coverage-gate`; runs only for `push` to `refs/heads/main`; pushes `<DOCKERHUB_USERNAME>/thumbs-up-kanban:latest` and runs `sync_dockerhub_readme.py` |
 
 ### Shared Docker Volumes (`with_ci_base.sh` and `upload_dash_log.sh`)
 
 - **`kanban-ci-cov:/ci-cov`**: Mounted by `scripts/ci/with_ci_base.sh` so the 4 Python coverage shards write `/ci-cov/${GITHUB_SHA}/.coverage.${CI_JOB_NAME}` and `coverage-gate` combines and cleans them up.
-- **`kanban-ci-locks:/locks`**: Used with `flock` to serialize cold `kanban-ci-base` Docker image builds in `scripts/ci/with_ci_base.sh` and read-append-POST log updates in `scripts/ci/upload_dash_log.sh`.
+- **`kanban-ci-locks:/locks`**: Used with `flock` to serialize cold `kanban-ci-base` Docker image builds in `scripts/ci/with_ci_base.sh`, Trivy DB refreshes (`/locks/trivy-db.lock`) in `scripts/ci/run_trivy_gate.py`, and read-append-POST log updates in `scripts/ci/upload_dash_log.sh`.
+
+### Trivy & OpenVEX Vulnerability Gate (`scripts/ci/run_trivy_gate.py`)
+
+`docker-build` executes `scripts/ci/run_trivy_gate.py` (`trivy-vuln-gate`) immediately after `SEC-INFRA-006` zero-secrets checks and before `Upload logs to Dash`:
+
+- **Pinned Scanner:** Runs SHA256-pinned `ghcr.io/aquasecurity/trivy@sha256:...` (`Apache-2.0`) with `--scanners vuln --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 --vex /workspace/security/openvex.json`.
+- **Targets:** Scans `uv.lock` and `pnpm-lock.yaml` via Trivy `fs` mode (never `--scanners secret` over `tests/` fixtures), followed by `kanban:runtime-slim-${GITHUB_SHA}` and `kanban:standalone-${GITHUB_SHA}` via `image` mode.
+- **OpenVEX v0.2.0 Baseline (`security/openvex.json`):** Strictly validated before every scan and via `--validate-openvex`. Every `not_affected` statement must declare a valid OpenVEX `justification` enum, non-empty `impact_statement`, and explicit timezone-aware `timestamp`.
+- **PR-Isolated Cache:** When `CI_RUNNER_SANDBOX_MODE=trusted-push` (`inferrence1`), mounts `kanban-ci-trivy-cache:/root/.cache/trivy` and serializes DB refresh under `flock` on `/locks/trivy-db.lock`. When `CI_RUNNER_SANDBOX_MODE=ephemeral-pr` (`pull_request`) or unset locally, isolates the Trivy cache inside a temporary workspace directory so untrusted PRs never touch `kanban-ci-trivy-cache` or `/locks`.
 
 ## Pre-Push Local Gate
 
@@ -80,8 +89,10 @@ A red `main` is an emergency: halt all other work and fix it before anything els
 ## Local validation
 
 ```bash
-uv run pytest scripts/tests/test_ci_workflow.py scripts/tests/test_run_and_log.py \
-  scripts/tests/test_upload_dash_log.py kanban/tests/ci/test_github_workflows.py -q
+uv run python -m scripts.ci.run_trivy_gate --validate-openvex
+uv run pytest scripts/tests/test_ci_workflow.py scripts/tests/test_trivy_gate.py \
+  scripts/tests/test_run_and_log.py scripts/tests/test_upload_dash_log.py \
+  kanban/tests/ci/test_github_workflows.py -q
 docker run --rm -v "$PWD:/repo" -w /repo \
   rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 \
   -config-file .github/actionlint.yaml -no-color .forgejo/workflows/ci.yml

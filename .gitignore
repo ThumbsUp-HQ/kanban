@@ -39,7 +39,8 @@ kanban/web/test-results/
 thumbs-up-kanban.wiki/
 
 # Temporary local security-assessment evidence (contains vulnerability details)
-/security/
+/security/*
+!/security/openvex.json
 
 # Local backup artifacts and attachments
 .backup_schedule.json
