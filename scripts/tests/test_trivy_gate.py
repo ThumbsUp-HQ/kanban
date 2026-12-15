@@ -20,6 +20,7 @@ from scripts.ci.run_trivy_gate import (
     TRIVY_IMAGE,
     TRIVY_LOCK_VOLUME,
     OpenVexValidationError,
+    SubprocessRunner,
     TrivyGateConfig,
     TrivyGateError,
     main,
@@ -612,3 +613,76 @@ def test_forgejo_workflow_and_ci_docs_wire_trivy_gate_before_dash_upload() -> No
         assert token in doc_text, token
     assert "\u2014" not in doc_text
     assert "\u2013" not in doc_text
+
+
+def test_run_trivy_gate_volumes_from_in_dind_ci(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Positive: DinD CI containers share workspace via --volumes-from and --cache-dir for PRs."""
+    ws = _make_workspace(tmp_path)
+    lock_dir = tmp_path / "locks"
+    monkeypatch.setattr("scripts.ci.run_trivy_gate.socket.gethostname", lambda: "runner-ctr-1")
+
+    fake_dockerenv = tmp_path / ".dockerenv"
+    fake_dockerenv.write_text("", encoding="utf-8")
+    monkeypatch.setattr("scripts.ci.run_trivy_gate.DOCKERENV_PATH", fake_dockerenv)
+
+    def _record_into(sink: list[list[str]]) -> SubprocessRunner:
+        def _run(
+            cmd: Sequence[str],
+            *,
+            cwd: Path,
+            env: Mapping[str, str],
+            check: bool = False,
+        ) -> subprocess.CompletedProcess[str]:
+            _ = (cwd, env, check)
+            sink.append(list(cmd))
+            return subprocess.CompletedProcess(list(cmd), 0, "", "")
+
+        return _run
+
+    trusted_cmds: list[list[str]] = []
+    rc_trusted = run_trivy_gate(
+        TrivyGateConfig(
+            repo_root=ws,
+            openvex_path=ws / "security" / "openvex.json",
+            trivy_image=TRIVY_IMAGE,
+            sandbox_mode="trusted-push",
+            lockfiles=("uv.lock",),
+            images=("kanban:runtime-slim-abc",),
+            lock_dir=lock_dir,
+        ),
+        env={"CI": "true", "CI_RUNNER_SANDBOX_MODE": "trusted-push", "GITHUB_EVENT_NAME": "push"},
+        runner=_record_into(trusted_cmds),
+    )
+    assert rc_trusted == 0
+    assert len(trusted_cmds) == 3
+    fs_cmd = trusted_cmds[1]
+    assert "--volumes-from" in fs_cmd
+    assert "runner-ctr-1" in fs_cmd
+    assert str(ws.resolve()) in fs_cmd
+    assert f"{ws.resolve()}/security/openvex.json" in fs_cmd
+    assert fs_cmd[-1] == f"{ws.resolve()}/uv.lock"
+    assert f"{TRIVY_CACHE_VOLUME}:/root/.cache/trivy" in fs_cmd
+
+    ephemeral_cmds: list[list[str]] = []
+    rc_ephemeral = run_trivy_gate(
+        TrivyGateConfig(
+            repo_root=ws,
+            openvex_path=ws / "security" / "openvex.json",
+            trivy_image=TRIVY_IMAGE,
+            sandbox_mode="ephemeral-pr",
+            lockfiles=("uv.lock",),
+            images=(),
+            use_volumes_from=True,
+        ),
+        env={"CI": "true"},
+        runner=_record_into(ephemeral_cmds),
+    )
+    assert rc_ephemeral == 0
+    assert len(ephemeral_cmds) == 1
+    eph_cmd = ephemeral_cmds[0]
+    assert "--volumes-from" in eph_cmd
+    assert "--cache-dir" in eph_cmd
+    assert not any(arg.endswith(":/root/.cache/trivy") for arg in eph_cmd)

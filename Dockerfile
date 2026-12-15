@@ -45,6 +45,7 @@ WORKDIR /opt/kanban
 # Base image digest is cryptographically pinned; allowing Debian security updates to flow
 # hadolint ignore=DL3008
 RUN apt-get update && \
+    apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends \
         tini \
         libpq5 \
@@ -127,6 +128,7 @@ USER root
 # Base image digest is cryptographically pinned; allowing Debian security updates to flow
 # hadolint ignore=DL3008
 RUN apt-get update && \
+    apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends \
         curl \
         gnupg && \
@@ -138,6 +140,7 @@ RUN apt-get update && \
     rm -f /tmp/pgdg-keys.txt && \
     echo "deb [signed-by=/etc/apt/trusted.gpg.d/apt.postgresql.org.gpg] http://apt.postgresql.org/pub/repos/apt/ bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list && \
     apt-get update && \
+    apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends \
         postgresql-16 \
         postgresql-16-pgvector \

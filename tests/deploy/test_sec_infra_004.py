@@ -86,7 +86,7 @@ def test_sec_infra_004_shared_snippet_and_authorized_routes_preserved() -> None:
 
     public_site, mtls_site = content.split("{$KB_DOMAIN:localhost}:8444 {", maxsplit=1)
     public_rp_blocks = _extract_brace_blocks(public_site, r"reverse_proxy\s+\S+\s*\{")
-    assert len(public_rp_blocks) == 8
+    assert len(public_rp_blocks) == 9
     for block in public_rp_blocks:
         assert re.search(r"^\s*import\s+strip_internal_headers\s*$", block, re.MULTILINE), (
             f"Public reverse_proxy missing active `import strip_internal_headers`: {block}"
@@ -228,7 +228,7 @@ def test_sec_infra_004_every_reverse_proxy_audited_and_streaming_preserved() -> 
     """Every active reverse_proxy block in Caddyfile strips headers and keeps streaming flush."""
     content = _strip_caddy_comments(CADDYFILE_PATH.read_text(encoding="utf-8"))
     all_rp_blocks = _extract_brace_blocks(content, r"reverse_proxy\s+\S+\s*\{")
-    assert len(all_rp_blocks) == 9
+    assert len(all_rp_blocks) == 10
 
     for block in all_rp_blocks:
         has_snippet = bool(

@@ -10,10 +10,12 @@ import fcntl
 import json
 import os
 import re
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Protocol, cast
@@ -33,6 +35,7 @@ TRIVY_CACHE_VOLUME: Final[str] = "kanban-ci-trivy-cache"
 TRIVY_LOCK_VOLUME: Final[str] = "kanban-ci-locks"
 TRIVY_LOCK_DIR: Final[Path] = Path("/locks")
 TRIVY_LOCK_FILENAME: Final[str] = "trivy-db.lock"
+DOCKERENV_PATH: Path = Path("/.dockerenv")
 DEFAULT_LOCK_TIMEOUT_SECONDS: Final[int] = 600
 
 OPENVEX_CONTEXT: Final[str] = "https://openvex.dev/ns/v0.2.0"
@@ -100,6 +103,7 @@ class TrivyGateConfig:
     images: tuple[str, ...]
     lock_dir: Path | None = None
     lock_timeout_seconds: int = DEFAULT_LOCK_TIMEOUT_SECONDS
+    use_volumes_from: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +115,9 @@ class TrivyScanContext:
     cache_source: str
     openvex_container_path: str = CONTAINER_OPENVEX_PATH
     skip_db_update: bool = False
+    use_volumes_from: bool = False
+    container_workspace_dir: str = CONTAINER_WORKSPACE_DIR
+    ephemeral_cache: bool = False
 
 
 def _default_runner(
@@ -325,14 +332,25 @@ def resolve_sandbox_mode(env: Mapping[str, str]) -> str:
     raise TrivyGateError(msg)
 
 
-def _container_openvex_flag(repo_root: Path, openvex_path: Path) -> str:
+def _should_use_volumes_from(env: Mapping[str, str], *, override: bool | None = None) -> bool:
+    if override is not None:
+        return override
+    return DOCKERENV_PATH.is_file() and env.get("CI", "").strip() == "true"
+
+
+def _container_openvex_flag(
+    repo_root: Path,
+    openvex_path: Path,
+    *,
+    workspace_dir: str = CONTAINER_WORKSPACE_DIR,
+) -> str:
     resolved_root = repo_root.resolve()
     resolved_vex = openvex_path.resolve()
     if not resolved_vex.is_relative_to(resolved_root):
         msg = f"OpenVEX path {openvex_path} must live inside repo_root {repo_root}."
         raise TrivyGateError(msg)
     rel_vex = resolved_vex.relative_to(resolved_root).as_posix()
-    return f"{CONTAINER_WORKSPACE_DIR}/{rel_vex}"
+    return f"{workspace_dir}/{rel_vex}"
 
 
 def build_trivy_db_refresh_cmd(
@@ -369,12 +387,14 @@ def _build_trivy_scan_cmd(
     ]
     for volume in extra_volumes:
         cmd.extend(["-v", volume])
+    if ctx.use_volumes_from:
+        cmd.extend(["--volumes-from", socket.gethostname(), "-w", ctx.container_workspace_dir])
+    else:
+        cmd.extend(["-v", f"{ctx.repo_root.resolve()}:{CONTAINER_WORKSPACE_DIR}:ro"])
+    if not (ctx.use_volumes_from and ctx.ephemeral_cache):
+        cmd.extend(["-v", f"{ctx.cache_source}:{CONTAINER_TRIVY_CACHE_DIR}"])
     cmd.extend(
         [
-            "-v",
-            f"{ctx.repo_root.resolve()}:{CONTAINER_WORKSPACE_DIR}:ro",
-            "-v",
-            f"{ctx.cache_source}:{CONTAINER_TRIVY_CACHE_DIR}",
             ctx.trivy_image,
             subcommand,
             "--scanners",
@@ -388,6 +408,8 @@ def _build_trivy_scan_cmd(
             ctx.openvex_container_path,
         ]
     )
+    if ctx.use_volumes_from and ctx.ephemeral_cache:
+        cmd.extend(["--cache-dir", ctx.cache_source])
     if ctx.skip_db_update:
         cmd.append("--skip-db-update")
     cmd.append(target)
@@ -398,7 +420,7 @@ def build_trivy_fs_cmd(*, lockfile_rel: str, ctx: TrivyScanContext) -> list[str]
     """Build the Docker command to scan a single lockfile with Trivy fs mode."""
     return _build_trivy_scan_cmd(
         "fs",
-        f"{CONTAINER_WORKSPACE_DIR}/{lockfile_rel}",
+        f"{ctx.container_workspace_dir}/{lockfile_rel}",
         ctx=ctx,
     )
 
@@ -487,10 +509,11 @@ def _ephemeral_workspace_cache(repo_root: Path) -> Iterator[str]:
     """Create and clean up an isolated PR Trivy cache directory inside the workspace."""
     ephemeral_parent = repo_root.resolve() / ".ci-tmp"
     ephemeral_parent.mkdir(parents=True, exist_ok=True)
+    tmp_cache = tempfile.mkdtemp(prefix="trivy-cache-", dir=ephemeral_parent)
     try:
-        with tempfile.TemporaryDirectory(prefix="trivy-cache-", dir=ephemeral_parent) as tmp_cache:
-            yield tmp_cache
+        yield tmp_cache
     finally:
+        shutil.rmtree(tmp_cache, ignore_errors=True)
         with contextlib.suppress(OSError):
             ephemeral_parent.rmdir()
 
@@ -504,8 +527,14 @@ def run_trivy_gate(
     """Validate OpenVEX and execute lockfile + container Trivy vulnerability scans."""
     validate_openvex_file(config.openvex_path)
     trivy_image = validate_pinned_trivy_image(config.trivy_image)
-    openvex_flag = _container_openvex_flag(config.repo_root, config.openvex_path)
     active_env = dict(os.environ if env is None else env)
+    use_volumes_from = _should_use_volumes_from(active_env, override=config.use_volumes_from)
+    ws_dir = str(config.repo_root.resolve()) if use_volumes_from else CONTAINER_WORKSPACE_DIR
+    openvex_flag = _container_openvex_flag(
+        config.repo_root,
+        config.openvex_path,
+        workspace_dir=ws_dir,
+    )
     active_runner = _default_runner if runner is None else runner
 
     for lockfile_rel in config.lockfiles:
@@ -536,6 +565,9 @@ def run_trivy_gate(
                 cache_source=TRIVY_CACHE_VOLUME,
                 openvex_container_path=openvex_flag,
                 skip_db_update=True,
+                use_volumes_from=use_volumes_from,
+                container_workspace_dir=ws_dir,
+                ephemeral_cache=False,
             ),
             env=active_env,
             runner=active_runner,
@@ -550,6 +582,9 @@ def run_trivy_gate(
                 cache_source=ephemeral_cache,
                 openvex_container_path=openvex_flag,
                 skip_db_update=False,
+                use_volumes_from=use_volumes_from,
+                container_workspace_dir=ws_dir,
+                ephemeral_cache=True,
             ),
             env=active_env,
             runner=active_runner,
@@ -564,24 +599,15 @@ def _execute_scans(
     runner: SubprocessRunner,
 ) -> int:
     for idx, lockfile_rel in enumerate(config.lockfiles):
-        step_ctx = TrivyScanContext(
-            repo_root=scan_ctx.repo_root,
-            trivy_image=scan_ctx.trivy_image,
-            cache_source=scan_ctx.cache_source,
-            openvex_container_path=scan_ctx.openvex_container_path,
-            skip_db_update=scan_ctx.skip_db_update or idx > 0,
-        )
+        step_ctx = replace(scan_ctx, skip_db_update=scan_ctx.skip_db_update or idx > 0)
         cmd = build_trivy_fs_cmd(lockfile_rel=lockfile_rel, ctx=step_ctx)
         proc = runner(cmd, cwd=config.repo_root, env=env)
         if proc.returncode != 0:
             return int(proc.returncode)
 
     for idx, target_image in enumerate(config.images):
-        step_ctx = TrivyScanContext(
-            repo_root=scan_ctx.repo_root,
-            trivy_image=scan_ctx.trivy_image,
-            cache_source=scan_ctx.cache_source,
-            openvex_container_path=scan_ctx.openvex_container_path,
+        step_ctx = replace(
+            scan_ctx,
             skip_db_update=scan_ctx.skip_db_update or bool(config.lockfiles) or idx > 0,
         )
         cmd = build_trivy_image_cmd(target_image=target_image, ctx=step_ctx)
