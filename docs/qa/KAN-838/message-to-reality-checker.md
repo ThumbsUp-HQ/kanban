@@ -6,10 +6,10 @@ Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn
 | :--- | :--- | :--- |
 | `cosign.pub` | `L1-L4` | Committed ECDSA-P256 public verification key (`-----BEGIN PUBLIC KEY-----`, zero private key material) |
 | `scripts/ci/sign_with_cosign.py` | `L1-L508` | Stdlib Cosign wrapper: PEM/SPKI validation, digest-only guard, SHA256-pinned `cosign:v2.4.1`, Rekor upload, 120s timeout, secret scrubbing |
-| `.forgejo/workflows/ci.yml` | `L523-L545` | `docker-push` `id: build_push` + `Sign pushed container digest with Cosign` step (`env:`-only secrets) |
+| `.forgejo/workflows/ci.yml` | `L549-L570` | `docker-push` `id: build_push` + `Sign pushed container digest with Cosign` step (`env:`-only secrets) |
 | `.forgejo/workflows/release.yml` | `L1-L205` | Tag-triggered (`v*`) release workflow signing all 4 container target digests and `SHA256SUMS.txt` (`SHA256SUMS.txt.sigstore.json`) with `--require-key` |
-| `docs/CI.md` | `L30-L119` | Documents `cosign.pub`, `sign_with_cosign.py`, `release.yml`, secret scoping, and `cosign verify` / `cosign verify-blob` usage |
-| `scripts/tests/test_ci_workflow.py` | `L101-L392` | Enforces `COSIGN_PRIVATE_KEY` / `COSIGN_PASSWORD` scoping on `docker-push` and `release.yml` (forbidden on PRs and in `run:` bodies) |
+| `docs/CI.md` | `L31-L75, L121-L141` | Documents `cosign.pub`, `sign_with_cosign.py`, `release.yml`, secret scoping, and `cosign verify` / `cosign verify-blob` usage |
+| `scripts/tests/test_ci_workflow.py` | `L102-L400` | Enforces `COSIGN_PRIVATE_KEY` / `COSIGN_PASSWORD` scoping on `docker-push` and `release.yml` (forbidden on PRs and in `run:` bodies) |
 | `scripts/tests/test_cosign_signing.py` | `L1-L440` | Unit, security, and boundary suite (`99%` coverage on `scripts/ci/sign_with_cosign.py`) |
 
 ---

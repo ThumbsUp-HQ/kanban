@@ -9,4 +9,4 @@ d2613989c47642124fc0e4e0e2f6842898ad146e49bea95d7caa97bc2a3e75c9  docs/qa/KAN-84
 603bb0d14afcfc90b5288290dcd10e68087a49906f91801000a013251c89279d  docs/qa/KAN-841/contract-sample.txt
 27827b3fbcf0152bad8f8a72777e33f3c9bddf6ba574321eb7e6833ed76cdc18  docs/qa/KAN-841/api-specialist-review.md
 5014c5d5fff83e2202b88ed661bf6437f1c7421808d3d73f917886edcd4d2f8b  docs/qa/KAN-841/ui-specialist-review.md
-54a5d1e1501db2320a9fd85fc3758fbfeeed84ddc9fee9211bb2291fc55115f4  docs/qa/KAN-841/message-to-reality-checker.md
+3c673d0bdea653cb50b2e174a8e28fdeed41f5bc4f882e97d85321096a9a1747  docs/qa/KAN-841/message-to-reality-checker.md

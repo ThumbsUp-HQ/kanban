@@ -1,3 +1,17 @@
+## Turn-1 Primary Source Files
+
+Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn 1:
+
+| File | Exact HEAD Line Range | Role |
+| :--- | :--- | :--- |
+| `kanban/settings.py` | `L109-L124, L293-L342` | `security_contact` & `security_expires` fields, `AliasChoices`, CRLF/control/surrogate/scheme/UTC validators |
+| `kanban/ops/security_txt.py` | `L1-L158` | RFC 9116 renderer (`render_security_txt`), defense-in-depth guards, `mount_security_txt_route` (`GET`/`HEAD`, `include_in_schema=False`) |
+| `kanban/app.py` | `L735-L739` | Mounts `mount_security_txt_route(app)` before `PrecompressedSPAStaticApp` |
+| `deploy/caddy/Caddyfile` | `L61-L65` | Explicit `handle /.well-known/security.txt` proxy to `kanban-api:8000` with `strip_internal_headers` |
+| `kanban/tests/util/test_security_txt.py` | `L1-L333` | Positive, CRLF/scheme negative, Host-poisoning negative, RFC 3339 boundary, OpenAPI non-drift, SPA & Caddyfile tests |
+
+---
+
 # KAN-841 Forensic QA Dossier: Hardened RFC 9116 `/.well-known/security.txt` Endpoint
 
 ## Overview
@@ -5,16 +19,6 @@
 - **Branch:** `feat/kan-841`
 - **Dependencies:** `KAN-833` (root `SECURITY.md` disclosure policy target)
 - **Visual Screenshots:** `N/A - Non-UI Plain-Text RFC 9116 Metadata Endpoint Ticket` (`api-specialist-review.md` and `ui-specialist-review.md` included)
-
-## Turn-1 Primary Source Files
-
-| Artifact / File | Role | Exact Line Ranges (in `git-diff.patch`) |
-| :--- | :--- | :--- |
-| `kanban/settings.py` | `security_contact` & `security_expires` fields, `AliasChoices`, CRLF/control/surrogate/scheme/UTC validators | `docs/qa/KAN-841/git-diff.patch:L198-L317` |
-| `kanban/ops/security_txt.py` | RFC 9116 renderer (`render_security_txt`), defense-in-depth guards, `mount_security_txt_route` (`GET`/`HEAD`, `include_in_schema=False`) | `docs/qa/KAN-841/git-diff.patch:L34-L197` |
-| `kanban/app.py` | Mounts `mount_security_txt_route(app)` before `PrecompressedSPAStaticApp` | `docs/qa/KAN-841/git-diff.patch:L18-L33` |
-| `deploy/caddy/Caddyfile` | Explicit `handle /.well-known/security.txt` proxy to `kanban-api:8000` with `strip_internal_headers` | `docs/qa/KAN-841/git-diff.patch:L1-L17` |
-| `kanban/tests/util/test_security_txt.py` | Positive, CRLF/scheme negative, Host-poisoning negative, RFC 3339 boundary, OpenAPI non-drift, SPA & Caddyfile tests | `docs/qa/KAN-841/git-diff.patch:L318-L656` |
 
 ## Definition of Done Traceability
 

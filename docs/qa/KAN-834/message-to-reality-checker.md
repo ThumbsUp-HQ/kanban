@@ -7,10 +7,10 @@ Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn
 | `sonar-project.properties` | `L1-L22` | Primary Source (SonarQube Cloud config) |
 | `kanban/web/vitest.config.ts` | `L17-L22` | Primary Source (Vitest LCOV reporter) |
 | `scripts/ci/run_sonar_scan.py` | `L1-L471` | Primary Source (Hardened Sonar scanner CLI) |
-| `.forgejo/workflows/ci.yml` | `L160-L171, L454-L510` | Primary Source (Forgejo CI export & Sonar gate) |
-| `docs/CI.md` | `L22-L46, L86-L96` | Documentation |
+| `.forgejo/workflows/ci.yml` | `L160-L170, L462-L521` | Primary Source (Forgejo CI export & Sonar gate) |
+| `docs/CI.md` | `L23-L36, L47-L51, L121-L127` | Documentation |
 | `scripts/tests/test_sonar_scan.py` | `L1-L494` | Test |
-| `scripts/tests/test_ci_workflow.py` | `L101-L102, L280-L318, L362-L368, L910-L929` | Test |
+| `scripts/tests/test_ci_workflow.py` | `L102-L109, L289-L355, L432-L436, L972-L998` | Test |
 
 ---
 # Verification Packet - KAN-834 (KB-TRUST-SONAR-CERT-02)

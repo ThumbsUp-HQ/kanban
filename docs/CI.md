@@ -118,23 +118,13 @@ A red `main` is an emergency: halt all other work and fix it before anything els
 ## Local validation
 
 ```bash
-<<<<<<< HEAD
-<<<<<<< HEAD
 uv run pytest scripts/tests/test_ci_workflow.py scripts/tests/test_sonar_scan.py \
+  scripts/tests/test_cosign_signing.py scripts/tests/test_trivy_gate.py \
   scripts/tests/test_run_and_log.py scripts/tests/test_upload_dash_log.py \
   kanban/tests/ci/test_github_workflows.py -q
 uv run python -m scripts.ci.run_sonar_scan --validate-config
-=======
-uv run pytest scripts/tests/test_ci_workflow.py scripts/tests/test_cosign_signing.py \
-  scripts/tests/test_run_and_log.py scripts/tests/test_upload_dash_log.py \
-  kanban/tests/ci/test_github_workflows.py -q
->>>>>>> feat/kan-838
-=======
+uv run python -m scripts.ci.sign_with_cosign --verify-pub-only
 uv run python -m scripts.ci.run_trivy_gate --validate-openvex
-uv run pytest scripts/tests/test_ci_workflow.py scripts/tests/test_trivy_gate.py \
-  scripts/tests/test_run_and_log.py scripts/tests/test_upload_dash_log.py \
-  kanban/tests/ci/test_github_workflows.py -q
->>>>>>> feat/kan-839
 docker run --rm -v "$PWD:/repo" -w /repo \
   rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 \
   -config-file .github/actionlint.yaml -no-color .forgejo/workflows/ci.yml .forgejo/workflows/release.yml
