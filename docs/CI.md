@@ -46,7 +46,7 @@ All 11 verification/build jobs start concurrently at `t = 0` (`no needs:` depend
 
 ### SonarQube Cloud Certification (`KAN-834`)
 
-- **Configuration (`sonar-project.properties`):** Targets `ThumbsUp-HQ_kanban` under `thumbsup-hq` on `https://sonarcloud.io` with unified Python Cobertura (`coverage.xml`) and frontend LCOV (`kanban/web/coverage/lcov.info`) coverage reports.
+- **Configuration (`sonar-project.properties`):** Targets `ThumbsUp-HQ_kanban` under `adamoutler` on `https://sonarcloud.io` with unified Python Cobertura (`coverage.xml`) and frontend LCOV (`kanban/web/coverage/lcov.info`) coverage reports.
 - **Hardened Scanner (`scripts/ci/run_sonar_scan.py`):** Runs a SHA256-pinned `sonarsource/sonar-scanner-cli@sha256:...` container on `push` to `refs/heads/main` or `refs/tags/v*` in `coverage-gate`. Reads `SONAR_TOKEN` strictly via `-e SONAR_TOKEN` environment inheritance (never CLI `argv`), redacts all captured logs, and skips cleanly with exit `0` when `SONAR_TOKEN` is unset.
 
 ## Sigstore Cosign Artifact Signing (`cosign.pub`)

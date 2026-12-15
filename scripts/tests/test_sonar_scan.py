@@ -65,7 +65,7 @@ def test_validate_config_parses_repo_properties_and_verifies_paths(
 
     props = run_sonar_scan.validate_sonar_config(REPO_ROOT)
     assert props["sonar.projectKey"] == "ThumbsUp-HQ_kanban"
-    assert props["sonar.organization"] == "thumbsup-hq"
+    assert props["sonar.organization"] == "adamoutler"
     assert props["sonar.projectName"] == "thumbs-up-kanban"
     assert props["sonar.sourceEncoding"] == "UTF-8"
     assert props["sonar.python.coverage.reportPaths"] == "coverage.xml"
