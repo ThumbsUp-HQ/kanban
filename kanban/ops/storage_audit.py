@@ -247,7 +247,7 @@ def audit_storage_persistence(
                     contract_id=contract_id,
                     name=contract.name,
                     resolved_path=norm_str,
-                    mount_point=mp or "/tmp",  # noqa: S108
+                    mount_point=mp or "<ephemeral-tmp>",
                     fstype=fstype or "tmpfs",
                     reason="ephemeral /tmp path",
                 )

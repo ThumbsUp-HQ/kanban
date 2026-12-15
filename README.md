@@ -13,16 +13,16 @@
 <br/>
 [![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
 [![Dash CI: 12-Job Verified Logs](https://img.shields.io/badge/Dash%20CI-12--Job%20Verified%20Logs-16a34a?style=flat-square&labelColor=111827)](https://dash.hackedyour.info)
-[![Combined Coverage (>=95% Gate)](https://img.shields.io/sonar/coverage/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Coverage%20%28%3E%3D95%25%20Gate%29&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
+[![Combined Coverage (>=95% Gate)](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=coverage)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
 [![STRIDE & FORCE RLS Security Gate](https://img.shields.io/badge/Security%20Gate-STRIDE%20%26%20FORCE%20RLS-15803d?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
 [![<20ms RLS SLA Perf Budgets](https://img.shields.io/badge/Perf%20Budgets-%3C20ms%20RLS%20SLA-0f766e?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
 <br/>
-[![Sonar Quality Gate](https://img.shields.io/sonar/quality_gate/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Sonar%20Quality%20Gate&labelColor=111827)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban)
-[![Security Rating](https://img.shields.io/sonar/security_rating/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Security%20Rating&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=security_rating)
-[![Reliability Rating](https://img.shields.io/sonar/reliability_rating/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Reliability%20Rating&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=reliability_rating)
-[![Maintainability Rating](https://img.shields.io/sonar/sqale_rating/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Maintainability&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=sqale_rating)
-[![Vulnerabilities](https://img.shields.io/sonar/vulnerabilities/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Vulnerabilities&labelColor=111827)](https://sonarcloud.io/project/issues?id=ThumbsUp-HQ_kanban&types=VULNERABILITY&resolved=false)
-[![Duplicated Lines %](https://img.shields.io/sonar/duplicated_lines_density/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Duplicated%20Lines&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=duplicated_lines_density)
+[![Sonar Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban)
+[![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=security_rating)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=security_rating)
+[![Reliability Rating](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=reliability_rating)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=reliability_rating)
+[![Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=sqale_rating)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=sqale_rating)
+[![Vulnerabilities](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=vulnerabilities)](https://sonarcloud.io/project/issues?id=ThumbsUp-HQ_kanban&types=VULNERABILITY&resolved=false)
+[![Duplicated Lines %](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=duplicated_lines_density)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=duplicated_lines_density)
 <br/>
 [![CycloneDX 1.5 SBOM & SHA-256 Checksums](https://img.shields.io/badge/SBOM-CycloneDX%201.5%20%2B%20SHA--256-1d4ed8?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/releases)
 [![Container SEC-INFRA-006 Zero-Secrets Verified](https://img.shields.io/badge/SEC--INFRA--006-Zero--Secrets%20Verified-16a34a?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)

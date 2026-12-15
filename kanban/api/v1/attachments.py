@@ -8,7 +8,7 @@ import os
 import re
 import uuid
 from dataclasses import replace
-from typing import Annotated
+from typing import Annotated, Final
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import select
@@ -337,6 +337,74 @@ async def _verify_upload_permissions(
         )
 
 
+_SAFE_ATTACHMENT_MEDIA_TYPES: Final[dict[str, str]] = {
+    "image/png": "image/png",
+    "image/jpeg": "image/jpeg",
+    "image/webp": "image/webp",
+    "image/avif": "image/avif",
+    "image/gif": "image/gif",
+    "image/svg+xml": "image/svg+xml",
+    "application/pdf": "application/pdf",
+}
+
+
+def _build_raster_attachment_response(
+    content: bytes,
+    safe_media_type: str,
+    headers: dict[str, str],
+) -> Response:
+    if safe_media_type == "image/png":
+        return Response(content=content, media_type="image/png", headers=headers)
+    if safe_media_type == "image/jpeg":
+        return Response(content=content, media_type="image/jpeg", headers=headers)
+    if safe_media_type == "image/webp":
+        return Response(content=content, media_type="image/webp", headers=headers)
+    if safe_media_type == "image/avif":
+        return Response(content=content, media_type="image/avif", headers=headers)
+    return Response(content=content, media_type="image/gif", headers=headers)
+
+
+def _build_attachment_response(
+    *,
+    content: bytes,
+    raw_content_type: str | None,
+    original_filename: str,
+    request: Request,
+    headers: dict[str, str],
+) -> Response:
+    safe_media_type = _SAFE_ATTACHMENT_MEDIA_TYPES.get(
+        raw_content_type or "", "application/octet-stream"
+    )
+    safe_filename = sanitize_content_disposition_filename(original_filename, safe_media_type)
+    is_download_requested = request.query_params.get("download") == "1"
+
+    if safe_media_type == "image/svg+xml":
+        headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+        headers["Vary"] = "Sec-Fetch-Dest"
+        sec_dest = (request.headers.get("sec-fetch-dest") or "").strip().lower()
+        disposition = (
+            f'inline; filename="{safe_filename}"'
+            if sec_dest == "image" and not is_download_requested
+            else f'attachment; filename="{safe_filename}"'
+        )
+    elif safe_media_type == "application/pdf":
+        headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+        disposition = f'attachment; filename="{safe_filename}"'
+    elif safe_media_type == "application/octet-stream" or is_download_requested:
+        disposition = f'attachment; filename="{safe_filename}"'
+    else:
+        disposition = f'inline; filename="{safe_filename}"'
+    headers["Content-Disposition"] = disposition
+
+    if safe_media_type in ("image/png", "image/jpeg", "image/webp", "image/avif", "image/gif"):
+        return _build_raster_attachment_response(content, safe_media_type, headers)
+    if safe_media_type == "image/svg+xml":
+        return Response(content=content, media_type="image/svg+xml", headers=headers)
+    if safe_media_type == "application/pdf":
+        return Response(content=content, media_type="application/pdf", headers=headers)
+    return Response(content=content, media_type="application/octet-stream", headers=headers)
+
+
 @router.post(
     "/projects/{project_ref}/attachments",
     status_code=201,
@@ -457,32 +525,11 @@ async def get_attachment_direct(
         "Cache-Control": "private, max-age=300",
     }
 
-    safe_filename = sanitize_content_disposition_filename(
-        attachment.original_filename,
-        attachment.content_type,
-    )
-
-    is_download_requested = request.query_params.get("download") == "1"
-
-    if attachment.content_type == "image/svg+xml":
-        headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
-        headers["Vary"] = "Sec-Fetch-Dest"
-        sec_dest = (request.headers.get("sec-fetch-dest") or "").strip().lower()
-        if sec_dest == "image" and not is_download_requested:
-            headers["Content-Disposition"] = f'inline; filename="{safe_filename}"'
-        else:
-            headers["Content-Disposition"] = f'attachment; filename="{safe_filename}"'
-    elif attachment.content_type == "application/pdf":
-        headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
-        headers["Content-Disposition"] = f'attachment; filename="{safe_filename}"'
-    elif is_download_requested:
-        headers["Content-Disposition"] = f'attachment; filename="{safe_filename}"'
-    else:
-        headers["Content-Disposition"] = f'inline; filename="{safe_filename}"'
-
-    return Response(
+    return _build_attachment_response(
         content=blob_bytes,
-        media_type=attachment.content_type,
+        raw_content_type=attachment.content_type,
+        original_filename=attachment.original_filename,
+        request=request,
         headers=headers,
     )
 
@@ -542,32 +589,10 @@ async def get_attachment_content(  # noqa: PLR0913, PLR0917
         "Cache-Control": "private, max-age=300",
     }
 
-    safe_filename = sanitize_content_disposition_filename(
-        attachment.original_filename,
-        attachment.content_type,
-    )
-
-    # 5. .svg Direct-URL Navigation Shield
-    is_download_requested = request.query_params.get("download") == "1"
-
-    if attachment.content_type == "image/svg+xml":
-        headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
-        headers["Vary"] = "Sec-Fetch-Dest"
-        sec_dest = (request.headers.get("sec-fetch-dest") or "").strip().lower()
-        if sec_dest == "image" and not is_download_requested:
-            headers["Content-Disposition"] = f'inline; filename="{safe_filename}"'
-        else:
-            headers["Content-Disposition"] = f'attachment; filename="{safe_filename}"'
-    elif attachment.content_type == "application/pdf":
-        headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
-        headers["Content-Disposition"] = f'attachment; filename="{safe_filename}"'
-    elif is_download_requested:
-        headers["Content-Disposition"] = f'attachment; filename="{safe_filename}"'
-    else:
-        headers["Content-Disposition"] = f'inline; filename="{safe_filename}"'
-
-    return Response(
+    return _build_attachment_response(
         content=blob_bytes,
-        media_type=attachment.content_type,
+        raw_content_type=attachment.content_type,
+        original_filename=attachment.original_filename,
+        request=request,
         headers=headers,
     )

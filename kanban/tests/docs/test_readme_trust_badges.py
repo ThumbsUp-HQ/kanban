@@ -31,7 +31,7 @@ INTERNAL_HOSTNAMES: Final[tuple[str, ...]] = ("k.hackedyour.info", "inferrence1"
 DEAD_GH_ACTIONS_PREFIX: Final[str] = "github.com/ThumbsUp-HQ/kanban/actions/workflows/"
 
 EXPECTED_SONAR_METRICS: Final[tuple[str, ...]] = (
-    "quality_gate",
+    "alert_status",
     "security_rating",
     "reliability_rating",
     "sqale_rating",
@@ -105,10 +105,12 @@ def test_readme_four_row_certification_badge_matrix() -> None:
 
     for metric in EXPECTED_SONAR_METRICS:
         assert any(
-            f"/sonar/{metric}/ThumbsUp-HQ_kanban" in url
-            and "server=https%3A%2F%2Fsonarcloud.io" in url
+            "https://sonarcloud.io/api/project_badges/measure" in url
+            and "project=ThumbsUp-HQ_kanban" in url
+            and f"metric={metric}" in url
             for url in img_urls
         ), f"Missing SonarQube Cloud badge for metric '{metric}'"
+    assert not any("img.shields.io/sonar/" in url for url in img_urls)
 
     assert (
         "https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main"
@@ -160,6 +162,14 @@ def test_readme_quickstart_dockerhub_image_and_relative_badge_targets() -> None:
         "https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban",
     ):
         assert expected_url in dockerhub_text
+
+    for metric in ("alert_status", "coverage"):
+        assert (
+            f"https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric={metric}"
+            in dockerhub_text
+        ), f"Missing native SonarCloud badge '{metric}' in Docker Hub README"
+    assert "img.shields.io/sonar/" not in text
+    assert "img.shields.io/sonar/" not in dockerhub_text
 
 
 def test_readmes_zero_internal_leaks_dead_badges_or_dashes() -> None:

@@ -22,13 +22,13 @@ echo "kanban-ctl --help exited 0 cleanly."
 
 echo "=== Stage 2: Vitest Gate Auditor Meta-Assertion Harness ==="
 cd "${REPO_ROOT}/kanban/web"
-npx vitest run e2e/support/gateAuditor.unit.test.ts
+pnpm exec vitest run e2e/support/gateAuditor.unit.test.ts
 echo "Vitest meta-assertion tests passed."
 
 echo "=== Stage 3: Playwright Automated Smoke & Visual Gate ==="
 export E2E_PORT="${E2E_PORT:-4193}"
 cd "${REPO_ROOT}/kanban/web"
-npx playwright test \
+pnpm exec playwright test \
   e2e/qa/kanba-223-smoke-coldboot.spec.ts \
   e2e/qa/kanba-223-rbac-missing-controls.spec.ts \
   e2e/qa/kanba-223-closed-loop-persist.spec.ts \
@@ -37,7 +37,7 @@ npx playwright test \
   --workers=4
 
 echo "Running 390x844 mobile visual & overflow gate sweep..."
-npx playwright test \
+pnpm exec playwright test \
   e2e/qa/kanba-223-visual-contrast-overflow.spec.ts \
   --project=mobile \
   --workers=2

@@ -48,6 +48,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 DEFAULT_SANDBOX_SOCK_DIR: Final[Path] = Path("/run/kanban/sandbox")
+_ALLOWED_NSJAIL_BINS: Final[dict[str, Path]] = {
+    "/usr/bin/nsjail": Path("/usr/bin/nsjail"),
+    "/usr/local/bin/nsjail": Path("/usr/local/bin/nsjail"),
+    "/bin/nsjail": Path("/bin/nsjail"),
+}
 DEFAULT_SANDBOX_SOCK_PATH: Final[Path] = DEFAULT_SANDBOX_SOCK_DIR / "worker.sock"
 SANDBOX_SOCK_ENV_VAR: Final[str] = "KANBAN_SANDBOX_SOCK"
 
@@ -708,6 +713,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--nsjail-bin",
         type=str,
         default="/usr/bin/nsjail",
+        choices=tuple(_ALLOWED_NSJAIL_BINS),
         help="Path to nsjail binary for Tier B execution.",
     )
     return parser
@@ -716,12 +722,13 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 async def _async_main(argv: Sequence[str] | None = None) -> int:
     parser = _build_arg_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
+    safe_nsjail_bin = _ALLOWED_NSJAIL_BINS[args.nsjail_bin]
 
     if args.healthcheck or args.mode == "healthcheck":
         code, payload = await run_healthcheck(
             socket_path=args.socket,
             require_socket=args.require_socket,
-            nsjail_bin=Path(args.nsjail_bin),
+            nsjail_bin=safe_nsjail_bin,
         )
         stream = sys.stdout if code == 0 else sys.stderr
         stream.write(json.dumps(payload, sort_keys=True) + "\n")
@@ -732,7 +739,7 @@ async def _async_main(argv: Sequence[str] | None = None) -> int:
 
     worker = SandboxWorker(
         socket_path=args.socket,
-        nsjail_bin=Path(args.nsjail_bin),
+        nsjail_bin=safe_nsjail_bin,
         max_concurrency=args.max_concurrency,
         scrub_os_environ_before_tier_b=True,
     )

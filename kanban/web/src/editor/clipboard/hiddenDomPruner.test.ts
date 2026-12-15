@@ -8,6 +8,7 @@ import {
   stripInvisibleUnicode,
   parseColor,
   computeContrastRatio,
+  hasZeroScaleTransform,
   MAX_PASTE_HTML_BYTES,
 } from './hiddenDomPruner';
 import { convertHtmlToMarkdown } from './autoConvertPaste';
@@ -209,5 +210,19 @@ describe('hiddenDomPruner', () => {
     const textWithZeroWidth = 'Clean\u200BText\u200EWith\uFEFFBOM\u{E0001}Tag';
     const cleaned = stripInvisibleUnicode(textWithZeroWidth);
     expect(cleaned).toBe('CleanTextWithBOMTag');
+  });
+
+  it('detects zero-scale transforms in linear time on adversarial payloads', () => {
+    expect(hasZeroScaleTransform('scale(0)')).toBe(true);
+    expect(hasZeroScaleTransform('scaleX(0.0)')).toBe(true);
+    expect(hasZeroScaleTransform('scaleY(-0)')).toBe(true);
+    expect(hasZeroScaleTransform('scale3d(1, 0, 1)')).toBe(true);
+    expect(hasZeroScaleTransform('scale(1, 1)')).toBe(false);
+    expect(hasZeroScaleTransform('scale()')).toBe(false);
+
+    const adversarial = `scale(${Array(5000).fill('1').join(',')}`;
+    const start = performance.now();
+    expect(hasZeroScaleTransform(adversarial)).toBe(false);
+    expect(performance.now() - start).toBeLessThan(50);
   });
 });

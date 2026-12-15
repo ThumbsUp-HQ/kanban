@@ -469,7 +469,7 @@ class NsjailCLISubprocessRunner:
         # Build clean environment: PATH, HOME, LANG, and ephemeral token only
         clean_env: dict[str, str] = {
             "PATH": "/usr/local/bin:/usr/bin:/bin",
-            "HOME": "/tmp",  # noqa: S108
+            "HOME": "/nonexistent",
             "LANG": "C.UTF-8",
         }
         token_ba: bytearray | None = None
@@ -496,7 +496,7 @@ class NsjailCLISubprocessRunner:
             "--env",
             "PATH=/usr/local/bin:/usr/bin:/bin",
             "--env",
-            "HOME=/tmp",
+            "HOME=/nonexistent",
             "--env",
             "LANG=C.UTF-8",
         ]
@@ -668,7 +668,7 @@ class CliPipeHarness:
         token_ba: bytearray | None = None
         env: dict[str, str] = {
             "PATH": "/usr/local/bin:/usr/bin:/bin",
-            "HOME": "/tmp",  # noqa: S108
+            "HOME": "/nonexistent",
             "LANG": "C.UTF-8",
         }
 

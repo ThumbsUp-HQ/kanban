@@ -5,15 +5,19 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import os
 import re
 import shutil
 import tarfile
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Self
+
+from kanban.security.paths import make_private_runtime_dir
+from kanban.storage_contracts import resolve_run_dir
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -373,8 +377,10 @@ def _prepare_staging_dir(base_dir: Path | None, execution_id: str) -> Path:
         base_root = base_dir.resolve()
         staging_dir = base_dir / safe_exec_id
     else:
-        fallback_root = Path("/tmp/kanban/repo-snapshots")  # noqa: S108
-        fallback_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fallback_root, _ = make_private_runtime_dir(
+            resolve_run_dir() / "repo-snapshots",
+            "kanban-repo-snapshots-",
+        )
         base_root = fallback_root.resolve()
         staging_dir = fallback_root / safe_exec_id
     if staging_dir.is_symlink() or staging_dir.resolve().parent != base_root:
@@ -505,17 +511,16 @@ class RoRepoSnapshotManager:
     base_dir: Path | None = None
     max_archive_bytes: int = MAX_ARCHIVE_BYTES
     git_timeout_s: float = GIT_ARCHIVE_TIMEOUT_S
+    _ephemeral_temp_root: Path | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         """Validate execution_id and initialize snapshot directories and whiteout tracking."""
         self.execution_id = validate_execution_id(self.execution_id)
         if self.base_dir is None:
-            default_dir = Path("/run/kanban/repo-snapshots")
-            try:
-                default_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-                self.base_dir = default_dir
-            except OSError:
-                self.base_dir = Path("/tmp/kanban/repo-snapshots")  # noqa: S108
+            self.base_dir, self._ephemeral_temp_root = make_private_runtime_dir(
+                resolve_run_dir() / "repo-snapshots",
+                "kanban-repo-snapshots-",
+            )
         self.staging_dir: Path | None = None
         self.whiteout_targets: list[str] = []
         self.purged_secret_targets: list[str] = []
@@ -590,7 +595,8 @@ class RoRepoSnapshotManager:
         whiteout_targets: Sequence[str] | None = None,
     ) -> str:
         """Generate nsjail protobuf configuration with 4-layer :ro mounts and 0000 whiteouts."""
-        snapshot_path = staging_path or self.staging_dir or Path("/tmp/placeholder-repo")  # noqa: S108
+        fallback_base = self.base_dir or (resolve_run_dir() / "repo-snapshots")
+        snapshot_path = staging_path or self.staging_dir or (fallback_base / "unmaterialized")
         safe_snapshot_path = validate_pbtxt_path(
             snapshot_path.as_posix(),
             field_name="snapshot_path",
@@ -678,6 +684,10 @@ class RoRepoSnapshotManager:
             except OSError:
                 pass
             self.staging_dir = None
+        if self._ephemeral_temp_root is not None and self._ephemeral_temp_root.exists():
+            with contextlib.suppress(OSError):
+                shutil.rmtree(self._ephemeral_temp_root, ignore_errors=True)
+            self._ephemeral_temp_root = None
 
     async def __aenter__(self) -> Self:
         """Enter snapshot context and materialize detached read-only snapshot."""

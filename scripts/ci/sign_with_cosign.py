@@ -11,9 +11,12 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol
+
+_REPO_ROOT_ANCHOR: Final[Path] = Path(__file__).resolve().parents[2]
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -195,12 +198,36 @@ def validate_public_key_pem(pem_text: str) -> str:
     return _validate_spki_algorithm(alg_bytes, key_bytes)
 
 
+def _is_within_root(real_target: str, real_root: str) -> bool:
+    if real_target == real_root:
+        return True
+    prefix = real_root if real_root == os.sep else real_root + os.sep
+    return real_target.startswith(prefix)
+
+
+def _resolve_allowed_path(path: Path, *, label: str) -> Path:
+    raw = str(path)
+    if not raw.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):  # noqa: PLR2004
+        msg = f"Invalid {label} path: {raw!r}"
+        raise ValueError(msg)
+    if path.is_symlink():
+        msg = f"Symlink refused for {label}: {path}"
+        raise ValueError(msg)
+    real_target = os.path.realpath(path)
+    allowed = (_REPO_ROOT_ANCHOR, Path.cwd(), Path(tempfile.gettempdir()))
+    if not any(_is_within_root(real_target, os.path.realpath(r)) for r in allowed):
+        msg = f"{label} escapes allowed roots: {path}"
+        raise ValueError(msg)
+    return Path(real_target)
+
+
 def verify_public_key_file(pub_key_path: Path) -> str:
     """Read and validate a Cosign public key PEM file from disk."""
-    if not pub_key_path.is_file():
+    safe_pub_key = _resolve_allowed_path(pub_key_path, label="--pub-key")
+    if not safe_pub_key.is_file():
         msg = f"Public key file not found: {pub_key_path}"
         raise ValueError(msg)
-    pem_text = pub_key_path.read_text(encoding="utf-8")
+    pem_text = safe_pub_key.read_text(encoding="utf-8")
     return validate_public_key_pem(pem_text)
 
 
@@ -461,7 +488,8 @@ def main(
     try:
         validated_digest, blob_path, bundle_out = _validate_args(args)
         if args.verify_pub_only:
-            key_algo = verify_public_key_file(args.pub_key)
+            safe_pub_key = _resolve_allowed_path(args.pub_key, label="--pub-key")
+            key_algo = verify_public_key_file(safe_pub_key)
             sys.stdout.write(f"Verified public key {args.pub_key} ({key_algo}).\n")
             return _EXIT_SUCCESS
     except ValueError as exc:

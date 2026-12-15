@@ -1,14 +1,13 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
 """CLI commands for Plane export import, snapshot fetching, and database dumping (KB-P6-01, KB-MIGRATION-PLANE-DB-01, S1.3)."""
-# ruff: noqa: C901, PLR0911, PLR0912, PLR0915, E501, S108, TRY300
+# ruff: noqa: C901, PLR0911, PLR0912, PLR0915, E501, TRY300
 
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
-import os
 import sys
 import uuid
 from pathlib import Path
@@ -21,6 +20,7 @@ import yaml
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from database.dsn import resolve_cli_database_dsn
 from kanban.api.deps import PrincipalContext
 from kanban.importer.github_importer import GitHubIssuesImporter
 from kanban.importer.jira_importer import JiraImporter
@@ -50,26 +50,13 @@ logger = logging.getLogger(__name__)
 
 def _get_admin_dsn() -> str:
     """Resolve administrative database connection DSN from environment."""
-    dsn = (
-        os.environ.get("KANBAN_ADMIN_DATABASE_URL")
-        or os.environ.get("KANBAN_DATABASE_URL")
-        or os.environ.get("DATABASE_URL")
+    return resolve_cli_database_dsn(
+        env_keys=("KANBAN_ADMIN_DATABASE_URL", "KANBAN_DATABASE_URL", "DATABASE_URL"),
+        default_user_env=("KB_ADMIN_PGUSER",),
+        default_user="kanban_migrator",
+        default_db_env=("PGDATABASE", "KB_DATABASE_NAME"),
+        default_db="kanban",
     )
-    if dsn:
-        return dsn
-
-    if "KB_TEST_PGHOST" in os.environ:
-        socket_dir = os.environ["KB_TEST_PGHOST"]
-    elif Path("/run/postgresql").is_dir():
-        socket_dir = "/run/postgresql"
-    elif Path("/tmp/kb-pgsock").is_dir():
-        socket_dir = "/tmp/kb-pgsock"
-    else:
-        socket_dir = "/run/postgresql"
-
-    user = os.environ.get("KB_ADMIN_PGUSER", "kanban_migrator")
-    dbname = os.environ.get("PGDATABASE") or os.environ.get("KB_DATABASE_NAME", "kanban")
-    return f"postgresql+asyncpg://{user}@/{dbname}?host={socket_dir}"
 
 
 def register_import_subparsers(

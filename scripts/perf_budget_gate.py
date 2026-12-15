@@ -32,10 +32,13 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Final, cast
+
+_REPO_ROOT_ANCHOR: Final[Path] = Path(__file__).resolve().parents[1]
 
 # Mandatory SLA Ceilings
 REQUIRED_SLAS: dict[str, dict[str, Any]] = {
@@ -469,6 +472,26 @@ def load_evaluation_data(eval_path: Path) -> dict[str, Any]:
     raise FileNotFoundError(msg)
 
 
+def _is_within_root(real_target: str, real_root: str) -> bool:
+    if real_target == real_root:
+        return True
+    prefix = real_root if real_root == os.sep else real_root + os.sep
+    return real_target.startswith(prefix)
+
+
+def _resolve_allowed_path(path: Path, *, label: str) -> Path:
+    raw = str(path)
+    if not raw.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):  # noqa: PLR2004
+        msg = f"Invalid {label} path: {raw!r}"
+        raise ValueError(msg)
+    real_target = os.path.realpath(path)
+    allowed = (_REPO_ROOT_ANCHOR, Path.cwd(), Path(tempfile.gettempdir()))
+    if not any(_is_within_root(real_target, os.path.realpath(r)) for r in allowed):
+        msg = f"{label} escapes allowed roots: {path}"
+        raise ValueError(msg)
+    return Path(real_target)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Evaluate SLA performance budgets and output structured report."""
     parser = argparse.ArgumentParser(
@@ -495,17 +518,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        safe_report_out = _resolve_allowed_path(args.report_out, label="--report-out")
         if args.evaluate_only:
-            raw_data = load_evaluation_data(args.evaluate_only)
+            safe_eval = _resolve_allowed_path(args.evaluate_only, label="--evaluate-only")
+            raw_data = load_evaluation_data(safe_eval)
         else:
-            qa_dir = args.report_out.parent
+            qa_dir = safe_report_out.parent
             raw_data = run_all_benchmarks(qa_dir, skip_container=args.skip_container)
 
         report = evaluate_raw_metrics(raw_data)
 
         # Write output report
-        args.report_out.parent.mkdir(parents=True, exist_ok=True)
-        args.report_out.write_text(
+        safe_report_out.parent.mkdir(parents=True, exist_ok=True)
+        safe_report_out.write_text(
             json.dumps(report.to_dict(), indent=2),
             encoding="utf-8",
         )

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,26 +23,28 @@ DUMMY_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 
 def _seed_minimal_repo(root: Path, *, with_reports: bool = True) -> None:
     """Create minimal source/test tree, sonar-project.properties, and optional coverage files."""
-    for rel_dir in (
-        "database",
-        "database/tests",
-        "kanban",
-        "kanban/tests",
-        "mcp",
-        "mcp/tests",
-        "agent",
-        "agent/tests",
-        "scripts",
-        "scripts/tests",
-        "tests",
-        "kanban/web/src",
-    ):
-        (root / rel_dir).mkdir(parents=True, exist_ok=True)
+    props_text = (REPO_ROOT / "sonar-project.properties").read_text(encoding="utf-8")
+    (root / "sonar-project.properties").write_text(props_text, encoding="utf-8")
+    props = run_sonar_scan.parse_sonar_properties(root / "sonar-project.properties")
 
-    (root / "sonar-project.properties").write_text(
-        (REPO_ROOT / "sonar-project.properties").read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
+    for prop_key in ("sonar.sources", "sonar.tests"):
+        for rel_dir in props.get(prop_key, "").split(","):
+            cleaned = rel_dir.strip()
+            if cleaned:
+                (root / cleaned).mkdir(parents=True, exist_ok=True)
+
+    for rule_id in props.get("sonar.issue.ignore.multicriteria", "").split(","):
+        cleaned_id = rule_id.strip()
+        if not cleaned_id:
+            continue
+        res_key = props.get(
+            f"sonar.issue.ignore.multicriteria.{cleaned_id}.resourceKey", ""
+        ).strip()
+        if res_key and not any(ch in res_key for ch in ("*", "?", "{", "}")):
+            target = root / res_key
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("# stub\n", encoding="utf-8")
+
     if with_reports:
         (root / "coverage.xml").write_text("<coverage line-rate='0.97'/>\n", encoding="utf-8")
         lcov_path = root / "kanban" / "web" / "coverage" / "lcov.info"
@@ -336,23 +339,37 @@ def test_invalid_sonar_properties_validation_errors(
     with pytest.raises(run_sonar_scan.SonarConfigError, match=r"sonar\.javascript\.lcov"):
         run_sonar_scan.validate_sonar_config(tmp_path, config_path=wrong_js)
 
-    src_key = "sonar.sources=database,kanban,mcp,agent,scripts"
     escape_cfg = tmp_path / "escape.properties"
     escape_cfg.write_text(
-        props_text.replace(src_key, "sonar.sources=../outside"),
+        re.sub(
+            r"^sonar\.sources=.*$",
+            "sonar.sources=../outside",
+            props_text,
+            count=1,
+            flags=re.MULTILINE,
+        ),
         encoding="utf-8",
     )
     with pytest.raises(run_sonar_scan.SonarConfigError, match="escapes repository root"):
         run_sonar_scan.validate_sonar_config(tmp_path, config_path=escape_cfg)
 
     empty_dir_cfg = tmp_path / "empty-dir.properties"
-    empty_dir_cfg.write_text(props_text.replace(src_key, "sonar.sources=,"), encoding="utf-8")
+    empty_dir_cfg.write_text(
+        re.sub(r"^sonar\.sources=.*$", "sonar.sources=,", props_text, count=1, flags=re.MULTILINE),
+        encoding="utf-8",
+    )
     with pytest.raises(run_sonar_scan.SonarConfigError, match="at least one directory"):
         run_sonar_scan.validate_sonar_config(tmp_path, config_path=empty_dir_cfg)
 
     missing_dir_cfg = tmp_path / "missing-dir.properties"
     missing_dir_cfg.write_text(
-        props_text.replace(src_key, "sonar.sources=does_not_exist"),
+        re.sub(
+            r"^sonar\.sources=.*$",
+            "sonar.sources=does_not_exist",
+            props_text,
+            count=1,
+            flags=re.MULTILINE,
+        ),
         encoding="utf-8",
     )
     with pytest.raises(run_sonar_scan.SonarConfigError, match="does not exist"):
@@ -492,3 +509,169 @@ def test_timeout_oserror_missing_reports_and_default_runner(
         == 0
     )
     assert capsys.readouterr().out == "ok-no-newline\n"
+
+
+def test_sonar_scope_exclusions_multicriteria_and_coverage_normalization(tmp_path: Path) -> None:
+    """Verify scope hygiene, multicriteria guardrails, and portable coverage normalization."""
+    props = run_sonar_scan.validate_sonar_config(REPO_ROOT)
+    exclusions = {p.strip() for p in props["sonar.exclusions"].split(",") if p.strip()}
+    assert "scripts/run_*.py" in exclusions
+    assert "scripts/capture_*.mjs" in exclusions
+    assert "database/migrations/sql/**" in exclusions
+    assert "database/testing/**" in exclusions
+    assert "kanban/web/e2e/**" in exclusions
+    assert "kanban/reports/**" not in exclusions
+    assert "database/testing" in props["sonar.tests"]
+    assert "kanban/web/e2e" in props["sonar.tests"]
+
+    _seed_minimal_repo(tmp_path, with_reports=False)
+    props_text = (tmp_path / "sonar-project.properties").read_text(encoding="utf-8")
+
+    # Reject kanban/reports exclusion
+    bad_reports_cfg = tmp_path / "bad-reports.properties"
+    bad_reports_cfg.write_text(
+        props_text.replace("docs/tickets/**", "kanban/reports/**"),
+        encoding="utf-8",
+    )
+    with pytest.raises(run_sonar_scan.SonarConfigError, match="kanban/reports"):
+        run_sonar_scan.validate_sonar_config(tmp_path, config_path=bad_reports_cfg)
+
+    # Reject wildcard multicriteria resourceKey
+    bad_wild_cfg = tmp_path / "bad-wild.properties"
+    bad_wild_cfg.write_text(
+        props_text.replace("kanban/auth/mfa/totp.py", "kanban/auth/**/*.py"),
+        encoding="utf-8",
+    )
+    with pytest.raises(run_sonar_scan.SonarConfigError, match="Wildcard resourceKey"):
+        run_sonar_scan.validate_sonar_config(tmp_path, config_path=bad_wild_cfg)
+
+    # Cobertura XML normalization + XXE rejection
+    cov_xml = tmp_path / "coverage.xml"
+    root_posix = tmp_path.resolve().as_posix()
+    cov_xml.write_text(
+        f"<coverage><sources><source>{root_posix}</source></sources>"
+        f'<packages><package><classes><class filename="{root_posix}/kanban/app.py"/>'
+        "</classes></package></packages></coverage>\n",
+        encoding="utf-8",
+    )
+    lcov_file = tmp_path / "kanban" / "web" / "coverage" / "lcov.info"
+    lcov_file.parent.mkdir(parents=True, exist_ok=True)
+    lcov_file.write_text(
+        f"TN:\nSF:src/App.tsx\nSF:{root_posix}/kanban/web/src/main.tsx\nend_of_record\n",
+        encoding="utf-8",
+    )
+
+    assert run_sonar_scan.main(["--repo-root", str(tmp_path), "--normalize-coverage-xml"]) == 0
+    cov_after = cov_xml.read_text(encoding="utf-8")
+    assert "<source>.</source>" in cov_after
+    assert root_posix not in cov_after
+    assert 'filename="kanban/app.py"' in cov_after
+
+    lcov_after = lcov_file.read_text(encoding="utf-8")
+    assert "SF:kanban/web/src/App.tsx\n" in lcov_after
+    assert "SF:kanban/web/src/main.tsx\n" in lcov_after
+    assert root_posix not in lcov_after
+
+    # XXE DOCTYPE rejection
+    cov_xml.write_text(
+        "<!DOCTYPE foo><coverage><source>/abs</source></coverage>\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(run_sonar_scan.SonarConfigError, match="DTD/ENTITY"):
+        run_sonar_scan.normalize_coverage_xml(cov_xml, tmp_path)
+
+
+def test_sonar_scan_multicriteria_error_paths(tmp_path: Path) -> None:
+    """Verify parse root containment and multicriteria validation error rejections."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_minimal_repo(repo, with_reports=True)
+    props_text = (repo / "sonar-project.properties").read_text(encoding="utf-8")
+
+    with pytest.raises(run_sonar_scan.SonarConfigError, match="escapes allowed roots"):
+        run_sonar_scan.parse_sonar_properties(Path("/etc/passwd"))
+
+    no_mc = repo / "no-mc.properties"
+    lines = [
+        ln
+        for ln in props_text.splitlines()
+        if not ln.startswith("sonar.issue.ignore.multicriteria")
+    ]
+    no_mc.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert run_sonar_scan.validate_sonar_config(repo, config_path=no_mc)["sonar.projectKey"]
+
+    inc_cfg = repo / "inc-mc.properties"
+    inc_cfg.write_text(
+        props_text + "\nsonar.issue.ignore.multicriteria=onlyone\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(run_sonar_scan.SonarConfigError, match="Incomplete multicriteria"):
+        run_sonar_scan.validate_sonar_config(repo, config_path=inc_cfg)
+
+    trav_cfg = repo / "trav-mc.properties"
+    trav_cfg.write_text(
+        props_text.replace("kanban/auth/mfa/totp.py", "../outside.py"),
+        encoding="utf-8",
+    )
+    with pytest.raises(run_sonar_scan.SonarConfigError, match="escapes repo root"):
+        run_sonar_scan.validate_sonar_config(repo, config_path=trav_cfg)
+
+    miss_cfg = repo / "miss-mc.properties"
+    miss_cfg.write_text(
+        props_text.replace("kanban/auth/mfa/totp.py", "kanban/does_not_exist_123.py"),
+        encoding="utf-8",
+    )
+    with pytest.raises(run_sonar_scan.SonarConfigError, match="missing on disk"):
+        run_sonar_scan.validate_sonar_config(repo, config_path=miss_cfg)
+
+
+def test_sonar_scan_normalization_error_paths(tmp_path: Path) -> None:
+    """Verify coverage XML and LCOV boundary, traversal, and CLI error handling."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _seed_minimal_repo(repo, with_reports=True)
+
+    outside_cov = tmp_path / "escape_cov.xml"
+    outside_cov.write_text("<coverage/>\n", encoding="utf-8")
+    with pytest.raises(run_sonar_scan.SonarConfigError, match="escapes repository root"):
+        run_sonar_scan.normalize_coverage_xml(outside_cov, repo)
+
+    rel_cov = repo / "coverage.xml"
+    rel_cov.write_text('<coverage><class filename="./kanban/a.py"/></coverage>\n', encoding="utf-8")
+    run_sonar_scan.normalize_coverage_xml(rel_cov, repo)
+    assert 'filename="kanban/a.py"' in rel_cov.read_text(encoding="utf-8")
+
+    bad_cov = repo / "bad_cov.xml"
+    bad_cov.write_text('<coverage><class filename="../secret.py"/></coverage>\n', encoding="utf-8")
+    with pytest.raises(run_sonar_scan.SonarConfigError, match="Invalid traversal filename"):
+        run_sonar_scan.normalize_coverage_xml(bad_cov, repo)
+
+    outside_lcov = tmp_path / "escape.info"
+    outside_lcov.write_text("SF:src/a.ts\n", encoding="utf-8")
+    with pytest.raises(run_sonar_scan.SonarConfigError, match="escapes repository root"):
+        run_sonar_scan.normalize_lcov_report(outside_lcov, repo)
+
+    clean_lcov = repo / "clean.info"
+    clean_lcov.write_text("TN:\nSF:kanban/web/src/a.ts\nend_of_record\n", encoding="utf-8")
+    run_sonar_scan.normalize_lcov_report(clean_lcov, repo)
+    assert "SF:kanban/web/src/a.ts\n" in clean_lcov.read_text(encoding="utf-8")
+
+    bad_lcov = repo / "bad.info"
+    bad_lcov.write_text("SF:../../secret.ts\nend_of_record\n", encoding="utf-8")
+    with pytest.raises(run_sonar_scan.SonarConfigError, match="Invalid traversal path"):
+        run_sonar_scan.normalize_lcov_report(bad_lcov, repo)
+
+    assert (
+        run_sonar_scan.main(
+            [
+                "--repo-root",
+                str(repo),
+                "--normalize-coverage-xml",
+                "--coverage-xml",
+                "../escape_cov.xml",
+            ]
+        )
+        == 2
+    )
+    assert run_sonar_scan.main(["--repo-root", str(repo), "--normalize-coverage-xml"]) == 0
+    assert run_sonar_scan._coerce_output_text(b"bytes-out") == "bytes-out"  # noqa: SLF001

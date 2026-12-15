@@ -15,6 +15,7 @@ import socket
 import sys
 import tempfile
 import tomllib
+import urllib.parse
 import uuid
 from pathlib import Path
 from typing import Any, Final
@@ -290,8 +291,17 @@ def enroll_runner(  # noqa: PLR0913
     key_pem, csr_pem = _generate_ecdsa_key_and_csr(host)
 
     # Submit CSR to enrollment endpoint
-    base_url = validated_server_url.rstrip("/")
-    enroll_url = f"{base_url}/api/v1/agent-runners/enroll"
+    parsed_srv = urllib.parse.urlsplit(validated_server_url)
+    base_path = parsed_srv.path.rstrip("/")
+    enroll_url = urllib.parse.urlunsplit(
+        (
+            parsed_srv.scheme,
+            parsed_srv.netloc,
+            f"{base_path}/api/v1/agent-runners/enroll",
+            "",
+            "",
+        )
+    )
     payload = {
         "enrollment_token": token,
         "csr_pem": csr_pem,
@@ -302,7 +312,7 @@ def enroll_runner(  # noqa: PLR0913
     if client is not None:
         resp = client.post(enroll_url, json=payload)
     else:
-        with httpx.Client(verify=verify, timeout=30.0) as http_client:
+        with httpx.Client(verify=verify, timeout=30.0, follow_redirects=False) as http_client:
             resp = http_client.post(enroll_url, json=payload)
 
     if resp.status_code != _HTTP_CREATED:

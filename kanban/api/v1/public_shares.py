@@ -34,7 +34,7 @@ import os
 import re
 import secrets
 import uuid  # noqa: TC003  # Runtime FastAPI path/query parameter resolution
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Final
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -772,6 +772,48 @@ async def list_public_share_views(
         return await svc.list_public_views(bundle, limit=limit, offset=offset)
 
 
+_SAFE_MEDIA_TYPES: Final[dict[str, str]] = {
+    "image/png": "image/png",
+    "image/jpeg": "image/jpeg",
+    "image/webp": "image/webp",
+    "image/avif": "image/avif",
+    "image/gif": "image/gif",
+    "image/svg+xml": "image/svg+xml",
+    "application/pdf": "application/pdf",
+}
+
+
+def _build_raster_blob_response(
+    content: bytes,
+    safe_media_type: str,
+    headers: dict[str, str],
+) -> Response:
+    if safe_media_type == "image/png":
+        return Response(content=content, media_type="image/png", headers=headers)
+    if safe_media_type == "image/jpeg":
+        return Response(content=content, media_type="image/jpeg", headers=headers)
+    if safe_media_type == "image/webp":
+        return Response(content=content, media_type="image/webp", headers=headers)
+    if safe_media_type == "image/avif":
+        return Response(content=content, media_type="image/avif", headers=headers)
+    return Response(content=content, media_type="image/gif", headers=headers)
+
+
+def _build_blob_response(
+    content: bytes,
+    raw_media_type: str | None,
+    headers: dict[str, str],
+) -> Response:
+    safe_media_type = _SAFE_MEDIA_TYPES.get(raw_media_type or "", "application/octet-stream")
+    if safe_media_type in ("image/png", "image/jpeg", "image/webp", "image/avif", "image/gif"):
+        return _build_raster_blob_response(content, safe_media_type, headers)
+    if safe_media_type == "image/svg+xml":
+        return Response(content=content, media_type="image/svg+xml", headers=headers)
+    if safe_media_type == "application/pdf":
+        return Response(content=content, media_type="application/pdf", headers=headers)
+    return Response(content=content, media_type="application/octet-stream", headers=headers)
+
+
 @public_router.get(
     "/attachments/{attachment_id}",
     summary="Retrieve an active project attachment via public share",
@@ -793,12 +835,19 @@ async def get_public_share_attachment(
         except BlobStorageError:
             svc.public_not_found()
 
+    safe_media_type = _SAFE_MEDIA_TYPES.get(
+        attachment.content_type or "",
+        "application/octet-stream",
+    )
     safe_filename = sanitize_content_disposition_filename(
         attachment.original_filename,
-        attachment.content_type,
+        safe_media_type,
     )
     is_download = request.query_params.get("download") == "1"
-    if attachment.content_type in ("image/svg+xml", "application/pdf") or is_download:
+    if (
+        safe_media_type in ("image/svg+xml", "application/pdf", "application/octet-stream")
+        or is_download
+    ):
         disposition = f'attachment; filename="{safe_filename}"'
     else:
         disposition = f'inline; filename="{safe_filename}"'
@@ -810,11 +859,7 @@ async def get_public_share_attachment(
         "Cross-Origin-Resource-Policy": "same-origin",
         "Content-Disposition": disposition,
     }
-    return Response(
-        content=blob_bytes,
-        media_type=attachment.content_type,
-        headers=headers,
-    )
+    return _build_blob_response(blob_bytes, safe_media_type, headers)
 
 
 @public_router.get(
@@ -839,13 +884,17 @@ async def get_public_share_icon(
             data = blob_store.read(project.icon_storage_key)
         except BlobStorageError:
             svc.public_not_found()
-        content_type = project.icon_content_type or "image/png"
+        content_type = _SAFE_MEDIA_TYPES.get(
+            project.icon_content_type or "image/png",
+            "application/octet-stream",
+        )
 
-    disposition = (
-        'attachment; filename="icon.svg"'
-        if content_type == "image/svg+xml"
-        else 'inline; filename="icon"'
-    )
+    if content_type == "image/svg+xml":
+        disposition = 'attachment; filename="icon.svg"'
+    elif content_type == "application/octet-stream":
+        disposition = 'attachment; filename="icon"'
+    else:
+        disposition = 'inline; filename="icon"'
     headers = {
         **svc.PUBLIC_SHARE_HEADERS,
         "Content-Security-Policy": "default-src 'none'; sandbox",
@@ -853,11 +902,7 @@ async def get_public_share_icon(
         "Cross-Origin-Resource-Policy": "same-origin",
         "Content-Disposition": disposition,
     }
-    return Response(
-        content=data,
-        media_type=content_type,
-        headers=headers,
-    )
+    return _build_blob_response(data, content_type, headers)
 
 
 router = APIRouter()

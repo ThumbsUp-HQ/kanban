@@ -179,7 +179,7 @@ def test_discover_whiteout_targets_dirs_and_git_variations(tmp_path: Path) -> No
 
 
 def test_repo_snapshot_manager_default_dir_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Test RoRepoSnapshotManager falls back to /tmp/kanban/repo-snapshots on OSError."""
+    """Test RoRepoSnapshotManager falls back to a private 0o700 temp dir on OSError."""
     orig_mkdir = Path.mkdir
 
     def mock_mkdir(
@@ -192,7 +192,15 @@ def test_repo_snapshot_manager_default_dir_fallback(monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(Path, "mkdir", mock_mkdir)
     mgr = RoRepoSnapshotManager(execution_id=str(uuid.uuid4()))
-    assert mgr.base_dir == Path("/tmp/kanban/repo-snapshots")
+    created_dir = mgr.base_dir
+    try:
+        assert created_dir is not None
+        assert created_dir.is_dir()
+        assert created_dir != Path("/run/kanban/repo-snapshots")
+        assert (created_dir.stat().st_mode & 0o777) == 0o700
+    finally:
+        mgr.cleanup()
+    assert not created_dir.exists()
 
 
 async def test_repo_snapshot_manager_existing_staging_and_cleanup_error(

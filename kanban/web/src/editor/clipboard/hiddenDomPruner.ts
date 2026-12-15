@@ -171,9 +171,31 @@ const NON_CONTENT_TAGS = new Set([
 ]);
 
 const IMPORTANT_RE = /\s*!\s*important\s*$/i;
-const SCALE_ZERO_RE =
-  /\bscale(?:x|y|3d)?\(\s*(?:0+(?:\.0+)?(?:\s*,\s*[-+]?[0-9]*\.?[0-9]+)*|[-+]?[0-9]*\.?[0-9]+\s*,\s*0+(?:\.0+)?(?:\s*,\s*[-+]?[0-9]*\.?[0-9]+)*|[-+]?[0-9]*\.?[0-9]+\s*,\s*[-+]?[0-9]*\.?[0-9]+\s*,\s*0+(?:\.0+)?)\s*\)/i;
+const SCALE_FN_RE = /\bscale(?:x|y|3d)?\(([^)]*)\)/gi;
+const CSS_NUMERIC_ARG_RE = /^[-+]?(?:\d+(?:\.\d+)?|\.\d+)$/;
 const EMPTY_DECLS = new Map<string, string>();
+
+/**
+ * Linear-time O(n) check for zero-scale CSS transforms (scale(0), scaleX(0), scaleY(0), scale3d(..., 0, ...))
+ * preventing polynomial/exponential ReDoS on adversarial paste-jacking payloads.
+ */
+export function hasZeroScaleTransform(value: string): boolean {
+  SCALE_FN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SCALE_FN_RE.exec(value)) !== null) {
+    const rawArgs = (match[1] ?? '').split(',');
+    if (rawArgs.length === 0 || rawArgs.length > 3) {
+      continue;
+    }
+    for (const rawArg of rawArgs) {
+      const arg = rawArg.trim();
+      if (CSS_NUMERIC_ARG_RE.test(arg) && Number(arg) === 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 /**
  * Strip CSS comments (including unclosed trailing /*...) and decode CSS hex/backslash escapes
@@ -375,7 +397,7 @@ function shouldPruneElement(
     return true;
   }
   const transformVal = decls.get('transform');
-  if (transformVal !== undefined && SCALE_ZERO_RE.test(transformVal)) {
+  if (transformVal !== undefined && hasZeroScaleTransform(transformVal)) {
     return true;
   }
 

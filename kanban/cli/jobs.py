@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import json
-import os
 import sys
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -13,6 +12,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from database.dsn import resolve_cli_database_dsn
 from database.models.projects import Project, WorkflowState
 from kanban.jobs.auto_archive import run_auto_archive
 from kanban.jobs.board_rebalance import rebalance_column
@@ -24,13 +24,13 @@ if TYPE_CHECKING:
 
 def _get_engine_dsn() -> str:
     """Resolve database DSN from environment."""
-    dsn = os.environ.get("KANBAN_DATABASE_URL") or os.environ.get("DATABASE_URL")
-    if dsn:
-        return dsn
-
-    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")  # noqa: S108
-    user = os.environ.get("KB_TEST_PGUSER", "kanban_test")
-    return f"postgresql+asyncpg://{user}@/postgres?host={socket_dir}"
+    return resolve_cli_database_dsn(
+        env_keys=("KANBAN_DATABASE_URL", "DATABASE_URL"),
+        default_user_env=("KB_TEST_PGUSER",),
+        default_user="kanban_test",
+        default_db_env=(),
+        default_db="postgres",
+    )
 
 
 def handle_run_auto_archive(args: argparse.Namespace) -> int:
@@ -126,14 +126,13 @@ def _handle_board_rebalance(args: argparse.Namespace) -> int:
 
 async def _run_board_rebalance(project_filter: str | None = None) -> int:
     """Run board rebalancing across columns."""
-    raw_dsn = os.environ.get("KANBAN_DATABASE_URL") or os.environ.get("DATABASE_URL")
-    if raw_dsn:
-        dsn = raw_dsn
-    else:
-        db_name = os.environ.get("KB_DB_NAME") or os.environ.get("PGDATABASE", "kanban_test")
-        socket_dir = os.environ.get("KB_TEST_PGHOST") or os.environ.get("PGHOST", "/tmp/kb-pgsock")  # noqa: S108
-        user = os.environ.get("KB_TEST_PGUSER") or os.environ.get("PGUSER", "kanban_test")
-        dsn = f"postgresql+asyncpg://{user}@/{db_name}?host={socket_dir}"
+    dsn = resolve_cli_database_dsn(
+        env_keys=("KANBAN_DATABASE_URL", "DATABASE_URL"),
+        default_user_env=("KB_TEST_PGUSER", "PGUSER"),
+        default_user="kanban_test",
+        default_db_env=("KB_DB_NAME", "PGDATABASE"),
+        default_db="kanban_test",
+    )
     engine = create_async_engine(dsn)
     sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
 

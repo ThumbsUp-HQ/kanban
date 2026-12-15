@@ -46,6 +46,7 @@ from agent.sparkle.pipeline import (
     run_sparkle_pipeline,
 )
 from agent.testing.fixtures import FixtureLLMProvider, load_cassette
+from database.dsn import build_asyncpg_socket_dsn, resolve_socket_dir
 from database.session import RLSContext, RLSSessionFactory, bind_rls_context
 from kanban.api.deps import PrincipalContext
 from kanban.security.scrubber import outbound_secret_scrubber
@@ -346,9 +347,13 @@ async def handle_validate_sparkle(  # noqa: C901, PLR0911, PLR0912, PLR0915
         or os.environ.get("KANBAN_DATABASE_URL")
     )
     if not db_url:
-        # Default test socket connection if host socket exists
-        test_sock = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")  # noqa: S108
-        db_url = f"postgresql+asyncpg://kanban_app@/kanban_demo?host={test_sock}"
+        test_sock = resolve_socket_dir()
+        db_url = build_asyncpg_socket_dsn(
+            "kanban_demo",
+            username="kanban_app",
+            socket_dir=test_sock,
+            password=os.environ.get("PGPASSWORD", "") or None,
+        )
 
     try:
         engine = create_async_engine(db_url, pool_pre_ping=True)

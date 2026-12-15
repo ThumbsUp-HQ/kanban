@@ -8,14 +8,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, Final, NamedTuple
+
+_REPO_ROOT_ANCHOR: Final[Path] = Path(__file__).resolve().parents[1]
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -678,6 +682,26 @@ def evaluate_node_dependencies(
     return violations, count
 
 
+def _is_within_root(real_target: str, real_root: str) -> bool:
+    if real_target == real_root:
+        return True
+    prefix = real_root if real_root == os.sep else real_root + os.sep
+    return real_target.startswith(prefix)
+
+
+def _resolve_allowed_path(path: Path, *, label: str) -> Path:
+    raw = str(path)
+    if not raw.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):  # noqa: PLR2004
+        msg = f"Invalid {label} path: {raw!r}"
+        raise CollectorError(msg)
+    real_target = os.path.realpath(path)
+    allowed = (_REPO_ROOT_ANCHOR, Path.cwd(), Path(tempfile.gettempdir()))
+    if not any(_is_within_root(real_target, os.path.realpath(r)) for r in allowed):
+        msg = f"{label} path escapes allowed roots: {path}"
+        raise CollectorError(msg)
+    return Path(real_target)
+
+
 def run_license_gate(
     python_json: Path | None = None,
     node_json: Path | None = None,
@@ -692,11 +716,25 @@ def run_license_gate(
         sys.stderr.write(msg)
         return 1
 
-    effective_allowlist = allowlist_path or (root / "license-allowlist.toml")
+    safe_py = (
+        _resolve_allowed_path(python_json, label="--python-json")
+        if python_json is not None
+        else None
+    )
+    safe_node = (
+        _resolve_allowed_path(node_json, label="--node-json") if node_json is not None else None
+    )
+    safe_allowlist = (
+        _resolve_allowed_path(allowlist_path, label="--allowlist")
+        if allowlist_path is not None
+        else None
+    )
+
+    effective_allowlist = safe_allowlist or (root / "license-allowlist.toml")
     entries, has_non_waivable_entry = load_allowlist(effective_allowlist)
 
-    raw_python = collect_python_packages(python_json)
-    raw_node = collect_node_packages(node_json)
+    raw_python = collect_python_packages(safe_py)
+    raw_node = collect_node_packages(safe_node)
 
     py_violations, python_count = evaluate_python_dependencies(raw_python, entries)
     node_violations, node_count = evaluate_node_dependencies(raw_node, entries)

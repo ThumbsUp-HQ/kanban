@@ -109,6 +109,7 @@ disallow_subclassing_any = false
 # loses line tracking after the first awaited DB call and under-reports service/route modules.
 concurrency = ["greenlet", "thread"]
 branch = true
+relative_files = true
 omit = [
     "database/migrations/*",
     "database/tests/migrations/*",

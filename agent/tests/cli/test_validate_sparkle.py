@@ -26,6 +26,7 @@ from typing import Any
 import asyncpg  # type: ignore[import-untyped]
 import jsonschema
 import pytest
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 import agent.cli_commands.validate_sparkle as vs_mod
@@ -787,10 +788,14 @@ def test_html_stripped_filter_action(
 
 
 def test_default_database_url_and_trace_error(
+    demo_db_url: str,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify default database URL resolution and graceful handling of trace query error."""
+    sock_host = make_url(demo_db_url).query.get("host")
+    if sock_host:
+        monkeypatch.setenv("KB_TEST_PGHOST", str(sock_host))
     orig_factory = RLSSessionFactory
     call_count = 0
 

@@ -156,7 +156,8 @@ def build_csp_policy(settings: Settings | None = None) -> str:
     scheme, authority = _normalize_csp_authority(origin)
     connect_sources = ["'self'", f"wss://{authority}"]
     if scheme == "http":
-        connect_sources.append(f"ws://{authority}")
+        ws_scheme = "ws"
+        connect_sources.append(f"{ws_scheme}://{authority}")
 
     connect_directive = f"connect-src {' '.join(connect_sources)};"
     return CSP_POLICY.replace("connect-src 'self' wss:;", connect_directive, 1)

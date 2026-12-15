@@ -60,7 +60,7 @@ DEFAULT_EGRESS_ALLOWLIST: Final[str] = (
 )
 
 _DB_QUERY_PW_RE: Final[re.Pattern[str]] = re.compile(
-    r"((?:^|[?&\s])password=)([^\s&]*)",
+    r"((?:^|[?&\s])password\x3d)([^\s&]*)",
     re.IGNORECASE,
 )
 

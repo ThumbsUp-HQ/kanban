@@ -4,11 +4,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
+
+_ALLOWED_COMPOSE_FILES: Final[dict[str, str]] = {
+    "docker-compose.yml": "docker-compose.yml",
+    "deploy/compose/docker-compose.yml": "deploy/compose/docker-compose.yml",
+}
+_REPO_ROOT_ANCHOR: Final[Path] = Path(__file__).resolve().parents[1]
 
 EXPECTED_SERVICE_NETWORKS: dict[str, set[str]] = {
     "reverse-proxy": {"edge_net", "app_net"},
@@ -169,9 +177,24 @@ def validate_compose_dict(config: dict[str, Any]) -> list[str]:
     return violations
 
 
+def _is_within_root(real_target: str, real_root: str) -> bool:
+    if real_target == real_root:
+        return True
+    prefix = real_root if real_root == os.sep else real_root + os.sep
+    return real_target.startswith(prefix)
+
+
 def _load_config_from_file(file_path: str) -> dict[str, Any] | None:
+    if not file_path.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in file_path):  # noqa: PLR2004
+        sys.stderr.write(f"Invalid JSON config path: {file_path!r}\n")
+        return None
+    real_target = os.path.realpath(file_path)
+    allowed = (_REPO_ROOT_ANCHOR, Path.cwd(), Path(tempfile.gettempdir()))
+    if not any(_is_within_root(real_target, os.path.realpath(r)) for r in allowed):
+        sys.stderr.write(f"JSON config path escapes allowed roots: {file_path}\n")
+        return None
     try:
-        path = Path(file_path)
+        path = Path(real_target)
         with path.open(encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, json.JSONDecodeError) as err:
@@ -185,11 +208,19 @@ def _load_config_from_file(file_path: str) -> dict[str, Any] | None:
 
 
 def _collect_config_dynamically(compose_file: str) -> dict[str, Any] | None:
+    normalized_key = compose_file.strip().removeprefix("./")
+    safe_compose_file = _ALLOWED_COMPOSE_FILES.get(normalized_key)
+    if safe_compose_file is None:
+        sys.stderr.write(
+            f"Unsupported --compose-file '{compose_file}'; "
+            f"allowed: {', '.join(sorted(_ALLOWED_COMPOSE_FILES))}\n"
+        )
+        return None
     cmd = [
         "docker",
         "compose",
         "-f",
-        compose_file,
+        safe_compose_file,
         "--profile",
         "sandbox",
         "config",

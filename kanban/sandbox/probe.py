@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import stat
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -100,6 +101,12 @@ def probe_nsjail_userns(  # noqa: C901, PLR0911, PLR0912
     4. Execution of a 500ms dry self-test with CLONE_NEWUSER fails or returns non-zero.
     """
     try:
+        if nsjail_bin.is_symlink():
+            return SandboxProbeResult(
+                available=False,
+                error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+                message=f"nsjail binary must not be a symlink: {nsjail_bin}",
+            )
         if not nsjail_bin.exists():
             return SandboxProbeResult(
                 available=False,
@@ -112,6 +119,13 @@ def probe_nsjail_userns(  # noqa: C901, PLR0911, PLR0912
             available=False,
             error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
             message=f"Cannot stat nsjail binary: {err}",
+        )
+
+    if not stat.S_ISREG(st.st_mode):
+        return SandboxProbeResult(
+            available=False,
+            error_code="SANDBOX_UNAVAILABLE_IN_STANDALONE",
+            message=f"nsjail binary must be a regular file: {nsjail_bin}",
         )
 
     if st.st_uid != 0:

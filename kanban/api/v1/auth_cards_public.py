@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -86,16 +87,17 @@ async def start_card_login(  # noqa: PLR0913, PLR0917
 
     Maps ?next= to return_to. Returns 404 NOT_FOUND for disabled cards or non-OIDC/OAuth2 kinds.
     """
+    safe_slug = re.sub(r"[^a-zA-Z0-9._-]", "_", slug.replace("\r", "").replace("\n", ""))[:64]
     card = await get_for_login(session, slug)
     if card is None or not card.is_enabled or card.provider_kind.upper() not in ("OIDC", "OAUTH2"):
-        logger.warning("OIDC start requested for missing/disabled card '%s'", slug)
+        logger.warning("OIDC start requested for missing/disabled card '%s'", safe_slug)
         if _is_browser_navigation(request):
             return RedirectResponse(url="/login?error=1", status_code=302)
         raise ProblemException(
             code="NOT_FOUND",
             status=404,
             title="Card Not Found",
-            detail=f"Enabled OIDC/OAuth2 authentication card '{slug}' not found.",
+            detail=f"Enabled OIDC/OAuth2 authentication card '{safe_slug}' not found.",
         )
 
     flow = get_oidc_flow(request)
@@ -103,18 +105,19 @@ async def start_card_login(  # noqa: PLR0913, PLR0917
     try:
         return await flow.start(
             session,
-            slug,
+            card.slug,
             return_to=target_return,
             link_intent_id=None,
             request=request,
             remember_me=remember_me,
         )
     except OidcError as err:
+        safe_detail = (err.message or err.code).replace("\r", "").replace("\n", "")
         logger.warning(
             "OIDC start protocol error on public card '%s': code=%s detail=%s",
-            slug,
+            card.slug,
             err.code,
-            err.message or err.code,
+            safe_detail,
         )
         if _is_browser_navigation(request):
             return RedirectResponse(url="/login?error=1", status_code=302)
@@ -127,18 +130,19 @@ async def start_card_login(  # noqa: PLR0913, PLR0917
             detail=err.message or err.code,
         ) from err
     except ProblemException as err:
+        safe_detail = str(err.detail).replace("\r", "").replace("\n", "")
         logger.warning(
             "OIDC start rejected on public card '%s': code=%s status=%d detail=%s",
-            slug,
+            card.slug,
             err.code,
             err.status,
-            err.detail,
+            safe_detail,
         )
         if _is_browser_navigation(request):
             return RedirectResponse(url="/login?error=1", status_code=302)
         raise
     except Exception:
-        logger.exception("Unexpected error starting login on public card '%s'", slug)
+        logger.exception("Unexpected error starting login on public card '%s'", card.slug)
         if _is_browser_navigation(request):
             return RedirectResponse(url="/login?error=1", status_code=302)
         raise

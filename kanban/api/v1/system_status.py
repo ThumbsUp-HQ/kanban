@@ -547,8 +547,8 @@ async def _parse_backup_request(
 
 
 def _resolve_server_backup_file(filename: str) -> Path:
-    """Validate backup filename against path traversal and verify it exists on disk."""
-    if not BACKUP_FILENAME_RE.match(filename) or ".." in filename:
+    """Validate backup filename via directory enumeration and reject symlinks/traversal."""
+    if not BACKUP_FILENAME_RE.fullmatch(filename) or ".." in filename:
         raise ProblemException(
             code="INVALID_FILENAME",
             status=400,
@@ -556,15 +556,42 @@ def _resolve_server_backup_file(filename: str) -> Path:
             detail="Filename contains forbidden characters.",
         )
     backup_dir = resolve_backup_dir()
-    target = backup_dir / filename
-    if not target.is_file():
+    if not backup_dir.is_dir():
         raise ProblemException(
             code="BACKUP_NOT_FOUND",
             status=404,
             title="Backup Not Found",
             detail=f"Backup file '{filename}' was not found.",
         )
-    return target
+    backup_root = backup_dir.resolve()
+    matched_entry: Path | None = None
+    for entry in backup_dir.iterdir():
+        if entry.name == filename:
+            matched_entry = entry
+            break
+    if matched_entry is None:
+        raise ProblemException(
+            code="BACKUP_NOT_FOUND",
+            status=404,
+            title="Backup Not Found",
+            detail=f"Backup file '{filename}' was not found.",
+        )
+    if matched_entry.is_symlink() or not matched_entry.is_file():
+        raise ProblemException(
+            code="INVALID_FILENAME",
+            status=400,
+            title="Invalid Filename",
+            detail="Backup path must be a regular non-symlink file.",
+        )
+    resolved = matched_entry.resolve(strict=True)
+    if resolved.parent != backup_root or not resolved.is_relative_to(backup_root):
+        raise ProblemException(
+            code="INVALID_FILENAME",
+            status=400,
+            title="Invalid Filename",
+            detail="Backup path escapes backup root directory.",
+        )
+    return resolved
 
 
 def _resolve_backup_key_source(
@@ -1234,7 +1261,7 @@ async def run_backup_now_endpoint(
             code="BACKUP_RUN_FAILED",
             status=500,
             title="Backup Run Failed",
-            detail=f"Failed to execute immediate backup snapshot: {exc}",
+            detail="Backup execution failed. Check server logs for details.",
         ) from exc
 
     if summary is None:
@@ -1263,11 +1290,13 @@ async def download_backup_file_endpoint(
 ) -> Response:
     """Safely stream requested backup file with traversal protections."""
     target_file = _resolve_server_backup_file(filename)
+    content = await asyncio.to_thread(target_file.read_bytes)
+    safe_name = target_file.name
     return Response(
-        content=target_file.read_bytes(),
+        content=content,
         media_type="application/octet-stream",
         headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Disposition": f'attachment; filename="{safe_name}"',
             "Cache-Control": "no-store, no-cache, must-revalidate",
             "X-Content-Type-Options": "nosniff",
         },

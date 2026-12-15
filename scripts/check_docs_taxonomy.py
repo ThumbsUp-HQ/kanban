@@ -14,7 +14,7 @@ from typing import Any
 DEFAULT_WIKI_DIR = (
     "thumbs-up-kanban.wiki"
     if Path("thumbs-up-kanban.wiki").is_dir()
-    else "/home/adamoutler/kanban/thumbs-up-kanban.wiki"
+    else str(Path(__file__).resolve().parents[1] / "thumbs-up-kanban.wiki")
 )
 DEFAULT_MANIFEST_PATH = "kanban/web/src/features/docs-center/wikiManifest.ts"
 DEFAULT_WEB_SRC_DIR = "kanban/web/src"

@@ -183,9 +183,9 @@ def _get_allowed_origins(request: Request, public_origin: str | None) -> set[str
     host = request.headers.get("host")
     if host:
         clean_host = host.strip()
-        allowed.add(f"{request.url.scheme}://{clean_host}")
         allowed.add(f"https://{clean_host}")
-        allowed.add(f"http://{clean_host}")
+        if is_plain_http(request):
+            allowed.add(f"{request.url.scheme}://{clean_host}")
     elif hasattr(request, "base_url"):
         base_origin = str(request.base_url).rstrip("/")
         if base_origin:

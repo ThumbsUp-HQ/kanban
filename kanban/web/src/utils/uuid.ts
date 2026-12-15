@@ -30,9 +30,9 @@ export function safeRandomUUID(): string {
   ) {
     crypto.getRandomValues(bytes);
   } else {
-    for (let i = 0; i < 16; i++) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+    throw new Error(
+      'Cryptographically secure RNG (crypto.getRandomValues) is unavailable in this runtime.',
+    );
   }
 
   // RFC 4122 v4 variant and version bits

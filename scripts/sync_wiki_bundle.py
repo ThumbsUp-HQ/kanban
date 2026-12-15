@@ -4,16 +4,56 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import sys
+import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
+_REPO_ROOT_ANCHOR: Final[Path] = Path(__file__).resolve().parents[1]
 DEFAULT_WIKI_DIR = (
     "thumbs-up-kanban.wiki"
     if Path("thumbs-up-kanban.wiki").is_dir()
-    else "/home/adamoutler/kanban/thumbs-up-kanban.wiki"
+    else str(_REPO_ROOT_ANCHOR / "thumbs-up-kanban.wiki")
+)
+_WIKI_SLUG_ALIAS_PAIRS: Final[tuple[tuple[str, str], ...]] = (
+    ("custom-fields", "guide-custom-fields"),
+    ("roles", "role-and-permission-matrix"),
+    ("permissions", "role-and-permission-matrix"),
+    ("auth", "multi-card-authentication-studio"),
+    ("mcp", "mcp-tools-reference"),
+    ("mcp-server", "three-surface-mcp-server-architecture"),
+    ("api", "rest-api-architecture-and-openapi-guide"),
+    ("workflows", "scripted-workflows-and-transition-helpers"),
+    ("ai", "multi-provider-ai-engine-and-runners"),
+    ("standalone", "production-promotion-and-backup-runbook"),
+    ("links", "universal-object-graph-and-link-auditor"),
+    ("config", "configuration-value-reference"),
+    ("configuration", "configuration-value-reference"),
+    ("studio-config", "studio-configuration-reference"),
+    ("studio-configuration", "studio-configuration-reference"),
+    ("workspace-settings", "studio-configuration-reference"),
+    ("project-settings", "studio-configuration-reference"),
+    ("personal-settings", "studio-configuration-reference"),
+    ("user-profile-and-personal-settings", "studio-configuration-reference"),
+    ("diagnostics", "admin-diagnostics-and-link-inspector-studio"),
+    ("link-inspector", "admin-diagnostics-and-link-inspector-studio"),
+    ("migration", "multi-source-migration-and-key-alias-redirects"),
+    ("migrations", "multi-source-migration-and-key-alias-redirects"),
+    ("importers", "multi-source-migration-and-key-alias-redirects"),
+    ("service-auth", "zero-trust-service-auth-and-workload-oidc"),
+    ("workload-oidc", "zero-trust-service-auth-and-workload-oidc"),
+    ("flow", "statistical-flow-telemetry-and-lean-analytics"),
+    ("flow-telemetry", "statistical-flow-telemetry-and-lean-analytics"),
+    ("analytics", "statistical-flow-telemetry-and-lean-analytics"),
+    ("lease", "agent-lease-fencing-workpads-and-push-protection"),
+    ("leases", "agent-lease-fencing-workpads-and-push-protection"),
+    ("workpad", "agent-lease-fencing-workpads-and-push-protection"),
+    ("push-protection", "agent-lease-fencing-workpads-and-push-protection"),
+    ("rbac", "role-and-permission-matrix"),
+    ("auth-studio", "multi-card-authentication-studio"),
 )
 DEFAULT_OUT_FILE = "kanban/web/src/features/docs-center/wikiManifest.ts"
 DEFAULT_PUBLIC_DIR = "kanban/web/public"
@@ -371,7 +411,7 @@ def build_configuration_reference() -> dict[str, list[dict[str, str]]]:
             {
                 "key": "DATABASE_URL",
                 "type": "string (URL)",
-                "default": "postgresql://kanban:kanban@localhost:5432/kanban",
+                "default": "postgresql://<db_user>:<db_password>@localhost:5432/kanban",
                 "description": "PostgreSQL connection string with UTF-8 and RLS support.",
             },
             {
@@ -567,7 +607,7 @@ def sync_wiki_images(wiki_path: Path, public_dir: Path) -> int:
     """Copy wiki image assets into public/docs-images directory."""
     images_src = wiki_path / "images"
     if not images_src.exists() or not images_src.is_dir():
-        fallback = Path("/home/adamoutler/kanban/thumbs-up-kanban.wiki/images")
+        fallback = _REPO_ROOT_ANCHOR / "thumbs-up-kanban.wiki" / "images"
         if fallback.exists() and fallback.is_dir():
             images_src = fallback
         else:
@@ -742,12 +782,16 @@ export const CHAPTER_BY_SLUG: Record<string, WikiChapter> = Object.fromEntries(
 );
 
 export function resolveChapterSlug(slugOrAlias: string): string {{
-  const normalized = slugOrAlias.toLowerCase().trim().replace(/^#+/, '');
+  let normalized = slugOrAlias.toLowerCase().trim();
+  while (normalized.startsWith('#')) {{
+    normalized = normalized.slice(1);
+  }}
   if (CHAPTER_BY_SLUG[normalized]) {{
     return normalized;
   }}
-  if (SLUG_ALIASES[normalized]) {{
-    return SLUG_ALIASES[normalized];
+  const aliased = SLUG_ALIASES[normalized];
+  if (aliased) {{
+    return aliased;
   }}
   return normalized;
 }}
@@ -760,15 +804,34 @@ export function getChapter(slugOrAlias: string): WikiChapter | undefined {{
     return sanitize_dashes(ts_code)
 
 
+def _is_within_root(real_target: str, real_root: str) -> bool:
+    if real_target == real_root:
+        return True
+    prefix = real_root if real_root == os.sep else real_root + os.sep
+    return real_target.startswith(prefix)
+
+
+def _resolve_allowed_cli_path(raw_path: str, *, label: str) -> Path:
+    if not raw_path.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_path):  # noqa: PLR2004
+        msg = f"Invalid {label} path: {raw_path!r}"
+        raise ValueError(msg)
+    real_target = os.path.realpath(raw_path)
+    allowed = (_REPO_ROOT_ANCHOR, Path.cwd(), Path(tempfile.gettempdir()))
+    if not any(_is_within_root(real_target, os.path.realpath(r)) for r in allowed):
+        msg = f"{label} escapes allowed roots: {raw_path}"
+        raise ValueError(msg)
+    return Path(real_target)
+
+
 def sync_wiki(
     wiki_dir_str: str,
     out_file_str: str,
     public_dir_str: str = DEFAULT_PUBLIC_DIR,
 ) -> None:
     """Read wiki files, bundle into manifest, copy images, and write TypeScript module."""
-    wiki_path = Path(wiki_dir_str)
-    out_path = Path(out_file_str)
-    public_path = Path(public_dir_str)
+    wiki_path = _resolve_allowed_cli_path(wiki_dir_str, label="--wiki-dir")
+    out_path = _resolve_allowed_cli_path(out_file_str, label="--out-file")
+    public_path = _resolve_allowed_cli_path(public_dir_str, label="--public-dir")
 
     if not wiki_path.exists() or not wiki_path.is_dir():
         sys.stderr.write(f"Error: wiki directory {wiki_dir_str} does not exist.\n")
@@ -781,43 +844,7 @@ def sync_wiki(
 
     categories_spec, file_to_cat = parse_sidebar(sidebar_content)
 
-    slug_aliases = {
-        "custom-fields": "guide-custom-fields",
-        "roles": "role-and-permission-matrix",
-        "permissions": "role-and-permission-matrix",
-        "auth": "multi-card-authentication-studio",
-        "mcp": "mcp-tools-reference",
-        "mcp-server": "three-surface-mcp-server-architecture",
-        "api": "rest-api-architecture-and-openapi-guide",
-        "workflows": "scripted-workflows-and-transition-helpers",
-        "ai": "multi-provider-ai-engine-and-runners",
-        "standalone": "production-promotion-and-backup-runbook",
-        "links": "universal-object-graph-and-link-auditor",
-        "config": "configuration-value-reference",
-        "configuration": "configuration-value-reference",
-        "studio-config": "studio-configuration-reference",
-        "studio-configuration": "studio-configuration-reference",
-        "workspace-settings": "studio-configuration-reference",
-        "project-settings": "studio-configuration-reference",
-        "personal-settings": "studio-configuration-reference",
-        "user-profile-and-personal-settings": "studio-configuration-reference",
-        "diagnostics": "admin-diagnostics-and-link-inspector-studio",
-        "link-inspector": "admin-diagnostics-and-link-inspector-studio",
-        "migration": "multi-source-migration-and-key-alias-redirects",
-        "migrations": "multi-source-migration-and-key-alias-redirects",
-        "importers": "multi-source-migration-and-key-alias-redirects",
-        "service-auth": "zero-trust-service-auth-and-workload-oidc",
-        "workload-oidc": "zero-trust-service-auth-and-workload-oidc",
-        "flow": "statistical-flow-telemetry-and-lean-analytics",
-        "flow-telemetry": "statistical-flow-telemetry-and-lean-analytics",
-        "analytics": "statistical-flow-telemetry-and-lean-analytics",
-        "lease": "agent-lease-fencing-workpads-and-push-protection",
-        "leases": "agent-lease-fencing-workpads-and-push-protection",
-        "workpad": "agent-lease-fencing-workpads-and-push-protection",
-        "push-protection": "agent-lease-fencing-workpads-and-push-protection",
-        "rbac": "role-and-permission-matrix",
-        "auth-studio": "multi-card-authentication-studio",
-    }
+    slug_aliases = dict(_WIKI_SLUG_ALIAS_PAIRS)
 
     copied_images = sync_wiki_images(wiki_path, public_path)
 

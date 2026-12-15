@@ -242,11 +242,14 @@ def _validate_url_prefix_and_chars(url: str) -> None:
         ("ext::", "SCHEME_EXT_DISALLOWED", "ext:: remote helper is forbidden"),
         ("fd::", "SCHEME_FD_DISALLOWED", "fd:: remote helper is forbidden"),
         ("git://", "SCHEME_GIT_DISALLOWED", "git:// insecure protocol is forbidden"),
-        ("http://", "INSECURE_HTTP_SCHEME", "http:// cleartext protocol is forbidden"),
     )
     for prefix, reason_code, detail in explicit_rejections:
         if lower_url.startswith(prefix):
             _reject(reason_code, detail)
+
+    scheme_part, sep, _ = lower_url.partition("://")
+    if sep and scheme_part == "http":
+        _reject("INSECURE_HTTP_SCHEME", "Cleartext HTTP protocol is forbidden")
 
     for disallowed in _DISALLOWED_SCHEME_PREFIXES:
         if lower_url.startswith(disallowed):

@@ -8,19 +8,21 @@ import asyncio
 import contextlib
 import fnmatch
 import json
-import os
 import posixpath
 import shutil
 import time
 import urllib.parse
 import uuid
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Final, Self
 
 import httpx
 
+from kanban.security.paths import make_private_runtime_dir
+from kanban.storage_contracts import resolve_run_dir
+
 if TYPE_CHECKING:
+    from pathlib import Path
     from types import TracebackType
 
     from starlette.types import ASGIApp
@@ -79,14 +81,15 @@ class TokenInjectingEgressProxy:
         self._request_count = 0
 
         # Runtime directory & socket setup
+        self._ephemeral_temp_root: Path | None = None
         if base_dir is not None:
             runtime_base = base_dir
         else:
-            default_run = Path("/run/kanban/sandbox")
-            if default_run.exists() and os.access(default_run, os.W_OK):
-                runtime_base = default_run
-            else:
-                runtime_base = Path("/tmp/kanban/sandbox")  # noqa: S108
+            runtime_base, self._ephemeral_temp_root = make_private_runtime_dir(
+                resolve_run_dir() / "sandbox",
+                "kb-sandbox-",
+                leaf_subdir="sandbox",
+            )
 
         self.runtime_dir = runtime_base / str(self.invocation_id)
         self.socket_path = self.runtime_dir / "proxy.sock"
@@ -159,6 +162,11 @@ class TokenInjectingEgressProxy:
         if self.runtime_dir.exists():
             with contextlib.suppress(OSError):
                 shutil.rmtree(self.runtime_dir, ignore_errors=True)
+
+        if self._ephemeral_temp_root is not None and self._ephemeral_temp_root.exists():
+            with contextlib.suppress(OSError):
+                shutil.rmtree(self._ephemeral_temp_root, ignore_errors=True)
+            self._ephemeral_temp_root = None
 
     async def __aenter__(self) -> Self:
         """Enter the asynchronous context, starting the Unix stream proxy server."""

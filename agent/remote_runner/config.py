@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import stat
@@ -29,6 +30,22 @@ __all__ = [
 _POOL_SLUG_REGEX: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 _ASCII_CTRL_MAX: Final[int] = 0x20
 _ASCII_DEL: Final[int] = 0x7F
+_CLOUD_METADATA_IPV4_NET = ipaddress.ip_network("169.254.0.0/16")
+_LINK_LOCAL_IPV6_NET = ipaddress.ip_network("fe80::/10")
+_EC2_METADATA_IPV6 = ipaddress.ip_address("fd00:ec2::254")
+
+
+def _is_forbidden_metadata_host(hostname: str) -> bool:
+    stripped = hostname.strip("[]").lower()
+    if stripped in ("metadata.google.internal", "metadata"):
+        return True
+    try:
+        addr = ipaddress.ip_address(stripped)
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv4Address):
+        return addr in _CLOUD_METADATA_IPV4_NET
+    return addr in _LINK_LOCAL_IPV6_NET or addr == _EC2_METADATA_IPV6
 
 
 def has_control_chars(value: str) -> bool:
@@ -180,10 +197,22 @@ class RunnerConfig(BaseModel):
             raise ValueError(msg)
         cleaned = v.strip()
         parsed = urllib.parse.urlsplit(cleaned)
-        if parsed.scheme.lower() != "https" or not parsed.netloc:
+        if parsed.scheme.lower() != "https" or not parsed.netloc or not parsed.hostname:
             msg = (
                 f"Invalid server_url {v!r}: strict TLS requires an absolute https:// URL "
                 "(cleartext http:// is forbidden)"
+            )
+            raise ValueError(msg)
+        if parsed.username or parsed.password:
+            msg = "Runner server_url must not contain embedded credentials"
+            raise ValueError(msg)
+        if parsed.query or parsed.fragment:
+            msg = "Runner server_url must not contain query parameters or fragments"
+            raise ValueError(msg)
+        if _is_forbidden_metadata_host(parsed.hostname):
+            msg = (
+                "Runner server_url target host is forbidden "
+                f"(link-local/metadata): {parsed.hostname}"
             )
             raise ValueError(msg)
         return cleaned

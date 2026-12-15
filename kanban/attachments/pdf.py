@@ -158,9 +158,6 @@ _STREAM_SCAN_RE: Final[re.Pattern[bytes]] = re.compile(
     rb"%[^\r\n]*|<<|>>|\(|<(?![<])|\bstream[ \t]*(?:\r\n|\n|\r)"
 )
 _COMMENT_OR_PAREN_RE: Final[re.Pattern[bytes]] = re.compile(rb"\(|%[^\r\n]*")
-_INDIRECT_REF_RE: Final[re.Pattern[bytes]] = re.compile(
-    rb"(\d+)(?:[ \t\r\n\x00\x0c]|%[^\r\n]*)+(\d+)(?:[ \t\r\n\x00\x0c]|%[^\r\n]*)+R\b"
-)
 _DICT_TOKEN_RE: Final[re.Pattern[bytes]] = re.compile(
     rb"%[^\r\n]*|<<|>>|\[|\]|\(|<(?![<])|/([^\s\x00()<>{}\[\]/%]+)|([^\s\x00()<>{}\[\]/%]+)"
 )
@@ -295,6 +292,65 @@ def _skip_ws_and_comments(data: bytes, pos: int) -> int:
     return pos
 
 
+_ASCII_ZERO: Final[int] = ord("0")
+_ASCII_NINE: Final[int] = ord("9")
+_ASCII_UPPER_A: Final[int] = ord("A")
+_ASCII_UPPER_Z: Final[int] = ord("Z")
+_ASCII_LOWER_A: Final[int] = ord("a")
+_ASCII_LOWER_Z: Final[int] = ord("z")
+_ASCII_UNDERSCORE: Final[int] = ord("_")
+_ASCII_UPPER_R: Final[int] = ord("R")
+
+
+def _is_word_byte(byte_val: int) -> bool:
+    return (
+        _ASCII_ZERO <= byte_val <= _ASCII_NINE
+        or _ASCII_UPPER_A <= byte_val <= _ASCII_UPPER_Z
+        or _ASCII_LOWER_A <= byte_val <= _ASCII_LOWER_Z
+        or byte_val == _ASCII_UNDERSCORE
+    )
+
+
+def _match_indirect_ref(data: bytes, pos: int = 0) -> tuple[int, int, int] | None:
+    r"""Linear-time parser matching ``<obj> <gen> R\b`` with PDF whitespace/comments."""
+    n = len(data)
+    d1_start = pos
+    while pos < n and _ASCII_ZERO <= data[pos] <= _ASCII_NINE:
+        pos += 1
+    if pos == d1_start:
+        return None
+    obj_num = int(data[d1_start:pos])
+
+    after_ws1 = _skip_ws_and_comments(data, pos)
+    if after_ws1 == pos:
+        return None
+
+    d2_start = after_ws1
+    pos = d2_start
+    while pos < n and _ASCII_ZERO <= data[pos] <= _ASCII_NINE:
+        pos += 1
+    if pos == d2_start:
+        return None
+    gen_num = int(data[d2_start:pos])
+
+    after_ws2 = _skip_ws_and_comments(data, pos)
+    if after_ws2 == pos or after_ws2 >= n or data[after_ws2] != _ASCII_UPPER_R:
+        return None
+
+    end_pos = after_ws2 + 1
+    if end_pos < n and _is_word_byte(data[end_pos]):
+        return None
+    return (obj_num, gen_num, end_pos)
+
+
+def _fullmatch_indirect_ref(data: bytes) -> tuple[int, int] | None:
+    """Return ``(obj_num, gen_num)`` only if the entire buffer is an indirect ref."""
+    matched = _match_indirect_ref(data, 0)
+    if matched is not None and matched[2] == len(data):
+        return (matched[0], matched[1])
+    return None
+
+
 def check_uri_destination(uri_payload: bytes) -> None:
     """Enforce safe URI destinations (https, mailto, tel).
 
@@ -404,12 +460,12 @@ def _resolve_indirect_values(
         cleaned = _strip_pdf_comments(raw_body).strip(_PDF_WS_BYTES)
         if not cleaned:
             _raise_unsafe_pdf(f"Indirect object {obj_num} {gen_num} resolved to empty value")
-        ref_match = _INDIRECT_REF_RE.fullmatch(cleaned)
+        ref_match = _fullmatch_indirect_ref(cleaned)
         if ref_match is not None:
             resolved.extend(
                 _resolve_indirect_values(
-                    int(ref_match.group(1)),
-                    int(ref_match.group(2)),
+                    ref_match[0],
+                    ref_match[1],
                     object_map,
                     next_visited,
                     depth + 1,
@@ -462,13 +518,13 @@ def _inspect_uri_target_at(
         literal_payload, _ = _parse_pdf_literal_string(data, pos)
         check_uri_destination(literal_payload)
     elif ch not in (ord("/"), ord(">"), ord("]"), ord(")")):
-        ref_match = _INDIRECT_REF_RE.match(data, pos)
+        ref_match = _match_indirect_ref(data, pos)
         if ref_match is not None and resolve_indirect_uris:
             if lazy_map is None:
                 lazy_map = _extract_direct_objects(data)
             _validate_indirect_uri_ref(
-                int(ref_match.group(1)),
-                int(ref_match.group(2)),
+                ref_match[0],
+                ref_match[1],
                 lazy_map,
             )
     return lazy_map
@@ -1045,11 +1101,11 @@ def _parse_filter_array_tokens(
             filters.append(decode_pdf_name(nm.group(1)))
             pos = nm.end()
         else:
-            rm = _INDIRECT_REF_RE.match(inner, pos)
+            rm = _match_indirect_ref(inner, pos)
             if rm is None:
                 _raise_unsafe_pdf("Invalid token inside /Filter array")
-            filters.extend(_parse_filter_value_tokens(rm.group(0), object_map))
-            pos = rm.end()
+            filters.extend(_parse_filter_value_tokens(inner[pos : rm[2]], object_map))
+            pos = rm[2]
     return filters
 
 
@@ -1059,11 +1115,11 @@ def _parse_filter_value_tokens(
 ) -> list[bytes]:
     """Parse a single /Filter name, array of names, or indirect reference fail-closed."""
     val = raw_val.strip(_PDF_WS_BYTES)
-    ref_match = _INDIRECT_REF_RE.fullmatch(val)
+    ref_match = _fullmatch_indirect_ref(val)
     if ref_match is not None:
         resolved = _resolve_indirect_values(
-            int(ref_match.group(1)),
-            int(ref_match.group(2)),
+            ref_match[0],
+            ref_match[1],
             object_map,
         )
         if len(resolved) != 1:

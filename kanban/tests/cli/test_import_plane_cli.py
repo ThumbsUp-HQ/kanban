@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from database.session import RLSContext, RLSSessionFactory
@@ -372,11 +373,16 @@ def test_get_admin_dsn_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("KANBAN_ADMIN_DATABASE_URL", raising=False)
     monkeypatch.delenv("KANBAN_DATABASE_URL", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("PGPASSWORD", raising=False)
     monkeypatch.setenv("KB_TEST_PGHOST", "/tmp/test-sock")
     monkeypatch.setenv("KB_ADMIN_PGUSER", "test_user")
     monkeypatch.setenv("PGDATABASE", "test_db")
     dsn = _get_admin_dsn()
-    assert dsn == "postgresql+asyncpg://test_user@/test_db?host=/tmp/test-sock"
+    parsed = make_url(dsn)
+    assert parsed.drivername == "postgresql+asyncpg"
+    assert parsed.username == "test_user"
+    assert parsed.database == "test_db"
+    assert parsed.query["host"] == "/tmp/test-sock"
 
 
 @pytest.mark.asyncio
@@ -571,10 +577,13 @@ def test_get_admin_dsn_socket_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("KANBAN_DATABASE_URL", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("KB_TEST_PGHOST", raising=False)
+    monkeypatch.delenv("PGHOST", raising=False)
+    monkeypatch.delenv("KB_RUN_DIR", raising=False)
+    monkeypatch.delenv("KANBAN_RUN_DIR", raising=False)
 
     # 1. Custom socket via env
     monkeypatch.setenv("KB_TEST_PGHOST", "/var/custom/socket")
-    assert "host=/var/custom/socket" in _get_admin_dsn()
+    assert make_url(_get_admin_dsn()).query["host"] == "/var/custom/socket"
     monkeypatch.delenv("KB_TEST_PGHOST", raising=False)
 
     # 2. /run/postgresql is_dir
@@ -582,19 +591,19 @@ def test_get_admin_dsn_socket_paths(monkeypatch: pytest.MonkeyPatch) -> None:
         Path, "is_dir", autospec=True, side_effect=lambda self: str(self) == "/run/postgresql"
     ):
         dsn1 = _get_admin_dsn()
-        assert "host=/run/postgresql" in dsn1
+        assert make_url(dsn1).query["host"] == "/run/postgresql"
 
-    # 3. /tmp/kb-pgsock is_dir
-    with patch.object(
-        Path, "is_dir", autospec=True, side_effect=lambda self: str(self) == "/tmp/kb-pgsock"
-    ):
+    # 3. STOR-07 KB_RUN_DIR when /run/postgresql does not exist
+    monkeypatch.setenv("KB_RUN_DIR", "/run/kanban-custom")
+    with patch.object(Path, "is_dir", autospec=True, return_value=False):
         dsn2 = _get_admin_dsn()
-        assert "host=/tmp/kb-pgsock" in dsn2
+        assert make_url(dsn2).query["host"] == "/run/kanban-custom"
+    monkeypatch.delenv("KB_RUN_DIR", raising=False)
 
-    # 4. Fallback when neither exists
+    # 4. Canonical /run/kanban fallback when neither exists
     with patch.object(Path, "is_dir", autospec=True, return_value=False):
         dsn3 = _get_admin_dsn()
-        assert "host=/run/postgresql" in dsn3
+        assert make_url(dsn3).query["host"] == "/run/kanban"
 
 
 def test_run_generic_import_input_validation(tmp_path: Path) -> None:

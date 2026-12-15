@@ -1136,6 +1136,25 @@ def _finalize_release_run(
     return 0
 
 
+def _is_within_root(real_target: str, real_root: str) -> bool:
+    if real_target == real_root:
+        return True
+    prefix = real_root if real_root == os.sep else real_root + os.sep
+    return real_target.startswith(prefix)
+
+
+def _resolve_allowed_dir(raw_path: str, *, repo_root: Path, label: str) -> Path:
+    if not raw_path.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_path):  # noqa: PLR2004
+        msg = f"Invalid {label} directory path: {raw_path!r}"
+        raise ReleaseBundleError(msg)
+    real_target = os.path.realpath(raw_path)
+    allowed = (repo_root, Path.cwd(), Path(tempfile.gettempdir()))
+    if not any(_is_within_root(real_target, os.path.realpath(r)) for r in allowed):
+        msg = f"{label} escapes allowed roots: {raw_path}"
+        raise ReleaseBundleError(msg)
+    return Path(real_target)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Execute CLI entrypoint for release bundling and GitHub Release publication."""
     parser = build_parser()
@@ -1149,9 +1168,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             validate_github_api_url(str(args.api_url))
 
         if args.from_dir is not None:
+            safe_from_dir = _resolve_allowed_dir(
+                str(args.from_dir), repo_root=repo_root, label="--from-dir"
+            )
             artifacts = load_staged_artifacts(
                 parsed_tag.raw,
-                staging_dir=Path(str(args.from_dir)),
+                staging_dir=safe_from_dir,
             )
             return _finalize_release_run(
                 artifacts,
@@ -1162,9 +1184,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
 
         if args.output_dir is not None:
+            safe_output_dir = _resolve_allowed_dir(
+                str(args.output_dir), repo_root=repo_root, label="--output-dir"
+            )
             artifacts = build_release_artifacts(
                 parsed_tag.raw,
-                output_dir=Path(str(args.output_dir)),
+                output_dir=safe_output_dir,
                 namespace=args.namespace,
                 repo_root=repo_root,
             )

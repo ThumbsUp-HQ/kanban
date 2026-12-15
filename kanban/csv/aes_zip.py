@@ -95,11 +95,15 @@ def _derive_keys(
         salt=salt,
         iterations=1000,
     )
-    derived = bytearray(kdf.derive(password.encode("utf-8")))
-    aes_key = bytearray(derived[:32])
-    hmac_key = bytearray(derived[32:64])
-    pwd_verify = bytes(derived[64:66])
-    return aes_key, hmac_key, pwd_verify
+    try:
+        derived = bytearray(kdf.derive(password.encode("utf-8")))
+        aes_key = bytearray(derived[:32])
+        hmac_key = bytearray(derived[32:64])
+        pwd_verify = bytes(derived[64:66])
+        return aes_key, hmac_key, pwd_verify
+    finally:
+        if "derived" in locals():
+            zeroize(derived)
 
 
 def _verify_uncompressed_budget(length: int, max_bytes: int, entry_name: str) -> None:
@@ -297,7 +301,6 @@ def extract_winzip_aes256_zip(  # noqa: C901, PLR0912, PLR0915
         flags = cd_fields[3]
         method = cd_fields[4]
         comp_size = cd_fields[8]
-        cd_fields[9]
         fname_len = cd_fields[10]
         extra_len = cd_fields[11]
         comment_len = cd_fields[12]
@@ -371,7 +374,6 @@ def extract_winzip_aes256_zip(  # noqa: C901, PLR0912, PLR0915
             )
             extra_method = COMPRESSION_DEFLATED
             min_aes_extra_size = 7
-            sha256_key_len = 32
             epos = 0
             while epos + 4 <= len(extra_to_search):
                 etag, esize = struct.unpack("<HH", extra_to_search[epos : epos + 4])
@@ -393,15 +395,17 @@ def extract_winzip_aes256_zip(  # noqa: C901, PLR0912, PLR0915
 
             # Try SHA-256 derivation first, then fallback to SHA-1 for compatibility
             matched = False
+            matched_use_sha256 = True
             aes_key: bytearray | None = None
             hmac_key: bytearray | None = None
             try:
                 for use_sha256 in (True, False):
                     ak, hk, pv = _derive_keys(password, salt, use_sha256=use_sha256)
-                    if pv == stored_pwd_verify:
+                    if hmac.compare_digest(pv, stored_pwd_verify):
                         aes_key = ak
                         hmac_key = hk
                         matched = True
+                        matched_use_sha256 = use_sha256
                         break
                     zeroize(ak, hk)
 
@@ -413,7 +417,7 @@ def extract_winzip_aes256_zip(  # noqa: C901, PLR0912, PLR0915
                 h = hmac.new(
                     bytes(hmac_key),
                     ciphertext,
-                    "sha256" if len(hmac_key) == sha256_key_len else "sha1",
+                    "sha256" if matched_use_sha256 else "sha1",
                 )
                 computed_tag = h.digest()[:10]
                 if not hmac.compare_digest(computed_tag, stored_auth_tag):

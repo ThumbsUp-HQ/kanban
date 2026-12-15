@@ -3406,7 +3406,7 @@ export const WIKI_CHAPTERS: WikiChapter[] = [
         "level": 2
       }
     ],
-    "content": "# [Informational] Configuration Value Reference\n\nAuthoritative reference guide for system environment variables and execution tiers.\n\n## Environment Variables\n\n| Key | Type | Default | Description |\n| :--- | :--- | :--- | :--- |\n| `DATABASE_URL` | string (URL) | `postgresql://kanban:kanban@localhost:5432/kanban` | PostgreSQL connection string with UTF-8 and RLS support. |\n| `KANBAN_STANDALONE_MODE` | boolean | `false` | Single-container standalone flag. Gates nsjail sandboxes. |\n| `KANBAN_SECRET_KEY` | string (min 32 chars) | `(required)` | Cryptographic key for signing session cookies and tokens. |\n| `AI_PROVIDER` | enum (openai, gemini, ollama, custom) | `gemini` | Default active AI engine provider for sparkle completions. |\n| `RUNNER_MTLS_CERT_PATH` | string (filesystem path) | `/etc/kanban/certs/client.crt` | Client cert for outbound mTLS remote repository runners. |\n| `KANBAN_REPO_MIRROR_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Primary root directory for read-only project bare Git mirrors. |\n| `KANBAN_GIT_MIRRORS_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Fallback alias directory for bare Git mirror storage. |\n| `KANBAN_ALLOW_FILE_PROTOCOL_MIRRORS` | enum (0, 1) | `0` | Permit local file:// bare mirrors in gate worker tests (set 1 only in test harnesses). |\n| `KANBAN_OLLAMA_NUM_CTX` | integer (2048..262144) | `65536` | Default Ollama context window (num_ctx) when omitted from provider settings. |\n\n## Custom Field Execution Tiers\n\n| Tier | Latency Budget | Standalone Mode | Multi-Container Compose | Best Used For |\n| :--- | :--- | :--- | :--- | :--- |\n| **scalar** | <1ms | Supported | Supported | Static metadata, manual attributes, default strings. |\n| **formula** | <5ms | Supported | Supported | In-process Python AST math, date arithmetic, conditionals. |\n| **wasm** | <25ms | Supported | Supported | Compiled C, Rust, or AssemblyScript wasmtime runtime. |\n| **nsjail** | <250ms | Gated (Fail-closed) | Supported | Isolated Linux namespace sandbox container. |\n\n## System Roles and Capabilities\n\n| Role | Scope | Description |\n| :--- | :--- | :--- |\n| **SERVER_ADMIN** | Server | Full administrative authority over authentication and runners. |\n| **WORKSPACE_ADMIN** | Workspace | Workspace policy, user provisioning, and group management. |\n| **PROJECT_ADMIN** | Project | Project workflows, transition helpers, and custom fields. |\n| **MEMBER** | Project/Workspace | Create, edit, transition, and comment on work items and docs. |\n| **VIEWER** | Project/Workspace | Read-only access to work items, boards, and docs. |"
+    "content": "# [Informational] Configuration Value Reference\n\nAuthoritative reference guide for system environment variables and execution tiers.\n\n## Environment Variables\n\n| Key | Type | Default | Description |\n| :--- | :--- | :--- | :--- |\n| `DATABASE_URL` | string (URL) | `postgresql://<db_user>:<db_password>@localhost:5432/kanban` | PostgreSQL connection string with UTF-8 and RLS support. |\n| `KANBAN_STANDALONE_MODE` | boolean | `false` | Single-container standalone flag. Gates nsjail sandboxes. |\n| `KANBAN_SECRET_KEY` | string (min 32 chars) | `(required)` | Cryptographic key for signing session cookies and tokens. |\n| `AI_PROVIDER` | enum (openai, gemini, ollama, custom) | `gemini` | Default active AI engine provider for sparkle completions. |\n| `RUNNER_MTLS_CERT_PATH` | string (filesystem path) | `/etc/kanban/certs/client.crt` | Client cert for outbound mTLS remote repository runners. |\n| `KANBAN_REPO_MIRROR_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Primary root directory for read-only project bare Git mirrors. |\n| `KANBAN_GIT_MIRRORS_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Fallback alias directory for bare Git mirror storage. |\n| `KANBAN_ALLOW_FILE_PROTOCOL_MIRRORS` | enum (0, 1) | `0` | Permit local file:// bare mirrors in gate worker tests (set 1 only in test harnesses). |\n| `KANBAN_OLLAMA_NUM_CTX` | integer (2048..262144) | `65536` | Default Ollama context window (num_ctx) when omitted from provider settings. |\n\n## Custom Field Execution Tiers\n\n| Tier | Latency Budget | Standalone Mode | Multi-Container Compose | Best Used For |\n| :--- | :--- | :--- | :--- | :--- |\n| **scalar** | <1ms | Supported | Supported | Static metadata, manual attributes, default strings. |\n| **formula** | <5ms | Supported | Supported | In-process Python AST math, date arithmetic, conditionals. |\n| **wasm** | <25ms | Supported | Supported | Compiled C, Rust, or AssemblyScript wasmtime runtime. |\n| **nsjail** | <250ms | Gated (Fail-closed) | Supported | Isolated Linux namespace sandbox container. |\n\n## System Roles and Capabilities\n\n| Role | Scope | Description |\n| :--- | :--- | :--- |\n| **SERVER_ADMIN** | Server | Full administrative authority over authentication and runners. |\n| **WORKSPACE_ADMIN** | Workspace | Workspace policy, user provisioning, and group management. |\n| **PROJECT_ADMIN** | Project | Project workflows, transition helpers, and custom fields. |\n| **MEMBER** | Project/Workspace | Create, edit, transition, and comment on work items and docs. |\n| **VIEWER** | Project/Workspace | Read-only access to work items, boards, and docs. |"
   }
 ];
 
@@ -3613,7 +3613,7 @@ export const CONFIG_REFERENCES: Record<string, ConfigReferenceItem[]> = {
     {
       "key": "DATABASE_URL",
       "type": "string (URL)",
-      "default": "postgresql://kanban:kanban@localhost:5432/kanban",
+      "default": "postgresql://<db_user>:<db_password>@localhost:5432/kanban",
       "description": "PostgreSQL connection string with UTF-8 and RLS support."
     },
     {
@@ -3767,12 +3767,16 @@ export const CHAPTER_BY_SLUG: Record<string, WikiChapter> = Object.fromEntries(
 );
 
 export function resolveChapterSlug(slugOrAlias: string): string {
-  const normalized = slugOrAlias.toLowerCase().trim().replace(/^#+/, '');
+  let normalized = slugOrAlias.toLowerCase().trim();
+  while (normalized.startsWith('#')) {
+    normalized = normalized.slice(1);
+  }
   if (CHAPTER_BY_SLUG[normalized]) {
     return normalized;
   }
-  if (SLUG_ALIASES[normalized]) {
-    return SLUG_ALIASES[normalized];
+  const aliased = SLUG_ALIASES[normalized];
+  if (aliased) {
+    return aliased;
   }
   return normalized;
 }

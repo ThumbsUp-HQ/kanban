@@ -6,6 +6,7 @@ import os
 from typing import TYPE_CHECKING
 
 from sqlalchemy import text
+from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
     AsyncEngine,
@@ -76,7 +77,13 @@ class PgRateLimiter:
         test_socket_dir = os.environ.get("KB_TEST_PGHOST", "").strip()
         if deployment_mode != "production" and test_socket_dir:
             user = os.environ.get("KB_TEST_PGUSER", "kanban_test")
-            default_dsn = f"postgresql+asyncpg://{user}@/postgres?host={test_socket_dir}"
+            default_dsn = URL.create(
+                drivername="postgresql+asyncpg",
+                username=user,
+                password=os.environ.get("PGPASSWORD", "") or None,
+                database="postgres",
+                query={"host": test_socket_dir},
+            ).render_as_string(hide_password=False)
             new_eng = create_async_engine(default_dsn)
             self._engine = new_eng
             self._owns_engine = True

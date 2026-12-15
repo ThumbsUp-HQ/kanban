@@ -75,7 +75,7 @@ class LocalFilesystemBlobStore:
             raise BlobStorageError(msg)
 
         resolved = (self.root_dir / storage_key).resolve()
-        if not str(resolved).startswith(str(self.root_dir)):
+        if not resolved.is_relative_to(self.root_dir):
             msg = f"Storage key traverses outside root directory: {storage_key!r}"
             raise BlobStorageError(msg)
 

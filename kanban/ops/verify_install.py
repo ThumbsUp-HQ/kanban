@@ -25,11 +25,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
-from urllib.parse import quote
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from database.dsn import build_asyncpg_socket_dsn, build_asyncpg_tcp_dsn, resolve_socket_dir
 from kanban.ops.build_info import get_build_info
 from kanban.ops.storage_audit import EphemeralStorageFinding, audit_storage_persistence
 from kanban.security.keys import (
@@ -492,7 +492,8 @@ def _resolve_db_url(
 
     db_host = os.environ.get("KANBAN_DB_HOST", "").strip()
     if db_host:
-        db_port = os.environ.get("KANBAN_DB_PORT", "5432").strip() or "5432"
+        raw_port = os.environ.get("KANBAN_DB_PORT", "5432").strip() or "5432"
+        db_port = int(raw_port) if raw_port.isdigit() else 5432
         db_name = os.environ.get("KANBAN_DB_NAME", "kanban").strip() or "kanban"
         db_user = os.environ.get("KANBAN_DB_USER", "kanban_app").strip() or "kanban_app"
         pw = os.environ.get("KANBAN_DB_PASSWORD", "")
@@ -502,21 +503,24 @@ def _resolve_db_url(
                 pw = Path(pw_file).read_text(encoding="utf-8").strip()
             except OSError:
                 pw = ""
-        auth = f"{quote(db_user, safe='')}:{quote(pw, safe='')}" if pw else quote(db_user, safe="")
-        return f"postgresql+asyncpg://{auth}@{db_host}:{db_port}/{quote(db_name, safe='')}"
+        return build_asyncpg_tcp_dsn(
+            db_name,
+            username=db_user,
+            host=db_host,
+            port=db_port,
+            password=pw or None,
+        )
 
     if mode == "standalone":
-        run_dir = (
-            os.environ.get("KB_RUN_DIR", "").strip()
-            or os.environ.get("KANBAN_RUN_DIR", "").strip()
-            or ("/run/postgresql" if Path("/run/postgresql").is_dir() else "/run/kanban")
-        )
+        run_dir = resolve_socket_dir(allow_test_env=False)
         dbname = os.environ.get("PGDATABASE") or os.environ.get("KB_DATABASE_NAME", "kanban")
         target_keyring = keyring_path if keyring_path is not None else resolve_keyring_path()
         app_pw = _read_keyring_app_password(target_keyring) if euid == 0 else None
-        auth = f"kanban_app:{quote(app_pw, safe='')}" if app_pw else "kanban_app"
-        return (
-            f"postgresql+asyncpg://{auth}@/{quote(dbname, safe='')}?host={quote(run_dir, safe='')}"
+        return build_asyncpg_socket_dsn(
+            dbname,
+            username="kanban_app",
+            socket_dir=run_dir,
+            password=app_pw or None,
         )
 
     return None

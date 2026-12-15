@@ -3,8 +3,8 @@
 **The Apache-2.0, Zero-Trust Kanban Built for Humans and Coding Agents**
 
 [![Release](https://img.shields.io/github/v/release/ThumbsUp-HQ/kanban?include_prereleases&sort=semver&style=flat-square&label=Release&labelColor=111827&color=2563eb)](https://github.com/ThumbsUp-HQ/kanban/releases)
-[![Sonar Quality Gate](https://img.shields.io/sonar/quality_gate/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Sonar%20Quality%20Gate&labelColor=111827)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban)
-[![Combined Coverage (>=95% Gate)](https://img.shields.io/sonar/coverage/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Coverage%20%28%3E%3D95%25%20Gate%29&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
+[![Sonar Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban)
+[![Combined Coverage (>=95% Gate)](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=coverage)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
 [![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2563eb?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/blob/main/LICENSE)
 

@@ -16,6 +16,7 @@ import asyncpg  # type: ignore[import-untyped]
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from database.dsn import resolve_cli_database_dsn
 from database.outbox.broker import (
     OutboxEnvelope,
     RealtimeBroker,
@@ -238,8 +239,6 @@ class _DatabaseOutboxFormatter(logging.Formatter):
 
 async def main(stop_event: asyncio.Event | None = None) -> None:
     """CLI entrypoint for running outbox relay as standalone service."""
-    from database.testing.pg_harness import build_dsn  # noqa: PLC0415
-
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(
         _DatabaseOutboxFormatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -248,13 +247,13 @@ async def main(stop_event: asyncio.Event | None = None) -> None:
     root.setLevel(logging.INFO)
     root.addHandler(handler)
 
-    pg_dsn = os.environ.get("KANBAN_RELAY_DATABASE_URL") or os.environ.get("DATABASE_URL")
-    if not pg_dsn:
-        pg_dsn = build_dsn(
-            database=os.environ.get("KB_TEST_PGDATABASE", "kanban"),
-            host=os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock"),  # noqa: S108
-            user=os.environ.get("KB_TEST_PGUSER", "kanban_test"),
-        )
+    pg_dsn = resolve_cli_database_dsn(
+        env_keys=("KANBAN_RELAY_DATABASE_URL", "DATABASE_URL"),
+        default_user_env=("KB_TEST_PGUSER",),
+        default_user="kanban_test",
+        default_db_env=("KB_TEST_PGDATABASE",),
+        default_db="kanban",
+    )
 
     engine = create_async_engine(pg_dsn)
     broker = build_realtime_broker("standalone", pg_dsn=pg_dsn)

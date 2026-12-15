@@ -126,7 +126,7 @@ def _validate_authority(raw_host: str | None) -> str | None:
         return None
 
     try:
-        parsed = urllib.parse.urlsplit(f"http://{candidate}")
+        parsed = urllib.parse.urlsplit(f"https://{candidate}")
         port = parsed.port
     except ValueError:
         return None
@@ -181,7 +181,7 @@ def _get_direct_request_scheme(request: Request) -> str | None:
 
 def _is_safe_unconfigured_host(host_authority: str, request: Request) -> bool:
     """Restrict unconfigured Host/base_url fallback to loopback, test, or standalone hosts."""
-    parsed = urllib.parse.urlsplit(f"http://{host_authority}")
+    parsed = urllib.parse.urlsplit(f"https://{host_authority}")
     hostname = (parsed.hostname or "").lower()
     if not hostname:
         return False

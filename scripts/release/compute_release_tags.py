@@ -11,9 +11,12 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
+
+_REPO_ROOT_ANCHOR: Final[Path] = Path(__file__).resolve().parents[2]
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -398,21 +401,69 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _is_within_root(real_target: str, real_root: str) -> bool:
+    if real_target == real_root:
+        return True
+    prefix = real_root if real_root == os.sep else real_root + os.sep
+    return real_target.startswith(prefix)
+
+
+def _resolve_allowed_output_path(
+    raw_path: str,
+    *,
+    label: str,
+    extra_roots: tuple[Path, ...] = (),
+) -> Path:
+    if not raw_path.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_path):  # noqa: PLR2004
+        msg = f"Invalid {label} path: {raw_path!r}"
+        raise ReleaseTagError(msg)
+    real_target = os.path.realpath(raw_path)
+    allowed = (_REPO_ROOT_ANCHOR, Path.cwd(), Path(tempfile.gettempdir()), *extra_roots)
+    if not any(_is_within_root(real_target, os.path.realpath(r)) for r in allowed):
+        msg = f"{label} escapes allowed roots: {raw_path}"
+        raise ReleaseTagError(msg)
+    return Path(real_target)
+
+
+def _resolve_raw_tag(args: argparse.Namespace) -> str | None:
+    if args.tag is not None:
+        return str(args.tag)
+    if args.ref is not None:
+        return strip_tag_ref_prefix(str(args.ref))
+    env_ref = os.environ.get("GITHUB_REF_NAME") or os.environ.get("GITHUB_REF") or ""
+    if not env_ref:
+        return None
+    return strip_tag_ref_prefix(env_ref)
+
+
+def _write_plan_outputs(
+    github_output: str | None,
+    json_out: str | None,
+    rendered_json: str,
+    plan: ReleaseTagPlan,
+) -> None:
+    if github_output:
+        env_gh_out = os.environ.get("GITHUB_OUTPUT", "").strip()
+        extra = (Path(env_gh_out).parent,) if env_gh_out else ()
+        safe_gh_out = _resolve_allowed_output_path(
+            github_output, label="--github-output", extra_roots=extra
+        )
+        _write_github_output(safe_gh_out, plan)
+
+    if json_out:
+        safe_json_out = _resolve_allowed_output_path(json_out, label="--json-out")
+        safe_json_out.write_text(rendered_json, encoding="utf-8")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Execute CLI entrypoint for release tag planning."""
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.tag is not None:
-        raw_tag = str(args.tag)
-    elif args.ref is not None:
-        raw_tag = strip_tag_ref_prefix(str(args.ref))
-    else:
-        env_ref = os.environ.get("GITHUB_REF_NAME") or os.environ.get("GITHUB_REF") or ""
-        if not env_ref:
-            sys.stderr.write("Error: --tag, --ref, or GITHUB_REF_NAME must be provided.\n")
-            return 2
-        raw_tag = strip_tag_ref_prefix(env_ref)
+    raw_tag = _resolve_raw_tag(args)
+    if raw_tag is None:
+        sys.stderr.write("Error: --tag, --ref, or GITHUB_REF_NAME must be provided.\n")
+        return 2
 
     existing_tags: list[str] | None = None
     if args.existing_tags_json is not None:
@@ -428,16 +479,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             namespace=args.namespace,
             existing_tags=existing_tags,
         )
+        rendered_json = json.dumps(plan.to_dict(), indent=2, sort_keys=True) + "\n"
+        _write_plan_outputs(args.github_output, args.json_out, rendered_json, plan)
     except ReleaseTagError as exc:
         sys.stderr.write(f"Error: {exc}\n")
         return 2
-
-    if args.github_output:
-        _write_github_output(Path(args.github_output), plan)
-
-    rendered_json = json.dumps(plan.to_dict(), indent=2, sort_keys=True) + "\n"
-    if args.json_out:
-        Path(args.json_out).write_text(rendered_json, encoding="utf-8")
 
     if args.json or (not args.github_output and not args.json_out):
         sys.stdout.write(rendered_json)

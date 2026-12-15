@@ -14,7 +14,7 @@ import urllib.parse
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -66,8 +66,8 @@ from kanban.oauth.server import (
     parse_surface_from_resource,
     render_consent_screen,
     resolve_public_base_url,
+    resolve_registered_redirect_uri,
     revoke_grant_family,
-    validate_redirect_uri,
     validate_registration_redirect_uris,
     verify_client_secret,
     verify_consent_csrf_token,
@@ -749,10 +749,24 @@ async def oauth_device_authorize(
     )
 
 
-def _redirect_with_params(redirect_uri: str, params: dict[str, Any]) -> RedirectResponse:
+def _redirect_with_params(registered_uri: str, params: dict[str, Any]) -> RedirectResponse:
     """Build RFC 6749 compliant 302 redirect preserving any existing query parameters."""
-    sep = "&" if "?" in redirect_uri else "?"
-    return RedirectResponse(f"{redirect_uri}{sep}{urlencode(params)}", status_code=302)
+    err_code = "invalid_request"
+    err_desc = "Invalid redirect URI"
+    if "\r" in registered_uri or "\n" in registered_uri:
+        raise OAuth2Error(err_code, err_desc, 400)
+    parsed = urlsplit(registered_uri)
+    if parsed.scheme not in ("https", "http") or not parsed.netloc:
+        raise OAuth2Error(err_code, err_desc, 400)
+    if parsed.scheme == "http" and not (
+        parsed.hostname in ("127.0.0.1", "localhost", "::1", "[::1]")
+        or parsed.netloc.startswith(("::1", "[::1]"))
+    ):
+        raise OAuth2Error(err_code, err_desc, 400)
+    merged_items = parse_qsl(parsed.query, keep_blank_values=True)
+    merged_items.extend((str(k), str(v)) for k, v in params.items())
+    target = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(merged_items), ""))
+    return RedirectResponse(target, status_code=302)
 
 
 async def _resolve_target_scope(
@@ -895,8 +909,11 @@ async def oauth_authorize(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PL
         err_code = "invalid_client"
         raise OAuth2Error(err_code, f"Unknown client_id {client_id!r}", 400)
 
-    # 3. Validate redirect_uri exact string match
-    if not validate_redirect_uri(redirect_uri, client_record.redirect_uris):
+    # 3. Validate redirect_uri exact string match and bind server-stored URI
+    registered_redirect_uri = resolve_registered_redirect_uri(
+        redirect_uri, client_record.redirect_uris
+    )
+    if registered_redirect_uri is None:
         err_code = "invalid_request"
         raise OAuth2Error(err_code, "redirect_uri does not match registered URIs", 400)
 
@@ -926,7 +943,7 @@ async def oauth_authorize(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PL
             "error_description": f"client_{client_record.status}",
             "state": state,
         }
-        return _redirect_with_params(redirect_uri, params)
+        return _redirect_with_params(registered_redirect_uri, params)
 
     # 6. Validate resource, meta-scopes & surface inference
     base_url = resolve_public_base_url(request)
@@ -949,7 +966,7 @@ async def oauth_authorize(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PL
                 "error_description": f"Scope {sc} invalid for {surface}",
                 "state": state,
             }
-            return _redirect_with_params(redirect_uri, params)
+            return _redirect_with_params(registered_redirect_uri, params)
 
     # 9. Principal resolution (reject unauthenticated or mfa_pending before any workspace query)
     resolver = getattr(request.app.state, "principal_resolver", DenyAllResolver())
@@ -988,7 +1005,7 @@ async def oauth_authorize(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PL
                 "error_description": _oauth_admin_error_description(pre_err[0]),
                 "state": state,
             }
-            return _redirect_with_params(redirect_uri, params)
+            return _redirect_with_params(registered_redirect_uri, params)
 
     # 11. Target scope & workspace resolution (bind caller principal GUC first for SEC-DBRLS-003)
     await session.execute(
@@ -1017,7 +1034,7 @@ async def oauth_authorize(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PL
             "error_description": exc.description,
             "state": state,
         }
-        return _redirect_with_params(redirect_uri, params)
+        return _redirect_with_params(registered_redirect_uri, params)
 
     # 12. Bind caller RLS context on session and load available projects + principal display name
     await session.execute(
@@ -1046,7 +1063,7 @@ async def oauth_authorize(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PL
                 "error_description": _oauth_admin_error_description(admin_err[0]),
                 "state": state,
             }
-            return _redirect_with_params(redirect_uri, params)
+            return _redirect_with_params(registered_redirect_uri, params)
     if req_projects:
         stmt_projects = select(Project.id, Project.name).where(
             Project.workspace_id == eff_ws_id,
@@ -1086,7 +1103,7 @@ async def oauth_authorize(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PL
         session_hmac_key=session_hmac_key,
         session_id=caller.session_id,
         client_id=client_id,
-        redirect_uri=redirect_uri,
+        redirect_uri=registered_redirect_uri,
         code_challenge=code_challenge,
         state=state,
         surface=surface,
@@ -1094,7 +1111,7 @@ async def oauth_authorize(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PL
 
     return render_consent_screen(
         client_name=client_record.client_name,
-        redirect_uri=redirect_uri,
+        redirect_uri=registered_redirect_uri,
         surface=surface,
         requested_scopes=requested_scopes,
         state=state,
@@ -1190,9 +1207,12 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
 
     # 4. Lookup client cross-workspace and validate redirect URI exact string match
     client_record = await _lookup_oauth_client_by_client_id_rpc(session, client_id)
-    if client_record is None or not validate_redirect_uri(
-        redirect_uri, client_record.redirect_uris
-    ):
+    registered_redirect_uri = (
+        resolve_registered_redirect_uri(redirect_uri, client_record.redirect_uris)
+        if client_record is not None
+        else None
+    )
+    if client_record is None or registered_redirect_uri is None:
         err = "invalid_request"
         desc = "Invalid client or redirect URI"
         raise OAuth2Error(err, desc, 400)
@@ -1204,7 +1224,7 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
             "error_description": f"client_{client_record.status}",
             "state": state,
         }
-        return _redirect_with_params(redirect_uri, params)
+        return _redirect_with_params(registered_redirect_uri, params)
 
     # 6. Admin surface requires interactive session with fresh AAL2
     if surface == "admin":
@@ -1215,7 +1235,7 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
                 "error_description": _oauth_admin_error_description(pre_err[0]),
                 "state": state,
             }
-            return _redirect_with_params(redirect_uri, params)
+            return _redirect_with_params(registered_redirect_uri, params)
 
     # 7. Handle User Deny
     if action.lower() != "approve":
@@ -1224,7 +1244,7 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
             "error_description": "User denied consent",
             "state": state,
         }
-        return _redirect_with_params(redirect_uri, params)
+        return _redirect_with_params(registered_redirect_uri, params)
 
     # 8. Scope validation and rejection of empty approved scopes
     allowed_surface_scopes = SURFACE_SCOPES[surface]
@@ -1235,7 +1255,7 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
             "error_description": "At least one valid scope must be approved",
             "state": state,
         }
-        return _redirect_with_params(redirect_uri, params)
+        return _redirect_with_params(registered_redirect_uri, params)
 
     # 8. Target scope & workspace resolution (bind caller principal GUC first for SEC-DBRLS-003)
     await session.execute(
@@ -1264,7 +1284,7 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
             "error_description": exc.description,
             "state": state,
         }
-        return _redirect_with_params(redirect_uri, params)
+        return _redirect_with_params(registered_redirect_uri, params)
 
     # 9. Project narrowing (fail closed on malformed UUID instead of widening to all projects)
     parsed_form_project = (
@@ -1307,7 +1327,7 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
                 "error_description": _oauth_admin_error_description(admin_err[0]),
                 "state": state,
             }
-            return _redirect_with_params(redirect_uri, params)
+            return _redirect_with_params(registered_redirect_uri, params)
 
     # 11. Create or lookup OAuthGrant
     grant = OAuthGrant(
@@ -1337,7 +1357,7 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
         code_challenge=code_challenge,
         code_challenge_method=code_challenge_method,
         resource=resource,
-        redirect_uri=redirect_uri,
+        redirect_uri=registered_redirect_uri,
         surface=surface,
         scopes=approved_scopes,
         allowed_projects=allowed_projects,
@@ -1349,7 +1369,7 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
     await session.commit()
 
     params = {"code": code, "state": state}
-    return _redirect_with_params(redirect_uri, params)
+    return _redirect_with_params(registered_redirect_uri, params)
 
 
 _SCOPE_TIER_RANK: Final[dict[str, int]] = {"project": 1, "workspace": 2, "server": 3}

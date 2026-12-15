@@ -493,9 +493,13 @@ async def test_11_relay_main_execution(pg_worker_db: AsyncEngine) -> None:
     """Verify relay_main CLI entrypoint starts, handles SIGINT, and terminates cleanly."""
     old_url = os.environ.get("DATABASE_URL")
     old_db = os.environ.get("KB_TEST_PGDATABASE")
+    old_host = os.environ.get("KB_TEST_PGHOST")
     try:
         os.environ.pop("DATABASE_URL", None)
         os.environ["KB_TEST_PGDATABASE"] = pg_worker_db.url.database or "kanban_test"
+        pg_host = pg_worker_db.url.query.get("host")
+        if pg_host and not old_host:
+            os.environ["KB_TEST_PGHOST"] = str(pg_host)
 
         task = asyncio.create_task(relay_main())
         await asyncio.sleep(0.05)
@@ -511,6 +515,10 @@ async def test_11_relay_main_execution(pg_worker_db: AsyncEngine) -> None:
             os.environ["KB_TEST_PGDATABASE"] = old_db
         else:
             os.environ.pop("KB_TEST_PGDATABASE", None)
+        if old_host is not None:
+            os.environ["KB_TEST_PGHOST"] = old_host
+        else:
+            os.environ.pop("KB_TEST_PGHOST", None)
 
 
 # ---------------------------------------------------------------------------

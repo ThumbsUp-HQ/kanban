@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
-import os
 import sys
 import uuid
 from collections.abc import AsyncIterator
@@ -19,6 +18,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from database.dsn import resolve_cli_database_dsn
 from kanban.api.deps import PrincipalContext
 from kanban.exporter.portable_bundle import PortableWorkspaceExporter
 
@@ -27,18 +27,13 @@ logger = logging.getLogger(__name__)
 
 def _get_admin_dsn() -> str:
     """Resolve administrative database connection DSN from environment."""
-    dsn = (
-        os.environ.get("KANBAN_ADMIN_DATABASE_URL")
-        or os.environ.get("KANBAN_DATABASE_URL")
-        or os.environ.get("DATABASE_URL")
+    return resolve_cli_database_dsn(
+        env_keys=("KANBAN_ADMIN_DATABASE_URL", "KANBAN_DATABASE_URL", "DATABASE_URL"),
+        default_user_env=("KB_ADMIN_PGUSER",),
+        default_user="kanban_migrator",
+        default_db_env=("PGDATABASE",),
+        default_db="kanban",
     )
-    if dsn:
-        return dsn
-
-    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")  # noqa: S108
-    user = os.environ.get("KB_ADMIN_PGUSER", "kanban_migrator")
-    dbname = os.environ.get("PGDATABASE", "kanban")
-    return f"postgresql+asyncpg://{user}@/{dbname}?host={socket_dir}"
 
 
 def register_export_subparsers(

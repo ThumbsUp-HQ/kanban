@@ -73,15 +73,14 @@ describe('uuid and clipboard utilities', () => {
       expect(uuid).toMatch(UUID_V4_REGEX);
     });
 
-    it('falls back to Math.random when Web Crypto API is unavailable', () => {
+    it('fails closed when Web Crypto API is unavailable', () => {
       Object.defineProperty(globalThis, 'crypto', {
         value: undefined,
         writable: true,
         configurable: true,
       });
 
-      const uuid = safeRandomUUID();
-      expect(uuid).toMatch(UUID_V4_REGEX);
+      expect(() => safeRandomUUID()).toThrow(/crypto\.getRandomValues/i);
     });
   });
 

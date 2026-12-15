@@ -17,6 +17,9 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 from urllib.parse import urlparse
 
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
 from sqlalchemy import update
 from starlette.responses import HTMLResponse
 
@@ -334,9 +337,43 @@ def verify_pkce_s256(code_verifier: str, code_challenge: str) -> bool:
         return False
 
 
+_ASCII_CTRL_MAX: Final[int] = 0x20
+_ASCII_DEL_ORD: Final[int] = 0x7F
+
+
+def _is_valid_registered_redirect_candidate(uri: str) -> bool:
+    if not uri or any(ord(ch) < _ASCII_CTRL_MAX or ord(ch) == _ASCII_DEL_ORD for ch in uri):
+        return False
+    parsed = urlparse(uri)
+    if parsed.fragment or parsed.username or parsed.password:
+        return False
+    if parsed.scheme == "https" and parsed.netloc:
+        return True
+    return bool(
+        parsed.scheme == "http"
+        and (
+            parsed.hostname in ("127.0.0.1", "localhost", "::1", "[::1]")
+            or parsed.netloc.startswith(("::1", "[::1]"))
+        )
+    )
+
+
+def resolve_registered_redirect_uri(
+    redirect_uri: str,
+    registered_uris: Sequence[str],
+) -> str | None:
+    """Resolve redirect_uri to the exact server-stored URI using constant-time comparison."""
+    for candidate in registered_uris:
+        if hmac.compare_digest(candidate, redirect_uri) and _is_valid_registered_redirect_candidate(
+            candidate
+        ):
+            return candidate
+    return None
+
+
 def validate_redirect_uri(redirect_uri: str, registered_uris: list[str]) -> bool:
     """Validate redirect URI via exact string match against registered URIs."""
-    return redirect_uri in registered_uris
+    return resolve_registered_redirect_uri(redirect_uri, registered_uris) is not None
 
 
 def validate_registration_redirect_uris(uris: list[str]) -> None:

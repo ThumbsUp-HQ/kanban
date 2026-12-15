@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.tests.conftest import bootstrap_workspace_admin
@@ -633,29 +634,33 @@ def test_cli_subparsers_registration(tmp_path: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("KANBAN_DATABASE_URL", "postgresql+asyncpg://db@localhost/test")
     assert _get_admin_dsn() == "postgresql+asyncpg://db@localhost/test"
 
+    monkeypatch.delenv("KANBAN_ADMIN_DATABASE_URL", raising=False)
     monkeypatch.delenv("KANBAN_DATABASE_URL", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("PGHOST", raising=False)
+    monkeypatch.delenv("KB_RUN_DIR", raising=False)
+    monkeypatch.delenv("KANBAN_RUN_DIR", raising=False)
     default_dsn = _get_admin_dsn()
     assert "/kanban" in default_dsn
     assert "postgresql+asyncpg://" in default_dsn
 
     # Test socket path branches
     monkeypatch.setenv("KB_TEST_PGHOST", "/var/custom/socket")
-    assert "host=/var/custom/socket" in _get_admin_dsn()
+    assert make_url(_get_admin_dsn()).query["host"] == "/var/custom/socket"
     monkeypatch.delenv("KB_TEST_PGHOST", raising=False)
 
     with patch.object(
         Path, "is_dir", autospec=True, side_effect=lambda self: str(self) == "/run/postgresql"
     ):
-        assert "host=/run/postgresql" in _get_admin_dsn()
+        assert make_url(_get_admin_dsn()).query["host"] == "/run/postgresql"
 
-    with patch.object(
-        Path, "is_dir", autospec=True, side_effect=lambda self: str(self) == "/tmp/kb-pgsock"
-    ):
-        assert "host=/tmp/kb-pgsock" in _get_admin_dsn()
+    monkeypatch.setenv("KB_RUN_DIR", "/run/kanban-custom")
+    with patch.object(Path, "is_dir", autospec=True, return_value=False):
+        assert make_url(_get_admin_dsn()).query["host"] == "/run/kanban-custom"
+    monkeypatch.delenv("KB_RUN_DIR", raising=False)
 
     with patch.object(Path, "is_dir", autospec=True, return_value=False):
-        assert "host=/run/postgresql" in _get_admin_dsn()
+        assert make_url(_get_admin_dsn()).query["host"] == "/run/kanban"
 
 
 def test_cli_runner_success(tmp_path: Path) -> None:

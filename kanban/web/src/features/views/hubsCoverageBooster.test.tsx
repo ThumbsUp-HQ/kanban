@@ -611,15 +611,14 @@ describe('Hubs Coverage Booster (KANBA-221)', () => {
       expect(await fetchProjectStates('undefined')).toEqual([]);
     });
 
-    it('covers safeRandomUUID fallback when crypto.getRandomValues is not present', () => {
+    it('fails closed when safeRandomUUID lacks crypto.getRandomValues', () => {
       const cryptoMutable = crypto as unknown as { randomUUID?: unknown; getRandomValues?: unknown };
       const origRandomUUID = cryptoMutable.randomUUID;
       const origGetRandomValues = cryptoMutable.getRandomValues;
       try {
         cryptoMutable.randomUUID = () => { throw new Error('stub'); };
         cryptoMutable.getRandomValues = undefined;
-        const id = safeRandomUUID();
-        expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+        expect(() => safeRandomUUID()).toThrow(/Cryptographically secure RNG/);
       } finally {
         cryptoMutable.randomUUID = origRandomUUID;
         cryptoMutable.getRandomValues = origGetRandomValues;
