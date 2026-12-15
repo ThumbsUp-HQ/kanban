@@ -1,0 +1,177 @@
+=== uv run pytest -W error kanban/tests/docs/test_first_run_onboarding.py kanban/tests/docs/ scripts/tests/test_sync_dockerhub_readme.py scripts/tests/test_ci_workflow.py --cov=scripts.ci.sync_dockerhub_readme --cov=kanban.tests.docs.test_first_run_onboarding --cov-branch --cov-report=term-missing -v ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-842/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-842
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 85 items
+
+kanban/tests/docs/test_check_docs_taxonomy.py::TestSlugifyAnchor::test_slugify_clean_text PASSED [  1%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestSlugifyAnchor::test_slugify_gfm_anchor PASSED [  2%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestExtractWikiAnchors::test_extract_headings_and_anchor_tags PASSED [  3%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestExtractWikiAnchors::test_extract_renderer_anchors_deduplicates_and_ignores_code_fences PASSED [  4%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_valid_wiki_directory PASSED [  5%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_empty_directory_reports_violation PASSED [  7%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_missing_h1_reports_violation PASSED [  8%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_invalid_h1_prefix_reports_violation PASSED [  9%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_missing_manifest_file PASSED [ 10%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_missing_array_pattern PASSED [ 11%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_invalid_json PASSED [ 12%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_valid_and_invalid_entries PASSED [ 14%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_invalid_home_metadata PASSED [ 15%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_internal_wiki_links PASSED [ 16%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_web_src_doc_links PASSED [ 17%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_problems_py_doc_links_positive_and_negative PASSED [ 18%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_wiki_manifest_sync_detects_drift PASSED [ 20%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_web_src_nonexistent_directory PASSED [ 21%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_clean_files_pass PASSED [ 22%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_forbidden_dashes_detected PASSED [ 23%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_invalid_utf8_file PASSED [ 24%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_live_repository_taxonomy_passes_hermetically_and_with_wiki PASSED [ 25%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_success_hermetic_and_full PASSED [ 27%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_missing_wiki_dir_or_manifest PASSED [ 28%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_failure_reports_nonzero PASSED [ 29%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_feature_comparison_matrix_sync_and_gfm_columns PASSED [ 30%]
+kanban/tests/docs/test_first_run_onboarding.py::test_standalone_compose_yamls_match_contract[deploy/standalone/compose.yaml-<lambda>] PASSED [ 31%]
+kanban/tests/docs/test_first_run_onboarding.py::test_standalone_compose_yamls_match_contract[README.md-<lambda>] PASSED [ 32%]
+kanban/tests/docs/test_first_run_onboarding.py::test_standalone_compose_yamls_match_contract[deploy/dockerhub/README.md-<lambda>] PASSED [ 34%]
+kanban/tests/docs/test_first_run_onboarding.py::test_readme_documents_three_tracks_and_query_token_setup_flow PASSED [ 35%]
+kanban/tests/docs/test_first_run_onboarding.py::test_dockerhub_readme_onboarding_order_hygiene_and_trusted_proxies_default PASSED [ 36%]
+kanban/tests/docs/test_first_run_onboarding.py::test_client_server_setup_regex_parity_and_zero_unicode_dashes PASSED [ 37%]
+kanban/tests/docs/test_first_run_onboarding.py::test_ci_build_arg_parity_and_sync_short_description PASSED [ 38%]
+kanban/tests/docs/test_readme_trust_badges.py::test_readme_four_row_certification_badge_matrix PASSED [ 40%]
+kanban/tests/docs/test_readme_trust_badges.py::test_readme_quickstart_dockerhub_image_and_relative_badge_targets PASSED [ 41%]
+kanban/tests/docs/test_readme_trust_badges.py::test_readmes_zero_internal_leaks_dead_badges_or_dashes PASSED [ 42%]
+kanban/tests/docs/test_readme_trust_badges.py::test_dockerhub_readme_payload_budget_and_absolute_links_boundary PASSED [ 43%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_renamed_scripted_workflows_doc_exists_and_old_is_purged PASSED [ 44%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_all_internal_wiki_links_resolve_cleanly PASSED [ 45%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_all_wiki_image_references_exist_on_disk PASSED [ 47%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_wiki_mermaid_and_headings_use_canonical_branding PASSED [ 48%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_wiki_media_proxy_urls_canonical PASSED [ 49%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_realtime_protocol_and_events_canonical PASSED [ 50%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_mcp_surface_tool_counts_canonical PASSED [ 51%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_capability_bitmasks_canonical PASSED [ 52%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_bundled_manifest_fallback_all_checks PASSED [ 54%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_github_heading_slug_and_extract_slugs_unit PASSED [ 55%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_wiki_dir_resolution_and_fallbacks PASSED [ 56%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_internal_link_and_anchor_validation_unit PASSED [ 57%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_image_reference_validation_unit PASSED [ 58%]
+scripts/tests/test_sync_dockerhub_readme.py::test_dockerhub_readme_size_and_links_contract PASSED [ 60%]
+scripts/tests/test_sync_dockerhub_readme.py::test_dockerhub_readme_embedded_compose_is_valid_yaml PASSED [ 61%]
+scripts/tests/test_sync_dockerhub_readme.py::test_root_readme_has_no_stale_dash_dev_image PASSED [ 62%]
+scripts/tests/test_sync_dockerhub_readme.py::test_ci_workflows_wire_sync_dockerhub_readme_safely PASSED [ 63%]
+scripts/tests/test_sync_dockerhub_readme.py::test_validate_payload_boundaries PASSED [ 64%]
+scripts/tests/test_sync_dockerhub_readme.py::test_scrub_secrets_redacts_tokens_and_bearer PASSED [ 65%]
+scripts/tests/test_sync_dockerhub_readme.py::test_dry_run_mode_skips_network PASSED [ 67%]
+scripts/tests/test_sync_dockerhub_readme.py::test_main_live_sync_success PASSED [ 68%]
+scripts/tests/test_sync_dockerhub_readme.py::test_http_error_and_url_error_scrub_secrets PASSED [ 69%]
+scripts/tests/test_sync_dockerhub_readme.py::test_cli_validation_and_edge_errors PASSED [ 70%]
+scripts/tests/test_sync_dockerhub_readme.py::test_allow_insufficient_scope_warns_only_on_403_scope_error PASSED [ 71%]
+scripts/tests/test_sync_dockerhub_readme.py::test_both_readmes_getting_started_and_llms_txt_onboarding PASSED [ 72%]
+scripts/tests/test_ci_workflow.py::test_forgejo_jobs_t0_fanout_and_unique_job_names PASSED [ 74%]
+scripts/tests/test_ci_workflow.py::test_forgejo_enforces_minimal_read_permissions PASSED [ 75%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_job_has_bounded_timeout PASSED [ 76%]
+scripts/tests/test_ci_workflow.py::test_forgejo_concurrency_cancels_superseded_runs PASSED [ 77%]
+scripts/tests/test_ci_workflow.py::test_forgejo_triggers_exclude_pull_request_target PASSED [ 78%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_uses_is_pinned_to_a_full_commit_sha PASSED [ 80%]
+scripts/tests/test_ci_workflow.py::test_forgejo_secrets_are_scoped_to_their_jobs PASSED [ 81%]
+scripts/tests/test_ci_workflow.py::test_forgejo_coverage_gate_and_docker_push_fanin PASSED [ 82%]
+scripts/tests/test_ci_workflow.py::test_forgejo_release_workflow_cosign_and_security_contract PASSED [ 83%]
+scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_upload_artifact PASSED [ 84%]
+scripts/tests/test_ci_workflow.py::test_forgejo_dash_upload_runs_always_as_last_step PASSED [ 85%]
+scripts/tests/test_ci_workflow.py::test_forgejo_shard_worker_bounds_and_db_isolation PASSED [ 87%]
+scripts/tests/test_ci_workflow.py::test_all_repo_test_files_mapped_to_ci_shards PASSED [ 88%]
+scripts/tests/test_ci_workflow.py::test_negative_orphan_test_file_detected PASSED [ 89%]
+scripts/tests/test_ci_workflow.py::test_github_workflows_absent_and_local_tooling_gitignored PASSED [ 90%]
+scripts/tests/test_ci_workflow.py::test_ci_scripts_declare_shared_lock_and_cov_volumes PASSED [ 91%]
+scripts/tests/test_ci_workflow.py::test_upload_dash_log_flock_serializes_concurrent_uploads PASSED [ 92%]
+scripts/tests/test_ci_workflow.py::test_with_ci_base_flock_serializes_cold_image_build PASSED [ 94%]
+scripts/tests/test_ci_workflow.py::test_combine_and_check_coverage_fail_closed_cases PASSED [ 95%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_prewarms_once_and_fails_closed PASSED [ 96%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_cli_branches_and_hook_install PASSED [ 97%]
+scripts/tests/test_ci_workflow.py::test_pg_harness_identifier_validation_and_prewarm_guards PASSED [ 98%]
+scripts/tests/test_ci_workflow.py::test_ci_doc_has_required_sections PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                             Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------------------------
+kanban/tests/docs/test_first_run_onboarding.py     111      0      4      0   100%
+scripts/ci/sync_dockerhub_readme.py                156      4     32      1    97%   104-105, 127-128
+--------------------------------------------------------------------------------------------
+TOTAL                                              267      4     36      1    98%
+============================== 85 passed in 7.52s ==============================
+PYTEST_EXIT=0
+
+=== pnpm --dir kanban/web test:unit SetupClaimPage --coverage --coverage.include=src/features/auth/SetupClaimPage.tsx ===
+
+> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-842/kanban/web
+> vitest run SetupClaimPage --coverage --coverage.include=src/features/auth/SetupClaimPage.tsx
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-842/kanban/web
+      Coverage enabled with v8
+
+Not implemented: navigation to another Document
+stderr | src/features/auth/SetupClaimPage.test.tsx > SetupClaimPage (KB-P3-35) > prevents concurrent TOTP enrollment verification in Step 2
+An update to SetupClaimPage inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to SetupClaimPage inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to SetupClaimPage inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/auth/SetupClaimPage.test.tsx > SetupClaimPage (KB-P3-35) > covers Step 2 copy secret button and Step 3 copy/download/finish flow
+An update to SetupClaimPage inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+Not implemented: navigation to another Document
+ ✓ src/features/auth/SetupClaimPage.test.tsx (28 tests) 2030ms
+
+ Test Files  1 passed (1)
+      Tests  28 passed (28)
+   Start at  00:19:33
+   Duration  3.16s (tests 71%, environment 21%, import 6%, transform 1%, worker 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |    97.6 |    95.58 |   95.74 |     100 |                   
+ ...pClaimPage.tsx |    97.6 |    95.58 |   95.74 |     100 | ...43,178,263,388 
+-------------------|---------|----------|---------|---------|-------------------
+VITEST_EXIT=0

@@ -230,7 +230,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
     expect(
-      screen.getByText(/Username must be 3-64 characters/i),
+      screen.getByText(/Username must be 3-63 characters/i),
     ).toBeDefined();
 
     // Invalid display name (empty)
@@ -700,7 +700,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
     fireEvent.change(screen.getByLabelText(/^Confirm Password/i), { target: { value: 'ValidPassword14Long!' } });
     fireEvent.change(screen.getByLabelText(/Server Administrator Username/i), { target: { value: '!' } });
     submitForm(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
-    expect(screen.getByText(/Username must be 3-64 characters/i)).toBeDefined();
+    expect(screen.getByText(/Username must be 3-63 characters/i)).toBeDefined();
 
     // Reset username, invalid display name
     fireEvent.change(screen.getByLabelText(/Server Administrator Username/i), { target: { value: 'admin' } });
@@ -1093,6 +1093,162 @@ describe('SetupClaimPage (KB-P3-35)', () => {
           }),
         );
         expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      });
+    });
+  });
+
+  describe('KAN-842: Client/server setup claim regex parity', () => {
+    it('strips underscores from workspace slug input and auto-slugified workspace names', () => {
+      render(<SetupClaimPage initialToken={validToken43} />);
+
+      const wsNameInput = screen.getByTestId<HTMLInputElement>('setup-workspace-name');
+      const slugInput = screen.getByTestId<HTMLInputElement>('setup-workspace-slug');
+
+      // Auto-slugify replaces underscores with hyphens rather than preserving '_'
+      fireEvent.change(wsNameInput, { target: { value: 'My_Team Space' } });
+      expect(slugInput.value).toBe('my-team-space');
+      expect(slugInput.value).not.toContain('_');
+
+      // Manual slug input strips underscores and caps at 63 chars
+      fireEvent.change(slugInput, { target: { value: 'my_team' } });
+      expect(slugInput.value).toBe('myteam');
+      expect(slugInput.value).not.toContain('_');
+
+      fireEvent.change(slugInput, { target: { value: 'a'.repeat(70) } });
+      expect(slugInput.value).toHaveLength(63);
+    });
+
+    it('rejects 64-char usernames (>63 limit) and invalid workspace slugs to match auth_setup.py', () => {
+      const submitClaimSpy = vi.spyOn(authApi, 'submitSetupClaim');
+      render(<SetupClaimPage initialToken={validToken43} />);
+
+      fireEvent.change(screen.getByLabelText(/^Master Password/i, { selector: 'input' }), {
+        target: { value: 'ValidBreakGlassMaster14!' },
+      });
+      fireEvent.change(screen.getByLabelText(/^Confirm Password/i), {
+        target: { value: 'ValidBreakGlassMaster14!' },
+      });
+
+      const usernameInput = screen.getByLabelText<HTMLInputElement>(/Server Administrator Username/i);
+      fireEvent.change(usernameInput, { target: { value: 'a'.repeat(64) } });
+
+      const form = usernameInput.closest('form');
+      expect(form).not.toBeNull();
+      if (form) fireEvent.submit(form);
+
+      expect(screen.getByText(/Username must be 3-63 characters/i)).toBeDefined();
+      expect(submitClaimSpy).not.toHaveBeenCalled();
+
+      // Fix username to 63 chars, then test invalid workspace slug ('a' < 2 chars and '-bad' starts with '-')
+      fireEvent.change(usernameInput, { target: { value: 'a'.repeat(63) } });
+      const slugInput = screen.getByTestId<HTMLInputElement>('setup-workspace-slug');
+      fireEvent.change(slugInput, { target: { value: '-bad' } });
+      if (form) fireEvent.submit(form);
+
+      expect(
+        screen.getByText(/Workspace slug must be 2-63 lowercase alphanumeric characters or hyphens/i),
+      ).toBeDefined();
+      expect(submitClaimSpy).not.toHaveBeenCalled();
+    });
+
+    it('auto-selects and starts Authenticator App (TOTP) in Step 2 on plain non-localhost HTTP', async () => {
+      const originalLocation = window.location;
+      Object.defineProperty(window, 'location', {
+        writable: true,
+        value: {
+          protocol: 'http:',
+          hostname: 'kanban-lan.local',
+          search: '',
+          pathname: '/setup',
+        },
+      });
+
+      vi.spyOn(authApi, 'submitSetupClaim').mockResolvedValue({
+        status: 'enrollment_required',
+        enrollment_id: 'enr-http-totp',
+      });
+      const enrollTotpSpy = vi.spyOn(authApi, 'enrollTotp').mockResolvedValue({
+        secret_base32: 'JBSWY3DPEHPK3PXP',
+        otpauth_uri: 'otpauth://totp/kanban:admin?secret=JBSWY3DPEHPK3PXP',
+      });
+
+      render(<SetupClaimPage initialToken={validToken43} />);
+
+      fireEvent.change(screen.getByLabelText(/^Master Password/i, { selector: 'input' }), {
+        target: { value: 'ValidBreakGlassMaster14!' },
+      });
+      fireEvent.change(screen.getByLabelText(/^Confirm Password/i), {
+        target: { value: 'ValidBreakGlassMaster14!' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Step 2 of 3')).toBeDefined();
+        expect(enrollTotpSpy).toHaveBeenCalledWith({ enrollment_id: 'enr-http-totp' });
+        expect(screen.getByText('JBSW Y3DP EHPK 3PXP')).toBeDefined();
+      });
+
+      Object.defineProperty(window, 'location', {
+        writable: true,
+        value: originalLocation,
+      });
+    });
+
+    it('handles empty username placeholder and failed clipboard copy in Step 3', async () => {
+      vi.spyOn(authApi, 'submitSetupClaim').mockResolvedValue({
+        status: 'enrollment_required',
+        enrollment_id: 'enr-clip-fail',
+      });
+      vi.spyOn(authApi, 'enrollTotp').mockResolvedValue({
+        secret_base32: 'JBSWY3DPEHPK3PXP',
+        otpauth_uri: 'otpauth://totp/kanban:admin?secret=JBSWY3DPEHPK3PXP',
+      });
+      vi.spyOn(authApi, 'verifyTotpEnrollment').mockResolvedValue({
+        status: 'enrolled',
+        recovery_codes: ['rc-1'],
+      });
+      Object.defineProperty(navigator, 'clipboard', {
+        writable: true,
+        value: { writeText: vi.fn().mockRejectedValue(new Error('Clipboard denied')) },
+      });
+
+      render(<SetupClaimPage initialToken={validToken43} />);
+
+      const usernameInput = screen.getByLabelText(/Server Administrator Username/i);
+      fireEvent.change(usernameInput, { target: { value: '   ' } });
+      expect(screen.getByPlaceholderText('admin@local.kanban')).toBeDefined();
+
+      fireEvent.change(usernameInput, { target: { value: 'admin' } });
+      fireEvent.change(screen.getByLabelText(/^Master Password/i, { selector: 'input' }), {
+        target: { value: 'ValidBreakGlassMaster14!' },
+      });
+      fireEvent.change(screen.getByLabelText(/^Confirm Password/i), {
+        target: { value: 'ValidBreakGlassMaster14!' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
+      await waitFor(() => {
+        expect(screen.getByTestId('copy-secret-btn')).toBeDefined();
+      });
+      fireEvent.click(screen.getByTestId('copy-secret-btn'));
+
+      fireEvent.change(screen.getByLabelText(/Verify 6-digit Code/i), {
+        target: { value: '123456' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Verify & Continue/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Step 3 of 3')).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /Copy all/i }));
+      await waitFor(() => {
+        expect(screen.queryByText('Copied All!')).toBeNull();
       });
     });
   });

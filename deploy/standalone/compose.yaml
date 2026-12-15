@@ -1,0 +1,29 @@
+services:
+  kanban:
+    image: "${KB_IMAGE:-adamoutler/thumbs-up-kanban:latest}"
+    container_name: thumbs-up-kanban
+    restart: unless-stopped
+    stop_grace_period: 15s
+    ports:
+      - "8080:8080"
+    environment:
+      KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-http://localhost:8080}"
+    volumes:
+      - kanban_data:/var/lib/kanban/data
+    tmpfs:
+      - /run/kanban:rw,noexec,nosuid,nodev,size=16m
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "/opt/kanban/.venv/bin/python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
+
+volumes:
+  kanban_data:

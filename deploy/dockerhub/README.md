@@ -42,7 +42,7 @@ Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed
 Using **Claude Code**, **OpenAI Codex**, **Gemini CLI / Antigravity**, or **Cursor**? Copy and paste this prompt to have your coding agent read the [👍kanban repository README](https://github.com/ThumbsUp-HQ/kanban), deploy 👍kanban, and guide you through first-boot setup:
 
 ```text
-Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (standalone all-in-one container or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token, and walk me through completing /setup and connecting my coding agent via /llms.txt.
+Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose from Docker Hub, Option 2 direct GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token to build the /setup?token=... claim URL, and walk me through completing the setup wizard and connecting my coding agent via /llms.txt.
 ```
 
 ### Connect Your Agent via /llms.txt on Your Deployment
@@ -57,47 +57,25 @@ Read http://localhost:8080/llms.txt, learn 👍kanban's ticket workflow and MCP 
 
 ---
 
-## Quick Start: `docker run`
+## Option 1: Docker Compose from Docker Hub (Recommended)
 
-Run the standalone all-in-one image (embedded PostgreSQL 16 + `pgvector`, FastAPI backend, and React 19 SPA on port `8080`) with persistent storage and a built-in Python `urllib.request` healthcheck:
-
-```bash
-docker run -d \
-  --name thumbs-up-kanban \
-  --restart unless-stopped \
-  -p 8080:8080 \
-  -v kanban_data:/var/lib/kanban/data \
-  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
-  -e KB_WEBAUTHN_RP_ID=localhost \
-  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
-  --health-interval=30s \
-  --health-timeout=5s \
-  --health-retries=3 \
-  --health-start-period=45s \
-  adamoutler/thumbs-up-kanban:latest
-```
-
-> Pin an immutable SemVer release tag such as `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `adamoutler/thumbs-up-kanban:0.1.0`) from [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) or [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags) for deterministic production upgrades. For production HTTPS deployments behind a reverse proxy, set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_WEBAUTHN_RP_ID=kanban.example.com`.
-
----
-
-## Quick Start: `docker-compose.yml` (Standalone)
-
-Save this `docker-compose.yml` into an empty directory and run `docker compose up -d`:
+Save this `compose.yaml` into an **empty directory** (or use [`deploy/standalone/compose.yaml`](https://github.com/ThumbsUp-HQ/kanban/blob/main/deploy/standalone/compose.yaml) from a cloned repository) and run `docker compose up -d --wait`:
 
 ```yaml
 services:
   kanban:
-    image: adamoutler/thumbs-up-kanban:latest
+    image: "${KB_IMAGE:-adamoutler/thumbs-up-kanban:latest}"
     container_name: thumbs-up-kanban
     restart: unless-stopped
+    stop_grace_period: 15s
     ports:
       - "8080:8080"
     environment:
       KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-http://localhost:8080}"
-      KB_WEBAUTHN_RP_ID: "${KB_WEBAUTHN_RP_ID:-localhost}"
     volumes:
       - kanban_data:/var/lib/kanban/data
+    tmpfs:
+      - /run/kanban:rw,noexec,nosuid,nodev,size=16m
     healthcheck:
       test:
         [
@@ -113,6 +91,88 @@ services:
 
 volumes:
   kanban_data:
+```
+
+```bash
+# In an empty directory containing compose.yaml:
+docker compose up -d --wait
+
+# Or from a cloned repo root, pass -f deploy/standalone/compose.yaml (do NOT run bare docker compose up -d on the 5-network root docker-compose.yml):
+docker compose -f deploy/standalone/compose.yaml up -d --wait
+```
+
+> Pin an immutable SemVer release tag such as `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `KB_IMAGE=adamoutler/thumbs-up-kanban:0.1.0` or `vX.Y.Z` release tags) from [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) or [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags) for deterministic production upgrades. Omit `KB_WEBAUTHN_RP_ID` unless intentionally pinning a parent domain, so `effective_rp_id` auto-derives from `KB_PUBLIC_ORIGIN` without startup `ValueError` mismatches.
+
+---
+
+## `docker run` from Docker Hub & Build from Source
+
+### Option 1B: `docker run` from Docker Hub
+
+Run the standalone all-in-one image (embedded PostgreSQL 16 + `pgvector`, FastAPI backend, and React 19 SPA on port `8080`) with persistent storage and a built-in Python `urllib.request` healthcheck:
+
+```bash
+docker run -d \
+  --name thumbs-up-kanban \
+  --restart unless-stopped \
+  --stop-timeout 15 \
+  -p 8080:8080 \
+  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
+  -v kanban_data:/var/lib/kanban/data \
+  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
+  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
+  --health-interval=30s \
+  --health-timeout=5s \
+  --health-retries=3 \
+  --health-start-period=45s \
+  adamoutler/thumbs-up-kanban:latest
+```
+
+### Option 2: Build and Run Directly from GitHub (Zero Clone Required)
+
+Pass the `.git` URL (`docker build` requires `.git` rather than a GitHub archive tarball):
+
+```bash
+docker build --target standalone -t thumbs-up-kanban:github https://github.com/ThumbsUp-HQ/kanban.git#main
+docker run -d \
+  --name thumbs-up-kanban \
+  --restart unless-stopped \
+  --stop-timeout 15 \
+  -p 8080:8080 \
+  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
+  -v kanban_data:/var/lib/kanban/data \
+  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
+  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
+  --health-interval=30s \
+  --health-timeout=5s \
+  --health-retries=3 \
+  --health-start-period=45s \
+  thumbs-up-kanban:github
+```
+
+### Option 3: Build and Run from Local Source (with Git Provenance)
+
+```bash
+docker build \
+  --target standalone \
+  --build-arg KB_GIT_COMMIT="$(git rev-parse --short=12 HEAD)" \
+  --build-arg KB_GIT_COMMIT_COUNT="$(git rev-list --count HEAD)" \
+  --build-arg KB_BUILD_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  -t thumbs-up-kanban:local .
+docker run -d \
+  --name thumbs-up-kanban \
+  --restart unless-stopped \
+  --stop-timeout 15 \
+  -p 8080:8080 \
+  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
+  -v kanban_data:/var/lib/kanban/data \
+  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
+  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
+  --health-interval=30s \
+  --health-timeout=5s \
+  --health-retries=3 \
+  --health-start-period=45s \
+  thumbs-up-kanban:local
 ```
 
 ### Multi-Container 5-Network Production Topology
@@ -137,14 +197,19 @@ Canonical `STOR-01..07` named volumes in the multi-container stack:
    ```bash
    docker logs -f thumbs-up-kanban
    ```
-2. **Retrieve the single-use 256-bit setup token** (`kb_setup_*`, 60-minute TTL, mode `0600`):
+2. **Print the single-use 256-bit setup URL** (`kb_setup_*`, 60-minute TTL, mode `0600`) with newline-safe `printf`:
    ```bash
-   docker exec thumbs-up-kanban cat /run/kanban/setup_token
+   printf 'http://localhost:8080/setup?token=%s\n' "$(docker exec thumbs-up-kanban cat /run/kanban/setup_token)"
    ```
-3. **Complete `/setup` in your browser:**
-   - Open `${KB_PUBLIC_ORIGIN}/setup` (for example `http://localhost:8080/setup`).
+   (If you configured a custom `KB_PUBLIC_ORIGIN`, replace `http://localhost:8080` with that exact origin.)
+3. **Open the full `/setup?token=<TOKEN>` URL in your browser** (never open bare `/setup` without `?token=...`; the page immediately strips `?token=` from browser history after loading):
+   - **`http://localhost:8080`:** Supports both **Passkey (WebAuthn)** and **Authenticator App (TOTP)**.
+   - **`http://127.0.0.1:8080` or `http://<LAN_IP>:8080`:** Select **Authenticator App (TOTP)** (W3C WebAuthn forbids non-localhost plain HTTP and raw IP `rp.id` values; set `KB_PUBLIC_ORIGIN=http://<LAN_IP>:8080` and omit `KB_WEBAUTHN_RP_ID`).
+   - **HTTPS FQDN Reverse Proxy:** Set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_TRUSTED_PROXIES=<PROXY_CIDR>` (empty `""` / disabled by default). Both Passkeys and TOTP are supported.
+4. **Complete all 3 wizard steps:**
    - Create the initial `SERVER_ADMIN` account (14+ character password minimum) and first workspace/project.
-   - Enroll mandatory MFA (WebAuthn Passkey or TOTP authenticator) and store your 10 one-time recovery codes.
+   - Enroll mandatory MFA (WebAuthn Passkey or Authenticator App / TOTP).
+   - Store your 10 one-time recovery codes before continuing to the workspace.
 
 ---
 
@@ -184,7 +249,7 @@ In `standalone` mode, mount `-v kanban_data:/var/lib/kanban/data` to persist all
 | `KB_PUBLIC_ORIGIN` | `None` (inferred) | External HTTPS/HTTP origin for OAuth 2.1, MCP metadata, and WebAuthn origins |
 | `KB_WEBAUTHN_RP_ID` | `None` (from origin) | Strict ASCII FQDN for WebAuthn Passkeys (for example `kanban.example.com`) |
 | `KB_WEBAUTHN_RP_NAME` | `👍kanban` | Human-readable WebAuthn Relying Party display name |
-| `KB_TRUSTED_PROXIES` | `127.0.0.1/32` | Trusted reverse-proxy CIDRs allowed to supply `X-Forwarded-*` headers |
+| `KB_TRUSTED_PROXIES` | `""` (empty / disabled) | Trusted reverse-proxy CIDRs allowed to supply `X-Forwarded-*` headers |
 | `KB_BLOCK_CLEARTEXT_HTTP` | `false` | Reject non-loopback cleartext HTTP requests when `true` |
 | `KB_DATA_DIR` | `/var/lib/kanban/data` | Root directory for persistent platform state (`STOR-01`) |
 | `KB_BACKUP_DIR` | `/var/lib/kanban/data/backups` | Encrypted `.kbbak` backup archive directory (`STOR-04`) |

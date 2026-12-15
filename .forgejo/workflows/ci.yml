@@ -530,6 +530,17 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+
+      - name: Compute build provenance metadata
+        id: build_meta
+        shell: bash
+        run: |
+          {
+            echo "git_commit_count=$(git rev-list --count HEAD)"
+            echo "build_timestamp=$(git show -s --format=%cI HEAD)"
+          } >> "${GITHUB_OUTPUT}"
 
       - name: Record push context
         shell: bash
@@ -555,6 +566,8 @@ jobs:
           tags: ${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:latest
           build-args: |
             KB_GIT_COMMIT=${{ github.sha }}
+            KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
+            KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
 
       - name: Sign pushed container digest with Cosign
         shell: bash

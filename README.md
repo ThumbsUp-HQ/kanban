@@ -57,22 +57,130 @@ Most issue trackers bolt AI onto a per-seat SaaS paywall and wrap 70 to 120+ RES
 Using **Claude Code**, **OpenAI Codex**, **Gemini CLI / Antigravity**, or **Cursor**? Copy and paste this prompt to have your coding agent read this README, deploy 👍kanban, and guide you through first-boot setup:
 
 ```text
-Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (standalone all-in-one container or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token, and walk me through completing /setup and connecting my coding agent via /llms.txt.
+Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose from Docker Hub, Option 2 direct GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token to build the /setup?token=... claim URL, and walk me through completing the setup wizard and connecting my coding agent via /llms.txt.
 ```
 
 ### Quick Start in 60 Seconds
 
-Launch the standalone all-in-one runtime from [Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) with persistent PostgreSQL 16 + `pgvector` storage in one command:
+Choose one of three validated single-container installation tracks below. All three tracks start the same container name (`thumbs-up-kanban`) on port `8080` with persistent PostgreSQL 16 + `pgvector` storage in `kanban_data:/var/lib/kanban/data`, ephemeral runtime state in `/run/kanban` (`tmpfs`), and a shared first-boot claim flow.
+
+#### Option 1: Docker Compose from Docker Hub (Recommended Premier Path)
+
+Save the following standalone `compose.yaml` into an **empty directory** (or use [`deploy/standalone/compose.yaml`](./deploy/standalone/compose.yaml) from a cloned repository) and run `docker compose up -d --wait`:
+
+```yaml
+services:
+  kanban:
+    image: "${KB_IMAGE:-adamoutler/thumbs-up-kanban:latest}"
+    container_name: thumbs-up-kanban
+    restart: unless-stopped
+    stop_grace_period: 15s
+    ports:
+      - "8080:8080"
+    environment:
+      KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-http://localhost:8080}"
+    volumes:
+      - kanban_data:/var/lib/kanban/data
+    tmpfs:
+      - /run/kanban:rw,noexec,nosuid,nodev,size=16m
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "/opt/kanban/.venv/bin/python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
+
+volumes:
+  kanban_data:
+```
+
+```bash
+# In an empty directory containing the standalone compose.yaml above:
+docker compose up -d --wait
+
+# Or from a cloned repository root, always target deploy/standalone/compose.yaml:
+docker compose -f deploy/standalone/compose.yaml up -d --wait
+```
+
+> **Warning (Cloned Repo Root `docker-compose.yml`):** Do **not** run bare `docker compose up -d` in the cloned repository root. The root `docker-compose.yml` defines the 9-service, 5-network production stack (requiring `deploy/secrets/` and Caddy TLS). Always pass `-f deploy/standalone/compose.yaml` when running from the repository checkout.
+
+> **Pinning a Stable Release Tag:** For production or deterministic upgrades, pin an immutable SemVer release tag `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `KB_IMAGE=adamoutler/thumbs-up-kanban:0.1.0` or `vX.Y.Z` release tags) published alongside CycloneDX 1.5 SBOM and SHA-256 checksums on [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) and [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags). Notice `KB_WEBAUTHN_RP_ID` is intentionally omitted so `effective_rp_id` auto-derives from `KB_PUBLIC_ORIGIN` without startup `ValueError` mismatches.
+
+Prefer plain `docker run` from Docker Hub without Compose? Run:
 
 ```bash
 docker run -d \
   --name thumbs-up-kanban \
+  --restart unless-stopped \
+  --stop-timeout 15 \
   -p 8080:8080 \
+  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
   -v kanban_data:/var/lib/kanban/data \
+  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
+  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
+  --health-interval=30s \
+  --health-timeout=5s \
+  --health-retries=3 \
+  --health-start-period=45s \
   adamoutler/thumbs-up-kanban:latest
 ```
 
-> **Pinning a Stable Release Tag:** For production or deterministic upgrades, pin an immutable SemVer release tag `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `adamoutler/thumbs-up-kanban:0.1.0`) published alongside CycloneDX 1.5 SBOM and SHA-256 checksums on [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) and [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags).
+#### Option 2: Build and Run Directly from GitHub (`docker run`, Zero Clone Required)
+
+Build the `standalone` image directly from GitHub without cloning locally. Pass the `.git` repository URL (`https://github.com/ThumbsUp-HQ/kanban.git#main`), because `docker build` requires a Git remote URL rather than a GitHub archive tarball URL:
+
+```bash
+docker build --target standalone -t thumbs-up-kanban:github https://github.com/ThumbsUp-HQ/kanban.git#main
+
+docker run -d \
+  --name thumbs-up-kanban \
+  --restart unless-stopped \
+  --stop-timeout 15 \
+  -p 8080:8080 \
+  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
+  -v kanban_data:/var/lib/kanban/data \
+  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
+  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
+  --health-interval=30s \
+  --health-timeout=5s \
+  --health-retries=3 \
+  --health-start-period=45s \
+  thumbs-up-kanban:github
+```
+
+#### Option 3: Build and Run from Local Source (`docker run` with Git Provenance)
+
+From a local `git clone`, embed commit SHA, commit count, and UTC build timestamp into the `standalone` image:
+
+```bash
+docker build \
+  --target standalone \
+  --build-arg KB_GIT_COMMIT="$(git rev-parse --short=12 HEAD)" \
+  --build-arg KB_GIT_COMMIT_COUNT="$(git rev-list --count HEAD)" \
+  --build-arg KB_BUILD_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  -t thumbs-up-kanban:local .
+
+docker run -d \
+  --name thumbs-up-kanban \
+  --restart unless-stopped \
+  --stop-timeout 15 \
+  -p 8080:8080 \
+  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
+  -v kanban_data:/var/lib/kanban/data \
+  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
+  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
+  --health-interval=30s \
+  --health-timeout=5s \
+  --health-retries=3 \
+  --health-start-period=45s \
+  thumbs-up-kanban:local
+```
 
 ### First-Boot Claim Flow (Zero Default Passwords)
 
@@ -82,16 +190,21 @@ docker run -d \
    ```bash
    docker logs -f thumbs-up-kanban
    ```
-2. **Retrieve the single-use 256-bit claim token** (`kb_setup_*`, 60-minute TTL, written mode `0600`):
+2. **Print the single-use 256-bit setup URL** (`kb_setup_*`, 60-minute TTL, mode `0600`) with newline-safe `printf`:
    ```bash
-   docker exec thumbs-up-kanban cat /run/kanban/setup_token
+   printf 'http://localhost:8080/setup?token=%s\n' "$(docker exec thumbs-up-kanban cat /run/kanban/setup_token)"
    ```
-3. **Complete `/setup` in your browser:**
-   - Open `http://localhost:8080/setup` (or `http://localhost:8080/setup?token=<TOKEN>`).
-   - Create the initial `SERVER_ADMIN` account (14+ character password minimum) and first workspace/project.
-   - Enroll mandatory MFA (WebAuthn Passkey or TOTP authenticator) and store your 10 one-time recovery codes.
+   (If you set a custom `KB_PUBLIC_ORIGIN`, replace `http://localhost:8080` with that exact origin.)
+3. **Open the full `/setup?token=<TOKEN>` URL in your browser** (never navigate to bare `/setup` without `?token=...`, which displays an invalid link screen; the page strips `?token=` from browser history immediately after loading):
+   - **`http://localhost:8080`:** Both **Passkeys (WebAuthn)** and **Authenticator App (TOTP)** are supported.
+   - **`http://127.0.0.1:8080` or `http://<LAN_IP>:8080`:** Select **Authenticator App (TOTP)** in Step 2. W3C WebAuthn forbids non-localhost plain HTTP origins and raw IP `rp.id` values (`127.0.0.1` or LAN IPs), and the wizard automatically selects TOTP on plain non-localhost HTTP. Set `KB_PUBLIC_ORIGIN=http://<LAN_IP>:8080` and leave `KB_WEBAUTHN_RP_ID` unset so `effective_rp_id` derives cleanly.
+   - **HTTPS FQDN Reverse Proxy:** Set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_TRUSTED_PROXIES=<PROXY_CIDR>` (empty `""` / disabled by default; for example `127.0.0.1/32` or your proxy CIDR). Both Passkeys and TOTP work cleanly.
+4. **Complete all 3 wizard steps:**
+   - Step 1: Create the initial `SERVER_ADMIN` account (14+ character password minimum) and first workspace/project.
+   - Step 2: Enroll mandatory MFA (WebAuthn Passkey or Authenticator App / TOTP).
+   - Step 3: Store your 10 one-time recovery codes before entering the workspace.
 
-> **Deployment Accuracy Note:** `adamoutler/thumbs-up-kanban:latest` runs this repository's `Dockerfile` `standalone` stage on port `8080` with persistent state (`STOR-01..08` under `KB_DATA_DIR=/var/lib/kanban/data/*`: PostgreSQL `pgdata`, `0600` CSPRNG keyring, `attachments_data`, `git_mirrors_data`, `backups_data`, and `imports_data`, with zero `/tmp` production defaults) stored in `/var/lib/kanban/data`. Omitting `-v kanban_data:/var/lib/kanban/data` triggers an ephemeral storage warning in logs and the UI header. You can build the exact standalone image from source with `docker build -t adamoutler/thumbs-up-kanban:latest .` (repository Forgejo CI publishes `adamoutler/thumbs-up-kanban:latest` and SemVer tags `adamoutler/thumbs-up-kanban:<X.Y.Z>`). Standalone is the turnkey single-container runtime today; for hardened 5-network production topology and encrypted `KBBAK1` promotion (with `MASTER_KEK`/`KB_AUTH_PEPPER` carryover on DB restore), see the [Full Start Guide on the Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
+> **Deployment Accuracy Note:** `adamoutler/thumbs-up-kanban:latest` runs this repository's `Dockerfile` `standalone` stage on port `8080` with persistent state (`STOR-01..08` under `KB_DATA_DIR=/var/lib/kanban/data/*`: PostgreSQL `pgdata`, `0600` CSPRNG keyring, `attachments_data`, `git_mirrors_data`, `backups_data`, and `imports_data`, with zero `/tmp` production defaults) stored in `/var/lib/kanban/data`. Omitting `-v kanban_data:/var/lib/kanban/data` triggers an ephemeral storage warning in logs and the UI header. Repository Forgejo CI publishes `adamoutler/thumbs-up-kanban:latest` and SemVer tags `adamoutler/thumbs-up-kanban:<X.Y.Z>`. Standalone is the turnkey single-container runtime today; for hardened 5-network production topology and encrypted `KBBAK1` promotion (with `MASTER_KEK`/`KB_AUTH_PEPPER` carryover on DB restore), see the [Full Start Guide on the Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
 
 ### Connect Your Agent via /llms.txt on Your Deployment
 

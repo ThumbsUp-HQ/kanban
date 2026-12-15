@@ -22,7 +22,8 @@ import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
 import './auth.css';
 
 const TOKEN_REGEX = /^kb_setup_[A-Za-z0-9_-]{43}$/;
-const USERNAME_REGEX = /^[a-z0-9][a-z0-9._-]{2,63}$/;
+const USERNAME_REGEX = /^[a-z0-9][a-z0-9._-]{2,62}$/;
+const WORKSPACE_SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,62}$/;
 
 export interface SetupClaimPageProps {
   initialToken?: string;
@@ -96,7 +97,7 @@ export function SetupClaimPage({
   const alertRef = useRef<HTMLDivElement | null>(null);
 
   const slugify = (text: string): string => {
-    return text.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+    return text.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
   };
 
   const handleWorkspaceNameChange = (val: string) => {
@@ -178,7 +179,7 @@ export function SetupClaimPage({
 
     if (!USERNAME_REGEX.test(username)) {
       setError({
-        message: 'Username must be 3-64 characters (lowercase letters, digits, ., _, -).',
+        message: 'Username must be 3-63 characters (lowercase letters, digits, ., _, -).',
         code: 'INVALID_CREDENTIALS',
       });
       return;
@@ -208,6 +209,15 @@ export function SetupClaimPage({
       return;
     }
 
+    const cleanWorkspaceSlug = workspaceSlug.trim();
+    if (!WORKSPACE_SLUG_REGEX.test(cleanWorkspaceSlug)) {
+      setError({
+        message: 'Workspace slug must be 2-63 lowercase alphanumeric characters or hyphens, starting with a letter or digit.',
+        code: 'INVALID_CREDENTIALS',
+      });
+      return;
+    }
+
     const cleanProjectKey = projectKey.trim().toUpperCase();
     if (!/^[A-Z][A-Z0-9]{1,9}$/.test(cleanProjectKey)) {
       setError({
@@ -229,7 +239,7 @@ export function SetupClaimPage({
         display_name: displayName.trim(),
         password,
         workspace_name: workspaceName.trim(),
-        workspace_slug: workspaceSlug.trim(),
+        workspace_slug: cleanWorkspaceSlug,
         project_name: projectName.trim(),
         project_key: cleanProjectKey,
         ...(trimmedEmail.length > 0 ? { email: trimmedEmail } : {}),
@@ -569,9 +579,9 @@ export function SetupClaimPage({
                 value={workspaceSlug}
                 onChange={(e) => {
                   setSlugTouched(true);
-                  setWorkspaceSlug(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''));
+                  setWorkspaceSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 63));
                 }}
-                maxLength={64}
+                maxLength={63}
                 required
                 disabled={isSubmitting}
               />
