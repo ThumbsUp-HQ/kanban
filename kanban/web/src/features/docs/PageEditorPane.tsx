@@ -314,15 +314,12 @@ function InnerEditorForm({
             v{page.version_seq}
           </button>
 
-          <span
-            className="docs-access-pill-wrapper"
-            data-testid="page-access-pill"
-            onClick={handleAccessPillClick}
-          >
+          <span className="docs-access-pill-wrapper">
             <EmojiHint
               kind="access"
               variant="interactive"
               label="Access visibility"
+              testId="page-access-pill"
               onActivate={handleAccessPillClick}
             />
           </span>

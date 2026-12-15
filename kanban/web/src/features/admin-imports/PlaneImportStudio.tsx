@@ -503,6 +503,9 @@ export function PlaneImportStudio(): JSX.Element {
           {inputMode === 'upload' ? (
             <div
               className={`kb-plane-dropzone ${isDragOver ? 'kb-plane-dropzone-active' : ''}`}
+              role="button"
+              tabIndex={0}
+              aria-label={`Choose ${sourceName} export file`}
               data-testid="dropzone-area"
               onDragOver={(e) => {
                 e.preventDefault();
@@ -512,8 +515,16 @@ export function PlaneImportStudio(): JSX.Element {
                 setIsDragOver(false);
               }}
               onDrop={handleDrop}
-              onClick={() => {
-                fileInputRef.current?.click();
+              onClick={(e) => {
+                if (e.target !== fileInputRef.current) {
+                  fileInputRef.current?.click();
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
               }}
             >
               <input

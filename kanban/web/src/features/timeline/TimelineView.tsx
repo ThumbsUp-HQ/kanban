@@ -761,9 +761,26 @@ export function TimelineView({
                     className="timeline-track-row"
                     role="row"
                     aria-rowindex={idx + 2}
+                    tabIndex={!geom ? 0 : undefined}
+                    aria-label={!geom ? `Schedule ${issue.key} for ${todayDate}` : undefined}
                     data-issue-key={issue.key}
                     data-testid={`timeline-track-row-${issue.key}`}
                     onClick={(e) => { handleTrackRowClick(e, issue); }}
+                    onKeyDown={(e) => {
+                      if (issue.start_date || issue.due_date) {
+                        return;
+                      }
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        void reschedule({
+                          issueRef: issue.key,
+                          startDate: todayDate,
+                          dueDate: todayDate,
+                          originalStartDate: null,
+                          originalDueDate: null,
+                        });
+                      }
+                    }}
                   >
                     {!geom && (
                       <div className="timeline-ghost-prompt">

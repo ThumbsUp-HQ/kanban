@@ -490,7 +490,6 @@
 }
 
 .board-card-key {
-  min-width: 0;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;

@@ -142,7 +142,6 @@ export function MakeCopyDialog({ issue, open, onClose }: MakeCopyDialogProps): J
         role="dialog"
         aria-modal="true"
         aria-labelledby="make-copy-dialog-title"
-        onClick={(e) => { e.stopPropagation(); }}
         data-testid="make-copy-dialog"
       >
         <div className="modal-header">

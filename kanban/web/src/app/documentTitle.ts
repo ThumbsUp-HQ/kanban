@@ -13,7 +13,7 @@ export function stripLeadingThumb(text: string): string {
   if (!text) {
     return '';
   }
-  return text.replace(/^[\s\u{1F44D}\u{FE0F}]+/u, '').trim();
+  return text.replace(/^(?:\s|\u{1F44D}\u{FE0F}?)+/u, '').trim();
 }
 
 /**

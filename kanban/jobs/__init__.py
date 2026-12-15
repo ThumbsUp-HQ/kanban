@@ -151,10 +151,7 @@ class JobScheduler:
                     await res
             except Exception:
                 logger.exception("Background job %s encountered unhandled error", job.name)
-            try:
-                await asyncio.sleep(job.interval_seconds)
-            except asyncio.CancelledError:
-                break
+            await asyncio.sleep(job.interval_seconds)
 
 
 @asynccontextmanager

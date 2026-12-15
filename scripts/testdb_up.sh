@@ -3,13 +3,13 @@ set -euo pipefail
 
 SOCKET_DIR="${KB_TEST_PGSOCKET_DIR:-${KB_TEST_PGHOST:-/tmp/kb-pgsock}}"
 
-if [ -n "${CI:-}" ] || [ -f /.dockerenv ]; then
+if [[ -n "${CI:-}" ]] || [[ -f /.dockerenv ]]; then
   # Sibling container in CI / act_runner:
   # Share workspace volume via --volumes-from to allow socket access
   WS_SOCK_DIR="$(pwd)/.kb-pgsock"
   mkdir -p "${WS_SOCK_DIR}"
   chmod 0777 "${WS_SOCK_DIR}"
-  if [ -n "${GITHUB_ENV:-}" ]; then
+  if [[ -n "${GITHUB_ENV:-}" ]]; then
     echo "KB_TEST_PGHOST=${WS_SOCK_DIR}" >> "${GITHUB_ENV}"
     echo "KB_TEST_PGSOCKET_DIR=${WS_SOCK_DIR}" >> "${GITHUB_ENV}"
   fi
@@ -30,7 +30,7 @@ if [ -n "${CI:-}" ] || [ -f /.dockerenv ]; then
 
   # Wait for readiness
   for i in $(seq 1 45); do
-    if docker exec "${PG_NAME}" pg_isready -h /var/run/postgresql -U kanban_test >/dev/null 2>&1 && test -S "${WS_SOCK_DIR}/.s.PGSQL.5432"; then
+    if docker exec "${PG_NAME}" pg_isready -h /var/run/postgresql -U kanban_test >/dev/null 2>&1 && [[ -S "${WS_SOCK_DIR}/.s.PGSQL.5432" ]]; then
       echo "PostgreSQL test container is healthy at ${WS_SOCK_DIR}"
       exit 0
     fi
@@ -41,6 +41,6 @@ if [ -n "${CI:-}" ] || [ -f /.dockerenv ]; then
   exit 1
 else
   # Local host environment
-  install -d -m 0700 "${SOCKET_DIR}" 2>/dev/null || test -d "${SOCKET_DIR}"
+  install -d -m 0700 "${SOCKET_DIR}" 2>/dev/null || [[ -d "${SOCKET_DIR}" ]]
   docker compose -f docker-compose.test.yml up -d --wait
 fi

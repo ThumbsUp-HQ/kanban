@@ -563,7 +563,6 @@ export function DefaultWorkflowHooksStudio({
             aria-modal="true"
             aria-labelledby="template-dialog-title"
             data-testid="template-dialog"
-            onClick={(e) => { e.stopPropagation(); }}
           >
             <div className="workflow-dialog-header">
               <h2 id="template-dialog-title" className="workflow-dialog-title">

@@ -1693,7 +1693,7 @@ class RealtimeHub:
                             getattr(envelope, "seq", "unknown"),
                         )
             except asyncio.CancelledError:
-                break
+                raise
             except Exception:
                 logger.exception("Error in realtime broker listener loop; reconnecting...")
                 await asyncio.sleep(0.5)
@@ -1737,7 +1737,7 @@ class RealtimeHub:
                 await asyncio.sleep(self._ping_interval_s)
                 await self._run_heartbeat_tick()
             except asyncio.CancelledError:
-                break
+                raise
             except Exception:
                 logger.exception("Error in realtime heartbeat loop")
 
@@ -1792,6 +1792,6 @@ class RealtimeHub:
                 await asyncio.sleep(self._session_check_interval_s)
                 await self.run_session_recheck_tick()
             except asyncio.CancelledError:
-                break
+                raise
             except Exception:
                 logger.exception("Error in realtime session recheck loop")

@@ -554,6 +554,9 @@ export function SwimlaneBoardGrid({
                               aria-expanded={isActive ? 'true' : 'false'}
                               tabIndex={isFocused ? 0 : -1}
                               onClick={(e) => {
+                                if ((e.target as HTMLElement | null)?.closest('.swimlane-card-checkbox-wrap')) {
+                                  return;
+                                }
                                 setRovingKey(issue.key);
                                 triggerCardToggle(issue.key, e.shiftKey);
                               }}
@@ -572,10 +575,7 @@ export function SwimlaneBoardGrid({
                             >
                               <div className="swimlane-card-top">
                                 {onToggleSelect && (
-                                  <label
-                                    className="swimlane-card-checkbox-wrap"
-                                    onClick={(e) => { e.stopPropagation(); }}
-                                  >
+                                  <label className="swimlane-card-checkbox-wrap">
                                     <input
                                       type="checkbox"
                                       checked={isSelected}

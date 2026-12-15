@@ -8,6 +8,8 @@ import sys
 import warnings
 from typing import TYPE_CHECKING, Any
 
+from fastapi import FastAPI
+
 from kanban.api_docs import (
     _group_operations_by_tag,
     _render_opblock,
@@ -20,7 +22,7 @@ from kanban.api_docs import (
     render_swagger_ui_html,
 )
 from kanban.ops.build_info import resolve_platform_version
-from kanban.ops.openapi_builder import _enrich_paths
+from kanban.ops.openapi_builder import _enrich_paths, build_custom_openapi
 from kanban.tools.export_openapi import export_openapi, main
 
 if TYPE_CHECKING:
@@ -288,7 +290,9 @@ def test_export_openapi_openid_configuration_public() -> None:
     assert "401" not in op.get("responses", {})
 
 
-def test_api_docs_swagger_and_redoc_security_and_problem_schemas() -> None:
+def test_api_docs_swagger_and_redoc_security_and_problem_schemas(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Verify Swagger UI and ReDoc render security schemes, ProblemDetails, and single branding."""
     raw = export_openapi()
     data: dict[str, Any] = json.loads(raw)
@@ -315,8 +319,16 @@ def test_api_docs_swagger_and_redoc_security_and_problem_schemas() -> None:
     assert "Canonical Error &amp; Problem Schemas" in redoc_html
 
     # Test cache retrieval
-    assert get_swagger_ui_html(data) == get_swagger_ui_html(data)
-    assert get_redoc_html(data) == get_redoc_html(data)
+    monkeypatch.setattr("kanban.api_docs._HTML_CACHE", {})
+    cached_swagger_1 = get_swagger_ui_html(data)
+    cached_swagger_2 = get_swagger_ui_html(data)
+    assert cached_swagger_1 == swagger_html
+    assert cached_swagger_2 is cached_swagger_1
+
+    cached_redoc_1 = get_redoc_html(data)
+    cached_redoc_2 = get_redoc_html(data)
+    assert cached_redoc_1 == redoc_html
+    assert cached_redoc_2 is cached_redoc_1
 
     # Test edge cases and helper branches
     assert _render_security_schemes_section({}) == []
@@ -373,3 +385,10 @@ def test_api_docs_swagger_and_redoc_security_and_problem_schemas() -> None:
         )
     )
     assert "Endpoint description" in detailed_redoc
+
+
+def test_build_custom_openapi_preserves_summary() -> None:
+    """Verify build_custom_openapi preserves FastAPI summary on schema info."""
+    schema = build_custom_openapi(FastAPI(title="T", summary="S"))
+    assert schema["info"]["title"] == "T"
+    assert schema["info"]["summary"] == "S"

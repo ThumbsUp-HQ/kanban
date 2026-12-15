@@ -15,6 +15,7 @@ Exports complete workspace data graphs into verified .tar.gz archives with:
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import hashlib
 import io
@@ -128,6 +129,29 @@ def _write_bundle_stream(
                     tar.addfile(ti, io.BytesIO(content))
 
 
+def _build_bundle_bytes(
+    text_files: dict[str, bytes],
+    attachment_sources: dict[str, tuple[Path | None, int]],
+) -> bytes:
+    """Serialize portable workspace archive bytes synchronously inside a worker thread."""
+    with tempfile.SpooledTemporaryFile(max_size=_SPOOL_MAX_BYTES, mode="w+b") as spool:
+        _write_bundle_stream(spool, text_files, attachment_sources)
+        spool.seek(0)
+        return spool.read()
+
+
+def _write_bundle_to_path(
+    target: Path,
+    text_files: dict[str, bytes],
+    attachment_sources: dict[str, tuple[Path | None, int]],
+) -> Path:
+    """Write portable workspace archive to target path synchronously inside a worker thread."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("wb") as out_fh:
+        _write_bundle_stream(out_fh, text_files, attachment_sources)
+    return target
+
+
 def _serialize_value(val: Any, scrub: bool = False, is_text: bool = False) -> Any:
     """Recursively serialize database column values to JSON-safe primitives."""
     if val is None:
@@ -181,10 +205,7 @@ class PortableWorkspaceExporter:
     async def export_bundle(self, scrub: bool = False) -> bytes:
         """Export workspace entities and assets into deterministic .tar.gz bytes."""
         text_files, attachment_sources = await self._collect_bundle_plan(scrub=scrub)
-        with tempfile.SpooledTemporaryFile(max_size=_SPOOL_MAX_BYTES, mode="w+b") as spool:
-            _write_bundle_stream(spool, text_files, attachment_sources)
-            spool.seek(0)
-            return spool.read()
+        return await asyncio.to_thread(_build_bundle_bytes, text_files, attachment_sources)
 
     async def _collect_bundle_plan(
         self, scrub: bool = False
@@ -690,8 +711,7 @@ class PortableWorkspaceExporter:
     async def export_to_file(self, out_path: Path | str, scrub: bool = False) -> Path:
         """Export workspace bundle and write to specified file path."""
         target = Path(out_path).resolve()
-        target.parent.mkdir(parents=True, exist_ok=True)
         text_files, attachment_sources = await self._collect_bundle_plan(scrub=scrub)
-        with target.open("wb") as out_fh:
-            _write_bundle_stream(out_fh, text_files, attachment_sources)
-        return target
+        return await asyncio.to_thread(
+            _write_bundle_to_path, target, text_files, attachment_sources
+        )

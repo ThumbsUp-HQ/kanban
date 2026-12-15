@@ -139,6 +139,12 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
             onClick={() => {
               onSelectItem(item);
             }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onSelectItem(item);
+              }
+            }}
           >
             <span className="kb-switcher-option-main">
               <EntityAvatar
@@ -194,6 +200,12 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
                 onHoverIndex(showMoreIdx);
               }}
               onClick={onShowMore}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onShowMore();
+                }
+              }}
             >
               <span>
                 {`Show more (${String(showMoreEntry.remainingCount)} more)...`}
@@ -233,6 +245,12 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
             }}
             onClick={() => {
               onSelectAction(action);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onSelectAction(action);
+              }
             }}
           >
             <span className="kb-switcher-option-main">

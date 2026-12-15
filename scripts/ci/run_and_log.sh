@@ -11,7 +11,7 @@
 #   - No eval, no shell re-parsing: the command is executed as an argv vector.
 set -euo pipefail
 
-if [ "$#" -lt 3 ] || [ "$2" != "--" ]; then
+if [[ "$#" -lt 3 ]] || [[ "$2" != "--" ]]; then
   echo "usage: run_and_log.sh <logname> -- <command> [args...]" >&2
   exit 64
 fi

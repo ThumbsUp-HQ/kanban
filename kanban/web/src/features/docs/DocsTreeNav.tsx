@@ -446,12 +446,7 @@ export function DocsTreeNav({
               </span>
 
               {!readOnly && (
-                <div
-                  className="docs-tree-item__actions"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                  }}
-                >
+                <div className="docs-tree-item__actions">
                   <button
                     type="button"
                     className="docs-tree-item__action-btn"
@@ -460,7 +455,8 @@ export function DocsTreeNav({
                     aria-disabled={isAtMaxDepth ? 'true' : undefined}
                     disabled={isAtMaxDepth}
                     data-testid={`add-subpage-${item.node.slug ?? item.id}`}
-                    onClick={() => {
+                    onClick={(e) => {
+                      e.stopPropagation();
                       handleStartCreate(item.id);
                     }}
                   >
@@ -474,7 +470,8 @@ export function DocsTreeNav({
                       title="Move page"
                       aria-label={`Move page ${item.title}`}
                       data-testid={`move-page-${item.node.slug ?? item.id}`}
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         handleStartMove(item.node);
                       }}
                     >

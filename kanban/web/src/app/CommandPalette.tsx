@@ -150,8 +150,14 @@ export function CommandPalette({
   }, [queryClient, onClose, isOpen]);
 
   const wsFeatures = useMemo<WorkspaceFeatures>(() => {
-    const activeClient = cacheEpoch >= 0 && isOpen ? queryClient : queryClient;
-    const cachedWorkspaces = activeClient.getQueryData<
+    if (!isOpen || cacheEpoch < 0) {
+      return {
+        ...normalizeWorkspaceFeatures(undefined),
+        ...(workspaceFeaturesProp ?? {}),
+        issues: true as const,
+      };
+    }
+    const cachedWorkspaces = queryClient.getQueryData<
       {
         id?: string;
         is_current?: boolean;
@@ -170,13 +176,22 @@ export function CommandPalette({
   }, [queryClient, workspaceFeaturesProp, cacheEpoch, isOpen]);
 
   const projEffective = useMemo(() => {
-    const activeClient = cacheEpoch >= 0 && isOpen ? queryClient : queryClient;
-    const cachedProj = activeClient.getQueryData<{
+    const ctxEff = projectCtx.projectKey === projectKey ? projectCtx.effectiveFeatures : undefined;
+    const ctxModulesEnabled =
+      projectCtx.projectKey === projectKey ? projectCtx.modulesEnabled : undefined;
+    if (!isOpen || cacheEpoch < 0) {
+      return computeEffectiveProjectFeatures({
+        workspaceFeatures: wsFeatures,
+        effectiveFeatures: effectiveFeaturesProp ?? ctxEff,
+        modulesEnabled: ctxModulesEnabled,
+      });
+    }
+    const cachedProj = queryClient.getQueryData<{
       modules_enabled?: boolean;
       feature_overrides?: Record<string, boolean> | null;
       effective_features?: Partial<ProjectEffectiveFeatures> | null;
     }>(qk.project(projectKey));
-    const listProjects = activeClient.getQueryData<
+    const listProjects = queryClient.getQueryData<
       {
         identifier?: string;
         key?: string;
@@ -188,7 +203,6 @@ export function CommandPalette({
     const matchedListProj = Array.isArray(listProjects)
       ? listProjects.find((p) => (p.identifier ?? p.key) === projectKey)
       : undefined;
-    const ctxEff = projectCtx.projectKey === projectKey ? projectCtx.effectiveFeatures : undefined;
 
     return computeEffectiveProjectFeatures({
       workspaceFeatures: wsFeatures,
@@ -199,9 +213,7 @@ export function CommandPalette({
         matchedListProj?.effective_features ??
         ctxEff,
       modulesEnabled:
-        cachedProj?.modules_enabled ??
-        matchedListProj?.modules_enabled ??
-        (projectCtx.projectKey === projectKey ? projectCtx.modulesEnabled : undefined),
+        cachedProj?.modules_enabled ?? matchedListProj?.modules_enabled ?? ctxModulesEnabled,
     });
   }, [
     queryClient,
@@ -990,6 +1002,13 @@ export function CommandPalette({
                     aria-label={opt.title}
                     className="kb-palette-option"
                     onClick={() => { executeOption(opt); }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        executeOption(opt);
+                      }
+                    }}
                   >
                     <span className="kb-palette-option-icon" aria-hidden="true">
                       {opt.icon}

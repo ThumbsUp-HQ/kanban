@@ -237,7 +237,6 @@ def build_custom_openapi(app: FastAPI) -> dict[str, Any]:
         title=app.title,
         version=app.version or platform_ver,
         openapi_version=app.openapi_version,
-        summary=app.summary,
         description=app.description,
         routes=app.routes,
     )
@@ -260,6 +259,8 @@ def build_custom_openapi(app: FastAPI) -> dict[str, Any]:
     )
 
     info = openapi_schema.setdefault("info", {})
+    if app.summary:
+        info["summary"] = app.summary
     info["version"] = platform_ver
     info["x-build-commit"] = resolve_git_commit()
     info["x-openapi-bundle-hash"] = compute_openapi_bundle_hash(openapi_schema)

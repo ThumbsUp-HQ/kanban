@@ -782,7 +782,6 @@ export function AuthCardEditorDrawer({
         role="dialog"
         aria-modal="true"
         aria-labelledby="drawer-title"
-        onClick={(e) => { e.stopPropagation(); }}
       >
         <div className="auth-editor-header">
           <h2 id="drawer-title" className="auth-editor-title">

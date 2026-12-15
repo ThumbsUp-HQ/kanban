@@ -1411,6 +1411,11 @@ export function Sidebar({
                     onClick={() => {
                       focusProject(proj.key);
                     }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        focusProject(proj.key);
+                      }
+                    }}
                   >
                     <li>
                       <NavLink

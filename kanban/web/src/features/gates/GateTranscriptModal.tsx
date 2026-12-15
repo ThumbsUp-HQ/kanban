@@ -4,6 +4,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { createPortal } from 'react-dom';
 import { apiClient } from '../../api/client';
+import {
+  isTopLevelOverlayOpen,
+  useBackdropDismiss,
+} from '../../hooks/useBackdropDismiss';
 import type {
   GateCompressionEvent,
   GateTranscriptData,
@@ -477,6 +481,11 @@ export function GateTranscriptModal({
   const data = fetchState?.forId === executionId ? fetchState.data : null;
   const errorMsg = fetchState?.forId === executionId ? fetchState.errorMsg : null;
 
+  const backdropDismissProps = useBackdropDismiss(onClose, {
+    enabled: Boolean(executionId),
+    shouldDismiss: () => !isTopLevelOverlayOpen(),
+  });
+
   // Layered Escape + Tab focus trap inside dialog
   useEffect(() => {
     if (!executionId) {
@@ -616,12 +625,9 @@ export function GateTranscriptModal({
   const modalNode = (
     <div
       className="gate-transcript-backdrop"
+      role="presentation"
       data-testid="gate-transcript-modal-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
+      {...backdropDismissProps}
     >
       <div
         ref={modalRef}

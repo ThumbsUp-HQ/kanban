@@ -780,6 +780,12 @@ export function CommentComposer({
                 onClick={() => {
                   applyMention(item.handle);
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    applyMention(item.handle);
+                  }
+                }}
               >
                 <span className="composer-suggestion__handle">
                   {item.is_agent ? '🤖 Agent ' : '👤 Member '}

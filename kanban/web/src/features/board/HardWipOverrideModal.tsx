@@ -52,7 +52,6 @@ export function HardWipOverrideModal(props: HardWipOverrideModalProps): ReactEle
         role="dialog"
         aria-modal="true"
         aria-labelledby="hard-wip-modal-title"
-        onClick={(e) => { e.stopPropagation(); }}
       >
         <h2 id="hard-wip-modal-title" className="hard-wip-modal-title">
           Hard WIP Limit Exceeded

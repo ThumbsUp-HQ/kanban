@@ -2087,8 +2087,10 @@ class McpProtocolHandler:
                 subject_token=subject_token,
             )
 
-        aal_level = auth_context.aal_level if auth_context is not None else aal_level
-        token_kind = auth_context.token_kind if auth_context is not None else "api_key"
+        effective_aal_level = auth_context.aal_level if auth_context is not None else aal_level
+        effective_token_kind = (
+            auth_context.token_kind if auth_context is not None else (token_kind or "api_key")
+        )
         ctx = McpRequestContext(
             client=self.internal_client,
             surface=self.registry.surface,
@@ -2096,8 +2098,8 @@ class McpProtocolHandler:
             session_id=session_id,
             caller_scopes=caller_scopes,
             connection_scope=connection_scope,
-            aal_level=aal_level,
-            token_kind=token_kind,
+            aal_level=effective_aal_level,
+            token_kind=effective_token_kind,
         )
         ctx_token = set_current_mcp_context(ctx)
         try:

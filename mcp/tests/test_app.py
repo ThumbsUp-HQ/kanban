@@ -7,6 +7,7 @@ from __future__ import annotations
 import inspect
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest import mock
 
@@ -18,7 +19,7 @@ from starlette.routing import Mount
 from kanban.api.v1.oauth import OAuth2Error
 from kanban.app import _bootstrap_runtime_state, _mount_mcp_surfaces, create_app, lifespan
 from kanban.settings import Settings
-from mcp.app import _build_surface_sub_app, create_mcp_app
+from mcp.app import InMemorySlidingWindowRateLimiter, _build_surface_sub_app, create_mcp_app
 from mcp.context import McpRequestContext, set_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.internal_client import KanbanApiClient
@@ -54,6 +55,7 @@ __all__ = [
     "test_kanban_app_mcp_proxy_and_error_handlers",
     "test_mtls_client_initialization",
     "test_network_transport_error_maps_to_upstream_unavailable",
+    "test_rate_limiter_zero_limit_empty_bucket",
     "test_standalone_inprocess_missing_app_raises",
     "test_successful_request_and_context_manager",
     "test_upstream_fallback_error_mapping",
@@ -447,3 +449,14 @@ async def test_internal_client_edge_branches() -> None:
     for p in problems:
         with pytest.raises(KbMcpError):
             cli._map_upstream_error(409, json.dumps(p).encode("utf-8"))  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_rate_limiter_zero_limit_empty_bucket() -> None:
+    """Verify zero-limit policy denies empty buckets cleanly without IndexError."""
+    limiter = InMemorySlidingWindowRateLimiter()
+    policy = SimpleNamespace(name="zero", limit=0, window_seconds=30)
+    decision = await limiter.hit(policy, b"key-zero")  # type: ignore[arg-type]
+    assert decision.allowed is False
+    assert decision.remaining == 0
+    assert decision.retry_after_seconds == 30

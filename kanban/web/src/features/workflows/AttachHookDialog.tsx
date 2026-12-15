@@ -184,7 +184,6 @@ function AttachHookDialogInner({
         role="dialog"
         aria-modal="true"
         aria-labelledby="attach-hook-title"
-        onClick={(e) => { e.stopPropagation(); }}
       >
         <div className="workflow-dialog-header">
           <h2 id="attach-hook-title" className="workflow-dialog-title">

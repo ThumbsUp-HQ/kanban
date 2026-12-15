@@ -192,6 +192,11 @@
   background-color: var(--bg-hover, #f8fafc);
 }
 
+.manage-access-result-item:focus-visible {
+  outline: 2px solid var(--accent-primary, #3b82f6);
+  outline-offset: -2px;
+}
+
 .manage-access-result-item__info {
   display: flex;
   align-items: center;

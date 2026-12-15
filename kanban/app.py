@@ -266,8 +266,6 @@ def _start_outbox_relay(
         async def _run_relay_safely() -> None:
             try:
                 await relay.run_until_stopped(relay_stop_event)
-            except asyncio.CancelledError:
-                pass
             except Exception as exc:  # noqa: BLE001
                 logger.debug("In-process OutboxRelay worker stopped: %s", exc)
 

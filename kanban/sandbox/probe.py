@@ -6,15 +6,11 @@ from __future__ import annotations
 
 import stat
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import Any, Protocol
 
 from kanban.api.problems import ProblemException
-
-if TYPE_CHECKING:
-    from dataclasses import dataclass
-else:
-    from dataclasses import dataclass
 
 
 @dataclass(frozen=True, slots=True)

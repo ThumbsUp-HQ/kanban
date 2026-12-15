@@ -3598,18 +3598,34 @@ export function ProjectSettingsPage(): JSX.Element {
                   {isPickerOpen && principalsList.length > 0 && (
                     <div
                       className="kb-principal-dropdown"
+                      role="listbox"
+                      aria-label="Matching principals"
                       data-testid="principal-picker-dropdown"
                       onMouseDown={(e) => { e.preventDefault(); }}
                     >
                       {filteredPrincipals.slice(0, 10).map((p) => (
                         <div
                           key={p.id}
+                          role="option"
+                          aria-selected={newPrincipalId === p.id}
+                          tabIndex={0}
                           className="kb-principal-item"
                           data-testid={`principal-option-${p.id}`}
                           onClick={() => {
                             setNewPrincipalId(p.id);
                             setPrincipalSearch(p.display_name);
                             setIsPickerOpen(false);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setNewPrincipalId(p.id);
+                              setPrincipalSearch(p.display_name);
+                              setIsPickerOpen(false);
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              setIsPickerOpen(false);
+                            }
                           }}
                         >
                           {p.principal_type === 'AGENT' || p.principal_type === 'GROUP' ? (

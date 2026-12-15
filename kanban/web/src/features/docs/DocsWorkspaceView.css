@@ -759,6 +759,11 @@
   background: var(--bg-hover, #f1f5f9);
 }
 
+.docs-version-item:focus-visible {
+  outline: 2px solid var(--accent-primary, #3b82f6);
+  outline-offset: 2px;
+}
+
 .docs-version-item--selected {
   border-color: var(--accent-primary);
   background: var(--bg-hover);
@@ -971,6 +976,11 @@
 
 .docs-issue-picker-item:hover {
   background: var(--bg-hover, #f8fafc);
+}
+
+.docs-issue-picker-item:focus-visible {
+  outline: 2px solid var(--accent-primary, #3b82f6);
+  outline-offset: -2px;
 }
 
 .docs-issue-picker-item--selected {

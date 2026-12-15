@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import quote, unquote, urlparse
 
+import anyio
 import asyncpg  # type: ignore[import-untyped]
 import httpx
 
@@ -552,12 +553,12 @@ class MinioSigV4Downloader:
                     raise PlaneExportError(msg)
                 total_bytes = 0
                 try:
-                    with dest_file.open("wb") as f:
+                    async with await anyio.open_file(dest_file, "wb") as f:
                         async for chunk in resp.aiter_bytes():
                             total_bytes += len(chunk)
                             if total_bytes > MAX_ATTACHMENT_BYTES:
                                 _raise_stream_limit_exceeded(object_key, total_bytes)
-                            f.write(chunk)
+                            await f.write(chunk)
                 except BaseException:
                     _unlink_partial_file(dest_file)
                     raise

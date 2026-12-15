@@ -592,15 +592,29 @@ export function OutlineAndVersionsRail({
                     No matching issues found.
                   </p>
                 )}
-                <ul className="docs-issue-picker-list" data-testid="link-issue-search-results">
+                <ul
+                  className="docs-issue-picker-list"
+                  role="listbox"
+                  aria-label="Matching issues"
+                  data-testid="link-issue-search-results"
+                >
                   {filteredIssues.map((issue) => {
                     const isSelected = selectedIssueId === issue.id;
                     return (
                       <li
                         key={issue.id}
+                        role="option"
+                        aria-selected={isSelected}
+                        tabIndex={0}
                         className={`docs-issue-picker-item ${isSelected ? 'docs-issue-picker-item--selected' : ''}`}
                         onClick={() => {
                           setSelectedIssueId(issue.id);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedIssueId(issue.id);
+                          }
                         }}
                         data-testid={`link-issue-result-${issue.key}`}
                       >
@@ -659,16 +673,30 @@ export function OutlineAndVersionsRail({
             {!isLoadingVersions && versions.length === 0 && (
               <p className="docs-rail-empty">No prior versions recorded.</p>
             )}
-            <ul className="docs-version-list" data-testid="version-history-list">
+            <ul
+              className="docs-version-list"
+              role="listbox"
+              aria-label="Page version history"
+              data-testid="version-history-list"
+            >
               {versions.map((ver) => {
                 const isSelected = selectedVersionSeq === ver.version_seq;
                 const shortDigest = ver.body_sha256 ? ver.body_sha256.slice(0, 8) : 'unknown';
                 return (
                   <li
                     key={ver.version_seq}
+                    role="option"
+                    aria-selected={isSelected}
+                    tabIndex={0}
                     className={`docs-version-item ${isSelected ? 'docs-version-item--selected' : ''}`}
                     onClick={() => {
                       setSelectedVersionSeq(ver.version_seq);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedVersionSeq(ver.version_seq);
+                      }
                     }}
                     data-testid={`version-item-v${String(ver.version_seq)}`}
                   >

@@ -115,6 +115,15 @@ export function TouchReorderPopover({
       onClick={(e) => {
         e.stopPropagation();
       }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+          return;
+        }
+        e.stopPropagation();
+      }}
     >
       <div
         className="touch-reorder-backdrop"

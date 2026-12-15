@@ -162,7 +162,6 @@ export function DeleteBlastRadiusModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="delete-blast-dialog-title"
-        onClick={(e) => { e.stopPropagation(); }}
         data-testid="delete-blast-radius-modal"
       >
         <div className="modal-header">

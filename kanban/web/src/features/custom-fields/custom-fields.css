@@ -474,6 +474,11 @@
   background-color: var(--bg-hover, #f1f3f5);
 }
 
+.custom-fields-def-item:focus-visible {
+  outline: 2px solid var(--accent-primary, #3b82f6);
+  outline-offset: -2px;
+}
+
 .custom-fields-def-item--selected {
   background-color: var(--bg-surface-selected, #eff6ff);
   border-color: var(--border-accent-subtle, #bfdbfe);
@@ -956,9 +961,9 @@
   .custom-fields-editor-layout {
     flex-direction: column;
     max-width: 100%;
-    overflow-x: hidden;
     height: auto;
-    overflow: visible;
+    overflow-x: hidden;
+    overflow-y: visible;
   }
 
   .custom-fields-editor-sidebar {

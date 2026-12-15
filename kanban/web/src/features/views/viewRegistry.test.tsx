@@ -41,6 +41,41 @@ import * as viewsApi from './viewsApi';
 import type { IssueItem, StateSummary } from './viewsApi';
 import { apiClient } from '../../api/client';
 
+async function openQuickPickerByKey(
+  key: 's' | 'p',
+  name: RegExp,
+  options?: { focusFirst?: boolean; maxAttempts?: number },
+): Promise<HTMLElement> {
+  const focusFirst = options?.focusFirst ?? false;
+  const maxAttempts = options?.maxAttempts ?? 25;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const existing = screen.queryByRole('dialog', { name });
+    if (existing) {
+      return existing;
+    }
+    if (screen.queryByRole('dialog')) {
+      await waitFor(
+        () => {
+          expect(screen.queryByRole('dialog')).toBeNull();
+        },
+        { timeout: 1000 },
+      ).catch(() => undefined);
+    }
+    if (focusFirst) {
+      fireEvent.keyDown(window, { key: 'j' });
+    }
+    fireEvent.keyDown(window, { key });
+    const opened = screen.queryByRole('dialog', { name });
+    if (opened) {
+      return opened;
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  }
+  return screen.getByRole('dialog', { name });
+}
+
 describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () => {
   beforeEach(() => {
     defaultQueryClient.clear();
@@ -1090,18 +1125,8 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
       });
 
       // Quick field state update to Backlog and live priority & state branches
-      const openPicker = async (key: string, name: RegExp) => {
-        return waitFor(
-          () => {
-            const existing = screen.queryByRole('dialog', { name });
-            if (existing) return existing;
-            fireEvent.keyDown(window, { key: 'j' });
-            fireEvent.keyDown(window, { key });
-            return screen.getByRole('dialog', { name });
-          },
-          { timeout: 5000 }
-        );
-      };
+      const openPicker = (key: 's' | 'p', name: RegExp) =>
+        openQuickPickerByKey(key, name, { focusFirst: true });
 
       const statePop = await openPicker('s', /Quick State Picker/i);
       fireEvent.click(within(statePop).getByText('Backlog'));
@@ -1306,15 +1331,9 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
       fireEvent.keyDown(window, { key: 'j' });
 
       // Press 's' to change state to In Progress (which has reached limit of 1)
-      const statePop1 = await waitFor(
-        () => {
-          const existing = screen.queryByRole('dialog', { name: /Quick State Picker/i });
-          if (existing) return existing;
-          fireEvent.keyDown(window, { key: 's' });
-          return screen.getByRole('dialog', { name: /Quick State Picker/i });
-        },
-        { timeout: 10000 }
-      );
+      const statePop1 = await openQuickPickerByKey('s', /Quick State Picker/i, {
+        focusFirst: false,
+      });
       fireEvent.click(within(statePop1).getByText('In Progress'));
 
       // Member is blocked: patch was NOT called
@@ -1337,15 +1356,9 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
 
       fireEvent.keyDown(window, { key: 'j' });
       fireEvent.keyDown(window, { key: 'j' });
-      const statePop2 = await waitFor(
-        () => {
-          const existing = screen.queryByRole('dialog', { name: /Quick State Picker/i });
-          if (existing) return existing;
-          fireEvent.keyDown(window, { key: 's' });
-          return screen.getByRole('dialog', { name: /Quick State Picker/i });
-        },
-        { timeout: 10000 }
-      );
+      const statePop2 = await openQuickPickerByKey('s', /Quick State Picker/i, {
+        focusFirst: false,
+      });
       fireEvent.click(within(statePop2).getByText('In Progress'));
 
       expect(promptSpy).toHaveBeenCalled();
@@ -1353,15 +1366,9 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
 
       // Case 2b: Admin provides override reason
       promptSpy.mockReturnValueOnce('Architect approved override for hotfix');
-      const statePop3 = await waitFor(
-        () => {
-          const existing = screen.queryByRole('dialog', { name: /Quick State Picker/i });
-          if (existing) return existing;
-          fireEvent.keyDown(window, { key: 's' });
-          return screen.getByRole('dialog', { name: /Quick State Picker/i });
-        },
-        { timeout: 10000 }
-      );
+      const statePop3 = await openQuickPickerByKey('s', /Quick State Picker/i, {
+        focusFirst: false,
+      });
       fireEvent.click(within(statePop3).getByText('In Progress'));
 
       await waitFor(() => {
@@ -1413,27 +1420,15 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
 
       // Quick priority update (exercises patchProjectIssue catch block)
       fireEvent.keyDown(window, { key: 'j' });
-      const prioPop = await waitFor(
-        () => {
-          const existing = screen.queryByRole('dialog', { name: /Quick Priority Picker/i });
-          if (existing) return existing;
-          fireEvent.keyDown(window, { key: 'p' });
-          return screen.getByRole('dialog', { name: /Quick Priority Picker/i });
-        },
-        { timeout: 10000 }
-      );
+      const prioPop = await openQuickPickerByKey('p', /Quick Priority Picker/i, {
+        focusFirst: false,
+      });
       fireEvent.click(within(prioPop).getByText('High'));
 
       // Quick state update (exercises patchProjectIssue catch block)
-      const statePop = await waitFor(
-        () => {
-          const existing = screen.queryByRole('dialog', { name: /Quick State Picker/i });
-          if (existing) return existing;
-          fireEvent.keyDown(window, { key: 's' });
-          return screen.getByRole('dialog', { name: /Quick State Picker/i });
-        },
-        { timeout: 10000 }
-      );
+      const statePop = await openQuickPickerByKey('s', /Quick State Picker/i, {
+        focusFirst: false,
+      });
       fireEvent.click(within(statePop).getByText('Done'));
 
       // Select issue and exercise batch update state, priority, and delete catch blocks
@@ -1504,15 +1499,9 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () 
         expect(screen.getByText('Issue with Alien State')).toBeDefined();
       });
       fireEvent.keyDown(window, { key: 'j' });
-      const prioPop = await waitFor(
-        () => {
-          const existing = screen.queryByRole('dialog', { name: /Quick Priority Picker/i });
-          if (existing) return existing;
-          fireEvent.keyDown(window, { key: 'p' });
-          return screen.getByRole('dialog', { name: /Quick Priority Picker/i });
-        },
-        { timeout: 10000 }
-      );
+      const prioPop = await openQuickPickerByKey('p', /Quick Priority Picker/i, {
+        focusFirst: false,
+      });
       fireEvent.click(within(prioPop).getByText('None'));
       unmountList();
 

@@ -902,15 +902,29 @@ export function CustomFieldDefinitionEditor({
           </button>
         </div>
 
-        <ul className="custom-fields-def-list" data-testid="custom-fields-list">
+        <ul
+          className="custom-fields-def-list"
+          role="listbox"
+          aria-label="Custom field definitions"
+          data-testid="custom-fields-list"
+        >
           {definitions.map((def: CustomFieldDefinition) => {
             const isSelected = def.id === selectedFieldId;
             return (
               <li
                 key={def.id}
+                role="option"
+                aria-selected={isSelected}
+                tabIndex={0}
                 className={`custom-fields-def-item ${isSelected ? 'custom-fields-def-item--selected' : ''}`}
                 onClick={() => {
                   handleSelectField(def);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleSelectField(def);
+                  }
                 }}
                 data-testid={`field-item-${def.slug}`}
               >

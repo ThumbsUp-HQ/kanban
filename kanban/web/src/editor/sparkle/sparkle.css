@@ -22,6 +22,9 @@
   animation: sparkle-pulse 1.15s ease-in-out infinite alternate;
   will-change: transform, opacity;
   box-sizing: border-box;
+  border: none;
+  padding: 0;
+  background: transparent;
 }
 
 .sparkle-badge--visible {

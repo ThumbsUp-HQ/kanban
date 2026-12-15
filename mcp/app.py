@@ -58,8 +58,11 @@ class InMemorySlidingWindowRateLimiter:
             bucket.popleft()
 
         if len(bucket) >= policy.limit:
-            oldest = bucket[0]
-            retry_after = max(1, int((oldest + float(policy.window_seconds)) - now) + 1)
+            if bucket:
+                oldest = bucket[0]
+                retry_after = max(1, int((oldest + float(policy.window_seconds)) - now) + 1)
+            else:
+                retry_after = max(1, int(policy.window_seconds))
             return RateLimitDecision(allowed=False, remaining=0, retry_after_seconds=retry_after)
 
         bucket.append(now)

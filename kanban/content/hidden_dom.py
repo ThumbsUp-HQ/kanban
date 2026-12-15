@@ -383,7 +383,7 @@ def _check_color_and_clip(decls: dict[str, str]) -> tuple[bool, str]:
     ):
         return True, "clip:rect(0,0,0,0)"
 
-    if "clip-path" in decls and re.search(r"inset\(\s*(?:50|[5-9][0-9]|100)%", decls["clip-path"]):
+    if "clip-path" in decls and re.search(r"inset\(\s*(?:[5-9][0-9]|100)%", decls["clip-path"]):
         return True, "clip-path:inset(>=50%)"
 
     return False, ""

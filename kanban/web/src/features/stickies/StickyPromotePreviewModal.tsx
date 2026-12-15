@@ -138,7 +138,6 @@ export function StickyPromotePreviewModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="promote-modal-heading"
-        onClick={(e) => { e.stopPropagation(); }}
         data-testid="sticky-promote-preview-modal"
       >
         <header className="sticky-promote-modal__header">

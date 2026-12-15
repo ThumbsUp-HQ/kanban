@@ -354,10 +354,18 @@ export function ManageAccessModal({
                         key={p.id}
                         role="option"
                         aria-selected={isSelected}
+                        tabIndex={0}
                         className={`manage-access-result-item${isSelected ? ' manage-access-result-item--selected' : ''}`}
                         onClick={() => {
                           setSelectedPrincipal(p);
                           setStatusMessage(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedPrincipal(p);
+                            setStatusMessage(null);
+                          }
                         }}
                         data-testid={`principal-option-${p.id}`}
                       >

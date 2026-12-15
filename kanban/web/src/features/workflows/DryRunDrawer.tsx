@@ -245,7 +245,6 @@ function DryRunDrawerInner({
         role="dialog"
         aria-modal="true"
         aria-labelledby="dry-run-drawer-title"
-        onClick={(e) => { e.stopPropagation(); }}
       >
         <div className="dry-run-header">
           <h3 id="dry-run-drawer-title">

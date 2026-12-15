@@ -64,7 +64,8 @@ describe('SparkleOverlayPortal Component', () => {
 
     // Initially hidden / not visible in IDLE
     const badge = screen.getByTestId('test-sparkle');
-    expect(badge.getAttribute('role')).toBe('button');
+    expect(badge.tagName).toBe('BUTTON');
+    expect(badge.getAttribute('type')).toBe('button');
     expect(badge.getAttribute('aria-label')).toBe('Accept AI suggestion (Tab)');
     expect(badge.getAttribute('tabindex')).toBe('-1');
     expect(badge.className).not.toContain('sparkle-badge--visible');

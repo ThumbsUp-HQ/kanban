@@ -14,7 +14,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 echo "=== Stage 1: kanban-ctl CLI cold-boot --help ==="
 cd "${REPO_ROOT}"
 PYTHON_BIN="python3"
-if [ -x "${REPO_ROOT}/.venv/bin/python" ]; then
+if [[ -x "${REPO_ROOT}/.venv/bin/python" ]]; then
   PYTHON_BIN="${REPO_ROOT}/.venv/bin/python"
 fi
 "${PYTHON_BIN}" -m kanban.cli.ctl --help > /dev/null

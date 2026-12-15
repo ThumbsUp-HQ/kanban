@@ -189,7 +189,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
     for (const milestone of unlockedMilestones) {
       if (milestone.category) seen.add(milestone.category);
     }
-    return Array.from(seen).sort();
+    return Array.from(seen).sort((a, b) => a.localeCompare(b));
   }, [unlockedSeries, unlockedMilestones]);
 
   const filteredSeries = useMemo(() => {

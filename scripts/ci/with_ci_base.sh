@@ -14,25 +14,25 @@ for _check_var in "${GITHUB_SHA:-}" "${CI_JOB_NAME:-}" "${GITHUB_EVENT_NAME:-}";
   fi
 done
 
-if [ "$#" -lt 1 ]; then
+if [[ "$#" -lt 1 ]]; then
   echo "usage: with_ci_base.sh <command>" >&2
   exit 64
 fi
 
 _IS_UNTRUSTED_PR=0
-if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] || [ "${CI_RUNNER_SANDBOX_MODE:-}" = "ephemeral-pr" ]; then
+if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" ]] || [[ "${CI_RUNNER_SANDBOX_MODE:-}" == "ephemeral-pr" ]]; then
   _IS_UNTRUSTED_PR=1
 fi
 
 LOCK_HASH="$(sha256sum deploy/ci/Dockerfile.ci-base pyproject.toml uv.lock pnpm-lock.yaml | sha256sum | cut -c1-16)"
-if [ "${_IS_UNTRUSTED_PR}" -eq 1 ]; then
+if [[ "${_IS_UNTRUSTED_PR}" -eq 1 ]]; then
   IMAGE_TAG="kanban-ci-base-pr:${LOCK_HASH}"
 else
   IMAGE_TAG="kanban-ci-base:${LOCK_HASH}"
 fi
 LOCK_NAME="ci-base-${LOCK_HASH}.lock"
 LOCK_TIMEOUT="${CI_LOCK_TIMEOUT:-600}"
-if ! [[ "${LOCK_TIMEOUT}" =~ ^[0-9]+$ ]] || [ "${LOCK_TIMEOUT}" -lt 1 ]; then
+if ! [[ "${LOCK_TIMEOUT}" =~ ^[0-9]+$ ]] || [[ "${LOCK_TIMEOUT}" -lt 1 ]]; then
   echo "with_ci_base.sh: invalid CI_LOCK_TIMEOUT (must be positive integer)" >&2
   exit 2
 fi
@@ -49,7 +49,7 @@ _do_build() {
 }
 
 _build_ci_base_locked() {
-  if [ "${_IS_UNTRUSTED_PR}" -eq 1 ]; then
+  if [[ "${_IS_UNTRUSTED_PR}" -eq 1 ]]; then
     local pr_lock_dir="${CI_LOCK_DIR:-$(pwd)/.ci-tmp/locks}"
     mkdir -p -- "${pr_lock_dir}"
     (
@@ -60,7 +60,7 @@ _build_ci_base_locked() {
     return 0
   fi
 
-  if [ -n "${CI_LOCK_DIR:-}" ] || [ -d /locks ]; then
+  if [[ -n "${CI_LOCK_DIR:-}" ]] || [[ -d /locks ]]; then
     local lock_dir="${CI_LOCK_DIR:-/locks}"
     mkdir -p -- "${lock_dir}"
     (
@@ -84,7 +84,7 @@ _build_ci_base_locked() {
   exec 8>"${tmp_fifo}/in"
   local ready_line=""
   IFS= read -r ready_line < "${tmp_fifo}/out" || true
-  if [ "${ready_line}" != "READY" ]; then
+  if [[ "${ready_line}" != "READY" ]]; then
     exec 8>&-
     wait "${lock_pid}" || true
     rm -rf -- "${tmp_fifo}"
@@ -97,7 +97,7 @@ _build_ci_base_locked() {
   exec 8>&-
   wait "${lock_pid}" || true
   rm -rf -- "${tmp_fifo}"
-  if [ "${rc}" -ne 0 ]; then
+  if [[ "${rc}" -ne 0 ]]; then
     exit "${rc}"
   fi
 }
@@ -128,7 +128,7 @@ DOCKER_ARGS=(
   -e UV_LINK_MODE=copy
 )
 
-if [ "${_IS_UNTRUSTED_PR}" -eq 1 ]; then
+if [[ "${_IS_UNTRUSTED_PR}" -eq 1 ]]; then
   mkdir -p -- "${WORKDIR_PATH}/.ci-tmp/cov" "${WORKDIR_PATH}/.ci-tmp/locks"
   DOCKER_ARGS+=(
     -v "${WORKDIR_PATH}/.ci-tmp/cov:/ci-cov"
@@ -142,12 +142,12 @@ else
 fi
 
 for _env_var in KB_TEST_SKIP_PG_CHECK KB_TEST_DB_PREFIX COVERAGE_FILE; do
-  if [ -n "${!_env_var:-}" ]; then
+  if [[ -n "${!_env_var:-}" ]]; then
     DOCKER_ARGS+=(-e "${_env_var}=${!_env_var}")
   fi
 done
 
-if [ "${_IS_UNTRUSTED_PR}" -eq 0 ] && { [ -n "${CI:-}" ] || [ -f /.dockerenv ]; }; then
+if [[ "${_IS_UNTRUSTED_PR}" -eq 0 ]] && [[ -n "${CI:-}" || -f /.dockerenv ]]; then
   DOCKER_ARGS+=(--volumes-from "${CID}")
 else
   DOCKER_ARGS+=(-v "${WORKDIR_PATH}:${WORKDIR_PATH}")

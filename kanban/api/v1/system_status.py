@@ -68,7 +68,7 @@ from kanban.storage_contracts import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import AsyncIterator, Mapping
 
     from kanban.settings import Settings
 
@@ -765,6 +765,32 @@ def _create_private_temp_dir(prefix: str) -> Path:
     return tmp_dir
 
 
+def _open_private_temp_file(prefix: str, tmp_dir: Path) -> tuple[IO[bytes], Path]:
+    """Create and open a private 0o600 staging file inside a secure directory."""
+    fd, raw_path = tempfile.mkstemp(prefix=prefix, dir=str(tmp_dir))
+    try:
+        os.fchmod(fd, 0o600)
+        handle = os.fdopen(fd, "w+b")
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+        raise
+    return handle, Path(raw_path)
+
+
+@contextlib.asynccontextmanager
+async def _private_temp_archive(
+    prefix: str,
+    tmp_dir: Path,
+) -> AsyncIterator[tuple[IO[bytes], Path]]:
+    """Async context manager yielding an open 0o600 archive file handle and path."""
+    handle, path = await asyncio.to_thread(_open_private_temp_file, prefix, tmp_dir)
+    try:
+        yield handle, path
+    finally:
+        await asyncio.to_thread(handle.close)
+
+
 def _read_magic_header(path: Path) -> bytes:
     """Read the first 4 magic header bytes from an archive file."""
     with path.open("rb") as handle:
@@ -1315,13 +1341,7 @@ async def verify_backup_endpoint(
     tmp_dir = await asyncio.to_thread(_create_private_temp_dir, "kb_verify_")
     tmp_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(
-            prefix="kb_verify_target_",
-            dir=tmp_dir,
-            delete=False,
-        ) as tmp:
-            tmp_path = Path(tmp.name)
-            await asyncio.to_thread(tmp_path.chmod, 0o600)
+        async with _private_temp_archive("kb_verify_target_", tmp_dir) as (tmp, tmp_path):
             parsed = await _parse_backup_request(
                 request,
                 default_filename="uploaded_backup.kbbak",
@@ -1541,13 +1561,7 @@ async def restore_backup_endpoint(
     tmp_dir = await asyncio.to_thread(_create_private_temp_dir, "kb_restore_")
     tmp_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(
-            prefix="kb_restore_target_",
-            dir=tmp_dir,
-            delete=False,
-        ) as tmp:
-            tmp_path = Path(tmp.name)
-            await asyncio.to_thread(tmp_path.chmod, 0o600)
+        async with _private_temp_archive("kb_restore_target_", tmp_dir) as (tmp, tmp_path):
             parsed = await _parse_backup_request(
                 request,
                 default_filename="restore_backup.kbbak",

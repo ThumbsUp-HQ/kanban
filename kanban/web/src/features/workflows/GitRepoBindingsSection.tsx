@@ -363,7 +363,6 @@ export function GitRepoBindingsSection({
             role="dialog"
             aria-modal="true"
             aria-labelledby="bind-repo-title"
-            onClick={(e) => { e.stopPropagation(); }}
           >
             <div className="workflow-dialog-header">
               <h2 id="bind-repo-title" className="workflow-dialog-title">

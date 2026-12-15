@@ -345,6 +345,13 @@ export function YourWorkViewInner(): JSX.Element {
                   className="your-work-card"
                   data-testid={`your-work-item-${issue.key}`}
                   onClick={() => { handleOpenPeek(issue.key); }}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleOpenPeek(issue.key);
+                    }
+                  }}
                 >
                   <div className="your-work-card-left">
                     <span className="your-work-project-tag">{projectKey}</span>

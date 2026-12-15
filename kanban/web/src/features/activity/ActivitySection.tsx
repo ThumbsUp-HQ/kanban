@@ -60,6 +60,7 @@ export function ActivitySection({
   const [activeTab, setActiveTab] = useState<ActivityTab>('all');
   const [cursor, setCursor] = useState<string | null>(null);
   const openTranscriptId = new URLSearchParams(location.search).get('gateTranscript');
+  const sectionRef = useRef<HTMLElement | null>(null);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const handleOpenTranscript = useCallback(
@@ -93,6 +94,36 @@ export function ActivitySection({
     window.addEventListener('kb:open-gate-transcript', onCustomOpen);
     return () => {
       window.removeEventListener('kb:open-gate-transcript', onCustomOpen);
+    };
+  }, [handleOpenTranscript]);
+
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el) {
+      return undefined;
+    }
+    const onSectionClick = (e: globalThis.MouseEvent): void => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+        return;
+      }
+      const anchor = (e.target as HTMLElement | null)?.closest('a[href*="gateTranscript="]');
+      if (!anchor) {
+        return;
+      }
+      const href = anchor.getAttribute('href') ?? '';
+      const qIdx = href.indexOf('?');
+      if (qIdx === -1) {
+        return;
+      }
+      const execId = new URLSearchParams(href.slice(qIdx)).get('gateTranscript');
+      if (execId) {
+        e.preventDefault();
+        handleOpenTranscript(execId);
+      }
+    };
+    el.addEventListener('click', onSectionClick);
+    return () => {
+      el.removeEventListener('click', onSectionClick);
     };
   }, [handleOpenTranscript]);
 
@@ -230,27 +261,9 @@ export function ActivitySection({
 
   return (
     <section
+      ref={sectionRef}
       className="activity-section"
       aria-labelledby="activity-heading"
-      onClick={(e) => {
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
-          return;
-        }
-        const anchor = (e.target as HTMLElement | null)?.closest('a[href*="gateTranscript="]');
-        if (!anchor) {
-          return;
-        }
-        const href = anchor.getAttribute('href') ?? '';
-        const qIdx = href.indexOf('?');
-        if (qIdx === -1) {
-          return;
-        }
-        const execId = new URLSearchParams(href.slice(qIdx)).get('gateTranscript');
-        if (execId) {
-          e.preventDefault();
-          handleOpenTranscript(execId);
-        }
-      }}
     >
       {/* Header and 4-Tab Bar */}
       <div className="activity-section__header">

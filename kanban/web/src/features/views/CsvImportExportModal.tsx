@@ -551,7 +551,20 @@ export function CsvImportExportModal({
                 </label>
                 <div
                   className="kb-csv-file-dropzone"
-                  onClick={() => { fileInputRef.current?.click(); }}
+                  role="button"
+                  tabIndex={0}
+                  aria-label="Choose CSV or ZIP file to import"
+                  onClick={(e) => {
+                    if (e.target !== fileInputRef.current) {
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      fileInputRef.current?.click();
+                    }
+                  }}
                 >
                   <input
                     ref={fileInputRef}

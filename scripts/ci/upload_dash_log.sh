@@ -28,7 +28,7 @@ fi
 
 DASH_ENDPOINT="${DASH_ENDPOINT:-${DASH_URL:-https://dash.hackedyour.info}}"
 
-if [ -z "${DASH_TOKEN:-}" ] || [ -z "${DASH_ENDPOINT:-}" ]; then
+if [[ -z "${DASH_TOKEN:-}" ]] || [[ -z "${DASH_ENDPOINT:-}" ]]; then
   echo "Notice: DASH_TOKEN missing - Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload"
   exit 0
 fi
@@ -41,7 +41,7 @@ fi
 log_dir="${CI_LOG_DIR:-ci-logs/$job}"
 shopt -s nullglob
 logs=("$log_dir"/*.log)
-if [ "${#logs[@]}" -eq 0 ]; then
+if [[ "${#logs[@]}" -eq 0 ]]; then
   echo "Notice: no $log_dir/*.log files to upload"
   exit 0
 fi
@@ -50,13 +50,13 @@ safe_sha="${GITHUB_SHA:-default}"
 safe_sha="${safe_sha//[^a-zA-Z0-9._-]/_}"
 dash_url="$DASH_ENDPOINT"
 query="provider=forgejo&owner=ThumbsUp-HQ&repo=kanban"
-if [ -n "${GITHUB_SHA:-}" ]; then
+if [[ -n "${GITHUB_SHA:-}" ]]; then
   query="$query&sha=${safe_sha}"
 fi
 
 lock_name="dash-upload-${safe_sha}.lock"
 lock_timeout="${CI_LOCK_TIMEOUT:-120}"
-if ! [[ "$lock_timeout" =~ ^[0-9]+$ ]] || [ "$lock_timeout" -lt 1 ]; then
+if ! [[ "$lock_timeout" =~ ^[0-9]+$ ]] || [[ "$lock_timeout" -lt 1 ]]; then
   echo "upload_dash_log.sh: invalid CI_LOCK_TIMEOUT (must be positive integer)" >&2
   exit 64
 fi
@@ -94,7 +94,7 @@ try:
         print(log, end="")
 except Exception:
     pass' 2>/dev/null || true)"
-  if [ -n "$existing" ]; then
+  if [[ -n "$existing" ]]; then
     printf '%s\n' "$existing" > "$body"
   fi
 
@@ -143,7 +143,7 @@ _run_with_docker_flock() {
   exec 8>"${tmp_fifo}/in"
   local ready_line=""
   IFS= read -r ready_line < "${tmp_fifo}/out" || true
-  if [ "$ready_line" != "READY" ]; then
+  if [[ "$ready_line" != "READY" ]]; then
     exec 8>&-
     wait "$lock_pid" 2>/dev/null || true
     rm -rf -- "$tmp_fifo"
@@ -158,11 +158,11 @@ _run_with_docker_flock() {
   rm -rf -- "$tmp_fifo"
 }
 
-if [ -n "${CI_LOCK_DIR:-}" ]; then
+if [[ -n "${CI_LOCK_DIR:-}" ]]; then
   _run_with_local_flock "${CI_LOCK_DIR}"
-elif [ -d /locks ]; then
+elif [[ -d /locks ]]; then
   _run_with_local_flock "/locks"
-elif { [ "${CI:-}" = "true" ] || [ "${CI_USE_DOCKER_LOCK:-}" = "1" ]; } && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+elif [[ "${CI:-}" == "true" || "${CI_USE_DOCKER_LOCK:-}" == "1" ]] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   _run_with_docker_flock
 else
   _run_with_local_flock "${TMPDIR:-/tmp}/kanban-ci-locks"

@@ -352,21 +352,21 @@ class RunnerDaemon:
                         on_tool_event=self._send_tool_event,
                     )
                 except asyncio.CancelledError:
-                    result = JobResultFrame(
-                        job_id=job_id,
-                        status="error",
-                        error_code="RUNNER_JOB_CANCELLED",
+                    self._active_jobs.discard(job_id)
+                    self._running_tasks.pop(job_id, None)
+                    await self._send_job_result(
+                        JobResultFrame(
+                            job_id=job_id,
+                            status="error",
+                            error_code="RUNNER_JOB_CANCELLED",
+                        )
                     )
+                    raise
                 finally:
                     self._active_jobs.discard(job_id)
                     self._running_tasks.pop(job_id, None)
 
-                # Transmit result back over WebSocket if connected
-                if self._ws is not None:
-                    try:
-                        await self._ws.send(result.model_dump_json())
-                    except Exception:
-                        logger.warning("Failed to send job result for %s", job_id)
+                await self._send_job_result(result)
 
         task = asyncio.create_task(_job_wrapper())
         self._running_tasks[job_id] = task
@@ -376,6 +376,14 @@ class RunnerDaemon:
         task = self._running_tasks.get(job_id)
         if task is not None and not task.done():
             task.cancel()
+
+    async def _send_job_result(self, result: JobResultFrame) -> None:
+        """Send final job result frame over the active WebSocket connection."""
+        if self._ws is not None:
+            try:
+                await self._ws.send(result.model_dump_json())
+            except Exception:
+                logger.warning("Failed to send job result for %s", result.job_id)
 
     async def _send_tool_event(self, event: JobToolEventFrame) -> None:
         """Send tool event progress frame to server hub."""

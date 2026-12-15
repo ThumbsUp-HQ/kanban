@@ -182,9 +182,9 @@ export class MermaidWorkerClient {
     if (this.cache.has(key)) {
       this.cache.delete(key);
     } else if (this.cache.size >= MAX_MERMAID_CACHE_ENTRIES) {
-      for (const firstKey of this.cache.keys()) {
+      const firstKey = this.cache.keys().next().value;
+      if (firstKey !== undefined) {
         this.cache.delete(firstKey);
-        break;
       }
     }
     this.cache.set(key, svg);

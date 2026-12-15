@@ -378,6 +378,9 @@ export function WorkspaceProjectCard({
                   e.preventDefault();
                   e.stopPropagation();
                 }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                }}
                 onPointerDown={(e) => {
                   e.stopPropagation();
                 }}

@@ -970,9 +970,6 @@ export function OAuthClientGovernanceStudio({ isServerAdmin = true }: OAuthClien
           <div
             className="kb-oauth-modal-card"
             data-testid="inspect-modal-card"
-            onClick={(e) => {
-              e.stopPropagation();
-            }}
           >
             <div className="kb-oauth-modal-header">
               <h3 className="kb-oauth-section-title">

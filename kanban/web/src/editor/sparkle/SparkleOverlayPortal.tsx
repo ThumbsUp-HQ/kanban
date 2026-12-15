@@ -37,7 +37,7 @@ export function SparkleOverlayPortal({
   onAccept,
   testId = 'sparkle-badge',
 }: SparkleOverlayPortalProps): JSX.Element | null {
-  const badgeRef = useRef<HTMLDivElement | null>(null);
+  const badgeRef = useRef<HTMLButtonElement | null>(null);
   const [pluginState, setPluginState] = useState<SparklePluginState | null>(
     () => {
       if (!view) return null;
@@ -97,7 +97,7 @@ export function SparkleOverlayPortal({
     };
   }, [view, updatePosition]);
 
-  const handleClick = (e: MouseEvent<HTMLDivElement>): void => {
+  const handleClick = (e: MouseEvent<HTMLButtonElement>): void => {
     e.preventDefault();
     e.stopPropagation();
     if (onAccept) {
@@ -108,7 +108,7 @@ export function SparkleOverlayPortal({
   };
 
   const handlePointerDown = (
-    e: React.PointerEvent<HTMLDivElement>,
+    e: React.PointerEvent<HTMLButtonElement>,
   ): void => {
     if (e.button === 2) {
       e.preventDefault();
@@ -121,7 +121,7 @@ export function SparkleOverlayPortal({
     }
   };
 
-  const handleContextMenu = (e: MouseEvent<HTMLDivElement>): void => {
+  const handleContextMenu = (e: MouseEvent<HTMLButtonElement>): void => {
     if (e.shiftKey) {
       return;
     }
@@ -139,10 +139,10 @@ export function SparkleOverlayPortal({
 
   return (
     <>
-      <div
+      <button
+        type="button"
         ref={badgeRef}
         className={`sparkle-badge ${isBlinking ? 'sparkle-badge--visible' : ''}`}
-        role="button"
         aria-label="Accept AI suggestion (Tab)"
         tabIndex={-1}
         data-testid={testId}
@@ -151,7 +151,7 @@ export function SparkleOverlayPortal({
         onContextMenu={handleContextMenu}
       >
         ✨
-      </div>
+      </button>
       <div
         className="sparkle-sr-only"
         role="status"
