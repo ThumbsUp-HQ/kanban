@@ -1,0 +1,19 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
+rootdir: /home/adamoutler/kanban
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 9 items
+
+kanban/tests/docs/test_readme_trust_badges.py::test_readme_four_row_certification_badge_matrix PASSED [ 11%]
+kanban/tests/docs/test_readme_trust_badges.py::test_readme_quickstart_dockerhub_image_and_relative_badge_targets PASSED [ 22%]
+kanban/tests/docs/test_readme_trust_badges.py::test_readmes_zero_internal_leaks_dead_badges_or_dashes PASSED [ 33%]
+kanban/tests/docs/test_readme_trust_badges.py::test_dockerhub_readme_payload_budget_and_absolute_links_boundary PASSED [ 44%]
+kanban/tests/docs/test_readme_trust_badges.py::test_validate_sonar_badge_url_rejects_legacy_proxy_and_invalid_metric PASSED [ 55%]
+kanban/tests/docs/test_engineering_process_docs.py::test_readme_engineering_section_mermaid_and_trust_links PASSED [ 66%]
+kanban/tests/docs/test_engineering_process_docs.py::test_engineering_and_release_process_doc_headings_and_content PASSED [ 77%]
+kanban/tests/docs/test_engineering_process_docs.py::test_engineering_docs_zero_internal_leaks_or_unicode_dashes PASSED [ 88%]
+kanban/tests/docs/test_engineering_process_docs.py::test_engineering_docs_gfm_anchors_and_relative_links_boundary PASSED [100%]
+
+============================== 9 passed in 0.07s ===============================

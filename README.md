@@ -17,12 +17,12 @@
 [![STRIDE & FORCE RLS Security Gate](https://img.shields.io/badge/Security%20Gate-STRIDE%20%26%20FORCE%20RLS-15803d?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
 [![<20ms RLS SLA Perf Budgets](https://img.shields.io/badge/Perf%20Budgets-%3C20ms%20RLS%20SLA-0f766e?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
 <br/>
-[![Sonar Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban)
-[![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=security_rating)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=security_rating)
-[![Reliability Rating](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=reliability_rating)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=reliability_rating)
-[![Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=sqale_rating)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=sqale_rating)
-[![Vulnerabilities](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=vulnerabilities)](https://sonarcloud.io/project/issues?id=ThumbsUp-HQ_kanban&types=VULNERABILITY&resolved=false)
-[![Duplicated Lines %](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=duplicated_lines_density)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=duplicated_lines_density)
+[![Sonar Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban)
+[![Sonar Security Rating](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=security_rating)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=security_rating)
+[![Sonar Reliability Rating](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=reliability_rating)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=reliability_rating)
+[![Sonar Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=sqale_rating)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=sqale_rating)
+[![Sonar Vulnerabilities](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=vulnerabilities)](https://sonarcloud.io/project/issues?id=ThumbsUp-HQ_kanban&types=VULNERABILITY&resolved=false)
+[![Sonar Duplicated Lines (%)](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=duplicated_lines_density)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=duplicated_lines_density)
 <br/>
 [![CycloneDX 1.5 SBOM & SHA-256 Checksums](https://img.shields.io/badge/SBOM-CycloneDX%201.5%20%2B%20SHA--256-1d4ed8?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/releases)
 [![Container SEC-INFRA-006 Zero-Secrets Verified](https://img.shields.io/badge/SEC--INFRA--006-Zero--Secrets%20Verified-16a34a?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)

@@ -1,0 +1,80 @@
+=== [1/4] make check ===
+uv run ruff check .
+All checks passed!
+uv run ruff format --check .
+4481 files already formatted
+uv run mypy
+Success: no issues found in 1816 source files
+uv run lint-imports
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1586 files, 6988 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (82 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+uv run python -m scripts.check_docs_taxonomy
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/kanban/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+uv run python -m database.migrations.cli check-migrations --static-only
+OK: All 123 migrations valid. Single head: p6_56_oauth_client_token_auth_lookup
+
+=== [2/4] Docker Hub README Sync Dry Run ===
+[dry-run] Validated deploy/dockerhub/README.md (18289/24000 UTF-8 bytes) and short description (93/100 chars) for <unset>/thumbs-up-kanban.
+
+=== [3/4] Live SonarQube Cloud Native Measure SVG Probes ===
+--- metric=alert_status ---
+HTTP/2 200 
+content-type: image/svg+xml
+cache-control: no-cache
+SVG labels: ['quality gate', 'quality gate', 'passed', 'passed']
+--- metric=security_rating ---
+HTTP/2 200 
+content-type: image/svg+xml
+cache-control: no-cache
+SVG labels: ['security', 'security', 'A', 'A']
+--- metric=reliability_rating ---
+HTTP/2 200 
+content-type: image/svg+xml
+cache-control: no-cache
+SVG labels: ['reliability', 'reliability', 'A', 'A']
+--- metric=sqale_rating ---
+HTTP/2 200 
+content-type: image/svg+xml
+cache-control: no-cache
+SVG labels: ['maintainability', 'maintainability', 'A', 'A']
+--- metric=vulnerabilities ---
+HTTP/2 200 
+content-type: image/svg+xml
+cache-control: no-cache
+SVG labels: ['vulnerabilities', 'vulnerabilities', '0', '0']
+--- metric=duplicated_lines_density ---
+HTTP/2 200 
+content-type: image/svg+xml
+cache-control: no-cache
+SVG labels: ['duplicated lines', 'duplicated lines', '2.2%', '2.2%']
+--- metric=coverage ---
+HTTP/2 200 
+content-type: image/svg+xml
+cache-control: no-cache
+SVG labels: ['coverage', 'coverage', '97%', '97%']
+
+=== [4/4] Live SonarQube Cloud Component Measures API ===
+{"component":{"id":"AaJ4cqZK1d6BL5UlgYCo","key":"ThumbsUp-HQ_kanban","name":"thumbs-up-kanban","qualifier":"TRK","measures":[{"metric":"coverage","value":"97.0","bestValue":false},{"metric":"reliability_rating","value":"1.0","bestValue":true},{"metric":"alert_status","value":"OK"},{"metric":"bugs","value":"0","bestValue":true},{"metric":"duplicated_lines_density","value":"2.2","bestValue":false},{"metric":"security_rating","value":"1.0","bestValue":true},{"metric":"vulnerabilities","value":"0","bestValue":true},{"metric":"security_hotspots","value":"0","bestValue":true},{"metric":"sqale_rating","value":"1.0","bestValue":true}]}}

@@ -2,7 +2,7 @@
  * Modal dialog for justifying Hard WIP limit overrides (KB-P3-37, S6.4).
  */
 
-import { useState, type ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import type { BoardWorkflowState } from './boardApi.ts';
 import {
   isTopLevelOverlayOpen,
@@ -28,6 +28,23 @@ export function HardWipOverrideModal(props: HardWipOverrideModalProps): ReactEle
     enabled: isOpen,
     shouldDismiss: () => !isTopLevelOverlayOpen(),
   });
+
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') {
+      return undefined;
+    }
+    const handleKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape' && !isTopLevelOverlayOpen()) {
+        e.preventDefault();
+        setReason('');
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onCancel]);
 
   if (!isOpen) {
     return null;

@@ -1,0 +1,197 @@
+diff --git a/README.md b/README.md
+index 6e5355d4..fb56a4c9 100644
+--- a/README.md
++++ b/README.md
+@@ -13,16 +13,16 @@
+ <br/>
+ [![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
+ [![Dash CI: 12-Job Verified Logs](https://img.shields.io/badge/Dash%20CI-12--Job%20Verified%20Logs-16a34a?style=flat-square&labelColor=111827)](https://dash.hackedyour.info)
+-[![Combined Coverage (>=95% Gate)](https://img.shields.io/sonar/coverage/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Coverage%20%28%3E%3D95%25%20Gate%29&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
++[![Combined Coverage (>=95% Gate)](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=coverage)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
+ [![STRIDE & FORCE RLS Security Gate](https://img.shields.io/badge/Security%20Gate-STRIDE%20%26%20FORCE%20RLS-15803d?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
+ [![<20ms RLS SLA Perf Budgets](https://img.shields.io/badge/Perf%20Budgets-%3C20ms%20RLS%20SLA-0f766e?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
+ <br/>
+-[![Sonar Quality Gate](https://img.shields.io/sonar/quality_gate/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Sonar%20Quality%20Gate&labelColor=111827)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban)
+-[![Security Rating](https://img.shields.io/sonar/security_rating/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Security%20Rating&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=security_rating)
+-[![Reliability Rating](https://img.shields.io/sonar/reliability_rating/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Reliability%20Rating&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=reliability_rating)
+-[![Maintainability Rating](https://img.shields.io/sonar/sqale_rating/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Maintainability&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=sqale_rating)
+-[![Vulnerabilities](https://img.shields.io/sonar/vulnerabilities/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Vulnerabilities&labelColor=111827)](https://sonarcloud.io/project/issues?id=ThumbsUp-HQ_kanban&types=VULNERABILITY&resolved=false)
+-[![Duplicated Lines %](https://img.shields.io/sonar/duplicated_lines_density/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Duplicated%20Lines&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=duplicated_lines_density)
++[![Sonar Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban)
++[![Sonar Security Rating](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=security_rating)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=security_rating)
++[![Sonar Reliability Rating](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=reliability_rating)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=reliability_rating)
++[![Sonar Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=sqale_rating)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=sqale_rating)
++[![Sonar Vulnerabilities](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=vulnerabilities)](https://sonarcloud.io/project/issues?id=ThumbsUp-HQ_kanban&types=VULNERABILITY&resolved=false)
++[![Sonar Duplicated Lines (%)](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=duplicated_lines_density)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=duplicated_lines_density)
+ <br/>
+ [![CycloneDX 1.5 SBOM & SHA-256 Checksums](https://img.shields.io/badge/SBOM-CycloneDX%201.5%20%2B%20SHA--256-1d4ed8?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/releases)
+ [![Container SEC-INFRA-006 Zero-Secrets Verified](https://img.shields.io/badge/SEC--INFRA--006-Zero--Secrets%20Verified-16a34a?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
+diff --git a/deploy/dockerhub/README.md b/deploy/dockerhub/README.md
+index 6980af94..d6e3f5c2 100644
+--- a/deploy/dockerhub/README.md
++++ b/deploy/dockerhub/README.md
+@@ -3,8 +3,8 @@
+ **The Apache-2.0, Zero-Trust Kanban Built for Humans and Coding Agents**
+ 
+ [![Release](https://img.shields.io/github/v/release/ThumbsUp-HQ/kanban?include_prereleases&sort=semver&style=flat-square&label=Release&labelColor=111827&color=2563eb)](https://github.com/ThumbsUp-HQ/kanban/releases)
+-[![Sonar Quality Gate](https://img.shields.io/sonar/quality_gate/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Sonar%20Quality%20Gate&labelColor=111827)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban)
+-[![Combined Coverage (>=95% Gate)](https://img.shields.io/sonar/coverage/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Coverage%20%28%3E%3D95%25%20Gate%29&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
++[![Sonar Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban)
++[![Combined Coverage (>=95% Gate)](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=coverage)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
+ [![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
+ [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2563eb?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/blob/main/LICENSE)
+ 
+diff --git a/kanban/tests/docs/test_readme_trust_badges.py b/kanban/tests/docs/test_readme_trust_badges.py
+index 12c3bffa..e1292f54 100644
+--- a/kanban/tests/docs/test_readme_trust_badges.py
++++ b/kanban/tests/docs/test_readme_trust_badges.py
+@@ -7,6 +7,7 @@ from __future__ import annotations
+ import re
+ from pathlib import Path
+ from typing import Final
++from urllib.parse import parse_qs, urlsplit
+ 
+ import pytest
+ 
+@@ -31,7 +32,7 @@ INTERNAL_HOSTNAMES: Final[tuple[str, ...]] = ("k.hackedyour.info", "inferrence1"
+ DEAD_GH_ACTIONS_PREFIX: Final[str] = "github.com/ThumbsUp-HQ/kanban/actions/workflows/"
+ 
+ EXPECTED_SONAR_METRICS: Final[tuple[str, ...]] = (
+-    "quality_gate",
++    "alert_status",
+     "security_rating",
+     "reliability_rating",
+     "sqale_rating",
+@@ -81,6 +82,38 @@ def find_security_hygiene_violations(text: str) -> list[str]:
+     return violations
+ 
+ 
++def validate_sonar_badge_url(url: str) -> str:
++    """Validate native SonarQube Cloud badge endpoint URL and return its metric key."""
++    if "img.shields.io/sonar/" in url:
++        msg = f"Forbidden Shields.io Sonar proxy badge URL: {url}"
++        raise ValueError(msg)
++    parsed = urlsplit(url)
++    if (
++        parsed.scheme != "https"
++        or parsed.netloc != "sonarcloud.io"
++        or parsed.path != "/api/project_badges/measure"
++    ):
++        msg = f"Invalid SonarQube Cloud badge endpoint: {url}"
++        raise ValueError(msg)
++    query = parse_qs(parsed.query, strict_parsing=True)
++    if query.get("project") != ["ThumbsUp-HQ_kanban"]:
++        msg = f"Invalid SonarQube project parameter in badge URL: {url}"
++        raise ValueError(msg)
++    metrics = query.get("metric", [])
++    if len(metrics) != 1 or metrics[0] not in EXPECTED_SONAR_METRICS:
++        msg = f"Invalid or unsupported SonarQube metric in badge URL: {url}"
++        raise ValueError(msg)
++    return metrics[0]
++
++
++def _assert_badge_accessibility(badges: list[tuple[str, str, str]]) -> None:
++    for alt, _, _ in badges:
++        stripped = alt.strip()
++        assert len(stripped) >= 4, f"Badge alt text too short: {alt!r}"
++        assert "alert_status" not in stripped, f"Raw slug forbidden in alt text: {alt!r}"
++        assert "sqale_rating" not in stripped, f"Raw slug forbidden in alt text: {alt!r}"
++
++
+ def test_readme_four_row_certification_badge_matrix() -> None:
+     """Verify README.md renders 4 uniform badge rows (>=20 badges) with Sonar, CI, and Hub."""
+     text = ROOT_README.read_text(encoding="utf-8")
+@@ -94,21 +127,24 @@ def test_readme_four_row_certification_badge_matrix() -> None:
+ 
+     all_badges = [badge for row in rows for badge in row]
+     assert len(all_badges) >= 20, f"Expected >= 20 linked badges, got {len(all_badges)}"
++    _assert_badge_accessibility(all_badges)
+ 
+     img_urls = [img_url for _, img_url, _ in all_badges]
+     link_urls = [link_url for _, _, link_url in all_badges]
+ 
+-    for img_url in img_urls:
+-        if "img.shields.io" in img_url:
+-            assert "style=flat-square" in img_url, f"Missing flat-square style: {img_url}"
+-            assert "labelColor=111827" in img_url, f"Missing labelColor=111827: {img_url}"
++    shields_urls = [url for url in img_urls if "img.shields.io" in url]
++    assert len(shields_urls) >= 13, (
++        f"Expected >= 13 non-Sonar Shields badges, got {len(shields_urls)}"
++    )
++    for img_url in shields_urls:
++        assert "style=flat-square" in img_url, f"Missing flat-square style: {img_url}"
++        assert "labelColor=111827" in img_url, f"Missing labelColor=111827: {img_url}"
+ 
+-    for metric in EXPECTED_SONAR_METRICS:
+-        assert any(
+-            f"/sonar/{metric}/ThumbsUp-HQ_kanban" in url
+-            and "server=https%3A%2F%2Fsonarcloud.io" in url
+-            for url in img_urls
+-        ), f"Missing SonarQube Cloud badge for metric '{metric}'"
++    sonar_urls = [url for url in img_urls if "sonarcloud.io/api/project_badges/" in url]
++    parsed_metrics = [validate_sonar_badge_url(url) for url in sonar_urls]
++    assert len(parsed_metrics) == len(EXPECTED_SONAR_METRICS)
++    assert set(parsed_metrics) == set(EXPECTED_SONAR_METRICS)
++    assert not any("img.shields.io/sonar/" in url for url in img_urls)
+ 
+     assert (
+         "https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main"
+@@ -161,6 +197,14 @@ def test_readme_quickstart_dockerhub_image_and_relative_badge_targets() -> None:
+     ):
+         assert expected_url in dockerhub_text
+ 
++    for metric in ("alert_status", "coverage"):
++        assert (
++            f"https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric={metric}"
++            in dockerhub_text
++        ), f"Missing native SonarCloud badge '{metric}' in Docker Hub README"
++    assert "img.shields.io/sonar/" not in text
++    assert "img.shields.io/sonar/" not in dockerhub_text
++
+ 
+ def test_readmes_zero_internal_leaks_dead_badges_or_dashes() -> None:
+     """Reject RFC-1918 IPs, internal hostnames, dead GH Actions URLs, and Unicode dashes."""
+@@ -197,9 +241,43 @@ def test_dockerhub_readme_payload_budget_and_absolute_links_boundary() -> None:
+     assert len(badge_row) >= 5, (
+         "Expected >=5 absolute-HTTPS certification badges in Docker Hub README"
+     )
++    _assert_badge_accessibility(badge_row)
++
++    dh_shields = [img for _, img, _ in badge_row if "img.shields.io" in img]
++    assert len(dh_shields) >= 2
++    for img in dh_shields:
++        assert "style=flat-square" in img
++        assert "labelColor=111827" in img
++
++    dh_sonar = [
++        validate_sonar_badge_url(img)
++        for _, img, _ in badge_row
++        if "sonarcloud.io/api/project_badges/" in img
++    ]
++    assert set(dh_sonar) == {"alert_status", "coverage"}
+ 
+     with pytest.raises(sync_dockerhub_readme.DockerHubValidationError, match="24000"):
+         sync_dockerhub_readme.validate_payload(
+             "x" * (sync_dockerhub_readme.MAX_README_BYTES + 1),
+             sync_dockerhub_readme.DEFAULT_SHORT_DESCRIPTION,
+         )
++
++
++def test_validate_sonar_badge_url_rejects_legacy_proxy_and_invalid_metric() -> None:
++    """Negative regression: reject Shields Sonar proxy URLs and invalid quality_gate metric."""
++    with pytest.raises(ValueError, match=r"Forbidden Shields\.io Sonar proxy"):
++        validate_sonar_badge_url(
++            "https://img.shields.io/sonar/security_rating/ThumbsUp-HQ_kanban?server=https://sonarcloud.io"
++        )
++    with pytest.raises(ValueError, match="unsupported SonarQube metric"):
++        validate_sonar_badge_url(
++            "https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=quality_gate"
++        )
++    with pytest.raises(ValueError, match="Invalid SonarQube Cloud badge endpoint"):
++        validate_sonar_badge_url(
++            "http://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=coverage"
++        )
++    with pytest.raises(ValueError, match="Invalid SonarQube project parameter"):
++        validate_sonar_badge_url(
++            "https://sonarcloud.io/api/project_badges/measure?project=other&metric=coverage"
++        )

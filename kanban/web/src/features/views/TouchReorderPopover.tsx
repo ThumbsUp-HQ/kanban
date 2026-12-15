@@ -127,6 +127,7 @@ export function TouchReorderPopover({
     >
       <div
         className="touch-reorder-backdrop"
+        role="presentation"
         data-testid="touch-reorder-backdrop"
         aria-hidden="true"
         {...backdropDismissProps}

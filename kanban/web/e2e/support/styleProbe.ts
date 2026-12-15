@@ -41,7 +41,7 @@ export function mergeStyleData(
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...existing, [probeName]: data };
   const sorted: Record<string, unknown> = {};
-  for (const key of Object.keys(merged).sort()) {
+  for (const key of Object.keys(merged).sort((a, b) => a.localeCompare(b))) {
     sorted[key] = merged[key];
   }
   return sorted;

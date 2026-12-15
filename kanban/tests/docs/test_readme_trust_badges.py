@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Final
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -81,6 +82,38 @@ def find_security_hygiene_violations(text: str) -> list[str]:
     return violations
 
 
+def validate_sonar_badge_url(url: str) -> str:
+    """Validate native SonarQube Cloud badge endpoint URL and return its metric key."""
+    if "img.shields.io/sonar/" in url:
+        msg = f"Forbidden Shields.io Sonar proxy badge URL: {url}"
+        raise ValueError(msg)
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc != "sonarcloud.io"
+        or parsed.path != "/api/project_badges/measure"
+    ):
+        msg = f"Invalid SonarQube Cloud badge endpoint: {url}"
+        raise ValueError(msg)
+    query = parse_qs(parsed.query, strict_parsing=True)
+    if query.get("project") != ["ThumbsUp-HQ_kanban"]:
+        msg = f"Invalid SonarQube project parameter in badge URL: {url}"
+        raise ValueError(msg)
+    metrics = query.get("metric", [])
+    if len(metrics) != 1 or metrics[0] not in EXPECTED_SONAR_METRICS:
+        msg = f"Invalid or unsupported SonarQube metric in badge URL: {url}"
+        raise ValueError(msg)
+    return metrics[0]
+
+
+def _assert_badge_accessibility(badges: list[tuple[str, str, str]]) -> None:
+    for alt, _, _ in badges:
+        stripped = alt.strip()
+        assert len(stripped) >= 4, f"Badge alt text too short: {alt!r}"
+        assert "alert_status" not in stripped, f"Raw slug forbidden in alt text: {alt!r}"
+        assert "sqale_rating" not in stripped, f"Raw slug forbidden in alt text: {alt!r}"
+
+
 def test_readme_four_row_certification_badge_matrix() -> None:
     """Verify README.md renders 4 uniform badge rows (>=20 badges) with Sonar, CI, and Hub."""
     text = ROOT_README.read_text(encoding="utf-8")
@@ -94,22 +127,23 @@ def test_readme_four_row_certification_badge_matrix() -> None:
 
     all_badges = [badge for row in rows for badge in row]
     assert len(all_badges) >= 20, f"Expected >= 20 linked badges, got {len(all_badges)}"
+    _assert_badge_accessibility(all_badges)
 
     img_urls = [img_url for _, img_url, _ in all_badges]
     link_urls = [link_url for _, _, link_url in all_badges]
 
-    for img_url in img_urls:
-        if "img.shields.io" in img_url:
-            assert "style=flat-square" in img_url, f"Missing flat-square style: {img_url}"
-            assert "labelColor=111827" in img_url, f"Missing labelColor=111827: {img_url}"
+    shields_urls = [url for url in img_urls if "img.shields.io" in url]
+    assert len(shields_urls) >= 13, (
+        f"Expected >= 13 non-Sonar Shields badges, got {len(shields_urls)}"
+    )
+    for img_url in shields_urls:
+        assert "style=flat-square" in img_url, f"Missing flat-square style: {img_url}"
+        assert "labelColor=111827" in img_url, f"Missing labelColor=111827: {img_url}"
 
-    for metric in EXPECTED_SONAR_METRICS:
-        assert any(
-            "https://sonarcloud.io/api/project_badges/measure" in url
-            and "project=ThumbsUp-HQ_kanban" in url
-            and f"metric={metric}" in url
-            for url in img_urls
-        ), f"Missing SonarQube Cloud badge for metric '{metric}'"
+    sonar_urls = [url for url in img_urls if "sonarcloud.io/api/project_badges/" in url]
+    parsed_metrics = [validate_sonar_badge_url(url) for url in sonar_urls]
+    assert len(parsed_metrics) == len(EXPECTED_SONAR_METRICS)
+    assert set(parsed_metrics) == set(EXPECTED_SONAR_METRICS)
     assert not any("img.shields.io/sonar/" in url for url in img_urls)
 
     assert (
@@ -207,9 +241,43 @@ def test_dockerhub_readme_payload_budget_and_absolute_links_boundary() -> None:
     assert len(badge_row) >= 5, (
         "Expected >=5 absolute-HTTPS certification badges in Docker Hub README"
     )
+    _assert_badge_accessibility(badge_row)
+
+    dh_shields = [img for _, img, _ in badge_row if "img.shields.io" in img]
+    assert len(dh_shields) >= 2
+    for img in dh_shields:
+        assert "style=flat-square" in img
+        assert "labelColor=111827" in img
+
+    dh_sonar = [
+        validate_sonar_badge_url(img)
+        for _, img, _ in badge_row
+        if "sonarcloud.io/api/project_badges/" in img
+    ]
+    assert set(dh_sonar) == {"alert_status", "coverage"}
 
     with pytest.raises(sync_dockerhub_readme.DockerHubValidationError, match="24000"):
         sync_dockerhub_readme.validate_payload(
             "x" * (sync_dockerhub_readme.MAX_README_BYTES + 1),
             sync_dockerhub_readme.DEFAULT_SHORT_DESCRIPTION,
+        )
+
+
+def test_validate_sonar_badge_url_rejects_legacy_proxy_and_invalid_metric() -> None:
+    """Negative regression: reject Shields Sonar proxy URLs and invalid quality_gate metric."""
+    with pytest.raises(ValueError, match=r"Forbidden Shields\.io Sonar proxy"):
+        validate_sonar_badge_url(
+            "https://img.shields.io/sonar/security_rating/ThumbsUp-HQ_kanban?server=https://sonarcloud.io"
+        )
+    with pytest.raises(ValueError, match="unsupported SonarQube metric"):
+        validate_sonar_badge_url(
+            "https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=quality_gate"
+        )
+    with pytest.raises(ValueError, match="Invalid SonarQube Cloud badge endpoint"):
+        validate_sonar_badge_url(
+            "http://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=coverage"
+        )
+    with pytest.raises(ValueError, match="Invalid SonarQube project parameter"):
+        validate_sonar_badge_url(
+            "https://sonarcloud.io/api/project_badges/measure?project=other&metric=coverage"
         )

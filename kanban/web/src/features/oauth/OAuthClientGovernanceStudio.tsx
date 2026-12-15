@@ -964,11 +964,15 @@ export function OAuthClientGovernanceStudio({ isServerAdmin = true }: OAuthClien
       {inspectClient !== null && (
         <div
           className="kb-oauth-modal-backdrop"
+          role="presentation"
           data-testid="inspect-modal-backdrop"
           {...inspectBackdropProps}
         >
           <div
             className="kb-oauth-modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label="OAuth Client Details"
             data-testid="inspect-modal-card"
           >
             <div className="kb-oauth-modal-header">

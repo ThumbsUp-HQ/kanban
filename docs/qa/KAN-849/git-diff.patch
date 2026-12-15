@@ -1,0 +1,2151 @@
+diff --git a/kanban/web/e2e/qa/kan-849-a11y-screenshots.spec.ts b/kanban/web/e2e/qa/kan-849-a11y-screenshots.spec.ts
+new file mode 100644
+index 00000000..5db006da
+--- /dev/null
++++ b/kanban/web/e2e/qa/kan-849-a11y-screenshots.spec.ts
+@@ -0,0 +1,203 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++/**
++ * Multi-viewport accessibility and layout verification screenshots for KAN-849:
++ * 1. Board view .board-card-key WCAG 2.5.8 24x24px target size & keyboard focus visibility.
++ * 2. CustomFieldDefinitionEditor option keyboard focus-visible ring & mobile horizontal-overflow containment.
++ */
++
++import { mkdirSync } from 'node:fs';
++import { resolve } from 'node:path';
++import type { Page } from '@playwright/test';
++import { test, expect } from '../support/test';
++import { annotatedScreenshot } from '../support/annotate';
++import { loadFixture, mockApi } from '../support/mockApi';
++
++const SCREENSHOT_DIR = resolve(
++  import.meta.dirname,
++  '../../../../docs/qa/KAN-849/screenshots',
++);
++mkdirSync(SCREENSHOT_DIR, { recursive: true });
++
++const mockCustomFieldDefinitions = [
++  {
++    id: 'f-cvss',
++    slug: 'cvss-score',
++    name: 'CVSS Score',
++    tier: 'wasm',
++    output_format: 'severity_pill',
++    output_format_metadata: {},
++    target_scope: 'PROJECT',
++    credential_mode: 'INVOKING_USER',
++    egress_allowlist: [],
++    manifest_sha256: 'a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0',
++    is_enabled: true,
++    approval_status: 'APPROVED',
++  },
++  {
++    id: 'f-env',
++    slug: 'target-env',
++    name: 'Target Environment',
++    tier: 'nsjail',
++    output_format: 'text',
++    output_format_metadata: { prefix: 'Env: ' },
++    target_scope: 'WORKSPACE',
++    credential_mode: 'PROJECT_ADMIN_SP',
++    egress_allowlist: ['/api/v1/projects/KAN'],
++    manifest_sha256: 'b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef01',
++    is_enabled: true,
++    approval_status: 'PENDING',
++  },
++];
++
++async function setupKanBoardAndCustomFieldsMocks(page: Page): Promise<void> {
++  await page.unroute('**/api/v1/**');
++  const projectKan = loadFixture<{ priorities?: unknown[]; labels?: unknown[]; states?: unknown[] } & Record<string, unknown>>(
++    'project-kan',
++  );
++  const meAdam = loadFixture('me-adam');
++  const wipIssues = loadFixture<Record<string, unknown>>('board-kan-wip');
++  await mockApi(page, {
++    'GET /api/v1/me': { json: meAdam },
++    'GET /api/v1/auth/me': { json: meAdam },
++    'GET /api/v1/users/me': { json: meAdam },
++    'GET /api/v1/auth/session': {
++      json: {
++        authenticated: true,
++        aal_level: 2,
++        csrf_token: 'test-csrf-token',
++        user: meAdam,
++      },
++    },
++    'GET /api/v1/setup/status': {
++      json: { initialized: true, is_initialized: true, requires_setup: false },
++    },
++    'GET /api/v1/system/status': { json: loadFixture('system-status-standalone') },
++    'GET /api/v1/workspaces': {
++      json: {
++        items: [{ id: 'ws-default', slug: 'kanban', name: 'kanban Workspace' }],
++        active_workspace_id: 'ws-default',
++      },
++    },
++    'GET /api/v1/projects': { json: [projectKan] },
++    'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
++    'GET /api/v1/admin/principals': { json: [] },
++    'GET /api/v1/projects/KAN': {
++      json: {
++        ...projectKan,
++        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'ADMIN', 'PROJECT_ADMIN'],
++      },
++    },
++    'GET /api/v1/projects/KAN/issues': { json: wipIssues },
++    'GET /api/v1/projects/KAN/states': { json: { items: projectKan.states ?? [] } },
++    'GET /api/v1/projects/KAN/views': { json: { items: [] } },
++    'GET /api/v1/projects/KAN/public-shares': { json: [] },
++    'GET /api/v1/projects/KAN/members': { json: [] },
++    'GET /api/v1/projects/KAN/trash': { json: [] },
++    'GET /api/v1/projects/KAN/trash-items': { json: [] },
++    'GET /api/v1/projects/KAN/priorities': { json: projectKan.priorities ?? [] },
++    'GET /api/v1/projects/KAN/labels': { json: projectKan.labels ?? [] },
++    'GET /api/v1/projects/KAN/cycles': { json: [] },
++    'GET /api/v1/projects/KAN/modules': { json: [] },
++    'GET /api/v1/objects/:id/access': { json: loadFixture('access-project-kan') },
++    'GET /api/v1/projects/KAN/custom-fields': { json: mockCustomFieldDefinitions },
++    'GET /api/v1/custom-fields/f-env/approvals': { json: [] },
++    'GET /api/v1/custom-fields/f-cvss/approvals': { json: [] },
++    'GET /api/v1/media-proxy': {
++      status: 200,
++      contentType: 'image/png',
++      body: Buffer.from(
++        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
++        'base64',
++      ),
++    },
++  });
++}
++
++test.describe('KAN-849 A11y & Responsive Visual Proofs', () => {
++  test.beforeEach(async ({ page }) => {
++    process.env.QA_TICKET_ID = 'KAN-849';
++    await page.addInitScript(() => {
++      document.cookie = '__Host-kb_csrf=csrf-test-token-123; path=/; SameSite=Lax';
++    });
++    await setupKanBoardAndCustomFieldsMocks(page);
++  });
++
++  test('01-board-card-key-target: WCAG 2.5.8 24x24px key target & keyboard focus', async ({
++    page,
++  }, testInfo) => {
++    await page.goto('/projects/KAN/issues?layout=board');
++    await expect(page.locator('[data-testid="board-lanes"]')).toBeVisible();
++
++    const keyLink = page.locator('[data-testid="board-card-key-KAN-142"]').first();
++    await expect(keyLink).toBeVisible();
++
++    const rect = await keyLink.evaluate((el) => {
++      const box = el.getBoundingClientRect();
++      return { width: box.width, height: box.height };
++    });
++    expect(rect.width).toBeGreaterThanOrEqual(24);
++    expect(rect.height).toBeGreaterThanOrEqual(24);
++
++    // Establish keyboard modality before focusing so :focus-visible engages natively
++    await page.keyboard.press('Tab');
++    await keyLink.focus();
++    await expect(keyLink).toBeFocused();
++
++    await annotatedScreenshot(page, testInfo, {
++      name: '01-board-card-key-target',
++      annotations: [
++        {
++          selector: '[data-testid="board-card-key-KAN-142"]',
++          label: `1: .board-card-key (${String(Math.round(rect.width))}x${String(Math.round(rect.height))}px >= 24x24)`,
++          note: 'WCAG 2.5.8 target sizing & keyboard focus',
++        },
++        {
++          selector: '[data-testid="board-card-KAN-142"]',
++          label: '2: Active Kanban card container',
++        },
++      ],
++    });
++  });
++
++  test('02-custom-fields-a11y: keyboard option selection & zero horizontal overflow', async ({
++    page,
++  }, testInfo) => {
++    await page.goto('/projects/KAN/settings/custom-fields');
++    await page.waitForLoadState('networkidle');
++
++    const editorLayout = page.locator('[data-testid="custom-fields-editor-layout"]');
++    await expect(editorLayout).toBeVisible();
++
++    // Activate keyboard modality, focus option, and select via Enter key
++    await page.keyboard.press('Tab');
++    const cvssItem = page.locator('[data-testid="field-item-cvss-score"]');
++    await expect(cvssItem).toBeVisible();
++    await cvssItem.focus();
++    await page.keyboard.press('Enter');
++    await expect(cvssItem).toHaveAttribute('aria-selected', 'true');
++    await expect(cvssItem).toBeFocused();
++
++    const overflow = await page.evaluate(() => ({
++      scrollWidth: document.documentElement.scrollWidth,
++      clientWidth: document.documentElement.clientWidth,
++    }));
++    expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
++
++    await annotatedScreenshot(page, testInfo, {
++      name: '02-custom-fields-a11y',
++      annotations: [
++        {
++          selector: '[data-testid="field-item-cvss-score"]',
++          label: '1: Keyboard-selected role="option" (Enter/Space)',
++          note: ':focus-visible ring active without pointer click',
++        },
++        {
++          selector: '[data-testid="custom-fields-editor-layout"]',
++          label: `2: Responsive layout (${String(overflow.scrollWidth)}px <= ${String(overflow.clientWidth)}px)`,
++        },
++      ],
++    });
++  });
++});
+diff --git a/kanban/web/e2e/support/styleProbe.ts b/kanban/web/e2e/support/styleProbe.ts
+index de7e054d..cc05250c 100644
+--- a/kanban/web/e2e/support/styleProbe.ts
++++ b/kanban/web/e2e/support/styleProbe.ts
+@@ -41,7 +41,7 @@ export function mergeStyleData(
+ ): Record<string, unknown> {
+   const merged: Record<string, unknown> = { ...existing, [probeName]: data };
+   const sorted: Record<string, unknown> = {};
+-  for (const key of Object.keys(merged).sort()) {
++  for (const key of Object.keys(merged).sort((a, b) => a.localeCompare(b))) {
+     sorted[key] = merged[key];
+   }
+   return sorted;
+diff --git a/kanban/web/src/app/CommandPalette.tsx b/kanban/web/src/app/CommandPalette.tsx
+index 46e16887..72a1eca5 100644
+--- a/kanban/web/src/app/CommandPalette.tsx
++++ b/kanban/web/src/app/CommandPalette.tsx
+@@ -150,8 +150,14 @@ export function CommandPalette({
+   }, [queryClient, onClose, isOpen]);
+ 
+   const wsFeatures = useMemo<WorkspaceFeatures>(() => {
+-    const activeClient = cacheEpoch >= 0 && isOpen ? queryClient : queryClient;
+-    const cachedWorkspaces = activeClient.getQueryData<
++    if (!isOpen || cacheEpoch < 0) {
++      return {
++        ...normalizeWorkspaceFeatures(undefined),
++        ...(workspaceFeaturesProp ?? {}),
++        issues: true as const,
++      };
++    }
++    const cachedWorkspaces = queryClient.getQueryData<
+       {
+         id?: string;
+         is_current?: boolean;
+@@ -170,13 +176,22 @@ export function CommandPalette({
+   }, [queryClient, workspaceFeaturesProp, cacheEpoch, isOpen]);
+ 
+   const projEffective = useMemo(() => {
+-    const activeClient = cacheEpoch >= 0 && isOpen ? queryClient : queryClient;
+-    const cachedProj = activeClient.getQueryData<{
++    const ctxEff = projectCtx.projectKey === projectKey ? projectCtx.effectiveFeatures : undefined;
++    const ctxModulesEnabled =
++      projectCtx.projectKey === projectKey ? projectCtx.modulesEnabled : undefined;
++    if (!isOpen || cacheEpoch < 0) {
++      return computeEffectiveProjectFeatures({
++        workspaceFeatures: wsFeatures,
++        effectiveFeatures: effectiveFeaturesProp ?? ctxEff,
++        modulesEnabled: ctxModulesEnabled,
++      });
++    }
++    const cachedProj = queryClient.getQueryData<{
+       modules_enabled?: boolean;
+       feature_overrides?: Record<string, boolean> | null;
+       effective_features?: Partial<ProjectEffectiveFeatures> | null;
+     }>(qk.project(projectKey));
+-    const listProjects = activeClient.getQueryData<
++    const listProjects = queryClient.getQueryData<
+       {
+         identifier?: string;
+         key?: string;
+@@ -188,7 +203,6 @@ export function CommandPalette({
+     const matchedListProj = Array.isArray(listProjects)
+       ? listProjects.find((p) => (p.identifier ?? p.key) === projectKey)
+       : undefined;
+-    const ctxEff = projectCtx.projectKey === projectKey ? projectCtx.effectiveFeatures : undefined;
+ 
+     return computeEffectiveProjectFeatures({
+       workspaceFeatures: wsFeatures,
+@@ -199,9 +213,7 @@ export function CommandPalette({
+         matchedListProj?.effective_features ??
+         ctxEff,
+       modulesEnabled:
+-        cachedProj?.modules_enabled ??
+-        matchedListProj?.modules_enabled ??
+-        (projectCtx.projectKey === projectKey ? projectCtx.modulesEnabled : undefined),
++        cachedProj?.modules_enabled ?? matchedListProj?.modules_enabled ?? ctxModulesEnabled,
+     });
+   }, [
+     queryClient,
+@@ -988,8 +1000,16 @@ export function CommandPalette({
+                     role="option"
+                     aria-selected={isSelected}
+                     aria-label={opt.title}
++                    tabIndex={-1}
+                     className="kb-palette-option"
+                     onClick={() => { executeOption(opt); }}
++                    onKeyDown={(e) => {
++                      if (e.key === 'Enter' || e.key === ' ') {
++                        e.preventDefault();
++                        e.stopPropagation();
++                        executeOption(opt);
++                      }
++                    }}
+                   >
+                     <span className="kb-palette-option-icon" aria-hidden="true">
+                       {opt.icon}
+diff --git a/kanban/web/src/app/Sidebar.tsx b/kanban/web/src/app/Sidebar.tsx
+index 3def9ee3..70933878 100644
+--- a/kanban/web/src/app/Sidebar.tsx
++++ b/kanban/web/src/app/Sidebar.tsx
+@@ -1411,6 +1411,11 @@ export function Sidebar({
+                     onClick={() => {
+                       focusProject(proj.key);
+                     }}
++                    onKeyDown={(e) => {
++                      if (e.key === 'Enter' || e.key === ' ') {
++                        focusProject(proj.key);
++                      }
++                    }}
+                   >
+                     <li>
+                       <NavLink
+diff --git a/kanban/web/src/app/WorkspaceProjectCard.tsx b/kanban/web/src/app/WorkspaceProjectCard.tsx
+index 6a835177..98a088c5 100644
+--- a/kanban/web/src/app/WorkspaceProjectCard.tsx
++++ b/kanban/web/src/app/WorkspaceProjectCard.tsx
+@@ -378,6 +378,9 @@ export function WorkspaceProjectCard({
+                   e.preventDefault();
+                   e.stopPropagation();
+                 }}
++                onKeyDown={(e) => {
++                  e.stopPropagation();
++                }}
+                 onPointerDown={(e) => {
+                   e.stopPropagation();
+                 }}
+diff --git a/kanban/web/src/app/documentTitle.ts b/kanban/web/src/app/documentTitle.ts
+index 7529db6c..438e6b5b 100644
+--- a/kanban/web/src/app/documentTitle.ts
++++ b/kanban/web/src/app/documentTitle.ts
+@@ -13,7 +13,7 @@ export function stripLeadingThumb(text: string): string {
+   if (!text) {
+     return '';
+   }
+-  return text.replace(/^[\s\u{1F44D}\u{FE0F}]+/u, '').trim();
++  return text.replace(/^(?:\s|\u{1F44D}\u{FE0F}?)+/u, '').trim();
+ }
+ 
+ /**
+diff --git a/kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx b/kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx
+index 9aec9520..6b711c57 100644
+--- a/kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx
++++ b/kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx
+@@ -126,6 +126,7 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
+             id={entry.id}
+             role="option"
+             aria-selected={isCurrent}
++            tabIndex={-1}
+             data-testid={getItemTestId(item)}
+             className={`kb-switcher-option ${
+               isCurrent ? 'kb-switcher-option--current' : ''
+@@ -139,6 +140,12 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
+             onClick={() => {
+               onSelectItem(item);
+             }}
++            onKeyDown={(e) => {
++              if (e.key === 'Enter' || e.key === ' ') {
++                e.preventDefault();
++                onSelectItem(item);
++              }
++            }}
+           >
+             <span className="kb-switcher-option-main">
+               <EntityAvatar
+@@ -183,6 +190,7 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
+               id={showMoreEntry.id}
+               role="option"
+               aria-selected={false}
++              tabIndex={-1}
+               data-testid={resolvedShowMoreTestId}
+               className={`kb-switcher-option kb-switcher-show-more ${
+                 isHighlighted ? 'kb-switcher-option--active' : ''
+@@ -194,6 +202,12 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
+                 onHoverIndex(showMoreIdx);
+               }}
+               onClick={onShowMore}
++              onKeyDown={(e) => {
++                if (e.key === 'Enter' || e.key === ' ') {
++                  e.preventDefault();
++                  onShowMore();
++                }
++              }}
+             >
+               <span>
+                 {`Show more (${String(showMoreEntry.remainingCount)} more)...`}
+@@ -221,6 +235,7 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
+             id={entry.id}
+             role="option"
+             aria-selected={false}
++            tabIndex={-1}
+             data-testid={action.testId}
+             className={`kb-switcher-option ${
+               action.kind === 'create' ? 'kb-switcher-option--create' : ''
+@@ -234,6 +249,12 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
+             onClick={() => {
+               onSelectAction(action);
+             }}
++            onKeyDown={(e) => {
++              if (e.key === 'Enter' || e.key === ' ') {
++                e.preventDefault();
++                onSelectAction(action);
++              }
++            }}
+           >
+             <span className="kb-switcher-option-main">
+               {action.icon && (
+diff --git a/kanban/web/src/editor/clipboard/hiddenDomPruner.test.ts b/kanban/web/src/editor/clipboard/hiddenDomPruner.test.ts
+index 4abcdeb2..11fb12e1 100644
+--- a/kanban/web/src/editor/clipboard/hiddenDomPruner.test.ts
++++ b/kanban/web/src/editor/clipboard/hiddenDomPruner.test.ts
+@@ -8,6 +8,7 @@ import {
+   stripInvisibleUnicode,
+   parseColor,
+   computeContrastRatio,
++  hasZeroScaleTransform,
+   MAX_PASTE_HTML_BYTES,
+ } from './hiddenDomPruner';
+ import { convertHtmlToMarkdown } from './autoConvertPaste';
+@@ -210,4 +211,18 @@ describe('hiddenDomPruner', () => {
+     const cleaned = stripInvisibleUnicode(textWithZeroWidth);
+     expect(cleaned).toBe('CleanTextWithBOMTag');
+   });
++
++  it('detects zero-scale transforms in linear time on adversarial payloads', () => {
++    expect(hasZeroScaleTransform('scale(0)')).toBe(true);
++    expect(hasZeroScaleTransform('scaleX(0.0)')).toBe(true);
++    expect(hasZeroScaleTransform('scaleY(-0)')).toBe(true);
++    expect(hasZeroScaleTransform('scale3d(1, 0, 1)')).toBe(true);
++    expect(hasZeroScaleTransform('scale(1, 1)')).toBe(false);
++    expect(hasZeroScaleTransform('scale()')).toBe(false);
++
++    const adversarial = `scale(${Array(5000).fill('1').join(',')}`;
++    const start = performance.now();
++    expect(hasZeroScaleTransform(adversarial)).toBe(false);
++    expect(performance.now() - start).toBeLessThan(50);
++  });
+ });
+diff --git a/kanban/web/src/editor/clipboard/hiddenDomPruner.ts b/kanban/web/src/editor/clipboard/hiddenDomPruner.ts
+index 51c886bf..c42b222d 100644
+--- a/kanban/web/src/editor/clipboard/hiddenDomPruner.ts
++++ b/kanban/web/src/editor/clipboard/hiddenDomPruner.ts
+@@ -171,10 +171,32 @@ const NON_CONTENT_TAGS = new Set([
+ ]);
+ 
+ const IMPORTANT_RE = /\s*!\s*important\s*$/i;
+-const SCALE_ZERO_RE =
+-  /\bscale(?:x|y|3d)?\(\s*(?:0+(?:\.0+)?(?:\s*,\s*[-+]?[0-9]*\.?[0-9]+)*|[-+]?[0-9]*\.?[0-9]+\s*,\s*0+(?:\.0+)?(?:\s*,\s*[-+]?[0-9]*\.?[0-9]+)*|[-+]?[0-9]*\.?[0-9]+\s*,\s*[-+]?[0-9]*\.?[0-9]+\s*,\s*0+(?:\.0+)?)\s*\)/i;
++const SCALE_FN_RE = /\bscale(?:x|y|3d)?\(([^)]*)\)/gi;
++const CSS_NUMERIC_ARG_RE = /^[-+]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+ const EMPTY_DECLS = new Map<string, string>();
+ 
++/**
++ * Linear-time O(n) check for zero-scale CSS transforms (scale(0), scaleX(0), scaleY(0), scale3d(..., 0, ...))
++ * preventing polynomial/exponential ReDoS on adversarial paste-jacking payloads.
++ */
++export function hasZeroScaleTransform(value: string): boolean {
++  SCALE_FN_RE.lastIndex = 0;
++  let match: RegExpExecArray | null;
++  while ((match = SCALE_FN_RE.exec(value)) !== null) {
++    const rawArgs = (match[1] ?? '').split(',');
++    if (rawArgs.length === 0 || rawArgs.length > 3) {
++      continue;
++    }
++    for (const rawArg of rawArgs) {
++      const arg = rawArg.trim();
++      if (CSS_NUMERIC_ARG_RE.test(arg) && Number(arg) === 0) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
+ /**
+  * Strip CSS comments (including unclosed trailing /*...) and decode CSS hex/backslash escapes
+  * before matching property names and values.
+@@ -375,7 +397,7 @@ function shouldPruneElement(
+     return true;
+   }
+   const transformVal = decls.get('transform');
+-  if (transformVal !== undefined && SCALE_ZERO_RE.test(transformVal)) {
++  if (transformVal !== undefined && hasZeroScaleTransform(transformVal)) {
+     return true;
+   }
+ 
+diff --git a/kanban/web/src/editor/mermaid/mermaidClient.ts b/kanban/web/src/editor/mermaid/mermaidClient.ts
+index a65ba547..b2e17e62 100644
+--- a/kanban/web/src/editor/mermaid/mermaidClient.ts
++++ b/kanban/web/src/editor/mermaid/mermaidClient.ts
+@@ -182,9 +182,9 @@ export class MermaidWorkerClient {
+     if (this.cache.has(key)) {
+       this.cache.delete(key);
+     } else if (this.cache.size >= MAX_MERMAID_CACHE_ENTRIES) {
+-      for (const firstKey of this.cache.keys()) {
++      const firstKey = this.cache.keys().next().value;
++      if (firstKey !== undefined) {
+         this.cache.delete(firstKey);
+-        break;
+       }
+     }
+     this.cache.set(key, svg);
+diff --git a/kanban/web/src/editor/sparkle/SparkleOverlayPortal.tsx b/kanban/web/src/editor/sparkle/SparkleOverlayPortal.tsx
+index 2dba94c3..f32ee4a4 100644
+--- a/kanban/web/src/editor/sparkle/SparkleOverlayPortal.tsx
++++ b/kanban/web/src/editor/sparkle/SparkleOverlayPortal.tsx
+@@ -37,7 +37,7 @@ export function SparkleOverlayPortal({
+   onAccept,
+   testId = 'sparkle-badge',
+ }: SparkleOverlayPortalProps): JSX.Element | null {
+-  const badgeRef = useRef<HTMLDivElement | null>(null);
++  const badgeRef = useRef<HTMLButtonElement | null>(null);
+   const [pluginState, setPluginState] = useState<SparklePluginState | null>(
+     () => {
+       if (!view) return null;
+@@ -97,7 +97,7 @@ export function SparkleOverlayPortal({
+     };
+   }, [view, updatePosition]);
+ 
+-  const handleClick = (e: MouseEvent<HTMLDivElement>): void => {
++  const handleClick = (e: MouseEvent<HTMLButtonElement>): void => {
+     e.preventDefault();
+     e.stopPropagation();
+     if (onAccept) {
+@@ -108,7 +108,7 @@ export function SparkleOverlayPortal({
+   };
+ 
+   const handlePointerDown = (
+-    e: React.PointerEvent<HTMLDivElement>,
++    e: React.PointerEvent<HTMLButtonElement>,
+   ): void => {
+     if (e.button === 2) {
+       e.preventDefault();
+@@ -121,7 +121,7 @@ export function SparkleOverlayPortal({
+     }
+   };
+ 
+-  const handleContextMenu = (e: MouseEvent<HTMLDivElement>): void => {
++  const handleContextMenu = (e: MouseEvent<HTMLButtonElement>): void => {
+     if (e.shiftKey) {
+       return;
+     }
+@@ -139,10 +139,10 @@ export function SparkleOverlayPortal({
+ 
+   return (
+     <>
+-      <div
++      <button
++        type="button"
+         ref={badgeRef}
+         className={`sparkle-badge ${isBlinking ? 'sparkle-badge--visible' : ''}`}
+-        role="button"
+         aria-label="Accept AI suggestion (Tab)"
+         tabIndex={-1}
+         data-testid={testId}
+@@ -151,7 +151,7 @@ export function SparkleOverlayPortal({
+         onContextMenu={handleContextMenu}
+       >
+         ✨
+-      </div>
++      </button>
+       <div
+         className="sparkle-sr-only"
+         role="status"
+diff --git a/kanban/web/src/editor/sparkle/__tests__/SparkleOverlayPortal.test.tsx b/kanban/web/src/editor/sparkle/__tests__/SparkleOverlayPortal.test.tsx
+index 3b989b68..46d811f6 100644
+--- a/kanban/web/src/editor/sparkle/__tests__/SparkleOverlayPortal.test.tsx
++++ b/kanban/web/src/editor/sparkle/__tests__/SparkleOverlayPortal.test.tsx
+@@ -64,7 +64,8 @@ describe('SparkleOverlayPortal Component', () => {
+ 
+     // Initially hidden / not visible in IDLE
+     const badge = screen.getByTestId('test-sparkle');
+-    expect(badge.getAttribute('role')).toBe('button');
++    expect(badge.tagName).toBe('BUTTON');
++    expect(badge.getAttribute('type')).toBe('button');
+     expect(badge.getAttribute('aria-label')).toBe('Accept AI suggestion (Tab)');
+     expect(badge.getAttribute('tabindex')).toBe('-1');
+     expect(badge.className).not.toContain('sparkle-badge--visible');
+diff --git a/kanban/web/src/editor/sparkle/sparkle.css b/kanban/web/src/editor/sparkle/sparkle.css
+index 8a0e0cb7..8bea2972 100644
+--- a/kanban/web/src/editor/sparkle/sparkle.css
++++ b/kanban/web/src/editor/sparkle/sparkle.css
+@@ -22,6 +22,9 @@
+   animation: sparkle-pulse 1.15s ease-in-out infinite alternate;
+   will-change: transform, opacity;
+   box-sizing: border-box;
++  border: none;
++  padding: 0;
++  background: transparent;
+ }
+ 
+ .sparkle-badge--visible {
+diff --git a/kanban/web/src/features/access/ManageAccessModal.css b/kanban/web/src/features/access/ManageAccessModal.css
+index 417b014d..38dc7708 100644
+--- a/kanban/web/src/features/access/ManageAccessModal.css
++++ b/kanban/web/src/features/access/ManageAccessModal.css
+@@ -192,6 +192,11 @@
+   background-color: var(--bg-hover, #f8fafc);
+ }
+ 
++.manage-access-result-item:focus-visible {
++  outline: 2px solid var(--accent-primary, #3b82f6);
++  outline-offset: -2px;
++}
++
+ .manage-access-result-item__info {
+   display: flex;
+   align-items: center;
+diff --git a/kanban/web/src/features/access/ManageAccessModal.tsx b/kanban/web/src/features/access/ManageAccessModal.tsx
+index 12577818..01ec5c91 100644
+--- a/kanban/web/src/features/access/ManageAccessModal.tsx
++++ b/kanban/web/src/features/access/ManageAccessModal.tsx
+@@ -354,11 +354,19 @@ export function ManageAccessModal({
+                         key={p.id}
+                         role="option"
+                         aria-selected={isSelected}
++                        tabIndex={0}
+                         className={`manage-access-result-item${isSelected ? ' manage-access-result-item--selected' : ''}`}
+                         onClick={() => {
+                           setSelectedPrincipal(p);
+                           setStatusMessage(null);
+                         }}
++                        onKeyDown={(e) => {
++                          if (e.key === 'Enter' || e.key === ' ') {
++                            e.preventDefault();
++                            setSelectedPrincipal(p);
++                            setStatusMessage(null);
++                          }
++                        }}
+                         data-testid={`principal-option-${p.id}`}
+                       >
+                         <div className="manage-access-result-item__info">
+diff --git a/kanban/web/src/features/access/__tests__/ManageAccessModal.a11y.test.tsx b/kanban/web/src/features/access/__tests__/ManageAccessModal.a11y.test.tsx
+new file mode 100644
+index 00000000..9a9a2624
+--- /dev/null
++++ b/kanban/web/src/features/access/__tests__/ManageAccessModal.a11y.test.tsx
+@@ -0,0 +1,439 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++/**
++ * Accessibility and reliability verification suite for KAN-849 (S1082, S5852, S5868, S1751).
++ */
++
++import React from 'react';
++import { beforeEach, describe, expect, it, vi } from 'vitest';
++import { fireEvent, render, screen, waitFor } from '@testing-library/react';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import { MemoryRouter } from 'react-router';
++
++import { ManageAccessModal } from '../ManageAccessModal';
++import type { AccessManifest } from '../types';
++import { PlaneImportStudio } from '../../admin-imports/PlaneImportStudio';
++import { CsvImportExportModal } from '../../views/CsvImportExportModal';
++import { CustomFieldDefinitionEditor } from '../../custom-fields/CustomFieldDefinitionEditor';
++import * as customFieldsApi from '../../custom-fields/api';
++import { OutlineAndVersionsRail } from '../../docs/OutlineAndVersionsRail';
++import * as docsApi from '../../docs/docsApi';
++import { HardWipOverrideModal } from '../../board/HardWipOverrideModal';
++import { YourWorkView } from '../../your-work/YourWorkView';
++import { hasZeroScaleTransform, pruneHiddenDom } from '../../../editor/clipboard/hiddenDomPruner';
++import { stripLeadingThumb } from '../../../app/documentTitle';
++import {
++  MAX_MERMAID_CACHE_ENTRIES,
++  MermaidWorkerClient,
++} from '../../../editor/mermaid/mermaidClient';
++import { apiFetch } from '../../../api/client';
++
++vi.mock('../../../api/client', async () => {
++  const actual = await vi.importActual<typeof import('../../../api/client')>('../../../api/client');
++  return {
++    ...actual,
++    apiFetch: vi.fn(),
++    getCsrfToken: vi.fn(() => 'test-csrf-token'),
++  };
++});
++
++vi.mock('../../custom-fields/api', async () => {
++  const actual = await vi.importActual<typeof import('../../custom-fields/api')>(
++    '../../custom-fields/api',
++  );
++  return {
++    ...actual,
++    fetchProjectCustomFields: vi.fn(),
++    fetchFieldApprovals: vi.fn().mockResolvedValue([]),
++  };
++});
++
++const mockManifest: AccessManifest = {
++  pill_label: 'Project + 1',
++  explicit_grant_count: 1,
++  inherited_scope: {
++    kind: 'project',
++    scope_label: 'Project: KAN',
++    workspace_id: 'ws-1',
++    workspace_name: 'Engineering',
++    project_id: 'proj-1',
++    project_key: 'KAN',
++    project_name: 'Platform Core',
++  },
++  users: [],
++  groups: [],
++  agents: [],
++  deny_overrides: [],
++  redacted_entries: [],
++  redacted_count: 0,
++  caller_capabilities: ['VIEW', 'SHARE', 'ADMIN'],
++  canonical_key: 'KAN-220',
++  object_type: 'issue',
++};
++
++function makeQueryClient(): QueryClient {
++  return new QueryClient({
++    defaultOptions: {
++      queries: { retry: false, gcTime: 0 },
++      mutations: { retry: false },
++    },
++  });
++}
++
++describe('KAN-849 Keyboard A11y & Security/Reliability Regressions', () => {
++  beforeEach(() => {
++    vi.clearAllMocks();
++    class MockIntersectionObserver {
++      public observe = vi.fn();
++      public unobserve = vi.fn();
++      public disconnect = vi.fn();
++    }
++    window.IntersectionObserver =
++      MockIntersectionObserver as unknown as typeof IntersectionObserver;
++  });
++
++  it('activates ManageAccessModal principal role=option via Enter and Space keys', async () => {
++    const mockApiFetch = vi.mocked(apiFetch);
++    mockApiFetch.mockImplementation((_method, url) => {
++      if (url.includes('/principals')) {
++        return Promise.resolve([
++          {
++            id: 'usr-alice',
++            display_name: 'Alice Dev',
++            handle: '@alice',
++            principal_type: 'USER',
++          },
++          {
++            id: 'usr-bob',
++            display_name: 'Bob Ops',
++            handle: '@bob',
++            principal_type: 'USER',
++          },
++        ]);
++      }
++      return Promise.resolve([]);
++    });
++
++    const qc = makeQueryClient();
++    render(
++      <QueryClientProvider client={qc}>
++        <ManageAccessModal
++          objectId="obj-1"
++          canonicalKey="KAN-220"
++          isOpen={true}
++          onClose={vi.fn()}
++          manifest={mockManifest}
++        />
++      </QueryClientProvider>,
++    );
++
++    const searchInput = screen.getByTestId('principal-search-input');
++    fireEvent.change(searchInput, { target: { value: 'alice' } });
++
++    const aliceOption = await screen.findByTestId('principal-option-usr-alice');
++    expect(aliceOption.getAttribute('role')).toBe('option');
++    expect(aliceOption.getAttribute('tabindex')).toBe('0');
++
++    fireEvent.keyDown(aliceOption, { key: 'Enter' });
++    expect(screen.getByTestId('selected-principal-form')).toBeDefined();
++
++    const bobOption = await screen.findByTestId('principal-option-usr-bob');
++    fireEvent.keyDown(bobOption, { key: ' ' });
++    expect(bobOption.getAttribute('aria-selected')).toBe('true');
++  });
++
++  it('activates PlaneImportStudio and CsvImportExportModal dropzones via Enter and Space', () => {
++    const inputClickSpy = vi
++      .spyOn(HTMLInputElement.prototype, 'click')
++      .mockImplementation(() => undefined);
++
++    const { unmount: unmountPlane } = render(
++      <MemoryRouter>
++        <PlaneImportStudio />
++      </MemoryRouter>,
++    );
++    const planeDropzone = screen.getByTestId('dropzone-area');
++    expect(planeDropzone.getAttribute('role')).toBe('button');
++    expect(planeDropzone.getAttribute('tabindex')).toBe('0');
++    fireEvent.keyDown(planeDropzone, { key: 'Enter' });
++    fireEvent.keyDown(planeDropzone, { key: ' ' });
++    expect(inputClickSpy).toHaveBeenCalledTimes(2);
++    unmountPlane();
++
++    render(
++      <CsvImportExportModal
++        isOpen={true}
++        onClose={vi.fn()}
++        projectKey="KAN"
++        workspaceScope="kanban"
++        activeFilters={{}}
++        searchQuery=""
++        initialTab="import"
++        onImportSuccess={vi.fn()}
++      />,
++    );
++    const csvDropzone = screen.getByRole('button', { name: /Choose CSV or ZIP file to import/i });
++    expect(csvDropzone.getAttribute('tabindex')).toBe('0');
++    fireEvent.keyDown(csvDropzone, { key: 'Enter' });
++    fireEvent.keyDown(csvDropzone, { key: ' ' });
++    expect(inputClickSpy).toHaveBeenCalledTimes(4);
++    inputClickSpy.mockRestore();
++  });
++
++  it('activates CustomFieldDefinitionEditor items and OutlineAndVersionsRail options via keyboard', async () => {
++    vi.mocked(customFieldsApi.fetchProjectCustomFields).mockResolvedValue([
++      {
++        id: 'cf-1',
++        slug: 'risk-score',
++        name: 'Risk Score',
++        tier: 'wasm',
++        output_format: 'text',
++        output_format_metadata: {},
++        script_source: 'scalar: "Low"',
++        target_scope: 'PROJECT',
++        credential_mode: 'INVOKING_USER',
++        egress_allowlist: [],
++        manifest_sha256: 'a'.repeat(64),
++        is_enabled: true,
++        approval_status: 'APPROVED',
++      },
++      {
++        id: 'cf-2',
++        slug: 'owner-team',
++        name: 'Owner Team',
++        tier: 'wasm',
++        output_format: 'text',
++        output_format_metadata: {},
++        script_source: 'scalar: "Core"',
++        target_scope: 'PROJECT',
++        credential_mode: 'INVOKING_USER',
++        egress_allowlist: [],
++        manifest_sha256: 'b'.repeat(64),
++        is_enabled: true,
++        approval_status: 'APPROVED',
++      },
++    ]);
++
++    const qc = makeQueryClient();
++    render(
++      <QueryClientProvider client={qc}>
++        <MemoryRouter>
++          <CustomFieldDefinitionEditor projectKey="KAN" isAdmin={true} />
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    const field2 = await screen.findByTestId('field-item-owner-team');
++    expect(field2.getAttribute('role')).toBe('option');
++    fireEvent.keyDown(field2, { key: 'Enter' });
++    expect(field2.getAttribute('aria-selected')).toBe('true');
++
++    vi.spyOn(docsApi, 'fetchPageVersions').mockResolvedValue([
++      {
++        page_id: 'page-1',
++        version_seq: 2,
++        title: 'Doc Page',
++        body_markdown: '# V2',
++        body_sha256: 'c'.repeat(40),
++        created_by_id: 'alice',
++        created_at: '2026-12-01T00:00:00Z',
++      },
++    ]);
++    vi.spyOn(docsApi, 'fetchProjectIssues').mockResolvedValue([
++      { id: 'iss-1', key: 'KAN-1', title: 'Issue One' },
++    ]);
++
++    render(
++      <QueryClientProvider client={qc}>
++        <OutlineAndVersionsRail
++          pageId="page-1"
++          projectKey="KAN"
++          page={{
++            id: 'page-1',
++            canonical_key: 'docs/page-1',
++            doc_id: 'doc-1',
++            parent_page_id: null,
++            workspace_id: 'ws-1',
++            title: 'Doc Page',
++            body_markdown: '# V2',
++            body_sha256: 'c'.repeat(40),
++            hierarchy_path: 'docs.page_1',
++            version_seq: 2,
++            sort_rank: '0|h:',
++            breadcrumbs: [],
++            outline: [],
++            access_manifest: {},
++            capabilities: ['VIEW'],
++            object_links: [],
++          }}
++        />
++      </QueryClientProvider>,
++    );
++
++    fireEvent.click(screen.getByTestId('rail-tab-history'));
++    const verItem = await screen.findByTestId('version-item-v2');
++    expect(verItem.getAttribute('role')).toBe('option');
++    fireEvent.keyDown(verItem, { key: ' ' });
++    expect(verItem.getAttribute('aria-selected')).toBe('true');
++
++    fireEvent.click(screen.getByTestId('rail-tab-outline'));
++    fireEvent.click(screen.getByTestId('open-link-issue-picker-btn'));
++    const issueOpt = await screen.findByTestId('link-issue-result-KAN-1');
++    expect(issueOpt.getAttribute('role')).toBe('option');
++    fireEvent.keyDown(issueOpt, { key: 'Enter' });
++    expect(issueOpt.getAttribute('aria-selected')).toBe('true');
++  });
++
++  it('dismisses HardWipOverrideModal cleanly on Escape key', () => {
++    const onCancel = vi.fn();
++    render(
++      <HardWipOverrideModal
++        isOpen={true}
++        state={{
++          id: 'st-1',
++          name: 'In Progress',
++          group: 'started',
++          sort_order: 1,
++          wip_hard_limit: 2,
++        }}
++        count={2}
++        onCancel={onCancel}
++        onSubmit={vi.fn()}
++      />,
++    );
++
++    fireEvent.keyDown(window, { key: 'Escape' });
++    expect(onCancel).toHaveBeenCalledTimes(1);
++  });
++
++  it('prevents child link Enter/Space bubbling from double-triggering composite YourWorkView card', async () => {
++    const onOpenPeekSpy = vi.fn();
++    vi.mocked(apiFetch).mockImplementation(async (_method, url) => {
++      await Promise.resolve();
++      if (url === '/api/v1/auth/me') {
++        return { id: 'u1', handle: 'alice', display_name: 'Alice', email: 'alice@example.com' };
++      }
++      if (url === '/api/v1/projects') {
++        return [{ id: 'p1', key: 'KAN', name: 'Kanban' }];
++      }
++      if (url.includes('/notifications')) {
++        return { items: [] };
++      }
++      if (url.includes('/projects/KAN/issues')) {
++        return [
++          {
++            id: 'i1',
++            key: 'KAN-101',
++            summary: 'Test composite bubble guard',
++            project_key: 'KAN',
++            created_by_id: 'u1',
++            state: { id: 's1', name: 'Todo', slug: 'todo', group: 'unstarted' },
++            priority: { id: 'pr1', name: 'High', slug: 'high', label: 'High' },
++            assignees: [{ id: 'u1', principal: { id: 'u1', handle: 'alice' } }],
++            subscribed: false,
++          },
++        ];
++      }
++      return [];
++    });
++
++    const handleOpenPeekEvent = (ev: Event): void => {
++      onOpenPeekSpy((ev as CustomEvent<{ issueKey: string }>).detail.issueKey);
++    };
++    window.addEventListener('kb:open-issue-peek', handleOpenPeekEvent);
++
++    try {
++      const qc = makeQueryClient();
++      render(
++        <QueryClientProvider client={qc}>
++          <MemoryRouter initialEntries={['/your-work']}>
++            <YourWorkView />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      const card = await screen.findByTestId('your-work-item-KAN-101');
++      const childLink = screen.getByTestId('peek-link-KAN-101');
++
++      // Child keydown must NOT trigger parent card's keydown handler
++      fireEvent.keyDown(childLink, { key: 'Enter' });
++      expect(onOpenPeekSpy).not.toHaveBeenCalled();
++
++      // Direct keydown on card element itself triggers peek once
++      fireEvent.keyDown(card, { key: 'Enter' });
++      await waitFor(() => {
++        expect(onOpenPeekSpy).toHaveBeenCalledTimes(1);
++      });
++      expect(onOpenPeekSpy).toHaveBeenCalledWith('KAN-101');
++    } finally {
++      window.removeEventListener('kb:open-issue-peek', handleOpenPeekEvent);
++    }
++  });
++
++  it('prunes zero-scale transforms linearly in <20ms on 5000-comma hostile payload and strips VS16 thumbs', () => {
++    expect(hasZeroScaleTransform('scale(0)')).toBe(true);
++    expect(hasZeroScaleTransform('scaleX(0)')).toBe(true);
++    expect(hasZeroScaleTransform('scaleY(-0.0)')).toBe(true);
++    expect(hasZeroScaleTransform('scale3d(1, 0, 1)')).toBe(true);
++    expect(hasZeroScaleTransform('scale3d(1, 1, 1)')).toBe(false);
++
++    const adversarial = `scale3d(0,0,0${',0'.repeat(5000)}!`;
++    const html = `<p>Safe<span style="transform: ${adversarial}">TEXT</span><span style="transform: scale(0)">HIDDEN1</span><span style="transform: scaleX(0)">HIDDEN2</span><span style="transform: scaleY(0)">HIDDEN3</span><span style="transform: scale3d(1, 0, 1)">HIDDEN4</span></p>`;
++    const t0 = performance.now();
++    const adversarialDetected = hasZeroScaleTransform(adversarial);
++    const elapsedMs = performance.now() - t0;
++    expect(adversarialDetected).toBe(false);
++    expect(elapsedMs).toBeLessThan(20);
++    const res = pruneHiddenDom(html);
++    expect(res.prunedHtml).not.toContain('HIDDEN1');
++    expect(res.prunedHtml).not.toContain('HIDDEN2');
++    expect(res.prunedHtml).not.toContain('HIDDEN3');
++    expect(res.prunedHtml).not.toContain('HIDDEN4');
++
++    expect(stripLeadingThumb('👍kanban')).toBe('kanban');
++    expect(stripLeadingThumb('👍\uFE0F kanban')).toBe('kanban');
++    expect(stripLeadingThumb('👍 👍   Fix')).toBe('Fix');
++  });
++
++  it('evicts oldest LRU MermaidWorkerClient cache entry cleanly when capacity is exceeded', async () => {
++    const fakeWorker = {
++      postMessage: vi.fn((msg: { requestId: string; source: string }) => {
++        queueMicrotask(() => {
++          fakeWorker.onmessage?.({
++            data: { requestId: msg.requestId, ok: true, svg: `<svg>${msg.source}</svg>` },
++          } as MessageEvent);
++        });
++      }),
++      terminate: vi.fn(),
++      onmessage: null as ((event: MessageEvent) => void) | null,
++      onerror: null,
++      onmessageerror: null,
++      addEventListener: vi.fn(),
++      removeEventListener: vi.fn(),
++      dispatchEvent: vi.fn(() => true),
++    } satisfies Worker;
++
++    const client = new MermaidWorkerClient({
++      workerFactory: () => fakeWorker,
++    });
++
++    for (let i = 0; i <= MAX_MERMAID_CACHE_ENTRIES; i += 1) {
++      const res = await client.render(`graph TD\n  A${String(i)} --> B`);
++      expect(res.ok).toBe(true);
++    }
++
++    // Entry 0 should have been evicted; entry 1 should remain cached
++    const hit1 = await client.render('graph TD\n  A1 --> B');
++    expect(hit1.ok).toBe(true);
++    if (hit1.ok) {
++      expect(hit1.cached).toBe(true);
++    }
++
++    const miss0 = await client.render('graph TD\n  A0 --> B');
++    expect(miss0.ok).toBe(true);
++    if (miss0.ok) {
++      expect(miss0.cached).toBeUndefined();
++    }
++    expect(fakeWorker.postMessage).toHaveBeenCalledTimes(MAX_MERMAID_CACHE_ENTRIES + 2);
++  });
++});
+diff --git a/kanban/web/src/features/achievements/TrophyYardPanel.tsx b/kanban/web/src/features/achievements/TrophyYardPanel.tsx
+index 2af1d646..08a17bd3 100644
+--- a/kanban/web/src/features/achievements/TrophyYardPanel.tsx
++++ b/kanban/web/src/features/achievements/TrophyYardPanel.tsx
+@@ -189,7 +189,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
+     for (const milestone of unlockedMilestones) {
+       if (milestone.category) seen.add(milestone.category);
+     }
+-    return Array.from(seen).sort();
++    return Array.from(seen).sort((a, b) => a.localeCompare(b));
+   }, [unlockedSeries, unlockedMilestones]);
+ 
+   const filteredSeries = useMemo(() => {
+diff --git a/kanban/web/src/features/activity/ActivitySection.tsx b/kanban/web/src/features/activity/ActivitySection.tsx
+index 61790c63..9e16193e 100644
+--- a/kanban/web/src/features/activity/ActivitySection.tsx
++++ b/kanban/web/src/features/activity/ActivitySection.tsx
+@@ -60,6 +60,7 @@ export function ActivitySection({
+   const [activeTab, setActiveTab] = useState<ActivityTab>('all');
+   const [cursor, setCursor] = useState<string | null>(null);
+   const openTranscriptId = new URLSearchParams(location.search).get('gateTranscript');
++  const sectionRef = useRef<HTMLElement | null>(null);
+   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+ 
+   const handleOpenTranscript = useCallback(
+@@ -96,6 +97,36 @@ export function ActivitySection({
+     };
+   }, [handleOpenTranscript]);
+ 
++  useEffect(() => {
++    const el = sectionRef.current;
++    if (!el) {
++      return undefined;
++    }
++    const onSectionClick = (e: globalThis.MouseEvent): void => {
++      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
++        return;
++      }
++      const anchor = (e.target as HTMLElement | null)?.closest('a[href*="gateTranscript="]');
++      if (!anchor) {
++        return;
++      }
++      const href = anchor.getAttribute('href') ?? '';
++      const qIdx = href.indexOf('?');
++      if (qIdx === -1) {
++        return;
++      }
++      const execId = new URLSearchParams(href.slice(qIdx)).get('gateTranscript');
++      if (execId) {
++        e.preventDefault();
++        handleOpenTranscript(execId);
++      }
++    };
++    el.addEventListener('click', onSectionClick);
++    return () => {
++      el.removeEventListener('click', onSectionClick);
++    };
++  }, [handleOpenTranscript]);
++
+   const issueKey = issue.key;
+   const projectKey = issue.project_key;
+ 
+@@ -230,27 +261,9 @@ export function ActivitySection({
+ 
+   return (
+     <section
++      ref={sectionRef}
+       className="activity-section"
+       aria-labelledby="activity-heading"
+-      onClick={(e) => {
+-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+-          return;
+-        }
+-        const anchor = (e.target as HTMLElement | null)?.closest('a[href*="gateTranscript="]');
+-        if (!anchor) {
+-          return;
+-        }
+-        const href = anchor.getAttribute('href') ?? '';
+-        const qIdx = href.indexOf('?');
+-        if (qIdx === -1) {
+-          return;
+-        }
+-        const execId = new URLSearchParams(href.slice(qIdx)).get('gateTranscript');
+-        if (execId) {
+-          e.preventDefault();
+-          handleOpenTranscript(execId);
+-        }
+-      }}
+     >
+       {/* Header and 4-Tab Bar */}
+       <div className="activity-section__header">
+diff --git a/kanban/web/src/features/activity/CommentComposer.tsx b/kanban/web/src/features/activity/CommentComposer.tsx
+index c6283095..8bff50e2 100644
+--- a/kanban/web/src/features/activity/CommentComposer.tsx
++++ b/kanban/web/src/features/activity/CommentComposer.tsx
+@@ -772,6 +772,7 @@ export function CommentComposer({
+                 key={item.id}
+                 role="option"
+                 aria-selected={idx === selectedSuggestionIdx}
++                tabIndex={-1}
+                 className={`composer-suggestion${idx === selectedSuggestionIdx ? ' composer-suggestion--active' : ''}`}
+                 onMouseDown={(e) => {
+                   e.preventDefault();
+@@ -780,6 +781,12 @@ export function CommentComposer({
+                 onClick={() => {
+                   applyMention(item.handle);
+                 }}
++                onKeyDown={(e) => {
++                  if (e.key === 'Enter' || e.key === ' ') {
++                    e.preventDefault();
++                    applyMention(item.handle);
++                  }
++                }}
+               >
+                 <span className="composer-suggestion__handle">
+                   {item.is_agent ? '🤖 Agent ' : '👤 Member '}
+diff --git a/kanban/web/src/features/admin-auth/AuthCardEditorDrawer.tsx b/kanban/web/src/features/admin-auth/AuthCardEditorDrawer.tsx
+index c04a5d02..81037cd5 100644
+--- a/kanban/web/src/features/admin-auth/AuthCardEditorDrawer.tsx
++++ b/kanban/web/src/features/admin-auth/AuthCardEditorDrawer.tsx
+@@ -782,7 +782,6 @@ export function AuthCardEditorDrawer({
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="drawer-title"
+-        onClick={(e) => { e.stopPropagation(); }}
+       >
+         <div className="auth-editor-header">
+           <h2 id="drawer-title" className="auth-editor-title">
+diff --git a/kanban/web/src/features/admin-imports/PlaneImportStudio.css b/kanban/web/src/features/admin-imports/PlaneImportStudio.css
+index 4436377b..4b1b08f1 100644
+--- a/kanban/web/src/features/admin-imports/PlaneImportStudio.css
++++ b/kanban/web/src/features/admin-imports/PlaneImportStudio.css
+@@ -107,6 +107,11 @@
+   background-color: var(--bg-accent-subtle);
+ }
+ 
++.kb-plane-dropzone:focus-visible {
++  outline: 2px solid var(--badge-fg);
++  outline-offset: 2px;
++}
++
+ .kb-plane-dropzone-text {
+   font-size: 0.95rem;
+   color: var(--fg-primary);
+diff --git a/kanban/web/src/features/admin-imports/PlaneImportStudio.tsx b/kanban/web/src/features/admin-imports/PlaneImportStudio.tsx
+index f1c2036a..5e3fae74 100644
+--- a/kanban/web/src/features/admin-imports/PlaneImportStudio.tsx
++++ b/kanban/web/src/features/admin-imports/PlaneImportStudio.tsx
+@@ -503,6 +503,9 @@ export function PlaneImportStudio(): JSX.Element {
+           {inputMode === 'upload' ? (
+             <div
+               className={`kb-plane-dropzone ${isDragOver ? 'kb-plane-dropzone-active' : ''}`}
++              role="button"
++              tabIndex={0}
++              aria-label={`Choose ${sourceName} export file`}
+               data-testid="dropzone-area"
+               onDragOver={(e) => {
+                 e.preventDefault();
+@@ -512,8 +515,16 @@ export function PlaneImportStudio(): JSX.Element {
+                 setIsDragOver(false);
+               }}
+               onDrop={handleDrop}
+-              onClick={() => {
+-                fileInputRef.current?.click();
++              onClick={(e) => {
++                if (e.target !== fileInputRef.current) {
++                  fileInputRef.current?.click();
++                }
++              }}
++              onKeyDown={(e) => {
++                if (e.key === 'Enter' || e.key === ' ') {
++                  e.preventDefault();
++                  fileInputRef.current?.click();
++                }
+               }}
+             >
+               <input
+diff --git a/kanban/web/src/features/board/HardWipOverrideModal.tsx b/kanban/web/src/features/board/HardWipOverrideModal.tsx
+index cf618bc2..8a6f355c 100644
+--- a/kanban/web/src/features/board/HardWipOverrideModal.tsx
++++ b/kanban/web/src/features/board/HardWipOverrideModal.tsx
+@@ -2,7 +2,7 @@
+  * Modal dialog for justifying Hard WIP limit overrides (KB-P3-37, S6.4).
+  */
+ 
+-import { useState, type ReactElement } from 'react';
++import { useEffect, useState, type ReactElement } from 'react';
+ import type { BoardWorkflowState } from './boardApi.ts';
+ import {
+   isTopLevelOverlayOpen,
+@@ -29,6 +29,23 @@ export function HardWipOverrideModal(props: HardWipOverrideModalProps): ReactEle
+     shouldDismiss: () => !isTopLevelOverlayOpen(),
+   });
+ 
++  useEffect(() => {
++    if (!isOpen || typeof window === 'undefined') {
++      return undefined;
++    }
++    const handleKeyDown = (e: KeyboardEvent): void => {
++      if (e.key === 'Escape' && !isTopLevelOverlayOpen()) {
++        e.preventDefault();
++        setReason('');
++        onCancel();
++      }
++    };
++    window.addEventListener('keydown', handleKeyDown);
++    return () => {
++      window.removeEventListener('keydown', handleKeyDown);
++    };
++  }, [isOpen, onCancel]);
++
+   if (!isOpen) {
+     return null;
+   }
+@@ -52,7 +69,6 @@ export function HardWipOverrideModal(props: HardWipOverrideModalProps): ReactEle
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="hard-wip-modal-title"
+-        onClick={(e) => { e.stopPropagation(); }}
+       >
+         <h2 id="hard-wip-modal-title" className="hard-wip-modal-title">
+           Hard WIP Limit Exceeded
+diff --git a/kanban/web/src/features/board/board.css b/kanban/web/src/features/board/board.css
+index 98f69d88..68407c5b 100644
+--- a/kanban/web/src/features/board/board.css
++++ b/kanban/web/src/features/board/board.css
+@@ -490,7 +490,6 @@
+ }
+ 
+ .board-card-key {
+-  min-width: 0;
+   flex-shrink: 0;
+   display: inline-flex;
+   align-items: center;
+diff --git a/kanban/web/src/features/custom-fields/CustomFieldDefinitionEditor.tsx b/kanban/web/src/features/custom-fields/CustomFieldDefinitionEditor.tsx
+index d57dc61f..f4890402 100644
+--- a/kanban/web/src/features/custom-fields/CustomFieldDefinitionEditor.tsx
++++ b/kanban/web/src/features/custom-fields/CustomFieldDefinitionEditor.tsx
+@@ -902,16 +902,30 @@ export function CustomFieldDefinitionEditor({
+           </button>
+         </div>
+ 
+-        <ul className="custom-fields-def-list" data-testid="custom-fields-list">
++        <ul
++          className="custom-fields-def-list"
++          role="listbox"
++          aria-label="Custom field definitions"
++          data-testid="custom-fields-list"
++        >
+           {definitions.map((def: CustomFieldDefinition) => {
+             const isSelected = def.id === selectedFieldId;
+             return (
+               <li
+                 key={def.id}
++                role="option"
++                aria-selected={isSelected}
++                tabIndex={0}
+                 className={`custom-fields-def-item ${isSelected ? 'custom-fields-def-item--selected' : ''}`}
+                 onClick={() => {
+                   handleSelectField(def);
+                 }}
++                onKeyDown={(e) => {
++                  if (e.key === 'Enter' || e.key === ' ') {
++                    e.preventDefault();
++                    handleSelectField(def);
++                  }
++                }}
+                 data-testid={`field-item-${def.slug}`}
+               >
+                 <div className="custom-fields-def-item__title">
+diff --git a/kanban/web/src/features/custom-fields/custom-fields.css b/kanban/web/src/features/custom-fields/custom-fields.css
+index 58e309db..48377315 100644
+--- a/kanban/web/src/features/custom-fields/custom-fields.css
++++ b/kanban/web/src/features/custom-fields/custom-fields.css
+@@ -474,6 +474,11 @@
+   background-color: var(--bg-hover, #f1f3f5);
+ }
+ 
++.custom-fields-def-item:focus-visible {
++  outline: 2px solid var(--accent-primary, #3b82f6);
++  outline-offset: -2px;
++}
++
+ .custom-fields-def-item--selected {
+   background-color: var(--bg-surface-selected, #eff6ff);
+   border-color: var(--border-accent-subtle, #bfdbfe);
+@@ -956,9 +961,9 @@
+   .custom-fields-editor-layout {
+     flex-direction: column;
+     max-width: 100%;
+-    overflow-x: hidden;
+     height: auto;
+-    overflow: visible;
++    overflow-x: hidden;
++    overflow-y: visible;
+   }
+ 
+   .custom-fields-editor-sidebar {
+diff --git a/kanban/web/src/features/docs-center/wikiManifest.ts b/kanban/web/src/features/docs-center/wikiManifest.ts
+index bb9db823..fb104e3d 100644
+--- a/kanban/web/src/features/docs-center/wikiManifest.ts
++++ b/kanban/web/src/features/docs-center/wikiManifest.ts
+@@ -3406,7 +3406,7 @@ export const WIKI_CHAPTERS: WikiChapter[] = [
+         "level": 2
+       }
+     ],
+-    "content": "# [Informational] Configuration Value Reference\n\nAuthoritative reference guide for system environment variables and execution tiers.\n\n## Environment Variables\n\n| Key | Type | Default | Description |\n| :--- | :--- | :--- | :--- |\n| `DATABASE_URL` | string (URL) | `postgresql://kanban:kanban@localhost:5432/kanban` | PostgreSQL connection string with UTF-8 and RLS support. |\n| `KANBAN_STANDALONE_MODE` | boolean | `false` | Single-container standalone flag. Gates nsjail sandboxes. |\n| `KANBAN_SECRET_KEY` | string (min 32 chars) | `(required)` | Cryptographic key for signing session cookies and tokens. |\n| `AI_PROVIDER` | enum (openai, gemini, ollama, custom) | `gemini` | Default active AI engine provider for sparkle completions. |\n| `RUNNER_MTLS_CERT_PATH` | string (filesystem path) | `/etc/kanban/certs/client.crt` | Client cert for outbound mTLS remote repository runners. |\n| `KANBAN_REPO_MIRROR_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Primary root directory for read-only project bare Git mirrors. |\n| `KANBAN_GIT_MIRRORS_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Fallback alias directory for bare Git mirror storage. |\n| `KANBAN_ALLOW_FILE_PROTOCOL_MIRRORS` | enum (0, 1) | `0` | Permit local file:// bare mirrors in gate worker tests (set 1 only in test harnesses). |\n| `KANBAN_OLLAMA_NUM_CTX` | integer (2048..262144) | `65536` | Default Ollama context window (num_ctx) when omitted from provider settings. |\n\n## Custom Field Execution Tiers\n\n| Tier | Latency Budget | Standalone Mode | Multi-Container Compose | Best Used For |\n| :--- | :--- | :--- | :--- | :--- |\n| **scalar** | <1ms | Supported | Supported | Static metadata, manual attributes, default strings. |\n| **formula** | <5ms | Supported | Supported | In-process Python AST math, date arithmetic, conditionals. |\n| **wasm** | <25ms | Supported | Supported | Compiled C, Rust, or AssemblyScript wasmtime runtime. |\n| **nsjail** | <250ms | Gated (Fail-closed) | Supported | Isolated Linux namespace sandbox container. |\n\n## System Roles and Capabilities\n\n| Role | Scope | Description |\n| :--- | :--- | :--- |\n| **SERVER_ADMIN** | Server | Full administrative authority over authentication and runners. |\n| **WORKSPACE_ADMIN** | Workspace | Workspace policy, user provisioning, and group management. |\n| **PROJECT_ADMIN** | Project | Project workflows, transition helpers, and custom fields. |\n| **MEMBER** | Project/Workspace | Create, edit, transition, and comment on work items and docs. |\n| **VIEWER** | Project/Workspace | Read-only access to work items, boards, and docs. |"
++    "content": "# [Informational] Configuration Value Reference\n\nAuthoritative reference guide for system environment variables and execution tiers.\n\n## Environment Variables\n\n| Key | Type | Default | Description |\n| :--- | :--- | :--- | :--- |\n| `DATABASE_URL` | string (URL) | `postgresql://<db_user>:<db_password>@localhost:5432/kanban` | PostgreSQL connection string with UTF-8 and RLS support. |\n| `KANBAN_STANDALONE_MODE` | boolean | `false` | Single-container standalone flag. Gates nsjail sandboxes. |\n| `KANBAN_SECRET_KEY` | string (min 32 chars) | `(required)` | Cryptographic key for signing session cookies and tokens. |\n| `AI_PROVIDER` | enum (openai, gemini, ollama, custom) | `gemini` | Default active AI engine provider for sparkle completions. |\n| `RUNNER_MTLS_CERT_PATH` | string (filesystem path) | `/etc/kanban/certs/client.crt` | Client cert for outbound mTLS remote repository runners. |\n| `KANBAN_REPO_MIRROR_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Primary root directory for read-only project bare Git mirrors. |\n| `KANBAN_GIT_MIRRORS_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Fallback alias directory for bare Git mirror storage. |\n| `KANBAN_ALLOW_FILE_PROTOCOL_MIRRORS` | enum (0, 1) | `0` | Permit local file:// bare mirrors in gate worker tests (set 1 only in test harnesses). |\n| `KANBAN_OLLAMA_NUM_CTX` | integer (2048..262144) | `65536` | Default Ollama context window (num_ctx) when omitted from provider settings. |\n\n## Custom Field Execution Tiers\n\n| Tier | Latency Budget | Standalone Mode | Multi-Container Compose | Best Used For |\n| :--- | :--- | :--- | :--- | :--- |\n| **scalar** | <1ms | Supported | Supported | Static metadata, manual attributes, default strings. |\n| **formula** | <5ms | Supported | Supported | In-process Python AST math, date arithmetic, conditionals. |\n| **wasm** | <25ms | Supported | Supported | Compiled C, Rust, or AssemblyScript wasmtime runtime. |\n| **nsjail** | <250ms | Gated (Fail-closed) | Supported | Isolated Linux namespace sandbox container. |\n\n## System Roles and Capabilities\n\n| Role | Scope | Description |\n| :--- | :--- | :--- |\n| **SERVER_ADMIN** | Server | Full administrative authority over authentication and runners. |\n| **WORKSPACE_ADMIN** | Workspace | Workspace policy, user provisioning, and group management. |\n| **PROJECT_ADMIN** | Project | Project workflows, transition helpers, and custom fields. |\n| **MEMBER** | Project/Workspace | Create, edit, transition, and comment on work items and docs. |\n| **VIEWER** | Project/Workspace | Read-only access to work items, boards, and docs. |"
+   }
+ ];
+ 
+@@ -3613,7 +3613,7 @@ export const CONFIG_REFERENCES: Record<string, ConfigReferenceItem[]> = {
+     {
+       "key": "DATABASE_URL",
+       "type": "string (URL)",
+-      "default": "postgresql://kanban:kanban@localhost:5432/kanban",
++      "default": "postgresql://<db_user>:<db_password>@localhost:5432/kanban",
+       "description": "PostgreSQL connection string with UTF-8 and RLS support."
+     },
+     {
+@@ -3767,12 +3767,16 @@ export const CHAPTER_BY_SLUG: Record<string, WikiChapter> = Object.fromEntries(
+ );
+ 
+ export function resolveChapterSlug(slugOrAlias: string): string {
+-  const normalized = slugOrAlias.toLowerCase().trim().replace(/^#+/, '');
++  let normalized = slugOrAlias.toLowerCase().trim();
++  while (normalized.startsWith('#')) {
++    normalized = normalized.slice(1);
++  }
+   if (CHAPTER_BY_SLUG[normalized]) {
+     return normalized;
+   }
+-  if (SLUG_ALIASES[normalized]) {
+-    return SLUG_ALIASES[normalized];
++  const aliased = SLUG_ALIASES[normalized];
++  if (aliased) {
++    return aliased;
+   }
+   return normalized;
+ }
+diff --git a/kanban/web/src/features/docs/DocsTreeNav.tsx b/kanban/web/src/features/docs/DocsTreeNav.tsx
+index 9938a5e4..6df66c14 100644
+--- a/kanban/web/src/features/docs/DocsTreeNav.tsx
++++ b/kanban/web/src/features/docs/DocsTreeNav.tsx
+@@ -446,12 +446,7 @@ export function DocsTreeNav({
+               </span>
+ 
+               {!readOnly && (
+-                <div
+-                  className="docs-tree-item__actions"
+-                  onClick={(e) => {
+-                    e.stopPropagation();
+-                  }}
+-                >
++                <div className="docs-tree-item__actions">
+                   <button
+                     type="button"
+                     className="docs-tree-item__action-btn"
+@@ -460,7 +455,8 @@ export function DocsTreeNav({
+                     aria-disabled={isAtMaxDepth ? 'true' : undefined}
+                     disabled={isAtMaxDepth}
+                     data-testid={`add-subpage-${item.node.slug ?? item.id}`}
+-                    onClick={() => {
++                    onClick={(e) => {
++                      e.stopPropagation();
+                       handleStartCreate(item.id);
+                     }}
+                   >
+@@ -474,7 +470,8 @@ export function DocsTreeNav({
+                       title="Move page"
+                       aria-label={`Move page ${item.title}`}
+                       data-testid={`move-page-${item.node.slug ?? item.id}`}
+-                      onClick={() => {
++                      onClick={(e) => {
++                        e.stopPropagation();
+                         handleStartMove(item.node);
+                       }}
+                     >
+diff --git a/kanban/web/src/features/docs/DocsWorkspaceView.css b/kanban/web/src/features/docs/DocsWorkspaceView.css
+index 4ec529fb..7c5777a9 100644
+--- a/kanban/web/src/features/docs/DocsWorkspaceView.css
++++ b/kanban/web/src/features/docs/DocsWorkspaceView.css
+@@ -759,6 +759,11 @@
+   background: var(--bg-hover, #f1f5f9);
+ }
+ 
++.docs-version-item:focus-visible {
++  outline: 2px solid var(--accent-primary, #3b82f6);
++  outline-offset: 2px;
++}
++
+ .docs-version-item--selected {
+   border-color: var(--accent-primary);
+   background: var(--bg-hover);
+@@ -973,6 +978,11 @@
+   background: var(--bg-hover, #f8fafc);
+ }
+ 
++.docs-issue-picker-item:focus-visible {
++  outline: 2px solid var(--accent-primary, #3b82f6);
++  outline-offset: -2px;
++}
++
+ .docs-issue-picker-item--selected {
+   background: rgba(59, 130, 246, 0.1);
+   outline: 1px solid #3b82f6;
+diff --git a/kanban/web/src/features/docs/OutlineAndVersionsRail.tsx b/kanban/web/src/features/docs/OutlineAndVersionsRail.tsx
+index 47d6e4f6..412262ba 100644
+--- a/kanban/web/src/features/docs/OutlineAndVersionsRail.tsx
++++ b/kanban/web/src/features/docs/OutlineAndVersionsRail.tsx
+@@ -592,16 +592,30 @@ export function OutlineAndVersionsRail({
+                     No matching issues found.
+                   </p>
+                 )}
+-                <ul className="docs-issue-picker-list" data-testid="link-issue-search-results">
++                <ul
++                  className="docs-issue-picker-list"
++                  role="listbox"
++                  aria-label="Matching issues"
++                  data-testid="link-issue-search-results"
++                >
+                   {filteredIssues.map((issue) => {
+                     const isSelected = selectedIssueId === issue.id;
+                     return (
+                       <li
+                         key={issue.id}
++                        role="option"
++                        aria-selected={isSelected}
++                        tabIndex={0}
+                         className={`docs-issue-picker-item ${isSelected ? 'docs-issue-picker-item--selected' : ''}`}
+                         onClick={() => {
+                           setSelectedIssueId(issue.id);
+                         }}
++                        onKeyDown={(e) => {
++                          if (e.key === 'Enter' || e.key === ' ') {
++                            e.preventDefault();
++                            setSelectedIssueId(issue.id);
++                          }
++                        }}
+                         data-testid={`link-issue-result-${issue.key}`}
+                       >
+                         <span className="docs-linked-chip mono">{issue.key}</span>
+@@ -659,17 +673,31 @@ export function OutlineAndVersionsRail({
+             {!isLoadingVersions && versions.length === 0 && (
+               <p className="docs-rail-empty">No prior versions recorded.</p>
+             )}
+-            <ul className="docs-version-list" data-testid="version-history-list">
++            <ul
++              className="docs-version-list"
++              role="listbox"
++              aria-label="Page version history"
++              data-testid="version-history-list"
++            >
+               {versions.map((ver) => {
+                 const isSelected = selectedVersionSeq === ver.version_seq;
+                 const shortDigest = ver.body_sha256 ? ver.body_sha256.slice(0, 8) : 'unknown';
+                 return (
+                   <li
+                     key={ver.version_seq}
++                    role="option"
++                    aria-selected={isSelected}
++                    tabIndex={0}
+                     className={`docs-version-item ${isSelected ? 'docs-version-item--selected' : ''}`}
+                     onClick={() => {
+                       setSelectedVersionSeq(ver.version_seq);
+                     }}
++                    onKeyDown={(e) => {
++                      if (e.key === 'Enter' || e.key === ' ') {
++                        e.preventDefault();
++                        setSelectedVersionSeq(ver.version_seq);
++                      }
++                    }}
+                     data-testid={`version-item-v${String(ver.version_seq)}`}
+                   >
+                     <div className="docs-version-item__top">
+diff --git a/kanban/web/src/features/docs/PageEditorPane.tsx b/kanban/web/src/features/docs/PageEditorPane.tsx
+index 3ee69ae8..973f53ec 100644
+--- a/kanban/web/src/features/docs/PageEditorPane.tsx
++++ b/kanban/web/src/features/docs/PageEditorPane.tsx
+@@ -314,15 +314,12 @@ function InnerEditorForm({
+             v{page.version_seq}
+           </button>
+ 
+-          <span
+-            className="docs-access-pill-wrapper"
+-            data-testid="page-access-pill"
+-            onClick={handleAccessPillClick}
+-          >
++          <span className="docs-access-pill-wrapper">
+             <EmojiHint
+               kind="access"
+               variant="interactive"
+               label="Access visibility"
++              testId="page-access-pill"
+               onActivate={handleAccessPillClick}
+             />
+           </span>
+diff --git a/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.tsx b/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.tsx
+index 664761e8..d8a878fb 100644
+--- a/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.tsx
++++ b/kanban/web/src/features/drawer-actions/DeleteBlastRadiusModal.tsx
+@@ -162,7 +162,6 @@ export function DeleteBlastRadiusModal({
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="delete-blast-dialog-title"
+-        onClick={(e) => { e.stopPropagation(); }}
+         data-testid="delete-blast-radius-modal"
+       >
+         <div className="modal-header">
+diff --git a/kanban/web/src/features/drawer-actions/MakeCopyDialog.tsx b/kanban/web/src/features/drawer-actions/MakeCopyDialog.tsx
+index e9cd517f..da6def2c 100644
+--- a/kanban/web/src/features/drawer-actions/MakeCopyDialog.tsx
++++ b/kanban/web/src/features/drawer-actions/MakeCopyDialog.tsx
+@@ -142,7 +142,6 @@ export function MakeCopyDialog({ issue, open, onClose }: MakeCopyDialogProps): J
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="make-copy-dialog-title"
+-        onClick={(e) => { e.stopPropagation(); }}
+         data-testid="make-copy-dialog"
+       >
+         <div className="modal-header">
+diff --git a/kanban/web/src/features/gates/GateTranscriptModal.tsx b/kanban/web/src/features/gates/GateTranscriptModal.tsx
+index c9eb412a..8ba55a27 100644
+--- a/kanban/web/src/features/gates/GateTranscriptModal.tsx
++++ b/kanban/web/src/features/gates/GateTranscriptModal.tsx
+@@ -4,6 +4,10 @@
+ import React, { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
+ import { createPortal } from 'react-dom';
+ import { apiClient } from '../../api/client';
++import {
++  isTopLevelOverlayOpen,
++  useBackdropDismiss,
++} from '../../hooks/useBackdropDismiss';
+ import type {
+   GateCompressionEvent,
+   GateTranscriptData,
+@@ -477,6 +481,11 @@ export function GateTranscriptModal({
+   const data = fetchState?.forId === executionId ? fetchState.data : null;
+   const errorMsg = fetchState?.forId === executionId ? fetchState.errorMsg : null;
+ 
++  const backdropDismissProps = useBackdropDismiss(onClose, {
++    enabled: Boolean(executionId),
++    shouldDismiss: () => !isTopLevelOverlayOpen(),
++  });
++
+   // Layered Escape + Tab focus trap inside dialog
+   useEffect(() => {
+     if (!executionId) {
+@@ -616,12 +625,9 @@ export function GateTranscriptModal({
+   const modalNode = (
+     <div
+       className="gate-transcript-backdrop"
++      role="presentation"
+       data-testid="gate-transcript-modal-backdrop"
+-      onClick={(e) => {
+-        if (e.target === e.currentTarget) {
+-          onClose();
+-        }
+-      }}
++      {...backdropDismissProps}
+     >
+       <div
+         ref={modalRef}
+diff --git a/kanban/web/src/features/oauth/OAuthClientGovernanceStudio.tsx b/kanban/web/src/features/oauth/OAuthClientGovernanceStudio.tsx
+index 5438e9e3..3f020647 100644
+--- a/kanban/web/src/features/oauth/OAuthClientGovernanceStudio.tsx
++++ b/kanban/web/src/features/oauth/OAuthClientGovernanceStudio.tsx
+@@ -964,15 +964,16 @@ export function OAuthClientGovernanceStudio({ isServerAdmin = true }: OAuthClien
+       {inspectClient !== null && (
+         <div
+           className="kb-oauth-modal-backdrop"
++          role="presentation"
+           data-testid="inspect-modal-backdrop"
+           {...inspectBackdropProps}
+         >
+           <div
+             className="kb-oauth-modal-card"
++            role="dialog"
++            aria-modal="true"
++            aria-label="OAuth Client Details"
+             data-testid="inspect-modal-card"
+-            onClick={(e) => {
+-              e.stopPropagation();
+-            }}
+           >
+             <div className="kb-oauth-modal-header">
+               <h3 className="kb-oauth-section-title">
+diff --git a/kanban/web/src/features/settings/ProjectSettingsPage.tsx b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+index 551c049b..f4f6d1d1 100644
+--- a/kanban/web/src/features/settings/ProjectSettingsPage.tsx
++++ b/kanban/web/src/features/settings/ProjectSettingsPage.tsx
+@@ -3598,12 +3598,17 @@ export function ProjectSettingsPage(): JSX.Element {
+                   {isPickerOpen && principalsList.length > 0 && (
+                     <div
+                       className="kb-principal-dropdown"
++                      role="listbox"
++                      aria-label="Matching principals"
+                       data-testid="principal-picker-dropdown"
+                       onMouseDown={(e) => { e.preventDefault(); }}
+                     >
+                       {filteredPrincipals.slice(0, 10).map((p) => (
+                         <div
+                           key={p.id}
++                          role="option"
++                          aria-selected={newPrincipalId === p.id}
++                          tabIndex={0}
+                           className="kb-principal-item"
+                           data-testid={`principal-option-${p.id}`}
+                           onClick={() => {
+@@ -3611,6 +3616,17 @@ export function ProjectSettingsPage(): JSX.Element {
+                             setPrincipalSearch(p.display_name);
+                             setIsPickerOpen(false);
+                           }}
++                          onKeyDown={(e) => {
++                            if (e.key === 'Enter' || e.key === ' ') {
++                              e.preventDefault();
++                              setNewPrincipalId(p.id);
++                              setPrincipalSearch(p.display_name);
++                              setIsPickerOpen(false);
++                            } else if (e.key === 'Escape') {
++                              e.preventDefault();
++                              setIsPickerOpen(false);
++                            }
++                          }}
+                         >
+                           {p.principal_type === 'AGENT' || p.principal_type === 'GROUP' ? (
+                             <span>
+diff --git a/kanban/web/src/features/stickies/StickyPromotePreviewModal.tsx b/kanban/web/src/features/stickies/StickyPromotePreviewModal.tsx
+index ac284c81..7fe85f0f 100644
+--- a/kanban/web/src/features/stickies/StickyPromotePreviewModal.tsx
++++ b/kanban/web/src/features/stickies/StickyPromotePreviewModal.tsx
+@@ -138,7 +138,6 @@ export function StickyPromotePreviewModal({
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="promote-modal-heading"
+-        onClick={(e) => { e.stopPropagation(); }}
+         data-testid="sticky-promote-preview-modal"
+       >
+         <header className="sticky-promote-modal__header">
+diff --git a/kanban/web/src/features/timeline/TimelineView.tsx b/kanban/web/src/features/timeline/TimelineView.tsx
+index fa39db4e..9e894b5e 100644
+--- a/kanban/web/src/features/timeline/TimelineView.tsx
++++ b/kanban/web/src/features/timeline/TimelineView.tsx
+@@ -761,9 +761,26 @@ export function TimelineView({
+                     className="timeline-track-row"
+                     role="row"
+                     aria-rowindex={idx + 2}
++                    tabIndex={!geom ? 0 : undefined}
++                    aria-label={!geom ? `Schedule ${issue.key} for ${todayDate}` : undefined}
+                     data-issue-key={issue.key}
+                     data-testid={`timeline-track-row-${issue.key}`}
+                     onClick={(e) => { handleTrackRowClick(e, issue); }}
++                    onKeyDown={(e) => {
++                      if (issue.start_date || issue.due_date) {
++                        return;
++                      }
++                      if (e.key === 'Enter' || e.key === ' ') {
++                        e.preventDefault();
++                        void reschedule({
++                          issueRef: issue.key,
++                          startDate: todayDate,
++                          dueDate: todayDate,
++                          originalStartDate: null,
++                          originalDueDate: null,
++                        });
++                      }
++                    }}
+                   >
+                     {!geom && (
+                       <div className="timeline-ghost-prompt">
+diff --git a/kanban/web/src/features/views/CsvImportExportModal.css b/kanban/web/src/features/views/CsvImportExportModal.css
+index 7256429d..46200172 100644
+--- a/kanban/web/src/features/views/CsvImportExportModal.css
++++ b/kanban/web/src/features/views/CsvImportExportModal.css
+@@ -239,6 +239,11 @@
+   border-color: var(--accent-primary, #3b82f6);
+ }
+ 
++.kb-csv-file-dropzone:focus-visible {
++  outline: 2px solid var(--accent-primary, #3b82f6);
++  outline-offset: 2px;
++}
++
+ .kb-csv-file-hidden-input {
+   display: none;
+ }
+diff --git a/kanban/web/src/features/views/CsvImportExportModal.tsx b/kanban/web/src/features/views/CsvImportExportModal.tsx
+index 76d66ccb..df65a70e 100644
+--- a/kanban/web/src/features/views/CsvImportExportModal.tsx
++++ b/kanban/web/src/features/views/CsvImportExportModal.tsx
+@@ -551,7 +551,20 @@ export function CsvImportExportModal({
+                 </label>
+                 <div
+                   className="kb-csv-file-dropzone"
+-                  onClick={() => { fileInputRef.current?.click(); }}
++                  role="button"
++                  tabIndex={0}
++                  aria-label="Choose CSV or ZIP file to import"
++                  onClick={(e) => {
++                    if (e.target !== fileInputRef.current) {
++                      fileInputRef.current?.click();
++                    }
++                  }}
++                  onKeyDown={(e) => {
++                    if (e.key === 'Enter' || e.key === ' ') {
++                      e.preventDefault();
++                      fileInputRef.current?.click();
++                    }
++                  }}
+                 >
+                   <input
+                     ref={fileInputRef}
+diff --git a/kanban/web/src/features/views/SwimlaneBoardGrid.tsx b/kanban/web/src/features/views/SwimlaneBoardGrid.tsx
+index b168d068..76d4635c 100644
+--- a/kanban/web/src/features/views/SwimlaneBoardGrid.tsx
++++ b/kanban/web/src/features/views/SwimlaneBoardGrid.tsx
+@@ -554,6 +554,9 @@ export function SwimlaneBoardGrid({
+                               aria-expanded={isActive ? 'true' : 'false'}
+                               tabIndex={isFocused ? 0 : -1}
+                               onClick={(e) => {
++                                if ((e.target as HTMLElement | null)?.closest('.swimlane-card-checkbox-wrap')) {
++                                  return;
++                                }
+                                 setRovingKey(issue.key);
+                                 triggerCardToggle(issue.key, e.shiftKey);
+                               }}
+@@ -572,10 +575,7 @@ export function SwimlaneBoardGrid({
+                             >
+                               <div className="swimlane-card-top">
+                                 {onToggleSelect && (
+-                                  <label
+-                                    className="swimlane-card-checkbox-wrap"
+-                                    onClick={(e) => { e.stopPropagation(); }}
+-                                  >
++                                  <label className="swimlane-card-checkbox-wrap">
+                                     <input
+                                       type="checkbox"
+                                       checked={isSelected}
+diff --git a/kanban/web/src/features/views/TouchReorderPopover.tsx b/kanban/web/src/features/views/TouchReorderPopover.tsx
+index 7eb5ee9f..fd339d43 100644
+--- a/kanban/web/src/features/views/TouchReorderPopover.tsx
++++ b/kanban/web/src/features/views/TouchReorderPopover.tsx
+@@ -115,9 +115,19 @@ export function TouchReorderPopover({
+       onClick={(e) => {
+         e.stopPropagation();
+       }}
++      onKeyDown={(e) => {
++        if (e.key === 'Escape') {
++          e.preventDefault();
++          e.stopPropagation();
++          onClose();
++          return;
++        }
++        e.stopPropagation();
++      }}
+     >
+       <div
+         className="touch-reorder-backdrop"
++        role="presentation"
+         data-testid="touch-reorder-backdrop"
+         aria-hidden="true"
+         {...backdropDismissProps}
+diff --git a/kanban/web/src/features/views/hubsCoverageBooster.test.tsx b/kanban/web/src/features/views/hubsCoverageBooster.test.tsx
+index 1859f3c8..13ffd103 100644
+--- a/kanban/web/src/features/views/hubsCoverageBooster.test.tsx
++++ b/kanban/web/src/features/views/hubsCoverageBooster.test.tsx
+@@ -611,15 +611,14 @@ describe('Hubs Coverage Booster (KANBA-221)', () => {
+       expect(await fetchProjectStates('undefined')).toEqual([]);
+     });
+ 
+-    it('covers safeRandomUUID fallback when crypto.getRandomValues is not present', () => {
++    it('fails closed when safeRandomUUID lacks crypto.getRandomValues', () => {
+       const cryptoMutable = crypto as unknown as { randomUUID?: unknown; getRandomValues?: unknown };
+       const origRandomUUID = cryptoMutable.randomUUID;
+       const origGetRandomValues = cryptoMutable.getRandomValues;
+       try {
+         cryptoMutable.randomUUID = () => { throw new Error('stub'); };
+         cryptoMutable.getRandomValues = undefined;
+-        const id = safeRandomUUID();
+-        expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
++        expect(() => safeRandomUUID()).toThrow(/Cryptographically secure RNG/);
+       } finally {
+         cryptoMutable.randomUUID = origRandomUUID;
+         cryptoMutable.getRandomValues = origGetRandomValues;
+diff --git a/kanban/web/src/features/views/viewRegistry.test.tsx b/kanban/web/src/features/views/viewRegistry.test.tsx
+index 5c6b1c5d..0807706d 100644
+--- a/kanban/web/src/features/views/viewRegistry.test.tsx
++++ b/kanban/web/src/features/views/viewRegistry.test.tsx
+@@ -41,6 +41,41 @@ import * as viewsApi from './viewsApi';
+ import type { IssueItem, StateSummary } from './viewsApi';
+ import { apiClient } from '../../api/client';
+ 
++async function openQuickPickerByKey(
++  key: 's' | 'p',
++  name: RegExp,
++  options?: { focusFirst?: boolean; maxAttempts?: number },
++): Promise<HTMLElement> {
++  const focusFirst = options?.focusFirst ?? false;
++  const maxAttempts = options?.maxAttempts ?? 25;
++  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
++    const existing = screen.queryByRole('dialog', { name });
++    if (existing) {
++      return existing;
++    }
++    if (screen.queryByRole('dialog')) {
++      await waitFor(
++        () => {
++          expect(screen.queryByRole('dialog')).toBeNull();
++        },
++        { timeout: 1000 },
++      ).catch(() => undefined);
++    }
++    if (focusFirst) {
++      fireEvent.keyDown(window, { key: 'j' });
++    }
++    fireEvent.keyDown(window, { key });
++    const opened = screen.queryByRole('dialog', { name });
++    if (opened) {
++      return opened;
++    }
++    await act(async () => {
++      await new Promise((resolve) => setTimeout(resolve, 20));
++    });
++  }
++  return screen.getByRole('dialog', { name });
++}
++
+ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', () => {
+   beforeEach(() => {
+     defaultQueryClient.clear();
+@@ -1090,18 +1125,8 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+       });
+ 
+       // Quick field state update to Backlog and live priority & state branches
+-      const openPicker = async (key: string, name: RegExp) => {
+-        return waitFor(
+-          () => {
+-            const existing = screen.queryByRole('dialog', { name });
+-            if (existing) return existing;
+-            fireEvent.keyDown(window, { key: 'j' });
+-            fireEvent.keyDown(window, { key });
+-            return screen.getByRole('dialog', { name });
+-          },
+-          { timeout: 5000 }
+-        );
+-      };
++      const openPicker = (key: 's' | 'p', name: RegExp) =>
++        openQuickPickerByKey(key, name, { focusFirst: true });
+ 
+       const statePop = await openPicker('s', /Quick State Picker/i);
+       fireEvent.click(within(statePop).getByText('Backlog'));
+@@ -1306,15 +1331,9 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+       fireEvent.keyDown(window, { key: 'j' });
+ 
+       // Press 's' to change state to In Progress (which has reached limit of 1)
+-      const statePop1 = await waitFor(
+-        () => {
+-          const existing = screen.queryByRole('dialog', { name: /Quick State Picker/i });
+-          if (existing) return existing;
+-          fireEvent.keyDown(window, { key: 's' });
+-          return screen.getByRole('dialog', { name: /Quick State Picker/i });
+-        },
+-        { timeout: 10000 }
+-      );
++      const statePop1 = await openQuickPickerByKey('s', /Quick State Picker/i, {
++        focusFirst: false,
++      });
+       fireEvent.click(within(statePop1).getByText('In Progress'));
+ 
+       // Member is blocked: patch was NOT called
+@@ -1337,15 +1356,9 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+ 
+       fireEvent.keyDown(window, { key: 'j' });
+       fireEvent.keyDown(window, { key: 'j' });
+-      const statePop2 = await waitFor(
+-        () => {
+-          const existing = screen.queryByRole('dialog', { name: /Quick State Picker/i });
+-          if (existing) return existing;
+-          fireEvent.keyDown(window, { key: 's' });
+-          return screen.getByRole('dialog', { name: /Quick State Picker/i });
+-        },
+-        { timeout: 10000 }
+-      );
++      const statePop2 = await openQuickPickerByKey('s', /Quick State Picker/i, {
++        focusFirst: false,
++      });
+       fireEvent.click(within(statePop2).getByText('In Progress'));
+ 
+       expect(promptSpy).toHaveBeenCalled();
+@@ -1353,15 +1366,9 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+ 
+       // Case 2b: Admin provides override reason
+       promptSpy.mockReturnValueOnce('Architect approved override for hotfix');
+-      const statePop3 = await waitFor(
+-        () => {
+-          const existing = screen.queryByRole('dialog', { name: /Quick State Picker/i });
+-          if (existing) return existing;
+-          fireEvent.keyDown(window, { key: 's' });
+-          return screen.getByRole('dialog', { name: /Quick State Picker/i });
+-        },
+-        { timeout: 10000 }
+-      );
++      const statePop3 = await openQuickPickerByKey('s', /Quick State Picker/i, {
++        focusFirst: false,
++      });
+       fireEvent.click(within(statePop3).getByText('In Progress'));
+ 
+       await waitFor(() => {
+@@ -1413,27 +1420,15 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+ 
+       // Quick priority update (exercises patchProjectIssue catch block)
+       fireEvent.keyDown(window, { key: 'j' });
+-      const prioPop = await waitFor(
+-        () => {
+-          const existing = screen.queryByRole('dialog', { name: /Quick Priority Picker/i });
+-          if (existing) return existing;
+-          fireEvent.keyDown(window, { key: 'p' });
+-          return screen.getByRole('dialog', { name: /Quick Priority Picker/i });
+-        },
+-        { timeout: 10000 }
+-      );
++      const prioPop = await openQuickPickerByKey('p', /Quick Priority Picker/i, {
++        focusFirst: false,
++      });
+       fireEvent.click(within(prioPop).getByText('High'));
+ 
+       // Quick state update (exercises patchProjectIssue catch block)
+-      const statePop = await waitFor(
+-        () => {
+-          const existing = screen.queryByRole('dialog', { name: /Quick State Picker/i });
+-          if (existing) return existing;
+-          fireEvent.keyDown(window, { key: 's' });
+-          return screen.getByRole('dialog', { name: /Quick State Picker/i });
+-        },
+-        { timeout: 10000 }
+-      );
++      const statePop = await openQuickPickerByKey('s', /Quick State Picker/i, {
++        focusFirst: false,
++      });
+       fireEvent.click(within(statePop).getByText('Done'));
+ 
+       // Select issue and exercise batch update state, priority, and delete catch blocks
+@@ -1504,15 +1499,9 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+         expect(screen.getByText('Issue with Alien State')).toBeDefined();
+       });
+       fireEvent.keyDown(window, { key: 'j' });
+-      const prioPop = await waitFor(
+-        () => {
+-          const existing = screen.queryByRole('dialog', { name: /Quick Priority Picker/i });
+-          if (existing) return existing;
+-          fireEvent.keyDown(window, { key: 'p' });
+-          return screen.getByRole('dialog', { name: /Quick Priority Picker/i });
+-        },
+-        { timeout: 10000 }
+-      );
++      const prioPop = await openQuickPickerByKey('p', /Quick Priority Picker/i, {
++        focusFirst: false,
++      });
+       fireEvent.click(within(prioPop).getByText('None'));
+       unmountList();
+ 
+diff --git a/kanban/web/src/features/workflows/AttachHookDialog.tsx b/kanban/web/src/features/workflows/AttachHookDialog.tsx
+index 46720153..6cc1aa35 100644
+--- a/kanban/web/src/features/workflows/AttachHookDialog.tsx
++++ b/kanban/web/src/features/workflows/AttachHookDialog.tsx
+@@ -184,7 +184,6 @@ function AttachHookDialogInner({
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="attach-hook-title"
+-        onClick={(e) => { e.stopPropagation(); }}
+       >
+         <div className="workflow-dialog-header">
+           <h2 id="attach-hook-title" className="workflow-dialog-title">
+diff --git a/kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx b/kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
+index f27502ad..8d35079b 100644
+--- a/kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
++++ b/kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx
+@@ -563,7 +563,6 @@ export function DefaultWorkflowHooksStudio({
+             aria-modal="true"
+             aria-labelledby="template-dialog-title"
+             data-testid="template-dialog"
+-            onClick={(e) => { e.stopPropagation(); }}
+           >
+             <div className="workflow-dialog-header">
+               <h2 id="template-dialog-title" className="workflow-dialog-title">
+diff --git a/kanban/web/src/features/workflows/DryRunDrawer.tsx b/kanban/web/src/features/workflows/DryRunDrawer.tsx
+index 31823ee6..d220eebb 100644
+--- a/kanban/web/src/features/workflows/DryRunDrawer.tsx
++++ b/kanban/web/src/features/workflows/DryRunDrawer.tsx
+@@ -245,7 +245,6 @@ function DryRunDrawerInner({
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="dry-run-drawer-title"
+-        onClick={(e) => { e.stopPropagation(); }}
+       >
+         <div className="dry-run-header">
+           <h3 id="dry-run-drawer-title">
+diff --git a/kanban/web/src/features/workflows/GitRepoBindingsSection.tsx b/kanban/web/src/features/workflows/GitRepoBindingsSection.tsx
+index 9319db6b..bfb81076 100644
+--- a/kanban/web/src/features/workflows/GitRepoBindingsSection.tsx
++++ b/kanban/web/src/features/workflows/GitRepoBindingsSection.tsx
+@@ -363,7 +363,6 @@ export function GitRepoBindingsSection({
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="bind-repo-title"
+-            onClick={(e) => { e.stopPropagation(); }}
+           >
+             <div className="workflow-dialog-header">
+               <h2 id="bind-repo-title" className="workflow-dialog-title">
+diff --git a/kanban/web/src/features/your-work/YourWorkView.tsx b/kanban/web/src/features/your-work/YourWorkView.tsx
+index 2057f84f..59339a3d 100644
+--- a/kanban/web/src/features/your-work/YourWorkView.tsx
++++ b/kanban/web/src/features/your-work/YourWorkView.tsx
+@@ -345,6 +345,13 @@ export function YourWorkViewInner(): JSX.Element {
+                   className="your-work-card"
+                   data-testid={`your-work-item-${issue.key}`}
+                   onClick={() => { handleOpenPeek(issue.key); }}
++                  onKeyDown={(e) => {
++                    if (e.target !== e.currentTarget) return;
++                    if (e.key === 'Enter' || e.key === ' ') {
++                      e.preventDefault();
++                      handleOpenPeek(issue.key);
++                    }
++                  }}
+                 >
+                   <div className="your-work-card-left">
+                     <span className="your-work-project-tag">{projectKey}</span>
+diff --git a/kanban/web/src/utils/uuid.test.ts b/kanban/web/src/utils/uuid.test.ts
+index d3eae153..65d481d5 100644
+--- a/kanban/web/src/utils/uuid.test.ts
++++ b/kanban/web/src/utils/uuid.test.ts
+@@ -73,15 +73,14 @@ describe('uuid and clipboard utilities', () => {
+       expect(uuid).toMatch(UUID_V4_REGEX);
+     });
+ 
+-    it('falls back to Math.random when Web Crypto API is unavailable', () => {
++    it('fails closed when Web Crypto API is unavailable', () => {
+       Object.defineProperty(globalThis, 'crypto', {
+         value: undefined,
+         writable: true,
+         configurable: true,
+       });
+ 
+-      const uuid = safeRandomUUID();
+-      expect(uuid).toMatch(UUID_V4_REGEX);
++      expect(() => safeRandomUUID()).toThrow(/crypto\.getRandomValues/i);
+     });
+   });
+ 
+diff --git a/kanban/web/src/utils/uuid.ts b/kanban/web/src/utils/uuid.ts
+index f4a5838d..bc22855c 100644
+--- a/kanban/web/src/utils/uuid.ts
++++ b/kanban/web/src/utils/uuid.ts
+@@ -30,9 +30,9 @@ export function safeRandomUUID(): string {
+   ) {
+     crypto.getRandomValues(bytes);
+   } else {
+-    for (let i = 0; i < 16; i++) {
+-      bytes[i] = Math.floor(Math.random() * 256);
+-    }
++    throw new Error(
++      'Cryptographically secure RNG (crypto.getRandomValues) is unavailable in this runtime.',
++    );
+   }
+ 
+   // RFC 4122 v4 variant and version bits

@@ -772,6 +772,7 @@ export function CommentComposer({
                 key={item.id}
                 role="option"
                 aria-selected={idx === selectedSuggestionIdx}
+                tabIndex={-1}
                 className={`composer-suggestion${idx === selectedSuggestionIdx ? ' composer-suggestion--active' : ''}`}
                 onMouseDown={(e) => {
                   e.preventDefault();

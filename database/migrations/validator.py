@@ -65,6 +65,28 @@ _EXCEPTION_WHEN_OTHERS_RE = re.compile(
 )
 _PLPGSQL_TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|;")
 _HANDLER_RAISE_OR_RETURN_RE = re.compile(r"\b(?:RAISE|RETURN)\b")
+_NULL_COMPARISON_RE = re.compile(r"(?:!=|<>|(?<![:!<>])=)\s*NULL\b", re.IGNORECASE)
+_SQL_KEYWORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_PREDICATE_CONTEXT_KEYWORDS: Final[frozenset[str]] = frozenset(
+    {
+        "WHERE",
+        "AND",
+        "OR",
+        "IF",
+        "ELSIF",
+        "WHILE",
+        "WHEN",
+        "ON",
+        "HAVING",
+        "CHECK",
+        "SELECT",
+        "RETURN",
+        "NOT",
+        "CASE",
+        "FILTER",
+        "ASSERT",
+    }
+)
 
 
 @dataclass
@@ -288,6 +310,35 @@ def _check_migration_sql_safety(
                     )
                 )
                 break
+
+    for null_match in _NULL_COMPARISON_RE.finditer(cleaned):
+        op_token = null_match.group(0).lstrip()
+        is_explicit_neq = op_token.startswith(("!=", "<>"))
+        if not is_explicit_neq:
+            # Allow column = NULL inside UPDATE ... SET; reject = NULL in SQL/PLpgSQL predicates.
+            lookback = cleaned[max(0, null_match.start() - 300) : null_match.start()]
+            # Split at statement / clause boundaries so SET inside an earlier UPDATE doesn't bleed
+            clause_tail = lookback.rsplit(";", 1)[-1]
+            keywords = [kw.upper() for kw in _SQL_KEYWORD_RE.findall(clause_tail)]
+            last_set_idx = max((i for i, k in enumerate(keywords) if k == "SET"), default=-1)
+            last_pred_idx = max(
+                (i for i, k in enumerate(keywords) if k in _PREDICATE_CONTEXT_KEYWORDS),
+                default=-1,
+            )
+            if last_set_idx > last_pred_idx or last_pred_idx == -1:
+                continue
+        issues.append(
+            ValidationIssue(
+                check="null_comparison_in_migration",
+                severity="error",
+                message=(
+                    f"SQL file '{sql_name}' contains invalid literal NULL comparison "
+                    f"'{null_match.group(0).strip()}'. Use IS NULL or IS NOT NULL instead."
+                ),
+                target=sql_name,
+            )
+        )
+        break
 
 
 def validate_migrations_static(

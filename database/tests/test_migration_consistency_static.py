@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from database.migrations.scaffold import scaffold_migration
-from database.migrations.validator import validate_migrations_static
+from database.migrations.validator import _check_migration_sql_safety, validate_migrations_static
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -181,3 +181,37 @@ file_template = %%(rev)s
     assert "ALTER FUNCTION kb_auth.verify_token(UUID) OWNER TO kb_auth_owner;" in up_sql
     assert "REVOKE ALL ON FUNCTION kb_auth.verify_token(UUID) FROM PUBLIC;" in up_sql
     assert "GRANT EXECUTE ON FUNCTION kb_auth.verify_token(UUID) TO kanban_app;" in up_sql
+
+
+def test_migration_sql_safety_rejects_literal_null_comparisons(tmp_path: Path) -> None:
+    """Reject = NULL / != NULL / <> NULL predicates while permitting UPDATE SET col = NULL."""
+    bad_where = tmp_path / "p9_01_bad_where.up.sql"
+    bad_where.write_text("SELECT 1 FROM items WHERE parent_id = NULL;\n", encoding="utf-8")
+    issues_where: list[object] = []
+    _check_migration_sql_safety(bad_where.name, bad_where, issues_where)  # type: ignore[arg-type]
+    assert len(issues_where) == 1
+    assert getattr(issues_where[0], "check", None) == "null_comparison_in_migration"
+
+    bad_neq = tmp_path / "p9_02_bad_neq.up.sql"
+    bad_neq.write_text(
+        "DO $$ BEGIN IF v_val != NULL THEN RAISE NOTICE 'x'; END IF; END $$;\n",
+        encoding="utf-8",
+    )
+    issues_neq: list[object] = []
+    _check_migration_sql_safety(bad_neq.name, bad_neq, issues_neq)  # type: ignore[arg-type]
+    assert len(issues_neq) == 1
+
+    bad_diamond = tmp_path / "p9_03_bad_diamond.up.sql"
+    bad_diamond.write_text("ALTER TABLE t ADD CONSTRAINT c CHECK (a <> NULL);\n", encoding="utf-8")
+    issues_diamond: list[object] = []
+    _check_migration_sql_safety(bad_diamond.name, bad_diamond, issues_diamond)  # type: ignore[arg-type]
+    assert len(issues_diamond) == 1
+
+    good_update = tmp_path / "p9_04_good_update.up.sql"
+    good_update.write_text(
+        "UPDATE items SET last_error = NULL WHERE parent_id IS NULL AND active IS NOT NULL;\n",
+        encoding="utf-8",
+    )
+    issues_good: list[object] = []
+    _check_migration_sql_safety(good_update.name, good_update, issues_good)  # type: ignore[arg-type]
+    assert issues_good == []

@@ -126,6 +126,7 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
             id={entry.id}
             role="option"
             aria-selected={isCurrent}
+            tabIndex={-1}
             data-testid={getItemTestId(item)}
             className={`kb-switcher-option ${
               isCurrent ? 'kb-switcher-option--current' : ''
@@ -189,6 +190,7 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
               id={showMoreEntry.id}
               role="option"
               aria-selected={false}
+              tabIndex={-1}
               data-testid={resolvedShowMoreTestId}
               className={`kb-switcher-option kb-switcher-show-more ${
                 isHighlighted ? 'kb-switcher-option--active' : ''
@@ -233,6 +235,7 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
             id={entry.id}
             role="option"
             aria-selected={false}
+            tabIndex={-1}
             data-testid={action.testId}
             className={`kb-switcher-option ${
               action.kind === 'create' ? 'kb-switcher-option--create' : ''

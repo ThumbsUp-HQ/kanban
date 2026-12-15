@@ -1,0 +1,11 @@
+f788740c95eaa8b3fd541b68425e193a16852664869392003b0f83abe66eefe1  README.md
+b40c370266b0023effc8041983802848a62d96ea9f92a9d45d0b72a372633461  deploy/dockerhub/README.md
+2d320b38e34219c6ccb56ba647dbcab7d39ada5bf2f2823ec18dba6159d4ffa5  docs/qa/KAN-847/api-specialist-review.md
+521517b6b1b722ad2f66437fe0a13667b431a02284932eea02dfae9872da70fd  docs/qa/KAN-847/build-check.txt
+59fd711de84ff3b6dafe93c6c0ce67fbc38c1477fe08113f4bef7a7ec0f9f02d  docs/qa/KAN-847/git-diff.patch
+37af8d48efa96f519a098bf69599ba11c4a7037fea80c96a85d4d9c841f00b67  docs/qa/KAN-847/message-to-reality-checker.md
+ebdcd8c051f0bf2f5a715dc69eddfef4bef50e3c993549496ae5c8b869dedeef  docs/qa/KAN-847/screenshots/github-readme-badges.png
+9f8c262688b8b85c6ce1f2630e949673f50c8cc4fcb7a3b986186764c48dace5  docs/qa/KAN-847/screenshots/sonarcloud-overview.png
+7ac8d73abf008fc18913acbaf321158f97107fed52d9fbabf7877280336d121e  docs/qa/KAN-847/ui-specialist-review.md
+5b1ac44fb3d76c71c63afa004fc186e5e07bc9edd1cd84898779a066a344dfe0  docs/qa/KAN-847/unit-test-results.txt
+1431bfade9bf25c28a20fddd2ae57d0344d5b446da77780f00b8d1fb624eb4f2  kanban/tests/docs/test_readme_trust_badges.py

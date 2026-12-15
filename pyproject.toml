@@ -122,6 +122,16 @@ omit = [
     "scripts/slice1_*.py",
 ]
 
+[tool.coverage.paths]
+source = [
+    ".",
+    "/home/adamoutler/kanban",
+    "/workspace",
+    "/github/workspace",
+    "/usr/src",
+    "/opt/kanban",
+]
+
 [tool.pytest.ini_options]
 addopts = "--disable-socket --allow-unix-socket -p no:cacheprovider --strict-markers"
 asyncio_mode = "auto"

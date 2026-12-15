@@ -1000,6 +1000,7 @@ export function CommandPalette({
                     role="option"
                     aria-selected={isSelected}
                     aria-label={opt.title}
+                    tabIndex={-1}
                     className="kb-palette-option"
                     onClick={() => { executeOption(opt); }}
                     onKeyDown={(e) => {

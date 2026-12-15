@@ -294,6 +294,11 @@ def normalize_coverage_xml(coverage_path: Path, repo_root: Path) -> None:
         safe_cov.write_text(updated, encoding="utf-8")
 
 
+def normalize_cobertura_sources(coverage_xml_path: Path, repo_root: Path) -> None:
+    """Alias for normalize_coverage_xml normalizing Cobertura XML <source> elements."""
+    normalize_coverage_xml(coverage_xml_path, repo_root)
+
+
 def normalize_lcov_report(
     lcov_path: Path,
     repo_root: Path,
