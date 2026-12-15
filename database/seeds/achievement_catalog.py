@@ -209,11 +209,11 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         ),
         tier1_description="Read 1 issue, doc, or wiki chapter to the end with visible dwell.",
         tiers=(
-            ("sniff_test", "Sniff Test", 1),
-            ("ears_perk_up", "Ears Perk Up", 50),
+            ("sniff_test", "First Read", 1),
+            ("ears_perk_up", "Keen Reader", 50),
             ("context_hound", "Context Hound", 100),
-            ("lore_master_retriever", "Lore Master Retriever", 500),
-            ("all_knowing_blue_eyes", "All-Knowing Blue Eyes", 1500),
+            ("lore_master_retriever", "Lore Keeper", 500),
+            ("all_knowing_blue_eyes", "Omniscient Scholar", 1500),
         ),
     ),
     _SeriesSpec(
@@ -226,9 +226,9 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         tier1_description="Read 1 message or long comment thread in entirety.",
         tiers=(
             ("good_listener", "Good Listener", 1),
-            ("every_bark_heard", "Every Bark Heard", 50),
+            ("every_bark_heard", "Every Signal Heard", 50),
             ("thread_detective", "Thread Detective", 100),
-            ("pack_historian", "Pack Historian", 500),
+            ("pack_historian", "Project Historian", 500),
             ("master_of_the_feed", "Master of the Feed", 1000),
         ),
     ),
@@ -246,9 +246,9 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
             "Complete 1 substantive Issue, Comment, Doc, Page, or Sticky edit (120s coalesce)."
         ),
         tiers=(
-            ("nudge_with_the_nose", "Nudge with the Nose", 1),
-            ("tidy_paws", "Tidy Paws", 25),
-            ("master_groomer", "Master Groomer", 100),
+            ("nudge_with_the_nose", "First Polish", 1),
+            ("tidy_paws", "Clean Draft", 25),
+            ("master_groomer", "Sharp Editor", 100),
             ("sculptor_of_specs", "Sculptor of Specs", 500),
             ("eternal_refiner", "Eternal Refiner", 1000),
         ),
@@ -267,10 +267,10 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
             "Author 1 human-created Issue, Comment, Doc, Sticky, Cycle, Module, or View."
         ),
         tiers=(
-            ("first_dig_in_the_yard", "First Dig in the Yard", 1),
-            ("busy_puppy", "Busy Puppy", 25),
-            ("pack_architect", "Pack Architect", 100),
-            ("bone_yard_baron", "Bone Yard Baron", 500),
+            ("first_dig_in_the_yard", "First Blueprint", 1),
+            ("busy_puppy", "Steady Builder", 25),
+            ("pack_architect", "Systems Architect", 100),
+            ("bone_yard_baron", "Platform Forger", 500),
             ("grand_builder", "Grand Builder", 1000),
         ),
     ),
@@ -288,11 +288,11 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
             "Have a delegated agent create 1 item under your personal_user MCP key or OAuth token."
         ),
         tiers=(
-            ("first_fetch_command", "First Fetch Command", 1),
-            ("puppy_wrangler", "Puppy Wrangler", 25),
-            ("pack_alpha", "Pack Alpha", 100),
-            ("swarm_whisperer", "Swarm Whisperer", 500),
-            ("autonomous_empire", "Autonomous Empire", 1000),
+            ("first_fetch_command", "First Delegation", 1),
+            ("puppy_wrangler", "Agent Coordinator", 50),
+            ("pack_alpha", "Fleet Commander", 500),
+            ("swarm_whisperer", "Swarm Whisperer", 2500),
+            ("autonomous_empire", "Autonomous Empire", 10000),
         ),
     ),
     _SeriesSpec(
@@ -310,10 +310,10 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         ),
         tiers=(
             ("good_boy_dispatch", "Good Boy Dispatch", 1),
-            ("automated_patrol", "Automated Patrol", 10),
-            ("superdog_dispatch", "Superdog Dispatch", 25),
-            ("forensic_bloodhound", "Forensic Bloodhound", 50),
-            ("zero_touch_overlord", "Zero-Touch Overlord", 100),
+            ("automated_patrol", "Automated Patrol", 50),
+            ("superdog_dispatch", "Autonomous Sentinel", 500),
+            ("forensic_bloodhound", "Forensic Auditor", 2500),
+            ("zero_touch_overlord", "Zero-Touch Overlord", 10000),
         ),
     ),
     _SeriesSpec(
@@ -330,11 +330,11 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
             "Trigger 1 sync Wasm hook, custom field script, CI/SLSA gate, or async agent gate."
         ),
         tiers=(
-            ("onto_the_agility_mat", "Onto the Agility Mat", 1),
-            ("through_the_tunnel", "Through the Tunnel", 10),
-            ("weave_pole_pro", "Weave Pole Pro", 25),
-            ("agility_champion", "Agility Champion", 50),
-            ("akc_grand_master_flow", "AKC Grand Master Flow", 100),
+            ("onto_the_agility_mat", "First Hook Fired", 1),
+            ("through_the_tunnel", "Pipeline Runner", 50),
+            ("weave_pole_pro", "Gatekeeper Pro", 500),
+            ("agility_champion", "Workflow Maestro", 2500),
+            ("akc_grand_master_flow", "Grandmaster of Flow", 10000),
         ),
     ),
     _SeriesSpec(
@@ -344,15 +344,15 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         metric_key="ai.assist.accepted",
         actor_channel="human",
         description_template=(
-            "Accept {threshold} Sparkle inline completions or Sticky-to-Doc promotions."
+            "Accept {threshold} inline AI completions or Sticky-to-Doc promotions."
         ),
-        tier1_description="Accept 1 Sparkle inline completion or Sticky-to-Doc promotion.",
+        tier1_description="Accept 1 inline AI completion or Sticky-to-Doc promotion.",
         tiers=(
-            ("caught_the_treat", "Caught the Treat", 1),
-            ("mind_reader_pup", "Mind Reader Pup", 25),
-            ("sparkle_magnet", "Sparkle Magnet", 100),
+            ("caught_the_treat", "Quick Assist", 1),
+            ("mind_reader_pup", "Thought Partner", 25),
+            ("sparkle_magnet", "Autocomplete Pro", 100),
             ("sticky_alchemist", "Sticky Alchemist", 500),
-            ("telepathic_bully", "Telepathic Bully", 1000),
+            ("telepathic_bully", "Mind-Meld Architect", 1000),
         ),
     ),
     _SeriesSpec(
@@ -364,11 +364,11 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         description_template="Ship {threshold} unique issues to Done (WORK_COMPLETED).",
         tier1_description="Ship 1 unique issue to Done (WORK_COMPLETED).",
         tiers=(
-            ("first_bone_buried", "First Bone Buried", 1),
-            ("steady_fetcher", "Steady Fetcher", 25),
+            ("first_bone_buried", "First Ship", 1),
+            ("steady_fetcher", "Steady Closer", 25),
             ("the_century_club", "The Century Club", 100),
             ("backlog_bulldozer", "Backlog Bulldozer", 500),
-            ("hall_of_fame_hound", "Hall of Fame Hound", 1000),
+            ("hall_of_fame_hound", "Hall of Fame Shipper", 1000),
         ),
     ),
     _SeriesSpec(
@@ -383,10 +383,10 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         ),
         tier1_description=("Achieve 1 GATE_APPROVED or Grade-A READY pass without gate rejection."),
         tiers=(
-            ("clean_paws", "Clean Paws", 1),
-            ("belly_up_bliss", "Belly-Up Bliss", 10),
-            ("teflon_coat", "Teflon Coat", 25),
-            ("untouchable_bully", "Untouchable Bully", 50),
+            ("clean_paws", "Clean Pass", 1),
+            ("belly_up_bliss", "Flawless Ten", 10),
+            ("teflon_coat", "Teflon Standard", 25),
+            ("untouchable_bully", "Untouchable Streak", 50),
             ("the_mythic_hundred", "The Mythic Hundred", 100),
         ),
     ),
@@ -403,11 +403,11 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
             "Create 1 typed Universal Object Graph link or SCM PR/commit/branch link."
         ),
         tiers=(
-            ("leash_clipped", "Leash Clipped", 1),
+            ("leash_clipped", "First Link Forged", 1),
             ("trail_tracker", "Trail Tracker", 25),
             ("graph_weaver", "Graph Weaver", 100),
             ("master_of_connections", "Master of Connections", 500),
-            ("cosmic_web_hound", "Cosmic Web Hound", 1000),
+            ("cosmic_web_hound", "Constellation Architect", 1000),
         ),
     ),
     _SeriesSpec(
@@ -424,10 +424,10 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
         ),
         tiers=(
             ("tail_wag", "Tail Wag", 1),
-            ("friendly_sniff", "Friendly Sniff", 25),
+            ("friendly_sniff", "Team Signal", 25),
             ("morale_officer", "Morale Officer", 100),
-            ("heart_of_the_pack", "Heart of the Pack", 500),
-            ("chief_good_vibes_bully", "Chief Good-Vibes Bully", 1000),
+            ("heart_of_the_pack", "Culture Pillar", 500),
+            ("chief_good_vibes_bully", "Chief Morale Architect", 1000),
         ),
     ),
 )
@@ -471,7 +471,7 @@ _SINGLE_ACHIEVEMENTS: tuple[AchievementSeed, ...] = (
         slug="summa_cum_doggo",
         series_slug=None,
         tier=None,
-        title="Summa Cum Doggo",
+        title="Workflow Graduate",
         description="Configure project workflow hooks and bind a Git repository.",
         category="onboarding",
         rarity="silver",
@@ -489,7 +489,7 @@ _SINGLE_ACHIEVEMENTS: tuple[AchievementSeed, ...] = (
         slug="ironclad_bone",
         series_slug=None,
         tier=None,
-        title="Ironclad Bone",
+        title="Hardware Vault",
         description="Register a hardware WebAuthn Passkey and elevate session to AAL2.",
         category="security",
         rarity="epic",
@@ -600,7 +600,7 @@ _SINGLE_ACHIEVEMENTS: tuple[AchievementSeed, ...] = (
         slug="dash_hound_dispatcher",
         series_slug=None,
         tier=None,
-        title="Dash-Hound Dispatcher",
+        title="Dash Pipeline Linker",
         description="Bind a Module to Dash CI/CD and external resource URLs (KAN-47).",
         category="quality",
         rarity="silver",
@@ -630,7 +630,7 @@ _SINGLE_ACHIEVEMENTS: tuple[AchievementSeed, ...] = (
         slug="night_vision_bully",
         series_slug=None,
         tier=None,
-        title="Night-Vision Bully",
+        title="Night Owl Mode",
         description="Switch workspace UI into Dark Mode.",
         category="ux",
         rarity="common",
@@ -645,7 +645,7 @@ _SINGLE_ACHIEVEMENTS: tuple[AchievementSeed, ...] = (
         slug="speed_paw_shortcuts",
         series_slug=None,
         tier=None,
-        title="Speed-Paw Shortcuts",
+        title="Keyboard Virtuoso",
         description="Execute 25 distinct keyboard shortcut commands.",
         category="ux",
         rarity="silver",
@@ -708,20 +708,177 @@ ACHIEVEMENT_CATALOG: Final[tuple[AchievementSeed, ...]] = (
 )
 
 
+_DELETE_PREMATURE_PROGRESSIVE_SQL = text(
+    """
+    DELETE FROM public.user_achievements ua
+    USING public.achievement_definitions ad
+    WHERE ua.achievement_id = ad.id
+      AND ad.series_slug IS NOT NULL
+      AND ad.tier IS NOT NULL
+      AND ad.is_active = TRUE
+      AND ad.metric_key <> 'quality.zero_defect_streak'
+      AND (
+          CASE
+              WHEN ad.actor_channel = 'all' THEN COALESCE(
+                  (
+                      SELECT SUM(umc.value)
+                      FROM public.user_metric_counters umc
+                      WHERE umc.workspace_id = ua.workspace_id
+                        AND umc.principal_id = ua.principal_id
+                        AND umc.metric_key = ad.metric_key
+                  ),
+                  0
+              )
+              ELSE COALESCE(
+                  (
+                      SELECT umc.value
+                      FROM public.user_metric_counters umc
+                      WHERE umc.workspace_id = ua.workspace_id
+                        AND umc.principal_id = ua.principal_id
+                        AND umc.metric_key = ad.metric_key
+                        AND umc.actor_channel = ad.actor_channel
+                  ),
+                  0
+              )
+          END
+      ) < ad.threshold_value
+    """
+)
+
+_BACKFILL_EARNED_PROGRESSIVE_SQL = text(
+    """
+    WITH counter_totals AS (
+        SELECT
+            umc.workspace_id,
+            umc.principal_id,
+            umc.metric_key,
+            umc.actor_channel,
+            umc.value AS metric_value
+        FROM public.user_metric_counters umc
+        UNION ALL
+        SELECT
+            umc.workspace_id,
+            umc.principal_id,
+            umc.metric_key,
+            'all'::text AS actor_channel,
+            SUM(umc.value) AS metric_value
+        FROM public.user_metric_counters umc
+        GROUP BY umc.workspace_id, umc.principal_id, umc.metric_key
+    ),
+    fallback_channel AS (
+        SELECT DISTINCT ON (umc.workspace_id, umc.principal_id, umc.metric_key)
+            umc.workspace_id,
+            umc.principal_id,
+            umc.metric_key,
+            umc.actor_channel
+        FROM public.user_metric_counters umc
+        ORDER BY
+            umc.workspace_id,
+            umc.principal_id,
+            umc.metric_key,
+            umc.value DESC,
+            umc.actor_channel ASC
+    )
+    INSERT INTO public.user_achievements (
+        workspace_id,
+        principal_id,
+        achievement_id,
+        trigger_channel,
+        metadata
+    )
+    SELECT
+        ct.workspace_id,
+        ct.principal_id,
+        ad.id,
+        CASE
+            WHEN ad.actor_channel IN ('human', 'agent_delegated') THEN ad.actor_channel
+            ELSE COALESCE(fc.actor_channel, 'human')
+        END,
+        '{"reconciled": true}'::jsonb
+    FROM counter_totals ct
+    JOIN public.achievement_definitions ad
+      ON ad.metric_key = ct.metric_key
+     AND ad.actor_channel = ct.actor_channel
+    LEFT JOIN fallback_channel fc
+      ON fc.workspace_id = ct.workspace_id
+     AND fc.principal_id = ct.principal_id
+     AND fc.metric_key = ct.metric_key
+    WHERE ad.series_slug IS NOT NULL
+      AND ad.tier IS NOT NULL
+      AND ad.is_active = TRUE
+      AND ad.metric_key <> 'quality.zero_defect_streak'
+      AND ct.metric_value >= ad.threshold_value
+    ON CONFLICT (workspace_id, principal_id, achievement_id) DO NOTHING
+    """
+)
+
+_STRIP_LOCKED_PINS_SQL = text(
+    """
+    UPDATE public.user_preferences up
+    SET pinned_achievement_ids = COALESCE(
+        (
+            SELECT jsonb_agg(elem.val ORDER BY elem.ord)
+            FROM jsonb_array_elements_text(up.pinned_achievement_ids)
+                WITH ORDINALITY AS elem(val, ord)
+            WHERE EXISTS (
+                SELECT 1
+                FROM public.user_achievements ua
+                WHERE ua.workspace_id = up.workspace_id
+                  AND ua.principal_id = up.principal_id
+                  AND ua.achievement_id::text = elem.val
+            )
+        ),
+        '[]'::jsonb
+    ),
+    updated_at = clock_timestamp()
+    WHERE jsonb_typeof(up.pinned_achievement_ids) = 'array'
+      AND jsonb_array_length(up.pinned_achievement_ids) > 0
+      AND EXISTS (
+          SELECT 1
+          FROM jsonb_array_elements_text(up.pinned_achievement_ids) AS elem(val)
+          WHERE NOT EXISTS (
+              SELECT 1
+              FROM public.user_achievements ua
+              WHERE ua.workspace_id = up.workspace_id
+                AND ua.principal_id = up.principal_id
+                AND ua.achievement_id::text = elem.val
+          )
+      )
+    """
+)
+
+
+async def reconcile_progressive_unlocks(session: AsyncSession) -> None:
+    """Reconcile progressive non-streak unlocks and pinned showcase IDs after threshold updates.
+
+    Deletes premature ``user_achievements`` rows where the user's current metric counter is below
+    the updated ``threshold_value``, backfills any earned lower tiers (``>= threshold_value``),
+    and strips no-longer-unlocked IDs from ``user_preferences.pinned_achievement_ids``.
+    """
+    await session.execute(_DELETE_PREMATURE_PROGRESSIVE_SQL)
+    await session.execute(_BACKFILL_EARNED_PROGRESSIVE_SQL)
+    await session.execute(_STRIP_LOCKED_PINS_SQL)
+
+
 async def seed_achievement_definitions(
     session: AsyncSession,
     *,
     catalog: tuple[AchievementSeed, ...] = ACHIEVEMENT_CATALOG,
+    reconcile_unlocks: bool = True,
 ) -> int:
     """Idempotently upsert all achievement definitions via INSERT ... ON CONFLICT (slug) DO UPDATE.
 
-    Returns the number of catalog entries processed.
+    When ``reconcile_unlocks`` is True, reconciles ``user_achievements`` and
+    ``user_preferences.pinned_achievement_ids`` for progressive non-streak series against
+    ``user_metric_counters``. Returns the number of catalog entries processed.
     """
     if not catalog:
         return 0
 
     rows = [entry.to_db_params() for entry in catalog]
     await session.execute(_UPSERT_ACHIEVEMENT_SQL, rows)
+    if reconcile_unlocks:
+        await reconcile_progressive_unlocks(session)
     return len(rows)
 
 

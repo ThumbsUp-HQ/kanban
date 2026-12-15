@@ -160,19 +160,19 @@ PROGRESSIVE_SERIES_METRICS: Final[dict[str, MetricRuleSpec]] = {
     ),
     "agent.delegated.create": MetricRuleSpec(
         metric_key="agent.delegated.create",
-        thresholds=(1, 25, 100, 500, 1000),
+        thresholds=(1, 50, 500, 2500, 10000),
         actor_channel="agent_delegated",
         is_progressive=True,
     ),
     "agent.delegated.transition_and_audit": MetricRuleSpec(
         metric_key="agent.delegated.transition_and_audit",
-        thresholds=(1, 10, 25, 50, 100),
+        thresholds=(1, 50, 500, 2500, 10000),
         actor_channel="agent_delegated",
         is_progressive=True,
     ),
     "workflow.triggered.any": MetricRuleSpec(
         metric_key="workflow.triggered.any",
-        thresholds=(1, 10, 25, 50, 100),
+        thresholds=(1, 50, 500, 2500, 10000),
         actor_channel="all",
         is_progressive=True,
     ),

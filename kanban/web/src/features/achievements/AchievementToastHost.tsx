@@ -227,7 +227,7 @@ function AchievementToastHostInner({
 
   const eyebrowText = `UNLOCKED - ${toast.highestRarity.toUpperCase()}`;
   const titleText = isCoalesced
-    ? `${String(toast.items.length)} Meatloaf Badges Unlocked! View in Trophy Yard`
+    ? `${String(toast.items.length)} Badges Unlocked! View in Trophy Yard`
     : primaryItem.title;
   const targetUrl = isCoalesced
     ? '/settings/profile?tab=achievements'

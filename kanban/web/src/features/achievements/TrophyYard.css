@@ -48,7 +48,7 @@
   overflow: visible;
 }
 
-/* Meatloaf Trainer Card Hero */
+/* Achievement Summary Hero */
 .kb-trainer-card {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -753,41 +753,6 @@
   line-height: 1.45;
 }
 
-/* 5-Pip Tier Switcher */
-.kb-tier-pips {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.kb-tier-pip {
-  flex: 1;
-  height: 28px;
-  border-radius: 6px;
-  border: 1px solid var(--border-subtle);
-  background-color: var(--bg-canvas);
-  color: var(--fg-secondary);
-  font-size: 0.75rem;
-  font-weight: 700;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
-}
-
-.kb-tier-pip--unlocked {
-  background-color: var(--bg-success-subtle, rgba(16, 185, 129, 0.14));
-  border-color: var(--ok-fg, #047857);
-  color: var(--ok-fg, #047857);
-}
-
-.kb-tier-pip--selected {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-  color: var(--fg-primary);
-}
-
 /* Native Progress Bar (Zero inline styles) */
 .kb-trophy-progress-wrap {
   display: flex;
@@ -915,7 +880,6 @@
 }
 
 @media (max-width: 767px), (pointer: coarse) {
-  .kb-tier-pip,
   .kb-filter-chip,
   .kb-toast-mode-btn,
   .kb-personal-tab {
@@ -947,7 +911,6 @@
   .kb-meatloaf-boop-btn,
   .kb-trophy-card,
   .kb-trophy-hover-tooltip,
-  .kb-tier-pip,
   .kb-filter-chip,
   .kb-personal-tab {
     transition: none;

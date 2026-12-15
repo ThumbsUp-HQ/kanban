@@ -254,7 +254,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
   if (isLoading) {
     return (
       <section className="kb-trophy-yard" data-testid="trophy-yard-loading">
-        <p className="kb-personal-settings-empty">Loading Meatloaf Trophy Yard...</p>
+        <p className="kb-personal-settings-empty">Loading Trophy Yard...</p>
       </section>
     );
   }
@@ -306,7 +306,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
         </div>
       )}
 
-      {/* Meatloaf Trainer Card Hero */}
+      {/* Achievement Summary Hero */}
       <div className="kb-trainer-card" data-testid="meatloaf-trainer-card">
         <div className="kb-trainer-hero-top">
           <div className="kb-trainer-identity">
@@ -331,13 +331,13 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
             </button>
 
             <div className="kb-trainer-meta">
-              <span className="kb-trainer-eyebrow">Meatloaf Trainer Card</span>
+              <span className="kb-trainer-eyebrow">Achievement Summary</span>
               <h2 className="kb-trainer-heading">
                 {String(summary.total_unlocked)} / {String(summary.total_available)} Badges Unlocked
               </h2>
               <p className="kb-trainer-subcopy">
                 {boopFeedback ??
-                  'Collect 5-tier Meatloaf progress cards and rare milestones across human and agent workflows.'}
+                  'Unlock progressive achievement badges and rare milestones across human and agent workflows.'}
               </p>
             </div>
           </div>
@@ -348,7 +348,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
             <span className="kb-trainer-stat-value" data-testid="trainer-treat-score">
               {summary.treat_score.toLocaleString()}
             </span>
-            <span className="kb-trainer-stat-label">Treat Score</span>
+            <span className="kb-trainer-stat-label">Achievement Score</span>
           </div>
           <div className="kb-trainer-stat-pill">
             <span className="kb-trainer-stat-value" data-testid="trainer-human-actions">
@@ -526,7 +526,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
               />
               <h3 className="kb-trophy-empty-title">No unlocked badges match these filters</h3>
               <p className="kb-trophy-empty-copy">
-                Try another category or reset your filters to view your unlocked Meatloaf trophies.
+                Try another category or reset your filters to view your unlocked badges.
               </p>
               <button
                 type="button"
@@ -544,7 +544,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
               {filteredSeries.length > 0 && (
                 <div className="kb-trophy-section" data-testid="series-progress-section">
                   <div className="kb-trophy-section-header">
-                    <h3 className="kb-trophy-section-title">Living 5-Tier Series</h3>
+                    <h3 className="kb-trophy-section-title">Progressive Series</h3>
                     <span className="kb-trophy-section-count">
                       {String(filteredSeries.length)} series
                     </span>
@@ -605,9 +605,9 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
             className="kb-trophy-empty-avatar"
             draggable={false}
           />
-          <h3 className="kb-trophy-empty-title">No Meatloaf badges unlocked yet</h3>
+          <h3 className="kb-trophy-empty-title">No badges unlocked yet</h3>
           <p className="kb-trophy-empty-copy">
-            Earned Meatloaf badges appear here automatically as you use 👍kanban: move cards, ship
+            Earned badges appear here automatically as you use 👍kanban: move cards, ship
             issues, pass quality gates, or boop Meatloaf above to unlock your first badge.
           </p>
         </div>

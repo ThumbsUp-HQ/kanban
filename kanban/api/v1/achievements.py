@@ -40,9 +40,8 @@ RARITY_TREAT_POINTS: Final[dict[str, int]] = {
 }
 
 MASKED_MYSTERY_TITLE: Final[str] = "???"
-MASKED_MYSTERY_DESCRIPTION: Final[str] = (
-    "Secret Meatloaf Milestone - keep exploring Kanban to unlock!"
-)
+MASKED_MYSTERY_DESCRIPTION: Final[str] = "Secret Milestone - keep exploring Kanban to unlock!"
+MASKED_LOCKED_TIER_DESCRIPTION: Final[str] = "Locked tier - keep progressing to reveal and unlock!"
 
 
 class AchievementTierProgress(BaseModel):
@@ -253,8 +252,12 @@ def _build_series_item(
                 achievement_id=tier_id,
                 slug=str(tier_row["slug"]),
                 tier=tier_num,
-                title=str(tier_row["title"]),
-                description=str(tier_row["description"]),
+                title=MASKED_MYSTERY_TITLE if not is_unlocked else str(tier_row["title"]),
+                description=(
+                    MASKED_LOCKED_TIER_DESCRIPTION
+                    if not is_unlocked
+                    else str(tier_row["description"])
+                ),
                 rarity=_normalize_rarity(tier_row.get("rarity")),
                 threshold_value=threshold_val,
                 unlocked=is_unlocked,

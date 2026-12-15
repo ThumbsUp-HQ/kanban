@@ -262,7 +262,7 @@ describe('AchievementToastHost and telemetryTypes', () => {
         achievement_id: 'ach-b2',
         slug: 'all-knowing-blue-eyes',
         rarity: 'legendary',
-        title: 'All-Knowing Blue Eyes',
+        title: 'Omniscient Scholar',
       });
     });
 
@@ -270,7 +270,7 @@ describe('AchievementToastHost and telemetryTypes', () => {
     expect(card.getAttribute('data-coalesced')).toBe('true');
     expect(card.className).toContain('kb-achievement-toast--legendary');
     expect(screen.getByTestId('achievement-toast-title').textContent).toBe(
-      '2 Meatloaf Badges Unlocked! View in Trophy Yard',
+      '2 Badges Unlocked! View in Trophy Yard',
     );
 
     // Click coalesced card -> navigates to Trophy Yard
