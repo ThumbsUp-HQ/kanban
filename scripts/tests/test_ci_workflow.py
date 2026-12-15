@@ -98,7 +98,7 @@ IGNORED_WALK_DIRS = {".venv", "node_modules", ".git", ".kb-pgsock", "__pycache__
 
 USES_PATTERN = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 JOB_NAME_PATTERN = re.compile(r"^[a-z0-9-]+$")
-ALLOWED_SECRETS = {"DASH_TOKEN", "DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"}
+ALLOWED_SECRETS = {"DASH_TOKEN", "DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN", "SONAR_TOKEN"}
 DOCKERHUB_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"}
 
 
@@ -285,6 +285,7 @@ def test_forgejo_secrets_are_scoped_to_their_jobs(forgejo_jobs: dict[str, dict[s
         job_text = yaml.safe_dump(job)
         for secret in DOCKERHUB_SECRETS:
             assert (secret in job_text) == (name == "docker-push"), (name, secret)
+        assert ("SONAR_TOKEN" in job_text) == (name == "coverage-gate"), name
         for step in job["steps"]:
             assert "secrets." not in str(step.get("run", "")), (name, step["name"])
 
@@ -294,15 +295,24 @@ def test_forgejo_coverage_gate_and_docker_push_fanin(
 ) -> None:
     """Positive: coverage-gate and docker-push fan in properly and enforce >=95% coverage."""
     cov_job = forgejo_jobs["coverage-gate"]
-    assert cov_job["needs"] == FORGEJO_COV_SHARDS
+    assert cov_job["needs"] == [*FORGEJO_COV_SHARDS, "web-unit"]
     cov_run = _run_text(cov_job)
     assert "coverage combine" in cov_run
     assert "coverage report --fail-under=95" in cov_run
+    assert 'coverage xml -o "/ci-cov/${GITHUB_SHA}/coverage.xml"' in cov_run
+    assert "scripts/ci/run_sonar_scan.py" in cov_run
     assert 'rm -rf "/ci-cov/${GITHUB_SHA}"' in cov_run
+    sonar_step = next(
+        s
+        for s in cov_job["steps"]
+        if s.get("name") == "Publish coverage and code certification to SonarQube Cloud"
+    )
+    assert sonar_step["env"] == {"SONAR_TOKEN": "${{ secrets.SONAR_TOKEN }}"}
     cleanup_step = next(
         s for s in cov_job["steps"] if s.get("name") == "Cleanup shared coverage directory"
     )
     assert cleanup_step["if"] == "always()"
+    assert cov_job["steps"][-1]["name"] == "Upload logs to Dash"
 
     push_job = forgejo_jobs["docker-push"]
     assert push_job["needs"] == [*FORGEJO_T0_JOB_IDS, "coverage-gate"]
@@ -353,6 +363,7 @@ def test_forgejo_shard_worker_bounds_and_db_isolation(
     web_unit_run = _run_text(forgejo_jobs["web-unit"])
     assert "--maxWorkers=4" in web_unit_run
     assert "--coverage" in web_unit_run
+    assert 'cp kanban/web/coverage/lcov.info "/ci-cov/${GITHUB_SHA}/lcov.info"' in web_unit_run
 
     for cov_shard in FORGEJO_COV_SHARDS:
         run = _run_text(forgejo_jobs[cov_shard])
@@ -910,5 +921,9 @@ def test_ci_doc_has_required_sections() -> None:
         "https://dash.hackedyour.info/llms.txt",
         "GitHub Actions",
         "TOOLS.md",
+        "sonar-project.properties",
+        "coverage.xml",
+        "lcov.info",
+        "SONAR_TOKEN",
     ):
         assert token in text, token

@@ -1,0 +1,1194 @@
+diff --git a/.forgejo/workflows/ci.yml b/.forgejo/workflows/ci.yml
+index a32dfcae..62c9127f 100644
+--- a/.forgejo/workflows/ci.yml
++++ b/.forgejo/workflows/ci.yml
+@@ -163,7 +163,9 @@ jobs:
+           scripts/ci/run_and_log.sh web-unit -- \
+             scripts/ci/with_ci_base.sh '
+               pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
+-              pnpm --dir kanban/web test:unit --coverage --maxWorkers=4
++              pnpm --dir kanban/web test:unit --coverage --maxWorkers=4 &&
++              mkdir -p "/ci-cov/${GITHUB_SHA}" &&
++              cp kanban/web/coverage/lcov.info "/ci-cov/${GITHUB_SHA}/lcov.info"
+             '
+ 
+       - name: Upload logs to Dash
+@@ -450,7 +452,7 @@ jobs:
+         run: scripts/ci/upload_dash_log.sh docker-build
+ 
+   coverage-gate:
+-    needs: [py-unit-fast, py-db-tests, py-kanban-api, py-kanban-core]
++    needs: [py-unit-fast, py-db-tests, py-kanban-api, py-kanban-core, web-unit]
+     if: github.event_name == 'push'
+     runs-on: [inferrence1]
+     timeout-minutes: 20
+@@ -470,22 +472,38 @@ jobs:
+               for shard in py-unit-fast py-db-tests py-kanban-api py-kanban-core; do
+                 test -s "/ci-cov/${GITHUB_SHA}/.coverage.${shard}" || { echo "Missing coverage shard: ${shard}" >&2; exit 1; }
+               done &&
++              test -s "/ci-cov/${GITHUB_SHA}/lcov.info" || { echo "Missing web lcov.info" >&2; exit 1; } &&
+               rm -f .coverage &&
+               uv run --no-sync coverage combine --keep \
+                 "/ci-cov/${GITHUB_SHA}/.coverage.py-unit-fast" \
+                 "/ci-cov/${GITHUB_SHA}/.coverage.py-db-tests" \
+                 "/ci-cov/${GITHUB_SHA}/.coverage.py-kanban-api" \
+                 "/ci-cov/${GITHUB_SHA}/.coverage.py-kanban-core" &&
+-              uv run --no-sync coverage report --fail-under=95
++              uv run --no-sync coverage report --fail-under=95 &&
++              uv run --no-sync coverage xml -o "/ci-cov/${GITHUB_SHA}/coverage.xml" &&
++              cp "/ci-cov/${GITHUB_SHA}/coverage.xml" coverage.xml &&
++              mkdir -p kanban/web/coverage &&
++              cp "/ci-cov/${GITHUB_SHA}/lcov.info" kanban/web/coverage/lcov.info
+             '
+ 
++      - name: Publish coverage and code certification to SonarQube Cloud
++        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
++        shell: bash
++        env:
++          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
++        run: |
++          scripts/ci/run_and_log.sh sonar-scan -- \
++            python3 scripts/ci/run_sonar_scan.py \
++              --coverage-xml coverage.xml \
++              --lcov-info kanban/web/coverage/lcov.info
++
+       - name: Cleanup shared coverage directory
+         if: always()
+         shell: bash
+         run: |
+           # shellcheck disable=SC2016
+           scripts/ci/run_and_log.sh coverage-cleanup -- \
+-            scripts/ci/with_ci_base.sh 'rm -rf "/ci-cov/${GITHUB_SHA}"'
++            scripts/ci/with_ci_base.sh 'rm -rf "/ci-cov/${GITHUB_SHA}" coverage.xml kanban/web/coverage'
+ 
+       - name: Upload logs to Dash
+         if: always()
+diff --git a/docs/CI.md b/docs/CI.md
+index c51e363e..0f1e5465 100644
+--- a/docs/CI.md
++++ b/docs/CI.md
+@@ -20,21 +20,26 @@ All 11 verification/build jobs start concurrently at `t = 0` (`no needs:` depend
+ | `license-gate` | `t = 0` | `uv sync --locked --no-build-isolation && pnpm install ... && make license` |
+ | `py-unit-fast` | `t = 0` | `KB_TEST_SKIP_PG_CHECK=1`; non-DB unit/CI/contract/docs shard (`-n 2 --dist=loadscope`) writing `/ci-cov/${GITHUB_SHA}/.coverage.py-unit-fast` |
+ | `web-check-build` | `t = 0` | `pnpm --dir kanban/web typecheck && lint && check:api && build` |
+-| `web-unit` | `t = 0` | `pnpm --dir kanban/web test:unit --coverage --maxWorkers=4` |
++| `web-unit` | `t = 0` | `pnpm --dir kanban/web test:unit --coverage --maxWorkers=4`; exports `kanban/web/coverage/lcov.info` to `/ci-cov/${GITHUB_SHA}/lcov.info` |
+ | `py-db-tests` | `t = 0` | `make testdb-up`; `database/tests` (excluding migrations) with `-n 2 --dist=loadscope` writing `.coverage.py-db-tests`; `make testdb-down` (`if: always()`) |
+ | `py-kanban-api` | `t = 0` | `make testdb-up`; `kanban/tests/api`, `kanban/tests/mcp`, and DB `mcp/tests` with `-n 2 --dist=loadscope` writing `.coverage.py-kanban-api`; `make testdb-down` (`if: always()`) |
+ | `py-kanban-core` | `t = 0` | `make testdb-up`; remaining `kanban/tests`, `agent/tests`, and `tests/{agent,mcp,workflows}` with `-n 2 --dist=loadscope` writing `.coverage.py-kanban-core`; `make testdb-down` (`if: always()`) |
+ | `stride-security-gate` | `t = 0` | `make testdb-up`; `tests/security` + migration lifecycle tests (`-n 2 --dist=loadscope`); `make testdb-down` (`if: always()`) |
+ | `perf-budgets` | `t = 0` | `make testdb-up`; `tests/perf` SLA suite + `scripts/perf_budget_gate.py --evaluate-only`; `make testdb-down` (`if: always()`) |
+ | `docker-build` | `t = 0` | Warm `kanban-ci-base`, build `kanban:runtime-slim-${{ github.sha }}` and `kanban:standalone-${{ github.sha }}` |
+-| `coverage-gate` | Fan-in 1 | `needs: [py-unit-fast, py-db-tests, py-kanban-api, py-kanban-core]`; validates all 4 shards, runs `coverage combine --keep` + `coverage report --fail-under=95`, and cleans `/ci-cov/${GITHUB_SHA}` (`if: always()`) |
++| `coverage-gate` | Fan-in 1 | `needs: [py-unit-fast, py-db-tests, py-kanban-api, py-kanban-core, web-unit]`; validates all 4 Python shards + `lcov.info`, runs `coverage combine --keep` + `coverage report --fail-under=95` + `coverage xml -o /ci-cov/${GITHUB_SHA}/coverage.xml`, publishes to SonarQube Cloud via `scripts/ci/run_sonar_scan.py` on `main`/`v*`, and cleans `/ci-cov/${GITHUB_SHA}` (`if: always()`) |
+ | `docker-push` | Fan-in 2 | `needs` all 11 verification/build jobs + `coverage-gate`; runs only for `push` to `refs/heads/main`; pushes `<DOCKERHUB_USERNAME>/thumbs-up-kanban:latest` and runs `sync_dockerhub_readme.py` |
+ 
+ ### Shared Docker Volumes (`with_ci_base.sh` and `upload_dash_log.sh`)
+ 
+-- **`kanban-ci-cov:/ci-cov`**: Mounted by `scripts/ci/with_ci_base.sh` so the 4 Python coverage shards write `/ci-cov/${GITHUB_SHA}/.coverage.${CI_JOB_NAME}` and `coverage-gate` combines and cleans them up.
++- **`kanban-ci-cov:/ci-cov`**: Mounted by `scripts/ci/with_ci_base.sh` so the 4 Python coverage shards write `/ci-cov/${GITHUB_SHA}/.coverage.${CI_JOB_NAME}`, `web-unit` exports `/ci-cov/${GITHUB_SHA}/lcov.info`, and `coverage-gate` combines Python shards, exports `coverage.xml`, runs SonarQube Cloud certification, and cleans them up.
+ - **`kanban-ci-locks:/locks`**: Used with `flock` to serialize cold `kanban-ci-base` Docker image builds in `scripts/ci/with_ci_base.sh` and read-append-POST log updates in `scripts/ci/upload_dash_log.sh`.
+ 
++### SonarQube Cloud Certification (`KAN-834`)
++
++- **Configuration (`sonar-project.properties`):** Targets `ThumbsUp-HQ_kanban` under `thumbsup-hq` on `https://sonarcloud.io` with unified Python Cobertura (`coverage.xml`) and frontend LCOV (`kanban/web/coverage/lcov.info`) coverage reports.
++- **Hardened Scanner (`scripts/ci/run_sonar_scan.py`):** Runs a SHA256-pinned `sonarsource/sonar-scanner-cli@sha256:...` container on `push` to `refs/heads/main` or `refs/tags/v*` in `coverage-gate`. Reads `SONAR_TOKEN` strictly via `-e SONAR_TOKEN` environment inheritance (never CLI `argv`), redacts all captured logs, and skips cleanly with exit `0` when `SONAR_TOKEN` is unset.
++
+ ## Pre-Push Local Gate
+ 
+ Developers and agents can execute the full parallel suite locally before pushing via `make check-parallel` (`scripts/ci/local_parallel_gate.py`):
+@@ -80,8 +85,10 @@ A red `main` is an emergency: halt all other work and fix it before anything els
+ ## Local validation
+ 
+ ```bash
+-uv run pytest scripts/tests/test_ci_workflow.py scripts/tests/test_run_and_log.py \
+-  scripts/tests/test_upload_dash_log.py kanban/tests/ci/test_github_workflows.py -q
++uv run pytest scripts/tests/test_ci_workflow.py scripts/tests/test_sonar_scan.py \
++  scripts/tests/test_run_and_log.py scripts/tests/test_upload_dash_log.py \
++  kanban/tests/ci/test_github_workflows.py -q
++uv run python -m scripts.ci.run_sonar_scan --validate-config
+ docker run --rm -v "$PWD:/repo" -w /repo \
+   rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 \
+   -config-file .github/actionlint.yaml -no-color .forgejo/workflows/ci.yml
+diff --git a/kanban/web/vitest.config.ts b/kanban/web/vitest.config.ts
+index e728fcd2..f5101894 100644
+--- a/kanban/web/vitest.config.ts
++++ b/kanban/web/vitest.config.ts
+@@ -16,6 +16,7 @@ export default defineConfig({
+     ],
+     coverage: {
+       provider: 'v8',
++      reporter: ['text', 'lcov'],
+       include: process.env.COVERAGE_INCLUDE
+         ? process.env.COVERAGE_INCLUDE.split(',')
+         : ['src/**/*.{ts,tsx}', 'build/**/*.ts', 'e2e/support/**/*.ts'],
+diff --git a/scripts/ci/run_sonar_scan.py b/scripts/ci/run_sonar_scan.py
+new file mode 100644
+index 00000000..69c8400c
+--- /dev/null
++++ b/scripts/ci/run_sonar_scan.py
+@@ -0,0 +1,471 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Hardened zero-secret-leak SonarQube Cloud scanner runner and config validator (KAN-834)."""
++
++from __future__ import annotations
++
++import argparse
++import os
++import re
++import shutil
++import socket
++import subprocess
++import sys
++from dataclasses import dataclass
++from pathlib import Path
++from typing import TYPE_CHECKING, Final, Protocol
++
++if TYPE_CHECKING:
++    from collections.abc import Iterable, Mapping, Sequence
++
++SONAR_SCANNER_IMAGE: Final[str] = (
++    "sonarsource/sonar-scanner-cli@sha256:"
++    "46341f2c2dc560381414e90347885f5cddc716db080adcbafc1cac13e1473094"
++)
++SONAR_HOST_URL: Final[str] = "https://sonarcloud.io"
++DEFAULT_CONFIG_PATH: Final[Path] = Path("sonar-project.properties")
++DEFAULT_COVERAGE_XML: Final[str] = "coverage.xml"
++DEFAULT_LCOV_INFO: Final[str] = "kanban/web/coverage/lcov.info"
++DEFAULT_TIMEOUT_SECONDS: Final[int] = 600
++MAX_TIMEOUT_SECONDS: Final[int] = 600
++SKIP_MISSING_TOKEN_NOTICE: Final[str] = (
++    "Notice: SONAR_TOKEN missing; skipping SonarQube Cloud upload"  # noqa: S105
++)
++REQUIRED_PROPERTIES: Final[tuple[str, ...]] = (
++    "sonar.projectKey",
++    "sonar.organization",
++    "sonar.projectName",
++    "sonar.sourceEncoding",
++    "sonar.sources",
++    "sonar.tests",
++    "sonar.test.inclusions",
++    "sonar.coverage.exclusions",
++    "sonar.python.coverage.reportPaths",
++    "sonar.javascript.lcov.reportPaths",
++)
++
++_IMAGE_DIGEST_RE: Final[re.Pattern[str]] = re.compile(
++    r"^sonarsource/sonar-scanner-cli@sha256:[0-9a-f]{64}$"
++)
++_BEARER_RE: Final[re.Pattern[str]] = re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
++_SAFE_REL_PATH_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_./-]+$")
++_SAFE_SHA_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-fA-F]{7,64}$")
++
++
++class SonarConfigError(ValueError):
++    """Raised when sonar-project.properties or scanner inputs fail validation."""
++
++
++@dataclass(frozen=True, slots=True)
++class SonarDockerOptions:
++    """Parameters controlling hardened docker invocation for sonar-scanner-cli."""
++
++    coverage_xml: str = DEFAULT_COVERAGE_XML
++    lcov_info: str = DEFAULT_LCOV_INFO
++    commit_sha: str = ""
++    scanner_image: str = SONAR_SCANNER_IMAGE
++    use_volumes_from: bool | None = None
++    docker_bin: str | None = None
++
++
++class CommandRunner(Protocol):
++    """Protocol for subprocess execution (injectable for deterministic unit tests)."""
++
++    def __call__(
++        self,
++        cmd: Sequence[str],
++        *,
++        cwd: Path,
++        env: Mapping[str, str],
++        timeout: int,
++    ) -> subprocess.CompletedProcess[str]:
++        """Execute a command with bounded timeout and return its completed process."""
++
++
++def _default_runner(
++    cmd: Sequence[str],
++    *,
++    cwd: Path,
++    env: Mapping[str, str],
++    timeout: int,
++) -> subprocess.CompletedProcess[str]:
++    return subprocess.run(  # noqa: S603  # Fixed argv built strictly from validated inputs
++        list(cmd),
++        cwd=cwd,
++        env=dict(env),
++        timeout=timeout,
++        capture_output=True,
++        text=True,
++        check=False,
++    )
++
++
++def scrub_secrets(text: str, secrets: Iterable[str]) -> str:
++    """Redact Bearer credentials and explicit secret values from captured output."""
++    cleaned = _BEARER_RE.sub(r"\1[REDACTED]", text)
++    for secret in secrets:
++        if secret:
++            cleaned = cleaned.replace(secret, "[REDACTED]")
++    return cleaned
++
++
++def parse_sonar_properties(config_path: Path) -> dict[str, str]:
++    """Parse a SonarQube key=value properties file."""
++    if not config_path.is_file():
++        msg = f"Sonar config file not found: {config_path}"
++        raise SonarConfigError(msg)
++
++    properties: dict[str, str] = {}
++    for line_no, raw_line in enumerate(
++        config_path.read_text(encoding="utf-8").splitlines(),
++        start=1,
++    ):
++        stripped = raw_line.strip()
++        if not stripped or stripped.startswith("#"):
++            continue
++        if "=" not in stripped:
++            msg = f"Malformed property on line {line_no} of {config_path}"
++            raise SonarConfigError(msg)
++        key, value = stripped.split("=", 1)
++        key_clean = key.strip()
++        if not key_clean:
++            msg = f"Empty property key on line {line_no} of {config_path}"
++            raise SonarConfigError(msg)
++        properties[key_clean] = value.strip()
++    return properties
++
++
++def _validate_declared_dirs(repo_root: Path, raw_dirs: str, prop_name: str) -> list[str]:
++    resolved_root = repo_root.resolve()
++    entries = [part.strip() for part in raw_dirs.split(",") if part.strip()]
++    if not entries:
++        msg = f"{prop_name} must declare at least one directory."
++        raise SonarConfigError(msg)
++    for rel_dir in entries:
++        candidate = (repo_root / rel_dir).resolve()
++        if not candidate.is_relative_to(resolved_root):
++            msg = f"{prop_name} path escapes repository root: {rel_dir}"
++            raise SonarConfigError(msg)
++        if not candidate.is_dir():
++            msg = f"{prop_name} directory does not exist: {rel_dir}"
++            raise SonarConfigError(msg)
++    return entries
++
++
++def validate_sonar_config(
++    repo_root: Path,
++    config_path: Path | None = None,
++) -> dict[str, str]:
++    """Validate sonar-project.properties required keys, source roots, and coverage paths."""
++    resolved_config = config_path if config_path is not None else repo_root / DEFAULT_CONFIG_PATH
++    properties = parse_sonar_properties(resolved_config)
++
++    missing = [key for key in REQUIRED_PROPERTIES if not properties.get(key, "").strip()]
++    if missing:
++        msg = f"Missing required Sonar properties: {', '.join(missing)}"
++        raise SonarConfigError(msg)
++
++    if properties["sonar.python.coverage.reportPaths"] != DEFAULT_COVERAGE_XML:
++        msg = (
++            "sonar.python.coverage.reportPaths must be "
++            f"'{DEFAULT_COVERAGE_XML}', got '{properties['sonar.python.coverage.reportPaths']}'"
++        )
++        raise SonarConfigError(msg)
++
++    if properties["sonar.javascript.lcov.reportPaths"] != DEFAULT_LCOV_INFO:
++        msg = (
++            "sonar.javascript.lcov.reportPaths must be "
++            f"'{DEFAULT_LCOV_INFO}', got '{properties['sonar.javascript.lcov.reportPaths']}'"
++        )
++        raise SonarConfigError(msg)
++
++    _validate_declared_dirs(repo_root, properties["sonar.sources"], "sonar.sources")
++    _validate_declared_dirs(repo_root, properties["sonar.tests"], "sonar.tests")
++    return properties
++
++
++def is_trusted_sonar_event(event_name: str, ref_name: str) -> bool:
++    """Allow SonarQube Cloud uploads strictly on push events for main or v* release tags."""
++    return event_name == "push" and (
++        ref_name == "refs/heads/main" or ref_name.startswith("refs/tags/v")
++    )
++
++
++def _validate_safe_rel_path(rel_path: str, flag_name: str) -> str:
++    cleaned = rel_path.strip()
++    if (
++        not cleaned
++        or cleaned.startswith(("/", "-"))
++        or ".." in Path(cleaned).parts
++        or not _SAFE_REL_PATH_RE.fullmatch(cleaned)
++    ):
++        msg = f"Invalid {flag_name} relative path: {rel_path}"
++        raise SonarConfigError(msg)
++    return cleaned
++
++
++def build_docker_command(
++    repo_root: Path,
++    options: SonarDockerOptions | None = None,
++) -> list[str]:
++    """Build a hardened docker run argv passing SONAR_TOKEN solely via -e SONAR_TOKEN."""
++    opts = options if options is not None else SonarDockerOptions()
++    if not _IMAGE_DIGEST_RE.fullmatch(opts.scanner_image):
++        msg = f"Scanner image must be SHA256-pinned: {opts.scanner_image}"
++        raise SonarConfigError(msg)
++
++    safe_cov_xml = _validate_safe_rel_path(opts.coverage_xml, "--coverage-xml")
++    safe_lcov = _validate_safe_rel_path(opts.lcov_info, "--lcov-info")
++    resolved_docker = opts.docker_bin or shutil.which("docker") or "docker"
++    resolved_root = str(repo_root.resolve())
++
++    use_volumes_from = (
++        opts.use_volumes_from
++        if opts.use_volumes_from is not None
++        else Path("/.dockerenv").is_file() and os.environ.get("CI") == "true"
++    )
++
++    cmd: list[str] = [
++        resolved_docker,
++        "run",
++        "--rm",
++        "--security-opt=no-new-privileges:true",
++        "-e",
++        "SONAR_TOKEN",
++    ]
++    if use_volumes_from:
++        cmd.extend(["--volumes-from", socket.gethostname(), "-w", resolved_root])
++    else:
++        cmd.extend(["-v", f"{resolved_root}:/usr/src", "-w", "/usr/src"])
++
++    cmd.extend(
++        [
++            opts.scanner_image,
++            f"-Dsonar.host.url={SONAR_HOST_URL}",
++            f"-Dsonar.python.coverage.reportPaths={safe_cov_xml}",
++            f"-Dsonar.javascript.lcov.reportPaths={safe_lcov}",
++        ]
++    )
++
++    sha_clean = opts.commit_sha.strip()
++    if sha_clean and _SAFE_SHA_RE.fullmatch(sha_clean):
++        cmd.append(f"-Dsonar.scm.revision={sha_clean}")
++
++    return cmd
++
++
++def _emit_scrubbed_streams(
++    stdout_text: str,
++    stderr_text: str,
++    secrets: tuple[str, ...],
++) -> None:
++    if stdout_text:
++        cleaned_out = scrub_secrets(stdout_text, secrets)
++        sys.stdout.write(cleaned_out)
++        if not cleaned_out.endswith("\n"):
++            sys.stdout.write("\n")
++    if stderr_text:
++        cleaned_err = scrub_secrets(stderr_text, secrets)
++        sys.stderr.write(cleaned_err)
++        if not cleaned_err.endswith("\n"):
++            sys.stderr.write("\n")
++
++
++def _coerce_output_text(raw: str | bytes | None) -> str:
++    if raw is None:
++        return ""
++    if isinstance(raw, bytes):
++        return raw.decode("utf-8", errors="replace")
++    return raw
++
++
++def _build_parser() -> argparse.ArgumentParser:
++    parser = argparse.ArgumentParser(
++        description=(
++            "Validate sonar-project.properties and run SHA256-pinned SonarQube Cloud scanner."
++        )
++    )
++    parser.add_argument(
++        "--repo-root",
++        type=Path,
++        default=Path(__file__).resolve().parents[2],
++        help="Repository root directory.",
++    )
++    parser.add_argument(
++        "--config",
++        type=Path,
++        default=None,
++        help="Optional override path to sonar-project.properties.",
++    )
++    parser.add_argument(
++        "--validate-config",
++        action="store_true",
++        help="Validate sonar-project.properties locally and exit without running scanner.",
++    )
++    parser.add_argument(
++        "--coverage-xml",
++        default=DEFAULT_COVERAGE_XML,
++        help=f"Relative path to Python Cobertura XML report (default: {DEFAULT_COVERAGE_XML}).",
++    )
++    parser.add_argument(
++        "--lcov-info",
++        default=DEFAULT_LCOV_INFO,
++        help=f"Relative path to frontend LCOV report (default: {DEFAULT_LCOV_INFO}).",
++    )
++    parser.add_argument(
++        "--timeout",
++        type=int,
++        default=DEFAULT_TIMEOUT_SECONDS,
++        help=f"Bounded scanner timeout in seconds (1..{MAX_TIMEOUT_SECONDS}).",
++    )
++    return parser
++
++
++def _prepare_scan_command(
++    args: argparse.Namespace,
++    *,
++    repo_root: Path,
++    env: Mapping[str, str],
++    use_volumes_from: bool | None,
++) -> tuple[int | None, list[str], str]:
++    """Validate token, event/ref gate, timeout, and coverage artifacts before docker run."""
++    sonar_token = env.get("SONAR_TOKEN", "").strip()
++    if not sonar_token:
++        sys.stdout.write(f"{SKIP_MISSING_TOKEN_NOTICE}\n")
++        return (0, [], "")
++
++    if any(ord(ch) < 32 or ch == '"' for ch in sonar_token):  # noqa: PLR2004
++        sys.stderr.write("Error: rejected malformed SONAR_TOKEN.\n")
++        return (2, [], "")
++
++    event_name = env.get("GITHUB_EVENT_NAME", "").strip()
++    ref_name = env.get("GITHUB_REF", "").strip()
++    if not is_trusted_sonar_event(event_name, ref_name):
++        sys.stdout.write(
++            "Notice: skipping SonarQube Cloud upload for non-release event/ref "
++            f"(event={event_name or '<unset>'}, ref={ref_name or '<unset>'}).\n"
++        )
++        return (0, [], "")
++
++    if args.timeout < 1 or args.timeout > MAX_TIMEOUT_SECONDS:
++        sys.stderr.write(f"Error: --timeout must be between 1 and {MAX_TIMEOUT_SECONDS} seconds.\n")
++        return (2, [], "")
++
++    cmd = build_docker_command(
++        repo_root,
++        SonarDockerOptions(
++            coverage_xml=args.coverage_xml,
++            lcov_info=args.lcov_info,
++            commit_sha=env.get("GITHUB_SHA", ""),
++            use_volumes_from=use_volumes_from,
++        ),
++    )
++
++    for label, rel_path in (
++        ("Python coverage XML", args.coverage_xml),
++        ("frontend LCOV report", args.lcov_info),
++    ):
++        report_file = repo_root / rel_path
++        if not report_file.is_file() or report_file.stat().st_size == 0:
++            sys.stderr.write(f"Error: missing or empty {label}: {rel_path}\n")
++            return (2, [], "")
++
++    return (None, cmd, sonar_token)
++
++
++def _run_docker_process(
++    cmd: Sequence[str],
++    *,
++    repo_root: Path,
++    child_env: Mapping[str, str],
++    timeout: int,
++    runner: CommandRunner,
++) -> int:
++    sonar_token = child_env.get("SONAR_TOKEN", "")
++    try:
++        proc = runner(cmd, cwd=repo_root, env=child_env, timeout=timeout)
++    except subprocess.TimeoutExpired as exc:
++        _emit_scrubbed_streams(
++            _coerce_output_text(exc.stdout),
++            _coerce_output_text(exc.stderr),
++            (sonar_token,),
++        )
++        sys.stderr.write(f"Error: SonarQube scanner timed out after {timeout}s.\n")
++        return 1
++    except OSError as exc:
++        scrubbed_exc = scrub_secrets(str(exc), (sonar_token,))
++        sys.stderr.write(f"Error: failed to invoke SonarQube scanner: {scrubbed_exc}\n")
++        return 1
++
++    _emit_scrubbed_streams(proc.stdout, proc.stderr, (sonar_token,))
++    return 0 if proc.returncode == 0 else proc.returncode
++
++
++def _execute_sonar_scan(
++    args: argparse.Namespace,
++    *,
++    env: Mapping[str, str],
++    runner: CommandRunner,
++    use_volumes_from: bool | None = None,
++) -> int:
++    repo_root: Path = args.repo_root.resolve()
++    try:
++        props = validate_sonar_config(repo_root, config_path=args.config)
++    except SonarConfigError as exc:
++        sys.stderr.write(f"Error: {exc}\n")
++        return 2
++
++    if args.validate_config:
++        sys.stdout.write(
++            f"Validated sonar-project.properties for {props['sonar.projectKey']} "
++            f"(sources={props['sonar.sources']}, "
++            f"py={props['sonar.python.coverage.reportPaths']}, "
++            f"js={props['sonar.javascript.lcov.reportPaths']}).\n"
++        )
++        return 0
++
++    try:
++        early_exit, cmd, sonar_token = _prepare_scan_command(
++            args,
++            repo_root=repo_root,
++            env=env,
++            use_volumes_from=use_volumes_from,
++        )
++    except SonarConfigError as exc:
++        sys.stderr.write(f"Error: {exc}\n")
++        return 2
++
++    if early_exit is not None:
++        return early_exit
++
++    child_env = dict(env)
++    child_env["SONAR_TOKEN"] = sonar_token
++    return _run_docker_process(
++        cmd,
++        repo_root=repo_root,
++        child_env=child_env,
++        timeout=args.timeout,
++        runner=runner,
++    )
++
++
++def main(
++    argv: Sequence[str] | None = None,
++    *,
++    env: Mapping[str, str] | None = None,
++    runner: CommandRunner = _default_runner,
++    use_volumes_from: bool | None = None,
++) -> int:
++    """CLI entrypoint for SonarQube Cloud configuration check and container scan."""
++    args = _build_parser().parse_args(list(argv) if argv is not None else None)
++    effective_env = os.environ if env is None else env
++    return _execute_sonar_scan(
++        args,
++        env=effective_env,
++        runner=runner,
++        use_volumes_from=use_volumes_from,
++    )
++
++
++if __name__ == "__main__":  # pragma: no cover
++    raise SystemExit(main())
+diff --git a/scripts/tests/test_ci_workflow.py b/scripts/tests/test_ci_workflow.py
+index 3c4990de..9c508659 100644
+--- a/scripts/tests/test_ci_workflow.py
++++ b/scripts/tests/test_ci_workflow.py
+@@ -98,7 +98,7 @@ IGNORED_WALK_DIRS = {".venv", "node_modules", ".git", ".kb-pgsock", "__pycache__
+ 
+ USES_PATTERN = re.compile(r"^[^@]+@[0-9a-f]{40}$")
+ JOB_NAME_PATTERN = re.compile(r"^[a-z0-9-]+$")
+-ALLOWED_SECRETS = {"DASH_TOKEN", "DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"}
++ALLOWED_SECRETS = {"DASH_TOKEN", "DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN", "SONAR_TOKEN"}
+ DOCKERHUB_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"}
+ 
+ 
+@@ -285,6 +285,7 @@ def test_forgejo_secrets_are_scoped_to_their_jobs(forgejo_jobs: dict[str, dict[s
+         job_text = yaml.safe_dump(job)
+         for secret in DOCKERHUB_SECRETS:
+             assert (secret in job_text) == (name == "docker-push"), (name, secret)
++        assert ("SONAR_TOKEN" in job_text) == (name == "coverage-gate"), name
+         for step in job["steps"]:
+             assert "secrets." not in str(step.get("run", "")), (name, step["name"])
+ 
+@@ -294,15 +295,24 @@ def test_forgejo_coverage_gate_and_docker_push_fanin(
+ ) -> None:
+     """Positive: coverage-gate and docker-push fan in properly and enforce >=95% coverage."""
+     cov_job = forgejo_jobs["coverage-gate"]
+-    assert cov_job["needs"] == FORGEJO_COV_SHARDS
++    assert cov_job["needs"] == [*FORGEJO_COV_SHARDS, "web-unit"]
+     cov_run = _run_text(cov_job)
+     assert "coverage combine" in cov_run
+     assert "coverage report --fail-under=95" in cov_run
++    assert 'coverage xml -o "/ci-cov/${GITHUB_SHA}/coverage.xml"' in cov_run
++    assert "scripts/ci/run_sonar_scan.py" in cov_run
+     assert 'rm -rf "/ci-cov/${GITHUB_SHA}"' in cov_run
++    sonar_step = next(
++        s
++        for s in cov_job["steps"]
++        if s.get("name") == "Publish coverage and code certification to SonarQube Cloud"
++    )
++    assert sonar_step["env"] == {"SONAR_TOKEN": "${{ secrets.SONAR_TOKEN }}"}
+     cleanup_step = next(
+         s for s in cov_job["steps"] if s.get("name") == "Cleanup shared coverage directory"
+     )
+     assert cleanup_step["if"] == "always()"
++    assert cov_job["steps"][-1]["name"] == "Upload logs to Dash"
+ 
+     push_job = forgejo_jobs["docker-push"]
+     assert push_job["needs"] == [*FORGEJO_T0_JOB_IDS, "coverage-gate"]
+@@ -353,6 +363,7 @@ def test_forgejo_shard_worker_bounds_and_db_isolation(
+     web_unit_run = _run_text(forgejo_jobs["web-unit"])
+     assert "--maxWorkers=4" in web_unit_run
+     assert "--coverage" in web_unit_run
++    assert 'cp kanban/web/coverage/lcov.info "/ci-cov/${GITHUB_SHA}/lcov.info"' in web_unit_run
+ 
+     for cov_shard in FORGEJO_COV_SHARDS:
+         run = _run_text(forgejo_jobs[cov_shard])
+@@ -910,5 +921,9 @@ def test_ci_doc_has_required_sections() -> None:
+         "https://dash.hackedyour.info/llms.txt",
+         "GitHub Actions",
+         "TOOLS.md",
++        "sonar-project.properties",
++        "coverage.xml",
++        "lcov.info",
++        "SONAR_TOKEN",
+     ):
+         assert token in text, token
+diff --git a/scripts/tests/test_sonar_scan.py b/scripts/tests/test_sonar_scan.py
+new file mode 100644
+index 00000000..4ee38280
+--- /dev/null
++++ b/scripts/tests/test_sonar_scan.py
+@@ -0,0 +1,494 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Unit and security tests for SonarQube Cloud configuration and scanner runner (KAN-834)."""
++
++from __future__ import annotations
++
++import subprocess
++from pathlib import Path
++from typing import TYPE_CHECKING
++
++import pytest
++
++from scripts.ci import run_sonar_scan
++
++if TYPE_CHECKING:
++    from collections.abc import Mapping, Sequence
++
++REPO_ROOT = Path(__file__).resolve().parents[2]
++DUMMY_TOKEN = "unit-test-sonar-credential-99999"
++DUMMY_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
++
++
++def _seed_minimal_repo(root: Path, *, with_reports: bool = True) -> None:
++    """Create minimal source/test tree, sonar-project.properties, and optional coverage files."""
++    for rel_dir in (
++        "database",
++        "database/tests",
++        "kanban",
++        "kanban/tests",
++        "mcp",
++        "mcp/tests",
++        "agent",
++        "agent/tests",
++        "scripts",
++        "scripts/tests",
++        "tests",
++        "kanban/web/src",
++    ):
++        (root / rel_dir).mkdir(parents=True, exist_ok=True)
++
++    (root / "sonar-project.properties").write_text(
++        (REPO_ROOT / "sonar-project.properties").read_text(encoding="utf-8"),
++        encoding="utf-8",
++    )
++    if with_reports:
++        (root / "coverage.xml").write_text("<coverage line-rate='0.97'/>\n", encoding="utf-8")
++        lcov_path = root / "kanban" / "web" / "coverage" / "lcov.info"
++        lcov_path.parent.mkdir(parents=True, exist_ok=True)
++        lcov_path.write_text("TN:\nSF:src/App.tsx\nend_of_record\n", encoding="utf-8")
++
++
++# --- 1. Positive Tests ---
++
++
++def test_validate_config_parses_repo_properties_and_verifies_paths(
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Positive: --validate-config verifies repo sonar-project.properties and all source dirs."""
++    rc = run_sonar_scan.main(["--repo-root", str(REPO_ROOT), "--validate-config"])
++    assert rc == 0
++    out = capsys.readouterr().out
++    assert "ThumbsUp-HQ_kanban" in out
++    assert "coverage.xml" in out
++    assert "kanban/web/coverage/lcov.info" in out
++
++    props = run_sonar_scan.validate_sonar_config(REPO_ROOT)
++    assert props["sonar.projectKey"] == "ThumbsUp-HQ_kanban"
++    assert props["sonar.organization"] == "thumbsup-hq"
++    assert props["sonar.projectName"] == "thumbs-up-kanban"
++    assert props["sonar.sourceEncoding"] == "UTF-8"
++    assert props["sonar.python.coverage.reportPaths"] == "coverage.xml"
++    assert props["sonar.javascript.lcov.reportPaths"] == "kanban/web/coverage/lcov.info"
++    for src_dir in props["sonar.sources"].split(","):
++        assert (REPO_ROOT / src_dir.strip()).is_dir(), src_dir
++
++
++@pytest.mark.parametrize(
++    ("ref_name", "use_volumes_from"),
++    [
++        ("refs/heads/main", False),
++        ("refs/tags/v1.4.0", True),
++    ],
++)
++def test_sonar_scan_constructs_sha256_pinned_docker_argv_without_leaking_token(
++    tmp_path: Path,
++    capsys: pytest.CaptureFixture[str],
++    ref_name: str,
++    *,
++    use_volumes_from: bool,
++) -> None:
++    """Positive: push to main/v* builds @sha256: docker argv with -e SONAR_TOKEN."""
++    _seed_minimal_repo(tmp_path)
++    recorded: dict[str, object] = {}
++
++    def _fake_runner(
++        cmd: Sequence[str],
++        *,
++        cwd: Path,
++        env: Mapping[str, str],
++        timeout: int,
++    ) -> subprocess.CompletedProcess[str]:
++        recorded["cmd"] = list(cmd)
++        recorded["cwd"] = cwd
++        recorded["env"] = dict(env)
++        recorded["timeout"] = timeout
++        return subprocess.CompletedProcess(
++            list(cmd),
++            returncode=0,
++            stdout="INFO: Analysis report uploaded\n",
++            stderr="",
++        )
++
++    rc = run_sonar_scan.main(
++        ["--repo-root", str(tmp_path)],
++        env={
++            "SONAR_TOKEN": DUMMY_TOKEN,
++            "GITHUB_EVENT_NAME": "push",
++            "GITHUB_REF": ref_name,
++            "GITHUB_SHA": DUMMY_SHA,
++        },
++        runner=_fake_runner,
++        use_volumes_from=use_volumes_from,
++    )
++    assert rc == 0
++    cmd = recorded["cmd"]
++    assert isinstance(cmd, list)
++    assert cmd[1:3] == ["run", "--rm"]
++    assert "-e" in cmd
++    e_idx = cmd.index("-e")
++    assert cmd[e_idx + 1] == "SONAR_TOKEN"
++    assert all(DUMMY_TOKEN not in part for part in cmd)
++    assert any(part.startswith("sonarsource/sonar-scanner-cli@sha256:") for part in cmd)
++    assert f"-Dsonar.scm.revision={DUMMY_SHA}" in cmd
++    assert "-Dsonar.python.coverage.reportPaths=coverage.xml" in cmd
++    assert "-Dsonar.javascript.lcov.reportPaths=kanban/web/coverage/lcov.info" in cmd
++    if use_volumes_from:
++        assert "--volumes-from" in cmd
++    else:
++        assert "-v" in cmd
++        assert f"{tmp_path.resolve()}:/usr/src" in cmd
++    assert recorded["timeout"] == 600
++    assert recorded["cwd"] == tmp_path.resolve()
++    env_dict = recorded["env"]
++    assert isinstance(env_dict, dict)
++    assert env_dict["SONAR_TOKEN"] == DUMMY_TOKEN
++    out = capsys.readouterr().out
++    assert "Analysis report uploaded" in out
++
++
++# --- 2. Negative & Security Tests ---
++
++
++def test_sonar_scan_redacts_token_from_failure_output_and_rejects_cli_token_flag(
++    tmp_path: Path,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Security: scanner failure redacts SONAR_TOKEN; --token on argv raises SystemExit(2)."""
++    with pytest.raises(SystemExit) as exc_info:
++        run_sonar_scan.main(["--token", DUMMY_TOKEN])
++    assert exc_info.value.code == 2
++    capsys.readouterr()
++
++    _seed_minimal_repo(tmp_path)
++
++    def _failing_runner(
++        cmd: Sequence[str],
++        *,
++        cwd: Path,
++        env: Mapping[str, str],
++        timeout: int,
++    ) -> subprocess.CompletedProcess[str]:
++        _ = (cwd, env, timeout)
++        return subprocess.CompletedProcess(
++            list(cmd),
++            returncode=1,
++            stdout=f"Auth header Authorization: Bearer {DUMMY_TOKEN} failed",
++            stderr=f"ERROR: Not authorized with token {DUMMY_TOKEN}",
++        )
++
++    rc = run_sonar_scan.main(
++        ["--repo-root", str(tmp_path)],
++        env={
++            "SONAR_TOKEN": DUMMY_TOKEN,
++            "GITHUB_EVENT_NAME": "push",
++            "GITHUB_REF": "refs/heads/main",
++        },
++        runner=_failing_runner,
++        use_volumes_from=False,
++    )
++    assert rc == 1
++    captured = capsys.readouterr()
++    assert DUMMY_TOKEN not in captured.out
++    assert DUMMY_TOKEN not in captured.err
++    assert "[REDACTED]" in captured.out
++    assert "[REDACTED]" in captured.err
++
++
++def test_sonar_scan_rejects_malformed_token_unpinned_image_and_path_traversal(
++    tmp_path: Path,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Security: control chars in SONAR_TOKEN, unpinned image, and path traversal fail closed."""
++    _seed_minimal_repo(tmp_path)
++
++    rc_bad_tok = run_sonar_scan.main(
++        ["--repo-root", str(tmp_path)],
++        env={
++            "SONAR_TOKEN": "bad\ntoken",
++            "GITHUB_EVENT_NAME": "push",
++            "GITHUB_REF": "refs/heads/main",
++        },
++    )
++    assert rc_bad_tok == 2
++    assert "malformed SONAR_TOKEN" in capsys.readouterr().err
++
++    with pytest.raises(run_sonar_scan.SonarConfigError, match="SHA256-pinned"):
++        run_sonar_scan.build_docker_command(
++            tmp_path,
++            run_sonar_scan.SonarDockerOptions(
++                scanner_image="sonarsource/sonar-scanner-cli:latest",
++                use_volumes_from=False,
++            ),
++        )
++
++    rc_traversal = run_sonar_scan.main(
++        ["--repo-root", str(tmp_path), "--coverage-xml", "../escape.xml"],
++        env={
++            "SONAR_TOKEN": DUMMY_TOKEN,
++            "GITHUB_EVENT_NAME": "push",
++            "GITHUB_REF": "refs/heads/main",
++        },
++    )
++    assert rc_traversal == 2
++    assert "Invalid --coverage-xml" in capsys.readouterr().err
++
++
++# --- 3. Boundary, Fallback & Timeout Tests ---
++
++
++@pytest.mark.parametrize("token_value", ["", "   "])
++def test_missing_or_empty_sonar_token_prints_notice_and_exits_zero(
++    tmp_path: Path,
++    capsys: pytest.CaptureFixture[str],
++    token_value: str,
++) -> None:
++    """Fallback: missing or empty SONAR_TOKEN logs notice and exits 0 without calling docker."""
++    _seed_minimal_repo(tmp_path)
++
++    def _boom_runner(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
++        msg = "docker runner must not be called when SONAR_TOKEN is absent"
++        raise AssertionError(msg)
++
++    rc = run_sonar_scan.main(
++        ["--repo-root", str(tmp_path)],
++        env={
++            "SONAR_TOKEN": token_value,
++            "GITHUB_EVENT_NAME": "push",
++            "GITHUB_REF": "refs/heads/main",
++        },
++        runner=_boom_runner,
++    )
++    assert rc == 0
++    assert run_sonar_scan.SKIP_MISSING_TOKEN_NOTICE in capsys.readouterr().out
++
++    rc_unset = run_sonar_scan.main(
++        ["--repo-root", str(tmp_path)],
++        env={"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"},
++        runner=_boom_runner,
++    )
++    assert rc_unset == 0
++    assert run_sonar_scan.SKIP_MISSING_TOKEN_NOTICE in capsys.readouterr().out
++
++
++def test_non_release_event_or_branch_skips_upload_cleanly(
++    tmp_path: Path,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Boundary: pull_request or feature branch push skips Sonar upload with exit 0."""
++    _seed_minimal_repo(tmp_path)
++
++    def _boom_runner(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
++        msg = "docker runner must not run on pull_request or non-main branch"
++        raise AssertionError(msg)
++
++    for event_name, ref_name in (
++        ("pull_request", "refs/pull/42/merge"),
++        ("push", "refs/heads/feat/kan-834"),
++    ):
++        rc = run_sonar_scan.main(
++            ["--repo-root", str(tmp_path)],
++            env={
++                "SONAR_TOKEN": DUMMY_TOKEN,
++                "GITHUB_EVENT_NAME": event_name,
++                "GITHUB_REF": ref_name,
++            },
++            runner=_boom_runner,
++        )
++        assert rc == 0
++        assert "skipping SonarQube Cloud upload" in capsys.readouterr().out
++
++
++def test_invalid_sonar_properties_validation_errors(
++    tmp_path: Path,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Boundary: missing, malformed, or invalid sonar-project.properties fails closed."""
++    assert run_sonar_scan.main(["--repo-root", str(tmp_path), "--validate-config"]) == 2
++    assert "not found" in capsys.readouterr().err
++
++    bad_cfg = tmp_path / "bad.properties"
++    bad_cfg.write_text("not-a-kv-line\n", encoding="utf-8")
++    with pytest.raises(run_sonar_scan.SonarConfigError, match="Malformed property"):
++        run_sonar_scan.parse_sonar_properties(bad_cfg)
++
++    bad_cfg.write_text("=value\n", encoding="utf-8")
++    with pytest.raises(run_sonar_scan.SonarConfigError, match="Empty property key"):
++        run_sonar_scan.parse_sonar_properties(bad_cfg)
++
++    bad_cfg.write_text("sonar.projectKey=ThumbsUp-HQ_kanban\n", encoding="utf-8")
++    with pytest.raises(run_sonar_scan.SonarConfigError, match="Missing required"):
++        run_sonar_scan.validate_sonar_config(tmp_path, config_path=bad_cfg)
++
++    _seed_minimal_repo(tmp_path, with_reports=False)
++    props_text = (tmp_path / "sonar-project.properties").read_text(encoding="utf-8")
++
++    wrong_py = tmp_path / "wrong-py.properties"
++    wrong_py.write_text(props_text.replace("coverage.xml", "other.xml"), encoding="utf-8")
++    with pytest.raises(run_sonar_scan.SonarConfigError, match=r"sonar\.python\.coverage"):
++        run_sonar_scan.validate_sonar_config(tmp_path, config_path=wrong_py)
++
++    wrong_js = tmp_path / "wrong-js.properties"
++    wrong_js.write_text(
++        props_text.replace("kanban/web/coverage/lcov.info", "other/lcov.info"),
++        encoding="utf-8",
++    )
++    with pytest.raises(run_sonar_scan.SonarConfigError, match=r"sonar\.javascript\.lcov"):
++        run_sonar_scan.validate_sonar_config(tmp_path, config_path=wrong_js)
++
++    src_key = "sonar.sources=database,kanban,mcp,agent,scripts,kanban/web/src"
++    escape_cfg = tmp_path / "escape.properties"
++    escape_cfg.write_text(
++        props_text.replace(src_key, "sonar.sources=../outside"),
++        encoding="utf-8",
++    )
++    with pytest.raises(run_sonar_scan.SonarConfigError, match="escapes repository root"):
++        run_sonar_scan.validate_sonar_config(tmp_path, config_path=escape_cfg)
++
++    empty_dir_cfg = tmp_path / "empty-dir.properties"
++    empty_dir_cfg.write_text(props_text.replace(src_key, "sonar.sources=,"), encoding="utf-8")
++    with pytest.raises(run_sonar_scan.SonarConfigError, match="at least one directory"):
++        run_sonar_scan.validate_sonar_config(tmp_path, config_path=empty_dir_cfg)
++
++    missing_dir_cfg = tmp_path / "missing-dir.properties"
++    missing_dir_cfg.write_text(
++        props_text.replace(src_key, "sonar.sources=does_not_exist"),
++        encoding="utf-8",
++    )
++    with pytest.raises(run_sonar_scan.SonarConfigError, match="does not exist"):
++        run_sonar_scan.validate_sonar_config(tmp_path, config_path=missing_dir_cfg)
++
++
++def test_timeout_oserror_missing_reports_and_default_runner(
++    tmp_path: Path,
++    capsys: pytest.CaptureFixture[str],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Boundary: cover timeout scrubbing, OSError, missing coverage files, and default runner."""
++    _seed_minimal_repo(tmp_path, with_reports=False)
++
++    assert (
++        run_sonar_scan.main(
++            ["--repo-root", str(tmp_path), "--timeout", "999"],
++            env={
++                "SONAR_TOKEN": DUMMY_TOKEN,
++                "GITHUB_EVENT_NAME": "push",
++                "GITHUB_REF": "refs/heads/main",
++            },
++        )
++        == 2
++    )
++    assert "--timeout must be between" in capsys.readouterr().err
++
++    assert (
++        run_sonar_scan.main(
++            ["--repo-root", str(tmp_path)],
++            env={
++                "SONAR_TOKEN": DUMMY_TOKEN,
++                "GITHUB_EVENT_NAME": "push",
++                "GITHUB_REF": "refs/heads/main",
++            },
++        )
++        == 2
++    )
++    assert "missing or empty Python coverage XML" in capsys.readouterr().err
++
++    (tmp_path / "coverage.xml").write_text("<coverage/>\n", encoding="utf-8")
++    assert (
++        run_sonar_scan.main(
++            ["--repo-root", str(tmp_path)],
++            env={
++                "SONAR_TOKEN": DUMMY_TOKEN,
++                "GITHUB_EVENT_NAME": "push",
++                "GITHUB_REF": "refs/heads/main",
++            },
++        )
++        == 2
++    )
++    assert "missing or empty frontend LCOV report" in capsys.readouterr().err
++
++    lcov_path = tmp_path / "kanban" / "web" / "coverage" / "lcov.info"
++    lcov_path.parent.mkdir(parents=True, exist_ok=True)
++    lcov_path.write_text("TN:\n", encoding="utf-8")
++
++    def _timeout_runner(
++        cmd: Sequence[str],
++        *,
++        cwd: Path,
++        env: Mapping[str, str],
++        timeout: int,
++    ) -> subprocess.CompletedProcess[str]:
++        _ = (cwd, env)
++        raise subprocess.TimeoutExpired(
++            cmd=list(cmd),
++            timeout=timeout,
++            output=f"partial {DUMMY_TOKEN}".encode(),
++            stderr=None,
++        )
++
++    assert (
++        run_sonar_scan.main(
++            ["--repo-root", str(tmp_path), "--timeout", "10"],
++            env={
++                "SONAR_TOKEN": DUMMY_TOKEN,
++                "GITHUB_EVENT_NAME": "push",
++                "GITHUB_REF": "refs/heads/main",
++            },
++            runner=_timeout_runner,
++            use_volumes_from=False,
++        )
++        == 1
++    )
++    timeout_cap = capsys.readouterr()
++    assert DUMMY_TOKEN not in timeout_cap.out
++    assert DUMMY_TOKEN not in timeout_cap.err
++    assert "[REDACTED]" in timeout_cap.out
++    assert "timed out after 10s" in timeout_cap.err
++
++    def _oserror_runner(
++        cmd: Sequence[str],
++        *,
++        cwd: Path,
++        env: Mapping[str, str],
++        timeout: int,
++    ) -> subprocess.CompletedProcess[str]:
++        _ = (cmd, cwd, env, timeout)
++        msg = f"docker missing with {DUMMY_TOKEN}"
++        raise FileNotFoundError(msg)
++
++    assert (
++        run_sonar_scan.main(
++            ["--repo-root", str(tmp_path)],
++            env={
++                "SONAR_TOKEN": DUMMY_TOKEN,
++                "GITHUB_EVENT_NAME": "push",
++                "GITHUB_REF": "refs/heads/main",
++            },
++            runner=_oserror_runner,
++            use_volumes_from=False,
++        )
++        == 1
++    )
++    oserr_cap = capsys.readouterr()
++    assert DUMMY_TOKEN not in oserr_cap.err
++    assert "[REDACTED]" in oserr_cap.err
++
++    def _fake_subprocess_run(
++        cmd: list[str],
++        **_kwargs: object,
++    ) -> subprocess.CompletedProcess[str]:
++        return subprocess.CompletedProcess(cmd, 0, "ok-no-newline", "")
++
++    monkeypatch.setattr(subprocess, "run", _fake_subprocess_run)
++    assert (
++        run_sonar_scan.main(
++            ["--repo-root", str(tmp_path)],
++            env={
++                "SONAR_TOKEN": DUMMY_TOKEN,
++                "GITHUB_EVENT_NAME": "push",
++                "GITHUB_REF": "refs/heads/main",
++            },
++        )
++        == 0
++    )
++    assert capsys.readouterr().out == "ok-no-newline\n"
+diff --git a/sonar-project.properties b/sonar-project.properties
+new file mode 100644
+index 00000000..e32ba83f
+--- /dev/null
++++ b/sonar-project.properties
+@@ -0,0 +1,22 @@
++# SonarQube Cloud configuration for ThumbsUp-HQ/kanban (KAN-834)
++sonar.projectKey=ThumbsUp-HQ_kanban
++sonar.organization=thumbsup-hq
++sonar.projectName=thumbs-up-kanban
++sonar.host.url=https://sonarcloud.io
++sonar.sourceEncoding=UTF-8
++sonar.python.version=3.12
++
++# Dual-stack Python and React/TypeScript sources and test roots
++sonar.sources=database,kanban,mcp,agent,scripts,kanban/web/src
++sonar.tests=database/tests,kanban/tests,mcp/tests,agent/tests,scripts/tests,tests,kanban/web/src
++sonar.test.inclusions=**/test_*.py,**/*_test.py,**/*.test.ts,**/*.test.tsx,**/*.spec.ts,**/*.spec.tsx
++
++# Keep main source indexing disjoint from test files and build/cache outputs
++sonar.exclusions=database/tests/**,kanban/tests/**,mcp/tests/**,agent/tests/**,scripts/tests/**,**/test_*.py,**/*_test.py,**/*.test.ts,**/*.test.tsx,**/*.spec.ts,**/*.spec.tsx,kanban/web/dist/**,kanban/web/coverage/**,kanban/web/node_modules/**,kanban/web/test-results/**,**/__pycache__/**
++
++# Mirror pyproject.toml [tool.coverage.run] omit and kanban/web/vitest.config.ts coverage.exclude
++sonar.coverage.exclusions=database/migrations/**,database/tests/**,kanban/tests/**,mcp/tests/**,agent/tests/**,scripts/tests/**,tests/**,**/test_*.py,**/*_test.py,**/*.test.*,**/*.spec.*,kanban/web/dist/**,kanban/web/coverage/**,kanban/web/node_modules/**,kanban/web/test-results/**,kanban/web/src/main.tsx,kanban/web/src/api/schema.gen.ts,**/*.gen.ts,**/*.css,scripts/run_*.py,scripts/execute_*.py,scripts/setup_*.py,scripts/kan413_*.py,scripts/*_companion*.py,scripts/generate_*.py,scripts/slice1_*.py,scripts/capture_*.mjs
++
++# Dual-stack coverage report inputs exported by Forgejo CI
++sonar.python.coverage.reportPaths=coverage.xml
++sonar.javascript.lcov.reportPaths=kanban/web/coverage/lcov.info

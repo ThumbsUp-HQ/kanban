@@ -20,20 +20,25 @@ All 11 verification/build jobs start concurrently at `t = 0` (`no needs:` depend
 | `license-gate` | `t = 0` | `uv sync --locked --no-build-isolation && pnpm install ... && make license` |
 | `py-unit-fast` | `t = 0` | `KB_TEST_SKIP_PG_CHECK=1`; non-DB unit/CI/contract/docs shard (`-n 2 --dist=loadscope`) writing `/ci-cov/${GITHUB_SHA}/.coverage.py-unit-fast` |
 | `web-check-build` | `t = 0` | `pnpm --dir kanban/web typecheck && lint && check:api && build` |
-| `web-unit` | `t = 0` | `pnpm --dir kanban/web test:unit --coverage --maxWorkers=4` |
+| `web-unit` | `t = 0` | `pnpm --dir kanban/web test:unit --coverage --maxWorkers=4`; exports `kanban/web/coverage/lcov.info` to `/ci-cov/${GITHUB_SHA}/lcov.info` |
 | `py-db-tests` | `t = 0` | `make testdb-up`; `database/tests` (excluding migrations) with `-n 2 --dist=loadscope` writing `.coverage.py-db-tests`; `make testdb-down` (`if: always()`) |
 | `py-kanban-api` | `t = 0` | `make testdb-up`; `kanban/tests/api`, `kanban/tests/mcp`, and DB `mcp/tests` with `-n 2 --dist=loadscope` writing `.coverage.py-kanban-api`; `make testdb-down` (`if: always()`) |
 | `py-kanban-core` | `t = 0` | `make testdb-up`; remaining `kanban/tests`, `agent/tests`, and `tests/{agent,mcp,workflows}` with `-n 2 --dist=loadscope` writing `.coverage.py-kanban-core`; `make testdb-down` (`if: always()`) |
 | `stride-security-gate` | `t = 0` | `make testdb-up`; `tests/security` + migration lifecycle tests (`-n 2 --dist=loadscope`); `make testdb-down` (`if: always()`) |
 | `perf-budgets` | `t = 0` | `make testdb-up`; `tests/perf` SLA suite + `scripts/perf_budget_gate.py --evaluate-only`; `make testdb-down` (`if: always()`) |
 | `docker-build` | `t = 0` | Warm `kanban-ci-base`, build `kanban:runtime-slim-${{ github.sha }}` and `kanban:standalone-${{ github.sha }}` |
-| `coverage-gate` | Fan-in 1 | `needs: [py-unit-fast, py-db-tests, py-kanban-api, py-kanban-core]`; validates all 4 shards, runs `coverage combine --keep` + `coverage report --fail-under=95`, and cleans `/ci-cov/${GITHUB_SHA}` (`if: always()`) |
+| `coverage-gate` | Fan-in 1 | `needs: [py-unit-fast, py-db-tests, py-kanban-api, py-kanban-core, web-unit]`; validates all 4 Python shards + `lcov.info`, runs `coverage combine --keep` + `coverage report --fail-under=95` + `coverage xml -o /ci-cov/${GITHUB_SHA}/coverage.xml`, publishes to SonarQube Cloud via `scripts/ci/run_sonar_scan.py` on `main`/`v*`, and cleans `/ci-cov/${GITHUB_SHA}` (`if: always()`) |
 | `docker-push` | Fan-in 2 | `needs` all 11 verification/build jobs + `coverage-gate`; runs only for `push` to `refs/heads/main`; pushes `<DOCKERHUB_USERNAME>/thumbs-up-kanban:latest` and runs `sync_dockerhub_readme.py` |
 
 ### Shared Docker Volumes (`with_ci_base.sh` and `upload_dash_log.sh`)
 
-- **`kanban-ci-cov:/ci-cov`**: Mounted by `scripts/ci/with_ci_base.sh` so the 4 Python coverage shards write `/ci-cov/${GITHUB_SHA}/.coverage.${CI_JOB_NAME}` and `coverage-gate` combines and cleans them up.
+- **`kanban-ci-cov:/ci-cov`**: Mounted by `scripts/ci/with_ci_base.sh` so the 4 Python coverage shards write `/ci-cov/${GITHUB_SHA}/.coverage.${CI_JOB_NAME}`, `web-unit` exports `/ci-cov/${GITHUB_SHA}/lcov.info`, and `coverage-gate` combines Python shards, exports `coverage.xml`, runs SonarQube Cloud certification, and cleans them up.
 - **`kanban-ci-locks:/locks`**: Used with `flock` to serialize cold `kanban-ci-base` Docker image builds in `scripts/ci/with_ci_base.sh` and read-append-POST log updates in `scripts/ci/upload_dash_log.sh`.
+
+### SonarQube Cloud Certification (`KAN-834`)
+
+- **Configuration (`sonar-project.properties`):** Targets `ThumbsUp-HQ_kanban` under `thumbsup-hq` on `https://sonarcloud.io` with unified Python Cobertura (`coverage.xml`) and frontend LCOV (`kanban/web/coverage/lcov.info`) coverage reports.
+- **Hardened Scanner (`scripts/ci/run_sonar_scan.py`):** Runs a SHA256-pinned `sonarsource/sonar-scanner-cli@sha256:...` container on `push` to `refs/heads/main` or `refs/tags/v*` in `coverage-gate`. Reads `SONAR_TOKEN` strictly via `-e SONAR_TOKEN` environment inheritance (never CLI `argv`), redacts all captured logs, and skips cleanly with exit `0` when `SONAR_TOKEN` is unset.
 
 ## Pre-Push Local Gate
 
@@ -80,8 +85,10 @@ A red `main` is an emergency: halt all other work and fix it before anything els
 ## Local validation
 
 ```bash
-uv run pytest scripts/tests/test_ci_workflow.py scripts/tests/test_run_and_log.py \
-  scripts/tests/test_upload_dash_log.py kanban/tests/ci/test_github_workflows.py -q
+uv run pytest scripts/tests/test_ci_workflow.py scripts/tests/test_sonar_scan.py \
+  scripts/tests/test_run_and_log.py scripts/tests/test_upload_dash_log.py \
+  kanban/tests/ci/test_github_workflows.py -q
+uv run python -m scripts.ci.run_sonar_scan --validate-config
 docker run --rm -v "$PWD:/repo" -w /repo \
   rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 \
   -config-file .github/actionlint.yaml -no-color .forgejo/workflows/ci.yml

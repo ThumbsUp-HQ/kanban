@@ -163,7 +163,9 @@ jobs:
           scripts/ci/run_and_log.sh web-unit -- \
             scripts/ci/with_ci_base.sh '
               pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
-              pnpm --dir kanban/web test:unit --coverage --maxWorkers=4
+              pnpm --dir kanban/web test:unit --coverage --maxWorkers=4 &&
+              mkdir -p "/ci-cov/${GITHUB_SHA}" &&
+              cp kanban/web/coverage/lcov.info "/ci-cov/${GITHUB_SHA}/lcov.info"
             '
 
       - name: Upload logs to Dash
@@ -450,7 +452,7 @@ jobs:
         run: scripts/ci/upload_dash_log.sh docker-build
 
   coverage-gate:
-    needs: [py-unit-fast, py-db-tests, py-kanban-api, py-kanban-core]
+    needs: [py-unit-fast, py-db-tests, py-kanban-api, py-kanban-core, web-unit]
     if: github.event_name == 'push'
     runs-on: [inferrence1]
     timeout-minutes: 20
@@ -470,14 +472,30 @@ jobs:
               for shard in py-unit-fast py-db-tests py-kanban-api py-kanban-core; do
                 test -s "/ci-cov/${GITHUB_SHA}/.coverage.${shard}" || { echo "Missing coverage shard: ${shard}" >&2; exit 1; }
               done &&
+              test -s "/ci-cov/${GITHUB_SHA}/lcov.info" || { echo "Missing web lcov.info" >&2; exit 1; } &&
               rm -f .coverage &&
               uv run --no-sync coverage combine --keep \
                 "/ci-cov/${GITHUB_SHA}/.coverage.py-unit-fast" \
                 "/ci-cov/${GITHUB_SHA}/.coverage.py-db-tests" \
                 "/ci-cov/${GITHUB_SHA}/.coverage.py-kanban-api" \
                 "/ci-cov/${GITHUB_SHA}/.coverage.py-kanban-core" &&
-              uv run --no-sync coverage report --fail-under=95
+              uv run --no-sync coverage report --fail-under=95 &&
+              uv run --no-sync coverage xml -o "/ci-cov/${GITHUB_SHA}/coverage.xml" &&
+              cp "/ci-cov/${GITHUB_SHA}/coverage.xml" coverage.xml &&
+              mkdir -p kanban/web/coverage &&
+              cp "/ci-cov/${GITHUB_SHA}/lcov.info" kanban/web/coverage/lcov.info
             '
+
+      - name: Publish coverage and code certification to SonarQube Cloud
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        shell: bash
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          scripts/ci/run_and_log.sh sonar-scan -- \
+            python3 scripts/ci/run_sonar_scan.py \
+              --coverage-xml coverage.xml \
+              --lcov-info kanban/web/coverage/lcov.info
 
       - name: Cleanup shared coverage directory
         if: always()
@@ -485,7 +503,7 @@ jobs:
         run: |
           # shellcheck disable=SC2016
           scripts/ci/run_and_log.sh coverage-cleanup -- \
-            scripts/ci/with_ci_base.sh 'rm -rf "/ci-cov/${GITHUB_SHA}"'
+            scripts/ci/with_ci_base.sh 'rm -rf "/ci-cov/${GITHUB_SHA}" coverage.xml kanban/web/coverage'
 
       - name: Upload logs to Dash
         if: always()
