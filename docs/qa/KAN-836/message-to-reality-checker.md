@@ -3,11 +3,11 @@
 | File | Line Range | Purpose |
 | :--- | :--- | :--- |
 | `README.md` | `L7-L36` | 4-row uniform certification badge matrix (`21` badges across `<br/>` breaks) and updated Quick-Jump navigation bar with Docker Hub, GitHub Releases, and CI/CD Status links |
-| `README.md` | `L63-L94` | Quick Start `docker run` updated to pullable `adamoutler/thumbs-up-kanban:latest`, SemVer tag pinning callout (`adamoutler/thumbs-up-kanban:<X.Y.Z>`), and updated Deployment Accuracy Note |
-| `README.md` | `L270-L277` | Bottom Project Links & Resources under `Security, Contributing, and License` exposing Docker Hub, GitHub Releases, Forgejo Actions, Dash CI, and SonarQube Cloud |
+| `README.md` | `L63-L207` | Quick Start `docker run` updated to pullable `adamoutler/thumbs-up-kanban:latest`, SemVer tag pinning callout (`adamoutler/thumbs-up-kanban:<X.Y.Z>`), and 3-track onboarding |
+| `README.md` | `L448-L455` | Bottom Project Links & Resources under `Security, Contributing, and License` exposing Docker Hub, GitHub Releases, Forgejo Actions, Dash CI, and SonarQube Cloud |
 | `deploy/dockerhub/README.md` | `L5-L26` | Absolute-HTTPS 5-badge certification row (`Release`, `Sonar Quality Gate`, `Combined Coverage`, `Primary Forgejo CI`, `License: Apache-2.0`) and resource links |
-| `deploy/dockerhub/README.md` | `L77-L91` | Replaced `<dockerhub-namespace>/thumbs-up-kanban:latest` placeholders with pullable `adamoutler/thumbs-up-kanban:latest` plus SemVer tag pinning note |
-| `deploy/dockerhub/README.md` | `L196-L210` | Updated Project Links & Resources section with Docker Hub, GitHub Releases, Forgejo CI, Dash CI, and SonarQube Cloud URLs |
+| `deploy/dockerhub/README.md` | `L108-L176` | Replaced `<dockerhub-namespace>/thumbs-up-kanban:latest` placeholders with pullable `adamoutler/thumbs-up-kanban:latest` plus SemVer tag pinning note |
+| `deploy/dockerhub/README.md` | `L261-L275` | Updated Project Links & Resources section with Docker Hub, GitHub Releases, Forgejo CI, Dash CI, and SonarQube Cloud URLs |
 | `kanban/tests/docs/test_readme_trust_badges.py` | `L1-L205` | All 4 required verification tests (4-row badge matrix + Sonar/CI/Hub parity, Quick Start + relative paths, zero leaks/dead GH Actions/dashes, Docker Hub 24,000-byte & absolute-link boundary) |
 
 ---

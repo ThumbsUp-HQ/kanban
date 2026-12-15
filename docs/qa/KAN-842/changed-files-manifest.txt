@@ -1,4 +1,4 @@
-79283f6595548d859ca29f2fd2a65ac7c1fccb4672229ee4a992668ca0b2d8ea  README.md
+17f425d44b42848b81aad270548db0c15f754ab2e36cb42127534b0ccd06a791  README.md
 53bf739f63f4e07dc6df128a27bbcaf2509c91f3a4755b34797fbfcff12e7749  deploy/dockerhub/README.md
 1cda9339d2febe85a464b07bd1053cf34956f84a9d5be4eb9730a62e91912485  deploy/standalone/compose.yaml
 855d3a15d657346160edfe8a0bce5a3a393e51247e0884dc01d0e4df6bf00c8d  .forgejo/workflows/ci.yml
@@ -9,7 +9,7 @@ dc4eb177277f42f749e0894b85e98879e341e942c9f7c8a9afab339da35208e8  kanban/tests/d
 90b588ab82ee65a544f7744707f4547f081eb9734b61ce304572ebaf25f41085  docs/qa/KAN-842/api-specialist-review.md
 0de06b0925bd416ac2a627ef97159ee9a96ece30a5408f1e80a25282cad6bdac  docs/qa/KAN-842/build-check.txt
 394cf80fbdaa282b688a534a80c403843b1f4a280845fbb8041da6a47fc41319  docs/qa/KAN-842/git-diff.patch
-ae75919b37db50f121fede20afc98675f1c82b35080beb781fadf98f8900eaec  docs/qa/KAN-842/message-to-reality-checker.md
+5f6dd89e544db8fde95c44b21143e1c5f38bd7bc18293dfac4da7165af3b946e  docs/qa/KAN-842/message-to-reality-checker.md
 93301108d1adeb845184796a1ff5d5a1aacf073e0e25fb7afbc7e868292b1fb3  docs/qa/KAN-842/ui-specialist-review.md
 f447c77fa18f34323ebb77a3154b4e0634eea0d1831256863aa000f4f73d9264  docs/qa/KAN-842/unit-test-results.txt
 ba8f9144bffbbc469009107c7962c786f314c7e1ec69ea083e2c9fb8b85bac25  docs/qa/KAN-842/screenshots/desktop-setup-claim-1440x900.png

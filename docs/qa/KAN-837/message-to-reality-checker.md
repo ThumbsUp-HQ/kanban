@@ -3,7 +3,7 @@
 | File | Line Range | Purpose |
 | :--- | :--- | :--- |
 | `README.md` | `L36` | Added `[Engineering & CI/CD](#how-we-engineer-and-certify-every-commit)` to the top Quick-Jump navigation bar |
-| `README.md` | `L226-L287` | Added `## How We Engineer and Certify Every Commit` (Primary Forgejo vs GitHub mirror rationale, `flowchart LR` Mermaid pipeline with quoted labels, 5-row System of Record & Public Proof matrix, runnable `### Verify Release and Container Integrity` commands, and collapsible 12-job Forgejo CI `<details>` breakdown) |
+| `README.md` | `L339-L400` | Added `## How We Engineer and Certify Every Commit` (Primary Forgejo vs GitHub mirror rationale, `flowchart LR` Mermaid pipeline with quoted labels, 5-row System of Record & Public Proof matrix, runnable `### Verify Release and Container Integrity` commands, and collapsible 12-job Forgejo CI `<details>` breakdown) |
 | `docs/ENGINEERING_AND_RELEASE_PROCESS.md` | `L1-L204` | Comprehensive engineering, Shift-Left (`make check-parallel`), `FORCE RLS` (`kanban_app` `NOBYPASSRLS`) test isolation, 12-job CI + Dash telemetry, Dual-Gate `Reality Checker` QA, tag-driven Cosign/SBOM release promotion, and stateless SemVer vs. stateful `.kbbak` (`KBBAK1`) rollback reference |
 | `kanban/tests/docs/test_engineering_process_docs.py` | `L1-L283` | All 4 required verification tests (README section + Mermaid + links + 5-row matrix + 12 shards, `ENGINEERING_AND_RELEASE_PROCESS.md` 5 mandatory headings + contracts, zero private IPs / internal hostnames / dead GH Actions / Unicode dashes, `check_docs_taxonomy` GFM anchor & relative-link boundary checks) |
 
@@ -15,7 +15,7 @@
 
 ## Scoped Definition of Done Traceability
 
-1. **README Engineering, CI/CD & Primary Git Transparency Section (`README.md:36, 226-287`):**
+1. **README Engineering, CI/CD & Primary Git Transparency Section (`README.md:36, 339-400`):**
    - Quick-Jump navigation bar (`L36`) exposes `[Engineering & CI/CD](#how-we-engineer-and-certify-every-commit)`.
    - `## How We Engineer and Certify Every Commit` sits immediately after `## System Architecture` (`L203-L222`) and before `## Local Development and CLI Validation` (`L291`).
    - Documents self-hosted Forgejo (`https://git.adamoutler.com/ThumbsUp-HQ/kanban`) as primary Git + CI origin vs. `github.com/ThumbsUp-HQ/kanban` as a synchronized public code and release mirror with GitHub Actions disabled (`KAN-627`).

@@ -1,6 +1,6 @@
 e0018b7ddc020940f4f3e3761c80e9ce3bfd61bdea84f10c9f04d790e548caac  cosign.pub
 c88ac78f711ba01dfe2da9567f64e462adc80655edc43f09fde8cfbfdd6db36e  scripts/ci/sign_with_cosign.py
-35ce25abdbfe55bc1a7d41d8006bb794575af744649d0928cf63a2d883bb8339  .forgejo/workflows/ci.yml
+855d3a15d657346160edfe8a0bce5a3a393e51247e0884dc01d0e4df6bf00c8d  .forgejo/workflows/ci.yml
 0ef48f14b01c38fff9cef18646ba410d6b45469da58ae171fb16c150ffa1209b  .forgejo/workflows/release.yml
 8ca5ed67c40721541a6cf9e2fc26bda3c1b3c19ce0a4228201aeed89162f76ec  docs/CI.md
 dc83bb09d83b80668ce30f3213567c5ad0c49269b45d9b5595891cc0c8a12cda  scripts/tests/test_ci_workflow.py
@@ -10,4 +10,4 @@ f77e05abd2cf51560fc7f745ca4d2087458263ef260da9b663c8fee891fcf612  docs/qa/KAN-83
 76acc3412ac07b62d6e431c63b1823b8cedf181ae5d4e8afe6f2ae14957ed998  docs/qa/KAN-838/build-check.txt
 d6939848ca0359f6dc2653fb627dbe39c4bb1d80cfdcfd30a0d26df0ae681733  docs/qa/KAN-838/api-specialist-review.md
 054a9a6bc9b26cd6ddbd23cc78ea87a109c25615f4c859bce3e3003ec27ee85c  docs/qa/KAN-838/ui-specialist-review.md
-7187a753add9514dd8627a70152f5a60cb4cad908b4b0cf28d3f32206c2bcfad  docs/qa/KAN-838/message-to-reality-checker.md
+65695d6cf2299aebb3e01c784b6331e8e6716b2c9cd4e24b8133e6dde85aff01  docs/qa/KAN-838/message-to-reality-checker.md
