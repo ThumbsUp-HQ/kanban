@@ -1,0 +1,8 @@
+5f48c91c227f7f160a99d4cf732421b361d6baf8354af6b347d2451c285d3e3c  agent/harnesses/in_app_sdk.py
+63e8e76392f364ce12bacabf85e51cfb5ac159663355bddaa4ef82ef40e4cfd4  agent/tests/harnesses/test_rc_evidence_gate_dod_and_ctx.py
+9edd85fd859c0ebb07195fe9807578a9c11b8543d8b971d7d7dcd6bbeceb4d13  docs/qa/KAN-832/git-diff.patch
+808d853eb50e4608c0df61e36a7104675967a7b530fcc8278dc89302f54642ce  docs/qa/KAN-832/unit-test-results.txt
+1aa962bbc963055071ce5f341f3125b7dc23800f5eb98e0b9fc697965eeb9f25  docs/qa/KAN-832/build-check.txt
+9e75ec18473999e1839ee2e997a7cbd15e4282c72ceb6369fd076c026228ecee  docs/qa/KAN-832/ui-specialist-review.md
+9e75ec18473999e1839ee2e997a7cbd15e4282c72ceb6369fd076c026228ecee  docs/qa/KAN-832/api-specialist-review.md
+9707148706c6f820afe797dfa43bee4e5697ced3ec3af40f7d937052f80633b7  docs/qa/KAN-832/message-to-reality-checker.md

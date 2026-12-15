@@ -96,6 +96,7 @@ __all__ = [
     "ToolCallTrace",
     "TransitionVerdictPayload",
     "VerdictGrade",
+    "compute_effective_tool_output_budget",
     "compute_final_verdict_reserve_ms",
     "load_reality_checker_guidance",
 ]
@@ -103,7 +104,20 @@ __all__ = [
 MAX_TOOL_OUTPUT_BYTES: Final[int] = 65_536
 MAX_TURN_TOOL_OUTPUT_BYTES: Final[int] = 262_144
 MAX_TOTAL_TOOL_OUTPUT_BYTES: Final[int] = 262_144
+_NUM_CTX_TOOL_BYTES_PER_TOKEN: Final[float] = 2.2
 MAX_TURNS_LIMIT: Final[int] = 12
+
+
+def compute_effective_tool_output_budget(num_ctx: int | None) -> int:
+    """Return cumulative tool-output compression threshold bounded by active num_ctx."""
+    if num_ctx is not None and not isinstance(num_ctx, bool) and num_ctx > 0:
+        return min(
+            MAX_TOTAL_TOOL_OUTPUT_BYTES,
+            max(1, int(num_ctx * _NUM_CTX_TOOL_BYTES_PER_TOKEN)),
+        )
+    return MAX_TOTAL_TOOL_OUTPUT_BYTES
+
+
 MAX_TOOL_CALLS_LIMIT: Final[int] = 80
 MAX_IMAGES_PER_RUN: Final[int] = 16
 MAX_IMAGES_PER_TURN: Final[int] = 4
@@ -672,8 +686,11 @@ _LINE_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r":L?\d+(?:-L?\d+)?$")
 _DOD_FAIL_MARKER_RE: Final[re.Pattern[str]] = re.compile(
     r"(?i)(?:"
     r"(?:^|[\s:\(\[])(?:FAIL(?:ED)?|UNVERIFIED|NEEDS[ _]WORK)(?![A-Za-z0-9_-])(?:$|[\s:\)\],.!;-])"
-    r"|(?:^\s*(?:\[\s*)?MISSING(?:\s*\])?\s*(?:$|[:|\-]))"
-    r"|(?:(?:[:|]|->|=>|\s-\s)\s*MISSING\s*[.!]*\s*$)"
+    r"|(?:^\s*MISSING\s*(?:$|[:|\-]))"
+    r"|(?:\[\s*MISSING\s*\])"
+    r"|(?:\(\s*MISSING\s*\))"
+    r"|(?:\bSTATUS\s*:\s*MISSING\s*(?:$|[:|\-\(\.\!;]))"
+    r"|(?:(?:[:|]|->|=>|\s-\s)\s*MISSING(?:\s*[.!]*\s*$|\s+-\s))"
     r")"
 )
 _RASTER_SCREENSHOT_RE: Final[re.Pattern[str]] = re.compile(
@@ -1604,6 +1621,18 @@ class InAppSdkHarness:
         llm_turn_count = 0
         allowed = {t.name for t in tools}
         allowed_str = ", ".join(sorted(allowed))
+        effective_tool_byte_budget = compute_effective_tool_output_budget(num_ctx)
+        effective_turn_byte_budget = min(MAX_TURN_TOOL_OUTPUT_BYTES, effective_tool_byte_budget)
+        effective_watermark_tokens = watermark_tokens
+        if num_ctx is not None and not isinstance(num_ctx, bool) and num_ctx > 0:
+            ctx_watermark = compute_context_budgets(num_ctx).watermark_tokens
+            byte_cap_watermark = max(1, effective_tool_byte_budget // 3)
+            bounded_watermark = min(ctx_watermark, byte_cap_watermark)
+            effective_watermark_tokens = (
+                min(effective_watermark_tokens, bounded_watermark)
+                if effective_watermark_tokens is not None
+                else bounded_watermark
+            )
         collector = ctx.transcript_collector
         if collector is not None:
             collector.record_message("system", system_prompt, turn_index=0)
@@ -1617,10 +1646,10 @@ class InAppSdkHarness:
             compressed_msgs, comp_stats = compress_older_tool_messages(
                 messages,
                 keep_recent_turns=1,
-                active_tool_byte_budget=MAX_TURN_TOOL_OUTPUT_BYTES,
+                active_tool_byte_budget=effective_turn_byte_budget,
                 max_digest_bytes=512,
                 delimiter=ctx.delimiter,
-                watermark_tokens=watermark_tokens,
+                watermark_tokens=effective_watermark_tokens,
                 measured_prompt_tokens=last_measured_prompt_tokens,
                 always_evict_prior_images=False,
                 keep_recent_image_turns=MAX_IMAGES_PER_TURN,
@@ -1930,7 +1959,7 @@ class InAppSdkHarness:
                     turn_all_short_circuited = False
                 is_truncated = False
                 trunc_reason: str | None = None
-                remaining = MAX_TURN_TOOL_OUTPUT_BYTES - turn_output_bytes
+                remaining = effective_turn_byte_budget - turn_output_bytes
                 if remaining <= 0:
                     text = (
                         "[TURN_TOOL_OUTPUT_BUDGET_REACHED - "
@@ -2158,14 +2187,14 @@ class InAppSdkHarness:
                 metadata={"synthetic": "final_verdict_turn"},
             )
         verdict_watermark = (
-            min(watermark_tokens, max(8_192, watermark_tokens // 2))
-            if watermark_tokens is not None
+            min(effective_watermark_tokens, max(8_192, effective_watermark_tokens // 2))
+            if effective_watermark_tokens is not None
             else None
         )
         compressed_final, final_comp_stats = compress_older_tool_messages(
             messages,
             keep_recent_turns=1,
-            active_tool_byte_budget=MAX_TURN_TOOL_OUTPUT_BYTES,
+            active_tool_byte_budget=effective_turn_byte_budget,
             max_digest_bytes=512,
             delimiter=ctx.delimiter,
             watermark_tokens=verdict_watermark,
@@ -2663,20 +2692,32 @@ class InAppSdkHarness:
                 task_kind="agent_gate",
             )
             self._ensure_profile_eligible(profile, model_name)
+            budget_ctx = (
+                min(profile.effective_ctx_tokens, user_cap)
+                if user_cap is not None
+                else profile.effective_ctx_tokens
+            )
             budget_plan = compute_context_budgets(
-                profile.effective_ctx_tokens,
+                budget_ctx,
                 model_max_output_tokens=profile.max_output_tokens,
             )
             effective_num_ctx = (
                 profile.effective_ctx_tokens if profile.send_explicit_num_ctx else raw_num_ctx
             )
             effective_max_output = budget_plan.effective_max_output_tokens
-            watermark_tokens = budget_plan.watermark_tokens
+            effective_tool_output_bytes = compute_effective_tool_output_budget(
+                effective_num_ctx if effective_num_ctx is not None else budget_ctx
+            )
+            watermark_tokens = min(
+                budget_plan.watermark_tokens,
+                max(1, effective_tool_output_bytes // 3),
+            )
             if ctx.transcript_collector is not None:
                 ctx.transcript_collector.harness_metadata["context_budget"] = {
                     "effective_ctx_tokens": profile.effective_ctx_tokens,
                     "effective_num_ctx": effective_num_ctx,
                     "effective_max_output_tokens": effective_max_output,
+                    "effective_tool_output_bytes": effective_tool_output_bytes,
                     "prompt_budget_tokens": budget_plan.prompt_budget_tokens,
                     "watermark_tokens": watermark_tokens,
                 }
