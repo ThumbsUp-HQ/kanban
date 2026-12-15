@@ -58,6 +58,12 @@
 		}
 	}
 
+	handle /.well-known/security.txt {
+		reverse_proxy kanban-api:8000 {
+			import strip_internal_headers
+		}
+	}
+
 	handle /oauth/* {
 		reverse_proxy kanban-api:8000 {
 			import strip_internal_headers

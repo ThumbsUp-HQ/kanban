@@ -1,0 +1,89 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-841/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-841
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 70 items
+
+kanban/tests/util/test_security_txt.py::test_security_txt_positive_get_and_head_https_origin PASSED [  1%]
+kanban/tests/util/test_security_txt.py::test_security_txt_standalone_http_omits_canonical PASSED [  2%]
+kanban/tests/util/test_security_txt.py::test_security_contact_normalization_and_env_aliases PASSED [  4%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[mailto:sec@example.com\r\nHiring: https://evil.test] PASSED [  5%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[mailto:sec@example.com\nHiring: https://evil.test] PASSED [  7%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[mailto:sec@example.com\r] PASSED [  8%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[mailto:sec@example.com\x00] PASSED [ 10%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[mailto:sec@example.com\t] PASSED [ 11%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[mailto:sec@example.com\x1f] PASSED [ 12%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[mailto:sec@example.com\x7f] PASSED [ 14%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[mailto:sec@example.com\ud800] PASSED [ 15%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[mailto:sec@example.com\u2028] PASSED [ 17%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[mailto:sec@example.com extra] PASSED [ 18%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[] PASSED [ 20%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[   ] PASSED [ 21%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[javascript:alert(1)] PASSED [ 22%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[http://example.com/security] PASSED [ 24%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[ftp://example.com/security] PASSED [ 25%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[data:text/plain,evil] PASSED [ 27%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[mailto:] PASSED [ 28%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[mailto:not-an-email] PASSED [ 30%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[mailto:@example.com] PASSED [ 31%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[mailto:user@] PASSED [ 32%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[@example.com] PASSED [ 34%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[user@] PASSED [ 35%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[https://] PASSED [ 37%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[not-a-uri] PASSED [ 38%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[bad_contact24] PASSED [ 40%]
+kanban/tests/util/test_security_txt.py::test_security_contact_rejects_crlf_control_surrogates_and_bad_schemes[bad_contact25] PASSED [ 41%]
+kanban/tests/util/test_security_txt.py::test_security_txt_host_header_poisoning_and_crlf_guards PASSED [ 42%]
+kanban/tests/util/test_security_txt.py::test_security_expires_rejects_invalid_and_non_utc_timestamps[] PASSED [ 44%]
+kanban/tests/util/test_security_txt.py::test_security_expires_rejects_invalid_and_non_utc_timestamps[   ] PASSED [ 45%]
+kanban/tests/util/test_security_txt.py::test_security_expires_rejects_invalid_and_non_utc_timestamps[2027-06-01] PASSED [ 47%]
+kanban/tests/util/test_security_txt.py::test_security_expires_rejects_invalid_and_non_utc_timestamps[2027-06-01T00:00:00] PASSED [ 48%]
+kanban/tests/util/test_security_txt.py::test_security_expires_rejects_invalid_and_non_utc_timestamps[2027-06-01T00:00:00+00:00] PASSED [ 50%]
+kanban/tests/util/test_security_txt.py::test_security_expires_rejects_invalid_and_non_utc_timestamps[2027-06-01T00:00:00z] PASSED [ 51%]
+kanban/tests/util/test_security_txt.py::test_security_expires_rejects_invalid_and_non_utc_timestamps[2027-06-01t00:00:00Z] PASSED [ 52%]
+kanban/tests/util/test_security_txt.py::test_security_expires_rejects_invalid_and_non_utc_timestamps[2027-06-01T00:00:00.000Z] PASSED [ 54%]
+kanban/tests/util/test_security_txt.py::test_security_expires_rejects_invalid_and_non_utc_timestamps[2027-02-30T00:00:00Z] PASSED [ 55%]
+kanban/tests/util/test_security_txt.py::test_security_expires_rejects_invalid_and_non_utc_timestamps[2027-13-01T00:00:00Z] PASSED [ 57%]
+kanban/tests/util/test_security_txt.py::test_security_expires_rejects_invalid_and_non_utc_timestamps[2027-06-01T25:00:00Z] PASSED [ 58%]
+kanban/tests/util/test_security_txt.py::test_security_expires_rejects_invalid_and_non_utc_timestamps[2027-06-01T00:00:00Z\r\nHiring: x] PASSED [ 60%]
+kanban/tests/util/test_security_txt.py::test_security_expires_rejects_invalid_and_non_utc_timestamps[2027-06-01T00:00:00Z\x00] PASSED [ 61%]
+kanban/tests/util/test_security_txt.py::test_security_expires_rejects_invalid_and_non_utc_timestamps[2027-06-01T00:00:00Z\ud800] PASSED [ 62%]
+kanban/tests/util/test_security_txt.py::test_security_txt_excluded_from_openapi_schema PASSED [ 64%]
+kanban/tests/util/test_security_txt.py::test_render_security_txt_defense_in_depth_bypassed_model PASSED [ 65%]
+kanban/tests/util/test_security_txt.py::test_mount_security_txt_route_falls_back_to_get_settings PASSED [ 67%]
+kanban/tests/util/test_security_txt.py::test_caddyfile_routes_well_known_security_txt_to_api PASSED [ 68%]
+scripts/tests/test_ci_workflow.py::test_forgejo_jobs_t0_fanout_and_unique_job_names PASSED [ 70%]
+scripts/tests/test_ci_workflow.py::test_forgejo_enforces_minimal_read_permissions PASSED [ 71%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_job_has_bounded_timeout PASSED [ 72%]
+scripts/tests/test_ci_workflow.py::test_forgejo_concurrency_cancels_superseded_runs PASSED [ 74%]
+scripts/tests/test_ci_workflow.py::test_forgejo_triggers_exclude_pull_request_target PASSED [ 75%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_uses_is_pinned_to_a_full_commit_sha PASSED [ 77%]
+scripts/tests/test_ci_workflow.py::test_forgejo_secrets_are_scoped_to_their_jobs PASSED [ 78%]
+scripts/tests/test_ci_workflow.py::test_forgejo_coverage_gate_and_docker_push_fanin PASSED [ 80%]
+scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_upload_artifact PASSED [ 81%]
+scripts/tests/test_ci_workflow.py::test_forgejo_dash_upload_runs_always_as_last_step PASSED [ 82%]
+scripts/tests/test_ci_workflow.py::test_forgejo_shard_worker_bounds_and_db_isolation PASSED [ 84%]
+scripts/tests/test_ci_workflow.py::test_all_repo_test_files_mapped_to_ci_shards PASSED [ 85%]
+scripts/tests/test_ci_workflow.py::test_negative_orphan_test_file_detected PASSED [ 87%]
+scripts/tests/test_ci_workflow.py::test_github_workflows_absent_and_local_tooling_gitignored PASSED [ 88%]
+scripts/tests/test_ci_workflow.py::test_ci_scripts_declare_shared_lock_and_cov_volumes PASSED [ 90%]
+scripts/tests/test_ci_workflow.py::test_upload_dash_log_flock_serializes_concurrent_uploads PASSED [ 91%]
+scripts/tests/test_ci_workflow.py::test_with_ci_base_flock_serializes_cold_image_build PASSED [ 92%]
+scripts/tests/test_ci_workflow.py::test_combine_and_check_coverage_fail_closed_cases PASSED [ 94%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_prewarms_once_and_fails_closed PASSED [ 95%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_cli_branches_and_hook_install PASSED [ 97%]
+scripts/tests/test_ci_workflow.py::test_pg_harness_identifier_validation_and_prewarm_guards PASSED [ 98%]
+scripts/tests/test_ci_workflow.py::test_ci_doc_has_required_sections PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                         Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------
+kanban/ops/security_txt.py      77      0     18      0   100%
+------------------------------------------------------------------------
+TOTAL                           77      0     18      0   100%
+============================= 70 passed in 40.46s ==============================
+EXIT_CODE=0

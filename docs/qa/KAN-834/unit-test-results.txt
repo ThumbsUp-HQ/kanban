@@ -1,0 +1,88 @@
+$ uv run pytest -W error scripts/tests/test_sonar_scan.py scripts/tests/test_ci_workflow.py kanban/tests/ci/test_github_workflows.py --cov=scripts.ci.run_sonar_scan --cov-report=term-missing -v
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
+rootdir: /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-834
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 39 items
+
+scripts/tests/test_sonar_scan.py::test_validate_config_parses_repo_properties_and_verifies_paths PASSED [  2%]
+scripts/tests/test_sonar_scan.py::test_sonar_scan_constructs_sha256_pinned_docker_argv_without_leaking_token[refs/heads/main-False] PASSED [  5%]
+scripts/tests/test_sonar_scan.py::test_sonar_scan_constructs_sha256_pinned_docker_argv_without_leaking_token[refs/tags/v1.4.0-True] PASSED [  7%]
+scripts/tests/test_sonar_scan.py::test_sonar_scan_redacts_token_from_failure_output_and_rejects_cli_token_flag PASSED [ 10%]
+scripts/tests/test_sonar_scan.py::test_sonar_scan_rejects_malformed_token_unpinned_image_and_path_traversal PASSED [ 12%]
+scripts/tests/test_sonar_scan.py::test_missing_or_empty_sonar_token_prints_notice_and_exits_zero[] PASSED [ 15%]
+scripts/tests/test_sonar_scan.py::test_missing_or_empty_sonar_token_prints_notice_and_exits_zero[   ] PASSED [ 17%]
+scripts/tests/test_sonar_scan.py::test_non_release_event_or_branch_skips_upload_cleanly PASSED [ 20%]
+scripts/tests/test_sonar_scan.py::test_invalid_sonar_properties_validation_errors PASSED [ 23%]
+scripts/tests/test_sonar_scan.py::test_timeout_oserror_missing_reports_and_default_runner PASSED [ 25%]
+scripts/tests/test_ci_workflow.py::test_forgejo_jobs_t0_fanout_and_unique_job_names PASSED [ 28%]
+scripts/tests/test_ci_workflow.py::test_forgejo_enforces_minimal_read_permissions PASSED [ 30%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_job_has_bounded_timeout PASSED [ 33%]
+scripts/tests/test_ci_workflow.py::test_forgejo_concurrency_cancels_superseded_runs PASSED [ 35%]
+scripts/tests/test_ci_workflow.py::test_forgejo_triggers_exclude_pull_request_target PASSED [ 38%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_uses_is_pinned_to_a_full_commit_sha PASSED [ 41%]
+scripts/tests/test_ci_workflow.py::test_forgejo_secrets_are_scoped_to_their_jobs PASSED [ 43%]
+scripts/tests/test_ci_workflow.py::test_forgejo_coverage_gate_and_docker_push_fanin PASSED [ 46%]
+scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_upload_artifact PASSED [ 48%]
+scripts/tests/test_ci_workflow.py::test_forgejo_dash_upload_runs_always_as_last_step PASSED [ 51%]
+scripts/tests/test_ci_workflow.py::test_forgejo_shard_worker_bounds_and_db_isolation PASSED [ 53%]
+scripts/tests/test_ci_workflow.py::test_all_repo_test_files_mapped_to_ci_shards PASSED [ 56%]
+scripts/tests/test_ci_workflow.py::test_negative_orphan_test_file_detected PASSED [ 58%]
+scripts/tests/test_ci_workflow.py::test_github_workflows_absent_and_local_tooling_gitignored PASSED [ 61%]
+scripts/tests/test_ci_workflow.py::test_ci_scripts_declare_shared_lock_and_cov_volumes PASSED [ 64%]
+scripts/tests/test_ci_workflow.py::test_upload_dash_log_flock_serializes_concurrent_uploads PASSED [ 66%]
+scripts/tests/test_ci_workflow.py::test_with_ci_base_flock_serializes_cold_image_build PASSED [ 69%]
+scripts/tests/test_ci_workflow.py::test_combine_and_check_coverage_fail_closed_cases PASSED [ 71%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_prewarms_once_and_fails_closed PASSED [ 74%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_cli_branches_and_hook_install PASSED [ 76%]
+scripts/tests/test_ci_workflow.py::test_pg_harness_identifier_validation_and_prewarm_guards PASSED [ 79%]
+scripts/tests/test_ci_workflow.py::test_ci_doc_has_required_sections PASSED [ 82%]
+kanban/tests/ci/test_github_workflows.py::test_zero_github_actions_workflows_present PASSED [ 84%]
+kanban/tests/ci/test_github_workflows.py::test_negative_github_workflow_detected_by_guard PASSED [ 87%]
+kanban/tests/ci/test_github_workflows.py::test_actionlint_config_declares_forgejo_runner PASSED [ 89%]
+kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides0-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 92%]
+kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides1-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 94%]
+kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides2-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 97%]
+kanban/tests/ci/test_github_workflows.py::test_zero_private_network_leaks PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                           Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------
+scripts/ci/run_sonar_scan.py     207      1     64      4    98%   107->106, 262->267, 270->exit, 279
+--------------------------------------------------------------------------
+TOTAL                            207      1     64      4    98%
+============================== 39 passed in 3.63s ==============================
+EXIT_CODE=0
+
+$ pnpm --dir kanban/web test:unit --coverage --maxWorkers=4 (summary & lcov.info verification)
+   Duration 249.08s
+ Test Files 334 passed (334)
+      Tests 5155 passed (5155)
+   Start at 23:54:09
+   Duration 250.03s
+ Test Files  334 passed (334)
+      Tests  5155 passed (5155)
+   Start at  23:54:09
+   Duration  251.02s (tests 52%, environment 32%, import 12%, worker 2%, transform 2%)
+All files          |   98.92 |     95.6 |   98.74 |   99.31 |                   
+-rw-r--r-- 1 adamoutler vboxusers 1.2M Dec 14 23:58 kanban/web/coverage/lcov.info
+TN:
+SF:build/precompress.ts
+FN:23,shouldCompress
+FN:41,sriHash
+FN:49,collectFiles
+FN:66,runPrecompress
+FN:99,(anonymous_4)
+FN:113,precompress
+FN:119,configResolved
+FN:122,closeBundle
+FNF:8
+FNH:8
+FNDA:24,shouldCompress
+FNDA:11,sriHash
+FNDA:6,collectFiles
+EXIT_CODE=0

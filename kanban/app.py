@@ -732,6 +732,11 @@ def create_app(  # noqa: PLR0915
 
     mount_llms_routes(app)
 
+    # Mount /.well-known/security.txt RFC 9116 disclosure route (KAN-841)
+    from kanban.ops.security_txt import mount_security_txt_route  # noqa: PLC0415
+
+    mount_security_txt_route(app)
+
     # SPA Static assets mounted at root
     app.mount("/", PrecompressedSPAStaticApp(dist_dir=settings.web_dist))
 

@@ -4,16 +4,36 @@
 
 *Enterprise boards, hierarchical docs, and stickies backed by PostgreSQL `FORCE RLS`, 25 low-token MCP tools across 3 isolated surfaces, and zero SaaS AI paywalls.*
 
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
-[![Python 3.12+ | FastAPI](https://img.shields.io/badge/Python-3.12%2B%20%7C%20FastAPI-009688.svg)](./pyproject.toml)
-[![PostgreSQL 16 | FORCE RLS](https://img.shields.io/badge/PostgreSQL%2016-FORCE%20RLS-336791.svg)](./docs/SECURITY.md)
-[![MCP 2025-06-18 | 3 Surfaces](https://img.shields.io/badge/MCP%202025--06--18-3%20Surfaces%20%7C%2025%20Tools-6f42c1.svg)](https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture)
+[![Release](https://img.shields.io/github/v/release/ThumbsUp-HQ/kanban?include_prereleases&sort=semver&style=flat-square&label=Release&labelColor=111827&color=2563eb)](https://github.com/ThumbsUp-HQ/kanban/releases)
+[![Docker Hub](https://img.shields.io/docker/pulls/adamoutler/thumbs-up-kanban?style=flat-square&label=Docker%20Hub&labelColor=111827&color=0ea5e9)](https://hub.docker.com/r/adamoutler/thumbs-up-kanban)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2563eb?style=flat-square&labelColor=111827)](./LICENSE)
+[![Python 3.12+ | FastAPI](https://img.shields.io/badge/Python-3.12%2B%20%7C%20FastAPI-009688?style=flat-square&labelColor=111827)](./pyproject.toml)
+[![PostgreSQL 16 | FORCE RLS](https://img.shields.io/badge/PostgreSQL%2016-FORCE%20RLS-336791?style=flat-square&labelColor=111827)](./docs/SECURITY.md)
+[![MCP 2025-06-18 | 3 Surfaces | 25 Tools](https://img.shields.io/badge/MCP%202025--06--18-3%20Surfaces%20%7C%2025%20Tools-6f42c1?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture)
+<br/>
+[![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
+[![Dash CI: 12-Job Verified Logs](https://img.shields.io/badge/Dash%20CI-12--Job%20Verified%20Logs-16a34a?style=flat-square&labelColor=111827)](https://dash.hackedyour.info)
+[![Combined Coverage (>=95% Gate)](https://img.shields.io/sonar/coverage/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Coverage%20%28%3E%3D95%25%20Gate%29&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
+[![STRIDE & FORCE RLS Security Gate](https://img.shields.io/badge/Security%20Gate-STRIDE%20%26%20FORCE%20RLS-15803d?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
+[![<20ms RLS SLA Perf Budgets](https://img.shields.io/badge/Perf%20Budgets-%3C20ms%20RLS%20SLA-0f766e?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
+<br/>
+[![Sonar Quality Gate](https://img.shields.io/sonar/quality_gate/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Sonar%20Quality%20Gate&labelColor=111827)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban)
+[![Security Rating](https://img.shields.io/sonar/security_rating/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Security%20Rating&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=security_rating)
+[![Reliability Rating](https://img.shields.io/sonar/reliability_rating/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Reliability%20Rating&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=reliability_rating)
+[![Maintainability Rating](https://img.shields.io/sonar/sqale_rating/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Maintainability&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=sqale_rating)
+[![Vulnerabilities](https://img.shields.io/sonar/vulnerabilities/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Vulnerabilities&labelColor=111827)](https://sonarcloud.io/project/issues?id=ThumbsUp-HQ_kanban&types=VULNERABILITY&resolved=false)
+[![Duplicated Lines %](https://img.shields.io/sonar/duplicated_lines_density/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Duplicated%20Lines&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=duplicated_lines_density)
+<br/>
+[![CycloneDX 1.5 SBOM & SHA-256 Checksums](https://img.shields.io/badge/SBOM-CycloneDX%201.5%20%2B%20SHA--256-1d4ed8?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/releases)
+[![Container SEC-INFRA-006 Zero-Secrets Verified](https://img.shields.io/badge/SEC--INFRA--006-Zero--Secrets%20Verified-16a34a?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
+[![Zero Copyleft Supply-Chain Gate](https://img.shields.io/badge/Supply%20Chain-Zero%20Copyleft%20Gate-15803d?style=flat-square&labelColor=111827)](./scripts/license_gate.py)
+[![SHA-384 Frontend SRI & Zero-Telemetry CSP](https://img.shields.io/badge/Browser%20Hardening-SHA--384%20SRI%20%26%20CSP-0f766e?style=flat-square&labelColor=111827)](./docs/SECURITY.md)
 
 Most issue trackers bolt AI onto a per-seat SaaS paywall and wrap 70 to 120+ REST endpoints into a context-burning MCP server. **👍kanban** (`thumbs-up-kanban`) flips the stack: **Security is Priority #0**, **Agent-First Ergonomics are Priority #1**, and **Breathable UI is Priority #2**. Run a full 5-view engineering workspace (`Board`, `List`, `Table`, `Calendar`, `Timeline`), `ltree` Docs, and Project Stickies in one `Apache-2.0` container with embedded PostgreSQL 16 + `pgvector`, Multi-Card OIDC/LDAPS/Passkeys, and native `OpenAI`, `Gemini`, `Ollama`, `Codex`, `Claude Code`, and `Antigravity` workflow gates.
 
 > **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
 
-[Getting Started](#getting-started) | [Quick Start (60s)](#quick-start-in-60-seconds) | [Full Start Guide (Wiki)](#full-start-guide-and-documentation) | [Feature Comparison](#features-comparison) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Architecture](#system-architecture) | [Local Dev & CLI](#local-development-and-cli-validation)
+[Getting Started](#getting-started) | [Quick Start (60s)](#quick-start-in-60-seconds) | [Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) | [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) | [CI/CD Status](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions) | [Full Start Guide (Wiki)](#full-start-guide-and-documentation) | [Feature Comparison](#features-comparison) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Architecture](#system-architecture) | [Local Dev & CLI](#local-development-and-cli-validation)
 
 ![👍kanban 2D swimlane board showing State columns, Priority lanes (Urgent and High), and active filter chips](kanban/web/public/docs-images/29-filter-and-2d-swimlanes.png)
 *2D swimlane board (`State` x `Priority`) with active `Urgent` and `High` filter chips across `Backlog`, `Todo`, `In Progress`, and `In Review`.*
@@ -42,15 +62,17 @@ Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally
 
 ### Quick Start in 60 Seconds
 
-Launch the standalone all-in-one runtime with persistent PostgreSQL 16 + `pgvector` storage in one command:
+Launch the standalone all-in-one runtime from [Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) with persistent PostgreSQL 16 + `pgvector` storage in one command:
 
 ```bash
 docker run -d \
   --name thumbs-up-kanban \
   -p 8080:8080 \
   -v kanban_data:/var/lib/kanban/data \
-  thumbs-up-kanban:latest
+  adamoutler/thumbs-up-kanban:latest
 ```
+
+> **Pinning a Stable Release Tag:** For production or deterministic upgrades, pin an immutable SemVer release tag `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `adamoutler/thumbs-up-kanban:0.1.0`) published alongside CycloneDX 1.5 SBOM and SHA-256 checksums on [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) and [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags).
 
 ### First-Boot Claim Flow (Zero Default Passwords)
 
@@ -69,7 +91,7 @@ docker run -d \
    - Create the initial `SERVER_ADMIN` account (14+ character password minimum) and first workspace/project.
    - Enroll mandatory MFA (WebAuthn Passkey or TOTP authenticator) and store your 10 one-time recovery codes.
 
-> **Deployment Accuracy Note:** `thumbs-up-kanban:latest` runs this repository's `Dockerfile` `standalone` stage on port `8080` with persistent state (`STOR-01..08` under `KB_DATA_DIR=/var/lib/kanban/data/*`: PostgreSQL `pgdata`, `0600` CSPRNG keyring, `attachments_data`, `git_mirrors_data`, `backups_data`, and `imports_data`, with zero `/tmp` production defaults) stored in `/var/lib/kanban/data`. Omitting `-v kanban_data:/var/lib/kanban/data` triggers an ephemeral storage warning in logs and the UI header. You can build the exact standalone image from source with `docker build -t thumbs-up-kanban:latest .` (repository CI publishes `${DOCKERHUB_USERNAME}/thumbs-up-kanban:latest`). Standalone is the turnkey single-container runtime today; for hardened 5-network production topology and encrypted `KBBAK1` promotion (with `MASTER_KEK`/`KB_AUTH_PEPPER` carryover on DB restore), see the [Full Start Guide on the Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
+> **Deployment Accuracy Note:** `adamoutler/thumbs-up-kanban:latest` runs this repository's `Dockerfile` `standalone` stage on port `8080` with persistent state (`STOR-01..08` under `KB_DATA_DIR=/var/lib/kanban/data/*`: PostgreSQL `pgdata`, `0600` CSPRNG keyring, `attachments_data`, `git_mirrors_data`, `backups_data`, and `imports_data`, with zero `/tmp` production defaults) stored in `/var/lib/kanban/data`. Omitting `-v kanban_data:/var/lib/kanban/data` triggers an ephemeral storage warning in logs and the UI header. You can build the exact standalone image from source with `docker build -t adamoutler/thumbs-up-kanban:latest .` (repository Forgejo CI publishes `adamoutler/thumbs-up-kanban:latest` and SemVer tags `adamoutler/thumbs-up-kanban:<X.Y.Z>`). Standalone is the turnkey single-container runtime today; for hardened 5-network production topology and encrypted `KBBAK1` promotion (with `MASTER_KEK`/`KB_AUTH_PEPPER` carryover on DB restore), see the [Full Start Guide on the Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
 
 ### Connect Your Agent via /llms.txt on Your Deployment
 
@@ -247,6 +269,9 @@ For the 15-scenario transition-gate calibration suite, Dual-Gate A/B comparison 
 
 ## Security, Contributing, and License
 
+- **Docker Hub & Container Tags:** Pull prebuilt multi-target images from [Docker Hub (`adamoutler/thumbs-up-kanban`)](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) (`latest`, `<X.Y.Z>`, `runtime-slim`, `agent-runner`, `sandbox`).
+- **GitHub Releases & SBOM Artifacts:** Download tagged releases, CycloneDX 1.5 SBOMs, and SHA-256 checksum manifests from [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases).
+- **CI/CD Status & Telemetry:** Inspect live pipelines on [Primary Forgejo Actions](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions), verified build logs on [Dash CI](https://dash.hackedyour.info), and code quality metrics on [SonarQube Cloud](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban).
 - **Security Disclosure:** Please report suspected vulnerabilities privately to **`security@hackedyour.info`** (do not open public GitHub issues for security bugs). Read [`docs/SECURITY.md`](./docs/SECURITY.md) for our STRIDE threat model, network boundaries, and 24-hour triage SLA.
 - **Contributing:** Pull requests are welcome. Before opening a PR, verify `make check`, `make license`, and `uv run python -m scripts.check_no_dashes --all` pass cleanly (all public docs use plain ASCII hyphens instead of Unicode em-dashes or en-dashes).
 - **License:** Licensed under the **[Apache License 2.0](./LICENSE)** (see [`NOTICE`](./NOTICE)). Zero `GPL`, `AGPL`, `LGPL`, or `SSPL` runtime dependencies (`Valkey 8` BSD-3 replaces Redis).

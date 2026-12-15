@@ -2,11 +2,22 @@
 
 **The Apache-2.0, Zero-Trust Kanban Built for Humans and Coding Agents**
 
+[![Release](https://img.shields.io/github/v/release/ThumbsUp-HQ/kanban?include_prereleases&sort=semver&style=flat-square&label=Release&labelColor=111827&color=2563eb)](https://github.com/ThumbsUp-HQ/kanban/releases)
+[![Sonar Quality Gate](https://img.shields.io/sonar/quality_gate/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Sonar%20Quality%20Gate&labelColor=111827)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban)
+[![Combined Coverage (>=95% Gate)](https://img.shields.io/sonar/coverage/ThumbsUp-HQ_kanban?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=Coverage%20%28%3E%3D95%25%20Gate%29&labelColor=111827)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
+[![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2563eb?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/blob/main/LICENSE)
+
 Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed by PostgreSQL 16 + `pgvector` with `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), a 25-tool 3-surface MCP server (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), Multi-Card Auth + Passkey step-up MFA (AAL2), and Clean-Room Agent Transition Gates. Zero SaaS AI or SSO paywalls.
 
 > **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
 
-- **Source Repository:** <https://github.com/ThumbsUp-HQ/kanban>
+- **Docker Hub:** <https://hub.docker.com/r/adamoutler/thumbs-up-kanban>
+- **Source Repository (GitHub Mirror):** <https://github.com/ThumbsUp-HQ/kanban>
+- **GitHub Releases (SBOM & Checksums):** <https://github.com/ThumbsUp-HQ/kanban/releases>
+- **Primary Forgejo Git & CI:** <https://git.adamoutler.com/ThumbsUp-HQ/kanban> ([CI Actions](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions))
+- **Dash CI Verified Logs:** <https://dash.hackedyour.info>
+- **SonarQube Cloud Certification:** <https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban>
 - **Documentation Wiki:** <https://github.com/ThumbsUp-HQ/kanban/wiki>
 - **MCP & Agent Onboarding:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture>
 - **Issue Tracker:** <https://github.com/ThumbsUp-HQ/kanban/issues>
@@ -63,10 +74,10 @@ docker run -d \
   --health-timeout=5s \
   --health-retries=3 \
   --health-start-period=45s \
-  <dockerhub-namespace>/thumbs-up-kanban:latest
+  adamoutler/thumbs-up-kanban:latest
 ```
 
-> Replace `<dockerhub-namespace>` with your Docker Hub namespace (for example `adamoutler` or your organization handle). For production HTTPS deployments behind a reverse proxy, set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_WEBAUTHN_RP_ID=kanban.example.com`.
+> Pin an immutable SemVer release tag such as `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `adamoutler/thumbs-up-kanban:0.1.0`) from [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) or [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags) for deterministic production upgrades. For production HTTPS deployments behind a reverse proxy, set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_WEBAUTHN_RP_ID=kanban.example.com`.
 
 ---
 
@@ -77,7 +88,7 @@ Save this `docker-compose.yml` into an empty directory and run `docker compose u
 ```yaml
 services:
   kanban:
-    image: <dockerhub-namespace>/thumbs-up-kanban:latest
+    image: adamoutler/thumbs-up-kanban:latest
     container_name: thumbs-up-kanban
     restart: unless-stopped
     ports:
@@ -184,6 +195,11 @@ In `standalone` mode, mount `-v kanban_data:/var/lib/kanban/data` to persist all
 
 ## Project Links & Resources
 
+- **Docker Hub Registry:** <https://hub.docker.com/r/adamoutler/thumbs-up-kanban>
+- **GitHub Releases & SBOMs:** <https://github.com/ThumbsUp-HQ/kanban/releases>
+- **Primary Forgejo Git & CI:** <https://git.adamoutler.com/ThumbsUp-HQ/kanban> ([Actions](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions))
+- **Dash CI Verified Logs:** <https://dash.hackedyour.info>
+- **SonarQube Cloud:** <https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban>
 - **GitHub Repository:** <https://github.com/ThumbsUp-HQ/kanban>
 - **Full Wiki & Runbooks:** <https://github.com/ThumbsUp-HQ/kanban/wiki>
 - **MCP Server Architecture & `/llms.txt`:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture> ([`llms_txt.py`](https://github.com/ThumbsUp-HQ/kanban/blob/main/kanban/ops/llms_txt.py))

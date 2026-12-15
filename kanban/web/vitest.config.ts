@@ -16,6 +16,7 @@ export default defineConfig({
     ],
     coverage: {
       provider: 'v8',
+      reporter: ['text', 'lcov'],
       include: process.env.COVERAGE_INCLUDE
         ? process.env.COVERAGE_INCLUDE.split(',')
         : ['src/**/*.{ts,tsx}', 'build/**/*.ts', 'e2e/support/**/*.ts'],
