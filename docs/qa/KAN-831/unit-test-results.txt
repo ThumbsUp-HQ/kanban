@@ -1,0 +1,90 @@
+=== 1. Pytest Achievement Suite (-W error + Branch Coverage) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-831
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 38 items
+
+kanban/tests/achievements/test_achievement_catalog_assets.py::test_catalog_counts_and_uniqueness PASSED [  2%]
+kanban/tests/achievements/test_achievement_catalog_assets.py::test_catalog_and_rules_thresholds_100_pct_in_sync PASSED [  5%]
+kanban/tests/achievements/test_achievement_catalog_assets.py::test_catalog_dog_theme_ratio_and_forbidden_terms PASSED [  7%]
+kanban/tests/achievements/test_achievement_catalog_assets.py::test_catalog_parity_with_external_manifest_when_available PASSED [ 10%]
+kanban/tests/achievements/test_achievement_catalog_assets.py::test_verify_meatloaf_assets_passes_on_repo_assets PASSED [ 13%]
+kanban/tests/achievements/test_achievement_catalog_assets.py::test_verify_cli_usage_and_custom_public_dir PASSED [ 15%]
+kanban/tests/achievements/test_achievement_catalog_assets.py::test_seed_achievement_definitions_idempotent_upsert PASSED [ 18%]
+kanban/tests/achievements/test_achievement_catalog_assets.py::test_parse_webp_dimensions_formats_and_errors PASSED [ 21%]
+kanban/tests/achievements/test_achievement_catalog_assets.py::test_negative_missing_corrupt_oversize_and_non_square_assets PASSED [ 23%]
+kanban/tests/achievements/test_achievement_catalog_assets.py::test_negative_catalog_entry_validation PASSED [ 26%]
+kanban/tests/achievements/test_achievement_catalog_assets.py::test_seed_cli_entrypoints PASSED [ 28%]
+kanban/tests/achievements/test_achievement_catalog_assets.py::test_seed_from_url_and_startup_helpers PASSED [ 31%]
+kanban/tests/achievements/test_achievements_api.py::test_get_my_achievements_full_payload PASSED [ 34%]
+kanban/tests/achievements/test_achievements_api.py::test_get_my_achievements_rls_isolation PASSED [ 36%]
+kanban/tests/achievements/test_achievements_api.py::test_preferences_toast_mode_and_pinned_validation PASSED [ 39%]
+kanban/tests/achievements/test_achievements_api.py::test_preferences_focus_mute_toggle PASSED [ 42%]
+kanban/tests/achievements/test_achievements_api.py::test_profile_and_avatar_endpoints_unlock_rookie_on_the_couch PASSED [ 44%]
+kanban/tests/achievements/test_achievements_api.py::test_achievements_helper_edge_cases PASSED [ 47%]
+kanban/tests/achievements/test_achievements_api.py::test_seed_reconciles_10k_thresholds_and_pins PASSED [ 50%]
+kanban/tests/achievements/test_metric_evaluator.py::test_rules_catalog_and_helpers PASSED [ 52%]
+kanban/tests/achievements/test_metric_evaluator.py::test_120s_edit_coalesce_and_toast_modes PASSED [ 55%]
+kanban/tests/achievements/test_metric_evaluator.py::test_zero_defect_streak_reset_snapback_and_agent_invoker PASSED [ 57%]
+kanban/tests/achievements/test_metric_evaluator.py::test_single_shot_and_secret_rules_comprehensive PASSED [ 60%]
+kanban/tests/achievements/test_metric_evaluator.py::test_rls_blocks_direct_writes_from_kanban_app PASSED [ 63%]
+kanban/tests/achievements/test_metric_evaluator.py::test_evaluator_edge_branches_and_module_dash_fallbacks PASSED [ 65%]
+kanban/tests/achievements/test_metric_evaluator.py::test_evaluator_module_dash_and_passkey_totp PASSED [ 68%]
+kanban/tests/achievements/test_metric_evaluator.py::test_mascot_boop_sliding_window_rules PASSED [ 71%]
+kanban/tests/achievements/test_metric_evaluator.py::test_bulk_import_exclusion_hostile_paste_focus_mute_and_mixed_streak PASSED [ 73%]
+kanban/tests/achievements/test_metric_evaluator.py::test_evaluator_worker_sweep_and_after_commit_dispatch PASSED [ 76%]
+kanban/tests/achievements/test_metric_evaluator.py::test_streak_unlocks_at_threshold_one_and_resets_to_zero_on_rejection PASSED [ 78%]
+kanban/tests/achievements/test_telemetry_beacons.py::test_telemetry_auth_batch_validation_and_rate_limit PASSED [ 81%]
+kanban/tests/achievements/test_telemetry_beacons.py::test_full_read_capability_view_and_revision_dedup PASSED [ 84%]
+kanban/tests/achievements/test_telemetry_beacons.py::test_sparkle_nonce_single_use_shortcuts_theme_boop_and_hooks PASSED [ 86%]
+kanban/tests/achievements/test_telemetry_beacons.py::test_mascot_boop_endpoint_windowed_positive_and_negative PASSED [ 89%]
+kanban/tests/achievements/test_telemetry_beacons.py::test_hostile_paste_http_endpoints_unlock_paste_jack_foiled PASSED [ 92%]
+kanban/tests/achievements/test_token_attribution.py::test_principal_context_actor_channel_resolution PASSED [ 94%]
+kanban/tests/achievements/test_token_attribution.py::test_resolver_populates_credential_metadata_for_personal_mcp_and_oauth PASSED [ 97%]
+kanban/tests/achievements/test_token_attribution.py::test_delegated_api_actions_credit_human_owner_under_agent_delegated_channel PASSED [100%]
+
+============================= 38 passed in 17.25s ==============================
+Name                                    Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------------
+database/seeds/achievement_catalog.py      94      0     10      0   100%
+kanban/achievements/rules.py              127      0     50      0   100%
+kanban/api/v1/achievements.py             235      1     60      3    99%   342->344, 415->418, 443
+-----------------------------------------------------------------------------------
+TOTAL                                     456      1    120      3    99%
+
+=== 2. Meatloaf Catalog & WebP Asset Parity Check ===
+OK: verified 76 achievement definitions and 28 1:1 WebP assets (<= 122880 bytes).
+
+=== 3. Vitest Achievement Suites + V8 Coverage ===
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-831/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/achievements/__tests__/useReadCompletionObserver.test.tsx (8 tests) 119ms
+ ✓ src/features/achievements/__tests__/AchievementToastHost.test.tsx (7 tests) 163ms
+ ✓ src/features/achievements/__tests__/MeatloafCardFrame.test.tsx (7 tests) 278ms
+ ✓ src/features/achievements/__tests__/TrophyYardPanel.test.tsx (13 tests) 1330ms
+
+ Test Files  4 passed (4)
+      Tests  35 passed (35)
+   Start at  00:02:46
+   Duration  2.64s (environment 49%, tests 34%, import 12%, worker 3%, transform 2%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   99.21 |    95.31 |   98.42 |   99.59 |                   
+ ...tToastHost.tsx |     100 |    96.22 |     100 |     100 | 171,198           
+ ...fCardFrame.tsx |     100 |      100 |     100 |     100 |                   
+ TrophyCard.tsx    |   97.82 |    95.14 |     100 |     100 | ...19,226,252,314 
+ ...yYardPanel.tsx |   99.32 |    95.95 |   97.95 |   99.24 | 165               
+ ...evementsApi.ts |     100 |      100 |     100 |     100 |                   
+ ...UnreadStore.ts |   96.42 |    85.71 |   88.88 |     100 | 18-32             
+ ...metryClient.ts |    98.7 |    92.72 |     100 |    98.7 | 142               
+ telemetryTypes.ts |     100 |      100 |     100 |     100 |                   
+ ...ionObserver.ts |     100 |    94.28 |     100 |     100 | 97-111            
+-------------------|---------|----------|---------|---------|-------------------

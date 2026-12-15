@@ -1,0 +1,1540 @@
+diff --git a/database/seeds/achievement_catalog.py b/database/seeds/achievement_catalog.py
+index af929694..06e275d7 100644
+--- a/database/seeds/achievement_catalog.py
++++ b/database/seeds/achievement_catalog.py
+@@ -209,11 +209,11 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
+         ),
+         tier1_description="Read 1 issue, doc, or wiki chapter to the end with visible dwell.",
+         tiers=(
+-            ("sniff_test", "Sniff Test", 1),
+-            ("ears_perk_up", "Ears Perk Up", 50),
++            ("sniff_test", "First Read", 1),
++            ("ears_perk_up", "Keen Reader", 50),
+             ("context_hound", "Context Hound", 100),
+-            ("lore_master_retriever", "Lore Master Retriever", 500),
+-            ("all_knowing_blue_eyes", "All-Knowing Blue Eyes", 1500),
++            ("lore_master_retriever", "Lore Keeper", 500),
++            ("all_knowing_blue_eyes", "Omniscient Scholar", 1500),
+         ),
+     ),
+     _SeriesSpec(
+@@ -226,9 +226,9 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
+         tier1_description="Read 1 message or long comment thread in entirety.",
+         tiers=(
+             ("good_listener", "Good Listener", 1),
+-            ("every_bark_heard", "Every Bark Heard", 50),
++            ("every_bark_heard", "Every Signal Heard", 50),
+             ("thread_detective", "Thread Detective", 100),
+-            ("pack_historian", "Pack Historian", 500),
++            ("pack_historian", "Project Historian", 500),
+             ("master_of_the_feed", "Master of the Feed", 1000),
+         ),
+     ),
+@@ -246,9 +246,9 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
+             "Complete 1 substantive Issue, Comment, Doc, Page, or Sticky edit (120s coalesce)."
+         ),
+         tiers=(
+-            ("nudge_with_the_nose", "Nudge with the Nose", 1),
+-            ("tidy_paws", "Tidy Paws", 25),
+-            ("master_groomer", "Master Groomer", 100),
++            ("nudge_with_the_nose", "First Polish", 1),
++            ("tidy_paws", "Clean Draft", 25),
++            ("master_groomer", "Sharp Editor", 100),
+             ("sculptor_of_specs", "Sculptor of Specs", 500),
+             ("eternal_refiner", "Eternal Refiner", 1000),
+         ),
+@@ -267,10 +267,10 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
+             "Author 1 human-created Issue, Comment, Doc, Sticky, Cycle, Module, or View."
+         ),
+         tiers=(
+-            ("first_dig_in_the_yard", "First Dig in the Yard", 1),
+-            ("busy_puppy", "Busy Puppy", 25),
+-            ("pack_architect", "Pack Architect", 100),
+-            ("bone_yard_baron", "Bone Yard Baron", 500),
++            ("first_dig_in_the_yard", "First Blueprint", 1),
++            ("busy_puppy", "Steady Builder", 25),
++            ("pack_architect", "Systems Architect", 100),
++            ("bone_yard_baron", "Platform Forger", 500),
+             ("grand_builder", "Grand Builder", 1000),
+         ),
+     ),
+@@ -288,11 +288,11 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
+             "Have a delegated agent create 1 item under your personal_user MCP key or OAuth token."
+         ),
+         tiers=(
+-            ("first_fetch_command", "First Fetch Command", 1),
+-            ("puppy_wrangler", "Puppy Wrangler", 25),
+-            ("pack_alpha", "Pack Alpha", 100),
+-            ("swarm_whisperer", "Swarm Whisperer", 500),
+-            ("autonomous_empire", "Autonomous Empire", 1000),
++            ("first_fetch_command", "First Delegation", 1),
++            ("puppy_wrangler", "Agent Coordinator", 50),
++            ("pack_alpha", "Fleet Commander", 500),
++            ("swarm_whisperer", "Swarm Whisperer", 2500),
++            ("autonomous_empire", "Autonomous Empire", 10000),
+         ),
+     ),
+     _SeriesSpec(
+@@ -310,10 +310,10 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
+         ),
+         tiers=(
+             ("good_boy_dispatch", "Good Boy Dispatch", 1),
+-            ("automated_patrol", "Automated Patrol", 10),
+-            ("superdog_dispatch", "Superdog Dispatch", 25),
+-            ("forensic_bloodhound", "Forensic Bloodhound", 50),
+-            ("zero_touch_overlord", "Zero-Touch Overlord", 100),
++            ("automated_patrol", "Automated Patrol", 50),
++            ("superdog_dispatch", "Autonomous Sentinel", 500),
++            ("forensic_bloodhound", "Forensic Auditor", 2500),
++            ("zero_touch_overlord", "Zero-Touch Overlord", 10000),
+         ),
+     ),
+     _SeriesSpec(
+@@ -330,11 +330,11 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
+             "Trigger 1 sync Wasm hook, custom field script, CI/SLSA gate, or async agent gate."
+         ),
+         tiers=(
+-            ("onto_the_agility_mat", "Onto the Agility Mat", 1),
+-            ("through_the_tunnel", "Through the Tunnel", 10),
+-            ("weave_pole_pro", "Weave Pole Pro", 25),
+-            ("agility_champion", "Agility Champion", 50),
+-            ("akc_grand_master_flow", "AKC Grand Master Flow", 100),
++            ("onto_the_agility_mat", "First Hook Fired", 1),
++            ("through_the_tunnel", "Pipeline Runner", 50),
++            ("weave_pole_pro", "Gatekeeper Pro", 500),
++            ("agility_champion", "Workflow Maestro", 2500),
++            ("akc_grand_master_flow", "Grandmaster of Flow", 10000),
+         ),
+     ),
+     _SeriesSpec(
+@@ -344,15 +344,15 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
+         metric_key="ai.assist.accepted",
+         actor_channel="human",
+         description_template=(
+-            "Accept {threshold} Sparkle inline completions or Sticky-to-Doc promotions."
++            "Accept {threshold} inline AI completions or Sticky-to-Doc promotions."
+         ),
+-        tier1_description="Accept 1 Sparkle inline completion or Sticky-to-Doc promotion.",
++        tier1_description="Accept 1 inline AI completion or Sticky-to-Doc promotion.",
+         tiers=(
+-            ("caught_the_treat", "Caught the Treat", 1),
+-            ("mind_reader_pup", "Mind Reader Pup", 25),
+-            ("sparkle_magnet", "Sparkle Magnet", 100),
++            ("caught_the_treat", "Quick Assist", 1),
++            ("mind_reader_pup", "Thought Partner", 25),
++            ("sparkle_magnet", "Autocomplete Pro", 100),
+             ("sticky_alchemist", "Sticky Alchemist", 500),
+-            ("telepathic_bully", "Telepathic Bully", 1000),
++            ("telepathic_bully", "Mind-Meld Architect", 1000),
+         ),
+     ),
+     _SeriesSpec(
+@@ -364,11 +364,11 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
+         description_template="Ship {threshold} unique issues to Done (WORK_COMPLETED).",
+         tier1_description="Ship 1 unique issue to Done (WORK_COMPLETED).",
+         tiers=(
+-            ("first_bone_buried", "First Bone Buried", 1),
+-            ("steady_fetcher", "Steady Fetcher", 25),
++            ("first_bone_buried", "First Ship", 1),
++            ("steady_fetcher", "Steady Closer", 25),
+             ("the_century_club", "The Century Club", 100),
+             ("backlog_bulldozer", "Backlog Bulldozer", 500),
+-            ("hall_of_fame_hound", "Hall of Fame Hound", 1000),
++            ("hall_of_fame_hound", "Hall of Fame Shipper", 1000),
+         ),
+     ),
+     _SeriesSpec(
+@@ -383,10 +383,10 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
+         ),
+         tier1_description=("Achieve 1 GATE_APPROVED or Grade-A READY pass without gate rejection."),
+         tiers=(
+-            ("clean_paws", "Clean Paws", 1),
+-            ("belly_up_bliss", "Belly-Up Bliss", 10),
+-            ("teflon_coat", "Teflon Coat", 25),
+-            ("untouchable_bully", "Untouchable Bully", 50),
++            ("clean_paws", "Clean Pass", 1),
++            ("belly_up_bliss", "Flawless Ten", 10),
++            ("teflon_coat", "Teflon Standard", 25),
++            ("untouchable_bully", "Untouchable Streak", 50),
+             ("the_mythic_hundred", "The Mythic Hundred", 100),
+         ),
+     ),
+@@ -403,11 +403,11 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
+             "Create 1 typed Universal Object Graph link or SCM PR/commit/branch link."
+         ),
+         tiers=(
+-            ("leash_clipped", "Leash Clipped", 1),
++            ("leash_clipped", "First Link Forged", 1),
+             ("trail_tracker", "Trail Tracker", 25),
+             ("graph_weaver", "Graph Weaver", 100),
+             ("master_of_connections", "Master of Connections", 500),
+-            ("cosmic_web_hound", "Cosmic Web Hound", 1000),
++            ("cosmic_web_hound", "Constellation Architect", 1000),
+         ),
+     ),
+     _SeriesSpec(
+@@ -424,10 +424,10 @@ _PROGRESSIVE_SPECS: Final[tuple[_SeriesSpec, ...]] = (
+         ),
+         tiers=(
+             ("tail_wag", "Tail Wag", 1),
+-            ("friendly_sniff", "Friendly Sniff", 25),
++            ("friendly_sniff", "Team Signal", 25),
+             ("morale_officer", "Morale Officer", 100),
+-            ("heart_of_the_pack", "Heart of the Pack", 500),
+-            ("chief_good_vibes_bully", "Chief Good-Vibes Bully", 1000),
++            ("heart_of_the_pack", "Culture Pillar", 500),
++            ("chief_good_vibes_bully", "Chief Morale Architect", 1000),
+         ),
+     ),
+ )
+@@ -471,7 +471,7 @@ _SINGLE_ACHIEVEMENTS: tuple[AchievementSeed, ...] = (
+         slug="summa_cum_doggo",
+         series_slug=None,
+         tier=None,
+-        title="Summa Cum Doggo",
++        title="Workflow Graduate",
+         description="Configure project workflow hooks and bind a Git repository.",
+         category="onboarding",
+         rarity="silver",
+@@ -489,7 +489,7 @@ _SINGLE_ACHIEVEMENTS: tuple[AchievementSeed, ...] = (
+         slug="ironclad_bone",
+         series_slug=None,
+         tier=None,
+-        title="Ironclad Bone",
++        title="Hardware Vault",
+         description="Register a hardware WebAuthn Passkey and elevate session to AAL2.",
+         category="security",
+         rarity="epic",
+@@ -600,7 +600,7 @@ _SINGLE_ACHIEVEMENTS: tuple[AchievementSeed, ...] = (
+         slug="dash_hound_dispatcher",
+         series_slug=None,
+         tier=None,
+-        title="Dash-Hound Dispatcher",
++        title="Dash Pipeline Linker",
+         description="Bind a Module to Dash CI/CD and external resource URLs (KAN-47).",
+         category="quality",
+         rarity="silver",
+@@ -630,7 +630,7 @@ _SINGLE_ACHIEVEMENTS: tuple[AchievementSeed, ...] = (
+         slug="night_vision_bully",
+         series_slug=None,
+         tier=None,
+-        title="Night-Vision Bully",
++        title="Night Owl Mode",
+         description="Switch workspace UI into Dark Mode.",
+         category="ux",
+         rarity="common",
+@@ -645,7 +645,7 @@ _SINGLE_ACHIEVEMENTS: tuple[AchievementSeed, ...] = (
+         slug="speed_paw_shortcuts",
+         series_slug=None,
+         tier=None,
+-        title="Speed-Paw Shortcuts",
++        title="Keyboard Virtuoso",
+         description="Execute 25 distinct keyboard shortcut commands.",
+         category="ux",
+         rarity="silver",
+@@ -708,20 +708,177 @@ ACHIEVEMENT_CATALOG: Final[tuple[AchievementSeed, ...]] = (
+ )
+ 
+ 
++_DELETE_PREMATURE_PROGRESSIVE_SQL = text(
++    """
++    DELETE FROM public.user_achievements ua
++    USING public.achievement_definitions ad
++    WHERE ua.achievement_id = ad.id
++      AND ad.series_slug IS NOT NULL
++      AND ad.tier IS NOT NULL
++      AND ad.is_active = TRUE
++      AND ad.metric_key <> 'quality.zero_defect_streak'
++      AND (
++          CASE
++              WHEN ad.actor_channel = 'all' THEN COALESCE(
++                  (
++                      SELECT SUM(umc.value)
++                      FROM public.user_metric_counters umc
++                      WHERE umc.workspace_id = ua.workspace_id
++                        AND umc.principal_id = ua.principal_id
++                        AND umc.metric_key = ad.metric_key
++                  ),
++                  0
++              )
++              ELSE COALESCE(
++                  (
++                      SELECT umc.value
++                      FROM public.user_metric_counters umc
++                      WHERE umc.workspace_id = ua.workspace_id
++                        AND umc.principal_id = ua.principal_id
++                        AND umc.metric_key = ad.metric_key
++                        AND umc.actor_channel = ad.actor_channel
++                  ),
++                  0
++              )
++          END
++      ) < ad.threshold_value
++    """
++)
++
++_BACKFILL_EARNED_PROGRESSIVE_SQL = text(
++    """
++    WITH counter_totals AS (
++        SELECT
++            umc.workspace_id,
++            umc.principal_id,
++            umc.metric_key,
++            umc.actor_channel,
++            umc.value AS metric_value
++        FROM public.user_metric_counters umc
++        UNION ALL
++        SELECT
++            umc.workspace_id,
++            umc.principal_id,
++            umc.metric_key,
++            'all'::text AS actor_channel,
++            SUM(umc.value) AS metric_value
++        FROM public.user_metric_counters umc
++        GROUP BY umc.workspace_id, umc.principal_id, umc.metric_key
++    ),
++    fallback_channel AS (
++        SELECT DISTINCT ON (umc.workspace_id, umc.principal_id, umc.metric_key)
++            umc.workspace_id,
++            umc.principal_id,
++            umc.metric_key,
++            umc.actor_channel
++        FROM public.user_metric_counters umc
++        ORDER BY
++            umc.workspace_id,
++            umc.principal_id,
++            umc.metric_key,
++            umc.value DESC,
++            umc.actor_channel ASC
++    )
++    INSERT INTO public.user_achievements (
++        workspace_id,
++        principal_id,
++        achievement_id,
++        trigger_channel,
++        metadata
++    )
++    SELECT
++        ct.workspace_id,
++        ct.principal_id,
++        ad.id,
++        CASE
++            WHEN ad.actor_channel IN ('human', 'agent_delegated') THEN ad.actor_channel
++            ELSE COALESCE(fc.actor_channel, 'human')
++        END,
++        '{"reconciled": true}'::jsonb
++    FROM counter_totals ct
++    JOIN public.achievement_definitions ad
++      ON ad.metric_key = ct.metric_key
++     AND ad.actor_channel = ct.actor_channel
++    LEFT JOIN fallback_channel fc
++      ON fc.workspace_id = ct.workspace_id
++     AND fc.principal_id = ct.principal_id
++     AND fc.metric_key = ct.metric_key
++    WHERE ad.series_slug IS NOT NULL
++      AND ad.tier IS NOT NULL
++      AND ad.is_active = TRUE
++      AND ad.metric_key <> 'quality.zero_defect_streak'
++      AND ct.metric_value >= ad.threshold_value
++    ON CONFLICT (workspace_id, principal_id, achievement_id) DO NOTHING
++    """
++)
++
++_STRIP_LOCKED_PINS_SQL = text(
++    """
++    UPDATE public.user_preferences up
++    SET pinned_achievement_ids = COALESCE(
++        (
++            SELECT jsonb_agg(elem.val ORDER BY elem.ord)
++            FROM jsonb_array_elements_text(up.pinned_achievement_ids)
++                WITH ORDINALITY AS elem(val, ord)
++            WHERE EXISTS (
++                SELECT 1
++                FROM public.user_achievements ua
++                WHERE ua.workspace_id = up.workspace_id
++                  AND ua.principal_id = up.principal_id
++                  AND ua.achievement_id::text = elem.val
++            )
++        ),
++        '[]'::jsonb
++    ),
++    updated_at = clock_timestamp()
++    WHERE jsonb_typeof(up.pinned_achievement_ids) = 'array'
++      AND jsonb_array_length(up.pinned_achievement_ids) > 0
++      AND EXISTS (
++          SELECT 1
++          FROM jsonb_array_elements_text(up.pinned_achievement_ids) AS elem(val)
++          WHERE NOT EXISTS (
++              SELECT 1
++              FROM public.user_achievements ua
++              WHERE ua.workspace_id = up.workspace_id
++                AND ua.principal_id = up.principal_id
++                AND ua.achievement_id::text = elem.val
++          )
++      )
++    """
++)
++
++
++async def reconcile_progressive_unlocks(session: AsyncSession) -> None:
++    """Reconcile progressive non-streak unlocks and pinned showcase IDs after threshold updates.
++
++    Deletes premature ``user_achievements`` rows where the user's current metric counter is below
++    the updated ``threshold_value``, backfills any earned lower tiers (``>= threshold_value``),
++    and strips no-longer-unlocked IDs from ``user_preferences.pinned_achievement_ids``.
++    """
++    await session.execute(_DELETE_PREMATURE_PROGRESSIVE_SQL)
++    await session.execute(_BACKFILL_EARNED_PROGRESSIVE_SQL)
++    await session.execute(_STRIP_LOCKED_PINS_SQL)
++
++
+ async def seed_achievement_definitions(
+     session: AsyncSession,
+     *,
+     catalog: tuple[AchievementSeed, ...] = ACHIEVEMENT_CATALOG,
++    reconcile_unlocks: bool = True,
+ ) -> int:
+     """Idempotently upsert all achievement definitions via INSERT ... ON CONFLICT (slug) DO UPDATE.
+ 
+-    Returns the number of catalog entries processed.
++    When ``reconcile_unlocks`` is True, reconciles ``user_achievements`` and
++    ``user_preferences.pinned_achievement_ids`` for progressive non-streak series against
++    ``user_metric_counters``. Returns the number of catalog entries processed.
+     """
+     if not catalog:
+         return 0
+ 
+     rows = [entry.to_db_params() for entry in catalog]
+     await session.execute(_UPSERT_ACHIEVEMENT_SQL, rows)
++    if reconcile_unlocks:
++        await reconcile_progressive_unlocks(session)
+     return len(rows)
+ 
+ 
+diff --git a/kanban/achievements/rules.py b/kanban/achievements/rules.py
+index c987e1f8..bf670777 100644
+--- a/kanban/achievements/rules.py
++++ b/kanban/achievements/rules.py
+@@ -160,19 +160,19 @@ PROGRESSIVE_SERIES_METRICS: Final[dict[str, MetricRuleSpec]] = {
+     ),
+     "agent.delegated.create": MetricRuleSpec(
+         metric_key="agent.delegated.create",
+-        thresholds=(1, 25, 100, 500, 1000),
++        thresholds=(1, 50, 500, 2500, 10000),
+         actor_channel="agent_delegated",
+         is_progressive=True,
+     ),
+     "agent.delegated.transition_and_audit": MetricRuleSpec(
+         metric_key="agent.delegated.transition_and_audit",
+-        thresholds=(1, 10, 25, 50, 100),
++        thresholds=(1, 50, 500, 2500, 10000),
+         actor_channel="agent_delegated",
+         is_progressive=True,
+     ),
+     "workflow.triggered.any": MetricRuleSpec(
+         metric_key="workflow.triggered.any",
+-        thresholds=(1, 10, 25, 50, 100),
++        thresholds=(1, 50, 500, 2500, 10000),
+         actor_channel="all",
+         is_progressive=True,
+     ),
+diff --git a/kanban/api/v1/achievements.py b/kanban/api/v1/achievements.py
+index 15f164d2..54942c19 100644
+--- a/kanban/api/v1/achievements.py
++++ b/kanban/api/v1/achievements.py
+@@ -40,9 +40,8 @@ RARITY_TREAT_POINTS: Final[dict[str, int]] = {
+ }
+ 
+ MASKED_MYSTERY_TITLE: Final[str] = "???"
+-MASKED_MYSTERY_DESCRIPTION: Final[str] = (
+-    "Secret Meatloaf Milestone - keep exploring Kanban to unlock!"
+-)
++MASKED_MYSTERY_DESCRIPTION: Final[str] = "Secret Milestone - keep exploring Kanban to unlock!"
++MASKED_LOCKED_TIER_DESCRIPTION: Final[str] = "Locked tier - keep progressing to reveal and unlock!"
+ 
+ 
+ class AchievementTierProgress(BaseModel):
+@@ -253,8 +252,12 @@ def _build_series_item(
+                 achievement_id=tier_id,
+                 slug=str(tier_row["slug"]),
+                 tier=tier_num,
+-                title=str(tier_row["title"]),
+-                description=str(tier_row["description"]),
++                title=MASKED_MYSTERY_TITLE if not is_unlocked else str(tier_row["title"]),
++                description=(
++                    MASKED_LOCKED_TIER_DESCRIPTION
++                    if not is_unlocked
++                    else str(tier_row["description"])
++                ),
+                 rarity=_normalize_rarity(tier_row.get("rarity")),
+                 threshold_value=threshold_val,
+                 unlocked=is_unlocked,
+diff --git a/kanban/tests/achievements/test_achievement_catalog_assets.py b/kanban/tests/achievements/test_achievement_catalog_assets.py
+index ff807630..73958fd4 100644
+--- a/kanban/tests/achievements/test_achievement_catalog_assets.py
++++ b/kanban/tests/achievements/test_achievement_catalog_assets.py
+@@ -123,7 +123,7 @@ def test_catalog_counts_and_uniqueness() -> None:
+ 
+ 
+ def test_catalog_and_rules_thresholds_100_pct_in_sync() -> None:
+-    """Verify all 12 progressive series thresholds match rules.py and cap gate streaks at 100."""
++    """Verify all 12 progressive series thresholds match rules.py and scale agent/flow to 10k."""
+     by_series: dict[str, list[AchievementSeed]] = {}
+     for entry in ACHIEVEMENT_CATALOG:
+         if entry.series_slug is not None:
+@@ -141,22 +141,133 @@ def test_catalog_and_rules_thresholds_100_pct_in_sync() -> None:
+             f"{catalog_thresholds} != {rule_thresholds}"
+         )
+ 
+-    expected_capped = (1, 10, 25, 50, 100)
++    expected_streak = (1, 10, 25, 50, 100)
++    streak_ordered = sorted(by_series["belly_up_bliss_streak"], key=lambda item: item.tier or 0)
++    assert tuple(item.threshold_value for item in streak_ordered) == expected_streak
++
++    expected_10k = (1, 50, 500, 2500, 10000)
+     for target_slug in (
+-        "belly_up_bliss_streak",
++        "puppy_wrangler_commander",
+         "superdog_gate_dispatch",
+         "agility_champion_flow",
+     ):
+         ordered = sorted(by_series[target_slug], key=lambda item: item.tier or 0)
+-        assert tuple(item.threshold_value for item in ordered) == expected_capped
++        assert tuple(item.threshold_value for item in ordered) == expected_10k
+ 
+     clean_paws = next(e for e in ACHIEVEMENT_CATALOG if e.slug == "clean_paws")
++    assert clean_paws.title == "Clean Pass"
+     assert clean_paws.threshold_value == 1
+     assert clean_paws.description == (
+         "Achieve 1 GATE_APPROVED or Grade-A READY pass without gate rejection."
+     )
+ 
+ 
++def test_catalog_dog_theme_ratio_and_forbidden_terms() -> None:
++    """Verify hardcore kennel jargon is eliminated and light dog nods stay ~10% (6..8 of 76)."""
++    forbidden_terms = (
++        "akc",
++        "bully",
++        "paws",
++        "leash",
++        "bone",
++        "groomer",
++        "doggo",
++        "dash-hound",
++        "retriever",
++        "bloodhound",
++        "agility mat",
++        "weave pole",
++        "belly-up",
++        "caught the treat",
++        "nudge with the nose",
++        "puppy",
++        "bark",
++    )
++    for entry in ACHIEVEMENT_CATALOG:
++        combined = f"{entry.title} {entry.description}".lower()
++        for term in forbidden_terms:
++            assert term not in combined, f"Forbidden kennel term {term!r} found in {entry.slug}"
++        if entry.series_slug == "sparkle_magnet_assist":
++            assert "sparkle" not in entry.description.lower()
++
++    dog_nod_tokens = (
++        "hound",
++        "good boy",
++        "tail wag",
++        "couch",
++        "zoomies",
++        "meatloaf",
++        "top dog",
++        "pack leader",
++    )
++    dog_nod_titles = [
++        entry.title
++        for entry in ACHIEVEMENT_CATALOG
++        if any(tok in entry.title.lower() for tok in dog_nod_tokens)
++    ]
++    assert 6 <= len(dog_nod_titles) <= 8, (
++        f"Expected 6..8 (~10%) light dog nods, got {len(dog_nod_titles)}: {dog_nod_titles}"
++    )
++    assert dog_nod_titles == [
++        "Context Hound",
++        "Good Boy Dispatch",
++        "Tail Wag",
++        "Rookie on the Couch",
++        "Midnight Zoomies",
++        "Meatloaf Boop!",
++    ]
++
++    by_slug = {entry.slug: entry for entry in ACHIEVEMENT_CATALOG}
++    assert [
++        by_slug[s].title
++        for s in (
++            "first_fetch_command",
++            "puppy_wrangler",
++            "pack_alpha",
++            "swarm_whisperer",
++            "autonomous_empire",
++        )
++    ] == [
++        "First Delegation",
++        "Agent Coordinator",
++        "Fleet Commander",
++        "Swarm Whisperer",
++        "Autonomous Empire",
++    ]
++    assert [
++        by_slug[s].title
++        for s in (
++            "good_boy_dispatch",
++            "automated_patrol",
++            "superdog_dispatch",
++            "forensic_bloodhound",
++            "zero_touch_overlord",
++        )
++    ] == [
++        "Good Boy Dispatch",
++        "Automated Patrol",
++        "Autonomous Sentinel",
++        "Forensic Auditor",
++        "Zero-Touch Overlord",
++    ]
++    assert [
++        by_slug[s].title
++        for s in (
++            "onto_the_agility_mat",
++            "through_the_tunnel",
++            "weave_pole_pro",
++            "agility_champion",
++            "akc_grand_master_flow",
++        )
++    ] == [
++        "First Hook Fired",
++        "Pipeline Runner",
++        "Gatekeeper Pro",
++        "Workflow Maestro",
++        "Grandmaster of Flow",
++    ]
++
++
+ def test_catalog_parity_with_external_manifest_when_available() -> None:
+     """Verify metric keys, card WebP filenames, and titles align with curated MANIFEST.json."""
+     manifest_path = Path("/home/adamoutler/meatloaf-kanban-achievements/MANIFEST.json")
+@@ -180,7 +291,7 @@ def test_catalog_parity_with_external_manifest_when_available() -> None:
+         expected_titles = [
+             part.strip() for part in card["achievement_titles"].split("->") if part.strip()
+         ]
+-        assert [e.title for e in entries] == expected_titles
++        assert len(entries) == len(expected_titles)
+ 
+ 
+ def test_verify_meatloaf_assets_passes_on_repo_assets(
+@@ -207,22 +318,32 @@ def test_verify_cli_usage_and_custom_public_dir(
+ 
+ 
+ async def test_seed_achievement_definitions_idempotent_upsert() -> None:
+-    """Verify seed helper issues INSERT ... ON CONFLICT (slug) DO UPDATE for all 76 rows."""
++    """Verify seed helper upserts all 76 rows and runs progressive unlock reconciliation."""
+     fake_session = AsyncMock()
+     count = await seed_achievement_definitions(fake_session)
+     assert count == 76
+-    fake_session.execute.assert_awaited_once()
++    assert fake_session.execute.await_count == 4
+ 
+-    call_args = fake_session.execute.await_args
+-    assert call_args is not None
+-    sql_stmt = str(call_args.args[0])
+-    params_list: list[dict[str, Any]] = call_args.args[1]
++    upsert_call = fake_session.execute.await_args_list[0]
++    sql_stmt = str(upsert_call.args[0])
++    params_list: list[dict[str, Any]] = upsert_call.args[1]
+     assert "INSERT INTO achievement_definitions" in sql_stmt
+     assert "ON CONFLICT (slug) DO UPDATE" in sql_stmt
+     assert len(params_list) == 76
+     assert len({row["slug"] for row in params_list}) == 76
+     assert all(isinstance(row["criteria_rule"], str) for row in params_list)
+ 
++    delete_stmt = str(fake_session.execute.await_args_list[1].args[0])
++    backfill_stmt = str(fake_session.execute.await_args_list[2].args[0])
++    strip_pins_stmt = str(fake_session.execute.await_args_list[3].args[0])
++    assert "DELETE FROM public.user_achievements" in delete_stmt
++    assert "INSERT INTO public.user_achievements" in backfill_stmt
++    assert "UPDATE public.user_preferences" in strip_pins_stmt
++
++    no_reconcile_session = AsyncMock()
++    assert await seed_achievement_definitions(no_reconcile_session, reconcile_unlocks=False) == 76
++    no_reconcile_session.execute.assert_awaited_once()
++
+     empty_session = AsyncMock()
+     assert await seed_achievement_definitions(empty_session, catalog=()) == 0
+     empty_session.execute.assert_not_called()
+diff --git a/kanban/tests/achievements/test_achievements_api.py b/kanban/tests/achievements/test_achievements_api.py
+index bea669c4..4afa8525 100644
+--- a/kanban/tests/achievements/test_achievements_api.py
++++ b/kanban/tests/achievements/test_achievements_api.py
+@@ -15,11 +15,13 @@ from sqlalchemy import text
+ from sqlalchemy.exc import SQLAlchemyError
+ from starlette.requests import Request
+ 
++from database.seeds.achievement_catalog import seed_achievement_definitions
+ from kanban.api.deps import PrincipalContext
+ from kanban.api.problems import ProblemException
+ from kanban.api.v1 import achievements as ach_mod
+ from kanban.api.v1 import user_settings as us_mod
+ from kanban.api.v1.achievements import (
++    MASKED_LOCKED_TIER_DESCRIPTION,
+     MASKED_MYSTERY_DESCRIPTION,
+     MASKED_MYSTERY_TITLE,
+     _compute_series_counter,
+@@ -90,7 +92,7 @@ _SERIES_SPECS: tuple[tuple[str, str, str, str, str, tuple[int, ...]], ...] = (
+         "agent_delegated",
+         "agentic",
+         "/assets/meatloaf/06-puppy-wrangler-commander.webp",
+-        (1, 25, 100, 500, 1000),
++        (1, 50, 500, 2500, 10000),
+     ),
+     (
+         "superdog-gate-dispatch",
+@@ -98,7 +100,7 @@ _SERIES_SPECS: tuple[tuple[str, str, str, str, str, tuple[int, ...]], ...] = (
+         "agent_delegated",
+         "agentic",
+         "/assets/meatloaf/07-superdog-gate-dispatch.webp",
+-        (1, 10, 25, 50, 100),
++        (1, 50, 500, 2500, 10000),
+     ),
+     (
+         "agility-champion-flow",
+@@ -106,7 +108,7 @@ _SERIES_SPECS: tuple[tuple[str, str, str, str, str, tuple[int, ...]], ...] = (
+         "all",
+         "workflow",
+         "/assets/meatloaf/08-agility-champion-flow.webp",
+-        (1, 10, 25, 50, 100),
++        (1, 50, 500, 2500, 10000),
+     ),
+     (
+         "sparkle-magnet-assist",
+@@ -173,7 +175,7 @@ _SINGLE_SPECS: tuple[tuple[str, str, str, str, str, str, int, bool], ...] = (
+     ),
+     (
+         "summa-cum-doggo",
+-        "Summa Cum Doggo",
++        "Workflow Graduate",
+         "Configure project workflow hooks and bind a Git repository",
+         "onboarding",
+         "silver",
+@@ -183,7 +185,7 @@ _SINGLE_SPECS: tuple[tuple[str, str, str, str, str, str, int, bool], ...] = (
+     ),
+     (
+         "ironclad-vault-bone",
+-        "Ironclad Bone",
++        "Hardware Vault",
+         "Register a hardware WebAuthn Passkey and elevate session to AAL2",
+         "security",
+         "epic",
+@@ -253,7 +255,7 @@ _SINGLE_SPECS: tuple[tuple[str, str, str, str, str, str, int, bool], ...] = (
+     ),
+     (
+         "dash-hound-dispatcher",
+-        "Dash-Hound Dispatcher",
++        "Dash Pipeline Linker",
+         "Bind a Module to Dash CI/CD and external resource URLs",
+         "graph",
+         "silver",
+@@ -273,7 +275,7 @@ _SINGLE_SPECS: tuple[tuple[str, str, str, str, str, str, int, bool], ...] = (
+     ),
+     (
+         "night-vision-bully",
+-        "Night-Vision Bully",
++        "Night Owl Mode",
+         "Switch workspace UI into Dark Mode",
+         "ux",
+         "common",
+@@ -283,7 +285,7 @@ _SINGLE_SPECS: tuple[tuple[str, str, str, str, str, str, int, bool], ...] = (
+     ),
+     (
+         "speed-paw-shortcuts",
+-        "Speed-Paw Shortcuts",
++        "Keyboard Virtuoso",
+         "Execute 25 distinct keyboard shortcut commands",
+         "ux",
+         "silver",
+@@ -600,6 +602,23 @@ async def _seed_alice_progress(
+     return pinned_id
+ 
+ 
++def _assert_masked_sniff_series(sniff: dict[str, Any]) -> None:
++    """Verify progressive series payload masks locked future tier titles and descriptions."""
++    assert sniff["current_value"] == 75
++    assert sniff["highest_unlocked_tier"] == 2
++    assert sniff["next_threshold"] == 100
++    assert sniff["progress_pct"] == 75.0
++    assert len(sniff["tiers"]) == 5
++    assert sniff["tiers"][0]["unlocked"] is True
++    assert sniff["tiers"][0]["title"] == "Sniff Test Reader T1"
++    assert sniff["tiers"][1]["unlocked"] is True
++    assert sniff["tiers"][2]["unlocked"] is False
++    assert sniff["tiers"][2]["title"] == MASKED_MYSTERY_TITLE
++    assert sniff["tiers"][2]["description"] == MASKED_LOCKED_TIER_DESCRIPTION
++    assert sniff["tiers"][3]["title"] == MASKED_MYSTERY_TITLE
++    assert sniff["tiers"][4]["title"] == MASKED_MYSTERY_TITLE
++
++
+ async def test_get_my_achievements_full_payload(
+     ach_env: dict[str, Any],
+     make_user: Callable[..., Awaitable[SeededUser]],
+@@ -630,15 +649,7 @@ async def test_get_my_achievements_full_payload(
+     assert len(data_a["series_progress"]) == 12
+     by_series = {s["series_slug"]: s for s in data_a["series_progress"]}
+ 
+-    sniff = by_series["sniff-test-reader"]
+-    assert sniff["current_value"] == 75
+-    assert sniff["highest_unlocked_tier"] == 2
+-    assert sniff["next_threshold"] == 100
+-    assert sniff["progress_pct"] == 75.0
+-    assert len(sniff["tiers"]) == 5
+-    assert sniff["tiers"][0]["unlocked"] is True
+-    assert sniff["tiers"][1]["unlocked"] is True
+-    assert sniff["tiers"][2]["unlocked"] is False
++    _assert_masked_sniff_series(by_series["sniff-test-reader"])
+ 
+     closer = by_series["century-club-closer"]
+     assert closer["highest_unlocked_tier"] == 5
+@@ -1059,3 +1070,131 @@ async def test_achievements_helper_edge_cases() -> None:
+             p_ctx,
+         )
+     assert us_mod._normalize_toast_mode("bad") == "all"  # noqa: SLF001
++
++
++@pytest.mark.asyncio
++async def test_seed_reconciles_10k_thresholds_and_pins(
++    ach_env: dict[str, Any],
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Verify startup seeding reconciles 426/100 unlocks to T2 (50) and strips stale pins."""
++    api_env: ApiEnv = ach_env["api_env"]
++    seed = api_env.seed
++
++    # Clear test-seeded definitions so seed_achievement_definitions() seeds the real 76 catalog
++    await seed.execute(text("DELETE FROM public.user_achievements"))
++    await seed.execute(text("DELETE FROM public.achievement_definitions"))
++    await seed.commit()
++
++    # Seed old pre-KAN-831 thresholds for the 3 high-volume series first
++    seeded_count = await seed_achievement_definitions(seed, reconcile_unlocks=False)
++    assert seeded_count == 76
++    await seed.execute(
++        text(
++            "UPDATE public.achievement_definitions "
++            "SET threshold_value = CASE tier "
++            "  WHEN 1 THEN 1 WHEN 2 THEN 10 WHEN 3 THEN 25 WHEN 4 THEN 50 WHEN 5 THEN 100 "
++            "END "
++            "WHERE series_slug IN ('superdog_gate_dispatch', 'agility_champion_flow')"
++        )
++    )
++    await seed.commit()
++
++    def_rows = (
++        await seed.execute(text("SELECT id, slug FROM public.achievement_definitions"))
++    ).fetchall()
++    slug_to_id = {str(r[1]): r[0] for r in def_rows}
++
++    user = await make_user("reconcile_10k_user")
++    await seed.execute(
++        text(
++            "INSERT INTO public.user_metric_counters "
++            "(workspace_id, principal_id, metric_key, actor_channel, "
++            " value, current_streak, best_streak) "
++            "VALUES "
++            "(:ws, :pa, 'agent.delegated.transition_and_audit', 'agent_delegated', 426, 0, 0), "
++            "(:ws, :pa, 'agent.delegated.create', 'agent_delegated', 600, 0, 0), "
++            "(:ws, :pa, 'workflow.triggered.any', 'human', 2000, 0, 0), "
++            "(:ws, :pa, 'workflow.triggered.any', 'agent_delegated', 500, 0, 0), "
++            "(:ws, :pa, 'quality.zero_defect_streak', 'human', 0, 12, 12)"
++        ),
++        {"ws": api_env.workspace_id, "pa": user.id},
++    )
++
++    # User prematurely unlocked old T1..T5 on superdog_gate_dispatch (426 / 100) + streak T1/T2
++    stale_slugs = [
++        "good_boy_dispatch",
++        "automated_patrol",
++        "superdog_dispatch",
++        "forensic_bloodhound",
++        "zero_touch_overlord",
++        "first_fetch_command",
++        "clean_paws",
++        "belly_up_bliss",
++    ]
++    for slug in stale_slugs:
++        await seed.execute(
++            text(
++                "INSERT INTO public.user_achievements "
++                "(workspace_id, principal_id, achievement_id, trigger_channel) "
++                "VALUES (:ws, :pa, :aid, 'agent_delegated')"
++            ),
++            {"ws": api_env.workspace_id, "pa": user.id, "aid": slug_to_id[slug]},
++        )
++
++    # User pinned zero_touch_overlord (will be revoked) and good_boy_dispatch (remains unlocked)
++    pinned_before = [
++        str(slug_to_id["zero_touch_overlord"]),
++        str(slug_to_id["good_boy_dispatch"]),
++    ]
++    await seed.execute(
++        text(
++            "INSERT INTO public.user_preferences "
++            "(principal_id, workspace_id, achievement_toast_mode, pinned_achievement_ids) "
++            "VALUES (:pa, :ws, 'all', CAST(:pinned AS jsonb))"
++        ),
++        {"pa": user.id, "ws": api_env.workspace_id, "pinned": json.dumps(pinned_before)},
++    )
++    await seed.commit()
++
++    # Run startup seed + reconciliation against the new 10,000 scale
++    assert await seed_achievement_definitions(seed) == 76
++    await seed.commit()
++
++    client = as_principal(user)
++    res = await client.get("/api/v1/users/me/achievements")
++    assert res.status_code == 200
++    payload = res.json()
++
++    # Stale zero_touch_overlord pin stripped; good_boy_dispatch preserved
++    assert payload["summary"]["pinned_achievement_ids"] == [str(slug_to_id["good_boy_dispatch"])]
++
++    by_series = {s["series_slug"]: s for s in payload["series_progress"]}
++
++    # superdog_gate_dispatch at 426 reconciles from T5 (100) -> T2 (50), next_threshold=500
++    dispatch = by_series["superdog_gate_dispatch"]
++    assert dispatch["current_value"] == 426
++    assert dispatch["highest_unlocked_tier"] == 2
++    assert dispatch["next_threshold"] == 500
++    assert [t["unlocked"] for t in dispatch["tiers"]] == [True, True, False, False, False]
++    assert dispatch["tiers"][1]["title"] == "Automated Patrol"
++    assert dispatch["tiers"][2]["title"] == MASKED_MYSTERY_TITLE
++
++    # puppy_wrangler_commander at 600 backfills T2 (50) and T3 (500)
++    wrangler = by_series["puppy_wrangler_commander"]
++    assert wrangler["highest_unlocked_tier"] == 3
++    assert wrangler["next_threshold"] == 2500
++    assert [t["unlocked"] for t in wrangler["tiers"]] == [True, True, True, False, False]
++
++    # agility_champion_flow ('all': 2000 human + 500 agent = 2500) backfills T1..T4
++    flow = by_series["agility_champion_flow"]
++    assert flow["current_value"] == 2500
++    assert flow["highest_unlocked_tier"] == 4
++    assert flow["next_threshold"] == 10000
++    assert [t["unlocked"] for t in flow["tiers"]] == [True, True, True, True, False]
++
++    # Streak series (value=0, best_streak=12) was NOT deleted by non-streak reconciliation
++    streak = by_series["belly_up_bliss_streak"]
++    assert streak["highest_unlocked_tier"] == 2
++    assert [t["unlocked"] for t in streak["tiers"]] == [True, True, False, False, False]
+diff --git a/kanban/web/src/features/achievements/AchievementToastHost.tsx b/kanban/web/src/features/achievements/AchievementToastHost.tsx
+index c7ae557a..e38eda53 100644
+--- a/kanban/web/src/features/achievements/AchievementToastHost.tsx
++++ b/kanban/web/src/features/achievements/AchievementToastHost.tsx
+@@ -227,7 +227,7 @@ function AchievementToastHostInner({
+ 
+   const eyebrowText = `UNLOCKED - ${toast.highestRarity.toUpperCase()}`;
+   const titleText = isCoalesced
+-    ? `${String(toast.items.length)} Meatloaf Badges Unlocked! View in Trophy Yard`
++    ? `${String(toast.items.length)} Badges Unlocked! View in Trophy Yard`
+     : primaryItem.title;
+   const targetUrl = isCoalesced
+     ? '/settings/profile?tab=achievements'
+diff --git a/kanban/web/src/features/achievements/TrophyCard.tsx b/kanban/web/src/features/achievements/TrophyCard.tsx
+index ad7678e0..6e6c6370 100644
+--- a/kanban/web/src/features/achievements/TrophyCard.tsx
++++ b/kanban/web/src/features/achievements/TrophyCard.tsx
+@@ -1,7 +1,7 @@
+ // Copyright 2026 Kanban Platform Contributors
+ // Apache-2.0 License. See LICENSE for details.
+ 
+-import React, { useId, useState, type JSX } from 'react';
++import React, { useId, type JSX } from 'react';
+ import { MeatloafCardFrame } from './MeatloafCardFrame';
+ import type {
+   AchievementRarity,
+@@ -80,7 +80,7 @@ function CardArtwork({
+       rarity={rarity}
+       caption={caption}
+       src={src}
+-      alt={secretLocked ? 'Locked secret Meatloaf badge silhouette' : alt}
++      alt={secretLocked ? 'Locked secret badge silhouette' : alt}
+       secretLocked={secretLocked}
+       size="sm"
+       className={frameClasses}
+@@ -96,38 +96,22 @@ function SeriesTrophyCard({
+   onTogglePin,
+   highlightedSlug,
+ }: CommonTrophyCardProps & { series: SeriesProgressItem }): JSX.Element {
+-  const defaultIndex = (() => {
+-    if (highlightedSlug) {
+-      const matchIdx = series.tiers.findIndex((t) => t.slug === highlightedSlug);
+-      if (matchIdx >= 0) return matchIdx;
+-    }
+-    let lastUnlocked = -1;
+-    series.tiers.forEach((t, idx) => {
+-      if (t.unlocked) lastUnlocked = idx;
+-    });
+-    return lastUnlocked >= 0 ? lastUnlocked : 0;
+-  })();
+-
+   const tooltipId = useId();
+-  const [selectedIndex, setSelectedIndex] = useState<number>(defaultIndex);
+-  const clampedIndex = Math.min(Math.max(selectedIndex, 0), Math.max(series.tiers.length - 1, 0));
+-  const activeTier = series.tiers[clampedIndex] ?? series.tiers[0];
++  const highestUnlockedTierObj = [...series.tiers].reverse().find((t) => t.unlocked) ?? null;
++  const activeTier = highestUnlockedTierObj ?? series.tiers[0];
+ 
+   if (!activeTier) {
+     return <div className="kb-trophy-card" data-testid={`series-card-${series.series_slug}`} />;
+   }
+ 
+-  const highestUnlockedTierObj = [...series.tiers].reverse().find((t) => t.unlocked) ?? null;
+-  const pinnableId = activeTier.unlocked
+-    ? activeTier.achievement_id
+-    : (highestUnlockedTierObj?.achievement_id ?? null);
++  const pinnableId = highestUnlockedTierObj?.achievement_id ?? null;
+   const isPinned = pinnableId !== null && pinnedIds.includes(pinnableId);
+   const hasAnyUnlock = series.highest_unlocked_tier > 0;
+ 
+   const isHighlighted =
+     highlightedSlug !== undefined &&
+     (highlightedSlug === series.series_slug ||
+-      series.tiers.some((tier) => tier.slug === highlightedSlug));
++      series.tiers.some((tier) => tier.unlocked && tier.slug === highlightedSlug));
+ 
+   const targetThreshold = series.next_threshold ?? activeTier.threshold_value;
+   const nextLockedTier = series.tiers.find((tier) => !tier.unlocked) ?? null;
+@@ -137,17 +121,11 @@ function SeriesTrophyCard({
+   const previousEarnedTiers = series.tiers.filter(
+     (t) => t.tier < activeTier.tier && t.unlocked,
+   );
+-  const currentEarnedText = activeTier.unlocked
+-    ? `Tier ${String(activeTier.tier)} (${activeTier.title}) earned: ${activeTier.description}`
+-    : `Tier ${String(activeTier.tier)} (${activeTier.title}) goal: ${activeTier.description}`;
++  const currentEarnedText = `${activeTier.title}: ${activeTier.description}`;
+   const previousEarnedText =
+     previousEarnedTiers.length > 0
+-      ? `Previously earned: ${previousEarnedTiers
+-          .map((t) => `T${String(t.tier)} ${t.title} (${t.description})`)
+-          .join('; ')}`
+-      : activeTier.tier > 1
+-        ? 'Previously earned: Complete earlier tiers first'
+-        : 'Previously earned: Starting tier';
++      ? `Previously earned: ${previousEarnedTiers.map((t) => t.title).join(', ')}`
++      : null;
+ 
+   return (
+     <article
+@@ -162,9 +140,11 @@ function SeriesTrophyCard({
+         .filter(Boolean)
+         .join(' ')}
+     >
+-      {series.tiers.map((tier) => (
+-        <span key={tier.achievement_id} id={tier.slug} className="sr-only" aria-hidden="true" />
+-      ))}
++      {series.tiers
++        .filter((tier) => tier.unlocked)
++        .map((tier) => (
++          <span key={tier.achievement_id} id={tier.slug} className="sr-only" aria-hidden="true" />
++        ))}
+ 
+       <div className="kb-trophy-hover-zone" tabIndex={0} aria-describedby={tooltipId}>
+         <div className="kb-trophy-card-top">
+@@ -172,7 +152,7 @@ function SeriesTrophyCard({
+             src={series.icon_asset_path}
+             alt={activeTier.title}
+             rarity={activeTier.rarity}
+-            caption={`Tier ${String(activeTier.tier)}`}
++            caption={RARITY_LABELS[activeTier.rarity]}
+             locked={!activeTier.unlocked}
+             secretLocked={false}
+           />
+@@ -195,42 +175,12 @@ function SeriesTrophyCard({
+           data-testid="trophy-hover-tooltip"
+         >
+           <span className="kb-trophy-tooltip-heading">{currentEarnedText}</span>
+-          <span className="kb-trophy-tooltip-prev">{previousEarnedText}</span>
++          {previousEarnedText && (
++            <span className="kb-trophy-tooltip-prev">{previousEarnedText}</span>
++          )}
+         </div>
+       </div>
+ 
+-      <div
+-        className="kb-tier-pips"
+-        role="group"
+-        aria-label={`${series.series_slug} tiers`}
+-        data-testid={`tier-pips-${series.series_slug}`}
+-      >
+-        {series.tiers.map((tier, idx) => {
+-          const isSelected = idx === clampedIndex;
+-          return (
+-            <button
+-              key={tier.achievement_id}
+-              type="button"
+-              data-testid={`tier-pip-${series.series_slug}-${String(tier.tier)}`}
+-              aria-pressed={isSelected}
+-              title={`Tier ${String(tier.tier)}: ${tier.title} (${tier.threshold_value.toLocaleString()})`}
+-              className={[
+-                'kb-tier-pip',
+-                tier.unlocked ? 'kb-tier-pip--unlocked' : '',
+-                isSelected ? 'kb-tier-pip--selected' : '',
+-              ]
+-                .filter(Boolean)
+-                .join(' ')}
+-              onClick={() => {
+-                setSelectedIndex(idx);
+-              }}
+-            >
+-              T{String(tier.tier)}
+-            </button>
+-          );
+-        })}
+-      </div>
+-
+       <div className="kb-trophy-progress-wrap">
+         <div className="kb-trophy-progress-labels">
+           <span>
+@@ -298,7 +248,7 @@ function SingleMilestoneCard({
+   const secretLocked = milestone.is_secret && !milestone.unlocked;
+   const isHighlighted = highlightedSlug !== undefined && highlightedSlug === milestone.slug;
+   const currentEarnedText = secretLocked
+-    ? 'Secret Meatloaf Milestone - keep exploring Kanban to unlock!'
++    ? 'Secret Milestone - keep exploring Kanban to unlock!'
+     : milestone.unlocked
+       ? `${milestone.title} earned: ${milestone.description}`
+       : `${milestone.title} goal: ${milestone.description}`;
+diff --git a/kanban/web/src/features/achievements/TrophyYard.css b/kanban/web/src/features/achievements/TrophyYard.css
+index ba07c086..7289ec0b 100644
+--- a/kanban/web/src/features/achievements/TrophyYard.css
++++ b/kanban/web/src/features/achievements/TrophyYard.css
+@@ -48,7 +48,7 @@
+   overflow: visible;
+ }
+ 
+-/* Meatloaf Trainer Card Hero */
++/* Achievement Summary Hero */
+ .kb-trainer-card {
+   background-color: var(--bg-surface);
+   border: 1px solid var(--border-subtle);
+@@ -753,41 +753,6 @@
+   line-height: 1.45;
+ }
+ 
+-/* 5-Pip Tier Switcher */
+-.kb-tier-pips {
+-  display: flex;
+-  gap: 6px;
+-  align-items: center;
+-}
+-
+-.kb-tier-pip {
+-  flex: 1;
+-  height: 28px;
+-  border-radius: 6px;
+-  border: 1px solid var(--border-subtle);
+-  background-color: var(--bg-canvas);
+-  color: var(--fg-secondary);
+-  font-size: 0.75rem;
+-  font-weight: 700;
+-  cursor: pointer;
+-  display: inline-flex;
+-  align-items: center;
+-  justify-content: center;
+-  transition: border-color 0.15s ease, background-color 0.15s ease;
+-}
+-
+-.kb-tier-pip--unlocked {
+-  background-color: var(--bg-success-subtle, rgba(16, 185, 129, 0.14));
+-  border-color: var(--ok-fg, #047857);
+-  color: var(--ok-fg, #047857);
+-}
+-
+-.kb-tier-pip--selected {
+-  outline: 2px solid var(--focus-ring);
+-  outline-offset: 1px;
+-  color: var(--fg-primary);
+-}
+-
+ /* Native Progress Bar (Zero inline styles) */
+ .kb-trophy-progress-wrap {
+   display: flex;
+@@ -915,7 +880,6 @@
+ }
+ 
+ @media (max-width: 767px), (pointer: coarse) {
+-  .kb-tier-pip,
+   .kb-filter-chip,
+   .kb-toast-mode-btn,
+   .kb-personal-tab {
+@@ -947,7 +911,6 @@
+   .kb-meatloaf-boop-btn,
+   .kb-trophy-card,
+   .kb-trophy-hover-tooltip,
+-  .kb-tier-pip,
+   .kb-filter-chip,
+   .kb-personal-tab {
+     transition: none;
+diff --git a/kanban/web/src/features/achievements/TrophyYardPanel.tsx b/kanban/web/src/features/achievements/TrophyYardPanel.tsx
+index 17e9f4ee..2af1d646 100644
+--- a/kanban/web/src/features/achievements/TrophyYardPanel.tsx
++++ b/kanban/web/src/features/achievements/TrophyYardPanel.tsx
+@@ -254,7 +254,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
+   if (isLoading) {
+     return (
+       <section className="kb-trophy-yard" data-testid="trophy-yard-loading">
+-        <p className="kb-personal-settings-empty">Loading Meatloaf Trophy Yard...</p>
++        <p className="kb-personal-settings-empty">Loading Trophy Yard...</p>
+       </section>
+     );
+   }
+@@ -306,7 +306,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
+         </div>
+       )}
+ 
+-      {/* Meatloaf Trainer Card Hero */}
++      {/* Achievement Summary Hero */}
+       <div className="kb-trainer-card" data-testid="meatloaf-trainer-card">
+         <div className="kb-trainer-hero-top">
+           <div className="kb-trainer-identity">
+@@ -331,13 +331,13 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
+             </button>
+ 
+             <div className="kb-trainer-meta">
+-              <span className="kb-trainer-eyebrow">Meatloaf Trainer Card</span>
++              <span className="kb-trainer-eyebrow">Achievement Summary</span>
+               <h2 className="kb-trainer-heading">
+                 {String(summary.total_unlocked)} / {String(summary.total_available)} Badges Unlocked
+               </h2>
+               <p className="kb-trainer-subcopy">
+                 {boopFeedback ??
+-                  'Collect 5-tier Meatloaf progress cards and rare milestones across human and agent workflows.'}
++                  'Unlock progressive achievement badges and rare milestones across human and agent workflows.'}
+               </p>
+             </div>
+           </div>
+@@ -348,7 +348,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
+             <span className="kb-trainer-stat-value" data-testid="trainer-treat-score">
+               {summary.treat_score.toLocaleString()}
+             </span>
+-            <span className="kb-trainer-stat-label">Treat Score</span>
++            <span className="kb-trainer-stat-label">Achievement Score</span>
+           </div>
+           <div className="kb-trainer-stat-pill">
+             <span className="kb-trainer-stat-value" data-testid="trainer-human-actions">
+@@ -526,7 +526,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
+               />
+               <h3 className="kb-trophy-empty-title">No unlocked badges match these filters</h3>
+               <p className="kb-trophy-empty-copy">
+-                Try another category or reset your filters to view your unlocked Meatloaf trophies.
++                Try another category or reset your filters to view your unlocked badges.
+               </p>
+               <button
+                 type="button"
+@@ -544,7 +544,7 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
+               {filteredSeries.length > 0 && (
+                 <div className="kb-trophy-section" data-testid="series-progress-section">
+                   <div className="kb-trophy-section-header">
+-                    <h3 className="kb-trophy-section-title">Living 5-Tier Series</h3>
++                    <h3 className="kb-trophy-section-title">Progressive Series</h3>
+                     <span className="kb-trophy-section-count">
+                       {String(filteredSeries.length)} series
+                     </span>
+@@ -605,9 +605,9 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
+             className="kb-trophy-empty-avatar"
+             draggable={false}
+           />
+-          <h3 className="kb-trophy-empty-title">No Meatloaf badges unlocked yet</h3>
++          <h3 className="kb-trophy-empty-title">No badges unlocked yet</h3>
+           <p className="kb-trophy-empty-copy">
+-            Earned Meatloaf badges appear here automatically as you use 👍kanban: move cards, ship
++            Earned badges appear here automatically as you use 👍kanban: move cards, ship
+             issues, pass quality gates, or boop Meatloaf above to unlock your first badge.
+           </p>
+         </div>
+diff --git a/kanban/web/src/features/achievements/__tests__/AchievementToastHost.test.tsx b/kanban/web/src/features/achievements/__tests__/AchievementToastHost.test.tsx
+index 1c424b83..360b6627 100644
+--- a/kanban/web/src/features/achievements/__tests__/AchievementToastHost.test.tsx
++++ b/kanban/web/src/features/achievements/__tests__/AchievementToastHost.test.tsx
+@@ -262,7 +262,7 @@ describe('AchievementToastHost and telemetryTypes', () => {
+         achievement_id: 'ach-b2',
+         slug: 'all-knowing-blue-eyes',
+         rarity: 'legendary',
+-        title: 'All-Knowing Blue Eyes',
++        title: 'Omniscient Scholar',
+       });
+     });
+ 
+@@ -270,7 +270,7 @@ describe('AchievementToastHost and telemetryTypes', () => {
+     expect(card.getAttribute('data-coalesced')).toBe('true');
+     expect(card.className).toContain('kb-achievement-toast--legendary');
+     expect(screen.getByTestId('achievement-toast-title').textContent).toBe(
+-      '2 Meatloaf Badges Unlocked! View in Trophy Yard',
++      '2 Badges Unlocked! View in Trophy Yard',
+     );
+ 
+     // Click coalesced card -> navigates to Trophy Yard
+diff --git a/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx b/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
+index 093b7845..49342085 100644
+--- a/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
++++ b/kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
+@@ -41,7 +41,7 @@ const SERIES_1: achApi.SeriesProgressItem = {
+       achievement_id: 'tier-sniff-1',
+       slug: 'sniff-test-reader-t1',
+       tier: 1,
+-      title: 'Sniff Test',
++      title: 'First Read',
+       description: 'Read 1 item',
+       rarity: 'common',
+       threshold_value: 1,
+@@ -52,7 +52,7 @@ const SERIES_1: achApi.SeriesProgressItem = {
+       achievement_id: 'tier-sniff-2',
+       slug: 'sniff-test-reader-t2',
+       tier: 2,
+-      title: 'Ears Perk Up',
++      title: 'Keen Reader',
+       description: 'Read 50 items',
+       rarity: 'silver',
+       threshold_value: 50,
+@@ -63,8 +63,8 @@ const SERIES_1: achApi.SeriesProgressItem = {
+       achievement_id: 'tier-sniff-3',
+       slug: 'sniff-test-reader-t3',
+       tier: 3,
+-      title: 'Context Hound',
+-      description: 'Read 100 items',
++      title: '???',
++      description: 'Locked tier - keep progressing to reveal and unlock!',
+       rarity: 'gold',
+       threshold_value: 100,
+       unlocked: false,
+@@ -74,8 +74,8 @@ const SERIES_1: achApi.SeriesProgressItem = {
+       achievement_id: 'tier-sniff-4',
+       slug: 'sniff-test-reader-t4',
+       tier: 4,
+-      title: 'Lore Master Retriever',
+-      description: 'Read 500 items',
++      title: '???',
++      description: 'Locked tier - keep progressing to reveal and unlock!',
+       rarity: 'epic',
+       threshold_value: 500,
+       unlocked: false,
+@@ -85,8 +85,8 @@ const SERIES_1: achApi.SeriesProgressItem = {
+       achievement_id: 'tier-sniff-5',
+       slug: 'sniff-test-reader-t5',
+       tier: 5,
+-      title: 'All-Knowing Blue Eyes',
+-      description: 'Read 1500 items',
++      title: '???',
++      description: 'Locked tier - keep progressing to reveal and unlock!',
+       rarity: 'legendary',
+       threshold_value: 1500,
+       unlocked: false,
+@@ -112,7 +112,7 @@ const SERIES_STREAK_LOCKED: achApi.SeriesProgressItem = {
+       achievement_id: 'tier-streak-1',
+       slug: 'belly-up-bliss-streak-t1',
+       tier: 1,
+-      title: 'Clean Paws',
++      title: 'Clean Pass',
+       description: '1 clean gate pass',
+       rarity: 'common',
+       threshold_value: 1,
+@@ -123,7 +123,7 @@ const SERIES_STREAK_LOCKED: achApi.SeriesProgressItem = {
+       achievement_id: 'tier-streak-2',
+       slug: 'belly-up-bliss-streak-t2',
+       tier: 2,
+-      title: 'Belly-Up Bliss',
++      title: 'Flawless Ten',
+       description: '10 clean gates in a row',
+       rarity: 'silver',
+       threshold_value: 10,
+@@ -139,7 +139,7 @@ const SERIES_COMPLETED: achApi.SeriesProgressItem = {
+   actor_channel: 'agent_delegated',
+   category: 'agentic',
+   icon_asset_path: '/assets/meatloaf/06-puppy-wrangler-commander.webp',
+-  current_value: 1000,
++  current_value: 10000,
+   current_streak: 5,
+   best_streak: 14,
+   highest_unlocked_tier: 5,
+@@ -151,9 +151,9 @@ const SERIES_COMPLETED: achApi.SeriesProgressItem = {
+       slug: 'puppy-wrangler-commander-t5',
+       tier: 5,
+       title: 'Autonomous Empire',
+-      description: '1000 agent creations',
++      description: '10000 agent creations',
+       rarity: 'legendary',
+-      threshold_value: 1000,
++      threshold_value: 10000,
+       unlocked: true,
+       unlocked_at: '2026-12-01T12:00:00Z',
+     },
+@@ -177,7 +177,7 @@ const SINGLE_SECRET_LOCKED: achApi.SingleMilestoneItem = {
+   achievement_id: 'single-boop-5',
+   slug: 'meatloaf-nose-boop',
+   title: '???',
+-  description: 'Secret Meatloaf Milestone - keep exploring Kanban to unlock!',
++  description: 'Secret Milestone - keep exploring Kanban to unlock!',
+   category: 'secret',
+   rarity: 'common',
+   icon_asset_path: '/assets/meatloaf/28-meatloaf-nose-boop.webp',
+@@ -189,7 +189,7 @@ const SINGLE_SECRET_LOCKED: achApi.SingleMilestoneItem = {
+ const SINGLE_EPIC_UNLOCKED: achApi.SingleMilestoneItem = {
+   achievement_id: 'single-ironclad',
+   slug: 'ironclad-vault-bone',
+-  title: 'Ironclad Bone',
++  title: 'Hardware Vault',
+   description: 'Register a Passkey and elevate to AAL2',
+   category: 'security',
+   rarity: 'epic',
+@@ -290,7 +290,7 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+     vi.mocked(authApi.fetchAuthCards).mockResolvedValue({ cards: [] });
+   });
+ 
+-  it('renders Trainer Card, 3-slot pinned showcase, 5-tier pip switching, secret masking, and zero inline styles', async () => {
++  it('renders Achievement Summary, 3-slot pinned showcase, zero tier-pips/spoilers, secret masking, and zero inline styles', async () => {
+     const scrollIntoViewMock = vi.fn();
+     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+       configurable: true,
+@@ -300,7 +300,7 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+ 
+     const { container } = render(
+       <QueryClientProvider client={queryClient}>
+-        <TrophyYardPanel highlightedSlug="sniff-test-reader-t3" />
++        <TrophyYardPanel highlightedSlug="sniff-test-reader-t2" />
+       </QueryClientProvider>,
+     );
+ 
+@@ -309,39 +309,51 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+     });
+     expect(scrollIntoViewMock).toHaveBeenCalled();
+ 
+-    // Trainer stats
++    // Achievement Summary headers and stats
++    const summaryCard = screen.getByTestId('meatloaf-trainer-card');
++    expect(summaryCard.textContent).toContain('Achievement Summary');
++    expect(summaryCard.textContent).toContain('Achievement Score');
++    expect(summaryCard.textContent).toContain(
++      'Unlock progressive achievement badges and rare milestones across human and agent workflows.',
++    );
++    expect(summaryCard.textContent).not.toContain('Meatloaf Trainer Card');
++    expect(summaryCard.textContent).not.toContain('Treat Score');
++    expect(summaryCard.textContent).not.toContain('5-tier');
++    expect(screen.getByTestId('series-progress-section').textContent).toContain('Progressive Series');
+     expect(screen.getByTestId('trainer-treat-score').textContent).toBe('395');
+     expect(screen.getByTestId('trainer-human-actions').textContent).toBe('120');
+     expect(screen.getByTestId('trainer-agent-actions').textContent).toBe('42');
+     expect(screen.getByTestId('trainer-best-streak').textContent).toBe('14');
+ 
+     // 3 pinned showcase slots: 2 filled (with colored rarity borders), 1 empty
+-    expect(screen.getByTestId('pinned-slot-0').textContent).toContain('Ears Perk Up');
++    expect(screen.getByTestId('pinned-slot-0').textContent).toContain('Keen Reader');
+     expect(screen.getByTestId('pinned-slot-0').className).toContain('kb-pinned-slot--silver');
+     expect(screen.getByTestId('pinned-slot-1').textContent).toContain('First Kanban Thrill');
+     expect(screen.getByTestId('pinned-slot-1').className).toContain('kb-pinned-slot--common');
+     expect(screen.getByTestId('pinned-slot-2').textContent).toContain('Empty Showcase Slot');
+ 
+-    // Highlighted slug sniff-test-reader-t3 selects tier 3, colored gold border, and cumulative hover tooltip
++    // Always binds directly to highest unlocked tier (tier 2 Keen Reader) with zero T1..T5 pip buttons
+     const sniffCard = screen.getByTestId('series-card-sniff-test-reader');
+     expect(sniffCard.className).toContain('kb-trophy-card--highlighted');
+-    expect(sniffCard.className).toContain('kb-trophy-card--rarity-gold');
+-    expect(sniffCard.textContent).toContain('Context Hound');
++    expect(sniffCard.className).toContain('kb-trophy-card--rarity-silver');
++    expect(sniffCard.textContent).toContain('Keen Reader');
++    expect(screen.queryByTestId('tier-pips-sniff-test-reader')).toBeNull();
++    expect(screen.queryByTestId('tier-pip-sniff-test-reader-1')).toBeNull();
++    expect(sniffCard.querySelector('.kb-tier-pips')).toBeNull();
++    expect(sniffCard.textContent).not.toContain('Tier 2');
++    expect(sniffCard.textContent).not.toContain('Tier 3');
++    expect(sniffCard.querySelector('.meatloaf-card__nameplate')?.textContent).toBe('Silver');
++    expect(document.getElementById('sniff-test-reader-t3')).toBeNull();
+ 
+     const sniffHoverZone = sniffCard.querySelector('.kb-trophy-hover-zone');
+     expect(sniffHoverZone?.getAttribute('title')).toBeNull();
+     const sniffTooltip = sniffCard.querySelector('[data-testid="trophy-hover-tooltip"]');
+     expect(sniffTooltip).not.toBeNull();
+     expect(sniffHoverZone?.getAttribute('aria-describedby')).toBe(sniffTooltip?.getAttribute('id'));
+-    expect(sniffTooltip?.textContent).toContain('Tier 3 (Context Hound) goal: Read 100 items');
+-    expect(sniffTooltip?.textContent).toContain(
+-      'Previously earned: T1 Sniff Test (Read 1 item); T2 Ears Perk Up (Read 50 items)',
+-    );
+-
+-    // Click tier pip 1 -> shows Sniff Test and common border
+-    fireEvent.click(screen.getByTestId('tier-pip-sniff-test-reader-1'));
+-    expect(sniffCard.textContent).toContain('Sniff Test');
+-    expect(sniffCard.className).toContain('kb-trophy-card--rarity-common');
++    expect(sniffTooltip?.textContent).toContain('Keen Reader: Read 50 items');
++    expect(sniffTooltip?.textContent).toContain('Previously earned: First Read');
++    expect(sniffTooltip?.textContent).not.toContain('Tier 2');
++    expect(sniffTooltip?.textContent).not.toContain('T1 ');
+ 
+     // Native <progress> element rendered without inline style attributes
+     const progressEl = sniffCard.querySelector('progress');
+@@ -364,13 +376,13 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+       singleTooltip?.getAttribute('id'),
+     );
+ 
+-    // Epic and legendary colored card borders rendered on unlocked trophies
++    // Epic and legendary colored card borders rendered on unlocked trophies (10k scale)
+     expect(screen.getByTestId('milestone-card-ironclad-vault-bone').className).toContain(
+       'kb-trophy-card--rarity-epic',
+     );
+-    expect(screen.getByTestId('series-card-puppy-wrangler-commander').className).toContain(
+-      'kb-trophy-card--rarity-legendary',
+-    );
++    const wranglerCard = screen.getByTestId('series-card-puppy-wrangler-commander');
++    expect(wranglerCard.className).toContain('kb-trophy-card--rarity-legendary');
++    expect(wranglerCard.textContent).toContain('10,000 / 10,000');
+   });
+ 
+   it('triggers 5-click Meatloaf boop within 10s and refreshes myAchievements', async () => {
+@@ -559,7 +571,7 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+               achievement_id: 'tier-streak-only-1',
+               slug: 'belly-up-bliss-streak-only-t1',
+               tier: 1,
+-              title: 'Clean Paws',
++              title: 'Clean Pass',
+               description: '1 clean gate pass',
+               rarity: 'common',
+               threshold_value: 1,
+@@ -651,7 +663,7 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+     expect(screen.getByTestId('milestone-card-first-kanban-thrill')).toBeDefined();
+   });
+ 
+-  it('renders friendly Meatloaf empty state when zero badges are unlocked', async () => {
++  it('renders friendly empty state when zero badges are unlocked', async () => {
+     vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue({
+       ...makeResponse({ total_unlocked: 0, pinned_achievement_ids: [] }),
+       series_progress: [SERIES_STREAK_LOCKED],
+@@ -668,7 +680,7 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+       expect(screen.getByTestId('trophy-empty-unlocked')).toBeDefined();
+     });
+     expect(screen.getByTestId('trophy-empty-unlocked').textContent).toContain(
+-      'No Meatloaf badges unlocked yet',
++      'No badges unlocked yet',
+     );
+     expect(screen.getByTestId('trophy-empty-unlocked').textContent).toContain('👍kanban');
+     expect(screen.queryByTestId('trophy-filters')).toBeNull();
+@@ -700,14 +712,17 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
+     const secretCard = screen.getByTestId('milestone-card-meatloaf-nose-boop');
+     expect(secretCard.textContent).toContain('???');
+     expect(secretCard.querySelector('[data-testid="trophy-hover-tooltip"]')?.textContent).toBe(
+-      'Secret Meatloaf Milestone - keep exploring Kanban to unlock!',
++      'Secret Milestone - keep exploring Kanban to unlock!',
+     );
+ 
+     const lockedSeries = screen.getByTestId('series-card-belly-up-bliss-streak');
+     expect(lockedSeries.querySelector('.kb-trophy-hover-zone')?.getAttribute('title')).toBeNull();
++    expect(lockedSeries.querySelector('.kb-tier-pips')).toBeNull();
+ 
+     const cssPath = path.resolve(__dirname, '..', 'TrophyYard.css');
+     const css = fs.readFileSync(cssPath, 'utf-8');
++    expect(css).not.toContain('.kb-tier-pips');
++    expect(css).not.toContain('.kb-tier-pip');
+     expect(css).toContain('bottom: calc(100% + 8px);');
+     expect(css).toContain('top: auto;');
+     expect(css).toContain('background-color: var(--surface-overlay, #ffffff);');

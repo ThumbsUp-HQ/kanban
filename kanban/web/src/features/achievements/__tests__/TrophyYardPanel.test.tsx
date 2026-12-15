@@ -41,7 +41,7 @@ const SERIES_1: achApi.SeriesProgressItem = {
       achievement_id: 'tier-sniff-1',
       slug: 'sniff-test-reader-t1',
       tier: 1,
-      title: 'Sniff Test',
+      title: 'First Read',
       description: 'Read 1 item',
       rarity: 'common',
       threshold_value: 1,
@@ -52,7 +52,7 @@ const SERIES_1: achApi.SeriesProgressItem = {
       achievement_id: 'tier-sniff-2',
       slug: 'sniff-test-reader-t2',
       tier: 2,
-      title: 'Ears Perk Up',
+      title: 'Keen Reader',
       description: 'Read 50 items',
       rarity: 'silver',
       threshold_value: 50,
@@ -63,8 +63,8 @@ const SERIES_1: achApi.SeriesProgressItem = {
       achievement_id: 'tier-sniff-3',
       slug: 'sniff-test-reader-t3',
       tier: 3,
-      title: 'Context Hound',
-      description: 'Read 100 items',
+      title: '???',
+      description: 'Locked tier - keep progressing to reveal and unlock!',
       rarity: 'gold',
       threshold_value: 100,
       unlocked: false,
@@ -74,8 +74,8 @@ const SERIES_1: achApi.SeriesProgressItem = {
       achievement_id: 'tier-sniff-4',
       slug: 'sniff-test-reader-t4',
       tier: 4,
-      title: 'Lore Master Retriever',
-      description: 'Read 500 items',
+      title: '???',
+      description: 'Locked tier - keep progressing to reveal and unlock!',
       rarity: 'epic',
       threshold_value: 500,
       unlocked: false,
@@ -85,8 +85,8 @@ const SERIES_1: achApi.SeriesProgressItem = {
       achievement_id: 'tier-sniff-5',
       slug: 'sniff-test-reader-t5',
       tier: 5,
-      title: 'All-Knowing Blue Eyes',
-      description: 'Read 1500 items',
+      title: '???',
+      description: 'Locked tier - keep progressing to reveal and unlock!',
       rarity: 'legendary',
       threshold_value: 1500,
       unlocked: false,
@@ -112,7 +112,7 @@ const SERIES_STREAK_LOCKED: achApi.SeriesProgressItem = {
       achievement_id: 'tier-streak-1',
       slug: 'belly-up-bliss-streak-t1',
       tier: 1,
-      title: 'Clean Paws',
+      title: 'Clean Pass',
       description: '1 clean gate pass',
       rarity: 'common',
       threshold_value: 1,
@@ -123,7 +123,7 @@ const SERIES_STREAK_LOCKED: achApi.SeriesProgressItem = {
       achievement_id: 'tier-streak-2',
       slug: 'belly-up-bliss-streak-t2',
       tier: 2,
-      title: 'Belly-Up Bliss',
+      title: 'Flawless Ten',
       description: '10 clean gates in a row',
       rarity: 'silver',
       threshold_value: 10,
@@ -139,7 +139,7 @@ const SERIES_COMPLETED: achApi.SeriesProgressItem = {
   actor_channel: 'agent_delegated',
   category: 'agentic',
   icon_asset_path: '/assets/meatloaf/06-puppy-wrangler-commander.webp',
-  current_value: 1000,
+  current_value: 10000,
   current_streak: 5,
   best_streak: 14,
   highest_unlocked_tier: 5,
@@ -151,9 +151,9 @@ const SERIES_COMPLETED: achApi.SeriesProgressItem = {
       slug: 'puppy-wrangler-commander-t5',
       tier: 5,
       title: 'Autonomous Empire',
-      description: '1000 agent creations',
+      description: '10000 agent creations',
       rarity: 'legendary',
-      threshold_value: 1000,
+      threshold_value: 10000,
       unlocked: true,
       unlocked_at: '2026-12-01T12:00:00Z',
     },
@@ -177,7 +177,7 @@ const SINGLE_SECRET_LOCKED: achApi.SingleMilestoneItem = {
   achievement_id: 'single-boop-5',
   slug: 'meatloaf-nose-boop',
   title: '???',
-  description: 'Secret Meatloaf Milestone - keep exploring Kanban to unlock!',
+  description: 'Secret Milestone - keep exploring Kanban to unlock!',
   category: 'secret',
   rarity: 'common',
   icon_asset_path: '/assets/meatloaf/28-meatloaf-nose-boop.webp',
@@ -189,7 +189,7 @@ const SINGLE_SECRET_LOCKED: achApi.SingleMilestoneItem = {
 const SINGLE_EPIC_UNLOCKED: achApi.SingleMilestoneItem = {
   achievement_id: 'single-ironclad',
   slug: 'ironclad-vault-bone',
-  title: 'Ironclad Bone',
+  title: 'Hardware Vault',
   description: 'Register a Passkey and elevate to AAL2',
   category: 'security',
   rarity: 'epic',
@@ -290,7 +290,7 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
     vi.mocked(authApi.fetchAuthCards).mockResolvedValue({ cards: [] });
   });
 
-  it('renders Trainer Card, 3-slot pinned showcase, 5-tier pip switching, secret masking, and zero inline styles', async () => {
+  it('renders Achievement Summary, 3-slot pinned showcase, zero tier-pips/spoilers, secret masking, and zero inline styles', async () => {
     const scrollIntoViewMock = vi.fn();
     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
       configurable: true,
@@ -300,7 +300,7 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
 
     const { container } = render(
       <QueryClientProvider client={queryClient}>
-        <TrophyYardPanel highlightedSlug="sniff-test-reader-t3" />
+        <TrophyYardPanel highlightedSlug="sniff-test-reader-t2" />
       </QueryClientProvider>,
     );
 
@@ -309,39 +309,51 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
     });
     expect(scrollIntoViewMock).toHaveBeenCalled();
 
-    // Trainer stats
+    // Achievement Summary headers and stats
+    const summaryCard = screen.getByTestId('meatloaf-trainer-card');
+    expect(summaryCard.textContent).toContain('Achievement Summary');
+    expect(summaryCard.textContent).toContain('Achievement Score');
+    expect(summaryCard.textContent).toContain(
+      'Unlock progressive achievement badges and rare milestones across human and agent workflows.',
+    );
+    expect(summaryCard.textContent).not.toContain('Meatloaf Trainer Card');
+    expect(summaryCard.textContent).not.toContain('Treat Score');
+    expect(summaryCard.textContent).not.toContain('5-tier');
+    expect(screen.getByTestId('series-progress-section').textContent).toContain('Progressive Series');
     expect(screen.getByTestId('trainer-treat-score').textContent).toBe('395');
     expect(screen.getByTestId('trainer-human-actions').textContent).toBe('120');
     expect(screen.getByTestId('trainer-agent-actions').textContent).toBe('42');
     expect(screen.getByTestId('trainer-best-streak').textContent).toBe('14');
 
     // 3 pinned showcase slots: 2 filled (with colored rarity borders), 1 empty
-    expect(screen.getByTestId('pinned-slot-0').textContent).toContain('Ears Perk Up');
+    expect(screen.getByTestId('pinned-slot-0').textContent).toContain('Keen Reader');
     expect(screen.getByTestId('pinned-slot-0').className).toContain('kb-pinned-slot--silver');
     expect(screen.getByTestId('pinned-slot-1').textContent).toContain('First Kanban Thrill');
     expect(screen.getByTestId('pinned-slot-1').className).toContain('kb-pinned-slot--common');
     expect(screen.getByTestId('pinned-slot-2').textContent).toContain('Empty Showcase Slot');
 
-    // Highlighted slug sniff-test-reader-t3 selects tier 3, colored gold border, and cumulative hover tooltip
+    // Always binds directly to highest unlocked tier (tier 2 Keen Reader) with zero T1..T5 pip buttons
     const sniffCard = screen.getByTestId('series-card-sniff-test-reader');
     expect(sniffCard.className).toContain('kb-trophy-card--highlighted');
-    expect(sniffCard.className).toContain('kb-trophy-card--rarity-gold');
-    expect(sniffCard.textContent).toContain('Context Hound');
+    expect(sniffCard.className).toContain('kb-trophy-card--rarity-silver');
+    expect(sniffCard.textContent).toContain('Keen Reader');
+    expect(screen.queryByTestId('tier-pips-sniff-test-reader')).toBeNull();
+    expect(screen.queryByTestId('tier-pip-sniff-test-reader-1')).toBeNull();
+    expect(sniffCard.querySelector('.kb-tier-pips')).toBeNull();
+    expect(sniffCard.textContent).not.toContain('Tier 2');
+    expect(sniffCard.textContent).not.toContain('Tier 3');
+    expect(sniffCard.querySelector('.meatloaf-card__nameplate')?.textContent).toBe('Silver');
+    expect(document.getElementById('sniff-test-reader-t3')).toBeNull();
 
     const sniffHoverZone = sniffCard.querySelector('.kb-trophy-hover-zone');
     expect(sniffHoverZone?.getAttribute('title')).toBeNull();
     const sniffTooltip = sniffCard.querySelector('[data-testid="trophy-hover-tooltip"]');
     expect(sniffTooltip).not.toBeNull();
     expect(sniffHoverZone?.getAttribute('aria-describedby')).toBe(sniffTooltip?.getAttribute('id'));
-    expect(sniffTooltip?.textContent).toContain('Tier 3 (Context Hound) goal: Read 100 items');
-    expect(sniffTooltip?.textContent).toContain(
-      'Previously earned: T1 Sniff Test (Read 1 item); T2 Ears Perk Up (Read 50 items)',
-    );
-
-    // Click tier pip 1 -> shows Sniff Test and common border
-    fireEvent.click(screen.getByTestId('tier-pip-sniff-test-reader-1'));
-    expect(sniffCard.textContent).toContain('Sniff Test');
-    expect(sniffCard.className).toContain('kb-trophy-card--rarity-common');
+    expect(sniffTooltip?.textContent).toContain('Keen Reader: Read 50 items');
+    expect(sniffTooltip?.textContent).toContain('Previously earned: First Read');
+    expect(sniffTooltip?.textContent).not.toContain('Tier 2');
+    expect(sniffTooltip?.textContent).not.toContain('T1 ');
 
     // Native <progress> element rendered without inline style attributes
     const progressEl = sniffCard.querySelector('progress');
@@ -364,13 +376,13 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
       singleTooltip?.getAttribute('id'),
     );
 
-    // Epic and legendary colored card borders rendered on unlocked trophies
+    // Epic and legendary colored card borders rendered on unlocked trophies (10k scale)
     expect(screen.getByTestId('milestone-card-ironclad-vault-bone').className).toContain(
       'kb-trophy-card--rarity-epic',
     );
-    expect(screen.getByTestId('series-card-puppy-wrangler-commander').className).toContain(
-      'kb-trophy-card--rarity-legendary',
-    );
+    const wranglerCard = screen.getByTestId('series-card-puppy-wrangler-commander');
+    expect(wranglerCard.className).toContain('kb-trophy-card--rarity-legendary');
+    expect(wranglerCard.textContent).toContain('10,000 / 10,000');
   });
 
   it('triggers 5-click Meatloaf boop within 10s and refreshes myAchievements', async () => {
@@ -559,7 +571,7 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
               achievement_id: 'tier-streak-only-1',
               slug: 'belly-up-bliss-streak-only-t1',
               tier: 1,
-              title: 'Clean Paws',
+              title: 'Clean Pass',
               description: '1 clean gate pass',
               rarity: 'common',
               threshold_value: 1,
@@ -651,7 +663,7 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
     expect(screen.getByTestId('milestone-card-first-kanban-thrill')).toBeDefined();
   });
 
-  it('renders friendly Meatloaf empty state when zero badges are unlocked', async () => {
+  it('renders friendly empty state when zero badges are unlocked', async () => {
     vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue({
       ...makeResponse({ total_unlocked: 0, pinned_achievement_ids: [] }),
       series_progress: [SERIES_STREAK_LOCKED],
@@ -668,7 +680,7 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
       expect(screen.getByTestId('trophy-empty-unlocked')).toBeDefined();
     });
     expect(screen.getByTestId('trophy-empty-unlocked').textContent).toContain(
-      'No Meatloaf badges unlocked yet',
+      'No badges unlocked yet',
     );
     expect(screen.getByTestId('trophy-empty-unlocked').textContent).toContain('👍kanban');
     expect(screen.queryByTestId('trophy-filters')).toBeNull();
@@ -700,14 +712,17 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
     const secretCard = screen.getByTestId('milestone-card-meatloaf-nose-boop');
     expect(secretCard.textContent).toContain('???');
     expect(secretCard.querySelector('[data-testid="trophy-hover-tooltip"]')?.textContent).toBe(
-      'Secret Meatloaf Milestone - keep exploring Kanban to unlock!',
+      'Secret Milestone - keep exploring Kanban to unlock!',
     );
 
     const lockedSeries = screen.getByTestId('series-card-belly-up-bliss-streak');
     expect(lockedSeries.querySelector('.kb-trophy-hover-zone')?.getAttribute('title')).toBeNull();
+    expect(lockedSeries.querySelector('.kb-tier-pips')).toBeNull();
 
     const cssPath = path.resolve(__dirname, '..', 'TrophyYard.css');
     const css = fs.readFileSync(cssPath, 'utf-8');
+    expect(css).not.toContain('.kb-tier-pips');
+    expect(css).not.toContain('.kb-tier-pip');
     expect(css).toContain('bottom: calc(100% + 8px);');
     expect(css).toContain('top: auto;');
     expect(css).toContain('background-color: var(--surface-overlay, #ffffff);');

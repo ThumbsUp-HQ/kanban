@@ -15,11 +15,13 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.requests import Request
 
+from database.seeds.achievement_catalog import seed_achievement_definitions
 from kanban.api.deps import PrincipalContext
 from kanban.api.problems import ProblemException
 from kanban.api.v1 import achievements as ach_mod
 from kanban.api.v1 import user_settings as us_mod
 from kanban.api.v1.achievements import (
+    MASKED_LOCKED_TIER_DESCRIPTION,
     MASKED_MYSTERY_DESCRIPTION,
     MASKED_MYSTERY_TITLE,
     _compute_series_counter,
@@ -90,7 +92,7 @@ _SERIES_SPECS: tuple[tuple[str, str, str, str, str, tuple[int, ...]], ...] = (
         "agent_delegated",
         "agentic",
         "/assets/meatloaf/06-puppy-wrangler-commander.webp",
-        (1, 25, 100, 500, 1000),
+        (1, 50, 500, 2500, 10000),
     ),
     (
         "superdog-gate-dispatch",
@@ -98,7 +100,7 @@ _SERIES_SPECS: tuple[tuple[str, str, str, str, str, tuple[int, ...]], ...] = (
         "agent_delegated",
         "agentic",
         "/assets/meatloaf/07-superdog-gate-dispatch.webp",
-        (1, 10, 25, 50, 100),
+        (1, 50, 500, 2500, 10000),
     ),
     (
         "agility-champion-flow",
@@ -106,7 +108,7 @@ _SERIES_SPECS: tuple[tuple[str, str, str, str, str, tuple[int, ...]], ...] = (
         "all",
         "workflow",
         "/assets/meatloaf/08-agility-champion-flow.webp",
-        (1, 10, 25, 50, 100),
+        (1, 50, 500, 2500, 10000),
     ),
     (
         "sparkle-magnet-assist",
@@ -173,7 +175,7 @@ _SINGLE_SPECS: tuple[tuple[str, str, str, str, str, str, int, bool], ...] = (
     ),
     (
         "summa-cum-doggo",
-        "Summa Cum Doggo",
+        "Workflow Graduate",
         "Configure project workflow hooks and bind a Git repository",
         "onboarding",
         "silver",
@@ -183,7 +185,7 @@ _SINGLE_SPECS: tuple[tuple[str, str, str, str, str, str, int, bool], ...] = (
     ),
     (
         "ironclad-vault-bone",
-        "Ironclad Bone",
+        "Hardware Vault",
         "Register a hardware WebAuthn Passkey and elevate session to AAL2",
         "security",
         "epic",
@@ -253,7 +255,7 @@ _SINGLE_SPECS: tuple[tuple[str, str, str, str, str, str, int, bool], ...] = (
     ),
     (
         "dash-hound-dispatcher",
-        "Dash-Hound Dispatcher",
+        "Dash Pipeline Linker",
         "Bind a Module to Dash CI/CD and external resource URLs",
         "graph",
         "silver",
@@ -273,7 +275,7 @@ _SINGLE_SPECS: tuple[tuple[str, str, str, str, str, str, int, bool], ...] = (
     ),
     (
         "night-vision-bully",
-        "Night-Vision Bully",
+        "Night Owl Mode",
         "Switch workspace UI into Dark Mode",
         "ux",
         "common",
@@ -283,7 +285,7 @@ _SINGLE_SPECS: tuple[tuple[str, str, str, str, str, str, int, bool], ...] = (
     ),
     (
         "speed-paw-shortcuts",
-        "Speed-Paw Shortcuts",
+        "Keyboard Virtuoso",
         "Execute 25 distinct keyboard shortcut commands",
         "ux",
         "silver",
@@ -600,6 +602,23 @@ async def _seed_alice_progress(
     return pinned_id
 
 
+def _assert_masked_sniff_series(sniff: dict[str, Any]) -> None:
+    """Verify progressive series payload masks locked future tier titles and descriptions."""
+    assert sniff["current_value"] == 75
+    assert sniff["highest_unlocked_tier"] == 2
+    assert sniff["next_threshold"] == 100
+    assert sniff["progress_pct"] == 75.0
+    assert len(sniff["tiers"]) == 5
+    assert sniff["tiers"][0]["unlocked"] is True
+    assert sniff["tiers"][0]["title"] == "Sniff Test Reader T1"
+    assert sniff["tiers"][1]["unlocked"] is True
+    assert sniff["tiers"][2]["unlocked"] is False
+    assert sniff["tiers"][2]["title"] == MASKED_MYSTERY_TITLE
+    assert sniff["tiers"][2]["description"] == MASKED_LOCKED_TIER_DESCRIPTION
+    assert sniff["tiers"][3]["title"] == MASKED_MYSTERY_TITLE
+    assert sniff["tiers"][4]["title"] == MASKED_MYSTERY_TITLE
+
+
 async def test_get_my_achievements_full_payload(
     ach_env: dict[str, Any],
     make_user: Callable[..., Awaitable[SeededUser]],
@@ -630,15 +649,7 @@ async def test_get_my_achievements_full_payload(
     assert len(data_a["series_progress"]) == 12
     by_series = {s["series_slug"]: s for s in data_a["series_progress"]}
 
-    sniff = by_series["sniff-test-reader"]
-    assert sniff["current_value"] == 75
-    assert sniff["highest_unlocked_tier"] == 2
-    assert sniff["next_threshold"] == 100
-    assert sniff["progress_pct"] == 75.0
-    assert len(sniff["tiers"]) == 5
-    assert sniff["tiers"][0]["unlocked"] is True
-    assert sniff["tiers"][1]["unlocked"] is True
-    assert sniff["tiers"][2]["unlocked"] is False
+    _assert_masked_sniff_series(by_series["sniff-test-reader"])
 
     closer = by_series["century-club-closer"]
     assert closer["highest_unlocked_tier"] == 5
@@ -1059,3 +1070,131 @@ async def test_achievements_helper_edge_cases() -> None:
             p_ctx,
         )
     assert us_mod._normalize_toast_mode("bad") == "all"  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_seed_reconciles_10k_thresholds_and_pins(
+    ach_env: dict[str, Any],
+    make_user: Callable[..., Awaitable[SeededUser]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """Verify startup seeding reconciles 426/100 unlocks to T2 (50) and strips stale pins."""
+    api_env: ApiEnv = ach_env["api_env"]
+    seed = api_env.seed
+
+    # Clear test-seeded definitions so seed_achievement_definitions() seeds the real 76 catalog
+    await seed.execute(text("DELETE FROM public.user_achievements"))
+    await seed.execute(text("DELETE FROM public.achievement_definitions"))
+    await seed.commit()
+
+    # Seed old pre-KAN-831 thresholds for the 3 high-volume series first
+    seeded_count = await seed_achievement_definitions(seed, reconcile_unlocks=False)
+    assert seeded_count == 76
+    await seed.execute(
+        text(
+            "UPDATE public.achievement_definitions "
+            "SET threshold_value = CASE tier "
+            "  WHEN 1 THEN 1 WHEN 2 THEN 10 WHEN 3 THEN 25 WHEN 4 THEN 50 WHEN 5 THEN 100 "
+            "END "
+            "WHERE series_slug IN ('superdog_gate_dispatch', 'agility_champion_flow')"
+        )
+    )
+    await seed.commit()
+
+    def_rows = (
+        await seed.execute(text("SELECT id, slug FROM public.achievement_definitions"))
+    ).fetchall()
+    slug_to_id = {str(r[1]): r[0] for r in def_rows}
+
+    user = await make_user("reconcile_10k_user")
+    await seed.execute(
+        text(
+            "INSERT INTO public.user_metric_counters "
+            "(workspace_id, principal_id, metric_key, actor_channel, "
+            " value, current_streak, best_streak) "
+            "VALUES "
+            "(:ws, :pa, 'agent.delegated.transition_and_audit', 'agent_delegated', 426, 0, 0), "
+            "(:ws, :pa, 'agent.delegated.create', 'agent_delegated', 600, 0, 0), "
+            "(:ws, :pa, 'workflow.triggered.any', 'human', 2000, 0, 0), "
+            "(:ws, :pa, 'workflow.triggered.any', 'agent_delegated', 500, 0, 0), "
+            "(:ws, :pa, 'quality.zero_defect_streak', 'human', 0, 12, 12)"
+        ),
+        {"ws": api_env.workspace_id, "pa": user.id},
+    )
+
+    # User prematurely unlocked old T1..T5 on superdog_gate_dispatch (426 / 100) + streak T1/T2
+    stale_slugs = [
+        "good_boy_dispatch",
+        "automated_patrol",
+        "superdog_dispatch",
+        "forensic_bloodhound",
+        "zero_touch_overlord",
+        "first_fetch_command",
+        "clean_paws",
+        "belly_up_bliss",
+    ]
+    for slug in stale_slugs:
+        await seed.execute(
+            text(
+                "INSERT INTO public.user_achievements "
+                "(workspace_id, principal_id, achievement_id, trigger_channel) "
+                "VALUES (:ws, :pa, :aid, 'agent_delegated')"
+            ),
+            {"ws": api_env.workspace_id, "pa": user.id, "aid": slug_to_id[slug]},
+        )
+
+    # User pinned zero_touch_overlord (will be revoked) and good_boy_dispatch (remains unlocked)
+    pinned_before = [
+        str(slug_to_id["zero_touch_overlord"]),
+        str(slug_to_id["good_boy_dispatch"]),
+    ]
+    await seed.execute(
+        text(
+            "INSERT INTO public.user_preferences "
+            "(principal_id, workspace_id, achievement_toast_mode, pinned_achievement_ids) "
+            "VALUES (:pa, :ws, 'all', CAST(:pinned AS jsonb))"
+        ),
+        {"pa": user.id, "ws": api_env.workspace_id, "pinned": json.dumps(pinned_before)},
+    )
+    await seed.commit()
+
+    # Run startup seed + reconciliation against the new 10,000 scale
+    assert await seed_achievement_definitions(seed) == 76
+    await seed.commit()
+
+    client = as_principal(user)
+    res = await client.get("/api/v1/users/me/achievements")
+    assert res.status_code == 200
+    payload = res.json()
+
+    # Stale zero_touch_overlord pin stripped; good_boy_dispatch preserved
+    assert payload["summary"]["pinned_achievement_ids"] == [str(slug_to_id["good_boy_dispatch"])]
+
+    by_series = {s["series_slug"]: s for s in payload["series_progress"]}
+
+    # superdog_gate_dispatch at 426 reconciles from T5 (100) -> T2 (50), next_threshold=500
+    dispatch = by_series["superdog_gate_dispatch"]
+    assert dispatch["current_value"] == 426
+    assert dispatch["highest_unlocked_tier"] == 2
+    assert dispatch["next_threshold"] == 500
+    assert [t["unlocked"] for t in dispatch["tiers"]] == [True, True, False, False, False]
+    assert dispatch["tiers"][1]["title"] == "Automated Patrol"
+    assert dispatch["tiers"][2]["title"] == MASKED_MYSTERY_TITLE
+
+    # puppy_wrangler_commander at 600 backfills T2 (50) and T3 (500)
+    wrangler = by_series["puppy_wrangler_commander"]
+    assert wrangler["highest_unlocked_tier"] == 3
+    assert wrangler["next_threshold"] == 2500
+    assert [t["unlocked"] for t in wrangler["tiers"]] == [True, True, True, False, False]
+
+    # agility_champion_flow ('all': 2000 human + 500 agent = 2500) backfills T1..T4
+    flow = by_series["agility_champion_flow"]
+    assert flow["current_value"] == 2500
+    assert flow["highest_unlocked_tier"] == 4
+    assert flow["next_threshold"] == 10000
+    assert [t["unlocked"] for t in flow["tiers"]] == [True, True, True, True, False]
+
+    # Streak series (value=0, best_streak=12) was NOT deleted by non-streak reconciliation
+    streak = by_series["belly_up_bliss_streak"]
+    assert streak["highest_unlocked_tier"] == 2
+    assert [t["unlocked"] for t in streak["tiers"]] == [True, True, False, False, False]

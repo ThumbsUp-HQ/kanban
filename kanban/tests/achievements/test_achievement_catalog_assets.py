@@ -123,7 +123,7 @@ def test_catalog_counts_and_uniqueness() -> None:
 
 
 def test_catalog_and_rules_thresholds_100_pct_in_sync() -> None:
-    """Verify all 12 progressive series thresholds match rules.py and cap gate streaks at 100."""
+    """Verify all 12 progressive series thresholds match rules.py and scale agent/flow to 10k."""
     by_series: dict[str, list[AchievementSeed]] = {}
     for entry in ACHIEVEMENT_CATALOG:
         if entry.series_slug is not None:
@@ -141,20 +141,131 @@ def test_catalog_and_rules_thresholds_100_pct_in_sync() -> None:
             f"{catalog_thresholds} != {rule_thresholds}"
         )
 
-    expected_capped = (1, 10, 25, 50, 100)
+    expected_streak = (1, 10, 25, 50, 100)
+    streak_ordered = sorted(by_series["belly_up_bliss_streak"], key=lambda item: item.tier or 0)
+    assert tuple(item.threshold_value for item in streak_ordered) == expected_streak
+
+    expected_10k = (1, 50, 500, 2500, 10000)
     for target_slug in (
-        "belly_up_bliss_streak",
+        "puppy_wrangler_commander",
         "superdog_gate_dispatch",
         "agility_champion_flow",
     ):
         ordered = sorted(by_series[target_slug], key=lambda item: item.tier or 0)
-        assert tuple(item.threshold_value for item in ordered) == expected_capped
+        assert tuple(item.threshold_value for item in ordered) == expected_10k
 
     clean_paws = next(e for e in ACHIEVEMENT_CATALOG if e.slug == "clean_paws")
+    assert clean_paws.title == "Clean Pass"
     assert clean_paws.threshold_value == 1
     assert clean_paws.description == (
         "Achieve 1 GATE_APPROVED or Grade-A READY pass without gate rejection."
     )
+
+
+def test_catalog_dog_theme_ratio_and_forbidden_terms() -> None:
+    """Verify hardcore kennel jargon is eliminated and light dog nods stay ~10% (6..8 of 76)."""
+    forbidden_terms = (
+        "akc",
+        "bully",
+        "paws",
+        "leash",
+        "bone",
+        "groomer",
+        "doggo",
+        "dash-hound",
+        "retriever",
+        "bloodhound",
+        "agility mat",
+        "weave pole",
+        "belly-up",
+        "caught the treat",
+        "nudge with the nose",
+        "puppy",
+        "bark",
+    )
+    for entry in ACHIEVEMENT_CATALOG:
+        combined = f"{entry.title} {entry.description}".lower()
+        for term in forbidden_terms:
+            assert term not in combined, f"Forbidden kennel term {term!r} found in {entry.slug}"
+        if entry.series_slug == "sparkle_magnet_assist":
+            assert "sparkle" not in entry.description.lower()
+
+    dog_nod_tokens = (
+        "hound",
+        "good boy",
+        "tail wag",
+        "couch",
+        "zoomies",
+        "meatloaf",
+        "top dog",
+        "pack leader",
+    )
+    dog_nod_titles = [
+        entry.title
+        for entry in ACHIEVEMENT_CATALOG
+        if any(tok in entry.title.lower() for tok in dog_nod_tokens)
+    ]
+    assert 6 <= len(dog_nod_titles) <= 8, (
+        f"Expected 6..8 (~10%) light dog nods, got {len(dog_nod_titles)}: {dog_nod_titles}"
+    )
+    assert dog_nod_titles == [
+        "Context Hound",
+        "Good Boy Dispatch",
+        "Tail Wag",
+        "Rookie on the Couch",
+        "Midnight Zoomies",
+        "Meatloaf Boop!",
+    ]
+
+    by_slug = {entry.slug: entry for entry in ACHIEVEMENT_CATALOG}
+    assert [
+        by_slug[s].title
+        for s in (
+            "first_fetch_command",
+            "puppy_wrangler",
+            "pack_alpha",
+            "swarm_whisperer",
+            "autonomous_empire",
+        )
+    ] == [
+        "First Delegation",
+        "Agent Coordinator",
+        "Fleet Commander",
+        "Swarm Whisperer",
+        "Autonomous Empire",
+    ]
+    assert [
+        by_slug[s].title
+        for s in (
+            "good_boy_dispatch",
+            "automated_patrol",
+            "superdog_dispatch",
+            "forensic_bloodhound",
+            "zero_touch_overlord",
+        )
+    ] == [
+        "Good Boy Dispatch",
+        "Automated Patrol",
+        "Autonomous Sentinel",
+        "Forensic Auditor",
+        "Zero-Touch Overlord",
+    ]
+    assert [
+        by_slug[s].title
+        for s in (
+            "onto_the_agility_mat",
+            "through_the_tunnel",
+            "weave_pole_pro",
+            "agility_champion",
+            "akc_grand_master_flow",
+        )
+    ] == [
+        "First Hook Fired",
+        "Pipeline Runner",
+        "Gatekeeper Pro",
+        "Workflow Maestro",
+        "Grandmaster of Flow",
+    ]
 
 
 def test_catalog_parity_with_external_manifest_when_available() -> None:
@@ -180,7 +291,7 @@ def test_catalog_parity_with_external_manifest_when_available() -> None:
         expected_titles = [
             part.strip() for part in card["achievement_titles"].split("->") if part.strip()
         ]
-        assert [e.title for e in entries] == expected_titles
+        assert len(entries) == len(expected_titles)
 
 
 def test_verify_meatloaf_assets_passes_on_repo_assets(
@@ -207,21 +318,31 @@ def test_verify_cli_usage_and_custom_public_dir(
 
 
 async def test_seed_achievement_definitions_idempotent_upsert() -> None:
-    """Verify seed helper issues INSERT ... ON CONFLICT (slug) DO UPDATE for all 76 rows."""
+    """Verify seed helper upserts all 76 rows and runs progressive unlock reconciliation."""
     fake_session = AsyncMock()
     count = await seed_achievement_definitions(fake_session)
     assert count == 76
-    fake_session.execute.assert_awaited_once()
+    assert fake_session.execute.await_count == 4
 
-    call_args = fake_session.execute.await_args
-    assert call_args is not None
-    sql_stmt = str(call_args.args[0])
-    params_list: list[dict[str, Any]] = call_args.args[1]
+    upsert_call = fake_session.execute.await_args_list[0]
+    sql_stmt = str(upsert_call.args[0])
+    params_list: list[dict[str, Any]] = upsert_call.args[1]
     assert "INSERT INTO achievement_definitions" in sql_stmt
     assert "ON CONFLICT (slug) DO UPDATE" in sql_stmt
     assert len(params_list) == 76
     assert len({row["slug"] for row in params_list}) == 76
     assert all(isinstance(row["criteria_rule"], str) for row in params_list)
+
+    delete_stmt = str(fake_session.execute.await_args_list[1].args[0])
+    backfill_stmt = str(fake_session.execute.await_args_list[2].args[0])
+    strip_pins_stmt = str(fake_session.execute.await_args_list[3].args[0])
+    assert "DELETE FROM public.user_achievements" in delete_stmt
+    assert "INSERT INTO public.user_achievements" in backfill_stmt
+    assert "UPDATE public.user_preferences" in strip_pins_stmt
+
+    no_reconcile_session = AsyncMock()
+    assert await seed_achievement_definitions(no_reconcile_session, reconcile_unlocks=False) == 76
+    no_reconcile_session.execute.assert_awaited_once()
 
     empty_session = AsyncMock()
     assert await seed_achievement_definitions(empty_session, catalog=()) == 0

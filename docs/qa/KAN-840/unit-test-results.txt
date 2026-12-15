@@ -1,0 +1,108 @@
+=== pytest: test_verify_install.py + test_ci_workflow.py ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
+rootdir: /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-840
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 33 items
+
+kanban/tests/util/test_verify_install.py::test_verify_install_positive_cli_json_out PASSED [  3%]
+kanban/tests/util/test_verify_install.py::test_verify_install_tampered_sri_and_exposed_tcp_5432 PASSED [  6%]
+kanban/tests/util/test_verify_install.py::test_verify_install_missing_force_rls_and_rolbypassrls PASSED [  9%]
+kanban/tests/util/test_verify_install.py::test_verify_install_boundary_uid_65532_keyring_and_strict_storage PASSED [ 12%]
+kanban/tests/util/test_verify_install.py::test_verify_install_slim_mode_and_cli_table_and_file_out PASSED [ 15%]
+kanban/tests/util/test_verify_install.py::test_verify_install_edge_cases_proc_keyring_pg_net_and_sri PASSED [ 18%]
+kanban/tests/util/test_verify_install.py::test_verify_install_keyring_pg_roles_and_ctl_entrypoint PASSED [ 21%]
+kanban/tests/util/test_verify_install.py::test_verify_install_sri_manifest_malformed_and_traversal PASSED [ 24%]
+kanban/tests/util/test_verify_install.py::test_resolve_mode_dsn_and_pg_snapshot_query PASSED [ 27%]
+kanban/tests/util/test_verify_install.py::test_fetch_pg_audit_snapshot_queries_catalog_and_roles PASSED [ 30%]
+kanban/tests/util/test_verify_install.py::test_verify_install_additional_branch_coverage PASSED [ 33%]
+scripts/tests/test_ci_workflow.py::test_forgejo_jobs_t0_fanout_and_unique_job_names PASSED [ 36%]
+scripts/tests/test_ci_workflow.py::test_forgejo_enforces_minimal_read_permissions PASSED [ 39%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_job_has_bounded_timeout PASSED [ 42%]
+scripts/tests/test_ci_workflow.py::test_forgejo_concurrency_cancels_superseded_runs PASSED [ 45%]
+scripts/tests/test_ci_workflow.py::test_forgejo_triggers_exclude_pull_request_target PASSED [ 48%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_uses_is_pinned_to_a_full_commit_sha PASSED [ 51%]
+scripts/tests/test_ci_workflow.py::test_forgejo_secrets_are_scoped_to_their_jobs PASSED [ 54%]
+scripts/tests/test_ci_workflow.py::test_forgejo_coverage_gate_and_docker_push_fanin PASSED [ 57%]
+scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_upload_artifact PASSED [ 60%]
+scripts/tests/test_ci_workflow.py::test_forgejo_dash_upload_runs_always_as_last_step PASSED [ 63%]
+scripts/tests/test_ci_workflow.py::test_forgejo_shard_worker_bounds_and_db_isolation PASSED [ 66%]
+scripts/tests/test_ci_workflow.py::test_all_repo_test_files_mapped_to_ci_shards PASSED [ 69%]
+scripts/tests/test_ci_workflow.py::test_negative_orphan_test_file_detected PASSED [ 72%]
+scripts/tests/test_ci_workflow.py::test_github_workflows_absent_and_local_tooling_gitignored PASSED [ 75%]
+scripts/tests/test_ci_workflow.py::test_ci_scripts_declare_shared_lock_and_cov_volumes PASSED [ 78%]
+scripts/tests/test_ci_workflow.py::test_upload_dash_log_flock_serializes_concurrent_uploads PASSED [ 81%]
+scripts/tests/test_ci_workflow.py::test_with_ci_base_flock_serializes_cold_image_build PASSED [ 84%]
+scripts/tests/test_ci_workflow.py::test_combine_and_check_coverage_fail_closed_cases PASSED [ 87%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_prewarms_once_and_fails_closed PASSED [ 90%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_cli_branches_and_hook_install PASSED [ 93%]
+scripts/tests/test_ci_workflow.py::test_pg_harness_identifier_validation_and_prewarm_guards PASSED [ 96%]
+scripts/tests/test_ci_workflow.py::test_ci_doc_has_required_sections PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                           Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------
+kanban/cli/ctl.py                 65      2     10      1    96%   125-126
+kanban/ops/verify_install.py     404     13    132      8    96%   81, 228->225, 232->225, 259-260, 379, 457-458, 471->473, 500->505, 675-676, 722, 749, 757-758, 894
+--------------------------------------------------------------------------
+TOTAL                            469     15    142      9    96%
+============================== 33 passed in 4.30s ==============================
+
+=== pytest: kanban/tests/util + non-DB kanban/tests/cli ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
+rootdir: /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-840
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 43 items
+
+kanban/tests/util/test_fractional_rank.py::test_base62_alphabet_properties PASSED [  2%]
+kanban/tests/util/test_fractional_rank.py::test_midpoint_rank_edge_cases PASSED [  4%]
+kanban/tests/util/test_fractional_rank.py::test_midpoint_rank_validation_errors PASSED [  6%]
+kanban/tests/util/test_fractional_rank.py::test_initial_ranks_and_rebalance PASSED [  9%]
+kanban/tests/util/test_fractional_rank.py::test_random_insertions_sequence PASSED [ 11%]
+kanban/tests/util/test_verify_install.py::test_verify_install_positive_cli_json_out PASSED [ 13%]
+kanban/tests/util/test_verify_install.py::test_verify_install_tampered_sri_and_exposed_tcp_5432 PASSED [ 16%]
+kanban/tests/util/test_verify_install.py::test_verify_install_missing_force_rls_and_rolbypassrls PASSED [ 18%]
+kanban/tests/util/test_verify_install.py::test_verify_install_boundary_uid_65532_keyring_and_strict_storage PASSED [ 20%]
+kanban/tests/util/test_verify_install.py::test_verify_install_slim_mode_and_cli_table_and_file_out PASSED [ 23%]
+kanban/tests/util/test_verify_install.py::test_verify_install_edge_cases_proc_keyring_pg_net_and_sri PASSED [ 25%]
+kanban/tests/util/test_verify_install.py::test_verify_install_keyring_pg_roles_and_ctl_entrypoint PASSED [ 27%]
+kanban/tests/util/test_verify_install.py::test_verify_install_sri_manifest_malformed_and_traversal PASSED [ 30%]
+kanban/tests/util/test_verify_install.py::test_resolve_mode_dsn_and_pg_snapshot_query PASSED [ 32%]
+kanban/tests/util/test_verify_install.py::test_fetch_pg_audit_snapshot_queries_catalog_and_roles PASSED [ 34%]
+kanban/tests/util/test_verify_install.py::test_verify_install_additional_branch_coverage PASSED [ 37%]
+kanban/tests/cli/test_import_plane_cli.py::test_ctl_help_and_subparsers PASSED [ 39%]
+kanban/tests/cli/test_import_plane_cli.py::test_run_fetch_snapshot_success PASSED [ 41%]
+kanban/tests/cli/test_import_plane_cli.py::test_run_fetch_snapshot_security_error PASSED [ 44%]
+kanban/tests/cli/test_import_plane_cli.py::test_run_fetch_snapshot_unexpected_error PASSED [ 46%]
+kanban/tests/cli/test_import_plane_cli.py::test_run_plane_import_validation_errors PASSED [ 48%]
+kanban/tests/cli/test_import_plane_cli.py::test_run_plane_import_delegates_to_asyncio PASSED [ 51%]
+kanban/tests/cli/test_import_plane_cli.py::test_execute_import_db_target_project_and_attachment_dir_passthrough PASSED [ 53%]
+kanban/tests/cli/test_import_plane_cli.py::test_run_plane_import_db_execution PASSED [ 55%]
+kanban/tests/cli/test_import_plane_cli.py::test_get_admin_dsn_fallback PASSED [ 58%]
+kanban/tests/cli/test_import_plane_cli.py::test_cli_fallback_principal_resolution PASSED [ 60%]
+kanban/tests/cli/test_import_plane_cli.py::test_run_plane_import_user_map_loading PASSED [ 62%]
+kanban/tests/cli/test_import_plane_cli.py::test_run_dump_db_forbidden_args PASSED [ 65%]
+kanban/tests/cli/test_import_plane_cli.py::test_run_dump_db_missing_config PASSED [ 67%]
+kanban/tests/cli/test_import_plane_cli.py::test_run_dump_db_success PASSED [ 69%]
+kanban/tests/cli/test_import_plane_cli.py::test_run_dump_db_exception_branches PASSED [ 72%]
+kanban/tests/cli/test_import_plane_cli.py::test_get_admin_dsn_socket_paths PASSED [ 74%]
+kanban/tests/cli/test_import_plane_cli.py::test_run_generic_import_input_validation PASSED [ 76%]
+kanban/tests/cli/test_import_plane_cli.py::test_run_generic_import_dispatch_and_execution PASSED [ 79%]
+kanban/tests/cli/test_import_plane_cli.py::test_execute_generic_import_db_branches PASSED [ 81%]
+kanban/tests/cli/test_emergency_unlock.py::test_case_7_layer_3_privilege_wall_kanban_app PASSED [ 83%]
+kanban/tests/cli/test_emergency_unlock.py::test_case_9_cli_negative_validations PASSED [ 86%]
+kanban/tests/cli/test_emergency_unlock.py::test_case_8_cli_positive_emergency_unlock_and_hash_chain PASSED [ 88%]
+kanban/tests/cli/test_emergency_unlock.py::test_cli_end_to_end_subcommand_dispatch PASSED [ 90%]
+kanban/tests/cli/test_emergency_unlock.py::test_get_admin_dsn_resolution PASSED [ 93%]
+kanban/tests/cli/test_emergency_unlock.py::test_cli_workspace_resolution_paths PASSED [ 95%]
+kanban/tests/cli/test_emergency_unlock.py::test_cli_permission_and_general_error_handling PASSED [ 97%]
+kanban/tests/cli/test_emergency_unlock.py::test_handle_emergency_unlock_outside_event_loop PASSED [100%]
+
+============================== 43 passed in 2.29s ==============================

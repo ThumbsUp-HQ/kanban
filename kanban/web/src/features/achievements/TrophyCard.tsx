@@ -1,7 +1,7 @@
 // Copyright 2026 Kanban Platform Contributors
 // Apache-2.0 License. See LICENSE for details.
 
-import React, { useId, useState, type JSX } from 'react';
+import React, { useId, type JSX } from 'react';
 import { MeatloafCardFrame } from './MeatloafCardFrame';
 import type {
   AchievementRarity,
@@ -80,7 +80,7 @@ function CardArtwork({
       rarity={rarity}
       caption={caption}
       src={src}
-      alt={secretLocked ? 'Locked secret Meatloaf badge silhouette' : alt}
+      alt={secretLocked ? 'Locked secret badge silhouette' : alt}
       secretLocked={secretLocked}
       size="sm"
       className={frameClasses}
@@ -96,38 +96,22 @@ function SeriesTrophyCard({
   onTogglePin,
   highlightedSlug,
 }: CommonTrophyCardProps & { series: SeriesProgressItem }): JSX.Element {
-  const defaultIndex = (() => {
-    if (highlightedSlug) {
-      const matchIdx = series.tiers.findIndex((t) => t.slug === highlightedSlug);
-      if (matchIdx >= 0) return matchIdx;
-    }
-    let lastUnlocked = -1;
-    series.tiers.forEach((t, idx) => {
-      if (t.unlocked) lastUnlocked = idx;
-    });
-    return lastUnlocked >= 0 ? lastUnlocked : 0;
-  })();
-
   const tooltipId = useId();
-  const [selectedIndex, setSelectedIndex] = useState<number>(defaultIndex);
-  const clampedIndex = Math.min(Math.max(selectedIndex, 0), Math.max(series.tiers.length - 1, 0));
-  const activeTier = series.tiers[clampedIndex] ?? series.tiers[0];
+  const highestUnlockedTierObj = [...series.tiers].reverse().find((t) => t.unlocked) ?? null;
+  const activeTier = highestUnlockedTierObj ?? series.tiers[0];
 
   if (!activeTier) {
     return <div className="kb-trophy-card" data-testid={`series-card-${series.series_slug}`} />;
   }
 
-  const highestUnlockedTierObj = [...series.tiers].reverse().find((t) => t.unlocked) ?? null;
-  const pinnableId = activeTier.unlocked
-    ? activeTier.achievement_id
-    : (highestUnlockedTierObj?.achievement_id ?? null);
+  const pinnableId = highestUnlockedTierObj?.achievement_id ?? null;
   const isPinned = pinnableId !== null && pinnedIds.includes(pinnableId);
   const hasAnyUnlock = series.highest_unlocked_tier > 0;
 
   const isHighlighted =
     highlightedSlug !== undefined &&
     (highlightedSlug === series.series_slug ||
-      series.tiers.some((tier) => tier.slug === highlightedSlug));
+      series.tiers.some((tier) => tier.unlocked && tier.slug === highlightedSlug));
 
   const targetThreshold = series.next_threshold ?? activeTier.threshold_value;
   const nextLockedTier = series.tiers.find((tier) => !tier.unlocked) ?? null;
@@ -137,17 +121,11 @@ function SeriesTrophyCard({
   const previousEarnedTiers = series.tiers.filter(
     (t) => t.tier < activeTier.tier && t.unlocked,
   );
-  const currentEarnedText = activeTier.unlocked
-    ? `Tier ${String(activeTier.tier)} (${activeTier.title}) earned: ${activeTier.description}`
-    : `Tier ${String(activeTier.tier)} (${activeTier.title}) goal: ${activeTier.description}`;
+  const currentEarnedText = `${activeTier.title}: ${activeTier.description}`;
   const previousEarnedText =
     previousEarnedTiers.length > 0
-      ? `Previously earned: ${previousEarnedTiers
-          .map((t) => `T${String(t.tier)} ${t.title} (${t.description})`)
-          .join('; ')}`
-      : activeTier.tier > 1
-        ? 'Previously earned: Complete earlier tiers first'
-        : 'Previously earned: Starting tier';
+      ? `Previously earned: ${previousEarnedTiers.map((t) => t.title).join(', ')}`
+      : null;
 
   return (
     <article
@@ -162,9 +140,11 @@ function SeriesTrophyCard({
         .filter(Boolean)
         .join(' ')}
     >
-      {series.tiers.map((tier) => (
-        <span key={tier.achievement_id} id={tier.slug} className="sr-only" aria-hidden="true" />
-      ))}
+      {series.tiers
+        .filter((tier) => tier.unlocked)
+        .map((tier) => (
+          <span key={tier.achievement_id} id={tier.slug} className="sr-only" aria-hidden="true" />
+        ))}
 
       <div className="kb-trophy-hover-zone" tabIndex={0} aria-describedby={tooltipId}>
         <div className="kb-trophy-card-top">
@@ -172,7 +152,7 @@ function SeriesTrophyCard({
             src={series.icon_asset_path}
             alt={activeTier.title}
             rarity={activeTier.rarity}
-            caption={`Tier ${String(activeTier.tier)}`}
+            caption={RARITY_LABELS[activeTier.rarity]}
             locked={!activeTier.unlocked}
             secretLocked={false}
           />
@@ -195,40 +175,10 @@ function SeriesTrophyCard({
           data-testid="trophy-hover-tooltip"
         >
           <span className="kb-trophy-tooltip-heading">{currentEarnedText}</span>
-          <span className="kb-trophy-tooltip-prev">{previousEarnedText}</span>
+          {previousEarnedText && (
+            <span className="kb-trophy-tooltip-prev">{previousEarnedText}</span>
+          )}
         </div>
-      </div>
-
-      <div
-        className="kb-tier-pips"
-        role="group"
-        aria-label={`${series.series_slug} tiers`}
-        data-testid={`tier-pips-${series.series_slug}`}
-      >
-        {series.tiers.map((tier, idx) => {
-          const isSelected = idx === clampedIndex;
-          return (
-            <button
-              key={tier.achievement_id}
-              type="button"
-              data-testid={`tier-pip-${series.series_slug}-${String(tier.tier)}`}
-              aria-pressed={isSelected}
-              title={`Tier ${String(tier.tier)}: ${tier.title} (${tier.threshold_value.toLocaleString()})`}
-              className={[
-                'kb-tier-pip',
-                tier.unlocked ? 'kb-tier-pip--unlocked' : '',
-                isSelected ? 'kb-tier-pip--selected' : '',
-              ]
-                .filter(Boolean)
-                .join(' ')}
-              onClick={() => {
-                setSelectedIndex(idx);
-              }}
-            >
-              T{String(tier.tier)}
-            </button>
-          );
-        })}
       </div>
 
       <div className="kb-trophy-progress-wrap">
@@ -298,7 +248,7 @@ function SingleMilestoneCard({
   const secretLocked = milestone.is_secret && !milestone.unlocked;
   const isHighlighted = highlightedSlug !== undefined && highlightedSlug === milestone.slug;
   const currentEarnedText = secretLocked
-    ? 'Secret Meatloaf Milestone - keep exploring Kanban to unlock!'
+    ? 'Secret Milestone - keep exploring Kanban to unlock!'
     : milestone.unlocked
       ? `${milestone.title} earned: ${milestone.description}`
       : `${milestone.title} goal: ${milestone.description}`;
