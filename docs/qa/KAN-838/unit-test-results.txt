@@ -1,0 +1,60 @@
+$ uv run pytest scripts/tests/test_cosign_signing.py scripts/tests/test_ci_workflow.py kanban/tests/ci/test_github_workflows.py --cov=scripts.ci.sign_with_cosign --cov-report=term-missing -W error -v
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-838/.venv/bin/python
+rootdir: /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-838
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 40 items
+
+scripts/tests/test_cosign_signing.py::test_repo_cosign_pub_is_valid_ecdsa_p256_and_cli_verifies PASSED [  2%]
+scripts/tests/test_cosign_signing.py::test_validate_public_key_pem_accepts_ed25519_and_compressed_p256 PASSED [  5%]
+scripts/tests/test_cosign_signing.py::test_validate_public_key_pem_rejects_private_and_malformed_inputs PASSED [  7%]
+scripts/tests/test_cosign_signing.py::test_build_image_sign_command_pins_digest_and_hides_secrets_from_argv PASSED [ 10%]
+scripts/tests/test_cosign_signing.py::test_build_blob_sign_command_handles_same_and_different_directories PASSED [ 12%]
+scripts/tests/test_cosign_signing.py::test_validate_image_digest_rejects_mutable_tags_and_bad_refs PASSED [ 15%]
+scripts/tests/test_cosign_signing.py::test_run_cosign_command_redacts_secrets_on_failure_and_timeout PASSED [ 17%]
+scripts/tests/test_cosign_signing.py::test_cli_missing_key_fallback_and_require_key_gate PASSED [ 20%]
+scripts/tests/test_cosign_signing.py::test_cli_signs_image_and_blob_and_handles_invalid_flags PASSED [ 22%]
+scripts/tests/test_cosign_signing.py::test_default_runner_invokes_subprocess_run PASSED [ 25%]
+scripts/tests/test_ci_workflow.py::test_forgejo_jobs_t0_fanout_and_unique_job_names PASSED [ 27%]
+scripts/tests/test_ci_workflow.py::test_forgejo_enforces_minimal_read_permissions PASSED [ 30%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_job_has_bounded_timeout PASSED [ 32%]
+scripts/tests/test_ci_workflow.py::test_forgejo_concurrency_cancels_superseded_runs PASSED [ 35%]
+scripts/tests/test_ci_workflow.py::test_forgejo_triggers_exclude_pull_request_target PASSED [ 37%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_uses_is_pinned_to_a_full_commit_sha PASSED [ 40%]
+scripts/tests/test_ci_workflow.py::test_forgejo_secrets_are_scoped_to_their_jobs PASSED [ 42%]
+scripts/tests/test_ci_workflow.py::test_forgejo_coverage_gate_and_docker_push_fanin PASSED [ 45%]
+scripts/tests/test_ci_workflow.py::test_forgejo_release_workflow_cosign_and_security_contract PASSED [ 47%]
+scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_upload_artifact PASSED [ 50%]
+scripts/tests/test_ci_workflow.py::test_forgejo_dash_upload_runs_always_as_last_step PASSED [ 52%]
+scripts/tests/test_ci_workflow.py::test_forgejo_shard_worker_bounds_and_db_isolation PASSED [ 55%]
+scripts/tests/test_ci_workflow.py::test_all_repo_test_files_mapped_to_ci_shards PASSED [ 57%]
+scripts/tests/test_ci_workflow.py::test_negative_orphan_test_file_detected PASSED [ 60%]
+scripts/tests/test_ci_workflow.py::test_github_workflows_absent_and_local_tooling_gitignored PASSED [ 62%]
+scripts/tests/test_ci_workflow.py::test_ci_scripts_declare_shared_lock_and_cov_volumes PASSED [ 65%]
+scripts/tests/test_ci_workflow.py::test_upload_dash_log_flock_serializes_concurrent_uploads PASSED [ 67%]
+scripts/tests/test_ci_workflow.py::test_with_ci_base_flock_serializes_cold_image_build PASSED [ 70%]
+scripts/tests/test_ci_workflow.py::test_combine_and_check_coverage_fail_closed_cases PASSED [ 72%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_prewarms_once_and_fails_closed PASSED [ 75%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_cli_branches_and_hook_install PASSED [ 77%]
+scripts/tests/test_ci_workflow.py::test_pg_harness_identifier_validation_and_prewarm_guards PASSED [ 80%]
+scripts/tests/test_ci_workflow.py::test_ci_doc_has_required_sections PASSED [ 82%]
+kanban/tests/ci/test_github_workflows.py::test_zero_github_actions_workflows_present PASSED [ 85%]
+kanban/tests/ci/test_github_workflows.py::test_negative_github_workflow_detected_by_guard PASSED [ 87%]
+kanban/tests/ci/test_github_workflows.py::test_actionlint_config_declares_forgejo_runner PASSED [ 90%]
+kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides0-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 92%]
+kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides1-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 95%]
+kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides2-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 97%]
+kanban/tests/ci/test_github_workflows.py::test_zero_private_network_leaks PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                             Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------
+scripts/ci/sign_with_cosign.py     291      2     92      1    99%   193-194
+----------------------------------------------------------------------------
+TOTAL                              291      2     92      1    99%
+============================== 40 passed in 4.95s ==============================
+EXIT_CODE=0

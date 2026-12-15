@@ -539,6 +539,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build and push Docker image
+        id: build_push
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
@@ -546,6 +547,18 @@ jobs:
           tags: ${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:latest
           build-args: |
             KB_GIT_COMMIT=${{ github.sha }}
+
+      - name: Sign pushed container digest with Cosign
+        shell: bash
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          DOCKERHUB_NAMESPACE: ${{ secrets.DOCKERHUB_USERNAME }}
+          IMAGE_DIGEST: ${{ steps.build_push.outputs.digest }}
+        run: |
+          scripts/ci/run_and_log.sh cosign-sign -- \
+            python3 scripts/ci/sign_with_cosign.py \
+            --image-digest "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${IMAGE_DIGEST}"
 
       - name: Sync Docker Hub README
         shell: bash

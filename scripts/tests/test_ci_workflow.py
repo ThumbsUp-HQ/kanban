@@ -47,6 +47,7 @@ if TYPE_CHECKING:
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GITHUB_WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
 FORGEJO_WORKFLOW = REPO_ROOT / ".forgejo" / "workflows" / "ci.yml"
+FORGEJO_RELEASE_WORKFLOW = REPO_ROOT / ".forgejo" / "workflows" / "release.yml"
 UPLOAD_DASH_SCRIPT = REPO_ROOT / "scripts" / "ci" / "upload_dash_log.sh"
 WITH_CI_BASE_SCRIPT = REPO_ROOT / "scripts" / "ci" / "with_ci_base.sh"
 
@@ -98,8 +99,17 @@ IGNORED_WALK_DIRS = {".venv", "node_modules", ".git", ".kb-pgsock", "__pycache__
 
 USES_PATTERN = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 JOB_NAME_PATTERN = re.compile(r"^[a-z0-9-]+$")
-ALLOWED_SECRETS = {"DASH_TOKEN", "DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN", "SONAR_TOKEN"}
+ALLOWED_SECRETS = {
+    "DASH_TOKEN",
+    "DOCKERHUB_USERNAME",
+    "DOCKERHUB_TOKEN",
+    "SONAR_TOKEN",
+    "COSIGN_PRIVATE_KEY",
+    "COSIGN_PASSWORD",
+}
 DOCKERHUB_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"}
+COSIGN_SECRETS = {"COSIGN_PRIVATE_KEY", "COSIGN_PASSWORD"}
+RELEASE_ALLOWED_SECRETS = ALLOWED_SECRETS | {"GITHUB_RELEASE_TOKEN"}
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -277,15 +287,18 @@ def test_forgejo_every_uses_is_pinned_to_a_full_commit_sha(
 
 
 def test_forgejo_secrets_are_scoped_to_their_jobs(forgejo_jobs: dict[str, dict[str, Any]]) -> None:
-    """Security: Docker Hub secrets exist only in docker-push; none appear in `run:` bodies."""
+    """Security: Docker Hub and Cosign secrets exist only in docker-push; none in `run:` bodies."""
     text = FORGEJO_WORKFLOW.read_text(encoding="utf-8")
     refs = {part.split("}}")[0].strip() for part in text.split("secrets.")[1:]}
     assert refs == ALLOWED_SECRETS
     for name, job in forgejo_jobs.items():
         job_text = yaml.safe_dump(job)
-        for secret in DOCKERHUB_SECRETS:
+        for secret in DOCKERHUB_SECRETS | COSIGN_SECRETS:
             assert (secret in job_text) == (name == "docker-push"), (name, secret)
         assert ("SONAR_TOKEN" in job_text) == (name == "coverage-gate"), name
+        if "ephemeral-pr-sandbox" in str(job.get("runs-on", "")):
+            for secret in COSIGN_SECRETS:
+                assert secret not in job_text, (name, secret)
         for step in job["steps"]:
             assert "secrets." not in str(step.get("run", "")), (name, step["name"])
 
@@ -325,8 +338,64 @@ def test_forgejo_coverage_gate_and_docker_push_fanin(
         "docker/build-push-action",
     ]
     push = next(s for s in push_job["steps"] if s.get("name") == "Build and push Docker image")
+    assert push["id"] == "build_push"
     assert push["with"]["push"] is True
     assert push["with"]["tags"] == "${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:latest"
+
+    cosign_step = next(
+        s for s in push_job["steps"] if s.get("name") == "Sign pushed container digest with Cosign"
+    )
+    assert cosign_step["env"]["COSIGN_PRIVATE_KEY"] == "${{ secrets.COSIGN_PRIVATE_KEY }}"
+    assert cosign_step["env"]["COSIGN_PASSWORD"] == "${{ secrets.COSIGN_PASSWORD }}"
+    assert cosign_step["env"]["IMAGE_DIGEST"] == "${{ steps.build_push.outputs.digest }}"
+    assert "scripts/ci/run_and_log.sh cosign-sign --" in cosign_step["run"]
+    assert "scripts/ci/sign_with_cosign.py" in cosign_step["run"]
+    assert "--image-digest" in cosign_step["run"]
+    assert "secrets." not in cosign_step["run"]
+
+
+def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
+    """Positive & Security: release.yml signs digests and SHA256SUMS.txt with strict scoping."""
+    raw = cast("dict[Any, Any]", _load(FORGEJO_RELEASE_WORKFLOW))
+    triggers = cast("dict[Any, Any]", raw.get("on", raw.get(True)))
+    assert triggers is not None
+    assert "pull_request" not in triggers
+    assert "pull_request_target" not in triggers
+    assert triggers["push"]["tags"] == ["v*"]
+    assert raw.get("permissions") == {"contents": "read"}
+
+    text = FORGEJO_RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    refs = {part.split("}}")[0].strip() for part in text.split("secrets.")[1:]}
+    assert refs <= RELEASE_ALLOWED_SECRETS
+    assert refs >= COSIGN_SECRETS
+
+    for line in text.splitlines():
+        if "uses:" in line:
+            assert re.search(r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$", line.strip()), line
+
+    jobs = cast("dict[str, dict[str, Any]]", raw["jobs"])
+    all_runs: list[str] = []
+    for name, job in jobs.items():
+        assert job["runs-on"] == ["inferrence1"], name
+        assert 0 < job["timeout-minutes"] <= 20, name
+        assert "permissions" not in job, name
+        assert job["env"]["CI_JOB_NAME"] == name
+        dash = job["steps"][-1]
+        assert dash["name"] == "Upload logs to Dash", name
+        assert dash["if"] == "always()", name
+        assert dash["run"] == f"scripts/ci/upload_dash_log.sh {name}", name
+        for step in job["steps"]:
+            if "uses" in step:
+                assert USES_PATTERN.match(step["uses"]), step["uses"]
+            assert "secrets." not in str(step.get("run", "")), (name, step["name"])
+            all_runs.append(str(step.get("run", "")))
+
+    combined_run = "\n".join(all_runs)
+    assert "sign_with_cosign.py" in combined_run
+    assert "--image-digest" in combined_run
+    assert "--blob" in combined_run
+    assert "SHA256SUMS.txt.sigstore.json" in combined_run
+    assert "--require-key" in combined_run
 
 
 def test_forgejo_omits_unsupported_upload_artifact(

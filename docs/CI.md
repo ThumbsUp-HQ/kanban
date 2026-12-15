@@ -28,7 +28,7 @@ All 11 verification/build jobs start concurrently at `t = 0` (`no needs:` depend
 | `perf-budgets` | `t = 0` | `make testdb-up`; `tests/perf` SLA suite + `scripts/perf_budget_gate.py --evaluate-only`; `make testdb-down` (`if: always()`) |
 | `docker-build` | `t = 0` | Warm `kanban-ci-base`, build `kanban:runtime-slim-${{ github.sha }}` and `kanban:standalone-${{ github.sha }}` |
 | `coverage-gate` | Fan-in 1 | `needs: [py-unit-fast, py-db-tests, py-kanban-api, py-kanban-core, web-unit]`; validates all 4 Python shards + `lcov.info`, runs `coverage combine --keep` + `coverage report --fail-under=95` + `coverage xml -o /ci-cov/${GITHUB_SHA}/coverage.xml`, publishes to SonarQube Cloud via `scripts/ci/run_sonar_scan.py` on `main`/`v*`, and cleans `/ci-cov/${GITHUB_SHA}` (`if: always()`) |
-| `docker-push` | Fan-in 2 | `needs` all 11 verification/build jobs + `coverage-gate`; runs only for `push` to `refs/heads/main`; pushes `<DOCKERHUB_USERNAME>/thumbs-up-kanban:latest` and runs `sync_dockerhub_readme.py` |
+| `docker-push` | Fan-in 2 | `needs` all 11 verification/build jobs + `coverage-gate`; runs only for `push` to `refs/heads/main`; pushes `<DOCKERHUB_USERNAME>/thumbs-up-kanban:latest`, signs the pushed `@sha256:` digest via `scripts/ci/sign_with_cosign.py`, and runs `sync_dockerhub_readme.py` |
 
 ### Shared Docker Volumes (`with_ci_base.sh` and `upload_dash_log.sh`)
 
@@ -39,6 +39,30 @@ All 11 verification/build jobs start concurrently at `t = 0` (`no needs:` depend
 
 - **Configuration (`sonar-project.properties`):** Targets `ThumbsUp-HQ_kanban` under `thumbsup-hq` on `https://sonarcloud.io` with unified Python Cobertura (`coverage.xml`) and frontend LCOV (`kanban/web/coverage/lcov.info`) coverage reports.
 - **Hardened Scanner (`scripts/ci/run_sonar_scan.py`):** Runs a SHA256-pinned `sonarsource/sonar-scanner-cli@sha256:...` container on `push` to `refs/heads/main` or `refs/tags/v*` in `coverage-gate`. Reads `SONAR_TOKEN` strictly via `-e SONAR_TOKEN` environment inheritance (never CLI `argv`), redacts all captured logs, and skips cleanly with exit `0` when `SONAR_TOKEN` is unset.
+
+## Sigstore Cosign Artifact Signing (`cosign.pub`)
+
+Because GitHub Actions is disabled under `KAN-627`, container digests and release manifests are signed on self-hosted Forgejo (`inferrence1`) using an encrypted Cosign keypair (`COSIGN_PRIVATE_KEY` + `COSIGN_PASSWORD` in Forgejo secrets) paired with public transparency log entries in Rekor (`https://rekor.sigstore.dev`) instead of GitHub-hosted Fulcio OIDC:
+
+- **Committed Public Key (`cosign.pub`):** Root ECDSA-P256 public verification key (`-----BEGIN PUBLIC KEY-----`). Private key material is never committed to git.
+- **Digest-Only Signing Helper (`scripts/ci/sign_with_cosign.py`):**
+  - Invokes SHA256-pinned `ghcr.io/sigstore/cosign/cosign:v2.4.1@sha256:b03690aa52bfe94054187142fba24dc54137650682810633901767d8a3e15b31` with a `120s` timeout.
+  - Rejects mutable image tags without `@sha256:<64-hex>` (`ValueError: refusing to sign mutable tag without @sha256 digest`).
+  - Reads `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` strictly from environment variables (never CLI `argv`) and redacts secret material from all stdout/stderr output.
+  - Skips gracefully (`exit 0`) when `COSIGN_PRIVATE_KEY` is unset in `ci.yml`, and fails closed (`exit 2`) when `--require-key` is passed in `.forgejo/workflows/release.yml`.
+- **Release Tag Workflow (`.forgejo/workflows/release.yml`):** Triggered on `v*` tag pushes (`release-verify` -> `release-publish` on `inferrence1`), signing all 4 container target digests (`standalone`, `runtime-slim`, `agent-runner`, `sandbox`) and signing `SHA256SUMS.txt` into `SHA256SUMS.txt.sigstore.json` with `--require-key`.
+- **Secret Scoping:** `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` are restricted strictly to trusted `main`/tag push jobs on `inferrence1` and are never exposed to `ephemeral-pr-sandbox` pull request jobs.
+
+### Verifying Signed Artifacts
+
+```bash
+# Offline public key syntax and curve validation
+uv run python -m scripts.ci.sign_with_cosign --verify-pub-only
+
+# Verify a published container digest and SHA256SUMS.txt release manifest
+cosign verify --key cosign.pub "<namespace>/thumbs-up-kanban@sha256:<64-hex>"
+cosign verify-blob --key cosign.pub --bundle SHA256SUMS.txt.sigstore.json SHA256SUMS.txt
+```
 
 ## Pre-Push Local Gate
 
@@ -85,13 +109,19 @@ A red `main` is an emergency: halt all other work and fix it before anything els
 ## Local validation
 
 ```bash
+<<<<<<< HEAD
 uv run pytest scripts/tests/test_ci_workflow.py scripts/tests/test_sonar_scan.py \
   scripts/tests/test_run_and_log.py scripts/tests/test_upload_dash_log.py \
   kanban/tests/ci/test_github_workflows.py -q
 uv run python -m scripts.ci.run_sonar_scan --validate-config
+=======
+uv run pytest scripts/tests/test_ci_workflow.py scripts/tests/test_cosign_signing.py \
+  scripts/tests/test_run_and_log.py scripts/tests/test_upload_dash_log.py \
+  kanban/tests/ci/test_github_workflows.py -q
+>>>>>>> feat/kan-838
 docker run --rm -v "$PWD:/repo" -w /repo \
   rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 \
-  -config-file .github/actionlint.yaml -no-color .forgejo/workflows/ci.yml
+  -config-file .github/actionlint.yaml -no-color .forgejo/workflows/ci.yml .forgejo/workflows/release.yml
 ```
 
 The runner label `inferrence1` is declared in `.github/actionlint.yaml`.
