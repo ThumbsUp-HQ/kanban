@@ -8,7 +8,7 @@ Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn
 | `security/openvex.json` | `L1-L8` | Primary Source (OpenVEX v0.2.0 Baseline) |
 | `scripts/ci/run_trivy_gate.py` | `L1-L694` | Primary Source (Trivy & OpenVEX Gate Runner) |
 | `.forgejo/workflows/ci.yml` | `L443-L450` | CI Wiring (`docker-build` Trivy Gate Step) |
-| `docs/CI.md` | `L29-L46, L121-L141` | Operator & CI Documentation |
+| `docs/CI.md` | `L29-L46, L121-L132` | Operator & CI Documentation |
 | `scripts/tests/test_trivy_gate.py` | `L1-L614` | Unit, Security & Workflow Wiring Tests |
 
 ---

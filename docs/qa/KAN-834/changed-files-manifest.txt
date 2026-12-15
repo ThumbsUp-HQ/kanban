@@ -2,7 +2,7 @@
 40d4d510431e3920a787899baafb545b04b637e0273757342748975865be143e  kanban/web/vitest.config.ts
 97ea697a73a89bb27159b2b654c610c4dc5cace93610af251dc5702fdeab68c6  scripts/ci/run_sonar_scan.py
 35ce25abdbfe55bc1a7d41d8006bb794575af744649d0928cf63a2d883bb8339  .forgejo/workflows/ci.yml
-f5a763614f59d15452df630d5de2300f82593e726cc04a50f267e10c3c810525  docs/CI.md
+8ca5ed67c40721541a6cf9e2fc26bda3c1b3c19ce0a4228201aeed89162f76ec  docs/CI.md
 dc83bb09d83b80668ce30f3213567c5ad0c49269b45d9b5595891cc0c8a12cda  scripts/tests/test_ci_workflow.py
 c1d7dd771ca7cc036f683793bae6b2af1c3b963e63636f495ac30d62847f9c71  scripts/tests/test_sonar_scan.py
 f1b21fdf652e1b16337e7cc2e410437cff778afda58d2ad9c34ebd6699134a2f  docs/qa/KAN-834/git-diff.patch
@@ -10,4 +10,4 @@ f1b21fdf652e1b16337e7cc2e410437cff778afda58d2ad9c34ebd6699134a2f  docs/qa/KAN-83
 0e663476306e124ee8275dd7ff17332dc4a608aed06bcd8cf3f510a89a91588c  docs/qa/KAN-834/build-check.txt
 1a0d759e7d83ac4199603ba76d970ee4e40282d0feae58615d33bf3767b0ee71  docs/qa/KAN-834/api-specialist-review.md
 e646ff064ed9413a6dc90b4177b89dd1e603c9fcdccd9c6738b5252e85e73069  docs/qa/KAN-834/ui-specialist-review.md
-f48090bfba5003da265bfef8daa38bc11c7f25ae94c5c9b3df4d58e3e0fa39a3  docs/qa/KAN-834/message-to-reality-checker.md
+d7ec1ab70f45c6f39eb720d03bd8e4e2eefe0cb21e7cdad6bc1a3cf00908fb26  docs/qa/KAN-834/message-to-reality-checker.md

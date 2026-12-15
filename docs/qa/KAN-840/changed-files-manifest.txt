@@ -5,6 +5,6 @@ fe9456abc448d215774de24740c3e302d154e9be689277df57cae04e89561e9b  docs/qa/KAN-84
 e7affcfdad3b57ccffa8a1c5a612095f81217a4fb6c103bbaaf3e5c24a587cce  docs/qa/KAN-840/build-check.txt
 4b424218bb6c44f496bde09c44b050f108c020327701a6ba8b042dda2bc8af60  docs/qa/KAN-840/contract-sample.json
 8d51786c516571825931dd82a4f1ccaceb5d276b1c58fc874338b57e1867bc5a  docs/qa/KAN-840/git-diff.patch
-d79ec028197dc0a707c75004e3c8628e1a811780f024194afb95f83a8d1329fa  docs/qa/KAN-840/message-to-reality-checker.md
+8f4b9c08522eca1bf2dd415a2336ee89a0f6736143990636b2157819d9d9c677  docs/qa/KAN-840/message-to-reality-checker.md
 20434c45d54f55bd9aa421e38df688cc2c9205d42e21f68f6bc257925fc5f590  docs/qa/KAN-840/ui-specialist-review.md
 b76d500c54ba1bb238ac5e83239826866029849e7608190dd959a6ab9ecc6a5b  docs/qa/KAN-840/unit-test-results.txt

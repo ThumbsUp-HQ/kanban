@@ -1,5 +1,3 @@
-# Reality-Checker Forensic Verification Packet - KAN-840
-
 ## Turn-1 Primary Source Files
 
 | File | Symbol / Scope | Exact Line Range | Purpose |
@@ -12,7 +10,11 @@
 | `kanban/ops/verify_install.py` | `_resolve_web_dist_dir`, `_verify_single_sri_entry`, `_verify_sri_manifest`, `_check_bundle_sri_stor` | `713-864` | `BUNDLE-SRI-STOR` `sri-manifest.json` SHA-384 verification and `audit_storage_persistence(force=True)` |
 | `kanban/ops/verify_install.py` | `run_install_verification` | `867-940` | Public entry point orchestrating all 5 checks and computing `VerifyInstallReport` |
 | `kanban/cli/ctl.py` | `_handle_verify_install`, `register_verify_install_subparser`, `main` | `43-127` | Registers `kanban-ctl verify-install [--mode auto\|standalone\|slim] [--strict-storage] [--json-out <path\|->]` |
-| `kanban/tests/util/test_verify_install.py` | Positive, negative, boundary, and branch coverage suite | `1-857` | All 4 mandatory ticket test cases plus edge/error/SQL-mock coverage (`96%` coverage) |
+| `kanban/tests/util/test_verify_install.py` | Positive, negative, boundary, and branch coverage suite | `1-934` | All 4 mandatory ticket test cases plus edge/error/SQL-mock coverage (`96%` coverage) |
+
+---
+
+# Reality-Checker Forensic Verification Packet - KAN-840
 
 ## Definition of Done Traceability
 

@@ -5,8 +5,8 @@
 | `scripts/release/__init__.py` | `L1-L71` | 100% (`14` stmts, `4` branches) | Lazy PEP 562 package exports avoiding `runpy` warnings |
 | `scripts/release/compute_release_tags.py` | `L1-L449` | 99% (`216` stmts, `60` branches) | Strict SemVer tag parser, downgrade guard & 4-stage Docker tag planner |
 | `scripts/release/publish_github_release.py` | `L1-L1200` | 97% (`591` stmts, `184` branches) | Deterministic SBOM/OpenAPI/Compose bundler & stdlib GitHub Releases publisher |
-| `.forgejo/workflows/release.yml` | `L1-L389` | `actionlint` + YAML contract tests | Tag-driven (`v*`) Forgejo verification, 4-stage Docker push & Release publisher |
-| `docs/CI.md` | `L80-L111` | `check_docs_taxonomy` + `check_no_dashes` | Documents tag-driven release pipeline and updated `actionlint` command |
+| `.forgejo/workflows/release.yml` | `L1-L424` | `actionlint` + YAML contract tests | Tag-driven (`v*`) Forgejo verification, 4-stage Docker push & Release publisher |
+| `docs/CI.md` | `L121-L154` | `check_docs_taxonomy` + `check_no_dashes` | Documents tag-driven release pipeline and updated `actionlint` command |
 | `scripts/tests/test_release_pipeline.py` | `L1-L970` | 38 test cases passing (`-W error`) | Unit, security, determinism, and Forgejo workflow contract test suite |
 
 # Reality-Checker Verification Handoff - KAN-835
@@ -30,7 +30,7 @@ Under `KAN-627`, `.github/workflows/` remains strictly empty (`kanban/tests/ci/t
 | Deterministic CycloneDX 1.5 SBOM + OpenAPI 3.1 + Compose bundle + `SHA256SUMS.txt` | `scripts/release/publish_github_release.py:L254-L451, L592-L669` | `test_publish_github_release_dry_run_sbom_and_openapi`, `test_compose_bundle_normalization_and_determinism`, `build-check.txt` (`sha256sum -c` OK) |
 | ASCII-hyphen-only release notes (commits, `docker pull`, Alembic head, `sha256sum -c`) | `scripts/release/publish_github_release.py:L453-L590` | `test_release_notes_categorize_commits_and_sanitize_dashes`, `scripts.check_no_dashes --all` (`0` violations) |
 | GitHub Releases API publisher (env token, host allowlist, token scrubbing, fail-closed retry) | `scripts/release/publish_github_release.py:L141-L182, L724-L1030` | `test_rejects_non_github_api_urls` (7 cases), `test_publish_release_scrubs_tokens_on_http_and_url_errors`, `test_publish_release_creates_new_release`, `test_publish_release_idempotency_guards` |
-| Forgejo release workflow (`v*`, SHA pins, `<=20m`, 4 targets + `KB_*` args, Dash log) | `.forgejo/workflows/release.yml:L1-L389` | `test_forgejo_release_workflow_security_and_structure`, `actionlint` exit `0`, `test_github_workflows.py` |
+| Forgejo release workflow (`v*`, SHA pins, `<=20m`, 4 targets + `KB_*` args, Dash log) | `.forgejo/workflows/release.yml:L1-L424` | `test_forgejo_release_workflow_security_and_structure`, `actionlint` exit `0`, `test_github_workflows.py` |
 
 ## 3. Verification Artifacts Summary
 

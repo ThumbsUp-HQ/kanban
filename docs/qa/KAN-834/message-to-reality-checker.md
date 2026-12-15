@@ -8,7 +8,7 @@ Inspect these primary non-`docs/qa/` files directly via `repo_read_file` on Turn
 | `kanban/web/vitest.config.ts` | `L17-L22` | Primary Source (Vitest LCOV reporter) |
 | `scripts/ci/run_sonar_scan.py` | `L1-L471` | Primary Source (Hardened Sonar scanner CLI) |
 | `.forgejo/workflows/ci.yml` | `L160-L170, L462-L521` | Primary Source (Forgejo CI export & Sonar gate) |
-| `docs/CI.md` | `L23-L36, L47-L51, L121-L127` | Documentation |
+| `docs/CI.md` | `L23-L36, L47-L51, L121-L126` | Documentation |
 | `scripts/tests/test_sonar_scan.py` | `L1-L494` | Test |
 | `scripts/tests/test_ci_workflow.py` | `L102-L109, L289-L355, L432-L436, L972-L998` | Test |
 
