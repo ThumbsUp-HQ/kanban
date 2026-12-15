@@ -1,4 +1,4 @@
-name: release-publish
+name: release
 
 on:
   push:
@@ -10,34 +10,41 @@ permissions:
 
 env:
   GITHUB_EVENT_NAME: ${{ github.event_name }}
-  CI_RUNNER_SANDBOX_MODE: trusted-release
+  CI_RUNNER_SANDBOX_MODE: trusted-push
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release-verify:
+  lint-type:
     runs-on: [inferrence1]
     timeout-minutes: 20
     env:
-      CI_JOB_NAME: release-verify
+      CI_JOB_NAME: lint-type
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           fetch-depth: 0
 
-      - name: Verify static checks, Cosign public key, and CI workflow contracts (cached ci-base)
+      - name: Validate SemVer release tag
+        shell: bash
+        env:
+          RELEASE_TAG_REF: ${{ github.ref }}
+        run: |
+          scripts/ci/run_and_log.sh validate-tag -- \
+            python3 -m scripts.release.compute_release_tags --ref "${RELEASE_TAG_REF}" --json
+
+      - name: Lint, docs taxonomy anchor gate, Cosign key verification, and type checks (cached ci-base)
         shell: bash
         run: |
           # shellcheck disable=SC2016
-          scripts/ci/run_and_log.sh release-verify -- \
+          scripts/ci/run_and_log.sh make-check -- \
             scripts/ci/with_ci_base.sh '
               uv sync --locked --no-build-isolation &&
               make check &&
-              uv run --no-sync python -m scripts.ci.sign_with_cosign --verify-pub-only &&
-              uv run --no-sync pytest scripts/tests/test_cosign_signing.py scripts/tests/test_ci_workflow.py kanban/tests/ci/test_github_workflows.py -q
+              uv run --no-sync python -m scripts.ci.sign_with_cosign --verify-pub-only
             '
 
       - name: Upload logs to Dash
@@ -45,41 +52,205 @@ jobs:
         shell: bash
         env:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
-        run: scripts/ci/upload_dash_log.sh release-verify
+        run: scripts/ci/upload_dash_log.sh lint-type
 
-  release-publish:
-    needs: [release-verify]
+  license-gate:
     runs-on: [inferrence1]
     timeout-minutes: 20
     env:
-      CI_JOB_NAME: release-publish
+      CI_JOB_NAME: license-gate
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: License gate (cached ci-base)
+        shell: bash
+        run: |
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh license -- \
+            scripts/ci/with_ci_base.sh '
+              uv sync --locked --no-build-isolation &&
+              pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
+              make license
+            '
+
+      - name: Upload logs to Dash
+        if: always()
+        shell: bash
+        env:
+          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+        run: scripts/ci/upload_dash_log.sh license-gate
+
+  py-unit-fast:
+    runs-on: [inferrence1]
+    timeout-minutes: 20
+    env:
+      CI_JOB_NAME: py-unit-fast
+      KB_TEST_SKIP_PG_CHECK: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Run fast non-DB Python unit tests (cached ci-base)
+        shell: bash
+        run: |
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh py-unit-fast -- \
+            scripts/ci/with_ci_base.sh '
+              uv sync --locked --no-build-isolation &&
+              uv run --no-sync pytest -n 2 --dist=loadscope \
+                scripts/tests \
+                mcp/tests \
+                --ignore=mcp/tests/admin \
+                --ignore=mcp/tests/agent \
+                --ignore=mcp/tests/docs/test_docs_tools.py \
+                --ignore=mcp/tests/test_ephemeral_auth.py \
+                tests/test_workspace_layout.py \
+                tests/unit \
+                tests/integration \
+                tests/deploy \
+                --ignore=tests/deploy/test_standalone_container.py \
+                kanban/tests/ci \
+                kanban/tests/content \
+                kanban/tests/docs \
+                kanban/tests/sandbox \
+                kanban/tests/util -q
+            '
+
+      - name: Upload logs to Dash
+        if: always()
+        shell: bash
+        env:
+          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+        run: scripts/ci/upload_dash_log.sh py-unit-fast
+
+  web-check-build:
+    runs-on: [inferrence1]
+    timeout-minutes: 20
+    env:
+      CI_JOB_NAME: web-check-build
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Run web typecheck, lint, OpenAPI schema check, and Vite/SBOM build (cached ci-base)
+        shell: bash
+        run: |
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh web-check-build -- \
+            scripts/ci/with_ci_base.sh '
+              pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
+              pnpm --dir kanban/web typecheck &&
+              pnpm --dir kanban/web lint &&
+              pnpm --dir kanban/web check:api &&
+              pnpm --dir kanban/web build
+            '
+
+      - name: Upload logs to Dash
+        if: always()
+        shell: bash
+        env:
+          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+        run: scripts/ci/upload_dash_log.sh web-check-build
+
+  web-unit:
+    runs-on: [inferrence1]
+    timeout-minutes: 20
+    env:
+      CI_JOB_NAME: web-unit
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Run web Vitest unit tests with coverage (cached ci-base)
+        shell: bash
+        run: |
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh web-unit -- \
+            scripts/ci/with_ci_base.sh '
+              pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
+              pnpm --dir kanban/web test:unit --coverage --maxWorkers=4
+            '
+
+      - name: Upload logs to Dash
+        if: always()
+        shell: bash
+        env:
+          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+        run: scripts/ci/upload_dash_log.sh web-unit
+
+  release-db-gate:
+    runs-on: [inferrence1]
+    timeout-minutes: 20
+    env:
+      CI_JOB_NAME: release-db-gate
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Start test database
+        shell: bash
+        run: scripts/ci/run_and_log.sh testdb-up -- make testdb-up
+
+      - name: Run DB, API, core, and STRIDE security verification suite (cached ci-base)
+        shell: bash
+        run: |
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh release-db-gate -- \
+            scripts/ci/with_ci_base.sh '
+              uv sync --locked --no-build-isolation &&
+              uv run --no-sync pytest -n 2 --dist=loadscope \
+                database/tests \
+                kanban/tests/api \
+                kanban/tests/mcp \
+                tests/security -q
+            '
+
+      - name: Stop test database
+        if: always()
+        shell: bash
+        run: scripts/ci/run_and_log.sh testdb-down -- make testdb-down || true
+
+      - name: Upload logs to Dash
+        if: always()
+        shell: bash
+        env:
+          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+        run: scripts/ci/upload_dash_log.sh release-db-gate
+
+  docker-release-push:
+    needs: [lint-type, license-gate, py-unit-fast, web-check-build, web-unit, release-db-gate]
+    runs-on: [inferrence1]
+    timeout-minutes: 20
+    env:
+      CI_JOB_NAME: docker-release-push
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           fetch-depth: 0
 
-      - name: Compute SemVer release metadata and Docker Hub tags
-        id: release_meta
+      - name: Plan SemVer multi-target Docker Hub tags
+        id: tag_plan
         shell: bash
         env:
-          DOCKERHUB_NAMESPACE: ${{ secrets.DOCKERHUB_USERNAME }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          RELEASE_TAG_REF: ${{ github.ref }}
         run: |
-          # shellcheck disable=SC2016
-          scripts/ci/run_and_log.sh release-meta -- \
-            bash -euo pipefail -c '
-              {
-                echo "kb_version=${RELEASE_TAG#v}"
-                echo "kb_git_commit=${GITHUB_SHA}"
-                echo "kb_git_commit_count=$(git rev-list --count HEAD)"
-                echo "kb_build_timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-              } >> "${GITHUB_OUTPUT}"
-              scripts/ci/with_ci_base.sh "
-                uv sync --locked --no-build-isolation &&
-                uv run --no-sync python -m scripts.release.compute_release_tags --tag \"${RELEASE_TAG}\" --namespace \"${DOCKERHUB_NAMESPACE}\" --format github-output
-              " >> "${GITHUB_OUTPUT}"
-            '
+          scripts/ci/run_and_log.sh compute-tags -- \
+            python3 -m scripts.release.compute_release_tags \
+              --ref "${RELEASE_TAG_REF}" \
+              --namespace "${DOCKERHUB_USERNAME:-adamoutler}" \
+              --github-output "${GITHUB_OUTPUT}"
+
+      - name: Compute immutable build provenance metadata
+        id: build_meta
+        shell: bash
+        run: |
+          {
+            echo "git_commit_count=$(git rev-list --count HEAD)"
+            echo "build_timestamp=$(git show -s --format=%cI HEAD)"
+          } >> "${GITHUB_OUTPUT}"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
@@ -91,60 +262,60 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build and push standalone image
-        id: build_standalone
+        id: push_standalone
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           target: standalone
           push: true
-          tags: ${{ steps.release_meta.outputs.standalone_tags }}
+          tags: ${{ steps.tag_plan.outputs.standalone_tags }}
           build-args: |
-            KB_VERSION=${{ steps.release_meta.outputs.kb_version }}
-            KB_GIT_COMMIT=${{ steps.release_meta.outputs.kb_git_commit }}
-            KB_GIT_COMMIT_COUNT=${{ steps.release_meta.outputs.kb_git_commit_count }}
-            KB_BUILD_TIMESTAMP=${{ steps.release_meta.outputs.kb_build_timestamp }}
+            KB_VERSION=${{ steps.tag_plan.outputs.version }}
+            KB_GIT_COMMIT=${{ github.sha }}
+            KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
+            KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
 
       - name: Build and push runtime-slim image
-        id: build_runtime_slim
+        id: push_runtime_slim
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           target: runtime-slim
           push: true
-          tags: ${{ steps.release_meta.outputs.runtime_slim_tags }}
+          tags: ${{ steps.tag_plan.outputs.runtime_slim_tags }}
           build-args: |
-            KB_VERSION=${{ steps.release_meta.outputs.kb_version }}
-            KB_GIT_COMMIT=${{ steps.release_meta.outputs.kb_git_commit }}
-            KB_GIT_COMMIT_COUNT=${{ steps.release_meta.outputs.kb_git_commit_count }}
-            KB_BUILD_TIMESTAMP=${{ steps.release_meta.outputs.kb_build_timestamp }}
+            KB_VERSION=${{ steps.tag_plan.outputs.version }}
+            KB_GIT_COMMIT=${{ github.sha }}
+            KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
+            KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
 
       - name: Build and push agent-runner image
-        id: build_agent_runner
+        id: push_agent_runner
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           target: agent-runner
           push: true
-          tags: ${{ steps.release_meta.outputs.agent_runner_tags }}
+          tags: ${{ steps.tag_plan.outputs.agent_runner_tags }}
           build-args: |
-            KB_VERSION=${{ steps.release_meta.outputs.kb_version }}
-            KB_GIT_COMMIT=${{ steps.release_meta.outputs.kb_git_commit }}
-            KB_GIT_COMMIT_COUNT=${{ steps.release_meta.outputs.kb_git_commit_count }}
-            KB_BUILD_TIMESTAMP=${{ steps.release_meta.outputs.kb_build_timestamp }}
+            KB_VERSION=${{ steps.tag_plan.outputs.version }}
+            KB_GIT_COMMIT=${{ github.sha }}
+            KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
+            KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
 
       - name: Build and push sandbox image
-        id: build_sandbox
+        id: push_sandbox
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           target: sandbox
           push: true
-          tags: ${{ steps.release_meta.outputs.sandbox_tags }}
+          tags: ${{ steps.tag_plan.outputs.sandbox_tags }}
           build-args: |
-            KB_VERSION=${{ steps.release_meta.outputs.kb_version }}
-            KB_GIT_COMMIT=${{ steps.release_meta.outputs.kb_git_commit }}
-            KB_GIT_COMMIT_COUNT=${{ steps.release_meta.outputs.kb_git_commit_count }}
-            KB_BUILD_TIMESTAMP=${{ steps.release_meta.outputs.kb_build_timestamp }}
+            KB_VERSION=${{ steps.tag_plan.outputs.version }}
+            KB_GIT_COMMIT=${{ github.sha }}
+            KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
+            KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
 
       - name: Sign release container digests with Cosign
         shell: bash
@@ -152,54 +323,102 @@ jobs:
           COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
           DOCKERHUB_NAMESPACE: ${{ secrets.DOCKERHUB_USERNAME }}
-          DIGEST_STANDALONE: ${{ steps.build_standalone.outputs.digest }}
-          DIGEST_RUNTIME_SLIM: ${{ steps.build_runtime_slim.outputs.digest }}
-          DIGEST_AGENT_RUNNER: ${{ steps.build_agent_runner.outputs.digest }}
-          DIGEST_SANDBOX: ${{ steps.build_sandbox.outputs.digest }}
+          DIGEST_STANDALONE: ${{ steps.push_standalone.outputs.digest }}
+          DIGEST_RUNTIME_SLIM: ${{ steps.push_runtime_slim.outputs.digest }}
+          DIGEST_AGENT_RUNNER: ${{ steps.push_agent_runner.outputs.digest }}
+          DIGEST_SANDBOX: ${{ steps.push_sandbox.outputs.digest }}
         run: |
           # shellcheck disable=SC2016
           scripts/ci/run_and_log.sh cosign-sign-images -- bash -euo pipefail -c '
+            NS="${DOCKERHUB_NAMESPACE:-adamoutler}"
             for digest in "${DIGEST_STANDALONE}" "${DIGEST_RUNTIME_SLIM}" "${DIGEST_AGENT_RUNNER}" "${DIGEST_SANDBOX}"; do
-              python3 scripts/ci/sign_with_cosign.py --require-key --image-digest "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${digest}"
+              python3 scripts/ci/sign_with_cosign.py --require-key --image-digest "${NS}/thumbs-up-kanban@${digest}"
             done
           '
 
-      - name: Stage release artifacts and sign SHA256SUMS.txt with Cosign
+      - name: Sync Docker Hub README
+        if: steps.tag_plan.outputs.updates_latest == 'true'
         shell: bash
         env:
-          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
-          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          # shellcheck disable=SC2016
-          scripts/ci/run_and_log.sh cosign-sign-release-sums -- bash -euo pipefail -c '
-            rm -rf .release-assets &&
-            scripts/ci/with_ci_base.sh "
-              uv sync --locked --no-build-isolation &&
-              uv run --no-sync python -m scripts.release.publish_github_release --tag \"${RELEASE_TAG}\" --dry-run --output-dir .release-assets
-            " &&
-            python3 scripts/ci/sign_with_cosign.py --require-key --blob .release-assets/SHA256SUMS.txt --bundle-out .release-assets/SHA256SUMS.txt.sigstore.json
-          '
-
-      - name: Publish GitHub Release with signed SHA256SUMS.txt.sigstore.json bundle
-        shell: bash
-        env:
-          GITHUB_RELEASE_TOKEN: ${{ secrets.GITHUB_RELEASE_TOKEN }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          scripts/ci/run_and_log.sh github-release-publish -- \
-            uv run python -m scripts.release.publish_github_release \
-              --tag "${RELEASE_TAG}" \
-              --extra-asset .release-assets/SHA256SUMS.txt.sigstore.json
-
-      - name: Cleanup staged release artifacts
-        if: always()
-        shell: bash
-        run: rm -rf .release-assets
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py --allow-insufficient-scope
 
       - name: Upload logs to Dash
         if: always()
         shell: bash
         env:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
-        run: scripts/ci/upload_dash_log.sh release-publish
+        run: scripts/ci/upload_dash_log.sh docker-release-push
+
+  publish-github-release:
+    needs: [docker-release-push]
+    runs-on: [inferrence1]
+    timeout-minutes: 20
+    env:
+      CI_JOB_NAME: publish-github-release
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+
+      - name: Stage validated release tag plan
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          RELEASE_TAG_REF: ${{ github.ref }}
+        run: |
+          scripts/ci/run_and_log.sh stage-tag-plan -- \
+            python3 -m scripts.release.compute_release_tags \
+              --ref "${RELEASE_TAG_REF}" \
+              --namespace "${DOCKERHUB_USERNAME:-adamoutler}" \
+              --json-out .release-plan.json
+
+      - name: Build deterministic SBOM, OpenAPI, Compose bundle, and SHA256SUMS.txt
+        shell: bash
+        run: |
+          # shellcheck disable=SC2016
+          scripts/ci/run_and_log.sh stage-release-assets -- \
+            scripts/ci/with_ci_base.sh '
+              uv sync --locked --no-build-isolation &&
+              TAG=$(/opt/ci-venv/bin/python -c "import json; print(json.load(open(\".release-plan.json\"))[\"tag\"])") &&
+              NS=$(/opt/ci-venv/bin/python -c "import json; print(json.load(open(\".release-plan.json\"))[\"namespace\"])") &&
+              uv run --no-sync python -m scripts.release.publish_github_release \
+                --tag "${TAG}" \
+                --namespace "${NS}" \
+                --dry-run \
+                --output-dir .release-artifacts
+            '
+
+      - name: Sign SHA256SUMS.txt with Cosign
+        shell: bash
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          scripts/ci/run_and_log.sh cosign-sign-release-sums -- \
+            python3 scripts/ci/sign_with_cosign.py \
+              --require-key \
+              --blob .release-artifacts/SHA256SUMS.txt \
+              --bundle-out .release-artifacts/SHA256SUMS.txt.sigstore.json
+
+      - name: Publish immutable GitHub Release
+        shell: bash
+        env:
+          GITHUB_RELEASE_TOKEN: ${{ secrets.GITHUB_RELEASE_TOKEN }}
+          RELEASE_TAG_REF: ${{ github.ref }}
+        run: |
+          scripts/ci/run_and_log.sh publish-release -- \
+            python3 -m scripts.release.publish_github_release \
+              --tag "${RELEASE_TAG_REF}" \
+              --from-dir .release-artifacts \
+              --target-commitish "${GITHUB_SHA}" \
+              --allow-idempotent-retry
+
+      - name: Upload logs to Dash
+        if: always()
+        shell: bash
+        env:
+          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+        run: scripts/ci/upload_dash_log.sh publish-github-release

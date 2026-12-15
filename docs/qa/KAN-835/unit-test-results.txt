@@ -1,0 +1,88 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
+rootdir: /home/adamoutler/.gemini/antigravity-cli/brain/afc42520-8eed-4e3e-8e20-247f8e0890d9/scratch/worktrees/KAN-835
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 67 items
+
+scripts/tests/test_release_pipeline.py::test_compute_release_tags_matrices_and_downgrade_protection PASSED [  1%]
+scripts/tests/test_release_pipeline.py::test_semver_ordering_and_cli_outputs PASSED [  2%]
+scripts/tests/test_release_pipeline.py::test_publish_github_release_dry_run_sbom_and_openapi PASSED [  4%]
+scripts/tests/test_release_pipeline.py::test_compose_bundle_normalization_and_determinism PASSED [  5%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[] PASSED [  7%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[v1.2] PASSED [  8%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[1.2.3] PASSED [ 10%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[v1.2.3;rm] PASSED [ 11%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[../v1.0.0] PASSED [ 13%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[v01.2.0] PASSED [ 14%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[v1.2.0-rc.0] PASSED [ 16%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[v1.2.0\n] PASSED [ 17%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[v1.2.0-alpha.1] PASSED [ 19%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[v1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.0] PASSED [ 20%]
+scripts/tests/test_release_pipeline.py::test_rejects_invalid_dockerhub_namespace[] PASSED [ 22%]
+scripts/tests/test_release_pipeline.py::test_rejects_invalid_dockerhub_namespace[../evil] PASSED [ 23%]
+scripts/tests/test_release_pipeline.py::test_rejects_invalid_dockerhub_namespace[UPPER] PASSED [ 25%]
+scripts/tests/test_release_pipeline.py::test_rejects_invalid_dockerhub_namespace[ns;id] PASSED [ 26%]
+scripts/tests/test_release_pipeline.py::test_rejects_invalid_dockerhub_namespace[ns with space] PASSED [ 28%]
+scripts/tests/test_release_pipeline.py::test_rejects_non_github_api_urls[] PASSED [ 29%]
+scripts/tests/test_release_pipeline.py::test_rejects_non_github_api_urls[http://api.github.com/repos/ThumbsUp-HQ/kanban/releases] PASSED [ 31%]
+scripts/tests/test_release_pipeline.py::test_rejects_non_github_api_urls[https://evil.example.com/repos/ThumbsUp-HQ/kanban/releases] PASSED [ 32%]
+scripts/tests/test_release_pipeline.py::test_rejects_non_github_api_urls[https://api.github.com.evil.example/repos/ThumbsUp-HQ/kanban/releases] PASSED [ 34%]
+scripts/tests/test_release_pipeline.py::test_rejects_non_github_api_urls[https://user:pass@api.github.com/repos/ThumbsUp-HQ/kanban/releases] PASSED [ 35%]
+scripts/tests/test_release_pipeline.py::test_rejects_non_github_api_urls[https://api.github.com:8443/repos/ThumbsUp-HQ/kanban/releases] PASSED [ 37%]
+scripts/tests/test_release_pipeline.py::test_rejects_non_github_api_urls[https://api.github.com/repos/foo\nbar] PASSED [ 38%]
+scripts/tests/test_release_pipeline.py::test_compose_bundle_rejects_symlinks_and_secrets PASSED [ 40%]
+scripts/tests/test_release_pipeline.py::test_publish_release_scrubs_tokens_on_http_and_url_errors PASSED [ 41%]
+scripts/tests/test_release_pipeline.py::test_publish_release_creates_new_release PASSED [ 43%]
+scripts/tests/test_release_pipeline.py::test_publish_release_idempotency_guards PASSED [ 44%]
+scripts/tests/test_release_pipeline.py::test_forgejo_release_workflow_security_and_structure PASSED [ 46%]
+scripts/tests/test_release_pipeline.py::test_release_notes_categorize_commits_and_sanitize_dashes PASSED [ 47%]
+scripts/tests/test_release_pipeline.py::test_compute_release_tags_edge_and_error_paths PASSED [ 49%]
+scripts/tests/test_release_pipeline.py::test_compose_bundle_and_alembic_validation_errors PASSED [ 50%]
+scripts/tests/test_release_pipeline.py::test_staged_artifacts_and_token_validation PASSED [ 52%]
+scripts/tests/test_release_pipeline.py::test_draft_release_reconciliation_and_missing_upload_url PASSED [ 53%]
+scripts/tests/test_release_pipeline.py::test_git_error_fallbacks_and_temp_dry_run_cli PASSED [ 55%]
+scripts/tests/test_release_pipeline.py::test_release_package_lazy_exports_and_runpy_clean PASSED [ 56%]
+scripts/tests/test_ci_workflow.py::test_forgejo_jobs_t0_fanout_and_unique_job_names PASSED [ 58%]
+scripts/tests/test_ci_workflow.py::test_forgejo_enforces_minimal_read_permissions PASSED [ 59%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_job_has_bounded_timeout PASSED [ 61%]
+scripts/tests/test_ci_workflow.py::test_forgejo_concurrency_cancels_superseded_runs PASSED [ 62%]
+scripts/tests/test_ci_workflow.py::test_forgejo_triggers_exclude_pull_request_target PASSED [ 64%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_uses_is_pinned_to_a_full_commit_sha PASSED [ 65%]
+scripts/tests/test_ci_workflow.py::test_forgejo_secrets_are_scoped_to_their_jobs PASSED [ 67%]
+scripts/tests/test_ci_workflow.py::test_forgejo_coverage_gate_and_docker_push_fanin PASSED [ 68%]
+scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_upload_artifact PASSED [ 70%]
+scripts/tests/test_ci_workflow.py::test_forgejo_dash_upload_runs_always_as_last_step PASSED [ 71%]
+scripts/tests/test_ci_workflow.py::test_forgejo_shard_worker_bounds_and_db_isolation PASSED [ 73%]
+scripts/tests/test_ci_workflow.py::test_all_repo_test_files_mapped_to_ci_shards PASSED [ 74%]
+scripts/tests/test_ci_workflow.py::test_negative_orphan_test_file_detected PASSED [ 76%]
+scripts/tests/test_ci_workflow.py::test_github_workflows_absent_and_local_tooling_gitignored PASSED [ 77%]
+scripts/tests/test_ci_workflow.py::test_ci_scripts_declare_shared_lock_and_cov_volumes PASSED [ 79%]
+scripts/tests/test_ci_workflow.py::test_upload_dash_log_flock_serializes_concurrent_uploads PASSED [ 80%]
+scripts/tests/test_ci_workflow.py::test_with_ci_base_flock_serializes_cold_image_build PASSED [ 82%]
+scripts/tests/test_ci_workflow.py::test_combine_and_check_coverage_fail_closed_cases PASSED [ 83%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_prewarms_once_and_fails_closed PASSED [ 85%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_cli_branches_and_hook_install PASSED [ 86%]
+scripts/tests/test_ci_workflow.py::test_pg_harness_identifier_validation_and_prewarm_guards PASSED [ 88%]
+scripts/tests/test_ci_workflow.py::test_ci_doc_has_required_sections PASSED [ 89%]
+kanban/tests/ci/test_github_workflows.py::test_zero_github_actions_workflows_present PASSED [ 91%]
+kanban/tests/ci/test_github_workflows.py::test_negative_github_workflow_detected_by_guard PASSED [ 92%]
+kanban/tests/ci/test_github_workflows.py::test_actionlint_config_declares_forgejo_runner PASSED [ 94%]
+kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides0-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 95%]
+kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides1-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 97%]
+kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env_overrides2-Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload] PASSED [ 98%]
+kanban/tests/ci/test_github_workflows.py::test_zero_private_network_leaks PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                        Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------------
+scripts/release/__init__.py                    14      0      4      0   100%
+scripts/release/compute_release_tags.py       216      1     60      3    99%   297->299, 442->445, 449
+scripts/release/publish_github_release.py     591      7    184     18    97%   281->283, 284->288, 286->285, 289->293, 319-320, 327, 376->373, 401->404, 415->409, 460, 491->486, 505->509, 844->853, 847-848, 894->911, 897->896, 922->924, 1200
+---------------------------------------------------------------------------------------
+TOTAL                                         821      8    248     21    97%
+============================= 67 passed in 24.54s ==============================
+EXIT_CODE=0
