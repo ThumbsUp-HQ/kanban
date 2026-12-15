@@ -336,7 +336,7 @@ def test_invalid_sonar_properties_validation_errors(
     with pytest.raises(run_sonar_scan.SonarConfigError, match=r"sonar\.javascript\.lcov"):
         run_sonar_scan.validate_sonar_config(tmp_path, config_path=wrong_js)
 
-    src_key = "sonar.sources=database,kanban,mcp,agent,scripts,kanban/web/src"
+    src_key = "sonar.sources=database,kanban,mcp,agent,scripts"
     escape_cfg = tmp_path / "escape.properties"
     escape_cfg.write_text(
         props_text.replace(src_key, "sonar.sources=../outside"),
