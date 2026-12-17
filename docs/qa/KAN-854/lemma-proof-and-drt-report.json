@@ -1,0 +1,1211 @@
+{
+  "ticket": "KAN-854",
+  "requirement_id": "KB-LEMMA-SEC-01",
+  "proof_report": {
+    "schema_version": "kb-lemma-report/v1",
+    "catalog_merkle_root": "fd743bd457970e9974aa1eabdef9c6dba4fffe077ccf660bbc8e3123f4b497ca",
+    "reflected_constants_sha256": "655c9b946e3f6df5ee4a63cba755796fc31d0067725e62db4e6f345a1e7f8c89",
+    "all_proven": true,
+    "total_duration_ms": 65.536,
+    "summary_counts": {
+      "PROVEN": 32,
+      "COUNTEREXAMPLE": 0,
+      "STALE_DEPENDENCY": 0,
+      "VACUOUS_ASSUMPTIONS": 0,
+      "COMPLEXITY_BUDGET_EXCEEDED": 0,
+      "total": 32
+    },
+    "lemmas": [
+      {
+        "lemma_id": "SRC_E1_EDGE_HEADER_ORIGIN",
+        "tier": "sources",
+        "domain": "auth_aal2",
+        "spec_sha256": "e5292409e7aefab51af15806dec77ea38866456508f248fa5a215787d795e836",
+        "merkle_sha256": "a58becc97122e30856737b069a6dfe0b164eec423171e3c38d1c80816b9772b6",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "edge_forwarded": false,
+          "internal_hdrs_stripped": false,
+          "is_internal_path": false,
+          "mtls_verified": false,
+          "port_443": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            12,
+            13
+          ],
+          "max_bdd_nodes": 13,
+          "mean_bdd_nodes": 12.5,
+          "node_count_cv": 0.04,
+          "solve_time_ms": 0.2406,
+          "stable": true
+        },
+        "canaries_killed": 0,
+        "canaries_total": 0,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "SRC_E2_CRYPTO_PRINCIPAL_ORIGIN",
+        "tier": "sources",
+        "domain": "auth_aal2",
+        "spec_sha256": "31f8c1d0a76498b72b73b29ef82aa1b7e4bf1c1762787fbdc7f5babe42b7f275",
+        "merkle_sha256": "bf0fb204e601a3bba18999d0a23aa2a5031960502ee67e5988ed60100358b57f",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "aal_level": 0,
+          "cred_verified": false,
+          "is_mfa_route": false,
+          "mfa_pending": false,
+          "principal_accepted": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            16,
+            16
+          ],
+          "max_bdd_nodes": 16,
+          "mean_bdd_nodes": 16.0,
+          "node_count_cv": 0.0,
+          "solve_time_ms": 0.3349,
+          "stable": true
+        },
+        "canaries_killed": 0,
+        "canaries_total": 0,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "LEM_ADMIN_ROUTE_AAL2_TOTALITY",
+        "tier": "reuse",
+        "domain": "auth_aal2",
+        "spec_sha256": "d3bb3fa7b01ddb185bdb28a5b8ab92bdf6cb72a5557110782321bca124281fb2",
+        "merkle_sha256": "b6ac545f618eaac665807a88cc89aad9490763714cde851eca5761c60573715d",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "aal2_age_15s": 0,
+          "aal_is_2": false,
+          "admin_allowed": false,
+          "has_aal2_dep": false,
+          "has_aal2_prov": false,
+          "is_admin_role": false,
+          "is_admin_route": false,
+          "is_mcp_cred": false,
+          "surface": "admin"
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            46,
+            47
+          ],
+          "max_bdd_nodes": 47,
+          "mean_bdd_nodes": 46.5,
+          "node_count_cv": 0.0108,
+          "solve_time_ms": 1.0827,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "INV_AAL2_FRESHNESS_AND_LOCKOUT_SAFETY",
+        "tier": "invariant",
+        "domain": "auth_aal2",
+        "spec_sha256": "fb31b0eab961d63be550078a9a7fa6e5c6c87df337c32d2c24d128aa418822e0",
+        "merkle_sha256": "c5ee52c7cf1b1ac115fa48f5c414b86c05c2788fb50a853e90f326bf543f8f2b",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "aal2_active": true,
+          "abs_15m": 0,
+          "card_disable_committed": false,
+          "cards_after": 0,
+          "cards_before": 8,
+          "idle_15s": 0
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 8,
+          "seed_node_counts": [
+            61,
+            61,
+            49,
+            49,
+            49,
+            61,
+            61,
+            49
+          ],
+          "max_bdd_nodes": 61,
+          "mean_bdd_nodes": 55.0,
+          "node_count_cv": 0.1091,
+          "solve_time_ms": 3.3168,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE",
+        "tier": "reuse",
+        "domain": "obo_rbac",
+        "spec_sha256": "90e73f96ca1e596b86d586b9f3d0336b0821684295f6b4eeb167981c5527b8f8",
+        "merkle_sha256": "b5f43585812b317cee422190622a857b49554ca8bd8df76bc134b07fc6a94e87",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "direct_allow": 0,
+          "direct_deny": 0,
+          "effective_mask": 0,
+          "group_allow": 0,
+          "group_deny": 0
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            143,
+            133
+          ],
+          "max_bdd_nodes": 143,
+          "mean_bdd_nodes": 138.0,
+          "node_count_cv": 0.0362,
+          "solve_time_ms": 2.9047,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "SRC_E7_UNTAMPERED_BYTES_AND_UNICODE_ORIGIN",
+        "tier": "sources",
+        "domain": "hostile_content_secrets",
+        "spec_sha256": "f37f6e4bc3ba63c08e9795ee6ccee93a6dc5b7e79c920e4a6a26debd1aa64846",
+        "merkle_sha256": "cf277def9dce0a04a51548346bdf8241b714d6030b0dbf122d53713d12160304",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "has_lone_surrogate": false,
+          "ingest_admitted": false,
+          "within_byte_cap": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            7,
+            7
+          ],
+          "max_bdd_nodes": 7,
+          "mean_bdd_nodes": 7.0,
+          "node_count_cv": 0.0,
+          "solve_time_ms": 0.1229,
+          "stable": true
+        },
+        "canaries_killed": 0,
+        "canaries_total": 0,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "LEM_SECRET_PUSH_AND_EGRESS_SCRUB_TOTALITY",
+        "tier": "reuse",
+        "domain": "hostile_content_secrets",
+        "spec_sha256": "e2f78c5c2cd3e897bb73f9a7b2205ae888a1f8c143a13023c66c4d795964a79e",
+        "merkle_sha256": "41eaf4f942ad998d5ad2802a4590db45b72f9dfc7afc52e868ebbed7125e6fba",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "egress_leaked": 0,
+          "egress_sent": false,
+          "extra_secrets_bound": false,
+          "push_gate_on": false,
+          "scrubber_applied": false,
+          "secret_bits": 0,
+          "write_persisted": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            68,
+            66
+          ],
+          "max_bdd_nodes": 68,
+          "mean_bdd_nodes": 67.0,
+          "node_count_cv": 0.0149,
+          "solve_time_ms": 0.9116,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION",
+        "tier": "invariant",
+        "domain": "object_graph_ledger",
+        "spec_sha256": "546c0aff793e35c646bd982263e49c245cc9029f27b1ac938731f8aacd2c0332",
+        "merkle_sha256": "1fcb37dd5c83e52df8a68a7c62e854b458232087b63c5eeae82388f73161bac8",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "dek_shredded": false,
+          "ledger_step_valid": false,
+          "link_audited": false,
+          "link_severed": false,
+          "link_silently_dropped": false,
+          "next_seq": 0,
+          "outer_chain_intact": false,
+          "payload_kib": 0,
+          "prev_seq": 0
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 8,
+          "seed_node_counts": [
+            56,
+            50,
+            54,
+            52,
+            54,
+            50,
+            52,
+            56
+          ],
+          "max_bdd_nodes": 56,
+          "mean_bdd_nodes": 53.0,
+          "node_count_cv": 0.0422,
+          "solve_time_ms": 3.3241,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "SRC_E6_SANDBOX_NAMESPACE_AND_DEPTH_ORIGIN",
+        "tier": "sources",
+        "domain": "agent_mcp_attenuation",
+        "spec_sha256": "095059c51a627f672bbe9c46f8e38f743104c9c5002ea87f931caa048415bcd0",
+        "merkle_sha256": "723ea18b68c560342d73c3cf0b4d1d490dcc70829cb4092e34c4ab2b8d959005",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "netns_isolated": false,
+          "proxy_forwarded": false,
+          "proxy_method_get": false,
+          "proxy_reqs": 0,
+          "proxy_stamped_depth": 0,
+          "token_inside_sandbox": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            22,
+            22
+          ],
+          "max_bdd_nodes": 22,
+          "mean_bdd_nodes": 22.0,
+          "node_count_cv": 0.0,
+          "solve_time_ms": 0.3752,
+          "stable": true
+        },
+        "canaries_killed": 0,
+        "canaries_total": 0,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT",
+        "tier": "reuse",
+        "domain": "agent_mcp_attenuation",
+        "spec_sha256": "b6437b8e863fc73385806205b160ee7afdcdaece67952980ff265be986866cea",
+        "merkle_sha256": "4de90f371f3cdec978ab5092657eb92329bd7fdad569a3de44333278bc428963",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "blocked_409": false,
+          "dup_hdr": false,
+          "inbound_depth": 0,
+          "nondigit_hdr": false,
+          "targets_script_or_mcp": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            18,
+            20
+          ],
+          "max_bdd_nodes": 20,
+          "mean_bdd_nodes": 19.0,
+          "node_count_cv": 0.0526,
+          "solve_time_ms": 0.4399,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "SRC_E5_MCP_SURFACE_AND_SESSION_ORIGIN",
+        "tier": "sources",
+        "domain": "agent_mcp_attenuation",
+        "spec_sha256": "8da1eaf32d42e0fe3e041b7e8a2c523a3ae34ec12f12dfde22f2c15ac55e78fe",
+        "merkle_sha256": "0d9280019fcfd448c6c1ac6396d70953482f12a566e3fe9b6047c3da1e0ea30f",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "body_within_1mib": false,
+          "is_jsonrpc_batch": false,
+          "mcp_frame_accepted": false,
+          "session_fp_matches": false,
+          "surface": "admin"
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            14,
+            14
+          ],
+          "max_bdd_nodes": 14,
+          "mean_bdd_nodes": 14.0,
+          "node_count_cv": 0.0,
+          "solve_time_ms": 0.248,
+          "stable": true
+        },
+        "canaries_killed": 0,
+        "canaries_total": 0,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "LEM_MCP_CONNECTION_SCOPE_NARROWING",
+        "tier": "reuse",
+        "domain": "agent_mcp_attenuation",
+        "spec_sha256": "fa83a934ee5c369dcc6778e13ee5c8fcfcc8610bcff61c52f594bbb3eaf5dded",
+        "merkle_sha256": "3bb58604e42f79f1a401e0b10c281f50f340b6ec1ae54e54a3f04ce4ae576aef",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "conn_accepted": true,
+          "eff_projects": [],
+          "key_projects": [],
+          "key_ws": "e0",
+          "key_ws_pinned": false,
+          "multi_proj_global_req": false,
+          "req_projects": [],
+          "req_ws": "e0"
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            67,
+            62
+          ],
+          "max_bdd_nodes": 67,
+          "mean_bdd_nodes": 64.5,
+          "node_count_cv": 0.0388,
+          "solve_time_ms": 1.0202,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+        "tier": "reuse",
+        "domain": "obo_rbac",
+        "spec_sha256": "e2708e694298b5580bfc443d8a118ee58a01bce7535917008242daeba40486dc",
+        "merkle_sha256": "1ccf7ed72f6d0a9b499b9487ae9735e9ef03eaad4b6891709efd9b3b5364cae5",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "agent_active": false,
+          "agent_mask": 0,
+          "boundary_mask": 0,
+          "human_active": false,
+          "human_mask": 0,
+          "is_obo": false,
+          "obo_effective": 0,
+          "project_allowed": false,
+          "token_mask": 0
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            471,
+            382
+          ],
+          "max_bdd_nodes": 471,
+          "mean_bdd_nodes": 426.5,
+          "node_count_cv": 0.1043,
+          "solve_time_ms": 5.2187,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
+        "tier": "invariant",
+        "domain": "agent_mcp_attenuation",
+        "spec_sha256": "911abeaf31d8c272f0bc873be222aad65fa32337a696daf0aea7c8078bb1e692",
+        "merkle_sha256": "67d90f16f759b02ea4350ca3a31dddb8f139f1988bc9f28024f18ef7a5118fba",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "chain_valid": true,
+          "leaf_calls": 0,
+          "leaf_caps": 0,
+          "leaf_depth": 0,
+          "leaf_exp": 0,
+          "leaf_proj": [],
+          "leaf_ws": [],
+          "mid_caps": 0,
+          "mid_exp": 0,
+          "mid_proj": [],
+          "mid_ws": [],
+          "root_caps": 0,
+          "root_exp": 0,
+          "root_proj": [],
+          "root_ws": []
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 8,
+          "seed_node_counts": [
+            222,
+            214,
+            231,
+            206,
+            247,
+            210,
+            198,
+            186
+          ],
+          "max_bdd_nodes": 247,
+          "mean_bdd_nodes": 214.25,
+          "node_count_cv": 0.0835,
+          "solve_time_ms": 18.8247,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "SRC_E3_INTERNAL_HMAC_ORIGIN",
+        "tier": "sources",
+        "domain": "auth_aal2",
+        "spec_sha256": "d9a1b2b4d10142757f8d1c502436a9600cae2687220580cf2ec0fab3eb412752",
+        "merkle_sha256": "229a2843befaec2823905ebd140ffa652930a00fa2513c281928a0c47ef6cd1f",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "hmac_ok": false,
+          "internal_accepted": false,
+          "skew_sec": 0
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            24,
+            24
+          ],
+          "max_bdd_nodes": 24,
+          "mean_bdd_nodes": 24.0,
+          "node_count_cv": 0.0,
+          "solve_time_ms": 0.3951,
+          "stable": true
+        },
+        "canaries_killed": 0,
+        "canaries_total": 0,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS",
+        "tier": "invariant",
+        "domain": "agent_mcp_attenuation",
+        "spec_sha256": "37f92c3f97c579d93c0abb098ee6d03627da6b94c5a71fb633e3fbccc2dd0479",
+        "merkle_sha256": "ac884c0b60dd36c6f7609a8126e3e44d346564bbfe0db970f23a8daecde0e2ad",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "agent_active": false,
+          "exec_terminal": false,
+          "leaf_eff_caps": 0,
+          "leaf_permitted": false,
+          "parent_key_revoked": false,
+          "root_active": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 8,
+          "seed_node_counts": [
+            15,
+            15,
+            15,
+            15,
+            15,
+            15,
+            15,
+            15
+          ],
+          "max_bdd_nodes": 15,
+          "mean_bdd_nodes": 15.0,
+          "node_count_cv": 0.0,
+          "solve_time_ms": 1.5808,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "SRC_E8_OPERATOR_CLI_AND_HKDF_DOMAIN_ORIGIN",
+        "tier": "sources",
+        "domain": "auth_aal2",
+        "spec_sha256": "bf879fe7d523926808b14ba494209db8b2a0543eacc78c5de4080506574c7916",
+        "merkle_sha256": "015e2dcd67df6b9c59c340f7a960d8876c590fc0f42d1f0bec8a4cfff932841f",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "cli_boot_ok": false,
+          "keyring_0600_nonsymlink": false,
+          "p_kek": "e0",
+          "p_pepper": "e0",
+          "p_session": "e0",
+          "secret_in_argv": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            27,
+            27
+          ],
+          "max_bdd_nodes": 27,
+          "mean_bdd_nodes": 27.0,
+          "node_count_cv": 0.0,
+          "solve_time_ms": 0.4092,
+          "stable": true
+        },
+        "canaries_killed": 0,
+        "canaries_total": 0,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL",
+        "tier": "reuse",
+        "domain": "auth_aal2",
+        "spec_sha256": "2f6c1cc66c0c906be34cebcc2dabf489d21ac47a9fec780a2870f74aca147756",
+        "merkle_sha256": "80c88d0ba776278ef8e9b32caef022326ac1edc4b7104c0e519e0a75d1f9ec69",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "approval_ok": false,
+          "approver_1": "e0",
+          "approver_2": "e0",
+          "cache_allowed": false,
+          "cred_mode": "INVOKING_USER",
+          "exec_authorized": true,
+          "has_approver_2": false,
+          "hmac_ok_s132": false,
+          "manifest_ok": false,
+          "requester": "e0",
+          "target_scope": "PROJECT"
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            78,
+            78
+          ],
+          "max_bdd_nodes": 78,
+          "mean_bdd_nodes": 78.0,
+          "node_count_cv": 0.0,
+          "solve_time_ms": 2.051,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "INV_CUSTOM_FIELD_TAMPER_AUTO_REVOCATION",
+        "tier": "invariant",
+        "domain": "auth_aal2",
+        "spec_sha256": "1fcaf797d4dac0ac819e5965ada367b108cf2faca73da45b656b712119189ae1",
+        "merkle_sha256": "34cab1e1408e4cc96b4022189d7cc905e8d5776d2d71b6df81d773feecc098cb",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "approved_hash": 0,
+          "live_hash": 0,
+          "script_runs": false,
+          "still_approved": false,
+          "was_approved": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 8,
+          "seed_node_counts": [
+            56,
+            56,
+            54,
+            54,
+            56,
+            54,
+            56,
+            56
+          ],
+          "max_bdd_nodes": 56,
+          "mean_bdd_nodes": 55.25,
+          "node_count_cv": 0.0175,
+          "solve_time_ms": 2.6555,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "INV_ISSUE_LEASE_FENCING_MONOTONICITY",
+        "tier": "invariant",
+        "domain": "object_graph_ledger",
+        "spec_sha256": "1bbd4eaefd1270f8a73678a94bd48ec72153d297abc9930872ee8842262dd925",
+        "merkle_sha256": "f4f0345d68aa948bdc3787cca081cca5a0849c3a2cc96a8b28972d6bfd0651db",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "caller": "e0",
+          "curr_token": 0,
+          "holder": "e0",
+          "lease_active": false,
+          "mutation_committed": true,
+          "presented_token": 0
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 8,
+          "seed_node_counts": [
+            65,
+            65,
+            65,
+            65,
+            65,
+            65,
+            65,
+            65
+          ],
+          "max_bdd_nodes": 65,
+          "mean_bdd_nodes": 65.0,
+          "node_count_cv": 0.0,
+          "solve_time_ms": 4.5095,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "LEM_CIDR_FAIL_CLOSED_ON_MISSING_IP",
+        "tier": "reuse",
+        "domain": "auth_aal2",
+        "spec_sha256": "68f8fa7062b0ac97d22a0cf6e7ae85e0d51a9b539f1be6a5624a6c7524db217a",
+        "merkle_sha256": "6c6193a0424e2e5d92dff77857188c8f2bc2f1aa94a331287b301168b8dac3b6",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "cidr_allowed": true,
+          "has_cidr": false,
+          "ip_matches": false,
+          "ip_present": false,
+          "ip_valid": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            12,
+            14
+          ],
+          "max_bdd_nodes": 14,
+          "mean_bdd_nodes": 13.0,
+          "node_count_cv": 0.0769,
+          "solve_time_ms": 0.225,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "LEM_MCP_SURFACE_AND_TOOL_CONFINEMENT",
+        "tier": "reuse",
+        "domain": "agent_mcp_attenuation",
+        "spec_sha256": "dfa6a945f64304b9a3f9943d111b132c5b9dbe93b7132dd9d670edeca4636052",
+        "merkle_sha256": "98672908a3644496ab3c19a89eda41f171e9b40c051495ace2a54d4dd9eea6dd",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "bnd_cap_mask": 0,
+          "call_permitted": false,
+          "is_admin_path": false,
+          "is_doc_path": false,
+          "is_mutation_method": false,
+          "surf_var": "admin",
+          "tool_req_cap": 128
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            73,
+            71
+          ],
+          "max_bdd_nodes": 73,
+          "mean_bdd_nodes": 72.0,
+          "node_count_cv": 0.0139,
+          "solve_time_ms": 1.2431,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "SRC_DB_GUC_TRANSACTION_ORIGIN",
+        "tier": "sources",
+        "domain": "postgres_rls",
+        "spec_sha256": "e18b669e323a4a43f632b555d5efd2b44742af641c5c10964e3b7d00c73afdfb",
+        "merkle_sha256": "4e5b5b8ef15d3b82b2801696b132441b96dba0b78fdebfdc3021c9382c8edd6e",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "guc_mask_10": 0,
+          "in_explicit_tx": false,
+          "orm_query_allowed": false,
+          "rls_bound": false,
+          "rolbypassrls": false,
+          "rolsuper": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            31,
+            31
+          ],
+          "max_bdd_nodes": 31,
+          "mean_bdd_nodes": 31.0,
+          "node_count_cv": 0.0,
+          "solve_time_ms": 0.4075,
+          "stable": true
+        },
+        "canaries_killed": 0,
+        "canaries_total": 0,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY",
+        "tier": "reuse",
+        "domain": "postgres_rls",
+        "spec_sha256": "4fa7546f1f42eafae319b73c2c9c557a3f54da0a9f9d9c0fff168e6d1ddf85d4",
+        "merkle_sha256": "fdc71770bbf825483c3aef0954e8c81b09cc6855cc0b0d0846fa18fea1dfcc9b",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "extra_permissive_true": false,
+          "guc_ws_set": false,
+          "has_restrictive": true,
+          "row_visible": false,
+          "row_ws_new": "e0",
+          "row_ws_old": "e0",
+          "sess_ws": "e0",
+          "update_ok": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            45,
+            45
+          ],
+          "max_bdd_nodes": 45,
+          "mean_bdd_nodes": 45.0,
+          "node_count_cv": 0.0,
+          "solve_time_ms": 0.7549,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE",
+        "tier": "reuse",
+        "domain": "obo_rbac",
+        "spec_sha256": "b779ddfce2fc5efe27febef1ba4c375d92508e5cdc421d799e74ce7af6f2251e",
+        "merkle_sha256": "8f4fc54aedad1a92372eb254a94e10eaac182d7d09e16b17e21b3acc52f3e624",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "eff_caps": 0,
+          "elapsed_ms": 128,
+          "http_outcome": "HTTP_404",
+          "obj_exists": false,
+          "req_caps": 0,
+          "rls_visible": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            55,
+            55
+          ],
+          "max_bdd_nodes": 55,
+          "mean_bdd_nodes": 55.0,
+          "node_count_cv": 0.0,
+          "solve_time_ms": 1.3854,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "LEM_SANITIZATION_ORDER_AND_SVG_DAG_SAFETY",
+        "tier": "reuse",
+        "domain": "hostile_content_secrets",
+        "spec_sha256": "7be7b811bf7d65cda797be5fe232e4518e1f92b21184cf479bf9866b8a9e8b8f",
+        "merkle_sha256": "cce5661c952e9c93f8b08e74150b0c9cc58105acea2b4b86a520382474098e46",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "content_accepted": false,
+          "step_hidden": 0,
+          "step_links": 0,
+          "step_nh3": 0,
+          "step_unicode": 0,
+          "svg_ext_href": false,
+          "svg_has_dtd": false,
+          "svg_use_depth": 0
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            65,
+            63
+          ],
+          "max_bdd_nodes": 65,
+          "mean_bdd_nodes": 64.0,
+          "node_count_cv": 0.0156,
+          "solve_time_ms": 1.1508,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "SRC_E4_REALTIME_AND_RUNNER_POP_ORIGIN",
+        "tier": "sources",
+        "domain": "agent_mcp_attenuation",
+        "spec_sha256": "87b476e7ecceca182166c5c1370ae5bb5603f4d8421dce163b1d3fa9098b31a2",
+        "merkle_sha256": "ea1a63e518a32ec654d936453e787c902d8049a5fd2ecd82d4a273c0cbd3ad07",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "active_conns": 0,
+          "origin_allowed": false,
+          "session_valid": false,
+          "ws_accepted": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 2,
+          "seed_node_counts": [
+            12,
+            12
+          ],
+          "max_bdd_nodes": 12,
+          "mean_bdd_nodes": 12.0,
+          "node_count_cv": 0.0,
+          "solve_time_ms": 0.2378,
+          "stable": true
+        },
+        "canaries_killed": 0,
+        "canaries_total": 0,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY",
+        "tier": "theorem",
+        "domain": "auth_aal2",
+        "spec_sha256": "932a336ac5326342f96c610d1c1a44b1890c0d03024aabaecc1d6def7607d17c",
+        "merkle_sha256": "b3fa4d2d1e18bffe583def0008ed57f8f36c7481441722ece7ad4016acc20786",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "fresh_aal2": false,
+          "is_server_escalation": false,
+          "manifest_hmac_valid": false,
+          "privileged_op_executed": false,
+          "three_distinct_principals": false,
+          "tier_admin_role": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 8,
+          "seed_node_counts": [
+            15,
+            10,
+            11,
+            9,
+            13,
+            15,
+            9,
+            13
+          ],
+          "max_bdd_nodes": 15,
+          "mean_bdd_nodes": 11.875,
+          "node_count_cv": 0.195,
+          "solve_time_ms": 0.5271,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION",
+        "tier": "theorem",
+        "domain": "agent_mcp_attenuation",
+        "spec_sha256": "920f6b4c9f45d87a88466165a99578953300fae38165d4279087ec26e1e1764b",
+        "merkle_sha256": "c55509de71838950d02e2879ec1d095056a6bb070203cc3d87f1850efd988b85",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "agent_caps": 0,
+          "ancestor_revoked": false,
+          "delegated_caps": 0,
+          "parent_caps": 0,
+          "recursion_depth": 0,
+          "subagent_action_ran": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 8,
+          "seed_node_counts": [
+            41,
+            41,
+            41,
+            33,
+            41,
+            33,
+            33,
+            33
+          ],
+          "max_bdd_nodes": 41,
+          "mean_bdd_nodes": 37.0,
+          "node_count_cv": 0.1081,
+          "solve_time_ms": 4.5949,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "THM_CONCURRENT_GRAPH_AND_LEDGER_INTEGRITY",
+        "tier": "theorem",
+        "domain": "object_graph_ledger",
+        "spec_sha256": "6b76d0e8c5b46c97e1de9dc9758fb4ce0cdf25467a44c4ef290f81035ec533d3",
+        "merkle_sha256": "42eb30d8293ac08b9cd376f6c452022d23550e7b0896a2edc754b84cff95eda0",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "deny_bits_clear": false,
+          "fencing_matches": false,
+          "graph_tx_committed": false,
+          "hash_chain_verified": false,
+          "invalid_links_audited": false,
+          "no_foreign_lease": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 8,
+          "seed_node_counts": [
+            9,
+            10,
+            13,
+            12,
+            13,
+            9,
+            9,
+            9
+          ],
+          "max_bdd_nodes": 13,
+          "mean_bdd_nodes": 10.5,
+          "node_count_cv": 0.165,
+          "solve_time_ms": 0.5244,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "THM_HOSTILE_CONTENT_AND_SECRET_NON_EXFILTRATION",
+        "tier": "theorem",
+        "domain": "hostile_content_secrets",
+        "spec_sha256": "d23f637894b51cede0c9e987c420f6acb83453391b51a759a858f7e0ae107610",
+        "merkle_sha256": "36930cee51649518772ef63d638f8dd2365763d701961b80d2d60d58201b986f",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "hidden_dom_pruned_pre_nh3": false,
+          "no_surrogates": false,
+          "pipeline_dispatched": false,
+          "svg_acyclic_bounded": false,
+          "zero_egress_secrets": false,
+          "zero_persisted_secrets": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 8,
+          "seed_node_counts": [
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8
+          ],
+          "max_bdd_nodes": 8,
+          "mean_bdd_nodes": 8.0,
+          "node_count_cv": 0.0,
+          "solve_time_ms": 0.5636,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      },
+      {
+        "lemma_id": "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
+        "tier": "theorem",
+        "domain": "postgres_rls",
+        "spec_sha256": "fc06016fd54992ae56dc16b81d7a40a62d4c1bb392dba39ad106959fa3b20f59",
+        "merkle_sha256": "1f80558352702419b3996f298f69176387ecc38025fb8e544e9a2e8f36278a7c",
+        "verdict": "PROVEN",
+        "non_vacuous_witness": {
+          "allowed_projs": [],
+          "caller_ws": "e0",
+          "data_disclosed": false,
+          "eff_caps": 0,
+          "obj_proj": "e0",
+          "obj_ws": "e0",
+          "py_sql_equiv": false,
+          "rls_restrictive_ok": false,
+          "status_is_403": false
+        },
+        "counterexample": null,
+        "complexity": {
+          "permutations_checked": 8,
+          "seed_node_counts": [
+            38,
+            38,
+            38,
+            38,
+            38,
+            38,
+            38,
+            38
+          ],
+          "max_bdd_nodes": 38,
+          "mean_bdd_nodes": 38.0,
+          "node_count_cv": 0.0,
+          "solve_time_ms": 2.6747,
+          "stable": true
+        },
+        "canaries_killed": 1,
+        "canaries_total": 1,
+        "stale_reasons": []
+      }
+    ]
+  },
+  "drt_report": {
+    "seed_hex": "0x5f3759df00000001",
+    "samples_per_lemma": 256,
+    "all_passed": true,
+    "total_samples_checked": 2048,
+    "duration_ms": 44.232,
+    "results": [
+      {
+        "lemma_id": "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE",
+        "oracle_id": "explicit_deny",
+        "seed_hex": "0x539c1151482362e2",
+        "samples_checked": 256,
+        "sample_trace_sha256": "2f5a9fc28bd4c7c7955ebdf455828948a8e34bcf08067ad6b4aa5dbf59847c6b",
+        "passed": true,
+        "mismatch": null
+      },
+      {
+        "lemma_id": "LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT",
+        "oracle_id": "script_depth_guard",
+        "seed_hex": "0x40efa7cc675b1c57",
+        "samples_checked": 256,
+        "sample_trace_sha256": "1f43c14142700aff1f219d38b98b4290f9769733246dec441c46bc0a20d0920f",
+        "passed": true,
+        "mismatch": null
+      },
+      {
+        "lemma_id": "LEM_MCP_CONNECTION_SCOPE_NARROWING",
+        "oracle_id": "mcp_connection_scope",
+        "seed_hex": "0x56a23596d058632a",
+        "samples_checked": 256,
+        "sample_trace_sha256": "d4d9be0470cbf01b66d11cc66d0e75e62f6fb87ebd36c601be2110ea1a4951a5",
+        "passed": true,
+        "mismatch": null
+      },
+      {
+        "lemma_id": "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+        "oracle_id": "obo_effective_caps",
+        "seed_hex": "0x5ca7c8baee6cb2b8",
+        "samples_checked": 256,
+        "sample_trace_sha256": "f0f9152c6a55fc169462f4e4954222eab42e3f936a3292ad1e814bd447f6070f",
+        "passed": true,
+        "mismatch": null
+      },
+      {
+        "lemma_id": "LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL",
+        "oracle_id": "s132_escalation",
+        "seed_hex": "0x2ba1c68497b2d1c8",
+        "samples_checked": 256,
+        "sample_trace_sha256": "011d1164b75bc72d558e2c01ed533f1c9a35e0800bb2f722f039288b31a3c56e",
+        "passed": true,
+        "mismatch": null
+      },
+      {
+        "lemma_id": "INV_ISSUE_LEASE_FENCING_MONOTONICITY",
+        "oracle_id": "lease_fencing",
+        "seed_hex": "0xf91b3b070a3fc67e",
+        "samples_checked": 256,
+        "sample_trace_sha256": "4971c856da11446ce90a816b0e103a4cb15726da531d9d26fe6bd835fd348404",
+        "passed": true,
+        "mismatch": null
+      },
+      {
+        "lemma_id": "LEM_CIDR_FAIL_CLOSED_ON_MISSING_IP",
+        "oracle_id": "cidr_allows_ip",
+        "seed_hex": "0xb3a8175b27be8313",
+        "samples_checked": 256,
+        "sample_trace_sha256": "0f32e465f2d14796a07d9230a9ef4333099af833d9376cc5d48691e84040966e",
+        "passed": true,
+        "mismatch": null
+      },
+      {
+        "lemma_id": "LEM_MCP_SURFACE_AND_TOOL_CONFINEMENT",
+        "oracle_id": "mcp_surface_confinement",
+        "seed_hex": "0x33a45314e0fabcd5",
+        "samples_checked": 256,
+        "sample_trace_sha256": "67f14de1fd85286aeae46ed9e768debe7d89f8983a0d717e113da7f68aca6f78",
+        "passed": true,
+        "mismatch": null
+      }
+    ]
+  }
+}

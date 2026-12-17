@@ -26,6 +26,10 @@ from kanban.api.v1.schemas.custom_fields import (
 from kanban.custom_fields.manifest import compute_field_manifest_sha256
 from kanban.security import load_key_material
 from kanban.security.keys import derive_subkey
+from kanban.security.lemmas.primitives import (
+    evaluate_s132_cache_partition,
+    lookup_s132_approver_tier,
+)
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.projects import get_project_or_404
 
@@ -40,15 +44,7 @@ AAL2_FRESHNESS_SECONDS: Final[int] = 900
 HMAC_PURPOSE: Final[str] = "custom-field-approval/v1"
 SHA256_BYTE_LEN: Final[int] = 32
 
-# S13.2 Scope x Principal Matrix
-REQUIRED_APPROVER_TIERS: Final[dict[tuple[str, str], str | None]] = {
-    ("PROJECT", "INVOKING_USER"): None,
-    ("PROJECT", "PROJECT_ADMIN_SP"): "PROJECT_ADMIN",
-    ("WORKSPACE", "INVOKING_USER"): "WORKSPACE_ADMIN",
-    ("WORKSPACE", "PROJECT_ADMIN_SP"): "WORKSPACE_ADMIN",
-    ("SERVER", "INVOKING_USER"): "SERVER_ADMIN_DUAL",
-    ("SERVER", "SERVER_ADMIN_SP"): "SERVER_ADMIN_DUAL",
-}
+# S13.2 Scope x Principal Matrix imported from kanban.security.lemmas.primitives
 
 
 class ApprovalRevokedError(Exception):
@@ -62,8 +58,8 @@ class ApprovalRevokedError(Exception):
 
 def validate_escalation_tuple(target_scope: str, credential_mode: str) -> str | None:
     """Validate (target_scope, credential_mode) against the S13.2 matrix."""
-    key = (target_scope, credential_mode)
-    if key not in REQUIRED_APPROVER_TIERS:
+    valid, tier = lookup_s132_approver_tier(target_scope, credential_mode)
+    if not valid:
         msg = (
             f"The combination of scope '{target_scope}' and credential mode "
             f"'{credential_mode}' is not permitted"
@@ -74,7 +70,7 @@ def validate_escalation_tuple(target_scope: str, credential_mode: str) -> str | 
             title="Escalation Combo Invalid",
             detail=msg,
         )
-    return REQUIRED_APPROVER_TIERS[key]
+    return tier
 
 
 def required_approver_tier(target_scope: str, credential_mode: str) -> str | None:
@@ -116,11 +112,7 @@ def compute_cache_partition_key(  # noqa: PLR0913, PLR0917
     """Compute cache authorization flag and partitioned user_access_hash."""
     del issue_id, field_id, script_version  # Used in outer query/key construction
     validate_escalation_tuple(target_scope, credential_mode)
-    if target_scope == "SERVER":
-        return (False, b"")
-    if credential_mode in ("PROJECT_ADMIN_SP", "SERVER_ADMIN_SP"):
-        return (True, b"")
-    return (True, caller_user_access_hash)
+    return evaluate_s132_cache_partition(target_scope, credential_mode, caller_user_access_hash)
 
 
 async def assert_execution_authorized(  # noqa: C901

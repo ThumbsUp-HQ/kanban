@@ -32,6 +32,12 @@ from kanban.api.request_id import (
     register_mcp_key_revocation_listener,
 )
 from kanban.security.keys import derive_subkey, load_key_material
+from kanban.security.lemmas.primitives import (
+    ALLOWED_SURFACES,
+    PREFIX_TO_SURFACE,
+    SURFACE_ALLOWED_SCOPES,
+    SURFACE_KEY_PREFIXES,
+)
 from kanban.security.permissions import Capability
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.settings import get_settings
@@ -59,22 +65,6 @@ __all__ = [
     "verify_internal_mcp_auth_header",
 ]
 
-
-ALLOWED_SURFACES: Final[frozenset[str]] = frozenset({"agent", "docs", "admin"})
-
-SURFACE_KEY_PREFIXES: Final[dict[str, str]] = {
-    "agent": "kb_agt_",
-    "docs": "kb_doc_",
-    "admin": "kb_adm_",
-}
-
-PREFIX_TO_SURFACE: Final[dict[str, str]] = {v: k for k, v in SURFACE_KEY_PREFIXES.items()}
-
-SURFACE_ALLOWED_SCOPES: Final[dict[str, frozenset[str]]] = {
-    "agent": frozenset({"agent:read", "agent:write"}),
-    "docs": frozenset({"docs:read", "docs:write"}),
-    "admin": frozenset({"admin:read", "admin:write", "admin:destructive"}),
-}
 
 ALL_SCOPES: Final[frozenset[str]] = frozenset().union(*SURFACE_ALLOWED_SCOPES.values())
 

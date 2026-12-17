@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from enum import IntFlag
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select, text
 
@@ -14,118 +13,33 @@ from database.models import (
     PrincipalGroupClosure,
 )
 from kanban.api.problems import ProblemException, not_found
+from kanban.security.lemmas.primitives import (
+    ORDERED_CAPABILITIES as _ORDERED_CAPABILITIES,
+)
+from kanban.security.lemmas.primitives import (
+    SCOPE_CAPABILITY_MAP,
+    Capability,
+    capabilities_to_names,
+    compute_effective_capabilities,
+    parse_token_scope_mask,
+)
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Sequence
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from kanban.api.deps import PrincipalContext
 
-
-class Capability(IntFlag):
-    """Granular capability bitmask matching S3.2 / KB-P1-13 bit positions."""
-
-    NONE = 0
-    VIEW = 1 << 0  # 1
-    COMMENT = 1 << 1  # 2
-    EDIT = 1 << 2  # 4
-    TRANSITION = 1 << 3  # 8
-    LINK = 1 << 4  # 16
-    SHARE = 1 << 5  # 32
-    ADMIN = 1 << 6  # 64
-    DELETE = 1 << 7  # 128
-    ALL = 0xFF  # 255
-
-
-SCOPE_CAPABILITY_MAP: dict[str, Capability] = {
-    "session": Capability.ALL,
-    "read": Capability.VIEW,
-    "agent:read": Capability.VIEW,
-    "docs:read": Capability.VIEW,
-    "admin:read": Capability.VIEW,
-    "comment": Capability.VIEW | Capability.COMMENT,
-    "write": Capability.VIEW
-    | Capability.COMMENT
-    | Capability.EDIT
-    | Capability.TRANSITION
-    | Capability.LINK,
-    "agent:write": Capability.VIEW
-    | Capability.COMMENT
-    | Capability.EDIT
-    | Capability.TRANSITION
-    | Capability.LINK,
-    "docs:write": Capability.VIEW
-    | Capability.COMMENT
-    | Capability.EDIT
-    | Capability.TRANSITION
-    | Capability.LINK,
-    "share": Capability.VIEW | Capability.SHARE,
-    "admin:write": Capability(Capability.ALL & ~Capability.DELETE),
-    "admin:destructive": Capability.ALL,
-}
-
-_ORDERED_CAPABILITIES: tuple[tuple[Capability, str], ...] = (
-    (Capability.VIEW, "VIEW"),
-    (Capability.COMMENT, "COMMENT"),
-    (Capability.EDIT, "EDIT"),
-    (Capability.TRANSITION, "TRANSITION"),
-    (Capability.LINK, "LINK"),
-    (Capability.SHARE, "SHARE"),
-    (Capability.ADMIN, "ADMIN"),
-    (Capability.DELETE, "DELETE"),
-)
-
-
-def parse_token_scope_mask(token_scopes: Sequence[str]) -> Capability:
-    """Parse a sequence of token scopes into an additive capability mask.
-
-    Unknown or empty scopes fail closed and contribute Capability.NONE.
-    """
-    mask = Capability.NONE
-    for scope in token_scopes:
-        if scope in SCOPE_CAPABILITY_MAP:
-            mask |= SCOPE_CAPABILITY_MAP[scope]
-    return mask
-
-
-def capabilities_to_names(caps: Capability) -> list[str]:
-    """Convert an active capability bitmask into canonical uppercase capability names."""
-    return [name for cap, name in _ORDERED_CAPABILITIES if cap in caps]
-
-
-def compute_effective_capabilities(
-    rbac_caps: object,
-    caller: PrincipalContext | None = None,
-    project_id: uuid.UUID | str | None = None,
-) -> object:
-    """Compute effective capabilities enforcing CredentialBoundary.
-
-    When caller.credential_boundary is present:
-    - If project_id is checked and not boundary.allows_project(project_id), return frozenset()
-      (deny all access to projects outside project_allowlist).
-    - Otherwise intersect the resolved RBAC capabilities with
-      boundary.effective_capabilities(rbac_caps).
-    """
-    actual_caller: Any = caller
-    actual_caps = rbac_caps
-    if hasattr(rbac_caps, "credential_boundary") and not hasattr(caller, "credential_boundary"):
-        actual_caller = rbac_caps
-        actual_caps = caller
-
-    boundary = getattr(actual_caller, "credential_boundary", None) if actual_caller else None
-    if boundary is None:
-        if isinstance(actual_caps, (set, frozenset, list, tuple)):
-            return frozenset(actual_caps)
-        return actual_caps
-
-    if project_id is not None and not boundary.allows_project(project_id):
-        from kanban.security.boundary import EmptyCapabilitySet  # noqa: PLC0415
-
-        return EmptyCapabilitySet()
-
-    return boundary.effective_capabilities(actual_caps)
+__all__ = [
+    "SCOPE_CAPABILITY_MAP",
+    "Capability",
+    "capabilities_to_names",
+    "compute_effective_capabilities",
+    "evaluate_capabilities",
+    "parse_token_scope_mask",
+    "require_capability",
+]
 
 
 async def _check_ephemeral_confinement(

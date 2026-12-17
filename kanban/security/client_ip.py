@@ -76,13 +76,15 @@ def _is_trusted(
     return any(ip in net for net in trusted_networks)
 
 
-def _format_ip(ip: IPv4Address | IPv6Address) -> str:
-    """Format IP address normalizing IPv4-mapped IPv6 and bucketing IPv6 by /64."""
+def _format_ip(ip: IPv4Address | IPv6Address, *, bucket_ipv6: bool = True) -> str:
+    """Format IP address normalizing IPv4-mapped IPv6 and optionally bucketing IPv6 by /64."""
     if isinstance(ip, IPv6Address):
         if ip.ipv4_mapped is not None:
             return str(ip.ipv4_mapped)
         if ip.scope_id is not None:
             ip = IPv6Address(int(ip))
+        if not bucket_ipv6:
+            return str(ip)
         network = IPv6Network(f"{ip}/64", strict=False)
         return f"{network.network_address}/64"
     return str(ip)
@@ -166,6 +168,8 @@ def _resolve_from_xff(
 def resolve_client_ip(
     scope: Mapping[str, Any],
     trusted_proxies: Sequence[IPv4Network | IPv6Network | str] | str | None = None,
+    *,
+    bucket_ipv6: bool = True,
 ) -> str:
     """Resolve spoof-resistant client IP address from ASGI connection scope.
 
@@ -176,7 +180,9 @@ def resolve_client_ip(
     X-Forwarded-For header instances are joined in wire order per RFC 9110 and walked
     right-to-left, returning the first untrusted address. X-Real-IP is never used.
     Malformed entries immediately fall back to the direct peer. IPv4-mapped IPv6
-    addresses are normalized to IPv4. IPv6 clients are bucketed by their /64 prefix.
+    addresses are normalized to IPv4. When bucket_ipv6=True (default for rate limiting),
+    IPv6 clients are bucketed by their /64 prefix; pass bucket_ipv6=False for exact
+    host CIDR allowlist checks (e.g. /128 host rules).
     """
     if hasattr(scope, "scope"):
         scope = scope.scope
@@ -186,11 +192,11 @@ def resolve_client_ip(
 
     trusted_nets = _parse_trusted_networks(trusted_proxies)
     if not trusted_nets or not _is_trusted(peer, trusted_nets):
-        return _format_ip(peer)
+        return _format_ip(peer, bucket_ipv6=bucket_ipv6)
 
     xff_str = _extract_xff_header(scope)
     if not xff_str:
-        return _format_ip(peer)
+        return _format_ip(peer, bucket_ipv6=bucket_ipv6)
 
     client_ip = _resolve_from_xff(xff_str, trusted_nets, peer)
-    return _format_ip(client_ip)
+    return _format_ip(client_ip, bucket_ipv6=bucket_ipv6)

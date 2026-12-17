@@ -13,6 +13,7 @@ Validates KB-SEC-05 Actions 2 and 3:
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import re
 import uuid
@@ -28,6 +29,21 @@ from kanban.api.v1.admin.workload_identities import (
     WorkloadPolicyUpdateRequest,
 )
 from kanban.api.v1.mcp_keys import UnifiedMcpKeyMintRequest
+from kanban.security.boundary import CredentialBoundary as KanbanCredentialBoundary
+from kanban.security.lemmas import (
+    DEFAULT_DRT_SEED,
+    DrtOracleSpec,
+    LemmaSpec,
+    build_canonical_lemma_dag,
+    eval_expr,
+    run_drt_suite,
+)
+from kanban.security.lemmas import (
+    Capability as LemmaCapability,
+)
+from kanban.security.lemmas import (
+    CredentialBoundary as LemmaCredentialBoundary,
+)
 from mcp.app import create_mcp_app
 from mcp.auth import McpAuthContext, McpAuthMiddleware
 from mcp.errors import KbMcpError, McpErrorCode
@@ -36,9 +52,12 @@ from mcp.protocol import InMemorySessionStore, McpProtocolHandler
 from mcp.registry import Surface, ToolRegistry, ToolSpec
 from mcp.scoping import (
     Capability,
+    ConnectionScope,
     CredentialBoundary,
+    ScopeMode,
     enforce_credential_boundary_on_tool_call,
     get_required_tool_capability,
+    intersect_key_and_connection_scope,
 )
 from mcp.settings import McpSettings
 
@@ -233,7 +252,9 @@ def test_enforce_credential_boundary_workspace_and_project_allowlists() -> None:
     assert boundary_cidr.allows_ip("10.1.2.3") is True
     assert boundary_cidr.allows_ip("192.168.1.1") is False
     assert boundary_cidr.allows_ip("invalid-ip") is False
-    assert boundary_cidr.allows_ip(None) is True
+    assert boundary_cidr.allows_ip(None) is False
+    assert boundary_cidr.allows_ip("") is False
+    assert CredentialBoundary(allowed_cidrs=()).allows_ip(None) is True
 
 
 @pytest.mark.asyncio
@@ -593,3 +614,237 @@ def test_workload_policy_validators(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ValidationError) as exc_subj_update:
         WorkloadPolicyUpdateRequest(subject_pattern="bad:*")
     assert "Invalid subject pattern" in str(exc_subj_update.value)
+
+
+def test_unified_credential_boundary_identity_and_lemma_scope_narrowing() -> None:
+    """Verify mcp.scoping and kanban.security share one CredentialBoundary and narrow scopes."""
+    assert CredentialBoundary is KanbanCredentialBoundary
+    assert CredentialBoundary is LemmaCredentialBoundary
+    assert Capability is LemmaCapability
+
+    ws_id = str(uuid.uuid4())
+    auth_ctx = McpAuthContext(
+        token="kb_ag_unit_test_placeholder",  # noqa: S106
+        token_sha256=hashlib.sha256(b"unit-test").digest(),
+        surface=Surface.AGENT,
+        scopes=frozenset({"issues:read"}),
+        workspace_id=ws_id,
+        workspace_slug="acme",
+        scope_tier="project",
+        allowed_project_keys=["KAN", "OPS"],
+    )
+    narrowed = intersect_key_and_connection_scope(
+        auth_ctx,
+        ConnectionScope(mode=ScopeMode.PROJECT, workspace_slug="acme", project_key="KAN"),
+    )
+    assert narrowed.mode == ScopeMode.PROJECT
+    assert narrowed.project_key == "KAN"
+
+    with pytest.raises(KbMcpError) as exc_widen:
+        intersect_key_and_connection_scope(
+            auth_ctx,
+            ConnectionScope(mode=ScopeMode.PROJECT, workspace_slug="acme", project_key="OUTSIDE"),
+        )
+    assert exc_widen.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
+
+
+@pytest.mark.asyncio
+async def test_mcp_auth_middleware_ipv6_128_and_missing_client_fail_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify McpAuthMiddleware honors IPv6 /128 host rules and fails closed on missing client."""
+    monkeypatch.setenv("KANBAN_TRUSTED_PROXIES", "198.51.100.1/32")
+    token = _generate_test_key(Surface.AGENT)
+    active_cidrs: list[str] = ["::1/128"]
+
+    def mock_introspect(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "active": True,
+                "principal_id": "018f-0000",
+                "workspace_id": "018f-0001",
+                "surface": "agent",
+                "scopes": ["agent:read"],
+                "scope_tier": "workspace",
+                "allowed_cidrs": active_cidrs,
+            },
+        )
+
+    reg = ToolRegistry(Surface.AGENT)
+    settings = McpSettings(mode="standalone_inprocess", auth_enabled=True)
+    kanban_client = KanbanApiClient(settings, transport=httpx.MockTransport(mock_introspect))
+    base_app = create_mcp_app(settings, agent_registry=reg, kanban_app=None)
+    app = McpAuthMiddleware(
+        base_app,
+        surface=Surface.AGENT,
+        internal_client=kanban_client,
+        settings=settings,
+    )
+    rpc_init = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "ipv6-test", "version": "1.0"},
+        },
+    }
+
+    # 1. Exact ::1 peer matches ::1/128 (previously broken by ::/64 -> :: truncation)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("::1", 50001)),
+        base_url="http://localhost",
+    ) as client_loopback:
+        ok_resp = await client_loopback.post(
+            "/mcp/agent",
+            headers={"Authorization": f"Bearer {token}"},
+            json=rpc_init,
+        )
+        assert ok_resp.status_code == 200
+
+    # 2. Neighboring host 2001:db8:1:2::beef on same /64 MUST NOT match 2001:db8:1:2::/128
+    active_cidrs[:] = ["2001:db8:1:2::/128"]
+    app.cache.clear()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("2001:db8:1:2::beef", 50002)),
+        base_url="http://localhost",
+    ) as client_neighbor:
+        deny_resp = await client_neighbor.post(
+            "/mcp/agent",
+            headers={"Authorization": f"Bearer {token}"},
+            json=rpc_init,
+        )
+        assert deny_resp.status_code == 403
+        assert deny_resp.json()["error"] == "KEY_CIDR_DENIED"
+
+    # 3. Missing ASGI scope["client"] MUST fail closed with 403 KEY_CIDR_DENIED
+    captured_messages: list[dict[str, Any]] = []
+
+    async def _receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"{}", "more_body": False}
+
+    async def _send(msg: dict[str, Any]) -> None:
+        captured_messages.append(msg)
+
+    raw_scope: dict[str, Any] = {
+        "type": "http",
+        "method": "POST",
+        "path": "/mcp/agent",
+        "headers": [
+            (b"host", b"localhost"),
+            (b"authorization", f"Bearer {token}".encode("ascii")),
+            (b"content-type", b"application/json"),
+        ],
+        "client": None,
+    }
+    await app(raw_scope, _receive, _send)  # type: ignore[arg-type]
+    assert captured_messages[0]["status"] == 403
+    assert b"KEY_CIDR_DENIED" in captured_messages[1]["body"]
+
+
+def test_live_intersect_key_and_connection_scope_256_sample_drt() -> None:
+    """Verify 256-sample DRT against live mcp.scoping.intersect_key_and_connection_scope."""
+    dag = build_canonical_lemma_dag()
+    proj_keys = ("P0", "P1", "P2", "P3")
+    ws_slugs = ("ws0", "ws1", "ws2", "ws3")
+    digest = hashlib.sha256(b"drt-mcp-scope").digest()
+
+    def _live_mcp_scope_oracle(
+        spec: LemmaSpec, vec: tuple[int, ...]
+    ) -> tuple[dict[str, Any], bool]:
+        key_proj_mask, req_proj_mask, key_ws_idx, req_ws_idx, ws_pinned_i, global_req_i = vec
+        key_projs = [proj_keys[i] for i in range(4) if (key_proj_mask >> i) & 1]
+        req_indices = [i for i in range(4) if (req_proj_mask >> i) & 1]
+        ws_pinned = bool(ws_pinned_i)
+        is_multi_global = bool(global_req_i) and len(key_projs) > 1
+
+        boundary = CredentialBoundary(
+            scope_tier="project",
+            surface="agent",
+            project_key_allowlist=frozenset(key_projs),
+        )
+        auth_ctx = McpAuthContext(
+            token="kb_ag_drt_scope_probe",  # noqa: S106
+            token_sha256=digest,
+            surface=Surface.AGENT,
+            scopes=frozenset({"issues:read"}),
+            workspace_slug=ws_slugs[key_ws_idx] if ws_pinned else None,
+            scope_tier="project",
+            allowed_project_keys=key_projs,
+            credential_boundary=boundary,
+        )
+
+        accepted = True
+        if is_multi_global:
+            try:
+                intersect_key_and_connection_scope(auth_ctx, ConnectionScope(mode=ScopeMode.GLOBAL))
+                accepted = False
+            except KbMcpError:
+                accepted = False
+        elif req_indices:
+            for idx in req_indices:
+                try:
+                    intersect_key_and_connection_scope(
+                        auth_ctx,
+                        ConnectionScope(
+                            mode=ScopeMode.PROJECT,
+                            workspace_slug=ws_slugs[req_ws_idx],
+                            project_key=proj_keys[idx],
+                        ),
+                    )
+                except KbMcpError:
+                    accepted = False
+                    break
+        else:
+            ws_probe_ctx = McpAuthContext(
+                token="kb_ag_drt_ws_probe",  # noqa: S106
+                token_sha256=digest,
+                surface=Surface.AGENT,
+                scopes=frozenset({"issues:read"}),
+                workspace_slug=ws_slugs[key_ws_idx] if ws_pinned else None,
+                scope_tier="workspace" if ws_pinned else "global",
+            )
+            try:
+                intersect_key_and_connection_scope(
+                    ws_probe_ctx,
+                    ConnectionScope(mode=ScopeMode.WORKSPACE, workspace_slug=ws_slugs[req_ws_idx]),
+                )
+            except KbMcpError:
+                accepted = False
+
+        eff_tuple = (
+            tuple(i for i in range(4) if ((key_proj_mask & req_proj_mask) >> i) & 1)
+            if accepted
+            else ()
+        )
+        env: dict[str, Any] = {
+            "key_projects": tuple(i for i in range(4) if (key_proj_mask >> i) & 1),
+            "req_projects": tuple(req_indices),
+            "eff_projects": eff_tuple,
+            "key_ws": f"e{key_ws_idx}",
+            "req_ws": f"e{req_ws_idx}",
+            "key_ws_pinned": ws_pinned,
+            "multi_proj_global_req": is_multi_global,
+            "conn_accepted": accepted,
+        }
+        return env, all(bool(eval_expr(a, env)) for a in spec.assumptions) and bool(
+            eval_expr(spec.obligation, env)
+        )
+
+    live_oracle = DrtOracleSpec(
+        oracle_id="mcp_connection_scope",
+        bounds=(15, 15, 3, 3, 1, 1),
+        evaluate=_live_mcp_scope_oracle,
+    )
+    report = run_drt_suite(
+        dag,
+        seed=DEFAULT_DRT_SEED,
+        samples_per_lemma=256,
+        oracle_overrides={"mcp_connection_scope": live_oracle},
+    )
+    assert report.all_passed is True
+    mcp_res = next(r for r in report.results if r.lemma_id == "LEM_MCP_CONNECTION_SCOPE_NARROWING")
+    assert mcp_res.passed is True
+    assert mcp_res.samples_checked == 256

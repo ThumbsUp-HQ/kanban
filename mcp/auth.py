@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import ipaddress
 import logging
 import os
 import time
@@ -25,6 +24,7 @@ from kanban.api.request_id import (
     reset_log_user,
     set_log_user,
 )
+from kanban.security.lemmas.primitives import CredentialBoundary
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.metadata import (
     DEV_LOOPBACK_HOSTS,
@@ -679,7 +679,7 @@ class McpAuthMiddleware:
                         self.cache.set(surface.value, digest, res_data, ttl_s=cache_ttl)
                 intro_result = res_data
 
-        # Check CIDR restriction if configured on token (KB-SEC-05 Action 3)
+        # Check CIDR restriction if configured on token (KB-SEC-05 Action 3, LEM_CIDR_FAIL_CLOSED)
         allowed_cidrs = intro_result.get("allowed_cidrs")
         if allowed_cidrs:
             from kanban.security.client_ip import resolve_client_ip  # noqa: PLC0415
@@ -692,35 +692,20 @@ class McpAuthMiddleware:
                     or "127.0.0.1/32,::1/128"
                 )
 
-            client_ip = resolve_client_ip(scope, trusted_proxies=trusted_proxies)
-
-            if client_ip:
-                try:
-                    clean_ip = client_ip.split("/")[0] if "/" in client_ip else client_ip
-                    ip = ipaddress.ip_address(clean_ip)
-                    matched = any(
-                        ip in ipaddress.ip_network(str(cidr_str), strict=False)
-                        for cidr_str in allowed_cidrs
-                    )
-                    if not matched:
-                        resp = JSONResponse(
-                            {
-                                "error": "KEY_CIDR_DENIED",
-                                "message": (
-                                    f"Client IP '{client_ip}' not allowed by key CIDR restriction"
-                                ),
-                            },
-                            status_code=403,
-                        )
-                        await resp(scope, receive, send)
-                        return
-                except ValueError:
-                    resp = JSONResponse(
-                        {"error": "KEY_CIDR_DENIED", "message": "Invalid client IP format"},
-                        status_code=403,
-                    )
-                    await resp(scope, receive, send)
-                    return
+            client_ip = resolve_client_ip(scope, trusted_proxies=trusted_proxies, bucket_ipv6=False)
+            cidr_boundary = CredentialBoundary(
+                allowed_cidrs=tuple(str(cidr_str) for cidr_str in allowed_cidrs)
+            )
+            if not cidr_boundary.allows_ip(client_ip):
+                resp = JSONResponse(
+                    {
+                        "error": "KEY_CIDR_DENIED",
+                        "message": (f"Client IP '{client_ip}' not allowed by key CIDR restriction"),
+                    },
+                    status_code=403,
+                )
+                await resp(scope, receive, send)
+                return
 
         # Populate request state and forward validated token header
         raw_headers = list(scope.get("headers", []))
@@ -828,8 +813,6 @@ class McpAuthMiddleware:
             if is_val
             else ("ephemeral" if is_eph else (intro_result.get("scope_tier") or "workspace"))
         )
-
-        from mcp.scoping import CredentialBoundary  # noqa: PLC0415
 
         proj_key_set = _non_uuid_upper_keys(allowed_project_keys) or _non_uuid_upper_keys(
             allowed_projects
