@@ -13,6 +13,7 @@ from sqlalchemy import select, text
 from database.models.issue_lease import IssueLease
 from database.models.issues import Issue
 from kanban.api.problems import ProblemException
+from kanban.security.lemmas.primitives import evaluate_issue_lease_fencing
 from kanban.security.permissions import Capability, require_capability
 from kanban.services.issue_keys import resolve_issue_ref
 
@@ -188,15 +189,21 @@ async def heartbeat_issue_lease(
             detail="No active unexpired lease found on this issue to heartbeat",
         )
 
-    if lease.principal_id != caller.principal_id:
+    allowed, problem_code = evaluate_issue_lease_fencing(
+        current_fencing_token=lease.fencing_token,
+        presented_fencing_token=fencing_token,
+        lease_active=True,
+        lease_holder_id=lease.principal_id,
+        caller_id=caller.principal_id,
+    )
+    if not allowed and problem_code == "LEASE_HELD":
         raise ProblemException(
             code="LEASE_HELD",
             status=409,
             title="Lease Held",
             detail="Cannot heartbeat lease held by another principal",
         )
-
-    if fencing_token is not None and fencing_token < lease.fencing_token:
+    if not allowed and problem_code == "FENCING_TOKEN_STALE":
         raise ProblemException(
             code="FENCING_TOKEN_STALE",
             status=409,
@@ -240,15 +247,22 @@ async def release_issue_lease(
             (await session.execute(role_stmt, {"project_id": issue.project_id})).scalar()
         )
 
-    if lease.principal_id != caller.principal_id and not is_admin:
+    rel_allowed, rel_code = evaluate_issue_lease_fencing(
+        current_fencing_token=lease.fencing_token,
+        presented_fencing_token=fencing_token,
+        lease_active=True,
+        lease_holder_id=lease.principal_id,
+        caller_id=caller.principal_id,
+        admin_override=is_admin,
+    )
+    if not rel_allowed and rel_code == "LEASE_HELD":
         raise ProblemException(
             code="LEASE_HELD",
             status=403,
             title="Forbidden",
             detail="Cannot release lease held by another principal",
         )
-
-    if fencing_token is not None and fencing_token < lease.fencing_token:
+    if not rel_allowed and rel_code == "FENCING_TOKEN_STALE":
         raise ProblemException(
             code="FENCING_TOKEN_STALE",
             status=409,
@@ -270,7 +284,16 @@ async def validate_caller_lease_and_fencing(
     admin_override: bool = False,
 ) -> None:
     """Verify write safety against stale fencing tokens and unexpired leases held by others."""
-    if fencing_token is not None and fencing_token < issue.fencing_token:
+    active_lease = None if admin_override else await get_active_lease(session, issue.id)
+    allowed, problem_code = evaluate_issue_lease_fencing(
+        current_fencing_token=issue.fencing_token,
+        presented_fencing_token=fencing_token,
+        lease_active=active_lease is not None,
+        lease_holder_id=active_lease.principal_id if active_lease is not None else None,
+        caller_id=caller.principal_id,
+        admin_override=admin_override,
+    )
+    if not allowed and problem_code == "FENCING_TOKEN_STALE":
         raise ProblemException(
             code="FENCING_TOKEN_STALE",
             status=409,
@@ -280,16 +303,12 @@ async def validate_caller_lease_and_fencing(
                 f"fencing_token {issue.fencing_token}"
             ),
         )
-
-    if not admin_override:
-        active_lease = await get_active_lease(session, issue.id)
-        if active_lease is not None and active_lease.principal_id != caller.principal_id:
-            raise ProblemException(
-                code="LEASE_HELD",
-                status=409,
-                title="Lease Held",
-                detail=(
-                    f"Issue is leased by another principal until "
-                    f"{active_lease.expires_at.isoformat()}"
-                ),
-            )
+    if not allowed and problem_code == "LEASE_HELD" and active_lease is not None:
+        raise ProblemException(
+            code="LEASE_HELD",
+            status=409,
+            title="Lease Held",
+            detail=(
+                f"Issue is leased by another principal until {active_lease.expires_at.isoformat()}"
+            ),
+        )

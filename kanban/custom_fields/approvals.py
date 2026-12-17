@@ -28,6 +28,7 @@ from kanban.security import load_key_material
 from kanban.security.keys import derive_subkey
 from kanban.security.lemmas.primitives import (
     evaluate_s132_cache_partition,
+    evaluate_s132_principal_separation,
     lookup_s132_approver_tier,
 )
 from kanban.services.activity import ActivityEventType, record_activity
@@ -115,7 +116,7 @@ def compute_cache_partition_key(  # noqa: PLR0913, PLR0917
     return evaluate_s132_cache_partition(target_scope, credential_mode, caller_user_access_hash)
 
 
-async def assert_execution_authorized(  # noqa: C901
+async def assert_execution_authorized(
     session: AsyncSession,
     definition: CustomFieldDefinition,
     auth_pepper: bytes | None = None,
@@ -173,16 +174,18 @@ async def assert_execution_authorized(  # noqa: C901
         msg = "Execution not authorized: invalid or missing approval signature"
         raise ApprovalRevokedError(msg, code="APPROVAL_REVOKED")
 
-    if approval.primary_approver_id == approval.requested_by_id:
-        msg = "Execution not authorized: self-approval is forbidden"
-        raise ApprovalRevokedError(msg, code="APPROVAL_REVOKED")
-
-    if expected_tier == "SERVER_ADMIN_DUAL" and (
-        approval.secondary_approver_id is None
-        or approval.secondary_approver_id
-        in (approval.primary_approver_id, approval.requested_by_id)
-    ):
-        msg = "Execution not authorized: dual-control distinct approvers required"
+    sod_ok, sod_reason = evaluate_s132_principal_separation(
+        expected_tier,
+        requester_id=approval.requested_by_id,
+        primary_approver_id=approval.primary_approver_id,
+        secondary_approver_id=approval.secondary_approver_id,
+    )
+    if not sod_ok:
+        msg = (
+            "Execution not authorized: self-approval is forbidden"
+            if sod_reason == "SELF_APPROVAL_FORBIDDEN"
+            else "Execution not authorized: dual-control distinct approvers required"
+        )
         raise ApprovalRevokedError(msg, code="APPROVAL_REVOKED")
 
     if auth_pepper is None:

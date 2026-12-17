@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 import uuid
 from dataclasses import replace
@@ -63,14 +64,6 @@ def test_canonical_32_lemma_catalog_proves_under_250ms_with_witnesses_and_canari
     report = dag.prove_all(prover)
 
     assert report.all_proven is True
-    # Under coverage.py sys.settrace branch hooks, pure-Python BDD loops run ~4-5x slower;
-    # verify untraced wall-clock latency is strictly < 250ms (and traced < 750ms).
-    assert report.total_duration_ms < 750.0
-    t_fast = time.perf_counter()
-    fast_report = dag.prove_all(FiniteDomainProver(permutations=2), verify_canaries=False)
-    fast_ms = (time.perf_counter() - t_fast) * 1000.0
-    assert fast_report.all_proven is True
-    assert fast_ms < 250.0
     assert report.summary_counts["PROVEN"] == 32
     assert report.summary_counts["total"] == 32
     assert report.summary_counts["COUNTEREXAMPLE"] == 0
@@ -103,6 +96,24 @@ def test_canonical_32_lemma_catalog_proves_under_250ms_with_witnesses_and_canari
     assert report_dict["schema_version"] == "kb-lemma-report/v1"
     assert report_dict["all_proven"] is True
     assert len(report_dict["lemmas"]) == 32
+
+
+def test_untraced_full_catalog_proof_and_256_sample_drt_under_250ms() -> None:
+    """Verify full K=8 + 23-canary catalog proof + 256-sample DRT finishes in < 250ms."""
+    dag = build_canonical_lemma_dag()
+    previous_trace = sys.gettrace()
+    sys.settrace(None)
+    try:
+        t0 = time.perf_counter()
+        proof_report = dag.prove_all(FiniteDomainProver(permutations=8), verify_canaries=True)
+        drt_report = run_drt_suite(dag, seed=DEFAULT_DRT_SEED, samples_per_lemma=256)
+        combined_ms = (time.perf_counter() - t0) * 1000.0
+    finally:
+        sys.settrace(previous_trace)
+
+    assert proof_report.all_proven is True
+    assert drt_report.all_passed is True
+    assert combined_ms < 250.0
 
 
 def test_every_registered_mutation_canary_yields_explicit_counterexample() -> None:

@@ -64,9 +64,12 @@ from kanban.security.lemmas.primitives import (
     SURFACE_ALLOWED_SCOPES as PRIMITIVES_SURFACE_SCOPES,
 )
 from kanban.security.lemmas.primitives import (
+    apply_explicit_deny_mask,
     as_uuid_or_none,
     compute_effective_capabilities,
+    evaluate_issue_lease_fencing,
     evaluate_s132_cache_partition,
+    evaluate_s132_principal_separation,
     lookup_s132_approver_tier,
 )
 from kanban.security.mcp_keys import SURFACE_ALLOWED_SCOPES
@@ -328,6 +331,52 @@ def test_primitives_helpers_and_empty_capability_set() -> None:
     assert evaluate_s132_cache_partition("SERVER", "SERVER_ADMIN_SP", b"abc") == (False, b"")
     assert evaluate_s132_cache_partition("PROJECT", "PROJECT_ADMIN_SP", b"abc") == (True, b"")
     assert evaluate_s132_cache_partition("PROJECT", "INVOKING_USER", b"abc") == (True, b"abc")
+
+    assert apply_explicit_deny_mask(0b0011, 0b0010) == Capability(0b0001)
+    assert evaluate_s132_principal_separation(
+        None, requester_id="u1", primary_approver_id=None
+    ) == (True, None)
+    assert evaluate_s132_principal_separation(
+        "PROJECT_ADMIN", requester_id="u1", primary_approver_id=None
+    ) == (False, "PRIMARY_APPROVER_MISSING")
+    assert evaluate_s132_principal_separation(
+        "PROJECT_ADMIN", requester_id="u1", primary_approver_id="u1"
+    ) == (False, "SELF_APPROVAL_FORBIDDEN")
+    assert evaluate_s132_principal_separation(
+        "SERVER_ADMIN_DUAL",
+        requester_id="u1",
+        primary_approver_id="u2",
+        secondary_approver_id="u2",
+    ) == (False, "DUAL_CONTROL_DISTINCT_APPROVER_REQUIRED")
+    assert evaluate_s132_principal_separation(
+        "SERVER_ADMIN_DUAL",
+        requester_id="u1",
+        primary_approver_id="u2",
+        secondary_approver_id="u3",
+    ) == (True, None)
+
+    assert evaluate_issue_lease_fencing(
+        current_fencing_token=3,
+        presented_fencing_token=2,
+        lease_active=False,
+        lease_holder_id=None,
+        caller_id="u1",
+    ) == (False, "FENCING_TOKEN_STALE")
+    assert evaluate_issue_lease_fencing(
+        current_fencing_token=3,
+        presented_fencing_token=5,
+        lease_active=True,
+        lease_holder_id="u2",
+        caller_id="u1",
+    ) == (False, "LEASE_HELD")
+    assert evaluate_issue_lease_fencing(
+        current_fencing_token=3,
+        presented_fencing_token=5,
+        lease_active=True,
+        lease_holder_id="u2",
+        caller_id="u1",
+        admin_override=True,
+    ) == (True, None)
 
     uid = uuid.uuid4()
     assert as_uuid_or_none(None) is None

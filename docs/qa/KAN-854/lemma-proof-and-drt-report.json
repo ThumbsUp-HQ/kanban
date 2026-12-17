@@ -3,10 +3,10 @@
   "requirement_id": "KB-LEMMA-SEC-01",
   "proof_report": {
     "schema_version": "kb-lemma-report/v1",
-    "catalog_merkle_root": "fd743bd457970e9974aa1eabdef9c6dba4fffe077ccf660bbc8e3123f4b497ca",
+    "catalog_merkle_root": "9a8446219cf3250381d00223120f8f036b508b4ffc6869e14d263cefdbd885db",
     "reflected_constants_sha256": "655c9b946e3f6df5ee4a63cba755796fc31d0067725e62db4e6f345a1e7f8c89",
     "all_proven": true,
-    "total_duration_ms": 65.536,
+    "total_duration_ms": 64.109,
     "summary_counts": {
       "PROVEN": 32,
       "COUNTEREXAMPLE": 0,
@@ -40,7 +40,7 @@
           "max_bdd_nodes": 13,
           "mean_bdd_nodes": 12.5,
           "node_count_cv": 0.04,
-          "solve_time_ms": 0.2406,
+          "solve_time_ms": 0.2289,
           "stable": true
         },
         "canaries_killed": 0,
@@ -71,7 +71,7 @@
           "max_bdd_nodes": 16,
           "mean_bdd_nodes": 16.0,
           "node_count_cv": 0.0,
-          "solve_time_ms": 0.3349,
+          "solve_time_ms": 0.3556,
           "stable": true
         },
         "canaries_killed": 0,
@@ -106,7 +106,7 @@
           "max_bdd_nodes": 47,
           "mean_bdd_nodes": 46.5,
           "node_count_cv": 0.0108,
-          "solve_time_ms": 1.0827,
+          "solve_time_ms": 1.5886,
           "stable": true
         },
         "canaries_killed": 1,
@@ -144,7 +144,7 @@
           "max_bdd_nodes": 61,
           "mean_bdd_nodes": 55.0,
           "node_count_cv": 0.1091,
-          "solve_time_ms": 3.3168,
+          "solve_time_ms": 3.2216,
           "stable": true
         },
         "canaries_killed": 1,
@@ -175,7 +175,7 @@
           "max_bdd_nodes": 143,
           "mean_bdd_nodes": 138.0,
           "node_count_cv": 0.0362,
-          "solve_time_ms": 2.9047,
+          "solve_time_ms": 2.2503,
           "stable": true
         },
         "canaries_killed": 1,
@@ -204,7 +204,7 @@
           "max_bdd_nodes": 7,
           "mean_bdd_nodes": 7.0,
           "node_count_cv": 0.0,
-          "solve_time_ms": 0.1229,
+          "solve_time_ms": 0.1135,
           "stable": true
         },
         "canaries_killed": 0,
@@ -237,7 +237,7 @@
           "max_bdd_nodes": 68,
           "mean_bdd_nodes": 67.0,
           "node_count_cv": 0.0149,
-          "solve_time_ms": 0.9116,
+          "solve_time_ms": 0.8752,
           "stable": true
         },
         "canaries_killed": 1,
@@ -278,7 +278,7 @@
           "max_bdd_nodes": 56,
           "mean_bdd_nodes": 53.0,
           "node_count_cv": 0.0422,
-          "solve_time_ms": 3.3241,
+          "solve_time_ms": 3.2029,
           "stable": true
         },
         "canaries_killed": 1,
@@ -310,7 +310,7 @@
           "max_bdd_nodes": 22,
           "mean_bdd_nodes": 22.0,
           "node_count_cv": 0.0,
-          "solve_time_ms": 0.3752,
+          "solve_time_ms": 0.3581,
           "stable": true
         },
         "canaries_killed": 0,
@@ -341,7 +341,7 @@
           "max_bdd_nodes": 20,
           "mean_bdd_nodes": 19.0,
           "node_count_cv": 0.0526,
-          "solve_time_ms": 0.4399,
+          "solve_time_ms": 0.4236,
           "stable": true
         },
         "canaries_killed": 1,
@@ -372,7 +372,7 @@
           "max_bdd_nodes": 14,
           "mean_bdd_nodes": 14.0,
           "node_count_cv": 0.0,
-          "solve_time_ms": 0.248,
+          "solve_time_ms": 0.2376,
           "stable": true
         },
         "canaries_killed": 0,
@@ -406,7 +406,7 @@
           "max_bdd_nodes": 67,
           "mean_bdd_nodes": 64.5,
           "node_count_cv": 0.0388,
-          "solve_time_ms": 1.0202,
+          "solve_time_ms": 0.9703,
           "stable": true
         },
         "canaries_killed": 1,
@@ -441,7 +441,7 @@
           "max_bdd_nodes": 471,
           "mean_bdd_nodes": 426.5,
           "node_count_cv": 0.1043,
-          "solve_time_ms": 5.2187,
+          "solve_time_ms": 4.976,
           "stable": true
         },
         "canaries_killed": 1,
@@ -488,7 +488,7 @@
           "max_bdd_nodes": 247,
           "mean_bdd_nodes": 214.25,
           "node_count_cv": 0.0835,
-          "solve_time_ms": 18.8247,
+          "solve_time_ms": 17.9722,
           "stable": true
         },
         "canaries_killed": 1,
@@ -517,7 +517,7 @@
           "max_bdd_nodes": 24,
           "mean_bdd_nodes": 24.0,
           "node_count_cv": 0.0,
-          "solve_time_ms": 0.3951,
+          "solve_time_ms": 0.3839,
           "stable": true
         },
         "canaries_killed": 0,
@@ -555,7 +555,7 @@
           "max_bdd_nodes": 15,
           "mean_bdd_nodes": 15.0,
           "node_count_cv": 0.0,
-          "solve_time_ms": 1.5808,
+          "solve_time_ms": 1.5388,
           "stable": true
         },
         "canaries_killed": 1,
@@ -587,7 +587,7 @@
           "max_bdd_nodes": 27,
           "mean_bdd_nodes": 27.0,
           "node_count_cv": 0.0,
-          "solve_time_ms": 0.4092,
+          "solve_time_ms": 0.4122,
           "stable": true
         },
         "canaries_killed": 0,
@@ -624,7 +624,7 @@
           "max_bdd_nodes": 78,
           "mean_bdd_nodes": 78.0,
           "node_count_cv": 0.0,
-          "solve_time_ms": 2.051,
+          "solve_time_ms": 2.0597,
           "stable": true
         },
         "canaries_killed": 1,
@@ -661,7 +661,7 @@
           "max_bdd_nodes": 56,
           "mean_bdd_nodes": 55.25,
           "node_count_cv": 0.0175,
-          "solve_time_ms": 2.6555,
+          "solve_time_ms": 2.6376,
           "stable": true
         },
         "canaries_killed": 1,
@@ -672,8 +672,8 @@
         "lemma_id": "INV_ISSUE_LEASE_FENCING_MONOTONICITY",
         "tier": "invariant",
         "domain": "object_graph_ledger",
-        "spec_sha256": "1bbd4eaefd1270f8a73678a94bd48ec72153d297abc9930872ee8842262dd925",
-        "merkle_sha256": "f4f0345d68aa948bdc3787cca081cca5a0849c3a2cc96a8b28972d6bfd0651db",
+        "spec_sha256": "f274eea186c9569189e9494077a9ef61a8a57ed4d770dbb92f02d372cedd42be",
+        "merkle_sha256": "28243c91ce811af064c0ba4e2bed705f0b5aa0c484dea0cbed4d3b64391daa09",
         "verdict": "PROVEN",
         "non_vacuous_witness": {
           "caller": "e0",
@@ -687,19 +687,19 @@
         "complexity": {
           "permutations_checked": 8,
           "seed_node_counts": [
-            65,
-            65,
-            65,
-            65,
-            65,
-            65,
-            65,
-            65
+            64,
+            64,
+            64,
+            64,
+            64,
+            64,
+            64,
+            64
           ],
-          "max_bdd_nodes": 65,
-          "mean_bdd_nodes": 65.0,
+          "max_bdd_nodes": 64,
+          "mean_bdd_nodes": 64.0,
           "node_count_cv": 0.0,
-          "solve_time_ms": 4.5095,
+          "solve_time_ms": 5.0142,
           "stable": true
         },
         "canaries_killed": 1,
@@ -730,7 +730,7 @@
           "max_bdd_nodes": 14,
           "mean_bdd_nodes": 13.0,
           "node_count_cv": 0.0769,
-          "solve_time_ms": 0.225,
+          "solve_time_ms": 0.2273,
           "stable": true
         },
         "canaries_killed": 1,
@@ -763,7 +763,7 @@
           "max_bdd_nodes": 73,
           "mean_bdd_nodes": 72.0,
           "node_count_cv": 0.0139,
-          "solve_time_ms": 1.2431,
+          "solve_time_ms": 1.2345,
           "stable": true
         },
         "canaries_killed": 1,
@@ -795,7 +795,7 @@
           "max_bdd_nodes": 31,
           "mean_bdd_nodes": 31.0,
           "node_count_cv": 0.0,
-          "solve_time_ms": 0.4075,
+          "solve_time_ms": 0.3987,
           "stable": true
         },
         "canaries_killed": 0,
@@ -829,7 +829,7 @@
           "max_bdd_nodes": 45,
           "mean_bdd_nodes": 45.0,
           "node_count_cv": 0.0,
-          "solve_time_ms": 0.7549,
+          "solve_time_ms": 0.7551,
           "stable": true
         },
         "canaries_killed": 1,
@@ -861,7 +861,7 @@
           "max_bdd_nodes": 55,
           "mean_bdd_nodes": 55.0,
           "node_count_cv": 0.0,
-          "solve_time_ms": 1.3854,
+          "solve_time_ms": 1.3688,
           "stable": true
         },
         "canaries_killed": 1,
@@ -895,7 +895,7 @@
           "max_bdd_nodes": 65,
           "mean_bdd_nodes": 64.0,
           "node_count_cv": 0.0156,
-          "solve_time_ms": 1.1508,
+          "solve_time_ms": 1.1452,
           "stable": true
         },
         "canaries_killed": 1,
@@ -925,7 +925,7 @@
           "max_bdd_nodes": 12,
           "mean_bdd_nodes": 12.0,
           "node_count_cv": 0.0,
-          "solve_time_ms": 0.2378,
+          "solve_time_ms": 0.2365,
           "stable": true
         },
         "canaries_killed": 0,
@@ -963,7 +963,7 @@
           "max_bdd_nodes": 15,
           "mean_bdd_nodes": 11.875,
           "node_count_cv": 0.195,
-          "solve_time_ms": 0.5271,
+          "solve_time_ms": 0.5163,
           "stable": true
         },
         "canaries_killed": 1,
@@ -1001,7 +1001,7 @@
           "max_bdd_nodes": 41,
           "mean_bdd_nodes": 37.0,
           "node_count_cv": 0.1081,
-          "solve_time_ms": 4.5949,
+          "solve_time_ms": 4.5032,
           "stable": true
         },
         "canaries_killed": 1,
@@ -1013,7 +1013,7 @@
         "tier": "theorem",
         "domain": "object_graph_ledger",
         "spec_sha256": "6b76d0e8c5b46c97e1de9dc9758fb4ce0cdf25467a44c4ef290f81035ec533d3",
-        "merkle_sha256": "42eb30d8293ac08b9cd376f6c452022d23550e7b0896a2edc754b84cff95eda0",
+        "merkle_sha256": "446caba8625ccb4f9d148e2ddadbfccf2ad7d7562f30f21f994b4f792ff52681",
         "verdict": "PROVEN",
         "non_vacuous_witness": {
           "deny_bits_clear": false,
@@ -1039,7 +1039,7 @@
           "max_bdd_nodes": 13,
           "mean_bdd_nodes": 10.5,
           "node_count_cv": 0.165,
-          "solve_time_ms": 0.5244,
+          "solve_time_ms": 0.5185,
           "stable": true
         },
         "canaries_killed": 1,
@@ -1077,7 +1077,7 @@
           "max_bdd_nodes": 8,
           "mean_bdd_nodes": 8.0,
           "node_count_cv": 0.0,
-          "solve_time_ms": 0.5636,
+          "solve_time_ms": 0.5455,
           "stable": true
         },
         "canaries_killed": 1,
@@ -1118,7 +1118,7 @@
           "max_bdd_nodes": 38,
           "mean_bdd_nodes": 38.0,
           "node_count_cv": 0.0,
-          "solve_time_ms": 2.6747,
+          "solve_time_ms": 2.6227,
           "stable": true
         },
         "canaries_killed": 1,
@@ -1132,7 +1132,7 @@
     "samples_per_lemma": 256,
     "all_passed": true,
     "total_samples_checked": 2048,
-    "duration_ms": 44.232,
+    "duration_ms": 44.383,
     "results": [
       {
         "lemma_id": "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE",

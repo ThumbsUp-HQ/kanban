@@ -11,21 +11,22 @@ index 59e4aad0..17305f49 100644
  - Project API (`kanban.api.v1.projects`, `kanban.services.projects`, `kanban.api.v1.schemas.projects`): create/list/get/patch projects and `PUT .../module-defaults`, all under the RLS request transaction with jitter-equalized 404s.
  - Custom field definitions and execution configuration (`kanban.custom_fields`, `kanban.api.v1.custom_fields`, `kanban.api.v1.schemas.custom_fields`): admin-only definition gate across RBAC, API, and Postgres `WITH CHECK` RLS; 7-format output schema (`text`, `number`, `badge`, `markdown_snippet`, `url`, `json_table`, `severity_pill`), zero raw HTML, deterministic `manifest_sha256`, and partitioned `user_access_hash` cache isolation.
 diff --git a/kanban/custom_fields/approvals.py b/kanban/custom_fields/approvals.py
-index aa34d024..23490fbc 100644
+index aa34d024..fc55e83e 100644
 --- a/kanban/custom_fields/approvals.py
 +++ b/kanban/custom_fields/approvals.py
-@@ -26,6 +26,10 @@ from kanban.api.v1.schemas.custom_fields import (
+@@ -26,6 +26,11 @@ from kanban.api.v1.schemas.custom_fields import (
  from kanban.custom_fields.manifest import compute_field_manifest_sha256
  from kanban.security import load_key_material
  from kanban.security.keys import derive_subkey
 +from kanban.security.lemmas.primitives import (
 +    evaluate_s132_cache_partition,
++    evaluate_s132_principal_separation,
 +    lookup_s132_approver_tier,
 +)
  from kanban.services.activity import ActivityEventType, record_activity
  from kanban.services.projects import get_project_or_404
  
-@@ -40,15 +44,7 @@ AAL2_FRESHNESS_SECONDS: Final[int] = 900
+@@ -40,15 +45,7 @@ AAL2_FRESHNESS_SECONDS: Final[int] = 900
  HMAC_PURPOSE: Final[str] = "custom-field-approval/v1"
  SHA256_BYTE_LEN: Final[int] = 32
  
@@ -42,7 +43,7 @@ index aa34d024..23490fbc 100644
  
  
  class ApprovalRevokedError(Exception):
-@@ -62,8 +58,8 @@ class ApprovalRevokedError(Exception):
+@@ -62,8 +59,8 @@ class ApprovalRevokedError(Exception):
  
  def validate_escalation_tuple(target_scope: str, credential_mode: str) -> str | None:
      """Validate (target_scope, credential_mode) against the S13.2 matrix."""
@@ -53,7 +54,7 @@ index aa34d024..23490fbc 100644
          msg = (
              f"The combination of scope '{target_scope}' and credential mode "
              f"'{credential_mode}' is not permitted"
-@@ -74,7 +70,7 @@ def validate_escalation_tuple(target_scope: str, credential_mode: str) -> str |
+@@ -74,7 +71,7 @@ def validate_escalation_tuple(target_scope: str, credential_mode: str) -> str |
              title="Escalation Combo Invalid",
              detail=msg,
          )
@@ -62,7 +63,7 @@ index aa34d024..23490fbc 100644
  
  
  def required_approver_tier(target_scope: str, credential_mode: str) -> str | None:
-@@ -116,11 +112,7 @@ def compute_cache_partition_key(  # noqa: PLR0913, PLR0917
+@@ -116,14 +113,10 @@ def compute_cache_partition_key(  # noqa: PLR0913, PLR0917
      """Compute cache authorization flag and partitioned user_access_hash."""
      del issue_id, field_id, script_version  # Used in outer query/key construction
      validate_escalation_tuple(target_scope, credential_mode)
@@ -74,7 +75,147 @@ index aa34d024..23490fbc 100644
 +    return evaluate_s132_cache_partition(target_scope, credential_mode, caller_user_access_hash)
  
  
- async def assert_execution_authorized(  # noqa: C901
+-async def assert_execution_authorized(  # noqa: C901
++async def assert_execution_authorized(
+     session: AsyncSession,
+     definition: CustomFieldDefinition,
+     auth_pepper: bytes | None = None,
+@@ -181,16 +174,18 @@ async def assert_execution_authorized(  # noqa: C901
+         msg = "Execution not authorized: invalid or missing approval signature"
+         raise ApprovalRevokedError(msg, code="APPROVAL_REVOKED")
+ 
+-    if approval.primary_approver_id == approval.requested_by_id:
+-        msg = "Execution not authorized: self-approval is forbidden"
+-        raise ApprovalRevokedError(msg, code="APPROVAL_REVOKED")
+-
+-    if expected_tier == "SERVER_ADMIN_DUAL" and (
+-        approval.secondary_approver_id is None
+-        or approval.secondary_approver_id
+-        in (approval.primary_approver_id, approval.requested_by_id)
+-    ):
+-        msg = "Execution not authorized: dual-control distinct approvers required"
++    sod_ok, sod_reason = evaluate_s132_principal_separation(
++        expected_tier,
++        requester_id=approval.requested_by_id,
++        primary_approver_id=approval.primary_approver_id,
++        secondary_approver_id=approval.secondary_approver_id,
++    )
++    if not sod_ok:
++        msg = (
++            "Execution not authorized: self-approval is forbidden"
++            if sod_reason == "SELF_APPROVAL_FORBIDDEN"
++            else "Execution not authorized: dual-control distinct approvers required"
++        )
+         raise ApprovalRevokedError(msg, code="APPROVAL_REVOKED")
+ 
+     if auth_pepper is None:
+diff --git a/kanban/issues/lease_service.py b/kanban/issues/lease_service.py
+index 8c32e281..21f07c4e 100644
+--- a/kanban/issues/lease_service.py
++++ b/kanban/issues/lease_service.py
+@@ -13,6 +13,7 @@ from sqlalchemy import select, text
+ from database.models.issue_lease import IssueLease
+ from database.models.issues import Issue
+ from kanban.api.problems import ProblemException
++from kanban.security.lemmas.primitives import evaluate_issue_lease_fencing
+ from kanban.security.permissions import Capability, require_capability
+ from kanban.services.issue_keys import resolve_issue_ref
+ 
+@@ -188,15 +189,21 @@ async def heartbeat_issue_lease(
+             detail="No active unexpired lease found on this issue to heartbeat",
+         )
+ 
+-    if lease.principal_id != caller.principal_id:
++    allowed, problem_code = evaluate_issue_lease_fencing(
++        current_fencing_token=lease.fencing_token,
++        presented_fencing_token=fencing_token,
++        lease_active=True,
++        lease_holder_id=lease.principal_id,
++        caller_id=caller.principal_id,
++    )
++    if not allowed and problem_code == "LEASE_HELD":
+         raise ProblemException(
+             code="LEASE_HELD",
+             status=409,
+             title="Lease Held",
+             detail="Cannot heartbeat lease held by another principal",
+         )
+-
+-    if fencing_token is not None and fencing_token < lease.fencing_token:
++    if not allowed and problem_code == "FENCING_TOKEN_STALE":
+         raise ProblemException(
+             code="FENCING_TOKEN_STALE",
+             status=409,
+@@ -240,15 +247,22 @@ async def release_issue_lease(
+             (await session.execute(role_stmt, {"project_id": issue.project_id})).scalar()
+         )
+ 
+-    if lease.principal_id != caller.principal_id and not is_admin:
++    rel_allowed, rel_code = evaluate_issue_lease_fencing(
++        current_fencing_token=lease.fencing_token,
++        presented_fencing_token=fencing_token,
++        lease_active=True,
++        lease_holder_id=lease.principal_id,
++        caller_id=caller.principal_id,
++        admin_override=is_admin,
++    )
++    if not rel_allowed and rel_code == "LEASE_HELD":
+         raise ProblemException(
+             code="LEASE_HELD",
+             status=403,
+             title="Forbidden",
+             detail="Cannot release lease held by another principal",
+         )
+-
+-    if fencing_token is not None and fencing_token < lease.fencing_token:
++    if not rel_allowed and rel_code == "FENCING_TOKEN_STALE":
+         raise ProblemException(
+             code="FENCING_TOKEN_STALE",
+             status=409,
+@@ -270,7 +284,16 @@ async def validate_caller_lease_and_fencing(
+     admin_override: bool = False,
+ ) -> None:
+     """Verify write safety against stale fencing tokens and unexpired leases held by others."""
+-    if fencing_token is not None and fencing_token < issue.fencing_token:
++    active_lease = None if admin_override else await get_active_lease(session, issue.id)
++    allowed, problem_code = evaluate_issue_lease_fencing(
++        current_fencing_token=issue.fencing_token,
++        presented_fencing_token=fencing_token,
++        lease_active=active_lease is not None,
++        lease_holder_id=active_lease.principal_id if active_lease is not None else None,
++        caller_id=caller.principal_id,
++        admin_override=admin_override,
++    )
++    if not allowed and problem_code == "FENCING_TOKEN_STALE":
+         raise ProblemException(
+             code="FENCING_TOKEN_STALE",
+             status=409,
+@@ -280,16 +303,12 @@ async def validate_caller_lease_and_fencing(
+                 f"fencing_token {issue.fencing_token}"
+             ),
+         )
+-
+-    if not admin_override:
+-        active_lease = await get_active_lease(session, issue.id)
+-        if active_lease is not None and active_lease.principal_id != caller.principal_id:
+-            raise ProblemException(
+-                code="LEASE_HELD",
+-                status=409,
+-                title="Lease Held",
+-                detail=(
+-                    f"Issue is leased by another principal until "
+-                    f"{active_lease.expires_at.isoformat()}"
+-                ),
+-            )
++    if not allowed and problem_code == "LEASE_HELD" and active_lease is not None:
++        raise ProblemException(
++            code="LEASE_HELD",
++            status=409,
++            title="Lease Held",
++            detail=(
++                f"Issue is leased by another principal until {active_lease.expires_at.isoformat()}"
++            ),
++        )
 diff --git a/kanban/security/boundary.py b/kanban/security/boundary.py
 index 77c22f89..b0ee2f18 100644
 --- a/kanban/security/boundary.py
@@ -396,10 +537,10 @@ index 22ff7805..826e6492 100644
 +    return _format_ip(client_ip, bucket_ipv6=bucket_ipv6)
 diff --git a/kanban/security/lemmas/__init__.py b/kanban/security/lemmas/__init__.py
 new file mode 100644
-index 00000000..3fd1fd70
+index 00000000..3e8ffe11
 --- /dev/null
 +++ b/kanban/security/lemmas/__init__.py
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,173 @@
 +"""Compositional QF_BV lemma-based security verification package for Kanban.
 +
 +Contains zero runtime database imports so kanban, mcp, and agent share
@@ -464,7 +605,10 @@ index 00000000..3fd1fd70
 +    Capability,
 +    CredentialBoundary,
 +    EmptyCapabilitySet,
++    apply_explicit_deny_mask,
 +    capabilities_to_names,
++    evaluate_issue_lease_fencing,
++    evaluate_s132_principal_separation,
 +    get_required_tool_capability,
 +    parse_token_scope_mask,
 +)
@@ -543,6 +687,7 @@ index 00000000..3fd1fd70
 +    "SymSubset",
 +    "SymUle",
 +    "SymUlt",
++    "apply_explicit_deny_mask",
 +    "build_canonical_lemma_dag",
 +    "canonical_expr_bytes",
 +    "capabilities_to_names",
@@ -552,6 +697,8 @@ index 00000000..3fd1fd70
 +    "domain_constraints_for_vars",
 +    "enum_const",
 +    "eval_expr",
++    "evaluate_issue_lease_fencing",
++    "evaluate_s132_principal_separation",
 +    "export_catalog_smt2",
 +    "export_lemma_smt2",
 +    "expr_to_smt2",
@@ -1471,7 +1618,7 @@ index 00000000..48ebe3c7
 +            return bool((set_mask >> idx) & 1)
 diff --git a/kanban/security/lemmas/catalog.py b/kanban/security/lemmas/catalog.py
 new file mode 100644
-index 00000000..ce9f0105
+index 00000000..f4d6a7f7
 --- /dev/null
 +++ b/kanban/security/lemmas/catalog.py
 @@ -0,0 +1,1693 @@
@@ -2760,7 +2907,7 @@ index 00000000..ce9f0105
 +            SymIff(
 +                mutation_committed,
 +                sym_and(
-+                    SymEq(presented_token, curr_token),
++                    SymUle(curr_token, presented_token),
 +                    SymImplies(lease_active, SymEq(caller, holder)),
 +                ),
 +            ),
@@ -3538,10 +3685,10 @@ index 00000000..fff2bc55
 +        )
 diff --git a/kanban/security/lemmas/drt.py b/kanban/security/lemmas/drt.py
 new file mode 100644
-index 00000000..2098abb3
+index 00000000..e99e4dce
 --- /dev/null
 +++ b/kanban/security/lemmas/drt.py
-@@ -0,0 +1,591 @@
+@@ -0,0 +1,605 @@
 +"""Deterministic seeded Differential Random Testing (DRT) with delta-shrinking.
 +
 +Bridges the verification gap between symbolic QF_BV LemmaSpec ASTs and live
@@ -3564,8 +3711,11 @@ index 00000000..2098abb3
 +    TOOL_REQUIRED_CAPABILITIES,
 +    Capability,
 +    CredentialBoundary,
++    apply_explicit_deny_mask,
 +    compute_effective_capabilities,
++    evaluate_issue_lease_fencing,
 +    evaluate_s132_cache_partition,
++    evaluate_s132_principal_separation,
 +    get_required_tool_capability,
 +    lookup_s132_approver_tier,
 +    parse_token_scope_mask,
@@ -3778,7 +3928,7 @@ index 00000000..2098abb3
 +    spec: LemmaSpec, vec: DrtVector
 +) -> tuple[dict[str, AssignmentValue], bool]:
 +    d_allow, g_allow, d_deny, g_deny = vec
-+    live_eff = int(Capability((d_allow | g_allow) & ~(d_deny | g_deny) & 0xFF))
++    live_eff = int(apply_explicit_deny_mask(d_allow | g_allow, d_deny | g_deny))
 +    env: dict[str, AssignmentValue] = {
 +        "direct_allow": d_allow,
 +        "group_allow": g_allow,
@@ -3840,13 +3990,16 @@ index 00000000..2098abb3
 +    ws_pinned = bool(ws_pinned_i)
 +    is_multi_global = bool(global_req_i) and len(key_proj_uuids) > 1
 +
++    ws_allow = (
++        frozenset({_CANONICAL_UUIDS[key_ws_idx]}) if ws_pinned else frozenset(_CANONICAL_UUIDS)
++    )
 +    boundary = CredentialBoundary(
-+        scope_tier="workspace" if ws_pinned else "global",
-+        workspace_allowlist=frozenset({_CANONICAL_UUIDS[key_ws_idx]}) if ws_pinned else frozenset(),
++        scope_tier="project",
++        workspace_allowlist=ws_allow,
 +        project_allowlist=key_proj_uuids,
 +    )
 +    ws_ok = boundary.allows_workspace(_CANONICAL_UUIDS[req_ws_idx])
-+    projs_ok = all(p in key_proj_uuids for p in req_proj_uuids)
++    projs_ok = all(boundary.allows_project(p) for p in req_proj_uuids)
 +    accepted = (not is_multi_global) and ws_ok and projs_ok
 +    eff_tuple = (
 +        tuple(i for i in range(4) if ((key_proj_mask & req_proj_mask) >> i) & 1) if accepted else ()
@@ -3955,16 +4108,18 @@ index 00000000..2098abb3
 +    if combo_valid:
 +        cache_ok, _ = evaluate_s132_cache_partition(sc_val, md_val, b"h" * 32)
 +
++    sod_ok, _ = evaluate_s132_principal_separation(
++        req_tier,
++        requester_id=req_i,
++        primary_approver_id=ap1_i,
++        secondary_approver_id=ap2_i if has_ap2 else None,
++    )
 +    if not combo_valid:
 +        authorized = False
 +    elif req_tier is None:
 +        authorized = True
-+    elif req_tier == "SERVER_ADMIN_DUAL":
-+        authorized = (
-+            appr_ok and hmac_ok and man_ok and has_ap2 and len({req_i, ap1_i, ap2_i}) == 3  # noqa: PLR2004
-+        )
 +    else:
-+        authorized = appr_ok and hmac_ok and man_ok and (req_i != ap1_i)
++        authorized = appr_ok and hmac_ok and man_ok and sod_ok
 +
 +    env: dict[str, AssignmentValue] = {
 +        "target_scope": sc_val,
@@ -3987,7 +4142,13 @@ index 00000000..2098abb3
 +) -> tuple[dict[str, AssignmentValue], bool]:
 +    curr_tok, pres_tok, active_i, holder_i, caller_i = vec
 +    lease_active = bool(active_i)
-+    committed = (pres_tok == curr_tok) and ((not lease_active) or (caller_i == holder_i))
++    committed, _ = evaluate_issue_lease_fencing(
++        current_fencing_token=curr_tok,
++        presented_fencing_token=pres_tok,
++        lease_active=lease_active,
++        lease_holder_id=holder_i,
++        caller_id=caller_i,
++    )
 +    env: dict[str, AssignmentValue] = {
 +        "curr_token": curr_tok,
 +        "presented_token": pres_tok,
@@ -4135,10 +4296,10 @@ index 00000000..2098abb3
 +    )
 diff --git a/kanban/security/lemmas/primitives.py b/kanban/security/lemmas/primitives.py
 new file mode 100644
-index 00000000..0da76823
+index 00000000..0f31d573
 --- /dev/null
 +++ b/kanban/security/lemmas/primitives.py
-@@ -0,0 +1,662 @@
+@@ -0,0 +1,719 @@
 +"""Zero-database pure-Python security primitives and canonical policy tables.
 +
 +Provides the single authoritative source of truth for Capability bitmasks,
@@ -4177,10 +4338,13 @@ index 00000000..0da76823
 +    "CredentialBoundary",
 +    "EmptyCapabilitySet",
 +    "SupportsIntrospection",
++    "apply_explicit_deny_mask",
 +    "as_uuid_or_none",
 +    "capabilities_to_names",
 +    "compute_effective_capabilities",
++    "evaluate_issue_lease_fencing",
 +    "evaluate_s132_cache_partition",
++    "evaluate_s132_principal_separation",
 +    "get_required_tool_capability",
 +    "lookup_s132_approver_tier",
 +    "parse_token_scope_mask",
@@ -4379,6 +4543,11 @@ index 00000000..0da76823
 +)
 +
 +
++def apply_explicit_deny_mask(allow_mask: int, deny_mask: int) -> Capability:
++    """Compute effective capability bitmask enforcing S3.2 explicit deny precedence."""
++    return Capability((int(allow_mask) & (~int(deny_mask))) & int(Capability.ALL))
++
++
 +def parse_token_scope_mask(token_scopes: Sequence[str]) -> Capability:
 +    """Parse a sequence of token scopes into an additive capability mask.
 +
@@ -4461,6 +4630,55 @@ index 00000000..0da76823
 +    if credential_mode in ("PROJECT_ADMIN_SP", "SERVER_ADMIN_SP"):
 +        return (True, b"")
 +    return (True, caller_user_access_hash)
++
++
++def evaluate_s132_principal_separation(
++    required_tier: str | None,
++    *,
++    requester_id: object,
++    primary_approver_id: object | None,
++    secondary_approver_id: object | None = None,
++) -> tuple[bool, str | None]:
++    """Verify S13.2 Separation-of-Duty across requester, primary, and secondary approvers.
++
++    Returns `(is_valid, failure_code_or_none)`.
++    """
++    if required_tier is None:
++        return True, None
++    if primary_approver_id is None:
++        return False, "PRIMARY_APPROVER_MISSING"
++    if primary_approver_id == requester_id:
++        return False, "SELF_APPROVAL_FORBIDDEN"
++    if required_tier == "SERVER_ADMIN_DUAL" and (
++        secondary_approver_id is None
++        or secondary_approver_id in (primary_approver_id, requester_id)
++    ):
++        return False, "DUAL_CONTROL_DISTINCT_APPROVER_REQUIRED"
++    return True, None
++
++
++def evaluate_issue_lease_fencing(  # noqa: PLR0913
++    *,
++    current_fencing_token: int,
++    presented_fencing_token: int | None,
++    lease_active: bool,
++    lease_holder_id: object | None,
++    caller_id: object,
++    admin_override: bool = False,
++) -> tuple[bool, str | None]:
++    """Evaluate monotonic fencing token check and active foreign-lease exclusion.
++
++    Returns `(is_allowed, problem_code_or_none)` shared across `lease_service.py`
++    and `INV_ISSUE_LEASE_FENCING_MONOTONICITY` DRT verification:
++    - `presented_fencing_token < current_fencing_token` -> `(False, "FENCING_TOKEN_STALE")`
++    - Unexpired foreign lease without `admin_override` -> `(False, "LEASE_HELD")`
++    - Otherwise -> `(True, None)`
++    """
++    if presented_fencing_token is not None and presented_fencing_token < current_fencing_token:
++        return False, "FENCING_TOKEN_STALE"
++    if not admin_override and lease_active and lease_holder_id != caller_id:
++        return False, "LEASE_HELD"
++    return True, None
 +
 +
 +def as_uuid_or_none(val: object) -> uuid.UUID | None:
@@ -6053,7 +6271,7 @@ index d6ced730..2c5736de 100644
  
  MAX_KEY_TTL_DAYS: Final[int] = 365
 diff --git a/kanban/security/permissions.py b/kanban/security/permissions.py
-index 641a9205..cade8afd 100644
+index 641a9205..30f66b43 100644
 --- a/kanban/security/permissions.py
 +++ b/kanban/security/permissions.py
 @@ -2,8 +2,7 @@
@@ -6066,7 +6284,7 @@ index 641a9205..cade8afd 100644
  
  from sqlalchemy import func, select, text
  
-@@ -14,118 +13,33 @@ from database.models import (
+@@ -14,118 +13,34 @@ from database.models import (
      PrincipalGroupClosure,
  )
  from kanban.api.problems import ProblemException, not_found
@@ -6076,6 +6294,7 @@ index 641a9205..cade8afd 100644
 +from kanban.security.lemmas.primitives import (
 +    SCOPE_CAPABILITY_MAP,
 +    Capability,
++    apply_explicit_deny_mask,
 +    capabilities_to_names,
 +    compute_effective_capabilities,
 +    parse_token_scope_mask,
@@ -6204,6 +6423,15 @@ index 641a9205..cade8afd 100644
  
  
  async def _check_ephemeral_confinement(
+@@ -243,7 +158,7 @@ async def evaluate_capabilities(  # noqa: PLR0911
+         allow_mask: int = row[0]
+         deny_mask: int = row[1]
+         # Explicit Deny Precedence: any DENY bit on the principal or any ancestor group clears it
+-        return Capability(allow_mask & (~deny_mask))
++        return apply_explicit_deny_mask(allow_mask, deny_mask)
+ 
+     token_mask = parse_token_scope_mask(principal_ctx.token_scopes)
+     if token_mask == Capability.NONE:
 diff --git a/kanban/tests/security/lemmas/__init__.py b/kanban/tests/security/lemmas/__init__.py
 new file mode 100644
 index 00000000..8187d54f
@@ -6213,14 +6441,15 @@ index 00000000..8187d54f
 +"""Unit tests for the QF_BV lemma-based security verification engine."""
 diff --git a/kanban/tests/security/lemmas/test_dag_catalog_and_drt.py b/kanban/tests/security/lemmas/test_dag_catalog_and_drt.py
 new file mode 100644
-index 00000000..e58e9626
+index 00000000..d152cbb7
 --- /dev/null
 +++ b/kanban/tests/security/lemmas/test_dag_catalog_and_drt.py
-@@ -0,0 +1,414 @@
+@@ -0,0 +1,425 @@
 +"""Unit tests for the 4-tier LemmaDAG, 32-lemma security catalog, and seeded DRT suite."""
 +
 +from __future__ import annotations
 +
++import sys
 +import time
 +import uuid
 +from dataclasses import replace
@@ -6282,14 +6511,6 @@ index 00000000..e58e9626
 +    report = dag.prove_all(prover)
 +
 +    assert report.all_proven is True
-+    # Under coverage.py sys.settrace branch hooks, pure-Python BDD loops run ~4-5x slower;
-+    # verify untraced wall-clock latency is strictly < 250ms (and traced < 750ms).
-+    assert report.total_duration_ms < 750.0
-+    t_fast = time.perf_counter()
-+    fast_report = dag.prove_all(FiniteDomainProver(permutations=2), verify_canaries=False)
-+    fast_ms = (time.perf_counter() - t_fast) * 1000.0
-+    assert fast_report.all_proven is True
-+    assert fast_ms < 250.0
 +    assert report.summary_counts["PROVEN"] == 32
 +    assert report.summary_counts["total"] == 32
 +    assert report.summary_counts["COUNTEREXAMPLE"] == 0
@@ -6322,6 +6543,24 @@ index 00000000..e58e9626
 +    assert report_dict["schema_version"] == "kb-lemma-report/v1"
 +    assert report_dict["all_proven"] is True
 +    assert len(report_dict["lemmas"]) == 32
++
++
++def test_untraced_full_catalog_proof_and_256_sample_drt_under_250ms() -> None:
++    """Verify full K=8 + 23-canary catalog proof + 256-sample DRT finishes in < 250ms."""
++    dag = build_canonical_lemma_dag()
++    previous_trace = sys.gettrace()
++    sys.settrace(None)
++    try:
++        t0 = time.perf_counter()
++        proof_report = dag.prove_all(FiniteDomainProver(permutations=8), verify_canaries=True)
++        drt_report = run_drt_suite(dag, seed=DEFAULT_DRT_SEED, samples_per_lemma=256)
++        combined_ms = (time.perf_counter() - t0) * 1000.0
++    finally:
++        sys.settrace(previous_trace)
++
++    assert proof_report.all_proven is True
++    assert drt_report.all_passed is True
++    assert combined_ms < 250.0
 +
 +
 +def test_every_registered_mutation_canary_yields_explicit_counterexample() -> None:
@@ -6633,10 +6872,10 @@ index 00000000..e58e9626
 +    assert s132_res.samples_checked == 256
 diff --git a/kanban/tests/security/lemmas/test_prover_and_smt2.py b/kanban/tests/security/lemmas/test_prover_and_smt2.py
 new file mode 100644
-index 00000000..06855a47
+index 00000000..19c82d7e
 --- /dev/null
 +++ b/kanban/tests/security/lemmas/test_prover_and_smt2.py
-@@ -0,0 +1,661 @@
+@@ -0,0 +1,710 @@
 +"""Unit tests for QF_BV AST, ROBDD prover, SMT-LIB2 exporter, and unified primitives."""
 +
 +from __future__ import annotations
@@ -6703,9 +6942,12 @@ index 00000000..06855a47
 +    SURFACE_ALLOWED_SCOPES as PRIMITIVES_SURFACE_SCOPES,
 +)
 +from kanban.security.lemmas.primitives import (
++    apply_explicit_deny_mask,
 +    as_uuid_or_none,
 +    compute_effective_capabilities,
++    evaluate_issue_lease_fencing,
 +    evaluate_s132_cache_partition,
++    evaluate_s132_principal_separation,
 +    lookup_s132_approver_tier,
 +)
 +from kanban.security.mcp_keys import SURFACE_ALLOWED_SCOPES
@@ -6967,6 +7209,52 @@ index 00000000..06855a47
 +    assert evaluate_s132_cache_partition("SERVER", "SERVER_ADMIN_SP", b"abc") == (False, b"")
 +    assert evaluate_s132_cache_partition("PROJECT", "PROJECT_ADMIN_SP", b"abc") == (True, b"")
 +    assert evaluate_s132_cache_partition("PROJECT", "INVOKING_USER", b"abc") == (True, b"abc")
++
++    assert apply_explicit_deny_mask(0b0011, 0b0010) == Capability(0b0001)
++    assert evaluate_s132_principal_separation(
++        None, requester_id="u1", primary_approver_id=None
++    ) == (True, None)
++    assert evaluate_s132_principal_separation(
++        "PROJECT_ADMIN", requester_id="u1", primary_approver_id=None
++    ) == (False, "PRIMARY_APPROVER_MISSING")
++    assert evaluate_s132_principal_separation(
++        "PROJECT_ADMIN", requester_id="u1", primary_approver_id="u1"
++    ) == (False, "SELF_APPROVAL_FORBIDDEN")
++    assert evaluate_s132_principal_separation(
++        "SERVER_ADMIN_DUAL",
++        requester_id="u1",
++        primary_approver_id="u2",
++        secondary_approver_id="u2",
++    ) == (False, "DUAL_CONTROL_DISTINCT_APPROVER_REQUIRED")
++    assert evaluate_s132_principal_separation(
++        "SERVER_ADMIN_DUAL",
++        requester_id="u1",
++        primary_approver_id="u2",
++        secondary_approver_id="u3",
++    ) == (True, None)
++
++    assert evaluate_issue_lease_fencing(
++        current_fencing_token=3,
++        presented_fencing_token=2,
++        lease_active=False,
++        lease_holder_id=None,
++        caller_id="u1",
++    ) == (False, "FENCING_TOKEN_STALE")
++    assert evaluate_issue_lease_fencing(
++        current_fencing_token=3,
++        presented_fencing_token=5,
++        lease_active=True,
++        lease_holder_id="u2",
++        caller_id="u1",
++    ) == (False, "LEASE_HELD")
++    assert evaluate_issue_lease_fencing(
++        current_fencing_token=3,
++        presented_fencing_token=5,
++        lease_active=True,
++        lease_holder_id="u2",
++        caller_id="u1",
++        admin_override=True,
++    ) == (True, None)
 +
 +    uid = uuid.uuid4()
 +    assert as_uuid_or_none(None) is None
@@ -7655,10 +7943,10 @@ index 3619212f..e398961c 100644
      allowed_tools = getattr(boundary, "allowed_tools", None)
      if allowed_tools is None:
 diff --git a/mcp/tests/test_mcp_capability_mask_and_cidr.py b/mcp/tests/test_mcp_capability_mask_and_cidr.py
-index 6b004621..1c2509ab 100644
+index 6b004621..d95eaaae 100644
 --- a/mcp/tests/test_mcp_capability_mask_and_cidr.py
 +++ b/mcp/tests/test_mcp_capability_mask_and_cidr.py
-@@ -13,6 +13,7 @@ Validates KB-SEC-05 Actions 2 and 3:
+@@ -13,10 +13,11 @@ Validates KB-SEC-05 Actions 2 and 3:
  from __future__ import annotations
  
  import base64
@@ -7666,6 +7954,11 @@ index 6b004621..1c2509ab 100644
  import os
  import re
  import uuid
+-from typing import Any
++from typing import TYPE_CHECKING, Any
+ 
+ import httpx
+ import pytest
 @@ -28,6 +29,21 @@ from kanban.api.v1.admin.workload_identities import (
      WorkloadPolicyUpdateRequest,
  )
@@ -7688,7 +7981,7 @@ index 6b004621..1c2509ab 100644
  from mcp.app import create_mcp_app
  from mcp.auth import McpAuthContext, McpAuthMiddleware
  from mcp.errors import KbMcpError, McpErrorCode
-@@ -36,9 +52,12 @@ from mcp.protocol import InMemorySessionStore, McpProtocolHandler
+@@ -36,12 +52,18 @@ from mcp.protocol import InMemorySessionStore, McpProtocolHandler
  from mcp.registry import Surface, ToolRegistry, ToolSpec
  from mcp.scoping import (
      Capability,
@@ -7701,7 +7994,13 @@ index 6b004621..1c2509ab 100644
  )
  from mcp.settings import McpSettings
  
-@@ -233,7 +252,9 @@ def test_enforce_credential_boundary_workspace_and_project_allowlists() -> None:
++if TYPE_CHECKING:
++    from collections.abc import Callable
++
+ _DUMMY_SCHEMA: dict[str, Any] = {"type": "object"}
+ 
+ 
+@@ -233,7 +255,9 @@ def test_enforce_credential_boundary_workspace_and_project_allowlists() -> None:
      assert boundary_cidr.allows_ip("10.1.2.3") is True
      assert boundary_cidr.allows_ip("192.168.1.1") is False
      assert boundary_cidr.allows_ip("invalid-ip") is False
@@ -7712,7 +8011,7 @@ index 6b004621..1c2509ab 100644
  
  
  @pytest.mark.asyncio
-@@ -593,3 +614,237 @@ def test_workload_policy_validators(monkeypatch: pytest.MonkeyPatch) -> None:
+@@ -593,3 +617,306 @@ def test_workload_policy_validators(monkeypatch: pytest.MonkeyPatch) -> None:
      with pytest.raises(ValidationError) as exc_subj_update:
          WorkloadPolicyUpdateRequest(subject_pattern="bad:*")
      assert "Invalid subject pattern" in str(exc_subj_update.value)
@@ -7846,25 +8145,97 @@ index 6b004621..1c2509ab 100644
 +    assert b"KEY_CIDR_DENIED" in captured_messages[1]["body"]
 +
 +
-+def test_live_intersect_key_and_connection_scope_256_sample_drt() -> None:
-+    """Verify 256-sample DRT against live mcp.scoping.intersect_key_and_connection_scope."""
-+    dag = build_canonical_lemma_dag()
++def _eval_live_mcp_scope_sample(  # noqa: PLR0911, PLR0913
++    intersect_fn: Callable[[McpAuthContext, ConnectionScope], ConnectionScope],
++    auth_ctx: McpAuthContext,
++    boundary: CredentialBoundary,
++    *,
++    is_multi_global: bool,
++    req_indices: list[int],
++    key_projs: list[str],
++    req_ws_slug: str,
++    req_ws_uuid: uuid.UUID,
++    proj_keys: tuple[str, ...],
++) -> tuple[bool, tuple[int, ...]]:
++    """Invoke live intersect_key_and_connection_scope and extract narrowed project indices."""
++    if is_multi_global:
++        try:
++            intersect_fn(auth_ctx, ConnectionScope(mode=ScopeMode.GLOBAL))
++        except KbMcpError:
++            return False, ()
++        return True, ()
++
++    if req_indices:
++        narrowed_indices: list[int] = []
++        for idx in req_indices:
++            try:
++                narrowed_scope = intersect_fn(
++                    auth_ctx,
++                    ConnectionScope(
++                        mode=ScopeMode.PROJECT,
++                        workspace_slug=req_ws_slug,
++                        workspace_id=str(req_ws_uuid),
++                        project_key=proj_keys[idx],
++                    ),
++                )
++            except KbMcpError:
++                return False, ()
++            assert narrowed_scope.mode == ScopeMode.PROJECT
++            assert narrowed_scope.project_key is not None
++            narrowed_indices.append(proj_keys.index(narrowed_scope.project_key))
++        return True, tuple(sorted(set(narrowed_indices)))
++
++    if key_projs:
++        # Project-pinned keys MUST reject workspace-wide connections (scoping.py:328)
++        with pytest.raises(KbMcpError):
++            intersect_fn(
++                auth_ctx,
++                ConnectionScope(
++                    mode=ScopeMode.WORKSPACE,
++                    workspace_slug=req_ws_slug,
++                    workspace_id=str(req_ws_uuid),
++                ),
++            )
++        return boundary.allows_workspace(req_ws_uuid), ()
++
++    try:
++        narrowed_ws = intersect_fn(
++            auth_ctx,
++            ConnectionScope(
++                mode=ScopeMode.WORKSPACE,
++                workspace_slug=req_ws_slug,
++                workspace_id=str(req_ws_uuid),
++            ),
++        )
++    except KbMcpError:
++        return False, ()
++    assert narrowed_ws.mode == ScopeMode.WORKSPACE
++    return True, ()
++
++
++def _make_live_mcp_scope_oracle(
++    intersect_fn: Callable[[McpAuthContext, ConnectionScope], ConnectionScope],
++) -> DrtOracleSpec:
++    """Build a 256-sample DRT oracle wired to a live MCP scope intersection function."""
 +    proj_keys = ("P0", "P1", "P2", "P3")
 +    ws_slugs = ("ws0", "ws1", "ws2", "ws3")
++    ws_uuids = tuple(uuid.UUID(f"00000000-0000-4000-8000-00000000010{idx}") for idx in range(4))
 +    digest = hashlib.sha256(b"drt-mcp-scope").digest()
 +
-+    def _live_mcp_scope_oracle(
-+        spec: LemmaSpec, vec: tuple[int, ...]
-+    ) -> tuple[dict[str, Any], bool]:
++    def _oracle(spec: LemmaSpec, vec: tuple[int, ...]) -> tuple[dict[str, Any], bool]:
 +        key_proj_mask, req_proj_mask, key_ws_idx, req_ws_idx, ws_pinned_i, global_req_i = vec
 +        key_projs = [proj_keys[i] for i in range(4) if (key_proj_mask >> i) & 1]
 +        req_indices = [i for i in range(4) if (req_proj_mask >> i) & 1]
 +        ws_pinned = bool(ws_pinned_i)
 +        is_multi_global = bool(global_req_i) and len(key_projs) > 1
 +
++        has_proj_scope = bool(key_projs or req_indices)
++        tier = "project" if has_proj_scope else ("workspace" if ws_pinned else "global")
++        ws_allow = frozenset({ws_uuids[key_ws_idx]}) if ws_pinned else frozenset(ws_uuids)
 +        boundary = CredentialBoundary(
-+            scope_tier="project",
++            scope_tier=tier,
 +            surface="agent",
++            workspace_allowlist=ws_allow,
 +            project_key_allowlist=frozenset(key_projs),
 +        )
 +        auth_ctx = McpAuthContext(
@@ -7872,54 +8243,23 @@ index 6b004621..1c2509ab 100644
 +            token_sha256=digest,
 +            surface=Surface.AGENT,
 +            scopes=frozenset({"issues:read"}),
++            workspace_id=str(ws_uuids[key_ws_idx]) if ws_pinned else None,
 +            workspace_slug=ws_slugs[key_ws_idx] if ws_pinned else None,
-+            scope_tier="project",
-+            allowed_project_keys=key_projs,
++            scope_tier=tier,
++            allowed_project_keys=key_projs if has_proj_scope else None,
 +            credential_boundary=boundary,
 +        )
 +
-+        accepted = True
-+        if is_multi_global:
-+            try:
-+                intersect_key_and_connection_scope(auth_ctx, ConnectionScope(mode=ScopeMode.GLOBAL))
-+                accepted = False
-+            except KbMcpError:
-+                accepted = False
-+        elif req_indices:
-+            for idx in req_indices:
-+                try:
-+                    intersect_key_and_connection_scope(
-+                        auth_ctx,
-+                        ConnectionScope(
-+                            mode=ScopeMode.PROJECT,
-+                            workspace_slug=ws_slugs[req_ws_idx],
-+                            project_key=proj_keys[idx],
-+                        ),
-+                    )
-+                except KbMcpError:
-+                    accepted = False
-+                    break
-+        else:
-+            ws_probe_ctx = McpAuthContext(
-+                token="kb_ag_drt_ws_probe",  # noqa: S106
-+                token_sha256=digest,
-+                surface=Surface.AGENT,
-+                scopes=frozenset({"issues:read"}),
-+                workspace_slug=ws_slugs[key_ws_idx] if ws_pinned else None,
-+                scope_tier="workspace" if ws_pinned else "global",
-+            )
-+            try:
-+                intersect_key_and_connection_scope(
-+                    ws_probe_ctx,
-+                    ConnectionScope(mode=ScopeMode.WORKSPACE, workspace_slug=ws_slugs[req_ws_idx]),
-+                )
-+            except KbMcpError:
-+                accepted = False
-+
-+        eff_tuple = (
-+            tuple(i for i in range(4) if ((key_proj_mask & req_proj_mask) >> i) & 1)
-+            if accepted
-+            else ()
++        accepted, eff_tuple = _eval_live_mcp_scope_sample(
++            intersect_fn,
++            auth_ctx,
++            boundary,
++            is_multi_global=is_multi_global,
++            req_indices=req_indices,
++            key_projs=key_projs,
++            req_ws_slug=ws_slugs[req_ws_idx],
++            req_ws_uuid=ws_uuids[req_ws_idx],
++            proj_keys=proj_keys,
 +        )
 +        env: dict[str, Any] = {
 +            "key_projects": tuple(i for i in range(4) if (key_proj_mask >> i) & 1),
@@ -7935,18 +8275,46 @@ index 6b004621..1c2509ab 100644
 +            eval_expr(spec.obligation, env)
 +        )
 +
-+    live_oracle = DrtOracleSpec(
++    return DrtOracleSpec(
 +        oracle_id="mcp_connection_scope",
 +        bounds=(15, 15, 3, 3, 1, 1),
-+        evaluate=_live_mcp_scope_oracle,
++        evaluate=_oracle,
 +    )
++
++
++def test_live_intersect_key_and_connection_scope_256_sample_drt() -> None:
++    """Verify 256-sample DRT against live mcp.scoping.intersect_key_and_connection_scope."""
++    dag = build_canonical_lemma_dag()
 +    report = run_drt_suite(
 +        dag,
 +        seed=DEFAULT_DRT_SEED,
 +        samples_per_lemma=256,
-+        oracle_overrides={"mcp_connection_scope": live_oracle},
++        oracle_overrides={
++            "mcp_connection_scope": _make_live_mcp_scope_oracle(intersect_key_and_connection_scope)
++        },
 +    )
 +    assert report.all_passed is True
 +    mcp_res = next(r for r in report.results if r.lemma_id == "LEM_MCP_CONNECTION_SCOPE_NARROWING")
 +    assert mcp_res.passed is True
 +    assert mcp_res.samples_checked == 256
++
++    # Negative mutation canary: if global mode fails open on multi-project keys, DRT MUST fail
++    def _fail_open_global(auth_ctx: McpAuthContext, scope: ConnectionScope) -> ConnectionScope:
++        if scope.is_global:
++            return scope
++        return intersect_key_and_connection_scope(auth_ctx, scope)
++
++    bad_report = run_drt_suite(
++        dag,
++        seed=DEFAULT_DRT_SEED,
++        samples_per_lemma=256,
++        oracle_overrides={"mcp_connection_scope": _make_live_mcp_scope_oracle(_fail_open_global)},
++    )
++    assert bad_report.all_passed is False
++    bad_res = next(
++        r for r in bad_report.results if r.lemma_id == "LEM_MCP_CONNECTION_SCOPE_NARROWING"
++    )
++    assert bad_res.passed is False
++    assert bad_res.mismatch is not None
++    assert bad_res.mismatch.shrunk_assignments["multi_proj_global_req"] is True
++    assert bad_res.mismatch.shrunk_assignments["conn_accepted"] is True

@@ -1283,7 +1283,7 @@ def _build_invariant_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
             SymIff(
                 mutation_committed,
                 sym_and(
-                    SymEq(presented_token, curr_token),
+                    SymUle(curr_token, presented_token),
                     SymImplies(lease_active, SymEq(caller, holder)),
                 ),
             ),

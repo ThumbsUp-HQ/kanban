@@ -1,5 +1,5 @@
 ; ===========================================================================
-; KAN-854 Canonical 32-Lemma QF_BV SMT-LIB v2.6 Bundle (Merkle: fd743bd457970e9974aa1eabdef9c6dba4fffe077ccf660bbc8e3123f4b497ca)
+; KAN-854 Canonical 32-Lemma QF_BV SMT-LIB v2.6 Bundle (Merkle: 9a8446219cf3250381d00223120f8f036b508b4ffc6869e14d263cefdbd885db)
 ; ===========================================================================
 
 ; --- BEGIN SRC_E1_EDGE_HEADER_ORIGIN ---
@@ -360,7 +360,7 @@
 ; --- BEGIN INV_ISSUE_LEASE_FENCING_MONOTONICITY ---
 ; Lemma ID: INV_ISSUE_LEASE_FENCING_MONOTONICITY
 ; Tier: invariant | Domain: object_graph_ledger
-; Spec SHA-256: 1bbd4eaefd1270f8a73678a94bd48ec72153d297abc9930872ee8842262dd925
+; Spec SHA-256: f274eea186c9569189e9494077a9ef61a8a57ed4d770dbb92f02d372cedd42be
 (set-logic QF_BV)
 (declare-const caller (_ BitVec 2))
 (declare-const curr_token (_ BitVec 8))
@@ -368,7 +368,7 @@
 (declare-const lease_active Bool)
 (declare-const mutation_committed Bool)
 (declare-const presented_token (_ BitVec 8))
-(assert (= mutation_committed (and (= presented_token curr_token) (=> lease_active (= caller holder)))))
+(assert (= mutation_committed (and (bvule curr_token presented_token) (=> lease_active (= caller holder)))))
 (assert (not (and (=> (bvult presented_token curr_token) (not mutation_committed)) (=> (and lease_active (not (= caller holder))) (not mutation_committed)))))
 (check-sat)
 (exit)

@@ -36,10 +36,13 @@ __all__ = [
     "CredentialBoundary",
     "EmptyCapabilitySet",
     "SupportsIntrospection",
+    "apply_explicit_deny_mask",
     "as_uuid_or_none",
     "capabilities_to_names",
     "compute_effective_capabilities",
+    "evaluate_issue_lease_fencing",
     "evaluate_s132_cache_partition",
+    "evaluate_s132_principal_separation",
     "get_required_tool_capability",
     "lookup_s132_approver_tier",
     "parse_token_scope_mask",
@@ -238,6 +241,11 @@ ADMIN_WRITE_ACTIONS: Final[frozenset[str]] = frozenset(
 )
 
 
+def apply_explicit_deny_mask(allow_mask: int, deny_mask: int) -> Capability:
+    """Compute effective capability bitmask enforcing S3.2 explicit deny precedence."""
+    return Capability((int(allow_mask) & (~int(deny_mask))) & int(Capability.ALL))
+
+
 def parse_token_scope_mask(token_scopes: Sequence[str]) -> Capability:
     """Parse a sequence of token scopes into an additive capability mask.
 
@@ -320,6 +328,55 @@ def evaluate_s132_cache_partition(
     if credential_mode in ("PROJECT_ADMIN_SP", "SERVER_ADMIN_SP"):
         return (True, b"")
     return (True, caller_user_access_hash)
+
+
+def evaluate_s132_principal_separation(
+    required_tier: str | None,
+    *,
+    requester_id: object,
+    primary_approver_id: object | None,
+    secondary_approver_id: object | None = None,
+) -> tuple[bool, str | None]:
+    """Verify S13.2 Separation-of-Duty across requester, primary, and secondary approvers.
+
+    Returns `(is_valid, failure_code_or_none)`.
+    """
+    if required_tier is None:
+        return True, None
+    if primary_approver_id is None:
+        return False, "PRIMARY_APPROVER_MISSING"
+    if primary_approver_id == requester_id:
+        return False, "SELF_APPROVAL_FORBIDDEN"
+    if required_tier == "SERVER_ADMIN_DUAL" and (
+        secondary_approver_id is None
+        or secondary_approver_id in (primary_approver_id, requester_id)
+    ):
+        return False, "DUAL_CONTROL_DISTINCT_APPROVER_REQUIRED"
+    return True, None
+
+
+def evaluate_issue_lease_fencing(  # noqa: PLR0913
+    *,
+    current_fencing_token: int,
+    presented_fencing_token: int | None,
+    lease_active: bool,
+    lease_holder_id: object | None,
+    caller_id: object,
+    admin_override: bool = False,
+) -> tuple[bool, str | None]:
+    """Evaluate monotonic fencing token check and active foreign-lease exclusion.
+
+    Returns `(is_allowed, problem_code_or_none)` shared across `lease_service.py`
+    and `INV_ISSUE_LEASE_FENCING_MONOTONICITY` DRT verification:
+    - `presented_fencing_token < current_fencing_token` -> `(False, "FENCING_TOKEN_STALE")`
+    - Unexpired foreign lease without `admin_override` -> `(False, "LEASE_HELD")`
+    - Otherwise -> `(True, None)`
+    """
+    if presented_fencing_token is not None and presented_fencing_token < current_fencing_token:
+        return False, "FENCING_TOKEN_STALE"
+    if not admin_override and lease_active and lease_holder_id != caller_id:
+        return False, "LEASE_HELD"
+    return True, None
 
 
 def as_uuid_or_none(val: object) -> uuid.UUID | None:

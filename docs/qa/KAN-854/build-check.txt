@@ -23,7 +23,7 @@ $ uv run lint-imports
 Contracts
 ---------
 
-Analyzed 1598 files, 7031 dependencies.
+Analyzed 1598 files, 7032 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)

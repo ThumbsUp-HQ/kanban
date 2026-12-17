@@ -17,7 +17,7 @@ import hashlib
 import os
 import re
 import uuid
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
@@ -60,6 +60,9 @@ from mcp.scoping import (
     intersect_key_and_connection_scope,
 )
 from mcp.settings import McpSettings
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _DUMMY_SCHEMA: dict[str, Any] = {"type": "object"}
 
@@ -744,25 +747,97 @@ async def test_mcp_auth_middleware_ipv6_128_and_missing_client_fail_closed(
     assert b"KEY_CIDR_DENIED" in captured_messages[1]["body"]
 
 
-def test_live_intersect_key_and_connection_scope_256_sample_drt() -> None:
-    """Verify 256-sample DRT against live mcp.scoping.intersect_key_and_connection_scope."""
-    dag = build_canonical_lemma_dag()
+def _eval_live_mcp_scope_sample(  # noqa: PLR0911, PLR0913
+    intersect_fn: Callable[[McpAuthContext, ConnectionScope], ConnectionScope],
+    auth_ctx: McpAuthContext,
+    boundary: CredentialBoundary,
+    *,
+    is_multi_global: bool,
+    req_indices: list[int],
+    key_projs: list[str],
+    req_ws_slug: str,
+    req_ws_uuid: uuid.UUID,
+    proj_keys: tuple[str, ...],
+) -> tuple[bool, tuple[int, ...]]:
+    """Invoke live intersect_key_and_connection_scope and extract narrowed project indices."""
+    if is_multi_global:
+        try:
+            intersect_fn(auth_ctx, ConnectionScope(mode=ScopeMode.GLOBAL))
+        except KbMcpError:
+            return False, ()
+        return True, ()
+
+    if req_indices:
+        narrowed_indices: list[int] = []
+        for idx in req_indices:
+            try:
+                narrowed_scope = intersect_fn(
+                    auth_ctx,
+                    ConnectionScope(
+                        mode=ScopeMode.PROJECT,
+                        workspace_slug=req_ws_slug,
+                        workspace_id=str(req_ws_uuid),
+                        project_key=proj_keys[idx],
+                    ),
+                )
+            except KbMcpError:
+                return False, ()
+            assert narrowed_scope.mode == ScopeMode.PROJECT
+            assert narrowed_scope.project_key is not None
+            narrowed_indices.append(proj_keys.index(narrowed_scope.project_key))
+        return True, tuple(sorted(set(narrowed_indices)))
+
+    if key_projs:
+        # Project-pinned keys MUST reject workspace-wide connections (scoping.py:328)
+        with pytest.raises(KbMcpError):
+            intersect_fn(
+                auth_ctx,
+                ConnectionScope(
+                    mode=ScopeMode.WORKSPACE,
+                    workspace_slug=req_ws_slug,
+                    workspace_id=str(req_ws_uuid),
+                ),
+            )
+        return boundary.allows_workspace(req_ws_uuid), ()
+
+    try:
+        narrowed_ws = intersect_fn(
+            auth_ctx,
+            ConnectionScope(
+                mode=ScopeMode.WORKSPACE,
+                workspace_slug=req_ws_slug,
+                workspace_id=str(req_ws_uuid),
+            ),
+        )
+    except KbMcpError:
+        return False, ()
+    assert narrowed_ws.mode == ScopeMode.WORKSPACE
+    return True, ()
+
+
+def _make_live_mcp_scope_oracle(
+    intersect_fn: Callable[[McpAuthContext, ConnectionScope], ConnectionScope],
+) -> DrtOracleSpec:
+    """Build a 256-sample DRT oracle wired to a live MCP scope intersection function."""
     proj_keys = ("P0", "P1", "P2", "P3")
     ws_slugs = ("ws0", "ws1", "ws2", "ws3")
+    ws_uuids = tuple(uuid.UUID(f"00000000-0000-4000-8000-00000000010{idx}") for idx in range(4))
     digest = hashlib.sha256(b"drt-mcp-scope").digest()
 
-    def _live_mcp_scope_oracle(
-        spec: LemmaSpec, vec: tuple[int, ...]
-    ) -> tuple[dict[str, Any], bool]:
+    def _oracle(spec: LemmaSpec, vec: tuple[int, ...]) -> tuple[dict[str, Any], bool]:
         key_proj_mask, req_proj_mask, key_ws_idx, req_ws_idx, ws_pinned_i, global_req_i = vec
         key_projs = [proj_keys[i] for i in range(4) if (key_proj_mask >> i) & 1]
         req_indices = [i for i in range(4) if (req_proj_mask >> i) & 1]
         ws_pinned = bool(ws_pinned_i)
         is_multi_global = bool(global_req_i) and len(key_projs) > 1
 
+        has_proj_scope = bool(key_projs or req_indices)
+        tier = "project" if has_proj_scope else ("workspace" if ws_pinned else "global")
+        ws_allow = frozenset({ws_uuids[key_ws_idx]}) if ws_pinned else frozenset(ws_uuids)
         boundary = CredentialBoundary(
-            scope_tier="project",
+            scope_tier=tier,
             surface="agent",
+            workspace_allowlist=ws_allow,
             project_key_allowlist=frozenset(key_projs),
         )
         auth_ctx = McpAuthContext(
@@ -770,54 +845,23 @@ def test_live_intersect_key_and_connection_scope_256_sample_drt() -> None:
             token_sha256=digest,
             surface=Surface.AGENT,
             scopes=frozenset({"issues:read"}),
+            workspace_id=str(ws_uuids[key_ws_idx]) if ws_pinned else None,
             workspace_slug=ws_slugs[key_ws_idx] if ws_pinned else None,
-            scope_tier="project",
-            allowed_project_keys=key_projs,
+            scope_tier=tier,
+            allowed_project_keys=key_projs if has_proj_scope else None,
             credential_boundary=boundary,
         )
 
-        accepted = True
-        if is_multi_global:
-            try:
-                intersect_key_and_connection_scope(auth_ctx, ConnectionScope(mode=ScopeMode.GLOBAL))
-                accepted = False
-            except KbMcpError:
-                accepted = False
-        elif req_indices:
-            for idx in req_indices:
-                try:
-                    intersect_key_and_connection_scope(
-                        auth_ctx,
-                        ConnectionScope(
-                            mode=ScopeMode.PROJECT,
-                            workspace_slug=ws_slugs[req_ws_idx],
-                            project_key=proj_keys[idx],
-                        ),
-                    )
-                except KbMcpError:
-                    accepted = False
-                    break
-        else:
-            ws_probe_ctx = McpAuthContext(
-                token="kb_ag_drt_ws_probe",  # noqa: S106
-                token_sha256=digest,
-                surface=Surface.AGENT,
-                scopes=frozenset({"issues:read"}),
-                workspace_slug=ws_slugs[key_ws_idx] if ws_pinned else None,
-                scope_tier="workspace" if ws_pinned else "global",
-            )
-            try:
-                intersect_key_and_connection_scope(
-                    ws_probe_ctx,
-                    ConnectionScope(mode=ScopeMode.WORKSPACE, workspace_slug=ws_slugs[req_ws_idx]),
-                )
-            except KbMcpError:
-                accepted = False
-
-        eff_tuple = (
-            tuple(i for i in range(4) if ((key_proj_mask & req_proj_mask) >> i) & 1)
-            if accepted
-            else ()
+        accepted, eff_tuple = _eval_live_mcp_scope_sample(
+            intersect_fn,
+            auth_ctx,
+            boundary,
+            is_multi_global=is_multi_global,
+            req_indices=req_indices,
+            key_projs=key_projs,
+            req_ws_slug=ws_slugs[req_ws_idx],
+            req_ws_uuid=ws_uuids[req_ws_idx],
+            proj_keys=proj_keys,
         )
         env: dict[str, Any] = {
             "key_projects": tuple(i for i in range(4) if (key_proj_mask >> i) & 1),
@@ -833,18 +877,46 @@ def test_live_intersect_key_and_connection_scope_256_sample_drt() -> None:
             eval_expr(spec.obligation, env)
         )
 
-    live_oracle = DrtOracleSpec(
+    return DrtOracleSpec(
         oracle_id="mcp_connection_scope",
         bounds=(15, 15, 3, 3, 1, 1),
-        evaluate=_live_mcp_scope_oracle,
+        evaluate=_oracle,
     )
+
+
+def test_live_intersect_key_and_connection_scope_256_sample_drt() -> None:
+    """Verify 256-sample DRT against live mcp.scoping.intersect_key_and_connection_scope."""
+    dag = build_canonical_lemma_dag()
     report = run_drt_suite(
         dag,
         seed=DEFAULT_DRT_SEED,
         samples_per_lemma=256,
-        oracle_overrides={"mcp_connection_scope": live_oracle},
+        oracle_overrides={
+            "mcp_connection_scope": _make_live_mcp_scope_oracle(intersect_key_and_connection_scope)
+        },
     )
     assert report.all_passed is True
     mcp_res = next(r for r in report.results if r.lemma_id == "LEM_MCP_CONNECTION_SCOPE_NARROWING")
     assert mcp_res.passed is True
     assert mcp_res.samples_checked == 256
+
+    # Negative mutation canary: if global mode fails open on multi-project keys, DRT MUST fail
+    def _fail_open_global(auth_ctx: McpAuthContext, scope: ConnectionScope) -> ConnectionScope:
+        if scope.is_global:
+            return scope
+        return intersect_key_and_connection_scope(auth_ctx, scope)
+
+    bad_report = run_drt_suite(
+        dag,
+        seed=DEFAULT_DRT_SEED,
+        samples_per_lemma=256,
+        oracle_overrides={"mcp_connection_scope": _make_live_mcp_scope_oracle(_fail_open_global)},
+    )
+    assert bad_report.all_passed is False
+    bad_res = next(
+        r for r in bad_report.results if r.lemma_id == "LEM_MCP_CONNECTION_SCOPE_NARROWING"
+    )
+    assert bad_res.passed is False
+    assert bad_res.mismatch is not None
+    assert bad_res.mismatch.shrunk_assignments["multi_proj_global_req"] is True
+    assert bad_res.mismatch.shrunk_assignments["conn_accepted"] is True

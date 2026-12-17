@@ -20,8 +20,11 @@ from kanban.security.lemmas.primitives import (
     TOOL_REQUIRED_CAPABILITIES,
     Capability,
     CredentialBoundary,
+    apply_explicit_deny_mask,
     compute_effective_capabilities,
+    evaluate_issue_lease_fencing,
     evaluate_s132_cache_partition,
+    evaluate_s132_principal_separation,
     get_required_tool_capability,
     lookup_s132_approver_tier,
     parse_token_scope_mask,
@@ -234,7 +237,7 @@ def _oracle_explicit_deny(
     spec: LemmaSpec, vec: DrtVector
 ) -> tuple[dict[str, AssignmentValue], bool]:
     d_allow, g_allow, d_deny, g_deny = vec
-    live_eff = int(Capability((d_allow | g_allow) & ~(d_deny | g_deny) & 0xFF))
+    live_eff = int(apply_explicit_deny_mask(d_allow | g_allow, d_deny | g_deny))
     env: dict[str, AssignmentValue] = {
         "direct_allow": d_allow,
         "group_allow": g_allow,
@@ -296,13 +299,16 @@ def _oracle_mcp_connection_scope(
     ws_pinned = bool(ws_pinned_i)
     is_multi_global = bool(global_req_i) and len(key_proj_uuids) > 1
 
+    ws_allow = (
+        frozenset({_CANONICAL_UUIDS[key_ws_idx]}) if ws_pinned else frozenset(_CANONICAL_UUIDS)
+    )
     boundary = CredentialBoundary(
-        scope_tier="workspace" if ws_pinned else "global",
-        workspace_allowlist=frozenset({_CANONICAL_UUIDS[key_ws_idx]}) if ws_pinned else frozenset(),
+        scope_tier="project",
+        workspace_allowlist=ws_allow,
         project_allowlist=key_proj_uuids,
     )
     ws_ok = boundary.allows_workspace(_CANONICAL_UUIDS[req_ws_idx])
-    projs_ok = all(p in key_proj_uuids for p in req_proj_uuids)
+    projs_ok = all(boundary.allows_project(p) for p in req_proj_uuids)
     accepted = (not is_multi_global) and ws_ok and projs_ok
     eff_tuple = (
         tuple(i for i in range(4) if ((key_proj_mask & req_proj_mask) >> i) & 1) if accepted else ()
@@ -411,16 +417,18 @@ def _oracle_s132_escalation(
     if combo_valid:
         cache_ok, _ = evaluate_s132_cache_partition(sc_val, md_val, b"h" * 32)
 
+    sod_ok, _ = evaluate_s132_principal_separation(
+        req_tier,
+        requester_id=req_i,
+        primary_approver_id=ap1_i,
+        secondary_approver_id=ap2_i if has_ap2 else None,
+    )
     if not combo_valid:
         authorized = False
     elif req_tier is None:
         authorized = True
-    elif req_tier == "SERVER_ADMIN_DUAL":
-        authorized = (
-            appr_ok and hmac_ok and man_ok and has_ap2 and len({req_i, ap1_i, ap2_i}) == 3  # noqa: PLR2004
-        )
     else:
-        authorized = appr_ok and hmac_ok and man_ok and (req_i != ap1_i)
+        authorized = appr_ok and hmac_ok and man_ok and sod_ok
 
     env: dict[str, AssignmentValue] = {
         "target_scope": sc_val,
@@ -443,7 +451,13 @@ def _oracle_lease_fencing(
 ) -> tuple[dict[str, AssignmentValue], bool]:
     curr_tok, pres_tok, active_i, holder_i, caller_i = vec
     lease_active = bool(active_i)
-    committed = (pres_tok == curr_tok) and ((not lease_active) or (caller_i == holder_i))
+    committed, _ = evaluate_issue_lease_fencing(
+        current_fencing_token=curr_tok,
+        presented_fencing_token=pres_tok,
+        lease_active=lease_active,
+        lease_holder_id=holder_i,
+        caller_id=caller_i,
+    )
     env: dict[str, AssignmentValue] = {
         "curr_token": curr_tok,
         "presented_token": pres_tok,

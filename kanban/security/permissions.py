@@ -19,6 +19,7 @@ from kanban.security.lemmas.primitives import (
 from kanban.security.lemmas.primitives import (
     SCOPE_CAPABILITY_MAP,
     Capability,
+    apply_explicit_deny_mask,
     capabilities_to_names,
     compute_effective_capabilities,
     parse_token_scope_mask,
@@ -157,7 +158,7 @@ async def evaluate_capabilities(  # noqa: PLR0911
         allow_mask: int = row[0]
         deny_mask: int = row[1]
         # Explicit Deny Precedence: any DENY bit on the principal or any ancestor group clears it
-        return Capability(allow_mask & (~deny_mask))
+        return apply_explicit_deny_mask(allow_mask, deny_mask)
 
     token_mask = parse_token_scope_mask(principal_ctx.token_scopes)
     if token_mask == Capability.NONE:
