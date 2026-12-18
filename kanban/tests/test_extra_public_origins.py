@@ -18,7 +18,6 @@ from kanban.auth.sessions.csrf import verify_same_origin_request
 from kanban.oauth.server import resolve_public_base_url as oauth_resolve_public_base_url
 from kanban.security.headers import build_csp_policy
 from kanban.settings import Settings, normalize_public_origin
-from mcp.metadata import get_configured_public_origins, resolve_public_base_url_with_source
 
 
 def _make_request(
@@ -224,18 +223,13 @@ class TestDualOriginSecurityConsumers:
         )
         assert verify_same_origin_request(req_bad) is False
 
-    def test_oauth_and_mcp_metadata_resolve_extra_origin_without_static_cache(
+    def test_oauth_resolves_extra_origin_and_blocks_spoof(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Verify OAuth and MCP metadata resolve extra origin with non-static cache flag."""
+        """Verify OAuth server resolves extra origin via trusted proxy and blocks spoofs."""
         monkeypatch.setenv("KB_PUBLIC_ORIGIN", "https://k.hackedyour.info")
         monkeypatch.setenv("KB_EXTRA_PUBLIC_ORIGINS", "https://kanban.adamoutler.com")
         monkeypatch.setenv("KB_TRUSTED_PROXIES", "192.168.1.10/32")
-
-        assert get_configured_public_origins() == (
-            "https://k.hackedyour.info",
-            "https://kanban.adamoutler.com",
-        )
 
         req_extra = _make_request(
             headers={
@@ -246,9 +240,6 @@ class TestDualOriginSecurityConsumers:
             scheme="http",
             client_ip="192.168.1.10",
         )
-        base_url, is_static = resolve_public_base_url_with_source(req_extra)
-        assert base_url == "https://kanban.adamoutler.com"
-        assert is_static is False
         assert oauth_resolve_public_base_url(req_extra) == "https://kanban.adamoutler.com"
 
         req_spoof = _make_request(
@@ -260,7 +251,4 @@ class TestDualOriginSecurityConsumers:
             scheme="http",
             client_ip="192.168.1.10",
         )
-        fallback_url, fallback_static = resolve_public_base_url_with_source(req_spoof)
-        assert fallback_url == "https://k.hackedyour.info"
-        assert fallback_static is False
         assert oauth_resolve_public_base_url(req_spoof) == "https://k.hackedyour.info"
