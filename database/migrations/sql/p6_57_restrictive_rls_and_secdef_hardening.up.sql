@@ -194,6 +194,8 @@ STABLE PARALLEL SAFE SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $$
 DECLARE
+    v_caller_role TEXT;
+    v_is_privileged BOOLEAN;
     v_ws UUID;
     v_status TEXT;
     v_raw_ws TEXT;
@@ -205,6 +207,18 @@ BEGIN
         RETURN '{}'::uuid[];
     END IF;
 
+    v_caller_role := COALESCE(
+        NULLIF(NULLIF(current_setting('role', true), ''), 'none'),
+        SESSION_USER
+    );
+    v_is_privileged := (
+        v_caller_role IN ('postgres', 'kanban_migrator', 'kb_auth_owner', 'kb_infra_owner')
+        OR EXISTS (
+            SELECT 1 FROM pg_catalog.pg_roles r
+            WHERE r.rolname = v_caller_role AND r.rolsuper
+        )
+    );
+
     v_raw_ws := NULLIF(current_setting('app.workspace_id', true), '');
     v_cred_ws := NULLIF(current_setting('app.credential_workspaces', true), '');
     v_current_ws := public.app_current_workspace_id();
@@ -214,8 +228,9 @@ BEGIN
         RETURN '{}'::uuid[];
     END IF;
 
-    -- When app.workspace_id is unbound, only permit global self-resolution for active SERVER_ADMIN
-    IF v_current_ws IS NULL THEN
+    -- Under unprivileged runtime roles, when app.workspace_id is unbound, only permit
+    -- global self-resolution for an active SERVER_ADMIN.
+    IF NOT v_is_privileged AND v_current_ws IS NULL THEN
         IF p_principal_id IS DISTINCT FROM public.app_current_principal_id()
            OR NOT public.app_principal_is_active_server_admin(p_principal_id) THEN
             RETURN '{}'::uuid[];

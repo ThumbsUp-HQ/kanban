@@ -757,10 +757,10 @@ index 00000000..98887bfd
 +END $$;
 diff --git a/database/migrations/sql/p6_57_restrictive_rls_and_secdef_hardening.up.sql b/database/migrations/sql/p6_57_restrictive_rls_and_secdef_hardening.up.sql
 new file mode 100644
-index 00000000..fd841013
+index 00000000..63c64c35
 --- /dev/null
 +++ b/database/migrations/sql/p6_57_restrictive_rls_and_secdef_hardening.up.sql
-@@ -0,0 +1,1357 @@
+@@ -0,0 +1,1372 @@
 +-- Copyright 2026 Kanban Platform Contributors
 +-- Apache-2.0 License. See LICENSE for details.
 +-- KAN-855 (KB-LEMMA-SEC-02):
@@ -957,6 +957,8 @@ index 00000000..fd841013
 +SET search_path = pg_catalog, public
 +AS $$
 +DECLARE
++    v_caller_role TEXT;
++    v_is_privileged BOOLEAN;
 +    v_ws UUID;
 +    v_status TEXT;
 +    v_raw_ws TEXT;
@@ -968,6 +970,18 @@ index 00000000..fd841013
 +        RETURN '{}'::uuid[];
 +    END IF;
 +
++    v_caller_role := COALESCE(
++        NULLIF(NULLIF(current_setting('role', true), ''), 'none'),
++        SESSION_USER
++    );
++    v_is_privileged := (
++        v_caller_role IN ('postgres', 'kanban_migrator', 'kb_auth_owner', 'kb_infra_owner')
++        OR EXISTS (
++            SELECT 1 FROM pg_catalog.pg_roles r
++            WHERE r.rolname = v_caller_role AND r.rolsuper
++        )
++    );
++
 +    v_raw_ws := NULLIF(current_setting('app.workspace_id', true), '');
 +    v_cred_ws := NULLIF(current_setting('app.credential_workspaces', true), '');
 +    v_current_ws := public.app_current_workspace_id();
@@ -977,8 +991,9 @@ index 00000000..fd841013
 +        RETURN '{}'::uuid[];
 +    END IF;
 +
-+    -- When app.workspace_id is unbound, only permit global self-resolution for active SERVER_ADMIN
-+    IF v_current_ws IS NULL THEN
++    -- Under unprivileged runtime roles, when app.workspace_id is unbound, only permit
++    -- global self-resolution for an active SERVER_ADMIN.
++    IF NOT v_is_privileged AND v_current_ws IS NULL THEN
 +        IF p_principal_id IS DISTINCT FROM public.app_current_principal_id()
 +           OR NOT public.app_principal_is_active_server_admin(p_principal_id) THEN
 +            RETURN '{}'::uuid[];
@@ -4520,11 +4535,14 @@ index 00000000..4210bc4b
 +        equivalence_probes=probes,
 +    )
 diff --git a/kanban/security/permissions.py b/kanban/security/permissions.py
-index 30f66b43..1cd1980d 100644
+index 30f66b43..9c069f2b 100644
 --- a/kanban/security/permissions.py
 +++ b/kanban/security/permissions.py
-@@ -4,14 +4,8 @@ from __future__ import annotations
+@@ -2,16 +2,11 @@
  
+ from __future__ import annotations
+ 
++import uuid
  from typing import TYPE_CHECKING
  
 -from sqlalchemy import func, select, text
@@ -4539,7 +4557,7 @@ index 30f66b43..1cd1980d 100644
  from kanban.api.problems import ProblemException, not_found
  from kanban.security.lemmas.primitives import (
      ORDERED_CAPABILITIES as _ORDERED_CAPABILITIES,
-@@ -19,7 +13,6 @@ from kanban.security.lemmas.primitives import (
+@@ -19,15 +14,12 @@ from kanban.security.lemmas.primitives import (
  from kanban.security.lemmas.primitives import (
      SCOPE_CAPABILITY_MAP,
      Capability,
@@ -4547,7 +4565,15 @@ index 30f66b43..1cd1980d 100644
      capabilities_to_names,
      compute_effective_capabilities,
      parse_token_scope_mask,
-@@ -49,10 +42,10 @@ async def _check_ephemeral_confinement(
+ )
+ 
+ if TYPE_CHECKING:
+-    import uuid
+-
+     from sqlalchemy.ext.asyncio import AsyncSession
+ 
+     from kanban.api.deps import PrincipalContext
+@@ -49,10 +41,10 @@ async def _check_ephemeral_confinement(
      object_id: uuid.UUID,
  ) -> bool:
      """Verify that the object is confined to the ephemeral project."""
@@ -4561,7 +4587,7 @@ index 30f66b43..1cd1980d 100644
      if obj_row is None:
          return False
      proj_id, obj_type = obj_row[0], obj_row[1]
-@@ -67,10 +60,10 @@ async def _check_boundary_project_allowlist(
+@@ -67,10 +59,10 @@ async def _check_boundary_project_allowlist(
      object_id: uuid.UUID,
  ) -> bool:
      """Verify that the object is permitted under the boundary's project allowlist."""
@@ -4575,7 +4601,7 @@ index 30f66b43..1cd1980d 100644
      if obj_row is None:
          return False
      proj_id, obj_type = obj_row[0], obj_row[1]
-@@ -92,11 +85,33 @@ async def _check_boundary_project_allowlist(
+@@ -92,11 +84,58 @@ async def _check_boundary_project_allowlist(
      )
  
  
@@ -4597,10 +4623,35 @@ index 30f66b43..1cd1980d 100644
 +    return bool(is_active)
 +
 +
++def _resolve_active_session_workspace_id(
++    session: AsyncSession,
++    principal_ctx: PrincipalContext,
++) -> uuid.UUID:
++    """Resolve active request workspace_id (preferring X-KB-Scope-Workspace bound on session)."""
++    info = getattr(session, "info", None)
++    if isinstance(info, dict):
++        ws_val = info.get("workspace_id")
++        if isinstance(ws_val, uuid.UUID):
++            return ws_val
++        scoped_val = info.get("scoped_workspace_id")
++        if isinstance(scoped_val, uuid.UUID):
++            return scoped_val
++        rls_ctx = info.get("rls_context")
++        rls_ws = getattr(rls_ctx, "workspace_id", None)
++        if (
++            isinstance(rls_ws, uuid.UUID)
++            and rls_ws.int != 0
++            and getattr(rls_ctx, "principal_id", None) == principal_ctx.principal_id
++        ):
++            return rls_ws
++    return principal_ctx.workspace_id
++
++
 +async def _check_credential_boundary(
 +    session: AsyncSession,
 +    principal_ctx: PrincipalContext,
 +    object_id: uuid.UUID,
++    active_ws_id: uuid.UUID,
 +) -> bool:
 +    """Verify CredentialBoundary workspace and project allowlists when present."""
 +    boundary = principal_ctx.credential_boundary
@@ -4608,13 +4659,21 @@ index 30f66b43..1cd1980d 100644
 +        return True
 +    ws_allowlist = getattr(boundary, "workspace_allowlist", None)
 +    allows_ws_fn = getattr(boundary, "allows_workspace", None)
-+    if ws_allowlist and callable(allows_ws_fn) and not allows_ws_fn(principal_ctx.workspace_id):
++    if ws_allowlist and callable(allows_ws_fn) and not allows_ws_fn(active_ws_id):
 +        return False
 +    return await _check_boundary_project_allowlist(session, boundary, object_id)
  
  
  async def evaluate_capabilities(  # noqa: PLR0911
-@@ -120,45 +135,36 @@ async def evaluate_capabilities(  # noqa: PLR0911
+@@ -114,51 +153,42 @@ async def evaluate_capabilities(  # noqa: PLR0911
+             _principal_mask(u, r) & _principal_mask(a, r) & parse_token_scope_mask(t)
+         )
+     """
++    active_ws_id = _resolve_active_session_workspace_id(session, principal_ctx)
++
+     # 0. Enforce ephemeral project confinement if ephemeral_project_id is set
+     if principal_ctx.ephemeral_project_id is not None and not await _check_ephemeral_confinement(
+         session, principal_ctx.ephemeral_project_id, object_id
      ):
          return Capability.NONE
  
@@ -4626,22 +4685,20 @@ index 30f66b43..1cd1980d 100644
 -        )
 -    ):
 +    # 0b. Enforce CredentialBoundary workspace and project allowlists
-+    if not await _check_credential_boundary(session, principal_ctx, object_id):
++    if not await _check_credential_boundary(session, principal_ctx, object_id, active_ws_id):
          return Capability.NONE
  
 -    # 1. Verify human principal exists and is ACTIVE
 -    if not await _is_principal_active(session, principal_ctx.principal_id):
 +    # 1. Verify human principal exists and is ACTIVE in target workspace
-+    if not await _is_principal_active(
-+        session, principal_ctx.principal_id, principal_ctx.workspace_id
-+    ):
++    if not await _is_principal_active(session, principal_ctx.principal_id, active_ws_id):
          return Capability.NONE
  
 -    # 2. If OBO delegated agent, verify agent principal exists and is ACTIVE
 +    # 2. If OBO delegated agent, verify agent principal exists and is ACTIVE in target workspace
      if principal_ctx.agent_principal_id is not None and not await _is_principal_active(
 -        session, principal_ctx.agent_principal_id
-+        session, principal_ctx.agent_principal_id, principal_ctx.workspace_id
++        session, principal_ctx.agent_principal_id, active_ws_id
      ):
          return Capability.NONE
  
@@ -4672,7 +4729,7 @@ index 30f66b43..1cd1980d 100644
 +                stmt,
 +                {
 +                    "pid": p_id,
-+                    "ws_id": principal_ctx.workspace_id,
++                    "ws_id": active_ws_id,
 +                    "oid": object_id,
 +                },
 +            )

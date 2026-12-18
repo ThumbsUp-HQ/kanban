@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import TYPE_CHECKING
 
 from sqlalchemy import text
@@ -19,8 +20,6 @@ from kanban.security.lemmas.primitives import (
 )
 
 if TYPE_CHECKING:
-    import uuid
-
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from kanban.api.deps import PrincipalContext
@@ -98,10 +97,35 @@ async def _is_principal_active(
     return bool(is_active)
 
 
+def _resolve_active_session_workspace_id(
+    session: AsyncSession,
+    principal_ctx: PrincipalContext,
+) -> uuid.UUID:
+    """Resolve active request workspace_id (preferring X-KB-Scope-Workspace bound on session)."""
+    info = getattr(session, "info", None)
+    if isinstance(info, dict):
+        ws_val = info.get("workspace_id")
+        if isinstance(ws_val, uuid.UUID):
+            return ws_val
+        scoped_val = info.get("scoped_workspace_id")
+        if isinstance(scoped_val, uuid.UUID):
+            return scoped_val
+        rls_ctx = info.get("rls_context")
+        rls_ws = getattr(rls_ctx, "workspace_id", None)
+        if (
+            isinstance(rls_ws, uuid.UUID)
+            and rls_ws.int != 0
+            and getattr(rls_ctx, "principal_id", None) == principal_ctx.principal_id
+        ):
+            return rls_ws
+    return principal_ctx.workspace_id
+
+
 async def _check_credential_boundary(
     session: AsyncSession,
     principal_ctx: PrincipalContext,
     object_id: uuid.UUID,
+    active_ws_id: uuid.UUID,
 ) -> bool:
     """Verify CredentialBoundary workspace and project allowlists when present."""
     boundary = principal_ctx.credential_boundary
@@ -109,7 +133,7 @@ async def _check_credential_boundary(
         return True
     ws_allowlist = getattr(boundary, "workspace_allowlist", None)
     allows_ws_fn = getattr(boundary, "allows_workspace", None)
-    if ws_allowlist and callable(allows_ws_fn) and not allows_ws_fn(principal_ctx.workspace_id):
+    if ws_allowlist and callable(allows_ws_fn) and not allows_ws_fn(active_ws_id):
         return False
     return await _check_boundary_project_allowlist(session, boundary, object_id)
 
@@ -129,6 +153,8 @@ async def evaluate_capabilities(  # noqa: PLR0911
             _principal_mask(u, r) & _principal_mask(a, r) & parse_token_scope_mask(t)
         )
     """
+    active_ws_id = _resolve_active_session_workspace_id(session, principal_ctx)
+
     # 0. Enforce ephemeral project confinement if ephemeral_project_id is set
     if principal_ctx.ephemeral_project_id is not None and not await _check_ephemeral_confinement(
         session, principal_ctx.ephemeral_project_id, object_id
@@ -136,18 +162,16 @@ async def evaluate_capabilities(  # noqa: PLR0911
         return Capability.NONE
 
     # 0b. Enforce CredentialBoundary workspace and project allowlists
-    if not await _check_credential_boundary(session, principal_ctx, object_id):
+    if not await _check_credential_boundary(session, principal_ctx, object_id, active_ws_id):
         return Capability.NONE
 
     # 1. Verify human principal exists and is ACTIVE in target workspace
-    if not await _is_principal_active(
-        session, principal_ctx.principal_id, principal_ctx.workspace_id
-    ):
+    if not await _is_principal_active(session, principal_ctx.principal_id, active_ws_id):
         return Capability.NONE
 
     # 2. If OBO delegated agent, verify agent principal exists and is ACTIVE in target workspace
     if principal_ctx.agent_principal_id is not None and not await _is_principal_active(
-        session, principal_ctx.agent_principal_id, principal_ctx.workspace_id
+        session, principal_ctx.agent_principal_id, active_ws_id
     ):
         return Capability.NONE
 
@@ -159,7 +183,7 @@ async def evaluate_capabilities(  # noqa: PLR0911
                 stmt,
                 {
                     "pid": p_id,
-                    "ws_id": principal_ctx.workspace_id,
+                    "ws_id": active_ws_id,
                     "oid": object_id,
                 },
             )
