@@ -1,11 +1,11 @@
 === Runtime CycloneDX 1.5 SBOM Parity Verification (uv sync --locked --no-dev) ===
-Before adding z3-solver==5.5.0.0 and hypothesis==6.177.1 (commit 961018e5):
+Before adding z3-solver==4.15.4.0 and hypothesis==6.177.1 (commit 961018e5):
 BASELINE_TOTAL_COMPONENTS: 121
 BASELINE_PYPI_COMPONENTS: 81
 HAS_Z3: False
 HAS_HYPOTHESIS: False
 
-After adding z3-solver==5.5.0.0 and hypothesis==6.177.1 to [dependency-groups] dev:
+After adding z3-solver==4.15.4.0 and hypothesis==6.177.1 to [dependency-groups] dev:
 BASELINE_TOTAL_COMPONENTS: 121
 BASELINE_PYPI_COMPONENTS: 81
 HAS_Z3: False

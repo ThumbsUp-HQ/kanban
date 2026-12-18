@@ -11,7 +11,7 @@
 
 ### 1.1 Dev-Only `z3-solver` & `hypothesis` Supply-Chain Pin & Runtime SBOM Parity (Action 2)
 - **Exact Dev-Only Version Pins (`pyproject.toml`, `uv.lock`):**
-  - `pyproject.toml:35-37`: `hypothesis==6.177.1` (`MPL-2.0`) and `z3-solver==5.5.0.0` (`MIT`) added strictly under `[dependency-groups] dev`. Zero packages added to `kanban/pyproject.toml`, `database/pyproject.toml`, `mcp/pyproject.toml`, or `agent/pyproject.toml`.
+  - `pyproject.toml:35-37`: `hypothesis==6.177.1` (`MPL-2.0`) and `z3-solver==4.15.4.0` (`MIT`) added strictly under `[dependency-groups] dev`. Zero packages added to `kanban/pyproject.toml`, `database/pyproject.toml`, `mcp/pyproject.toml`, or `agent/pyproject.toml`.
   - `pyproject.toml:149-151`: Added `[[tool.mypy.overrides]]` entry for `module = ["z3", "z3.*"]` (`ignore_missing_imports = true`).
   - `docs/qa/KAN-855/runtime-sbom-parity.txt:1-102`: Isolated `uv sync --locked --no-dev` CycloneDX 1.5 SBOM component inventory (`kanban.ops.sbom.generate_cyclonedx_1_5`) verified byte-identical before and after (`121` total components, `81` PyPI components, `HAS_Z3: False`, `HAS_HYPOTHESIS: False`).
 - **Z3 SMT-LIB 2.6 (`QF_BV`) Parity Suite (`kanban/tests/security/lemmas/test_z3_smt2_parity.py:1-94`):**
