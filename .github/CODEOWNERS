@@ -1,0 +1,16 @@
+# Code owners for security-sensitive configuration, CI/CD, and dependency manifests.
+# All changes to these paths require review from a repository maintainer and full
+# Forgejo CI validation before landing on main.
+
+/.github/ @adamoutler
+/.forgejo/ @adamoutler
+/SECURITY.md @adamoutler
+/docs/SECURITY.md @adamoutler
+/pyproject.toml @adamoutler
+/uv.lock @adamoutler
+/package.json @adamoutler
+/pnpm-lock.yaml @adamoutler
+/Dockerfile @adamoutler
+/deploy/ci/ @adamoutler
+/deploy/compose/ @adamoutler
+/docker-compose*.yml @adamoutler

@@ -16,6 +16,7 @@ Security updates and patches are provided for the following release channels:
 
 Report suspected security vulnerabilities privately to the security team:
 
+- **GitHub Private Vulnerability Reporting:** [Submit a private security advisory](https://github.com/ThumbsUp-HQ/kanban/security/advisories/new)
 - **Email:** `security@hackedyour.info`
 - **Acknowledgment SLA:** Initial triage and acknowledgment within 24 hours
 - **PGP Encryption:** PGP key fingerprint available upon request
@@ -36,6 +37,14 @@ The `thumbs-up-kanban` platform enforces a zero-trust, fail-closed design across
 - **Multi-Card Auth and Step-Up Access (`AAL2`):** WebAuthn/Passkeys, LDAP over TLS, TOTP, and verified OIDC claims (zero implicit account auto-merging), with `AAL2` step-up enforcement on administrative endpoints.
 - **Three-Surface MCP Gateway:** Isolated `/mcp/agent`, `/mcp/docs`, and `/mcp/admin` endpoints enforcing `CredentialBoundary` scoping and two-stage confirmation for privileged actions.
 - **Isolated Execution Sandboxes:** `TierAWasmRunner` (Wasmtime) and `TierBNsjailRunner` (`nsjail` Linux user/PID/mount/network namespaces with read-only workspace mounts and secret whiteout masks).
+
+## Automated Security Monitoring and CI Boundary
+
+The public GitHub repository (`ThumbsUp-HQ/kanban`) is configured strictly for automated security telemetry and alerts, while all build, test, and release CI/CD executes exclusively on self-hosted Forgejo (`.forgejo/workflows/`):
+
+- **Enabled GitHub Security Controls:** Dependency Graph, Dependabot vulnerability alerts, Dependabot automated security updates (`.github/dependabot.yml`), CodeQL Default Setup (`extended` query suite for Python and JavaScript/TypeScript), Secret Scanning with Push Protection, Private Vulnerability Reporting, and Immutable Releases.
+- **GitHub Actions Lockdown:** GitHub Actions is enabled solely to power GitHub-managed security scans (`allowed_actions: selected`, `github_owned_allowed: true`, `verified_allowed: false`, `sha_pinning_required: true`, read-only default `GITHUB_TOKEN`, external fork PR approval required for all outside collaborators, and zero GitHub Actions secrets, environments, or self-hosted runners).
+- **Zero Custom GitHub Workflows:** `.github/workflows/` and `.github/actions/` are prohibited and enforced by automated contract tests (`kanban/tests/ci/test_github_workflows.py`). Live GitHub repository settings can be audited or re-applied via `scripts/ci/verify_github_security_policy.sh`.
 
 ## Full Threat Model and Architecture Reference
 
