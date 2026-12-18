@@ -461,9 +461,7 @@ def _is_trusted_proxy_peer(  # noqa: PLR0911
     return False
 
 
-def _extract_request_origin_candidate(
-    request: Request, trusted_proxies: str | None
-) -> str | None:
+def _extract_request_origin_candidate(request: Request, trusted_proxies: str | None) -> str | None:
     """Extract rightmost trusted proxy origin or direct request origin."""
     trust_fwd = _is_trusted_proxy_peer(request, trusted_proxies)
     proto = request.headers.get("x-forwarded-proto") if trust_fwd else None

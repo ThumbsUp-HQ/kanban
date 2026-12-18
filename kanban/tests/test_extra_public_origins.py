@@ -5,11 +5,11 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
-from starlette.datastructures import Headers
+from starlette.requests import Request
 
 from deploy.standalone.entrypoint import _PASSTHROUGH_ENV_VARS
 from kanban.api.ws import is_origin_allowed
@@ -21,42 +21,41 @@ from kanban.settings import Settings, normalize_public_origin
 from mcp.metadata import get_configured_public_origins, resolve_public_base_url_with_source
 
 
-class _StubRequest:
-    """Minimal Starlette-like request stub for unit tests."""
-
-    def __init__(
-        self,
-        *,
-        headers: dict[str, str] | list[tuple[str, str]],
-        scheme: str = "https",
-        client_ip: str = "127.0.0.1",
-        settings: Settings | None = None,
-    ) -> None:
-        if isinstance(headers, dict):
-            raw_headers = [(k.lower().encode(), v.encode()) for k, v in headers.items()]
-        else:
-            raw_headers = [(k.lower().encode(), v.encode()) for k, v in headers]
-        self.scope: dict[str, Any] = {
-            "type": "http",
-            "scheme": scheme,
-            "client": (client_ip, 50000),
-            "headers": raw_headers,
-        }
-        self.headers = Headers(raw=raw_headers)
-        self.url = SimpleNamespace(scheme=scheme)
-        self.base_url = f"{scheme}://{self.headers.get('host', 'k.hackedyour.info')}/"
-        self.app = SimpleNamespace(state=SimpleNamespace(settings=settings))
+def _make_request(
+    *,
+    headers: dict[str, str],
+    scheme: str = "https",
+    client_ip: str = "127.0.0.1",
+    settings: Settings | None = None,
+) -> Request:
+    """Build a Starlette Request for unit testing proxy and origin resolution."""
+    raw_headers = [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+    scope: dict[str, Any] = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "scheme": scheme,
+        "client": (client_ip, 50000),
+        "headers": raw_headers,
+        "app": SimpleNamespace(state=SimpleNamespace(settings=settings)),
+    }
+    return Request(scope)
 
 
 class TestSettingsExtraPublicOrigins:
     """Validate parsing, normalization, and fail-closed rejection of KB_EXTRA_PUBLIC_ORIGINS."""
 
-    def test_parses_comma_separated_and_json_and_deduplicates(self) -> None:
+    def test_parses_comma_separated_and_json_and_deduplicates(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Verify comma-separated and JSON list parsing with normalization and deduplication."""
+        monkeypatch.setenv(
+            "KB_EXTRA_PUBLIC_ORIGINS",
+            "https://KANBAN.ADAMOUTLER.COM:443, https://kanban.adamoutler.com",
+        )
         s1 = Settings(
             deployment_mode="production",
             public_origin="https://k.hackedyour.info",
-            extra_public_origins="https://KANBAN.ADAMOUTLER.COM:443, https://kanban.adamoutler.com",
         )
         assert s1.extra_public_origins == ("https://kanban.adamoutler.com",)
         assert s1.configured_public_origins == (
@@ -69,10 +68,13 @@ class TestSettingsExtraPublicOrigins:
         )
         assert ("kanban.adamoutler.com", None) in s1.authorized_public_hosts
 
+        monkeypatch.setenv(
+            "KB_EXTRA_PUBLIC_ORIGINS",
+            '["https://kanban.adamoutler.com", "https://alt.example.org:8443"]',
+        )
         s2 = Settings(
             deployment_mode="production",
             public_origin="https://k.hackedyour.info",
-            extra_public_origins='["https://kanban.adamoutler.com", "https://alt.example.org:8443"]',
         )
         assert s2.extra_public_origins == (
             "https://kanban.adamoutler.com",
@@ -106,14 +108,14 @@ class TestSettingsExtraPublicOrigins:
         ],
     )
     def test_rejects_invalid_or_insecure_extra_origins_in_production(
-        self, bad_origin: str
+        self, bad_origin: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verify hostile, malformed, and cleartext origins fail closed in production."""
+        monkeypatch.setenv("KB_EXTRA_PUBLIC_ORIGINS", bad_origin)
         with pytest.raises(ValidationError):
             Settings(
                 deployment_mode="production",
                 public_origin="https://k.hackedyour.info",
-                extra_public_origins=bad_origin,
             )
 
     def test_normalize_public_origin_handles_ipv6_and_idna(self) -> None:
@@ -134,12 +136,10 @@ class TestDualOriginSecurityConsumers:
         settings = Settings(
             deployment_mode="production",
             public_origin="https://k.hackedyour.info",
-            extra_public_origins="https://kanban.adamoutler.com",
+            extra_public_origins=("https://kanban.adamoutler.com",),
         )
         policy = build_csp_policy(settings)
-        assert (
-            "connect-src 'self' wss://k.hackedyour.info wss://kanban.adamoutler.com;" in policy
-        )
+        assert "connect-src 'self' wss://k.hackedyour.info wss://kanban.adamoutler.com;" in policy
         assert "ws://" not in policy
 
     def test_websocket_origin_allows_primary_and_extra_rejects_unlisted(self) -> None:
@@ -147,7 +147,7 @@ class TestDualOriginSecurityConsumers:
         settings = Settings(
             deployment_mode="production",
             public_origin="https://k.hackedyour.info",
-            extra_public_origins="https://kanban.adamoutler.com",
+            extra_public_origins=("https://kanban.adamoutler.com",),
         )
         assert is_origin_allowed("https://k.hackedyour.info", settings) is True
         assert is_origin_allowed("https://kanban.adamoutler.com", settings) is True
@@ -165,8 +165,8 @@ class TestDualOriginSecurityConsumers:
         monkeypatch.setenv("KB_EXTRA_PUBLIC_ORIGINS", "https://kanban.adamoutler.com")
         monkeypatch.setenv("KB_TRUSTED_PROXIES", "192.168.1.10/32")
 
-        flow = OidcFlow(key_material=SimpleNamespace())
-        req_secondary = _StubRequest(
+        flow = OidcFlow(key_material=cast("Any", SimpleNamespace()))
+        req_secondary = _make_request(
             headers={
                 "host": "kanban.adamoutler.com",
                 "x-forwarded-proto": "https",
@@ -177,7 +177,7 @@ class TestDualOriginSecurityConsumers:
         )
         assert flow._resolve_public_origin(req_secondary) == "https://kanban.adamoutler.com"  # noqa: SLF001
 
-        req_spoof = _StubRequest(
+        req_spoof = _make_request(
             headers={
                 "host": "evil.com",
                 "x-forwarded-proto": "https",
@@ -188,7 +188,7 @@ class TestDualOriginSecurityConsumers:
         )
         assert flow._resolve_public_origin(req_spoof) == "https://k.hackedyour.info"  # noqa: SLF001
 
-        req_untrusted_peer = _StubRequest(
+        req_untrusted_peer = _make_request(
             headers={
                 "host": "evil.com",
                 "x-forwarded-proto": "https",
@@ -206,7 +206,7 @@ class TestDualOriginSecurityConsumers:
         monkeypatch.setenv("KB_PUBLIC_ORIGIN", "https://k.hackedyour.info")
         monkeypatch.setenv("KB_EXTRA_PUBLIC_ORIGINS", "https://kanban.adamoutler.com")
 
-        req_ok = _StubRequest(
+        req_ok = _make_request(
             headers={
                 "host": "kanban.adamoutler.com",
                 "origin": "https://kanban.adamoutler.com",
@@ -215,7 +215,7 @@ class TestDualOriginSecurityConsumers:
         )
         assert verify_same_origin_request(req_ok) is True
 
-        req_bad = _StubRequest(
+        req_bad = _make_request(
             headers={
                 "host": "kanban.adamoutler.com",
                 "origin": "https://evil.example.com",
@@ -237,7 +237,7 @@ class TestDualOriginSecurityConsumers:
             "https://kanban.adamoutler.com",
         )
 
-        req_extra = _StubRequest(
+        req_extra = _make_request(
             headers={
                 "host": "kanban.adamoutler.com",
                 "x-forwarded-proto": "https",
@@ -251,7 +251,7 @@ class TestDualOriginSecurityConsumers:
         assert is_static is False
         assert oauth_resolve_public_base_url(req_extra) == "https://kanban.adamoutler.com"
 
-        req_spoof = _StubRequest(
+        req_spoof = _make_request(
             headers={
                 "host": "evil.com",
                 "x-forwarded-proto": "https",
