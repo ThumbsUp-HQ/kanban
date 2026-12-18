@@ -1289,6 +1289,10 @@ BEGIN
         JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE p.prosecdef
           AND n.nspname IN ('public', 'kb_auth', 'kb_infra')
+          AND NOT EXISTS (
+              SELECT 1 FROM pg_depend d
+              WHERE d.objid = p.oid AND d.deptype = 'e'
+          )
         ORDER BY n.nspname, p.proname, pg_get_function_identity_arguments(p.oid)
     LOOP
         v_has_sp := FALSE;
@@ -1310,7 +1314,10 @@ BEGIN
         END IF;
 
         IF v_rec.pub_exec OR NOT v_has_sp THEN
-            EXECUTE format('SET LOCAL ROLE %I', v_rec.owner_role);
+            IF v_rec.owner_role <> current_user
+               AND pg_has_role(current_user, v_rec.owner_role, 'MEMBER') THEN
+                EXECUTE format('SET LOCAL ROLE %I', v_rec.owner_role);
+            END IF;
             IF NOT v_has_sp THEN
                 EXECUTE format(
                     'ALTER FUNCTION %I.%I(%s) SET search_path = pg_catalog, public',
@@ -1335,7 +1342,9 @@ BEGIN
                     );
                 END IF;
             END IF;
-            EXECUTE format('SET LOCAL ROLE %I', v_prev_role);
+            IF current_user <> v_prev_role THEN
+                EXECUTE format('SET LOCAL ROLE %I', v_prev_role);
+            END IF;
         END IF;
     END LOOP;
 EXCEPTION
@@ -1362,6 +1371,10 @@ BEGIN
     JOIN pg_namespace n ON n.oid = p.pronamespace
     WHERE p.prosecdef
       AND n.nspname IN ('public', 'kb_auth', 'kb_infra')
+      AND NOT EXISTS (
+          SELECT 1 FROM pg_depend d
+          WHERE d.objid = p.oid AND d.deptype = 'e'
+      )
       AND has_function_privilege('public', p.oid, 'EXECUTE');
 
     IF v_pub_secdef_count <> 0 THEN

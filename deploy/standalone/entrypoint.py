@@ -310,6 +310,32 @@ def bootstrap_database(
     GRANT USAGE ON SCHEMA public TO kanban_app, app_rls_reader;
     GRANT CREATE, TEMPORARY ON DATABASE kanban TO kanban_migrator;
     ALTER ROLE kanban_migrator LOGIN;
+    DO $$
+    DECLARE
+        v_fn RECORD;
+    BEGIN
+        FOR v_fn IN
+            SELECT
+                n.nspname AS schema_name,
+                p.proname AS func_name,
+                pg_get_function_identity_arguments(p.oid) AS ident_args
+            FROM pg_proc p
+            JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname IN ('public', 'kb_auth', 'kb_infra')
+              AND pg_get_userbyid(p.proowner) = 'postgres'
+              AND NOT EXISTS (
+                  SELECT 1 FROM pg_depend d
+                  WHERE d.objid = p.oid AND d.deptype = 'e'
+              )
+        LOOP
+            EXECUTE format(
+                'ALTER FUNCTION %I.%I(%s) OWNER TO kanban_migrator',
+                v_fn.schema_name,
+                v_fn.func_name,
+                v_fn.ident_args
+            );
+        END LOOP;
+    END $$;
     """
     run_psql_script(ext_sql, dbname="kanban", run_dir=run_dir)
     log_phase("bootstrap_sql", "roles, database, and extensions initialized")
