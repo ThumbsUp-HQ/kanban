@@ -352,8 +352,8 @@ describe('SEC-WEBAUTH-004 (KAN-764): Fail-Closed SessionGuard, Reactive Auth Eve
 
     await waitFor(() => {
       expect(screen.getByTestId('secret-shell-child')).toBeDefined();
+      expect(subscribed).toContain('workspace:ws-sec');
     });
-    expect(subscribed).toContain('workspace:ws-sec');
 
     // Mid-session 401 triggers kb:auth-unauthorized -> must immediately unmount protected shell and redirect
     act(() => {
@@ -364,9 +364,9 @@ describe('SEC-WEBAUTH-004 (KAN-764): Fail-Closed SessionGuard, Reactive Auth Eve
       expect(screen.getByTestId('location-echo').textContent).toBe(
         '/login?next=%2Fprojects%2FKAN%2Fissues%3Flayout%3Dboard',
       );
+      expect(screen.queryByTestId('secret-shell-child')).toBeNull();
+      expect(unsubscribed).toContain('workspace:ws-sec');
     });
-    expect(screen.queryByTestId('secret-shell-child')).toBeNull();
-    expect(unsubscribed).toContain('workspace:ws-sec');
     unmount();
 
     // Cached session MUST be cleared (subsequent mount starts in 'checking', not 'authenticated')
@@ -626,8 +626,8 @@ describe('SEC-WEBAUTH-004 (KAN-764): Fail-Closed SessionGuard, Reactive Auth Eve
     await waitFor(() => {
       expect(screen.getByTestId('workspace-home-marker')).toBeDefined();
       expect(screen.getByTestId('probe-ws').textContent).toBe('ws-a');
+      expect(subscribed).toContain('workspace:ws-a');
     });
-    expect(subscribed).toContain('workspace:ws-a');
 
     // Open Sidebar workspace switcher and switch to Beta Workspace (no projects -> stays at '/')
     const switcherBtn = await screen.findByTestId('sidebar-workspace-switcher-btn');
@@ -637,10 +637,10 @@ describe('SEC-WEBAUTH-004 (KAN-764): Fail-Closed SessionGuard, Reactive Auth Eve
 
     await waitFor(() => {
       expect(screen.getByTestId('probe-ws').textContent).toBe('ws-b');
+      expect(unsubscribed).toContain('workspace:ws-a');
+      expect(subscribed).toContain('workspace:ws-b');
     });
     expect(switchedEvents).toEqual([{ workspaceId: 'ws-b', workspaceSlug: 'beta' }]);
-    expect(unsubscribed).toContain('workspace:ws-a');
-    expect(subscribed).toContain('workspace:ws-b');
 
     window.removeEventListener('kb:workspace-switched', onSwitched);
     unmount();
