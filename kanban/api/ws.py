@@ -136,6 +136,10 @@ def _normalize_host(raw_host: str | None) -> str:
     clean = raw_host.strip().lower()
     if clean.startswith("[") and clean.endswith("]"):
         clean = clean[1:-1]
+    try:
+        clean = clean.encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        return ""
     return clean
 
 
@@ -195,11 +199,11 @@ def _parse_origin_parts(origin: str) -> tuple[str, str, int | None] | None:
 
 def _is_standalone_origin_allowed(
     origin_parts: tuple[str, str, int | None],
-    target_parts: tuple[str, str, int | None] | None,
+    target_parts_list: list[tuple[str, str, int | None]],
     settings: Settings,
     request_host: str | None,
 ) -> bool:
-    """Evaluate non-production origin against cleartext allowlist, target, and allowed Hosts."""
+    """Evaluate non-production origin against cleartext allowlist, targets, and allowed Hosts."""
     origin_scheme, origin_host, origin_port = origin_parts
     cleartext_hosts = {
         _normalize_host(h) for h in settings.standalone_cleartext_hosts if _normalize_host(h)
@@ -207,8 +211,7 @@ def _is_standalone_origin_allowed(
     if origin_host in cleartext_hosts or origin_host == "testserver":
         return True
 
-    if target_parts is not None:
-        target_scheme, target_host, target_port = target_parts
+    for target_scheme, target_host, target_port in target_parts_list:
         if (
             origin_host == target_host
             and origin_port == target_port
@@ -217,7 +220,9 @@ def _is_standalone_origin_allowed(
             return True
 
     standalone_allowed_hosts = cleartext_hosts | {"testserver"}
-    for raw_url in (settings.public_origin, settings.public_base_url):
+    extra_origins = getattr(settings, "extra_public_origins", ())
+    raw_urls = [settings.public_origin, settings.public_base_url, *extra_origins]
+    for raw_url in raw_urls:
         if raw_url:
             with contextlib.suppress(ValueError, TypeError, AttributeError):
                 cfg_host = _normalize_host(urlsplit(raw_url).hostname)
@@ -232,6 +237,34 @@ def _is_standalone_origin_allowed(
         and (parsed_req[1] is None or origin_port == parsed_req[1])
         and (not settings.block_cleartext_http or origin_scheme == "https")
     )
+
+
+def _collect_allowed_target_parts(settings: Settings) -> list[tuple[str, str, int | None]]:
+    """Parse primary and extra configured public origins into (scheme, host, port) tuples."""
+    candidates: list[str] = []
+    primary = settings.public_origin or settings.public_base_url
+    if primary:
+        candidates.append(primary)
+    extra_origins = getattr(settings, "extra_public_origins", ())
+    if isinstance(extra_origins, (tuple, list, set, frozenset)):
+        candidates.extend(
+            extra.strip() for extra in extra_origins if isinstance(extra, str) and extra.strip()
+        )
+
+    result: list[tuple[str, str, int | None]] = []
+    for raw_url in candidates:
+        try:
+            parsed_target = urlsplit(raw_url)
+            target_host = _normalize_host(parsed_target.hostname)
+            target_scheme = parsed_target.scheme.lower()
+            target_port = _normalized_port(target_scheme, parsed_target.port)
+            if target_host:
+                parts = (target_scheme, target_host, target_port)
+                if parts not in result:
+                    result.append(parts)
+        except (ValueError, TypeError, AttributeError):
+            continue
+    return result
 
 
 def is_origin_allowed(
@@ -254,22 +287,12 @@ def is_origin_allowed(
     if origin_parts is None:
         return False
 
-    target_url = settings.public_origin or settings.public_base_url
-    target_parts: tuple[str, str, int | None] | None = None
-    try:
-        parsed_target = urlsplit(target_url)
-        target_host = _normalize_host(parsed_target.hostname)
-        target_scheme = parsed_target.scheme.lower()
-        target_port = _normalized_port(target_scheme, parsed_target.port)
-        if target_host:
-            target_parts = (target_scheme, target_host, target_port)
-    except (ValueError, TypeError, AttributeError):
-        target_parts = None
+    target_parts_list = _collect_allowed_target_parts(settings)
 
     if settings.deployment_mode == "production":
-        return target_parts is not None and origin_parts == target_parts
+        return any(origin_parts == tp for tp in target_parts_list)
 
-    return _is_standalone_origin_allowed(origin_parts, target_parts, settings, request_host)
+    return _is_standalone_origin_allowed(origin_parts, target_parts_list, settings, request_host)
 
 
 async def _resolve_authenticated_session(

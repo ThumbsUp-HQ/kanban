@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -11,7 +12,7 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -21,6 +22,8 @@ __all__ = [
     "Settings",
     "get_settings",
     "is_air_gap_env_enabled",
+    "normalize_public_origin",
+    "parse_extra_public_origins_env",
     "resolve_air_gap_mode",
 ]
 
@@ -30,6 +33,10 @@ _ASCII_CONTROL_LIMIT: Final[int] = 0x20
 _ASCII_DEL: Final[int] = 0x7F
 _UTF16_SURROGATE_START: Final[int] = 0xD800
 _UTF16_SURROGATE_END: Final[int] = 0xDFFF
+_MAX_TCP_PORT: Final[int] = 65535
+_FORBIDDEN_ORIGIN_CHARS: Final[frozenset[str]] = frozenset(
+    {";", '"', "'", "*", "@", "\\", "?", "#"}
+)
 _SECURITY_EXPIRES_RE: Final[re.Pattern[str]] = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 
@@ -44,6 +51,141 @@ def reject_control_or_surrogate_chars(value: str, field_name: str) -> None:
         ):
             msg = f"{field_name} contains forbidden control character or UTF-16 surrogate"
             raise ValueError(msg)
+
+
+def _normalize_origin_host(raw_host: str, field_name: str) -> str:
+    """Normalize IPv4, IPv6, or IDNA DNS hostname for canonical origin matching."""
+    host = raw_host.strip()
+    if not host:
+        msg = f"{field_name} is missing a hostname"
+        raise ValueError(msg)
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return f"[{ip_obj.compressed}]" if ip_obj.version == 6 else ip_obj.compressed  # noqa: PLR2004
+    try:
+        ascii_host = host.encode("idna").decode("ascii").lower()
+    except UnicodeError as exc:
+        msg = f"{field_name} contains invalid IDNA hostname: {raw_host!r}"
+        raise ValueError(msg) from exc
+    if (
+        not ascii_host
+        or ascii_host.startswith(".")
+        or ascii_host.endswith(".")
+        or ".." in ascii_host
+    ):
+        msg = f"{field_name} contains invalid hostname: {raw_host!r}"
+        raise ValueError(msg)
+    return ascii_host
+
+
+def normalize_public_origin(
+    raw: str,
+    *,
+    field_name: str = "extra_public_origins",
+) -> tuple[str, str, int | None, str]:
+    """Validate and canonicalize a public origin into (scheme, host, explicit_port, origin)."""
+    candidate = raw.strip()
+    if not candidate:
+        msg = f"{field_name} contains an empty origin"
+        raise ValueError(msg)
+    reject_control_or_surrogate_chars(candidate, field_name)
+    if any(ch.isspace() or ch in _FORBIDDEN_ORIGIN_CHARS for ch in candidate):
+        msg = f"{field_name} contains forbidden whitespace or punctuation: {candidate!r}"
+        raise ValueError(msg)
+
+    parsed = urlsplit(candidate)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        msg = f"{field_name} must use http:// or https:// scheme: {candidate!r}"
+        raise ValueError(msg)
+    if parsed.username is not None or parsed.password is not None:
+        msg = f"{field_name} must not contain userinfo: {candidate!r}"
+        raise ValueError(msg)
+    if parsed.path or parsed.query or parsed.fragment:
+        msg = f"{field_name} must be a bare origin with no path, query, or fragment: {candidate!r}"
+        raise ValueError(msg)
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        msg = f"{field_name} contains invalid port: {candidate!r}"
+        raise ValueError(msg) from exc
+    if port is not None and not (1 <= port <= _MAX_TCP_PORT):
+        msg = f"{field_name} port out of range (1..65535): {port}"
+        raise ValueError(msg)
+    if not parsed.hostname:
+        msg = f"{field_name} is missing a hostname: {candidate!r}"
+        raise ValueError(msg)
+
+    norm_host = _normalize_origin_host(parsed.hostname, field_name)
+    default_port = 443 if scheme == "https" else 80
+    explicit_port = None if port in (None, default_port) else port
+    authority = f"{norm_host}:{explicit_port}" if explicit_port is not None else norm_host
+    return scheme, norm_host, explicit_port, f"{scheme}://{authority}"
+
+
+def parse_extra_public_origins_raw(
+    value: object,
+    *,
+    field_name: str = "extra_public_origins",
+) -> tuple[str, ...]:
+    """Parse comma-separated, JSON-array, or iterable extra public origins into canonical tuple."""
+    if value is None:
+        return ()
+    raw_items: list[str]
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return ()
+        if text.startswith("["):
+            try:
+                decoded = json.loads(text)
+            except json.JSONDecodeError as exc:
+                msg = f"{field_name} JSON array is malformed"
+                raise ValueError(msg) from exc
+            if not isinstance(decoded, list):
+                msg = f"{field_name} JSON value must be a list of origin strings"
+                raise ValueError(msg)
+            raw_items = [str(item) for item in decoded]
+        else:
+            raw_items = [part.strip() for part in text.split(",") if part.strip()]
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        raw_items = [str(item) for item in value]
+    else:
+        msg = f"{field_name} must be a comma-separated string, JSON list, or sequence"
+        raise TypeError(msg)
+
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        _, _, _, canonical = normalize_public_origin(item, field_name=field_name)
+        if canonical not in seen:
+            seen.add(canonical)
+            deduped.append(canonical)
+    return tuple(deduped)
+
+
+def parse_extra_public_origins_env(settings: object | None = None) -> tuple[str, ...]:
+    """Resolve canonical extra public origins from env vars or a Settings-like object."""
+    for env_key in ("KB_EXTRA_PUBLIC_ORIGINS", "KANBAN_EXTRA_PUBLIC_ORIGINS"):
+        raw = os.environ.get(env_key)
+        if raw is not None and raw.strip():
+            try:
+                return parse_extra_public_origins_raw(raw, field_name=env_key)
+            except ValueError:
+                return ()
+    if settings is not None:
+        extra = getattr(settings, "extra_public_origins", None)
+        if isinstance(extra, tuple):
+            return extra
+        if isinstance(extra, (list, set, frozenset, str)) and extra:
+            try:
+                return parse_extra_public_origins_raw(extra)
+            except ValueError:
+                return ()
+    return ()
 
 
 class Settings(BaseSettings):
@@ -104,6 +246,14 @@ class Settings(BaseSettings):
             "KANBAN_PUBLIC_ORIGIN",
             "PUBLIC_BASE_URL",
             "public_origin",
+        ),
+    )
+    extra_public_origins: Annotated[tuple[str, ...], NoDecode] = Field(
+        default=(),
+        validation_alias=AliasChoices(
+            "KB_EXTRA_PUBLIC_ORIGINS",
+            "KANBAN_EXTRA_PUBLIC_ORIGINS",
+            "extra_public_origins",
         ),
     )
     security_contact: str = Field(
@@ -399,6 +549,28 @@ class Settings(BaseSettings):
         self.public_base_url = url
         return self
 
+    @field_validator("extra_public_origins", mode="before")
+    @classmethod
+    def _parse_extra_public_origins(cls, v: object) -> tuple[str, ...]:
+        return parse_extra_public_origins_raw(v, field_name="extra_public_origins")
+
+    def _validate_extra_origin_schemes(self) -> None:
+        """Ensure every extra public origin obeys deployment_mode scheme policy."""
+        for extra_origin in self.extra_public_origins:
+            ex_scheme, ex_host, _, _ = normalize_public_origin(
+                extra_origin, field_name="extra_public_origins"
+            )
+            if ex_scheme == "http":
+                if self.deployment_mode != "standalone":
+                    msg = (
+                        f"Insecure HTTP extra origin '{extra_origin}' is forbidden "
+                        "outside standalone mode"
+                    )
+                    raise ValueError(msg)
+                if self.block_cleartext_http and ex_host not in self.standalone_cleartext_hosts:
+                    msg = f"HTTP extra origin host '{ex_host}' is not in standalone_cleartext_hosts"
+                    raise ValueError(msg)
+
     @model_validator(mode="after")
     def _validate_webauthn_and_origin(self) -> Self:
         origin = self.public_origin
@@ -423,6 +595,8 @@ class Settings(BaseSettings):
             msg = f"Invalid origin scheme '{scheme}': must be https or standalone http"
             raise ValueError(msg)
 
+        self._validate_extra_origin_schemes()
+
         rp_id = self.webauthn_rp_id
         if rp_id:
             rp_id = rp_id.strip().lower()
@@ -430,6 +604,42 @@ class Settings(BaseSettings):
                 msg = f"WebAuthn RP ID '{rp_id}' is not a valid suffix of origin host '{host}'"
                 raise ValueError(msg)
         return self
+
+    @property
+    def configured_public_origins(self) -> tuple[str, ...]:
+        """Ordered, deduplicated configured public origins (primary + extras), or () if unset."""
+        origins: list[str] = []
+        primary: str | None = None
+        if self.public_origin and self.public_origin.strip():
+            primary = self.public_origin.strip().rstrip("/")
+        elif self.public_base_url and self.public_base_url.strip():
+            cand = self.public_base_url.strip().rstrip("/")
+            if cand != "https://kanban.example":
+                primary = cand
+        if primary:
+            origins.append(primary)
+        for extra in self.extra_public_origins:
+            if extra not in origins:
+                origins.append(extra)
+        return tuple(origins)
+
+    @property
+    def authorized_public_origins(self) -> tuple[str, ...]:
+        """Ordered, deduplicated effective primary origin plus any extra authorized origins."""
+        origins = [self.effective_origin]
+        for extra in self.extra_public_origins:
+            if extra not in origins:
+                origins.append(extra)
+        return tuple(origins)
+
+    @property
+    def authorized_public_hosts(self) -> frozenset[tuple[str, int | None]]:
+        """Set of (canonical_host, explicit_port_or_none) for configured public origins."""
+        hosts: set[tuple[str, int | None]] = set()
+        for raw_origin in self.configured_public_origins:
+            _, norm_host, explicit_port, _ = normalize_public_origin(raw_origin)
+            hosts.add((norm_host, explicit_port))
+        return frozenset(hosts)
 
     @property
     def effective_origin(self) -> str:

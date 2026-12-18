@@ -136,28 +136,48 @@ def _normalize_csp_authority(raw_origin: str) -> tuple[str, str]:
     return scheme, authority
 
 
-def build_csp_policy(settings: Settings | None = None) -> str:
-    """Build Content-Security-Policy header value tailored to deployment mode and public origin."""
-    if settings is None:
-        return CSP_POLICY
-
+def _collect_csp_origins(settings: Settings) -> list[str]:
+    """Collect ordered primary and extra public origins from a Settings-like object."""
+    origins: list[str] = []
     raw_origin = getattr(settings, "public_origin", None)
-    origin = raw_origin.strip() if isinstance(raw_origin, str) and raw_origin.strip() else None
-    if origin is None:
+    primary = raw_origin.strip() if isinstance(raw_origin, str) and raw_origin.strip() else None
+    if primary is None:
         raw_base = getattr(settings, "public_base_url", None)
         if isinstance(raw_base, str):
             candidate = raw_base.strip()
             if candidate and candidate.rstrip("/") != "https://kanban.example":
-                origin = candidate
+                primary = candidate
+    if primary is not None:
+        origins.append(primary)
 
-    if origin is None:
+    raw_extras = getattr(settings, "extra_public_origins", ())
+    if isinstance(raw_extras, (tuple, list, set, frozenset)):
+        for extra in raw_extras:
+            if isinstance(extra, str) and extra.strip() and extra.strip() not in origins:
+                origins.append(extra.strip())
+    return origins
+
+
+def build_csp_policy(settings: Settings | None = None) -> str:
+    """Build Content-Security-Policy header value tailored to deployment mode and public origins."""
+    if settings is None:
         return CSP_POLICY
 
-    scheme, authority = _normalize_csp_authority(origin)
-    connect_sources = ["'self'", f"wss://{authority}"]
-    if scheme == "http":
-        ws_scheme = "ws"
-        connect_sources.append(f"{ws_scheme}://{authority}")
+    origins = _collect_csp_origins(settings)
+    if not origins:
+        return CSP_POLICY
+
+    connect_sources = ["'self'"]
+    for origin in origins:
+        scheme, authority = _normalize_csp_authority(origin)
+        wss_src = f"wss://{authority}"
+        if wss_src not in connect_sources:
+            connect_sources.append(wss_src)
+        if scheme == "http":
+            ws_scheme = "ws"
+            ws_src = f"{ws_scheme}://{authority}"
+            if ws_src not in connect_sources:
+                connect_sources.append(ws_src)
 
     connect_directive = f"connect-src {' '.join(connect_sources)};"
     return CSP_POLICY.replace("connect-src 'self' wss:;", connect_directive, 1)

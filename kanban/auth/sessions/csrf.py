@@ -169,10 +169,34 @@ def _resolve_public_origin() -> str | None:
     return public_origin.strip().rstrip("/") if public_origin else None
 
 
+def _resolve_extra_public_origins() -> tuple[str, ...]:
+    """Retrieve normalized extra public origins from environment or application settings."""
+    from kanban.settings import parse_extra_public_origins_env  # noqa: PLC0415
+
+    try:
+        settings: object | None = get_settings()
+    except RuntimeError:
+        settings = None
+    return parse_extra_public_origins_env(settings)
+
+
+def _normalize_origin_for_match(raw: str) -> str:
+    """Lowercase scheme and host portion of an origin string for comparison."""
+    cleaned = raw.strip().rstrip("/")
+    try:
+        parsed = urlsplit(cleaned)
+        if parsed.scheme and parsed.netloc:
+            return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}".rstrip("/")
+    except ValueError:
+        pass
+    return cleaned.lower()
+
+
 def _get_allowed_origins(request: Request, public_origin: str | None) -> set[str]:
-    """Build allowed origin strings from configured public origin and host header."""
+    """Build allowed origin strings from configured public origins and host header."""
     allowed: set[str] = set()
     if public_origin:
+        allowed.add(_normalize_origin_for_match(public_origin))
         allowed.add(public_origin)
         try:
             parsed = urlsplit(public_origin)
@@ -180,16 +204,22 @@ def _get_allowed_origins(request: Request, public_origin: str | None) -> set[str
                 allowed.add(f"{parsed.scheme}://{parsed.netloc}".rstrip("/"))
         except Exception:  # noqa: BLE001, S110
             pass
+    for extra in _resolve_extra_public_origins():
+        allowed.add(extra)
+        allowed.add(_normalize_origin_for_match(extra))
     host = request.headers.get("host")
     if host:
         clean_host = host.strip()
         allowed.add(f"https://{clean_host}")
+        allowed.add(f"https://{clean_host.lower()}")
         if is_plain_http(request):
             allowed.add(f"{request.url.scheme}://{clean_host}")
+            allowed.add(f"{request.url.scheme.lower()}://{clean_host.lower()}")
     elif hasattr(request, "base_url"):
         base_origin = str(request.base_url).rstrip("/")
         if base_origin:
             allowed.add(base_origin)
+            allowed.add(_normalize_origin_for_match(base_origin))
     return allowed
 
 
@@ -197,7 +227,7 @@ def _check_origin_header(
     origin: str, allowed_origins: set[str], public_origin: str | None
 ) -> str | None:
     """Validate Origin header against allowed origins."""
-    clean_origin = origin.strip().rstrip("/")
+    clean_origin = _normalize_origin_for_match(origin)
     if not allowed_origins or clean_origin not in allowed_origins:
         if public_origin:
             return "Origin does not match configured public origin"
@@ -213,7 +243,7 @@ def _check_referer_header(
         parsed_ref = urlsplit(referer.strip())
         if parsed_ref.scheme not in ("http", "https") or not parsed_ref.netloc:
             return "Referer header is malformed"
-        ref_origin = f"{parsed_ref.scheme}://{parsed_ref.netloc}".rstrip("/")
+        ref_origin = f"{parsed_ref.scheme.lower()}://{parsed_ref.netloc.lower()}".rstrip("/")
     except ValueError:
         return "Referer header is malformed"
 
@@ -234,8 +264,8 @@ def verify_same_origin_request(request: Request) -> bool:
     allowed_origins = _get_allowed_origins(request, public_origin)
     origin = request.headers.get("origin")
     if origin:
-        clean_origin = origin.strip().rstrip("/")
-        if clean_origin.lower() == "null":
+        clean_origin = _normalize_origin_for_match(origin)
+        if clean_origin == "null":
             # WHATWG Fetch spec ("Append a request-origin header"):
             # When document has Referrer-Policy: no-referrer, native HTML form POST
             # navigations in Chromium send Origin: null, omit Referer, and send

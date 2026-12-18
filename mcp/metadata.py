@@ -159,6 +159,71 @@ def get_configured_public_origin(settings: object | None = None) -> str | None:
     return None
 
 
+def get_configured_public_origins(settings: object | None = None) -> tuple[str, ...]:
+    """Return ordered primary + extra configured public origins (empty if unconfigured)."""
+    from kanban.settings import parse_extra_public_origins_env  # noqa: PLC0415
+
+    origins: list[str] = []
+    primary = get_configured_public_origin(settings)
+    if primary:
+        origins.append(primary)
+    for extra in parse_extra_public_origins_env(settings):
+        if extra not in origins:
+            origins.append(extra)
+    return tuple(origins)
+
+
+def resolve_configured_origin_for_request(
+    *,
+    headers: Mapping[str, str] | None,
+    scope: Mapping[str, Any] | None,
+    settings: object | None = None,
+    trusted_proxies: str | None = None,
+    default_scheme: str = "https",
+) -> tuple[str | None, bool]:
+    """Resolve static or multi-origin configured public URL for a request.
+
+    Returns (origin_or_none, is_static_cacheable). When >1 origins are configured,
+    returns (matched_origin_or_primary, False) so shared caches never cross-serve domains.
+    """
+    configured = get_configured_public_origins(settings)
+    if not configured:
+        return None, False
+    if len(configured) == 1:
+        return configured[0], True
+    if headers is None or len(headers) == 0:
+        return configured[0], False
+
+    from kanban.settings import normalize_public_origin  # noqa: PLC0415
+
+    authorized: dict[str, str] = {}
+    for raw_orig in configured:
+        try:
+            _, _, _, norm = normalize_public_origin(raw_orig, field_name="public_origin")
+        except ValueError:
+            norm = raw_orig.lower().rstrip("/")
+        authorized[norm] = norm
+
+    trust_fwd = is_trusted_proxy_scope(
+        scope,
+        trusted_proxies=trusted_proxies,
+        settings=settings,
+    )
+    try:
+        candidate_origin, _, _, _, _ = extract_validated_request_origin(
+            headers=headers,
+            default_scheme=default_scheme,
+            trust_fwd=trust_fwd,
+        )
+        _, _, _, norm_cand = normalize_public_origin(candidate_origin, field_name="request_origin")
+    except (UntrustedHostError, ValueError):
+        return configured[0], False
+
+    if norm_cand in authorized:
+        return authorized[norm_cand], False
+    return configured[0], False
+
+
 def _resolve_raw_trusted_proxies(
     trusted_proxies: str | None = None,
     settings: object | None = None,
@@ -454,14 +519,25 @@ def resolve_public_base_url_with_source(
     """Resolve canonical public base URL and whether it came from static config."""
     effective_settings = settings if settings is not None else _get_request_settings(request)
 
-    configured_origin = get_configured_public_origin(effective_settings)
+    scope = getattr(request, "scope", None) if request is not None else None
+    default_scheme = (
+        request.url.scheme
+        if request is not None and hasattr(request, "url") and request.url.scheme
+        else "https"
+    )
+    configured_origin, is_static = resolve_configured_origin_for_request(
+        headers=request.headers if request is not None else None,
+        scope=scope if isinstance(scope, Mapping) else None,
+        settings=effective_settings,
+        trusted_proxies=trusted_proxies,
+        default_scheme=default_scheme,
+    )
     if configured_origin is not None:
-        return configured_origin, True
+        return configured_origin, is_static
 
     if request is None:
         return "http://localhost:8000", False
 
-    scope = getattr(request, "scope", None)
     trust_fwd = is_trusted_proxy_scope(
         scope if isinstance(scope, Mapping) else None,
         trusted_proxies=trusted_proxies,

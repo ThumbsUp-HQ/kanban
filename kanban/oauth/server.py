@@ -461,12 +461,68 @@ def _is_trusted_proxy_peer(  # noqa: PLR0911
     return False
 
 
+def _extract_request_origin_candidate(
+    request: Request, trusted_proxies: str | None
+) -> str | None:
+    """Extract rightmost trusted proxy origin or direct request origin."""
+    trust_fwd = _is_trusted_proxy_peer(request, trusted_proxies)
+    proto = request.headers.get("x-forwarded-proto") if trust_fwd else None
+    host = (
+        (request.headers.get("x-forwarded-host") or request.headers.get("host"))
+        if trust_fwd
+        else request.headers.get("host")
+    )
+    if proto:
+        proto = proto.split(",")[-1].strip().lower()
+    if host:
+        host = host.split(",")[-1].strip()
+    if proto and host:
+        return f"{proto}://{host}".rstrip("/")
+    if host:
+        has_url = hasattr(request, "url")
+        scheme = request.url.scheme if has_url and request.url.scheme else "http"
+        return f"{scheme}://{host}".rstrip("/")
+    if hasattr(request, "base_url"):
+        return str(request.base_url).rstrip("/")
+    return None
+
+
+def _match_configured_oauth_origin(
+    primary_origin: str,
+    extra_origins: tuple[str, ...],
+    request: Request,
+    trusted_proxies: str | None,
+) -> str:
+    """Match request origin against configured primary + extra origins, failing closed."""
+    from kanban.settings import normalize_public_origin  # noqa: PLC0415
+
+    authorized: set[str] = set(extra_origins)
+    try:
+        _, _, _, norm_primary = normalize_public_origin(primary_origin, field_name="public_origin")
+        authorized.add(norm_primary)
+    except ValueError:
+        authorized.add(primary_origin.lower().rstrip("/"))
+
+    candidate = _extract_request_origin_candidate(request, trusted_proxies)
+    if candidate:
+        try:
+            _, _, _, norm_cand = normalize_public_origin(candidate, field_name="request_origin")
+        except ValueError:
+            norm_cand = ""
+        if norm_cand in authorized:
+            return norm_cand
+    return primary_origin
+
+
 def resolve_public_base_url(
     request: Request | None = None,
     *,
     trusted_proxies: str | None = None,
 ) -> str:
     """Resolve canonical public base URL from settings, trusted proxy headers, or request."""
+    from kanban.settings import parse_extra_public_origins_env  # noqa: PLC0415
+
+    primary_origin: str | None = None
     for env_key in (
         "KB_PUBLIC_ORIGIN",
         "KANBAN_PUBLIC_ORIGIN",
@@ -475,28 +531,21 @@ def resolve_public_base_url(
     ):
         env_origin = os.environ.get(env_key, "").strip()
         if env_origin:
-            return env_origin.rstrip("/")
+            primary_origin = env_origin.rstrip("/")
+            break
+
+    if primary_origin:
+        extra_origins = parse_extra_public_origins_env()
+        if extra_origins and request is not None:
+            return _match_configured_oauth_origin(
+                primary_origin, extra_origins, request, trusted_proxies
+            )
+        return primary_origin
 
     if request is not None:
-        trust_fwd = _is_trusted_proxy_peer(request, trusted_proxies)
-        proto = request.headers.get("x-forwarded-proto") if trust_fwd else None
-        host = (
-            (request.headers.get("x-forwarded-host") or request.headers.get("host"))
-            if trust_fwd
-            else request.headers.get("host")
-        )
-        if proto:
-            proto = proto.split(",")[0].strip()
-        if host:
-            host = host.split(",")[0].strip()
-        if proto and host:
-            return f"{proto}://{host}".rstrip("/")
-        if host:
-            has_url = hasattr(request, "url")
-            scheme = request.url.scheme if has_url and request.url.scheme else "http"
-            return f"{scheme}://{host}".rstrip("/")
-        if hasattr(request, "base_url"):
-            return str(request.base_url).rstrip("/")
+        candidate = _extract_request_origin_candidate(request, trusted_proxies)
+        if candidate:
+            return candidate
 
     return "http://localhost:8000"
 

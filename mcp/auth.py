@@ -30,7 +30,6 @@ from mcp.metadata import (
     DEV_LOOPBACK_HOSTS,
     UntrustedHostError,
     extract_validated_request_origin,
-    get_configured_public_origin,
     is_authority_allowlisted,
     is_production_mode,
     is_trusted_proxy_scope,
@@ -315,7 +314,15 @@ class McpAuthMiddleware:
         scope: Scope | None = None,
     ) -> str:
         """Resolve canonical non-empty origin for JWT issuer and audience validation."""
-        configured_origin = get_configured_public_origin(self.settings)
+        from mcp.metadata import resolve_configured_origin_for_request  # noqa: PLC0415
+
+        default_scheme = str(scope.get("scheme", "https")) if scope else "https"
+        configured_origin, _ = resolve_configured_origin_for_request(
+            headers=headers,
+            scope=scope,
+            settings=self.settings,
+            default_scheme=default_scheme,
+        )
         if configured_origin is not None:
             return configured_origin
 
@@ -436,7 +443,15 @@ class McpAuthMiddleware:
         scope: Scope | None,
     ) -> str | None:
         """Resolve safe resource_metadata base URL for 401 challenges (None if untrusted)."""
-        configured = get_configured_public_origin(self.settings)
+        from mcp.metadata import resolve_configured_origin_for_request  # noqa: PLC0415
+
+        default_scheme = str(scope.get("scheme", "https")) if scope else "https"
+        configured, _ = resolve_configured_origin_for_request(
+            headers=headers,
+            scope=scope,
+            settings=self.settings,
+            default_scheme=default_scheme,
+        )
         if configured is not None:
             return configured
 

@@ -457,21 +457,79 @@ class OidcFlow:
 
         return self._public_origin
 
+    def _resolve_extra_public_origins(self, request: Request | None) -> tuple[str, ...]:
+        """Resolve configured extra public origins from env or app settings."""
+        from kanban.settings import parse_extra_public_origins_env  # noqa: PLC0415
+
+        app = getattr(request, "app", None) if request is not None else None
+        state = getattr(app, "state", None) if app is not None else None
+        settings = getattr(state, "settings", None) if state is not None else None
+        return parse_extra_public_origins_env(settings)
+
+    def _extract_direct_request_origin(self, request: Request) -> str | None:
+        """Extract direct scheme + single validated Host header without proxy headers."""
+        headers = _get_headers_view(request)
+        if headers is None:
+            return None
+        host_list = [val.strip() for val in headers.getlist("host") if val.strip()]
+        if len(host_list) != 1:
+            return None
+        validated_host = _validate_authority(host_list[0])
+        if validated_host is None:
+            return None
+        scheme = _get_direct_request_scheme(request) or "https"
+        return f"{scheme}://{validated_host}"
+
+    def _match_authorized_origin(
+        self, primary_origin: str, extra_origins: tuple[str, ...], request: Request
+    ) -> str:
+        """Match request origin against primary + extra origins, failing closed to primary."""
+        from kanban.settings import normalize_public_origin  # noqa: PLC0415
+
+        authorized: set[str] = set(extra_origins)
+        try:
+            _, _, _, norm_primary = normalize_public_origin(
+                primary_origin, field_name="public_origin"
+            )
+            authorized.add(norm_primary)
+        except ValueError:
+            authorized.add(primary_origin.lower().rstrip("/"))
+
+        raw_candidate = (
+            self._extract_trusted_proxy_origin(request)
+            if is_trusted_proxy_peer(request)
+            else self._extract_direct_request_origin(request)
+        )
+        if raw_candidate:
+            try:
+                _, _, _, norm_cand = normalize_public_origin(
+                    raw_candidate, field_name="request_origin"
+                )
+            except ValueError:
+                norm_cand = ""
+            if norm_cand in authorized:
+                return norm_cand
+        return primary_origin
+
     def _resolve_public_origin(self, request: Request | None = None) -> str:
         """Resolve canonical public origin, gating forwarded headers on trusted proxies."""
+        primary_origin: str | None = None
         env_origin = (
             os.environ.get("KB_PUBLIC_ORIGIN", "").strip()
             or os.environ.get("KANBAN_PUBLIC_ORIGIN", "").strip()
         )
         if env_origin:
-            return env_origin.rstrip("/")
+            primary_origin = env_origin.rstrip("/")
+        elif self._explicit_public_origin:
+            primary_origin = self._explicit_public_origin
+        else:
+            primary_origin = resolve_configured_public_origin(request)
 
-        if self._explicit_public_origin:
-            return self._explicit_public_origin
-
-        configured_origin = resolve_configured_public_origin(request)
-        if configured_origin:
-            return configured_origin
+        if primary_origin:
+            extra_origins = self._resolve_extra_public_origins(request)
+            if extra_origins and request is not None:
+                return self._match_authorized_origin(primary_origin, extra_origins, request)
+            return primary_origin
 
         if request is not None:
             if is_trusted_proxy_peer(request):
