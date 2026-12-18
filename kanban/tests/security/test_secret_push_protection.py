@@ -90,7 +90,7 @@ def test_negative_rejection_github_token() -> None:
 
 def test_negative_rejection_google_api_key() -> None:
     """Verify Google API keys trigger 422 ProblemException."""
-    key = "AIzaSyA1234567890abcdefghijklmnopqrstuv"
+    key = "AIza" + "SyA1234567890abcdefghijklmnopqrstuv"
     text = f"Config: {key}"
     with pytest.raises(ProblemException) as exc_info:
         enforce_secret_push_protection(text, field="content")

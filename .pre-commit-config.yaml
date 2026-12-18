@@ -38,3 +38,10 @@ repos:
         files: ^(docs|\.agents)/
         types_or: [text]
         exclude: (\.patch$|\.(png|jpg|jpeg|webp|ico|gif)$)
+
+      - id: secret-scan-staged
+        name: secret scan staged diff
+        entry: python3 scripts/ci/secret_scan_gate.py --staged
+        language: system
+        pass_filenames: false
+        always_run: true

@@ -4,6 +4,7 @@
 
 /.github/ @adamoutler
 /.forgejo/ @adamoutler
+/.secret-scan-baseline.json @adamoutler
 /SECURITY.md @adamoutler
 /docs/SECURITY.md @adamoutler
 /pyproject.toml @adamoutler

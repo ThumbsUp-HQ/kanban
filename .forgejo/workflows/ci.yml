@@ -396,7 +396,33 @@ jobs:
           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
         run: scripts/ci/upload_dash_log.sh perf-budgets
 
+  secret-history-gate:
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
+    timeout-minutes: 10
+    env:
+      CI_JOB_NAME: secret-history-gate
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+
+      - name: Scan full git history for un-allowlisted secrets
+        shell: bash
+        run: |
+          scripts/ci/run_and_log.sh secret-history-gate -- \
+            python3 scripts/ci/secret_scan_gate.py --full-history
+
+      - name: Upload logs to Dash
+        if: always()
+        shell: bash
+        env:
+          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+        run: scripts/ci/upload_dash_log.sh secret-history-gate
+
   docker-build:
+    needs: [secret-history-gate]
     runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ephemeral-pr-sandbox"]') || fromJSON('["inferrence1"]') }}
     if: github.event_name == 'push' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'ci:approved')))
     timeout-minutes: 20
@@ -521,7 +547,7 @@ jobs:
         run: scripts/ci/upload_dash_log.sh coverage-gate
 
   docker-push:
-    needs: [lint-type, license-gate, py-unit-fast, web-check-build, web-unit, py-db-tests, py-kanban-api, py-kanban-core, stride-security-gate, perf-budgets, docker-build, coverage-gate]
+    needs: [lint-type, license-gate, secret-history-gate, py-unit-fast, web-check-build, web-unit, py-db-tests, py-kanban-api, py-kanban-core, stride-security-gate, perf-budgets, docker-build, coverage-gate]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: [inferrence1]
     timeout-minutes: 20

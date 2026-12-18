@@ -98,7 +98,7 @@ def test_mcp_complete_work_rejects_secrets_in_summary() -> None:
 @pytest.mark.asyncio
 async def test_mcp_docs_create_rejects_secrets() -> None:
     """Verify docs create tool rejects secrets in title or content."""
-    secret = "AIzaSyA1234567890abcdefghijklmnopqrstuv"
+    secret = "AIza" + "SyA1234567890abcdefghijklmnopqrstuv"
     # Secret in title
     with pytest.raises(KbMcpError) as exc_info:
         await create_handler(
