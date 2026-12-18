@@ -62,10 +62,11 @@ FORGEJO_T0_JOB_IDS = [
     "py-kanban-core",
     "stride-security-gate",
     "perf-budgets",
-    "docker-build",
+    "secret-history-gate",
 ]
 FORGEJO_JOB_IDS = [
     *FORGEJO_T0_JOB_IDS,
+    "docker-build",
     "coverage-gate",
     "docker-push",
 ]
@@ -327,8 +328,10 @@ def test_forgejo_coverage_gate_and_docker_push_fanin(
     assert cleanup_step["if"] == "always()"
     assert cov_job["steps"][-1]["name"] == "Upload logs to Dash"
 
+    assert forgejo_jobs["docker-build"]["needs"] == ["secret-history-gate"]
+
     push_job = forgejo_jobs["docker-push"]
-    assert push_job["needs"] == [*FORGEJO_T0_JOB_IDS, "coverage-gate"]
+    assert push_job["needs"] == [*FORGEJO_T0_JOB_IDS, "docker-build", "coverage-gate"]
     assert push_job["if"] == "github.ref == 'refs/heads/main' && github.event_name == 'push'"
     uses = [s["uses"].split("@")[0] for s in push_job["steps"] if "uses" in s]
     assert uses == [

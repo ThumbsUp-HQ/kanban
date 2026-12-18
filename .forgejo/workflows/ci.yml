@@ -547,7 +547,7 @@ jobs:
         run: scripts/ci/upload_dash_log.sh coverage-gate
 
   docker-push:
-    needs: [lint-type, license-gate, secret-history-gate, py-unit-fast, web-check-build, web-unit, py-db-tests, py-kanban-api, py-kanban-core, stride-security-gate, perf-budgets, docker-build, coverage-gate]
+    needs: [lint-type, license-gate, py-unit-fast, web-check-build, web-unit, py-db-tests, py-kanban-api, py-kanban-core, stride-security-gate, perf-budgets, secret-history-gate, docker-build, coverage-gate]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: [inferrence1]
     timeout-minutes: 20
