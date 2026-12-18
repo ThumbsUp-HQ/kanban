@@ -461,8 +461,13 @@ def _is_trusted_proxy_peer(  # noqa: PLR0911
     return False
 
 
-def _extract_request_origin_candidate(request: Request, trusted_proxies: str | None) -> str | None:
-    """Extract rightmost trusted proxy origin or direct request origin."""
+def _extract_request_origin_candidate(
+    request: Request,
+    trusted_proxies: str | None,
+    *,
+    prefer_rightmost: bool = False,
+) -> str | None:
+    """Extract trusted proxy origin or direct request origin."""
     trust_fwd = _is_trusted_proxy_peer(request, trusted_proxies)
     proto = request.headers.get("x-forwarded-proto") if trust_fwd else None
     host = (
@@ -470,10 +475,11 @@ def _extract_request_origin_candidate(request: Request, trusted_proxies: str | N
         if trust_fwd
         else request.headers.get("host")
     )
+    idx = -1 if prefer_rightmost else 0
     if proto:
-        proto = proto.split(",")[-1].strip().lower()
+        proto = proto.split(",")[idx].strip().lower()
     if host:
-        host = host.split(",")[-1].strip()
+        host = host.split(",")[idx].strip()
     if proto and host:
         return f"{proto}://{host}".rstrip("/")
     if host:
@@ -501,7 +507,7 @@ def _match_configured_oauth_origin(
     except ValueError:
         authorized.add(primary_origin.lower().rstrip("/"))
 
-    candidate = _extract_request_origin_candidate(request, trusted_proxies)
+    candidate = _extract_request_origin_candidate(request, trusted_proxies, prefer_rightmost=True)
     if candidate:
         try:
             _, _, _, norm_cand = normalize_public_origin(candidate, field_name="request_origin")

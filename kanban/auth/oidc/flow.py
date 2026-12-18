@@ -461,7 +461,10 @@ class OidcFlow:
         """Resolve configured extra public origins from env or app settings."""
         from kanban.settings import parse_extra_public_origins_env  # noqa: PLC0415
 
-        app = getattr(request, "app", None) if request is not None else None
+        app: object = None
+        if request is not None:
+            scope = getattr(request, "scope", None)
+            app = scope.get("app") if isinstance(scope, dict) else getattr(request, "app", None)
         state = getattr(app, "state", None) if app is not None else None
         settings = getattr(state, "settings", None) if state is not None else None
         return parse_extra_public_origins_env(settings)
