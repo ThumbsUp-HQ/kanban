@@ -291,7 +291,7 @@ class GateWorkerRunner:
         return RLSContext(
             principal_id=p_id,
             workspace_id=ws_id,
-            token_scopes=("admin",),
+            token_scopes=("session",),
             aal_level=2,
         )
 
@@ -411,7 +411,7 @@ class GateWorkerRunner:
         admin_ctx = RLSContext(
             principal_id=p_id,
             workspace_id=ws_id,
-            token_scopes=("admin",),
+            token_scopes=("session",),
             aal_level=2,
         )
         async with self.session_factory.session(admin_ctx) as session:
@@ -703,7 +703,7 @@ class GateWorkerRunner:
         admin_ctx = RLSContext(
             principal_id=bound_pid,
             workspace_id=bound_ws,
-            token_scopes=("admin",),
+            token_scopes=("session",),
             aal_level=2,
         )
 
@@ -949,7 +949,7 @@ class GateWorkerRunner:
                     admin_ctx = RLSContext(
                         principal_id=admin_principal_id,
                         workspace_id=workspace_id,
-                        token_scopes=("admin",),
+                        token_scopes=("session",),
                         aal_level=2,
                     )
                     async with self.session_factory.session(admin_ctx) as session:

@@ -591,7 +591,7 @@ async def handle_validate_sparkle(  # noqa: C901, PLR0911, PLR0912, PLR0915
                 rls_ctx = RLSContext(
                     principal_id=user_id,
                     workspace_id=workspace_id,
-                    token_scopes=("workspace:read", "project:read"),
+                    token_scopes=("read",),
                     aal_level=1,
                 )
                 await bind_rls_context(sess, rls_ctx)

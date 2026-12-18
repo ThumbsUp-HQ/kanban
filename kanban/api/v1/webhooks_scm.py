@@ -249,7 +249,7 @@ async def _lookup_repo_binding(
     anon_ctx = RLSContext(
         principal_id=uuid.UUID(int=0),
         workspace_id=uuid.UUID(int=0),
-        token_scopes=("system",),
+        token_scopes=("session",),
     )
 
     async with session_factory.session(anon_ctx) as lookup_session:
@@ -917,7 +917,7 @@ async def receive_scm_webhook(
         proc_ctx = RLSContext(
             principal_id=creator_id,
             workspace_id=workspace_id,
-            token_scopes=("system", "webhook"),
+            token_scopes=("session",),
         )
 
         async with session_factory.session(proc_ctx) as proc_session:

@@ -326,7 +326,7 @@ async def claim_gate_invocations(  # noqa: C901, PLR0912, PLR0915
     admin_ctx = RLSContext(
         principal_id=bound_pid,
         workspace_id=bound_ws,
-        token_scopes=("admin",),
+        token_scopes=("session",),
         aal_level=2,
     )
 
@@ -573,7 +573,7 @@ async def heartbeat_gate_invocation(
     admin_ctx = RLSContext(
         principal_id=body.admin_principal_id,
         workspace_id=body.workspace_id,
-        token_scopes=("admin",),
+        token_scopes=("session",),
         aal_level=2,
     )
     async with sf.session(admin_ctx) as session:
@@ -630,7 +630,7 @@ async def record_gate_decision(
     admin_ctx = RLSContext(
         principal_id=body.admin_principal_id,
         workspace_id=body.workspace_id,
-        token_scopes=("admin",),
+        token_scopes=("session",),
         aal_level=2,
     )
     async with sf.session(admin_ctx) as session:
@@ -662,7 +662,7 @@ async def record_gate_failure(
     admin_ctx = RLSContext(
         principal_id=body.admin_principal_id,
         workspace_id=body.workspace_id,
-        token_scopes=("admin",),
+        token_scopes=("session",),
         aal_level=2,
     )
     async with sf.session(admin_ctx) as session:
@@ -696,7 +696,7 @@ async def record_gate_transcript(
     admin_ctx = RLSContext(
         principal_id=body.admin_principal_id,
         workspace_id=body.workspace_id,
-        token_scopes=("admin",),
+        token_scopes=("session",),
         aal_level=2,
     )
     normalized_fields = dict(body.transcript_fields)

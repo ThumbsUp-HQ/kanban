@@ -60,7 +60,7 @@ async def test_rework_circuit_breaker_blocks_agent_transitions(
     ctx_admin = RLSContext(
         principal_id=admin.id,
         workspace_id=admin.workspace_id,
-        token_scopes=("admin",),
+        token_scopes=("session",),
         aal_level=2,
     )
 
@@ -170,7 +170,7 @@ async def test_human_transition_clears_breaker(
     ctx_admin = RLSContext(
         principal_id=admin.id,
         workspace_id=admin.workspace_id,
-        token_scopes=("admin",),
+        token_scopes=("session",),
         aal_level=2,
     )
 

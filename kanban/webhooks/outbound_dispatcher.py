@@ -335,7 +335,7 @@ class OutboundWebhookDispatcher:
             ctx = RLSContext(
                 principal_id=actor_id,
                 workspace_id=envelope.workspace_id,
-                token_scopes=("system", "webhook"),
+                token_scopes=("session",),
             )
             async with session_factory.session(ctx) as session:
                 stmt = select(WebhookSubscription).where(
@@ -383,7 +383,7 @@ class OutboundWebhookDispatcher:
                 sub_ctx = RLSContext(
                     principal_id=sub.created_by,
                     workspace_id=workspace_id,
-                    token_scopes=("system", "webhook"),
+                    token_scopes=("session",),
                 )
                 async with session_factory.session(sub_ctx) as ws_sess:
                     creator_air_gap[sub.created_by] = await _query_workspace_air_gap(
@@ -404,7 +404,7 @@ class OutboundWebhookDispatcher:
             ctx = RLSContext(
                 principal_id=actor_id,
                 workspace_id=workspace_id,
-                token_scopes=("system", "webhook"),
+                token_scopes=("session",),
             )
             async with session_factory.session(ctx) as persist_session:
                 for delivery in actor_deliveries:
@@ -427,7 +427,7 @@ class OutboundWebhookDispatcher:
         actor_ctx = RLSContext(
             principal_id=uuid.UUID(int=0),
             workspace_id=envelope.workspace_id,
-            token_scopes=("system", "webhook"),
+            token_scopes=("session",),
         )
         async with session_factory.session(actor_ctx) as actor_session:
             actors_res = await actor_session.execute(

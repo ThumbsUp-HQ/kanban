@@ -4,14 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select, text
+from sqlalchemy import text
 
-from database.models import (
-    EffectiveResourceAccess,
-    ObjectRecord,
-    Principal,
-    PrincipalGroupClosure,
-)
 from kanban.api.problems import ProblemException, not_found
 from kanban.security.lemmas.primitives import (
     ORDERED_CAPABILITIES as _ORDERED_CAPABILITIES,
@@ -19,7 +13,6 @@ from kanban.security.lemmas.primitives import (
 from kanban.security.lemmas.primitives import (
     SCOPE_CAPABILITY_MAP,
     Capability,
-    apply_explicit_deny_mask,
     capabilities_to_names,
     compute_effective_capabilities,
     parse_token_scope_mask,
@@ -49,10 +42,10 @@ async def _check_ephemeral_confinement(
     object_id: uuid.UUID,
 ) -> bool:
     """Verify that the object is confined to the ephemeral project."""
-    obj_stmt = select(ObjectRecord.project_id, ObjectRecord.object_type).where(
-        ObjectRecord.id == object_id
+    obj_stmt = text(
+        "SELECT project_id, object_type FROM public.app_lookup_object_project_scope(:oid)"
     )
-    obj_row = (await session.execute(obj_stmt)).first()
+    obj_row = (await session.execute(obj_stmt, {"oid": object_id})).first()
     if obj_row is None:
         return False
     proj_id, obj_type = obj_row[0], obj_row[1]
@@ -67,10 +60,10 @@ async def _check_boundary_project_allowlist(
     object_id: uuid.UUID,
 ) -> bool:
     """Verify that the object is permitted under the boundary's project allowlist."""
-    obj_stmt = select(ObjectRecord.project_id, ObjectRecord.object_type).where(
-        ObjectRecord.id == object_id
+    obj_stmt = text(
+        "SELECT project_id, object_type FROM public.app_lookup_object_project_scope(:oid)"
     )
-    obj_row = (await session.execute(obj_stmt)).first()
+    obj_row = (await session.execute(obj_stmt, {"oid": object_id})).first()
     if obj_row is None:
         return False
     proj_id, obj_type = obj_row[0], obj_row[1]
@@ -92,11 +85,33 @@ async def _check_boundary_project_allowlist(
     )
 
 
-async def _is_principal_active(session: AsyncSession, principal_id: uuid.UUID) -> bool:
-    """Check whether a principal exists and has ACTIVE status."""
-    stmt = select(Principal.status).where(Principal.id == principal_id)
-    status = (await session.execute(stmt)).scalar_one_or_none()
-    return status == "ACTIVE"
+async def _is_principal_active(
+    session: AsyncSession,
+    principal_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+) -> bool:
+    """Check whether a principal is ACTIVE and valid in workspace_id (including SERVER_ADMIN)."""
+    stmt = text("SELECT public.app_is_active_effective_principal(:pid, :ws_id)")
+    is_active = (
+        await session.execute(stmt, {"pid": principal_id, "ws_id": workspace_id})
+    ).scalar_one_or_none()
+    return bool(is_active)
+
+
+async def _check_credential_boundary(
+    session: AsyncSession,
+    principal_ctx: PrincipalContext,
+    object_id: uuid.UUID,
+) -> bool:
+    """Verify CredentialBoundary workspace and project allowlists when present."""
+    boundary = principal_ctx.credential_boundary
+    if boundary is None:
+        return True
+    ws_allowlist = getattr(boundary, "workspace_allowlist", None)
+    allows_ws_fn = getattr(boundary, "allows_workspace", None)
+    if ws_allowlist and callable(allows_ws_fn) and not allows_ws_fn(principal_ctx.workspace_id):
+        return False
+    return await _check_boundary_project_allowlist(session, boundary, object_id)
 
 
 async def evaluate_capabilities(  # noqa: PLR0911
@@ -120,45 +135,36 @@ async def evaluate_capabilities(  # noqa: PLR0911
     ):
         return Capability.NONE
 
-    # 0b. Enforce CredentialBoundary project allowlist
-    if (
-        principal_ctx.credential_boundary is not None
-        and not await _check_boundary_project_allowlist(
-            session, principal_ctx.credential_boundary, object_id
-        )
+    # 0b. Enforce CredentialBoundary workspace and project allowlists
+    if not await _check_credential_boundary(session, principal_ctx, object_id):
+        return Capability.NONE
+
+    # 1. Verify human principal exists and is ACTIVE in target workspace
+    if not await _is_principal_active(
+        session, principal_ctx.principal_id, principal_ctx.workspace_id
     ):
         return Capability.NONE
 
-    # 1. Verify human principal exists and is ACTIVE
-    if not await _is_principal_active(session, principal_ctx.principal_id):
-        return Capability.NONE
-
-    # 2. If OBO delegated agent, verify agent principal exists and is ACTIVE
+    # 2. If OBO delegated agent, verify agent principal exists and is ACTIVE in target workspace
     if principal_ctx.agent_principal_id is not None and not await _is_principal_active(
-        session, principal_ctx.agent_principal_id
+        session, principal_ctx.agent_principal_id, principal_ctx.workspace_id
     ):
         return Capability.NONE
 
-    # 3. Helper to aggregate effective perms across principal + group closure
+    # 3. Helper to aggregate effective perms across principal + active group closure
     async def _principal_mask(p_id: uuid.UUID) -> Capability:
-        ancestor_subq = select(PrincipalGroupClosure.ancestor_group_id).where(
-            PrincipalGroupClosure.member_id == p_id
-        )
-        all_principals = select(text("cast(:target_p_id as uuid)")).union(ancestor_subq)
-
-        stmt = select(
-            func.coalesce(func.bit_or(EffectiveResourceAccess.allow_mask), 0),
-            func.coalesce(func.bit_or(EffectiveResourceAccess.deny_mask), 0),
-        ).where(
-            EffectiveResourceAccess.object_id == object_id,
-            EffectiveResourceAccess.principal_id.in_(all_principals),
-        )
-
-        row = (await session.execute(stmt, {"target_p_id": p_id})).one()
-        allow_mask: int = row[0]
-        deny_mask: int = row[1]
-        # Explicit Deny Precedence: any DENY bit on the principal or any ancestor group clears it
-        return apply_explicit_deny_mask(allow_mask, deny_mask)
+        stmt = text("SELECT public.app_eval_principal_era_mask(:pid, :ws_id, :oid)")
+        raw_mask = (
+            await session.execute(
+                stmt,
+                {
+                    "pid": p_id,
+                    "ws_id": principal_ctx.workspace_id,
+                    "oid": object_id,
+                },
+            )
+        ).scalar_one_or_none()
+        return Capability(int(raw_mask or 0) & int(Capability.ALL))
 
     token_mask = parse_token_scope_mask(principal_ctx.token_scopes)
     if token_mask == Capability.NONE:

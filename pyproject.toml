@@ -43,6 +43,8 @@ dev = [
     "types-jsonschema==4.26.0.20261006",
     "pip-licenses==5.5.5",
     "httpx==0.28.1",
+    "z3-solver==5.5.0.0",
+    "hypothesis==6.177.1",
 ]
 
 [tool.ruff]
@@ -97,7 +99,7 @@ exclude = [
 ]
 
 [[tool.mypy.overrides]]
-module = ["pyasn1.*"]
+module = ["pyasn1.*", "z3", "z3.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

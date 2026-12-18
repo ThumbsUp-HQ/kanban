@@ -388,7 +388,7 @@ async def test_case_2_negative_zero_unrevoked_grants_and_real_rls_isolation(
     admin_rls_ctx = RLSContext(
         principal_id=admin.id,
         workspace_id=api_env.workspace_id,
-        token_scopes=("admin",),
+        token_scopes=("session",),
         aal_level=2,
     )
     async with session_factory.session(admin_rls_ctx) as rls_sess:
@@ -607,7 +607,7 @@ async def test_case_3_mode_compatibility_parity_and_sequential_chain(
         RLSContext(
             principal_id=owner.id,
             workspace_id=api_env.workspace_id,
-            token_scopes=("admin",),
+            token_scopes=("session",),
             aal_level=2,
         )
     ) as owner_rls:
@@ -698,7 +698,7 @@ async def test_case_4_savepoint_rollback_and_edge_guards(
     admin_ctx = RLSContext(
         principal_id=admin.id,
         workspace_id=api_env.workspace_id,
-        token_scopes=("admin",),
+        token_scopes=("session",),
         aal_level=2,
     )
     async with session_factory.session(admin_ctx) as rls_sess:

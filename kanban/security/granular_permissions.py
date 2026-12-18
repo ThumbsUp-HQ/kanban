@@ -394,7 +394,12 @@ def _filter_permissions_by_token_scope(
         return permissions
 
     filtered = set()
-    has_read = "read" in token_scopes or "agent:read" in token_scopes or "docs:read" in token_scopes
+    has_read = (
+        "read" in token_scopes
+        or "realtime" in token_scopes
+        or "agent:read" in token_scopes
+        or "docs:read" in token_scopes
+    )
     has_write = (
         "write" in token_scopes or "agent:write" in token_scopes or "docs:write" in token_scopes
     )

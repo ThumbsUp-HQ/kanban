@@ -78,6 +78,7 @@ ORDERED_CAPABILITIES: Final[tuple[tuple[Capability, str], ...]] = (
 SCOPE_CAPABILITY_MAP: Final[dict[str, Capability]] = {
     "session": Capability.ALL,
     "read": Capability.VIEW,
+    "realtime": Capability.VIEW,
     "agent:read": Capability.VIEW,
     "docs:read": Capability.VIEW,
     "admin:read": Capability.VIEW,

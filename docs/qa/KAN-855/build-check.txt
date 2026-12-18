@@ -1,0 +1,41 @@
+$ uv run ruff check .
+All checks passed!
+
+$ uv run ruff format --check .
+4516 files already formatted
+
+$ uv run mypy
+Success: no issues found in 1836 source files
+
+$ uv run lint-imports
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1606 files, 7058 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (84 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+
+$ uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+
+$ uv run python -m scripts.license_gate
+SUMMARY python=120 node=1 violations=0
+
+$ uv run kanban-ctl db check-migrations --static-only
+OK: All 124 migrations valid. Single head: p6_57_restrictive_rls_and_secdef_hardening

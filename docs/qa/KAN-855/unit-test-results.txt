@@ -1,0 +1,48 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
+hypothesis profile 'default'
+rootdir: /home/adamoutler/kanban
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 28 items
+
+kanban/tests/security/lemmas/test_z3_smt2_parity.py::test_z3_proves_all_32_canonical_lemmas_and_non_vacuity PASSED [  3%]
+kanban/tests/security/lemmas/test_z3_smt2_parity.py::test_z3_kills_all_23_mutation_canaries PASSED [  7%]
+database/tests/migrations/test_p6_57_restrictive_rls_and_secdef_hardening_migration.py::test_p6_57_restrictive_rls_and_secdef_hardening_migration_lifecycle PASSED [ 10%]
+database/tests/test_p1_14_rls_catalog.py::test_06_rls_catalog_gate PASSED [ 14%]
+database/tests/test_p1_17_models.py::test_orm_schema_parity PASSED       [ 17%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_issues_and_knowledge PASSED [ 21%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_stickies_views_and_links PASSED [ 25%]
+database/tests/test_p1_17_models.py::test_ltree_type_validation PASSED   [ 28%]
+database/tests/test_p1_17_models.py::test_supply_chain_checks PASSED     [ 32%]
+database/tests/test_p1_17_models.py::test_commit_attestation_and_repo_truststore_roundtrip PASSED [ 35%]
+database/tests/test_p1_17_models.py::test_issue_workpad_model_roundtrip PASSED [ 39%]
+database/tests/test_p1_17_models.py::test_issue_custom_field_value_model_roundtrip PASSED [ 42%]
+database/tests/test_p1_17_models.py::test_workflow_state_custom_emoji_roundtrip PASSED [ 46%]
+database/tests/test_sec_dbrls_009.py::test_positive_authorized_workspace_and_project_admin_workflows PASSED [ 50%]
+database/tests/test_sec_dbrls_009.py::test_exploit_cross_tenant_and_low_priv_mutations_blocked PASSED [ 53%]
+database/tests/test_sec_dbrls_009.py::test_parity_scaffold_template_and_cross_ws_server_admin PASSED [ 57%]
+database/tests/test_sec_dbrls_009.py::test_boundary_null_disabled_principals_and_savepoint_rollback PASSED [ 60%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_is_pinned_safe_search_path_variants PASSED [ 64%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_positive_clean_catalog_100_percent_proven_and_kb_harness_excluded PASSED [ 67%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_negative_savepoint_mutation_traps_a_b_c_d PASSED [ 71%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_negative_savepoint_partition_and_capability_select_traps_e_f PASSED [ 75%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_evaluate_catalog_snapshot_edge_branches PASSED [ 78%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_verify_rls_catalog_equivalence_flags_unbound_leak_when_probe_detects_it PASSED [ 82%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_hypothesis_savepoint_python_vs_sql_force_rls_8bit_equivalence PASSED [ 85%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_secdef_helpers_fail_closed_against_cross_tenant_oracles_under_kanban_app PASSED [ 89%]
+kanban/tests/cli/test_ctl_db_audit_rls.py::test_normalize_async_db_url_variants PASSED [ 92%]
+kanban/tests/cli/test_ctl_db_audit_rls.py::test_ctl_db_audit_rls_live_json_stdout_and_file PASSED [ 96%]
+kanban/tests/cli/test_ctl_db_audit_rls.py::test_ctl_db_audit_rls_exits_2_on_non_proven_and_rejects_secret_argv PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                   Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------------
+database/rls/catalog_inspector.py        118      0     18      0   100%
+kanban/security/lemmas/rls_prover.py     478      9    176      9    97%   308, 381-383, 452, 459, 523->512, 773, 1119, 1165, 1432->1468
+----------------------------------------------------------------------------------
+TOTAL                                    596      9    194      9    97%
+============================== 28 passed in 7.83s ==============================

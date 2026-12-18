@@ -187,7 +187,7 @@ async def test_set_local_binding_and_isolation_with_pool_reuse(
         ctx1 = RLSContext(
             principal_id=u_ws1,
             workspace_id=ws1_id,
-            token_scopes=("issue:read",),
+            token_scopes=("read",),
             aal_level=1,
         )
         async with factory.session(ctx1) as sess1:
@@ -203,7 +203,7 @@ async def test_set_local_binding_and_isolation_with_pool_reuse(
         ctx2 = RLSContext(
             principal_id=u_ws2,
             workspace_id=ws2_id,
-            token_scopes=("issue:read",),
+            token_scopes=("read",),
             aal_level=1,
         )
         async with factory.session(ctx2) as sess2:

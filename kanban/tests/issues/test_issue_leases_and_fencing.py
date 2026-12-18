@@ -215,7 +215,7 @@ async def test_lease_service_heartbeat_and_release(
     ctx_admin = RLSContext(
         principal_id=admin.id,
         workspace_id=admin.workspace_id,
-        token_scopes=("admin",),
+        token_scopes=("session",),
         aal_level=2,
     )
     caller_a = PrincipalContext(
@@ -312,7 +312,7 @@ async def test_lease_expiry_sweeper_and_activity(
     ctx_admin = RLSContext(
         principal_id=admin.id,
         workspace_id=admin.workspace_id,
-        token_scopes=("admin",),
+        token_scopes=("session",),
         aal_level=2,
     )
 
@@ -430,7 +430,7 @@ async def test_api_workflow_lease_lifecycle(
     ctx_admin = RLSContext(
         principal_id=admin.id,
         workspace_id=admin.workspace_id,
-        token_scopes=("admin",),
+        token_scopes=("session",),
         aal_level=2,
     )
     async with factory.session(ctx_admin) as session:

@@ -146,7 +146,7 @@ async def _bind_kanban_app_rls(
             "set_config('app.workspace_id', :w_id, true), "
             "set_config('app.aal_level', :aal, true), "
             "set_config('app.user_access_hash', :u_hash, true), "
-            "set_config('app.token_scopes', 'read write admin', true)"
+            "set_config('app.token_scopes', 'read,write,admin:destructive', true)"
         ),
         {
             "p_id": str(principal_id),

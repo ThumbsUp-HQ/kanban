@@ -78,7 +78,7 @@ async def _resolve_budget_runtime(
         runtime_ctx = RLSContext(
             principal_id=svc_agent_id,
             workspace_id=workspace_id,
-            token_scopes=("agent",),
+            token_scopes=("agent:read", "agent:write"),
             aal_level=2,
         )
         enforcer = (

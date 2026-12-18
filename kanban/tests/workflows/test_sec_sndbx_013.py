@@ -1075,7 +1075,7 @@ async def test_04_concurrency_for_update_and_force_rls_savepoint(
     rls_admin = RLSContext(
         principal_id=admin.id,
         workspace_id=api_env.workspace_id,
-        token_scopes=("admin",),
+        token_scopes=("session",),
         aal_level=2,
     )
     async with rls_factory.session(rls_admin) as s_adm:

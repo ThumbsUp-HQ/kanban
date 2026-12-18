@@ -103,7 +103,7 @@ class LeaseExpirySweeper:
         admin_ctx = RLSContext(
             principal_id=self.admin_principal_id or uuid.UUID(int=0),
             workspace_id=self.workspace_id or uuid.UUID(int=0),
-            token_scopes=("admin",),
+            token_scopes=("session",),
             aal_level=2,
         )
         while not stop_event.is_set():

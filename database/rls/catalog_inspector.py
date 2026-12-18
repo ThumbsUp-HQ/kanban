@@ -1,0 +1,402 @@
+# Copyright 2026 Kanban Platform Contributors
+# Apache-2.0 License. See LICENSE for details.
+"""Read-only PostgreSQL RLS, role, view, and SECURITY DEFINER catalog inspector (KAN-855).
+
+This module belongs to the foundational `database` layer and MUST maintain zero imports
+from `kanban`, `mcp`, or `agent`. It excludes the test-only `kb_harness` schema per
+`database/AGENTS.md`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Final
+
+from sqlalchemy import text
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+__all__ = [
+    "AUDITED_FUNC_SCHEMAS",
+    "EXCLUDED_SCHEMAS",
+    "EXEMPT_RLS_TABLES",
+    "EXPECTED_RLS_GUCS",
+    "RlsCatalogSnapshot",
+    "RlsExposedViewSnapshot",
+    "RlsPolicyEntry",
+    "RlsRoleSnapshot",
+    "RlsTableSnapshot",
+    "SecurityDefinerFuncSnapshot",
+    "inspect_rls_catalog",
+    "is_pinned_safe_search_path",
+]
+
+EXEMPT_RLS_TABLES: Final[frozenset[str]] = frozenset({"alembic_version", "link_type_matrix"})
+EXCLUDED_SCHEMAS: Final[frozenset[str]] = frozenset({"kb_harness"})
+AUDITED_FUNC_SCHEMAS: Final[tuple[str, ...]] = ("public", "kb_auth", "kb_infra")
+SAFE_SEARCH_PATH_SCHEMAS: Final[frozenset[str]] = frozenset(
+    {"pg_catalog", "public", "kb_auth", "kb_infra"}
+)
+
+EXPECTED_RLS_GUCS: Final[tuple[str, ...]] = (
+    "app.principal_id",
+    "app.workspace_id",
+    "app.token_scopes",
+    "app.aal_level",
+    "app.user_access_hash",
+    "app.agent_principal_id",
+    "app.ephemeral_project_id",
+    "app.credential_workspaces",
+    "app.credential_projects",
+    "app.credential_capability_mask",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class RlsPolicyEntry:
+    """Immutable snapshot of a single PostgreSQL `pg_policies` row."""
+
+    schema_name: str
+    table_name: str
+    policy_name: str
+    permissive: bool
+    roles: tuple[str, ...]
+    cmd: str
+    qual: str | None
+    with_check: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class RlsTableSnapshot:
+    """Immutable RLS, privilege, partition, and column snapshot of a `public` table."""
+
+    schema_name: str
+    table_name: str
+    relkind: str
+    owner_role: str
+    row_security_enabled: bool
+    force_row_security: bool
+    is_partition: bool
+    parent_table: str | None
+    has_workspace_id: bool
+    workspace_id_nullable: bool
+    is_exempt: bool
+    kanban_app_privileges: tuple[str, ...]
+    app_rls_reader_privileges: tuple[str, ...]
+    policies: tuple[RlsPolicyEntry, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RlsRoleSnapshot:
+    """Immutable privilege and membership snapshot of a PostgreSQL database role."""
+
+    role_name: str
+    is_superuser: bool
+    can_bypass_rls: bool
+    can_create_role: bool
+    can_create_db: bool
+    member_of: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SecurityDefinerFuncSnapshot:
+    """Immutable snapshot of a `SECURITY DEFINER` function across audited schemas."""
+
+    schema_name: str
+    func_name: str
+    identity_args: str
+    owner_role: str
+    is_trigger: bool
+    proconfig: tuple[str, ...]
+    pinned_search_path: bool
+    public_can_execute: bool
+
+
+@dataclass(frozen=True, slots=True)
+class RlsExposedViewSnapshot:
+    """Immutable snapshot of a SQL view or materialized view in `public` checked for RLS bypass."""
+
+    schema_name: str
+    view_name: str
+    owner_role: str
+    owner_bypasses_rls: bool
+    security_invoker: bool
+    app_accessible: bool
+    relkind: str = "v"
+
+
+@dataclass(frozen=True, slots=True)
+class RlsCatalogSnapshot:
+    """Complete immutable snapshot of PostgreSQL RLS governance metadata."""
+
+    tables: tuple[RlsTableSnapshot, ...]
+    roles: tuple[RlsRoleSnapshot, ...]
+    security_definer_functions: tuple[SecurityDefinerFuncSnapshot, ...]
+    views: tuple[RlsExposedViewSnapshot, ...] = ()
+    expected_gucs: tuple[str, ...] = EXPECTED_RLS_GUCS
+
+
+def is_pinned_safe_search_path(proconfig: tuple[str, ...] | list[str] | None) -> bool:
+    """Return True iff `proconfig` pins `search_path` with `pg_catalog` first and safe schemas."""
+    if not proconfig:
+        return False
+    for entry in proconfig:
+        key, sep, raw_val = entry.partition("=")
+        if sep != "=" or key.strip().lower() != "search_path":
+            continue
+        parts = [p.strip().strip('"').strip("'").lower() for p in raw_val.split(",") if p.strip()]
+        if not parts or parts[0] != "pg_catalog":
+            return False
+        return all(p in SAFE_SEARCH_PATH_SCHEMAS for p in parts)
+    return False
+
+
+_TABLES_QUERY: Final[str] = """
+SELECT
+    n.nspname AS schema_name,
+    c.relname AS table_name,
+    c.relkind::text AS relkind,
+    pg_get_userbyid(c.relowner) AS owner_role,
+    c.relrowsecurity AS row_security_enabled,
+    c.relforcerowsecurity AS force_row_security,
+    c.relispartition AS is_partition,
+    parent_cls.relname AS parent_table,
+    (col.column_name IS NOT NULL) AS has_workspace_id,
+    COALESCE(col.is_nullable = 'YES', FALSE) AS workspace_id_nullable,
+    has_table_privilege('kanban_app', c.oid, 'SELECT') AS app_sel,
+    has_table_privilege('kanban_app', c.oid, 'INSERT') AS app_ins,
+    has_table_privilege('kanban_app', c.oid, 'UPDATE') AS app_upd,
+    has_table_privilege('kanban_app', c.oid, 'DELETE') AS app_del,
+    has_table_privilege('app_rls_reader', c.oid, 'SELECT') AS rdr_sel,
+    has_table_privilege('app_rls_reader', c.oid, 'INSERT') AS rdr_ins,
+    has_table_privilege('app_rls_reader', c.oid, 'UPDATE') AS rdr_upd,
+    has_table_privilege('app_rls_reader', c.oid, 'DELETE') AS rdr_del
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+LEFT JOIN pg_inherits inh ON inh.inhrelid = c.oid
+LEFT JOIN pg_class parent_cls ON parent_cls.oid = inh.inhparent
+LEFT JOIN information_schema.columns col
+    ON col.table_schema = n.nspname
+   AND col.table_name = c.relname
+   AND col.column_name = 'workspace_id'
+WHERE n.nspname = 'public'
+  AND n.nspname <> 'kb_harness'
+  AND c.relkind IN ('r', 'p')
+ORDER BY c.relname;
+"""
+
+_POLICIES_QUERY: Final[str] = """
+SELECT
+    schemaname AS schema_name,
+    tablename AS table_name,
+    policyname AS policy_name,
+    (permissive = 'PERMISSIVE') AS is_permissive,
+    ARRAY(SELECT r::text FROM unnest(roles) AS r ORDER BY r::text) AS role_names,
+    cmd,
+    qual,
+    with_check
+FROM pg_policies
+WHERE schemaname = 'public'
+  AND schemaname <> 'kb_harness'
+ORDER BY tablename, policyname;
+"""
+
+_ROLES_QUERY: Final[str] = """
+SELECT
+    r.rolname AS role_name,
+    r.rolsuper AS is_superuser,
+    r.rolbypassrls AS can_bypass_rls,
+    r.rolcreaterole AS can_create_role,
+    r.rolcreatedb AS can_create_db,
+    ARRAY(
+        SELECT DISTINCT b.rolname
+        FROM pg_auth_members m
+        JOIN pg_roles b ON b.oid = m.roleid
+        WHERE m.member = r.oid
+        ORDER BY b.rolname
+    ) AS member_of
+FROM pg_roles r
+WHERE r.rolname IN (
+    'kanban_app',
+    'app_rls_reader',
+    'kanban_relay',
+    'kb_auth_owner',
+    'kb_infra_owner',
+    'kanban_migrator'
+)
+ORDER BY r.rolname;
+"""
+
+_SECDEF_QUERY: Final[str] = """
+SELECT
+    n.nspname AS schema_name,
+    p.proname AS func_name,
+    pg_get_function_identity_arguments(p.oid) AS identity_args,
+    pg_get_userbyid(p.proowner) AS owner_role,
+    (p.prorettype = 'trigger'::regtype) AS is_trigger,
+    COALESCE(p.proconfig, ARRAY[]::text[]) AS proconfig,
+    has_function_privilege('public', p.oid, 'EXECUTE') AS public_can_execute
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE p.prosecdef
+  AND n.nspname IN ('public', 'kb_auth', 'kb_infra')
+  AND n.nspname <> 'kb_harness'
+ORDER BY n.nspname, p.proname, pg_get_function_identity_arguments(p.oid);
+"""
+
+_VIEWS_QUERY: Final[str] = """
+SELECT
+    n.nspname AS schema_name,
+    c.relname AS view_name,
+    c.relkind::text AS relkind,
+    r.rolname AS owner_role,
+    EXISTS (
+        WITH RECURSIVE role_tree(oid) AS (
+            SELECT r.oid
+            UNION
+            SELECT m.roleid
+            FROM pg_auth_members m
+            JOIN role_tree rt ON rt.oid = m.member
+        )
+        SELECT 1
+        FROM role_tree rt
+        JOIN pg_roles pr ON pr.oid = rt.oid
+        WHERE pr.rolsuper OR pr.rolbypassrls
+    ) AS owner_bypasses_rls,
+    COALESCE(
+        'security_invoker=true' = ANY(
+            LOWER(COALESCE(c.reloptions, ARRAY[]::text[])::text)::text[]
+        ),
+        FALSE
+    ) AS security_invoker,
+    (
+        has_table_privilege('kanban_app', c.oid, 'SELECT')
+        OR has_table_privilege('app_rls_reader', c.oid, 'SELECT')
+    ) AS app_accessible
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_roles r ON r.oid = c.relowner
+WHERE n.nspname = 'public'
+  AND n.nspname <> 'kb_harness'
+  AND c.relkind IN ('v', 'm')
+ORDER BY c.relname;
+"""
+
+
+def _collect_privs(
+    row: dict[str, object],
+    prefix: str,
+) -> tuple[str, ...]:
+    privs: list[str] = []
+    for suffix, label in (
+        ("sel", "SELECT"),
+        ("ins", "INSERT"),
+        ("upd", "UPDATE"),
+        ("del", "DELETE"),
+    ):
+        if bool(row.get(f"{prefix}_{suffix}")):
+            privs.append(label)
+    return tuple(privs)
+
+
+async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
+    """Inspect live PostgreSQL catalog metadata for RLS policies, roles, views, and SECDEFs."""
+    conn = await session.connection()
+
+    pol_rows = (await conn.execute(text(_POLICIES_QUERY))).mappings().all()
+    policies_by_table: dict[str, list[RlsPolicyEntry]] = {}
+    for pr in pol_rows:
+        schema_name = str(pr["schema_name"])
+        if schema_name in EXCLUDED_SCHEMAS:  # pragma: no cover - guarded by SQL WHERE
+            continue
+        tbl_name = str(pr["table_name"])
+        entry = RlsPolicyEntry(
+            schema_name=schema_name,
+            table_name=tbl_name,
+            policy_name=str(pr["policy_name"]),
+            permissive=bool(pr["is_permissive"]),
+            roles=tuple(str(r) for r in (pr["role_names"] or ())),
+            cmd=str(pr["cmd"]),
+            qual=str(pr["qual"]) if pr["qual"] is not None else None,
+            with_check=str(pr["with_check"]) if pr["with_check"] is not None else None,
+        )
+        policies_by_table.setdefault(tbl_name, []).append(entry)
+
+    tbl_rows = (await conn.execute(text(_TABLES_QUERY))).mappings().all()
+    tables: list[RlsTableSnapshot] = []
+    for tr in tbl_rows:
+        row_dict = dict(tr)
+        tbl_name = str(row_dict["table_name"])
+        tables.append(
+            RlsTableSnapshot(
+                schema_name=str(row_dict["schema_name"]),
+                table_name=tbl_name,
+                relkind=str(row_dict["relkind"]),
+                owner_role=str(row_dict["owner_role"]),
+                row_security_enabled=bool(row_dict["row_security_enabled"]),
+                force_row_security=bool(row_dict["force_row_security"]),
+                is_partition=bool(row_dict["is_partition"]),
+                parent_table=(
+                    str(row_dict["parent_table"]) if row_dict["parent_table"] is not None else None
+                ),
+                has_workspace_id=bool(row_dict["has_workspace_id"]),
+                workspace_id_nullable=bool(row_dict["workspace_id_nullable"]),
+                is_exempt=tbl_name in EXEMPT_RLS_TABLES,
+                kanban_app_privileges=_collect_privs(row_dict, "app"),
+                app_rls_reader_privileges=_collect_privs(row_dict, "rdr"),
+                policies=tuple(policies_by_table.get(tbl_name, ())),
+            )
+        )
+
+    role_rows = (await conn.execute(text(_ROLES_QUERY))).mappings().all()
+    roles = tuple(
+        RlsRoleSnapshot(
+            role_name=str(rr["role_name"]),
+            is_superuser=bool(rr["is_superuser"]),
+            can_bypass_rls=bool(rr["can_bypass_rls"]),
+            can_create_role=bool(rr["can_create_role"]),
+            can_create_db=bool(rr["can_create_db"]),
+            member_of=tuple(str(m) for m in (rr["member_of"] or ())),
+        )
+        for rr in role_rows
+    )
+
+    secdef_rows = (await conn.execute(text(_SECDEF_QUERY))).mappings().all()
+    secdef_funcs: list[SecurityDefinerFuncSnapshot] = []
+    for sr in secdef_rows:
+        proconfig_tuple = tuple(str(c) for c in (sr["proconfig"] or ()))
+        secdef_funcs.append(
+            SecurityDefinerFuncSnapshot(
+                schema_name=str(sr["schema_name"]),
+                func_name=str(sr["func_name"]),
+                identity_args=str(sr["identity_args"]),
+                owner_role=str(sr["owner_role"]),
+                is_trigger=bool(sr["is_trigger"]),
+                proconfig=proconfig_tuple,
+                pinned_search_path=is_pinned_safe_search_path(proconfig_tuple),
+                public_can_execute=bool(sr["public_can_execute"]),
+            )
+        )
+
+    view_rows = (await conn.execute(text(_VIEWS_QUERY))).mappings().all()
+    views = tuple(
+        RlsExposedViewSnapshot(
+            schema_name=str(vr["schema_name"]),
+            view_name=str(vr["view_name"]),
+            owner_role=str(vr["owner_role"]),
+            owner_bypasses_rls=bool(vr["owner_bypasses_rls"]),
+            security_invoker=bool(vr["security_invoker"]),
+            app_accessible=bool(vr["app_accessible"]),
+            relkind=str(vr["relkind"]),
+        )
+        for vr in view_rows
+    )
+
+    return RlsCatalogSnapshot(
+        tables=tuple(tables),
+        roles=roles,
+        security_definer_functions=tuple(secdef_funcs),
+        views=views,
+        expected_gucs=EXPECTED_RLS_GUCS,
+    )

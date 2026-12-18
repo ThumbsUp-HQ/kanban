@@ -124,7 +124,7 @@ class BudgetEnforcer:
                 ctx = RLSContext(
                     principal_id=uuid.UUID(int=0),
                     workspace_id=workspace_id,
-                    token_scopes=("admin",),
+                    token_scopes=("session",),
                     aal_level=2,
                 )
             session_cm = getattr(self._session_factory, "session", None)
