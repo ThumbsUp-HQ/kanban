@@ -1146,6 +1146,7 @@ export function PersonalSettingsPage(): JSX.Element {
                         summary="WebAuthn passkeys are cryptographically bound to the Relying Party ID (rpId) of the domain where they were registered."
                         caution="Keys bound to another domain remain listed so you can rename or remove them, and must be tested on their registered domain."
                         docHref="/docs/multi-card-authentication-studio#webauthn-multi-origin-rp-id"
+                        tabbable={true}
                         testId="passkeys-domain-help"
                       />
                     </div>

@@ -342,4 +342,59 @@ describe('OriginSecurityPolicyPanel', () => {
       expect(vi.mocked(apiFetch)).toHaveBeenCalledTimes(2);
     });
   });
+
+  it('supports keyboard roving focus (ArrowRight/ArrowLeft) on Allow/Deny radiogroup and tabbable help hint', async () => {
+    let state = { ...mockSystemSettingsAllow };
+
+    vi.mocked(apiFetch).mockImplementation((method, _path, options) => {
+      if (method === 'GET') {
+        return Promise.resolve(state);
+      }
+      if (method === 'PATCH') {
+        const body = JSON.parse((options as { body?: string } | undefined)?.body ?? '{}') as {
+          webauthn_multi_origin_policy?: 'allow' | 'deny';
+        };
+        const nextPolicy = body.webauthn_multi_origin_policy ?? state.webauthn_multi_origin_policy;
+        state = { ...state, webauthn_multi_origin_policy: nextPolicy };
+        return Promise.resolve(state);
+      }
+      return Promise.resolve({});
+    });
+
+    render(
+      <MemoryRouter>
+        <OriginSecurityPolicyPanel mode="interactive" />
+      </MemoryRouter>,
+    );
+
+    const allowBtn = await screen.findByTestId('osp-policy-allow-btn');
+    const denyBtn = screen.getByTestId('osp-policy-deny-btn');
+    const helpBtn = screen.getByTestId('osp-policy-help');
+
+    expect(helpBtn.getAttribute('tabindex')).toBe('0');
+    expect(allowBtn.getAttribute('tabindex')).toBe('0');
+    expect(denyBtn.getAttribute('tabindex')).toBe('-1');
+
+    // Non-arrow keys are ignored cleanly
+    fireEvent.keyDown(allowBtn, { key: 'Enter' });
+    expect(vi.mocked(apiFetch)).toHaveBeenCalledTimes(1);
+
+    // ArrowRight moves focus to Deny and switches policy to deny
+    allowBtn.focus();
+    fireEvent.keyDown(allowBtn, { key: 'ArrowRight' });
+    await waitFor(() => {
+      expect(denyBtn.getAttribute('aria-checked')).toBe('true');
+      expect(denyBtn.getAttribute('tabindex')).toBe('0');
+      expect(allowBtn.getAttribute('tabindex')).toBe('-1');
+      expect(document.activeElement).toBe(denyBtn);
+    });
+
+    // ArrowLeft moves focus back to Allow and switches policy to allow
+    fireEvent.keyDown(denyBtn, { key: 'ArrowLeft' });
+    await waitFor(() => {
+      expect(allowBtn.getAttribute('aria-checked')).toBe('true');
+      expect(allowBtn.getAttribute('tabindex')).toBe('0');
+      expect(document.activeElement).toBe(allowBtn);
+    });
+  });
 });

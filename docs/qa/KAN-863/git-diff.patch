@@ -6848,6 +6848,31 @@ index 30762789..d4c6a1b1 100644
        {/* Create / Edit Drawer */}
        <AuthCardEditorDrawer
          key={editingCard ? editingCard.id : (isDrawerOpen ? 'open-new' : 'closed')}
+diff --git a/kanban/web/src/features/admin-auth/adminAuth.css b/kanban/web/src/features/admin-auth/adminAuth.css
+index e4447b1f..74d40356 100644
+--- a/kanban/web/src/features/admin-auth/adminAuth.css
++++ b/kanban/web/src/features/admin-auth/adminAuth.css
+@@ -702,6 +702,7 @@
+ /* Tabs Bar */
+ .auth-tabs-bar {
+   display: flex;
++  flex-wrap: wrap;
+   gap: 8px;
+   border-bottom: 1px solid var(--border-subtle, #e2e8f0);
+   margin-bottom: 24px;
+@@ -729,6 +730,12 @@
+   font-weight: 600;
+ }
+ 
++@media (max-width: 767px), (pointer: coarse) {
++  .auth-tab-btn {
++    min-height: var(--tap-min, 44px);
++  }
++}
++
+ /* Users & Permissions Tab */
+ .auth-users-header-row {
+   display: flex;
 diff --git a/kanban/web/src/features/admin/AdminDiagnosticsStudio.test.tsx b/kanban/web/src/features/admin/AdminDiagnosticsStudio.test.tsx
 index 30172349..4ce1d24a 100644
 --- a/kanban/web/src/features/admin/AdminDiagnosticsStudio.test.tsx
@@ -6994,7 +7019,7 @@ index 0ac2bbf8..e71dae7d 100644
          <section className="admin-diag-panel" data-testid="panel-runtime">
 diff --git a/kanban/web/src/features/admin/OriginSecurityPolicyPanel.css b/kanban/web/src/features/admin/OriginSecurityPolicyPanel.css
 new file mode 100644
-index 00000000..2748ab55
+index 00000000..57c717bb
 --- /dev/null
 +++ b/kanban/web/src/features/admin/OriginSecurityPolicyPanel.css
 @@ -0,0 +1,355 @@
@@ -7125,9 +7150,9 @@ index 00000000..2748ab55
 +}
 +
 +.osp-badge--primary {
-+  background: color-mix(in srgb, var(--accent-primary, #1d4ed8) 14%, var(--bg-surface));
-+  color: var(--accent-primary, #1d4ed8);
-+  border: 1px solid color-mix(in srgb, var(--accent-primary, #1d4ed8) 32%, transparent);
++  background: var(--badge-bg, color-mix(in srgb, var(--accent-primary, #1d4ed8) 14%, var(--bg-surface)));
++  color: var(--badge-fg, var(--accent-primary, #1d4ed8));
++  border: 1px solid var(--badge-border, color-mix(in srgb, var(--accent-primary, #1d4ed8) 32%, transparent));
 +}
 +
 +.osp-badge--env {
@@ -7211,7 +7236,7 @@ index 00000000..2748ab55
 +}
 +
 +.osp-seg-btn:focus-visible {
-+  outline: 2px solid var(--accent-primary, #1d4ed8);
++  outline: 2px solid var(--focus-ring, #2563eb);
 +  outline-offset: -2px;
 +}
 +
@@ -7341,7 +7366,7 @@ index 00000000..2748ab55
 +.osp-add-input:focus-visible,
 +.osp-add-btn:focus-visible,
 +.osp-remove-btn:focus-visible {
-+  outline: 2px solid var(--accent-primary, #1d4ed8);
++  outline: 2px solid var(--focus-ring, #2563eb);
 +  outline-offset: 2px;
 +}
 +
@@ -7355,10 +7380,10 @@ index 00000000..2748ab55
 +}
 diff --git a/kanban/web/src/features/admin/OriginSecurityPolicyPanel.test.tsx b/kanban/web/src/features/admin/OriginSecurityPolicyPanel.test.tsx
 new file mode 100644
-index 00000000..80e2835a
+index 00000000..9335d7c5
 --- /dev/null
 +++ b/kanban/web/src/features/admin/OriginSecurityPolicyPanel.test.tsx
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,400 @@
 +// Copyright 2026 Kanban Platform Contributors
 +// Apache-2.0 License. See LICENSE for details.
 +
@@ -7703,17 +7728,80 @@ index 00000000..80e2835a
 +      expect(vi.mocked(apiFetch)).toHaveBeenCalledTimes(2);
 +    });
 +  });
++
++  it('supports keyboard roving focus (ArrowRight/ArrowLeft) on Allow/Deny radiogroup and tabbable help hint', async () => {
++    let state = { ...mockSystemSettingsAllow };
++
++    vi.mocked(apiFetch).mockImplementation((method, _path, options) => {
++      if (method === 'GET') {
++        return Promise.resolve(state);
++      }
++      if (method === 'PATCH') {
++        const body = JSON.parse((options as { body?: string } | undefined)?.body ?? '{}') as {
++          webauthn_multi_origin_policy?: 'allow' | 'deny';
++        };
++        const nextPolicy = body.webauthn_multi_origin_policy ?? state.webauthn_multi_origin_policy;
++        state = { ...state, webauthn_multi_origin_policy: nextPolicy };
++        return Promise.resolve(state);
++      }
++      return Promise.resolve({});
++    });
++
++    render(
++      <MemoryRouter>
++        <OriginSecurityPolicyPanel mode="interactive" />
++      </MemoryRouter>,
++    );
++
++    const allowBtn = await screen.findByTestId('osp-policy-allow-btn');
++    const denyBtn = screen.getByTestId('osp-policy-deny-btn');
++    const helpBtn = screen.getByTestId('osp-policy-help');
++
++    expect(helpBtn.getAttribute('tabindex')).toBe('0');
++    expect(allowBtn.getAttribute('tabindex')).toBe('0');
++    expect(denyBtn.getAttribute('tabindex')).toBe('-1');
++
++    // Non-arrow keys are ignored cleanly
++    fireEvent.keyDown(allowBtn, { key: 'Enter' });
++    expect(vi.mocked(apiFetch)).toHaveBeenCalledTimes(1);
++
++    // ArrowRight moves focus to Deny and switches policy to deny
++    allowBtn.focus();
++    fireEvent.keyDown(allowBtn, { key: 'ArrowRight' });
++    await waitFor(() => {
++      expect(denyBtn.getAttribute('aria-checked')).toBe('true');
++      expect(denyBtn.getAttribute('tabindex')).toBe('0');
++      expect(allowBtn.getAttribute('tabindex')).toBe('-1');
++      expect(document.activeElement).toBe(denyBtn);
++    });
++
++    // ArrowLeft moves focus back to Allow and switches policy to allow
++    fireEvent.keyDown(denyBtn, { key: 'ArrowLeft' });
++    await waitFor(() => {
++      expect(allowBtn.getAttribute('aria-checked')).toBe('true');
++      expect(allowBtn.getAttribute('tabindex')).toBe('0');
++      expect(document.activeElement).toBe(allowBtn);
++    });
++  });
 +});
 diff --git a/kanban/web/src/features/admin/OriginSecurityPolicyPanel.tsx b/kanban/web/src/features/admin/OriginSecurityPolicyPanel.tsx
 new file mode 100644
-index 00000000..73f1e3f3
+index 00000000..5e2df0c0
 --- /dev/null
 +++ b/kanban/web/src/features/admin/OriginSecurityPolicyPanel.tsx
-@@ -0,0 +1,503 @@
+@@ -0,0 +1,539 @@
 +// Copyright 2026 Kanban Platform Contributors
 +// Apache-2.0 License. See LICENSE for details.
 +
-+import React, { useCallback, useEffect, useState, type JSX, type SyntheticEvent } from 'react';
++import React, {
++  useCallback,
++  useEffect,
++  useRef,
++  useState,
++  type JSX,
++  type KeyboardEvent,
++  type SyntheticEvent,
++} from 'react';
 +import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
 +import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
 +import { FieldHelpHint } from '../../components/help/FieldHelpHint';
@@ -7836,6 +7924,8 @@ index 00000000..73f1e3f3
 +  const [newOrigin, setNewOrigin] = useState<string>('');
 +  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 +  const [statusMsg, setStatusMsg] = useState<string | null>(null);
++  const allowBtnRef = useRef<HTMLButtonElement | null>(null);
++  const denyBtnRef = useRef<HTMLButtonElement | null>(null);
 +
 +  const snapshot = interactiveSnapshot ?? diagnosticsOriginPolicy ?? null;
 +
@@ -7906,6 +7996,25 @@ index 00000000..73f1e3f3
 +    void applyPolicyPatch({ webauthn_multi_origin_policy: nextPolicy });
 +  };
 +
++  const handlePolicyKeyDown = (
++    e: KeyboardEvent<HTMLButtonElement>,
++    currentOption: MultiOriginPolicyMode,
++  ): void => {
++    if (
++      e.key !== 'ArrowLeft' &&
++      e.key !== 'ArrowRight' &&
++      e.key !== 'ArrowUp' &&
++      e.key !== 'ArrowDown'
++    ) {
++      return;
++    }
++    e.preventDefault();
++    const nextOption: MultiOriginPolicyMode = currentOption === 'allow' ? 'deny' : 'allow';
++    const nextRef = nextOption === 'allow' ? allowBtnRef : denyBtnRef;
++    nextRef.current?.focus();
++    handleTogglePolicy(nextOption);
++  };
++
 +  const handleAddOrigin = async (e: SyntheticEvent): Promise<void> => {
 +    e.preventDefault();
 +    if (mode !== 'interactive' || saving || !snapshot) return;
@@ -7959,6 +8068,7 @@ index 00000000..73f1e3f3
 +            ]}
 +            caution="Modifying origin policy requires Server Admin authority and a fresh interactive AAL2 browser session."
 +            docHref="/docs/multi-card-authentication-studio#webauthn-multi-origin-rp-id"
++            tabbable={true}
 +            testId="osp-policy-help"
 +          />
 +        </div>
@@ -8054,28 +8164,34 @@ index 00000000..73f1e3f3
 +              aria-labelledby="osp-policy-heading"
 +            >
 +              <button
++                ref={allowBtnRef}
 +                type="button"
 +                role="radio"
 +                aria-checked={effectiveSnapshot.policy === 'allow'}
++                tabIndex={effectiveSnapshot.policy === 'allow' ? 0 : -1}
 +                disabled={mode !== 'interactive' || saving}
 +                className={`osp-seg-btn ${
 +                  effectiveSnapshot.policy === 'allow' ? 'osp-seg-btn--allow-active' : ''
 +                }`}
 +                data-testid="osp-policy-allow-btn"
 +                onClick={() => { handleTogglePolicy('allow'); }}
++                onKeyDown={(e) => { handlePolicyKeyDown(e, 'allow'); }}
 +              >
 +                Allow
 +              </button>
 +              <button
++                ref={denyBtnRef}
 +                type="button"
 +                role="radio"
 +                aria-checked={effectiveSnapshot.policy === 'deny'}
++                tabIndex={effectiveSnapshot.policy === 'deny' ? 0 : -1}
 +                disabled={mode !== 'interactive' || saving}
 +                className={`osp-seg-btn ${
 +                  effectiveSnapshot.policy === 'deny' ? 'osp-seg-btn--deny-active' : ''
 +                }`}
 +                data-testid="osp-policy-deny-btn"
 +                onClick={() => { handleTogglePolicy('deny'); }}
++                onKeyDown={(e) => { handlePolicyKeyDown(e, 'deny'); }}
 +              >
 +                Deny
 +              </button>
@@ -8344,6 +8460,33 @@ index c6eaa16f..66247b89 100644
  
    const submitTotp = async (codeStr: string) => {
      if (isVerifying) return;
+diff --git a/kanban/web/src/features/auth/auth.css b/kanban/web/src/features/auth/auth.css
+index cbc4a8ed..55e20438 100644
+--- a/kanban/web/src/features/auth/auth.css
++++ b/kanban/web/src/features/auth/auth.css
+@@ -435,6 +435,7 @@
+   padding: 4px 10px;
+   font-size: 0.75rem;
+   font-weight: 500;
++  color: var(--fg-primary, #0f172a);
+   background-color: var(--bg-surface, #ffffff);
+   border: 1px solid var(--border-subtle, #cbd5e1);
+   border-radius: var(--radius-sm, 4px);
+@@ -627,8 +628,13 @@
+     min-height: 44px;
+   }
+ 
+-  .auth-agent-footer-copy-btn {
++  .auth-agent-footer-copy-btn,
++  .auth-copy-btn,
++  .auth-fallback-btn {
+     min-height: var(--tap-min, 44px);
++    display: inline-flex;
++    align-items: center;
++    justify-content: center;
+   }
+ }
+ 
 diff --git a/kanban/web/src/features/auth/authApi.ts b/kanban/web/src/features/auth/authApi.ts
 index 226e54dc..fd05eeed 100644
 --- a/kanban/web/src/features/auth/authApi.ts
@@ -8388,19 +8531,23 @@ index dc809e90..54b21e34 100644
    {
      "slug": "multi-provider-ai-engine-and-runners",
 diff --git a/kanban/web/src/features/settings/PersonalSettingsPage.css b/kanban/web/src/features/settings/PersonalSettingsPage.css
-index ee51c64c..d8022aa7 100644
+index ee51c64c..cb936912 100644
 --- a/kanban/web/src/features/settings/PersonalSettingsPage.css
 +++ b/kanban/web/src/features/settings/PersonalSettingsPage.css
-@@ -575,7 +575,7 @@
+@@ -575,7 +575,11 @@
    align-items: center;
    justify-content: flex-end;
    gap: var(--space-2);
 -  flex-wrap: wrap;
 +  flex-wrap: nowrap;
++}
++
++.kb-passkey-actions .kb-personal-settings-btn {
++  white-space: nowrap;
  }
  
  @media (max-width: 900px) {
-@@ -597,12 +597,72 @@
+@@ -597,12 +601,72 @@
    }
  
    .kb-passkey-actions .kb-personal-settings-btn {
@@ -8410,9 +8557,9 @@ index ee51c64c..d8022aa7 100644
 -    height: 30px;
 +    min-height: var(--tap-min, 44px);
 +    height: auto;
-+  }
-+}
-+
+   }
+ }
+ 
 +@media (max-width: 767px), (pointer: coarse) {
 +  .kb-passkey-actions .kb-personal-settings-btn,
 +  .kb-passkey-actions .kb-btn-sm,
@@ -8421,9 +8568,9 @@ index ee51c64c..d8022aa7 100644
 +    height: auto;
 +    padding-top: 8px;
 +    padding-bottom: 8px;
-   }
- }
- 
++  }
++}
++
 +.kb-passkey-domain-header {
 +  display: inline-flex;
 +  align-items: center;
@@ -8476,10 +8623,10 @@ index ee51c64c..d8022aa7 100644
    z-index: 1100;
  }
 diff --git a/kanban/web/src/features/settings/PersonalSettingsPage.tsx b/kanban/web/src/features/settings/PersonalSettingsPage.tsx
-index f5a87c8a..2fbf0b5a 100644
+index f5a87c8a..4c283f11 100644
 --- a/kanban/web/src/features/settings/PersonalSettingsPage.tsx
 +++ b/kanban/web/src/features/settings/PersonalSettingsPage.tsx
-@@ -1119,15 +1119,38 @@ export function PersonalSettingsPage(): JSX.Element {
+@@ -1119,15 +1119,39 @@ export function PersonalSettingsPage(): JSX.Element {
  
        {/* Section 3: Passkeys (WebAuthn) */}
        <section className="kb-personal-settings-section" aria-labelledby="section-passkeys-title">
@@ -8519,6 +8666,7 @@ index f5a87c8a..2fbf0b5a 100644
 +                        summary="WebAuthn passkeys are cryptographically bound to the Relying Party ID (rpId) of the domain where they were registered."
 +                        caution="Keys bound to another domain remain listed so you can rename or remove them, and must be tested on their registered domain."
 +                        docHref="/docs/multi-card-authentication-studio#webauthn-multi-origin-rp-id"
++                        tabbable={true}
 +                        testId="passkeys-domain-help"
 +                      />
 +                    </div>
@@ -8527,7 +8675,7 @@ index f5a87c8a..2fbf0b5a 100644
            <div className="kb-personal-settings-header-actions">
              <div className="kb-passkey-action-card">
                <button
-@@ -1212,6 +1235,16 @@ export function PersonalSettingsPage(): JSX.Element {
+@@ -1212,6 +1236,16 @@ export function PersonalSettingsPage(): JSX.Element {
                      !transports.some((t) => t === 'internal' || t === 'hybrid');
                    const badgeKind = isFido2Key ? 'security-key' : 'passkey';
                    const badgeLabel = isFido2Key ? '🔑 FIDO2 Security Key' : '📱 Passkey';
@@ -8544,7 +8692,7 @@ index f5a87c8a..2fbf0b5a 100644
  
                    return (
                      <tr key={pk.id} data-testid={`passkey-row-${pk.id}`}>
-@@ -1226,6 +1259,18 @@ export function PersonalSettingsPage(): JSX.Element {
+@@ -1226,6 +1260,18 @@ export function PersonalSettingsPage(): JSX.Element {
                            >
                              {badgeLabel}
                            </span>
@@ -8563,7 +8711,7 @@ index f5a87c8a..2fbf0b5a 100644
                            {pk.suspect_clone_at && (
                              <span
                                className="kb-passkey-clone-warning"
-@@ -1283,7 +1328,9 @@ export function PersonalSettingsPage(): JSX.Element {
+@@ -1283,7 +1329,9 @@ export function PersonalSettingsPage(): JSX.Element {
                              type="button"
                              className="kb-personal-settings-btn kb-personal-settings-btn-secondary"
                              data-testid={`test-passkey-${pk.id}`}
@@ -8574,7 +8722,7 @@ index f5a87c8a..2fbf0b5a 100644
                              onClick={() => { void handleTestKey(pk); }}
                            >
                              {testingPasskeyId === pk.id ? 'Testing...' : 'Test Key'}
-@@ -1308,6 +1355,14 @@ export function PersonalSettingsPage(): JSX.Element {
+@@ -1308,6 +1356,14 @@ export function PersonalSettingsPage(): JSX.Element {
                              Remove
                            </button>
                          </div>
@@ -8589,7 +8737,7 @@ index f5a87c8a..2fbf0b5a 100644
                        </td>
                      </tr>
                    );
-@@ -1320,6 +1375,9 @@ export function PersonalSettingsPage(): JSX.Element {
+@@ -1320,6 +1376,9 @@ export function PersonalSettingsPage(): JSX.Element {
              No passkeys registered yet.
            </p>
          )}

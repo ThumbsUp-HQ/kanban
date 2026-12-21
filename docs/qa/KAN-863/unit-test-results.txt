@@ -68,15 +68,15 @@ Command:
     src/features/settings/__tests__/PersonalSettingsPage.onboarding.test.tsx \
     src/features/auth/SecondFactorStep.test.tsx
 
-Result: Test Files 6 passed (6), Tests 199 passed (199), Duration 16.56s
+Result: Test Files 6 passed (6), Tests 200 passed (200), Duration 16.64s
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s
 -------------------|---------|----------|---------|---------|-------------------
-All files          |   98.37 |    95.91 |   99.25 |   99.62 |
- admin             |   95.65 |     96.1 |     100 |     100 |
-  ...licyPanel.tsx |   95.65 |     96.1 |     100 |     100 | ...38,163,199,224
+All files          |    98.4 |    96.02 |   99.27 |   99.63 |
+ admin             |   96.06 |    96.42 |     100 |     100 |
+  ...licyPanel.tsx |   96.06 |    96.42 |     100 |     100 | ...48,173,228,253
  settings          |   99.08 |    95.84 |   99.13 |   99.52 |
   ...tingsPage.tsx |   99.08 |    95.84 |   99.13 |   99.52 | 115,210
 -------------------|---------|----------|---------|---------|-------------------
@@ -87,8 +87,8 @@ Runner: Playwright headless Chromium against real FastAPI server + built fronten
 Verified Viewports & Themes (10 PNG screenshots in docs/qa/KAN-863/screenshots/):
 - auth-studio-passkey-policy-desktop-light.png (1440x900 Light)
 - auth-studio-passkey-policy-desktop-dark.png (1440x900 Dark)
-- auth-studio-passkey-policy-mobile-light.png (390x844 Mobile Light, Allow/Deny tap targets >= 44px)
-- auth-studio-passkey-policy-mobile-dark.png (390x844 Mobile Dark, Allow/Deny tap targets >= 44px)
+- auth-studio-passkey-policy-mobile-light.png (390x844 Mobile Light, Allow/Deny tap targets >= 44px, wrapped tab bar)
+- auth-studio-passkey-policy-mobile-dark.png (390x844 Mobile Dark, Allow/Deny tap targets >= 44px, wrapped tab bar)
 - admin-diagnostics-security-desktop-light.png (1440x900 Light, /admin/diagnostics?tab=security)
 - admin-diagnostics-security-desktop-dark.png (1440x900 Dark, /admin/diagnostics?tab=security)
 - personal-settings-passkeys-desktop-light.png (1440x900 Light, single-line actions + cross-domain hint)

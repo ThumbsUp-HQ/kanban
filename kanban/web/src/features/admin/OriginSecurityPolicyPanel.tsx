@@ -1,7 +1,15 @@
 // Copyright 2026 Kanban Platform Contributors
 // Apache-2.0 License. See LICENSE for details.
 
-import React, { useCallback, useEffect, useState, type JSX, type SyntheticEvent } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type JSX,
+  type KeyboardEvent,
+  type SyntheticEvent,
+} from 'react';
 import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
 import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
@@ -124,6 +132,8 @@ export function OriginSecurityPolicyPanel({
   const [newOrigin, setNewOrigin] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const allowBtnRef = useRef<HTMLButtonElement | null>(null);
+  const denyBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const snapshot = interactiveSnapshot ?? diagnosticsOriginPolicy ?? null;
 
@@ -194,6 +204,25 @@ export function OriginSecurityPolicyPanel({
     void applyPolicyPatch({ webauthn_multi_origin_policy: nextPolicy });
   };
 
+  const handlePolicyKeyDown = (
+    e: KeyboardEvent<HTMLButtonElement>,
+    currentOption: MultiOriginPolicyMode,
+  ): void => {
+    if (
+      e.key !== 'ArrowLeft' &&
+      e.key !== 'ArrowRight' &&
+      e.key !== 'ArrowUp' &&
+      e.key !== 'ArrowDown'
+    ) {
+      return;
+    }
+    e.preventDefault();
+    const nextOption: MultiOriginPolicyMode = currentOption === 'allow' ? 'deny' : 'allow';
+    const nextRef = nextOption === 'allow' ? allowBtnRef : denyBtnRef;
+    nextRef.current?.focus();
+    handleTogglePolicy(nextOption);
+  };
+
   const handleAddOrigin = async (e: SyntheticEvent): Promise<void> => {
     e.preventDefault();
     if (mode !== 'interactive' || saving || !snapshot) return;
@@ -247,6 +276,7 @@ export function OriginSecurityPolicyPanel({
             ]}
             caution="Modifying origin policy requires Server Admin authority and a fresh interactive AAL2 browser session."
             docHref="/docs/multi-card-authentication-studio#webauthn-multi-origin-rp-id"
+            tabbable={true}
             testId="osp-policy-help"
           />
         </div>
@@ -342,28 +372,34 @@ export function OriginSecurityPolicyPanel({
               aria-labelledby="osp-policy-heading"
             >
               <button
+                ref={allowBtnRef}
                 type="button"
                 role="radio"
                 aria-checked={effectiveSnapshot.policy === 'allow'}
+                tabIndex={effectiveSnapshot.policy === 'allow' ? 0 : -1}
                 disabled={mode !== 'interactive' || saving}
                 className={`osp-seg-btn ${
                   effectiveSnapshot.policy === 'allow' ? 'osp-seg-btn--allow-active' : ''
                 }`}
                 data-testid="osp-policy-allow-btn"
                 onClick={() => { handleTogglePolicy('allow'); }}
+                onKeyDown={(e) => { handlePolicyKeyDown(e, 'allow'); }}
               >
                 Allow
               </button>
               <button
+                ref={denyBtnRef}
                 type="button"
                 role="radio"
                 aria-checked={effectiveSnapshot.policy === 'deny'}
+                tabIndex={effectiveSnapshot.policy === 'deny' ? 0 : -1}
                 disabled={mode !== 'interactive' || saving}
                 className={`osp-seg-btn ${
                   effectiveSnapshot.policy === 'deny' ? 'osp-seg-btn--deny-active' : ''
                 }`}
                 data-testid="osp-policy-deny-btn"
                 onClick={() => { handleTogglePolicy('deny'); }}
+                onKeyDown={(e) => { handlePolicyKeyDown(e, 'deny'); }}
               >
                 Deny
               </button>

@@ -125,9 +125,9 @@
 }
 
 .osp-badge--primary {
-  background: color-mix(in srgb, var(--accent-primary, #1d4ed8) 14%, var(--bg-surface));
-  color: var(--accent-primary, #1d4ed8);
-  border: 1px solid color-mix(in srgb, var(--accent-primary, #1d4ed8) 32%, transparent);
+  background: var(--badge-bg, color-mix(in srgb, var(--accent-primary, #1d4ed8) 14%, var(--bg-surface)));
+  color: var(--badge-fg, var(--accent-primary, #1d4ed8));
+  border: 1px solid var(--badge-border, color-mix(in srgb, var(--accent-primary, #1d4ed8) 32%, transparent));
 }
 
 .osp-badge--env {
@@ -211,7 +211,7 @@
 }
 
 .osp-seg-btn:focus-visible {
-  outline: 2px solid var(--accent-primary, #1d4ed8);
+  outline: 2px solid var(--focus-ring, #2563eb);
   outline-offset: -2px;
 }
 
@@ -341,7 +341,7 @@
 .osp-add-input:focus-visible,
 .osp-add-btn:focus-visible,
 .osp-remove-btn:focus-visible {
-  outline: 2px solid var(--accent-primary, #1d4ed8);
+  outline: 2px solid var(--focus-ring, #2563eb);
   outline-offset: 2px;
 }
 
