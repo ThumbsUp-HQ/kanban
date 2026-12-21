@@ -503,13 +503,20 @@ class PublicShareIssueSummary(BaseModel):
     updated_at: datetime
 
 
+PublicShareSortKey = Literal["board_rank", "updated_desc", "sequence_desc", "priority"]
+
+
 class PublicShareIssueListResponse(BaseModel):
-    """Allowlisted list of issues returned by GET /api/v1/public/shares/{token}/issues."""
+    """Allowlisted paginated list of issues returned by GET /api/v1/public/shares/{token}/issues."""
 
     model_config = ConfigDict(extra="forbid")
 
     items: list[PublicShareIssueSummary]
     total: int
+    total_project: int = 0
+    state_counts: dict[str, int] = Field(default_factory=dict)
+    has_more: bool = False
+    next_offset: int | None = None
 
 
 class PublicShareReactionCount(BaseModel):

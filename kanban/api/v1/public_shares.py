@@ -59,6 +59,7 @@ from kanban.api.v1.schemas.public_share import (
     PublicShareModuleListResponse,
     PublicShareRevokeAllResponse,
     PublicShareSavedViewListResponse,
+    PublicShareSortKey,
     PublicShareStickyListResponse,
     PublicShareUpdateRequest,
 )
@@ -537,6 +538,14 @@ async def list_public_share_issues(  # noqa: PLR0913, PLR0917
     token: str,
     request: Request,
     state_id: Annotated[uuid.UUID | None, Query()] = None,
+    state_groups: Annotated[str | None, Query(max_length=128)] = None,
+    state_ids: Annotated[str | None, Query(max_length=1200)] = None,
+    q: Annotated[str | None, Query()] = None,
+    sort: Annotated[PublicShareSortKey, Query()] = "board_rank",
+    per_lane_limit: Annotated[
+        int | None,
+        Query(ge=1, le=svc.PUBLIC_SHARE_PER_LANE_MAX_LIMIT),
+    ] = None,
     cycle_id: Annotated[uuid.UUID | None, Query()] = None,
     module_id: Annotated[uuid.UUID | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=svc.PUBLIC_SHARE_LIST_MAX_LIMIT)] = (
@@ -552,6 +561,11 @@ async def list_public_share_issues(  # noqa: PLR0913, PLR0917
         return await svc.list_public_issues(
             bundle,
             state_id=state_id,
+            state_groups=state_groups,
+            state_ids=state_ids,
+            q=q,
+            sort=sort,
+            per_lane_limit=per_lane_limit,
             cycle_id=cycle_id,
             module_id=module_id,
             limit=limit,

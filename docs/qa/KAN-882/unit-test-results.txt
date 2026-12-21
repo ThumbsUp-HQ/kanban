@@ -1,0 +1,220 @@
+=== BACKEND PYTEST + BRANCH COVERAGE (KAN-882 + KAN-605 REGRESSION) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-pubshare-018664ea
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 5 items
+
+kanban/tests/api/test_public_shares_api.py ...                           [ 60%]
+kanban/tests/api/test_public_share_pagination_and_filters.py ..          [100%]
+
+============================== 5 passed in 10.11s ==============================
+Name                                      Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------------
+kanban/api/v1/public_shares.py              289     27     46     10    87%   100-102, 108-109, 115-122, 129-130, 204->206, 209-210, 277, 303->305, 807-813, 826-828, 849-850, 899-900, 909
+kanban/api/v1/schemas/public_share.py       452     62     64     15    80%   164-165, 172, 175, 177-178, 187->186, 191-192, 218, 221-222, 228-236, 243-254, 409, 411, 413-416, 419-422, 424-425, 432-444, 462-474, 476
+kanban/services/public_share_service.py    1253    240    552     99    75%   280, 296, 309, 383, 384->389, 388, 391, 412, 414-416, 420, 428, 431-446, 454-455, 464, 471-484, 493, 497->525, 504-505, 509-511, 515-517, 530-545, 552-579, 590, 694, 703, 705, 714->716, 720, 726-730, 744, 746, 748, 751, 761-784, 796, 799, 802-819, 926-933, 935->951, 949, 953-954, 974->978, 1171-1172, 1271->1277, 1274->1272, 1296-1297, 1587, 1721, 1724->1727, 1774->1773, 1853->1848, 1889, 1904, 2020, 2072, 2111, 2115, 2202, 2230, 2265->2284, 2344-2354, 2359, 2364-2366, 2382-2385, 2387-2390, 2393-2395, 2399, 2410, 2418, 2436-2437, 2439, 2465-2466, 2468, 2546, 2691->2693, 2694->2698, 2850-2856, 2863-2864, 2876-2883, 2895, 2896->2899, 2947, 2954->2956, 2956->2958, 2964, 3070, 3088, 3103-3106, 3177-3178, 3194->3211, 3236, 3321->3320, 3323, 3336, 3347-3351, 3369, 3423, 3448, 3463, 3473, 3478-3496, 3539->3541, 3541->3543, 3543->3545, 3545->3547, 3567->3586, 3583->3586, 3591
+-------------------------------------------------------------------------------------
+TOTAL                                      1994    329    662    124    78%
+
+=== FRONTEND VITEST + V8 COVERAGE ===
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-pubshare-018664ea/kanban/web
+      Coverage enabled with v8
+
+stderr | src/features/public-share/__tests__/PublicIssueDrawer.test.tsx > PublicIssueDrawer & SafeMarkdownPreview layout contracts (KAN-883) > maintains valid aria-labelledby during loading, not-found, network-error fallback, and loaded states
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicIssueDrawer.test.tsx > PublicIssueDrawer & SafeMarkdownPreview layout contracts (KAN-883) > calls onShareRevoked when initialIssue exists and detail fetch returns 404
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicIssueDrawer.test.tsx > PublicIssueDrawer & SafeMarkdownPreview layout contracts (KAN-883) > SafeMarkdownPreview retains safe-md-preview class when custom className is supplied
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/public-share/__tests__/PublicIssueDrawer.test.tsx (4 tests) 262ms
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > redirects /share/:token to default_view, redirects unchecked views, renders clean read-only header, and makes zero auth/workspace calls
+An update to RouterProvider inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > PublicIssueDrawer renders Comments, Reactions, Work History, People, Fields, Descriptions, and rewritten Attachments when ON
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > PublicIssueDrawer renders Comments, Reactions, Work History, People, Fields, Descriptions, and rewritten Attachments when ON
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > renders Table, Calendar, Timeline, Cycles, Modules, Docs, Stickies, Analytics, and Saved Views read-only
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > renders Table, Calendar, Timeline, Cycles, Modules, Docs, Stickies, Analytics, and Saved Views read-only
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > renders Table, Calendar, Timeline, Cycles, Modules, Docs, Stickies, Analytics, and Saved Views read-only
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > renders Table, Calendar, Timeline, Cycles, Modules, Docs, Stickies, Analytics, and Saved Views read-only
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers interactive peek from board/list/table/calendar/timeline, mobile switcher, empty states, analytics charts, and drawer error/404 paths
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers interactive peek from board/list/table/calendar/timeline, mobile switcher, empty states, analytics charts, and drawer error/404 paths
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers interactive peek from board/list/table/calendar/timeline, mobile switcher, empty states, analytics charts, and drawer error/404 paths
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers interactive peek from board/list/table/calendar/timeline, mobile switcher, empty states, analytics charts, and drawer error/404 paths
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers interactive peek from board/list/table/calendar/timeline, mobile switcher, empty states, analytics charts, and drawer error/404 paths
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers interactive peek from board/list/table/calendar/timeline, mobile switcher, empty states, analytics charts, and drawer error/404 paths
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers interactive peek from board/list/table/calendar/timeline, mobile switcher, empty states, analytics charts, and drawer error/404 paths
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers interactive peek from board/list/table/calendar/timeline, mobile switcher, empty states, analytics charts, and drawer error/404 paths
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers interactive peek from board/list/table/calendar/timeline, mobile switcher, empty states, analytics charts, and drawer error/404 paths
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers interactive peek from board/list/table/calendar/timeline, mobile switcher, empty states, analytics charts, and drawer error/404 paths
+An update to RouterProvider inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > handles secondary endpoint 404, doc root selection, saved view selection, drawer key switching, comment attachments, and revoked drawer
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > handles secondary endpoint 404, doc root selection, saved view selection, drawer key switching, comment attachments, and revoked drawer
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > handles secondary endpoint 404, doc root selection, saved view selection, drawer key switching, comment attachments, and revoked drawer
+An update to RouterProvider inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > handles secondary endpoint 404, doc root selection, saved view selection, drawer key switching, comment attachments, and revoked drawer
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > handles secondary endpoint 404, doc root selection, saved view selection, drawer key switching, comment attachments, and revoked drawer
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > handles secondary endpoint 404, doc root selection, saved view selection, drawer key switching, comment attachments, and revoked drawer
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > handles secondary endpoint 404, doc root selection, saved view selection, drawer key switching, comment attachments, and revoked drawer
+An update to RouterProvider inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > handles secondary endpoint 404, doc root selection, saved view selection, drawer key switching, comment attachments, and revoked drawer
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > handles secondary endpoint 404, doc root selection, saved view selection, drawer key switching, comment attachments, and revoked drawer
+An update to RouterProvider inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > handles secondary endpoint 404, doc root selection, saved view selection, drawer key switching, comment attachments, and revoked drawer
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > handles secondary endpoint 404, doc root selection, saved view selection, drawer key switching, comment attachments, and revoked drawer
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers unassigned drawer, attachments OFF with descriptions ON, and empty analytics
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers unassigned drawer, attachments OFF with descriptions ON, and empty analytics
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers unassigned drawer, attachments OFF with descriptions ON, and empty analytics
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers unassigned drawer, attachments OFF with descriptions ON, and empty analytics
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers unassigned drawer, attachments OFF with descriptions ON, and empty analytics
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > KAN-883: enforces viewport/scrollbar locks in PublicShareShellRoute.css and covers unscheduled calendar click, docs attachment URL, and secondary 500
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > KAN-883: enforces viewport/scrollbar locks in PublicShareShellRoute.css and covers unscheduled calendar click, docs attachment URL, and secondary 500
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > KAN-883: enforces viewport/scrollbar locks in PublicShareShellRoute.css and covers unscheduled calendar click, docs attachment URL, and secondary 500
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/public-share/__tests__/PublicShareShellRoute.test.tsx (14 tests) 3122ms
+   ✓ PublicShareShellRoute & PublicIssueDrawer (KAN-605) (14)
+     ✓ covers interactive peek from board/list/table/calendar/timeline, mobile switcher, empty states, analytics charts, and drawer error/404 paths 544ms
+     ✓ KAN-882: defaults Board/List/Table to actionable states, syncs ?states=&q=&sort= URL params, and paginates columns & lists 1204ms
+
+ Test Files  2 passed (2)
+      Tests  18 passed (18)
+   Start at  22:25:17
+   Duration  5.55s (tests 52%, environment 21%, import 19%, transform 8%, worker 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   98.47 |    95.05 |   96.44 |   98.37 |                   
+ ...ssueDrawer.tsx |     100 |     98.4 |     100 |     100 | 47,142            
+ ...ShellRoute.tsx |   99.57 |    94.28 |     100 |   99.55 | 394-395           
+ publicShareApi.ts |   88.57 |    92.68 |   73.07 |   86.66 | 524,551-604       
+-------------------|---------|----------|---------|---------|-------------------

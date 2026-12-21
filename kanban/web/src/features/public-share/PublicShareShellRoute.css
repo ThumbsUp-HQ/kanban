@@ -306,6 +306,18 @@
 }
 
 /* Read-Only Board */
+.kb-public-board-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 16px);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kb-public-tabular-num {
+  font-variant-numeric: tabular-nums;
+}
+
 .kb-public-board {
   display: flex;
   align-items: flex-start;
@@ -321,6 +333,7 @@
   flex: 0 0 var(--board-col-w, 324px);
   min-width: 0;
   max-width: 100%;
+  max-height: calc(100dvh - 196px);
   background: var(--surface-well);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg, 10px);
@@ -332,6 +345,7 @@
 }
 
 .kb-public-board__col-header {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -345,11 +359,53 @@
 }
 
 .kb-public-board__cards {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 2px;
   display: flex;
   flex-direction: column;
   gap: var(--card-gap, 12px);
   min-width: 0;
   max-width: 100%;
+}
+
+.kb-public-board__col-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: var(--space-2, 8px);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.kb-public-board__col-footer-text,
+.kb-public-pagination-footer__summary {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--fg-secondary);
+}
+
+.kb-public-load-more-btn {
+  padding: 5px 10px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.kb-public-pagination-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3, 12px);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg, 10px);
 }
 
 .kb-public-board__empty {
@@ -448,6 +504,14 @@
   max-width: 100%;
 }
 
+.kb-public-filter-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+  min-width: 0;
+  max-width: 100%;
+}
+
 .kb-public-filter-bar {
   display: flex;
   align-items: center;
@@ -455,6 +519,168 @@
   gap: var(--space-3, 12px);
   min-width: 0;
   max-width: 100%;
+}
+
+.kb-public-states-filter {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.kb-public-states-trigger {
+  white-space: nowrap;
+}
+
+.kb-public-states-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 400;
+  width: min(320px, calc(100vw - 32px));
+  max-height: min(420px, 70dvh);
+  overflow-y: auto;
+  padding: var(--space-3, 12px);
+  border-radius: var(--radius-lg, 10px);
+  border: 1px solid var(--border-overlay, var(--border-subtle));
+  background: var(--surface-overlay, var(--surface-card));
+  box-shadow: var(--shadow-overlay);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+  box-sizing: border-box;
+}
+
+.kb-public-states-popover__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kb-public-preset-btn {
+  padding: 5px 10px;
+  border-radius: var(--radius-sm, 4px);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-well);
+  color: var(--fg-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kb-public-preset-btn--active {
+  background: var(--bg-accent-subtle);
+  color: var(--accent-primary);
+  border-color: var(--border-accent-subtle, var(--accent-primary));
+}
+
+[data-theme="dark"] .kb-public-preset-btn--active {
+  color: var(--kb-color-primary-light, #60a5fa);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .kb-public-preset-btn--active {
+    color: var(--kb-color-primary-light, #60a5fa);
+  }
+}
+
+.kb-public-states-popover__groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kb-public-states-popover__group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kb-public-states-popover__group-title {
+  font-size: var(--type-overline, 0.72rem);
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
+.kb-public-states-popover__option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm, 4px);
+  font-size: 0.85rem;
+  color: var(--fg-primary);
+  cursor: pointer;
+}
+
+.kb-public-states-popover__option:hover {
+  background: var(--bg-hover);
+}
+
+.kb-public-states-popover__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.kb-public-states-popover__count {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--fg-secondary);
+}
+
+.kb-public-closed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-full, 9999px);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-well);
+  color: var(--fg-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.kb-public-closed-pill__btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--accent-primary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+[data-theme="dark"] .kb-public-closed-pill__btn {
+  color: var(--kb-color-primary-light, #60a5fa);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .kb-public-closed-pill__btn {
+    color: var(--kb-color-primary-light, #60a5fa);
+  }
+}
+
+.kb-public-closed-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  padding: 8px 12px;
+  border-radius: var(--radius-md, 6px);
+  background: var(--callout-info-bg);
+  color: var(--callout-info-fg);
+  border: 1px solid var(--callout-info-border);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.kb-public-banner-btn {
+  padding: 4px 10px;
+  font-size: 0.78rem;
 }
 
 .kb-public-filter-input,
@@ -1113,7 +1339,11 @@
   .kb-public-switcher__select,
   .kb-public-docs__item,
   .kb-public-docs__subitem,
-  .kb-public-calendar__controls .kb-btn {
+  .kb-public-calendar__controls .kb-btn,
+  .kb-public-states-trigger,
+  .kb-public-preset-btn,
+  .kb-public-load-more-btn,
+  .kb-public-states-popover__option {
     min-height: var(--tap-min, 44px);
   }
 }

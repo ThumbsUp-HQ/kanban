@@ -166,12 +166,18 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 }));
     await fetchPublicShareIssues('shr_abc', {
       stateId: 'st-1',
+      stateIds: ['st-1', 'st-2'],
+      stateGroups: 'actionable',
+      q: 'roadmap',
+      sort: 'priority',
+      perLaneLimit: 50,
       cycleId: 'cyc-1',
       moduleId: 'mod-1',
       limit: 50,
+      offset: 100,
     });
     expect(fetchSpy).toHaveBeenCalledWith(
-      '/api/v1/public/shares/shr_abc/issues?state_id=st-1&cycle_id=cyc-1&module_id=mod-1&limit=50',
+      '/api/v1/public/shares/shr_abc/issues?state_id=st-1&state_ids=st-1%2Cst-2&state_groups=actionable&q=roadmap&sort=priority&per_lane_limit=50&cycle_id=cyc-1&module_id=mod-1&limit=50&offset=100',
       expect.objectContaining({ credentials: 'omit' }),
     );
     await fetchPublicShareIssues('shr_abc');
@@ -865,19 +871,22 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
       expect(screen.queryByTestId('public-issue-drawer')).toBeNull();
     });
 
-    // Switch via mobile select to list, filter by state, click list row
+    // Switch via mobile select to list, filter by state popover, close popover, click list row
     fireEvent.change(screen.getByTestId('public-view-select'), { target: { value: 'list' } });
     expect(await screen.findByTestId('public-list-view')).toBeDefined();
-    fireEvent.change(screen.getByTestId('public-state-filter-select'), {
-      target: { value: 'st-started' },
-    });
+    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
+    fireEvent.click(screen.getByTestId('public-states-preset-none'));
+    fireEvent.click(screen.getByTestId('public-state-checkbox-st-started'));
+    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
     const listRow = await screen.findByTestId('public-list-row-KAN-42');
     fireEvent.click(listRow);
     expect(await screen.findByTestId('public-issue-drawer')).toBeDefined();
     fireEvent.click(screen.getByTestId('public-issue-drawer-close'));
 
     // Reset state filter and test table, calendar (Prev/Next/Today + chip click), timeline, empty views & analytics
-    fireEvent.change(screen.getByTestId('public-state-filter-select'), { target: { value: 'all' } });
+    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
+    fireEvent.click(screen.getByTestId('public-states-preset-all'));
+    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
     fireEvent.click(screen.getByTestId('public-view-tab-table'));
     const tableBtn = await screen.findByTestId('public-table-row-KAN-42');
     fireEvent.click(tableBtn);
@@ -1391,5 +1400,410 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
 
     fireEvent.click(screen.getByTestId('public-view-tab-timeline'));
     expect(await screen.findByText('No work items to display on timeline.')).toBeDefined();
+  });
+
+  it('KAN-882: defaults Board/List/Table to actionable states, syncs ?states=&q=&sort= URL params, and paginates columns & lists', async () => {
+    const manifest = makeManifest({
+      default_view: 'board',
+      shared_views: ['board', 'list', 'table'],
+    });
+    manifest.project.workflow_states = [
+      {
+        id: 'st-backlog',
+        name: 'Backlog',
+        state_group: 'backlog',
+        emoji: null,
+        color_hex: '#94a3b8',
+        sort_order: 10,
+        is_default: false,
+      },
+      {
+        id: 'st-crazy',
+        name: 'Crazy_Ideas',
+        state_group: 'unstarted',
+        emoji: '💡',
+        color_hex: '#7c3aed',
+        sort_order: 20,
+        is_default: false,
+      },
+      {
+        id: 'st-started',
+        name: 'In Progress',
+        state_group: 'started',
+        emoji: '🚧',
+        color_hex: '#f59e0b',
+        sort_order: 30,
+        is_default: false,
+      },
+      {
+        id: 'st-done',
+        name: 'Done',
+        state_group: 'completed',
+        emoji: '✅',
+        color_hex: '#10b981',
+        sort_order: 40,
+        is_default: false,
+      },
+      {
+        id: 'st-cancelled',
+        name: 'Cancelled',
+        state_group: 'cancelled',
+        emoji: '🚫',
+        color_hex: '#ef4444',
+        sort_order: 50,
+        is_default: false,
+      },
+    ];
+
+    const stateCounts = {
+      'st-backlog': 100,
+      'st-crazy': 50,
+      'st-started': 200,
+      'st-done': 400,
+      'st-cancelled': 120,
+    };
+
+    const mkIssue = (num: number, stateIdx: number): PublicShareIssueSummary => ({
+      ...SAMPLE_ISSUE,
+      key: `KAN-${String(num)}`,
+      sequence_id: num,
+      summary: `Work item ${String(num)}`,
+      state: manifest.project.workflow_states[stateIdx] ?? SAMPLE_ISSUE.state,
+    });
+
+    const requestedUrls: string[] = [];
+    let failLoadMore = false;
+
+    vi.spyOn(window, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      requestedUrls.push(url);
+      if (url === '/api/v1/public/shares/shr_882') {
+        return Promise.resolve(new Response(JSON.stringify(manifest), { status: 200 }));
+      }
+      if (url.includes('/issues')) {
+        const u = new URL(url, 'https://kanban.local');
+        const stateIdsParam = u.searchParams.get('state_ids');
+        const stateGroupsParam = u.searchParams.get('state_groups');
+        const offsetParam = Number(u.searchParams.get('offset') ?? '0');
+
+        if (failLoadMore && offsetParam > 0) {
+          return Promise.resolve(new Response('{}', { status: 404 }));
+        }
+        if (stateIdsParam === 'st-backlog' && offsetParam === 2) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                items: [mkIssue(103, 0)],
+                total: 100,
+                total_project: 870,
+                state_counts: stateCounts,
+                has_more: true,
+                next_offset: 3,
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        if (offsetParam > 0 && !stateIdsParam) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                items: [mkIssue(303, 2)],
+                total: 250,
+                total_project: 870,
+                state_counts: stateCounts,
+                has_more: false,
+                next_offset: null,
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        const items = [mkIssue(101, 0), mkIssue(102, 0), mkIssue(201, 1)];
+        if (stateGroupsParam !== 'actionable') {
+          items.push(mkIssue(401, 3), mkIssue(501, 4));
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items,
+              total: stateGroupsParam === 'actionable' ? 350 : 870,
+              total_project: 870,
+              state_counts: stateCounts,
+              has_more: true,
+              next_offset: items.length,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const { router } = renderShareRouter('/share/shr_882/board');
+
+    // Default Actionable mode hides Done & Cancelled, keeps Crazy_Ideas, shows 520 closed hidden pill
+    expect(await screen.findByTestId('public-board-card-KAN-101')).toBeDefined();
+    expect(screen.getByTestId('public-board-col-st-backlog')).toBeDefined();
+    expect(screen.getByTestId('public-board-col-st-crazy')).toBeDefined();
+    expect(screen.queryByTestId('public-board-col-st-done')).toBeNull();
+    expect(screen.queryByTestId('public-board-col-st-cancelled')).toBeNull();
+    expect(screen.getByTestId('public-closed-hidden-pill').textContent).toContain('520 closed hidden');
+    expect(screen.getByTestId('public-board-col-count-st-backlog').textContent).toBe('2 / 100');
+
+    // Per-column Load 50 more preserves items, updates count, and announces via aria-live
+    fireEvent.click(screen.getByTestId('public-board-load-more-st-backlog'));
+    await waitFor(() => {
+      expect(screen.getByTestId('public-board-col-count-st-backlog').textContent).toBe('3 / 100');
+    });
+    expect(screen.getByTestId('public-share-live-status').textContent).toContain(
+      'Loaded 1 more items in Backlog. Showing 3 of 100.',
+    );
+
+    // Clicking Show all reveals Done and Cancelled lanes and syncs ?states=all
+    fireEvent.click(screen.getByTestId('public-show-all-states-btn'));
+    expect(await screen.findByTestId('public-board-col-st-done')).toBeDefined();
+    expect(screen.getByTestId('public-board-col-st-cancelled')).toBeDefined();
+    expect(router.state.location.search).toContain('states=all');
+
+    // Open States popover, test inside click + non-Escape key (stays open), Escape close, outside click close, None/Actionable/custom checkboxes
+    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
+    const popover = screen.getByTestId('public-states-popover');
+    expect(popover).toBeDefined();
+    fireEvent.mouseDown(popover);
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(screen.getByTestId('public-states-popover')).toBeDefined();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByTestId('public-states-popover')).toBeNull();
+    });
+
+    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
+    fireEvent.mouseDown(document.body);
+    await waitFor(() => {
+      expect(screen.queryByTestId('public-states-popover')).toBeNull();
+    });
+
+    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
+    fireEvent.click(screen.getByTestId('public-states-preset-actionable'));
+    expect(router.state.location.search).not.toContain('states=');
+
+    // Toggle individual checkboxes to form custom subset, then back to actionable & all
+    fireEvent.click(screen.getByTestId('public-state-checkbox-st-backlog'));
+    expect(router.state.location.search).toContain('states=st-crazy%2Cst-started');
+    fireEvent.click(screen.getByTestId('public-state-checkbox-st-backlog'));
+    expect(router.state.location.search).not.toContain('states=');
+
+    fireEvent.click(screen.getByTestId('public-state-checkbox-st-done'));
+    fireEvent.click(screen.getByTestId('public-state-checkbox-st-cancelled'));
+    expect(router.state.location.search).toContain('states=all');
+
+    // Switch to None -> empty board state, zero /issues request on none
+    const reqCountBeforeNone = requestedUrls.length;
+    fireEvent.click(screen.getByTestId('public-states-preset-none'));
+    expect(await screen.findByText(/No workflow states selected/)).toBeDefined();
+    expect(requestedUrls.length).toBe(reqCountBeforeNone);
+
+    // Uncheck single remaining vs Preset Actionable, switch to List view and test debounced search + Sort + Load 50 more
+    fireEvent.click(screen.getByTestId('public-states-preset-actionable'));
+    fireEvent.click(screen.getByTestId('public-view-tab-list'));
+    expect(await screen.findByTestId('public-list-view')).toBeDefined();
+
+    // Sort selector updates ?sort=
+    fireEvent.change(screen.getByTestId('public-sort-select'), { target: { value: 'priority' } });
+    expect(router.state.location.search).toContain('sort=priority');
+    fireEvent.change(screen.getByTestId('public-sort-select'), { target: { value: 'board_rank' } });
+    expect(router.state.location.search).not.toContain('sort=');
+
+    // Debounced 250ms search updates ?q= and shows closed matches banner, then clearing removes ?q=
+    const searchInput = screen.getByTestId('public-issue-search-input');
+    fireEvent.change(searchInput, {
+      target: { value: 'Work item' },
+    });
+    await waitFor(
+      () => {
+        expect(router.state.location.search).toContain('q=Work+item');
+      },
+      { timeout: 1500 },
+    );
+    expect(await screen.findByTestId('public-closed-matches-banner')).toBeDefined();
+    expect(screen.getByTestId('public-closed-matches-banner').textContent).toContain(
+      'Matches may exist in closed states (520 hidden)',
+    );
+    const activeSearchInput = screen.getByTestId<HTMLInputElement>('public-issue-search-input');
+    expect(activeSearchInput.value).toBe('Work item');
+    fireEvent.input(activeSearchInput, { target: { value: '' } });
+    fireEvent.change(activeSearchInput, { target: { value: '' } });
+    expect(activeSearchInput.value).toBe('');
+    await waitFor(
+      () => {
+        expect(router.state.location.search).not.toContain('q=');
+      },
+      { timeout: 1500 },
+    );
+    fireEvent.input(activeSearchInput, { target: { value: 'Work item' } });
+    fireEvent.change(activeSearchInput, { target: { value: 'Work item' } });
+    await waitFor(
+      () => {
+        expect(router.state.location.search).toContain('q=Work+item');
+      },
+      { timeout: 1500 },
+    );
+    expect(await screen.findByTestId('public-closed-matches-banner')).toBeDefined();
+
+    // List pagination Load 50 more
+    fireEvent.click(await screen.findByTestId('public-list-load-more'));
+    await waitFor(() => {
+      expect(screen.getByTestId('public-list-row-KAN-303')).toBeDefined();
+    });
+    expect(screen.getByTestId('public-share-live-status').textContent).toContain(
+      'Loaded 1 more items.',
+    );
+
+    // Clicking Show all states on closed-matches banner switches to ?states=all
+    fireEvent.click(screen.getByTestId('public-show-all-states-btn'));
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('states=all');
+    });
+
+    // Table view renders unified filter bar + pagination footer and handles 404 on load more cleanly
+    fireEvent.click(screen.getByTestId('public-view-tab-table'));
+    expect(await screen.findByTestId('public-table-view')).toBeDefined();
+    expect(screen.getByTestId('public-table-pagination-footer')).toBeDefined();
+
+    failLoadMore = true;
+    fireEvent.click(await screen.findByTestId('public-list-load-more'));
+    expect(await screen.findByTestId('public-share-unavailable-view')).toBeDefined();
+
+    // Zero auth or ws requests
+    expect(requestedUrls.some((u) => u.includes('/api/v1/auth/') || u.includes('/ws'))).toBe(false);
+  });
+
+  it('KAN-882: preserves query params across default redirect, parses custom ?states=&sort=, unchecks last state to none, and handles column load-more 404', async () => {
+    const manifest = makeManifest({
+      share_name: 'Edge Share',
+      shared_views: ['board', 'list'],
+      default_view: 'board',
+    });
+    manifest.project.name = 'Edge Board';
+    manifest.project.identifier = 'EDGE';
+    manifest.project.workflow_states = [
+      {
+        id: 'st-backlog',
+        name: 'Backlog',
+        state_group: 'backlog',
+        color_hex: '#64748b',
+        emoji: null,
+        sort_order: 1,
+        is_default: true,
+      },
+      {
+        id: 'st-done',
+        name: 'Done',
+        state_group: 'completed',
+        color_hex: '#16a34a',
+        emoji: null,
+        sort_order: 2,
+        is_default: false,
+      },
+      {
+        id: 'st-other',
+        name: 'Custom Triage',
+        state_group: 'custom',
+        color_hex: '#8b5cf6',
+        emoji: null,
+        sort_order: 3,
+        is_default: false,
+      },
+    ];
+
+    let boardLoadMoreStatus = 200;
+    vi.spyOn(window, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/v1/public/shares/shr_edge')) {
+        return Promise.resolve(new Response(JSON.stringify(manifest), { status: 200 }));
+      }
+      if (url.includes('/issues')) {
+        if (boardLoadMoreStatus !== 200 && url.includes('offset=')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ detail: 'err' }), { status: boardLoadMoreStatus }),
+          );
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  key: 'EDGE-1',
+                  sequence_id: 1,
+                  summary: 'Edge active card',
+                  state: manifest.project.workflow_states[0],
+                  priority: { id: 'p-1', label: 'Medium', color_hex: '#2563eb', emoji: null },
+                  board_rank: '0|a',
+                  labels: [],
+                  assignees: [],
+                  due_date: null,
+                  updated_at: '2026-04-01T00:00:00Z',
+                },
+              ],
+              total: boardLoadMoreStatus !== 200 ? 0 : 3,
+              total_project: url.includes('zero=1') ? 0 : 5,
+              state_counts: { 'st-backlog': 3, 'st-done': 2 },
+              has_more: true,
+              next_offset: 1,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    // 1. Default route redirect preserves ?states=none&sort=invalid&q=hi
+    const { router: r1, unmount } = renderShareRouter('/share/shr_edge?states=none&sort=invalid&q=hi');
+    expect(await screen.findByText(/No workflow states selected/)).toBeDefined();
+    expect(r1.state.location.pathname).toBe('/share/shr_edge/board');
+    expect(r1.state.location.search).toContain('states=none');
+    unmount();
+
+    // 2. Custom ?states=st-backlog&sort=updated_desc on List view, Load 50 more (duplicate key merge), uncheck last state -> none
+    const { router: r2, unmount: unmount2 } = renderShareRouter(
+      '/share/shr_edge/list?states=st-backlog&sort=updated_desc&q=Edge',
+    );
+    expect(await screen.findByTestId('public-list-row-EDGE-1')).toBeDefined();
+    expect(screen.getByTestId<HTMLSelectElement>('public-sort-select').value).toBe('updated_desc');
+    fireEvent.click(screen.getByTestId('public-list-load-more'));
+    await waitFor(() => {
+      expect(screen.getByTestId('public-share-live-status').textContent).toContain('Loaded 1 more items.');
+    });
+    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
+    fireEvent.click(screen.getByTestId('public-state-checkbox-st-backlog'));
+    expect(r2.state.location.search).toContain('states=none');
+    unmount2();
+
+    // 3. Empty comma-separated ?states=,, falls back to Actionable mode and renders board; total_project=0 omits count in States: All
+    const { unmount: unmount3 } = renderShareRouter('/share/shr_edge/board?states=%2C%2C');
+    expect(await screen.findByTestId('public-board-card-EDGE-1')).toBeDefined();
+    expect(screen.getByTestId('public-states-filter-trigger').textContent).toBe('States: Actionable');
+    unmount3();
+
+    const { unmount: unmount4 } = renderShareRouter('/share/shr_edge/board?states=all&zero=1');
+    expect(await screen.findByTestId('public-board-col-st-done')).toBeDefined();
+    expect(screen.getByTestId('public-states-filter-trigger').textContent).toBe('States: All');
+    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
+    expect(screen.getByText('Other')).toBeDefined();
+    unmount4();
+
+    // 4. Column Load 50 more: 500 stays on board, 404 switches shell to unavailable view
+    renderShareRouter('/share/shr_edge/board');
+    expect(await screen.findByTestId('public-board-load-more-st-backlog')).toBeDefined();
+    boardLoadMoreStatus = 500;
+    fireEvent.click(screen.getByTestId('public-board-load-more-st-backlog'));
+    await waitFor(() => {
+      expect(screen.getByTestId('public-board-load-more-st-backlog').textContent).toBe('Load 50 more');
+    });
+    boardLoadMoreStatus = 404;
+    fireEvent.click(screen.getByTestId('public-board-load-more-st-backlog'));
+    expect(await screen.findByTestId('public-share-unavailable-view')).toBeDefined();
   });
 });
