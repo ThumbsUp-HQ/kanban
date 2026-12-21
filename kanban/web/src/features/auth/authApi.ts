@@ -23,11 +23,12 @@ export interface AuthCardsResponse {
 export type MfaMethod = 'webauthn' | 'totp' | 'recovery';
 
 export type AuthLoginResponse =
-  | { status: 'authenticated' }
+  | { status: 'authenticated'; mfa_enrollment_required?: boolean }
   | {
       status: 'mfa_required';
       challenge_id: string;
       methods: MfaMethod[];
+      mfa_enrollment_required?: boolean;
     };
 
 export interface SetupClaimResponse {
@@ -55,8 +56,9 @@ export function resolveSafeNext(next: string | null | undefined): string {
   if (!next || typeof next !== 'string') {
     return '/';
   }
-  const SAFE_NEXT_REGEX = /^\/(?!\/)[A-Za-z0-9/_\-?=&.%:+~@,;!$'()*]*$/;
-  const [pathPart = ''] = next.split('?');
+  const SAFE_NEXT_REGEX =
+    /^\/(?!\/)[A-Za-z0-9/_\-?=&.%:+~@,;!$'()*]*(?:#[A-Za-z0-9_-]{1,64})?$/;
+  const [pathPart = ''] = next.split(/[?#]/);
   if (!SAFE_NEXT_REGEX.test(next) || next.includes('\\') || pathPart.includes(':')) {
     return '/';
   }
@@ -100,6 +102,7 @@ export interface SessionInfoResponse {
     email?: string | null;
   } | null;
   mfa_pending?: boolean;
+  mfa_enrollment_required?: boolean;
   session_id?: string | null;
   csrf_token?: string;
 }
@@ -198,28 +201,35 @@ export async function submitLocalAdminLogin(credentials: {
   })) as {
     status?: 'authenticated' | 'mfa_required';
     mfa_pending?: boolean;
+    mfa_enrollment_required?: boolean;
     session_id?: string;
     challenge_id?: string;
     methods?: MfaMethod[];
   };
+  const mfaEnrollmentOpt =
+    result.mfa_enrollment_required !== undefined
+      ? { mfa_enrollment_required: result.mfa_enrollment_required }
+      : {};
   if (result.status === 'mfa_required') {
     return {
       status: 'mfa_required',
       challenge_id: result.challenge_id ?? result.session_id ?? '',
       methods: result.methods ?? ['webauthn', 'totp', 'recovery'],
+      ...mfaEnrollmentOpt,
     };
   }
   if (result.status === 'authenticated') {
-    return { status: 'authenticated' };
+    return { status: 'authenticated', ...mfaEnrollmentOpt };
   }
   if (result.mfa_pending) {
     return {
       status: 'mfa_required',
       challenge_id: result.challenge_id ?? result.session_id ?? '',
       methods: result.methods ?? ['webauthn', 'totp', 'recovery'],
+      ...mfaEnrollmentOpt,
     };
   }
-  return { status: 'authenticated' };
+  return { status: 'authenticated', ...mfaEnrollmentOpt };
 }
 
 export async function getWebauthnLoginOptions(): Promise<PublicKeyCredentialRequestOptionsJSON> {

@@ -246,6 +246,16 @@ export function formatMintKeySummary({
 export type ActiveScopeFilter = 'all' | 'project' | 'workspace' | 'server';
 export type ActiveView = 'mine' | 'governance';
 
+export const PROJECT_KEY_REGEX = /^[A-Z][A-Z0-9]{1,9}$/;
+
+export function sanitizeProjectKeyParam(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  return PROJECT_KEY_REGEX.test(trimmed) ? trimmed : null;
+}
+
 export interface McpAccessStudioProps {
   tier?: ('personal' | 'project' | 'workspace' | 'global') | undefined;
   projectKeyOverride?: string | undefined;
@@ -286,8 +296,11 @@ export function McpAccessStudio({
 
   // Determine initial scope filter from props or query
   const queryScope = searchParams.get('scope');
-  const queryProject = searchParams.get('project');
+  const queryProject = sanitizeProjectKeyParam(searchParams.get('project'));
   const queryView = searchParams.get('view');
+  const isOnboardingToken = searchParams.get('onboarding') === 'token';
+  const safeRouteProjectKey = sanitizeProjectKeyParam(routeParams.projectKey);
+  const safeProjectOverride = sanitizeProjectKeyParam(projectKeyOverride);
 
   const resolvedInitialScope: ActiveScopeFilter = (() => {
     if (tier === 'global') return 'server';
@@ -301,7 +314,7 @@ export function McpAccessStudio({
 
   const [activeScope, setActiveScope] = useState<ActiveScopeFilter>(resolvedInitialScope);
   const [selectedProject, setSelectedProject] = useState<string | null>(
-    projectKeyOverride ?? queryProject ?? routeParams.projectKey ?? null,
+    safeProjectOverride ?? queryProject ?? safeRouteProjectKey ?? null,
   );
   const [activeView, setActiveView] = useState<ActiveView>(
     queryView === 'governance' ? 'governance' : 'mine',
@@ -424,11 +437,11 @@ export function McpAccessStudio({
   }, [projectsQuery.data, keys]);
 
   const effectiveProjectKey =
-    (embedded && projectKeyOverride ? projectKeyOverride : null) ??
+    (embedded && safeProjectOverride ? safeProjectOverride : null) ??
     selectedProject ??
-    projectKeyOverride ??
+    safeProjectOverride ??
     queryProject ??
-    routeParams.projectKey ??
+    safeRouteProjectKey ??
     projects[0]?.identifier ??
     '';
   const [connectedApps, setConnectedApps] = useState<OAuthConnectedApp[]>([]);
@@ -601,6 +614,27 @@ export function McpAccessStudio({
     if (maxKeyTtlDays && maxKeyTtlDays > 0 && newKeyExpiry > maxKeyTtlDays) {
       setNewKeyExpiry(maxKeyTtlDays);
     }
+    setShowMintModal(true);
+  };
+
+  const handleOpenRecommendedAgentKeyModal = (): void => {
+    const validTargetProject = sanitizeProjectKeyParam(effectiveProjectKey);
+    setNewKeyLabel('local-coding-agent');
+    setNewKeySurface('agent');
+    setNewKeyOwnerKind('personal_user');
+    setNewKeyScopeTier(validTargetProject ? 'project' : 'workspace');
+    setNewKeyProject(validTargetProject ?? '');
+    setCapabilityMask(31);
+    setAdminScopes([...DEFAULT_ADMIN_SCOPES]);
+    setDisabledTools([]);
+    setIsUnlimited(false);
+    setConfirmUnlimited(false);
+    setAllowedCidrsInput('');
+    setCidrError(null);
+    setMintError(null);
+    setNewKeyExpiry(
+      maxKeyTtlDays && maxKeyTtlDays > 0 ? Math.min(30, maxKeyTtlDays) : 30,
+    );
     setShowMintModal(true);
   };
 
@@ -829,6 +863,10 @@ export function McpAccessStudio({
       ? 'MCP Key Governance (All Scoped Keys)'
       : (tier ? titleForTier[tier] : 'Personal MCP Keys & Connected Apps');
 
+  const activeKeysCount = keys.filter((k) => !k.revoked_at).length;
+  const isOverprivilegedKey =
+    newKeySurface === 'admin' || newKeyScopeTier === 'global' || (capabilityMask & 192) !== 0;
+
   // Filter keys for display based on activeScope when in 'mine' view
   const displayedKeys = keys.filter((k) => {
     if (activeView === 'governance') return true;
@@ -894,6 +932,50 @@ export function McpAccessStudio({
         <div className="kb-mcp-mint-error kb-mcp-mint-error--banner" role="alert" data-testid="studio-error-banner">
           {studioError}
         </div>
+      )}
+
+      {isOnboardingToken && (
+        <Callout
+          variant="important"
+          title="Step 2 of 2: Mint Your Scoped MCP Access Key"
+          testId="onboarding-mcp-token-callout"
+          className="kb-mcp-onboarding-callout"
+          actions={
+            <button
+              type="button"
+              className="kb-mcp-studio-mint-btn"
+              data-testid="onboarding-quick-mint-btn"
+              onClick={handleOpenRecommendedAgentKeyModal}
+            >
+              + Mint Recommended Agent Key
+            </button>
+          }
+        >
+          <p>
+            Mint a least-privilege <code>/mcp/agent</code> key for your local coding agent. The
+            plaintext secret is shown once in the snippet modal and never stored in plaintext.
+          </p>
+          {!loading && (
+            <div className="kb-mcp-onboarding-badge-row">
+              {activeKeysCount === 0 ? (
+                <span
+                  className="kb-mcp-integrity-badge kb-mcp-integrity-badge--zero"
+                  data-testid="onboarding-zero-keys-badge"
+                >
+                  0 active keys - clean custody state
+                </span>
+              ) : (
+                <span
+                  className="kb-mcp-integrity-badge kb-mcp-integrity-badge--existing"
+                  data-testid="onboarding-existing-keys-badge"
+                >
+                  Warning: {activeKeysCount} active key{activeKeysCount === 1 ? '' : 's'} already
+                  exist
+                </span>
+              )}
+            </div>
+          )}
+        </Callout>
       )}
 
       {/* Admin subnav for global tier */}
@@ -1031,7 +1113,9 @@ export function McpAccessStudio({
                   {p.name && p.name !== p.identifier ? `${p.identifier} - ${p.name}` : p.identifier}
                 </option>
               ))}
-              {effectiveProjectKey && !projects.some((p) => p.identifier === effectiveProjectKey) && (
+              {effectiveProjectKey &&
+                PROJECT_KEY_REGEX.test(effectiveProjectKey) &&
+                !projects.some((p) => p.identifier === effectiveProjectKey) && (
                 <option value={effectiveProjectKey}>{effectiveProjectKey}</option>
               )}
             </select>
@@ -1877,6 +1961,21 @@ export function McpAccessStudio({
                   </div>
                 </div>
               </AdvancedSection>
+
+              {isOverprivilegedKey && (
+                <Callout
+                  variant="danger"
+                  compact
+                  title="Overprivileged Key Warning"
+                  testId="mint-overprivileged-agent-warning"
+                >
+                  <p>
+                    This key includes Admin/Delete capabilities (bits 64/128), /mcp/admin access, or
+                    Server-Global scope. Standard coding agents should use /mcp/agent scoped to a
+                    project or workspace with capability mask 31.
+                  </p>
+                </Callout>
+              )}
 
               {/* Question 4: Live Plain-Language Key Summary */}
               <div className="kb-mcp-form-row kb-mcp-key-summary-row">

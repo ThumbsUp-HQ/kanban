@@ -351,4 +351,20 @@ describe('authApi wrappers and formatters (KB-P3-35)', () => {
       'Passkey verification failed. Try again or use an authenticator code.',
     );
   });
+
+  it('forwards mfa_enrollment_required on submitLocalAdminLogin when present (KAN-853)', async () => {
+    vi.spyOn(client, 'apiFetch').mockResolvedValueOnce({
+      status: 'mfa_required',
+      challenge_id: 'ch-mfa-enroll',
+      methods: ['totp'],
+      mfa_enrollment_required: true,
+    });
+    const res = await submitLocalAdminLogin({ username: 'admin', password: 'pwd' });
+    expect(res).toEqual({
+      status: 'mfa_required',
+      challenge_id: 'ch-mfa-enroll',
+      methods: ['totp'],
+      mfa_enrollment_required: true,
+    });
+  });
 });

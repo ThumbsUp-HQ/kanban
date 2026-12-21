@@ -1252,4 +1252,130 @@ describe('SetupClaimPage (KB-P3-35)', () => {
       });
     });
   });
+
+  describe('KAN-853: Bare /setup rescue card, ?next= preservation & BroadcastChannel sync', () => {
+    it('renders AgentQuickSetupCard recovery variant on bare /setup without misleading container-log dead-end', () => {
+      render(<SetupClaimPage />);
+
+      expect(
+        screen.getByText('This setup link is invalid or has already been used.'),
+      ).toBeDefined();
+      expect(screen.queryByText(/Check the container logs for the current setup URL/i)).toBeNull();
+      expect(screen.getByTestId('agent-quick-setup-card')).toBeDefined();
+      expect(screen.getByTestId('agent-setup-tab-agent')).toBeDefined();
+      expect(screen.getByTestId('agent-setup-tab-manual')).toBeDefined();
+
+      fireEvent.click(screen.getByTestId('agent-setup-tab-manual'));
+      expect(screen.getByTestId('setup-manual-token-cmd').textContent).toBe(
+        'docker exec thumbs-up-kanban cat /run/kanban/setup_token',
+      );
+      expect(screen.getByTestId('setup-recovery-signin-link').getAttribute('href')).toBe('/login');
+    });
+
+    it('preserves validated ?next= including #change-password across token strip and emits kb_auth broadcast on Step 3 completion', async () => {
+      const originalLocation = window.location;
+      const nextTarget = '/settings/profile?onboarding=password#change-password';
+      Object.defineProperty(window, 'location', {
+        writable: true,
+        configurable: true,
+        value: {
+          search: `?token=${validToken43}&next=${encodeURIComponent(nextTarget)}`,
+          pathname: '/setup',
+          protocol: 'http:',
+          hostname: 'localhost',
+          origin: 'http://localhost:8080',
+        },
+      });
+
+      const postedMessages: unknown[] = [];
+      const origBroadcastChannel = globalThis.BroadcastChannel;
+      class MockBroadcastChannel {
+        name: string;
+        constructor(name: string) {
+          this.name = name;
+        }
+        postMessage(msg: unknown) {
+          postedMessages.push({ channel: this.name, msg });
+        }
+        addEventListener() {
+          return undefined;
+        }
+        removeEventListener() {
+          return undefined;
+        }
+        close() {
+          return undefined;
+        }
+      }
+      globalThis.BroadcastChannel = MockBroadcastChannel as unknown as typeof BroadcastChannel;
+
+      vi.spyOn(authApi, 'submitSetupClaim').mockResolvedValue({
+        status: 'enrollment_required',
+        enrollment_id: 'enr-next-1',
+      });
+      vi.spyOn(authApi, 'enrollTotp').mockResolvedValue({
+        secret_base32: 'JBSWY3DPEHPK3PXP',
+        otpauth_uri: 'otpauth://totp/kanban:admin?secret=JBSWY3DPEHPK3PXP',
+      });
+      vi.spyOn(authApi, 'verifyTotpEnrollment').mockResolvedValue({
+        status: 'enrolled',
+        recovery_codes: ['rc-01', 'rc-02'],
+      });
+
+      const onNavigate = vi.fn();
+      render(<SetupClaimPage onNavigate={onNavigate} />);
+
+      fireEvent.change(screen.getByLabelText(/^Master Password/i, { selector: 'input' }), {
+        target: { value: 'ValidBreakGlassMaster14!' },
+      });
+      fireEvent.change(screen.getByLabelText(/^Confirm Password/i), {
+        target: { value: 'ValidBreakGlassMaster14!' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Step 2 of 3')).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
+      await waitFor(() => {
+        expect(screen.getByLabelText(/Verify 6-digit Code/i)).toBeDefined();
+      });
+      fireEvent.change(screen.getByLabelText(/Verify 6-digit Code/i), {
+        target: { value: '654321' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Verify & Continue/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Step 3 of 3')).toBeDefined();
+      });
+
+      fireEvent.click(
+        screen.getByRole('checkbox', { name: /I stored these recovery codes somewhere safe/i }),
+      );
+      fireEvent.click(screen.getByRole('button', { name: /Continue to workspace/i }));
+
+      expect(onNavigate).toHaveBeenCalledWith(nextTarget);
+      expect(postedMessages.length).toBeGreaterThanOrEqual(1);
+      expect(postedMessages[0]).toEqual({
+        channel: 'kb_auth',
+        msg: expect.objectContaining({
+          type: 'AUTH_STATE_CHANGED',
+          ts: expect.any(Number) as unknown,
+        }) as unknown,
+      });
+      const syncedRaw = window.localStorage.getItem('kb_auth_sync');
+      expect(syncedRaw).not.toBeNull();
+      expect(JSON.parse(syncedRaw ?? '{}')).toEqual(
+        expect.objectContaining({ type: 'AUTH_STATE_CHANGED' }),
+      );
+
+      globalThis.BroadcastChannel = origBroadcastChannel;
+      Object.defineProperty(window, 'location', {
+        writable: true,
+        configurable: true,
+        value: originalLocation,
+      });
+    });
+  });
 });

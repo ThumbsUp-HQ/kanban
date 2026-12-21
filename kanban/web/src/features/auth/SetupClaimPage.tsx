@@ -19,6 +19,9 @@ import {
 } from './webauthn';
 import { copyToClipboard } from '../../utils/clipboard';
 import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
+import { AgentQuickSetupCard } from '../../components/onboarding/AgentQuickSetupCard';
+import { resolveSafeNext } from './authApi';
+import { emitAuthStateChanged } from './authBroadcast';
 import './auth.css';
 
 const TOKEN_REGEX = /^kb_setup_[A-Za-z0-9_-]{43}$/;
@@ -52,6 +55,16 @@ export function SetupClaimPage({
         token = search.get('token') ?? undefined;
       }
       return token && TOKEN_REGEX.test(token) ? token : null;
+    })(),
+  );
+
+  const safeNextRef = useRef<string>(
+    (() => {
+      if (typeof window !== 'undefined') {
+        const search = new URLSearchParams(window.location.search);
+        return resolveSafeNext(search.get('next'));
+      }
+      return '/';
     })(),
   );
 
@@ -113,7 +126,11 @@ export function SetupClaimPage({
       const search = new URLSearchParams(window.location.search);
       // IMMEDIATELY strip token from address bar and history (Action 9, Test Case 4)
       if (search.get('token')) {
-        window.history.replaceState(null, '', '/setup');
+        const preservedNext =
+          search.get('next') && safeNextRef.current !== '/'
+            ? `?next=${encodeURIComponent(safeNextRef.current)}`
+            : '';
+        window.history.replaceState(null, '', `/setup${preservedNext}`);
       }
     }
   }, []);
@@ -376,10 +393,12 @@ export function SetupClaimPage({
   const handleFinishSetup = () => {
     // Clear codes from memory
     setRecoveryCodes([]);
+    emitAuthStateChanged();
+    const target = safeNextRef.current;
     if (onNavigate) {
-      onNavigate('/');
+      onNavigate(target);
     } else {
-      window.location.assign('/');
+      window.location.assign(target);
     }
   };
 
@@ -441,9 +460,9 @@ export function SetupClaimPage({
         ) : null}
 
         {!tokenValid ? (
-          <div className="auth-empty-state">
+          <div className="auth-empty-state" data-testid="setup-invalid-token-state">
             <p>This setup link is invalid or has already been used.</p>
-            <p>Check the container logs for the current setup URL.</p>
+            <AgentQuickSetupCard variant="setup-recovery" onNavigate={onNavigate} />
           </div>
         ) : currentStep === 1 ? (
           <form className="auth-form" onSubmit={(e) => { void handleClaimSubmit(e); }}>
@@ -690,7 +709,7 @@ export function SetupClaimPage({
             {enrollMethod === 'webauthn' ? (
               <div>
                 {isPlainHttp ? (
-                  <p className="auth-alert" style={{ marginBottom: 16 }}>
+                  <p className="auth-alert auth-alert--spacious">
                     Passkeys require HTTPS. When accessing over plain HTTP, please use the Authenticator App tab.
                   </p>
                 ) : null}

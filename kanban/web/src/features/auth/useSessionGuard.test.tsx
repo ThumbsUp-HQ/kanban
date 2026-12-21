@@ -7,6 +7,7 @@ import {
   ensureSessionCsrfToken,
   resetSessionGuardCache,
   useSessionGuard,
+  buildLoginRedirectTarget,
 } from './useSessionGuard';
 
 function TestGuardComponent({ enabled = true }: { enabled?: boolean }) {
@@ -426,6 +427,90 @@ describe('useSessionGuard & CSRF bootstrap', () => {
       } finally {
         process.env.NODE_ENV = origEnv;
       }
+    });
+
+    it('preserves query params and #change-password fragment in buildLoginRedirectTarget (KAN-853)', () => {
+      expect(
+        buildLoginRedirectTarget('/settings/profile', '?onboarding=password', '#change-password'),
+      ).toBe(
+        `/login?next=${encodeURIComponent('/settings/profile?onboarding=password#change-password')}`,
+      );
+      expect(
+        buildLoginRedirectTarget('/settings/profile', '?user_code=ABCD&onboarding=password', '#change-password'),
+      ).toBe(
+        `/login?next=${encodeURIComponent('/settings/profile?onboarding=password#change-password')}`,
+      );
+    });
+
+    it('redirects to /setup?next=... when mfa_pending and mfa_enrollment_required are true', async () => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/api/v1/setup/status')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ initialized: true }), { status: 200 }),
+          );
+        }
+        if (url.includes('/api/v1/auth/session')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                authenticated: true,
+                mfa_pending: true,
+                mfa_enrollment_required: true,
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      });
+
+      render(
+        <MemoryRouter initialEntries={['/settings/profile?onboarding=password#change-password']}>
+          <TestGuardComponent enabled={true} />
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('status').textContent).toBe('redirecting');
+        expect(screen.getByTestId('mfaPending').textContent).toBe('true');
+      });
+    });
+
+    it('re-verifies session on kb:workspace-switched when authenticated and resets when invalidated', async () => {
+      let calls = 0;
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/api/v1/setup/status')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ initialized: true }), { status: 200 }),
+          );
+        }
+        if (url.includes('/api/v1/auth/session')) {
+          calls += 1;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ authenticated: true, mfa_pending: false, csrf_token: 'c1' }),
+              { status: 200 },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      });
+
+      render(
+        <MemoryRouter initialEntries={['/projects/KAN']}>
+          <TestGuardComponent enabled={true} />
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => {
+        expect(calls).toBe(1);
+      });
+      window.dispatchEvent(new CustomEvent('kb:workspace-switched'));
+      await waitFor(() => {
+        expect(calls).toBe(2);
+      });
     });
   });
 });

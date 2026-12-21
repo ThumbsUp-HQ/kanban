@@ -329,7 +329,7 @@ describe('SEC-WEBAUTH-002 RFC 8628 Device Activation Hardening (KAN-661)', () =>
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId('location-spy').textContent).toBe('/login');
+      expect(screen.getByTestId('location-spy').textContent).toBe('/login?next=%2Factivate');
     });
     expect(screen.queryByTestId('consent-section')).toBeNull();
     expect(lookupSpy).not.toHaveBeenCalled();

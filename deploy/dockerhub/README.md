@@ -37,9 +37,27 @@ Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed
 
 ## Getting Started
 
+### Setup: Just copy it to your agent
+
+| 1. Paste 1 Prompt | 2. Agent Boots & Tailors Board | 3. You Take Over in 2 Tabs |
+| :--- | :--- | :--- |
+| Copy the 38-word setup prompt below into Claude Code, Codex, Gemini CLI / Antigravity, or Cursor. | Your agent boots 👍kanban locally on `127.0.0.1:8080`, reads `/llms.txt`, names your starter project, and tailors your board. | You rotate your initial password / MFA in Tab 1 and mint a scoped MCP key in Tab 2. |
+
+```text
+Goal: set up 👍kanban locally and hand control back to me. Read
+https://raw.githubusercontent.com/ThumbsUp-HQ/kanban/main/llms-setup.txt
+and execute one step at a time: start Docker, read
+http://localhost:8080/llms.txt, tailor my project and repo skills, then open
+the password and MCP token tabs.
+```
+
+- **What your agent automates:** Starts the local container, discovers your repository context (automatically naming your starter project from the repo or defaulting to `General`), tailors columns and fields by role (such as `CVE / Advisory ID`, `Impact`, and `Likelihood` fields for security engineers vs lean boards for standard developers), and writes `.agents/skills/` and `AGENTS.md` strictly inside your repo folder.
+- **What your agent never touches:** Global home/system directories (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`), your master password, MFA passkeys/TOTP secrets, or plaintext MCP tokens after minting.
+- **Where you take over:** Complete the 2-tab human custody handover in your browser: Tab 1 rotates your initial password / MFA (`/settings/profile?onboarding=password#change-password`) and Tab 2 mints your scoped MCP key (`/settings/mcp?scope=project&onboarding=token`).
+
 ### Point Your Agent at This Page
 
-Using **Claude Code**, **OpenAI Codex**, **Gemini CLI / Antigravity**, or **Cursor**? Copy and paste this prompt to have your coding agent read the [👍kanban repository README](https://github.com/ThumbsUp-HQ/kanban), deploy 👍kanban, and guide you through first-boot setup:
+Using **Claude Code**, **OpenAI Codex**, **Gemini CLI / Antigravity**, or **Cursor**? You can also copy this prompt to have your coding agent read the [👍kanban repository README](https://github.com/ThumbsUp-HQ/kanban), deploy 👍kanban, and guide you through first-boot setup:
 
 ```text
 Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose from Docker Hub, Option 2 direct GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token to build the /setup?token=... claim URL, and walk me through completing the setup wizard and connecting my coding agent via /llms.txt.
@@ -69,7 +87,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 15s
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-http://localhost:8080}"
     volumes:
@@ -109,14 +127,14 @@ docker compose -f deploy/standalone/compose.yaml up -d --wait
 
 ### Option 1B: `docker run` from Docker Hub
 
-Run the standalone all-in-one image (embedded PostgreSQL 16 + `pgvector`, FastAPI backend, and React 19 SPA on port `8080`) with persistent storage and a built-in Python `urllib.request` healthcheck:
+Run the standalone all-in-one image (embedded PostgreSQL 16 + `pgvector`, FastAPI backend, and React 19 SPA on loopback `127.0.0.1:8080`) with persistent storage and a built-in Python `urllib.request` healthcheck:
 
 ```bash
 docker run -d \
   --name thumbs-up-kanban \
   --restart unless-stopped \
   --stop-timeout 15 \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
   -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
   -v kanban_data:/var/lib/kanban/data \
   --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
@@ -138,7 +156,7 @@ docker run -d \
   --name thumbs-up-kanban \
   --restart unless-stopped \
   --stop-timeout 15 \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
   -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
   -v kanban_data:/var/lib/kanban/data \
   --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
@@ -163,7 +181,7 @@ docker run -d \
   --name thumbs-up-kanban \
   --restart unless-stopped \
   --stop-timeout 15 \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
   -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
   -v kanban_data:/var/lib/kanban/data \
   --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
