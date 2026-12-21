@@ -38,8 +38,11 @@ if TYPE_CHECKING:
     from kanban.settings import Settings
 
 __all__ = [
+    "ALLOWED_SETUP_STAGE_SLUGS",
     "ALLOWED_SKILL_SLUGS",
     "MAX_LLMS_FULL_BYTES",
+    "MAX_LLMS_SETUP_BYTES",
+    "MAX_LLMS_SETUP_STAGE_BYTES",
     "MAX_LLMS_TXT_BYTES",
     "MAX_SKILL_BYTES",
     "ONBOARDING_PROMPT_TEMPLATE",
@@ -53,6 +56,8 @@ __all__ = [
     "build_skill_signing_frame",
     "clear_skill_signature_cache",
     "get_llms_full_txt_content",
+    "get_llms_setup_stage_content",
+    "get_llms_setup_txt_content",
     "get_llms_skills_catalog",
     "get_llms_skills_index_content",
     "get_llms_txt_content",
@@ -63,8 +68,16 @@ __all__ = [
 ]
 
 MAX_LLMS_TXT_BYTES: Final[int] = 12 * 1024  # 12,288 bytes
+MAX_LLMS_SETUP_BYTES: Final[int] = 2048
+MAX_LLMS_SETUP_STAGE_BYTES: Final[int] = 2400
 MAX_SKILL_BYTES: Final[int] = 24 * 1024  # 24,576 bytes
 MAX_LLMS_FULL_BYTES: Final[int] = 64 * 1024  # 65,536 bytes
+
+ALLOWED_SETUP_STAGE_SLUGS: Final[tuple[str, ...]] = (
+    "stage-2-admin",
+    "stage-3-skills",
+    "stage-4-handoff",
+)
 
 SKILL_SIGNING_ALG: Final = "Ed25519"
 # CASCADING CONTRACT [CRYP-01]: Frozen MASTER_KEK HKDF purpose for deterministic skill signatures.
@@ -551,6 +564,135 @@ This skill defines the Agent Manager orchestration workflow for coordinating tic
 
 _SKILL_REALITY_CHECKER_MD: Final[str] = CANONICAL_REALITY_CHECKER_SUBAGENT_MD
 
+_LLMS_SETUP_TXT_TEMPLATE: Final[str] = """# 👍kanban Stage 1: Local Docker Boot
+
+> Progressive first-boot setup for AI coding agents. Execute Stage 1 sequentially; do not improvise flags or skip health verification.
+
+## 1. Check Docker & Existing Container
+
+Verify Docker is running (`docker info`) and check whether `thumbs-up-kanban` already exists (`docker ps -a --filter name=^thumbs-up-kanban$`).
+- If already running and healthy on `http://localhost:8080/api/v1/healthz`, skip to Step 4.
+- Default host binding is strictly loopback `127.0.0.1:8080:8080` unless the user explicitly specified another bind address.
+
+## 2. Start Standalone Container
+
+```bash
+docker run -d \\
+  --name thumbs-up-kanban \\
+  --restart unless-stopped \\
+  -p 127.0.0.1:8080:8080 \\
+  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \\
+  -v kanban_data:/var/lib/kanban/data \\
+  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \\
+  adamoutler/thumbs-up-kanban:latest
+```
+
+## 3. Wait for HTTP 200 Health & Verify Storage
+
+Poll `/api/v1/healthz` until HTTP `200` (fail if unreachable after 90s):
+
+```bash
+for i in $(seq 1 45); do
+  code=$(python3 -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8080/api/v1/healthz', timeout=2).status)" 2>/dev/null || echo 0)
+  [ "$code" = "200" ] && break
+  sleep 2
+done
+[ "$code" = "200" ] || { docker logs --tail 50 thumbs-up-kanban; exit 1; }
+docker exec thumbs-up-kanban kanban-ctl verify-install --strict-storage
+```
+
+## 4. Next Step
+
+Read `http://localhost:8080/llms.txt` and follow `### 0. First-Time Local Setup (Progressive Discovery)`.
+"""
+
+_LLMS_SETUP_STAGES: Final[dict[str, str]] = {
+    "stage-2-admin": """# 👍kanban Stage 2: Autonomous Persona Bootstrap & Cleanup
+
+Act autonomously. Do NOT pause for a multi-question setup interview.
+
+## 1. Infer Project Name, Key, and Persona Preset
+Inspect the local repository/manifests (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, directory name) and user context:
+- `--project-name`: human-readable repo/project name (fallback `"General"`).
+- `--project-key`: uppercase 2-10 char key matching `^[A-Z][A-Z0-9]{1,9}$` (fallback `"GEN"`).
+- `--preset`: pass `--preset security` (seeds editable `cve-id`, `impact`, `likelihood` fields) if user is a security engineer / AppSec / pentester or repo contains `semgrep`, `trivy`, `ghidra`, `bandit`, `codeql`, or `SECURITY.md` advisories; otherwise pass `--preset developer`.
+
+## 2. Run Non-Interactive CLI Bootstrap
+```bash
+docker exec thumbs-up-kanban kanban-ctl auth bootstrap \\
+  --project-name "<NAME>" \\
+  --project-key "<KEY>" \\
+  --preset <developer|security> \\
+  --json-out -
+```
+Capture `temp_password` and `bootstrap_api_key` (`kb_adm_*`) in memory only. Never write secrets to repo files or ask for passwords/cloud API keys in chat.
+
+## 3. Auto-Wire Local Ollama (If Present)
+Probe `http://localhost:11434/api/tags`. If HTTP `200` with >=1 model, create the workspace Ollama provider via `POST http://localhost:8080/api/v1/admin/ai/providers` using `Authorization: Bearer <bootstrap_api_key>`:
+- `provider_kind`: `"ollama"`, `display_name`: `"Local Ollama"`, `base_url`: `"http://host.docker.internal:11434"`, `model_allowlist`: discovered model IDs, `residency_tier`: `"local"`.
+
+## 4. Revoke Ephemeral Bootstrap Key & Advance
+Immediately revoke the bootstrap key:
+```bash
+docker exec thumbs-up-kanban kanban-ctl auth revoke-bootstrap
+```
+Advance immediately to `http://localhost:8080/llms-setup/stage-3-skills.txt`.
+""",
+    "stage-3-skills": """# 👍kanban Stage 3: Repo-Local Skills & Workflow Triggers
+
+Install skills strictly into the local project folder (`.agents/skills/` and `AGENTS.md`) BEFORE browser handoff. Do NOT modify `~/` dotfiles (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`) unless explicitly requested.
+
+## 1. Download Official Skills
+Fetch and write these 3 files from `http://localhost:8080`:
+- `/llms-skills/kanban-ticket.md` -> `.agents/skills/kanban-ticket/SKILL.md`
+- `/llms-skills/kanban-agent-manager.md` -> `.agents/skills/kanban-agent-manager/SKILL.md`
+- `/llms-skills/reality-checker.md` (verbatim, do NOT edit or paraphrase) -> `.agents/skills/kanban-agent-manager/references/reality-checker.md`
+
+## 2. Create Cross-Harness Repo Symlinks
+```bash
+ln -sf AGENTS.md CLAUDE.md
+mkdir -p .claude
+ln -sfn ../.agents/skills .claude/skills
+```
+
+## 3. Add Standing Auto-Trigger Rules to `AGENTS.md`
+Append (or update idempotently) this fenced block in `AGENTS.md`:
+
+```markdown
+<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->
+## 👍kanban Autonomous Workflow Triggers
+- **Trigger 1 (Starting a project or taking requirements):** Automatically follow `.agents/skills/kanban-ticket/SKILL.md` to search existing tickets, consult specialists, and author atomic 5-section tickets. Stop after creation until commanded to begin work.
+- **Trigger 2 (Commanded to start working or execute tickets):** Automatically follow `.agents/skills/kanban-agent-manager/SKILL.md` and `.agents/skills/kanban-ticket/SKILL.md` (worktree isolation, >=95% unit tests, `docs/qa/<TICKET_ID>/` proof, clean-room `reality-checker` gate).
+<!-- END THUMBS-UP-KANBAN WORKFLOW -->
+```
+
+## 4. Advance
+Advance immediately to `http://localhost:8080/llms-setup/stage-4-handoff.txt`.
+""",
+    "stage-4-handoff": """# 👍kanban Stage 4: Two-Tab Custody Handoff
+
+Your local instance is bootstrapped and repo-local skills are installed. Hand custody back to the human with zero secrets in URLs or files.
+
+## 1. Open Two Secret-Free Browser Tabs
+Run cross-platform `python3 -m webbrowser` (substitute `<KEY>` with the bootstrapped `--project-key`):
+```bash
+python3 -c "import webbrowser; webbrowser.open('http://localhost:8080/settings/profile?onboarding=password#change-password'); webbrowser.open('http://localhost:8080/settings/mcp?scope=project&project=<KEY>&onboarding=token')"
+```
+If headless (no `DISPLAY`/`WAYLAND_DISPLAY` or `webbrowser` fails), print both clickable URLs directly in your final response:
+- Tab 1: `http://localhost:8080/settings/profile?onboarding=password#change-password`
+- Tab 2: `http://localhost:8080/settings/mcp?scope=project&project=<KEY>&onboarding=token`
+
+## 2. Final Handoff Summary (Print `temp_password` Once)
+Report to the user in one concise message:
+1. Tailored project name, project key (`<KEY>`), and applied preset (`security` with `cve-id`/`impact`/`likelihood` fields, or `developer`).
+2. Local Ollama auto-wiring status (if configured).
+3. Username (`admin`) and one-time `temp_password` printed once (never stored on disk or git).
+4. Next human steps:
+   - **Tab 1:** Sign in with `temp_password`, enroll MFA (TOTP/Passkey), and set a permanent password (auto-revokes any remaining bootstrap key).
+   - **Tab 2:** Mint your scoped `kb_agt_*` key for this project (`<KEY>`).
+""",
+}
+
 _LLMS_TXT_TEMPLATE: Final[str] = """# 👍kanban - Agent-First, Security-First Kanban Platform
 
 > Open-source (Apache-2.0), Security-First (Priority #0), Agent-First (Priority #1) Kanban, Ticketing, and Knowledge Platform. Embedded PostgreSQL 16 with FORCE RLS, 24 low-token MCP tools across 3 isolated surfaces, canonical Markdown only, and zero SaaS AI paywalls.
@@ -562,6 +704,15 @@ If you are a human developer configuring your workspace, either:
 - Deliver this `/llms.txt` URL directly to your agent (e.g., *"Read `<this-url>` and onboard this workspace to 👍kanban"*).
 
 ## Agents
+
+### 0. First-Time Local Setup (Progressive Discovery)
+
+Check instance initialization immediately via `GET /api/v1/setup/status`:
+- If `{"initialized": false}` (fresh first boot): execute these 3 stages strictly in order without pausing for questionnaires:
+  1. `GET /llms-setup/stage-2-admin.txt` - Autonomous persona detection (`developer` vs `security`), project naming, `kanban-ctl auth bootstrap --json-out -`, optional local Ollama wiring, and `kanban-ctl auth revoke-bootstrap`.
+  2. `GET /llms-setup/stage-3-skills.txt` - Repo-local `.agents/skills/` and `AGENTS.md` auto-trigger installation before opening browser tabs.
+  3. `GET /llms-setup/stage-4-handoff.txt` - Cross-platform 2-tab browser handoff (secret-free URLs) + single `temp_password` report for human takeover.
+- If `{"initialized": true}`: skip Stage 2 bootstrap; run `GET /llms-setup/stage-3-skills.txt` if local `.agents/skills/` are not yet installed, then use Section `1.`..`4.` below.
 
 ### 1. Platform & 3-Surface MCP Quick-Map
 
@@ -685,6 +836,34 @@ def get_skill_assets() -> dict[str, SkillAsset]:
             raise RuntimeError(msg)
 
     return assets
+
+
+@functools.lru_cache(maxsize=1)
+def get_llms_setup_txt_content() -> str:
+    """Retrieve in-memory cached content of Stage 1 /llms-setup.txt."""
+    content = _LLMS_SETUP_TXT_TEMPLATE.strip() + "\n"
+    content_bytes = len(content.encode("utf-8"))
+    if content_bytes > MAX_LLMS_SETUP_BYTES:
+        msg = f"/llms-setup.txt exceeds {MAX_LLMS_SETUP_BYTES} bytes ({content_bytes} bytes)"
+        raise RuntimeError(msg)
+    return content
+
+
+@functools.lru_cache(maxsize=8)
+def get_llms_setup_stage_content(stage_slug: str) -> str:
+    """Retrieve in-memory cached content of a progressive setup stage instruction file."""
+    if stage_slug not in ALLOWED_SETUP_STAGE_SLUGS:
+        msg = f"Unknown setup stage slug: {stage_slug!r}"
+        raise KeyError(msg)
+    content = _LLMS_SETUP_STAGES[stage_slug].strip() + "\n"
+    content_bytes = len(content.encode("utf-8"))
+    if content_bytes > MAX_LLMS_SETUP_STAGE_BYTES:
+        msg = (
+            f"/llms-setup/{stage_slug}.txt exceeds {MAX_LLMS_SETUP_STAGE_BYTES} bytes "
+            f"({content_bytes} bytes)"
+        )
+        raise RuntimeError(msg)
+    return content
 
 
 @functools.lru_cache(maxsize=1)
@@ -870,9 +1049,40 @@ def _extract_app_signing_context(request: Request) -> tuple[Settings | None, Key
     return settings, key_material
 
 
+def _mount_setup_routes(router: APIRouter) -> None:
+    """Register progressive first-boot /llms-setup.txt and /llms-setup/{stage}.txt routes."""
+
+    @router.api_route("/llms-setup.txt", methods=["GET", "HEAD"], include_in_schema=False)
+    async def llms_setup_txt_endpoint(request: Request) -> Response:
+        return _serve_cached_text(
+            request,
+            get_llms_setup_txt_content(),
+            "text/plain; charset=utf-8",
+        )
+
+    @router.api_route(
+        "/llms-setup/{stage_slug:path}", methods=["GET", "HEAD"], include_in_schema=False
+    )
+    async def llms_setup_stage_endpoint(request: Request, stage_slug: str) -> Response:
+        clean_slug = stage_slug.removesuffix(".txt") if stage_slug.endswith(".txt") else stage_slug
+        if clean_slug not in ALLOWED_SETUP_STAGE_SLUGS or not stage_slug.endswith(".txt"):
+            raise ProblemException(
+                code="NOT_FOUND",
+                status=404,
+                title="Not Found",
+                detail=f"Setup stage '{stage_slug}' not found",
+            )
+        return _serve_cached_text(
+            request,
+            get_llms_setup_stage_content(clean_slug),
+            "text/plain; charset=utf-8",
+        )
+
+
 def mount_llms_routes(app: FastAPI) -> None:
-    """Mount /llms.txt, /llms-full.txt, /llms-skills, and /llms-skills/{slug}.md routes."""
+    """Mount /llms.txt, /llms-setup*, /llms-full.txt, /llms-skills, and /llms-skills/{slug}.md."""
     router = APIRouter()
+    _mount_setup_routes(router)
 
     @router.api_route("/llms.txt", methods=["GET", "HEAD"], include_in_schema=False)
     async def llms_txt_endpoint(request: Request) -> Response:

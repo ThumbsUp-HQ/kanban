@@ -36,6 +36,8 @@ from kanban.auth.local.hashing import (
     needs_rehash,
 )
 from kanban.auth.local.service import LocalAdminLoginService
+from kanban.auth.mfa.recovery import RecoveryCodeService
+from kanban.auth.mfa.totp import TotpService, totp_at
 from kanban.auth.sessions.cookies import SESSION_COOKIE_NAME
 from kanban.auth.sessions.csrf import (
     CSRF_COOKIE_NAME,
@@ -229,12 +231,12 @@ async def test_case_1_positive_login(
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         csrf_token, csrf_cookie = await _get_pre_session_csrf(client)
+        client.cookies.set(CSRF_COOKIE_NAME, csrf_cookie)
 
         res = await client.post(
             "/api/v1/auth/local/login",
             json={"username": "admin", "password": "CorrectPassword123"},
             headers={CSRF_HEADER_NAME: csrf_token},
-            cookies={CSRF_COOKIE_NAME: csrf_cookie},
         )
         assert res.status_code == 200
         data = res.json()
@@ -253,20 +255,15 @@ async def test_case_1_positive_login(
 
         session_cookie = res.cookies[SESSION_COOKIE_NAME]
         assert session_cookie is not None
+        client.cookies.set(SESSION_COOKIE_NAME, session_cookie)
 
         # Verify mfa_pending state on session resolver
-        mfa_res = await client.get(
-            "/api/v1/mfa/status",
-            cookies={SESSION_COOKIE_NAME: session_cookie},
-        )
+        mfa_res = await client.get("/api/v1/mfa/status")
         assert mfa_res.status_code == 200
         assert mfa_res.json()["mfa_pending"] is True
 
         # Verify access to require_full_session is denied with MFA_REQUIRED
-        deny_res = await client.get(
-            "/api/v1/protected/admin-only",
-            cookies={SESSION_COOKIE_NAME: session_cookie},
-        )
+        deny_res = await client.get("/api/v1/protected/admin-only")
         assert deny_res.status_code in (401, 403)
         assert deny_res.json()["code"] == "MFA_REQUIRED"
 
@@ -305,12 +302,12 @@ async def test_case_1b_login_with_enrolled_passkey_prefers_webauthn(
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         csrf_token, csrf_cookie = await _get_pre_session_csrf(client)
+        client.cookies.set(CSRF_COOKIE_NAME, csrf_cookie)
 
         res = await client.post(
             "/api/v1/auth/local/login",
             json={"username": "passkey_user", "password": "CorrectPassword123"},
             headers={CSRF_HEADER_NAME: csrf_token},
-            cookies={CSRF_COOKIE_NAME: csrf_cookie},
         )
         assert res.status_code == 200
         data = res.json()
@@ -386,7 +383,7 @@ async def test_case_4_and_5_enumeration_body_and_work_equality(
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         csrf_token, csrf_cookie = await _get_pre_session_csrf(client)
         headers = {CSRF_HEADER_NAME: csrf_token}
-        cookies = {CSRF_COOKIE_NAME: csrf_cookie}
+        client.cookies.set(CSRF_COOKIE_NAME, csrf_cookie)
 
         test_scenarios = [
             ("unknown_user", "nonexistent_admin", "CorrectPassword123"),
@@ -406,7 +403,6 @@ async def test_case_4_and_5_enumeration_body_and_work_equality(
                 "/api/v1/auth/local/login",
                 json={"username": username, "password": password},
                 headers=headers,
-                cookies=cookies,
             )
             assert res.status_code == 401, f"Scenario {name} expected 401, got {res.status_code}"
             assert len(verify_calls) == 1, (
@@ -447,7 +443,6 @@ async def test_case_4_and_5_enumeration_body_and_work_equality(
             "/api/v1/auth/local/login",
             json={"username": "admin", "password": "CorrectPassword123"},
             headers=headers,
-            cookies=cookies,
         )
         assert res_disabled.status_code == 401
         assert len(verify_calls) == 1
@@ -863,3 +858,137 @@ async def test_case_10_login_rehash_and_resilience(
                 workspace_id=ws_id,
             )
         assert exc_info.value.status == 401
+
+
+@pytest.mark.asyncio
+async def test_mfa_enrollment_required_and_totp_overwrite_recovery_regeneration(  # noqa: PLR0915
+    pg_worker_db: AsyncEngine,
+    key_material: KeyMaterial,
+) -> None:
+    """Verify mfa_enrollment_required on login/session and recovery regeneration on overwrite."""
+    factory = RLSSessionFactory(pg_worker_db)
+    service = SessionService(key_material.session_hmac_key)
+    limiter = PgRateLimiter(pg_worker_db)
+
+    ws_id, p_id, _ = await _create_test_admin_and_card(
+        factory, key_material, username="onboard_admin"
+    )
+    app = _build_test_app(service, factory, key_material, limiter)
+    from kanban.security.envelope import StaticKekProvider  # noqa: PLC0415
+
+    app.state.kek_provider = StaticKekProvider(
+        {key_material.master_kek_kid: key_material.master_kek},
+        current=key_material.master_kek_kid,
+    )
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        # 1. Unauthenticated /api/v1/auth/session reports mfa_enrollment_required=False
+        pre_res = await client.get("/api/v1/auth/session")
+        assert pre_res.status_code == 200
+        assert pre_res.json()["mfa_enrollment_required"] is False
+        pre_tok = str(pre_res.json()["csrf_token"])
+        pre_cook = str(pre_res.cookies.get(CSRF_COOKIE_NAME, pre_tok) or pre_tok)
+
+        # 2. Admin with 0 MFA factors gets mfa_pending=True and mfa_enrollment_required=True
+        client.cookies.set(CSRF_COOKIE_NAME, pre_cook)
+        login_res = await client.post(
+            "/api/v1/auth/local/login",
+            json={"username": "onboard_admin", "password": "CorrectPassword123"},
+            headers={CSRF_HEADER_NAME: pre_tok},
+        )
+        assert login_res.status_code == 200
+        ldata = login_res.json()
+        assert ldata["status"] == "mfa_required"
+        assert ldata["methods"] == ["webauthn", "totp", "recovery"]
+        assert ldata["preferred_method"] == "totp"
+        assert ldata["mfa_pending"] is True
+        assert ldata["mfa_enrollment_required"] is True
+
+        sess_cookie = login_res.cookies[SESSION_COOKIE_NAME]
+        sess_csrf = ldata["csrf_token"]
+        client.cookies.set(SESSION_COOKIE_NAME, sess_cookie)
+        client.cookies.set(CSRF_COOKIE_NAME, sess_csrf)
+
+        sess_res = await client.get("/api/v1/auth/session")
+        assert sess_res.status_code == 200
+        sdata = sess_res.json()
+        assert sdata["mfa_pending"] is True
+        assert sdata["mfa_enrollment_required"] is True
+
+        # 3. Enroll & confirm initial TOTP with enrollment_id -> generates 10 recovery codes
+        en1 = await client.post(
+            "/api/v1/auth/mfa/totp/enroll",
+            headers={CSRF_HEADER_NAME: sess_csrf},
+        )
+        assert en1.status_code == 200
+        sec1 = base64.b32decode(en1.json()["secret"])
+        c1 = await client.post(
+            "/api/v1/auth/mfa/totp/confirm",
+            json={"code": totp_at(sec1, int(time.time())), "enrollment_id": ldata["session_id"]},
+            headers={CSRF_HEADER_NAME: sess_csrf},
+        )
+        assert c1.status_code == 200
+        old_codes = c1.json()["recovery_codes"]
+        assert len(old_codes) == 10
+
+        # 4. Subsequent login with enrolled TOTP reports mfa_enrollment_required=False
+        pre_tok2, pre_cook2 = await _get_pre_session_csrf(client)
+        client.cookies.set(CSRF_COOKIE_NAME, pre_cook2)
+        login2 = await client.post(
+            "/api/v1/auth/local/login",
+            json={"username": "onboard_admin", "password": "CorrectPassword123"},
+            headers={CSRF_HEADER_NAME: pre_tok2},
+        )
+        assert login2.status_code == 200
+        l2 = login2.json()
+        assert l2["mfa_pending"] is True
+        assert l2["mfa_enrollment_required"] is False
+        assert l2["methods"] == ["totp", "recovery"]
+
+        client.cookies.set(SESSION_COOKIE_NAME, login2.cookies[SESSION_COOKIE_NAME])
+        client.cookies.set(CSRF_COOKIE_NAME, l2["csrf_token"])
+        sess2 = await client.get("/api/v1/auth/session")
+        assert sess2.status_code == 200
+        assert sess2.json()["mfa_pending"] is True
+        assert sess2.json()["mfa_enrollment_required"] is False
+
+        # 5. Elevate to AAL2 and overwrite active TOTP without enrollment_id ->
+        #    POST /api/v1/auth/mfa/totp/confirm regenerates 10 recovery codes!
+        v_res = await client.post(
+            "/api/v1/auth/mfa/verify",
+            json={"method": "totp", "code": totp_at(sec1, int(time.time()) + 30)},
+            headers={CSRF_HEADER_NAME: l2["csrf_token"]},
+        )
+        assert v_res.status_code == 200
+        aal2_csrf = v_res.json()["csrf_token"]
+        client.cookies.set(SESSION_COOKIE_NAME, v_res.cookies[SESSION_COOKIE_NAME])
+        client.cookies.set(CSRF_COOKIE_NAME, aal2_csrf)
+
+        en2 = await client.post(
+            "/api/v1/auth/mfa/totp/enroll",
+            headers={CSRF_HEADER_NAME: aal2_csrf},
+        )
+        assert en2.status_code == 200
+        sec2 = base64.b32decode(en2.json()["secret"])
+        c2 = await client.post(
+            "/api/v1/auth/mfa/totp/confirm",
+            json={"code": totp_at(sec2, int(time.time()))},
+            headers={CSRF_HEADER_NAME: aal2_csrf},
+        )
+        assert c2.status_code == 200
+        c2_data = c2.json()
+        assert c2_data["confirmed"] is True
+        assert c2_data["ok"] is True
+        new_codes = c2_data["recovery_codes"]
+        assert len(new_codes) == 10
+        assert set(new_codes) != set(old_codes)
+
+        # Verify old code is invalidated while new code verifies
+        rec_svc = RecoveryCodeService(key_material.auth_pepper)
+        ctx = RLSContext(principal_id=p_id, workspace_id=ws_id, aal_level=2)
+        async with factory.session(ctx) as db_sess:
+            assert await rec_svc.consume_code(db_sess, p_id, old_codes[0]) == -1
+            assert await rec_svc.consume_code(db_sess, p_id, new_codes[0]) == 9
+
+    assert TotpService is not None

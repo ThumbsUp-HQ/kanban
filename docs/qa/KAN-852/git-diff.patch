@@ -1,0 +1,2522 @@
+diff --git a/Dockerfile b/Dockerfile
+index fc46dab4..80352ff0 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -156,4 +156,6 @@ RUN usermod -aG kanban postgres && \
+     install -d -o postgres -g kanban -m 2775 /run/postgresql
+ EXPOSE 8080
+ VOLUME /var/lib/kanban/data
++HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
++    CMD ["/opt/kanban/.venv/bin/python", "-c", "import urllib.request, sys; r = urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3); sys.exit(0 if r.status == 200 else 1)"]
+ ENTRYPOINT ["/usr/bin/tini", "--", "/opt/kanban/.venv/bin/python", "/opt/kanban/deploy/standalone/entrypoint.py"]
+diff --git a/kanban/api/v1/admin/mcp_keys.py b/kanban/api/v1/admin/mcp_keys.py
+index 0a732930..983a0963 100644
+--- a/kanban/api/v1/admin/mcp_keys.py
++++ b/kanban/api/v1/admin/mcp_keys.py
+@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
+ from database.models.mcp_api_key import McpApiKey
+ from database.models.projects import Project
+ from kanban.api.deps import PrincipalContext, get_rls_session
+-from kanban.api.problems import not_found
++from kanban.api.problems import ProblemException, not_found
+ from kanban.auth.mfa.policy import require_admin_aal2
+ from kanban.security.mcp_keys import (
+     mint_mcp_api_key,
+@@ -129,6 +129,47 @@ class McpApiKeyResponse(BaseModel):
+     allowed_cidrs: list[str] | None = None
+ 
+ 
++def _require_interactive_browser_session(caller: PrincipalContext) -> None:
++    """Reject MCP credentials, boundary-confined tokens, and non-session callers."""
++    if (
++        caller.is_mcp_credential
++        or caller.session_id is None
++        or caller.credential_boundary is not None
++    ):
++        raise ProblemException(
++            code="FORBIDDEN",
++            status=403,
++            title="Interactive Session Required",
++            detail="Minting MCP API keys requires an interactive browser session with fresh AAL2.",
++        )
++
++
++async def _resolve_admin_allowed_project_ids(
++    session: AsyncSession,
++    target_workspace_id: uuid.UUID | None,
++    initial_ids: list[uuid.UUID] | None,
++    project_refs: list[str] | None,
++) -> list[uuid.UUID]:
++    """Resolve project key/UUID references into deduplicated project UUIDs."""
++    allowed_project_ids = list(initial_ids or [])
++    for p_ref in project_refs or ():
++        p_ref_str = str(p_ref).strip()
++        resolved_p = (
++            await session.execute(
++                text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
++                {"ws_id": target_workspace_id, "ident": p_ref_str},
++            )
++        ).scalar_one_or_none()
++        if resolved_p and resolved_p not in allowed_project_ids:
++            allowed_project_ids.append(resolved_p)
++        elif not resolved_p:
++            with contextlib.suppress(ValueError):
++                p_uuid = uuid.UUID(p_ref_str)
++                if p_uuid not in allowed_project_ids:
++                    allowed_project_ids.append(p_uuid)
++    return allowed_project_ids
++
++
+ @router.post(
+     "/admin/mcp-keys",
+     status_code=status.HTTP_201_CREATED,
+@@ -142,29 +183,18 @@ async def mint_key(
+     response: Response,
+ ) -> McpApiKeyMintResponse:
+     """Mint a surface-bound MCP API key and return plaintext token once."""
++    _require_interactive_browser_session(caller)
++
+     resolved_scope_tier = "global" if body.scope_tier in ("global", "server") else body.scope_tier
+     target_principal_id = body.principal_id or caller.principal_id
+     target_workspace_id = None if resolved_scope_tier == "global" else caller.workspace_id
+ 
+-    allowed_project_ids = list(body.allowed_project_ids or [])
+-    if body.allowed_projects:
+-        for p_ref in body.allowed_projects:
+-            p_ref_str = str(p_ref).strip()
+-            resolved_p = (
+-                await session.execute(
+-                    text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
+-                    {"ws_id": target_workspace_id, "ident": p_ref_str},
+-                )
+-            ).scalar_one_or_none()
+-            if resolved_p and resolved_p not in allowed_project_ids:
+-                allowed_project_ids.append(resolved_p)
+-            elif not resolved_p:
+-                try:
+-                    p_uuid = uuid.UUID(p_ref_str)
+-                    if p_uuid not in allowed_project_ids:
+-                        allowed_project_ids.append(p_uuid)
+-                except ValueError:
+-                    pass
++    allowed_project_ids = await _resolve_admin_allowed_project_ids(
++        session,
++        target_workspace_id,
++        body.allowed_project_ids,
++        body.allowed_projects,
++    )
+ 
+     target_project_id = body.project_id
+     if target_project_id is None and resolved_scope_tier == "project" and allowed_project_ids:
+diff --git a/kanban/api/v1/auth_local.py b/kanban/api/v1/auth_local.py
+index 9742fdb1..a4a8d77c 100644
+--- a/kanban/api/v1/auth_local.py
++++ b/kanban/api/v1/auth_local.py
+@@ -94,6 +94,7 @@ async def local_login(request: Request, body: LocalLoginRequest) -> JSONResponse
+ 
+     methods: list[str] = ["webauthn", "totp", "recovery"]
+     preferred_method: str = "webauthn"
++    enrolled_methods: list[str] = []
+ 
+     async with session_factory.session(anon_ctx) as async_session:
+         issued = await login_service.login(
+@@ -115,17 +116,18 @@ async def local_login(request: Request, body: LocalLoginRequest) -> JSONResponse
+                 has_webauthn = int(status_row.get("webauthn_credential_count", 0)) > 0
+                 has_totp = bool(status_row.get("has_active_totp"))
+                 unused_codes = int(status_row.get("unused_recovery_codes", 0))
+-                enrolled: list[str] = []
+                 if has_webauthn:
+-                    enrolled.append("webauthn")
++                    enrolled_methods.append("webauthn")
+                 if has_totp:
+-                    enrolled.append("totp")
++                    enrolled_methods.append("totp")
+                 if unused_codes > 0:
+-                    enrolled.append("recovery")
+-                if enrolled:
+-                    methods = enrolled
++                    enrolled_methods.append("recovery")
++                if enrolled_methods:
++                    methods = enrolled_methods
+                 preferred_method = "webauthn" if has_webauthn else "totp"
+ 
++    mfa_enrollment_required = bool(issued.mfa_pending and not enrolled_methods)
++
+     response = JSONResponse(
+         content={
+             "authenticated": True,
+@@ -136,6 +138,7 @@ async def local_login(request: Request, body: LocalLoginRequest) -> JSONResponse
+             "session_id": str(issued.session_id),
+             "aal_level": issued.aal_level,
+             "mfa_pending": issued.mfa_pending,
++            "mfa_enrollment_required": mfa_enrollment_required,
+             "csrf_token": issued.csrf_token,
+         }
+     )
+diff --git a/kanban/api/v1/auth_mcp_keys.py b/kanban/api/v1/auth_mcp_keys.py
+index c4988380..3dc065bb 100644
+--- a/kanban/api/v1/auth_mcp_keys.py
++++ b/kanban/api/v1/auth_mcp_keys.py
+@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
+ from database.models.mcp_api_key import McpApiKey
+ from database.models.projects import Project
+ from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+-from kanban.api.problems import not_found
++from kanban.api.problems import ProblemException, not_found
+ from kanban.security.mcp_keys import (
+     mint_mcp_api_key,
+     revoke_mcp_api_key,
+@@ -112,6 +112,47 @@ class PersonalMcpKeyListResponse(BaseModel):
+     keys: list[PersonalMcpKeyItem]
+ 
+ 
++def _require_interactive_browser_session(caller: PrincipalContext) -> None:
++    """Reject MCP credentials, boundary-confined tokens, and non-session callers."""
++    if (
++        caller.is_mcp_credential
++        or caller.session_id is None
++        or caller.credential_boundary is not None
++    ):
++        raise ProblemException(
++            code="FORBIDDEN",
++            status=403,
++            title="Interactive Session Required",
++            detail="Minting MCP API keys requires an interactive browser session.",
++        )
++
++
++async def _resolve_allowed_project_ids(
++    session: AsyncSession,
++    target_workspace_id: uuid.UUID | None,
++    initial_ids: list[uuid.UUID] | None,
++    project_refs: list[str] | None,
++) -> list[uuid.UUID]:
++    """Resolve project key/UUID references into deduplicated project UUIDs."""
++    allowed_project_ids = list(initial_ids or [])
++    for p_ref in project_refs or ():
++        p_ref_str = str(p_ref).strip()
++        resolved_p = (
++            await session.execute(
++                text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
++                {"ws_id": target_workspace_id, "ident": p_ref_str},
++            )
++        ).scalar_one_or_none()
++        if resolved_p and resolved_p not in allowed_project_ids:
++            allowed_project_ids.append(resolved_p)
++        elif not resolved_p:
++            with contextlib.suppress(ValueError):
++                p_uuid = uuid.UUID(p_ref_str)
++                if p_uuid not in allowed_project_ids:
++                    allowed_project_ids.append(p_uuid)
++    return allowed_project_ids
++
++
+ @router.post(
+     "",
+     status_code=status.HTTP_201_CREATED,
+@@ -125,31 +166,20 @@ async def mint_personal_key(
+     response: Response,
+ ) -> PersonalMcpKeyMintResponse:
+     """Mint a self-service personal MCP API key locked to the caller's principal."""
++    _require_interactive_browser_session(caller)
++
+     target_workspace_id = (
+         None
+         if body.scope_tier in ("global", "server")
+         else (body.workspace_id or caller.workspace_id)
+     )
+ 
+-    allowed_project_ids = list(body.allowed_project_ids or [])
+-    if body.allowed_projects:
+-        for p_ref in body.allowed_projects:
+-            p_ref_str = str(p_ref).strip()
+-            resolved_p = (
+-                await session.execute(
+-                    text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
+-                    {"ws_id": target_workspace_id, "ident": p_ref_str},
+-                )
+-            ).scalar_one_or_none()
+-            if resolved_p and resolved_p not in allowed_project_ids:
+-                allowed_project_ids.append(resolved_p)
+-            elif not resolved_p:
+-                try:
+-                    p_uuid = uuid.UUID(p_ref_str)
+-                    if p_uuid not in allowed_project_ids:
+-                        allowed_project_ids.append(p_uuid)
+-                except ValueError:
+-                    pass
++    allowed_project_ids = await _resolve_allowed_project_ids(
++        session,
++        target_workspace_id,
++        body.allowed_project_ids,
++        body.allowed_projects,
++    )
+ 
+     target_project_id = body.project_id
+     if target_project_id is None and body.scope_tier == "project" and allowed_project_ids:
+diff --git a/kanban/api/v1/auth_mfa.py b/kanban/api/v1/auth_mfa.py
+index 96a79a7c..7ea9156b 100644
+--- a/kanban/api/v1/auth_mfa.py
++++ b/kanban/api/v1/auth_mfa.py
+@@ -379,6 +379,56 @@ async def enroll_totp(
+ enroll_totp.allow_mfa_pending = True  # type: ignore[attr-defined]
+ 
+ 
++async def _regenerate_recovery_codes(
++    request: Request,
++    session: AsyncSession,
++    principal_id: uuid.UUID,
++) -> list[str]:
++    """Generate and persist 10 fresh recovery codes for principal_id."""
++    pepper = _get_auth_pepper(request)
++    recovery_service = RecoveryCodeService(pepper)
++    return await recovery_service.regenerate_codes(session, principal_id)
++
++
++def _build_confirm_totp_response(
++    request: Request,
++    principal: PrincipalContext,
++    body: TotpConfirmRequest,
++    elevated: IssuedSession | None,
++    recovery_codes: list[str] | None,
++) -> JSONResponse:
++    """Build JSON response for POST /totp/confirm across enrollment and rotation flows."""
++    if body.enrollment_id is not None:
++        resp_body = {
++            "confirmed": True,
++            "status": "enrolled",
++            "verified": True,
++            "aal_level": AAL2_ELEVATED_LEVEL,
++            "session_id": str(elevated.session_id) if elevated else str(principal.session_id),
++            "csrf_token": elevated.csrf_token if elevated else "",
++            "recovery_codes": recovery_codes or [],
++        }
++        response = JSONResponse(content=resp_body)
++        if elevated is not None:
++            attach_session_and_csrf_cookies(
++                response,
++                request,
++                elevated,
++                elevated.csrf_token,
++                persistent=elevated.is_persistent,
++            )
++            if elevated.aal2_expires_at is not None:
++                response.headers["X-KB-AAL2-Expires-At"] = elevated.aal2_expires_at.isoformat()
++        return response
++
++    if recovery_codes is not None:
++        return JSONResponse(
++            content={"confirmed": True, "ok": True, "recovery_codes": recovery_codes}
++        )
++
++    return JSONResponse(content={"confirmed": True, "ok": True})
++
++
+ @router.post("/totp/confirm")
+ async def confirm_totp(
+     request: Request,
+@@ -410,24 +460,24 @@ async def confirm_totp(
+         await _assert_fresh_aal2_for_totp_overwrite(session, service, principal)
+         if body.enrollment_id is not None:
+             await _validate_enrollment_id_binding(session, principal, body.enrollment_id)
++        had_active_totp = await service.has_active_factor(session, principal.principal_id)
+         confirmed = await service.confirm(session, principal.principal_id, body.code)
+         if confirmed:
+             await record_totp_confirm_metric(session, principal=principal)
+-        if confirmed and body.enrollment_id is not None:
+-            session_service: SessionService | None = getattr(
+-                request.app.state, "session_service", None
+-            )
+-            if session_service is not None and principal.session_id is not None:
+-                elevated = await session_service.elevate_aal(
+-                    session,
+-                    old_session_id=principal.session_id,
+-                    new_aal=AAL2_ELEVATED_LEVEL,
++            if body.enrollment_id is not None:
++                session_service: SessionService | None = getattr(
++                    request.app.state, "session_service", None
++                )
++                if session_service is not None and principal.session_id is not None:
++                    elevated = await session_service.elevate_aal(
++                        session,
++                        old_session_id=principal.session_id,
++                        new_aal=AAL2_ELEVATED_LEVEL,
++                    )
++            if body.enrollment_id is not None or had_active_totp:
++                recovery_codes = await _regenerate_recovery_codes(
++                    request, session, principal.principal_id
+                 )
+-            pepper = _get_auth_pepper(request)
+-            recovery_service = RecoveryCodeService(pepper)
+-            recovery_codes = await recovery_service.regenerate_codes(
+-                session, principal.principal_id
+-            )
+ 
+     if not confirmed:
+         raise ProblemException(
+@@ -437,30 +487,7 @@ async def confirm_totp(
+             detail="The provided TOTP code is invalid, expired, or already used.",
+         )
+ 
+-    if body.enrollment_id is not None:
+-        resp_body = {
+-            "confirmed": True,
+-            "status": "enrolled",
+-            "verified": True,
+-            "aal_level": AAL2_ELEVATED_LEVEL,
+-            "session_id": str(elevated.session_id) if elevated else str(principal.session_id),
+-            "csrf_token": elevated.csrf_token if elevated else "",
+-            "recovery_codes": recovery_codes or [],
+-        }
+-        response = JSONResponse(content=resp_body)
+-        if elevated is not None:
+-            attach_session_and_csrf_cookies(
+-                response,
+-                request,
+-                elevated,
+-                elevated.csrf_token,
+-                persistent=elevated.is_persistent,
+-            )
+-            if elevated.aal2_expires_at is not None:
+-                response.headers["X-KB-AAL2-Expires-At"] = elevated.aal2_expires_at.isoformat()
+-        return response
+-
+-    return JSONResponse(content={"confirmed": True, "ok": True})
++    return _build_confirm_totp_response(request, principal, body, elevated, recovery_codes)
+ 
+ 
+ confirm_totp.allow_mfa_pending = True  # type: ignore[attr-defined]
+diff --git a/kanban/api/v1/auth_session.py b/kanban/api/v1/auth_session.py
+index ae73b566..8f73abfa 100644
+--- a/kanban/api/v1/auth_session.py
++++ b/kanban/api/v1/auth_session.py
+@@ -92,6 +92,38 @@ async def _fetch_session_expiry(
+     return None, None, False
+ 
+ 
++async def _fetch_enrolled_mfa_methods(
++    request: Request,
++    principal_ctx: PrincipalContext,
++) -> list[str]:
++    """Query enrolled MFA method names for a pending-MFA principal."""
++    session_factory = getattr(request.app.state, "session_factory", None)
++    if session_factory is None:
++        return []
++    anon_ctx = RLSContext(
++        principal_id=uuid.UUID(int=0),
++        workspace_id=uuid.UUID(int=0),
++        token_scopes=("session",),
++        aal_level=1,
++    )
++    async with session_factory.session(anon_ctx) as async_session:
++        res = await async_session.execute(
++            text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
++            {"p_id": principal_ctx.principal_id},
++        )
++        row = res.mappings().first()
++    if not row:
++        return []
++    enrolled_methods: list[str] = []
++    if int(row.get("webauthn_credential_count", 0)) > 0:
++        enrolled_methods.append("webauthn")
++    if bool(row.get("has_active_totp", False)):
++        enrolled_methods.append("totp")
++    if int(row.get("unused_recovery_codes", 0)) > 0:
++        enrolled_methods.append("recovery")
++    return enrolled_methods
++
++
+ def _append_session_and_csrf_cookies(
+     response: JSONResponse,
+     request: Request,
+@@ -121,8 +153,39 @@ def _append_session_and_csrf_cookies(
+             )
+ 
+ 
++def _compute_aal2_status(principal_ctx: PrincipalContext) -> tuple[bool, str | None]:
++    """Compute whether AAL2 step-up window is currently active and its ISO expiry."""
++    if principal_ctx.aal_level != 2:  # noqa: PLR2004
++        return False, None
++    exp = principal_ctx.aal2_expires_at
++    if exp is not None:
++        now = datetime.now(UTC)
++        exp_tz = exp if exp.tzinfo else exp.replace(tzinfo=UTC)
++        if now < exp_tz:
++            return True, exp_tz.isoformat()
++        return False, None
++    if principal_ctx.aal2_verified_at is not None:
++        now = datetime.now(UTC)
++        v_at = (
++            principal_ctx.aal2_verified_at
++            if principal_ctx.aal2_verified_at.tzinfo
++            else principal_ctx.aal2_verified_at.replace(tzinfo=UTC)
++        )
++        act_at = principal_ctx.aal2_last_active_at
++        if act_at and act_at.tzinfo:
++            l_at = act_at
++        elif act_at:
++            l_at = act_at.replace(tzinfo=UTC)
++        else:
++            l_at = v_at
++        cand = min(l_at + timedelta(seconds=900), v_at + timedelta(seconds=14400))
++        if now < cand:
++            return True, cand.isoformat()
++    return False, None
++
++
+ @router.get("/session")
+-async def get_session_info(request: Request) -> JSONResponse:  # noqa: C901, PLR0912
++async def get_session_info(request: Request) -> JSONResponse:
+     """Return active session status and CSRF token, issuing pre-session CSRF if unauthenticated."""
+     key_material: KeyMaterial | None = getattr(request.app.state, "key_material", None)
+     session_hmac_key = b"\x00" * 32 if key_material is None else key_material.session_hmac_key
+@@ -156,34 +219,12 @@ async def get_session_info(request: Request) -> JSONResponse:  # noqa: C901, PLR
+         idle_expires_at, absolute_expires_at, remember_me = await _fetch_session_expiry(
+             request, principal_ctx
+         )
+-        aal2_active = False
+-        aal2_expires_at_iso: str | None = None
+-        if principal_ctx.aal_level == 2:  # noqa: PLR2004
+-            exp = principal_ctx.aal2_expires_at
+-            if exp is not None:
+-                now = datetime.now(UTC)
+-                exp_tz = exp if exp.tzinfo else exp.replace(tzinfo=UTC)
+-                if now < exp_tz:
+-                    aal2_active = True
+-                    aal2_expires_at_iso = exp_tz.isoformat()
+-            elif principal_ctx.aal2_verified_at is not None:
+-                now = datetime.now(UTC)
+-                v_at = (
+-                    principal_ctx.aal2_verified_at
+-                    if principal_ctx.aal2_verified_at.tzinfo
+-                    else principal_ctx.aal2_verified_at.replace(tzinfo=UTC)
+-                )
+-                act_at = principal_ctx.aal2_last_active_at
+-                if act_at and act_at.tzinfo:
+-                    l_at = act_at
+-                elif act_at:
+-                    l_at = act_at.replace(tzinfo=UTC)
+-                else:
+-                    l_at = v_at
+-                cand = min(l_at + timedelta(seconds=900), v_at + timedelta(seconds=14400))
+-                if now < cand:
+-                    aal2_active = True
+-                    aal2_expires_at_iso = cand.isoformat()
++        aal2_active, aal2_expires_at_iso = _compute_aal2_status(principal_ctx)
++        mfa_pending = bool(getattr(principal_ctx, "mfa_pending", False))
++        mfa_enrollment_required = False
++        if mfa_pending:
++            enrolled_methods = await _fetch_enrolled_mfa_methods(request, principal_ctx)
++            mfa_enrollment_required = not enrolled_methods
+ 
+         data: dict[str, Any] = {
+             "authenticated": True,
+@@ -191,7 +232,8 @@ async def get_session_info(request: Request) -> JSONResponse:  # noqa: C901, PLR
+             "workspace_id": str(principal_ctx.workspace_id),
+             "session_id": str(principal_ctx.session_id),
+             "aal_level": principal_ctx.aal_level,
+-            "mfa_pending": getattr(principal_ctx, "mfa_pending", False),
++            "mfa_pending": mfa_pending,
++            "mfa_enrollment_required": mfa_enrollment_required,
+             "csrf_token": csrf_token,
+             "idle_expires_at": idle_expires_at.isoformat() if idle_expires_at else None,
+             "absolute_expires_at": (
+@@ -209,6 +251,7 @@ async def get_session_info(request: Request) -> JSONResponse:  # noqa: C901, PLR
+             "session_id": None,
+             "aal_level": 0,
+             "mfa_pending": False,
++            "mfa_enrollment_required": False,
+             "csrf_token": csrf_token,
+             "idle_expires_at": None,
+             "absolute_expires_at": None,
+diff --git a/kanban/api/v1/user_settings.py b/kanban/api/v1/user_settings.py
+index 333dd397..41f9a54e 100644
+--- a/kanban/api/v1/user_settings.py
++++ b/kanban/api/v1/user_settings.py
+@@ -18,12 +18,13 @@ from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
+ 
+ from fastapi import APIRouter, Depends, Response
+ from pydantic import BaseModel, ConfigDict, Field, field_validator
+-from sqlalchemy import text
++from sqlalchemy import select, text
+ from sqlalchemy.exc import SQLAlchemyError
+ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002  # Required at runtime by FastAPI
+ from starlette.requests import Request  # noqa: TC002  # Required at runtime by FastAPI
+ from starlette.responses import JSONResponse
+ 
++from database.models.mcp_api_key import McpApiKey
+ from database.session import RLSContext
+ from kanban.achievements.evaluator import evaluate_profile_completion
+ from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
+@@ -41,6 +42,7 @@ from kanban.security.granular_permissions import (
+     GranularPermission,
+     evaluate_granular_permissions,
+ )
++from kanban.security.mcp_keys import revoke_mcp_api_key
+ from kanban.services.activity import ActivityEventType, record_activity
+ from kanban.storage_contracts import resolve_attachments_dir
+ 
+@@ -835,6 +837,32 @@ async def get_user_avatar(
+         )
+ 
+ 
++async def _revoke_bootstrap_keys_for_principal(
++    db_session: AsyncSession,
++    principal_id: uuid.UUID,
++) -> None:
++    """Revoke all active 'first-boot-agent-bootstrap' MCP API keys for principal_id."""
++    bootstrap_key_ids = (
++        (
++            await db_session.execute(
++                select(McpApiKey.id).where(
++                    McpApiKey.principal_id == principal_id,
++                    McpApiKey.label == "first-boot-agent-bootstrap",
++                    McpApiKey.revoked_at.is_(None),
++                )
++            )
++        )
++        .scalars()
++        .all()
++    )
++    for bootstrap_key_id in bootstrap_key_ids:
++        await revoke_mcp_api_key(
++            db_session,
++            key_id=bootstrap_key_id,
++            caller_principal_id=principal_id,
++        )
++
++
+ @router.post("/auth/me/password")
+ async def change_password(
+     body: ChangePasswordRequest,
+@@ -957,6 +985,7 @@ async def change_password(
+                 "s_id": principal.session_id,
+             },
+         )
++        await _revoke_bootstrap_keys_for_principal(db_session, principal.principal_id)
+ 
+         try:
+             await record_activity(
+diff --git a/kanban/app.py b/kanban/app.py
+index 7013ac58..da9c9c7d 100644
+--- a/kanban/app.py
++++ b/kanban/app.py
+@@ -725,7 +725,7 @@ def create_app(  # noqa: PLR0915
+     # Mount live MCP surfaces and RFC 9728 metadata endpoints
+     _mount_mcp_surfaces(app, mcp_settings)
+ 
+-    # Mount /llms.txt, /llms-full.txt, and /llms-skills routes (KB-LLMS-SKILLS-01)
++    # Mount /llms.txt, /llms-setup.txt, /llms-setup/*, /llms-full.txt, and /llms-skills routes
+     from kanban.ops.llms_txt import mount_llms_routes  # noqa: PLC0415
+ 
+     mount_llms_routes(app)
+diff --git a/kanban/cli/auth.py b/kanban/cli/auth.py
+index 553ec8da..22958987 100644
+--- a/kanban/cli/auth.py
++++ b/kanban/cli/auth.py
+@@ -1,27 +1,111 @@
+ # Copyright 2026 Kanban Platform Contributors
+ # Apache-2.0 License. See LICENSE for details.
+-"""CLI commands for auth operations, including emergency break-glass unlock (KB-P2-09, S4.3)."""
++"""CLI commands for auth operations, first-boot bootstrap, and break-glass unlock."""
+ 
+ from __future__ import annotations
+ 
++import argparse
+ import asyncio
+ import concurrent.futures
++import contextlib
++import errno
++import json
+ import os
+ import re
++import secrets
++import stat
+ import sys
+ import uuid
+-from typing import TYPE_CHECKING
++from datetime import UTC, datetime, timedelta
++from pathlib import Path
++from typing import TYPE_CHECKING, Any, Final
+ 
+-from sqlalchemy import text
++from sqlalchemy import select, text
+ from sqlalchemy.ext.asyncio import create_async_engine
+ 
+-from database.dsn import resolve_cli_database_dsn
++from database.dsn import build_asyncpg_socket_dsn, resolve_cli_database_dsn, resolve_socket_dir
++from database.models.mcp_api_key import McpApiKey
++from database.session import RLSContext, RLSRoleViolationError, RLSSessionFactory, bind_rls_context
++from deploy.standalone.keyring import KeyringError, load_or_create_keyring
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.api.v1.schemas.custom_fields import CustomFieldCreateRequest
++from kanban.auth.setup import (
++    SETUP_TOKEN_REGEX,
++    SetupBootstrapService,
++    _resolve_setup_token_path,
++    _write_secret_atomic,
++)
++from kanban.cli.ops import FORBIDDEN_ARGV_MSG
++from kanban.custom_fields.service import CustomFieldDefinitionService
++from kanban.security.keys import KeyMaterial, KeyMaterialError, load_key_material
++from kanban.security.mcp_keys import mint_mcp_api_key, revoke_mcp_api_key
++from kanban.storage_contracts import resolve_keyring_path, resolve_run_dir
+ 
+ if TYPE_CHECKING:
+-    import argparse
++    from collections.abc import Coroutine, Sequence
+ 
+ _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1F\x7F]")
+ _MAX_REASON_LENGTH = 256
++_USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,62}$")
++_WORKSPACE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
++_PROJECT_KEY_RE = re.compile(r"^[A-Z][A-Z0-9]{1,9}$")
++_MIN_TTL_MINUTES: Final[int] = 5
++_MAX_TTL_MINUTES: Final[int] = 60
++_MAX_SETUP_TOKEN_BYTES: Final[int] = 4096
++_BOOTSTRAP_KEY_LABEL: Final[str] = "first-boot-agent-bootstrap"
++_BOOTSTRAP_KEY_SCOPES: Final[list[str]] = ["admin:read", "admin:write"]
++_BOOTSTRAP_KEY_CAPABILITY_MASK: Final[int] = 127  # All capabilities excluding DELETE (128)
++_BOOTSTRAP_CONTEXT_FILENAME: Final[str] = "bootstrap_context.json"
++
++
++class _RejectSecretArgAction(argparse.Action):
++    """Argparse action that rejects forbidden secret flags on argv (CWE-214)."""
++
++    def __call__(
++        self,
++        parser: argparse.ArgumentParser,
++        namespace: argparse.Namespace,
++        values: str | Sequence[Any] | None,
++        option_string: str | None = None,
++    ) -> None:
++        del namespace, values, option_string
++        sys.stderr.write(FORBIDDEN_ARGV_MSG + "\n")
++        parser.exit(2)
++
++
++def _add_forbidden_secret_flags(parser: argparse.ArgumentParser) -> None:
++    """Register suppressed secret flags to emit SECRET_IN_ARGV_FORBIDDEN with exit 2."""
++    for flag in (
++        "--password",
++        "--temp-password",
++        "--token",
++        "--setup-token",
++        "--secret",
++        "--api-key",
++        "--key",
++        "--passphrase",
++    ):
++        parser.add_argument(
++            flag,
++            nargs="?",
++            action=_RejectSecretArgAction,
++            help=argparse.SUPPRESS,
++        )
++
++
++def _run_async(coro: Coroutine[Any, Any, int]) -> int:
++    """Execute an async coroutine cleanly whether or not an event loop is already running."""
++    try:
++        loop = asyncio.get_running_loop()
++    except RuntimeError:
++        loop = None
++
++    if loop and loop.is_running():
++        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
++            return pool.submit(lambda: asyncio.run(coro)).result()
++
++    return asyncio.run(coro)
+ 
+ 
+ def _get_admin_dsn() -> str:
+@@ -35,14 +119,164 @@ def _get_admin_dsn() -> str:
+     )
+ 
+ 
++def _resolve_app_dsn_and_key_material() -> tuple[str, KeyMaterial]:
++    """Resolve kanban_app DSN and KeyMaterial from env or standalone keyring.json."""
++    explicit_dsn = (
++        os.environ.get("KANBAN_DATABASE_URL", "").strip()
++        or os.environ.get("DATABASE_URL", "").strip()
++    )
++    if explicit_dsn:
++        km = load_key_material()
++        return explicit_dsn, km
++
++    keyring_path = resolve_keyring_path()
++    if keyring_path.is_symlink() or not keyring_path.is_file():
++        msg = f"Standalone keyring file is missing or unsafe: {keyring_path}"
++        raise KeyringError(msg)
++
++    kr = load_or_create_keyring(keyring_path)
++    km = KeyMaterial(
++        master_kek=kr.master_kek,
++        auth_pepper=kr.auth_pepper,
++        session_hmac_key=kr.session_hmac_key,
++    )
++    dsn = build_asyncpg_socket_dsn(
++        os.environ.get("PGDATABASE", "").strip() or "kanban",
++        username="kanban_app",
++        socket_dir=resolve_socket_dir(),
++        password=kr.kanban_app_password_str,
++    )
++    return dsn, km
++
++
++def _read_setup_token_file(token_path: Path) -> str:
++    """Read and validate the first-boot setup token file safely without following symlinks."""
++    if token_path.is_symlink():
++        msg = f"Setup token path must not be a symlink: {token_path}"
++        raise ValueError(msg)
++
++    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
++    try:
++        fd = os.open(str(token_path), flags)
++    except OSError as exc:
++        if exc.errno == errno.ELOOP:
++            msg = f"Setup token path must not be a symlink: {token_path}"
++            raise ValueError(msg) from exc
++        msg = f"Setup token file is missing or unreadable ({token_path}): {exc}"
++        raise FileNotFoundError(msg) from exc
++
++    try:
++        st = os.fstat(fd)
++        if not stat.S_ISREG(st.st_mode):
++            msg = f"Setup token path is not a regular file: {token_path}"
++            raise ValueError(msg)
++        if st.st_size == 0 or st.st_size > _MAX_SETUP_TOKEN_BYTES:
++            msg = f"Setup token file has invalid size ({st.st_size} bytes)"
++            raise ValueError(msg)
++        raw_bytes = os.read(fd, _MAX_SETUP_TOKEN_BYTES)
++    finally:
++        os.close(fd)
++
++    token = raw_bytes.decode("utf-8").strip()
++    if not SETUP_TOKEN_REGEX.match(token):
++        msg = "Setup token file content does not match expected token format"
++        raise ValueError(msg)
++    return token
++
++
++def _security_preset_field_requests() -> list[CustomFieldCreateRequest]:
++    """Return the 3 editable vulnerability-triage field specs for --preset security."""
++    return [
++        CustomFieldCreateRequest(
++            slug="cve-id",
++            name="CVE / Advisory ID",
++            field_kind="editable",
++            output_format="text",
++            output_format_metadata={
++                "format": "text",
++                "max_length": 64,
++                "monospace": True,
++                "placeholder": "CVE-YYYY-NNNNN or CWE-NNN",
++            },
++            show_in_create_modal=True,
++            sort_order=10,
++        ),
++        CustomFieldCreateRequest(
++            slug="impact",
++            name="Impact",
++            field_kind="editable",
++            output_format="select",
++            output_format_metadata={
++                "format": "select",
++                "options": [
++                    {"value": "Critical", "color_token": "danger"},
++                    {"value": "High", "color_token": "warning"},
++                    {"value": "Medium", "color_token": "accent"},
++                    {"value": "Low", "color_token": "info"},
++                    {"value": "Informational", "color_token": "neutral"},
++                ],
++            },
++            show_in_create_modal=True,
++            sort_order=20,
++        ),
++        CustomFieldCreateRequest(
++            slug="likelihood",
++            name="Likelihood",
++            field_kind="editable",
++            output_format="select",
++            output_format_metadata={
++                "format": "select",
++                "options": [
++                    {"value": "High", "color_token": "danger"},
++                    {"value": "Medium", "color_token": "warning"},
++                    {"value": "Low", "color_token": "info"},
++                ],
++            },
++            show_in_create_modal=True,
++            sort_order=30,
++        ),
++    ]
++
++
++def _bootstrap_context_path() -> Path:
++    """Return non-secret bootstrap context metadata file path under STOR-07 run dir."""
++    return resolve_run_dir() / _BOOTSTRAP_CONTEXT_FILENAME
++
++
++def _write_bootstrap_context(principal_id: uuid.UUID, workspace_id: uuid.UUID) -> None:
++    """Persist non-secret bootstrap principal/workspace IDs for revoke-bootstrap."""
++    payload = json.dumps(
++        {"principal_id": str(principal_id), "workspace_id": str(workspace_id)},
++        sort_keys=True,
++    )
++    with contextlib.suppress(OSError):
++        _write_secret_atomic(_bootstrap_context_path(), payload + "\n")
++
++
++def _read_bootstrap_context() -> tuple[uuid.UUID, uuid.UUID] | None:
++    """Read non-secret bootstrap principal/workspace IDs if recorded."""
++    ctx_path = _bootstrap_context_path()
++    try:
++        if ctx_path.is_symlink() or not ctx_path.is_file():
++            return None
++        data = json.loads(ctx_path.read_text(encoding="utf-8"))
++        if not isinstance(data, dict):
++            return None
++        p_id = uuid.UUID(str(data["principal_id"]))
++        w_id = uuid.UUID(str(data["workspace_id"]))
++    except (OSError, ValueError, KeyError, TypeError):
++        return None
++    return p_id, w_id
++
++
+ def register_auth_subparsers(
+     subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+ ) -> None:
+-    """Register 'auth' subcommand and break-glass emergency-unlock utility."""
++    """Register 'auth' subcommand and bootstrap / break-glass utilities."""
+     auth_parser = subparsers.add_parser(
+         "auth",
+         help="Authentication and access control management",
+-        description="Administrative and break-glass auth utilities",
++        description="Administrative, bootstrap, and break-glass auth utilities",
+     )
+     auth_subparsers = auth_parser.add_subparsers(dest="auth_subcommand", required=True)
+ 
+@@ -73,6 +307,108 @@ def register_auth_subparsers(
+     )
+     unlock_parser.set_defaults(func=handle_emergency_unlock)
+ 
++    bootstrap_parser = auth_subparsers.add_parser(
++        "bootstrap",
++        help="Non-interactive first-boot admin & workspace bootstrap with ephemeral kb_adm_* key",
++        description=(
++            "Atomically consumes /run/kanban/setup_token under kanban_app FORCE RLS, "
++            "provisions the initial admin with 0 MFA factors and a 24-char CSPRNG "
++            "temp_password, applies persona custom-field presets, and mints one "
++            "ephemeral bootstrap kb_adm_* key."
++        ),
++    )
++    bootstrap_parser.add_argument(
++        "--username",
++        type=str,
++        default="admin",
++        help="Initial administrator username (default: admin)",
++    )
++    bootstrap_parser.add_argument(
++        "--display-name",
++        type=str,
++        default="Server Administrator",
++        help="Initial administrator display name (default: Server Administrator)",
++    )
++    bootstrap_parser.add_argument(
++        "--email",
++        type=str,
++        default=None,
++        help="Optional administrator email (defaults to <username>@local.kanban)",
++    )
++    bootstrap_parser.add_argument(
++        "--workspace-name",
++        type=str,
++        default="General",
++        help="Initial workspace name (default: General)",
++    )
++    bootstrap_parser.add_argument(
++        "--workspace-slug",
++        type=str,
++        default="general",
++        help="Initial workspace slug (default: general)",
++    )
++    bootstrap_parser.add_argument(
++        "--project-name",
++        type=str,
++        default="General",
++        help="Initial project name (default: General)",
++    )
++    bootstrap_parser.add_argument(
++        "--project-key",
++        type=str,
++        default="GEN",
++        help="Initial uppercase project key (default: GEN)",
++    )
++    bootstrap_parser.add_argument(
++        "--preset",
++        choices=("developer", "security"),
++        default="developer",
++        help="Persona workflow preset: developer (default) or security",
++    )
++    bootstrap_parser.add_argument(
++        "--ttl-minutes",
++        type=int,
++        default=30,
++        help="Ephemeral bootstrap key TTL in minutes, bounded 5..60 (default: 30)",
++    )
++    bootstrap_parser.add_argument(
++        "--json-out",
++        type=str,
++        default=None,
++        help="Write structured JSON result to file path or '-' for stdout",
++    )
++    _add_forbidden_secret_flags(bootstrap_parser)
++    bootstrap_parser.set_defaults(func=handle_bootstrap)
++
++    revoke_parser = auth_subparsers.add_parser(
++        "revoke-bootstrap",
++        help="Revoke all active first-boot-agent-bootstrap MCP API keys",
++        description=(
++            "Immediately revokes all active MCP API keys labeled "
++            "'first-boot-agent-bootstrap' under kanban_app FORCE RLS."
++        ),
++    )
++    revoke_parser.add_argument(
++        "--workspace",
++        type=str,
++        default=None,
++        help="Optional workspace slug or UUID",
++    )
++    revoke_parser.add_argument(
++        "--username",
++        type=str,
++        default="admin",
++        help="Bootstrap administrator username (default: admin)",
++    )
++    revoke_parser.add_argument(
++        "--json-out",
++        type=str,
++        default=None,
++        help="Write structured JSON result to file path or '-' for stdout",
++    )
++    _add_forbidden_secret_flags(revoke_parser)
++    revoke_parser.set_defaults(func=handle_revoke_bootstrap)
++
+ 
+ def handle_emergency_unlock(args: argparse.Namespace) -> int:
+     """Dispatch emergency break-glass procedure synchronously."""
+@@ -98,18 +434,420 @@ def handle_emergency_unlock(args: argparse.Namespace) -> int:
+         sys.stderr.write("Error: --reason cannot be empty or contain only control characters.\n")
+         return 2
+ 
++    return _run_async(_run_emergency_unlock(args.workspace, clean_reason))
++
++
++def _validate_bootstrap_args(args: argparse.Namespace) -> tuple[dict[str, Any] | None, int]:
++    """Validate non-secret bootstrap CLI arguments, returning normalized dict or exit code."""
++    ttl_minutes = int(getattr(args, "ttl_minutes", 30))
++    username = str(getattr(args, "username", "admin")).strip()
++    display_name = str(getattr(args, "display_name", "Server Administrator")).strip()
++    raw_email = getattr(args, "email", None)
++    email = str(raw_email).strip() if raw_email else f"{username}@local.kanban"
++    workspace_name = str(getattr(args, "workspace_name", "General")).strip()
++    workspace_slug = str(getattr(args, "workspace_slug", "general")).strip()
++    project_name = str(getattr(args, "project_name", "General")).strip()
++    project_key = str(getattr(args, "project_key", "GEN")).strip().upper()
++    preset = str(getattr(args, "preset", "developer")).strip()
++
++    checks: tuple[tuple[bool, str], ...] = (
++        (
++            _MIN_TTL_MINUTES <= ttl_minutes <= _MAX_TTL_MINUTES,
++            (
++                f"Error: --ttl-minutes must be between {_MIN_TTL_MINUTES} and "
++                f"{_MAX_TTL_MINUTES} (got {ttl_minutes})."
++            ),
++        ),
++        (bool(_USERNAME_RE.match(username)), f"Error: Invalid --username '{username}'."),
++        (1 <= len(display_name) <= 120, "Error: --display-name must be 1..120 characters."),  # noqa: PLR2004
++        (3 <= len(email) <= 320, "Error: --email must be 3..320 characters."),  # noqa: PLR2004
++        (1 <= len(workspace_name) <= 120, "Error: --workspace-name must be 1..120 characters."),  # noqa: PLR2004
++        (
++            bool(_WORKSPACE_SLUG_RE.match(workspace_slug)),
++            f"Error: Invalid --workspace-slug '{workspace_slug}'.",
++        ),
++        (1 <= len(project_name) <= 120, "Error: --project-name must be 1..120 characters."),  # noqa: PLR2004
++        (
++            bool(_PROJECT_KEY_RE.match(project_key)),
++            f"Error: Invalid --project-key '{project_key}' (must match ^[A-Z][A-Z0-9]{{1,9}}$).",
++        ),
++        (preset in ("developer", "security"), f"Error: Invalid --preset '{preset}'."),
++    )
++    for ok, msg in checks:
++        if not ok:
++            sys.stderr.write(msg + "\n")
++            return None, 2
++
++    return {
++        "username": username,
++        "display_name": display_name,
++        "email": email,
++        "workspace_name": workspace_name,
++        "workspace_slug": workspace_slug,
++        "project_name": project_name,
++        "project_key": project_key,
++        "preset": preset,
++        "ttl_minutes": ttl_minutes,
++        "json_out": getattr(args, "json_out", None),
++    }, 0
++
++
++def _emit_json_output(payload: dict[str, Any], json_out: str | None) -> None:
++    """Emit structured JSON to stdout ('-') or a private 0o600 file path."""
++    rendered = json.dumps(payload, indent=2) + "\n"
++    if json_out == "-":
++        sys.stdout.write(rendered)
++        sys.stdout.flush()
++    elif json_out:
++        _write_secret_atomic(Path(json_out), rendered)
++
++
++def handle_bootstrap(args: argparse.Namespace) -> int:
++    """Dispatch first-boot non-interactive bootstrap synchronously."""
++    params, code = _validate_bootstrap_args(args)
++    if params is None:
++        return code
++    return _run_async(_run_bootstrap(params))
++
++
++def handle_revoke_bootstrap(args: argparse.Namespace) -> int:
++    """Dispatch revocation of active first-boot-agent-bootstrap MCP keys synchronously."""
++    workspace_arg = getattr(args, "workspace", None)
++    username = str(getattr(args, "username", "admin") or "admin").strip()
++    json_out = getattr(args, "json_out", None)
++    return _run_async(
++        _run_revoke_bootstrap(
++            workspace_arg=workspace_arg,
++            username=username,
++            json_out=json_out,
++        )
++    )
++
++
++async def _execute_bootstrap_tx(
++    session_factory: RLSSessionFactory,
++    key_material: KeyMaterial,
++    params: dict[str, Any],
++) -> tuple[dict[str, Any] | None, int]:
++    """Execute bootstrap claim, preset seeding, and key minting in one RLS transaction."""
++    token_path = Path(_resolve_setup_token_path(None))
++    setup_service = SetupBootstrapService(session_factory, key_material=key_material)
++    anon_ctx = RLSContext(principal_id=uuid.UUID(int=0), workspace_id=uuid.UUID(int=0))
++
++    async with session_factory.session(anon_ctx) as session:
++        if await setup_service.is_initialized(session):
++            sys.stderr.write("Error: Instance is already initialized; failing closed.\n")
++            return None, 1
++
++        try:
++            setup_token = await asyncio.to_thread(_read_setup_token_file, token_path)
++        except (FileNotFoundError, ValueError, OSError, UnicodeDecodeError) as exc:
++            sys.stderr.write(f"Error reading setup token: {exc}\n")
++            return None, 1
++
++        # 24-char CSPRNG temp_password (0 MFA factors enrolled so no TOTP/recovery leaks).
++        temp_password = secrets.token_urlsafe(18)
++
++        try:
++            (
++                principal_id_str,
++                workspace_id_str,
++                _card_id_str,
++            ) = await setup_service.claim_initial_admin(
++                session,
++                token=setup_token,
++                username=params["username"],
++                display_name=params["display_name"],
++                email=params["email"],
++                password=temp_password,
++                workspace_name=params["workspace_name"],
++                workspace_slug=params["workspace_slug"],
++                project_name=params["project_name"],
++                project_key=params["project_key"],
++            )
++        except ProblemException as exc:
++            sys.stderr.write(f"Error: Setup token claim failed ({exc.code}): {exc.detail}\n")
++            return None, 1
++
++        admin_principal_id = uuid.UUID(principal_id_str)
++        admin_workspace_id = uuid.UUID(workspace_id_str)
++
++        await bind_rls_context(
++            session,
++            RLSContext(
++                principal_id=admin_principal_id,
++                workspace_id=admin_workspace_id,
++                token_scopes=("session", "admin:read", "admin:write"),
++                aal_level=2,
++            ),
++        )
++
++        proj_id = (
++            await session.execute(
++                text("SELECT id FROM projects WHERE workspace_id = :ws_id AND identifier = :p_key"),
++                {"ws_id": admin_workspace_id, "p_key": params["project_key"]},
++            )
++        ).scalar_one()
++
++        applied_custom_fields: list[str] = []
++        if params["preset"] == "security":
++            caller = PrincipalContext(
++                principal_id=admin_principal_id,
++                workspace_id=admin_workspace_id,
++                token_scopes=("session", "admin:read", "admin:write"),
++                aal_level=2,
++                is_server_admin=True,
++            )
++            for field_req in _security_preset_field_requests():
++                created_field = await CustomFieldDefinitionService.create_definition(
++                    session,
++                    caller,
++                    str(proj_id),
++                    field_req,
++                )
++                applied_custom_fields.append(created_field.slug)
++
++        expires_at = datetime.now(UTC) + timedelta(minutes=params["ttl_minutes"])
++        key_record, plaintext_key = await mint_mcp_api_key(
++            session,
++            workspace_id=admin_workspace_id,
++            principal_id=admin_principal_id,
++            surface="admin",
++            scopes=list(_BOOTSTRAP_KEY_SCOPES),
++            created_by_id=admin_principal_id,
++            expires_at=expires_at,
++            scope_tier="workspace",
++            owner_kind="service_bot",
++            capability_mask=_BOOTSTRAP_KEY_CAPABILITY_MASK,
++            caller_aal_level=2,
++            label=_BOOTSTRAP_KEY_LABEL,
++        )
++
++    await asyncio.to_thread(
++        _cleanup_setup_token_and_save_ctx, token_path, admin_principal_id, admin_workspace_id
++    )
++    return {
++        "username": params["username"],
++        "display_name": params["display_name"],
++        "email": params["email"],
++        "temp_password": temp_password,
++        "mfa_factors_enrolled": 0,
++        "principal_id": str(admin_principal_id),
++        "workspace_id": str(admin_workspace_id),
++        "workspace_name": params["workspace_name"],
++        "workspace_slug": params["workspace_slug"],
++        "project_id": str(proj_id),
++        "project_name": params["project_name"],
++        "project_key": params["project_key"],
++        "applied_preset": params["preset"],
++        "custom_fields": applied_custom_fields,
++        "bootstrap_api_key": plaintext_key,
++        "bootstrap_key_id": str(key_record.id),
++        "bootstrap_key_label": _BOOTSTRAP_KEY_LABEL,
++        "bootstrap_key_scopes": list(_BOOTSTRAP_KEY_SCOPES),
++        "bootstrap_key_capability_mask": _BOOTSTRAP_KEY_CAPABILITY_MASK,
++        "bootstrap_key_expires_at": (
++            key_record.expires_at.isoformat() if key_record.expires_at else None
++        ),
++    }, 0
++
++
++def _cleanup_setup_token_and_save_ctx(
++    token_path: Path,
++    admin_principal_id: uuid.UUID,
++    admin_workspace_id: uuid.UUID,
++) -> None:
++    """Unlink consumed setup token file and persist non-secret bootstrap context."""
++    with contextlib.suppress(OSError):
++        token_path.unlink()
++    _write_bootstrap_context(admin_principal_id, admin_workspace_id)
++
++
++async def _run_bootstrap(params: dict[str, Any]) -> int:
++    """Execute non-interactive bootstrap under kanban_app FORCE RLS."""
+     try:
+-        loop = asyncio.get_running_loop()
+-    except RuntimeError:
+-        loop = None
++        dsn, key_material = _resolve_app_dsn_and_key_material()
++    except (KeyringError, KeyMaterialError, OSError, ValueError) as exc:
++        sys.stderr.write(f"Error resolving database/keyring configuration: {exc}\n")
++        return 1
+ 
+-    if loop and loop.is_running():
+-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+-            return pool.submit(
+-                lambda: asyncio.run(_run_emergency_unlock(args.workspace, clean_reason))
+-            ).result()
++    engine = create_async_engine(dsn)
++    session_factory = RLSSessionFactory(engine)
++
++    try:
++        try:
++            await session_factory.verify_non_bypass_role()
++        except RLSRoleViolationError as exc:
++            sys.stderr.write(f"Error: Bootstrap must run under non-bypass kanban_app role: {exc}\n")
++            return 1
++
++        result_payload, tx_code = await _execute_bootstrap_tx(session_factory, key_material, params)
++        if result_payload is None:
++            return tx_code
++
++        if params["json_out"]:
++            _emit_json_output(result_payload, params["json_out"])
++        else:
++            applied_custom_fields = result_payload["custom_fields"]
++            sys.stdout.write(
++                f"BOOTSTRAP_SUCCESS workspace={result_payload['workspace_id']} "
++                f"project={params['project_key']} preset={params['preset']} "
++                f"custom_fields={','.join(applied_custom_fields) or 'none'} "
++                f"bootstrap_key_id={result_payload['bootstrap_key_id']}\n"
++            )
++    except Exception as exc:  # noqa: BLE001
++        sys.stderr.write(f"Error executing bootstrap: {exc}\n")
++        return 1
++    else:
++        return 0
++    finally:
++        await engine.dispose()
++
++
++async def _resolve_revoke_targets(
++    session_factory: RLSSessionFactory,
++    *,
++    workspace_arg: str | None,
++    username: str,
++) -> list[tuple[uuid.UUID, uuid.UUID]]:
++    """Resolve (principal_id, workspace_id) pairs eligible to revoke bootstrap keys under RLS."""
++    targets: list[tuple[uuid.UUID, uuid.UUID]] = []
++    seen: set[tuple[uuid.UUID, uuid.UUID]] = set()
++
++    saved_ctx = _read_bootstrap_context()
++    if saved_ctx is not None:
++        targets.append(saved_ctx)
++        seen.add(saved_ctx)
++
++    anon_ctx = RLSContext(principal_id=uuid.UUID(int=0), workspace_id=uuid.UUID(int=0))
++    async with session_factory.session(anon_ctx) as session:
++        cred_row = (
++            (
++                await session.execute(
++                    text("SELECT principal_id FROM kb_auth.local_get_credential(:uname)"),
++                    {"uname": username},
++                )
++            )
++            .mappings()
++            .first()
++        )
++        if cred_row is None:
++            return targets
++
++        principal_id = uuid.UUID(str(cred_row["principal_id"]))
++        ws_ids: list[uuid.UUID] = []
++        if workspace_arg:
++            ws_res = (
++                await session.execute(
++                    text("SELECT resolve_workspace_by_slug_or_id(:ident)"),
++                    {"ident": workspace_arg},
++                )
++            ).scalar_one_or_none()
++            if ws_res is not None:
++                ws_ids.append(uuid.UUID(str(ws_res)))
++        else:
++            ws_rows = (
++                await session.execute(
++                    text("SELECT * FROM kb_auth_list_user_workspaces(:p_id)"),
++                    {"p_id": principal_id},
++                )
++            ).all()
++            ws_ids.extend(uuid.UUID(str(row[0])) for row in ws_rows)
++            if not ws_ids:
++                default_ws = (
++                    await session.execute(text("SELECT get_default_workspace_id()"))
++                ).scalar_one_or_none()
++                if default_ws is not None:
++                    ws_ids.append(uuid.UUID(str(default_ws)))
++
++        for ws_id in ws_ids:
++            pair = (principal_id, ws_id)
++            if pair not in seen:
++                targets.append(pair)
++                seen.add(pair)
++
++    return targets
++
++
++async def _run_revoke_bootstrap(
++    *,
++    workspace_arg: str | None,
++    username: str,
++    json_out: str | None,
++) -> int:
++    """Revoke all active 'first-boot-agent-bootstrap' MCP API keys under kanban_app FORCE RLS."""
++    try:
++        dsn, _km = _resolve_app_dsn_and_key_material()
++    except (KeyringError, KeyMaterialError, OSError, ValueError) as exc:
++        sys.stderr.write(f"Error resolving database/keyring configuration: {exc}\n")
++        return 1
++
++    engine = create_async_engine(dsn)
++    session_factory = RLSSessionFactory(engine)
++
++    try:
++        try:
++            await session_factory.verify_non_bypass_role()
++        except RLSRoleViolationError as exc:
++            sys.stderr.write(
++                f"Error: revoke-bootstrap must run under non-bypass kanban_app role: {exc}\n"
++            )
++            return 1
++
++        targets = await _resolve_revoke_targets(
++            session_factory,
++            workspace_arg=workspace_arg,
++            username=username,
++        )
++        revoked_ids: list[str] = []
++        seen_keys: set[uuid.UUID] = set()
++
++        for principal_id, ws_id in targets:
++            ctx = RLSContext(
++                principal_id=principal_id,
++                workspace_id=ws_id,
++                token_scopes=("session", "admin:read", "admin:write"),
++                aal_level=2,
++            )
++            async with session_factory.session(ctx) as session:
++                stmt = select(McpApiKey.id).where(
++                    McpApiKey.label == _BOOTSTRAP_KEY_LABEL,
++                    McpApiKey.revoked_at.is_(None),
++                )
++                key_ids = (await session.execute(stmt)).scalars().all()
++                for kid in key_ids:
++                    if kid in seen_keys:
++                        continue
++                    await revoke_mcp_api_key(
++                        session,
++                        key_id=kid,
++                        caller_principal_id=principal_id,
++                    )
++                    seen_keys.add(kid)
++                    revoked_ids.append(str(kid))
+ 
+-    return asyncio.run(_run_emergency_unlock(args.workspace, clean_reason))
++        with contextlib.suppress(OSError):
++            _bootstrap_context_path().unlink()
++
++        payload = {
++            "label": _BOOTSTRAP_KEY_LABEL,
++            "revoked_count": len(revoked_ids),
++            "revoked_key_ids": revoked_ids,
++        }
++        if json_out:
++            _emit_json_output(payload, json_out)
++        else:
++            sys.stdout.write(
++                f"BOOTSTRAP_KEYS_REVOKED label={_BOOTSTRAP_KEY_LABEL} "
++                f"revoked_count={len(revoked_ids)}\n"
++            )
++    except Exception as exc:  # noqa: BLE001
++        sys.stderr.write(f"Error revoking bootstrap keys: {exc}\n")
++        return 1
++    else:
++        return 0
++    finally:
++        await engine.dispose()
+ 
+ 
+ async def _run_emergency_unlock(workspace_arg: str | None, reason: str) -> int:
+diff --git a/kanban/ops/llms_txt.py b/kanban/ops/llms_txt.py
+index 03037f16..14634f26 100644
+--- a/kanban/ops/llms_txt.py
++++ b/kanban/ops/llms_txt.py
+@@ -38,8 +38,11 @@ if TYPE_CHECKING:
+     from kanban.settings import Settings
+ 
+ __all__ = [
++    "ALLOWED_SETUP_STAGE_SLUGS",
+     "ALLOWED_SKILL_SLUGS",
+     "MAX_LLMS_FULL_BYTES",
++    "MAX_LLMS_SETUP_BYTES",
++    "MAX_LLMS_SETUP_STAGE_BYTES",
+     "MAX_LLMS_TXT_BYTES",
+     "MAX_SKILL_BYTES",
+     "ONBOARDING_PROMPT_TEMPLATE",
+@@ -53,6 +56,8 @@ __all__ = [
+     "build_skill_signing_frame",
+     "clear_skill_signature_cache",
+     "get_llms_full_txt_content",
++    "get_llms_setup_stage_content",
++    "get_llms_setup_txt_content",
+     "get_llms_skills_catalog",
+     "get_llms_skills_index_content",
+     "get_llms_txt_content",
+@@ -63,9 +68,17 @@ __all__ = [
+ ]
+ 
+ MAX_LLMS_TXT_BYTES: Final[int] = 12 * 1024  # 12,288 bytes
++MAX_LLMS_SETUP_BYTES: Final[int] = 2048
++MAX_LLMS_SETUP_STAGE_BYTES: Final[int] = 2400
+ MAX_SKILL_BYTES: Final[int] = 24 * 1024  # 24,576 bytes
+ MAX_LLMS_FULL_BYTES: Final[int] = 64 * 1024  # 65,536 bytes
+ 
++ALLOWED_SETUP_STAGE_SLUGS: Final[tuple[str, ...]] = (
++    "stage-2-admin",
++    "stage-3-skills",
++    "stage-4-handoff",
++)
++
+ SKILL_SIGNING_ALG: Final = "Ed25519"
+ # CASCADING CONTRACT [CRYP-01]: Frozen MASTER_KEK HKDF purpose for deterministic skill signatures.
+ SKILL_SIGNING_HKDF_PURPOSE: Final[str] = "llms-skills-ed25519-v1"
+@@ -551,6 +564,135 @@ This skill defines the Agent Manager orchestration workflow for coordinating tic
+ 
+ _SKILL_REALITY_CHECKER_MD: Final[str] = CANONICAL_REALITY_CHECKER_SUBAGENT_MD
+ 
++_LLMS_SETUP_TXT_TEMPLATE: Final[str] = """# 👍kanban Stage 1: Local Docker Boot
++
++> Progressive first-boot setup for AI coding agents. Execute Stage 1 sequentially; do not improvise flags or skip health verification.
++
++## 1. Check Docker & Existing Container
++
++Verify Docker is running (`docker info`) and check whether `thumbs-up-kanban` already exists (`docker ps -a --filter name=^thumbs-up-kanban$`).
++- If already running and healthy on `http://localhost:8080/api/v1/healthz`, skip to Step 4.
++- Default host binding is strictly loopback `127.0.0.1:8080:8080` unless the user explicitly specified another bind address.
++
++## 2. Start Standalone Container
++
++```bash
++docker run -d \\
++  --name thumbs-up-kanban \\
++  --restart unless-stopped \\
++  -p 127.0.0.1:8080:8080 \\
++  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \\
++  -v kanban_data:/var/lib/kanban/data \\
++  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \\
++  adamoutler/thumbs-up-kanban:latest
++```
++
++## 3. Wait for HTTP 200 Health & Verify Storage
++
++Poll `/api/v1/healthz` until HTTP `200` (fail if unreachable after 90s):
++
++```bash
++for i in $(seq 1 45); do
++  code=$(python3 -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8080/api/v1/healthz', timeout=2).status)" 2>/dev/null || echo 0)
++  [ "$code" = "200" ] && break
++  sleep 2
++done
++[ "$code" = "200" ] || { docker logs --tail 50 thumbs-up-kanban; exit 1; }
++docker exec thumbs-up-kanban kanban-ctl verify-install --strict-storage
++```
++
++## 4. Next Step
++
++Read `http://localhost:8080/llms.txt` and follow `### 0. First-Time Local Setup (Progressive Discovery)`.
++"""
++
++_LLMS_SETUP_STAGES: Final[dict[str, str]] = {
++    "stage-2-admin": """# 👍kanban Stage 2: Autonomous Persona Bootstrap & Cleanup
++
++Act autonomously. Do NOT pause for a multi-question setup interview.
++
++## 1. Infer Project Name, Key, and Persona Preset
++Inspect the local repository/manifests (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, directory name) and user context:
++- `--project-name`: human-readable repo/project name (fallback `"General"`).
++- `--project-key`: uppercase 2-10 char key matching `^[A-Z][A-Z0-9]{1,9}$` (fallback `"GEN"`).
++- `--preset`: pass `--preset security` (seeds editable `cve-id`, `impact`, `likelihood` fields) if user is a security engineer / AppSec / pentester or repo contains `semgrep`, `trivy`, `ghidra`, `bandit`, `codeql`, or `SECURITY.md` advisories; otherwise pass `--preset developer`.
++
++## 2. Run Non-Interactive CLI Bootstrap
++```bash
++docker exec thumbs-up-kanban kanban-ctl auth bootstrap \\
++  --project-name "<NAME>" \\
++  --project-key "<KEY>" \\
++  --preset <developer|security> \\
++  --json-out -
++```
++Capture `temp_password` and `bootstrap_api_key` (`kb_adm_*`) in memory only. Never write secrets to repo files or ask for passwords/cloud API keys in chat.
++
++## 3. Auto-Wire Local Ollama (If Present)
++Probe `http://localhost:11434/api/tags`. If HTTP `200` with >=1 model, create the workspace Ollama provider via `POST http://localhost:8080/api/v1/admin/ai/providers` using `Authorization: Bearer <bootstrap_api_key>`:
++- `provider_kind`: `"ollama"`, `display_name`: `"Local Ollama"`, `base_url`: `"http://host.docker.internal:11434"`, `model_allowlist`: discovered model IDs, `residency_tier`: `"local"`.
++
++## 4. Revoke Ephemeral Bootstrap Key & Advance
++Immediately revoke the bootstrap key:
++```bash
++docker exec thumbs-up-kanban kanban-ctl auth revoke-bootstrap
++```
++Advance immediately to `http://localhost:8080/llms-setup/stage-3-skills.txt`.
++""",
++    "stage-3-skills": """# 👍kanban Stage 3: Repo-Local Skills & Workflow Triggers
++
++Install skills strictly into the local project folder (`.agents/skills/` and `AGENTS.md`) BEFORE browser handoff. Do NOT modify `~/` dotfiles (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`) unless explicitly requested.
++
++## 1. Download Official Skills
++Fetch and write these 3 files from `http://localhost:8080`:
++- `/llms-skills/kanban-ticket.md` -> `.agents/skills/kanban-ticket/SKILL.md`
++- `/llms-skills/kanban-agent-manager.md` -> `.agents/skills/kanban-agent-manager/SKILL.md`
++- `/llms-skills/reality-checker.md` (verbatim, do NOT edit or paraphrase) -> `.agents/skills/kanban-agent-manager/references/reality-checker.md`
++
++## 2. Create Cross-Harness Repo Symlinks
++```bash
++ln -sf AGENTS.md CLAUDE.md
++mkdir -p .claude
++ln -sfn ../.agents/skills .claude/skills
++```
++
++## 3. Add Standing Auto-Trigger Rules to `AGENTS.md`
++Append (or update idempotently) this fenced block in `AGENTS.md`:
++
++```markdown
++<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->
++## 👍kanban Autonomous Workflow Triggers
++- **Trigger 1 (Starting a project or taking requirements):** Automatically follow `.agents/skills/kanban-ticket/SKILL.md` to search existing tickets, consult specialists, and author atomic 5-section tickets. Stop after creation until commanded to begin work.
++- **Trigger 2 (Commanded to start working or execute tickets):** Automatically follow `.agents/skills/kanban-agent-manager/SKILL.md` and `.agents/skills/kanban-ticket/SKILL.md` (worktree isolation, >=95% unit tests, `docs/qa/<TICKET_ID>/` proof, clean-room `reality-checker` gate).
++<!-- END THUMBS-UP-KANBAN WORKFLOW -->
++```
++
++## 4. Advance
++Advance immediately to `http://localhost:8080/llms-setup/stage-4-handoff.txt`.
++""",
++    "stage-4-handoff": """# 👍kanban Stage 4: Two-Tab Custody Handoff
++
++Your local instance is bootstrapped and repo-local skills are installed. Hand custody back to the human with zero secrets in URLs or files.
++
++## 1. Open Two Secret-Free Browser Tabs
++Run cross-platform `python3 -m webbrowser` (substitute `<KEY>` with the bootstrapped `--project-key`):
++```bash
++python3 -c "import webbrowser; webbrowser.open('http://localhost:8080/settings/profile?onboarding=password#change-password'); webbrowser.open('http://localhost:8080/settings/mcp?scope=project&project=<KEY>&onboarding=token')"
++```
++If headless (no `DISPLAY`/`WAYLAND_DISPLAY` or `webbrowser` fails), print both clickable URLs directly in your final response:
++- Tab 1: `http://localhost:8080/settings/profile?onboarding=password#change-password`
++- Tab 2: `http://localhost:8080/settings/mcp?scope=project&project=<KEY>&onboarding=token`
++
++## 2. Final Handoff Summary (Print `temp_password` Once)
++Report to the user in one concise message:
++1. Tailored project name, project key (`<KEY>`), and applied preset (`security` with `cve-id`/`impact`/`likelihood` fields, or `developer`).
++2. Local Ollama auto-wiring status (if configured).
++3. Username (`admin`) and one-time `temp_password` printed once (never stored on disk or git).
++4. Next human steps:
++   - **Tab 1:** Sign in with `temp_password`, enroll MFA (TOTP/Passkey), and set a permanent password (auto-revokes any remaining bootstrap key).
++   - **Tab 2:** Mint your scoped `kb_agt_*` key for this project (`<KEY>`).
++""",
++}
++
+ _LLMS_TXT_TEMPLATE: Final[str] = """# 👍kanban - Agent-First, Security-First Kanban Platform
+ 
+ > Open-source (Apache-2.0), Security-First (Priority #0), Agent-First (Priority #1) Kanban, Ticketing, and Knowledge Platform. Embedded PostgreSQL 16 with FORCE RLS, 24 low-token MCP tools across 3 isolated surfaces, canonical Markdown only, and zero SaaS AI paywalls.
+@@ -563,6 +705,15 @@ If you are a human developer configuring your workspace, either:
+ 
+ ## Agents
+ 
++### 0. First-Time Local Setup (Progressive Discovery)
++
++Check instance initialization immediately via `GET /api/v1/setup/status`:
++- If `{"initialized": false}` (fresh first boot): execute these 3 stages strictly in order without pausing for questionnaires:
++  1. `GET /llms-setup/stage-2-admin.txt` - Autonomous persona detection (`developer` vs `security`), project naming, `kanban-ctl auth bootstrap --json-out -`, optional local Ollama wiring, and `kanban-ctl auth revoke-bootstrap`.
++  2. `GET /llms-setup/stage-3-skills.txt` - Repo-local `.agents/skills/` and `AGENTS.md` auto-trigger installation before opening browser tabs.
++  3. `GET /llms-setup/stage-4-handoff.txt` - Cross-platform 2-tab browser handoff (secret-free URLs) + single `temp_password` report for human takeover.
++- If `{"initialized": true}`: skip Stage 2 bootstrap; run `GET /llms-setup/stage-3-skills.txt` if local `.agents/skills/` are not yet installed, then use Section `1.`..`4.` below.
++
+ ### 1. Platform & 3-Surface MCP Quick-Map
+ 
+ Access 👍kanban programmatically via Model Context Protocol (MCP) or REST APIs:
+@@ -687,6 +838,34 @@ def get_skill_assets() -> dict[str, SkillAsset]:
+     return assets
+ 
+ 
++@functools.lru_cache(maxsize=1)
++def get_llms_setup_txt_content() -> str:
++    """Retrieve in-memory cached content of Stage 1 /llms-setup.txt."""
++    content = _LLMS_SETUP_TXT_TEMPLATE.strip() + "\n"
++    content_bytes = len(content.encode("utf-8"))
++    if content_bytes > MAX_LLMS_SETUP_BYTES:
++        msg = f"/llms-setup.txt exceeds {MAX_LLMS_SETUP_BYTES} bytes ({content_bytes} bytes)"
++        raise RuntimeError(msg)
++    return content
++
++
++@functools.lru_cache(maxsize=8)
++def get_llms_setup_stage_content(stage_slug: str) -> str:
++    """Retrieve in-memory cached content of a progressive setup stage instruction file."""
++    if stage_slug not in ALLOWED_SETUP_STAGE_SLUGS:
++        msg = f"Unknown setup stage slug: {stage_slug!r}"
++        raise KeyError(msg)
++    content = _LLMS_SETUP_STAGES[stage_slug].strip() + "\n"
++    content_bytes = len(content.encode("utf-8"))
++    if content_bytes > MAX_LLMS_SETUP_STAGE_BYTES:
++        msg = (
++            f"/llms-setup/{stage_slug}.txt exceeds {MAX_LLMS_SETUP_STAGE_BYTES} bytes "
++            f"({content_bytes} bytes)"
++        )
++        raise RuntimeError(msg)
++    return content
++
++
+ @functools.lru_cache(maxsize=1)
+ def get_llms_txt_content() -> str:
+     """Retrieve in-memory cached content of /llms.txt."""
+@@ -870,9 +1049,40 @@ def _extract_app_signing_context(request: Request) -> tuple[Settings | None, Key
+     return settings, key_material
+ 
+ 
++def _mount_setup_routes(router: APIRouter) -> None:
++    """Register progressive first-boot /llms-setup.txt and /llms-setup/{stage}.txt routes."""
++
++    @router.api_route("/llms-setup.txt", methods=["GET", "HEAD"], include_in_schema=False)
++    async def llms_setup_txt_endpoint(request: Request) -> Response:
++        return _serve_cached_text(
++            request,
++            get_llms_setup_txt_content(),
++            "text/plain; charset=utf-8",
++        )
++
++    @router.api_route(
++        "/llms-setup/{stage_slug:path}", methods=["GET", "HEAD"], include_in_schema=False
++    )
++    async def llms_setup_stage_endpoint(request: Request, stage_slug: str) -> Response:
++        clean_slug = stage_slug.removesuffix(".txt") if stage_slug.endswith(".txt") else stage_slug
++        if clean_slug not in ALLOWED_SETUP_STAGE_SLUGS or not stage_slug.endswith(".txt"):
++            raise ProblemException(
++                code="NOT_FOUND",
++                status=404,
++                title="Not Found",
++                detail=f"Setup stage '{stage_slug}' not found",
++            )
++        return _serve_cached_text(
++            request,
++            get_llms_setup_stage_content(clean_slug),
++            "text/plain; charset=utf-8",
++        )
++
++
+ def mount_llms_routes(app: FastAPI) -> None:
+-    """Mount /llms.txt, /llms-full.txt, /llms-skills, and /llms-skills/{slug}.md routes."""
++    """Mount /llms.txt, /llms-setup*, /llms-full.txt, /llms-skills, and /llms-skills/{slug}.md."""
+     router = APIRouter()
++    _mount_setup_routes(router)
+ 
+     @router.api_route("/llms.txt", methods=["GET", "HEAD"], include_in_schema=False)
+     async def llms_txt_endpoint(request: Request) -> Response:
+diff --git a/kanban/tests/api/test_admin_mcp_keys_api.py b/kanban/tests/api/test_admin_mcp_keys_api.py
+index 4a4d52e9..a37d0b82 100644
+--- a/kanban/tests/api/test_admin_mcp_keys_api.py
++++ b/kanban/tests/api/test_admin_mcp_keys_api.py
+@@ -24,6 +24,12 @@ from kanban.api.v1.admin.mcp_keys import (
+     _resolve_admin_project_id_to_key_map,
+ )
+ from kanban.app import create_internal_app
++from kanban.auth.sessions.csrf import (
++    CSRF_COOKIE_NAME,
++    CSRF_HEADER_NAME,
++    generate_csrf_token,
++)
++from kanban.auth.sessions.service import SessionService
+ from kanban.security.service_auth import create_internal_service_auth_header
+ from kanban.tests.security.helpers import (
+     add_role_binding,
+@@ -45,6 +51,39 @@ def _b64(b: bytes) -> str:
+     return base64.urlsafe_b64encode(b).decode("ascii").rstrip("=")
+ 
+ 
++async def _set_session_principal(
++    api_env: ApiEnv,
++    *,
++    principal_id: uuid.UUID,
++    workspace_id: uuid.UUID,
++    aal_level: int = 1,
++) -> None:
++    """Create a real DB session row and bind PrincipalContext + matching CSRF cookie/header."""
++    svc = SessionService(b"s" * 32)
++    issued = await svc.create_after_login(
++        api_env.seed,
++        principal_id=principal_id,
++        workspace_id=workspace_id,
++        aal_level=aal_level,
++        mfa_pending=False,
++    )
++    await api_env.seed.commit()
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=principal_id,
++        workspace_id=workspace_id,
++        token_scopes=("session",),
++        aal_level=aal_level,
++        session_id=issued.session_id,
++        aal2_verified_at=issued.aal2_verified_at,
++        aal2_last_active_at=issued.aal2_last_active_at,
++        token_kind="session",  # noqa: S106
++        owner_kind="user",
++    )
++    csrf_token = generate_csrf_token(issued.session_id, b"\x00" * 32)
++    api_env.client.headers[CSRF_HEADER_NAME] = csrf_token
++    api_env.client.cookies.set(CSRF_COOKIE_NAME, csrf_token)
++
++
+ @pytest.fixture(autouse=True)
+ def setup_test_key_material(monkeypatch: pytest.MonkeyPatch) -> None:
+     """Set up valid test key material in environment."""
+@@ -137,7 +176,8 @@ async def test_admin_mcp_keys_endpoints_lifecycle(
+     assert resp_non_admin.json()["code"] == "FORBIDDEN"
+ 
+     # 3. Workspace admin with AAL2 mints successfully (201)
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=admin_user.id,
+         workspace_id=admin_user.workspace_id,
+         aal_level=2,
+@@ -316,7 +356,8 @@ async def test_admin_mcp_keys_hierarchical_and_unlimited_minting(
+     await api_env.seed.commit()
+ 
+     client = api_env.client
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=admin_user.id,
+         workspace_id=admin_user.workspace_id,
+         aal_level=2,
+@@ -382,7 +423,8 @@ async def test_admin_mcp_keys_hierarchical_and_unlimited_minting(
+         )
+     await api_env.seed.commit()
+ 
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=server_admin.id,
+         workspace_id=server_admin.workspace_id,
+         aal_level=2,
+@@ -404,7 +446,8 @@ async def test_admin_mcp_keys_hierarchical_and_unlimited_minting(
+     assert any(k["id"] == global_key_id for k in resp_list_global.json())
+ 
+     # Regular admin cannot delete global key (404)
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=admin_user.id,
+         workspace_id=admin_user.workspace_id,
+         aal_level=2,
+@@ -413,7 +456,8 @@ async def test_admin_mcp_keys_hierarchical_and_unlimited_minting(
+     assert resp_del_denied.status_code == 404
+ 
+     # Server admin can delete global key (204)
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=server_admin.id,
+         workspace_id=server_admin.workspace_id,
+         aal_level=2,
+@@ -435,7 +479,8 @@ async def test_personal_mcp_keys_api_lifecycle(
+     client = api_env.client
+ 
+     # 1. User A mints a personal MCP key
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=user_a.id,
+         workspace_id=user_a.workspace_id,
+         aal_level=1,
+@@ -464,7 +509,8 @@ async def test_personal_mcp_keys_api_lifecycle(
+     assert any(k["id"] == key_id for k in keys)
+ 
+     # 3. User B cannot see or revoke User A's key (404)
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=user_b.id,
+         workspace_id=user_b.workspace_id,
+         aal_level=1,
+@@ -476,7 +522,8 @@ async def test_personal_mcp_keys_api_lifecycle(
+     assert resp_b_del.status_code == 404
+ 
+     # 4. User A revokes their key (204)
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=user_a.id,
+         workspace_id=user_a.workspace_id,
+         aal_level=1,
+@@ -491,7 +538,8 @@ async def test_personal_mcp_keys_api_lifecycle(
+ 
+     # 6. Verify scope_tier='server' on /api/v1/auth/mcp-keys returns 403 (not 422 VALIDATION_FAILED)
+     # AAL1 user attempting scope_tier='server' gets 403 AAL2_REQUIRED
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=user_a.id,
+         workspace_id=user_a.workspace_id,
+         aal_level=1,
+@@ -508,7 +556,8 @@ async def test_personal_mcp_keys_api_lifecycle(
+     assert resp_server_aal1.json()["code"] == "AAL2_REQUIRED"
+ 
+     # AAL2 non-server-admin user attempting scope_tier='server' gets 403 INSUFFICIENT_CAPABILITY
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=user_a.id,
+         workspace_id=user_a.workspace_id,
+         aal_level=2,
+@@ -526,7 +575,8 @@ async def test_personal_mcp_keys_api_lifecycle(
+ 
+     # Server admin with AAL2 succeeds minting scope_tier='server'
+     server_admin = await make_user("srv_admin_personal", workspace_role="SERVER_ADMIN")
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=server_admin.id,
+         workspace_id=server_admin.workspace_id,
+         aal_level=2,
+@@ -593,7 +643,8 @@ async def test_admin_mcp_keys_allowed_projects_and_project_admin_coverage(
+     await api_env.seed.commit()
+ 
+     client = api_env.client
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=admin_user.id,
+         workspace_id=admin_user.workspace_id,
+         aal_level=2,
+@@ -622,7 +673,8 @@ async def test_admin_mcp_keys_allowed_projects_and_project_admin_coverage(
+     key_id = mint_data["id"]
+ 
+     # 2. List keys as project admin for that project
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=proj_admin_user.id,
+         workspace_id=proj_admin_user.workspace_id,
+         aal_level=2,
+@@ -638,7 +690,8 @@ async def test_admin_mcp_keys_allowed_projects_and_project_admin_coverage(
+     assert resp_list_member_ws.json() == []
+ 
+     # 3. Mint a workspace-scoped key as workspace admin
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=admin_user.id,
+         workspace_id=admin_user.workspace_id,
+         aal_level=2,
+@@ -655,7 +708,8 @@ async def test_admin_mcp_keys_allowed_projects_and_project_admin_coverage(
+     ws_key_id = resp_ws_mint.json()["id"]
+ 
+     # 4. As project admin, attempting to revoke a workspace-tier key returns 404 (hits line 408)
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=proj_admin_user.id,
+         workspace_id=proj_admin_user.workspace_id,
+         aal_level=2,
+@@ -695,7 +749,8 @@ async def test_admin_mcp_keys_allowed_projects_and_project_admin_coverage(
+         )
+     await api_env.seed.commit()
+ 
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=ws2_user_id,
+         workspace_id=ws2_id,
+         aal_level=2,
+@@ -727,7 +782,8 @@ async def test_admin_mcp_keys_allowed_projects_and_project_admin_coverage(
+         )
+     await api_env.seed.commit()
+ 
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=other_admin_id,
+         workspace_id=other_ws_id,
+         aal_level=2,
+@@ -736,7 +792,8 @@ async def test_admin_mcp_keys_allowed_projects_and_project_admin_coverage(
+     assert resp_del_other_ws.status_code == 404
+ 
+     # 8. Revoke workspace key as proper admin succeeds
+-    api_env.resolver.principal = PrincipalContext(
++    await _set_session_principal(
++        api_env,
+         principal_id=admin_user.id,
+         workspace_id=admin_user.workspace_id,
+         aal_level=2,
+diff --git a/kanban/tests/api/test_llms_txt.py b/kanban/tests/api/test_llms_txt.py
+index 9d4457d3..92fd8413 100644
+--- a/kanban/tests/api/test_llms_txt.py
++++ b/kanban/tests/api/test_llms_txt.py
+@@ -22,8 +22,11 @@ if TYPE_CHECKING:
+     from fastapi import FastAPI
+ from kanban.ops.llms_txt import (
+     _SKILL_SIGNATURE_CACHE,
++    ALLOWED_SETUP_STAGE_SLUGS,
+     ALLOWED_SKILL_SLUGS,
+     MAX_LLMS_FULL_BYTES,
++    MAX_LLMS_SETUP_BYTES,
++    MAX_LLMS_SETUP_STAGE_BYTES,
+     MAX_LLMS_TXT_BYTES,
+     MAX_SKILL_BYTES,
+     SKILL_SIGNING_ALG,
+@@ -32,6 +35,8 @@ from kanban.ops.llms_txt import (
+     build_skill_signing_frame,
+     clear_skill_signature_cache,
+     get_llms_full_txt_content,
++    get_llms_setup_stage_content,
++    get_llms_setup_txt_content,
+     get_llms_skills_index_content,
+     get_llms_txt_content,
+     get_skill_assets,
+@@ -805,3 +810,172 @@ def test_openapi_schema_count_parity_preserved(app: FastAPI) -> None:
+         assert "$ref" not in cat_props[field]
+     llms_schemas = {name for name in schemas if name.startswith("Llms")}
+     assert llms_schemas == {"LlmsSkillDescriptor", "LlmsSkillsCatalogResponse"}
++
++
++async def _assert_llms_setup_stage1_and_index(client: httpx.AsyncClient) -> None:
++    """Assert Stage 1 /llms-setup.txt and /llms.txt Section ### 0. headers, caps, and pointers."""
++    res = await client.get("/llms-setup.txt")
++    assert res.status_code == 200
++    assert "text/plain" in res.headers["content-type"]
++    assert "charset=utf-8" in res.headers["content-type"].lower()
++    assert res.headers.get("x-content-type-options") == "nosniff"
++    assert res.headers.get("cache-control") == "public, max-age=300, must-revalidate"
++    etag = res.headers.get("etag")
++    assert etag is not None
++    assert len(res.content) <= MAX_LLMS_SETUP_BYTES
++
++    setup_body = res.text
++    assert "-p 127.0.0.1:8080:8080" in setup_body
++    assert "-e KB_PUBLIC_ORIGIN=http://localhost:8080" in setup_body
++    assert "-v kanban_data:/var/lib/kanban/data" in setup_body
++    assert "--tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m" in setup_body
++    assert "adamoutler/thumbs-up-kanban:latest" in setup_body
++    assert "/api/v1/healthz" in setup_body
++    assert "kanban-ctl verify-install --strict-storage" in setup_body
++    assert "http://localhost:8080/llms.txt" in setup_body
++
++    head_res = await client.head("/llms-setup.txt")
++    assert head_res.status_code == 200
++    assert head_res.headers.get("etag") == etag
++    assert head_res.headers.get("content-length") == str(len(res.content))
++    assert head_res.content == b""
++
++    not_mod = await client.get("/llms-setup.txt", headers={"If-None-Match": etag})
++    assert not_mod.status_code == 304
++
++    assert (await client.post("/llms-setup.txt", content=b"x")).status_code == 405
++    assert (await client.get("/llms-setup.txt", headers={"Host": "bad\r\nhost"})).status_code == 400
++
++    llms_res = await client.get("/llms.txt")
++    assert llms_res.status_code == 200
++    llms_body = llms_res.text
++    assert len(llms_res.content) <= MAX_LLMS_TXT_BYTES
++    idx_agents = llms_body.index("## Agents")
++    idx_sec0 = llms_body.index("### 0. First-Time Local Setup (Progressive Discovery)")
++    idx_sec1 = llms_body.index("### 1. Platform & 3-Surface MCP Quick-Map")
++    assert idx_agents < idx_sec0 < idx_sec1
++    assert "/api/v1/setup/status" in llms_body
++    for slug in ALLOWED_SETUP_STAGE_SLUGS:
++        assert f"/llms-setup/{slug}.txt" in llms_body
++
++
++@pytest.mark.asyncio
++async def test_llms_setup_progressive_stages_and_sync(
++    tmp_path: Path,
++) -> None:
++    """Verify /llms-setup.txt, /llms.txt Section ### 0., stages, and 404 SPA guard."""
++    # Populate a fake SPA dist/index.html to prove /llms-setup/* never falls back to index.html
++    dist_dir = tmp_path / "dist"
++    dist_dir.mkdir(parents=True, exist_ok=True)
++    (dist_dir / "index.html").write_text("<html><body>SPA</body></html>", encoding="utf-8")
++    spa_app = create_app(Settings(web_dist=dist_dir))
++
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=spa_app),
++        base_url="http://testserver",
++    ) as client:
++        await _assert_llms_setup_stage1_and_index(client)
++
++        # 3. GET & HEAD /llms-setup/{stage_slug}.txt
++        assert ALLOWED_SETUP_STAGE_SLUGS == (
++            "stage-2-admin",
++            "stage-3-skills",
++            "stage-4-handoff",
++        )
++        stages_text: dict[str, str] = {}
++        for slug in ALLOWED_SETUP_STAGE_SLUGS:
++            s_res = await client.get(f"/llms-setup/{slug}.txt")
++            assert s_res.status_code == 200
++            assert "text/plain" in s_res.headers["content-type"]
++            assert s_res.headers.get("x-content-type-options") == "nosniff"
++            assert s_res.headers.get("cache-control") == "public, max-age=300, must-revalidate"
++            assert len(s_res.content) <= MAX_LLMS_SETUP_STAGE_BYTES
++            s_etag = s_res.headers.get("etag")
++            assert s_etag is not None
++            assert (await client.head(f"/llms-setup/{slug}.txt")).status_code == 200
++            assert (
++                await client.get(f"/llms-setup/{slug}.txt", headers={"If-None-Match": s_etag})
++            ).status_code == 304
++            stages_text[slug] = s_res.text
++
++        _assert_stage_contents(stages_text)
++
++        # 4. Unknown / invalid / traversal /llms-setup/* MUST return 404 (not SPA index.html)
++        for bad_path in (
++            "/llms-setup/invalid.txt",
++            "/llms-setup/stage-2-admin",
++            "/llms-setup/..%2Fetc%2Fpasswd.txt",
++            "/llms-setup",
++        ):
++            r404 = await client.get(bad_path)
++            assert r404.status_code == 404, f"Expected 404 on {bad_path}, got {r404.status_code}"
++            assert "SPA" not in r404.text
++
++
++def _assert_stage_contents(stages_text: dict[str, str]) -> None:
++    """Assert required directives across all 3 progressive setup stages."""
++    s2 = stages_text["stage-2-admin"]
++    assert "--preset security" in s2
++    assert "--preset developer" in s2
++    assert "cve-id" in s2
++    assert "impact" in s2
++    assert "likelihood" in s2
++    assert "kanban-ctl auth bootstrap" in s2
++    assert "http://host.docker.internal:11434" in s2
++    assert "http://localhost:11434/api/tags" in s2
++    assert "kanban-ctl auth revoke-bootstrap" in s2
++    assert "/llms-setup/stage-3-skills.txt" in s2
++
++    s3 = stages_text["stage-3-skills"]
++    assert "/llms-skills/kanban-ticket.md" in s3
++    assert "/llms-skills/kanban-agent-manager.md" in s3
++    assert "/llms-skills/reality-checker.md" in s3
++    assert "CLAUDE.md" in s3
++    assert ".claude/skills" in s3
++    assert "<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->" in s3
++    assert "/llms-setup/stage-4-handoff.txt" in s3
++
++    s4 = stages_text["stage-4-handoff"]
++    assert "webbrowser" in s4
++    assert "/settings/profile?onboarding=password#change-password" in s4
++    assert "/settings/mcp?scope=project&project=<KEY>&onboarding=token" in s4
++    assert "temp_password" in s4
++
++
++def test_llms_setup_repo_sync_limits_and_dockerfile(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify repo-root sync, unicode hygiene, size guards, and Dockerfile Stage 5 HEALTHCHECK."""
++    repo_root = Path(__file__).resolve().parents[3]
++    root_setup = (repo_root / "llms-setup.txt").read_text(encoding="utf-8")
++    assert root_setup == get_llms_setup_txt_content()
++    assert (repo_root / "llms.txt").read_text(encoding="utf-8") == get_llms_txt_content()
++
++    for txt in [
++        get_llms_setup_txt_content(),
++        *(get_llms_setup_stage_content(s) for s in ALLOWED_SETUP_STAGE_SLUGS),
++    ]:
++        assert "\u2014" not in txt
++        assert "\u2013" not in txt
++        for ch in txt:
++            assert not (0xD800 <= ord(ch) <= 0xDFFF)
++
++    get_llms_setup_txt_content.cache_clear()
++    get_llms_setup_stage_content.cache_clear()
++    try:
++        monkeypatch.setattr("kanban.ops.llms_txt.MAX_LLMS_SETUP_BYTES", 10)
++        with pytest.raises(RuntimeError, match="exceeds 10 bytes"):
++            get_llms_setup_txt_content()
++        monkeypatch.setattr("kanban.ops.llms_txt.MAX_LLMS_SETUP_STAGE_BYTES", 10)
++        with pytest.raises(RuntimeError, match="exceeds 10 bytes"):
++            get_llms_setup_stage_content("stage-2-admin")
++    finally:
++        get_llms_setup_txt_content.cache_clear()
++        get_llms_setup_stage_content.cache_clear()
++
++    dockerfile_text = (repo_root / "Dockerfile").read_text(encoding="utf-8")
++    stage5_idx = dockerfile_text.index("FROM runtime-slim AS standalone")
++    stage5_text = dockerfile_text[stage5_idx:]
++    assert "HEALTHCHECK" in stage5_text
++    assert "/opt/kanban/.venv/bin/python" in stage5_text
++    assert "/api/v1/healthz" in stage5_text
+diff --git a/kanban/tests/auth/test_local_login.py b/kanban/tests/auth/test_local_login.py
+index ef4e4abb..1b5f8a54 100644
+--- a/kanban/tests/auth/test_local_login.py
++++ b/kanban/tests/auth/test_local_login.py
+@@ -36,6 +36,8 @@ from kanban.auth.local.hashing import (
+     needs_rehash,
+ )
+ from kanban.auth.local.service import LocalAdminLoginService
++from kanban.auth.mfa.recovery import RecoveryCodeService
++from kanban.auth.mfa.totp import TotpService, totp_at
+ from kanban.auth.sessions.cookies import SESSION_COOKIE_NAME
+ from kanban.auth.sessions.csrf import (
+     CSRF_COOKIE_NAME,
+@@ -229,12 +231,12 @@ async def test_case_1_positive_login(
+     transport = httpx.ASGITransport(app=app)
+     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+         csrf_token, csrf_cookie = await _get_pre_session_csrf(client)
++        client.cookies.set(CSRF_COOKIE_NAME, csrf_cookie)
+ 
+         res = await client.post(
+             "/api/v1/auth/local/login",
+             json={"username": "admin", "password": "CorrectPassword123"},
+             headers={CSRF_HEADER_NAME: csrf_token},
+-            cookies={CSRF_COOKIE_NAME: csrf_cookie},
+         )
+         assert res.status_code == 200
+         data = res.json()
+@@ -253,20 +255,15 @@ async def test_case_1_positive_login(
+ 
+         session_cookie = res.cookies[SESSION_COOKIE_NAME]
+         assert session_cookie is not None
++        client.cookies.set(SESSION_COOKIE_NAME, session_cookie)
+ 
+         # Verify mfa_pending state on session resolver
+-        mfa_res = await client.get(
+-            "/api/v1/mfa/status",
+-            cookies={SESSION_COOKIE_NAME: session_cookie},
+-        )
++        mfa_res = await client.get("/api/v1/mfa/status")
+         assert mfa_res.status_code == 200
+         assert mfa_res.json()["mfa_pending"] is True
+ 
+         # Verify access to require_full_session is denied with MFA_REQUIRED
+-        deny_res = await client.get(
+-            "/api/v1/protected/admin-only",
+-            cookies={SESSION_COOKIE_NAME: session_cookie},
+-        )
++        deny_res = await client.get("/api/v1/protected/admin-only")
+         assert deny_res.status_code in (401, 403)
+         assert deny_res.json()["code"] == "MFA_REQUIRED"
+ 
+@@ -305,12 +302,12 @@ async def test_case_1b_login_with_enrolled_passkey_prefers_webauthn(
+     transport = httpx.ASGITransport(app=app)
+     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+         csrf_token, csrf_cookie = await _get_pre_session_csrf(client)
++        client.cookies.set(CSRF_COOKIE_NAME, csrf_cookie)
+ 
+         res = await client.post(
+             "/api/v1/auth/local/login",
+             json={"username": "passkey_user", "password": "CorrectPassword123"},
+             headers={CSRF_HEADER_NAME: csrf_token},
+-            cookies={CSRF_COOKIE_NAME: csrf_cookie},
+         )
+         assert res.status_code == 200
+         data = res.json()
+@@ -386,7 +383,7 @@ async def test_case_4_and_5_enumeration_body_and_work_equality(
+     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+         csrf_token, csrf_cookie = await _get_pre_session_csrf(client)
+         headers = {CSRF_HEADER_NAME: csrf_token}
+-        cookies = {CSRF_COOKIE_NAME: csrf_cookie}
++        client.cookies.set(CSRF_COOKIE_NAME, csrf_cookie)
+ 
+         test_scenarios = [
+             ("unknown_user", "nonexistent_admin", "CorrectPassword123"),
+@@ -406,7 +403,6 @@ async def test_case_4_and_5_enumeration_body_and_work_equality(
+                 "/api/v1/auth/local/login",
+                 json={"username": username, "password": password},
+                 headers=headers,
+-                cookies=cookies,
+             )
+             assert res.status_code == 401, f"Scenario {name} expected 401, got {res.status_code}"
+             assert len(verify_calls) == 1, (
+@@ -447,7 +443,6 @@ async def test_case_4_and_5_enumeration_body_and_work_equality(
+             "/api/v1/auth/local/login",
+             json={"username": "admin", "password": "CorrectPassword123"},
+             headers=headers,
+-            cookies=cookies,
+         )
+         assert res_disabled.status_code == 401
+         assert len(verify_calls) == 1
+@@ -863,3 +858,137 @@ async def test_case_10_login_rehash_and_resilience(
+                 workspace_id=ws_id,
+             )
+         assert exc_info.value.status == 401
++
++
++@pytest.mark.asyncio
++async def test_mfa_enrollment_required_and_totp_overwrite_recovery_regeneration(  # noqa: PLR0915
++    pg_worker_db: AsyncEngine,
++    key_material: KeyMaterial,
++) -> None:
++    """Verify mfa_enrollment_required on login/session and recovery regeneration on overwrite."""
++    factory = RLSSessionFactory(pg_worker_db)
++    service = SessionService(key_material.session_hmac_key)
++    limiter = PgRateLimiter(pg_worker_db)
++
++    ws_id, p_id, _ = await _create_test_admin_and_card(
++        factory, key_material, username="onboard_admin"
++    )
++    app = _build_test_app(service, factory, key_material, limiter)
++    from kanban.security.envelope import StaticKekProvider  # noqa: PLC0415
++
++    app.state.kek_provider = StaticKekProvider(
++        {key_material.master_kek_kid: key_material.master_kek},
++        current=key_material.master_kek_kid,
++    )
++
++    transport = httpx.ASGITransport(app=app)
++    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
++        # 1. Unauthenticated /api/v1/auth/session reports mfa_enrollment_required=False
++        pre_res = await client.get("/api/v1/auth/session")
++        assert pre_res.status_code == 200
++        assert pre_res.json()["mfa_enrollment_required"] is False
++        pre_tok = str(pre_res.json()["csrf_token"])
++        pre_cook = str(pre_res.cookies.get(CSRF_COOKIE_NAME, pre_tok) or pre_tok)
++
++        # 2. Admin with 0 MFA factors gets mfa_pending=True and mfa_enrollment_required=True
++        client.cookies.set(CSRF_COOKIE_NAME, pre_cook)
++        login_res = await client.post(
++            "/api/v1/auth/local/login",
++            json={"username": "onboard_admin", "password": "CorrectPassword123"},
++            headers={CSRF_HEADER_NAME: pre_tok},
++        )
++        assert login_res.status_code == 200
++        ldata = login_res.json()
++        assert ldata["status"] == "mfa_required"
++        assert ldata["methods"] == ["webauthn", "totp", "recovery"]
++        assert ldata["preferred_method"] == "totp"
++        assert ldata["mfa_pending"] is True
++        assert ldata["mfa_enrollment_required"] is True
++
++        sess_cookie = login_res.cookies[SESSION_COOKIE_NAME]
++        sess_csrf = ldata["csrf_token"]
++        client.cookies.set(SESSION_COOKIE_NAME, sess_cookie)
++        client.cookies.set(CSRF_COOKIE_NAME, sess_csrf)
++
++        sess_res = await client.get("/api/v1/auth/session")
++        assert sess_res.status_code == 200
++        sdata = sess_res.json()
++        assert sdata["mfa_pending"] is True
++        assert sdata["mfa_enrollment_required"] is True
++
++        # 3. Enroll & confirm initial TOTP with enrollment_id -> generates 10 recovery codes
++        en1 = await client.post(
++            "/api/v1/auth/mfa/totp/enroll",
++            headers={CSRF_HEADER_NAME: sess_csrf},
++        )
++        assert en1.status_code == 200
++        sec1 = base64.b32decode(en1.json()["secret"])
++        c1 = await client.post(
++            "/api/v1/auth/mfa/totp/confirm",
++            json={"code": totp_at(sec1, int(time.time())), "enrollment_id": ldata["session_id"]},
++            headers={CSRF_HEADER_NAME: sess_csrf},
++        )
++        assert c1.status_code == 200
++        old_codes = c1.json()["recovery_codes"]
++        assert len(old_codes) == 10
++
++        # 4. Subsequent login with enrolled TOTP reports mfa_enrollment_required=False
++        pre_tok2, pre_cook2 = await _get_pre_session_csrf(client)
++        client.cookies.set(CSRF_COOKIE_NAME, pre_cook2)
++        login2 = await client.post(
++            "/api/v1/auth/local/login",
++            json={"username": "onboard_admin", "password": "CorrectPassword123"},
++            headers={CSRF_HEADER_NAME: pre_tok2},
++        )
++        assert login2.status_code == 200
++        l2 = login2.json()
++        assert l2["mfa_pending"] is True
++        assert l2["mfa_enrollment_required"] is False
++        assert l2["methods"] == ["totp", "recovery"]
++
++        client.cookies.set(SESSION_COOKIE_NAME, login2.cookies[SESSION_COOKIE_NAME])
++        client.cookies.set(CSRF_COOKIE_NAME, l2["csrf_token"])
++        sess2 = await client.get("/api/v1/auth/session")
++        assert sess2.status_code == 200
++        assert sess2.json()["mfa_pending"] is True
++        assert sess2.json()["mfa_enrollment_required"] is False
++
++        # 5. Elevate to AAL2 and overwrite active TOTP without enrollment_id ->
++        #    POST /api/v1/auth/mfa/totp/confirm regenerates 10 recovery codes!
++        v_res = await client.post(
++            "/api/v1/auth/mfa/verify",
++            json={"method": "totp", "code": totp_at(sec1, int(time.time()) + 30)},
++            headers={CSRF_HEADER_NAME: l2["csrf_token"]},
++        )
++        assert v_res.status_code == 200
++        aal2_csrf = v_res.json()["csrf_token"]
++        client.cookies.set(SESSION_COOKIE_NAME, v_res.cookies[SESSION_COOKIE_NAME])
++        client.cookies.set(CSRF_COOKIE_NAME, aal2_csrf)
++
++        en2 = await client.post(
++            "/api/v1/auth/mfa/totp/enroll",
++            headers={CSRF_HEADER_NAME: aal2_csrf},
++        )
++        assert en2.status_code == 200
++        sec2 = base64.b32decode(en2.json()["secret"])
++        c2 = await client.post(
++            "/api/v1/auth/mfa/totp/confirm",
++            json={"code": totp_at(sec2, int(time.time()))},
++            headers={CSRF_HEADER_NAME: aal2_csrf},
++        )
++        assert c2.status_code == 200
++        c2_data = c2.json()
++        assert c2_data["confirmed"] is True
++        assert c2_data["ok"] is True
++        new_codes = c2_data["recovery_codes"]
++        assert len(new_codes) == 10
++        assert set(new_codes) != set(old_codes)
++
++        # Verify old code is invalidated while new code verifies
++        rec_svc = RecoveryCodeService(key_material.auth_pepper)
++        ctx = RLSContext(principal_id=p_id, workspace_id=ws_id, aal_level=2)
++        async with factory.session(ctx) as db_sess:
++            assert await rec_svc.consume_code(db_sess, p_id, old_codes[0]) == -1
++            assert await rec_svc.consume_code(db_sess, p_id, new_codes[0]) == 9
++
++    assert TotpService is not None
+diff --git a/kanban/tests/oauth/test_device_flow.py b/kanban/tests/oauth/test_device_flow.py
+index b11598e7..dc064451 100644
+--- a/kanban/tests/oauth/test_device_flow.py
++++ b/kanban/tests/oauth/test_device_flow.py
+@@ -5,6 +5,7 @@
+ from __future__ import annotations
+ 
+ import base64
++import dataclasses
+ import uuid
+ from datetime import UTC, datetime, timedelta
+ from typing import TYPE_CHECKING, Any
+@@ -14,6 +15,11 @@ from sqlalchemy import update
+ 
+ from database.models.oauth import OAuthClient, OAuthDeviceCode, OAuthGrant
+ from kanban.api.problems import ProblemException
++from kanban.auth.sessions.csrf import (
++    CSRF_COOKIE_NAME,
++    CSRF_HEADER_NAME,
++    generate_csrf_token,
++)
+ from kanban.oauth.device import (
+     BASE20_ALPHABET,
+     USER_CODE_PATTERN,
+@@ -404,8 +410,12 @@ async def test_case_3_personal_mcp_keys_lifecycle(
+     client = api_env.client
+     user = await make_user("dan", workspace_role="WORKSPACE_MEMBER")
+     as_principal(user)
+-
+-    # 1. Mint personal key
++    assert api_env.resolver.principal is not None
++    sid = uuid.uuid4()
++    api_env.resolver.principal = dataclasses.replace(api_env.resolver.principal, session_id=sid)
++    csrf_token = generate_csrf_token(sid, b"\x00" * 32)
++    client.headers[CSRF_HEADER_NAME] = csrf_token
++    client.cookies.set(CSRF_COOKIE_NAME, csrf_token)
+     resp_mint = await client.post(
+         "/api/v1/auth/mcp-keys",
+         json={
+diff --git a/kanban/tests/oauth/test_kan586_mcp_bearer_oauth2_e2e.py b/kanban/tests/oauth/test_kan586_mcp_bearer_oauth2_e2e.py
+index 2d9c344d..dc42abd5 100644
+--- a/kanban/tests/oauth/test_kan586_mcp_bearer_oauth2_e2e.py
++++ b/kanban/tests/oauth/test_kan586_mcp_bearer_oauth2_e2e.py
+@@ -7,10 +7,12 @@
+ from __future__ import annotations
+ 
+ import base64
++import dataclasses
+ import hashlib
+ import re
+ import secrets
+ import urllib.parse
++import uuid
+ from pathlib import Path
+ from typing import TYPE_CHECKING, Any
+ 
+@@ -18,6 +20,11 @@ import pytest
+ from sqlalchemy import text
+ 
+ from kanban.api.deps import PrincipalContext
++from kanban.auth.sessions.csrf import (
++    CSRF_COOKIE_NAME,
++    CSRF_HEADER_NAME,
++    generate_csrf_token,
++)
+ from kanban.auth.sessions.resolver import SessionCookieResolver
+ from kanban.oauth.jwt import verify_access_token
+ from kanban.tests.security.helpers import create_workspace
+@@ -79,6 +86,14 @@ async def test_agy_bearer_e2e_routing_capabilities_and_workpad(
+     ]
+ 
+     as_principal(seeded_user, aal_level=2)
++    assert api_env.resolver.principal is not None
++    session_uuid = uuid.uuid4()
++    api_env.resolver.principal = dataclasses.replace(
++        api_env.resolver.principal, session_id=session_uuid
++    )
++    csrf_token = generate_csrf_token(session_uuid, b"\x00" * 32)
++    api_env.client.headers[CSRF_HEADER_NAME] = csrf_token
++    api_env.client.cookies.set(CSRF_COOKIE_NAME, csrf_token)
+     # 1. Mint agent key WITHOUT specifying capability_mask -> defaults to 31
+     mint_resp = await api_env.client.post(
+         "/api/v1/auth/mcp-keys",
+@@ -162,7 +177,13 @@ async def test_agy_bearer_e2e_routing_capabilities_and_workpad(
+     trace_lines.append(f"[4] POST /mcp/agent/ tools/list -> 200 tools={tool_names}")
+ 
+     # Create a ticket via REST as user, then call search_tickets & update_workpad via MCP
+-    as_principal(seeded_user, aal_level=1)
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=seeded_user.id,
++        workspace_id=seeded_user.workspace_id,
++        token_scopes=("session",),
++        aal_level=1,
++        session_id=session_uuid,
++    )
+     issue_resp = await api_env.client.post(
+         f"/api/v1/projects/{project_id}/issues",
+         json={"summary": "KAN-586 E2E Ticket", "description_markdown": "Initial"},
+diff --git a/kanban/tests/oauth/test_oauth_flow.py b/kanban/tests/oauth/test_oauth_flow.py
+index c8fecbaf..24859570 100644
+--- a/kanban/tests/oauth/test_oauth_flow.py
++++ b/kanban/tests/oauth/test_oauth_flow.py
+@@ -5,6 +5,7 @@
+ from __future__ import annotations
+ 
+ import base64
++import dataclasses
+ import hashlib
+ import importlib
+ import json
+@@ -32,6 +33,11 @@ from database.models.oauth import (
+ )
+ from kanban.api.deps import PrincipalContext
+ from kanban.app import create_internal_app
++from kanban.auth.sessions.csrf import (
++    CSRF_COOKIE_NAME,
++    CSRF_HEADER_NAME,
++    generate_csrf_token,
++)
+ from kanban.oauth.jwt import (
+     get_jwks,
+     mint_access_token,
+@@ -1461,6 +1467,12 @@ async def test_case_11_mcp_api_key_label_and_project_scoping(
+     user = await make_user("helen", workspace_role="WORKSPACE_ADMIN")
+     _project = await make_project("HEL", created_by=user)
+     as_principal(user)
++    assert api_env.resolver.principal is not None
++    sid = uuid.uuid4()
++    api_env.resolver.principal = dataclasses.replace(api_env.resolver.principal, session_id=sid)
++    csrf_token = generate_csrf_token(sid, b"\x00" * 32)
++    client.headers[CSRF_HEADER_NAME] = csrf_token
++    client.cookies.set(CSRF_COOKIE_NAME, csrf_token)
+ 
+     # 1. Mint personal key with label and project key
+     resp_mint = await client.post(
+diff --git a/kanban/web_static.py b/kanban/web_static.py
+index 0bf72a23..dc5bde42 100644
+--- a/kanban/web_static.py
++++ b/kanban/web_static.py
+@@ -129,6 +129,8 @@ class PrecompressedSPAStaticApp:
+             "/llms.txt",
+             "/llms-full.txt",
+             "/llms-skills",
++            "/llms-setup.txt",
++            "/llms-setup",
+         )
+         is_oauth_device_spa = (
+             raw_path == "/oauth/device"
