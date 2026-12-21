@@ -1,17 +1,54 @@
-1 file left unchanged
-All checks passed!
-........................................................................ [ 61%]
-..............................................                           [100%]
-118 passed in 130.38s (0:02:10)
-Name                              Stmts   Miss Branch BrPart  Cover   Missing
------------------------------------------------------------------------------
-kanban/api/v1/admin/mcp_keys.py     205      5     58      8    95%   165->155, 168->155, 237->240, 348, 426, 429, 438, 449
-kanban/api/v1/auth_local.py          74      9     22      5    83%   51-52, 56-60, 81-82, 109->129, 115->129
-kanban/api/v1/auth_mcp_keys.py      147      9     30      5    90%   148-152, 186, 222->225, 268, 279, 308
-kanban/api/v1/auth_mfa.py           330     27    104     14    90%   79-84, 135, 141-152, 179, 197, 200-201, 209, 221, 228, 238->240, 359-360, 420->422, 517-518, 575->586, 620-621, 653-661, 678->688, 686->688
-kanban/api/v1/auth_session.py       192     65     70     13    59%   71-92, 102, 116, 119, 138->143, 160-184, 195->201, 198->201, 225->229, 306-337, 346-360, 382, 395, 412, 427-429, 434->449, 462-465, 472->476
-kanban/api/v1/user_settings.py      647    220    188     28    62%   95, 102, 109, 119, 127, 137, 158-166, 280-281, 334-335, 338-339, 358-359, 379-380, 393->395, 414-419, 425-436, 438-444, 462->486, 465->486, 482->486, 520->523, 558-559, 572->584, 574->584, 575->584, 577, 579->575, 596->599, 604, 642, 649, 658-661, 717-718, 755-762, 795->798, 971, 998-999, 1016-1039, 1104-1107, 1112-1134, 1139-1168, 1173-1179, 1183-1185, 1232-1250, 1266-1323, 1335-1372, 1380-1419, 1431-1433, 1444-1448, 1467-1556, 1577-1586, 1615-1634
-kanban/cli/auth.py                  373     34     84     11    89%   163-164, 171-172, 174-175, 182-183, 264, 267-268, 501->exit, 691-700, 740-747, 757-761, 781-783, 791-795, 820, 844-846, 924-925
-kanban/ops/llms_txt.py              368      2     88      6    98%   204->207, 248->257, 353->359, 856-857, 1119->1121, 1153->1155
------------------------------------------------------------------------------
-TOTAL                              2336    371    644     90    81%
+$ uv run pytest -W error kanban/tests/cli/test_auth_bootstrap.py kanban/tests/api/test_llms_txt.py kanban/tests/auth/test_local_login.py --cov=kanban.cli.auth --cov=kanban.ops.llms_txt --cov-branch --cov-report=term-missing -v
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-852-5687143c/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-852-5687143c
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 33 items
+
+kanban/tests/cli/test_auth_bootstrap.py::test_bootstrap_developer_preset_and_revoke PASSED [  3%]
+kanban/tests/cli/test_auth_bootstrap.py::test_bootstrap_security_preset_seeds_triage_fields PASSED [  6%]
+kanban/tests/cli/test_auth_bootstrap.py::test_bootstrap_negative_guards_and_fail_closed PASSED [  9%]
+kanban/tests/cli/test_auth_bootstrap.py::test_standalone_keyring_resolution_and_missing_fail_closed PASSED [ 12%]
+kanban/tests/cli/test_auth_bootstrap.py::test_non_interactive_key_mint_guard_and_password_change_revokes_bootstrap PASSED [ 15%]
+kanban/tests/cli/test_auth_bootstrap.py::test_check_forbidden_secret_args_direct PASSED [ 18%]
+kanban/tests/cli/test_auth_bootstrap.py::test_bootstrap_cli_coverage_paths PASSED [ 21%]
+kanban/tests/cli/test_auth_bootstrap.py::test_bootstrap_bearer_http_end_to_end PASSED [ 24%]
+kanban/tests/cli/test_auth_bootstrap.py::test_emergency_unlock_coverage PASSED [ 27%]
+kanban/tests/cli/test_auth_bootstrap.py::test_bootstrap_and_unlock_error_branches PASSED [ 30%]
+kanban/tests/cli/test_auth_bootstrap.py::test_revoke_bootstrap_rejects_bypass_role PASSED [ 33%]
+kanban/tests/api/test_llms_txt.py::test_llms_txt_positive_get_and_head PASSED [ 36%]
+kanban/tests/api/test_llms_txt.py::test_llms_full_txt_positive_get_and_head PASSED [ 39%]
+kanban/tests/api/test_llms_txt.py::test_llms_skills_endpoints_positive PASSED [ 42%]
+kanban/tests/api/test_llms_txt.py::test_system_skills_catalog_endpoint PASSED [ 45%]
+kanban/tests/api/test_llms_txt.py::test_negative_and_security_cases PASSED [ 48%]
+kanban/tests/api/test_llms_txt.py::test_content_invariants_and_byte_budgets PASSED [ 51%]
+kanban/tests/api/test_llms_txt.py::test_byte_limit_exceeded_guards PASSED [ 54%]
+kanban/tests/api/test_llms_txt.py::test_llms_txt_docs_surface_tools_parity PASSED [ 57%]
+kanban/tests/api/test_llms_txt.py::test_llms_skills_index_and_ed25519_verification PASSED [ 60%]
+kanban/tests/api/test_llms_txt.py::test_production_missing_kek_fails_closed PASSED [ 63%]
+kanban/tests/api/test_llms_txt.py::test_kek_rotation_keyring_resolution_and_cache_hygiene PASSED [ 66%]
+kanban/tests/api/test_llms_txt.py::test_openapi_schema_count_parity_preserved PASSED [ 69%]
+kanban/tests/api/test_llms_txt.py::test_llms_setup_progressive_stages_and_sync PASSED [ 72%]
+kanban/tests/api/test_llms_txt.py::test_llms_setup_repo_sync_limits_and_dockerfile PASSED [ 75%]
+kanban/tests/auth/test_local_login.py::test_case_1_positive_login PASSED [ 78%]
+kanban/tests/auth/test_local_login.py::test_case_1b_login_with_enrolled_passkey_prefers_webauthn PASSED [ 81%]
+kanban/tests/auth/test_local_login.py::test_case_4_and_5_enumeration_body_and_work_equality PASSED [ 84%]
+kanban/tests/auth/test_local_login.py::test_case_6_enumeration_timing_bounded PASSED [ 87%]
+kanban/tests/auth/test_local_login.py::test_case_7_security_rate_limits PASSED [ 90%]
+kanban/tests/auth/test_local_login.py::test_case_11_secret_hygiene PASSED [ 93%]
+kanban/tests/auth/test_local_login.py::test_case_10_login_rehash_and_resilience PASSED [ 96%]
+kanban/tests/auth/test_local_login.py::test_mfa_enrollment_required_and_totp_overwrite_recovery_regeneration PASSED [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                     Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------
+kanban/cli/auth.py         373     13     84      8    95%   163-164, 501->exit, 746->763, 757-761, 820, 844-846, 894, 924-925, 938
+kanban/ops/llms_txt.py     368     19     88     10    93%   204->207, 220-221, 228-229, 231, 233, 247-257, 306, 353->359, 357, 856-857, 1119->1121, 1153->1155
+--------------------------------------------------------------------
+TOTAL                      741     32    172     18    94%
+============================= 33 passed in 43.05s ==============================

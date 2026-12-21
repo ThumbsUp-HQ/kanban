@@ -20,15 +20,22 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from database.session import RLSSessionFactory
+from database.session import RLSContext, RLSSessionFactory
 from database.testing.pg_harness import build_dsn
 from deploy.standalone.keyring import load_or_create_keyring
 from kanban.api.deps import PrincipalContext
+from kanban.app import create_app
 from kanban.auth.sessions.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, generate_csrf_token
+from kanban.auth.sessions.resolver import SessionCookieResolver
 from kanban.auth.sessions.service import SessionService
 from kanban.auth.setup import mint_setup_token_if_uninitialized
-from kanban.cli.auth import _resolve_app_dsn_and_key_material
+from kanban.cli.auth import (
+    _read_bootstrap_context,
+    _resolve_app_dsn_and_key_material,
+    register_auth_subparsers,
+)
 from kanban.cli.ctl import main
+from kanban.cli.ops import check_forbidden_secret_args
 from kanban.security.boundary import CredentialBoundary
 from kanban.security.keys import KeyMaterial
 from kanban.security.mcp_keys import introspect_subject_token, mint_mcp_api_key
@@ -574,3 +581,441 @@ async def test_non_interactive_key_mint_guard_and_password_change_revokes_bootst
         {"ws_id": admin.workspace_id},
     )
     assert int(rev_event or 0) >= 1
+
+
+def test_check_forbidden_secret_args_direct() -> None:
+    """Direct unit tests for check_forbidden_secret_args across all secret flags."""
+    for flag in (
+        "--password",
+        "--temp-password",
+        "--token",
+        "--setup-token",
+        "--secret",
+        "--api-key",
+        "--key",
+        "--passphrase",
+    ):
+        assert check_forbidden_secret_args(["auth", "bootstrap", flag, "val"]) is True
+        assert check_forbidden_secret_args(["auth", "bootstrap", f"{flag}=val"]) is True
+
+    assert check_forbidden_secret_args(["auth", "bootstrap", "--username", "admin"]) is False
+    assert check_forbidden_secret_args(["auth", "bootstrap", "--", "--password", "x"]) is False
+
+    import argparse  # noqa: PLC0415
+
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="cmd")
+    register_auth_subparsers(sub)
+    with pytest.raises(SystemExit) as exc_info:
+        parser.parse_args(["auth", "bootstrap", "--password", "x"])
+    assert exc_info.value.code == 2
+
+
+@pytest.mark.usefixtures("_env_keys", "clean_setup_db")
+@pytest.mark.asyncio
+async def test_bootstrap_cli_coverage_paths(
+    pg_worker_db: AsyncEngine,
+    key_material: KeyMaterial,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover token file errors, non-JSON stdout summary, and --workspace revoke paths."""
+    monkeypatch.setenv("KANBAN_DATABASE_URL", _app_dsn(pg_worker_db))
+    run_dir = tmp_path / "run"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("KB_RUN_DIR", str(run_dir))
+
+    # Empty, malformed, and symlink setup token files fail closed (exit 1)
+    tok_file = run_dir / "setup_token"
+    monkeypatch.setenv("KB_SETUP_TOKEN_FILE", str(tok_file))
+
+    tok_file.write_bytes(b"")
+    code_empty, _, err_empty = _run_ctl(["auth", "bootstrap"])
+    assert code_empty == 1
+    assert "invalid size" in err_empty.lower()
+
+    tok_file.write_text("not-a-valid-token\n", encoding="utf-8")
+    code_bad, _, err_bad = _run_ctl(["auth", "bootstrap"])
+    assert code_bad == 1
+    assert "format" in err_bad.lower()
+
+    sym_file = run_dir / "setup_token_sym"
+    sym_file.symlink_to(tok_file)
+    monkeypatch.setenv("KB_SETUP_TOKEN_FILE", str(sym_file))
+    code_sym, _, err_sym = _run_ctl(["auth", "bootstrap"])
+    assert code_sym == 1
+    assert "symlink" in err_sym.lower()
+
+    tok_dir = run_dir / "setup_token_dir"
+    tok_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("KB_SETUP_TOKEN_FILE", str(tok_dir))
+    code_dir, _, err_dir = _run_ctl(["auth", "bootstrap"])
+    assert code_dir == 1
+    assert "regular file" in err_dir.lower()
+
+    # Mint real setup token and run non-JSON stdout bootstrap (--preset developer)
+    monkeypatch.setenv("KB_SETUP_TOKEN_FILE", str(tok_file))
+    tok_file.unlink()
+    await _mint_setup_token_file(pg_worker_db, key_material, tok_file)
+    code_ok, out_ok, err_ok = _run_ctl(["auth", "bootstrap"])
+    assert code_ok == 0, err_ok
+    assert "BOOTSTRAP_SUCCESS" in out_ok
+    assert "preset=developer" in out_ok
+    assert "custom_fields=none" in out_ok
+
+    # Corrupt bootstrap_context.json and exercise both no-workspace and --workspace revoke paths
+    ctx_file = run_dir / "bootstrap_context.json"
+    ctx_file.write_text("{corrupt-json", encoding="utf-8")
+    code_rev_nows, out_rev_nows, err_rev_nows = _run_ctl(["auth", "revoke-bootstrap"])
+    assert code_rev_nows == 0, err_rev_nows
+    assert "BOOTSTRAP_KEYS_REVOKED" in out_rev_nows
+    assert "revoked_count=1" in out_rev_nows
+
+    code_rev, out_rev, err_rev = _run_ctl(["auth", "revoke-bootstrap", "--workspace", "general"])
+    assert code_rev == 0, err_rev
+    assert "BOOTSTRAP_KEYS_REVOKED" in out_rev
+    assert "revoked_count=0" in out_rev
+
+    code_none, out_none, err_none = _run_ctl(
+        ["auth", "revoke-bootstrap", "--username", "no_such_admin"]
+    )
+    assert code_none == 0, err_none
+    assert "revoked_count=0" in out_none
+
+
+@pytest.mark.usefixtures("_env_keys", "clean_setup_db")
+@pytest.mark.asyncio
+async def test_bootstrap_bearer_http_end_to_end(
+    pg_worker_db: AsyncEngine,
+    key_material: KeyMaterial,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify real Authorization: Bearer <bootstrap_api_key> HTTP behavior end-to-end."""
+    import httpx  # noqa: PLC0415
+
+    tok_file = tmp_path / "run" / "setup_token"
+    monkeypatch.setenv("KB_RUN_DIR", str(tmp_path / "run"))
+    monkeypatch.setenv("KB_SETUP_TOKEN_FILE", str(tok_file))
+    monkeypatch.setenv("KANBAN_DATABASE_URL", _app_dsn(pg_worker_db))
+    await _mint_setup_token_file(pg_worker_db, key_material, tok_file)
+
+    code, out, err = _run_ctl(
+        [
+            "auth",
+            "bootstrap",
+            "--preset",
+            "security",
+            "--project-name",
+            "Sec Lab",
+            "--project-key",
+            "SECLAB",
+            "--json-out",
+            "-",
+        ]
+    )
+    assert code == 0, err
+    boot_data = json.loads(out)
+    boot_key = boot_data["bootstrap_api_key"]
+    assert boot_key.startswith("kb_adm_")
+
+    app_engine = create_async_engine(_app_dsn(pg_worker_db), pool_size=5, max_overflow=0)
+    session_factory = RLSSessionFactory(app_engine)
+    session_service = SessionService(key_material.session_hmac_key)
+    app = create_app()
+    app.state.key_material = key_material
+    app.state.session_factory = session_factory
+    app.state.session_service = session_service
+    app.state.principal_resolver = SessionCookieResolver(session_service, session_factory)
+
+    bearer_headers = {"Authorization": f"Bearer {boot_key}"}
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            # 1. Seeded security custom fields readable over HTTP
+            cf_resp = await client.get(
+                "/api/v1/projects/SECLAB/custom-fields", headers=bearer_headers
+            )
+            assert cf_resp.status_code == 200, cf_resp.text
+            cf_items = cf_resp.json()
+            cf_list = cf_items.get("items", cf_items) if isinstance(cf_items, dict) else cf_items
+            assert [f["slug"] for f in cf_list] == ["cve-id", "impact", "likelihood"]
+
+            # 2. Admin read endpoint succeeds with bootstrap Bearer token
+            adm_get = await client.get("/api/v1/admin/mcp-keys", headers=bearer_headers)
+            assert adm_get.status_code == 200, adm_get.text
+
+            # 3. Non-interactive key minting is blocked (403) on all 3 endpoints
+            for mint_ep in ("/api/v1/mcp-keys", "/api/v1/auth/mcp-keys", "/api/v1/admin/mcp-keys"):
+                mint_resp = await client.post(
+                    mint_ep,
+                    headers=bearer_headers,
+                    json={"surface": "agent", "scopes": ["agent:read"], "scope_tier": "workspace"},
+                )
+                assert mint_resp.status_code == 403, f"{mint_ep}: {mint_resp.text}"
+
+            # 4. After kanban-ctl auth revoke-bootstrap, Bearer token returns 401
+            rev_code, rev_out, rev_err = _run_ctl(["auth", "revoke-bootstrap", "--json-out", "-"])
+            assert rev_code == 0, rev_err
+            assert json.loads(rev_out)["revoked_count"] == 1
+
+            adm_after_rev = await client.get("/api/v1/admin/mcp-keys", headers=bearer_headers)
+            assert adm_after_rev.status_code == 401, adm_after_rev.text
+
+            # 5. Also verify POST /api/v1/auth/me/password revokes an active bootstrap key over HTTP
+            await _assert_password_change_revokes_bearer_key(
+                client=client,
+                session_factory=session_factory,
+                session_service=session_service,
+                key_material=key_material,
+                boot_data=boot_data,
+            )
+    finally:
+        await app_engine.dispose()
+
+
+async def _assert_password_change_revokes_bearer_key(
+    *,
+    client: object,
+    session_factory: RLSSessionFactory,
+    session_service: SessionService,
+    key_material: KeyMaterial,
+    boot_data: dict[str, object],
+) -> None:
+    """Mint a bootstrap key, change password via HTTP, and confirm Bearer returns 401."""
+    import httpx  # noqa: PLC0415
+
+    assert isinstance(client, httpx.AsyncClient)
+    principal_id = uuid.UUID(str(boot_data["principal_id"]))
+    workspace_id = uuid.UUID(str(boot_data["workspace_id"]))
+    rls_ctx = RLSContext(
+        principal_id=principal_id,
+        workspace_id=workspace_id,
+        aal_level=2,
+        token_scopes=("session",),
+    )
+    async with session_factory.session(rls_ctx) as db_sess:
+        _, raw_key_2 = await mint_mcp_api_key(
+            db_sess,
+            workspace_id=workspace_id,
+            principal_id=principal_id,
+            created_by_id=principal_id,
+            surface="admin",
+            scopes=["admin:read", "admin:write"],
+            label="first-boot-agent-bootstrap",
+            capability_mask=127,
+            expires_at=datetime.now(UTC) + timedelta(minutes=30),
+        )
+        issued = await session_service.create_after_login(
+            db_sess,
+            principal_id=principal_id,
+            workspace_id=workspace_id,
+            aal_level=2,
+            mfa_pending=False,
+        )
+        await db_sess.commit()
+
+    bearer_headers_2 = {"Authorization": f"Bearer {raw_key_2}"}
+    assert (await client.get("/api/v1/admin/mcp-keys", headers=bearer_headers_2)).status_code == 200
+
+    csrf_tok = generate_csrf_token(issued.session_id, key_material.session_hmac_key)
+    client.cookies.set("kb_session", issued.cookie_val)
+    client.cookies.set(CSRF_COOKIE_NAME, csrf_tok)
+    pw_resp = await client.post(
+        "/api/v1/auth/me/password",
+        headers={CSRF_HEADER_NAME: csrf_tok},
+        json={
+            "current_password": str(boot_data["temp_password"]),
+            "new_password": "RotatedAdminPassword1234!",
+        },
+    )
+    assert pw_resp.status_code == 200, pw_resp.text
+
+    adm_after_pw = await client.get("/api/v1/admin/mcp-keys", headers=bearer_headers_2)
+    assert adm_after_pw.status_code == 401, adm_after_pw.text
+
+
+@pytest.mark.usefixtures("_env_keys", "clean_setup_db")
+@pytest.mark.asyncio
+async def test_emergency_unlock_coverage(
+    pg_worker_db: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover auth emergency-unlock paths in kanban.cli.auth for >=95% branch coverage."""
+    admin_dsn = pg_worker_db.url.render_as_string(hide_password=False)
+    monkeypatch.setenv("KANBAN_ADMIN_DATABASE_URL", admin_dsn)
+
+    # 1. Missing --enable-local-admin, oversized reason, control-char reason -> exit 2
+    assert _run_ctl(["auth", "emergency-unlock", "--reason", "Missing flag"])[0] == 2
+    assert (
+        _run_ctl(["auth", "emergency-unlock", "--enable-local-admin", "--reason", "a" * 300])[0]
+        == 2
+    )
+    assert (
+        _run_ctl(["auth", "emergency-unlock", "--enable-local-admin", "--reason", "\x01\x02"])[0]
+        == 2
+    )
+
+    # 2. No workspaces in DB -> exit 1
+    code_empty, _, err_empty = _run_ctl(
+        ["auth", "emergency-unlock", "--enable-local-admin", "--reason", "No workspace check"]
+    )
+    assert code_empty == 1
+    assert "no workspaces" in err_empty.lower()
+
+    # 2. Seed one workspace -> unlock succeeds via implicit single workspace & --workspace slug/UUID
+    ws1 = uuid.uuid4()
+    ws2 = uuid.uuid4()
+    async with pg_worker_db.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, 'General', 'general')"),
+            {"id": ws1},
+        )
+
+    code_slug, out_slug, err_slug = _run_ctl(
+        [
+            "auth",
+            "emergency-unlock",
+            "--enable-local-admin",
+            "--workspace",
+            "general",
+            "--reason",
+            "Slug unlock test",
+        ]
+    )
+    assert code_slug == 0, err_slug
+    assert "EMERGENCY_UNLOCK_SUCCESS" in out_slug
+
+    code_uuid, out_uuid, err_uuid = _run_ctl(
+        [
+            "auth",
+            "emergency-unlock",
+            "--enable-local-admin",
+            "--workspace",
+            str(ws1),
+            "--reason",
+            "UUID unlock test",
+        ]
+    )
+    assert code_uuid == 0, err_uuid
+    assert "EMERGENCY_UNLOCK_SUCCESS" in out_uuid
+
+    code_missing, _, err_missing = _run_ctl(
+        [
+            "auth",
+            "emergency-unlock",
+            "--enable-local-admin",
+            "--workspace",
+            "does-not-exist",
+            "--reason",
+            "Missing slug",
+        ]
+    )
+    assert code_missing == 1
+    assert "not found" in err_missing.lower()
+
+    # 3. Multiple workspaces without --workspace -> exit 2
+    async with pg_worker_db.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, 'Second', 'second')"),
+            {"id": ws2},
+        )
+
+    code_multi, _, err_multi = _run_ctl(
+        [
+            "auth",
+            "emergency-unlock",
+            "--enable-local-admin",
+            "--reason",
+            "Ambiguous multi workspace",
+        ]
+    )
+    assert code_multi == 2
+    assert "multiple workspaces" in err_multi.lower()
+
+
+def test_bootstrap_and_unlock_error_branches(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover fail-closed keyring, DSN, and DB error branches in kanban.cli.auth."""
+    # 1. Missing KANBAN_DATABASE_URL + missing keyring -> exit 1 on bootstrap & revoke-bootstrap
+    monkeypatch.delenv("KANBAN_DATABASE_URL", raising=False)
+    monkeypatch.setenv("KANBAN_KEYRING_FILE", str(tmp_path / "missing_keyring.json"))
+    monkeypatch.setenv("KB_SETUP_TOKEN_FILE", str(tmp_path / "missing_tok"))
+    code_b, _, err_b = _run_ctl(["auth", "bootstrap"])
+    assert code_b == 1
+    assert "database" in err_b.lower() or "keyring" in err_b.lower()
+
+    code_r, _, err_r = _run_ctl(["auth", "revoke-bootstrap"])
+    assert code_r == 1
+    assert "database" in err_r.lower() or "keyring" in err_r.lower()
+
+    # 2. Invalid KANBAN_MASTER_KEK -> exit 1
+    monkeypatch.setenv("KANBAN_DATABASE_URL", "postgresql+asyncpg://kanban_app@localhost/db")
+    monkeypatch.setenv("KANBAN_MASTER_KEK", "not-valid-base64!")
+    code_k, _, _ = _run_ctl(["auth", "bootstrap"])
+    assert code_k == 1
+
+    # 3. Unreachable DB DSN -> revoke-bootstrap and emergency-unlock fail closed (exit 1)
+    monkeypatch.setenv("KANBAN_MASTER_KEK", _b64(b"k" * 32))
+    monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
+    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
+    monkeypatch.setenv("KANBAN_DATABASE_URL", "postgresql+asyncpg://u:p@127.0.0.1:1/bad")
+    monkeypatch.setenv("KANBAN_ADMIN_DATABASE_URL", "postgresql+asyncpg://u:p@127.0.0.1:1/bad")
+
+    code_rev_err, _, err_rev_err = _run_ctl(["auth", "revoke-bootstrap"])
+    assert code_rev_err == 1
+    assert "error" in err_rev_err.lower()
+
+    code_unl_err, _, err_unl_err = _run_ctl(
+        ["auth", "emergency-unlock", "--enable-local-admin", "--reason", "Unreachable DB test"]
+    )
+    assert code_unl_err == 1
+    assert "error" in err_unl_err.lower()
+
+    # 4. Corrupt / incomplete keyring.json & non-dict bootstrap_context.json
+    kr_bad = tmp_path / "bad_keyring.json"
+    kr_bad.write_text("{bad-json", encoding="utf-8")
+    monkeypatch.delenv("KANBAN_DATABASE_URL", raising=False)
+    monkeypatch.setenv("KANBAN_KEYRING_FILE", str(kr_bad))
+    assert _run_ctl(["auth", "bootstrap"])[0] == 1
+
+    kr_nodsn = tmp_path / "nodsn_keyring.json"
+    kr_nodsn.write_text(json.dumps({"master_kek": _b64(b"k" * 32)}), encoding="utf-8")
+    monkeypatch.setenv("KANBAN_KEYRING_FILE", str(kr_nodsn))
+    assert _run_ctl(["auth", "bootstrap"])[0] == 1
+
+    run_dir = tmp_path / "run_nondict"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "bootstrap_context.json").write_text("[]", encoding="utf-8")
+    monkeypatch.setenv("KB_RUN_DIR", str(run_dir))
+    assert _read_bootstrap_context() is None
+
+    # 5. Unexpected bootstrap DB error fails closed (exit 1)
+    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
+    monkeypatch.setenv("KANBAN_DATABASE_URL", "postgresql+asyncpg://kanban_app@127.0.0.1:1/db")
+    with patch(
+        "kanban.cli.auth._execute_bootstrap_tx",
+        side_effect=RuntimeError("simulated db error"),
+    ):
+        code_err, _, err_msg = _run_ctl(["auth", "bootstrap"])
+        assert code_err == 1
+        assert "error executing bootstrap" in err_msg.lower()
+
+
+@pytest.mark.usefixtures("_env_keys", "clean_setup_db")
+@pytest.mark.asyncio
+async def test_revoke_bootstrap_rejects_bypass_role(
+    pg_worker_db: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify revoke-bootstrap fails closed if executed with BYPASSRLS/superuser role."""
+    monkeypatch.setenv(
+        "KANBAN_DATABASE_URL", pg_worker_db.url.render_as_string(hide_password=False)
+    )
+    code, _, err = _run_ctl(["auth", "revoke-bootstrap"])
+    assert code == 1
+    assert "kanban_app" in err.lower()
