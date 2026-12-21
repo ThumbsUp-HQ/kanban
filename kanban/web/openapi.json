@@ -2927,6 +2927,7 @@
               "format": "uuid",
               "type": "string"
             },
+            "maxItems": 100,
             "title": "Role Ids",
             "type": "array"
           }
@@ -2957,6 +2958,7 @@
               "format": "uuid",
               "type": "string"
             },
+            "maxItems": 100,
             "minItems": 1,
             "title": "Role Ids",
             "type": "array"
@@ -7361,10 +7363,14 @@
             "type": "object"
           },
           "csr_pem": {
+            "maxLength": 16384,
+            "minLength": 1,
             "title": "Csr Pem",
             "type": "string"
           },
           "enrollment_token": {
+            "maxLength": 128,
+            "minLength": 1,
             "title": "Enrollment Token",
             "type": "string"
           },
@@ -9361,6 +9367,18 @@
             "description": "Issue key or UUID following target position in column.",
             "title": "Before Issue"
           },
+          "fencing_token": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional lease fencing token for concurrent mutation protection.",
+            "title": "Fencing Token"
+          },
           "override_wip": {
             "default": false,
             "description": "Flag indicating administrative intent to override hard WIP limit.",
@@ -9605,6 +9623,18 @@
             ],
             "description": "Updated target completion due date",
             "title": "Due Date"
+          },
+          "fencing_token": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional lease fencing token for concurrent mutation protection",
+            "title": "Fencing Token"
           },
           "label_ids": {
             "anyOf": [
@@ -10693,6 +10723,18 @@
             "description": "Whether unarchive was invoked as an administrative override",
             "title": "Admin Override",
             "type": "boolean"
+          },
+          "fencing_token": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional lease fencing token for concurrent mutation protection",
+            "title": "Fencing Token"
           },
           "reason": {
             "anyOf": [
@@ -17485,7 +17527,7 @@
                 "type": "null"
               }
             ],
-            "description": "Initial RBAC role (e.g. WORKSPACE_MEMBER, SERVER_ADMIN)",
+            "description": "Initial RBAC role (WORKSPACE_MEMBER, WORKSPACE_GUEST, WORKSPACE_ADMIN; SERVER_ADMIN requires SERVER_ADMIN caller)",
             "title": "Role"
           },
           "type": {
@@ -18021,6 +18063,92 @@
             "type": "string"
           },
           "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "maxProperties": 32,
+                "type": "object"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "maxProperties": 32,
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "maxItems": 64,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Value"
           }
         },
@@ -18291,8 +18419,13 @@
       },
       "PublicShareIssueListResponse": {
         "additionalProperties": false,
-        "description": "Allowlisted list of issues returned by GET /api/v1/public/shares/{token}/issues.",
+        "description": "Allowlisted paginated list of issues returned by GET /api/v1/public/shares/{token}/issues.",
         "properties": {
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/PublicShareIssueSummary"
@@ -18300,8 +18433,31 @@
             "title": "Items",
             "type": "array"
           },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "state_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "State Counts",
+            "type": "object"
+          },
           "total": {
             "title": "Total",
+            "type": "integer"
+          },
+          "total_project": {
+            "default": 0,
+            "title": "Total Project",
             "type": "integer"
           }
         },
@@ -19026,17 +19182,13 @@
       },
       "PublicShareSavedView": {
         "additionalProperties": false,
-        "description": "Allowlisted non-private saved view definition.",
+        "description": "Allowlisted project-scoped saved view definition.",
         "properties": {
           "display_props": {
-            "additionalProperties": true,
-            "title": "Display Props",
-            "type": "object"
+            "$ref": "#/components/schemas/PublicShareSavedViewDisplayProps"
           },
           "filters": {
-            "additionalProperties": true,
-            "title": "Filters",
-            "type": "object"
+            "$ref": "#/components/schemas/PublicShareSavedViewFilters"
           },
           "group_by": {
             "anyOf": [
@@ -19096,6 +19248,342 @@
           "sort_rank"
         ],
         "title": "PublicShareSavedView",
+        "type": "object"
+      },
+      "PublicShareSavedViewDisplayProps": {
+        "additionalProperties": false,
+        "description": "Strict positive-allowlist saved-view UI display properties.",
+        "properties": {
+          "compact_mode": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compact Mode"
+          },
+          "show_assignees": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Assignees"
+          },
+          "show_cycle": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Cycle"
+          },
+          "show_due_date": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Due Date"
+          },
+          "show_empty_groups": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Empty Groups"
+          },
+          "show_labels": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Labels"
+          },
+          "show_module": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Module"
+          },
+          "show_priority": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Priority"
+          },
+          "show_start_date": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Start Date"
+          },
+          "show_sub_issues": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Sub Issues"
+          },
+          "visible_columns": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "key",
+                    "summary",
+                    "state",
+                    "priority",
+                    "labels",
+                    "start_date",
+                    "due_date",
+                    "created_at",
+                    "updated_at",
+                    "cycle",
+                    "modules",
+                    "assignees"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visible Columns"
+          }
+        },
+        "title": "PublicShareSavedViewDisplayProps",
+        "type": "object"
+      },
+      "PublicShareSavedViewFilters": {
+        "additionalProperties": false,
+        "description": "Strict positive-allowlist saved-view filters (zero principal UUIDs).",
+        "properties": {
+          "blocked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked"
+          },
+          "cycle_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Cycle Ids",
+            "type": "array"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
+          "due_date_from": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date From"
+          },
+          "due_date_to": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date To"
+          },
+          "label_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Label Ids",
+            "type": "array"
+          },
+          "label_match": {
+            "anyOf": [
+              {
+                "enum": [
+                  "any",
+                  "all"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Match"
+          },
+          "module_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Module Ids",
+            "type": "array"
+          },
+          "overdue_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overdue Only"
+          },
+          "priority_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Priority Ids",
+            "type": "array"
+          },
+          "search_query": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Query"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "start_date_from": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date From"
+          },
+          "start_date_to": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date To"
+          },
+          "state_groups": {
+            "items": {
+              "enum": [
+                "backlog",
+                "unstarted",
+                "started",
+                "completed",
+                "cancelled"
+              ],
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "State Groups",
+            "type": "array"
+          },
+          "state_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "State Ids",
+            "type": "array"
+          }
+        },
+        "title": "PublicShareSavedViewFilters",
         "type": "object"
       },
       "PublicShareSavedViewListResponse": {
@@ -19331,6 +19819,17 @@
             "maxLength": 65536,
             "title": "Body Markdown",
             "type": "string"
+          },
+          "fencing_token": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fencing Token"
           },
           "revision": {
             "anyOf": [
@@ -19992,7 +20491,7 @@
             "anyOf": [
               {
                 "maxLength": 128,
-                "minLength": 4,
+                "minLength": 12,
                 "type": "string"
               },
               {
@@ -21484,6 +21983,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 200,
             "title": "Permissions",
             "type": "array"
           }
@@ -26758,6 +27258,7 @@
           "description": {
             "anyOf": [
               {
+                "maxLength": 2000,
                 "type": "string"
               },
               {
@@ -27028,6 +27529,7 @@
           "description": {
             "anyOf": [
               {
+                "maxLength": 2000,
                 "type": "string"
               },
               {
@@ -27937,9 +28439,9 @@
   },
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.2660",
-    "x-build-commit": "7c41ec04977f",
-    "x-openapi-bundle-hash": "f4aabeb5e85f4107d88a003d92373b853204b0eaaff9ee5b851120b87af585da"
+    "version": "0.2.3309",
+    "x-build-commit": "01b3915c6888",
+    "x-openapi-bundle-hash": "9437427282e5e45430ab33df06c2b42548fd0aff6ff2f5f6158a55db34d58ad8"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -40175,7 +40677,7 @@
         ]
       },
       "patch": {
-        "description": "Update issue fields under description ETag concurrency check.",
+        "description": "Update issue fields under description ETag and lease fencing concurrency checks.",
         "operationId": "patch_issue_api_v1_issues__issue_key__patch",
         "parameters": [
           {
@@ -40185,6 +40687,22 @@
             "schema": {
               "title": "Issue Key",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fencing_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fencing Token"
             }
           },
           {
@@ -40201,6 +40719,22 @@
                 }
               ],
               "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Kanban-Fencing-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Kanban-Fencing-Token"
             }
           }
         ],
@@ -40934,7 +41468,7 @@
     },
     "/api/v1/issues/{issue_key}/reset-rework-breaker": {
       "post": {
-        "description": "Reset tripped rework breaker for an issue. Only human users may invoke this.",
+        "description": "Reset tripped rework breaker for an issue. Requires human PROJECT_ADMIN authority.",
         "operationId": "api_reset_rework_breaker_api_v1_issues__issue_key__reset_rework_breaker_post",
         "parameters": [
           {
@@ -41307,6 +41841,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "fencing_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fencing Token"
+            }
+          },
+          {
             "in": "header",
             "name": "if-match",
             "required": false,
@@ -41320,6 +41870,22 @@
                 }
               ],
               "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Kanban-Fencing-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Kanban-Fencing-Token"
             }
           }
         ],
@@ -41403,6 +41969,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "fencing_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fencing Token"
+            }
+          },
+          {
             "in": "header",
             "name": "Kb-Blast-Hash",
             "required": false,
@@ -41416,6 +41998,22 @@
                 }
               ],
               "title": "Kb-Blast-Hash"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Kanban-Fencing-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Kanban-Fencing-Token"
             }
           }
         ],
@@ -41619,6 +42217,38 @@
             "schema": {
               "title": "Issue Ref",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fencing_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fencing Token"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Kanban-Fencing-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Kanban-Fencing-Token"
             }
           }
         ],
@@ -42352,6 +42982,38 @@
               "title": "Issue Ref",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "fencing_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fencing Token"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Kanban-Fencing-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Kanban-Fencing-Token"
+            }
           }
         ],
         "requestBody": {
@@ -42423,6 +43085,38 @@
             "schema": {
               "title": "Issue Ref",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fencing_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fencing Token"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Kanban-Fencing-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Kanban-Fencing-Token"
             }
           }
         ],
@@ -42746,6 +43440,38 @@
             "schema": {
               "title": "Issue Ref",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fencing_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fencing Token"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Kanban-Fencing-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Kanban-Fencing-Token"
             }
           }
         ],
@@ -43173,7 +43899,7 @@
     },
     "/api/v1/media-proxy": {
       "get": {
-        "description": "Retrieve external Markdown image over DNS-pinned cookieless socket.\n\nPermits either a valid HMAC-signed (sig, exp) query OR an authenticated session/Bearer\nprincipal while enforcing MEDIA_PROXY_PRINCIPAL rate limits. Unauthenticated callers\nwithout valid (sig, exp) fail closed (401/403) before URL parsing or DNS lookup.",
+        "description": "Retrieve external Markdown image over DNS-pinned cookieless socket.\n\nPermits either a valid HMAC-signed (sig, exp[, ws]) query OR an authenticated session/Bearer\nprincipal while enforcing MEDIA_PROXY_PRINCIPAL rate limits. Unauthenticated callers\nwithout valid (sig, exp) fail closed (401/403) before URL parsing or DNS lookup.",
         "operationId": "get_media_proxy_api_v1_media_proxy_get",
         "parameters": [
           {
@@ -43221,6 +43947,24 @@
               ],
               "description": "Optional expiration timestamp (UNIX epoch seconds)",
               "title": "Exp"
+            }
+          },
+          {
+            "description": "Optional workspace ID bound into signed media URL",
+            "in": "query",
+            "name": "ws",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional workspace ID bound into signed media URL",
+              "title": "Ws"
             }
           }
         ],
@@ -47933,7 +48677,7 @@
     },
     "/api/v1/projects/{project_ref}/public-shares": {
       "get": {
-        "description": "List public share presets (PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN at AAL1).",
+        "description": "List public share presets (metadata at AAL1; live token unsealing requires verified AAL2).",
         "operationId": "list_public_shares_api_v1_projects__project_ref__public_shares_get",
         "parameters": [
           {
@@ -48138,7 +48882,7 @@
     },
     "/api/v1/projects/{project_ref}/public-shares/{share_id}": {
       "get": {
-        "description": "Retrieve one public share preset (PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN).",
+        "description": "Retrieve one public share preset (metadata at AAL1; live token unsealing requires AAL2).",
         "operationId": "get_public_share_api_v1_projects__project_ref__public_shares__share_id__get",
         "parameters": [
           {
@@ -50497,8 +51241,8 @@
             "name": "trials",
             "required": false,
             "schema": {
-              "default": 10000,
-              "maximum": 50000,
+              "default": 2000,
+              "maximum": 5000,
               "minimum": 10,
               "title": "Trials",
               "type": "integer"
@@ -50659,6 +51403,30 @@
               "title": "Token",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 50000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -50719,6 +51487,30 @@
             "schema": {
               "title": "Token",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 50000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
             }
           }
         ],
@@ -50876,6 +51668,90 @@
           },
           {
             "in": "query",
+            "name": "state_groups",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State Groups"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state_ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State Ids"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "board_rank",
+              "enum": [
+                "board_rank",
+                "updated_desc",
+                "sequence_desc",
+                "priority"
+              ],
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_lane_limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Per Lane Limit"
+            }
+          },
+          {
+            "in": "query",
             "name": "cycle_id",
             "required": false,
             "schema": {
@@ -50917,6 +51793,18 @@
               "maximum": 500,
               "minimum": 1,
               "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 50000,
+              "minimum": 0,
+              "title": "Offset",
               "type": "integer"
             }
           }
@@ -51059,6 +51947,30 @@
               "title": "Issue Key",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 50000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -51129,6 +52041,30 @@
               "title": "Issue Key",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 50000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -51189,6 +52125,30 @@
             "schema": {
               "title": "Token",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 50000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
             }
           }
         ],
@@ -51251,6 +52211,30 @@
               "title": "Token",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 50000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -51311,6 +52295,30 @@
             "schema": {
               "title": "Token",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 50000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
             }
           }
         ],
@@ -51968,22 +52976,6 @@
                 }
               ],
               "title": "  Host-Kb Csrf"
-            }
-          },
-          {
-            "in": "cookie",
-            "name": "kb_csrf",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Kb Csrf"
             }
           }
         ],
@@ -53274,7 +54266,7 @@
     },
     "/api/v1/users/{principal_id}/avatar": {
       "get": {
-        "description": "Retrieve and serve user avatar image bytes.",
+        "description": "Retrieve and serve workspace-scoped user avatar bytes under RLS and timing floor.",
         "operationId": "get_user_avatar_api_v1_users__principal_id__avatar_get",
         "parameters": [
           {
@@ -55472,7 +56464,7 @@
     },
     "/api/v1/workspaces/{workspace_ref}/settings": {
       "get": {
-        "description": "Retrieve workspace settings by slug or UUID. Requires WORKSPACE_ADMIN or SERVER_ADMIN.",
+        "description": "Retrieve workspace settings by slug or UUID. Requires WORKSPACE_ADMIN/SERVER_ADMIN AAL2.",
         "operationId": "get_workspace_settings_by_ref_api_v1_workspaces__workspace_ref__settings_get",
         "parameters": [
           {
@@ -55531,7 +56523,7 @@
         ]
       },
       "patch": {
-        "description": "Update workspace settings by slug or UUID. Requires WORKSPACE_ADMIN or SERVER_ADMIN.",
+        "description": "Update workspace settings by slug or UUID. Requires WORKSPACE_ADMIN/SERVER_ADMIN AAL2.",
         "operationId": "update_workspace_settings_by_ref_api_v1_workspaces__workspace_ref__settings_patch",
         "parameters": [
           {

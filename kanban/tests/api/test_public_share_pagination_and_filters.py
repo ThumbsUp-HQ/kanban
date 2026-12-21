@@ -501,9 +501,7 @@ async def test_public_share_search_sort_redaction_oracle_and_validation_boundari
     assert [it["key"] for it in r_ctrl.json()["items"]] == ["SRCH-2"]
 
     # Whitespace-only q returns all items
-    r_ws = await api_env.client.get(
-        f"/api/v1/public/shares/{token}/issues", params={"q": "   "}
-    )
+    r_ws = await api_env.client.get(f"/api/v1/public/shares/{token}/issues", params={"q": "   "})
     assert r_ws.status_code == 200
     assert r_ws.json()["total"] == 2
 

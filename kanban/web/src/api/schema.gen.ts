@@ -3159,7 +3159,7 @@ export interface paths {
         head?: never;
         /**
          * Update an issue
-         * @description Update issue fields under description ETag concurrency check.
+         * @description Update issue fields under description ETag and lease fencing concurrency checks.
          */
         patch: operations["patch_issue_api_v1_issues__issue_key__patch"];
         trace?: never;
@@ -3327,7 +3327,7 @@ export interface paths {
         put?: never;
         /**
          * Reset tripped rework loop circuit breaker
-         * @description Reset tripped rework breaker for an issue. Only human users may invoke this.
+         * @description Reset tripped rework breaker for an issue. Requires human PROJECT_ADMIN authority.
          */
         post: operations["api_reset_rework_breaker_api_v1_issues__issue_key__reset_rework_breaker_post"];
         delete?: never;
@@ -3811,7 +3811,7 @@ export interface paths {
          * Cookieless SSRF-defended external media proxy
          * @description Retrieve external Markdown image over DNS-pinned cookieless socket.
          *
-         *     Permits either a valid HMAC-signed (sig, exp) query OR an authenticated session/Bearer
+         *     Permits either a valid HMAC-signed (sig, exp[, ws]) query OR an authenticated session/Bearer
          *     principal while enforcing MEDIA_PROXY_PRINCIPAL rate limits. Unauthenticated callers
          *     without valid (sig, exp) fail closed (401/403) before URL parsing or DNS lookup.
          */
@@ -4819,7 +4819,7 @@ export interface paths {
         };
         /**
          * List project public share presets
-         * @description List public share presets (PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN at AAL1).
+         * @description List public share presets (metadata at AAL1; live token unsealing requires verified AAL2).
          */
         get: operations["list_public_shares_api_v1_projects__project_ref__public_shares_get"];
         put?: never;
@@ -4863,7 +4863,7 @@ export interface paths {
         };
         /**
          * Get a project public share preset
-         * @description Retrieve one public share preset (PROJECT_ADMIN, WORKSPACE_ADMIN, or SERVER_ADMIN).
+         * @description Retrieve one public share preset (metadata at AAL1; live token unsealing requires AAL2).
          */
         get: operations["get_public_share_api_v1_projects__project_ref__public_shares__share_id__get"];
         put?: never;
@@ -6153,7 +6153,7 @@ export interface paths {
         };
         /**
          * Get User Avatar
-         * @description Retrieve and serve user avatar image bytes.
+         * @description Retrieve and serve workspace-scoped user avatar bytes under RLS and timing floor.
          */
         get: operations["get_user_avatar_api_v1_users__principal_id__avatar_get"];
         put?: never;
@@ -6623,7 +6623,7 @@ export interface paths {
         };
         /**
          * Get workspace settings by workspace slug or ID
-         * @description Retrieve workspace settings by slug or UUID. Requires WORKSPACE_ADMIN or SERVER_ADMIN.
+         * @description Retrieve workspace settings by slug or UUID. Requires WORKSPACE_ADMIN/SERVER_ADMIN AAL2.
          */
         get: operations["get_workspace_settings_by_ref_api_v1_workspaces__workspace_ref__settings_get"];
         put?: never;
@@ -6633,7 +6633,7 @@ export interface paths {
         head?: never;
         /**
          * Update workspace settings by workspace slug or ID
-         * @description Update workspace settings by slug or UUID. Requires WORKSPACE_ADMIN or SERVER_ADMIN.
+         * @description Update workspace settings by slug or UUID. Requires WORKSPACE_ADMIN/SERVER_ADMIN AAL2.
          */
         patch: operations["update_workspace_settings_by_ref_api_v1_workspaces__workspace_ref__settings_patch"];
         trace?: never;
@@ -11467,6 +11467,11 @@ export interface components {
              */
             before_issue?: string | null;
             /**
+             * Fencing Token
+             * @description Optional lease fencing token for concurrent mutation protection.
+             */
+            fencing_token?: number | null;
+            /**
              * Override Wip
              * @description Flag indicating administrative intent to override hard WIP limit.
              * @default false
@@ -11590,6 +11595,11 @@ export interface components {
              * @description Updated target completion due date
              */
             due_date?: string | null;
+            /**
+             * Fencing Token
+             * @description Optional lease fencing token for concurrent mutation protection
+             */
+            fencing_token?: number | null;
             /**
              * Label Ids
              * @description Updated list of attached label UUIDs
@@ -12006,6 +12016,11 @@ export interface components {
              * @default false
              */
             admin_override: boolean;
+            /**
+             * Fencing Token
+             * @description Optional lease fencing token for concurrent mutation protection
+             */
+            fencing_token?: number | null;
             /**
              * Reason
              * @description Optional administrative unarchive justification
@@ -15223,7 +15238,7 @@ export interface components {
             password?: string | null;
             /**
              * Role
-             * @description Initial RBAC role (e.g. WORKSPACE_MEMBER, SERVER_ADMIN)
+             * @description Initial RBAC role (WORKSPACE_MEMBER, WORKSPACE_GUEST, WORKSPACE_ADMIN; SERVER_ADMIN requires SERVER_ADMIN caller)
              */
             role?: string | null;
             /**
@@ -15461,7 +15476,11 @@ export interface components {
             /** Slug */
             slug: string;
             /** Value */
-            value: unknown;
+            value: string | number | boolean | {
+                [key: string]: string | number | boolean | null;
+            } | (string | number | boolean | {
+                [key: string]: string | number | boolean | null;
+            } | null)[] | null;
         };
         /**
          * PublicShareCycle
@@ -15592,13 +15611,29 @@ export interface components {
         };
         /**
          * PublicShareIssueListResponse
-         * @description Allowlisted list of issues returned by GET /api/v1/public/shares/{token}/issues.
+         * @description Allowlisted paginated list of issues returned by GET /api/v1/public/shares/{token}/issues.
          */
         PublicShareIssueListResponse: {
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
             /** Items */
             items: components["schemas"]["PublicShareIssueSummary"][];
+            /** Next Offset */
+            next_offset?: number | null;
+            /** State Counts */
+            state_counts?: {
+                [key: string]: number;
+            };
             /** Total */
             total: number;
+            /**
+             * Total Project
+             * @default 0
+             */
+            total_project: number;
         };
         /**
          * PublicShareIssueSummary
@@ -15885,17 +15920,11 @@ export interface components {
         };
         /**
          * PublicShareSavedView
-         * @description Allowlisted non-private saved view definition.
+         * @description Allowlisted project-scoped saved view definition.
          */
         PublicShareSavedView: {
-            /** Display Props */
-            display_props?: {
-                [key: string]: unknown;
-            };
-            /** Filters */
-            filters?: {
-                [key: string]: unknown;
-            };
+            display_props?: components["schemas"]["PublicShareSavedViewDisplayProps"];
+            filters?: components["schemas"]["PublicShareSavedViewFilters"];
             /** Group By */
             group_by?: string | null;
             /**
@@ -15913,6 +15942,72 @@ export interface components {
             sub_group_by?: string | null;
             /** Summary Markdown */
             summary_markdown?: string | null;
+        };
+        /**
+         * PublicShareSavedViewDisplayProps
+         * @description Strict positive-allowlist saved-view UI display properties.
+         */
+        PublicShareSavedViewDisplayProps: {
+            /** Compact Mode */
+            compact_mode?: boolean | null;
+            /** Show Assignees */
+            show_assignees?: boolean | null;
+            /** Show Cycle */
+            show_cycle?: boolean | null;
+            /** Show Due Date */
+            show_due_date?: boolean | null;
+            /** Show Empty Groups */
+            show_empty_groups?: boolean | null;
+            /** Show Labels */
+            show_labels?: boolean | null;
+            /** Show Module */
+            show_module?: boolean | null;
+            /** Show Priority */
+            show_priority?: boolean | null;
+            /** Show Start Date */
+            show_start_date?: boolean | null;
+            /** Show Sub Issues */
+            show_sub_issues?: boolean | null;
+            /** Visible Columns */
+            visible_columns?: ("key" | "summary" | "state" | "priority" | "labels" | "start_date" | "due_date" | "created_at" | "updated_at" | "cycle" | "modules" | "assignees")[] | null;
+        };
+        /**
+         * PublicShareSavedViewFilters
+         * @description Strict positive-allowlist saved-view filters (zero principal UUIDs).
+         */
+        PublicShareSavedViewFilters: {
+            /** Blocked */
+            blocked?: boolean | null;
+            /** Cycle Ids */
+            cycle_ids?: string[];
+            /** Due Date */
+            due_date?: string | null;
+            /** Due Date From */
+            due_date_from?: string | null;
+            /** Due Date To */
+            due_date_to?: string | null;
+            /** Label Ids */
+            label_ids?: string[];
+            /** Label Match */
+            label_match?: ("any" | "all") | null;
+            /** Module Ids */
+            module_ids?: string[];
+            /** Overdue Only */
+            overdue_only?: boolean | null;
+            /** Priority Ids */
+            priority_ids?: string[];
+            /** Search Query */
+            search_query?: string | null;
+            /** Start Date */
+            start_date?: string | null;
+            /** Start Date From */
+            start_date_from?: string | null;
+            /** Start Date To */
+            start_date_to?: string | null;
+            /** State Groups */
+            state_groups?: ("backlog" | "unstarted" | "started" | "completed" | "cancelled")[];
+            /** State Ids */
+            state_ids?: string[];
         };
         /**
          * PublicShareSavedViewListResponse
@@ -15999,6 +16094,8 @@ export interface components {
         PutIssueWorkpadRequest: {
             /** Body Markdown */
             body_markdown: string;
+            /** Fencing Token */
+            fencing_token?: number | null;
             /** Revision */
             revision?: number | null;
         };
@@ -27476,9 +27573,12 @@ export interface operations {
     };
     patch_issue_api_v1_issues__issue_key__patch: {
         parameters: {
-            query?: never;
+            query?: {
+                fencing_token?: number | null;
+            };
             header?: {
                 "if-match"?: string | null;
+                "X-Kanban-Fencing-Token"?: number | null;
             };
             path: {
                 issue_key: string;
@@ -28106,9 +28206,12 @@ export interface operations {
     };
     api_put_workpad_api_v1_issues__issue_key__workpad_put: {
         parameters: {
-            query?: never;
+            query?: {
+                fencing_token?: number | null;
+            };
             header?: {
                 "if-match"?: string | null;
+                "X-Kanban-Fencing-Token"?: number | null;
             };
             path: {
                 issue_key: string;
@@ -28161,9 +28264,12 @@ export interface operations {
     };
     delete_issue_api_v1_issues__issue_ref__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                fencing_token?: number | null;
+            };
             header?: {
                 "Kb-Blast-Hash"?: string | null;
+                "X-Kanban-Fencing-Token"?: number | null;
             };
             path: {
                 issue_ref: string;
@@ -28270,8 +28376,12 @@ export interface operations {
     };
     archive_issue_api_v1_issues__issue_ref__archive_post: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                fencing_token?: number | null;
+            };
+            header?: {
+                "X-Kanban-Fencing-Token"?: number | null;
+            };
             path: {
                 issue_ref: string;
             };
@@ -28702,8 +28812,12 @@ export interface operations {
     };
     post_issue_move_api_v1_issues__issue_ref__move_post: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                fencing_token?: number | null;
+            };
+            header?: {
+                "X-Kanban-Fencing-Token"?: number | null;
+            };
             path: {
                 issue_ref: string;
             };
@@ -28746,8 +28860,12 @@ export interface operations {
     };
     restore_issue_api_v1_issues__issue_ref__restore_post: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                fencing_token?: number | null;
+            };
+            header?: {
+                "X-Kanban-Fencing-Token"?: number | null;
+            };
             path: {
                 issue_ref: string;
             };
@@ -28952,8 +29070,12 @@ export interface operations {
     };
     unarchive_issue_api_v1_issues__issue_ref__unarchive_post: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                fencing_token?: number | null;
+            };
+            header?: {
+                "X-Kanban-Fencing-Token"?: number | null;
+            };
             path: {
                 issue_ref: string;
             };
@@ -29210,6 +29332,8 @@ export interface operations {
                 sig?: string | null;
                 /** @description Optional expiration timestamp (UNIX epoch seconds) */
                 exp?: number | null;
+                /** @description Optional workspace ID bound into signed media URL */
+                ws?: string | null;
             };
             header?: never;
             path?: never;
@@ -33553,7 +33677,10 @@ export interface operations {
     };
     list_public_share_cycles_api_v1_public_shares__token__cycles_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path: {
                 token: string;
@@ -33593,7 +33720,10 @@ export interface operations {
     };
     list_public_share_docs_api_v1_public_shares__token__docs_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path: {
                 token: string;
@@ -33677,9 +33807,15 @@ export interface operations {
         parameters: {
             query?: {
                 state_id?: string | null;
+                state_groups?: string | null;
+                state_ids?: string | null;
+                q?: string | null;
+                sort?: "board_rank" | "updated_desc" | "sequence_desc" | "priority";
+                per_lane_limit?: number | null;
                 cycle_id?: string | null;
                 module_id?: string | null;
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path: {
@@ -33761,7 +33897,10 @@ export interface operations {
     };
     list_public_share_issue_comments_api_v1_public_shares__token__issues__issue_key__comments_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path: {
                 token: string;
@@ -33802,7 +33941,10 @@ export interface operations {
     };
     list_public_share_issue_history_api_v1_public_shares__token__issues__issue_key__history_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path: {
                 token: string;
@@ -33843,7 +33985,10 @@ export interface operations {
     };
     list_public_share_modules_api_v1_public_shares__token__modules_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path: {
                 token: string;
@@ -33883,7 +34028,10 @@ export interface operations {
     };
     list_public_share_stickies_api_v1_public_shares__token__stickies_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path: {
                 token: string;
@@ -33923,7 +34071,10 @@ export interface operations {
     };
     list_public_share_views_api_v1_public_shares__token__views_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path: {
                 token: string;
@@ -34292,7 +34443,6 @@ export interface operations {
             path?: never;
             cookie?: {
                 "__Host-kb_csrf"?: string | null;
-                kb_csrf?: string | null;
             };
         };
         requestBody?: never;

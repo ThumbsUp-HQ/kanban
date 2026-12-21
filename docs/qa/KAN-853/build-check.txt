@@ -88,3 +88,7 @@ networks:
 volumes:
   kanban_data:
     name: standalone_kanban_data
+
+# Post-merge full-repo verification:
+$ pnpm --dir kanban/web typecheck && pnpm --dir kanban/web lint && pnpm --dir kanban/web build
+Exit 0 (0 errors, 0 warnings; built in 1.47s)
