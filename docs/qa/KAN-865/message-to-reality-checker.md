@@ -58,3 +58,4 @@ Captured against a live local FastAPI + PostgreSQL 16 server serving the built `
 - `02-recovered-online-{desktop,tablet,mobile}-{light,dark}.png`: Automatic recovery to `open` (zero status chips) after toggling online without any page reload.
 - `03-sse-fallback-4403-{desktop,tablet,mobile}-{light,dark}.png`: Real server origin rejection on `127.0.0.2` falling back cleanly to live `/sse` (`Live updates via fallback channel` + handshake diagnostic + `>= 44x44px` mobile dismiss button).
 - `api-specialist-review.md`: `N/A - Non-API Frontend Client UX Ticket`.
+- `ui-specialist-review.md`: Attached and `APPROVED` (`ux-architect`).
