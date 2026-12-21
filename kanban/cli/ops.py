@@ -92,6 +92,21 @@ def _sanitize_error_text(message: str, secret_url: str | None = None) -> str:
     return _INLINE_URL_PW_RE.sub(r"\1***\2", sanitized)
 
 
+_FORBIDDEN_SECRET_FLAGS: Final[tuple[str, ...]] = (
+    "--key",
+    "--passphrase",
+    "--password",
+    "--temp-password",
+    "--token",
+    "--setup-token",
+    "--secret",
+    "--api-key",
+)
+_FORBIDDEN_SECRET_PREFIXES: Final[tuple[str, ...]] = tuple(
+    f"{flag}=" for flag in _FORBIDDEN_SECRET_FLAGS
+)
+
+
 def check_forbidden_secret_args(argv: Sequence[str]) -> bool:
     """Return True if any forbidden secret parameter is found on argv."""
     expect_db_url_value = False
@@ -104,7 +119,7 @@ def check_forbidden_secret_args(argv: Sequence[str]) -> bool:
                 continue
         if arg == "--":
             break
-        if arg in ("--key", "--passphrase") or arg.startswith(("--key=", "--passphrase=")):
+        if arg in _FORBIDDEN_SECRET_FLAGS or arg.startswith(_FORBIDDEN_SECRET_PREFIXES):
             return True
         if arg in ("--db-url", "--target-db-url"):
             expect_db_url_value = True
