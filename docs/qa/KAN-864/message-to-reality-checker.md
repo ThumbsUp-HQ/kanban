@@ -29,6 +29,7 @@
 | `kanban/tests/api/test_admin_diagnostics_realtime.py` | `L1-422` | Cross-workspace `SERVER_ADMIN` vs scoped `WORKSPACE_ADMIN` diagnostics, strict `unhealthy`/`degraded` verdicts, DSN/password redaction & `WORKSPACE_ADMIN` error masking, external Compose relay mode (`KANBAN_RUN_IN_PROCESS_RELAY=false`), and real `NOSUPERUSER NOBYPASSRLS` `kanban_app` verification |
 | `kanban/tests/standalone/test_entrypoint_env.py` | `L915-977` | `ensure_relay_pg_hba` tail `reject` rule preservation + `KANBAN_RELAY_DATABASE_URL` child env injection |
 | `kanban/web/src/features/admin/AdminDiagnosticsStudio.test.tsx` | `L1140-1215` | Live `useRealtimeLiveState()` states, stopped relay `Unhealthy` + `last_error`, `Server-wide connections` assertions |
+| `docs/qa/KAN-864/api-specialist-review.md` | `L1-73` | Native `backend-architect` specialist review (`Verdict: APPROVED`) |
 | `docs/qa/KAN-864/ui-specialist-review.md` | `L1-118` | Native `ui-designer` specialist review (`Verdict: APPROVED`) |
 
 ---
@@ -55,6 +56,7 @@
 ## Verification & Coverage Evidence (`docs/qa/KAN-864/`)
 
 - `docs/qa/KAN-864/relay-repro.txt`: Hermetic BEFORE/AFTER reproduction showing `{'app_claim': False, 'relay_claim': True, 'relay_stats': True}`, exact `InsufficientPrivilegeError` under `kanban_app`, `0` visible rows via direct `SELECT`, and successful `kanban_relay` `drain_once()` (`1` -> `0`).
+- `docs/qa/KAN-864/api-specialist-review.md`: Native `backend-architect` review (`Verdict: APPROVED`).
 - `docs/qa/KAN-864/ui-specialist-review.md`: Native `ui-designer` review (`Verdict: APPROVED`).
 - `docs/qa/KAN-864/unit-test-results.txt` (exited `0`, zero warnings under `-W error`):
   - **Frontend Vitest + Coverage (`cssTokensAudit.test.ts`, `realtime.test.ts`, `AdminDiagnosticsStudio.test.tsx`):** `3 test files, 79 passed` (`cssTokensAudit.test.ts` 8 passed; `realtime.test.ts` 49 passed; `AdminDiagnosticsStudio.test.tsx` 22 passed); `AdminDiagnosticsStudio.tsx` **100% Stmts / 95.78% Branch / 100% Funcs / 100% Lines**.
