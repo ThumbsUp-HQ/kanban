@@ -1,30 +1,43 @@
 # UI Specialist Review - KAN-867
 
 - **Ticket:** `KAN-867` (`[KB-DOCS-COMPARISON-LEGEND-SPLIT] Split Overloaded 🔐 Legend into ⚠️ (Partial / Limited Scope) vs 🔐 (Paywall-Capped), Enforce FOSS Zero-Paywall Guard & Add Status Cell Tooltips`)
-- **Reviewer:** `ux-reviewer-867` (Read-Only `ux-architect` UI Specialist Subagent)
-- **Audit Scope:** `DocMarkdownViewer.tsx`, `DocMarkdownViewer.css`, `docs/FEATURE_COMPARISON.md`, and all 5 multi-viewport Playwright screenshots in `docs/qa/KAN-867/screenshots/`.
+- **Reviewer:** `ux-architect` (Native Read-Only UI/UX Specialist Subagent)
+- **Audit Scope:** 7-token Legend information architecture and FOSS zero-paywall semantics (`docs/FEATURE_COMPARISON.md`, `wikiManifest.ts`), table status-cell semantic markup and WAI-ARIA `role="img"` boundaries (`DocMarkdownViewer.tsx`, `DocMarkdownViewer.css`), WCAG 2.2 AA Light/Dark contrast, strict `CSP style-src 'self'` zero-inline-style compliance, plain-ASCII typography hygiene, and visual inspection of all 5 zero-mock Playwright screenshots (`1440x900` Light/Dark, `768x1024` Tablet, `390x844` Mobile).
 
 ---
 
-### KAN-867 UX / UI Specialist Audit
+## 1. Information Architecture, WAI-ARIA Semantics & CSS Token Audit
 
-- **(a) 7-Token Legend & FOSS Zero-Paywall Split - PASS**
-  - `docs/FEATURE_COMPARISON.md` defines all 7 legend tokens (`✅`, `⚠️`, `🔐`, `🆓🔌`, `💰`, `💸`, `❌`) matching `STATUS_TOKEN_METADATA` in `kanban/web/src/features/docs-center/DocMarkdownViewer.tsx` (`L269-L303`).
-  - Permissive `Apache-2.0` FOSS entries (`👍kanban`, `Vibe Kanban`, `OpenAI Symphony`) carry zero `🔐` or `💰` paywall tokens across Sections 1-6 (using `✅`, `⚠️`, `❌`, `🆓🔌`, and `💸` only for external metered LLM billing).
-- **(b) Closed `Object.hasOwn` Status Lookup & Centering - PASS**
-  - `DocMarkdownViewer.tsx` (`L358-L379`) performs `Object.hasOwn(STATUS_TOKEN_METADATA, trimmedCell)` and renders `kind === 'emoji'` tokens inside `<span className="kb-doc-status-token" role="img" aria-label={statusMeta.description} title={statusMeta.description}>` within `<td className="kb-doc-td kb-doc-td--status">`.
-  - `DocMarkdownViewer.css` (`L232-L244`) applies `text-align: center; white-space: nowrap` via `.kb-doc-td--status` and inline-flex centering with `cursor: help` via `.kb-doc-status-token`.
-- **(c) Section 6 Fit Tokens (`🔗 Companion` / `🧭 Dedicated`) - PASS**
-  - `DocMarkdownViewer.tsx` (`L304-L318`, `L362-L389`) assigns `kind: 'fit'` so `isEmojiStatus` is `false` (cell stays `.kb-doc-td`, left-aligned, not centered).
-  - Outer `<span className="kb-doc-status-token kb-doc-status-token--fit" title={statusMeta.description}>` carries no `role="img"`; `role="img" aria-label={statusMeta.emoji}` is placed solely on the leading emoji child `<span>`, styled with `justify-content: flex-start; gap: 0.25rem; white-space: nowrap` (`DocMarkdownViewer.css` `L246-L251`).
-- **(d) Dark-Mode `.kb-doc-link` Contrast - PASS**
-  - `DocMarkdownViewer.css` (`L267-L275`) sets `color: var(--kb-color-primary-light, #60a5fa)` under both `[data-theme="dark"] .kb-doc-link` and `@media (prefers-color-scheme: dark)` (`:root:not([data-theme="light"]) .kb-doc-link`). Visually confirmed on the Section 6 spec link in `desktop-section6-dark-1440x900.png`.
-- **(e) CSP `style-src 'self'` Compliance - PASS**
-  - Verified all 854 lines of `DocMarkdownViewer.tsx`: zero inline `style={{...}}` props present.
-- **(f) Responsive Visual Inspection (5 PNGs in `docs/qa/KAN-867/screenshots/`) - PASS**
-  - `desktop-feature-comparison-light-1440x900.png` & `desktop-feature-comparison-dark-1440x900.png`: Clean 3-column layout, crisp legend wrapping, centered status tokens, and legible light/dark contrast (the 9th `Codebeamer` column sits at the right edge of the scrollable `.kb-doc-table-container` when both sidebars are open).
-  - `desktop-section6-dark-1440x900.png`: Crisp dark-mode Section 6 heading, high-contrast `#60a5fa` link, and centered Non-Goal matrix icons (note: the lower `👍kanban Fit` routing table with `🔗 Companion` / `🧭 Dedicated` cells sits below the captured fold; its DOM/CSS implementation is verified directly in TSX/CSS).
-  - `tablet-feature-comparison-light-768x1024.png`: Sidebars collapse cleanly and all 9 columns fit inside the viewport with zero clipping.
-  - `mobile-feature-comparison-light-390x844.png`: Legend stacks cleanly without page overflow; `.kb-doc-table-container` provides horizontal table scroll with `min-width: 140px` wrapping on the first column and `white-space: nowrap` centered status columns.
+1. **7-Token Legend & FOSS Zero-Paywall Clarity (`docs/FEATURE_COMPARISON.md`):**
+   - Cleanly separates non-paywalled technical partial scope (`⚠️` **Partial / Limited Scope**) from commercial freemium/open-core caps (`🔐` **Paywall-Capped**) alongside `✅`, `🆓🔌`, `💰`, `💸`, and `❌`.
+   - Eliminates misleading padlock (`🔐`) and paid-tier (`💰`) glyphs from all pure `Apache-2.0` FOSS columns (`👍kanban`, `Vibe Kanban`, `OpenAI Symphony`) across all 50 rows in Sections 1-5 and all 6 non-goal rows in Section 6, keeping `👍kanban` `On-Prem Multi-Container` at factual `❌` and aligning all narrative paragraphs and Skeptic's FAQ methodology explanations 1:1.
+
+2. **Closed Status-Token Lookup & WAI-ARIA `role="img"` Precision (`DocMarkdownViewer.tsx:254-404`):**
+   - Uses `Object.hasOwn(STATUS_TOKEN_METADATA, trimmedCell)` in `parseMarkdownTable` (prototype-safe exact lookup with zero substring or prefix matching), guaranteeing mixed prose cells containing inline emojis (e.g. `🛡️ Pill` or `🔗 Companion` inside prose) continue rendering untouched through `renderInlineMarkdown`.
+   - **7 Bare Emoji Cells (`✅`, `⚠️`, `🔐`, `🆓🔌`, `💰`, `💸`, `❌`):** Wrapped in `<span className="kb-doc-status-token" role="img" aria-label={statusMeta.description} title={statusMeta.description}>` inside `<td className="kb-doc-td kb-doc-td--status">`, giving screen-reader users full human legend definitions instead of raw Unicode glyph names and exposing native hover tooltips without scrolling back to the top legend.
+   - **2 Exact Section 6 Fit Cells (`🔗 Companion`, `🧭 Dedicated`):** Rendered via `.kb-doc-status-token--fit` with `title={statusMeta.description}` on the wrapper and `role="img"` scoped strictly to the leading emoji child `<span>`, preserving visible text children (`Companion`, `Dedicated`) and left-aligned prose column rhythm per WAI-ARIA 1.2 authoring rules.
+
+3. **CSS Tokens, Dark-Mode Contrast & Hygiene (`DocMarkdownViewer.css:228-281`):**
+   - `.kb-doc-td--status` centers bare status glyphs (`text-align: center; white-space: nowrap;`) and `.kb-doc-status-token` sets `cursor: help` using canonical design tokens with `0` inline `style={{}}` props (`CSP style-src 'self'` compliant).
+   - `[data-theme="dark"] .kb-doc-link` and `@media (prefers-color-scheme: dark)` `:root:not([data-theme="light"]) .kb-doc-link` set `color: var(--kb-color-primary-light, #60a5fa)`, satisfying WCAG 2.2 AA (`>= 4.5:1`) contrast on dark `--surface-card`.
+   - Confirmed `0` Unicode em-dashes or en-dashes across all modified Markdown, TSX, and CSS files.
+
+---
+
+## 2. Multi-Viewport Visual Inspection (`docs/qa/KAN-867/screenshots/`)
+
+All 5 zero-mock Playwright PNGs were visually inspected:
+
+- `desktop-feature-comparison-light-1440x900.png` & `desktop-feature-comparison-dark-1440x900.png`:
+  - Top 7-bullet Legend renders cleanly with clear visual distinction between `⚠️ Partial / Limited Scope` and `🔐 Paywall-Capped`.
+  - Section 1 table shows centered status glyphs across columns (`Vibe Kanban` `On-Prem Multi-Container` displaying `⚠️`, `Jira` and `GitHub` `Passkeys & Break-Glass` displaying `⚠️`, `👍kanban` `On-Prem Multi-Container` displaying `❌`) with balanced cell padding and horizontal table scroll containment inside the center prose pane.
+- `desktop-section6-dark-1440x900.png`:
+  - Confirms high-contrast `#60a5fa` dark-mode link styling on `docs/ARCHITECTURE_AND_PRODUCT_SPEC.md`, centered bare glyphs in the Section 6 9-column Non-Goal matrix (`⚠️` on `Businessmap` and `Codebeamer` partial cells, `🔐` on paywall-capped `Jira`/`Plane`/`GitHub` DAM cells, zero `🔐`/`💰` on FOSS columns).
+- `tablet-feature-comparison-light-768x1024.png`:
+  - All 9 columns of Section 1 fit cleanly across the `768px` tablet viewport with legible column headers and centered status icons without header text crushing.
+- `mobile-feature-comparison-light-390x844.png`:
+  - The 7-item Legend wraps cleanly at `390px` with readable line height and zero horizontal page overflow, while the comparison matrix scrolls horizontally inside `.kb-doc-table-container` keeping `Feature` labels and centered status tokens aligned.
+
+---
 
 Verdict: APPROVED
