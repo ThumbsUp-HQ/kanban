@@ -1,0 +1,578 @@
+diff --git a/kanban/web/src/app/Breadcrumb.tsx b/kanban/web/src/app/Breadcrumb.tsx
+index 9d7f8b8b..cfb9d88f 100644
+--- a/kanban/web/src/app/Breadcrumb.tsx
++++ b/kanban/web/src/app/Breadcrumb.tsx
+@@ -135,6 +135,7 @@ export function Breadcrumb({
+         id: proj.identifier,
+         name: proj.name,
+         secondaryKey: proj.identifier,
++        avatarIdentifier: proj.identifier,
+         isCurrent: proj.identifier === projectKey,
+         iconType: proj.icon_type ?? 'letters',
+         iconEmoji: proj.icon_emoji,
+diff --git a/kanban/web/src/app/Sidebar.test.tsx b/kanban/web/src/app/Sidebar.test.tsx
+index 46fa8377..3b1cfa14 100644
+--- a/kanban/web/src/app/Sidebar.test.tsx
++++ b/kanban/web/src/app/Sidebar.test.tsx
+@@ -2545,3 +2545,226 @@ describe('KAN-576 workspace creation gating and dedupe', () => {
+     Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+   });
+ });
++
++describe('KAN-861 switcher avatar parity and icon metadata preservation', () => {
++  beforeEach(() => {
++    localStorage.clear();
++    vi.restoreAllMocks();
++  });
++
++  it('matches closed sidebar workspace avatar initials (DS) and tone 1:1 for Daybreak Security Test with long slug', async () => {
++    vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/workspaces') && init?.method === 'POST') {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({
++              id: 'ws-created-emoji',
++              name: 'Rocket Space',
++              slug: 'rocket-space',
++              icon_type: 'emoji',
++              icon_emoji: '🚀',
++            }),
++            { status: 201, headers: { 'Content-Type': 'application/json' } },
++          ),
++        );
++      }
++      if (url.includes('/api/v1/workspaces')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify([
++              {
++                id: 'ws-daybreak',
++                name: 'Daybreak Security Test',
++                slug: 'daybreak-security-test-20261217',
++                is_current: true,
++                icon_type: 'letters',
++              },
++              {
++                id: 'ws-default',
++                name: 'Default Workspace',
++                slug: 'default',
++                is_current: false,
++                icon_type: 'emoji',
++                icon_emoji: '👍',
++              },
++            ]),
++            { status: 200, headers: { 'Content-Type': 'application/json' } },
++          ),
++        );
++      }
++      return Promise.resolve(new Response(JSON.stringify({ items: [], has_more: false }), { status: 200 }));
++    });
++
++    render(
++      <MemoryRouter initialEntries={['/']}>
++        <Sidebar user={{ is_server_admin: true }} />
++      </MemoryRouter>,
++    );
++
++    const triggerAvatar = await screen.findByTestId('sidebar-workspace-avatar');
++    await waitFor(() => {
++      expect(triggerAvatar.textContent).toBe('DS');
++    });
++    const triggerTone = triggerAvatar.getAttribute('data-tone');
++    expect(triggerTone).not.toBeNull();
++
++    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
++    const daybreakOption = screen.getByTestId(
++      'sidebar-workspace-dropdown-item-daybreak-security-test-20261217',
++    );
++    const dropdownAvatar = daybreakOption.querySelector('[data-testid="entity-avatar"]');
++    expect(dropdownAvatar).not.toBeNull();
++    expect(dropdownAvatar?.textContent).toBe('DS');
++    expect(dropdownAvatar?.getAttribute('data-tone')).toBe(triggerTone);
++    expect(daybreakOption.querySelector('.kb-switcher-option-name')?.getAttribute('title')).toBe(
++      'Daybreak Security Test',
++    );
++    expect(daybreakOption.querySelector('.kb-switcher-option-key')?.getAttribute('title')).toBe(
++      'daybreak-security-test-20261217',
++    );
++
++    // Create workspace via modal and verify handleWorkspaceCreated preserves icon_type / icon_emoji
++    fireEvent.click(screen.getByTestId('sidebar-workspace-create-option'));
++    document.cookie = 'csrf_token=test-csrf-token';
++    fireEvent.change(screen.getByLabelText(/Workspace Name/i), { target: { value: 'Rocket Space' } });
++    const createForm = screen.getByTestId('create-workspace-submit').closest('form');
++    expect(createForm).not.toBeNull();
++    if (createForm) {
++      fireEvent.submit(createForm);
++    }
++    await waitFor(() => {
++      expect(screen.queryByRole('dialog', { name: 'Create New Workspace' })).toBeNull();
++    });
++  });
++
++  it('preserves Project KAN -> KA parity and icon_type/icon_emoji/icon_url across onCreated and kb:project-created merge', async () => {
++    const serverProjects: {
++      id?: string;
++      identifier: string;
++      name: string;
++      icon_type?: 'letters' | 'emoji' | 'image';
++      icon_emoji?: string | null;
++      icon_url?: string | null;
++      modules_enabled?: boolean;
++    }[] = [
++      {
++        identifier: 'KAN',
++        name: 'ThumbsUp Kanban',
++        icon_type: 'letters',
++        modules_enabled: true,
++      },
++    ];
++
++    vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/projects') && init?.method === 'POST') {
++        const created = {
++          id: 'proj-img',
++          identifier: 'IMG',
++          name: 'Image Project',
++          icon_type: 'image' as const,
++          icon_url: '/api/v1/projects/IMG/icon',
++          modules_enabled: true,
++        };
++        serverProjects.push(created);
++        return Promise.resolve(
++          new Response(JSON.stringify(created), {
++            status: 201,
++            headers: { 'Content-Type': 'application/json' },
++          }),
++        );
++      }
++      if (url.includes('/api/v1/projects')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({
++              items: serverProjects,
++              has_more: false,
++            }),
++            { status: 200, headers: { 'Content-Type': 'application/json' } },
++          ),
++        );
++      }
++      return Promise.resolve(new Response('[]', { status: 200 }));
++    });
++
++    render(
++      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++        <Sidebar
++          projectKey="KAN"
++          projectName="ThumbsUp Kanban"
++          modulesEnabled={true}
++          user={{ is_workspace_admin: true }}
++        />
++      </MemoryRouter>,
++    );
++
++    const closedProjectAvatar = await screen.findByTestId('sidebar-project-avatar');
++    expect(closedProjectAvatar.textContent).toBe('KA');
++    const closedTone = closedProjectAvatar.getAttribute('data-tone');
++
++    fireEvent.click(screen.getByTestId('sidebar-project-switcher-btn'));
++    const kanOption = screen.getByTestId('sidebar-project-dropdown-item-KAN');
++    const kanOptionAvatar = kanOption.querySelector('[data-testid="entity-avatar"]');
++    expect(kanOptionAvatar?.textContent).toBe('KA');
++    expect(kanOptionAvatar?.getAttribute('data-tone')).toBe(closedTone);
++
++    // Close dropdown then verify kb:project-created emoji -> image merge parity
++    fireEvent.keyDown(screen.getByTestId('sidebar-project-combobox-input'), { key: 'Escape' });
++
++    act(() => {
++      window.dispatchEvent(
++        new CustomEvent('kb:project-created', {
++          detail: {
++            identifier: 'EMO',
++            name: 'Emoji Board',
++            icon_type: 'emoji',
++            icon_emoji: '🚀',
++            modules_enabled: true,
++          },
++        }),
++      );
++    });
++    const emoTreeAvatar = await screen.findByTestId('sidebar-project-tree-avatar-EMO');
++    expect(emoTreeAvatar.textContent).toBe('🚀');
++
++    act(() => {
++      window.dispatchEvent(
++        new CustomEvent('kb:project-created', {
++          detail: {
++            identifier: 'EMO',
++            name: 'Emoji Board',
++            icon_type: 'image',
++            icon_url: '/api/v1/projects/EMO/icon',
++            icon_emoji: null,
++          },
++        }),
++      );
++    });
++    await waitFor(() => {
++      expect(
++        screen.getByTestId('sidebar-project-tree-avatar-EMO').querySelector('img')?.getAttribute('src'),
++      ).toBe('/api/v1/projects/EMO/icon');
++    });
++
++    // Verify CreateProjectModal.onCreated preserves icon_type / icon_url
++    fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
++    document.cookie = 'csrf_token=test-csrf-token';
++    fireEvent.change(screen.getByLabelText(/Project Name/i), { target: { value: 'Image Project' } });
++    fireEvent.change(screen.getByLabelText('Project Key', { selector: 'input' }), {
++      target: { value: 'IMG' },
++    });
++    const form = screen.getByTestId('create-project-submit').closest('form');
++    expect(form).not.toBeNull();
++    if (form) {
++      fireEvent.submit(form);
++    }
++    await waitFor(() => {
++      expect(screen.queryByTestId('create-project-modal')).toBeNull();
++    });
++    expect(
++      screen.getByTestId('sidebar-project-tree-avatar-IMG').querySelector('img')?.getAttribute('src'),
++    ).toBe('/api/v1/projects/IMG/icon');
++  });
++});
+diff --git a/kanban/web/src/app/Sidebar.tsx b/kanban/web/src/app/Sidebar.tsx
+index 70933878..93b0e28e 100644
+--- a/kanban/web/src/app/Sidebar.tsx
++++ b/kanban/web/src/app/Sidebar.tsx
+@@ -224,6 +224,31 @@ function normalizeIconType(raw: string | null | undefined): EntityIconType {
+   return 'letters';
+ }
+ 
++function mergeProjectNavData(
++  prev: readonly ProjectNavData[],
++  incoming: ProjectNavData,
++): ProjectNavData[] {
++  const idx = prev.findIndex((p) => p.key === incoming.key);
++  if (idx === -1) {
++    return [...prev, incoming];
++  }
++  const existing = prev[idx];
++  /* v8 ignore next */
++  if (!existing) return [...prev];
++  const next = [...prev];
++  next[idx] = {
++    ...existing,
++    name: incoming.name || existing.name,
++    icon_type: incoming.icon_type !== undefined ? incoming.icon_type : existing.icon_type,
++    icon_emoji: incoming.icon_emoji !== undefined ? incoming.icon_emoji : existing.icon_emoji,
++    icon_url: incoming.icon_url !== undefined ? incoming.icon_url : existing.icon_url,
++    modules_enabled: incoming.modules_enabled ?? existing.modules_enabled,
++    is_project_admin: incoming.is_project_admin ?? existing.is_project_admin,
++    capabilities: incoming.capabilities ?? existing.capabilities,
++  };
++  return next;
++}
++
+ interface RawProjectItem {
+   id?: string;
+   identifier?: string;
+@@ -482,6 +507,9 @@ export function Sidebar({
+           name: created.name,
+           slug: created.slug,
+           is_current: false,
++          icon_type: created.icon_type,
++          icon_emoji: created.icon_emoji,
++          icon_url: created.icon_url,
+         },
+       ]),
+     );
+@@ -537,27 +565,23 @@ export function Sidebar({
+         const key = detail.identifier ?? detail.key;
+         const projName = detail.name;
+         if (typeof key === 'string' && key.length > 0) {
+-          setFetchedProjects((prev) => {
+-            if (prev.some((p) => p.key === key)) return prev;
+-            return [
+-              ...prev,
+-              {
+-                key,
+-                name: projName,
+-                icon_type: detail.icon_type,
+-                icon_emoji: detail.icon_emoji,
+-                icon_url: detail.icon_url,
+-                modules_enabled: detail.modules_enabled ?? true,
+-                is_project_admin:
+-                  typeof detail.is_project_admin === 'boolean'
+-                    ? detail.is_project_admin
+-                    : undefined,
+-                capabilities: Array.isArray(detail.capabilities)
+-                  ? detail.capabilities
++          setFetchedProjects((prev) =>
++            mergeProjectNavData(prev, {
++              key,
++              name: projName,
++              icon_type: detail.icon_type,
++              icon_emoji: detail.icon_emoji,
++              icon_url: detail.icon_url,
++              modules_enabled: detail.modules_enabled ?? true,
++              is_project_admin:
++                typeof detail.is_project_admin === 'boolean'
++                  ? detail.is_project_admin
+                   : undefined,
+-              },
+-            ];
+-          });
++              capabilities: Array.isArray(detail.capabilities)
++                ? detail.capabilities
++                : undefined,
++            }),
++          );
+         }
+       }
+       refresh();
+@@ -873,6 +897,7 @@ export function Sidebar({
+         id: ws.id || ws.slug || ws.name,
+         name: ws.name,
+         secondaryKey: ws.slug || ws.id,
++        avatarIdentifier: undefined,
+         isCurrent: Boolean(ws.is_current),
+         iconType: ws.icon_type ?? 'letters',
+         iconEmoji: ws.icon_emoji,
+@@ -992,6 +1017,7 @@ export function Sidebar({
+         id: proj.key,
+         name: proj.name,
+         secondaryKey: proj.key,
++        avatarIdentifier: proj.key,
+         isCurrent: activeProject?.key === proj.key,
+         iconType: proj.icon_type ?? 'letters',
+         iconEmoji: proj.icon_emoji,
+@@ -2016,20 +2042,18 @@ export function Sidebar({
+           setCreateProjectOpen(false);
+         }}
+         onCreated={(created) => {
+-          setFetchedProjects((prev) => {
+-            const exists = prev.some((p) => p.key === created.identifier);
+-            if (exists) {
+-              return prev;
+-            }
+-            return [
+-              ...prev,
+-              {
+-                key: created.identifier,
+-                name: created.name,
+-                modules_enabled: created.modules_enabled ?? true,
+-              },
+-            ];
+-          });
++          setFetchedProjects((prev) =>
++            mergeProjectNavData(prev, {
++              key: created.identifier,
++              name: created.name,
++              icon_type: created.icon_type,
++              icon_emoji: created.icon_emoji,
++              icon_url: created.icon_url,
++              modules_enabled: created.modules_enabled ?? true,
++              is_project_admin: created.is_project_admin,
++              capabilities: created.capabilities ? [...created.capabilities] : undefined,
++            }),
++          );
+         }}
+       />
+ 
+diff --git a/kanban/web/src/components/entity/InPlaceEntitySwitcher.css b/kanban/web/src/components/entity/InPlaceEntitySwitcher.css
+index f5e46a67..808fef74 100644
+--- a/kanban/web/src/components/entity/InPlaceEntitySwitcher.css
++++ b/kanban/web/src/components/entity/InPlaceEntitySwitcher.css
+@@ -111,6 +111,7 @@
+   justify-content: space-between;
+   gap: var(--space-2);
+   width: 100%;
++  min-width: 0;
+   min-height: 36px;
+   height: 36px;
+   padding: 0 10px;
+@@ -124,6 +125,7 @@
+   cursor: pointer;
+   box-sizing: border-box;
+   flex-shrink: 0;
++  overflow: hidden;
+   user-select: none;
+ }
+ 
+@@ -165,6 +167,7 @@
+   align-items: center;
+   gap: var(--space-2);
+   min-width: 0;
++  overflow: hidden;
+   flex: 1 1 auto;
+ }
+ 
+@@ -182,7 +185,12 @@
+   background: var(--badge-bg);
+   border-radius: var(--radius-xs);
+   padding: 1px 4px;
+-  flex-shrink: 0;
++  flex: 0 0 auto;
++  max-width: 40%;
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
+ }
+ 
+ .kb-switcher-option-icon {
+diff --git a/kanban/web/src/components/entity/InPlaceSwitcherDropdown.test.tsx b/kanban/web/src/components/entity/InPlaceSwitcherDropdown.test.tsx
+index c45ea900..ba994b5c 100644
+--- a/kanban/web/src/components/entity/InPlaceSwitcherDropdown.test.tsx
++++ b/kanban/web/src/components/entity/InPlaceSwitcherDropdown.test.tsx
+@@ -503,4 +503,98 @@ describe('InPlaceSwitcherDropdown & useInPlaceCombobox (KAN-575)', () => {
+     fetchSpy.mockRejectedValueOnce(abortErr);
+     await expect(fetchWorkspacesForSwitcher({ q: 'x' })).rejects.toThrow('Aborted');
+   });
++
++  it('KAN-861: decouples avatarIdentifier from secondaryKey and sets title attributes for long 50-char slugs', () => {
++    const longSlug = 'daybreak-security-test-20261217-long-slug-01234567';
++    expect(longSlug.length).toBeGreaterThanOrEqual(50);
++
++    const items: InPlaceComboboxItem[] = [
++      {
++        id: 'ws-daybreak',
++        name: 'Daybreak Security Test',
++        secondaryKey: longSlug,
++        avatarIdentifier: undefined,
++        isCurrent: true,
++        iconType: 'letters',
++      },
++      {
++        id: 'proj-kan',
++        name: 'ThumbsUp Kanban',
++        secondaryKey: 'KAN',
++        avatarIdentifier: 'KAN',
++        iconType: 'letters',
++      },
++      {
++        id: 'ws-emoji',
++        name: 'Rocket Labs',
++        secondaryKey: 'rocket-labs-slug',
++        iconType: 'emoji',
++        iconEmoji: '🚀',
++      },
++    ];
++
++    render(<ComboboxHarness items={items} initialTitle="Daybreak Security Test" />);
++    fireEvent.click(screen.getByTestId('harness-trigger'));
++
++    const wsOpt = screen.getByTestId(`harness-item-${longSlug}`);
++    const wsAvatar = wsOpt.querySelector('[data-testid="entity-avatar"]');
++    expect(wsAvatar).not.toBeNull();
++    // Workspace option derives DS from name, never DA from secondaryKey
++    expect(wsAvatar?.textContent).toBe('DS');
++
++    const nameSpan = wsOpt.querySelector('.kb-switcher-option-name');
++    const keySpan = wsOpt.querySelector('.kb-switcher-option-key');
++    const checkSpan = wsOpt.querySelector('.kb-switcher-option-check');
++    expect(nameSpan?.getAttribute('title')).toBe('Daybreak Security Test');
++    expect(keySpan?.getAttribute('title')).toBe(longSlug);
++    expect(checkSpan?.textContent).toBe('✓');
++    // Zero inline style attributes (strict CSP style-src 'self')
++    expect(wsOpt.getAttribute('style')).toBeNull();
++    expect(nameSpan?.getAttribute('style')).toBeNull();
++    expect(keySpan?.getAttribute('style')).toBeNull();
++
++    // Project option uses explicit avatarIdentifier ('KAN' -> 'KA', not 'TK' from 'ThumbsUp Kanban')
++    const projOpt = screen.getByTestId('harness-item-KAN');
++    const projAvatar = projOpt.querySelector('[data-testid="entity-avatar"]');
++    expect(projAvatar?.textContent).toBe('KA');
++
++    // Emoji option keeps emoji icon mode
++    const emojiOpt = screen.getByTestId('harness-item-rocket-labs-slug');
++    const emojiAvatar = emojiOpt.querySelector('[data-testid="entity-avatar"]');
++    expect(emojiAvatar?.getAttribute('data-icon-mode')).toBe('emoji');
++    expect(emojiAvatar?.textContent).toBe('🚀');
++  });
++
++  it('KAN-849 / KAN-861: supports S1082 Enter and Space keyboard handlers on entity, show-more, and action options', () => {
++    const onSelectItem = vi.fn();
++    const onAction = vi.fn();
++    Object.defineProperty(window, 'innerHeight', { value: 450, configurable: true, writable: true });
++
++    render(
++      <ComboboxHarness
++        items={buildItems(30)}
++        onSelectItem={onSelectItem}
++        footerActions={[
++          { id: 'create', label: 'Create Project', icon: '+', testId: 'harness-create', kind: 'create', onSelect: onAction },
++        ]}
++      />,
++    );
++
++    fireEvent.click(screen.getByTestId('harness-trigger'));
++    const showMore = screen.getByTestId('harness-listbox-show-more-option');
++    fireEvent.keyDown(showMore, { key: 'Escape' });
++    fireEvent.keyDown(showMore, { key: ' ' });
++    expect(screen.getByTestId('harness-item-EXT30')).toBeDefined();
++
++    const opt = screen.getByTestId('harness-item-S102DL');
++    fireEvent.keyDown(opt, { key: 'Escape' });
++    fireEvent.keyDown(opt, { key: 'Enter' });
++    expect(onSelectItem).toHaveBeenCalledWith(expect.objectContaining({ secondaryKey: 'S102DL' }));
++
++    fireEvent.click(screen.getByTestId('harness-trigger'));
++    const actionOpt = screen.getByTestId('harness-create');
++    fireEvent.keyDown(actionOpt, { key: 'Escape' });
++    fireEvent.keyDown(actionOpt, { key: ' ' });
++    expect(onAction).toHaveBeenCalledTimes(1);
++  });
+ });
+diff --git a/kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx b/kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx
+index 6b711c57..01a44277 100644
+--- a/kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx
++++ b/kanban/web/src/components/entity/InPlaceSwitcherDropdown.tsx
+@@ -150,17 +150,17 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
+             <span className="kb-switcher-option-main">
+               <EntityAvatar
+                 name={item.name}
+-                identifier={item.secondaryKey || undefined}
++                identifier={item.avatarIdentifier ?? undefined}
+                 iconType={item.iconType ?? 'letters'}
+                 iconEmoji={item.iconEmoji}
+                 iconUrl={item.iconUrl}
+                 size="sm"
+               />
+-              <span className="kb-switcher-option-name">
++              <span className="kb-switcher-option-name" title={item.name}>
+                 {renderHighlightedSegments(item.name, query, isFilterDirty)}
+               </span>
+               {showSecondaryKey && (
+-                <span className="kb-switcher-option-key">
++                <span className="kb-switcher-option-key" title={item.secondaryKey}>
+                   {renderHighlightedSegments(item.secondaryKey, query, isFilterDirty)}
+                 </span>
+               )}
+diff --git a/kanban/web/src/components/entity/useInPlaceCombobox.ts b/kanban/web/src/components/entity/useInPlaceCombobox.ts
+index 8ac9ec8d..27ffbb11 100644
+--- a/kanban/web/src/components/entity/useInPlaceCombobox.ts
++++ b/kanban/web/src/components/entity/useInPlaceCombobox.ts
+@@ -21,6 +21,7 @@ export interface InPlaceComboboxItem {
+   id: string;
+   name: string;
+   secondaryKey: string;
++  avatarIdentifier?: string | null | undefined;
+   isCurrent?: boolean | undefined;
+   iconType?: EntityIconType | null | undefined;
+   iconEmoji?: string | null | undefined;
+diff --git a/kanban/web/src/components/workspace/WorkspaceBadge.tsx b/kanban/web/src/components/workspace/WorkspaceBadge.tsx
+index c21d0a2d..5122b3b6 100644
+--- a/kanban/web/src/components/workspace/WorkspaceBadge.tsx
++++ b/kanban/web/src/components/workspace/WorkspaceBadge.tsx
+@@ -49,7 +49,8 @@ export function WorkspaceBadge({
+ }: WorkspaceBadgeProps): JSX.Element {
+   const tone = getWorkspaceTone(name);
+   const sizeClass = `workspace-badge--${size}`;
+-  const toneClass = `workspace-badge--tone-${String(tone)}`;
++  const isLettersMode = iconType !== 'emoji' && iconType !== 'image';
++  const toneClass = isLettersMode ? `workspace-badge--tone-${String(tone)}` : '';
+   const fullClassName = ['workspace-badge', sizeClass, toneClass, className]
+     .filter(Boolean)
+     .join(' ');

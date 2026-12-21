@@ -4,6 +4,7 @@
 - **Ticket:** `KAN-861` - `[KB-SWITCHER-ICON-PARITY-AND-OVERFLOW] Fix Switcher Dropdown Avatar Initials/Tone Mismatch (DS vs DA) & Long-Slug Name Collapse/Overflow`
 - **Branch:** `feat/KAN-861` (branched from `598e1c1c`)
 - **API Specialist Gate:** `N/A - Non-API Frontend UX Ticket` (`docs/qa/KAN-861/api-specialist-review.md`)
+- **UI Specialist Gate:** Attached and `APPROVED` in `docs/qa/KAN-861/ui-specialist-review.md` (`ux-architect`)
 
 ## Implemented Deliverables
 1. **Decoupled `avatarIdentifier` from Display `secondaryKey`:**
