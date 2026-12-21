@@ -18421,6 +18421,13 @@
         "additionalProperties": false,
         "description": "Allowlisted paginated list of issues returned by GET /api/v1/public/shares/{token}/issues.",
         "properties": {
+          "filtered_state_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Filtered State Counts",
+            "type": "object"
+          },
           "has_more": {
             "default": false,
             "title": "Has More",
@@ -28439,9 +28446,9 @@
   },
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.3309",
-    "x-build-commit": "01b3915c6888",
-    "x-openapi-bundle-hash": "9437427282e5e45430ab33df06c2b42548fd0aff6ff2f5f6158a55db34d58ad8"
+    "version": "0.2.3312",
+    "x-build-commit": "941ccf5f0642",
+    "x-openapi-bundle-hash": "1c22412f828622b49827e94910671214fec098106a9b44f0b8b8709d5186f0ef"
   },
   "openapi": "3.1.0",
   "paths": {

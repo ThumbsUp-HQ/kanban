@@ -15614,6 +15614,10 @@ export interface components {
          * @description Allowlisted paginated list of issues returned by GET /api/v1/public/shares/{token}/issues.
          */
         PublicShareIssueListResponse: {
+            /** Filtered State Counts */
+            filtered_state_counts?: {
+                [key: string]: number;
+            };
             /**
              * Has More
              * @default false
