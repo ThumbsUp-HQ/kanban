@@ -274,6 +274,7 @@ export function PublicShareShellRoute(): JSX.Element {
   const [totalIssues, setTotalIssues] = useState<number>(0);
   const [totalProject, setTotalProject] = useState<number>(0);
   const [stateCounts, setStateCounts] = useState<Record<string, number>>({});
+  const [filteredStateCounts, setFilteredStateCounts] = useState<Record<string, number>>({});
   const [hasMoreIssues, setHasMoreIssues] = useState<boolean>(false);
   const [colTotalsByStateId, setColTotalsByStateId] = useState<
     Record<string, { total: number; hasMore: boolean }>
@@ -305,10 +306,16 @@ export function PublicShareShellRoute(): JSX.Element {
 
   const statesPopoverRef = useRef<HTMLDivElement | null>(null);
 
+  const rawSegment = wildcard.split('/').find(Boolean) ?? '';
+  const requestedView = resolvePublicViewKeyFromSegment(rawSegment);
+  const peekIssueKey = searchParams.get('peek');
+
+  const defaultSortKey: PublicShareSortKey =
+    requestedView === 'list' || requestedView === 'table' ? 'updated_desc' : 'board_rank';
   const sortKey: PublicShareSortKey =
     rawSortParam && VALID_SORT_KEYS.has(rawSortParam as PublicShareSortKey)
       ? (rawSortParam as PublicShareSortKey)
-      : 'board_rank';
+      : defaultSortKey;
 
   const statesFilter = useMemo<{
     mode: 'actionable' | 'all' | 'none' | 'custom';
@@ -383,10 +390,6 @@ export function PublicShareShellRoute(): JSX.Element {
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [statesPopoverOpen]);
-
-  const rawSegment = wildcard.split('/').find(Boolean) ?? '';
-  const requestedView = resolvePublicViewKeyFromSegment(rawSegment);
-  const peekIssueKey = searchParams.get('peek');
 
   /* v8 ignore next 4 */
   const [prevToken, setPrevToken] = useState<string>(token);
@@ -477,6 +480,11 @@ export function PublicShareShellRoute(): JSX.Element {
           setTotalProject(res.total_project ?? res.total);
           if (res.state_counts) {
             setStateCounts(res.state_counts);
+          }
+          if (res.filtered_state_counts) {
+            setFilteredStateCounts(res.filtered_state_counts);
+          } else if (res.state_counts) {
+            setFilteredStateCounts(res.state_counts);
           }
           setHasMoreIssues(Boolean(res.has_more));
           setColTotalsByStateId({});
@@ -621,14 +629,14 @@ export function PublicShareShellRoute(): JSX.Element {
   const applySortKey = useCallback(
     (nextSort: PublicShareSortKey) => {
       const next = new URLSearchParams(searchParams);
-      if (nextSort === 'board_rank') {
+      if (nextSort === defaultSortKey) {
         next.delete('sort');
       } else {
         next.set('sort', nextSort);
       }
       setSearchParams(next);
     },
-    [searchParams, setSearchParams],
+    [defaultSortKey, searchParams, setSearchParams],
   );
 
   const isStateIncluded = useCallback(
@@ -660,7 +668,7 @@ export function PublicShareShellRoute(): JSX.Element {
       setLoadingMoreColId(stateId);
       try {
         const res = await fetchPublicShareIssues(token, {
-          stateIds: [stateId],
+          stateId,
           q: debouncedQuery || undefined,
           limit: 50,
           offset: loadedCount,
@@ -672,6 +680,9 @@ export function PublicShareShellRoute(): JSX.Element {
         }));
         if (res.state_counts) {
           setStateCounts(res.state_counts);
+        }
+        if (res.filtered_state_counts) {
+          setFilteredStateCounts(res.filtered_state_counts);
         }
         if (res.total_project !== undefined) {
           setTotalProject(res.total_project);
@@ -721,6 +732,9 @@ export function PublicShareShellRoute(): JSX.Element {
       if (res.state_counts) {
         setStateCounts(res.state_counts);
       }
+      if (res.filtered_state_counts) {
+        setFilteredStateCounts(res.filtered_state_counts);
+      }
       setHasMoreIssues(Boolean(res.has_more));
       const nextLoaded = prevLoaded + res.items.length;
       setLiveAnnouncement(
@@ -743,17 +757,18 @@ export function PublicShareShellRoute(): JSX.Element {
   const filteredIssues = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const useStateFilter = activeView ? FILTERED_PRIMARY_VIEWS.has(activeView) : false;
+    const serverAppliedQuery = useStateFilter && searchQuery.trim() === debouncedQuery;
     return issues.filter((issue) => {
       if (useStateFilter && !isStateIncluded(issue.state)) {
         return false;
       }
-      if (q.length > 0) {
+      if (q.length > 0 && !serverAppliedQuery) {
         const hay = `${issue.key} ${issue.summary}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [activeView, isStateIncluded, issues, searchQuery]);
+  }, [activeView, debouncedQuery, isStateIncluded, issues, searchQuery]);
 
   const peekInitialIssue = useMemo(
     () => (peekIssueKey ? issues.find((i) => i.key === peekIssueKey) ?? null : null),
@@ -782,9 +797,13 @@ export function PublicShareShellRoute(): JSX.Element {
   const { project, metadata_policy: policy } = manifest;
 
   const orderedStates = [...project.workflow_states].sort((a, b) => a.sort_order - b.sort_order);
+  const activeCountsForBanner =
+    debouncedQuery.length > 0 && Object.keys(filteredStateCounts).length > 0
+      ? filteredStateCounts
+      : stateCounts;
   const closedHiddenCount = orderedStates
     .filter((st) => isTerminalStateGroup(st.state_group))
-    .reduce((acc, st) => acc + (stateCounts[st.id] ?? 0), 0);
+    .reduce((acc, st) => acc + (activeCountsForBanner[st.id] ?? 0), 0);
 
   const statesSummaryLabel = (() => {
     if (statesFilter.mode === 'actionable') {
@@ -1069,13 +1088,12 @@ export function PublicShareShellRoute(): JSX.Element {
             {visibleStates.map((st) => {
               const colIssues = filteredIssues.filter((i) => i.state.id === st.id);
               const colOverride = colTotalsByStateId[st.id];
-              const hasServerCount =
-                debouncedQuery.length === 0 &&
-                Object.prototype.hasOwnProperty.call(stateCounts, st.id);
+              const activeLaneCounts = debouncedQuery.length > 0 ? filteredStateCounts : stateCounts;
+              const hasServerCount = Object.prototype.hasOwnProperty.call(activeLaneCounts, st.id);
               const colTotal = colOverride
                 ? colOverride.total
                 : hasServerCount
-                  ? (stateCounts[st.id] ?? colIssues.length)
+                  ? (activeLaneCounts[st.id] ?? colIssues.length)
                   : colIssues.length;
               const colHasMore = colOverride
                 ? colOverride.hasMore

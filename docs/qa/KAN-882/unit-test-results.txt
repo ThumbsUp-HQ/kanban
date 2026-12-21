@@ -1,25 +1,126 @@
-=== BACKEND PYTEST + BRANCH COVERAGE (KAN-882 + KAN-605 REGRESSION) ===
+=== BACKEND FULL PUBLIC SHARE PYTEST + BRANCH COVERAGE ===
 ============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-pubshare-018664ea/.venv/bin/python3
+hypothesis profile 'default'
 rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-pubshare-018664ea
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collected 5 items
+collecting ... collected 102 items
 
-kanban/tests/api/test_public_shares_api.py ...                           [ 60%]
-kanban/tests/api/test_public_share_pagination_and_filters.py ..          [100%]
+kanban/tests/api/test_public_share_pagination_and_filters.py::test_public_share_pagination_state_counts_actionable_and_per_lane PASSED [  0%]
+kanban/tests/api/test_public_share_pagination_and_filters.py::test_public_share_search_sort_redaction_oracle_and_validation_boundaries PASSED [  1%]
+kanban/tests/api/test_public_share_pagination_and_filters.py::test_public_share_over_250_issues_unstarved_and_beyond_offset_200 PASSED [  2%]
+kanban/tests/api/test_public_shares_api.py::test_admin_governance_split_lifecycle_limits_and_audit PASSED [  3%]
+kanban/tests/api/test_public_shares_api.py::test_public_endpoints_policy_toggles_scoping_and_attachments PASSED [  4%]
+kanban/tests/api/test_public_shares_api.py::test_public_shares_edge_cases_filters_attachments_rate_limit_and_empty PASSED [  5%]
+kanban/tests/api/test_sec_pubshr_001.py::test_case_1_authorized_pagination_group_by_and_indexed_attachments PASSED [  6%]
+kanban/tests/api/test_sec_pubshr_001.py::test_case_2_exploit_dos_bounds_rate_limits_and_no_ilike_scans PASSED [  7%]
+kanban/tests/api/test_sec_pubshr_001.py::test_case_3_analytics_cache_isolation_revocation_and_service_validation PASSED [  8%]
+kanban/tests/api/test_sec_pubshr_001.py::test_case_4_boundary_limits_cache_eviction_and_rls_containment PASSED [  9%]
+kanban/tests/api/test_sec_pubshr_002.py::test_case_1_and_2_active_non_regression_and_archived_entity_containment PASSED [ 10%]
+kanban/tests/api/test_sec_pubshr_002.py::test_case_3_and_4_rpc_rls_enforcement_unarchive_parity_and_boundaries PASSED [ 11%]
+kanban/tests/api/test_sec_pubshr_003.py::test_case_1_and_2_allowlisted_saved_views_zero_principal_uuid_and_visibility PASSED [ 12%]
+kanban/tests/api/test_sec_pubshr_003.py::test_case_3_and_4_rest_view_creation_malformed_json_bounds_and_extra_forbid PASSED [ 13%]
+kanban/tests/api/test_sec_pubshr_004.py::test_case_1_and_2_analytics_only_redacts_issue_identifiers PASSED [ 14%]
+kanban/tests/api/test_sec_pubshr_004.py::test_case_3_cache_mode_isolation_and_feature_override PASSED [ 15%]
+kanban/tests/api/test_sec_pubshr_004.py::test_case_4_analytics_boundaries_empty_project_and_disabled PASSED [ 16%]
+kanban/tests/api/test_sec_pubshr_005.py::test_sec_pubshr_005_authorized_happy_path_and_no_store_headers PASSED [ 17%]
+kanban/tests/api/test_sec_pubshr_005.py::test_sec_pubshr_005_exploit_and_bypass_closure PASSED [ 18%]
+kanban/tests/api/test_sec_pubshr_005.py::test_sec_pubshr_005_env_and_mode_compatibility_parity PASSED [ 19%]
+kanban/tests/api/test_sec_pubshr_005.py::test_sec_pubshr_005_cryp04_rls_and_concurrency_boundaries PASSED [ 20%]
+kanban/tests/api/test_sec_pubshr_006.py::test_sec_pubshr_006_happy_path_all_editable_types PASSED [ 21%]
+kanban/tests/api/test_sec_pubshr_006.py::test_sec_pubshr_006_unit_safe_user_and_option_shapes PASSED [ 22%]
+kanban/tests/api/test_sec_pubshr_006.py::test_sec_pubshr_006_strips_attachments_and_redacts_principals PASSED [ 23%]
+kanban/tests/api/test_sec_pubshr_006.py::test_sec_pubshr_006_user_field_types_omitted_when_show_assignees_false PASSED [ 24%]
+kanban/tests/api/test_sec_pubshr_006.py::test_sec_pubshr_006_mode_parity_show_fields_disabled_and_scripted PASSED [ 25%]
+kanban/tests/api/test_sec_pubshr_006.py::test_sec_pubshr_006_schema_rejects_non_allowlisted_and_oversized_values PASSED [ 26%]
+kanban/tests/api/test_sec_pubshr_006.py::test_sec_pubshr_006_service_sanitizer_handles_malformed_and_oversized_inputs PASSED [ 27%]
+kanban/tests/api/test_sec_pubshr_006.py::test_sec_pubshr_006_malformed_db_payload_no_500_and_rls_concurrency PASSED [ 28%]
+kanban/tests/api/test_sec_pubshr_007.py::test_case_1_authorized_issue_and_page_attachments_succeed PASSED [ 29%]
+kanban/tests/api/test_sec_pubshr_007.py::test_case_2_exploit_closure_deleted_parent_doc_and_hidden_issue_surfaces PASSED [ 30%]
+kanban/tests/api/test_sec_pubshr_007.py::test_case_3_uri02_parity_policy_patch_timing_floor_and_helpers PASSED [ 31%]
+kanban/tests/api/test_sec_pubshr_007.py::test_case_4_force_rls_cross_project_isolation_and_concurrent_burst PASSED [ 32%]
+kanban/tests/api/test_sec_pubshr_007.py::test_case_4_savepoint_rls_direct_session_check PASSED [ 33%]
+kanban/tests/api/test_sec_pubshr_008.py::test_case_1_authorized_happy_path_non_regression PASSED [ 34%]
+kanban/tests/api/test_sec_pubshr_008.py::test_case_2_exploit_bypass_closure_422_headers_and_timing PASSED [ 35%]
+kanban/tests/api/test_sec_pubshr_008.py::test_case_2b_exploit_bypass_closure_500_errors_stamped PASSED [ 36%]
+kanban/tests/api/test_sec_pubshr_008.py::test_case_3_environment_and_mode_compatibility_parity PASSED [ 37%]
+kanban/tests/api/test_sec_pubshr_008.py::test_case_3b_cleartext_block_and_header_overwrite_parity PASSED [ 38%]
+kanban/tests/api/test_sec_pubshr_008.py::test_case_4_concurrency_and_boundary_limits PASSED [ 39%]
+kanban/tests/api/test_sec_pubshr_008.py::test_case_4b_route_problem_header_merge_boundaries PASSED [ 40%]
+kanban/tests/api/test_sec_pubshr_008.py::test_case_4c_middleware_error_stream_boundaries PASSED [ 41%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_happy_path_preserves_non_attachment_and_enabled_policy PASSED [ 42%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_api_happy_path_and_scrubbing_across_all_surfaces PASSED [ 43%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_regexes_enforce_ignorecase_flag PASSED [ 44%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](ATTACHMENT://ATT_{id})-expected_present0] PASSED [ 45%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](Attachment://Att_{id})-expected_present1] PASSED [ 46%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/API/V1/ATTACHMENTS/{id})-expected_present2] PASSED [ 47%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/Api/v1/Attachments/{id}/CONTENT)-expected_present3] PASSED [ 48%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/api/v1/%61ttachments/{id})-expected_present4] PASSED [ 49%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/api/v1/%61%74%74%61%63%68%6d%65%6e%74%73/{id})-expected_present5] PASSED [ 50%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/%61pi/%761/%61ttachments/{id})-expected_present6] PASSED [ 50%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/api/v1/%2561ttachments/{id})-expected_present7] PASSED [ 51%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](/api/v1/%252561ttachments/{id})-expected_present8] PASSED [ 52%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[![img](</api/v1/%61ttachments/{id}> 'Title')-expected_present9] PASSED [ 53%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[Download](ATTACHMENT://{id})-expected_present10] PASSED [ 54%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[Report](/API/V1/ATTACHMENTS/{id}?download=1 "PDF")-expected_present11] PASSED [ 55%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[PctLink](/api/v1/%61ttachments/{id}/content#top)-expected_present12] PASSED [ 56%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[DotSeg](/api/v1/./foo/../%61ttachments/{id})-expected_present13] PASSED [ 57%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[MultiSlash](/api/v1//attachments/{id})-expected_present14] PASSED [ 58%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[[TripleSlash](///api/v1/attachments/{id})-expected_present15] PASSED [ 59%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare ATTACHMENT://ATT_{id} end-expected_present16] PASSED [ 60%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare aTtAcHmEnT://{id} end-expected_present17] PASSED [ 61%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare %61ttachment://att_{id} end-expected_present18] PASSED [ 62%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare attachment://%61tt_{id} end-expected_present19] PASSED [ 63%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare /API/V1/ATTACHMENTS/{id}/CONTENT end-expected_present20] PASSED [ 64%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare /api/v1/%61ttachments/{id}.-expected_present21] PASSED [ 65%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare /api/v1/attachments/%61tt_{id}?download=1, ok?-expected_present22] PASSED [ 66%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Bare /api/v1/attachments/att_{id} end-expected_present23] PASSED [ 67%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Ctrl ![x](attach\tment://att_{id}) end-expected_present24] PASSED [ 68%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_case_and_percent_encoded_bypasses_stripped[Ctrl <img src="attach\tment://att_{id}"> end-expected_present25] PASSED [ 69%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="ATTACHMENT://ATT_{id}">AnchorCase</a>-expected_present0-forbidden_substrings0] PASSED [ 70%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<A HREF="/api/v1/%61ttachments/{id}" class="btn">AnchorPct</A>-expected_present1-forbidden_substrings1] PASSED [ 71%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href='/API/V1/ATTACHMENTS/{id}/content'>SingleQuote</a>-expected_present2-forbidden_substrings2] PASSED [ 72%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href=/api/v1/%61ttachments/{id}>UnquotedHref</a>-expected_present3-forbidden_substrings3] PASSED [ 73%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="&#x2f;api&#x2f;v1&#x2f;attachments&#x2f;{id}">HtmlEntity</a>-expected_present4-forbidden_substrings4] PASSED [ 74%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="/api/v1/%61ttachments/{id}"><b>BoldInside</b></a>-expected_present5-forbidden_substrings5] PASSED [ 75%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="/api/v1/%61ttachments/{id}">UnclosedText-expected_present6-forbidden_substrings6] PASSED [ 76%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<a href="/api/v1/%61ttachments/{id}" />-expected_present7-forbidden_substrings7] PASSED [ 77%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<IMG SRC="/api/v1/%61ttachments/{id}" ALT="pic">-expected_present8-forbidden_substrings8] PASSED [ 78%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<img srcset="/api/v1/%61ttachments/{id} 1x, https://example.com/a.png 2x">-expected_present9-forbidden_substrings9] PASSED [ 79%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<source src="ATTACHMENT://att_{id}" type="video/mp4">-expected_present10-forbidden_substrings10] PASSED [ 80%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<source srcset="/API/V1/ATTACHMENTS/{id} 2x">-expected_present11-forbidden_substrings11] PASSED [ 81%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<video poster="/api/v1/%61ttachments/{id}">Fallback</video>-expected_present12-forbidden_substrings12] PASSED [ 82%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<audio src="attachment://att_{id}"></audio>-expected_present13-forbidden_substrings13] PASSED [ 83%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<iframe src="/api/v1/%61ttachments/{id}"></iframe>-expected_present14-forbidden_substrings14] PASSED [ 84%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<embed src="/api/v1/attachments/{id}">-expected_present15-forbidden_substrings15] PASSED [ 85%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<track src="/api/v1/attachments/{id}">-expected_present16-forbidden_substrings16] PASSED [ 86%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<object data="/api/v1/%61ttachments/{id}"></object>-expected_present17-forbidden_substrings17] PASSED [ 87%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_html_anchor_and_source_attributes_stripped[<image xlink:href="/api/v1/%61ttachments/{id}" />-expected_present18-forbidden_substrings18] PASSED [ 88%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_nested_markdown_badges_and_links PASSED [ 89%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_mode_policy_defaults_and_encoding_parity PASSED [ 90%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_linear_redos_bounds_on_adversarial_inputs PASSED [ 91%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_boundary_and_helper_edge_cases PASSED [ 92%]
+kanban/tests/api/test_sec_pubshr_009.py::test_sec_pubshr_009_concurrent_stripping_isolation PASSED [ 93%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_cryp04_aad_contract_and_envelope_roundtrip PASSED [ 94%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_logging_scrubs_public_share_tokens PASSED [ 95%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_strip_inline_attachments_removes_all_uri_forms PASSED [ 96%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_force_rls_isolation_and_security_definer_resolver PASSED [ 97%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_db_check_constraints_enforced PASSED [ 98%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_schema_validators_and_history_sanitizer_edge_cases PASSED [ 99%]
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py::test_router_helpers_kek_provider_and_session_factory PASSED [100%]
 
-============================== 5 passed in 10.11s ==============================
+======================= 102 passed in 165.71s (0:02:45) ========================
 Name                                      Stmts   Miss Branch BrPart  Cover   Missing
 -------------------------------------------------------------------------------------
-kanban/api/v1/public_shares.py              289     27     46     10    87%   100-102, 108-109, 115-122, 129-130, 204->206, 209-210, 277, 303->305, 807-813, 826-828, 849-850, 899-900, 909
-kanban/api/v1/schemas/public_share.py       452     62     64     15    80%   164-165, 172, 175, 177-178, 187->186, 191-192, 218, 221-222, 228-236, 243-254, 409, 411, 413-416, 419-422, 424-425, 432-444, 462-474, 476
-kanban/services/public_share_service.py    1253    240    552     99    75%   280, 296, 309, 383, 384->389, 388, 391, 412, 414-416, 420, 428, 431-446, 454-455, 464, 471-484, 493, 497->525, 504-505, 509-511, 515-517, 530-545, 552-579, 590, 694, 703, 705, 714->716, 720, 726-730, 744, 746, 748, 751, 761-784, 796, 799, 802-819, 926-933, 935->951, 949, 953-954, 974->978, 1171-1172, 1271->1277, 1274->1272, 1296-1297, 1587, 1721, 1724->1727, 1774->1773, 1853->1848, 1889, 1904, 2020, 2072, 2111, 2115, 2202, 2230, 2265->2284, 2344-2354, 2359, 2364-2366, 2382-2385, 2387-2390, 2393-2395, 2399, 2410, 2418, 2436-2437, 2439, 2465-2466, 2468, 2546, 2691->2693, 2694->2698, 2850-2856, 2863-2864, 2876-2883, 2895, 2896->2899, 2947, 2954->2956, 2956->2958, 2964, 3070, 3088, 3103-3106, 3177-3178, 3194->3211, 3236, 3321->3320, 3323, 3336, 3347-3351, 3369, 3423, 3448, 3463, 3473, 3478-3496, 3539->3541, 3541->3543, 3543->3545, 3545->3547, 3567->3586, 3583->3586, 3591
+kanban/api/v1/public_shares.py              289     18     46      4    91%   108-109, 122, 204->206, 807-813, 826-828, 849-850, 899-900, 909
+kanban/api/v1/schemas/public_share.py       453     12     64      8    96%   172, 177-178, 191-192, 218, 229, 234-235, 244, 252-253
+kanban/services/public_share_service.py    1258     19    554     21    98%   714->716, 974->978, 1171-1172, 1274->1272, 1296-1297, 1587, 1721, 1724->1727, 1774->1773, 1853->1848, 1904, 2105, 2109, 2221, 2249, 2402->2404, 2407->2409, 2455-2456, 2484-2485, 2487, 2565, 2710->2712, 2915->2918, 2966, 3107
 -------------------------------------------------------------------------------------
-TOTAL                                      1994    329    662    124    78%
+TOTAL                                      2000     49    664     33    97%
 
-=== FRONTEND VITEST + V8 COVERAGE ===
+=== FRONTEND FULL PUBLIC SHARE VITEST + V8 COVERAGE ===
 
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-pubshare-018664ea/kanban/web
       Coverage enabled with v8
@@ -33,7 +134,7 @@ stderr | src/features/public-share/__tests__/PublicIssueDrawer.test.tsx > Public
 stderr | src/features/public-share/__tests__/PublicIssueDrawer.test.tsx > PublicIssueDrawer & SafeMarkdownPreview layout contracts (KAN-883) > SafeMarkdownPreview retains safe-md-preview class when custom className is supplied
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/public-share/__tests__/PublicIssueDrawer.test.tsx (4 tests) 262ms
+ ✓ src/features/public-share/__tests__/PublicIssueDrawer.test.tsx (4 tests) 256ms
 stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > redirects /share/:token to default_view, redirects unchecked views, renders clean read-only header, and makes zero auth/workspace calls
 An update to RouterProvider inside a test was not wrapped in act(...).
 
@@ -73,6 +174,7 @@ stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > Pu
 stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers interactive peek from board/list/table/calendar/timeline, mobile switcher, empty states, analytics charts, and drawer error/404 paths
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
+ ✓ src/features/settings/__tests__/ProjectPublicSharePanel.test.tsx (14 tests) 930ms
 stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > covers interactive peek from board/list/table/calendar/timeline, mobile switcher, empty states, analytics charts, and drawer error/404 paths
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -199,22 +301,22 @@ stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > Pu
 stderr | src/features/public-share/__tests__/PublicShareShellRoute.test.tsx > PublicShareShellRoute & PublicIssueDrawer (KAN-605) > KAN-883: enforces viewport/scrollbar locks in PublicShareShellRoute.css and covers unscheduled calendar click, docs attachment URL, and secondary 500
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/public-share/__tests__/PublicShareShellRoute.test.tsx (14 tests) 3122ms
+ ✓ src/features/public-share/__tests__/PublicShareShellRoute.test.tsx (14 tests) 2891ms
    ✓ PublicShareShellRoute & PublicIssueDrawer (KAN-605) (14)
-     ✓ covers interactive peek from board/list/table/calendar/timeline, mobile switcher, empty states, analytics charts, and drawer error/404 paths 544ms
-     ✓ KAN-882: defaults Board/List/Table to actionable states, syncs ?states=&q=&sort= URL params, and paginates columns & lists 1204ms
+     ✓ covers interactive peek from board/list/table/calendar/timeline, mobile switcher, empty states, analytics charts, and drawer error/404 paths 496ms
+     ✓ KAN-882: defaults Board/List/Table to actionable states, syncs ?states=&q=&sort= URL params, and paginates columns & lists 1088ms
 
- Test Files  2 passed (2)
-      Tests  18 passed (18)
-   Start at  22:25:17
-   Duration  5.55s (tests 52%, environment 21%, import 19%, transform 8%, worker 1%)
+ Test Files  3 passed (3)
+      Tests  32 passed (32)
+   Start at  22:41:55
+   Duration  5.06s (tests 47%, environment 22%, import 22%, transform 8%, worker 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |   98.47 |    95.05 |   96.44 |   98.37 |                   
+All files          |   99.69 |    95.18 |     100 |   99.67 |                   
  ...ssueDrawer.tsx |     100 |     98.4 |     100 |     100 | 47,142            
- ...ShellRoute.tsx |   99.57 |    94.28 |     100 |   99.55 | 394-395           
- publicShareApi.ts |   88.57 |    92.68 |   73.07 |   86.66 | 524,551-604       
+ ...ShellRoute.tsx |   99.58 |    94.03 |     100 |   99.56 | 397-398           
+ publicShareApi.ts |     100 |    97.56 |     100 |     100 | 552               
 -------------------|---------|----------|---------|---------|-------------------

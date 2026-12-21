@@ -1482,14 +1482,16 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
       }
       if (url.includes('/issues')) {
         const u = new URL(url, 'https://kanban.local');
+        const stateIdParam = u.searchParams.get('state_id');
         const stateIdsParam = u.searchParams.get('state_ids');
         const stateGroupsParam = u.searchParams.get('state_groups');
+        const queryParam = u.searchParams.get('q');
         const offsetParam = Number(u.searchParams.get('offset') ?? '0');
 
         if (failLoadMore && offsetParam > 0) {
           return Promise.resolve(new Response('{}', { status: 404 }));
         }
-        if (stateIdsParam === 'st-backlog' && offsetParam === 2) {
+        if (stateIdParam === 'st-backlog' && offsetParam === 2) {
           return Promise.resolve(
             new Response(
               JSON.stringify({
@@ -1497,6 +1499,7 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
                 total: 100,
                 total_project: 870,
                 state_counts: stateCounts,
+                filtered_state_counts: stateCounts,
                 has_more: true,
                 next_offset: 3,
               }),
@@ -1504,7 +1507,7 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
             ),
           );
         }
-        if (offsetParam > 0 && !stateIdsParam) {
+        if (offsetParam > 0 && !stateIdParam && !stateIdsParam) {
           return Promise.resolve(
             new Response(
               JSON.stringify({
@@ -1512,6 +1515,7 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
                 total: 250,
                 total_project: 870,
                 state_counts: stateCounts,
+                filtered_state_counts: stateCounts,
                 has_more: false,
                 next_offset: null,
               }),
@@ -1523,6 +1527,15 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
         if (stateGroupsParam !== 'actionable') {
           items.push(mkIssue(401, 3), mkIssue(501, 4));
         }
+        const filteredCounts = queryParam
+          ? {
+              'st-backlog': 15,
+              'st-crazy': 5,
+              'st-started': 10,
+              'st-done': 40,
+              'st-cancelled': 12,
+            }
+          : stateCounts;
         return Promise.resolve(
           new Response(
             JSON.stringify({
@@ -1530,6 +1543,7 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
               total: stateGroupsParam === 'actionable' ? 350 : 870,
               total_project: 870,
               state_counts: stateCounts,
+              filtered_state_counts: filteredCounts,
               has_more: true,
               next_offset: items.length,
             }),
@@ -1609,13 +1623,18 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
     fireEvent.click(screen.getByTestId('public-view-tab-list'));
     expect(await screen.findByTestId('public-list-view')).toBeDefined();
 
-    // Sort selector updates ?sort=
+    // Sort selector defaults to updated_desc on List view and updates ?sort= cleanly
+    expect(screen.getByTestId<HTMLSelectElement>('public-sort-select').value).toBe('updated_desc');
     fireEvent.change(screen.getByTestId('public-sort-select'), { target: { value: 'priority' } });
     expect(router.state.location.search).toContain('sort=priority');
     fireEvent.change(screen.getByTestId('public-sort-select'), { target: { value: 'board_rank' } });
+    expect(router.state.location.search).toContain('sort=board_rank');
+    fireEvent.change(screen.getByTestId('public-sort-select'), {
+      target: { value: 'updated_desc' },
+    });
     expect(router.state.location.search).not.toContain('sort=');
 
-    // Debounced 250ms search updates ?q= and shows closed matches banner, then clearing removes ?q=
+    // Debounced 250ms search updates ?q= and uses filtered_state_counts (40+12 = 52 closed hidden), then clearing removes ?q=
     const searchInput = screen.getByTestId('public-issue-search-input');
     fireEvent.change(searchInput, {
       target: { value: 'Work item' },
@@ -1626,10 +1645,11 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
       },
       { timeout: 1500 },
     );
-    expect(await screen.findByTestId('public-closed-matches-banner')).toBeDefined();
-    expect(screen.getByTestId('public-closed-matches-banner').textContent).toContain(
-      'Matches may exist in closed states (520 hidden)',
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId('public-closed-matches-banner').textContent).toContain(
+        'Matches may exist in closed states (52 hidden)',
+      );
+    });
     const activeSearchInput = screen.getByTestId<HTMLInputElement>('public-issue-search-input');
     expect(activeSearchInput.value).toBe('Work item');
     fireEvent.input(activeSearchInput, { target: { value: '' } });
@@ -1720,7 +1740,7 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
     let boardLoadMoreStatus = 200;
     vi.spyOn(window, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (url.endsWith('/api/v1/public/shares/shr_edge')) {
+      if (/\/api\/v1\/public\/shares\/shr_edge(_zero)?$/.test(url)) {
         return Promise.resolve(new Response(JSON.stringify(manifest), { status: 200 }));
       }
       if (url.includes('/issues')) {
@@ -1747,7 +1767,7 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
                 },
               ],
               total: boardLoadMoreStatus !== 200 ? 0 : 3,
-              total_project: url.includes('zero=1') ? 0 : 5,
+              total_project: url.includes('shr_edge_zero') ? 0 : 5,
               state_counts: { 'st-backlog': 3, 'st-done': 2 },
               has_more: true,
               next_offset: 1,
@@ -1787,7 +1807,7 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
     expect(screen.getByTestId('public-states-filter-trigger').textContent).toBe('States: Actionable');
     unmount3();
 
-    const { unmount: unmount4 } = renderShareRouter('/share/shr_edge/board?states=all&zero=1');
+    const { unmount: unmount4 } = renderShareRouter('/share/shr_edge_zero/board?states=all');
     expect(await screen.findByTestId('public-board-col-st-done')).toBeDefined();
     expect(screen.getByTestId('public-states-filter-trigger').textContent).toBe('States: All');
     fireEvent.click(screen.getByTestId('public-states-filter-trigger'));

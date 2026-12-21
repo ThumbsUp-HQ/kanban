@@ -515,6 +515,7 @@ class PublicShareIssueListResponse(BaseModel):
     total: int
     total_project: int = 0
     state_counts: dict[str, int] = Field(default_factory=dict)
+    filtered_state_counts: dict[str, int] = Field(default_factory=dict)
     has_more: bool = False
     next_offset: int | None = None
 

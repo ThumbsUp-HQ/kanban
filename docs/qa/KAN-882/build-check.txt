@@ -1,5 +1,6 @@
-=== RUFF ===
+=== RUFF CHECK + FORMAT ===
 All checks passed!
+4 files already formatted
 === MYPY ===
 Success: no issues found in 4 source files
 === TYPESCRIPT ===
@@ -21,13 +22,13 @@ computing gzip size...
 dist/index.html                             0.52 kB │ gzip:     0.32 kB
 dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
 dist/assets/index-DgzNPONj.css            891.31 kB │ gzip:   125.05 kB
-dist/assets/index-BdGzPtA_.js           3,674.64 kB │ gzip: 1,015.94 kB
+dist/assets/index-Ce59DayC.js           3,674.97 kB │ gzip: 1,016.03 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.53s
+✓ built in 1.33s
 === DASH CHECK ===
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-pubshare-018664ea/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)

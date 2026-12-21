@@ -1941,19 +1941,20 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
     return items
 
 
-def _parse_public_state_groups(state_groups: str | None) -> tuple[bool, frozenset[str] | None]:
+def _parse_public_state_groups(
+    state_groups: str | None,
+) -> tuple[frozenset[str] | None, frozenset[str] | None]:
     """Parse state_groups filter ('actionable' or comma-separated group names).
 
-    Returns (exclude_terminal, explicit_groups).
+    Returns (excluded_groups, explicit_groups). When 'actionable' is present alongside
+    terminal groups (e.g. 'actionable,completed'), excludes only remaining terminal
+    groups so custom non-terminal state_group values are preserved.
     """
     if state_groups is None:
-        return False, None
+        return None, None
     tokens = [tok.strip().lower() for tok in state_groups.split(",") if tok.strip()]
     if not tokens:
-        return False, None
-    if tokens == ["actionable"]:
-        return True, None
-    resolved: set[str] = set()
+        return None, None
     for tok in tokens:
         if tok not in _ALLOWED_STATE_GROUP_TOKENS:
             raise ProblemException(
@@ -1963,11 +1964,11 @@ def _parse_public_state_groups(state_groups: str | None) -> tuple[bool, frozense
                 detail=f"Unsupported state_groups value: {tok}",
                 headers=dict(PUBLIC_SHARE_HEADERS),
             )
-        if tok == "actionable":
-            resolved.update(_ACTIONABLE_STATE_GROUPS)
-        else:
-            resolved.add(tok)
-    return False, frozenset(resolved)
+    token_set = frozenset(tokens)
+    if "actionable" in token_set:
+        excluded = _TERMINAL_STATE_GROUPS - token_set
+        return (excluded or None), None
+    return None, token_set
 
 
 def _parse_public_state_ids(state_ids: str | None) -> tuple[uuid.UUID, ...] | None:
@@ -2015,10 +2016,7 @@ def _build_public_search_pattern(q: str | None) -> str | None:
     try:
         reject_lone_surrogates(q)
     except ProblemException as exc:
-        merged = dict(PUBLIC_SHARE_HEADERS)
-        if exc.headers:
-            merged.update(exc.headers)
-        exc.headers = merged
+        exc.headers = dict(PUBLIC_SHARE_HEADERS)
         raise
     clean_q = _RE_ASCII_CTRL.sub("", q).strip()
     if not clean_q:
@@ -2065,7 +2063,7 @@ async def list_public_issues(  # noqa: C901, PLR0912, PLR0913, PLR0915
     _require_issues_access(bundle)
     limit, offset = _validate_list_pagination(limit, offset)
     per_lane_limit = _validate_per_lane_limit(per_lane_limit)
-    exclude_terminal, explicit_groups = _parse_public_state_groups(state_groups)
+    excluded_groups, explicit_groups = _parse_public_state_groups(state_groups)
     parsed_state_ids = _parse_public_state_ids(state_ids)
     search_pattern = _build_public_search_pattern(q)
     if sort not in _ALLOWED_SORT_KEYS:
@@ -2097,36 +2095,53 @@ async def list_public_issues(  # noqa: C901, PLR0912, PLR0913, PLR0915
         state_counts[str(st_id)] = int(cnt)
     total_project = sum(state_counts.values())
 
-    base_filters: list[Any] = [
+    non_state_filters: list[Any] = [
         Issue.project_id == bundle.project.id,
         ObjectRecord.deleted_at.is_(None),
         ObjectRecord.archived_at.is_(None),
     ]
-    if state_id is not None:
-        base_filters.append(Issue.state_id == state_id)
-    if parsed_state_ids is not None:
-        base_filters.append(Issue.state_id.in_(parsed_state_ids))
     if cycle_id is not None:
         if "cycles" not in bundle.effective_views:
             public_not_found()
-        base_filters.append(Issue.cycle_id == cycle_id)
+        non_state_filters.append(Issue.cycle_id == cycle_id)
     if module_id is not None:
         if "modules" not in bundle.effective_views:
             public_not_found()
-        base_filters.append(
+        non_state_filters.append(
             Issue.id.in_(select(IssueModule.issue_id).where(IssueModule.module_id == module_id))
         )
-    if exclude_terminal:
-        base_filters.append(WorkflowState.state_group.notin_(_TERMINAL_STATE_GROUPS))
-    elif explicit_groups is not None:
-        base_filters.append(WorkflowState.state_group.in_(explicit_groups))
     if search_pattern is not None:
-        base_filters.append(
+        non_state_filters.append(
             or_(
                 ObjectRecord.canonical_key.ilike(search_pattern, escape="\\"),
                 Issue.summary.ilike(search_pattern, escape="\\"),
             )
         )
+
+    if search_pattern is None and cycle_id is None and module_id is None:
+        filtered_state_counts = dict(state_counts)
+    else:
+        filtered_state_counts = {str(st.id): 0 for st in state_dtos}
+        filtered_count_rows = (
+            await bundle.session.execute(
+                select(Issue.state_id, func.count(Issue.id))
+                .join(ObjectRecord, ObjectRecord.id == Issue.id)
+                .where(*non_state_filters)
+                .group_by(Issue.state_id)
+            )
+        ).all()
+        for st_id, cnt in filtered_count_rows:
+            filtered_state_counts[str(st_id)] = int(cnt)
+
+    base_filters: list[Any] = list(non_state_filters)
+    if state_id is not None:
+        base_filters.append(Issue.state_id == state_id)
+    if parsed_state_ids is not None:
+        base_filters.append(Issue.state_id.in_(parsed_state_ids))
+    if excluded_groups:
+        base_filters.append(WorkflowState.state_group.notin_(excluded_groups))
+    elif explicit_groups is not None:
+        base_filters.append(WorkflowState.state_group.in_(explicit_groups))
 
     total_stmt = (
         select(func.count(Issue.id))
@@ -2162,17 +2177,18 @@ async def list_public_issues(  # noqa: C901, PLR0912, PLR0913, PLR0915
             func.row_number()
             .over(
                 partition_by=Issue.state_id,
-                order_by=(Issue.board_rank.asc(), Issue.sequence_id.asc()),
+                order_by=order_clauses,
             )
             .label("lane_rn")
         )
-        ranked_subq = (
+        ranked_base = (
             select(Issue.id.label("issue_id"), lane_rn)
             .join(ObjectRecord, ObjectRecord.id == Issue.id)
             .join(WorkflowState, WorkflowState.id == Issue.state_id)
-            .where(*base_filters)
-            .subquery()
         )
+        if sort == "priority":
+            ranked_base = ranked_base.join(ProjectPriority, ProjectPriority.id == Issue.priority_id)
+        ranked_subq = ranked_base.where(*base_filters).subquery()
         stmt = stmt.join(ranked_subq, ranked_subq.c.issue_id == Issue.id).where(
             ranked_subq.c.lane_rn <= per_lane_limit
         )
@@ -2181,12 +2197,15 @@ async def list_public_issues(  # noqa: C901, PLR0912, PLR0913, PLR0915
     rows = [(r[0], r[1]) for r in (await bundle.session.execute(stmt)).all()]
     items = await _hydrate_public_issues(bundle, rows)
     has_more = (offset + len(items)) < total
-    next_offset = (offset + len(items)) if has_more else None
+    next_offset = (
+        None if per_lane_limit is not None else ((offset + len(items)) if has_more else None)
+    )
     return PublicShareIssueListResponse(
         items=items,
         total=total,
         total_project=total_project,
         state_counts=state_counts,
+        filtered_state_counts=filtered_state_counts,
         has_more=has_more,
         next_offset=next_offset,
     )

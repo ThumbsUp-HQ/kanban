@@ -38,10 +38,10 @@ index bcaa4aac..7cbb4acd 100644
              module_id=module_id,
              limit=limit,
 diff --git a/kanban/api/v1/schemas/public_share.py b/kanban/api/v1/schemas/public_share.py
-index c2d249fc..d69ed570 100644
+index c2d249fc..21c2e1de 100644
 --- a/kanban/api/v1/schemas/public_share.py
 +++ b/kanban/api/v1/schemas/public_share.py
-@@ -503,13 +503,20 @@ class PublicShareIssueSummary(BaseModel):
+@@ -503,13 +503,21 @@ class PublicShareIssueSummary(BaseModel):
      updated_at: datetime
  
  
@@ -58,13 +58,14 @@ index c2d249fc..d69ed570 100644
      total: int
 +    total_project: int = 0
 +    state_counts: dict[str, int] = Field(default_factory=dict)
++    filtered_state_counts: dict[str, int] = Field(default_factory=dict)
 +    has_more: bool = False
 +    next_offset: int | None = None
  
  
  class PublicShareReactionCount(BaseModel):
 diff --git a/kanban/services/public_share_service.py b/kanban/services/public_share_service.py
-index 7550c1a4..419d0900 100644
+index 7550c1a4..d6c5e9ea 100644
 --- a/kanban/services/public_share_service.py
 +++ b/kanban/services/public_share_service.py
 @@ -33,7 +33,7 @@ from datetime import UTC, datetime
@@ -108,24 +109,25 @@ index 7550c1a4..419d0900 100644
  PUBLIC_SHARE_ANALYTICS_MIN_TRIALS: Final[int] = 10
  PUBLIC_SHARE_ANALYTICS_MAX_TRIALS: Final[int] = 5000
  PUBLIC_SHARE_ANALYTICS_DEFAULT_TRIALS: Final[int] = 2000
-@@ -1928,47 +1941,255 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
+@@ -1928,47 +1941,274 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
      return items
  
  
 -async def list_public_issues(  # noqa: PLR0913
-+def _parse_public_state_groups(state_groups: str | None) -> tuple[bool, frozenset[str] | None]:
++def _parse_public_state_groups(
++    state_groups: str | None,
++) -> tuple[frozenset[str] | None, frozenset[str] | None]:
 +    """Parse state_groups filter ('actionable' or comma-separated group names).
 +
-+    Returns (exclude_terminal, explicit_groups).
++    Returns (excluded_groups, explicit_groups). When 'actionable' is present alongside
++    terminal groups (e.g. 'actionable,completed'), excludes only remaining terminal
++    groups so custom non-terminal state_group values are preserved.
 +    """
 +    if state_groups is None:
-+        return False, None
++        return None, None
 +    tokens = [tok.strip().lower() for tok in state_groups.split(",") if tok.strip()]
 +    if not tokens:
-+        return False, None
-+    if tokens == ["actionable"]:
-+        return True, None
-+    resolved: set[str] = set()
++        return None, None
 +    for tok in tokens:
 +        if tok not in _ALLOWED_STATE_GROUP_TOKENS:
 +            raise ProblemException(
@@ -135,11 +137,11 @@ index 7550c1a4..419d0900 100644
 +                detail=f"Unsupported state_groups value: {tok}",
 +                headers=dict(PUBLIC_SHARE_HEADERS),
 +            )
-+        if tok == "actionable":
-+            resolved.update(_ACTIONABLE_STATE_GROUPS)
-+        else:
-+            resolved.add(tok)
-+    return False, frozenset(resolved)
++    token_set = frozenset(tokens)
++    if "actionable" in token_set:
++        excluded = _TERMINAL_STATE_GROUPS - token_set
++        return (excluded or None), None
++    return None, token_set
 +
 +
 +def _parse_public_state_ids(state_ids: str | None) -> tuple[uuid.UUID, ...] | None:
@@ -187,10 +189,7 @@ index 7550c1a4..419d0900 100644
 +    try:
 +        reject_lone_surrogates(q)
 +    except ProblemException as exc:
-+        merged = dict(PUBLIC_SHARE_HEADERS)
-+        if exc.headers:
-+            merged.update(exc.headers)
-+        exc.headers = merged
++        exc.headers = dict(PUBLIC_SHARE_HEADERS)
 +        raise
 +    clean_q = _RE_ASCII_CTRL.sub("", q).strip()
 +    if not clean_q:
@@ -238,7 +237,7 @@ index 7550c1a4..419d0900 100644
      _require_issues_access(bundle)
      limit, offset = _validate_list_pagination(limit, offset)
 +    per_lane_limit = _validate_per_lane_limit(per_lane_limit)
-+    exclude_terminal, explicit_groups = _parse_public_state_groups(state_groups)
++    excluded_groups, explicit_groups = _parse_public_state_groups(state_groups)
 +    parsed_state_ids = _parse_public_state_ids(state_ids)
 +    search_pattern = _build_public_search_pattern(q)
 +    if sort not in _ALLOWED_SORT_KEYS:
@@ -273,45 +272,63 @@ index 7550c1a4..419d0900 100644
 +            .group_by(Issue.state_id)
          )
 -    )
+-    if state_id is not None:
+-        stmt = stmt.where(Issue.state_id == state_id)
 +    ).all()
 +    for st_id, cnt in count_rows:
 +        state_counts[str(st_id)] = int(cnt)
 +    total_project = sum(state_counts.values())
 +
-+    base_filters: list[Any] = [
++    non_state_filters: list[Any] = [
 +        Issue.project_id == bundle.project.id,
 +        ObjectRecord.deleted_at.is_(None),
 +        ObjectRecord.archived_at.is_(None),
 +    ]
-     if state_id is not None:
--        stmt = stmt.where(Issue.state_id == state_id)
-+        base_filters.append(Issue.state_id == state_id)
-+    if parsed_state_ids is not None:
-+        base_filters.append(Issue.state_id.in_(parsed_state_ids))
      if cycle_id is not None:
          if "cycles" not in bundle.effective_views:
              public_not_found()
 -        stmt = stmt.where(Issue.cycle_id == cycle_id)
-+        base_filters.append(Issue.cycle_id == cycle_id)
++        non_state_filters.append(Issue.cycle_id == cycle_id)
      if module_id is not None:
          if "modules" not in bundle.effective_views:
              public_not_found()
 -        stmt = stmt.join(IssueModule, IssueModule.issue_id == Issue.id).where(
 -            IssueModule.module_id == module_id
-+        base_filters.append(
++        non_state_filters.append(
 +            Issue.id.in_(select(IssueModule.issue_id).where(IssueModule.module_id == module_id))
 +        )
-+    if exclude_terminal:
-+        base_filters.append(WorkflowState.state_group.notin_(_TERMINAL_STATE_GROUPS))
-+    elif explicit_groups is not None:
-+        base_filters.append(WorkflowState.state_group.in_(explicit_groups))
 +    if search_pattern is not None:
-+        base_filters.append(
++        non_state_filters.append(
 +            or_(
 +                ObjectRecord.canonical_key.ilike(search_pattern, escape="\\"),
 +                Issue.summary.ilike(search_pattern, escape="\\"),
 +            )
-+        )
+         )
+ 
++    if search_pattern is None and cycle_id is None and module_id is None:
++        filtered_state_counts = dict(state_counts)
++    else:
++        filtered_state_counts = {str(st.id): 0 for st in state_dtos}
++        filtered_count_rows = (
++            await bundle.session.execute(
++                select(Issue.state_id, func.count(Issue.id))
++                .join(ObjectRecord, ObjectRecord.id == Issue.id)
++                .where(*non_state_filters)
++                .group_by(Issue.state_id)
++            )
++        ).all()
++        for st_id, cnt in filtered_count_rows:
++            filtered_state_counts[str(st_id)] = int(cnt)
++
++    base_filters: list[Any] = list(non_state_filters)
++    if state_id is not None:
++        base_filters.append(Issue.state_id == state_id)
++    if parsed_state_ids is not None:
++        base_filters.append(Issue.state_id.in_(parsed_state_ids))
++    if excluded_groups:
++        base_filters.append(WorkflowState.state_group.notin_(excluded_groups))
++    elif explicit_groups is not None:
++        base_filters.append(WorkflowState.state_group.in_(explicit_groups))
 +
 +    total_stmt = (
 +        select(func.count(Issue.id))
@@ -325,14 +342,14 @@ index 7550c1a4..419d0900 100644
 +        order_clauses: tuple[Any, ...] = (
 +            ObjectRecord.updated_at.desc(),
 +            Issue.sequence_id.desc(),
-         )
++        )
 +    elif sort == "sequence_desc":
 +        order_clauses = (Issue.sequence_id.desc(),)
 +    elif sort == "priority":
 +        order_clauses = (ProjectPriority.sort_order.asc(), Issue.sequence_id.asc())
 +    else:
 +        order_clauses = (Issue.board_rank.asc(), Issue.sequence_id.asc())
- 
++
      stmt = (
 -        stmt.order_by(Issue.board_rank.asc(), Issue.sequence_id.asc()).limit(limit).offset(offset)
 +        select(Issue, ObjectRecord)
@@ -348,17 +365,18 @@ index 7550c1a4..419d0900 100644
 +            func.row_number()
 +            .over(
 +                partition_by=Issue.state_id,
-+                order_by=(Issue.board_rank.asc(), Issue.sequence_id.asc()),
++                order_by=order_clauses,
 +            )
 +            .label("lane_rn")
 +        )
-+        ranked_subq = (
++        ranked_base = (
 +            select(Issue.id.label("issue_id"), lane_rn)
 +            .join(ObjectRecord, ObjectRecord.id == Issue.id)
 +            .join(WorkflowState, WorkflowState.id == Issue.state_id)
-+            .where(*base_filters)
-+            .subquery()
 +        )
++        if sort == "priority":
++            ranked_base = ranked_base.join(ProjectPriority, ProjectPriority.id == Issue.priority_id)
++        ranked_subq = ranked_base.where(*base_filters).subquery()
 +        stmt = stmt.join(ranked_subq, ranked_subq.c.issue_id == Issue.id).where(
 +            ranked_subq.c.lane_rn <= per_lane_limit
 +        )
@@ -368,12 +386,15 @@ index 7550c1a4..419d0900 100644
      items = await _hydrate_public_issues(bundle, rows)
 -    return PublicShareIssueListResponse(items=items, total=len(items))
 +    has_more = (offset + len(items)) < total
-+    next_offset = (offset + len(items)) if has_more else None
++    next_offset = (
++        None if per_lane_limit is not None else ((offset + len(items)) if has_more else None)
++    )
 +    return PublicShareIssueListResponse(
 +        items=items,
 +        total=total,
 +        total_project=total_project,
 +        state_counts=state_counts,
++        filtered_state_counts=filtered_state_counts,
 +        has_more=has_more,
 +        next_offset=next_offset,
 +    )
@@ -382,10 +403,10 @@ index 7550c1a4..419d0900 100644
  async def _resolve_public_issue_or_404(
 diff --git a/kanban/tests/api/test_public_share_pagination_and_filters.py b/kanban/tests/api/test_public_share_pagination_and_filters.py
 new file mode 100644
-index 00000000..3bae9832
+index 00000000..0265e26f
 --- /dev/null
 +++ b/kanban/tests/api/test_public_share_pagination_and_filters.py
-@@ -0,0 +1,592 @@
+@@ -0,0 +1,764 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""API and service tests for paginated, filtered public share issues (KAN-882)."""
@@ -406,6 +427,7 @@ index 00000000..3bae9832
 +    ProjectPriority,
 +    WorkflowState,
 +)
++from database.session import RLSSessionFactory
 +from kanban.api.problems import ProblemException
 +from kanban.services import public_share_service as svc
 +from kanban.tests.security.helpers import create_registered_object, rebuild_era
@@ -414,6 +436,7 @@ index 00000000..3bae9832
 +    from collections.abc import Awaitable, Callable
 +
 +    import httpx
++    from sqlalchemy.ext.asyncio import AsyncEngine
 +
 +    from kanban.tests.api.conftest import ApiEnv, SeededUser
 +
@@ -706,7 +729,8 @@ index 00000000..3bae9832
 +    assert data_act["total"] == 12
 +    assert data_act["total_project"] == 20
 +    assert data_act["has_more"] is True
-+    assert data_act["next_offset"] == 6
++    assert data_act["next_offset"] is None
++    assert data_act["filtered_state_counts"] == data_act["state_counts"]
 +    # Every project workflow state is seeded in state_counts including 0-count states
 +    assert data_act["state_counts"][str(st_backlog.id)] == 5
 +    assert data_act["state_counts"][str(st_crazy.id)] == 3
@@ -763,10 +787,25 @@ index 00000000..3bae9832
 +    assert r_mix.status_code == 200
 +    assert r_mix.json()["total"] == 14
 +
++    r_all_groups = await api_env.client.get(
++        f"/api/v1/public/shares/{token}/issues?state_groups=actionable,completed,cancelled"
++    )
++    assert r_all_groups.status_code == 200
++    assert r_all_groups.json()["total"] == 20
++
++    # per_lane_limit + sort=priority joins ProjectPriority inside lane_rn window cleanly
++    r_prio_lane = await api_env.client.get(
++        f"/api/v1/public/shares/{token}/issues"
++        "?state_groups=actionable&per_lane_limit=2&sort=priority"
++    )
++    assert r_prio_lane.status_code == 200
++    assert r_prio_lane.json()["next_offset"] is None
++
 +
 +@pytest.mark.asyncio
 +async def test_public_share_search_sort_redaction_oracle_and_validation_boundaries(  # noqa: PLR0915
 +    api_env: ApiEnv,
++    pg_worker_db: AsyncEngine,
 +    make_user: Callable[..., Awaitable[SeededUser]],
 +    make_project: Callable[..., Awaitable[uuid.UUID]],
 +    as_principal: Callable[..., httpx.AsyncClient],
@@ -887,11 +926,10 @@ index 00000000..3bae9832
 +    )
 +    assert r_ctrl.status_code == 200
 +    assert [it["key"] for it in r_ctrl.json()["items"]] == ["SRCH-2"]
++    assert r_ctrl.json()["filtered_state_counts"][str(st_todo.id)] == 1
 +
 +    # Whitespace-only q returns all items
-+    r_ws = await api_env.client.get(
-+        f"/api/v1/public/shares/{token}/issues", params={"q": "   "}
-+    )
++    r_ws = await api_env.client.get(f"/api/v1/public/shares/{token}/issues", params={"q": "   "})
 +    assert r_ws.status_code == 200
 +    assert r_ws.json()["total"] == 2
 +
@@ -975,9 +1013,164 @@ index 00000000..3bae9832
 +    assert exc_lane.value.status == 422
 +    assert exc_lane.value.headers == svc.PUBLIC_SHARE_HEADERS
 +
-+    assert svc._parse_public_state_groups("  ") == (False, None)  # noqa: SLF001
++    assert svc._parse_public_state_groups("  ") == (None, None)  # noqa: SLF001
 +    assert svc._parse_public_state_ids(" , ") is None  # noqa: SLF001
 +    assert iss1 != iss2
++
++    async with svc.open_public_share_session(RLSSessionFactory(pg_worker_db), token) as bundle:
++        with pytest.raises(ProblemException) as exc_sort:
++            await svc.list_public_issues(bundle, sort="bogus")
++        assert exc_sort.value.status == 422
++        assert exc_sort.value.headers == svc.PUBLIC_SHARE_HEADERS
++
++
++@pytest.mark.asyncio
++async def test_public_share_over_250_issues_unstarved_and_beyond_offset_200(  # noqa: PLR0915
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Verify >250 issues (210 closed first, 55 actionable) stay unstarved & page past 200."""
++    ws_admin = await make_user("scale250_admin", workspace_role="WORKSPACE_ADMIN")
++    await _enroll_totp(api_env, ws_admin)
++    proj_id = await make_project("SCAL", created_by=ws_admin)
++
++    states = list(
++        (
++            await api_env.seed.execute(
++                select(WorkflowState)
++                .where(WorkflowState.project_id == proj_id)
++                .order_by(WorkflowState.sort_order.asc())
++            )
++        )
++        .scalars()
++        .all()
++    )
++    by_group = {st.state_group: st for st in states}
++    st_backlog = by_group["backlog"]
++    st_todo = by_group["unstarted"]
++    st_started = by_group["started"]
++    st_done = by_group["completed"]
++    pr_default = (
++        (
++            await api_env.seed.execute(
++                select(ProjectPriority)
++                .where(ProjectPriority.project_id == proj_id)
++                .order_by(ProjectPriority.sort_order.asc())
++            )
++        )
++        .scalars()
++        .first()
++    )
++    assert pr_default is not None
++
++    seq = 1
++    # 210 Done issues at seq=1..210 (lowest board_rank 'a...' so default query would starve lanes)
++    for idx in range(210):
++        await _seed_issue(
++            api_env,
++            project_id=proj_id,
++            created_by=ws_admin.id,
++            seq=seq,
++            key=f"SCAL-{seq}",
++            summary=f"Closed history item #{idx}",
++            state_id=st_done.id,
++            priority_id=pr_default.id,
++            board_rank=f"a{seq:04d}",
++        )
++        seq += 1
++
++    # 55 actionable issues at seq=211..265 (30 Backlog, 15 Todo, 10 In Progress)
++    for st, count in ((st_backlog, 30), (st_todo, 15), (st_started, 10)):
++        for idx in range(count):
++            summary = "Deep offset target 263" if seq == 263 else f"Active {st.name} #{idx}"
++            await _seed_issue(
++                api_env,
++                project_id=proj_id,
++                created_by=ws_admin.id,
++                seq=seq,
++                key=f"SCAL-{seq}",
++                summary=summary,
++                state_id=st.id,
++                priority_id=pr_default.id,
++                board_rank=f"b{seq:04d}",
++            )
++            seq += 1
++
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    r_share = await as_principal(ws_admin, aal_level=2).post(
++        "/api/v1/projects/SCAL/public-shares",
++        json={
++            "name": "Scale 265 Share",
++            "shared_views": ["board", "list", "table"],
++            "default_view": "board",
++            "metadata_policy": {
++                "show_descriptions": False,
++                "show_fields": True,
++                "show_assignees": False,
++                "show_comments": False,
++                "show_reactions": False,
++                "show_history": False,
++                "show_attachments": False,
++            },
++            "acknowledged_public_exposure": True,
++        },
++    )
++    assert r_share.status_code == 201
++    token = str(r_share.json()["share_path"]).removeprefix("/share/")
++    api_env.resolver.principal = None
++
++    # 1. actionable + per_lane_limit=25 returns all 3 active lanes unstarved (25+15+10=50)
++    r_board = await api_env.client.get(
++        f"/api/v1/public/shares/{token}/issues?state_groups=actionable&per_lane_limit=25&limit=500"
++    )
++    assert r_board.status_code == 200
++    b_data = r_board.json()
++    assert b_data["total"] == 55
++    assert b_data["total_project"] == 265
++    assert b_data["has_more"] is True
++    assert b_data["next_offset"] is None
++    by_state_ret: dict[str, int] = {}
++    for item in b_data["items"]:
++        sid = item["state"]["id"]
++        by_state_ret[sid] = by_state_ret.get(sid, 0) + 1
++    assert by_state_ret[str(st_backlog.id)] == 25
++    assert by_state_ret[str(st_todo.id)] == 15
++    assert by_state_ret[str(st_started.id)] == 10
++    assert str(st_done.id) not in by_state_ret
++
++    # 2. Walk offset pages cleanly across all 265 issues (past offset=200) with zero overlap
++    seen_keys: list[str] = []
++    offset = 0
++    while True:
++        r_page = await api_env.client.get(
++            f"/api/v1/public/shares/{token}/issues?limit=50&offset={offset}"
++        )
++        assert r_page.status_code == 200
++        page = r_page.json()
++        seen_keys.extend(it["key"] for it in page["items"])
++        if not page["has_more"]:
++            assert page["next_offset"] is None
++            break
++        assert page["next_offset"] == offset + 50
++        offset = page["next_offset"]
++    assert len(seen_keys) == 265
++    assert len(set(seen_keys)) == 265
++
++    # 3. Search q finds issue at seq=263 (>250) and computes filtered_state_counts
++    r_q = await api_env.client.get(
++        f"/api/v1/public/shares/{token}/issues",
++        params={"q": "Deep offset target 263"},
++    )
++    assert r_q.status_code == 200
++    q_data = r_q.json()
++    assert q_data["total"] == 1
++    assert [it["key"] for it in q_data["items"]] == ["SCAL-263"]
++    assert q_data["filtered_state_counts"][str(st_started.id)] == 1
++    assert q_data["filtered_state_counts"][str(st_done.id)] == 0
 diff --git a/kanban/web/src/features/public-share/PublicShareShellRoute.css b/kanban/web/src/features/public-share/PublicShareShellRoute.css
 index 76850911..114e17b9 100644
 --- a/kanban/web/src/features/public-share/PublicShareShellRoute.css
@@ -1271,7 +1464,7 @@ index 76850911..114e17b9 100644
    }
  }
 diff --git a/kanban/web/src/features/public-share/PublicShareShellRoute.tsx b/kanban/web/src/features/public-share/PublicShareShellRoute.tsx
-index 4b8aa4d1..f301039d 100644
+index 4b8aa4d1..b86cf9ff 100644
 --- a/kanban/web/src/features/public-share/PublicShareShellRoute.tsx
 +++ b/kanban/web/src/features/public-share/PublicShareShellRoute.tsx
 @@ -13,7 +13,7 @@
@@ -1346,13 +1539,14 @@ index 4b8aa4d1..f301039d 100644
  function normalizeStatePillClass(group: string): string {
    const clean = group.toLowerCase();
    if (
-@@ -224,6 +271,16 @@ export function PublicShareShellRoute(): JSX.Element {
+@@ -224,6 +271,17 @@ export function PublicShareShellRoute(): JSX.Element {
  
    const [issues, setIssues] = useState<PublicShareIssueSummary[]>([]);
    const [issuesLoading, setIssuesLoading] = useState<boolean>(false);
 +  const [totalIssues, setTotalIssues] = useState<number>(0);
 +  const [totalProject, setTotalProject] = useState<number>(0);
 +  const [stateCounts, setStateCounts] = useState<Record<string, number>>({});
++  const [filteredStateCounts, setFilteredStateCounts] = useState<Record<string, number>>({});
 +  const [hasMoreIssues, setHasMoreIssues] = useState<boolean>(false);
 +  const [colTotalsByStateId, setColTotalsByStateId] = useState<
 +    Record<string, { total: number; hasMore: boolean }>
@@ -1363,7 +1557,7 @@ index 4b8aa4d1..f301039d 100644
  
    const [cycles, setCycles] = useState<PublicShareCycle[]>([]);
    const [modules, setModules] = useState<PublicShareModule[]>([]);
-@@ -233,14 +290,100 @@ export function PublicShareShellRoute(): JSX.Element {
+@@ -233,18 +291,106 @@ export function PublicShareShellRoute(): JSX.Element {
    const [analytics, setAnalytics] = useState<PublicShareAnalyticsResponse | null>(null);
    const [sectionLoading, setSectionLoading] = useState<boolean>(false);
  
@@ -1385,10 +1579,16 @@ index 4b8aa4d1..f301039d 100644
  
 +  const statesPopoverRef = useRef<HTMLDivElement | null>(null);
 +
+   const rawSegment = wildcard.split('/').find(Boolean) ?? '';
+   const requestedView = resolvePublicViewKeyFromSegment(rawSegment);
+   const peekIssueKey = searchParams.get('peek');
+ 
++  const defaultSortKey: PublicShareSortKey =
++    requestedView === 'list' || requestedView === 'table' ? 'updated_desc' : 'board_rank';
 +  const sortKey: PublicShareSortKey =
 +    rawSortParam && VALID_SORT_KEYS.has(rawSortParam as PublicShareSortKey)
 +      ? (rawSortParam as PublicShareSortKey)
-+      : 'board_rank';
++      : defaultSortKey;
 +
 +  const statesFilter = useMemo<{
 +    mode: 'actionable' | 'all' | 'none' | 'custom';
@@ -1464,10 +1664,10 @@ index 4b8aa4d1..f301039d 100644
 +    };
 +  }, [statesPopoverOpen]);
 +
-   const rawSegment = wildcard.split('/').find(Boolean) ?? '';
-   const requestedView = resolvePublicViewKeyFromSegment(rawSegment);
-   const peekIssueKey = searchParams.get('peek');
-@@ -301,19 +444,42 @@ export function PublicShareShellRoute(): JSX.Element {
+   /* v8 ignore next 4 */
+   const [prevToken, setPrevToken] = useState<string>(token);
+   if (prevToken !== token) {
+@@ -301,19 +447,47 @@ export function PublicShareShellRoute(): JSX.Element {
      [token],
    );
  
@@ -1507,12 +1707,17 @@ index 4b8aa4d1..f301039d 100644
 +          if (res.state_counts) {
 +            setStateCounts(res.state_counts);
 +          }
++          if (res.filtered_state_counts) {
++            setFilteredStateCounts(res.filtered_state_counts);
++          } else if (res.state_counts) {
++            setFilteredStateCounts(res.state_counts);
++          }
 +          setHasMoreIssues(Boolean(res.has_more));
 +          setColTotalsByStateId({});
            setIssuesLoading(false);
          }
        } catch (err: unknown) {
-@@ -330,7 +496,16 @@ export function PublicShareShellRoute(): JSX.Element {
+@@ -330,7 +504,16 @@ export function PublicShareShellRoute(): JSX.Element {
      return () => {
        controller.abort();
      };
@@ -1530,7 +1735,7 @@ index 4b8aa4d1..f301039d 100644
  
    // Fetch secondary view datasets on demand
    useEffect(() => {
-@@ -421,10 +596,155 @@ export function PublicShareShellRoute(): JSX.Element {
+@@ -421,19 +604,171 @@ export function PublicShareShellRoute(): JSX.Element {
      [navigate, searchParams, token],
    );
  
@@ -1559,14 +1764,14 @@ index 4b8aa4d1..f301039d 100644
 +  const applySortKey = useCallback(
 +    (nextSort: PublicShareSortKey) => {
 +      const next = new URLSearchParams(searchParams);
-+      if (nextSort === 'board_rank') {
++      if (nextSort === defaultSortKey) {
 +        next.delete('sort');
 +      } else {
 +        next.set('sort', nextSort);
 +      }
 +      setSearchParams(next);
 +    },
-+    [searchParams, setSearchParams],
++    [defaultSortKey, searchParams, setSearchParams],
 +  );
 +
 +  const isStateIncluded = useCallback(
@@ -1598,7 +1803,7 @@ index 4b8aa4d1..f301039d 100644
 +      setLoadingMoreColId(stateId);
 +      try {
 +        const res = await fetchPublicShareIssues(token, {
-+          stateIds: [stateId],
++          stateId,
 +          q: debouncedQuery || undefined,
 +          limit: 50,
 +          offset: loadedCount,
@@ -1610,6 +1815,9 @@ index 4b8aa4d1..f301039d 100644
 +        }));
 +        if (res.state_counts) {
 +          setStateCounts(res.state_counts);
++        }
++        if (res.filtered_state_counts) {
++          setFilteredStateCounts(res.filtered_state_counts);
 +        }
 +        if (res.total_project !== undefined) {
 +          setTotalProject(res.total_project);
@@ -1659,6 +1867,9 @@ index 4b8aa4d1..f301039d 100644
 +      if (res.state_counts) {
 +        setStateCounts(res.state_counts);
 +      }
++      if (res.filtered_state_counts) {
++        setFilteredStateCounts(res.filtered_state_counts);
++      }
 +      setHasMoreIssues(Boolean(res.has_more));
 +      const nextLoaded = prevLoaded + res.items.length;
 +      setLiveAnnouncement(
@@ -1681,29 +1892,36 @@ index 4b8aa4d1..f301039d 100644
    const filteredIssues = useMemo(() => {
      const q = searchQuery.trim().toLowerCase();
 +    const useStateFilter = activeView ? FILTERED_PRIMARY_VIEWS.has(activeView) : false;
++    const serverAppliedQuery = useStateFilter && searchQuery.trim() === debouncedQuery;
      return issues.filter((issue) => {
 -      if (stateFilter !== 'all' && issue.state.id !== stateFilter) {
 +      if (useStateFilter && !isStateIncluded(issue.state)) {
          return false;
        }
-       if (q.length > 0) {
-@@ -433,7 +753,7 @@ export function PublicShareShellRoute(): JSX.Element {
+-      if (q.length > 0) {
++      if (q.length > 0 && !serverAppliedQuery) {
+         const hay = `${issue.key} ${issue.summary}`.toLowerCase();
+         if (!hay.includes(q)) return false;
        }
        return true;
      });
 -  }, [issues, searchQuery, stateFilter]);
-+  }, [activeView, isStateIncluded, issues, searchQuery]);
++  }, [activeView, debouncedQuery, isStateIncluded, issues, searchQuery]);
  
    const peekInitialIssue = useMemo(
      () => (peekIssueKey ? issues.find((i) => i.key === peekIssueKey) ?? null : null),
-@@ -461,6 +781,252 @@ export function PublicShareShellRoute(): JSX.Element {
+@@ -461,6 +796,256 @@ export function PublicShareShellRoute(): JSX.Element {
  
    const { project, metadata_policy: policy } = manifest;
  
 +  const orderedStates = [...project.workflow_states].sort((a, b) => a.sort_order - b.sort_order);
++  const activeCountsForBanner =
++    debouncedQuery.length > 0 && Object.keys(filteredStateCounts).length > 0
++      ? filteredStateCounts
++      : stateCounts;
 +  const closedHiddenCount = orderedStates
 +    .filter((st) => isTerminalStateGroup(st.state_group))
-+    .reduce((acc, st) => acc + (stateCounts[st.id] ?? 0), 0);
++    .reduce((acc, st) => acc + (activeCountsForBanner[st.id] ?? 0), 0);
 +
 +  const statesSummaryLabel = (() => {
 +    if (statesFilter.mode === 'actionable') {
@@ -1949,7 +2167,7 @@ index 4b8aa4d1..f301039d 100644
    const renderIssueCardMeta = (issue: PublicShareIssueSummary) => (
      <div className="kb-public-card__meta">
        {policy.show_fields && (
-@@ -491,96 +1057,154 @@ export function PublicShareShellRoute(): JSX.Element {
+@@ -491,96 +1076,153 @@ export function PublicShareShellRoute(): JSX.Element {
    );
  
    const renderBoardView = () => {
@@ -1993,13 +2211,12 @@ index 4b8aa4d1..f301039d 100644
 +            {visibleStates.map((st) => {
 +              const colIssues = filteredIssues.filter((i) => i.state.id === st.id);
 +              const colOverride = colTotalsByStateId[st.id];
-+              const hasServerCount =
-+                debouncedQuery.length === 0 &&
-+                Object.prototype.hasOwnProperty.call(stateCounts, st.id);
++              const activeLaneCounts = debouncedQuery.length > 0 ? filteredStateCounts : stateCounts;
++              const hasServerCount = Object.prototype.hasOwnProperty.call(activeLaneCounts, st.id);
 +              const colTotal = colOverride
 +                ? colOverride.total
 +                : hasServerCount
-+                  ? (stateCounts[st.id] ?? colIssues.length)
++                  ? (activeLaneCounts[st.id] ?? colIssues.length)
 +                  : colIssues.length;
 +              const colHasMore = colOverride
 +                ? colOverride.hasMore
@@ -2182,7 +2399,7 @@ index 4b8aa4d1..f301039d 100644
  
        {filteredIssues.length === 0 ? (
          <div className="kb-public-empty-state">No matching work items in this shared view.</div>
-@@ -621,71 +1245,77 @@ export function PublicShareShellRoute(): JSX.Element {
+@@ -621,71 +1263,77 @@ export function PublicShareShellRoute(): JSX.Element {
            ))}
          </ul>
        )}
@@ -2319,7 +2536,7 @@ index 4b8aa4d1..f301039d 100644
      </div>
    );
  
-@@ -1128,7 +1758,22 @@ export function PublicShareShellRoute(): JSX.Element {
+@@ -1128,7 +1776,22 @@ export function PublicShareShellRoute(): JSX.Element {
          </div>
        </header>
  
@@ -2344,7 +2561,7 @@ index 4b8aa4d1..f301039d 100644
            <div className="kb-public-loading-state" data-testid="public-share-view-loading">
              Loading {getPublicViewShortLabel(activeView)}...
 diff --git a/kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx b/kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx
-index d587df9f..d23aff22 100644
+index d587df9f..3e899aee 100644
 --- a/kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx
 +++ b/kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx
 @@ -166,12 +166,18 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
@@ -2395,7 +2612,7 @@ index d587df9f..d23aff22 100644
      fireEvent.click(screen.getByTestId('public-view-tab-table'));
      const tableBtn = await screen.findByTestId('public-table-row-KAN-42');
      fireEvent.click(tableBtn);
-@@ -1392,4 +1401,409 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
+@@ -1392,4 +1401,429 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
      fireEvent.click(screen.getByTestId('public-view-tab-timeline'));
      expect(await screen.findByText('No work items to display on timeline.')).toBeDefined();
    });
@@ -2480,14 +2697,16 @@ index d587df9f..d23aff22 100644
 +      }
 +      if (url.includes('/issues')) {
 +        const u = new URL(url, 'https://kanban.local');
++        const stateIdParam = u.searchParams.get('state_id');
 +        const stateIdsParam = u.searchParams.get('state_ids');
 +        const stateGroupsParam = u.searchParams.get('state_groups');
++        const queryParam = u.searchParams.get('q');
 +        const offsetParam = Number(u.searchParams.get('offset') ?? '0');
 +
 +        if (failLoadMore && offsetParam > 0) {
 +          return Promise.resolve(new Response('{}', { status: 404 }));
 +        }
-+        if (stateIdsParam === 'st-backlog' && offsetParam === 2) {
++        if (stateIdParam === 'st-backlog' && offsetParam === 2) {
 +          return Promise.resolve(
 +            new Response(
 +              JSON.stringify({
@@ -2495,6 +2714,7 @@ index d587df9f..d23aff22 100644
 +                total: 100,
 +                total_project: 870,
 +                state_counts: stateCounts,
++                filtered_state_counts: stateCounts,
 +                has_more: true,
 +                next_offset: 3,
 +              }),
@@ -2502,7 +2722,7 @@ index d587df9f..d23aff22 100644
 +            ),
 +          );
 +        }
-+        if (offsetParam > 0 && !stateIdsParam) {
++        if (offsetParam > 0 && !stateIdParam && !stateIdsParam) {
 +          return Promise.resolve(
 +            new Response(
 +              JSON.stringify({
@@ -2510,6 +2730,7 @@ index d587df9f..d23aff22 100644
 +                total: 250,
 +                total_project: 870,
 +                state_counts: stateCounts,
++                filtered_state_counts: stateCounts,
 +                has_more: false,
 +                next_offset: null,
 +              }),
@@ -2521,6 +2742,15 @@ index d587df9f..d23aff22 100644
 +        if (stateGroupsParam !== 'actionable') {
 +          items.push(mkIssue(401, 3), mkIssue(501, 4));
 +        }
++        const filteredCounts = queryParam
++          ? {
++              'st-backlog': 15,
++              'st-crazy': 5,
++              'st-started': 10,
++              'st-done': 40,
++              'st-cancelled': 12,
++            }
++          : stateCounts;
 +        return Promise.resolve(
 +          new Response(
 +            JSON.stringify({
@@ -2528,6 +2758,7 @@ index d587df9f..d23aff22 100644
 +              total: stateGroupsParam === 'actionable' ? 350 : 870,
 +              total_project: 870,
 +              state_counts: stateCounts,
++              filtered_state_counts: filteredCounts,
 +              has_more: true,
 +              next_offset: items.length,
 +            }),
@@ -2607,13 +2838,18 @@ index d587df9f..d23aff22 100644
 +    fireEvent.click(screen.getByTestId('public-view-tab-list'));
 +    expect(await screen.findByTestId('public-list-view')).toBeDefined();
 +
-+    // Sort selector updates ?sort=
++    // Sort selector defaults to updated_desc on List view and updates ?sort= cleanly
++    expect(screen.getByTestId<HTMLSelectElement>('public-sort-select').value).toBe('updated_desc');
 +    fireEvent.change(screen.getByTestId('public-sort-select'), { target: { value: 'priority' } });
 +    expect(router.state.location.search).toContain('sort=priority');
 +    fireEvent.change(screen.getByTestId('public-sort-select'), { target: { value: 'board_rank' } });
++    expect(router.state.location.search).toContain('sort=board_rank');
++    fireEvent.change(screen.getByTestId('public-sort-select'), {
++      target: { value: 'updated_desc' },
++    });
 +    expect(router.state.location.search).not.toContain('sort=');
 +
-+    // Debounced 250ms search updates ?q= and shows closed matches banner, then clearing removes ?q=
++    // Debounced 250ms search updates ?q= and uses filtered_state_counts (40+12 = 52 closed hidden), then clearing removes ?q=
 +    const searchInput = screen.getByTestId('public-issue-search-input');
 +    fireEvent.change(searchInput, {
 +      target: { value: 'Work item' },
@@ -2624,10 +2860,11 @@ index d587df9f..d23aff22 100644
 +      },
 +      { timeout: 1500 },
 +    );
-+    expect(await screen.findByTestId('public-closed-matches-banner')).toBeDefined();
-+    expect(screen.getByTestId('public-closed-matches-banner').textContent).toContain(
-+      'Matches may exist in closed states (520 hidden)',
-+    );
++    await waitFor(() => {
++      expect(screen.getByTestId('public-closed-matches-banner').textContent).toContain(
++        'Matches may exist in closed states (52 hidden)',
++      );
++    });
 +    const activeSearchInput = screen.getByTestId<HTMLInputElement>('public-issue-search-input');
 +    expect(activeSearchInput.value).toBe('Work item');
 +    fireEvent.input(activeSearchInput, { target: { value: '' } });
@@ -2718,7 +2955,7 @@ index d587df9f..d23aff22 100644
 +    let boardLoadMoreStatus = 200;
 +    vi.spyOn(window, 'fetch').mockImplementation((input) => {
 +      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-+      if (url.endsWith('/api/v1/public/shares/shr_edge')) {
++      if (/\/api\/v1\/public\/shares\/shr_edge(_zero)?$/.test(url)) {
 +        return Promise.resolve(new Response(JSON.stringify(manifest), { status: 200 }));
 +      }
 +      if (url.includes('/issues')) {
@@ -2745,7 +2982,7 @@ index d587df9f..d23aff22 100644
 +                },
 +              ],
 +              total: boardLoadMoreStatus !== 200 ? 0 : 3,
-+              total_project: url.includes('zero=1') ? 0 : 5,
++              total_project: url.includes('shr_edge_zero') ? 0 : 5,
 +              state_counts: { 'st-backlog': 3, 'st-done': 2 },
 +              has_more: true,
 +              next_offset: 1,
@@ -2785,7 +3022,7 @@ index d587df9f..d23aff22 100644
 +    expect(screen.getByTestId('public-states-filter-trigger').textContent).toBe('States: Actionable');
 +    unmount3();
 +
-+    const { unmount: unmount4 } = renderShareRouter('/share/shr_edge/board?states=all&zero=1');
++    const { unmount: unmount4 } = renderShareRouter('/share/shr_edge_zero/board?states=all');
 +    expect(await screen.findByTestId('public-board-col-st-done')).toBeDefined();
 +    expect(screen.getByTestId('public-states-filter-trigger').textContent).toBe('States: All');
 +    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
@@ -2806,10 +3043,10 @@ index d587df9f..d23aff22 100644
 +  });
  });
 diff --git a/kanban/web/src/features/public-share/publicShareApi.ts b/kanban/web/src/features/public-share/publicShareApi.ts
-index 59b6ee97..b6a7c0f1 100644
+index 59b6ee97..09aaa16a 100644
 --- a/kanban/web/src/features/public-share/publicShareApi.ts
 +++ b/kanban/web/src/features/public-share/publicShareApi.ts
-@@ -348,9 +348,28 @@ export interface PublicShareIssueSummary {
+@@ -348,9 +348,29 @@ export interface PublicShareIssueSummary {
    updated_at: string;
  }
  
@@ -2820,6 +3057,7 @@ index 59b6ee97..b6a7c0f1 100644
    total: number;
 +  total_project?: number;
 +  state_counts?: Record<string, number>;
++  filtered_state_counts?: Record<string, number>;
 +  has_more?: boolean;
 +  next_offset?: number | null;
 +}
@@ -2838,7 +3076,7 @@ index 59b6ee97..b6a7c0f1 100644
  }
  
  export interface PublicShareReactionCount {
-@@ -628,14 +647,22 @@ export function fetchPublicShareManifest(
+@@ -628,14 +648,22 @@ export function fetchPublicShareManifest(
  
  export function fetchPublicShareIssues(
    token: string,

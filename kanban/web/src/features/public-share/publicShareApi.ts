@@ -355,6 +355,7 @@ export interface PublicShareIssueListResponse {
   total: number;
   total_project?: number;
   state_counts?: Record<string, number>;
+  filtered_state_counts?: Record<string, number>;
   has_more?: boolean;
   next_offset?: number | null;
 }
