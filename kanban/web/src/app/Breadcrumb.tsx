@@ -135,6 +135,7 @@ export function Breadcrumb({
         id: proj.identifier,
         name: proj.name,
         secondaryKey: proj.identifier,
+        avatarIdentifier: proj.identifier,
         isCurrent: proj.identifier === projectKey,
         iconType: proj.icon_type ?? 'letters',
         iconEmoji: proj.icon_emoji,

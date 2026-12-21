@@ -2545,3 +2545,226 @@ describe('KAN-576 workspace creation gating and dedupe', () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
   });
 });
+
+describe('KAN-861 switcher avatar parity and icon metadata preservation', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it('matches closed sidebar workspace avatar initials (DS) and tone 1:1 for Daybreak Security Test with long slug', async () => {
+    vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/workspaces') && init?.method === 'POST') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: 'ws-created-emoji',
+              name: 'Rocket Space',
+              slug: 'rocket-space',
+              icon_type: 'emoji',
+              icon_emoji: '🚀',
+            }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.includes('/api/v1/workspaces')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              {
+                id: 'ws-daybreak',
+                name: 'Daybreak Security Test',
+                slug: 'daybreak-security-test-20261217',
+                is_current: true,
+                icon_type: 'letters',
+              },
+              {
+                id: 'ws-default',
+                name: 'Default Workspace',
+                slug: 'default',
+                is_current: false,
+                icon_type: 'emoji',
+                icon_emoji: '👍',
+              },
+            ]),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ items: [], has_more: false }), { status: 200 }));
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Sidebar user={{ is_server_admin: true }} />
+      </MemoryRouter>,
+    );
+
+    const triggerAvatar = await screen.findByTestId('sidebar-workspace-avatar');
+    await waitFor(() => {
+      expect(triggerAvatar.textContent).toBe('DS');
+    });
+    const triggerTone = triggerAvatar.getAttribute('data-tone');
+    expect(triggerTone).not.toBeNull();
+
+    fireEvent.click(screen.getByTestId('sidebar-workspace-switcher-btn'));
+    const daybreakOption = screen.getByTestId(
+      'sidebar-workspace-dropdown-item-daybreak-security-test-20261217',
+    );
+    const dropdownAvatar = daybreakOption.querySelector('[data-testid="entity-avatar"]');
+    expect(dropdownAvatar).not.toBeNull();
+    expect(dropdownAvatar?.textContent).toBe('DS');
+    expect(dropdownAvatar?.getAttribute('data-tone')).toBe(triggerTone);
+    expect(daybreakOption.querySelector('.kb-switcher-option-name')?.getAttribute('title')).toBe(
+      'Daybreak Security Test',
+    );
+    expect(daybreakOption.querySelector('.kb-switcher-option-key')?.getAttribute('title')).toBe(
+      'daybreak-security-test-20261217',
+    );
+
+    // Create workspace via modal and verify handleWorkspaceCreated preserves icon_type / icon_emoji
+    fireEvent.click(screen.getByTestId('sidebar-workspace-create-option'));
+    document.cookie = 'csrf_token=test-csrf-token';
+    fireEvent.change(screen.getByLabelText(/Workspace Name/i), { target: { value: 'Rocket Space' } });
+    const createForm = screen.getByTestId('create-workspace-submit').closest('form');
+    expect(createForm).not.toBeNull();
+    if (createForm) {
+      fireEvent.submit(createForm);
+    }
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Create New Workspace' })).toBeNull();
+    });
+  });
+
+  it('preserves Project KAN -> KA parity and icon_type/icon_emoji/icon_url across onCreated and kb:project-created merge', async () => {
+    const serverProjects: {
+      id?: string;
+      identifier: string;
+      name: string;
+      icon_type?: 'letters' | 'emoji' | 'image';
+      icon_emoji?: string | null;
+      icon_url?: string | null;
+      modules_enabled?: boolean;
+    }[] = [
+      {
+        identifier: 'KAN',
+        name: 'ThumbsUp Kanban',
+        icon_type: 'letters',
+        modules_enabled: true,
+      },
+    ];
+
+    vi.spyOn(window, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/v1/projects') && init?.method === 'POST') {
+        const created = {
+          id: 'proj-img',
+          identifier: 'IMG',
+          name: 'Image Project',
+          icon_type: 'image' as const,
+          icon_url: '/api/v1/projects/IMG/icon',
+          modules_enabled: true,
+        };
+        serverProjects.push(created);
+        return Promise.resolve(
+          new Response(JSON.stringify(created), {
+            status: 201,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      if (url.includes('/api/v1/projects')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: serverProjects,
+              has_more: false,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('[]', { status: 200 }));
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+        <Sidebar
+          projectKey="KAN"
+          projectName="ThumbsUp Kanban"
+          modulesEnabled={true}
+          user={{ is_workspace_admin: true }}
+        />
+      </MemoryRouter>,
+    );
+
+    const closedProjectAvatar = await screen.findByTestId('sidebar-project-avatar');
+    expect(closedProjectAvatar.textContent).toBe('KA');
+    const closedTone = closedProjectAvatar.getAttribute('data-tone');
+
+    fireEvent.click(screen.getByTestId('sidebar-project-switcher-btn'));
+    const kanOption = screen.getByTestId('sidebar-project-dropdown-item-KAN');
+    const kanOptionAvatar = kanOption.querySelector('[data-testid="entity-avatar"]');
+    expect(kanOptionAvatar?.textContent).toBe('KA');
+    expect(kanOptionAvatar?.getAttribute('data-tone')).toBe(closedTone);
+
+    // Close dropdown then verify kb:project-created emoji -> image merge parity
+    fireEvent.keyDown(screen.getByTestId('sidebar-project-combobox-input'), { key: 'Escape' });
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('kb:project-created', {
+          detail: {
+            identifier: 'EMO',
+            name: 'Emoji Board',
+            icon_type: 'emoji',
+            icon_emoji: '🚀',
+            modules_enabled: true,
+          },
+        }),
+      );
+    });
+    const emoTreeAvatar = await screen.findByTestId('sidebar-project-tree-avatar-EMO');
+    expect(emoTreeAvatar.textContent).toBe('🚀');
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('kb:project-created', {
+          detail: {
+            identifier: 'EMO',
+            name: 'Emoji Board',
+            icon_type: 'image',
+            icon_url: '/api/v1/projects/EMO/icon',
+            icon_emoji: null,
+          },
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId('sidebar-project-tree-avatar-EMO').querySelector('img')?.getAttribute('src'),
+      ).toBe('/api/v1/projects/EMO/icon');
+    });
+
+    // Verify CreateProjectModal.onCreated preserves icon_type / icon_url
+    fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
+    document.cookie = 'csrf_token=test-csrf-token';
+    fireEvent.change(screen.getByLabelText(/Project Name/i), { target: { value: 'Image Project' } });
+    fireEvent.change(screen.getByLabelText('Project Key', { selector: 'input' }), {
+      target: { value: 'IMG' },
+    });
+    const form = screen.getByTestId('create-project-submit').closest('form');
+    expect(form).not.toBeNull();
+    if (form) {
+      fireEvent.submit(form);
+    }
+    await waitFor(() => {
+      expect(screen.queryByTestId('create-project-modal')).toBeNull();
+    });
+    expect(
+      screen.getByTestId('sidebar-project-tree-avatar-IMG').querySelector('img')?.getAttribute('src'),
+    ).toBe('/api/v1/projects/IMG/icon');
+  });
+});

@@ -49,7 +49,8 @@ export function WorkspaceBadge({
 }: WorkspaceBadgeProps): JSX.Element {
   const tone = getWorkspaceTone(name);
   const sizeClass = `workspace-badge--${size}`;
-  const toneClass = `workspace-badge--tone-${String(tone)}`;
+  const isLettersMode = iconType !== 'emoji' && iconType !== 'image';
+  const toneClass = isLettersMode ? `workspace-badge--tone-${String(tone)}` : '';
   const fullClassName = ['workspace-badge', sizeClass, toneClass, className]
     .filter(Boolean)
     .join(' ');

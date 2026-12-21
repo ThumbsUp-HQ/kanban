@@ -224,6 +224,31 @@ function normalizeIconType(raw: string | null | undefined): EntityIconType {
   return 'letters';
 }
 
+function mergeProjectNavData(
+  prev: readonly ProjectNavData[],
+  incoming: ProjectNavData,
+): ProjectNavData[] {
+  const idx = prev.findIndex((p) => p.key === incoming.key);
+  if (idx === -1) {
+    return [...prev, incoming];
+  }
+  const existing = prev[idx];
+  /* v8 ignore next */
+  if (!existing) return [...prev];
+  const next = [...prev];
+  next[idx] = {
+    ...existing,
+    name: incoming.name || existing.name,
+    icon_type: incoming.icon_type !== undefined ? incoming.icon_type : existing.icon_type,
+    icon_emoji: incoming.icon_emoji !== undefined ? incoming.icon_emoji : existing.icon_emoji,
+    icon_url: incoming.icon_url !== undefined ? incoming.icon_url : existing.icon_url,
+    modules_enabled: incoming.modules_enabled ?? existing.modules_enabled,
+    is_project_admin: incoming.is_project_admin ?? existing.is_project_admin,
+    capabilities: incoming.capabilities ?? existing.capabilities,
+  };
+  return next;
+}
+
 interface RawProjectItem {
   id?: string;
   identifier?: string;
@@ -482,6 +507,9 @@ export function Sidebar({
           name: created.name,
           slug: created.slug,
           is_current: false,
+          icon_type: created.icon_type,
+          icon_emoji: created.icon_emoji,
+          icon_url: created.icon_url,
         },
       ]),
     );
@@ -537,27 +565,23 @@ export function Sidebar({
         const key = detail.identifier ?? detail.key;
         const projName = detail.name;
         if (typeof key === 'string' && key.length > 0) {
-          setFetchedProjects((prev) => {
-            if (prev.some((p) => p.key === key)) return prev;
-            return [
-              ...prev,
-              {
-                key,
-                name: projName,
-                icon_type: detail.icon_type,
-                icon_emoji: detail.icon_emoji,
-                icon_url: detail.icon_url,
-                modules_enabled: detail.modules_enabled ?? true,
-                is_project_admin:
-                  typeof detail.is_project_admin === 'boolean'
-                    ? detail.is_project_admin
-                    : undefined,
-                capabilities: Array.isArray(detail.capabilities)
-                  ? detail.capabilities
+          setFetchedProjects((prev) =>
+            mergeProjectNavData(prev, {
+              key,
+              name: projName,
+              icon_type: detail.icon_type,
+              icon_emoji: detail.icon_emoji,
+              icon_url: detail.icon_url,
+              modules_enabled: detail.modules_enabled ?? true,
+              is_project_admin:
+                typeof detail.is_project_admin === 'boolean'
+                  ? detail.is_project_admin
                   : undefined,
-              },
-            ];
-          });
+              capabilities: Array.isArray(detail.capabilities)
+                ? detail.capabilities
+                : undefined,
+            }),
+          );
         }
       }
       refresh();
@@ -873,6 +897,7 @@ export function Sidebar({
         id: ws.id || ws.slug || ws.name,
         name: ws.name,
         secondaryKey: ws.slug || ws.id,
+        avatarIdentifier: undefined,
         isCurrent: Boolean(ws.is_current),
         iconType: ws.icon_type ?? 'letters',
         iconEmoji: ws.icon_emoji,
@@ -992,6 +1017,7 @@ export function Sidebar({
         id: proj.key,
         name: proj.name,
         secondaryKey: proj.key,
+        avatarIdentifier: proj.key,
         isCurrent: activeProject?.key === proj.key,
         iconType: proj.icon_type ?? 'letters',
         iconEmoji: proj.icon_emoji,
@@ -2016,20 +2042,18 @@ export function Sidebar({
           setCreateProjectOpen(false);
         }}
         onCreated={(created) => {
-          setFetchedProjects((prev) => {
-            const exists = prev.some((p) => p.key === created.identifier);
-            if (exists) {
-              return prev;
-            }
-            return [
-              ...prev,
-              {
-                key: created.identifier,
-                name: created.name,
-                modules_enabled: created.modules_enabled ?? true,
-              },
-            ];
-          });
+          setFetchedProjects((prev) =>
+            mergeProjectNavData(prev, {
+              key: created.identifier,
+              name: created.name,
+              icon_type: created.icon_type,
+              icon_emoji: created.icon_emoji,
+              icon_url: created.icon_url,
+              modules_enabled: created.modules_enabled ?? true,
+              is_project_admin: created.is_project_admin,
+              capabilities: created.capabilities ? [...created.capabilities] : undefined,
+            }),
+          );
         }}
       />
 

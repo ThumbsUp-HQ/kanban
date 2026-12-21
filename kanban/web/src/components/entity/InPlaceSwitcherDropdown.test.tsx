@@ -503,4 +503,98 @@ describe('InPlaceSwitcherDropdown & useInPlaceCombobox (KAN-575)', () => {
     fetchSpy.mockRejectedValueOnce(abortErr);
     await expect(fetchWorkspacesForSwitcher({ q: 'x' })).rejects.toThrow('Aborted');
   });
+
+  it('KAN-861: decouples avatarIdentifier from secondaryKey and sets title attributes for long 50-char slugs', () => {
+    const longSlug = 'daybreak-security-test-20261217-long-slug-01234567';
+    expect(longSlug.length).toBeGreaterThanOrEqual(50);
+
+    const items: InPlaceComboboxItem[] = [
+      {
+        id: 'ws-daybreak',
+        name: 'Daybreak Security Test',
+        secondaryKey: longSlug,
+        avatarIdentifier: undefined,
+        isCurrent: true,
+        iconType: 'letters',
+      },
+      {
+        id: 'proj-kan',
+        name: 'ThumbsUp Kanban',
+        secondaryKey: 'KAN',
+        avatarIdentifier: 'KAN',
+        iconType: 'letters',
+      },
+      {
+        id: 'ws-emoji',
+        name: 'Rocket Labs',
+        secondaryKey: 'rocket-labs-slug',
+        iconType: 'emoji',
+        iconEmoji: '🚀',
+      },
+    ];
+
+    render(<ComboboxHarness items={items} initialTitle="Daybreak Security Test" />);
+    fireEvent.click(screen.getByTestId('harness-trigger'));
+
+    const wsOpt = screen.getByTestId(`harness-item-${longSlug}`);
+    const wsAvatar = wsOpt.querySelector('[data-testid="entity-avatar"]');
+    expect(wsAvatar).not.toBeNull();
+    // Workspace option derives DS from name, never DA from secondaryKey
+    expect(wsAvatar?.textContent).toBe('DS');
+
+    const nameSpan = wsOpt.querySelector('.kb-switcher-option-name');
+    const keySpan = wsOpt.querySelector('.kb-switcher-option-key');
+    const checkSpan = wsOpt.querySelector('.kb-switcher-option-check');
+    expect(nameSpan?.getAttribute('title')).toBe('Daybreak Security Test');
+    expect(keySpan?.getAttribute('title')).toBe(longSlug);
+    expect(checkSpan?.textContent).toBe('✓');
+    // Zero inline style attributes (strict CSP style-src 'self')
+    expect(wsOpt.getAttribute('style')).toBeNull();
+    expect(nameSpan?.getAttribute('style')).toBeNull();
+    expect(keySpan?.getAttribute('style')).toBeNull();
+
+    // Project option uses explicit avatarIdentifier ('KAN' -> 'KA', not 'TK' from 'ThumbsUp Kanban')
+    const projOpt = screen.getByTestId('harness-item-KAN');
+    const projAvatar = projOpt.querySelector('[data-testid="entity-avatar"]');
+    expect(projAvatar?.textContent).toBe('KA');
+
+    // Emoji option keeps emoji icon mode
+    const emojiOpt = screen.getByTestId('harness-item-rocket-labs-slug');
+    const emojiAvatar = emojiOpt.querySelector('[data-testid="entity-avatar"]');
+    expect(emojiAvatar?.getAttribute('data-icon-mode')).toBe('emoji');
+    expect(emojiAvatar?.textContent).toBe('🚀');
+  });
+
+  it('KAN-849 / KAN-861: supports S1082 Enter and Space keyboard handlers on entity, show-more, and action options', () => {
+    const onSelectItem = vi.fn();
+    const onAction = vi.fn();
+    Object.defineProperty(window, 'innerHeight', { value: 450, configurable: true, writable: true });
+
+    render(
+      <ComboboxHarness
+        items={buildItems(30)}
+        onSelectItem={onSelectItem}
+        footerActions={[
+          { id: 'create', label: 'Create Project', icon: '+', testId: 'harness-create', kind: 'create', onSelect: onAction },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('harness-trigger'));
+    const showMore = screen.getByTestId('harness-listbox-show-more-option');
+    fireEvent.keyDown(showMore, { key: 'Escape' });
+    fireEvent.keyDown(showMore, { key: ' ' });
+    expect(screen.getByTestId('harness-item-EXT30')).toBeDefined();
+
+    const opt = screen.getByTestId('harness-item-S102DL');
+    fireEvent.keyDown(opt, { key: 'Escape' });
+    fireEvent.keyDown(opt, { key: 'Enter' });
+    expect(onSelectItem).toHaveBeenCalledWith(expect.objectContaining({ secondaryKey: 'S102DL' }));
+
+    fireEvent.click(screen.getByTestId('harness-trigger'));
+    const actionOpt = screen.getByTestId('harness-create');
+    fireEvent.keyDown(actionOpt, { key: 'Escape' });
+    fireEvent.keyDown(actionOpt, { key: ' ' });
+    expect(onAction).toHaveBeenCalledTimes(1);
+  });
 });

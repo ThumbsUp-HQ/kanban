@@ -150,17 +150,17 @@ export function InPlaceSwitcherDropdown<T extends InPlaceComboboxItem>({
             <span className="kb-switcher-option-main">
               <EntityAvatar
                 name={item.name}
-                identifier={item.secondaryKey || undefined}
+                identifier={item.avatarIdentifier ?? undefined}
                 iconType={item.iconType ?? 'letters'}
                 iconEmoji={item.iconEmoji}
                 iconUrl={item.iconUrl}
                 size="sm"
               />
-              <span className="kb-switcher-option-name">
+              <span className="kb-switcher-option-name" title={item.name}>
                 {renderHighlightedSegments(item.name, query, isFilterDirty)}
               </span>
               {showSecondaryKey && (
-                <span className="kb-switcher-option-key">
+                <span className="kb-switcher-option-key" title={item.secondaryKey}>
                   {renderHighlightedSegments(item.secondaryKey, query, isFilterDirty)}
                 </span>
               )}

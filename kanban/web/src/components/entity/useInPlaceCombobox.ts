@@ -21,6 +21,7 @@ export interface InPlaceComboboxItem {
   id: string;
   name: string;
   secondaryKey: string;
+  avatarIdentifier?: string | null | undefined;
   isCurrent?: boolean | undefined;
   iconType?: EntityIconType | null | undefined;
   iconEmoji?: string | null | undefined;
