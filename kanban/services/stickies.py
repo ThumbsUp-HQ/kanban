@@ -424,7 +424,10 @@ async def create_sticky(
         await session.flush()
         await session.refresh(sticky)
 
-        sticky_payload: dict[str, Any] = {"color_token": color_val}
+        sticky_payload: dict[str, Any] = {
+            "color_token": color_val,
+            "project_id": str(sticky.project_id) if sticky.project_id else None,
+        }
         if hostile_sticky:
             sticky_payload["hostile_paste_blocked"] = True
         await record_activity(
@@ -622,6 +625,7 @@ async def update_sticky(
 
             sticky_edit_payload: dict[str, Any] = {
                 "body_sha256": sticky.body_sha256.hex() if sticky.body_sha256 else "",
+                "project_id": str(sticky.project_id) if sticky.project_id else None,
             }
             if hostile_sticky_edit:
                 sticky_edit_payload["hostile_paste_blocked"] = True
@@ -646,7 +650,11 @@ async def update_sticky(
                     object_id=sticky.id,
                     actor_principal_id=caller.principal_id,
                     event_type=ActivityEventType.STICKY_RECOLORED,
-                    payload={"from": old_color, "to": new_color},
+                    payload={
+                        "from": old_color,
+                        "to": new_color,
+                        "project_id": str(sticky.project_id) if sticky.project_id else None,
+                    },
                 )
 
         if "sort_rank" in fields_set and body.sort_rank is not None:
@@ -701,7 +709,7 @@ async def delete_sticky(
             object_id=sticky.id,
             actor_principal_id=caller.principal_id,
             event_type=ActivityEventType.STICKY_TRASHED,
-            payload={},
+            payload={"project_id": str(sticky.project_id) if sticky.project_id else None},
         )
 
     return {"ok": True, "id": str(sticky.id)}
@@ -753,7 +761,10 @@ async def snooze_sticky_promotion(
             object_id=sticky.id,
             actor_principal_id=caller.principal_id,
             event_type=ActivityEventType.STICKY_PROMOTION_SNOOZED,
-            payload={"at_length": at_length},
+            payload={
+                "at_length": at_length,
+                "project_id": str(sticky.project_id) if sticky.project_id else None,
+            },
         )
 
     await session.refresh(sticky)
@@ -1132,6 +1143,7 @@ async def promote_sticky_to_doc(
             payload={
                 "doc_id": str(target_doc_id),
                 "page_id": str(page.id),
+                "project_id": str(sticky.project_id) if sticky.project_id else None,
                 "copied_acl_count": len(direct_acls),
             },
         )
@@ -1228,7 +1240,10 @@ async def unarchive_sticky_copy(
             object_id=new_sticky.id,
             actor_principal_id=caller.principal_id,
             event_type=ActivityEventType.STICKY_CREATED,
-            payload={"color_token": sticky.color_token},
+            payload={
+                "color_token": sticky.color_token,
+                "project_id": str(new_sticky.project_id) if new_sticky.project_id else None,
+            },
         )
         await record_activity(
             session,
@@ -1239,6 +1254,7 @@ async def unarchive_sticky_copy(
             payload={
                 "new_sticky_id": str(new_sticky.id),
                 "source_sticky_id": str(sticky.id),
+                "project_id": str(sticky.project_id) if sticky.project_id else None,
             },
         )
 

@@ -1,22 +1,23 @@
-=== 0. Owned Frontend Vitest (AdminDiagnosticsStudio.test.tsx, realtime.test.ts) + Coverage ===
+=== 1. Frontend Vitest (AdminDiagnosticsStudio, realtime, cssTokensAudit) + Coverage ===
 
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-864-b9b9a9e5/kanban/web
-      Coverage enabled with v8
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90m/home/adamoutler/kanban/kanban/web[39m
+      [2mCoverage enabled with [22m[33mv8[39m
 
-stderr | src/api/realtime.test.ts > RealtimeClient > answers ping with pong, ignores acks and draining notices, and emits diagnostics on subscribe_error
-[RealtimeClient] Subscription error (NOT_FOUND) for channel x
+ [32m✓[39m src/styles/__tests__/cssTokensAudit.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+[90mstderr[2m | src/api/realtime.test.ts[2m > [22m[2mRealtimeClient[2m > [22m[2manswers ping with pong, ignores acks and draining notices, and emits diagnostics on subscribe_error
+[22m[39m[RealtimeClient] Subscription error (NOT_FOUND) for channel x
 
- ✓ src/api/realtime.test.ts (49 tests) 129ms
- ✓ src/features/admin/AdminDiagnosticsStudio.test.tsx (22 tests) 2740ms
-   ✓ AdminDiagnosticsStudio Component (22)
-     ✓ handles WebSocket probe timeout and non-pong or invalid message payload 1556ms
+ [32m✓[39m src/api/realtime.test.ts [2m([22m[2m49 tests[22m[2m)[22m[32m 147[2mms[22m[39m
+ [32m✓[39m src/features/admin/AdminDiagnosticsStudio.test.tsx [2m([22m[2m22 tests[22m[2m)[22m[33m 2724[2mms[22m[39m
+   [32m✓[39m AdminDiagnosticsStudio Component [2m(22)[22m
+     [33m[2m✓[22m[39m handles WebSocket probe timeout and non-pong or invalid message payload[33m 1542[2mms[22m[39m
 
- Test Files  2 passed (2)
-      Tests  71 passed (71)
-   Start at  22:45:35
-   Duration  4.98s (tests 51%, environment 22%, import 16%, transform 9%, worker 1%)
+[2m Test Files [22m [1m[32m3 passed[39m[22m[90m (3)[39m
+[2m      Tests [22m [1m[32m79 passed[39m[22m[90m (79)[39m
+[2m   Start at [22m 23:10:23
+[2m   Duration [22m 5.10s[2m (tests 45%, environment 29%, import 16%, transform 9%, worker 2%)[22m
 
- % Coverage report from v8
+[34m % [39m[2mCoverage report from [22m[33mv8[39m
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
@@ -24,355 +25,57 @@ All files          |     100 |    95.78 |     100 |     100 |
  ...ticsStudio.tsx |     100 |    95.78 |     100 |     100 | ...86,418,531,760 
 -------------------|---------|----------|---------|---------|-------------------
 
-=== 1. Frontend Vitest (AdminDiagnosticsStudio, realtime, cssTokensAudit) + Coverage ===
-
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-864-b9b9a9e5/kanban/web
-      Coverage enabled with v8
-
- ❯ src/styles/__tests__/cssTokensAudit.test.ts (8 tests | 1 failed) 33ms
-   ❯ CSS Tokens & Contrast Audit Gate (KANBA-190) (8)
-     × verifies 100% of var(--*) usages across all CSS files resolve to canonical tokens 23ms
-     ✓ verifies all static auth-* classes in AuthStudioPage.tsx and AuthCardEditorDrawer.tsx exist in adminAuth.css 2ms
-     ✓ verifies base.css defines color-scheme and button/input/select/textarea color inheritance 1ms
-     ✓ ensures simulated undefined token reference is caught by audit scanner 1ms
-     ✓ verifies mobile media query rules (font-size: 16px, 100dvh, max-height: calc(100dvh - ...), --tap-min: 44px) 1ms
-     ✓ verifies DocsWorkspaceView mobile drawers do not overlap kb-topbar and expose action buttons under coarse pointer 0ms
-     ✓ verifies desktop board vertical and horizontal flex containment and scroll rules (KAN-380) 2ms
-     ✓ verifies KAN-582 settings table scoping, data-label guards, workflow-state-badge isolation, and zero inline styles 2ms
-stderr | src/api/realtime.test.ts > RealtimeClient > answers ping with pong, ignores acks and draining notices, and emits diagnostics on subscribe_error
-[RealtimeClient] Subscription error (NOT_FOUND) for channel x
-
- ✓ src/api/realtime.test.ts (49 tests) 131ms
- ✓ src/features/admin/AdminDiagnosticsStudio.test.tsx (22 tests) 2765ms
-   ✓ AdminDiagnosticsStudio Component (22)
-     ✓ handles WebSocket probe timeout and non-pong or invalid message payload 1532ms
-
-⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
-
- FAIL  src/styles/__tests__/cssTokensAudit.test.ts > CSS Tokens & Contrast Audit Gate (KANBA-190) > verifies 100% of var(--*) usages across all CSS files resolve to canonical tokens
-AssertionError: Found 1 undefined CSS variables across codebase:
-  api/RealtimeStatus.css: var(--text-caption): expected [ { …(2) } ] to deeply equal []
-
-- Expected
-+ Received
-
-- []
-+ [
-+   {
-+     "file": "api/RealtimeStatus.css",
-+     "token": "--text-caption",
-+   },
-+ ]
-
- ❯ src/styles/__tests__/cssTokensAudit.test.ts:66:7
-     64|       `Found ${String(undefinedUsages.length)} undefined CSS variables…
-     65|         undefinedUsages.map((u) => `  ${u.file}: var(${u.token})`).joi…
-     66|     ).toEqual([]);
-       |       ^
-     67|   });
-     68|
-
-⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
-
-
- Test Files  1 failed | 2 passed (3)
-      Tests  1 failed | 78 passed (79)
-   Start at  22:39:52
-   Duration  4.95s (tests 46%, environment 31%, import 15%, transform 7%, worker 2%)
-
-
-=== 2. Backend kanban & deploy pytest (-W error) + Coverage ===
+=== 2. Database Outbox, Migration p6_58 & Deploy Pytest (-W error) ===
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-864-b9b9a9e5
+rootdir: /home/adamoutler/kanban
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collected 237 items
+collected 52 items
 
-kanban/tests/realtime/test_hub_unit.py ...........................       [ 11%]
-kanban/tests/realtime/test_notification_realtime_isolation.py ......     [ 13%]
-kanban/tests/realtime/test_outbox_relay_privileges.py ......             [ 16%]
-kanban/tests/realtime/test_realtime_e2e_pipeline.py ......               [ 18%]
-kanban/tests/realtime/test_rls_event_filter.py ........                  [ 22%]
-kanban/tests/realtime/test_sec_rltime_001.py .........                   [ 26%]
-kanban/tests/realtime/test_sec_rltime_002.py ......                      [ 28%]
-kanban/tests/realtime/test_sec_rltime_003.py ....                        [ 30%]
-kanban/tests/realtime/test_sec_rltime_004.py ....                        [ 32%]
-kanban/tests/realtime/test_sec_rltime_005.py ....                        [ 33%]
-kanban/tests/realtime/test_sec_rltime_006.py ....                        [ 35%]
-kanban/tests/realtime/test_sec_rltime_007.py .....                       [ 37%]
-kanban/tests/realtime/test_sec_rltime_008.py ....                        [ 39%]
-kanban/tests/realtime/test_sec_rltime_009.py ..........                  [ 43%]
-kanban/tests/realtime/test_sec_rltime_010.py .........                   [ 47%]
-kanban/tests/realtime/test_sec_rltime_011.py ........                    [ 50%]
-kanban/tests/realtime/test_sse_resume.py .......                         [ 53%]
-kanban/tests/realtime/test_ws_hub.py ............                        [ 58%]
-kanban/tests/api/test_admin_diagnostics.py ............                  [ 63%]
-kanban/tests/api/test_admin_diagnostics_realtime.py ..                   [ 64%]
-kanban/tests/api/test_sec_rbac_006.py ....                               [ 66%]
-kanban/tests/services/test_realtime_outbox.py ........                   [ 69%]
-kanban/tests/standalone/test_entrypoint_env.py .......................   [ 79%]
-tests/deploy/test_sec_infra_008.py ....                                  [ 81%]
-tests/deploy/test_standalone_entrypoint.py ............................. [ 93%]
-.                                                                        [ 93%]
-kanban/tests/ops/test_sec_opsio_009.py ....                              [ 95%]
-kanban/tests/contracts/test_storage_and_url_contracts.py ...........     [100%]
+database/tests/test_p1_18_outbox_broker.py ..............                [ 26%]
+database/tests/test_p1_18_relay_concurrency.py ...                       [ 32%]
+database/tests/migrations/test_p6_58_outbox_diagnostics_stats_rpc_migration.py . [ 34%]
+                                                                         [ 34%]
+tests/deploy/test_sec_infra_008.py ....                                  [ 42%]
+tests/deploy/test_standalone_entrypoint.py ............................. [ 98%]
+.                                                                        [100%]
 
-======================= 237 passed in 182.64s (0:03:02) ========================
+============================== 52 passed in 6.58s ==============================
 
-=== 3. Database pytest suite + Coverage append ===
+=== 3. Backend Realtime, Diagnostics, Stickies & Standalone Pytest (-W error) + Combined Module Coverage ===
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-864-b9b9a9e5
+rootdir: /home/adamoutler/kanban
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collected 637 items
+collected 125 items
 
-database/tests/migrations/test_p1_01_migration.py ..                     [  0%]
-database/tests/migrations/test_p1_02_migration.py .                      [  0%]
-database/tests/migrations/test_p1_03_migration.py .                      [  0%]
-database/tests/migrations/test_p1_04_migration.py .                      [  0%]
-database/tests/migrations/test_p1_05_migration.py .                      [  0%]
-database/tests/migrations/test_p1_06_migration.py .                      [  1%]
-database/tests/migrations/test_p1_07_migration.py .                      [  1%]
-database/tests/migrations/test_p1_08_migration.py .                      [  1%]
-database/tests/migrations/test_p1_09_migration.py .                      [  1%]
-database/tests/migrations/test_p1_10_migration.py .                      [  1%]
-database/tests/migrations/test_p1_11_migration.py .                      [  1%]
-database/tests/migrations/test_p1_12_migration.py .                      [  2%]
-database/tests/migrations/test_p1_13_migration.py .                      [  2%]
-database/tests/migrations/test_p1_14_migration.py .                      [  2%]
-database/tests/migrations/test_p1_15_migration.py .                      [  2%]
-database/tests/migrations/test_p1_16_migration.py .                      [  2%]
-database/tests/migrations/test_p1_18_migration.py .                      [  2%]
-database/tests/migrations/test_p2_02_migration.py .                      [  2%]
-database/tests/migrations/test_p2_03_migration.py .                      [  3%]
-database/tests/migrations/test_p2_04_migration.py .                      [  3%]
-database/tests/migrations/test_p2_05a_migration.py .                     [  3%]
-database/tests/migrations/test_p2_05b_migration.py .                     [  3%]
-database/tests/migrations/test_p2_06_migration.py .                      [  3%]
-database/tests/migrations/test_p2_07_migration.py .                      [  3%]
-database/tests/migrations/test_p2_08_migration.py .                      [  4%]
-database/tests/migrations/test_p2_12_migration.py .                      [  4%]
-database/tests/migrations/test_p2_15_migration.py .                      [  4%]
-database/tests/migrations/test_p2_18_migration.py .                      [  4%]
-database/tests/migrations/test_p3_04_migration.py .                      [  4%]
-database/tests/migrations/test_p3_06_migration.py .                      [  4%]
-database/tests/migrations/test_p4_12_migration.py .                      [  5%]
-database/tests/migrations/test_p4_14_migration.py .                      [  5%]
-database/tests/migrations/test_p4_16_migration.py .                      [  5%]
-database/tests/migrations/test_p4_19_persistent_sessions_migration.py .  [  5%]
-database/tests/migrations/test_p4_20_user_personal_settings_migration.py . [  5%]
-                                                                         [  5%]
-database/tests/migrations/test_p4_21_workspace_project_rbac_fix_migration.py . [  5%]
-                                                                         [  5%]
-database/tests/migrations/test_p4_22_outbox_replay_reader_migration.py . [  5%]
-                                                                         [  5%]
-database/tests/migrations/test_p4_23_oidc_link_intent_fk_migration.py .  [  6%]
-database/tests/migrations/test_p4_24_agent_safe_sequences_migration.py . [  6%]
-                                                                         [  6%]
-database/tests/migrations/test_p5_11_migration.py .                      [  6%]
-database/tests/migrations/test_p5_12_migration.py .                      [  6%]
-database/tests/migrations/test_p5_16_migration.py .                      [  6%]
-database/tests/migrations/test_p6_01_migration.py .                      [  6%]
-database/tests/migrations/test_p6_02_pdf_attachments_migration.py .      [  7%]
-database/tests/migrations/test_p6_03_multi_source_imports_and_aliases_migration.py . [  7%]
-                                                                         [  7%]
-database/tests/migrations/test_p6_04_enforce_credential_boundary_rls_gucs_migration.py . [  7%]
-                                                                         [  7%]
-database/tests/migrations/test_p6_05_issue_leases_and_fencing_migration.py . [  7%]
-                                                                         [  7%]
-database/tests/migrations/test_p6_10_issue_workpads_and_rework_breaker_migration.py . [  7%]
-                                                                         [  7%]
-database/tests/migrations/test_p6_11_git_truststore_and_attestations_migration.py . [  7%]
-                                                                         [  7%]
-database/tests/migrations/test_p6_12_granular_rbac_roles_migration.py .  [  8%]
-database/tests/migrations/test_p6_13_csv_import_export_governance_migration.py . [  8%]
-                                                                         [  8%]
-database/tests/migrations/test_p6_14_jinja_report_templates_migration.py . [  8%]
-                                                                         [  8%]
-database/tests/migrations/test_p6_15_hardened_workspace_switch_and_module_issues_migration.py . [  8%]
-                                                                         [  8%]
-database/tests/migrations/test_p6_16_oauth_confidential_clients_migration.py . [  8%]
-                                                                         [  8%]
-database/tests/migrations/test_p6_17_server_admin_role_access_migration.py . [  8%]
-                                                                         [  8%]
-database/tests/migrations/test_p6_18_websudo_sliding_aal2_migration.py . [  8%]
-.                                                                        [  9%]
-database/tests/migrations/test_p6_19_server_admin_cross_workspace_role_access_migration.py . [  9%]
-                                                                         [  9%]
-database/tests/migrations/test_p6_20_oauth_clients_status_check_migration.py . [  9%]
-                                                                         [  9%]
-database/tests/migrations/test_p6_21_agent_onboarding_preferences_migration.py . [  9%]
-                                                                         [  9%]
-database/tests/migrations/test_p6_22_mcp_api_keys_capability_mask_boundary_migration.py . [  9%]
-                                                                         [  9%]
-database/tests/migrations/test_p6_23_gate_timeouts_and_project_defaults_migration.py . [  9%]
-                                                                         [  9%]
-database/tests/migrations/test_p6_24_default_workflow_hooks_migration.py . [ 10%]
-                                                                         [ 10%]
-database/tests/migrations/test_p6_25_drop_mcp_read_taint_migration.py .  [ 10%]
-database/tests/migrations/test_p6_26_entity_icons_and_general_ws_migration.py . [ 10%]
-                                                                         [ 10%]
-database/tests/migrations/test_p6_27_workflow_gate_transcripts_migration.py . [ 10%]
-                                                                         [ 10%]
-database/tests/migrations/test_p6_28_dedupe_list_user_workspaces_migration.py . [ 10%]
-                                                                         [ 10%]
-database/tests/migrations/test_p6_29_editable_custom_fields_migration.py . [ 10%]
-                                                                         [ 10%]
-database/tests/migrations/test_p6_30_workflow_state_emoji_migration.py . [ 10%]
-                                                                         [ 10%]
-database/tests/migrations/test_p6_31_oauth_grant_resource_and_pkce_enforce_migration.py . [ 11%]
-                                                                         [ 11%]
-database/tests/migrations/test_p6_32_meatloaf_achievements_migration.py . [ 11%]
-                                                                         [ 11%]
-database/tests/migrations/test_p6_32_workspace_admin_rls_parity_migration.py . [ 11%]
-                                                                         [ 11%]
-database/tests/migrations/test_p6_33_webauthn_discoverable_login_migration.py . [ 11%]
-                                                                         [ 11%]
-database/tests/migrations/test_p6_34_configurable_feature_toggles_migration.py . [ 11%]
-                                                                         [ 11%]
-database/tests/migrations/test_p6_35_project_public_shares_migration.py . [ 11%]
-                                                                         [ 11%]
-database/tests/migrations/test_p6_36_drop_workspace_settings_display_name_migration.py . [ 12%]
-                                                                         [ 12%]
-database/tests/migrations/test_p6_37_user_project_order_migration.py .   [ 12%]
-database/tests/migrations/test_p6_38_rls_credential_boundary_gucs_migration.py . [ 12%]
-                                                                         [ 12%]
-database/tests/migrations/test_p6_38_shred_confirmation_tokens_migration.py . [ 12%]
-                                                                         [ 12%]
-database/tests/migrations/test_p6_39_mcp_api_keys_personal_rls_migration.py . [ 12%]
-                                                                         [ 12%]
-database/tests/migrations/test_p6_40_harden_security_definer_rpcs_migration.py . [ 12%]
-                                                                         [ 12%]
-database/tests/migrations/test_p6_41_harden_email_automerge_and_switch_migration.py . [ 13%]
-                                                                         [ 13%]
-database/tests/migrations/test_p6_41_session_recheck_readonly_migration.py . [ 13%]
-.                                                                        [ 13%]
-database/tests/migrations/test_p6_42_attachment_references_migration.py . [ 13%]
-                                                                         [ 13%]
-database/tests/migrations/test_p6_42_harden_outbox_rls_and_replay_migration.py . [ 13%]
-                                                                         [ 13%]
-database/tests/migrations/test_p6_43_harden_ai_provider_secret_rls_migration.py . [ 13%]
-                                                                         [ 13%]
-database/tests/migrations/test_p6_43_public_share_archived_filter_migration.py . [ 13%]
-                                                                         [ 13%]
-database/tests/migrations/test_p6_44_harden_phase56_rls_policies_migration.py . [ 14%]
-                                                                         [ 14%]
-database/tests/migrations/test_p6_45_harden_workspace_null_rls_migration.py . [ 14%]
-                                                                         [ 14%]
-database/tests/migrations/test_p6_46_harden_tenant_rls_membership_migration.py . [ 14%]
-                                                                         [ 14%]
-database/tests/migrations/test_p6_47_harden_rbac_triggers_and_era_migration.py . [ 14%]
-                                                                         [ 14%]
-database/tests/migrations/test_p6_48_workload_jwt_revocation_and_principal_migration.py . [ 14%]
-                                                                         [ 14%]
-database/tests/migrations/test_p6_49_access_manifest_object_era_rpc_migration.py . [ 14%]
-                                                                         [ 14%]
-database/tests/migrations/test_p6_50_agent_kill_switch_era_rpc_migration.py . [ 15%]
-                                                                         [ 15%]
-database/tests/migrations/test_p6_51_harden_role_bindings_server_admin_rls_migration.py . [ 15%]
-                                                                         [ 15%]
-database/tests/migrations/test_p6_52_restore_agency_agents_reality_checker_migration.py . [ 15%]
-                                                                         [ 15%]
-database/tests/migrations/test_p6_53_harden_migration_governance_invariants_migration.py . [ 15%]
-                                                                         [ 15%]
-database/tests/migrations/test_p6_54_harden_activity_ledger_chain_integrity_migration.py . [ 15%]
-                                                                         [ 15%]
-database/tests/migrations/test_p6_55_global_workload_jti_issuer_uniqueness_migration.py . [ 15%]
-                                                                         [ 15%]
-database/tests/migrations/test_p6_56_oauth_client_token_auth_lookup_migration.py . [ 16%]
-                                                                         [ 16%]
-database/tests/migrations/test_p6_57_restrictive_rls_and_secdef_hardening_migration.py . [ 16%]
-                                                                         [ 16%]
-database/tests/migrations/test_p6_58_outbox_diagnostics_stats_rpc_migration.py . [ 16%]
-                                                                         [ 16%]
-database/tests/test_agent_definitions_ddl.py ..                          [ 16%]
-database/tests/test_ai_tables.py ...                                     [ 17%]
-database/tests/test_auth_provider_cards.py ..                            [ 17%]
-database/tests/test_crypto_shred_activity_chain.py ...                   [ 17%]
-database/tests/test_custom_field_approvals_trigger.py ...                [ 18%]
-database/tests/test_custom_fields_rls.py ...                             [ 18%]
-database/tests/test_dsn.py ....                                          [ 19%]
-database/tests/test_granular_rbac_rls.py ........                        [ 20%]
-database/tests/test_harness_benchmark.py ............................... [ 25%]
-........................................................................ [ 36%]
-........................................................................ [ 48%]
-.........................                                                [ 52%]
-database/tests/test_lockout_safeguards.py .......                        [ 53%]
-database/tests/test_migration_consistency_static.py ......               [ 54%]
-database/tests/test_migration_modules.py .                               [ 54%]
-database/tests/test_migration_wip_limits.py .                            [ 54%]
-database/tests/test_module_issues_rls.py ..                              [ 54%]
-database/tests/test_object_embeddings.py .....                           [ 55%]
-database/tests/test_p1_01_baseline.py .......                            [ 56%]
-database/tests/test_p1_02_objects.py .......                             [ 57%]
-database/tests/test_p1_03_principals.py ........                         [ 59%]
-database/tests/test_p1_04_projects.py ........                           [ 60%]
-database/tests/test_p1_05_issues.py ......                               [ 61%]
-database/tests/test_p1_05_sequence_concurrency.py .....                  [ 62%]
-database/tests/test_p1_06_parent_concurrency.py .                        [ 62%]
-database/tests/test_p1_06_parent_dag.py ......                           [ 63%]
-database/tests/test_p1_07_creator_provenance.py ......                   [ 64%]
-database/tests/test_p1_08_planning.py .......                            [ 65%]
-database/tests/test_p1_09_markdown_only_schema.py .                      [ 65%]
-database/tests/test_p1_09_prose.py ......                                [ 66%]
-database/tests/test_p1_10_views.py ......                                [ 67%]
-database/tests/test_p1_11_object_links.py ......                         [ 68%]
-database/tests/test_p1_12_activity_ledger.py .......                     [ 69%]
-database/tests/test_p1_12_chain_concurrency.py .                         [ 69%]
-database/tests/test_p1_13_access_control.py ......                       [ 70%]
-database/tests/test_p1_14_rls_catalog.py .                               [ 70%]
-database/tests/test_p1_14_rls_policies.py .....                          [ 71%]
-database/tests/test_p1_15_link_auditor.py .........                      [ 72%]
-database/tests/test_p1_16_link_purger.py ......                          [ 73%]
-database/tests/test_p1_17_models.py .........                            [ 75%]
-database/tests/test_p1_17_repositories.py ...                            [ 75%]
-database/tests/test_p1_17_rls_session.py ....                            [ 76%]
-database/tests/test_p1_18_outbox_broker.py ..............                [ 78%]
-database/tests/test_p1_18_relay_concurrency.py ...                       [ 78%]
-database/tests/test_p3_17_search_migration.py .                          [ 78%]
-database/tests/test_pg_harness.py .............                          [ 81%]
-database/tests/test_rls_credential_boundary.py .....                     [ 81%]
-database/tests/test_rls_session_rebegin.py .                             [ 81%]
-database/tests/test_sec_dbrls_001.py ......                              [ 82%]
-database/tests/test_sec_dbrls_002.py ....                                [ 83%]
-database/tests/test_sec_dbrls_003.py ......                              [ 84%]
-database/tests/test_sec_dbrls_004.py ......                              [ 85%]
-database/tests/test_sec_dbrls_005.py ..........                          [ 86%]
-database/tests/test_sec_dbrls_006.py .....                               [ 87%]
-database/tests/test_sec_dbrls_007.py .......                             [ 88%]
-database/tests/test_sec_dbrls_008.py .....                               [ 89%]
-database/tests/test_sec_dbrls_009.py ....                                [ 90%]
-database/tests/test_sec_dbrls_010.py ....                                [ 90%]
-database/tests/test_sec_dbrls_011.py ....                                [ 91%]
-database/tests/test_sec_dbrls_012.py ...............................     [ 96%]
-database/tests/test_sec_dbrls_013.py ..........                          [ 97%]
-database/tests/test_sessions_boundary.py ....                            [ 98%]
-database/tests/test_setup_tokens_boundary.py ...                         [ 99%]
-database/tests/test_smoke.py .                                           [ 99%]
-database/tests/test_sqlfile.py ..                                        [ 99%]
-database/tests/test_workflow_hooks_ddl.py ...                            [100%]
+kanban/tests/api/test_admin_diagnostics_realtime.py ..                   [  1%]
+kanban/tests/api/test_admin_diagnostics.py ............                  [ 11%]
+kanban/tests/api/test_sec_rbac_006.py ....                               [ 14%]
+kanban/tests/api/test_stickies.py ........                               [ 20%]
+kanban/tests/realtime/test_outbox_relay_privileges.py .......            [ 26%]
+kanban/tests/services/test_realtime_outbox.py .........                  [ 33%]
+kanban/tests/realtime/test_realtime_e2e_pipeline.py ......               [ 38%]
+kanban/tests/realtime/test_hub_unit.py ...........................       [ 60%]
+kanban/tests/realtime/test_rls_event_filter.py ........                  [ 66%]
+kanban/tests/realtime/test_sse_resume.py .......                         [ 72%]
+kanban/tests/realtime/test_ws_hub.py ............                        [ 81%]
+kanban/tests/standalone/test_entrypoint_env.py .......................   [100%]
 
-=============================== warnings summary ===============================
-database/tests/test_pg_harness.py::test_04_negative_security_socket_and_dsn_rejections
-  /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-864-b9b9a9e5/.venv/lib/python3.12/site-packages/pytest_socket/__init__.py:138: UserWarning: A test tried to use socket.socket.
-    raise SocketBlockedError()
+======================= 125 passed in 106.21s (0:01:46) ========================
 
--- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-================== 637 passed, 1 warning in 129.92s (0:02:09) ==================
-
-=== 4. Combined Coverage Report ===
+=== 4. Combined Python Module Coverage Report ===
 Name                                 Stmts   Miss Branch BrPart  Cover   Missing
 --------------------------------------------------------------------------------
-database/outbox/pg_broker.py           152      3     46      4    96%   71->73, 79->81, 94-95, 104, 172->178, 199->203
-database/outbox/relay.py               182      4     48      6    96%   54->59, 56->54, 167->171, 287, 294->exit, 298-299, 339->347, 355
-deploy/standalone/entrypoint.py        868    186    264     41    76%   391, 538-561, 575-576, 581-587, 600-601, 608, 616-648, 661-662, 694-722, 727-751, 766->768, 818, 848, 868-869, 872-873, 925, 928-929, 935-936, 942-948, 962->965, 970->exit, 974->exit, 976, 979-980, 983-985, 988-991, 995, 1000-1001, 1007-1008, 1017-1018, 1037-1038, 1042-1043, 1048->1050, 1051, 1060, 1062, 1088-1095, 1108, 1110, 1128-1140, 1162-1165, 1349-1350, 1440-1454, 1474->1484, 1484->1487, 1509-1510, 1512, 1537-1538, 1552, 1557, 1598, 1693->1698
+database/outbox/broker.py               79      0     16      0   100%
+database/outbox/pg_broker.py           152      5     46      5    95%   66, 76->78, 84->86, 99-100, 109, 145, 177->183, 204->208
+database/outbox/relay.py               182     12     48      9    90%   55->60, 57->55, 116, 136->142, 168->172, 176, 182-186, 288, 295->exit, 299-300, 315, 340->348, 356
 deploy/standalone/pg_config.py          25      0      6      0   100%
-kanban/api/v1/admin/diagnostics.py     644     10     88     10    97%   578->586, 828, 926-927, 962-963, 978, 992->1027, 1014->1027, 1019-1020, 1085->1089, 1089->1094, 1169->1171, 1172-1173, 1186->1188, 1409->1421
-kanban/ops/compose_export.py           176     40     38     11    75%   56-57, 59-60, 62-63, 67-68, 73-76, 80-84, 86-87, 426-427, 571-573, 585-586, 592-596, 604-607, 613-616, 619-622, 736-737
-kanban/services/realtime_outbox.py     155      3     72      9    95%   97, 112->114, 120, 160, 171->189, 178->189, 238->241, 250->253, 342->344
+kanban/api/v1/admin/diagnostics.py     653     11     94     11    97%   581->589, 831, 929-930, 965-966, 981, 998->1033, 1020->1033, 1025-1026, 1104->1108, 1108->1113, 1188->1190, 1191-1192, 1205->1207, 1285, 1433->1445
+kanban/services/realtime_outbox.py     156      3     72      9    95%   98, 113->115, 121, 161, 172->190, 179->190, 239->242, 251->254, 343->345
 --------------------------------------------------------------------------------
-TOTAL                                 2202    246    562     81    86%
+TOTAL                                 1247     31    282     34    96%

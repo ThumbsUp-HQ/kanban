@@ -28,6 +28,7 @@ from sqlalchemy import text
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from database.outbox.broker import sanitize_relay_error
 from kanban.api.deps import PrincipalContext, get_rls_session
 from kanban.api.problems import ProblemException
 from kanban.api.timing import timing_floor
@@ -980,11 +981,14 @@ async def get_admin_diagnostics_endpoint(
                 broker_last_error = str(b_snap["last_error"])
 
         app_relay_error = getattr(request.app.state, "outbox_relay_error", None)
-        relay_last_error = (
+        raw_relay_last_error = (
             str(relay_snap["last_error"])
             if relay_snap.get("last_error")
             else (str(app_relay_error) if app_relay_error else broker_last_error)
         )
+        relay_last_error = sanitize_relay_error(raw_relay_last_error)
+        if not is_server_admin and relay_last_error is not None:
+            relay_last_error = "Outbox relay unavailable (contact Server Admin)"
 
         outbox_pending_count = int(relay_snap.get("outbox_pending_count", 0))
         outbox_dead_letter_count = int(relay_snap.get("outbox_dead_letter_count", 0))
@@ -1044,6 +1048,19 @@ async def get_admin_diagnostics_endpoint(
             ws_connections = 0
             sse_connections = 0
 
+        external_relay_mode = (
+            os.environ.get("KANBAN_RUN_IN_PROCESS_RELAY", "").strip().lower() == "false"
+        )
+        if relay is not None:
+            outbox_relay_running = bool(relay_snap.get("outbox_relay_running", False))
+        elif app_relay_error or not external_relay_mode:
+            outbox_relay_running = False
+        else:
+            outbox_relay_running = bool(
+                broker_publisher_connected
+                and (oldest_pending_age_seconds is None or oldest_pending_age_seconds < 15.0)
+            )
+
         realtime_info = RealtimeDiagnosticsInfo(
             ws_enabled=True,
             ws_paths=["/ws", "/api/v1/ws"],
@@ -1056,7 +1073,7 @@ async def get_admin_diagnostics_endpoint(
             else "pg_notify",  # type: ignore[arg-type]
             broker_listener_connected=broker_listener_connected,
             broker_publisher_connected=broker_publisher_connected,
-            outbox_relay_running=bool(relay_snap.get("outbox_relay_running", False)),
+            outbox_relay_running=outbox_relay_running,
             outbox_pending_count=outbox_pending_count,
             outbox_dead_letter_count=outbox_dead_letter_count,
             oldest_pending_age_seconds=oldest_pending_age_seconds,
@@ -1253,14 +1270,19 @@ async def get_admin_diagnostics_endpoint(
         )
 
         # Subsystem 2: realtime_hub_outbox
-        if realtime_info.hub_running and realtime_info.outbox_relay_running:
-            sub2_status: Literal["healthy", "degraded", "unhealthy"] = "healthy"
-        elif (not realtime_info.hub_running and not realtime_info.broker_publisher_connected) or (
-            not realtime_info.outbox_relay_running and realtime_info.last_error is not None
+        if (
+            not realtime_info.hub_running
+            or not realtime_info.outbox_relay_running
+            or realtime_info.last_error is not None
         ):
-            sub2_status = "unhealthy"
-        else:
+            sub2_status: Literal["healthy", "degraded", "unhealthy"] = "unhealthy"
+        elif realtime_info.outbox_dead_letter_count > 0 or (
+            realtime_info.oldest_pending_age_seconds is not None
+            and realtime_info.oldest_pending_age_seconds >= 15.0
+        ):
             sub2_status = "degraded"
+        else:
+            sub2_status = "healthy"
         sub2 = SubsystemHealthItem(
             subsystem="realtime_hub_outbox",
             name="Realtime Hub & Outbox Relay",

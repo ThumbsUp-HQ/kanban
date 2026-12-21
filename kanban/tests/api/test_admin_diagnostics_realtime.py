@@ -245,6 +245,51 @@ async def _create_test_sessions(
     return out
 
 
+async def _assert_redaction_and_external_relay(
+    client: httpx.AsyncClient,
+    app: FastAPI,
+    stopped_relay: OutboxRelay,
+    tokens: dict[str, tuple[str, str]],
+) -> None:
+    """Assert last_error credential redaction, WORKSPACE_ADMIN masking, and external relay mode."""
+    stopped_relay._running = True  # noqa: SLF001
+    stopped_relay._last_error = (  # noqa: SLF001
+        "ConnectionError: postgresql://kanban_relay:supersecret@pg:5432/kanban "
+        "password=anothersecret " + ("x" * 600)
+    )
+    _set_auth(client, *tokens["sa"])
+    res_err_sa = await client.get("/api/v1/admin/diagnostics")
+    err_sa = res_err_sa.json()["realtime"]["last_error"]
+    assert err_sa is not None
+    assert "supersecret" not in err_sa
+    assert "anothersecret" not in err_sa
+    assert "://***@" in err_sa
+    assert "password=***" in err_sa
+    assert len(err_sa) <= 512
+    assert res_err_sa.json()["subsystems"]["realtime_hub_outbox"]["status"] == "unhealthy"
+
+    _set_auth(client, *tokens["wa_a"])
+    res_err_wa = await client.get("/api/v1/admin/diagnostics")
+    assert (
+        res_err_wa.json()["realtime"]["last_error"]
+        == "Outbox relay unavailable (contact Server Admin)"
+    )
+
+    stopped_relay._running = False  # noqa: SLF001
+    stopped_relay._last_error = None  # noqa: SLF001
+    _set_auth(client, *tokens["sa"])
+    res_stopped = await client.get("/api/v1/admin/diagnostics")
+    assert res_stopped.json()["subsystems"]["realtime_hub_outbox"]["status"] == "unhealthy"
+
+    app.state.outbox_relay = None
+    app.state.outbox_relay_error = None
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("KANBAN_RUN_IN_PROCESS_RELAY", "false")
+        res_ext = await client.get("/api/v1/admin/diagnostics")
+        assert res_ext.json()["realtime"]["outbox_relay_running"] is False
+        assert res_ext.json()["subsystems"]["realtime_hub_outbox"]["status"] == "unhealthy"
+
+
 @pytest.mark.asyncio
 async def test_diagnostics_cross_workspace_outbox_counts_and_stopped_relay_health(
     pg_worker_db: AsyncEngine,
@@ -297,17 +342,15 @@ async def test_diagnostics_cross_workspace_outbox_counts_and_stopped_relay_healt
             stopped_relay._running = True  # noqa: SLF001
             stopped_relay._last_error = None  # noqa: SLF001
             _set_auth(client, *tokens["sa"])
-            res_ok = await client.get("/api/v1/admin/diagnostics")
-            assert res_ok.json()["subsystems"]["realtime_hub_outbox"]["status"] == "healthy"
-            assert res_ok.json()["realtime"]["outbox_relay_running"] is True
-            assert res_ok.json()["realtime"]["last_error"] is None
-
-            stopped_relay._running = False  # noqa: SLF001
-            res_deg = await client.get("/api/v1/admin/diagnostics")
-            assert res_deg.json()["subsystems"]["realtime_hub_outbox"]["status"] in (
-                "degraded",
-                "unhealthy",
+            res_running_with_lag = await client.get("/api/v1/admin/diagnostics")
+            assert (
+                res_running_with_lag.json()["subsystems"]["realtime_hub_outbox"]["status"]
+                == "degraded"
             )
+            assert res_running_with_lag.json()["realtime"]["outbox_relay_running"] is True
+            assert res_running_with_lag.json()["realtime"]["last_error"] is None
+
+            await _assert_redaction_and_external_relay(client, app, stopped_relay, tokens)
 
             _set_auth(client, *tokens["mem"])
             assert (await client.get("/api/v1/admin/diagnostics")).status_code == 403

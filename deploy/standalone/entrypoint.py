@@ -39,7 +39,6 @@ from deploy.standalone.keyring import (
     load_or_create_keyring,
 )
 from deploy.standalone.pg_config import (
-    PG_HBA_CONTENT,
     configure_postgres,
     generate_role_passwords_sql,
 )
@@ -459,7 +458,27 @@ def ensure_relay_pg_hba(pgdata: Path) -> bool:
     existing = hba_conf.read_text(encoding="utf-8")
     if "kanban_relay" in existing:
         return False
-    hba_conf.write_text(PG_HBA_CONTENT, encoding="utf-8")
+    relay_line = "local  kanban  kanban_relay                     scram-sha-256"
+    lines = existing.splitlines()
+    insert_idx: int | None = None
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if "kanban_app" in stripped:
+            insert_idx = idx + 1
+            break
+    if insert_idx is None:
+        for idx, line in enumerate(lines):
+            stripped = line.strip()
+            if stripped and not stripped.startswith("#") and stripped.endswith("reject"):
+                insert_idx = idx
+                break
+    if insert_idx is None:
+        lines.append(relay_line)
+    else:
+        lines.insert(insert_idx, relay_line)
+    hba_conf.write_text("\n".join(lines) + "\n", encoding="utf-8")
     log_phase("pg_hba", "updated pg_hba.conf to include kanban_relay scram-sha-256")
     return True
 

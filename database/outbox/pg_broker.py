@@ -9,7 +9,12 @@ from typing import TYPE_CHECKING, Any
 
 import asyncpg  # type: ignore[import-untyped]
 
-from database.outbox.broker import OutboxEnvelope, RealtimeBroker, topic_matches
+from database.outbox.broker import (
+    OutboxEnvelope,
+    RealtimeBroker,
+    sanitize_relay_error,
+    topic_matches,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -53,7 +58,7 @@ class PgNotifyBroker(RealtimeBroker):
             "subscribers_count": len(self._subscribers),
             "closed": self._closed,
             "reconnecting": (self._reconnect_task is not None and not self._reconnect_task.done()),
-            "last_error": self._last_error,
+            "last_error": sanitize_relay_error(self._last_error),
         }
 
     def get_status(self) -> dict[str, Any]:
@@ -103,7 +108,7 @@ class PgNotifyBroker(RealtimeBroker):
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
-                self._last_error = f"{type(exc).__name__}: {exc}"
+                self._last_error = sanitize_relay_error(f"{type(exc).__name__}: {exc}")
                 logger.warning("PgNotifyBroker listener reconnect failed: %s", self._last_error)
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, self._max_reconnect_delay_s)

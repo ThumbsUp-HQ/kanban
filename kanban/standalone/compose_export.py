@@ -247,6 +247,12 @@ def _get_compose_template() -> str:
     depends_on:
       kanban-migrate:
         condition: service_completed_successfully
+    environment:
+      KANBAN_DB_HOST: "postgres"
+      KANBAN_DB_PORT: "5432"
+      KANBAN_DB_NAME: "${{POSTGRES_DB:-kanban}}"
+      KANBAN_DB_USER: "kanban_relay"
+      KANBAN_RELAY_PASSWORD: "${{KANBAN_RELAY_PASSWORD}}"
     env_file:
       - .env.production
 
@@ -542,6 +548,7 @@ def export_production_bundle(
     fresh_pg_password = _generate_secret_b64url()
     fresh_app_password = _generate_secret_b64url()
     fresh_migrator_password = _generate_secret_b64url()
+    fresh_relay_password = _generate_secret_b64url()
     fresh_valkey_password = _generate_secret_b64url()
 
     env_lines = [
@@ -556,6 +563,7 @@ def export_production_bundle(
         f"POSTGRES_PASSWORD={fresh_pg_password}",
         f"KANBAN_APP_PASSWORD={fresh_app_password}",
         f"KANBAN_MIGRATOR_PASSWORD={fresh_migrator_password}",
+        f"KANBAN_RELAY_PASSWORD={fresh_relay_password}",
         f"VALKEY_PASSWORD={fresh_valkey_password}",
     ]
     env_content = "\n".join(env_lines) + "\n"

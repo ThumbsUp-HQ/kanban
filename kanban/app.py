@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import HTMLResponse, RedirectResponse
 
-from database.outbox.broker import build_realtime_broker
+from database.outbox.broker import build_realtime_broker, sanitize_relay_error
 from database.outbox.relay import OutboxRelay, resolve_relay_database_dsn
 from database.seeds.achievement_catalog import (
     seed_achievement_definitions,
@@ -283,7 +283,7 @@ def _start_outbox_relay(
             app.state.relay_engine = owned_relay_engine
             engine = owned_relay_engine
         except Exception as exc:
-            err_msg = f"{type(exc).__name__}: {exc}"
+            err_msg = sanitize_relay_error(f"{type(exc).__name__}: {exc}")
             app.state.outbox_relay_error = err_msg
             logger.exception("In-process OutboxRelay engine creation failed: %s", err_msg)
             return None, relay_stop_event
@@ -304,14 +304,14 @@ def _start_outbox_relay(
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                err_msg = f"{type(exc).__name__}: {exc}"
+                err_msg = sanitize_relay_error(f"{type(exc).__name__}: {exc}")
                 app.state.outbox_relay_error = err_msg
                 logger.exception("In-process OutboxRelay worker stopped: %s", err_msg)
 
         task = asyncio.create_task(_run_relay_safely())
         app.state.outbox_relay_task = task
     except Exception as exc:
-        err_msg = f"{type(exc).__name__}: {exc}"
+        err_msg = sanitize_relay_error(f"{type(exc).__name__}: {exc}")
         app.state.outbox_relay_error = err_msg
         logger.exception("In-process OutboxRelay startup failed: %s", err_msg)
         return None, relay_stop_event

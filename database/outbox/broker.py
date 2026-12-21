@@ -22,9 +22,21 @@ if TYPE_CHECKING:
     from database.outbox.valkey_broker import ValkeyStreamClient
 
 _TOPIC_REGEX = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")
+_DSN_CRED_RE = re.compile(r"://[^@\s/]+@")
+_KW_PASSWORD_RE = re.compile(r"(?i)password=\S+")
 MAX_TOPIC_LENGTH = 128
 MAX_PAYLOAD_BYTES = 7168
 MAX_WIRE_BYTES = 7900
+MAX_RELAY_ERROR_LENGTH = 512
+
+
+def sanitize_relay_error(raw: str | None, *, max_len: int = MAX_RELAY_ERROR_LENGTH) -> str | None:
+    """Redact embedded DSN/keyword credentials and cap diagnostic error length."""
+    if raw is None:
+        return None
+    cleaned = _DSN_CRED_RE.sub("://***@", raw)
+    cleaned = _KW_PASSWORD_RE.sub("password=***", cleaned)
+    return cleaned[:max_len]
 
 
 class OutboxPayloadTooLargeError(ValueError):

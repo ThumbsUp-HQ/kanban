@@ -943,7 +943,8 @@ def test_standalone_relay_provisioning_and_env(tmp_path: Path) -> None:
     updated_hba = hba.read_text(encoding="utf-8")
     assert "kanban_relay" in updated_hba
     assert "kanban_app" in updated_hba
-    assert "local  all  all  reject" not in updated_hba
+    assert "local  all  all  reject" in updated_hba
+    assert updated_hba.index("kanban_relay") < updated_hba.index("local  all  all  reject")
     assert ensure_relay_pg_hba(pgdata) is False
     # Second call is idempotent
     assert ensure_relay_pg_hba(pgdata) is False

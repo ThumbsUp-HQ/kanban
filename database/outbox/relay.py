@@ -22,6 +22,7 @@ from database.outbox.broker import (
     OutboxEnvelope,
     RealtimeBroker,
     build_realtime_broker,
+    sanitize_relay_error,
 )
 
 if TYPE_CHECKING:
@@ -140,7 +141,7 @@ class OutboxRelay:
 
         return {
             "outbox_relay_running": self._running,
-            "last_error": self._last_error,
+            "last_error": sanitize_relay_error(self._last_error),
             "batch_size": self._batch_size,
             "poll_interval_s": self._poll_interval_s,
             "max_attempts": self._max_attempts,
@@ -286,7 +287,7 @@ class OutboxRelay:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            self._last_error = f"{type(exc).__name__}: {exc}"
+            self._last_error = sanitize_relay_error(f"{type(exc).__name__}: {exc}")
             logger.exception("OutboxRelay loop failed: %s", self._last_error)
             raise
         finally:
