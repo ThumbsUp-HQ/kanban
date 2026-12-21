@@ -9,7 +9,7 @@ import logging
 import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import asyncpg  # type: ignore[import-untyped]
 import pytest
@@ -549,10 +549,6 @@ async def test_pg_broker_reconnect_backoff_and_close_cancels_task(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Cover PgNotifyBroker reconnect error backoff, closed guards, and close() cancellation."""
-    from unittest.mock import AsyncMock, MagicMock
-
-    from database.outbox.pg_broker import PgNotifyBroker
-
     broker = PgNotifyBroker("postgresql+asyncpg://user:pass@127.0.0.1:5432/kanban")
     broker._reconnect_delay_s = 0.01  # noqa: SLF001
 
@@ -560,8 +556,8 @@ async def test_pg_broker_reconnect_backoff_and_close_cancels_task(
     fake_conn = MagicMock()
     broker._listener_conn = fake_conn  # noqa: SLF001
     broker._on_listener_terminated(fake_conn)  # noqa: SLF001
-    assert broker._listener_conn is None  # noqa: SLF001
-    assert broker._reconnect_task is None  # noqa: SLF001
+    assert getattr(broker, "_listener_conn", fake_conn) is None
+    assert getattr(broker, "_reconnect_task", fake_conn) is None
 
     # Reconnect loop retries on failure and recovers when _ensure_listener succeeds
     broker._subscribers[asyncio.Queue()] = "*"  # noqa: SLF001
@@ -571,7 +567,8 @@ async def test_pg_broker_reconnect_backoff_and_close_cancels_task(
         nonlocal attempts
         attempts += 1
         if attempts == 1:
-            raise OSError("pg still starting")
+            msg = "pg still starting"
+            raise OSError(msg)
         return MagicMock(is_closed=lambda: False)
 
     monkeypatch.setattr(broker, "_ensure_listener", _flaky_ensure)
@@ -587,6 +584,13 @@ async def test_pg_broker_reconnect_backoff_and_close_cancels_task(
     broker._reconnect_task = asyncio.create_task(_slow_loop())  # noqa: SLF001
     await broker.close()
     assert broker.get_diagnostics_snapshot()["closed"] is True
+    await broker.close()
+
+
+@pytest.mark.asyncio
+async def test_pg_broker_closed_guards_and_oldest_pending_age() -> None:
+    """Cover closed broker publish/listener guards and oldest_pending_age_seconds paths."""
+    broker = PgNotifyBroker("postgresql+asyncpg://user:pass@127.0.0.1:5432/kanban")
     await broker.close()
 
     # OutboxRelay.get_oldest_pending_age_seconds returns None cleanly on engine error

@@ -15,9 +15,11 @@ import shutil
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
 
 import asyncpg  # type: ignore[import-untyped]
 from fastapi import APIRouter, Depends, Request, Response, status
@@ -558,7 +560,7 @@ def _inspect_storage_directories(
 
 
 @contextlib.asynccontextmanager
-async def _maybe_savepoint(session: AsyncSession) -> AsyncIterator[None]:
+async def _maybe_savepoint(session: object) -> AsyncIterator[None]:
     """Use a SAVEPOINT for optional diagnostic queries on real AsyncSession instances."""
     if isinstance(session, AsyncSession):
         async with session.begin_nested():

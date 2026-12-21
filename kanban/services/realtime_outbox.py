@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("kanban.services.realtime_outbox")
 
 _registered = False
+_MIN_STICKY_CONTEXT_ROW_LEN = 2
 
 _TOPIC_MAP: dict[str, tuple[str, bool]] = {
     ActivityEventType.ISSUE_CREATED.value: ("issue.created", False),
@@ -182,7 +183,7 @@ async def _resolve_sticky_context(
                 .where(Sticky.id == object_id)
             )
             row = _first_row(await session.execute(stmt))
-            if row is not None and len(row) >= 2:
+            if row is not None and len(row) >= _MIN_STICKY_CONTEXT_ROW_LEN:
                 project_id = row[0] if isinstance(row[0], UUID) else project_id
                 project_key = row[1] if isinstance(row[1], str) and row[1] else project_key
 

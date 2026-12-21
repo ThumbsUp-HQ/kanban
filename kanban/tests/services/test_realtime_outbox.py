@@ -278,6 +278,13 @@ async def test_realtime_outbox_context_helpers_and_sticky_edges() -> None:
     sess.execute.return_value = id_res
     assert await _resolve_project_identifier(sess, other_proj_id) == "DBKEY"
 
+
+@pytest.mark.asyncio
+async def test_realtime_outbox_sticky_and_purged_edges() -> None:
+    """Cover sticky context identity/DB lookups and purged issue context edges."""
+    uid = uuid.uuid4()
+    proj_id = uuid.uuid4()
+    other_proj_id = uuid.uuid4()
     # Sticky context via identity_map + project identifier fallback
     sticky_id = uuid.uuid4()
     ws_id = uuid.uuid4()
