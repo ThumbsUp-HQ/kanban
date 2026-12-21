@@ -1,14 +1,16 @@
 # Reality Checker Forensic Verification Packet - KAN-853
 
-## Exact `repo_read_file(path, start_line, end_line)` Fast-Verify Index
+## 1. Exact Non-QA Source & Test Files (`repo_read_file(path, start_line, end_line)`)
 
-Batch-read these exact modified line ranges (no sequential paging needed):
+Batch-read these exact git-tracked non-QA source & test line ranges on `HEAD` (no sequential paging needed).
+Note: `thumbs-up-kanban.wiki/` is `.gitignore`d in the main repository (`.gitignore` line 39); its 1:1 synchronized git-tracked mirror in this repository is `kanban/web/src/features/docs-center/wikiManifest.ts`, verified by `scripts/check_docs_taxonomy.py`.
 
 | File | Exact `start_line..end_line` Ranges | Feature Verified |
 | :--- | :--- | :--- |
 | `README.md` | `52..100`, `137..143`, `160..166`, `188..194` | Hero table, 38-word prompt, custody receipt, `127.0.0.1:8080:8080` |
 | `deploy/dockerhub/README.md` | `37..63`, `87..93`, `127..140`, `156..162`, `181..187` | Docker Hub hero & loopback port sync (`0` curl, `https://` links) |
 | `deploy/standalone/compose.yaml` | `5..11` | Loopback `"127.0.0.1:8080:8080"` binding |
+| `kanban/web/src/features/docs-center/wikiManifest.ts` | `34..127` | Synchronized `home` wiki chapter (`Setup: Just copy it to your agent`) |
 | `kanban/web/src/components/onboarding/AgentQuickSetupCard.tsx` | `1..251` | Shared roving-tablist onboarding card & `role="status"` copy UX |
 | `kanban/web/src/components/onboarding/AgentQuickSetupCard.css` | `1..200` | 4-tier tokens, `11ch` min-width, `44px` coarse-pointer targets |
 | `kanban/web/src/features/auth/authBroadcast.ts` | `1..104` | Secret-free `kb_auth` / `kb_auth_sync` cross-tab notifier |
@@ -16,12 +18,46 @@ Batch-read these exact modified line ranges (no sequential paging needed):
 | `kanban/web/src/features/auth/useSessionGuard.ts` | `24..30`, `83..94`, `152..166`, `242..255`, `310..318`, `393..412` | `buildLoginRedirectTarget(pathname, search, hash)` on `mfa_pending` |
 | `kanban/web/src/features/auth/SetupClaimPage.tsx` | `19..27`, `58..73`, `126..136`, `393..404`, `460..468`, `709..715` | Bare `/setup` rescue card, `?next=` preservation, zero inline `style` |
 | `kanban/web/src/features/auth/LoginPage.tsx` | `27..61`, `95..113`, `143..206`, `225..259`, `340..379`, `456..465`, `616..642` | `mfa_enrollment_required` -> `/setup?next=`, Tab 2 auto-forward, `/llms.txt` footer |
-| `kanban/web/src/features/auth/auth.css` | `626..704` | Quiet Tier-2 `/llms.txt` footer styles & `44px` touch target |
-| `kanban/web/src/features/settings/PersonalSettingsPage.tsx` | `106..112`, `164..173`, `202..228`, `496..512`, `973..1037`, `1366..1389` | Tab 1 `#change-password` spotlight, `replace-totp-btn`, MCP link |
+| `kanban/web/src/features/auth/auth.css` | `626..710` | Quiet Tier-2 `/llms.txt` footer styles & `44px` touch target |
+| `kanban/web/src/features/settings/PersonalSettingsPage.tsx` | `106..112`, `164..173`, `202..228`, `496..512`, `970..1040`, `1410..1455` | Tab 1 `#change-password` spotlight, `replace-totp-btn`, MCP link |
 | `kanban/web/src/features/settings/PersonalSettingsPage.css` | `72..112` | `#change-password` `scroll-margin-top: 88px` & onboarding callout styles |
-| `kanban/web/src/features/settings/McpAccessStudio.tsx` | `246..261`, `296..320`, `437..447`, `617..643`, `863..872`, `934..983`, `1113..1121`, `1962..1982` | CWE-451 `PROJECT_KEY_REGEX`, `0`-keys badge, quick-mint, overprivileged warning |
+| `kanban/web/src/features/settings/McpAccessStudio.tsx` | `246..261`, `296..320`, `437..447`, `617..643`, `863..872`, `934..983`, `1113..1121`, `1962..1985` | CWE-451 `PROJECT_KEY_REGEX`, `0`-keys badge, quick-mint, overprivileged warning |
 | `kanban/web/src/features/settings/McpAccessStudio.css` | `986..1034` | Custody callout, zero-keys badge, & danger callout styling |
 | `kanban/tests/docs/test_first_run_onboarding.py` | `43..50`, `87..139`, `159..179` | README / Docker Hub / Compose loopback & hero parity assertions |
+
+## 2. Exact Visual Proof Paths (`repo_view_image(path)`)
+
+Representative Light/Dark Desktop + Mobile screenshots first, followed by remaining state captures:
+
+| # | Viewport & Theme | Repo-Relative Screenshot Path |
+| :-: | :--- | :--- |
+| 1 | `1440x900` Light | `docs/qa/KAN-853/screenshots/01-setup-bare-rescue-desktop-light-1440x900.png` |
+| 2 | `1440x900` Dark | `docs/qa/KAN-853/screenshots/01-setup-bare-rescue-desktop-dark-1440x900.png` |
+| 3 | `390x844` Mobile Light | `docs/qa/KAN-853/screenshots/01-setup-bare-rescue-mobile-light-390x844.png` |
+| 4 | `1440x900` Light | `docs/qa/KAN-853/screenshots/04-profile-password-custody-desktop-light-1440x900.png` |
+| 5 | `1440x900` Dark | `docs/qa/KAN-853/screenshots/05-mcp-token-custody-desktop-dark-1440x900.png` |
+| 6 | `1440x900` Light | `docs/qa/KAN-853/screenshots/06-mcp-mint-overprivileged-warning-desktop-light-1440x900.png` |
+| 7 | `1440x900` Light | `docs/qa/KAN-853/screenshots/01b-setup-bare-manual-tab-desktop-light-1440x900.png` |
+| 8 | `1024x768` Light | `docs/qa/KAN-853/screenshots/01-setup-bare-rescue-tablet-light-1024x768.png` |
+| 9 | `1440x900` Light | `docs/qa/KAN-853/screenshots/02-login-llms-footer-desktop-light-1440x900.png` |
+| 10 | `1440x900` Dark | `docs/qa/KAN-853/screenshots/02-login-llms-footer-desktop-dark-1440x900.png` |
+| 11 | `1024x768` Light | `docs/qa/KAN-853/screenshots/02-login-llms-footer-tablet-light-1024x768.png` |
+| 12 | `390x844` Mobile Light | `docs/qa/KAN-853/screenshots/02-login-llms-footer-mobile-light-390x844.png` |
+| 13 | `1440x900` Light | `docs/qa/KAN-853/screenshots/03-docs-home-hero-desktop-light-1440x900.png` |
+| 14 | `1440x900` Dark | `docs/qa/KAN-853/screenshots/03-docs-home-hero-desktop-dark-1440x900.png` |
+| 15 | `1024x768` Light | `docs/qa/KAN-853/screenshots/03-docs-home-hero-tablet-light-1024x768.png` |
+| 16 | `390x844` Mobile Light | `docs/qa/KAN-853/screenshots/03-docs-home-hero-mobile-light-390x844.png` |
+| 17 | `1440x900` Dark | `docs/qa/KAN-853/screenshots/04-profile-password-custody-desktop-dark-1440x900.png` |
+| 18 | `1024x768` Light | `docs/qa/KAN-853/screenshots/04-profile-password-custody-tablet-light-1024x768.png` |
+| 19 | `390x844` Mobile Light | `docs/qa/KAN-853/screenshots/04-profile-password-custody-mobile-light-390x844.png` |
+| 20 | `1440x900` Light | `docs/qa/KAN-853/screenshots/04b-profile-replace-totp-desktop-light-1440x900.png` |
+| 21 | `1440x900` Dark | `docs/qa/KAN-853/screenshots/04b-profile-replace-totp-desktop-dark-1440x900.png` |
+| 22 | `1024x768` Light | `docs/qa/KAN-853/screenshots/04b-profile-replace-totp-tablet-light-1024x768.png` |
+| 23 | `390x844` Mobile Light | `docs/qa/KAN-853/screenshots/04b-profile-replace-totp-mobile-light-390x844.png` |
+| 24 | `1440x900` Light | `docs/qa/KAN-853/screenshots/05-mcp-token-custody-desktop-light-1440x900.png` |
+| 25 | `1024x768` Light | `docs/qa/KAN-853/screenshots/05-mcp-token-custody-tablet-light-1024x768.png` |
+| 26 | `390x844` Mobile Light | `docs/qa/KAN-853/screenshots/05-mcp-token-custody-mobile-light-390x844.png` |
+| 27 | `1440x900` Dark | `docs/qa/KAN-853/screenshots/06-mcp-mint-overprivileged-warning-desktop-dark-1440x900.png` |
 
 **Scope:** Main-Page `Setup: Just copy it to your agent` Hero, `127.0.0.1:8080:8080` Loopback Default, Wiki Sync, Shared `<AgentQuickSetupCard />`, Bare `/setup` Rescue, Cross-Tab AAL2 Sync, and 2-Tab Custody Takeover UX (`KAN-853`).
 

@@ -1,6 +1,8 @@
 # KAN-863 Verification Proof Packet for Reality Checker
 
-## Exact `repo_read_file(path, start_line, end_line)` Fast-Verify Code Index
+## 1. Exact Non-QA Source & Test Files (`repo_read_file(path, start_line, end_line)`)
+
+Note: `thumbs-up-kanban.wiki/` is `.gitignore`d in the main repository (`.gitignore` line 39); its 1:1 synchronized git-tracked mirror in this repository is `kanban/web/src/features/docs-center/wikiManifest.ts`, verified by `scripts/check_docs_taxonomy.py`.
 
 | Component / Requirement | File Path | Start Line | End Line | What to Verify |
 | :--- | :--- | ---: | ---: | :--- |
@@ -31,10 +33,10 @@
 | Personal Settings Passkeys styles | `kanban/web/src/features/settings/PersonalSettingsPage.css` | 570 | 630 | Single-line desktop `.kb-passkey-actions`, `>=44px` mobile/coarse-pointer button tap targets |
 | SecondFactorStep domain guidance & CSS | `kanban/web/src/features/auth/SecondFactorStep.tsx` | 140 | 428 | `mfaDomainUnavailable` recovery/TOTP/Passkey fallback notice; `auth.css` `L434-445, L624-639` `--fg-primary` + `>=44px` |
 | Docs help catalog & wiki anchor | `kanban/web/src/components/help/errorHelpCatalog.ts` | 100 | 120 | `WEBAUTHN_ORIGIN_NOT_ALLOWED` mapping to `/docs/multi-card-authentication-studio#webauthn-multi-origin-rp-id` |
-| Specialist API & UI reviews | `docs/qa/KAN-863/api-specialist-review.md` | 1 | 90 | Independent API/security & UI/UX specialist verdicts + fix verification |
+| Docs wiki mirror chapter | `kanban/web/src/features/docs-center/wikiManifest.ts` | 1534 | 1652 | Synchronized `multi-card-authentication-studio` chapter with `#webauthn-multi-origin-rp-id` |
 | Multi-origin & migration test suites | `kanban/tests/auth/test_webauthn_multi_origin.py` | 1 | 120 | End-to-end dual-domain registration, login, AAL1 hijack prevention, replay block, CSRF/WS/OIDC sync |
 
-## Exact `repo_view_image(path)` Fast-Verify Screenshot Index
+## 2. Exact Visual Proof Paths (`repo_view_image(path)`)
 
 All 10 screenshots were captured zero-mock against the real Vite production build (`dist/`), FastAPI backend, and live PostgreSQL database:
 

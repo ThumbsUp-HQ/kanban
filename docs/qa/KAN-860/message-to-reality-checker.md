@@ -1,6 +1,8 @@
 # QA Verification Packet: KAN-860 (`[KB-PROJECT-SETTINGS-IN-APP-HELP]`)
 
-## Exact `repo_read_file(path, start_line, end_line)` Fast-Verify Index Table
+## 1. Exact Non-QA Source & Test Files (`repo_read_file(path, start_line, end_line)`)
+
+Note: `thumbs-up-kanban.wiki/` is `.gitignore`d in the main repository (`.gitignore` line 39); its 1:1 synchronized git-tracked mirror in this repository is `kanban/web/src/features/docs-center/wikiManifest.ts`, verified by `scripts/check_docs_taxonomy.py`.
 
 | File Path | Line Range(s) | What Changed (KAN-860) |
 | :--- | :--- | :--- |
@@ -25,8 +27,29 @@
 | `kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx` | `4885-5235` | 3 new test suites: 14-Tab `?` Coverage Matrix, In-App `HelpDrawer` Deep-Link Integration, Keyboard & Focus Accessibility |
 | `kanban/web/src/features/a11y/formInputsA11y.test.tsx` | `722-732`, `959-969` | Updated `aria-describedby` assertions to check token presence (`wip-limit-error`) alongside `FieldHelpHint` `sr-only` descriptions |
 | `kanban/tests/docs/test_check_docs_taxonomy.py` | `581-610` | `test_project_settings_14_tab_help_anchors_synced` asserting all Project Settings & onboarding `#header` anchors sync in `wikiManifest.ts` |
-| `kanban/web/src/features/docs-center/wikiManifest.ts` | `scripts.sync_wiki_bundle` output | Synced chapters for `enterprise-whitespace-and-kanban-board`, `studio-configuration-reference`, and `multi-provider-ai-engine-and-runners` |
-| `docs/qa/KAN-860/wiki-diff.patch` | `1-end` | Wiki diff for `merge-ci` to apply onto `/home/adamoutler/kanban/thumbs-up-kanban.wiki` on `main` |
+| `kanban/web/src/features/docs-center/wikiManifest.ts` | `816-939`, `1652-1805`, `2524-2867` | Synced chapters for `enterprise-whitespace-and-kanban-board`, `multi-provider-ai-engine-and-runners`, and `studio-configuration-reference` |
+
+## 2. Exact Visual Proof Paths (`repo_view_image(path)`)
+
+Representative Light/Dark Desktop + Mobile screenshots first, followed by remaining state captures:
+
+| # | Viewport & Theme | Repo-Relative Screenshot Path |
+| :-: | :--- | :--- |
+| 1 | `1440x900` Light | `docs/qa/KAN-860/screenshots/01-standard-general-popover-desktop-light-1440x900.png` |
+| 2 | `1440x900` Dark | `docs/qa/KAN-860/screenshots/02-standard-features-popover-desktop-dark-1440x900.png` |
+| 3 | `390x844` Mobile Light | `docs/qa/KAN-860/screenshots/04-standard-general-popover-mobile-light-390x844.png` |
+| 4 | `1440x900` Dark | `docs/qa/KAN-860/screenshots/14-helpdrawer-ai-agents-deeplink-desktop-dark-1440x900.png` |
+| 5 | `390x844` Mobile Light | `docs/qa/KAN-860/screenshots/15-helpdrawer-danger-deeplink-mobile-light-390x844.png` |
+| 6 | `1024x768` Light | `docs/qa/KAN-860/screenshots/03-standard-states-popover-tablet-light-1024x768.png` |
+| 7 | `390x844` Mobile Dark | `docs/qa/KAN-860/screenshots/05-standard-priorities-popover-mobile-dark-390x844.png` |
+| 8 | `1440x900` Light | `docs/qa/KAN-860/screenshots/06-security-public-share-popover-desktop-light-1440x900.png` |
+| 9 | `1440x900` Dark | `docs/qa/KAN-860/screenshots/07-security-mcp-popover-desktop-dark-1440x900.png` |
+| 10 | `390x844` Mobile Light | `docs/qa/KAN-860/screenshots/08-security-members-popover-mobile-light-390x844.png` |
+| 11 | `1440x900` Light | `docs/qa/KAN-860/screenshots/09-advanced-workflows-popover-desktop-light-1440x900.png` |
+| 12 | `1440x900` Dark | `docs/qa/KAN-860/screenshots/10-advanced-ai-agents-popover-desktop-dark-1440x900.png` |
+| 13 | `1024x768` Dark | `docs/qa/KAN-860/screenshots/11-advanced-danger-popover-tablet-dark-1024x768.png` |
+| 14 | `390x844` Mobile Light | `docs/qa/KAN-860/screenshots/12-advanced-custom-fields-popover-mobile-light-390x844.png` |
+| 15 | `1440x900` Light | `docs/qa/KAN-860/screenshots/13-helpdrawer-features-deeplink-desktop-light-1440x900.png` |
 
 ---
 

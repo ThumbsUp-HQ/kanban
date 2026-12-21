@@ -1,6 +1,8 @@
 # KAN-867 Forensic Verification Packet
 
-## Exact `repo_read_file(path, start_line, end_line)` Fast-Verify Index
+## 1. Exact Non-QA Source & Test Files (`repo_read_file(path, start_line, end_line)`)
+
+Note: `thumbs-up-kanban.wiki/` is `.gitignore`d in the main repository (`.gitignore` line 39); its 1:1 synchronized git-tracked mirror in this repository is `kanban/web/src/features/docs-center/wikiManifest.ts` (plus `docs/FEATURE_COMPARISON.md` on KAN-867), verified by `scripts/check_docs_taxonomy.py`.
 
 | File | Start Line | End Line | Purpose |
 | :--- | :---: | :---: | :--- |
@@ -10,9 +12,17 @@
 | `kanban/web/src/features/docs-center/DocMarkdownViewer.tsx` | 254 | 405 | Closed `Object.hasOwn(STATUS_TOKEN_METADATA, trimmedCell)` lookup wrapping bare status cells (`role="img"`, `aria-label`, `title`) and Section 6 fit tokens |
 | `kanban/web/src/features/docs-center/DocMarkdownViewer.css` | 228 | 280 | `.kb-doc-td--status` centering, `.kb-doc-status-token` / `.kb-doc-status-token--fit`, and dark-mode `.kb-doc-link` (`#60a5fa`) |
 | `kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx` | 2097 | 2265 | Feature-comparison date/legend assertions, bare status + fit token semantic role/tooltip tests, and edge-case branch coverage |
-| `kanban/web/src/features/docs-center/wikiManifest.ts` | 965 | 998 | Synchronized `feature-comparison` chapter sections and content (no unrelated chapters altered) |
-| `docs/qa/KAN-867/ui-specialist-review.md` | 1 | 40 | `ux-reviewer-867` (`ux-architect`) `Verdict: APPROVED` review |
-| `docs/qa/KAN-867/api-specialist-review.md` | 1 | 3 | `N/A - Non-API Documentation & Frontend Viewer Ticket` |
+| `kanban/web/src/features/docs-center/wikiManifest.ts` | 939 | 1012 | Synchronized `feature-comparison` chapter sections and content (no unrelated chapters altered) |
+
+## 2. Exact Visual Proof Paths (`repo_view_image(path)`)
+
+| # | Viewport & Theme | Repo-Relative Screenshot Path |
+| :-: | :--- | :--- |
+| 1 | `1440x900` Light | `docs/qa/KAN-867/screenshots/desktop-feature-comparison-light-1440x900.png` |
+| 2 | `1440x900` Dark | `docs/qa/KAN-867/screenshots/desktop-feature-comparison-dark-1440x900.png` |
+| 3 | `390x844` Mobile Light | `docs/qa/KAN-867/screenshots/mobile-feature-comparison-light-390x844.png` |
+| 4 | `768x1024` Tablet Light | `docs/qa/KAN-867/screenshots/tablet-feature-comparison-light-768x1024.png` |
+| 5 | `1440x900` Dark Section 6 | `docs/qa/KAN-867/screenshots/desktop-section6-dark-1440x900.png` |
 
 ---
 
