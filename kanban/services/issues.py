@@ -2274,6 +2274,8 @@ async def update_issue(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
 
     modules_changed = False
     target_module_ids: list[uuid.UUID] = []
+    modules_added: list[uuid.UUID] = []
+    modules_removed: list[uuid.UUID] = []
     if "module_ids" in body.model_fields_set:
         target_module_ids = await _resolve_modules(session, project, body.module_ids, is_patch=True)
         current_module_ids = set(
@@ -2285,8 +2287,11 @@ async def update_issue(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             .scalars()
             .all()
         )
-        if set(target_module_ids) != current_module_ids:
+        target_module_set = set(target_module_ids)
+        if target_module_set != current_module_ids:
             modules_changed = True
+            modules_added = sorted(target_module_set - current_module_ids, key=str)
+            modules_removed = sorted(current_module_ids - target_module_set, key=str)
 
     labels_changed = False
     target_label_ids: list[uuid.UUID] = []
@@ -2476,6 +2481,19 @@ async def update_issue(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             payload={
                 "added": [str(x) for x in labels_added],
                 "removed": [str(x) for x in labels_removed],
+            },
+        )
+
+    if modules_changed:
+        await record_activity(
+            session,
+            workspace_id=caller.workspace_id,
+            object_id=issue_id,
+            actor_principal_id=caller.principal_id,
+            event_type=ActivityEventType.ISSUE_MODULES_CHANGED,
+            payload={
+                "added": [str(x) for x in modules_added],
+                "removed": [str(x) for x in modules_removed],
             },
         )
 

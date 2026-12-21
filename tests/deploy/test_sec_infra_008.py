@@ -69,6 +69,7 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
             "postgres_password",
             "kanban_app_password",
             "kanban_migrator_password",
+            "kanban_relay_password",
             "master_kek",
         ):
             assert req_secret in top_secrets, f"{compose_path} missing secret {req_secret}"
@@ -90,11 +91,11 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
         )
 
         relay_svc = services["outbox-relay"]
-        assert set(relay_svc["secrets"]) == {"kanban_app_password"}
-        assert relay_svc["environment"]["KANBAN_DB_USER"] == "kanban_app"
+        assert set(relay_svc["secrets"]) == {"kanban_relay_password"}
+        assert relay_svc["environment"]["KANBAN_DB_USER"] == "kanban_relay"
         assert (
             relay_svc["environment"]["KANBAN_DB_PASSWORD_FILE"]
-            == "/run/secrets/kanban_app_password"
+            == "/run/secrets/kanban_relay_password"
         )
 
         pg_svc = services["postgres"]
@@ -102,6 +103,7 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
             "postgres_password",
             "kanban_app_password",
             "kanban_migrator_password",
+            "kanban_relay_password",
         }
         assert any(
             str(vol).endswith(":/docker-entrypoint-initdb.d/01-kanban-roles.sh:ro")
@@ -112,8 +114,10 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
     fake_bin, args_log, stdin_log = _install_fake_psql(tmp_path)
     app_pw = tmp_path / "app.pw"
     mig_pw = tmp_path / "mig.pw"
+    relay_pw = tmp_path / "relay.pw"
     app_pw.write_text("strong-app-pass'quote!\n", encoding="utf-8")
     mig_pw.write_text("strong-mig-pass'quote!\n", encoding="utf-8")
+    relay_pw.write_text("strong-relay-pass'quote!\n", encoding="utf-8")
 
     env = {
         "PATH": f"{fake_bin}:/usr/bin:/bin",
@@ -121,6 +125,7 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
         "POSTGRES_DB": "kanban",
         "KANBAN_DB_PASSWORD_FILE": str(app_pw),
         "KANBAN_MIGRATOR_PASSWORD_FILE": str(mig_pw),
+        "KANBAN_RELAY_PASSWORD_FILE": str(relay_pw),
     }
     proc = subprocess.run(
         [str(INIT_ROLES_SCRIPT)],
@@ -134,8 +139,10 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
     sql_text = stdin_log.read_text(encoding="utf-8")
     assert "app_pw=strong-app-pass'quote!" in args_text
     assert "migrator_pw=strong-mig-pass'quote!" in args_text
+    assert "relay_pw=strong-relay-pass'quote!" in args_text
     assert "strong-app-pass" not in sql_text
     assert "strong-mig-pass" not in sql_text
+    assert "strong-relay-pass" not in sql_text
     assert "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS" in sql_text
 
 
@@ -173,6 +180,7 @@ def test_sec_infra_008_parity_with_bootstrap_roles_and_compose_network_policy() 
         "ALTER ROLE kanban_migrator NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION BYPASSRLS",
         "ALTER ROLE kanban_app      NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
         "ALTER ROLE app_rls_reader  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
+        "ALTER ROLE kanban_relay    NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
         "ALTER ROLE kb_infra_owner  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
     ):
         assert role_line in bootstrap_sql
@@ -201,6 +209,7 @@ def test_sec_infra_008_initdb_fails_closed_on_missing_or_empty_secrets(tmp_path:
         "POSTGRES_DB": "kanban",
         "KANBAN_DB_PASSWORD_FILE": str(tmp_path / "missing_app.pw"),
         "KANBAN_MIGRATOR_PASSWORD_FILE": str(valid_pw),
+        "KANBAN_RELAY_PASSWORD_FILE": str(valid_pw),
     }
     p_missing = subprocess.run(
         [str(INIT_ROLES_SCRIPT)],

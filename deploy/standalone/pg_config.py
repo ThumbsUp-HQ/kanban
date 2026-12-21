@@ -17,6 +17,7 @@ PG_HBA_CONTENT = """\
 local  all     postgres                         peer
 local  kanban  kanban_migrator                  peer map=kanban_map
 local  kanban  kanban_app                       scram-sha-256
+local  kanban  kanban_relay                     scram-sha-256
 """
 
 PG_IDENT_CONTENT = """\
@@ -72,9 +73,16 @@ def configure_postgres(pgdata: Path, run_dir: str = "/run/postgresql") -> None:
     ident_conf.write_text(PG_IDENT_CONTENT, encoding="utf-8")
 
 
-def generate_role_passwords_sql(app_scram: str, mig_scram: str) -> str:
+def generate_role_passwords_sql(
+    app_scram: str,
+    mig_scram: str,
+    relay_scram: str | None = None,
+) -> str:
     """Generate ALTER ROLE statements with pre-computed SCRAM-SHA-256 verifiers."""
-    return f"""\
-ALTER ROLE kanban_app PASSWORD '{app_scram}';
-ALTER ROLE kanban_migrator PASSWORD '{mig_scram}';
-"""
+    lines = [
+        f"ALTER ROLE kanban_app PASSWORD '{app_scram}';",
+        f"ALTER ROLE kanban_migrator PASSWORD '{mig_scram}';",
+    ]
+    if relay_scram is not None:
+        lines.append(f"ALTER ROLE kanban_relay PASSWORD '{relay_scram}';")
+    return "\n".join(lines) + "\n"

@@ -7,12 +7,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
 import os
 import platform
 import shutil
 import time
 import uuid
 import weakref
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -35,6 +38,7 @@ from kanban.security.headers import build_csp_policy
 from kanban.security.ratelimit.valkey import ValkeyRateLimiter
 from kanban.settings import Settings, resolve_air_gap_mode
 
+_logger = logging.getLogger(__name__)
 _PROCESS_START_TIME = time.time()
 _REALTIME_PROBE_MAX_CONCURRENT = 2
 _REALTIME_PROBE_ACQUIRE_TIMEOUT_S = 0.05
@@ -169,6 +173,8 @@ class RealtimeDiagnosticsInfo(BaseModel):
     outbox_relay_running: bool
     outbox_pending_count: int
     outbox_dead_letter_count: int
+    oldest_pending_age_seconds: float | None = None
+    last_error: str | None = None
     active_connections_total: int
     workspace_connections: dict[str, int] = Field(default_factory=dict)
     ws_connections: int
@@ -551,6 +557,16 @@ def _inspect_storage_directories(
     return results
 
 
+@contextlib.asynccontextmanager
+async def _maybe_savepoint(session: AsyncSession) -> AsyncIterator[None]:
+    """Use a SAVEPOINT for optional diagnostic queries on real AsyncSession instances."""
+    if isinstance(session, AsyncSession):
+        async with session.begin_nested():
+            yield
+    else:
+        yield
+
+
 async def _inspect_alembic_heads(session: AsyncSession) -> tuple[bool, list[str], list[str]]:
     """Verify code migration heads against current database alembic_version table."""
     code_heads: list[str] = []
@@ -567,8 +583,9 @@ async def _inspect_alembic_heads(session: AsyncSession) -> tuple[bool, list[str]
             script = ScriptDirectory.from_config(cfg)
             code_heads = list(script.get_heads())
 
-        res = await session.execute(text("SELECT version_num FROM alembic_version"))
-        db_heads = [str(r[0]) for r in res.fetchall()]
+        async with _maybe_savepoint(session):
+            res = await session.execute(text("SELECT version_num FROM alembic_version"))
+            db_heads = [str(r[0]) for r in res.fetchall()]
         if code_heads and db_heads:
             is_current = set(code_heads).issubset(set(db_heads))
     except Exception:
@@ -936,24 +953,76 @@ async def get_admin_diagnostics_endpoint(
             else {}
         )
 
+        target_ws_id: uuid.UUID | None = None if is_server_admin else caller.workspace_id
         relay = getattr(request.app.state, "outbox_relay", None)
-        relay_snap = (
-            await relay.get_diagnostics_snapshot()
-            if relay and hasattr(relay, "get_diagnostics_snapshot")
-            else {}
-        )
+        relay_snap: dict[str, Any] = {}
+        if relay and hasattr(relay, "get_diagnostics_snapshot"):
+            try:
+                relay_snap = await relay.get_diagnostics_snapshot(workspace_id=target_ws_id)
+            except TypeError:
+                relay_snap = await relay.get_diagnostics_snapshot()
 
         broker = getattr(request.app.state, "broker", None)
         broker_kind = getattr(broker, "kind", "pg_notify") if broker else "none"
 
         broker_listener_connected = bool(hub_snap.get("broker_listener_connected", False))
         broker_publisher_connected = bool(hub_snap.get("broker_publisher_connected", False))
+        broker_last_error: str | None = None
         if broker and hasattr(broker, "get_diagnostics_snapshot"):
             b_snap = broker.get_diagnostics_snapshot()
             broker_listener_connected = b_snap.get("listener_connected", broker_listener_connected)
             broker_publisher_connected = b_snap.get(
                 "publisher_connected", broker_publisher_connected
             )
+            if isinstance(b_snap, dict) and b_snap.get("last_error"):
+                broker_last_error = str(b_snap["last_error"])
+
+        app_relay_error = getattr(request.app.state, "outbox_relay_error", None)
+        relay_last_error = (
+            str(relay_snap["last_error"])
+            if relay_snap.get("last_error")
+            else (str(app_relay_error) if app_relay_error else broker_last_error)
+        )
+
+        outbox_pending_count = int(relay_snap.get("outbox_pending_count", 0))
+        outbox_dead_letter_count = int(relay_snap.get("outbox_dead_letter_count", 0))
+        raw_oldest_age = relay_snap.get("oldest_pending_age_seconds")
+        oldest_pending_age_seconds = float(raw_oldest_age) if raw_oldest_age is not None else None
+
+        if (
+            relay is None
+            or relay_snap.get("last_error")
+            or app_relay_error
+            or "oldest_pending_age_seconds" not in relay_snap
+        ):
+            try:
+                async with _maybe_savepoint(session):
+                    stats_row = (
+                        (
+                            await session.execute(
+                                text(
+                                    "SELECT pending_count, dead_letter_count, "
+                                    "oldest_pending_age_seconds "
+                                    "FROM public.get_outbox_diagnostics_stats(:ws_id)"
+                                ),
+                                {"ws_id": target_ws_id},
+                            )
+                        )
+                        .mappings()
+                        .first()
+                    )
+                if stats_row is not None:
+                    outbox_pending_count = int(stats_row["pending_count"] or 0)
+                    outbox_dead_letter_count = int(stats_row["dead_letter_count"] or 0)
+                    raw_age = stats_row["oldest_pending_age_seconds"]
+                    oldest_pending_age_seconds = float(raw_age) if raw_age is not None else None
+            except Exception as exc:
+                _logger.warning(
+                    "Failed to query outbox diagnostics stats for workspace %s: %s",
+                    target_ws_id,
+                    exc,
+                    exc_info=True,
+                )
 
         raw_ws_connections = {
             str(k): int(v) for k, v in dict(hub_snap.get("workspace_connections", {})).items()
@@ -986,8 +1055,10 @@ async def get_admin_diagnostics_endpoint(
             broker_listener_connected=broker_listener_connected,
             broker_publisher_connected=broker_publisher_connected,
             outbox_relay_running=bool(relay_snap.get("outbox_relay_running", False)),
-            outbox_pending_count=int(relay_snap.get("outbox_pending_count", 0)),
-            outbox_dead_letter_count=int(relay_snap.get("outbox_dead_letter_count", 0)),
+            outbox_pending_count=outbox_pending_count,
+            outbox_dead_letter_count=outbox_dead_letter_count,
+            oldest_pending_age_seconds=oldest_pending_age_seconds,
+            last_error=relay_last_error,
             active_connections_total=active_connections_total,
             workspace_connections=filtered_ws_connections,
             ws_connections=ws_connections,
@@ -1089,14 +1160,15 @@ async def get_admin_diagnostics_endpoint(
         ai_enabled = 0
         ai_kinds: list[str] = []
         try:
-            ai_res = await session.execute(
-                text("SELECT provider_kind, is_enabled FROM ai_provider_configs")
-            )
-            for r in ai_res.mappings().all():
-                ai_total += 1
-                if r["is_enabled"]:
-                    ai_enabled += 1
-                ai_kinds.append(str(r["provider_kind"]))
+            async with _maybe_savepoint(session):
+                ai_res = await session.execute(
+                    text("SELECT provider_kind, is_enabled FROM ai_provider_configs")
+                )
+                for r in ai_res.mappings().all():
+                    ai_total += 1
+                    if r["is_enabled"]:
+                        ai_enabled += 1
+                    ai_kinds.append(str(r["provider_kind"]))
         except Exception:
             pass
 
@@ -1105,14 +1177,15 @@ async def get_admin_diagnostics_endpoint(
         auth_enabled = 0
         auth_kinds: list[str] = []
         try:
-            auth_res = await session.execute(
-                text("SELECT provider_kind, is_enabled FROM auth_provider_cards")
-            )
-            for r in auth_res.mappings().all():
-                auth_total += 1
-                if r["is_enabled"]:
-                    auth_enabled += 1
-                auth_kinds.append(str(r["provider_kind"]))
+            async with _maybe_savepoint(session):
+                auth_res = await session.execute(
+                    text("SELECT provider_kind, is_enabled FROM auth_provider_cards")
+                )
+                for r in auth_res.mappings().all():
+                    auth_total += 1
+                    if r["is_enabled"]:
+                        auth_enabled += 1
+                    auth_kinds.append(str(r["provider_kind"]))
         except Exception:
             pass
 
@@ -1178,11 +1251,14 @@ async def get_admin_diagnostics_endpoint(
         )
 
         # Subsystem 2: realtime_hub_outbox
-        sub2_status: Literal["healthy", "degraded", "unhealthy"] = (
-            "healthy"
-            if realtime_info.hub_running
-            else ("degraded" if realtime_info.broker_publisher_connected else "unhealthy")
-        )
+        if realtime_info.hub_running and realtime_info.outbox_relay_running:
+            sub2_status: Literal["healthy", "degraded", "unhealthy"] = "healthy"
+        elif (not realtime_info.hub_running and not realtime_info.broker_publisher_connected) or (
+            not realtime_info.outbox_relay_running and realtime_info.last_error is not None
+        ):
+            sub2_status = "unhealthy"
+        else:
+            sub2_status = "degraded"
         sub2 = SubsystemHealthItem(
             subsystem="realtime_hub_outbox",
             name="Realtime Hub & Outbox Relay",
@@ -1190,9 +1266,12 @@ async def get_admin_diagnostics_endpoint(
             description="WebSocket/SSE fanout hub, transactional outbox worker, and pub/sub broker",
             details={
                 "hub_running": realtime_info.hub_running,
+                "outbox_relay_running": realtime_info.outbox_relay_running,
                 "broker_kind": realtime_info.broker_kind,
                 "active_connections": realtime_info.active_connections_total,
                 "outbox_pending": realtime_info.outbox_pending_count,
+                "oldest_pending_age_seconds": realtime_info.oldest_pending_age_seconds,
+                "last_error": realtime_info.last_error,
             },
         )
 

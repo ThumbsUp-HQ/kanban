@@ -1,0 +1,14 @@
+=== PRIVILEGE MATRIX (HERMETIC kanban-pg-test-1) ===
+{'app_claim': False, 'relay_claim': True, 'relay_stats': True}
+
+=== BEFORE (OutboxRelay running as kanban_app) ===
+drain_once error (ProgrammingError): (sqlalchemy.dialects.postgresql.asyncpg.ProgrammingError) <class 'asyncpg.exceptions.InsufficientPrivilegeError'>: permission denied for function claim_outbox_batch
+[SQL: SELECT * FROM claim_outbox_batch($1)]
+[parameters: (100,)]
+(Background on this error at: https://sqlalche.me/e/20/f405)
+Direct SELECT count(*) from outbox_events as kanban_app with unset app.workspace_id (FORCE RLS): 0
+
+=== AFTER (OutboxRelay running as kanban_relay + SECURITY DEFINER stats RPC) ===
+kanban_relay snapshot before drain: {'outbox_relay_running': False, 'last_error': None, 'batch_size': 100, 'poll_interval_s': 1.0, 'max_attempts': 5, 'outbox_pending_count': 1, 'outbox_dead_letter_count': 0}, oldest_pending_age_seconds=0.015513
+kanban_relay drain_once() processed: 1
+kanban_relay snapshot after drain: {'outbox_relay_running': False, 'last_error': None, 'batch_size': 100, 'poll_interval_s': 1.0, 'max_attempts': 5, 'outbox_pending_count': 0, 'outbox_dead_letter_count': 0}
