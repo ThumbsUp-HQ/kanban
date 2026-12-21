@@ -379,6 +379,56 @@ async def enroll_totp(
 enroll_totp.allow_mfa_pending = True  # type: ignore[attr-defined]
 
 
+async def _regenerate_recovery_codes(
+    request: Request,
+    session: AsyncSession,
+    principal_id: uuid.UUID,
+) -> list[str]:
+    """Generate and persist 10 fresh recovery codes for principal_id."""
+    pepper = _get_auth_pepper(request)
+    recovery_service = RecoveryCodeService(pepper)
+    return await recovery_service.regenerate_codes(session, principal_id)
+
+
+def _build_confirm_totp_response(
+    request: Request,
+    principal: PrincipalContext,
+    body: TotpConfirmRequest,
+    elevated: IssuedSession | None,
+    recovery_codes: list[str] | None,
+) -> JSONResponse:
+    """Build JSON response for POST /totp/confirm across enrollment and rotation flows."""
+    if body.enrollment_id is not None:
+        resp_body = {
+            "confirmed": True,
+            "status": "enrolled",
+            "verified": True,
+            "aal_level": AAL2_ELEVATED_LEVEL,
+            "session_id": str(elevated.session_id) if elevated else str(principal.session_id),
+            "csrf_token": elevated.csrf_token if elevated else "",
+            "recovery_codes": recovery_codes or [],
+        }
+        response = JSONResponse(content=resp_body)
+        if elevated is not None:
+            attach_session_and_csrf_cookies(
+                response,
+                request,
+                elevated,
+                elevated.csrf_token,
+                persistent=elevated.is_persistent,
+            )
+            if elevated.aal2_expires_at is not None:
+                response.headers["X-KB-AAL2-Expires-At"] = elevated.aal2_expires_at.isoformat()
+        return response
+
+    if recovery_codes is not None:
+        return JSONResponse(
+            content={"confirmed": True, "ok": True, "recovery_codes": recovery_codes}
+        )
+
+    return JSONResponse(content={"confirmed": True, "ok": True})
+
+
 @router.post("/totp/confirm")
 async def confirm_totp(
     request: Request,
@@ -410,24 +460,24 @@ async def confirm_totp(
         await _assert_fresh_aal2_for_totp_overwrite(session, service, principal)
         if body.enrollment_id is not None:
             await _validate_enrollment_id_binding(session, principal, body.enrollment_id)
+        had_active_totp = await service.has_active_factor(session, principal.principal_id)
         confirmed = await service.confirm(session, principal.principal_id, body.code)
         if confirmed:
             await record_totp_confirm_metric(session, principal=principal)
-        if confirmed and body.enrollment_id is not None:
-            session_service: SessionService | None = getattr(
-                request.app.state, "session_service", None
-            )
-            if session_service is not None and principal.session_id is not None:
-                elevated = await session_service.elevate_aal(
-                    session,
-                    old_session_id=principal.session_id,
-                    new_aal=AAL2_ELEVATED_LEVEL,
+            if body.enrollment_id is not None:
+                session_service: SessionService | None = getattr(
+                    request.app.state, "session_service", None
                 )
-            pepper = _get_auth_pepper(request)
-            recovery_service = RecoveryCodeService(pepper)
-            recovery_codes = await recovery_service.regenerate_codes(
-                session, principal.principal_id
-            )
+                if session_service is not None and principal.session_id is not None:
+                    elevated = await session_service.elevate_aal(
+                        session,
+                        old_session_id=principal.session_id,
+                        new_aal=AAL2_ELEVATED_LEVEL,
+                    )
+            if body.enrollment_id is not None or had_active_totp:
+                recovery_codes = await _regenerate_recovery_codes(
+                    request, session, principal.principal_id
+                )
 
     if not confirmed:
         raise ProblemException(
@@ -437,30 +487,7 @@ async def confirm_totp(
             detail="The provided TOTP code is invalid, expired, or already used.",
         )
 
-    if body.enrollment_id is not None:
-        resp_body = {
-            "confirmed": True,
-            "status": "enrolled",
-            "verified": True,
-            "aal_level": AAL2_ELEVATED_LEVEL,
-            "session_id": str(elevated.session_id) if elevated else str(principal.session_id),
-            "csrf_token": elevated.csrf_token if elevated else "",
-            "recovery_codes": recovery_codes or [],
-        }
-        response = JSONResponse(content=resp_body)
-        if elevated is not None:
-            attach_session_and_csrf_cookies(
-                response,
-                request,
-                elevated,
-                elevated.csrf_token,
-                persistent=elevated.is_persistent,
-            )
-            if elevated.aal2_expires_at is not None:
-                response.headers["X-KB-AAL2-Expires-At"] = elevated.aal2_expires_at.isoformat()
-        return response
-
-    return JSONResponse(content={"confirmed": True, "ok": True})
+    return _build_confirm_totp_response(request, principal, body, elevated, recovery_codes)
 
 
 confirm_totp.allow_mfa_pending = True  # type: ignore[attr-defined]

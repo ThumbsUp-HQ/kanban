@@ -1,0 +1,26 @@
+# Reality Checker QA Handoff: KAN-852
+
+## Ticket Summary
+- **Ticket:** `KAN-852` (`[KB-AGENT-ONBOARD-01] Add Persona-Tailored kanban-ctl auth bootstrap CLI (--preset developer|security), Progressive /llms-setup.txt & /llms.txt Stages, and Non-Interactive Key-Mint Guard`)
+- **Branch:** `feat/KAN-852`
+- **Scope:** CLI bootstrap/revocation, zero-trust auth/key-minting guards, progressive `/llms-setup.txt` / `/llms.txt` / `/llms-setup/{stage_slug}.txt` discovery endpoints, SPA fallback 404 guard, and standalone `Dockerfile` `HEALTHCHECK`.
+
+## Verification Evidence Index
+- **Unit & Integration Tests (`118 passed`, `-W error`, `--disable-socket --allow-unix-socket`):** `docs/qa/KAN-852/unit-test-results.txt`
+- **Static Checks (`ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, `check_no_dashes --all`):** `docs/qa/KAN-852/build-check.txt`
+- **Progressive Discovery Samples & Byte Budgets:** `docs/qa/KAN-852/llms-progressive-samples.txt`
+- **Commit-Scoped Diff & Checksums:** `docs/qa/KAN-852/git-diff.patch` and `docs/qa/KAN-852/changed-files-manifest.txt`
+- **Screenshots:** `N/A - Non-UI Backend/Protocol Ticket`
+- **Specialist Reviews:** Attached and APPROVED by native `backend-architect` (`api-specialist-review.md`) and `ux-architect` (`ui-specialist-review.md`) on `main`.
+
+## Implementation Highlights Verified
+1. **CLI Bootstrap & Revocation (`kanban/cli/auth.py`):**
+   - `kanban-ctl auth bootstrap` enforces `check_forbidden_secret_args` (`SECRET_IN_ARGV_FORBIDDEN`, exit `2`), bounds `--ttl-minutes` to `5..60`, resolves `KANBAN_DATABASE_URL` or standalone `keyring.json` under `kanban_app` (`FORCE RLS`), fails closed if initialized or `/run/kanban/setup_token` is missing/expired, consumes the setup token atomically with a 24-char CSPRNG `temp_password` and `0` MFA factors, supports `--preset developer` (0 fields) and `--preset security` (`cve-id`, `impact`, `likelihood` editable custom fields), and mints one ephemeral `kb_adm_*` key (`label="first-boot-agent-bootstrap"`, `scopes=["admin:read", "admin:write"]`, `capability_mask=127`).
+   - `kanban-ctl auth revoke-bootstrap` revokes all active `"first-boot-agent-bootstrap"` `mcp_api_keys`.
+2. **Zero-Trust Auth & Key-Minting Hardening:**
+   - `POST /api/v1/auth/mcp-keys` (`kanban/api/v1/auth_mcp_keys.py`) and `POST /api/v1/admin/mcp-keys` (`kanban/api/v1/admin/mcp_keys.py`) reject non-interactive MCP credentials and session-less callers (`403 FORBIDDEN`).
+   - `POST /api/v1/auth/me/password` (`kanban/api/v1/user_settings.py`) revokes active `"first-boot-agent-bootstrap"` keys for the principal.
+   - `POST /api/v1/auth/mfa/totp/confirm` (`kanban/api/v1/auth_mfa.py`) regenerates 10 recovery codes via `RecoveryCodeService` when overwriting an active TOTP factor.
+   - `POST /api/v1/auth/local/login` (`kanban/api/v1/auth_local.py`) and `GET /api/v1/auth/session` (`kanban/api/v1/auth_session.py`) include `"mfa_enrollment_required": bool(mfa_pending and not enrolled_methods)`.
+3. **Progressive Discovery & Container Health:**
+   - `GET|HEAD /llms-setup.txt` (1539 / 2048 B), `/llms.txt` Section `### 0.` (7981 / 12288 B total), and `GET|HEAD /llms-setup/{stage-2-admin,stage-3-skills,stage-4-handoff}.txt` (1821 / 1723 / 1505 <= 2400 B) with `ETag`, `Cache-Control`, `X-Content-Type-Options: nosniff`, `disallowed_prefixes` SPA 404 guard in `kanban/web_static.py`, byte-for-byte root sync (`llms-setup.txt`, `llms.txt`), and standalone `Dockerfile` Stage 5 `HEALTHCHECK`.

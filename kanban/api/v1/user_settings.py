@@ -18,12 +18,13 @@ from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002  # Required at runtime by FastAPI
 from starlette.requests import Request  # noqa: TC002  # Required at runtime by FastAPI
 from starlette.responses import JSONResponse
 
+from database.models.mcp_api_key import McpApiKey
 from database.session import RLSContext
 from kanban.achievements.evaluator import evaluate_profile_completion
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
@@ -41,6 +42,7 @@ from kanban.security.granular_permissions import (
     GranularPermission,
     evaluate_granular_permissions,
 )
+from kanban.security.mcp_keys import revoke_mcp_api_key
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.storage_contracts import resolve_attachments_dir
 
@@ -835,6 +837,32 @@ async def get_user_avatar(
         )
 
 
+async def _revoke_bootstrap_keys_for_principal(
+    db_session: AsyncSession,
+    principal_id: uuid.UUID,
+) -> None:
+    """Revoke all active 'first-boot-agent-bootstrap' MCP API keys for principal_id."""
+    bootstrap_key_ids = (
+        (
+            await db_session.execute(
+                select(McpApiKey.id).where(
+                    McpApiKey.principal_id == principal_id,
+                    McpApiKey.label == "first-boot-agent-bootstrap",
+                    McpApiKey.revoked_at.is_(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for bootstrap_key_id in bootstrap_key_ids:
+        await revoke_mcp_api_key(
+            db_session,
+            key_id=bootstrap_key_id,
+            caller_principal_id=principal_id,
+        )
+
+
 @router.post("/auth/me/password")
 async def change_password(
     body: ChangePasswordRequest,
@@ -957,6 +985,7 @@ async def change_password(
                 "s_id": principal.session_id,
             },
         )
+        await _revoke_bootstrap_keys_for_principal(db_session, principal.principal_id)
 
         try:
             await record_activity(

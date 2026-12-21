@@ -129,6 +129,8 @@ class PrecompressedSPAStaticApp:
             "/llms.txt",
             "/llms-full.txt",
             "/llms-skills",
+            "/llms-setup.txt",
+            "/llms-setup",
         )
         is_oauth_device_spa = (
             raw_path == "/oauth/device"

@@ -24,6 +24,12 @@ from kanban.api.v1.admin.mcp_keys import (
     _resolve_admin_project_id_to_key_map,
 )
 from kanban.app import create_internal_app
+from kanban.auth.sessions.csrf import (
+    CSRF_COOKIE_NAME,
+    CSRF_HEADER_NAME,
+    generate_csrf_token,
+)
+from kanban.auth.sessions.service import SessionService
 from kanban.security.service_auth import create_internal_service_auth_header
 from kanban.tests.security.helpers import (
     add_role_binding,
@@ -43,6 +49,39 @@ pytestmark = pytest.mark.committed_db
 
 def _b64(b: bytes) -> str:
     return base64.urlsafe_b64encode(b).decode("ascii").rstrip("=")
+
+
+async def _set_session_principal(
+    api_env: ApiEnv,
+    *,
+    principal_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    aal_level: int = 1,
+) -> None:
+    """Create a real DB session row and bind PrincipalContext + matching CSRF cookie/header."""
+    svc = SessionService(b"s" * 32)
+    issued = await svc.create_after_login(
+        api_env.seed,
+        principal_id=principal_id,
+        workspace_id=workspace_id,
+        aal_level=aal_level,
+        mfa_pending=False,
+    )
+    await api_env.seed.commit()
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=principal_id,
+        workspace_id=workspace_id,
+        token_scopes=("session",),
+        aal_level=aal_level,
+        session_id=issued.session_id,
+        aal2_verified_at=issued.aal2_verified_at,
+        aal2_last_active_at=issued.aal2_last_active_at,
+        token_kind="session",  # noqa: S106
+        owner_kind="user",
+    )
+    csrf_token = generate_csrf_token(issued.session_id, b"\x00" * 32)
+    api_env.client.headers[CSRF_HEADER_NAME] = csrf_token
+    api_env.client.cookies.set(CSRF_COOKIE_NAME, csrf_token)
 
 
 @pytest.fixture(autouse=True)
@@ -137,7 +176,8 @@ async def test_admin_mcp_keys_endpoints_lifecycle(
     assert resp_non_admin.json()["code"] == "FORBIDDEN"
 
     # 3. Workspace admin with AAL2 mints successfully (201)
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=admin_user.id,
         workspace_id=admin_user.workspace_id,
         aal_level=2,
@@ -316,7 +356,8 @@ async def test_admin_mcp_keys_hierarchical_and_unlimited_minting(
     await api_env.seed.commit()
 
     client = api_env.client
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=admin_user.id,
         workspace_id=admin_user.workspace_id,
         aal_level=2,
@@ -382,7 +423,8 @@ async def test_admin_mcp_keys_hierarchical_and_unlimited_minting(
         )
     await api_env.seed.commit()
 
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=server_admin.id,
         workspace_id=server_admin.workspace_id,
         aal_level=2,
@@ -404,7 +446,8 @@ async def test_admin_mcp_keys_hierarchical_and_unlimited_minting(
     assert any(k["id"] == global_key_id for k in resp_list_global.json())
 
     # Regular admin cannot delete global key (404)
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=admin_user.id,
         workspace_id=admin_user.workspace_id,
         aal_level=2,
@@ -413,7 +456,8 @@ async def test_admin_mcp_keys_hierarchical_and_unlimited_minting(
     assert resp_del_denied.status_code == 404
 
     # Server admin can delete global key (204)
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=server_admin.id,
         workspace_id=server_admin.workspace_id,
         aal_level=2,
@@ -435,7 +479,8 @@ async def test_personal_mcp_keys_api_lifecycle(
     client = api_env.client
 
     # 1. User A mints a personal MCP key
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=user_a.id,
         workspace_id=user_a.workspace_id,
         aal_level=1,
@@ -464,7 +509,8 @@ async def test_personal_mcp_keys_api_lifecycle(
     assert any(k["id"] == key_id for k in keys)
 
     # 3. User B cannot see or revoke User A's key (404)
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=user_b.id,
         workspace_id=user_b.workspace_id,
         aal_level=1,
@@ -476,7 +522,8 @@ async def test_personal_mcp_keys_api_lifecycle(
     assert resp_b_del.status_code == 404
 
     # 4. User A revokes their key (204)
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=user_a.id,
         workspace_id=user_a.workspace_id,
         aal_level=1,
@@ -491,7 +538,8 @@ async def test_personal_mcp_keys_api_lifecycle(
 
     # 6. Verify scope_tier='server' on /api/v1/auth/mcp-keys returns 403 (not 422 VALIDATION_FAILED)
     # AAL1 user attempting scope_tier='server' gets 403 AAL2_REQUIRED
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=user_a.id,
         workspace_id=user_a.workspace_id,
         aal_level=1,
@@ -508,7 +556,8 @@ async def test_personal_mcp_keys_api_lifecycle(
     assert resp_server_aal1.json()["code"] == "AAL2_REQUIRED"
 
     # AAL2 non-server-admin user attempting scope_tier='server' gets 403 INSUFFICIENT_CAPABILITY
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=user_a.id,
         workspace_id=user_a.workspace_id,
         aal_level=2,
@@ -526,7 +575,8 @@ async def test_personal_mcp_keys_api_lifecycle(
 
     # Server admin with AAL2 succeeds minting scope_tier='server'
     server_admin = await make_user("srv_admin_personal", workspace_role="SERVER_ADMIN")
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=server_admin.id,
         workspace_id=server_admin.workspace_id,
         aal_level=2,
@@ -593,7 +643,8 @@ async def test_admin_mcp_keys_allowed_projects_and_project_admin_coverage(
     await api_env.seed.commit()
 
     client = api_env.client
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=admin_user.id,
         workspace_id=admin_user.workspace_id,
         aal_level=2,
@@ -622,7 +673,8 @@ async def test_admin_mcp_keys_allowed_projects_and_project_admin_coverage(
     key_id = mint_data["id"]
 
     # 2. List keys as project admin for that project
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=proj_admin_user.id,
         workspace_id=proj_admin_user.workspace_id,
         aal_level=2,
@@ -638,7 +690,8 @@ async def test_admin_mcp_keys_allowed_projects_and_project_admin_coverage(
     assert resp_list_member_ws.json() == []
 
     # 3. Mint a workspace-scoped key as workspace admin
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=admin_user.id,
         workspace_id=admin_user.workspace_id,
         aal_level=2,
@@ -655,7 +708,8 @@ async def test_admin_mcp_keys_allowed_projects_and_project_admin_coverage(
     ws_key_id = resp_ws_mint.json()["id"]
 
     # 4. As project admin, attempting to revoke a workspace-tier key returns 404 (hits line 408)
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=proj_admin_user.id,
         workspace_id=proj_admin_user.workspace_id,
         aal_level=2,
@@ -695,7 +749,8 @@ async def test_admin_mcp_keys_allowed_projects_and_project_admin_coverage(
         )
     await api_env.seed.commit()
 
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=ws2_user_id,
         workspace_id=ws2_id,
         aal_level=2,
@@ -727,7 +782,8 @@ async def test_admin_mcp_keys_allowed_projects_and_project_admin_coverage(
         )
     await api_env.seed.commit()
 
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=other_admin_id,
         workspace_id=other_ws_id,
         aal_level=2,
@@ -736,7 +792,8 @@ async def test_admin_mcp_keys_allowed_projects_and_project_admin_coverage(
     assert resp_del_other_ws.status_code == 404
 
     # 8. Revoke workspace key as proper admin succeeds
-    api_env.resolver.principal = PrincipalContext(
+    await _set_session_principal(
+        api_env,
         principal_id=admin_user.id,
         workspace_id=admin_user.workspace_id,
         aal_level=2,

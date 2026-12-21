@@ -22,8 +22,11 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
 from kanban.ops.llms_txt import (
     _SKILL_SIGNATURE_CACHE,
+    ALLOWED_SETUP_STAGE_SLUGS,
     ALLOWED_SKILL_SLUGS,
     MAX_LLMS_FULL_BYTES,
+    MAX_LLMS_SETUP_BYTES,
+    MAX_LLMS_SETUP_STAGE_BYTES,
     MAX_LLMS_TXT_BYTES,
     MAX_SKILL_BYTES,
     SKILL_SIGNING_ALG,
@@ -32,6 +35,8 @@ from kanban.ops.llms_txt import (
     build_skill_signing_frame,
     clear_skill_signature_cache,
     get_llms_full_txt_content,
+    get_llms_setup_stage_content,
+    get_llms_setup_txt_content,
     get_llms_skills_index_content,
     get_llms_txt_content,
     get_skill_assets,
@@ -805,3 +810,172 @@ def test_openapi_schema_count_parity_preserved(app: FastAPI) -> None:
         assert "$ref" not in cat_props[field]
     llms_schemas = {name for name in schemas if name.startswith("Llms")}
     assert llms_schemas == {"LlmsSkillDescriptor", "LlmsSkillsCatalogResponse"}
+
+
+async def _assert_llms_setup_stage1_and_index(client: httpx.AsyncClient) -> None:
+    """Assert Stage 1 /llms-setup.txt and /llms.txt Section ### 0. headers, caps, and pointers."""
+    res = await client.get("/llms-setup.txt")
+    assert res.status_code == 200
+    assert "text/plain" in res.headers["content-type"]
+    assert "charset=utf-8" in res.headers["content-type"].lower()
+    assert res.headers.get("x-content-type-options") == "nosniff"
+    assert res.headers.get("cache-control") == "public, max-age=300, must-revalidate"
+    etag = res.headers.get("etag")
+    assert etag is not None
+    assert len(res.content) <= MAX_LLMS_SETUP_BYTES
+
+    setup_body = res.text
+    assert "-p 127.0.0.1:8080:8080" in setup_body
+    assert "-e KB_PUBLIC_ORIGIN=http://localhost:8080" in setup_body
+    assert "-v kanban_data:/var/lib/kanban/data" in setup_body
+    assert "--tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m" in setup_body
+    assert "adamoutler/thumbs-up-kanban:latest" in setup_body
+    assert "/api/v1/healthz" in setup_body
+    assert "kanban-ctl verify-install --strict-storage" in setup_body
+    assert "http://localhost:8080/llms.txt" in setup_body
+
+    head_res = await client.head("/llms-setup.txt")
+    assert head_res.status_code == 200
+    assert head_res.headers.get("etag") == etag
+    assert head_res.headers.get("content-length") == str(len(res.content))
+    assert head_res.content == b""
+
+    not_mod = await client.get("/llms-setup.txt", headers={"If-None-Match": etag})
+    assert not_mod.status_code == 304
+
+    assert (await client.post("/llms-setup.txt", content=b"x")).status_code == 405
+    assert (await client.get("/llms-setup.txt", headers={"Host": "bad\r\nhost"})).status_code == 400
+
+    llms_res = await client.get("/llms.txt")
+    assert llms_res.status_code == 200
+    llms_body = llms_res.text
+    assert len(llms_res.content) <= MAX_LLMS_TXT_BYTES
+    idx_agents = llms_body.index("## Agents")
+    idx_sec0 = llms_body.index("### 0. First-Time Local Setup (Progressive Discovery)")
+    idx_sec1 = llms_body.index("### 1. Platform & 3-Surface MCP Quick-Map")
+    assert idx_agents < idx_sec0 < idx_sec1
+    assert "/api/v1/setup/status" in llms_body
+    for slug in ALLOWED_SETUP_STAGE_SLUGS:
+        assert f"/llms-setup/{slug}.txt" in llms_body
+
+
+@pytest.mark.asyncio
+async def test_llms_setup_progressive_stages_and_sync(
+    tmp_path: Path,
+) -> None:
+    """Verify /llms-setup.txt, /llms.txt Section ### 0., stages, and 404 SPA guard."""
+    # Populate a fake SPA dist/index.html to prove /llms-setup/* never falls back to index.html
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir(parents=True, exist_ok=True)
+    (dist_dir / "index.html").write_text("<html><body>SPA</body></html>", encoding="utf-8")
+    spa_app = create_app(Settings(web_dist=dist_dir))
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=spa_app),
+        base_url="http://testserver",
+    ) as client:
+        await _assert_llms_setup_stage1_and_index(client)
+
+        # 3. GET & HEAD /llms-setup/{stage_slug}.txt
+        assert ALLOWED_SETUP_STAGE_SLUGS == (
+            "stage-2-admin",
+            "stage-3-skills",
+            "stage-4-handoff",
+        )
+        stages_text: dict[str, str] = {}
+        for slug in ALLOWED_SETUP_STAGE_SLUGS:
+            s_res = await client.get(f"/llms-setup/{slug}.txt")
+            assert s_res.status_code == 200
+            assert "text/plain" in s_res.headers["content-type"]
+            assert s_res.headers.get("x-content-type-options") == "nosniff"
+            assert s_res.headers.get("cache-control") == "public, max-age=300, must-revalidate"
+            assert len(s_res.content) <= MAX_LLMS_SETUP_STAGE_BYTES
+            s_etag = s_res.headers.get("etag")
+            assert s_etag is not None
+            assert (await client.head(f"/llms-setup/{slug}.txt")).status_code == 200
+            assert (
+                await client.get(f"/llms-setup/{slug}.txt", headers={"If-None-Match": s_etag})
+            ).status_code == 304
+            stages_text[slug] = s_res.text
+
+        _assert_stage_contents(stages_text)
+
+        # 4. Unknown / invalid / traversal /llms-setup/* MUST return 404 (not SPA index.html)
+        for bad_path in (
+            "/llms-setup/invalid.txt",
+            "/llms-setup/stage-2-admin",
+            "/llms-setup/..%2Fetc%2Fpasswd.txt",
+            "/llms-setup",
+        ):
+            r404 = await client.get(bad_path)
+            assert r404.status_code == 404, f"Expected 404 on {bad_path}, got {r404.status_code}"
+            assert "SPA" not in r404.text
+
+
+def _assert_stage_contents(stages_text: dict[str, str]) -> None:
+    """Assert required directives across all 3 progressive setup stages."""
+    s2 = stages_text["stage-2-admin"]
+    assert "--preset security" in s2
+    assert "--preset developer" in s2
+    assert "cve-id" in s2
+    assert "impact" in s2
+    assert "likelihood" in s2
+    assert "kanban-ctl auth bootstrap" in s2
+    assert "http://host.docker.internal:11434" in s2
+    assert "http://localhost:11434/api/tags" in s2
+    assert "kanban-ctl auth revoke-bootstrap" in s2
+    assert "/llms-setup/stage-3-skills.txt" in s2
+
+    s3 = stages_text["stage-3-skills"]
+    assert "/llms-skills/kanban-ticket.md" in s3
+    assert "/llms-skills/kanban-agent-manager.md" in s3
+    assert "/llms-skills/reality-checker.md" in s3
+    assert "CLAUDE.md" in s3
+    assert ".claude/skills" in s3
+    assert "<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->" in s3
+    assert "/llms-setup/stage-4-handoff.txt" in s3
+
+    s4 = stages_text["stage-4-handoff"]
+    assert "webbrowser" in s4
+    assert "/settings/profile?onboarding=password#change-password" in s4
+    assert "/settings/mcp?scope=project&project=<KEY>&onboarding=token" in s4
+    assert "temp_password" in s4
+
+
+def test_llms_setup_repo_sync_limits_and_dockerfile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify repo-root sync, unicode hygiene, size guards, and Dockerfile Stage 5 HEALTHCHECK."""
+    repo_root = Path(__file__).resolve().parents[3]
+    root_setup = (repo_root / "llms-setup.txt").read_text(encoding="utf-8")
+    assert root_setup == get_llms_setup_txt_content()
+    assert (repo_root / "llms.txt").read_text(encoding="utf-8") == get_llms_txt_content()
+
+    for txt in [
+        get_llms_setup_txt_content(),
+        *(get_llms_setup_stage_content(s) for s in ALLOWED_SETUP_STAGE_SLUGS),
+    ]:
+        assert "\u2014" not in txt
+        assert "\u2013" not in txt
+        for ch in txt:
+            assert not (0xD800 <= ord(ch) <= 0xDFFF)
+
+    get_llms_setup_txt_content.cache_clear()
+    get_llms_setup_stage_content.cache_clear()
+    try:
+        monkeypatch.setattr("kanban.ops.llms_txt.MAX_LLMS_SETUP_BYTES", 10)
+        with pytest.raises(RuntimeError, match="exceeds 10 bytes"):
+            get_llms_setup_txt_content()
+        monkeypatch.setattr("kanban.ops.llms_txt.MAX_LLMS_SETUP_STAGE_BYTES", 10)
+        with pytest.raises(RuntimeError, match="exceeds 10 bytes"):
+            get_llms_setup_stage_content("stage-2-admin")
+    finally:
+        get_llms_setup_txt_content.cache_clear()
+        get_llms_setup_stage_content.cache_clear()
+
+    dockerfile_text = (repo_root / "Dockerfile").read_text(encoding="utf-8")
+    stage5_idx = dockerfile_text.index("FROM runtime-slim AS standalone")
+    stage5_text = dockerfile_text[stage5_idx:]
+    assert "HEALTHCHECK" in stage5_text
+    assert "/opt/kanban/.venv/bin/python" in stage5_text
+    assert "/api/v1/healthz" in stage5_text

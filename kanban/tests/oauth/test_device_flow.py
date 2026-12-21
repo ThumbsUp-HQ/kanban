@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -14,6 +15,11 @@ from sqlalchemy import update
 
 from database.models.oauth import OAuthClient, OAuthDeviceCode, OAuthGrant
 from kanban.api.problems import ProblemException
+from kanban.auth.sessions.csrf import (
+    CSRF_COOKIE_NAME,
+    CSRF_HEADER_NAME,
+    generate_csrf_token,
+)
 from kanban.oauth.device import (
     BASE20_ALPHABET,
     USER_CODE_PATTERN,
@@ -404,8 +410,12 @@ async def test_case_3_personal_mcp_keys_lifecycle(
     client = api_env.client
     user = await make_user("dan", workspace_role="WORKSPACE_MEMBER")
     as_principal(user)
-
-    # 1. Mint personal key
+    assert api_env.resolver.principal is not None
+    sid = uuid.uuid4()
+    api_env.resolver.principal = dataclasses.replace(api_env.resolver.principal, session_id=sid)
+    csrf_token = generate_csrf_token(sid, b"\x00" * 32)
+    client.headers[CSRF_HEADER_NAME] = csrf_token
+    client.cookies.set(CSRF_COOKIE_NAME, csrf_token)
     resp_mint = await client.post(
         "/api/v1/auth/mcp-keys",
         json={

@@ -94,6 +94,7 @@ async def local_login(request: Request, body: LocalLoginRequest) -> JSONResponse
 
     methods: list[str] = ["webauthn", "totp", "recovery"]
     preferred_method: str = "webauthn"
+    enrolled_methods: list[str] = []
 
     async with session_factory.session(anon_ctx) as async_session:
         issued = await login_service.login(
@@ -115,16 +116,17 @@ async def local_login(request: Request, body: LocalLoginRequest) -> JSONResponse
                 has_webauthn = int(status_row.get("webauthn_credential_count", 0)) > 0
                 has_totp = bool(status_row.get("has_active_totp"))
                 unused_codes = int(status_row.get("unused_recovery_codes", 0))
-                enrolled: list[str] = []
                 if has_webauthn:
-                    enrolled.append("webauthn")
+                    enrolled_methods.append("webauthn")
                 if has_totp:
-                    enrolled.append("totp")
+                    enrolled_methods.append("totp")
                 if unused_codes > 0:
-                    enrolled.append("recovery")
-                if enrolled:
-                    methods = enrolled
+                    enrolled_methods.append("recovery")
+                if enrolled_methods:
+                    methods = enrolled_methods
                 preferred_method = "webauthn" if has_webauthn else "totp"
+
+    mfa_enrollment_required = bool(issued.mfa_pending and not enrolled_methods)
 
     response = JSONResponse(
         content={
@@ -136,6 +138,7 @@ async def local_login(request: Request, body: LocalLoginRequest) -> JSONResponse
             "session_id": str(issued.session_id),
             "aal_level": issued.aal_level,
             "mfa_pending": issued.mfa_pending,
+            "mfa_enrollment_required": mfa_enrollment_required,
             "csrf_token": issued.csrf_token,
         }
     )

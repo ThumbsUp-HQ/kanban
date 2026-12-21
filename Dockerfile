@@ -156,4 +156,6 @@ RUN usermod -aG kanban postgres && \
     install -d -o postgres -g kanban -m 2775 /run/postgresql
 EXPOSE 8080
 VOLUME /var/lib/kanban/data
+HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
+    CMD ["/opt/kanban/.venv/bin/python", "-c", "import urllib.request, sys; r = urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3); sys.exit(0 if r.status == 200 else 1)"]
 ENTRYPOINT ["/usr/bin/tini", "--", "/opt/kanban/.venv/bin/python", "/opt/kanban/deploy/standalone/entrypoint.py"]

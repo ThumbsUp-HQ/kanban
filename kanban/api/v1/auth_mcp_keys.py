@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database.models.mcp_api_key import McpApiKey
 from database.models.projects import Project
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
-from kanban.api.problems import not_found
+from kanban.api.problems import ProblemException, not_found
 from kanban.security.mcp_keys import (
     mint_mcp_api_key,
     revoke_mcp_api_key,
@@ -112,6 +112,47 @@ class PersonalMcpKeyListResponse(BaseModel):
     keys: list[PersonalMcpKeyItem]
 
 
+def _require_interactive_browser_session(caller: PrincipalContext) -> None:
+    """Reject MCP credentials, boundary-confined tokens, and non-session callers."""
+    if (
+        caller.is_mcp_credential
+        or caller.session_id is None
+        or caller.credential_boundary is not None
+    ):
+        raise ProblemException(
+            code="FORBIDDEN",
+            status=403,
+            title="Interactive Session Required",
+            detail="Minting MCP API keys requires an interactive browser session.",
+        )
+
+
+async def _resolve_allowed_project_ids(
+    session: AsyncSession,
+    target_workspace_id: uuid.UUID | None,
+    initial_ids: list[uuid.UUID] | None,
+    project_refs: list[str] | None,
+) -> list[uuid.UUID]:
+    """Resolve project key/UUID references into deduplicated project UUIDs."""
+    allowed_project_ids = list(initial_ids or [])
+    for p_ref in project_refs or ():
+        p_ref_str = str(p_ref).strip()
+        resolved_p = (
+            await session.execute(
+                text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
+                {"ws_id": target_workspace_id, "ident": p_ref_str},
+            )
+        ).scalar_one_or_none()
+        if resolved_p and resolved_p not in allowed_project_ids:
+            allowed_project_ids.append(resolved_p)
+        elif not resolved_p:
+            with contextlib.suppress(ValueError):
+                p_uuid = uuid.UUID(p_ref_str)
+                if p_uuid not in allowed_project_ids:
+                    allowed_project_ids.append(p_uuid)
+    return allowed_project_ids
+
+
 @router.post(
     "",
     status_code=status.HTTP_201_CREATED,
@@ -125,31 +166,20 @@ async def mint_personal_key(
     response: Response,
 ) -> PersonalMcpKeyMintResponse:
     """Mint a self-service personal MCP API key locked to the caller's principal."""
+    _require_interactive_browser_session(caller)
+
     target_workspace_id = (
         None
         if body.scope_tier in ("global", "server")
         else (body.workspace_id or caller.workspace_id)
     )
 
-    allowed_project_ids = list(body.allowed_project_ids or [])
-    if body.allowed_projects:
-        for p_ref in body.allowed_projects:
-            p_ref_str = str(p_ref).strip()
-            resolved_p = (
-                await session.execute(
-                    text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
-                    {"ws_id": target_workspace_id, "ident": p_ref_str},
-                )
-            ).scalar_one_or_none()
-            if resolved_p and resolved_p not in allowed_project_ids:
-                allowed_project_ids.append(resolved_p)
-            elif not resolved_p:
-                try:
-                    p_uuid = uuid.UUID(p_ref_str)
-                    if p_uuid not in allowed_project_ids:
-                        allowed_project_ids.append(p_uuid)
-                except ValueError:
-                    pass
+    allowed_project_ids = await _resolve_allowed_project_ids(
+        session,
+        target_workspace_id,
+        body.allowed_project_ids,
+        body.allowed_projects,
+    )
 
     target_project_id = body.project_id
     if target_project_id is None and body.scope_tier == "project" and allowed_project_ids:

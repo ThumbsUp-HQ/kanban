@@ -92,6 +92,38 @@ async def _fetch_session_expiry(
     return None, None, False
 
 
+async def _fetch_enrolled_mfa_methods(
+    request: Request,
+    principal_ctx: PrincipalContext,
+) -> list[str]:
+    """Query enrolled MFA method names for a pending-MFA principal."""
+    session_factory = getattr(request.app.state, "session_factory", None)
+    if session_factory is None:
+        return []
+    anon_ctx = RLSContext(
+        principal_id=uuid.UUID(int=0),
+        workspace_id=uuid.UUID(int=0),
+        token_scopes=("session",),
+        aal_level=1,
+    )
+    async with session_factory.session(anon_ctx) as async_session:
+        res = await async_session.execute(
+            text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
+            {"p_id": principal_ctx.principal_id},
+        )
+        row = res.mappings().first()
+    if not row:
+        return []
+    enrolled_methods: list[str] = []
+    if int(row.get("webauthn_credential_count", 0)) > 0:
+        enrolled_methods.append("webauthn")
+    if bool(row.get("has_active_totp", False)):
+        enrolled_methods.append("totp")
+    if int(row.get("unused_recovery_codes", 0)) > 0:
+        enrolled_methods.append("recovery")
+    return enrolled_methods
+
+
 def _append_session_and_csrf_cookies(
     response: JSONResponse,
     request: Request,
@@ -121,8 +153,39 @@ def _append_session_and_csrf_cookies(
             )
 
 
+def _compute_aal2_status(principal_ctx: PrincipalContext) -> tuple[bool, str | None]:
+    """Compute whether AAL2 step-up window is currently active and its ISO expiry."""
+    if principal_ctx.aal_level != 2:  # noqa: PLR2004
+        return False, None
+    exp = principal_ctx.aal2_expires_at
+    if exp is not None:
+        now = datetime.now(UTC)
+        exp_tz = exp if exp.tzinfo else exp.replace(tzinfo=UTC)
+        if now < exp_tz:
+            return True, exp_tz.isoformat()
+        return False, None
+    if principal_ctx.aal2_verified_at is not None:
+        now = datetime.now(UTC)
+        v_at = (
+            principal_ctx.aal2_verified_at
+            if principal_ctx.aal2_verified_at.tzinfo
+            else principal_ctx.aal2_verified_at.replace(tzinfo=UTC)
+        )
+        act_at = principal_ctx.aal2_last_active_at
+        if act_at and act_at.tzinfo:
+            l_at = act_at
+        elif act_at:
+            l_at = act_at.replace(tzinfo=UTC)
+        else:
+            l_at = v_at
+        cand = min(l_at + timedelta(seconds=900), v_at + timedelta(seconds=14400))
+        if now < cand:
+            return True, cand.isoformat()
+    return False, None
+
+
 @router.get("/session")
-async def get_session_info(request: Request) -> JSONResponse:  # noqa: C901, PLR0912
+async def get_session_info(request: Request) -> JSONResponse:
     """Return active session status and CSRF token, issuing pre-session CSRF if unauthenticated."""
     key_material: KeyMaterial | None = getattr(request.app.state, "key_material", None)
     session_hmac_key = b"\x00" * 32 if key_material is None else key_material.session_hmac_key
@@ -156,34 +219,12 @@ async def get_session_info(request: Request) -> JSONResponse:  # noqa: C901, PLR
         idle_expires_at, absolute_expires_at, remember_me = await _fetch_session_expiry(
             request, principal_ctx
         )
-        aal2_active = False
-        aal2_expires_at_iso: str | None = None
-        if principal_ctx.aal_level == 2:  # noqa: PLR2004
-            exp = principal_ctx.aal2_expires_at
-            if exp is not None:
-                now = datetime.now(UTC)
-                exp_tz = exp if exp.tzinfo else exp.replace(tzinfo=UTC)
-                if now < exp_tz:
-                    aal2_active = True
-                    aal2_expires_at_iso = exp_tz.isoformat()
-            elif principal_ctx.aal2_verified_at is not None:
-                now = datetime.now(UTC)
-                v_at = (
-                    principal_ctx.aal2_verified_at
-                    if principal_ctx.aal2_verified_at.tzinfo
-                    else principal_ctx.aal2_verified_at.replace(tzinfo=UTC)
-                )
-                act_at = principal_ctx.aal2_last_active_at
-                if act_at and act_at.tzinfo:
-                    l_at = act_at
-                elif act_at:
-                    l_at = act_at.replace(tzinfo=UTC)
-                else:
-                    l_at = v_at
-                cand = min(l_at + timedelta(seconds=900), v_at + timedelta(seconds=14400))
-                if now < cand:
-                    aal2_active = True
-                    aal2_expires_at_iso = cand.isoformat()
+        aal2_active, aal2_expires_at_iso = _compute_aal2_status(principal_ctx)
+        mfa_pending = bool(getattr(principal_ctx, "mfa_pending", False))
+        mfa_enrollment_required = False
+        if mfa_pending:
+            enrolled_methods = await _fetch_enrolled_mfa_methods(request, principal_ctx)
+            mfa_enrollment_required = not enrolled_methods
 
         data: dict[str, Any] = {
             "authenticated": True,
@@ -191,7 +232,8 @@ async def get_session_info(request: Request) -> JSONResponse:  # noqa: C901, PLR
             "workspace_id": str(principal_ctx.workspace_id),
             "session_id": str(principal_ctx.session_id),
             "aal_level": principal_ctx.aal_level,
-            "mfa_pending": getattr(principal_ctx, "mfa_pending", False),
+            "mfa_pending": mfa_pending,
+            "mfa_enrollment_required": mfa_enrollment_required,
             "csrf_token": csrf_token,
             "idle_expires_at": idle_expires_at.isoformat() if idle_expires_at else None,
             "absolute_expires_at": (
@@ -209,6 +251,7 @@ async def get_session_info(request: Request) -> JSONResponse:  # noqa: C901, PLR
             "session_id": None,
             "aal_level": 0,
             "mfa_pending": False,
+            "mfa_enrollment_required": False,
             "csrf_token": csrf_token,
             "idle_expires_at": None,
             "absolute_expires_at": None,

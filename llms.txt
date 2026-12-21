@@ -1,0 +1,87 @@
+# 👍kanban - Agent-First, Security-First Kanban Platform
+
+> Open-source (Apache-2.0), Security-First (Priority #0), Agent-First (Priority #1) Kanban, Ticketing, and Knowledge Platform. Embedded PostgreSQL 16 with FORCE RLS, 24 low-token MCP tools across 3 isolated surfaces, canonical Markdown only, and zero SaaS AI paywalls.
+
+## Humans
+
+If you are a human developer configuring your workspace, either:
+- Copy and paste the contents of `/llms.txt` into your AI coding agent (Claude Code, OpenAI Codex, Gemini CLI / Antigravity, Cursor), or
+- Deliver this `/llms.txt` URL directly to your agent (e.g., *"Read `<this-url>` and onboard this workspace to 👍kanban"*).
+
+## Agents
+
+### 0. First-Time Local Setup (Progressive Discovery)
+
+Check instance initialization immediately via `GET /api/v1/setup/status`:
+- If `{"initialized": false}` (fresh first boot): execute these 3 stages strictly in order without pausing for questionnaires:
+  1. `GET /llms-setup/stage-2-admin.txt` - Autonomous persona detection (`developer` vs `security`), project naming, `kanban-ctl auth bootstrap --json-out -`, optional local Ollama wiring, and `kanban-ctl auth revoke-bootstrap`.
+  2. `GET /llms-setup/stage-3-skills.txt` - Repo-local `.agents/skills/` and `AGENTS.md` auto-trigger installation before opening browser tabs.
+  3. `GET /llms-setup/stage-4-handoff.txt` - Cross-platform 2-tab browser handoff (secret-free URLs) + single `temp_password` report for human takeover.
+- If `{"initialized": true}`: skip Stage 2 bootstrap; run `GET /llms-setup/stage-3-skills.txt` if local `.agents/skills/` are not yet installed, then use Section `1.`..`4.` below.
+
+### 1. Platform & 3-Surface MCP Quick-Map
+
+Access 👍kanban programmatically via Model Context Protocol (MCP) or REST APIs:
+- Agent Surface (/mcp/agent): 10 tools for ticket workflow (search_tickets, read_ticket, create_ticket, update_ticket, begin_work, transition_ticket, complete_work, add_comment, link_objects, update_workpad).
+- Docs Surface (/mcp/docs): 3 knowledge tools (search, create, update).
+- Admin Surface (/mcp/admin): 12 governance tools with 2-stage destructive confirmation.
+- Authentication: OAuth 2.1 with PKCE (S256) or scoped MCP API tokens (kb_agt_* / kb_doc_* / kb_adm_*).
+- Level of Detail (LOD) Tiers: summary (strict 1,000-token cap), standard, and full.
+
+### 1b. Low-Context Agent Workflow
+
+search_tickets(project, lod="low") [started -> unstarted -> backlog] -> read_ticket(KEY) -> begin_work -> transition_ticket(KEY, "Done") or complete_work(identifier | identifiers)
+
+- Triage boards in 2 steps: scan open items with search_tickets(project="KEY", lod="low") (defaults to open stages ordered started -> unstarted -> backlog), then inspect one ticket at a time via read_ticket(identifier="KEY-N"); avoid bulk standard searches.
+
+- Transition -> Clean-Room Agent Gate -> Done. When a transition agent is attached, the server runs it in a clean room and returns {passed, comment} synchronously.
+- The gate records its review comment on the ticket. Do not write self-attestation boilerplate.
+- complete_work accepts one identifier or a batch list; each ticket gets its own {passed, comment}.
+- Gate Wiring Map (4 Steps -> /docs/scripted-workflows-and-transition-helpers):
+  1. AI Provider (/admin/ai): probe models, timeout_ms up to 600000 ms, Ollama num_ctx 2048..262144 (default 65536).
+  2. Git Binding (/projects/<KEY>/settings/workflows): bind :ro bare mirror under STOR-03 (git_mirrors_data) + refresh.
+  3. Agent Definition (/admin/agents): select repo_access_mode + read tools (including repo_view_image for raster screenshots), run :validate.
+  4. Workflow Hook: attach * Any State -> Done agent_interceptor (fail_closed); inspect ✅🤖 / ⏳🤖 / 🛑🤖 Gate Transaction Transcripts in the 🤖 Gates tab.
+- Platform Contracts & UI Navigation:
+  - Storage (STOR-01..08): KB_DATA_DIR=/var/lib/kanban/data/* (attachments_data, git_mirrors_data, backups_data, imports_data, zero /tmp production defaults; preserve MASTER_KEK/KB_AUTH_PEPPER on DB restore).
+  - Media Proxy: /api/v1/media-proxy supports Dual-Auth (signed sig/exp OR authenticated session), <= 3 SSRF-pinned redirects, KANBAN_MEDIA_PROXY_ALLOWED_HOSTS, and <MediaViewport> fallback.
+  - UI & Settings: Ctrl+K/Cmd+K palette, Shift+W workspace switcher, Shift+P project switcher, ? shortcuts, General (👍) workspace, custom icons, card flip/reverse-flip, 44x44px touch reorder pill, 10-tab Project Settings, and custom workflow state emojis (e.g. 💡 Crazy_Ideas).
+- Self-guiding error codes:
+  - LEASE_STALE: your begin_work lease expired; call begin_work again, then retry.
+  - GATE_REJECTED: genuine QA veto (🛑🤖, increments rework_rejection_streak); read comment, fix work, retry.
+  - REWORK_LOOP_LIMIT_EXCEEDED: 3 consecutive 🛑🤖 vetoes tripped breaker; requires human transition or reset-rework-breaker.
+  - GATE_TIMEOUT: gate exceeded deadline (decision="timed_out", outcome_kind="timeout", system_error=false, posts 🛑🤖 timeout header, fails closed, rework_rejection_streak unchanged); retry same call.
+  - system_error=true (⚠️🤖): non-timeout runtime/harness fault (decision="error", outcome_kind="system_error", rework_rejection_streak unchanged); inspect comment and retry.
+  - CAPABILITY_MISSING: your token lacks the required scope; ask an admin to grant it.
+
+### 2. How to Create & Approach Tickets (kanban-ticket Rules)
+
+When authoring or executing tickets:
+1. Search First: Always call search_tickets to deduplicate before creating.
+2. Parallel Specialist Consultation: Consult UX, Backend, and Security specialists before drafting or coding.
+3. Stop After Creation: Do not auto-start begin_work when asked to create tickets. Wait for explicit instruction.
+4. Literal Specifications: Exact file paths, HTTP codes, byte budgets, and non-rhetorical criteria.
+5. Mandatory Feature Unit Tests: Unit tests specifically covering new logic with clean-DB isolation (>=95% target).
+6. 5-Section Ticket Template: User Story, Scoped Technical Actions, Mandatory Feature Unit Tests, Scoped Definition of Done, and Forensic Verification Proof in docs/qa/<TICKET_ID>/.
+7. State Machine Guard: If begin_work lands on a custom state with sort_order=0, transition ticket to "In Progress".
+8. Protected Instance Invariant: Never treat the operator's protected pre-production or production instance (e.g., kanban.example.com) as a destructive test bed.
+
+### 3. Mandatory Interactive Onboarding Directive ("Interview Before Writing Skills")
+
+Before writing any agent skills or changing project configs, you MUST complete:
+- Phase 1: Read-only inspection of the local repository (AGENTS.md and .agents/skills/) unless the user explicitly requests global workstation inspection.
+- Phase 2: Interactive user interview across the 4 core preference axes:
+  - Axis 1 (Execution Topology): [1A] Single-Threaded Agent (Solo Execution), [1B] Teamwork (Coordinator + Sub-Agents) [Recommended], [1C] Multi-Agent Swarm (Parallel Worktree Builders).
+  - Axis 2 (Token Budget & Model Tier): [2A] Quota-Sipping Gemini 4 Hydrogen / Haiku [Recommended], [2B] Balanced Hybrid (Sonnet / Carbon + Gemini 4 Hydrogen / Haiku), [2C] Unconstrained Sol MAX / Claude Ultra / Gemini Carbon.
+  - Axis 3 (QA, Coverage & CI Rigor): [3A] Pragmatic Baseline (>=80%), [3B] Clean-Room Forensic reality-checker + >=95% Coverage [Recommended].
+  - Axis 4 (Persistence Scope): [4A] Local Project Folder Only (.agents/skills/ and AGENTS.md) [Default / Recommended], [4B] Global User Workstation, [4C] Both Project & Global.
+- Phase 3: Persist confirmed selections to .agents/skills/ and AGENTS.md with cross-harness symlinks.
+
+### 4. Recommended Skills Catalog
+
+Install the official 👍kanban skills:
+- Workflow Setup: /llms-skills/kanban-workflow-setup.md
+- Ticket Authoring: /llms-skills/kanban-ticket.md
+- Agent Manager: /llms-skills/kanban-agent-manager.md
+- Reality-Checker QA Gate: /llms-skills/reality-checker.md
+- Full Bundle: /llms-full.txt

@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import hashlib
 import re
 import secrets
 import urllib.parse
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +20,11 @@ import pytest
 from sqlalchemy import text
 
 from kanban.api.deps import PrincipalContext
+from kanban.auth.sessions.csrf import (
+    CSRF_COOKIE_NAME,
+    CSRF_HEADER_NAME,
+    generate_csrf_token,
+)
 from kanban.auth.sessions.resolver import SessionCookieResolver
 from kanban.oauth.jwt import verify_access_token
 from kanban.tests.security.helpers import create_workspace
@@ -79,6 +86,14 @@ async def test_agy_bearer_e2e_routing_capabilities_and_workpad(
     ]
 
     as_principal(seeded_user, aal_level=2)
+    assert api_env.resolver.principal is not None
+    session_uuid = uuid.uuid4()
+    api_env.resolver.principal = dataclasses.replace(
+        api_env.resolver.principal, session_id=session_uuid
+    )
+    csrf_token = generate_csrf_token(session_uuid, b"\x00" * 32)
+    api_env.client.headers[CSRF_HEADER_NAME] = csrf_token
+    api_env.client.cookies.set(CSRF_COOKIE_NAME, csrf_token)
     # 1. Mint agent key WITHOUT specifying capability_mask -> defaults to 31
     mint_resp = await api_env.client.post(
         "/api/v1/auth/mcp-keys",
@@ -162,7 +177,13 @@ async def test_agy_bearer_e2e_routing_capabilities_and_workpad(
     trace_lines.append(f"[4] POST /mcp/agent/ tools/list -> 200 tools={tool_names}")
 
     # Create a ticket via REST as user, then call search_tickets & update_workpad via MCP
-    as_principal(seeded_user, aal_level=1)
+    api_env.resolver.principal = PrincipalContext(
+        principal_id=seeded_user.id,
+        workspace_id=seeded_user.workspace_id,
+        token_scopes=("session",),
+        aal_level=1,
+        session_id=session_uuid,
+    )
     issue_resp = await api_env.client.post(
         f"/api/v1/projects/{project_id}/issues",
         json={"summary": "KAN-586 E2E Ticket", "description_markdown": "Initial"},

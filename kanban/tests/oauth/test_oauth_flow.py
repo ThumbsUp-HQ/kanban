@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import hashlib
 import importlib
 import json
@@ -32,6 +33,11 @@ from database.models.oauth import (
 )
 from kanban.api.deps import PrincipalContext
 from kanban.app import create_internal_app
+from kanban.auth.sessions.csrf import (
+    CSRF_COOKIE_NAME,
+    CSRF_HEADER_NAME,
+    generate_csrf_token,
+)
 from kanban.oauth.jwt import (
     get_jwks,
     mint_access_token,
@@ -1461,6 +1467,12 @@ async def test_case_11_mcp_api_key_label_and_project_scoping(
     user = await make_user("helen", workspace_role="WORKSPACE_ADMIN")
     _project = await make_project("HEL", created_by=user)
     as_principal(user)
+    assert api_env.resolver.principal is not None
+    sid = uuid.uuid4()
+    api_env.resolver.principal = dataclasses.replace(api_env.resolver.principal, session_id=sid)
+    csrf_token = generate_csrf_token(sid, b"\x00" * 32)
+    client.headers[CSRF_HEADER_NAME] = csrf_token
+    client.cookies.set(CSRF_COOKIE_NAME, csrf_token)
 
     # 1. Mint personal key with label and project key
     resp_mint = await client.post(
