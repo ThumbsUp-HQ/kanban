@@ -1,0 +1,2547 @@
+diff --git a/kanban/web/src/api/RealtimeStatus.css b/kanban/web/src/api/RealtimeStatus.css
+index e071c27f..9d57cab6 100644
+--- a/kanban/web/src/api/RealtimeStatus.css
++++ b/kanban/web/src/api/RealtimeStatus.css
+@@ -4,19 +4,27 @@
+   left: 0;
+   margin: var(--space-6, 24px);
+   padding: var(--space-2, 8px) var(--space-4, 16px);
++  max-width: calc(100vw - 48px);
+   border-radius: var(--radius-lg, 8px);
++  border: 1px solid var(--border-overlay, var(--border-subtle));
+   background-color: var(--bg-surface-raised, #24272f);
+-  color: var(--fg-secondary, #94a3b8);
++  color: var(--fg-primary, var(--fg-secondary, #94a3b8));
+   font-size: var(--text-body, 14px);
+   font-family: inherit;
+   display: inline-flex;
+   align-items: center;
++  flex-wrap: wrap;
+   gap: 8px;
+   z-index: 1000;
+   pointer-events: auto;
+   box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
+ }
+ 
++.realtime-status-diagnostic {
++  color: var(--fg-secondary, #94a3b8);
++  font-size: var(--text-caption, 12px);
++}
++
+ @media (min-width: 1280px) {
+   body:has(.kb-app-shell:not(.kb-app-shell--sidebar-collapsed) > .kb-sidebar) .realtime-status-chip {
+     left: var(--sidebar-w, 256px);
+@@ -57,6 +65,22 @@
+   outline-offset: 2px;
+ }
+ 
++@media (max-width: 767px) {
++  .realtime-status-chip {
++    margin: var(--space-3, 12px);
++    max-width: calc(100vw - 24px);
++  }
++}
++
++@media (max-width: 767px), (pointer: coarse) {
++  .realtime-status-dismiss {
++    width: 44px;
++    height: 44px;
++    min-width: 44px;
++    min-height: 44px;
++  }
++}
++
+ .realtime-live-region {
+   position: absolute;
+   width: 1px;
+diff --git a/kanban/web/src/api/RealtimeStatus.tsx b/kanban/web/src/api/RealtimeStatus.tsx
+index ff85cc31..6abe024d 100644
+--- a/kanban/web/src/api/RealtimeStatus.tsx
++++ b/kanban/web/src/api/RealtimeStatus.tsx
+@@ -3,8 +3,8 @@
+  * Never steals focus, never overlays board input. Hidden while the connection is `open`.
+  */
+ 
+-import { useEffect, useState } from 'react';
+-import { useRealtimeLiveState } from '../realtime/context';
++import { useContext, useEffect, useState } from 'react';
++import { RealtimeContext, useRealtimeLiveState } from '../realtime/context';
+ import './RealtimeStatus.css';
+ 
+ export type RealtimeState = 'connecting' | 'open' | 'reconnecting' | 'sse-fallback' | 'closed';
+@@ -44,12 +44,14 @@ export function announce(message: string): void {
+ 
+ export interface RealtimeStatusProps {
+   state?: RealtimeState;
++  reconnectScheduled?: boolean;
++  diagnostic?: string | null;
+ }
+ 
+ const CHIP_ATTRS = { role: 'status', 'aria-live': 'polite' } as const;
+ 
+ /** Owns the elapsed counter so it restarts from zero on every (re)mount. */
+-function ReconnectingChip() {
++function ReconnectingChip({ diagnostic }: { diagnostic?: string | null }) {
+   const [seconds, setSeconds] = useState(0);
+ 
+   useEffect(() => {
+@@ -62,15 +64,32 @@ function ReconnectingChip() {
+   }, []);
+ 
+   return (
+-    <div className="realtime-status-chip" {...CHIP_ATTRS} data-state="reconnecting">
+-      {seconds > 0 ? `Reconnecting... ${String(seconds)}s` : 'Reconnecting...'}
++    <div
++      className="realtime-status-chip"
++      {...CHIP_ATTRS}
++      data-state="reconnecting"
++      title={diagnostic ?? undefined}
++      data-diagnostic={diagnostic ?? undefined}
++    >
++      <span>Reconnecting...</span>
++      {seconds > 0 && <span aria-hidden="true">{` ${String(seconds)}s`}</span>}
+     </div>
+   );
+ }
+ 
+-export function RealtimeStatus({ state: propState }: RealtimeStatusProps = {}) {
++export function RealtimeStatus({
++  state: propState,
++  reconnectScheduled: propReconnectScheduled,
++  diagnostic: propDiagnostic,
++}: RealtimeStatusProps = {}) {
++  const ctx = useContext(RealtimeContext);
+   const liveState = useRealtimeLiveState();
+-  const state = propState ?? liveState;
++  const rawState = propState ?? liveState;
++  const reconnectScheduled =
++    propReconnectScheduled ?? (propState === undefined ? (ctx?.reconnectScheduled ?? false) : false);
++  const diagnostic = propDiagnostic !== undefined ? propDiagnostic : (ctx?.diagnostic ?? null);
++  const state: RealtimeState =
++    rawState === 'closed' && reconnectScheduled ? 'reconnecting' : rawState;
+   const [announcement, setAnnouncement] = useState('');
+   const [fallbackDismissed, setFallbackDismissed] = useState<boolean>(() =>
+     isSseFallbackDismissed(),
+@@ -96,10 +115,24 @@ export function RealtimeStatus({ state: propState }: RealtimeStatusProps = {}) {
+       <div className="realtime-live-region" role="status" aria-live="polite">
+         {announcement}
+       </div>
+-      {state === 'reconnecting' && <ReconnectingChip />}
++      {state === 'reconnecting' && <ReconnectingChip diagnostic={diagnostic} />}
+       {state === 'sse-fallback' && !fallbackDismissed && (
+-        <div className="realtime-status-chip" {...CHIP_ATTRS} data-state={state}>
++        <div
++          className="realtime-status-chip"
++          {...CHIP_ATTRS}
++          data-state={state}
++          title={diagnostic ?? undefined}
++          data-diagnostic={diagnostic ?? undefined}
++        >
+           <span>Live updates via fallback channel</span>
++          {diagnostic && (
++            <span
++              className="realtime-status-diagnostic"
++              data-testid="realtime-status-diagnostic"
++            >
++              {` - ${diagnostic}`}
++            </span>
++          )}
+           <button
+             type="button"
+             className="realtime-status-dismiss"
+@@ -118,7 +151,7 @@ export function RealtimeStatus({ state: propState }: RealtimeStatusProps = {}) {
+           </button>
+         </div>
+       )}
+-      {state === 'closed' && (
++      {state === 'closed' && !reconnectScheduled && (
+         <div className="realtime-status-chip" {...CHIP_ATTRS} data-state={state}>
+           Offline - changes will sync when reconnected
+         </div>
+diff --git a/kanban/web/src/api/__tests__/RealtimeStatus.test.tsx b/kanban/web/src/api/__tests__/RealtimeStatus.test.tsx
+new file mode 100644
+index 00000000..c1de48e4
+--- /dev/null
++++ b/kanban/web/src/api/__tests__/RealtimeStatus.test.tsx
+@@ -0,0 +1,197 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import React from 'react';
++import { act, fireEvent, render, screen } from '@testing-library/react';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import { RealtimeClient, WS_FAILURES_BEFORE_SSE } from '../realtime.ts';
++import { RealtimeStatus } from '../RealtimeStatus.tsx';
++import { RealtimeProvider } from '../../realtime/context';
++
++class FakeWebSocket {
++  static readonly OPEN = 1;
++  static instances: FakeWebSocket[] = [];
++  readyState = 0;
++  closed = false;
++  onopen: (() => void) | null = null;
++  onclose: ((ev?: CloseEvent) => void) | null = null;
++  onmessage: ((e: MessageEvent) => void) | null = null;
++
++  constructor(readonly url: string) {
++    FakeWebSocket.instances.push(this);
++  }
++  send(): void {
++    // no-op
++  }
++  close(): void {
++    this.closed = true;
++    this.readyState = 3;
++  }
++  open(): void {
++    this.readyState = FakeWebSocket.OPEN;
++    this.onopen?.();
++  }
++  closeWithCode(code: number): void {
++    this.readyState = 3;
++    this.onclose?.(new CloseEvent('close', { code }));
++  }
++}
++
++class FakeEventSource {
++  static instances: FakeEventSource[] = [];
++  closed = false;
++  onerror: ((ev: Event) => void) | null = null;
++  constructor(readonly url: string) {
++    FakeEventSource.instances.push(this);
++  }
++  addEventListener(): void {
++    // no-op
++  }
++  close(): void {
++    this.closed = true;
++  }
++}
++
++describe('KAN-865 RealtimeStatus banner honesty and live lifecycle transitions', () => {
++  let queryClient: QueryClient;
++
++  beforeEach(() => {
++    vi.useFakeTimers();
++    window.sessionStorage.clear();
++    FakeWebSocket.instances = [];
++    FakeEventSource.instances = [];
++    vi.stubGlobal('WebSocket', FakeWebSocket);
++    vi.stubGlobal('EventSource', FakeEventSource);
++    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: true });
++    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
++    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++  });
++
++  afterEach(() => {
++    queryClient.clear();
++    window.sessionStorage.clear();
++    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: true });
++    vi.useRealTimers();
++    vi.unstubAllGlobals();
++    vi.restoreAllMocks();
++  });
++
++  it('shows Reconnecting... instead of Offline whenever reconnectScheduled is true, and hides seconds from screen-reader live region', () => {
++    const { rerender } = render(
++      <RealtimeStatus state="closed" reconnectScheduled={true} />,
++    );
++    const chip = document.querySelector('.realtime-status-chip');
++    expect(chip?.getAttribute('data-state')).toBe('reconnecting');
++    expect(chip?.textContent).toBe('Reconnecting...');
++
++    act(() => {
++      vi.advanceTimersByTime(2000);
++    });
++    expect(chip?.textContent).toBe('Reconnecting... 2s');
++    const hiddenTick = chip?.querySelector('[aria-hidden="true"]');
++    expect(hiddenTick?.textContent).toBe(' 2s');
++
++    // Only shows Offline when closed AND no reconnect scheduled
++    rerender(<RealtimeStatus state="closed" reconnectScheduled={false} />);
++    expect(document.querySelector('.realtime-status-chip')?.textContent).toBe(
++      'Offline - changes will sync when reconnected',
++    );
++  });
++
++  it('surfaces 4403 origin mismatch diagnostic in SSE fallback chip while preserving KAN-600 dismissibility', () => {
++    const client = new RealtimeClient({
++      random: () => 0.5,
++      session: { authenticated: true, mfa_pending: false },
++    });
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <RealtimeProvider
++          client={client}
++          autoConnect={true}
++          bindInvalidation={false}
++          session={{ authenticated: true, mfa_pending: false }}
++        >
++          <RealtimeStatus />
++        </RealtimeProvider>
++      </QueryClientProvider>,
++    );
++
++    // 4403 x3 -> reconnecting -> sse-fallback with diagnostic, NEVER latched Offline
++    for (let i = 0; i < WS_FAILURES_BEFORE_SSE; i += 1) {
++      act(() => {
++        FakeWebSocket.instances.at(-1)?.closeWithCode(4403);
++      });
++      if (i < WS_FAILURES_BEFORE_SSE - 1) {
++        expect(document.querySelector('.realtime-status-chip')?.getAttribute('data-state')).toBe(
++          'reconnecting',
++        );
++        act(() => {
++          vi.runOnlyPendingTimers();
++        });
++      }
++    }
++
++    const sseChip = document.querySelector('.realtime-status-chip');
++    expect(sseChip?.getAttribute('data-state')).toBe('sse-fallback');
++    expect(sseChip?.textContent).toContain('Live updates via fallback channel');
++    expect(screen.getByTestId('realtime-status-diagnostic').textContent).toContain('4403');
++
++    // KAN-600 dismissible chip still works cleanly
++    fireEvent.click(screen.getByTestId('dismiss-sse-fallback-btn'));
++    expect(document.querySelector('.realtime-status-chip')).toBeNull();
++    expect(window.sessionStorage.getItem('kb_dismiss_sse_fallback_notice')).toBe('1');
++  });
++
++  it('transitions open -> offline banner -> reconnecting -> open automatically on online toggle without page reload', () => {
++    const client = new RealtimeClient({
++      random: () => 0.5,
++      session: { authenticated: true, mfa_pending: false },
++    });
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <RealtimeProvider
++          client={client}
++          autoConnect={true}
++          bindInvalidation={false}
++          session={{ authenticated: true, mfa_pending: false }}
++        >
++          <RealtimeStatus />
++        </RealtimeProvider>
++      </QueryClientProvider>,
++    );
++
++    act(() => {
++      FakeWebSocket.instances.at(-1)?.open();
++    });
++    expect(document.querySelector('.realtime-status-chip')).toBeNull();
++
++    // Go offline -> Offline banner appears
++    act(() => {
++      Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false });
++      window.dispatchEvent(new Event('offline'));
++    });
++    expect(document.querySelector('.realtime-status-chip')?.textContent).toBe(
++      'Offline - changes will sync when reconnected',
++    );
++
++    // Go online -> Reconnecting... -> WS opens -> banner disappears without reload
++    act(() => {
++      Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: true });
++      window.dispatchEvent(new Event('online'));
++    });
++    expect(document.querySelector('.realtime-status-chip')?.getAttribute('data-state')).toBe(
++      'reconnecting',
++    );
++
++    act(() => {
++      vi.runOnlyPendingTimers();
++    });
++    act(() => {
++      FakeWebSocket.instances.at(-1)?.open();
++    });
++    expect(document.querySelector('.realtime-status-chip')).toBeNull();
++  });
++});
+diff --git a/kanban/web/src/api/__tests__/realtime.test.ts b/kanban/web/src/api/__tests__/realtime.test.ts
+new file mode 100644
+index 00000000..8ab30029
+--- /dev/null
++++ b/kanban/web/src/api/__tests__/realtime.test.ts
+@@ -0,0 +1,487 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import {
++  RealtimeClient,
++  WS_FAILURES_BEFORE_SSE,
++  WS_HEARTBEAT_TIMEOUT_MS,
++  WS_PROBE_INTERVAL_MS,
++} from '../realtime.ts';
++
++class MockWebSocket {
++  static readonly OPEN = 1;
++  static instances: MockWebSocket[] = [];
++  static throwOnConstruct: Error | null = null;
++
++  readyState = 0;
++  sent: string[] = [];
++  closed = false;
++  onopen: (() => void) | null = null;
++  onclose: ((ev?: CloseEvent) => void) | null = null;
++  onmessage: ((e: MessageEvent) => void) | null = null;
++
++  constructor(readonly url: string) {
++    if (MockWebSocket.throwOnConstruct) {
++      throw MockWebSocket.throwOnConstruct;
++    }
++    MockWebSocket.instances.push(this);
++  }
++
++  send(data: string): void {
++    this.sent.push(data);
++  }
++
++  close(): void {
++    this.closed = true;
++    this.readyState = 3;
++  }
++
++  open(): void {
++    this.readyState = MockWebSocket.OPEN;
++    this.onopen?.();
++  }
++
++  closeWithCode(code: number, reason = ''): void {
++    this.readyState = 3;
++    this.onclose?.(new CloseEvent('close', { code, reason }));
++  }
++
++  push(data: unknown): void {
++    this.onmessage?.({
++      data: typeof data === 'string' ? data : JSON.stringify(data),
++    } as MessageEvent);
++  }
++}
++
++class MockEventSource {
++  static instances: MockEventSource[] = [];
++  readyState = 1;
++  closed = false;
++  onerror: ((ev: Event) => void) | null = null;
++  listeners = new Map<string, (e: Event) => void>();
++
++  constructor(readonly url: string) {
++    MockEventSource.instances.push(this);
++  }
++
++  addEventListener(name: string, cb: (e: Event) => void): void {
++    this.listeners.set(name, cb);
++  }
++
++  close(): void {
++    this.closed = true;
++    this.readyState = 2;
++  }
++
++  triggerError(props: { status?: number; code?: number; readyState?: number } = {}): void {
++    if (props.readyState !== undefined) {
++      this.readyState = props.readyState;
++    }
++    const ev = Object.assign(new Event('error'), props);
++    this.onerror?.(ev);
++  }
++}
++
++function setOnline(online: boolean): void {
++  Object.defineProperty(window.navigator, 'onLine', {
++    configurable: true,
++    value: online,
++  });
++}
++
++function setVisibility(state: DocumentVisibilityState): void {
++  Object.defineProperty(document, 'visibilityState', {
++    configurable: true,
++    value: state,
++  });
++}
++
++describe('KAN-865 RealtimeClient transport resilience, watchdogs, and recovery', () => {
++  let client: RealtimeClient;
++  let warnSpy: ReturnType<typeof vi.spyOn>;
++
++  beforeEach(() => {
++    vi.useFakeTimers();
++    MockWebSocket.instances = [];
++    MockWebSocket.throwOnConstruct = null;
++    MockEventSource.instances = [];
++    vi.stubGlobal('WebSocket', MockWebSocket);
++    vi.stubGlobal('EventSource', MockEventSource);
++    setOnline(true);
++    setVisibility('visible');
++    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
++    client = new RealtimeClient({
++      random: () => 0.5,
++      session: { authenticated: true, mfa_pending: false, principal_id: 'prin-1' },
++    });
++  });
++
++  afterEach(() => {
++    client.close();
++    setOnline(true);
++    setVisibility('visible');
++    vi.useRealTimers();
++    vi.unstubAllGlobals();
++    vi.restoreAllMocks();
++  });
++
++  it('treats WS 4403 and 1008 as transport failures toward 3-failure SSE fallback with diagnostic warning, while 4401 latches permanent closed', () => {
++    const diagnostics: (string | null)[] = [];
++    const offDiag = client.onDiagnosticChange((d) => diagnostics.push(d));
++
++    client.connect();
++    expect(client.state).toBe('connecting');
++
++    // 1st failure: 4403 origin mismatch -> reconnecting, not closed
++    MockWebSocket.instances.at(-1)?.closeWithCode(4403, 'ORIGIN_MISMATCH');
++    expect(client.state).toBe('reconnecting');
++    expect(client.isReconnectScheduled()).toBe(true);
++    expect(client.lastDiagnostic).toContain('4403');
++    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('4403'));
++
++    // 2nd failure: 1008 policy violation -> reconnecting
++    vi.runOnlyPendingTimers();
++    MockWebSocket.instances.at(-1)?.closeWithCode(1008, 'POLICY_VIOLATION');
++    expect(client.state).toBe('reconnecting');
++    expect(client.lastDiagnostic).toContain('1008');
++    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('1008'));
++
++    // 3rd failure: 4403 -> transitions cleanly to sse-fallback
++    vi.runOnlyPendingTimers();
++    MockWebSocket.instances.at(-1)?.closeWithCode(4403, 'ORIGIN_MISMATCH');
++    expect(client.state).toBe('sse-fallback');
++    expect(MockEventSource.instances).toHaveLength(1);
++    expect(client.lastDiagnostic).toContain('4403');
++
++    // Probe receiving 4403 stays on SSE and updates diagnostic
++    vi.advanceTimersByTime(WS_PROBE_INTERVAL_MS);
++    MockWebSocket.instances.at(-1)?.closeWithCode(4403, 'ORIGIN_MISMATCH');
++    expect(client.state).toBe('sse-fallback');
++
++    // Probe receiving 1008 stays on SSE and updates diagnostic
++    vi.advanceTimersByTime(WS_PROBE_INTERVAL_MS);
++    MockWebSocket.instances.at(-1)?.closeWithCode(1008, 'POLICY');
++    expect(client.state).toBe('sse-fallback');
++
++    // Successful probe clears diagnostic and restores open WS
++    vi.advanceTimersByTime(WS_PROBE_INTERVAL_MS);
++    MockWebSocket.instances.at(-1)?.open();
++    expect(client.state).toBe('open');
++    expect(client.lastDiagnostic).toBeNull();
++    expect(diagnostics.at(-1)).toBeNull();
++
++    // Genuine 4401 closes permanently without SSE fallback or online recovery
++    MockWebSocket.instances.at(-1)?.closeWithCode(4401, 'UNAUTHENTICATED');
++    expect(client.state).toBe('closed');
++    expect(client.isAuthRevoked()).toBe(true);
++    const countAfter4401 = MockWebSocket.instances.length;
++    window.dispatchEvent(new Event('online'));
++    vi.runAllTimers();
++    expect(MockWebSocket.instances.length).toBe(countAfter4401);
++    expect(client.state).toBe('closed');
++
++    // Healthy setSession recovery clears authRevoked and reconnects; pre-open 1006 logs diagnostic
++    client.setSession({ authenticated: true, mfa_pending: false, principal_id: 'prin-1' });
++    expect(client.isAuthRevoked()).toBe(false);
++    expect(client.state).toBe('connecting');
++    MockWebSocket.instances.at(-1)?.closeWithCode(1006);
++    expect(client.state).toBe('reconnecting');
++    expect(client.lastDiagnostic).toContain('1006');
++    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('1006'));
++    offDiag();
++  });
++
++  it('triggers heartbeat watchdog reconnect after 60s silence and resets timer on every received frame', () => {
++    client.connect();
++    const sock = MockWebSocket.instances.at(-1);
++    sock?.open();
++    expect(client.state).toBe('open');
++
++    // Receiving ping at 25s and 50s resets the 60s watchdog each time
++    vi.advanceTimersByTime(25_000);
++    sock?.push({ type: 'ping' });
++    expect(client.state).toBe('open');
++
++    vi.advanceTimersByTime(50_000);
++    expect(client.state).toBe('open');
++    sock?.push({ type: 'subscribe_ack', req_id: 'c1', channels: [] });
++
++    // Advance 59s -> still open; cross 60s threshold -> watchdog triggers reconnect
++    vi.advanceTimersByTime(WS_HEARTBEAT_TIMEOUT_MS - 1000);
++    expect(client.state).toBe('open');
++
++    vi.advanceTimersByTime(1000);
++    expect(sock?.closed).toBe(true);
++    expect(client.state).toBe('reconnecting');
++    expect(client.lastDiagnostic).toContain('60s silence');
++    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('heartbeat timeout'));
++  });
++
++  it('handles SSE onerror with backoff recovery and closes permanently on SSE auth failure', async () => {
++    client.connect();
++    for (let i = 0; i < WS_FAILURES_BEFORE_SSE; i += 1) {
++      MockWebSocket.instances.at(-1)?.closeWithCode(1006);
++      if (i < WS_FAILURES_BEFORE_SSE - 1) {
++        vi.runOnlyPendingTimers();
++      }
++    }
++    expect(client.state).toBe('sse-fallback');
++    const source1 = MockEventSource.instances.at(-1);
++    expect(source1).toBeDefined();
++
++    // Transient SSE stream error transitions to reconnecting with backoff
++    source1?.triggerError();
++    expect(source1?.closed).toBe(true);
++    expect(client.state).toBe('reconnecting');
++    expect(client.isReconnectScheduled()).toBe(true);
++
++    // Backoff timer fires and retries WS -> fails -> returns to sse-fallback
++    const wsCountBeforeRetry = MockWebSocket.instances.length;
++    vi.runOnlyPendingTimers();
++    expect(MockWebSocket.instances.length).toBe(wsCountBeforeRetry + 1);
++    MockWebSocket.instances.at(-1)?.closeWithCode(1006);
++    expect(client.state).toBe('sse-fallback');
++
++    // SSE error with readyState === 2 (CLOSED) probes /api/v1/auth/session -> 401 closes permanently
++    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 401 }));
++    vi.stubGlobal('fetch', fetchMock);
++    const source2 = MockEventSource.instances.at(-1);
++    source2?.triggerError({ readyState: 2 });
++    await vi.runOnlyPendingTimersAsync();
++    expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/session', expect.any(Object));
++    expect(client.state).toBe('closed');
++    expect(client.isAuthRevoked()).toBe(true);
++  });
++
++  it('catches synchronous SecurityError on new WebSocket() and transitions cleanly to SSE fallback', () => {
++    const secErr = new Error('Refused to connect to ws:// due to CSP');
++    secErr.name = 'SecurityError';
++    MockWebSocket.throwOnConstruct = secErr;
++
++    client.connect();
++    // Failure 1 -> reconnecting (not hung in connecting!)
++    expect(client.state).toBe('reconnecting');
++    expect(client.lastDiagnostic).toContain('SecurityError');
++
++    // Failure 2 -> reconnecting
++    vi.runOnlyPendingTimers();
++    expect(client.state).toBe('reconnecting');
++
++    // Failure 3 -> sse-fallback
++    vi.runOnlyPendingTimers();
++    expect(client.state).toBe('sse-fallback');
++    expect(MockEventSource.instances).toHaveLength(1);
++
++    // Probe also catches SecurityError safely without throwing
++    vi.advanceTimersByTime(WS_PROBE_INTERVAL_MS);
++    expect(client.state).toBe('sse-fallback');
++  });
++
++  it('pauses cleanly when offline and recovers automatically on online and visibilitychange without reload', () => {
++    client.connect();
++    MockWebSocket.instances.at(-1)?.open();
++    expect(client.state).toBe('open');
++
++    // Network drops offline -> recoverable closed with zero timers
++    setOnline(false);
++    window.dispatchEvent(new Event('offline'));
++    expect(client.state).toBe('closed');
++    expect(client.isAuthRevoked()).toBe(false);
++    expect(client.isReconnectScheduled()).toBe(false);
++    expect(vi.getTimerCount()).toBe(0);
++
++    // Regain network -> online event triggers reconnecting -> open
++    const wsCountOffline = MockWebSocket.instances.length;
++    setOnline(true);
++    window.dispatchEvent(new Event('online'));
++    expect(client.state).toBe('reconnecting');
++    expect(client.isReconnectScheduled()).toBe(true);
++    vi.runOnlyPendingTimers();
++    expect(MockWebSocket.instances.length).toBe(wsCountOffline + 1);
++    MockWebSocket.instances.at(-1)?.open();
++    expect(client.state).toBe('open');
++
++    // Hidden -> offline pause -> visible recovery via visibilitychange
++    setOnline(false);
++    window.dispatchEvent(new Event('offline'));
++    expect(client.state).toBe('closed');
++
++    setOnline(true);
++    setVisibility('hidden');
++    document.dispatchEvent(new Event('visibilitychange'));
++    expect(client.state).toBe('closed');
++
++    setVisibility('visible');
++    document.dispatchEvent(new Event('visibilitychange'));
++    expect(client.state).toBe('reconnecting');
++    vi.runOnlyPendingTimers();
++    MockWebSocket.instances.at(-1)?.open();
++    expect(client.state).toBe('open');
++
++    // connect() while offline pauses cleanly in closed and recovers on online
++    client.close();
++    setOnline(false);
++    client.connect();
++    expect(client.state).toBe('closed');
++    setOnline(true);
++    window.dispatchEvent(new Event('online'));
++    expect(client.state).toBe('reconnecting');
++    client.recover();
++    vi.runOnlyPendingTimers();
++    MockWebSocket.instances.at(-1)?.open();
++    expect(client.state).toBe('open');
++
++    // recover() is a no-op while already open or when offline
++    client.recover();
++    expect(client.state).toBe('open');
++    setOnline(false);
++    window.dispatchEvent(new Event('offline'));
++    window.dispatchEvent(new Event('offline'));
++    expect(client.state).toBe('closed');
++    client.recover();
++    expect(client.state).toBe('closed');
++    setOnline(true);
++    window.dispatchEvent(new Event('online'));
++    vi.runOnlyPendingTimers();
++    MockWebSocket.instances.at(-1)?.open();
++    expect(client.state).toBe('open');
++  });
++
++  it('ignores stale socket/probe events and guards against SecurityError during probeWebSocket', async () => {
++    client.connect();
++    const sock1 = MockWebSocket.instances.at(-1);
++    client.reconnect();
++    const sock2 = MockWebSocket.instances.at(-1);
++    sock1?.open();
++    sock1?.push({ type: 'ping' });
++    sock1?.closeWithCode(1006);
++    expect(client.state).toBe('connecting');
++
++    sock2?.open();
++    expect(client.state).toBe('open');
++
++    for (let i = 0; i < WS_FAILURES_BEFORE_SSE; i += 1) {
++      MockWebSocket.instances.at(-1)?.closeWithCode(1006);
++      if (i < WS_FAILURES_BEFORE_SSE - 1) {
++        vi.runOnlyPendingTimers();
++      }
++    }
++    expect(client.state).toBe('sse-fallback');
++    MockWebSocket.throwOnConstruct = new Error('CSP probe block');
++    vi.advanceTimersByTime(WS_PROBE_INTERVAL_MS);
++    expect(client.state).toBe('sse-fallback');
++    MockWebSocket.throwOnConstruct = null;
++
++    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response('{}', { status: 500 })));
++    MockEventSource.instances.at(-1)?.triggerError({ readyState: 2 });
++    await vi.runOnlyPendingTimersAsync();
++    MockWebSocket.instances.at(-1)?.closeWithCode(1006);
++    expect(client.state).toBe('sse-fallback');
++
++    vi.advanceTimersByTime(WS_PROBE_INTERVAL_MS);
++    const probe1 = MockWebSocket.instances.at(-1);
++    client.reconnect();
++    MockWebSocket.instances.at(-1)?.open();
++    probe1?.open();
++    expect(client.state).toBe('open');
++
++    for (let i = 0; i < WS_FAILURES_BEFORE_SSE; i += 1) {
++      MockWebSocket.instances.at(-1)?.closeWithCode(1006);
++      if (i < WS_FAILURES_BEFORE_SSE - 1) {
++        vi.runOnlyPendingTimers();
++      }
++    }
++    vi.stubGlobal(
++      'fetch',
++      vi.fn().mockResolvedValueOnce(
++        new Response(JSON.stringify({ authenticated: true, mfa_pending: true }), { status: 200 }),
++      ),
++    );
++    MockEventSource.instances.at(-1)?.triggerError({ readyState: 2 });
++    await vi.runOnlyPendingTimersAsync();
++    expect(client.state).toBe('closed');
++    expect(client.isAuthRevoked()).toBe(true);
++  });
++
++  it('probes WebSocket opportunistically on online/visibilitychange from sse-fallback and handles probe 4401 & SSE unauthenticated JSON', async () => {
++    client.connect();
++    for (let i = 0; i < WS_FAILURES_BEFORE_SSE; i += 1) {
++      MockWebSocket.instances.at(-1)?.closeWithCode(1006);
++      if (i < WS_FAILURES_BEFORE_SSE - 1) {
++        vi.runOnlyPendingTimers();
++      }
++    }
++    expect(client.state).toBe('sse-fallback');
++
++    const countBeforeProbe = MockWebSocket.instances.length;
++    window.dispatchEvent(new Event('online'));
++    expect(MockWebSocket.instances.length).toBe(countBeforeProbe + 1);
++    MockWebSocket.instances.at(-1)?.closeWithCode(4401);
++    expect(client.state).toBe('closed');
++    expect(client.isAuthRevoked()).toBe(true);
++
++    client.setSession({ authenticated: true, mfa_pending: false, principal_id: 'prin-1' });
++    for (let i = 0; i < WS_FAILURES_BEFORE_SSE; i += 1) {
++      MockWebSocket.instances.at(-1)?.closeWithCode(1006);
++      if (i < WS_FAILURES_BEFORE_SSE - 1) {
++        vi.runOnlyPendingTimers();
++      }
++    }
++    expect(client.state).toBe('sse-fallback');
++
++    vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new Error('offline')));
++    MockEventSource.instances.at(-1)?.triggerError({ readyState: 2 });
++    await vi.runOnlyPendingTimersAsync();
++    MockWebSocket.instances.at(-1)?.closeWithCode(1006);
++    expect(client.state).toBe('sse-fallback');
++
++    vi.stubGlobal(
++      'fetch',
++      vi.fn().mockResolvedValueOnce(
++        new Response(JSON.stringify({ authenticated: false, mfa_pending: false }), { status: 200 }),
++      ),
++    );
++    MockEventSource.instances.at(-1)?.triggerError({ readyState: 2 });
++    await vi.runOnlyPendingTimersAsync();
++    expect(client.state).toBe('closed');
++    expect(client.isAuthRevoked()).toBe(true);
++  });
++
++  it('handles non-SecurityError WebSocket constructor errors, SSE 401 status events, and SSE onerror while offline', () => {
++    MockWebSocket.throwOnConstruct = new Error('Generic WS error');
++    client.connect();
++    expect(client.state).toBe('reconnecting');
++    expect(client.lastDiagnostic).toContain('construction failed');
++
++    setOnline(false);
++    vi.runOnlyPendingTimers();
++    expect(client.state).toBe('closed');
++
++    setOnline(true);
++    MockWebSocket.throwOnConstruct = null;
++    client.connect();
++    for (let i = 0; i < WS_FAILURES_BEFORE_SSE; i += 1) {
++      MockWebSocket.instances.at(-1)?.closeWithCode(1006);
++      if (i < WS_FAILURES_BEFORE_SSE - 1) {
++        vi.runOnlyPendingTimers();
++      }
++    }
++    expect(client.state).toBe('sse-fallback');
++    setOnline(false);
++    MockEventSource.instances.at(-1)?.triggerError();
++    expect(client.state).toBe('closed');
++    expect(client.isAuthRevoked()).toBe(false);
++
++    setOnline(true);
++    window.dispatchEvent(new Event('online'));
++    for (let i = 0; i < WS_FAILURES_BEFORE_SSE; i += 1) {
++      vi.runOnlyPendingTimers();
++      MockWebSocket.instances.at(-1)?.closeWithCode(1006);
++    }
++    expect(client.state).toBe('sse-fallback');
++    MockEventSource.instances.at(-1)?.triggerError({ status: 401 });
++    expect(client.state).toBe('closed');
++    expect(client.isAuthRevoked()).toBe(true);
++  });
++});
+diff --git a/kanban/web/src/api/realtime.ts b/kanban/web/src/api/realtime.ts
+index 8a4df1ab..5ff21a64 100644
+--- a/kanban/web/src/api/realtime.ts
++++ b/kanban/web/src/api/realtime.ts
+@@ -24,12 +24,14 @@ export interface RealtimeEvent {
+ 
+ export type RealtimeEventHandler = (evt: RealtimeEvent) => void;
+ export type StateChangeHandler = (state: RealtimeState) => void;
++export type DiagnosticChangeHandler = (diagnostic: string | null) => void;
+ 
+ export const MAX_EVENT_BYTES = 256 * 1024;
+ export const MAX_EVENT_ID_LENGTH = 128;
+ export const DEDUP_CAPACITY = 1000;
+ export const WS_FAILURES_BEFORE_SSE = 3;
+ export const WS_PROBE_INTERVAL_MS = 60000;
++export const WS_HEARTBEAT_TIMEOUT_MS = 60000;
+ const MAX_BACKOFF_MS = 15000;
+ const BASE_BACKOFF_MS = 500;
+ 
+@@ -111,6 +113,7 @@ export class RealtimeClient {
+   state: RealtimeState = 'closed';
+   droppedEvents = 0;
+   lastEventId: string | undefined;
++  lastDiagnostic: string | null = null;
+ 
+   private ws: WebSocket | null = null;
+   private probe: WebSocket | null = null;
+@@ -119,15 +122,49 @@ export class RealtimeClient {
+   private attempt = 0;
+   private failures = 0;
+   private reqCounter = 0;
++  private authRevoked = false;
++  private permanentlyClosed = false;
++  private lifecycleBound = false;
+   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+   private probeTimer: ReturnType<typeof setInterval> | null = null;
++  private heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
+   private readonly subscriptions = new Map<string, Set<RealtimeEventHandler>>();
+   private readonly stateListeners = new Set<StateChangeHandler>();
++  private readonly diagnosticListeners = new Set<DiagnosticChangeHandler>();
+   private readonly eventListeners = new Set<RealtimeEventHandler>();
+   private readonly seen = new Set<string>();
+   private readonly random: () => number;
+   readonly wsPath: string;
+ 
++  private triggerLifecycleRecovery(): void {
++    if (!this.isNavigatorOnline() || !this.isSessionAllowed() || this.authRevoked || this.permanentlyClosed) {
++      return;
++    }
++    if (this.state === 'sse-fallback') {
++      this.probeWebSocket();
++      return;
++    }
++    if (this.state === 'closed' || this.state === 'reconnecting') {
++      this.recover();
++    }
++  }
++
++  private readonly handleOnline = (): void => {
++    this.triggerLifecycleRecovery();
++  };
++
++  private readonly handleOffline = (): void => {
++    if (this.state !== 'closed' && !this.authRevoked && !this.permanentlyClosed) {
++      this.enterOfflinePause();
++    }
++  };
++
++  private readonly handleVisibilityChange = (): void => {
++    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
++      this.triggerLifecycleRecovery();
++    }
++  };
++
+   constructor(options: RealtimeClientOptions = {}) {
+     this.random = options.random ?? Math.random;
+     this.wsPath = options.wsPath ?? '/ws';
+@@ -147,22 +184,34 @@ export class RealtimeClient {
+     const nextAllowed = this.isSessionAllowed();
+     const nextWs = session?.workspace_id;
+ 
+-    if (!nextAllowed && prevAllowed) {
+-      this.close();
++    if (!nextAllowed) {
++      this.authRevoked = true;
++      this.permanentlyClosed = true;
++      if (prevAllowed || this.state !== 'closed') {
++        this.close();
++      }
+       return;
+     }
+ 
+-    if (!prevAllowed && nextAllowed) {
++    this.authRevoked = false;
++    this.permanentlyClosed = false;
++
++    if (!prevAllowed) {
+       if (shouldAutoConnect && this.state === 'closed') {
+         this.connect();
+       }
+       return;
+     }
+ 
+-    if (prevWs !== undefined && nextWs !== undefined && prevWs !== nextWs && nextAllowed) {
++    if (prevWs !== undefined && nextWs !== undefined && prevWs !== nextWs) {
+       if (shouldAutoConnect || this.state !== 'closed') {
+         this.reconnect();
+       }
++      return;
++    }
++
++    if (shouldAutoConnect && this.state === 'closed') {
++      this.connect();
+     }
+   }
+ 
+@@ -171,6 +220,21 @@ export class RealtimeClient {
+     this.connect();
+   }
+ 
++  /** Recovers from a transient offline/closed or backed-off state with jittered backoff. */
++  recover(): void {
++    if (!this.isSessionAllowed() || this.authRevoked || !this.isNavigatorOnline()) {
++      return;
++    }
++    if (this.state === 'open' || this.state === 'connecting') {
++      return;
++    }
++    this.permanentlyClosed = false;
++    this.bindLifecycleListeners();
++    this.failures = 0;
++    this.attempt = 0;
++    this.scheduleReconnect();
++  }
++
+   getSession(): RealtimeSessionState | null {
+     return this.session;
+   }
+@@ -183,6 +247,14 @@ export class RealtimeClient {
+     );
+   }
+ 
++  isAuthRevoked(): boolean {
++    return this.authRevoked;
++  }
++
++  isReconnectScheduled(): boolean {
++    return this.reconnectTimer !== null || this.state === 'reconnecting';
++  }
++
+   onStateChange(cb: StateChangeHandler): () => void {
+     this.stateListeners.add(cb);
+     return () => {
+@@ -190,6 +262,13 @@ export class RealtimeClient {
+     };
+   }
+ 
++  onDiagnosticChange(cb: DiagnosticChangeHandler): () => void {
++    this.diagnosticListeners.add(cb);
++    return () => {
++      this.diagnosticListeners.delete(cb);
++    };
++  }
++
+   /** Receives every accepted event regardless of channel (used by cache invalidation). */
+   onEvent(cb: RealtimeEventHandler): () => void {
+     this.eventListeners.add(cb);
+@@ -202,13 +281,21 @@ export class RealtimeClient {
+     if (!this.isSessionAllowed()) {
+       return;
+     }
++    this.authRevoked = false;
++    this.permanentlyClosed = false;
++    this.bindLifecycleListeners();
+     this.clearTimers();
++    if (!this.isNavigatorOnline()) {
++      this.setState('closed');
++      return;
++    }
+     this.setState('connecting');
+     this.openWebSocket();
+   }
+ 
+   close(): void {
+-    this.setState('closed');
++    this.permanentlyClosed = true;
++    this.unbindLifecycleListeners();
+     this.clearTimers();
+     this.closeProbe();
+     this.closeSse();
+@@ -217,6 +304,7 @@ export class RealtimeClient {
+       this.ws = null;
+       socket.close();
+     }
++    this.setState('closed');
+   }
+ 
+   subscribe(channel: string, handler: RealtimeEventHandler): () => void {
+@@ -256,6 +344,60 @@ export class RealtimeClient {
+     }
+   }
+ 
++  private setDiagnostic(next: string | null): void {
++    if (this.lastDiagnostic === next) {
++      return;
++    }
++    this.lastDiagnostic = next;
++    for (const listener of this.diagnosticListeners) {
++      listener(next);
++    }
++  }
++
++  private isNavigatorOnline(): boolean {
++    return typeof navigator === 'undefined' || navigator.onLine;
++  }
++
++  private bindLifecycleListeners(): void {
++    if (this.lifecycleBound) {
++      return;
++    }
++    if (typeof window !== 'undefined') {
++      window.addEventListener('online', this.handleOnline);
++      window.addEventListener('offline', this.handleOffline);
++    }
++    if (typeof document !== 'undefined') {
++      document.addEventListener('visibilitychange', this.handleVisibilityChange);
++    }
++    this.lifecycleBound = true;
++  }
++
++  private unbindLifecycleListeners(): void {
++    if (!this.lifecycleBound) {
++      return;
++    }
++    if (typeof window !== 'undefined') {
++      window.removeEventListener('online', this.handleOnline);
++      window.removeEventListener('offline', this.handleOffline);
++    }
++    if (typeof document !== 'undefined') {
++      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
++    }
++    this.lifecycleBound = false;
++  }
++
++  private enterOfflinePause(): void {
++    this.clearTimers();
++    this.closeProbe();
++    this.closeSse();
++    if (this.ws) {
++      const socket = this.ws;
++      this.ws = null;
++      socket.close();
++    }
++    this.setState('closed');
++  }
++
+   private nextReqId(): string {
+     this.reqCounter += 1;
+     return `c${String(this.reqCounter)}`;
+@@ -282,8 +424,24 @@ export class RealtimeClient {
+     this.sendFrame(frame);
+   }
+ 
++  private formatWsPolicyDiagnostic(code: 4403 | 1008, suffix: string): string {
++    return code === 4403
++      ? `WebSocket origin mismatch (4403): check KB_PUBLIC_URL / KB_EXTRA_PUBLIC_ORIGINS; ${suffix}`
++      : `WebSocket policy rejection (1008): check reverse-proxy Origin forwarding; ${suffix}`;
++  }
++
+   private attachSocket(socket: WebSocket): void {
++    let opened = false;
++    const prevOnOpen = socket.onopen;
++    socket.onopen = (ev: Event) => {
++      opened = true;
++      prevOnOpen?.call(socket, ev);
++    };
+     socket.onmessage = (event: MessageEvent) => {
++      if (this.ws !== socket) {
++        return;
++      }
++      this.resetHeartbeatWatchdog();
+       if (typeof event.data === 'string') {
+         this.handleFrame(event.data);
+       } else {
+@@ -295,11 +453,26 @@ export class RealtimeClient {
+         return;
+       }
+       this.ws = null;
++      this.clearHeartbeatWatchdog();
+       if (this.state !== 'closed') {
+-        if (event?.code === 4401 || event?.code === 4403 || event?.code === 1008 || !this.isSessionAllowed()) {
++        if (event?.code === 4401 || !this.isSessionAllowed()) {
++          this.authRevoked = true;
+           this.close();
+           return;
+         }
++        if (event?.code === 4403 || event?.code === 1008) {
++          const reason = this.formatWsPolicyDiagnostic(event.code, 'falling back to SSE.');
++          console.warn(`[RealtimeClient] ${reason}`);
++          this.onWsFailure(reason);
++          return;
++        }
++        if (!opened && event?.code === 1006) {
++          const reason =
++            'WebSocket handshake rejected (1006): check Origin allowlist / reverse-proxy upgrade; falling back to SSE.';
++          console.warn(`[RealtimeClient] ${reason}`);
++          this.onWsFailure(reason);
++          return;
++        }
+         this.onWsFailure();
+       }
+     };
+@@ -310,37 +483,85 @@ export class RealtimeClient {
+     if (typeof window === 'undefined' || typeof WebSocket === 'undefined') {
+       return;
+     }
+-    const socket = new WebSocket(wsUrl(this.wsPath));
++    let socket: WebSocket;
++    try {
++      socket = new WebSocket(wsUrl(this.wsPath));
++    } catch (err) {
++      const reason =
++        err instanceof Error && err.name === 'SecurityError'
++          ? 'WebSocket blocked by CSP SecurityError; falling back to SSE.'
++          : 'WebSocket construction failed; falling back to SSE.';
++      console.warn(`[RealtimeClient] ${reason}`, err);
++      this.onWsFailure(reason);
++      return;
++    }
+     this.ws = socket;
+     this.attachSocket(socket);
+-    socket.onopen = () => {
++    const trackOpen = socket.onopen;
++    socket.onopen = (ev: Event) => {
++      if (this.ws !== socket) {
++        return;
++      }
++      trackOpen?.call(socket, ev);
+       this.attempt = 0;
+       this.failures = 0;
++      this.setDiagnostic(null);
+       this.closeSse();
+       this.setState('open');
++      this.resetHeartbeatWatchdog();
+       this.sendSubscribe([...this.subscriptions.keys()]);
+     };
+   }
+ 
+-  private onWsFailure(): void {
+-    if (!this.isSessionAllowed()) {
++  private onWsFailure(diagnostic?: string): void {
++    if (diagnostic !== undefined) {
++      this.setDiagnostic(diagnostic);
++    }
++    if (!this.isSessionAllowed() || this.authRevoked) {
+       this.close();
+       return;
+     }
++    if (!this.isNavigatorOnline()) {
++      this.enterOfflinePause();
++      return;
++    }
+     this.failures += 1;
+     if (this.failures >= WS_FAILURES_BEFORE_SSE) {
+       this.startSseFallback();
+       return;
+     }
+-    this.setState('reconnecting');
++    this.scheduleReconnect();
++  }
++
++  private scheduleReconnect(): void {
++    if (this.reconnectTimer !== null) {
++      clearTimeout(this.reconnectTimer);
++      this.reconnectTimer = null;
++    }
+     const delay = backoffDelay(this.attempt, this.random);
+     this.attempt += 1;
+     this.reconnectTimer = setTimeout(() => {
+       this.reconnectTimer = null;
+-      if (this.state !== 'closed' && this.isSessionAllowed()) {
++      if (
++        this.state !== 'closed' &&
++        this.isSessionAllowed() &&
++        !this.authRevoked &&
++        !this.permanentlyClosed
++      ) {
++        if (!this.isNavigatorOnline()) {
++          this.enterOfflinePause();
++          return;
++        }
+         this.openWebSocket();
+       }
+     }, delay);
++    if (this.state === 'reconnecting') {
++      for (const listener of this.stateListeners) {
++        listener('reconnecting');
++      }
++    } else {
++      this.setState('reconnecting');
++    }
+   }
+ 
+   private startSseFallback(): void {
+@@ -361,33 +582,102 @@ export class RealtimeClient {
+     for (const name of SSE_EVENT_NAMES) {
+       source.addEventListener(name, listener);
+     }
++    source.onerror = (event: Event) => {
++      if (this.sse !== source || this.state === 'closed') {
++        return;
++      }
++      const errEvt = event as { status?: number; code?: number };
++      const errStatus = errEvt.status ?? errEvt.code;
++      if (
++        !this.isSessionAllowed() ||
++        errStatus === 401 ||
++        errStatus === 403 ||
++        errStatus === 4401
++      ) {
++        this.authRevoked = true;
++        this.close();
++        return;
++      }
++      const closedStream = source.readyState === 2;
++      this.closeSse();
++      if (!this.isNavigatorOnline()) {
++        this.enterOfflinePause();
++        return;
++      }
++      this.scheduleReconnect();
++      if (closedStream && typeof fetch === 'function') {
++        void this.verifySseAuthOnClosedStream();
++      }
++    };
+     this.probeTimer ??= setInterval(() => {
+       this.probeWebSocket();
+     }, WS_PROBE_INTERVAL_MS);
+   }
+ 
++  private async verifySseAuthOnClosedStream(): Promise<void> {
++    try {
++      const res = await fetch('/api/v1/auth/session', {
++        method: 'GET',
++        headers: { Accept: 'application/json' },
++        credentials: 'same-origin',
++      });
++      if (res.status === 401 || res.status === 403) {
++        this.authRevoked = true;
++        this.close();
++        return;
++      }
++      if (res.ok) {
++        const data = (await res.json()) as RealtimeSessionState;
++        if (data.authenticated !== true || data.mfa_pending === true) {
++          this.authRevoked = true;
++          this.close();
++        }
++      }
++    } catch {
++      // Transient network errors keep scheduled backoff recovery active
++    }
++  }
++
+   private probeWebSocket(): void {
+-    if (!this.isSessionAllowed()) {
++    if (!this.isSessionAllowed() || this.authRevoked || !this.isNavigatorOnline()) {
+       return;
+     }
+     if (this.state !== 'sse-fallback' || this.probe) {
+       return;
+     }
+-    const socket = new WebSocket(wsUrl(this.wsPath));
++    let socket: WebSocket;
++    try {
++      socket = new WebSocket(wsUrl(this.wsPath));
++    } catch {
++      return;
++    }
+     this.probe = socket;
+     socket.onopen = () => {
++      if (this.probe !== socket) {
++        return;
++      }
+       this.probe = null;
+       this.closeSse();
+       this.attempt = 0;
+       this.failures = 0;
++      this.setDiagnostic(null);
+       this.ws = socket;
+       this.attachSocket(socket);
+       this.setState('open');
++      this.resetHeartbeatWatchdog();
+       this.sendSubscribe([...this.subscriptions.keys()]);
+     };
+-    socket.onclose = () => {
++    socket.onclose = (event?: CloseEvent) => {
+       if (this.probe === socket) {
+         this.probe = null;
++        if (event?.code === 4401) {
++          this.authRevoked = true;
++          this.close();
++        } else if (event?.code === 4403 || event?.code === 1008) {
++          const reason = this.formatWsPolicyDiagnostic(event.code, 'staying on SSE fallback.');
++          this.setDiagnostic(reason);
++          console.warn(`[RealtimeClient] ${reason}`);
++        }
+       }
+     };
+   }
+@@ -411,6 +701,33 @@ export class RealtimeClient {
+     }
+   }
+ 
++  private clearHeartbeatWatchdog(): void {
++    if (this.heartbeatTimer !== null) {
++      clearTimeout(this.heartbeatTimer);
++      this.heartbeatTimer = null;
++    }
++  }
++
++  private resetHeartbeatWatchdog(): void {
++    this.clearHeartbeatWatchdog();
++    if (this.state !== 'open' || !this.ws) {
++      return;
++    }
++    this.heartbeatTimer = setTimeout(() => {
++      this.heartbeatTimer = null;
++      if (this.state !== 'open' || !this.ws) {
++        return;
++      }
++      const staleSocket = this.ws;
++      this.ws = null;
++      staleSocket.close();
++      console.warn(
++        '[RealtimeClient] WebSocket heartbeat timeout after 60s of silence; triggering reconnect.',
++      );
++      this.onWsFailure('WebSocket heartbeat timeout (60s silence)');
++    }, WS_HEARTBEAT_TIMEOUT_MS);
++  }
++
+   private clearTimers(): void {
+     if (this.reconnectTimer !== null) {
+       clearTimeout(this.reconnectTimer);
+@@ -420,6 +737,7 @@ export class RealtimeClient {
+       clearInterval(this.probeTimer);
+       this.probeTimer = null;
+     }
++    this.clearHeartbeatWatchdog();
+   }
+ 
+   private remember(id: string): boolean {
+@@ -556,6 +874,9 @@ export class RealtimeClient {
+     this.attempt = 0;
+     this.failures = 0;
+     this.lastEventId = undefined;
++    this.authRevoked = false;
++    this.permanentlyClosed = false;
++    this.setDiagnostic(null);
+   }
+ }
+ 
+diff --git a/kanban/web/src/realtime/__tests__/context.test.tsx b/kanban/web/src/realtime/__tests__/context.test.tsx
+new file mode 100644
+index 00000000..931d5195
+--- /dev/null
++++ b/kanban/web/src/realtime/__tests__/context.test.tsx
+@@ -0,0 +1,734 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import React from 'react';
++import { act, render, screen, waitFor } from '@testing-library/react';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import { MemoryRouter, Route, RouterProvider, Routes, useNavigate } from 'react-router';
++import { RealtimeClient } from '../../api/realtime';
++import { createAppRouter } from '../../app/routes';
++import { ShellPanelsProvider } from '../../app/shellPanels';
++import { ThemeProvider } from '../../theme/ThemeProvider';
++import { resetSessionGuardCache } from '../../features/auth/useSessionGuard';
++import { RealtimeProvider, isAuthStorageKey, useRealtimeClient } from '../context';
++import { getRealtimeClient, setRealtimeClient } from '../../api/realtime';
++
++class FakeWebSocket {
++  static readonly OPEN = 1;
++  static instances: FakeWebSocket[] = [];
++  readyState = 0;
++  sent: string[] = [];
++  closed = false;
++  onopen: (() => void) | null = null;
++  onclose: ((ev?: CloseEvent) => void) | null = null;
++  onmessage: ((e: MessageEvent) => void) | null = null;
++
++  constructor(readonly url: string) {
++    FakeWebSocket.instances.push(this);
++  }
++
++  send(data: string): void {
++    this.sent.push(data);
++  }
++
++  close(): void {
++    this.closed = true;
++    this.readyState = 3;
++  }
++
++  open(): void {
++    this.readyState = FakeWebSocket.OPEN;
++    this.onopen?.();
++  }
++
++  closeWithCode(code: number): void {
++    this.readyState = 3;
++    this.onclose?.(new CloseEvent('close', { code }));
++  }
++}
++
++class FakeEventSource {
++  static instances: FakeEventSource[] = [];
++  closed = false;
++  onerror: ((ev: Event) => void) | null = null;
++  constructor(readonly url: string) {
++    FakeEventSource.instances.push(this);
++  }
++  addEventListener(): void {
++    // no-op
++  }
++  close(): void {
++    this.closed = true;
++  }
++}
++
++function makeSessionResponse(
++  body: unknown,
++  status = 200,
++): Response {
++  return new Response(JSON.stringify(body), {
++    status,
++    headers: { 'Content-Type': 'application/json' },
++  });
++}
++
++function makeRouterFetchMock(overrides?: {
++  onSession?: () => Promise<Response>;
++}) {
++  return vi.fn((input: RequestInfo | URL) => {
++    const url =
++      typeof input === 'string'
++        ? input
++        : input instanceof URL
++          ? input.href
++          : input.url;
++
++    if (url.includes('/api/v1/auth/session')) {
++      if (overrides?.onSession) {
++        return overrides.onSession();
++      }
++      return Promise.resolve(
++        makeSessionResponse({
++          authenticated: true,
++          mfa_pending: false,
++          principal_id: 'prin-1',
++          workspace_id: 'ws-1',
++          aal_level: 2,
++          csrf_token: 'csrf-1',
++        }),
++      );
++    }
++    if (url.includes('/api/v1/setup/status')) {
++      return Promise.resolve(makeSessionResponse({ initialized: true }));
++    }
++    if (url.includes('/api/v1/workspaces')) {
++      return Promise.resolve(
++        makeSessionResponse([{ id: 'ws-1', name: 'Primary', slug: 'primary', is_current: true }]),
++      );
++    }
++    if (url.includes('/api/v1/projects/KAN/issues')) {
++      return Promise.resolve(makeSessionResponse({ items: [], total: 0 }));
++    }
++    if (url.includes('/api/v1/projects/KAN/states')) {
++      return Promise.resolve(makeSessionResponse([]));
++    }
++    if (url.includes('/api/v1/projects/KAN')) {
++      return Promise.resolve(
++        makeSessionResponse({
++          id: 'proj-1',
++          identifier: 'KAN',
++          name: 'Kanban',
++          workspace_id: 'ws-1',
++          capabilities: ['VIEW', 'EDIT', 'ADMIN'],
++          is_project_admin: true,
++        }),
++      );
++    }
++    if (url.includes('/api/v1/projects')) {
++      return Promise.resolve(makeSessionResponse({ items: [] }));
++    }
++    if (url.includes('/api/v1/auth/me')) {
++      return Promise.resolve(
++        makeSessionResponse({
++          id: 'prin-1',
++          handle: 'architect',
++          display_name: 'Architect',
++          is_server_admin: true,
++          is_workspace_admin: true,
++          workspace_role: 'WORKSPACE_ADMIN',
++        }),
++      );
++    }
++    if (url.includes('/api/v1/notifications')) {
++      return Promise.resolve(makeSessionResponse({ items: [], unread_count: 0 }));
++    }
++    if (url.includes('/api/v1/public/shares/')) {
++      return Promise.resolve(
++        makeSessionResponse({
++          share_id: 'shr-1',
++          project: {
++            id: 'proj-1',
++            identifier: 'KAN',
++            name: 'Kanban',
++            workflow_states: [
++              { id: 'st-1', name: 'Todo', state_group: 'unstarted', sort_order: 1, is_default: true },
++            ],
++            priorities: [],
++            labels: [],
++          },
++          share_name: 'Public',
++          default_view: 'list',
++          shared_views: ['list'],
++          metadata_policy: {
++            show_descriptions: true,
++            show_fields: false,
++            show_assignees: false,
++            show_comments: false,
++            show_reactions: false,
++            show_history: false,
++            show_attachments: false,
++          },
++        }),
++      );
++    }
++    return Promise.resolve(makeSessionResponse({}));
++  });
++}
++
++describe('KAN-865 RealtimeProvider filtered storage, recovery, and refcounted singleton', () => {
++  let queryClient: QueryClient;
++  let originalSingleton: RealtimeClient;
++
++  beforeEach(() => {
++    originalSingleton = getRealtimeClient();
++    FakeWebSocket.instances = [];
++    FakeEventSource.instances = [];
++    vi.stubGlobal('WebSocket', FakeWebSocket);
++    vi.stubGlobal('EventSource', FakeEventSource);
++    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: true });
++    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
++    setRealtimeClient(new RealtimeClient({ random: () => 0.5 }));
++    queryClient = new QueryClient({
++      defaultOptions: { queries: { retry: false } },
++    });
++    resetSessionGuardCache();
++  });
++
++  afterEach(() => {
++    getRealtimeClient().close();
++    setRealtimeClient(originalSingleton);
++    resetSessionGuardCache();
++    queryClient.clear();
++    vi.useRealTimers();
++    vi.unstubAllGlobals();
++    vi.restoreAllMocks();
++  });
++
++  it('ignores unrelated storage events (theme, sidebar, drafts) and verifies session/principal change for auth keys', async () => {
++    expect(isAuthStorageKey('kb_theme')).toBe(false);
++    expect(isAuthStorageKey('kb_sidebar_collapsed')).toBe(false);
++    expect(isAuthStorageKey('kb.drafts.v1')).toBe(false);
++    expect(isAuthStorageKey('kb_passkey_preferred')).toBe(false);
++    expect(isAuthStorageKey('kb_auth_session')).toBe(true);
++    expect(isAuthStorageKey('kb_logout')).toBe(true);
++    expect(isAuthStorageKey(null)).toBe(true);
++
++    let currentSession: Record<string, unknown> = {
++      authenticated: true,
++      mfa_pending: false,
++      principal_id: 'prin-1',
++      workspace_id: 'ws-1',
++    };
++    const fetchMock = makeRouterFetchMock({
++      onSession: () => Promise.resolve(makeSessionResponse(currentSession)),
++    });
++    vi.stubGlobal('fetch', fetchMock);
++
++    const client = new RealtimeClient({ random: () => 0.5 });
++    const closeSpy = vi.spyOn(client, 'close');
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <RealtimeProvider client={client} autoConnect={true}>
++          <div>App</div>
++        </RealtimeProvider>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(FakeWebSocket.instances).toHaveLength(1);
++    });
++    act(() => {
++      FakeWebSocket.instances[0]?.open();
++    });
++    expect(client.state).toBe('open');
++    closeSpy.mockClear();
++    const fetchCountAfterOpen = fetchMock.mock.calls.length;
++
++    // 1. Unrelated storage events must be ignored completely (zero fetch, zero close)
++    act(() => {
++      window.dispatchEvent(new StorageEvent('storage', { key: 'kb_theme', newValue: 'dark' }));
++      window.dispatchEvent(new StorageEvent('storage', { key: 'kb_sidebar_collapsed', newValue: '1' }));
++      window.dispatchEvent(new StorageEvent('storage', { key: 'kb.drafts.v1', newValue: '{}' }));
++    });
++    expect(fetchMock.mock.calls.length).toBe(fetchCountAfterOpen);
++    expect(closeSpy).not.toHaveBeenCalled();
++    expect(client.state).toBe('open');
++
++    // 2. Auth storage event or localStorage.clear() where server session is STILL the same user -> stays open!
++    act(() => {
++      window.dispatchEvent(new StorageEvent('storage', { key: null }));
++    });
++    await waitFor(() => {
++      expect(fetchMock.mock.calls.length).toBe(fetchCountAfterOpen + 1);
++    });
++    expect(closeSpy).not.toHaveBeenCalled();
++    expect(client.state).toBe('open');
++
++    // 3. Auth storage event where server session truly logged out -> closes client!
++    currentSession = { authenticated: false, mfa_pending: false };
++    act(() => {
++      window.dispatchEvent(new StorageEvent('storage', { key: 'kb_auth_logout', newValue: '1' }));
++    });
++    await waitFor(() => {
++      expect(client.state).toBe('closed');
++    });
++    expect(closeSpy).toHaveBeenCalled();
++  });
++
++  it('preserves active session on transient 503/network error and recovers on online, visibilitychange, and healthy session recovery', async () => {
++    let mode: 'healthy' | '503' | 'network-error' = 'healthy';
++    const fetchMock = makeRouterFetchMock({
++      onSession: () => {
++        if (mode === 'network-error') {
++          return Promise.reject(new Error('ETIMEDOUT'));
++        }
++        if (mode === '503') {
++          return Promise.resolve(makeSessionResponse({ detail: 'unavailable' }, 503));
++        }
++        return Promise.resolve(
++          makeSessionResponse({
++            authenticated: true,
++            mfa_pending: false,
++            principal_id: 'prin-1',
++            workspace_id: 'ws-1',
++          }),
++        );
++      },
++    });
++    vi.stubGlobal('fetch', fetchMock);
++
++    const client = new RealtimeClient({ random: () => 0.5 });
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <RealtimeProvider client={client} autoConnect={true}>
++          <div>Resilient</div>
++        </RealtimeProvider>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(FakeWebSocket.instances).toHaveLength(1);
++    });
++    act(() => {
++      FakeWebSocket.instances[0]?.open();
++    });
++    expect(client.state).toBe('open');
++
++    // Transient 503 and network error during session refetch MUST NOT tear down valid session
++    mode = '503';
++    await act(async () => {
++      await queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
++    });
++    expect(client.isSessionAllowed()).toBe(true);
++    expect(client.state).toBe('open');
++
++    mode = 'network-error';
++    await act(async () => {
++      await queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
++    });
++    expect(client.isSessionAllowed()).toBe(true);
++    expect(client.state).toBe('open');
++
++    // Simulate offline -> online recovery without page reload
++    mode = 'healthy';
++    act(() => {
++      Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false });
++      window.dispatchEvent(new Event('offline'));
++    });
++    expect(client.state).toBe('closed');
++
++    vi.useFakeTimers();
++    act(() => {
++      Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: true });
++      window.dispatchEvent(new Event('online'));
++    });
++    expect(client.state).toBe('reconnecting');
++    act(() => {
++      vi.runOnlyPendingTimers();
++    });
++    expect(FakeWebSocket.instances.length).toBeGreaterThanOrEqual(2);
++    act(() => {
++      FakeWebSocket.instances.at(-1)?.open();
++    });
++    expect(client.state).toBe('open');
++  });
++
++  it('reference-counts RealtimeProvider across ProjectRouteContainer and RootShellLayout swaps without closing singleton mid-navigation', async () => {
++    vi.stubGlobal('fetch', makeRouterFetchMock());
++
++    const router = createAppRouter(['/projects/KAN/issues'], false);
++    const activeClient = getRealtimeClient();
++    const closeSpy = vi.spyOn(activeClient, 'close');
++    const setSessionSpy = vi.spyOn(activeClient, 'setSession');
++
++    const { unmount } = render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <ShellPanelsProvider>
++            <RouterProvider router={router} />
++          </ShellPanelsProvider>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(FakeWebSocket.instances.length).toBeGreaterThanOrEqual(1);
++    });
++    const sock = FakeWebSocket.instances.at(-1);
++    act(() => {
++      sock?.open();
++    });
++    expect(activeClient.state).toBe('open');
++    closeSpy.mockClear();
++    setSessionSpy.mockClear();
++
++    // Navigate from ProjectRouteContainer -> RootShellLayout (/admin/diagnostics and /settings/profile)
++    await act(async () => {
++      await router.navigate('/admin/diagnostics');
++    });
++    expect(closeSpy).not.toHaveBeenCalled();
++    expect(setSessionSpy).not.toHaveBeenCalledWith(null, expect.anything());
++    expect(activeClient.state).toBe('open');
++    expect(sock?.closed).toBe(false);
++
++    await act(async () => {
++      await router.navigate('/settings/profile');
++    });
++    expect(closeSpy).not.toHaveBeenCalled();
++    expect(activeClient.state).toBe('open');
++
++    // Navigate back to project -> still open with zero mid-navigation closes
++    await act(async () => {
++      await router.navigate('/projects/KAN/issues');
++    });
++    expect(closeSpy).not.toHaveBeenCalled();
++    expect(activeClient.state).toBe('open');
++
++    // Now navigate to public /share/:token -> unmounts all providers -> closes immediately!
++    await act(async () => {
++      await router.navigate('/share/tok-public');
++    });
++    expect(closeSpy).toHaveBeenCalled();
++    expect(activeClient.state).toBe('closed');
++    expect(activeClient.isSessionAllowed()).toBe(false);
++
++    unmount();
++  });
++
++  it('also preserves refcounted singleton across direct sibling RealtimeProvider swaps without outer layout', async () => {
++    vi.stubGlobal('fetch', makeRouterFetchMock());
++    const sharedClient = new RealtimeClient({ random: () => 0.5 });
++    setRealtimeClient(sharedClient);
++    const closeSpy = vi.spyOn(sharedClient, 'close');
++
++    let goToRoot: (() => void) | null = null;
++    let goToShare: (() => void) | null = null;
++
++    function ProjectPage() {
++      const navigate = useNavigate();
++      const c = useRealtimeClient();
++      goToRoot = () => void navigate('/settings/profile');
++      return <div data-testid="proj">{c.state}</div>;
++    }
++
++    function RootPage() {
++      const navigate = useNavigate();
++      const c = useRealtimeClient();
++      goToShare = () => void navigate('/share/tok');
++      return <div data-testid="root">{c.state}</div>;
++    }
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <MemoryRouter initialEntries={['/projects/KAN/issues']}>
++          <Routes>
++            <Route
++              path="/projects/:projectKey/issues"
++              element={
++                <RealtimeProvider>
++                  <ProjectPage />
++                </RealtimeProvider>
++              }
++            />
++            <Route
++              path="/settings/profile"
++              element={
++                <RealtimeProvider>
++                  <RootPage />
++                </RealtimeProvider>
++              }
++            />
++            <Route path="/share/:token" element={<div data-testid="share">public</div>} />
++          </Routes>
++        </MemoryRouter>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(FakeWebSocket.instances).toHaveLength(1);
++    });
++    act(() => {
++      FakeWebSocket.instances[0]?.open();
++    });
++    expect(screen.getByTestId('proj').textContent).toBe('open');
++    closeSpy.mockClear();
++
++    act(() => {
++      goToRoot?.();
++    });
++    expect(screen.getByTestId('root').textContent).toBe('open');
++    expect(closeSpy).not.toHaveBeenCalled();
++    expect(sharedClient.state).toBe('open');
++
++    act(() => {
++      goToShare?.();
++    });
++    expect(screen.getByTestId('share')).toBeDefined();
++    expect(closeSpy).toHaveBeenCalledTimes(1);
++    expect(sharedClient.state).toBe('closed');
++  });
++
++  it('handles controlled propSession storage diffs, principal/workspace switch on storage, 401 session revocation, and visibilitychange recovery', async () => {
++    const controlledClient = new RealtimeClient({ random: () => 0.5 });
++    const closeSpy = vi.spyOn(controlledClient, 'close');
++
++    const { unmount } = render(
++      <QueryClientProvider client={queryClient}>
++        <RealtimeProvider
++          client={controlledClient}
++          autoConnect={true}
++          session={{
++            authenticated: true,
++            mfa_pending: false,
++            principal_id: 'prin-1',
++            workspace_id: 'ws-1',
++          }}
++        >
++          <div>Controlled</div>
++        </RealtimeProvider>
++      </QueryClientProvider>,
++    );
++
++    act(() => {
++      FakeWebSocket.instances.at(-1)?.open();
++    });
++    expect(controlledClient.state).toBe('open');
++    closeSpy.mockClear();
++
++    // Unchanged JSON / raw principal / key=null / logout='0' do not close
++    act(() => {
++      window.dispatchEvent(
++        new StorageEvent('storage', {
++          key: 'kb_auth_session',
++          newValue: JSON.stringify({
++            authenticated: true,
++            principal_id: 'prin-1',
++            workspace_id: 'ws-1',
++          }),
++        }),
++      );
++      window.dispatchEvent(
++        new StorageEvent('storage', { key: 'kb_auth_principal', newValue: 'prin-1' }),
++      );
++      window.dispatchEvent(new StorageEvent('storage', { key: 'kb_logout', newValue: '0' }));
++      window.dispatchEvent(new StorageEvent('storage', { key: null }));
++    });
++    expect(closeSpy).not.toHaveBeenCalled();
++
++    // Controlled JSON with authenticated:false closes client
++    act(() => {
++      window.dispatchEvent(
++        new StorageEvent('storage', {
++          key: 'kb_auth_session',
++          newValue: JSON.stringify({ authenticated: false }),
++        }),
++      );
++    });
++    expect(closeSpy).toHaveBeenCalledTimes(1);
++
++    // Controlled non-JSON / removal / mfa_pending storage events
++    controlledClient.state = 'open';
++    act(() => {
++      window.dispatchEvent(
++        new StorageEvent('storage', { key: 'kb_auth_token', oldValue: 'a', newValue: 'b' }),
++      );
++    });
++    expect(closeSpy).toHaveBeenCalledTimes(2);
++    controlledClient.state = 'open';
++    act(() => {
++      window.dispatchEvent(
++        new StorageEvent('storage', { key: 'kb_auth_token', oldValue: 'a', newValue: null }),
++      );
++    });
++    expect(closeSpy).toHaveBeenCalledTimes(3);
++    controlledClient.state = 'open';
++    act(() => {
++      window.dispatchEvent(
++        new StorageEvent('storage', {
++          key: 'kb_auth_session',
++          newValue: JSON.stringify({ authenticated: true, mfa_pending: true }),
++        }),
++      );
++    });
++    expect(closeSpy).toHaveBeenCalledTimes(4);
++    unmount();
++
++    // Uncontrolled session verification for principal change, workspace change, 401, 503, network error, and visibilitychange
++    let sessionResp: Response | Promise<Response> = makeSessionResponse({
++      authenticated: true,
++      mfa_pending: false,
++      principal_id: 'prin-1',
++      workspace_id: 'ws-1',
++    });
++    const fetchMock = makeRouterFetchMock({
++      onSession: () =>
++        sessionResp instanceof Promise ? sessionResp : Promise.resolve(sessionResp),
++    });
++    vi.stubGlobal('fetch', fetchMock);
++
++    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++    const liveClient = new RealtimeClient({ random: () => 0.5 });
++    const reconnectSpy = vi.spyOn(liveClient, 'reconnect');
++
++    const { unmount: unmountNested } = render(
++      <QueryClientProvider client={qc2}>
++        <RealtimeProvider client={liveClient} autoConnect={true}>
++          <RealtimeProvider client={liveClient} autoConnect={true}>
++            <div>Live Nested</div>
++          </RealtimeProvider>
++        </RealtimeProvider>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(liveClient.state).toBe('connecting');
++    });
++    act(() => {
++      FakeWebSocket.instances.at(-1)?.open();
++    });
++
++    // Storage 503 and network failure keep liveClient open
++    sessionResp = makeSessionResponse({ detail: 'err' }, 503);
++    act(() => {
++      window.dispatchEvent(new StorageEvent('storage', { key: 'kb_auth_check', newValue: '1' }));
++    });
++    await new Promise((r) => setTimeout(r, 10));
++    expect(liveClient.state).toBe('open');
++
++    sessionResp = Promise.reject(new Error('network fail'));
++    sessionResp.catch(() => undefined);
++    act(() => {
++      window.dispatchEvent(new StorageEvent('storage', { key: 'kb_auth_check', newValue: '2' }));
++    });
++    await new Promise((r) => setTimeout(r, 10));
++    expect(liveClient.state).toBe('open');
++
++    // Principal change triggers reconnect
++    sessionResp = makeSessionResponse({
++      authenticated: true,
++      mfa_pending: false,
++      principal_id: 'prin-2',
++      workspace_id: 'ws-1',
++    });
++    act(() => {
++      window.dispatchEvent(new StorageEvent('storage', { key: 'kb_auth_principal', newValue: 'prin-2' }));
++    });
++    await waitFor(() => {
++      expect(reconnectSpy).toHaveBeenCalled();
++    });
++    act(() => {
++      FakeWebSocket.instances.at(-1)?.open();
++    });
++
++    // Workspace change updates session
++    sessionResp = makeSessionResponse({
++      authenticated: true,
++      mfa_pending: false,
++      principal_id: 'prin-2',
++      workspace_id: 'ws-2',
++    });
++    act(() => {
++      window.dispatchEvent(new StorageEvent('storage', { key: 'kb_session', newValue: 'ws-2' }));
++    });
++    await waitFor(() => {
++      expect(liveClient.getSession()?.workspace_id).toBe('ws-2');
++    });
++    act(() => {
++      FakeWebSocket.instances.at(-1)?.open();
++    });
++
++    // visibilitychange -> visible while offline (ignored by guard) -> online + visible triggers recovery
++    act(() => {
++      Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false });
++      window.dispatchEvent(new Event('offline'));
++      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
++      document.dispatchEvent(new Event('visibilitychange'));
++    });
++    expect(liveClient.state).toBe('closed');
++    act(() => {
++      Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: true });
++      document.dispatchEvent(new Event('visibilitychange'));
++    });
++    expect(liveClient.state).toBe('reconnecting');
++
++    // 200 { authenticated: false } on storage verification closes client permanently
++    sessionResp = makeSessionResponse({ authenticated: false, mfa_pending: false }, 200);
++    act(() => {
++      window.dispatchEvent(new StorageEvent('storage', { key: 'kb_auth_logout', newValue: '1' }));
++    });
++    await waitFor(() => {
++      expect(liveClient.state).toBe('closed');
++    });
++
++    // 401 on storage verification also closes client permanently
++    liveClient.setSession({ authenticated: true, mfa_pending: false, principal_id: 'prin-2', workspace_id: 'ws-2' });
++    act(() => {
++      FakeWebSocket.instances.at(-1)?.open();
++    });
++    sessionResp = makeSessionResponse({ detail: 'unauthorized' }, 401);
++    act(() => {
++      window.dispatchEvent(new StorageEvent('storage', { key: 'kb_auth_logout', newValue: '2' }));
++    });
++    await waitFor(() => {
++      expect(liveClient.state).toBe('closed');
++    });
++
++    // 401 on initial sessionQuery fails closed immediately
++    const qc3 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++    const unauthClient = new RealtimeClient({ random: () => 0.5 });
++    render(
++      <QueryClientProvider client={qc3}>
++        <RealtimeProvider client={unauthClient} autoConnect={true}>
++          <div>Unauth</div>
++        </RealtimeProvider>
++      </QueryClientProvider>,
++    );
++    await waitFor(() => {
++      expect(unauthClient.isSessionAllowed()).toBe(false);
++    });
++
++    // online/visibilitychange on autoConnect=false does not trigger recovery
++    const qc4 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++    const manualClient = new RealtimeClient({ random: () => 0.5 });
++    render(
++      <QueryClientProvider client={qc4}>
++        <RealtimeProvider client={manualClient} autoConnect={false}>
++          <div>Manual</div>
++        </RealtimeProvider>
++      </QueryClientProvider>,
++    );
++    act(() => {
++      window.dispatchEvent(new Event('online'));
++      document.dispatchEvent(new Event('visibilitychange'));
++    });
++    expect(manualClient.state).toBe('closed');
++
++    unmountNested();
++    qc2.clear();
++    qc3.clear();
++    qc4.clear();
++  });
++});
+diff --git a/kanban/web/src/realtime/context.tsx b/kanban/web/src/realtime/context.tsx
+index 8934bb3d..30595068 100644
+--- a/kanban/web/src/realtime/context.tsx
++++ b/kanban/web/src/realtime/context.tsx
+@@ -1,7 +1,9 @@
+ import React, {
+   createContext,
++  useCallback,
+   useContext,
+   useEffect,
++  useLayoutEffect,
+   useMemo,
+   useRef,
+   useState,
+@@ -24,10 +26,86 @@ import { isStoryEnabled } from '../config/storyMode';
+ export interface RealtimeContextValue {
+   client: RealtimeClient;
+   state: RealtimeState;
++  reconnectScheduled?: boolean | undefined;
++  diagnostic?: string | null | undefined;
+ }
+ 
+ export const RealtimeContext = createContext<RealtimeContextValue | null>(null);
+ 
++const providerMountCounts = new WeakMap<RealtimeClient, number>();
++
++function getProviderMountCount(client: RealtimeClient): number {
++  return providerMountCounts.get(client) ?? 0;
++}
++
++function acquireProviderMount(client: RealtimeClient): number {
++  const next = getProviderMountCount(client) + 1;
++  providerMountCounts.set(client, next);
++  return next;
++}
++
++function releaseProviderMount(client: RealtimeClient): number {
++  const next = Math.max(0, getProviderMountCount(client) - 1);
++  if (next === 0) {
++    providerMountCounts.delete(client);
++  } else {
++    providerMountCounts.set(client, next);
++  }
++  return next;
++}
++
++export function isAuthStorageKey(key: string | null): boolean {
++  if (key === null) {
++    return true;
++  }
++  const lower = key.toLowerCase();
++  return (
++    lower.startsWith('kb_auth') ||
++    lower.startsWith('kb.auth') ||
++    lower.startsWith('kb:auth') ||
++    lower === 'kb_logout' ||
++    lower.startsWith('kb_logout') ||
++    lower.startsWith('kb.logout') ||
++    lower.startsWith('kb:logout') ||
++    lower === 'kb_session' ||
++    lower.startsWith('kb_session') ||
++    lower.startsWith('kb.session') ||
++    lower.startsWith('kb:session')
++  );
++}
++
++function didControlledStorageChangeAuth(
++  event: StorageEvent,
++  currentSession: RealtimeSessionState | null,
++): boolean {
++  if (event.key === null || (event.oldValue !== null && event.oldValue === event.newValue)) {
++    return false;
++  }
++  const lowerKey = event.key.toLowerCase();
++  if (lowerKey.includes('logout')) {
++    return event.newValue !== '0' && event.newValue !== 'false';
++  }
++  if (event.newValue !== null) {
++    try {
++      const parsed = JSON.parse(event.newValue) as unknown;
++      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
++        const rec = parsed as Record<string, unknown>;
++        if (rec.authenticated === false || rec.mfa_pending === true) {
++          return true;
++        }
++        return (
++          (rec.principal_id !== undefined && rec.principal_id !== currentSession?.principal_id) ||
++          (rec.workspace_id !== undefined && rec.workspace_id !== currentSession?.workspace_id)
++        );
++      }
++    } catch {
++      // Non-JSON string value
++    }
++    return !(lowerKey.includes('principal') && event.newValue === currentSession?.principal_id);
++  }
++  return event.oldValue !== null;
++}
++
+ export interface RealtimeProviderProps {
+   client?: RealtimeClient | undefined;
+   autoConnect?: boolean | undefined;
+@@ -76,14 +154,23 @@ function RealtimeProviderInner({
+   pathname,
+   children,
+ }: RealtimeProviderInnerProps): JSX.Element {
++  const parentCtx = useContext(RealtimeContext);
+   const queryClient = useQueryClient();
+   const [client] = useState<RealtimeClient>(() => propClient ?? getRealtimeClient());
++  const isNestedSameClient =
++    parentCtx !== null && parentCtx.client === client && propSession === undefined;
++
+   const [state, setState] = useState<RealtimeState>(() => client.state);
++  const [reconnectScheduled, setReconnectScheduled] = useState<boolean>(() =>
++    client.isReconnectScheduled(),
++  );
++  const [diagnostic, setDiagnostic] = useState<string | null>(() => client.lastDiagnostic);
+   const isPublicRoute = isPublicAuthRoute(pathname);
+   const devBridgeEnabled = isStoryEnabled(
+     import.meta.env.DEV,
+     import.meta.env.VITE_ENABLE_STORY,
+   );
++  const lastValidSessionRef = useRef<RealtimeSessionState | null>(null);
+ 
+   const sessionQuery = useQuery<RealtimeSessionState | null>({
+     queryKey: ['auth', 'session'],
+@@ -96,16 +183,27 @@ function RealtimeProviderInner({
+           signal,
+         });
+         if (res.ok) {
+-          return (await res.json()) as RealtimeSessionState;
++          const data = (await res.json()) as RealtimeSessionState;
++          if (data.authenticated === true && data.mfa_pending !== true) {
++            lastValidSessionRef.current = data;
++          } else {
++            lastValidSessionRef.current = null;
++          }
++          return data;
++        }
++        if (res.status === 401 || res.status === 403) {
++          lastValidSessionRef.current = null;
++          return { authenticated: false, mfa_pending: false };
+         }
+       } catch {
+-        // Fallback
++        // Transient network failure: preserve last valid session if available
+       }
+-      return { authenticated: false, mfa_pending: false };
++      return lastValidSessionRef.current;
+     },
+     staleTime: 5000,
+     retry: false,
+-    enabled: propSession === undefined && autoConnect && !isPublicRoute,
++    enabled:
++      !isNestedSameClient && propSession === undefined && autoConnect && !isPublicRoute,
+   });
+ 
+   const effectiveSession: RealtimeSessionState = useMemo(() => {
+@@ -127,22 +225,50 @@ function RealtimeProviderInner({
+     effectiveSession.authenticated === true &&
+     effectiveSession.mfa_pending !== true;
+ 
++  // Acquire mount refcount during layout phase before any outgoing sibling's useEffect cleanup runs.
++  useLayoutEffect(() => {
++    acquireProviderMount(client);
++  }, [client]);
++
+   useEffect(() => {
+-    return client.onStateChange((nextState) => {
++    return () => {
++      const remaining = releaseProviderMount(client);
++      if (remaining === 0) {
++        client.setSession(null, { autoConnect: false });
++        if (client.state !== 'closed') {
++          client.close();
++        }
++      }
++    };
++  }, [client]);
++
++  useEffect(() => {
++    if (isNestedSameClient) {
++      return undefined;
++    }
++    const unsubState = client.onStateChange((nextState) => {
+       setState(nextState);
++      setReconnectScheduled(client.isReconnectScheduled());
+     });
+-  }, [client]);
++    const unsubDiag = client.onDiagnosticChange((nextDiag) => {
++      setDiagnostic(nextDiag);
++    });
++    return () => {
++      unsubState();
++      unsubDiag();
++    };
++  }, [client, isNestedSameClient]);
+ 
+   useEffect(() => {
+-    if (!bindInvalidation) {
++    if (isNestedSameClient || !bindInvalidation) {
+       return undefined;
+     }
+     return bindQueryInvalidation(client, queryClient);
+-  }, [client, queryClient, bindInvalidation]);
++  }, [client, queryClient, bindInvalidation, isNestedSameClient]);
+ 
+   useEffect(() => {
+     /* v8 ignore next 3 */
+-    if (typeof window === 'undefined') {
++    if (isNestedSameClient || typeof window === 'undefined') {
+       return undefined;
+     }
+     const win = window as unknown as { __kanbanRealtimeClient?: RealtimeClient };
+@@ -154,13 +280,16 @@ function RealtimeProviderInner({
+     }
+     win.__kanbanRealtimeClient = client;
+     return () => {
+-      if (win.__kanbanRealtimeClient === client) {
++      if (getProviderMountCount(client) === 0 && win.__kanbanRealtimeClient === client) {
+         delete win.__kanbanRealtimeClient;
+       }
+     };
+-  }, [client, devBridgeEnabled, isPublicRoute]);
++  }, [client, devBridgeEnabled, isPublicRoute, isNestedSameClient]);
+ 
+   useEffect(() => {
++    if (isNestedSameClient) {
++      return;
++    }
+     client.setSession(effectiveSession, { autoConnect: false });
+     if (autoConnect && isPermitted) {
+       if (client.state === 'closed') {
+@@ -169,37 +298,140 @@ function RealtimeProviderInner({
+     } else if (!isPermitted && client.state !== 'closed') {
+       client.close();
+     }
+-  }, [client, effectiveSession, autoConnect, isPermitted]);
++  }, [client, effectiveSession, autoConnect, isPermitted, isNestedSameClient]);
+ 
+-  useEffect(() => {
+-    return () => {
+-      client.setSession(null, { autoConnect: false });
+-      if (client.state !== 'closed') {
+-        client.close();
++  const refetchSession = sessionQuery.refetch;
++
++  const verifySessionAfterStorage = useCallback(async (): Promise<void> => {
++    try {
++      const res = await fetch('/api/v1/auth/session', {
++        method: 'GET',
++        headers: { Accept: 'application/json' },
++        credentials: 'same-origin',
++      });
++      if (res.status === 401 || res.status === 403) {
++        lastValidSessionRef.current = null;
++        client.setSession({ authenticated: false, mfa_pending: false }, { autoConnect: false });
++        void queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
++        return;
+       }
+-    };
+-  }, [client]);
++      if (!res.ok) {
++        return;
++      }
++      const next = (await res.json()) as RealtimeSessionState;
++      if (next.authenticated !== true || next.mfa_pending === true) {
++        lastValidSessionRef.current = null;
++        client.setSession(next, { autoConnect: false });
++        void queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
++        return;
++      }
++      const prev = lastValidSessionRef.current ?? client.getSession();
++      lastValidSessionRef.current = next;
++      if (prev?.principal_id !== next.principal_id) {
++        client.setSession(next, { autoConnect: false });
++        if (autoConnect) {
++          client.reconnect();
++        }
++        void queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
++      } else if (prev?.workspace_id !== next.workspace_id) {
++        client.setSession(next, { autoConnect });
++        void queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
++      }
++    } catch {
++      // Transient error: do not close active realtime session
++    }
++  }, [client, queryClient, autoConnect]);
+ 
+   useEffect(() => {
+     /* v8 ignore next 3 */
+-    if (typeof window === 'undefined') {
++    if (isNestedSameClient || typeof window === 'undefined') {
+       return undefined;
+     }
+-    const handleAuthChange = () => {
++    const handleExplicitLogout = () => {
++      lastValidSessionRef.current = null;
+       void queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
+       if (client.state !== 'closed') {
+         client.close();
+       }
+     };
+-    window.addEventListener('kb:auth-logout', handleAuthChange);
+-    window.addEventListener('storage', handleAuthChange);
++    const handleStorage = (event: StorageEvent) => {
++      if (!isAuthStorageKey(event.key)) {
++        return;
++      }
++      if (!isPermitted) {
++        void queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
++        if (client.state !== 'closed') {
++          client.close();
++        }
++        return;
++      }
++      if (propSession !== undefined) {
++        if (didControlledStorageChangeAuth(event, client.getSession())) {
++          void queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
++          if (client.state !== 'closed') {
++            client.close();
++          }
++        }
++        return;
++      }
++      void verifySessionAfterStorage();
++    };
++    const handleRecoveryTrigger = () => {
++      if (isPublicRoute || !autoConnect) {
++        return;
++      }
++      if (typeof navigator !== 'undefined' && !navigator.onLine) {
++        return;
++      }
++      if (propSession === undefined) {
++        void refetchSession();
++      }
++      if (
++        isPermitted &&
++        !client.isAuthRevoked() &&
++        (client.state === 'closed' || client.state === 'reconnecting')
++      ) {
++        client.recover();
++      }
++    };
++    const handleVisibilityRecovery = () => {
++      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
++        handleRecoveryTrigger();
++      }
++    };
++    window.addEventListener('kb:auth-logout', handleExplicitLogout);
++    window.addEventListener('storage', handleStorage);
++    window.addEventListener('online', handleRecoveryTrigger);
++    if (typeof document !== 'undefined') {
++      document.addEventListener('visibilitychange', handleVisibilityRecovery);
++    }
+     return () => {
+-      window.removeEventListener('kb:auth-logout', handleAuthChange);
+-      window.removeEventListener('storage', handleAuthChange);
++      window.removeEventListener('kb:auth-logout', handleExplicitLogout);
++      window.removeEventListener('storage', handleStorage);
++      window.removeEventListener('online', handleRecoveryTrigger);
++      if (typeof document !== 'undefined') {
++        document.removeEventListener('visibilitychange', handleVisibilityRecovery);
++      }
+     };
+-  }, [client, queryClient]);
++  }, [
++    client,
++    queryClient,
++    isNestedSameClient,
++    isPermitted,
++    isPublicRoute,
++    autoConnect,
++    propSession,
++    refetchSession,
++    verifySessionAfterStorage,
++  ]);
+ 
+-  const value = useMemo<RealtimeContextValue>(() => ({ client, state }), [client, state]);
++  const value = useMemo<RealtimeContextValue>(
++    () =>
++      isNestedSameClient
++        ? parentCtx
++        : { client, state, reconnectScheduled, diagnostic },
++    [isNestedSameClient, parentCtx, client, state, reconnectScheduled, diagnostic],
++  );
+ 
+   return <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>;
+ }

@@ -3,8 +3,8 @@
  * Never steals focus, never overlays board input. Hidden while the connection is `open`.
  */
 
-import { useEffect, useState } from 'react';
-import { useRealtimeLiveState } from '../realtime/context';
+import { useContext, useEffect, useState } from 'react';
+import { RealtimeContext, useRealtimeLiveState } from '../realtime/context';
 import './RealtimeStatus.css';
 
 export type RealtimeState = 'connecting' | 'open' | 'reconnecting' | 'sse-fallback' | 'closed';
@@ -44,12 +44,14 @@ export function announce(message: string): void {
 
 export interface RealtimeStatusProps {
   state?: RealtimeState;
+  reconnectScheduled?: boolean;
+  diagnostic?: string | null;
 }
 
 const CHIP_ATTRS = { role: 'status', 'aria-live': 'polite' } as const;
 
 /** Owns the elapsed counter so it restarts from zero on every (re)mount. */
-function ReconnectingChip() {
+function ReconnectingChip({ diagnostic }: { diagnostic?: string | null }) {
   const [seconds, setSeconds] = useState(0);
 
   useEffect(() => {
@@ -62,15 +64,32 @@ function ReconnectingChip() {
   }, []);
 
   return (
-    <div className="realtime-status-chip" {...CHIP_ATTRS} data-state="reconnecting">
-      {seconds > 0 ? `Reconnecting... ${String(seconds)}s` : 'Reconnecting...'}
+    <div
+      className="realtime-status-chip"
+      {...CHIP_ATTRS}
+      data-state="reconnecting"
+      title={diagnostic ?? undefined}
+      data-diagnostic={diagnostic ?? undefined}
+    >
+      <span>Reconnecting...</span>
+      {seconds > 0 && <span aria-hidden="true">{` ${String(seconds)}s`}</span>}
     </div>
   );
 }
 
-export function RealtimeStatus({ state: propState }: RealtimeStatusProps = {}) {
+export function RealtimeStatus({
+  state: propState,
+  reconnectScheduled: propReconnectScheduled,
+  diagnostic: propDiagnostic,
+}: RealtimeStatusProps = {}) {
+  const ctx = useContext(RealtimeContext);
   const liveState = useRealtimeLiveState();
-  const state = propState ?? liveState;
+  const rawState = propState ?? liveState;
+  const reconnectScheduled =
+    propReconnectScheduled ?? (propState === undefined ? (ctx?.reconnectScheduled ?? false) : false);
+  const diagnostic = propDiagnostic !== undefined ? propDiagnostic : (ctx?.diagnostic ?? null);
+  const state: RealtimeState =
+    rawState === 'closed' && reconnectScheduled ? 'reconnecting' : rawState;
   const [announcement, setAnnouncement] = useState('');
   const [fallbackDismissed, setFallbackDismissed] = useState<boolean>(() =>
     isSseFallbackDismissed(),
@@ -96,10 +115,24 @@ export function RealtimeStatus({ state: propState }: RealtimeStatusProps = {}) {
       <div className="realtime-live-region" role="status" aria-live="polite">
         {announcement}
       </div>
-      {state === 'reconnecting' && <ReconnectingChip />}
+      {state === 'reconnecting' && <ReconnectingChip diagnostic={diagnostic} />}
       {state === 'sse-fallback' && !fallbackDismissed && (
-        <div className="realtime-status-chip" {...CHIP_ATTRS} data-state={state}>
+        <div
+          className="realtime-status-chip"
+          {...CHIP_ATTRS}
+          data-state={state}
+          title={diagnostic ?? undefined}
+          data-diagnostic={diagnostic ?? undefined}
+        >
           <span>Live updates via fallback channel</span>
+          {diagnostic && (
+            <span
+              className="realtime-status-diagnostic"
+              data-testid="realtime-status-diagnostic"
+            >
+              {` - ${diagnostic}`}
+            </span>
+          )}
           <button
             type="button"
             className="realtime-status-dismiss"
@@ -118,7 +151,7 @@ export function RealtimeStatus({ state: propState }: RealtimeStatusProps = {}) {
           </button>
         </div>
       )}
-      {state === 'closed' && (
+      {state === 'closed' && !reconnectScheduled && (
         <div className="realtime-status-chip" {...CHIP_ATTRS} data-state={state}>
           Offline - changes will sync when reconnected
         </div>

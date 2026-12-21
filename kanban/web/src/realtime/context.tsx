@@ -1,7 +1,9 @@
 import React, {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -24,9 +26,85 @@ import { isStoryEnabled } from '../config/storyMode';
 export interface RealtimeContextValue {
   client: RealtimeClient;
   state: RealtimeState;
+  reconnectScheduled?: boolean | undefined;
+  diagnostic?: string | null | undefined;
 }
 
 export const RealtimeContext = createContext<RealtimeContextValue | null>(null);
+
+const providerMountCounts = new WeakMap<RealtimeClient, number>();
+
+function getProviderMountCount(client: RealtimeClient): number {
+  return providerMountCounts.get(client) ?? 0;
+}
+
+function acquireProviderMount(client: RealtimeClient): number {
+  const next = getProviderMountCount(client) + 1;
+  providerMountCounts.set(client, next);
+  return next;
+}
+
+function releaseProviderMount(client: RealtimeClient): number {
+  const next = Math.max(0, getProviderMountCount(client) - 1);
+  if (next === 0) {
+    providerMountCounts.delete(client);
+  } else {
+    providerMountCounts.set(client, next);
+  }
+  return next;
+}
+
+export function isAuthStorageKey(key: string | null): boolean {
+  if (key === null) {
+    return true;
+  }
+  const lower = key.toLowerCase();
+  return (
+    lower.startsWith('kb_auth') ||
+    lower.startsWith('kb.auth') ||
+    lower.startsWith('kb:auth') ||
+    lower === 'kb_logout' ||
+    lower.startsWith('kb_logout') ||
+    lower.startsWith('kb.logout') ||
+    lower.startsWith('kb:logout') ||
+    lower === 'kb_session' ||
+    lower.startsWith('kb_session') ||
+    lower.startsWith('kb.session') ||
+    lower.startsWith('kb:session')
+  );
+}
+
+function didControlledStorageChangeAuth(
+  event: StorageEvent,
+  currentSession: RealtimeSessionState | null,
+): boolean {
+  if (event.key === null || (event.oldValue !== null && event.oldValue === event.newValue)) {
+    return false;
+  }
+  const lowerKey = event.key.toLowerCase();
+  if (lowerKey.includes('logout')) {
+    return event.newValue !== '0' && event.newValue !== 'false';
+  }
+  if (event.newValue !== null) {
+    try {
+      const parsed = JSON.parse(event.newValue) as unknown;
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const rec = parsed as Record<string, unknown>;
+        if (rec.authenticated === false || rec.mfa_pending === true) {
+          return true;
+        }
+        return (
+          (rec.principal_id !== undefined && rec.principal_id !== currentSession?.principal_id) ||
+          (rec.workspace_id !== undefined && rec.workspace_id !== currentSession?.workspace_id)
+        );
+      }
+    } catch {
+      // Non-JSON string value
+    }
+    return !(lowerKey.includes('principal') && event.newValue === currentSession?.principal_id);
+  }
+  return event.oldValue !== null;
+}
 
 export interface RealtimeProviderProps {
   client?: RealtimeClient | undefined;
@@ -76,14 +154,23 @@ function RealtimeProviderInner({
   pathname,
   children,
 }: RealtimeProviderInnerProps): JSX.Element {
+  const parentCtx = useContext(RealtimeContext);
   const queryClient = useQueryClient();
   const [client] = useState<RealtimeClient>(() => propClient ?? getRealtimeClient());
+  const isNestedSameClient =
+    parentCtx !== null && parentCtx.client === client && propSession === undefined;
+
   const [state, setState] = useState<RealtimeState>(() => client.state);
+  const [reconnectScheduled, setReconnectScheduled] = useState<boolean>(() =>
+    client.isReconnectScheduled(),
+  );
+  const [diagnostic, setDiagnostic] = useState<string | null>(() => client.lastDiagnostic);
   const isPublicRoute = isPublicAuthRoute(pathname);
   const devBridgeEnabled = isStoryEnabled(
     import.meta.env.DEV,
     import.meta.env.VITE_ENABLE_STORY,
   );
+  const lastValidSessionRef = useRef<RealtimeSessionState | null>(null);
 
   const sessionQuery = useQuery<RealtimeSessionState | null>({
     queryKey: ['auth', 'session'],
@@ -96,16 +183,27 @@ function RealtimeProviderInner({
           signal,
         });
         if (res.ok) {
-          return (await res.json()) as RealtimeSessionState;
+          const data = (await res.json()) as RealtimeSessionState;
+          if (data.authenticated === true && data.mfa_pending !== true) {
+            lastValidSessionRef.current = data;
+          } else {
+            lastValidSessionRef.current = null;
+          }
+          return data;
+        }
+        if (res.status === 401 || res.status === 403) {
+          lastValidSessionRef.current = null;
+          return { authenticated: false, mfa_pending: false };
         }
       } catch {
-        // Fallback
+        // Transient network failure: preserve last valid session if available
       }
-      return { authenticated: false, mfa_pending: false };
+      return lastValidSessionRef.current;
     },
     staleTime: 5000,
     retry: false,
-    enabled: propSession === undefined && autoConnect && !isPublicRoute,
+    enabled:
+      !isNestedSameClient && propSession === undefined && autoConnect && !isPublicRoute,
   });
 
   const effectiveSession: RealtimeSessionState = useMemo(() => {
@@ -127,22 +225,50 @@ function RealtimeProviderInner({
     effectiveSession.authenticated === true &&
     effectiveSession.mfa_pending !== true;
 
-  useEffect(() => {
-    return client.onStateChange((nextState) => {
-      setState(nextState);
-    });
+  // Acquire mount refcount during layout phase before any outgoing sibling's useEffect cleanup runs.
+  useLayoutEffect(() => {
+    acquireProviderMount(client);
   }, [client]);
 
   useEffect(() => {
-    if (!bindInvalidation) {
+    return () => {
+      const remaining = releaseProviderMount(client);
+      if (remaining === 0) {
+        client.setSession(null, { autoConnect: false });
+        if (client.state !== 'closed') {
+          client.close();
+        }
+      }
+    };
+  }, [client]);
+
+  useEffect(() => {
+    if (isNestedSameClient) {
+      return undefined;
+    }
+    const unsubState = client.onStateChange((nextState) => {
+      setState(nextState);
+      setReconnectScheduled(client.isReconnectScheduled());
+    });
+    const unsubDiag = client.onDiagnosticChange((nextDiag) => {
+      setDiagnostic(nextDiag);
+    });
+    return () => {
+      unsubState();
+      unsubDiag();
+    };
+  }, [client, isNestedSameClient]);
+
+  useEffect(() => {
+    if (isNestedSameClient || !bindInvalidation) {
       return undefined;
     }
     return bindQueryInvalidation(client, queryClient);
-  }, [client, queryClient, bindInvalidation]);
+  }, [client, queryClient, bindInvalidation, isNestedSameClient]);
 
   useEffect(() => {
     /* v8 ignore next 3 */
-    if (typeof window === 'undefined') {
+    if (isNestedSameClient || typeof window === 'undefined') {
       return undefined;
     }
     const win = window as unknown as { __kanbanRealtimeClient?: RealtimeClient };
@@ -154,13 +280,16 @@ function RealtimeProviderInner({
     }
     win.__kanbanRealtimeClient = client;
     return () => {
-      if (win.__kanbanRealtimeClient === client) {
+      if (getProviderMountCount(client) === 0 && win.__kanbanRealtimeClient === client) {
         delete win.__kanbanRealtimeClient;
       }
     };
-  }, [client, devBridgeEnabled, isPublicRoute]);
+  }, [client, devBridgeEnabled, isPublicRoute, isNestedSameClient]);
 
   useEffect(() => {
+    if (isNestedSameClient) {
+      return;
+    }
     client.setSession(effectiveSession, { autoConnect: false });
     if (autoConnect && isPermitted) {
       if (client.state === 'closed') {
@@ -169,37 +298,140 @@ function RealtimeProviderInner({
     } else if (!isPermitted && client.state !== 'closed') {
       client.close();
     }
-  }, [client, effectiveSession, autoConnect, isPermitted]);
+  }, [client, effectiveSession, autoConnect, isPermitted, isNestedSameClient]);
 
-  useEffect(() => {
-    return () => {
-      client.setSession(null, { autoConnect: false });
-      if (client.state !== 'closed') {
-        client.close();
+  const refetchSession = sessionQuery.refetch;
+
+  const verifySessionAfterStorage = useCallback(async (): Promise<void> => {
+    try {
+      const res = await fetch('/api/v1/auth/session', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        credentials: 'same-origin',
+      });
+      if (res.status === 401 || res.status === 403) {
+        lastValidSessionRef.current = null;
+        client.setSession({ authenticated: false, mfa_pending: false }, { autoConnect: false });
+        void queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
+        return;
       }
-    };
-  }, [client]);
+      if (!res.ok) {
+        return;
+      }
+      const next = (await res.json()) as RealtimeSessionState;
+      if (next.authenticated !== true || next.mfa_pending === true) {
+        lastValidSessionRef.current = null;
+        client.setSession(next, { autoConnect: false });
+        void queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
+        return;
+      }
+      const prev = lastValidSessionRef.current ?? client.getSession();
+      lastValidSessionRef.current = next;
+      if (prev?.principal_id !== next.principal_id) {
+        client.setSession(next, { autoConnect: false });
+        if (autoConnect) {
+          client.reconnect();
+        }
+        void queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
+      } else if (prev?.workspace_id !== next.workspace_id) {
+        client.setSession(next, { autoConnect });
+        void queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
+      }
+    } catch {
+      // Transient error: do not close active realtime session
+    }
+  }, [client, queryClient, autoConnect]);
 
   useEffect(() => {
     /* v8 ignore next 3 */
-    if (typeof window === 'undefined') {
+    if (isNestedSameClient || typeof window === 'undefined') {
       return undefined;
     }
-    const handleAuthChange = () => {
+    const handleExplicitLogout = () => {
+      lastValidSessionRef.current = null;
       void queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
       if (client.state !== 'closed') {
         client.close();
       }
     };
-    window.addEventListener('kb:auth-logout', handleAuthChange);
-    window.addEventListener('storage', handleAuthChange);
-    return () => {
-      window.removeEventListener('kb:auth-logout', handleAuthChange);
-      window.removeEventListener('storage', handleAuthChange);
+    const handleStorage = (event: StorageEvent) => {
+      if (!isAuthStorageKey(event.key)) {
+        return;
+      }
+      if (!isPermitted) {
+        void queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
+        if (client.state !== 'closed') {
+          client.close();
+        }
+        return;
+      }
+      if (propSession !== undefined) {
+        if (didControlledStorageChangeAuth(event, client.getSession())) {
+          void queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
+          if (client.state !== 'closed') {
+            client.close();
+          }
+        }
+        return;
+      }
+      void verifySessionAfterStorage();
     };
-  }, [client, queryClient]);
+    const handleRecoveryTrigger = () => {
+      if (isPublicRoute || !autoConnect) {
+        return;
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        return;
+      }
+      if (propSession === undefined) {
+        void refetchSession();
+      }
+      if (
+        isPermitted &&
+        !client.isAuthRevoked() &&
+        (client.state === 'closed' || client.state === 'reconnecting')
+      ) {
+        client.recover();
+      }
+    };
+    const handleVisibilityRecovery = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        handleRecoveryTrigger();
+      }
+    };
+    window.addEventListener('kb:auth-logout', handleExplicitLogout);
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('online', handleRecoveryTrigger);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityRecovery);
+    }
+    return () => {
+      window.removeEventListener('kb:auth-logout', handleExplicitLogout);
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('online', handleRecoveryTrigger);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityRecovery);
+      }
+    };
+  }, [
+    client,
+    queryClient,
+    isNestedSameClient,
+    isPermitted,
+    isPublicRoute,
+    autoConnect,
+    propSession,
+    refetchSession,
+    verifySessionAfterStorage,
+  ]);
 
-  const value = useMemo<RealtimeContextValue>(() => ({ client, state }), [client, state]);
+  const value = useMemo<RealtimeContextValue>(
+    () =>
+      isNestedSameClient
+        ? parentCtx
+        : { client, state, reconnectScheduled, diagnostic },
+    [isNestedSameClient, parentCtx, client, state, reconnectScheduled, diagnostic],
+  );
 
   return <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>;
 }

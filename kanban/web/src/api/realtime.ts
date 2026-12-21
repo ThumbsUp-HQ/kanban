@@ -24,12 +24,14 @@ export interface RealtimeEvent {
 
 export type RealtimeEventHandler = (evt: RealtimeEvent) => void;
 export type StateChangeHandler = (state: RealtimeState) => void;
+export type DiagnosticChangeHandler = (diagnostic: string | null) => void;
 
 export const MAX_EVENT_BYTES = 256 * 1024;
 export const MAX_EVENT_ID_LENGTH = 128;
 export const DEDUP_CAPACITY = 1000;
 export const WS_FAILURES_BEFORE_SSE = 3;
 export const WS_PROBE_INTERVAL_MS = 60000;
+export const WS_HEARTBEAT_TIMEOUT_MS = 60000;
 const MAX_BACKOFF_MS = 15000;
 const BASE_BACKOFF_MS = 500;
 
@@ -111,6 +113,7 @@ export class RealtimeClient {
   state: RealtimeState = 'closed';
   droppedEvents = 0;
   lastEventId: string | undefined;
+  lastDiagnostic: string | null = null;
 
   private ws: WebSocket | null = null;
   private probe: WebSocket | null = null;
@@ -119,14 +122,48 @@ export class RealtimeClient {
   private attempt = 0;
   private failures = 0;
   private reqCounter = 0;
+  private authRevoked = false;
+  private permanentlyClosed = false;
+  private lifecycleBound = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private probeTimer: ReturnType<typeof setInterval> | null = null;
+  private heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly subscriptions = new Map<string, Set<RealtimeEventHandler>>();
   private readonly stateListeners = new Set<StateChangeHandler>();
+  private readonly diagnosticListeners = new Set<DiagnosticChangeHandler>();
   private readonly eventListeners = new Set<RealtimeEventHandler>();
   private readonly seen = new Set<string>();
   private readonly random: () => number;
   readonly wsPath: string;
+
+  private triggerLifecycleRecovery(): void {
+    if (!this.isNavigatorOnline() || !this.isSessionAllowed() || this.authRevoked || this.permanentlyClosed) {
+      return;
+    }
+    if (this.state === 'sse-fallback') {
+      this.probeWebSocket();
+      return;
+    }
+    if (this.state === 'closed' || this.state === 'reconnecting') {
+      this.recover();
+    }
+  }
+
+  private readonly handleOnline = (): void => {
+    this.triggerLifecycleRecovery();
+  };
+
+  private readonly handleOffline = (): void => {
+    if (this.state !== 'closed' && !this.authRevoked && !this.permanentlyClosed) {
+      this.enterOfflinePause();
+    }
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      this.triggerLifecycleRecovery();
+    }
+  };
 
   constructor(options: RealtimeClientOptions = {}) {
     this.random = options.random ?? Math.random;
@@ -147,28 +184,55 @@ export class RealtimeClient {
     const nextAllowed = this.isSessionAllowed();
     const nextWs = session?.workspace_id;
 
-    if (!nextAllowed && prevAllowed) {
-      this.close();
+    if (!nextAllowed) {
+      this.authRevoked = true;
+      this.permanentlyClosed = true;
+      if (prevAllowed || this.state !== 'closed') {
+        this.close();
+      }
       return;
     }
 
-    if (!prevAllowed && nextAllowed) {
+    this.authRevoked = false;
+    this.permanentlyClosed = false;
+
+    if (!prevAllowed) {
       if (shouldAutoConnect && this.state === 'closed') {
         this.connect();
       }
       return;
     }
 
-    if (prevWs !== undefined && nextWs !== undefined && prevWs !== nextWs && nextAllowed) {
+    if (prevWs !== undefined && nextWs !== undefined && prevWs !== nextWs) {
       if (shouldAutoConnect || this.state !== 'closed') {
         this.reconnect();
       }
+      return;
+    }
+
+    if (shouldAutoConnect && this.state === 'closed') {
+      this.connect();
     }
   }
 
   reconnect(): void {
     this.close();
     this.connect();
+  }
+
+  /** Recovers from a transient offline/closed or backed-off state with jittered backoff. */
+  recover(): void {
+    if (!this.isSessionAllowed() || this.authRevoked || !this.isNavigatorOnline()) {
+      return;
+    }
+    if (this.state === 'open' || this.state === 'connecting') {
+      return;
+    }
+    this.permanentlyClosed = false;
+    this.bindLifecycleListeners();
+    this.failures = 0;
+    this.attempt = 0;
+    this.scheduleReconnect();
   }
 
   getSession(): RealtimeSessionState | null {
@@ -183,10 +247,25 @@ export class RealtimeClient {
     );
   }
 
+  isAuthRevoked(): boolean {
+    return this.authRevoked;
+  }
+
+  isReconnectScheduled(): boolean {
+    return this.reconnectTimer !== null || this.state === 'reconnecting';
+  }
+
   onStateChange(cb: StateChangeHandler): () => void {
     this.stateListeners.add(cb);
     return () => {
       this.stateListeners.delete(cb);
+    };
+  }
+
+  onDiagnosticChange(cb: DiagnosticChangeHandler): () => void {
+    this.diagnosticListeners.add(cb);
+    return () => {
+      this.diagnosticListeners.delete(cb);
     };
   }
 
@@ -202,13 +281,21 @@ export class RealtimeClient {
     if (!this.isSessionAllowed()) {
       return;
     }
+    this.authRevoked = false;
+    this.permanentlyClosed = false;
+    this.bindLifecycleListeners();
     this.clearTimers();
+    if (!this.isNavigatorOnline()) {
+      this.setState('closed');
+      return;
+    }
     this.setState('connecting');
     this.openWebSocket();
   }
 
   close(): void {
-    this.setState('closed');
+    this.permanentlyClosed = true;
+    this.unbindLifecycleListeners();
     this.clearTimers();
     this.closeProbe();
     this.closeSse();
@@ -217,6 +304,7 @@ export class RealtimeClient {
       this.ws = null;
       socket.close();
     }
+    this.setState('closed');
   }
 
   subscribe(channel: string, handler: RealtimeEventHandler): () => void {
@@ -256,6 +344,60 @@ export class RealtimeClient {
     }
   }
 
+  private setDiagnostic(next: string | null): void {
+    if (this.lastDiagnostic === next) {
+      return;
+    }
+    this.lastDiagnostic = next;
+    for (const listener of this.diagnosticListeners) {
+      listener(next);
+    }
+  }
+
+  private isNavigatorOnline(): boolean {
+    return typeof navigator === 'undefined' || navigator.onLine;
+  }
+
+  private bindLifecycleListeners(): void {
+    if (this.lifecycleBound) {
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this.handleOnline);
+      window.addEventListener('offline', this.handleOffline);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
+    this.lifecycleBound = true;
+  }
+
+  private unbindLifecycleListeners(): void {
+    if (!this.lifecycleBound) {
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.handleOnline);
+      window.removeEventListener('offline', this.handleOffline);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
+    this.lifecycleBound = false;
+  }
+
+  private enterOfflinePause(): void {
+    this.clearTimers();
+    this.closeProbe();
+    this.closeSse();
+    if (this.ws) {
+      const socket = this.ws;
+      this.ws = null;
+      socket.close();
+    }
+    this.setState('closed');
+  }
+
   private nextReqId(): string {
     this.reqCounter += 1;
     return `c${String(this.reqCounter)}`;
@@ -282,8 +424,24 @@ export class RealtimeClient {
     this.sendFrame(frame);
   }
 
+  private formatWsPolicyDiagnostic(code: 4403 | 1008, suffix: string): string {
+    return code === 4403
+      ? `WebSocket origin mismatch (4403): check KB_PUBLIC_URL / KB_EXTRA_PUBLIC_ORIGINS; ${suffix}`
+      : `WebSocket policy rejection (1008): check reverse-proxy Origin forwarding; ${suffix}`;
+  }
+
   private attachSocket(socket: WebSocket): void {
+    let opened = false;
+    const prevOnOpen = socket.onopen;
+    socket.onopen = (ev: Event) => {
+      opened = true;
+      prevOnOpen?.call(socket, ev);
+    };
     socket.onmessage = (event: MessageEvent) => {
+      if (this.ws !== socket) {
+        return;
+      }
+      this.resetHeartbeatWatchdog();
       if (typeof event.data === 'string') {
         this.handleFrame(event.data);
       } else {
@@ -295,9 +453,24 @@ export class RealtimeClient {
         return;
       }
       this.ws = null;
+      this.clearHeartbeatWatchdog();
       if (this.state !== 'closed') {
-        if (event?.code === 4401 || event?.code === 4403 || event?.code === 1008 || !this.isSessionAllowed()) {
+        if (event?.code === 4401 || !this.isSessionAllowed()) {
+          this.authRevoked = true;
           this.close();
+          return;
+        }
+        if (event?.code === 4403 || event?.code === 1008) {
+          const reason = this.formatWsPolicyDiagnostic(event.code, 'falling back to SSE.');
+          console.warn(`[RealtimeClient] ${reason}`);
+          this.onWsFailure(reason);
+          return;
+        }
+        if (!opened && event?.code === 1006) {
+          const reason =
+            'WebSocket handshake rejected (1006): check Origin allowlist / reverse-proxy upgrade; falling back to SSE.';
+          console.warn(`[RealtimeClient] ${reason}`);
+          this.onWsFailure(reason);
           return;
         }
         this.onWsFailure();
@@ -310,21 +483,46 @@ export class RealtimeClient {
     if (typeof window === 'undefined' || typeof WebSocket === 'undefined') {
       return;
     }
-    const socket = new WebSocket(wsUrl(this.wsPath));
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(wsUrl(this.wsPath));
+    } catch (err) {
+      const reason =
+        err instanceof Error && err.name === 'SecurityError'
+          ? 'WebSocket blocked by CSP SecurityError; falling back to SSE.'
+          : 'WebSocket construction failed; falling back to SSE.';
+      console.warn(`[RealtimeClient] ${reason}`, err);
+      this.onWsFailure(reason);
+      return;
+    }
     this.ws = socket;
     this.attachSocket(socket);
-    socket.onopen = () => {
+    const trackOpen = socket.onopen;
+    socket.onopen = (ev: Event) => {
+      if (this.ws !== socket) {
+        return;
+      }
+      trackOpen?.call(socket, ev);
       this.attempt = 0;
       this.failures = 0;
+      this.setDiagnostic(null);
       this.closeSse();
       this.setState('open');
+      this.resetHeartbeatWatchdog();
       this.sendSubscribe([...this.subscriptions.keys()]);
     };
   }
 
-  private onWsFailure(): void {
-    if (!this.isSessionAllowed()) {
+  private onWsFailure(diagnostic?: string): void {
+    if (diagnostic !== undefined) {
+      this.setDiagnostic(diagnostic);
+    }
+    if (!this.isSessionAllowed() || this.authRevoked) {
       this.close();
+      return;
+    }
+    if (!this.isNavigatorOnline()) {
+      this.enterOfflinePause();
       return;
     }
     this.failures += 1;
@@ -332,15 +530,38 @@ export class RealtimeClient {
       this.startSseFallback();
       return;
     }
-    this.setState('reconnecting');
+    this.scheduleReconnect();
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     const delay = backoffDelay(this.attempt, this.random);
     this.attempt += 1;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      if (this.state !== 'closed' && this.isSessionAllowed()) {
+      if (
+        this.state !== 'closed' &&
+        this.isSessionAllowed() &&
+        !this.authRevoked &&
+        !this.permanentlyClosed
+      ) {
+        if (!this.isNavigatorOnline()) {
+          this.enterOfflinePause();
+          return;
+        }
         this.openWebSocket();
       }
     }, delay);
+    if (this.state === 'reconnecting') {
+      for (const listener of this.stateListeners) {
+        listener('reconnecting');
+      }
+    } else {
+      this.setState('reconnecting');
+    }
   }
 
   private startSseFallback(): void {
@@ -361,33 +582,102 @@ export class RealtimeClient {
     for (const name of SSE_EVENT_NAMES) {
       source.addEventListener(name, listener);
     }
+    source.onerror = (event: Event) => {
+      if (this.sse !== source || this.state === 'closed') {
+        return;
+      }
+      const errEvt = event as { status?: number; code?: number };
+      const errStatus = errEvt.status ?? errEvt.code;
+      if (
+        !this.isSessionAllowed() ||
+        errStatus === 401 ||
+        errStatus === 403 ||
+        errStatus === 4401
+      ) {
+        this.authRevoked = true;
+        this.close();
+        return;
+      }
+      const closedStream = source.readyState === 2;
+      this.closeSse();
+      if (!this.isNavigatorOnline()) {
+        this.enterOfflinePause();
+        return;
+      }
+      this.scheduleReconnect();
+      if (closedStream && typeof fetch === 'function') {
+        void this.verifySseAuthOnClosedStream();
+      }
+    };
     this.probeTimer ??= setInterval(() => {
       this.probeWebSocket();
     }, WS_PROBE_INTERVAL_MS);
   }
 
+  private async verifySseAuthOnClosedStream(): Promise<void> {
+    try {
+      const res = await fetch('/api/v1/auth/session', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        credentials: 'same-origin',
+      });
+      if (res.status === 401 || res.status === 403) {
+        this.authRevoked = true;
+        this.close();
+        return;
+      }
+      if (res.ok) {
+        const data = (await res.json()) as RealtimeSessionState;
+        if (data.authenticated !== true || data.mfa_pending === true) {
+          this.authRevoked = true;
+          this.close();
+        }
+      }
+    } catch {
+      // Transient network errors keep scheduled backoff recovery active
+    }
+  }
+
   private probeWebSocket(): void {
-    if (!this.isSessionAllowed()) {
+    if (!this.isSessionAllowed() || this.authRevoked || !this.isNavigatorOnline()) {
       return;
     }
     if (this.state !== 'sse-fallback' || this.probe) {
       return;
     }
-    const socket = new WebSocket(wsUrl(this.wsPath));
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(wsUrl(this.wsPath));
+    } catch {
+      return;
+    }
     this.probe = socket;
     socket.onopen = () => {
+      if (this.probe !== socket) {
+        return;
+      }
       this.probe = null;
       this.closeSse();
       this.attempt = 0;
       this.failures = 0;
+      this.setDiagnostic(null);
       this.ws = socket;
       this.attachSocket(socket);
       this.setState('open');
+      this.resetHeartbeatWatchdog();
       this.sendSubscribe([...this.subscriptions.keys()]);
     };
-    socket.onclose = () => {
+    socket.onclose = (event?: CloseEvent) => {
       if (this.probe === socket) {
         this.probe = null;
+        if (event?.code === 4401) {
+          this.authRevoked = true;
+          this.close();
+        } else if (event?.code === 4403 || event?.code === 1008) {
+          const reason = this.formatWsPolicyDiagnostic(event.code, 'staying on SSE fallback.');
+          this.setDiagnostic(reason);
+          console.warn(`[RealtimeClient] ${reason}`);
+        }
       }
     };
   }
@@ -411,6 +701,33 @@ export class RealtimeClient {
     }
   }
 
+  private clearHeartbeatWatchdog(): void {
+    if (this.heartbeatTimer !== null) {
+      clearTimeout(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  private resetHeartbeatWatchdog(): void {
+    this.clearHeartbeatWatchdog();
+    if (this.state !== 'open' || !this.ws) {
+      return;
+    }
+    this.heartbeatTimer = setTimeout(() => {
+      this.heartbeatTimer = null;
+      if (this.state !== 'open' || !this.ws) {
+        return;
+      }
+      const staleSocket = this.ws;
+      this.ws = null;
+      staleSocket.close();
+      console.warn(
+        '[RealtimeClient] WebSocket heartbeat timeout after 60s of silence; triggering reconnect.',
+      );
+      this.onWsFailure('WebSocket heartbeat timeout (60s silence)');
+    }, WS_HEARTBEAT_TIMEOUT_MS);
+  }
+
   private clearTimers(): void {
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
@@ -420,6 +737,7 @@ export class RealtimeClient {
       clearInterval(this.probeTimer);
       this.probeTimer = null;
     }
+    this.clearHeartbeatWatchdog();
   }
 
   private remember(id: string): boolean {
@@ -556,6 +874,9 @@ export class RealtimeClient {
     this.attempt = 0;
     this.failures = 0;
     this.lastEventId = undefined;
+    this.authRevoked = false;
+    this.permanentlyClosed = false;
+    this.setDiagnostic(null);
   }
 }
 
