@@ -87,8 +87,11 @@ test.describe('KAN-853 Zero-Mock Agent Onboarding UX Verification', () => {
 
   test('captures all 5 surfaces across viewports and themes with zero mocks', async ({ browser }) => {
     test.setTimeout(120000);
+    if (!LIVE_URL) {
+      throw new Error('Set KAN853_LIVE_URL to run zero-mock live-server E2E');
+    }
     mkdirSync(SCREENSHOT_DIR, { recursive: true });
-    const baseUrl = LIVE_URL!;
+    const baseUrl = LIVE_URL;
     const pageErrors: string[] = [];
 
     for (const vp of VIEWPORTS) {

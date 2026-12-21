@@ -143,6 +143,18 @@ function makeRouterFetchMock(overrides?: {
     if (url.includes('/api/v1/notifications')) {
       return Promise.resolve(makeSessionResponse({ items: [], unread_count: 0 }));
     }
+    if (url.includes('/api/v1/public/shares/') && url.includes('/issues')) {
+      return Promise.resolve(
+        makeSessionResponse({
+          items: [],
+          total: 0,
+          total_project: 0,
+          state_counts: { 'st-1': 0 },
+          has_more: false,
+          next_offset: null,
+        }),
+      );
+    }
     if (url.includes('/api/v1/public/shares/')) {
       return Promise.resolve(
         makeSessionResponse({

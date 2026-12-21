@@ -1255,10 +1255,8 @@ describe('LoginPage (KB-P3-35)', () => {
       }).not.toThrow();
       setItemSpy.mockRestore();
 
-      globalThis.BroadcastChannel = class ThrowingBC {
-        constructor() {
-          throw new Error('Blocked');
-        }
+      globalThis.BroadcastChannel = function ThrowingBC() {
+        throw new Error('Blocked');
       } as unknown as typeof BroadcastChannel;
       expect(() => {
         emitAuthStateChanged();

@@ -134,8 +134,7 @@ def _validate_foss_zero_paywall(
             )
     if platform_cells[0] == "💸":
         violations.append(
-            f"Feature '{row_label}' col 2 (👍kanban) "
-            "violates FOSS zero-paywall invariant with '💸'"
+            f"Feature '{row_label}' col 2 (👍kanban) violates FOSS zero-paywall invariant with '💸'"
         )
     return violations
 

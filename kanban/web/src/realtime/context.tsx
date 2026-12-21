@@ -162,9 +162,9 @@ function RealtimeProviderInner({
 
   const [state, setState] = useState<RealtimeState>(() => client.state);
   const [reconnectScheduled, setReconnectScheduled] = useState<boolean>(() =>
-    client.isReconnectScheduled(),
+    typeof client.isReconnectScheduled === 'function' ? client.isReconnectScheduled() : false,
   );
-  const [diagnostic, setDiagnostic] = useState<string | null>(() => client.lastDiagnostic);
+  const [diagnostic, setDiagnostic] = useState<string | null>(() => client.lastDiagnostic ?? null);
   const isPublicRoute = isPublicAuthRoute(pathname);
   const devBridgeEnabled = isStoryEnabled(
     import.meta.env.DEV,
@@ -248,11 +248,18 @@ function RealtimeProviderInner({
     }
     const unsubState = client.onStateChange((nextState) => {
       setState(nextState);
-      setReconnectScheduled(client.isReconnectScheduled());
+      setReconnectScheduled(
+        typeof client.isReconnectScheduled === 'function' ? client.isReconnectScheduled() : false,
+      );
     });
-    const unsubDiag = client.onDiagnosticChange((nextDiag) => {
-      setDiagnostic(nextDiag);
-    });
+    const unsubDiag =
+      typeof client.onDiagnosticChange === 'function'
+        ? client.onDiagnosticChange((nextDiag) => {
+            setDiagnostic(nextDiag);
+          })
+        : () => {
+            /* optional on partial test stubs */
+          };
     return () => {
       unsubState();
       unsubDiag();
