@@ -33,7 +33,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn, cast
 from urllib.parse import unquote, urlsplit
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
@@ -127,6 +127,7 @@ from kanban.services.entity_icons import coerce_icon_type
 from kanban.services.features import get_project_effective_features
 from kanban.services.flow_metrics import compute_project_flow_metrics
 from kanban.services.projects import get_project_or_404
+from kanban.services.query_filter import escape_ilike_literal, reject_lone_surrogates
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping
@@ -158,10 +159,22 @@ ADMIN_PUBLIC_SHARE_HEADERS: Final[dict[str, str]] = {
 # Bounded pagination, analytics, and short-lived server cache limits (SEC-PUBSHR-001)
 PUBLIC_SHARE_LIST_DEFAULT_LIMIT: Final[int] = 200
 PUBLIC_SHARE_LIST_MAX_LIMIT: Final[int] = 500
+PUBLIC_SHARE_PER_LANE_MAX_LIMIT: Final[int] = 100
+PUBLIC_SHARE_MAX_STATE_IDS_FILTER: Final[int] = 25
+PUBLIC_SHARE_SEARCH_MAX_LEN: Final[int] = 128
 PUBLIC_SHARE_DOCS_DEFAULT_LIMIT: Final[int] = 50
 PUBLIC_SHARE_DOCS_MAX_LIMIT: Final[int] = 100
 PUBLIC_SHARE_DOC_PAGES_MAX_PER_REQUEST: Final[int] = 500
 PUBLIC_SHARE_LIST_MAX_OFFSET: Final[int] = 50_000
+
+_ACTIONABLE_STATE_GROUPS: Final[frozenset[str]] = frozenset({"backlog", "unstarted", "started"})
+_TERMINAL_STATE_GROUPS: Final[frozenset[str]] = frozenset({"completed", "cancelled"})
+_ALLOWED_STATE_GROUP_TOKENS: Final[frozenset[str]] = frozenset(
+    {"actionable", "backlog", "unstarted", "started", "completed", "cancelled"}
+)
+_ALLOWED_SORT_KEYS: Final[frozenset[str]] = frozenset(
+    {"board_rank", "updated_desc", "sequence_desc", "priority"}
+)
 
 PUBLIC_SHARE_ANALYTICS_MIN_TRIALS: Final[int] = 10
 PUBLIC_SHARE_ANALYTICS_MAX_TRIALS: Final[int] = 5000
@@ -1928,47 +1941,255 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
     return items
 
 
-async def list_public_issues(  # noqa: PLR0913
+def _parse_public_state_groups(state_groups: str | None) -> tuple[bool, frozenset[str] | None]:
+    """Parse state_groups filter ('actionable' or comma-separated group names).
+
+    Returns (exclude_terminal, explicit_groups).
+    """
+    if state_groups is None:
+        return False, None
+    tokens = [tok.strip().lower() for tok in state_groups.split(",") if tok.strip()]
+    if not tokens:
+        return False, None
+    if tokens == ["actionable"]:
+        return True, None
+    resolved: set[str] = set()
+    for tok in tokens:
+        if tok not in _ALLOWED_STATE_GROUP_TOKENS:
+            raise ProblemException(
+                code="INVALID_PARAMETER",
+                status=422,
+                title="Invalid Parameter",
+                detail=f"Unsupported state_groups value: {tok}",
+                headers=dict(PUBLIC_SHARE_HEADERS),
+            )
+        if tok == "actionable":
+            resolved.update(_ACTIONABLE_STATE_GROUPS)
+        else:
+            resolved.add(tok)
+    return False, frozenset(resolved)
+
+
+def _parse_public_state_ids(state_ids: str | None) -> tuple[uuid.UUID, ...] | None:
+    """Parse comma-separated workflow state UUIDs (max 25)."""
+    if state_ids is None:
+        return None
+    parts = [part.strip() for part in state_ids.split(",") if part.strip()]
+    if not parts:
+        return None
+    if len(parts) > PUBLIC_SHARE_MAX_STATE_IDS_FILTER:
+        raise ProblemException(
+            code="INVALID_PARAMETER",
+            status=422,
+            title="Invalid Parameter",
+            detail=f"state_ids cannot exceed {PUBLIC_SHARE_MAX_STATE_IDS_FILTER} entries",
+            headers=dict(PUBLIC_SHARE_HEADERS),
+        )
+    parsed: list[uuid.UUID] = []
+    for raw in parts:
+        try:
+            parsed.append(uuid.UUID(raw))
+        except ValueError:
+            raise ProblemException(
+                code="INVALID_PARAMETER",
+                status=422,
+                title="Invalid Parameter",
+                detail="state_ids must contain valid UUIDs",
+                headers=dict(PUBLIC_SHARE_HEADERS),
+            ) from None
+    return tuple(dict.fromkeys(parsed))
+
+
+def _build_public_search_pattern(q: str | None) -> str | None:
+    """Validate raw q length (<=128) and lone surrogates, returning escaped ILIKE pattern."""
+    if q is None:
+        return None
+    if len(q) > PUBLIC_SHARE_SEARCH_MAX_LEN:
+        raise ProblemException(
+            code="INVALID_PARAMETER",
+            status=422,
+            title="Invalid Parameter",
+            detail=f"q must not exceed {PUBLIC_SHARE_SEARCH_MAX_LEN} characters",
+            headers=dict(PUBLIC_SHARE_HEADERS),
+        )
+    try:
+        reject_lone_surrogates(q)
+    except ProblemException as exc:
+        merged = dict(PUBLIC_SHARE_HEADERS)
+        if exc.headers:
+            merged.update(exc.headers)
+        exc.headers = merged
+        raise
+    clean_q = _RE_ASCII_CTRL.sub("", q).strip()
+    if not clean_q:
+        return None
+    escaped = escape_ilike_literal(clean_q)
+    return f"%{escaped}%"
+
+
+def _validate_per_lane_limit(per_lane_limit: int | None) -> int | None:
+    """Validate optional per_lane_limit (1..100)."""
+    if per_lane_limit is None:
+        return None
+    val_obj: object = per_lane_limit
+    if (
+        isinstance(val_obj, bool)
+        or not isinstance(val_obj, int)
+        or not (1 <= val_obj <= PUBLIC_SHARE_PER_LANE_MAX_LIMIT)
+    ):
+        raise ProblemException(
+            code="INVALID_PARAMETER",
+            status=422,
+            title="Invalid Parameter",
+            detail=f"per_lane_limit must be between 1 and {PUBLIC_SHARE_PER_LANE_MAX_LIMIT}",
+            headers=dict(PUBLIC_SHARE_HEADERS),
+        )
+    return val_obj
+
+
+async def list_public_issues(  # noqa: C901, PLR0912, PLR0913, PLR0915
     bundle: PublicShareSessionBundle,
     *,
     state_id: uuid.UUID | None = None,
+    state_groups: str | None = None,
+    state_ids: str | None = None,
+    q: str | None = None,
+    sort: str = "board_rank",
+    per_lane_limit: int | None = None,
     cycle_id: uuid.UUID | None = None,
     module_id: uuid.UUID | None = None,
     limit: int = PUBLIC_SHARE_LIST_DEFAULT_LIMIT,
     offset: int = 0,
 ) -> PublicShareIssueListResponse:
-    """List RLS-visible, non-deleted issues for a public share."""
+    """List RLS-visible, non-deleted, non-archived issues with filtering & pagination."""
     _require_issues_access(bundle)
     limit, offset = _validate_list_pagination(limit, offset)
+    per_lane_limit = _validate_per_lane_limit(per_lane_limit)
+    exclude_terminal, explicit_groups = _parse_public_state_groups(state_groups)
+    parsed_state_ids = _parse_public_state_ids(state_ids)
+    search_pattern = _build_public_search_pattern(q)
+    if sort not in _ALLOWED_SORT_KEYS:
+        raise ProblemException(
+            code="INVALID_PARAMETER",
+            status=422,
+            title="Invalid Parameter",
+            detail=f"Unsupported sort value: {sort}",
+            headers=dict(PUBLIC_SHARE_HEADERS),
+        )
+
+    # Seed state_counts to 0 for every project WorkflowState so UI always has complete state keys.
+    state_dtos, _, _ = await _load_project_taxonomies(bundle.session, bundle.project.id)
+    state_counts: dict[str, int] = {str(st.id): 0 for st in state_dtos}
+
+    count_rows = (
+        await bundle.session.execute(
+            select(Issue.state_id, func.count(Issue.id))
+            .join(ObjectRecord, ObjectRecord.id == Issue.id)
+            .where(
+                Issue.project_id == bundle.project.id,
+                ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
+            )
+            .group_by(Issue.state_id)
+        )
+    ).all()
+    for st_id, cnt in count_rows:
+        state_counts[str(st_id)] = int(cnt)
+    total_project = sum(state_counts.values())
+
+    base_filters: list[Any] = [
+        Issue.project_id == bundle.project.id,
+        ObjectRecord.deleted_at.is_(None),
+        ObjectRecord.archived_at.is_(None),
+    ]
+    if state_id is not None:
+        base_filters.append(Issue.state_id == state_id)
+    if parsed_state_ids is not None:
+        base_filters.append(Issue.state_id.in_(parsed_state_ids))
+    if cycle_id is not None:
+        if "cycles" not in bundle.effective_views:
+            public_not_found()
+        base_filters.append(Issue.cycle_id == cycle_id)
+    if module_id is not None:
+        if "modules" not in bundle.effective_views:
+            public_not_found()
+        base_filters.append(
+            Issue.id.in_(select(IssueModule.issue_id).where(IssueModule.module_id == module_id))
+        )
+    if exclude_terminal:
+        base_filters.append(WorkflowState.state_group.notin_(_TERMINAL_STATE_GROUPS))
+    elif explicit_groups is not None:
+        base_filters.append(WorkflowState.state_group.in_(explicit_groups))
+    if search_pattern is not None:
+        base_filters.append(
+            or_(
+                ObjectRecord.canonical_key.ilike(search_pattern, escape="\\"),
+                Issue.summary.ilike(search_pattern, escape="\\"),
+            )
+        )
+
+    total_stmt = (
+        select(func.count(Issue.id))
+        .join(ObjectRecord, ObjectRecord.id == Issue.id)
+        .join(WorkflowState, WorkflowState.id == Issue.state_id)
+        .where(*base_filters)
+    )
+    total = int((await bundle.session.execute(total_stmt)).scalar_one())
+
+    if sort == "updated_desc":
+        order_clauses: tuple[Any, ...] = (
+            ObjectRecord.updated_at.desc(),
+            Issue.sequence_id.desc(),
+        )
+    elif sort == "sequence_desc":
+        order_clauses = (Issue.sequence_id.desc(),)
+    elif sort == "priority":
+        order_clauses = (ProjectPriority.sort_order.asc(), Issue.sequence_id.asc())
+    else:
+        order_clauses = (Issue.board_rank.asc(), Issue.sequence_id.asc())
 
     stmt = (
         select(Issue, ObjectRecord)
         .join(ObjectRecord, ObjectRecord.id == Issue.id)
-        .where(
-            Issue.project_id == bundle.project.id,
-            ObjectRecord.deleted_at.is_(None),
-            ObjectRecord.archived_at.is_(None),
-        )
+        .join(WorkflowState, WorkflowState.id == Issue.state_id)
     )
-    if state_id is not None:
-        stmt = stmt.where(Issue.state_id == state_id)
-    if cycle_id is not None:
-        if "cycles" not in bundle.effective_views:
-            public_not_found()
-        stmt = stmt.where(Issue.cycle_id == cycle_id)
-    if module_id is not None:
-        if "modules" not in bundle.effective_views:
-            public_not_found()
-        stmt = stmt.join(IssueModule, IssueModule.issue_id == Issue.id).where(
-            IssueModule.module_id == module_id
+    if sort == "priority":
+        stmt = stmt.join(ProjectPriority, ProjectPriority.id == Issue.priority_id)
+    stmt = stmt.where(*base_filters)
+
+    if per_lane_limit is not None:
+        lane_rn = (
+            func.row_number()
+            .over(
+                partition_by=Issue.state_id,
+                order_by=(Issue.board_rank.asc(), Issue.sequence_id.asc()),
+            )
+            .label("lane_rn")
+        )
+        ranked_subq = (
+            select(Issue.id.label("issue_id"), lane_rn)
+            .join(ObjectRecord, ObjectRecord.id == Issue.id)
+            .join(WorkflowState, WorkflowState.id == Issue.state_id)
+            .where(*base_filters)
+            .subquery()
+        )
+        stmt = stmt.join(ranked_subq, ranked_subq.c.issue_id == Issue.id).where(
+            ranked_subq.c.lane_rn <= per_lane_limit
         )
 
-    stmt = (
-        stmt.order_by(Issue.board_rank.asc(), Issue.sequence_id.asc()).limit(limit).offset(offset)
-    )
+    stmt = stmt.order_by(*order_clauses).limit(limit).offset(offset)
     rows = [(r[0], r[1]) for r in (await bundle.session.execute(stmt)).all()]
     items = await _hydrate_public_issues(bundle, rows)
-    return PublicShareIssueListResponse(items=items, total=len(items))
+    has_more = (offset + len(items)) < total
+    next_offset = (offset + len(items)) if has_more else None
+    return PublicShareIssueListResponse(
+        items=items,
+        total=total,
+        total_project=total_project,
+        state_counts=state_counts,
+        has_more=has_more,
+        next_offset=next_offset,
+    )
 
 
 async def _resolve_public_issue_or_404(

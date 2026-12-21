@@ -1,0 +1,2865 @@
+diff --git a/kanban/api/v1/public_shares.py b/kanban/api/v1/public_shares.py
+index bcaa4aac..7cbb4acd 100644
+--- a/kanban/api/v1/public_shares.py
++++ b/kanban/api/v1/public_shares.py
+@@ -59,6 +59,7 @@ from kanban.api.v1.schemas.public_share import (
+     PublicShareModuleListResponse,
+     PublicShareRevokeAllResponse,
+     PublicShareSavedViewListResponse,
++    PublicShareSortKey,
+     PublicShareStickyListResponse,
+     PublicShareUpdateRequest,
+ )
+@@ -537,6 +538,14 @@ async def list_public_share_issues(  # noqa: PLR0913, PLR0917
+     token: str,
+     request: Request,
+     state_id: Annotated[uuid.UUID | None, Query()] = None,
++    state_groups: Annotated[str | None, Query(max_length=128)] = None,
++    state_ids: Annotated[str | None, Query(max_length=1200)] = None,
++    q: Annotated[str | None, Query()] = None,
++    sort: Annotated[PublicShareSortKey, Query()] = "board_rank",
++    per_lane_limit: Annotated[
++        int | None,
++        Query(ge=1, le=svc.PUBLIC_SHARE_PER_LANE_MAX_LIMIT),
++    ] = None,
+     cycle_id: Annotated[uuid.UUID | None, Query()] = None,
+     module_id: Annotated[uuid.UUID | None, Query()] = None,
+     limit: Annotated[int, Query(ge=1, le=svc.PUBLIC_SHARE_LIST_MAX_LIMIT)] = (
+@@ -552,6 +561,11 @@ async def list_public_share_issues(  # noqa: PLR0913, PLR0917
+         return await svc.list_public_issues(
+             bundle,
+             state_id=state_id,
++            state_groups=state_groups,
++            state_ids=state_ids,
++            q=q,
++            sort=sort,
++            per_lane_limit=per_lane_limit,
+             cycle_id=cycle_id,
+             module_id=module_id,
+             limit=limit,
+diff --git a/kanban/api/v1/schemas/public_share.py b/kanban/api/v1/schemas/public_share.py
+index c2d249fc..d69ed570 100644
+--- a/kanban/api/v1/schemas/public_share.py
++++ b/kanban/api/v1/schemas/public_share.py
+@@ -503,13 +503,20 @@ class PublicShareIssueSummary(BaseModel):
+     updated_at: datetime
+ 
+ 
++PublicShareSortKey = Literal["board_rank", "updated_desc", "sequence_desc", "priority"]
++
++
+ class PublicShareIssueListResponse(BaseModel):
+-    """Allowlisted list of issues returned by GET /api/v1/public/shares/{token}/issues."""
++    """Allowlisted paginated list of issues returned by GET /api/v1/public/shares/{token}/issues."""
+ 
+     model_config = ConfigDict(extra="forbid")
+ 
+     items: list[PublicShareIssueSummary]
+     total: int
++    total_project: int = 0
++    state_counts: dict[str, int] = Field(default_factory=dict)
++    has_more: bool = False
++    next_offset: int | None = None
+ 
+ 
+ class PublicShareReactionCount(BaseModel):
+diff --git a/kanban/services/public_share_service.py b/kanban/services/public_share_service.py
+index 7550c1a4..419d0900 100644
+--- a/kanban/services/public_share_service.py
++++ b/kanban/services/public_share_service.py
+@@ -33,7 +33,7 @@ from datetime import UTC, datetime
+ from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn, cast
+ from urllib.parse import unquote, urlsplit
+ 
+-from sqlalchemy import func, select, text
++from sqlalchemy import func, or_, select, text
+ from sqlalchemy.exc import IntegrityError
+ from sqlalchemy.orm import aliased
+ 
+@@ -127,6 +127,7 @@ from kanban.services.entity_icons import coerce_icon_type
+ from kanban.services.features import get_project_effective_features
+ from kanban.services.flow_metrics import compute_project_flow_metrics
+ from kanban.services.projects import get_project_or_404
++from kanban.services.query_filter import escape_ilike_literal, reject_lone_surrogates
+ 
+ if TYPE_CHECKING:
+     from collections.abc import AsyncIterator, Mapping
+@@ -158,11 +159,23 @@ ADMIN_PUBLIC_SHARE_HEADERS: Final[dict[str, str]] = {
+ # Bounded pagination, analytics, and short-lived server cache limits (SEC-PUBSHR-001)
+ PUBLIC_SHARE_LIST_DEFAULT_LIMIT: Final[int] = 200
+ PUBLIC_SHARE_LIST_MAX_LIMIT: Final[int] = 500
++PUBLIC_SHARE_PER_LANE_MAX_LIMIT: Final[int] = 100
++PUBLIC_SHARE_MAX_STATE_IDS_FILTER: Final[int] = 25
++PUBLIC_SHARE_SEARCH_MAX_LEN: Final[int] = 128
+ PUBLIC_SHARE_DOCS_DEFAULT_LIMIT: Final[int] = 50
+ PUBLIC_SHARE_DOCS_MAX_LIMIT: Final[int] = 100
+ PUBLIC_SHARE_DOC_PAGES_MAX_PER_REQUEST: Final[int] = 500
+ PUBLIC_SHARE_LIST_MAX_OFFSET: Final[int] = 50_000
+ 
++_ACTIONABLE_STATE_GROUPS: Final[frozenset[str]] = frozenset({"backlog", "unstarted", "started"})
++_TERMINAL_STATE_GROUPS: Final[frozenset[str]] = frozenset({"completed", "cancelled"})
++_ALLOWED_STATE_GROUP_TOKENS: Final[frozenset[str]] = frozenset(
++    {"actionable", "backlog", "unstarted", "started", "completed", "cancelled"}
++)
++_ALLOWED_SORT_KEYS: Final[frozenset[str]] = frozenset(
++    {"board_rank", "updated_desc", "sequence_desc", "priority"}
++)
++
+ PUBLIC_SHARE_ANALYTICS_MIN_TRIALS: Final[int] = 10
+ PUBLIC_SHARE_ANALYTICS_MAX_TRIALS: Final[int] = 5000
+ PUBLIC_SHARE_ANALYTICS_DEFAULT_TRIALS: Final[int] = 2000
+@@ -1928,47 +1941,255 @@ async def _hydrate_public_issues(  # noqa: C901, PLR0912, PLR0915
+     return items
+ 
+ 
+-async def list_public_issues(  # noqa: PLR0913
++def _parse_public_state_groups(state_groups: str | None) -> tuple[bool, frozenset[str] | None]:
++    """Parse state_groups filter ('actionable' or comma-separated group names).
++
++    Returns (exclude_terminal, explicit_groups).
++    """
++    if state_groups is None:
++        return False, None
++    tokens = [tok.strip().lower() for tok in state_groups.split(",") if tok.strip()]
++    if not tokens:
++        return False, None
++    if tokens == ["actionable"]:
++        return True, None
++    resolved: set[str] = set()
++    for tok in tokens:
++        if tok not in _ALLOWED_STATE_GROUP_TOKENS:
++            raise ProblemException(
++                code="INVALID_PARAMETER",
++                status=422,
++                title="Invalid Parameter",
++                detail=f"Unsupported state_groups value: {tok}",
++                headers=dict(PUBLIC_SHARE_HEADERS),
++            )
++        if tok == "actionable":
++            resolved.update(_ACTIONABLE_STATE_GROUPS)
++        else:
++            resolved.add(tok)
++    return False, frozenset(resolved)
++
++
++def _parse_public_state_ids(state_ids: str | None) -> tuple[uuid.UUID, ...] | None:
++    """Parse comma-separated workflow state UUIDs (max 25)."""
++    if state_ids is None:
++        return None
++    parts = [part.strip() for part in state_ids.split(",") if part.strip()]
++    if not parts:
++        return None
++    if len(parts) > PUBLIC_SHARE_MAX_STATE_IDS_FILTER:
++        raise ProblemException(
++            code="INVALID_PARAMETER",
++            status=422,
++            title="Invalid Parameter",
++            detail=f"state_ids cannot exceed {PUBLIC_SHARE_MAX_STATE_IDS_FILTER} entries",
++            headers=dict(PUBLIC_SHARE_HEADERS),
++        )
++    parsed: list[uuid.UUID] = []
++    for raw in parts:
++        try:
++            parsed.append(uuid.UUID(raw))
++        except ValueError:
++            raise ProblemException(
++                code="INVALID_PARAMETER",
++                status=422,
++                title="Invalid Parameter",
++                detail="state_ids must contain valid UUIDs",
++                headers=dict(PUBLIC_SHARE_HEADERS),
++            ) from None
++    return tuple(dict.fromkeys(parsed))
++
++
++def _build_public_search_pattern(q: str | None) -> str | None:
++    """Validate raw q length (<=128) and lone surrogates, returning escaped ILIKE pattern."""
++    if q is None:
++        return None
++    if len(q) > PUBLIC_SHARE_SEARCH_MAX_LEN:
++        raise ProblemException(
++            code="INVALID_PARAMETER",
++            status=422,
++            title="Invalid Parameter",
++            detail=f"q must not exceed {PUBLIC_SHARE_SEARCH_MAX_LEN} characters",
++            headers=dict(PUBLIC_SHARE_HEADERS),
++        )
++    try:
++        reject_lone_surrogates(q)
++    except ProblemException as exc:
++        merged = dict(PUBLIC_SHARE_HEADERS)
++        if exc.headers:
++            merged.update(exc.headers)
++        exc.headers = merged
++        raise
++    clean_q = _RE_ASCII_CTRL.sub("", q).strip()
++    if not clean_q:
++        return None
++    escaped = escape_ilike_literal(clean_q)
++    return f"%{escaped}%"
++
++
++def _validate_per_lane_limit(per_lane_limit: int | None) -> int | None:
++    """Validate optional per_lane_limit (1..100)."""
++    if per_lane_limit is None:
++        return None
++    val_obj: object = per_lane_limit
++    if (
++        isinstance(val_obj, bool)
++        or not isinstance(val_obj, int)
++        or not (1 <= val_obj <= PUBLIC_SHARE_PER_LANE_MAX_LIMIT)
++    ):
++        raise ProblemException(
++            code="INVALID_PARAMETER",
++            status=422,
++            title="Invalid Parameter",
++            detail=f"per_lane_limit must be between 1 and {PUBLIC_SHARE_PER_LANE_MAX_LIMIT}",
++            headers=dict(PUBLIC_SHARE_HEADERS),
++        )
++    return val_obj
++
++
++async def list_public_issues(  # noqa: C901, PLR0912, PLR0913, PLR0915
+     bundle: PublicShareSessionBundle,
+     *,
+     state_id: uuid.UUID | None = None,
++    state_groups: str | None = None,
++    state_ids: str | None = None,
++    q: str | None = None,
++    sort: str = "board_rank",
++    per_lane_limit: int | None = None,
+     cycle_id: uuid.UUID | None = None,
+     module_id: uuid.UUID | None = None,
+     limit: int = PUBLIC_SHARE_LIST_DEFAULT_LIMIT,
+     offset: int = 0,
+ ) -> PublicShareIssueListResponse:
+-    """List RLS-visible, non-deleted issues for a public share."""
++    """List RLS-visible, non-deleted, non-archived issues with filtering & pagination."""
+     _require_issues_access(bundle)
+     limit, offset = _validate_list_pagination(limit, offset)
++    per_lane_limit = _validate_per_lane_limit(per_lane_limit)
++    exclude_terminal, explicit_groups = _parse_public_state_groups(state_groups)
++    parsed_state_ids = _parse_public_state_ids(state_ids)
++    search_pattern = _build_public_search_pattern(q)
++    if sort not in _ALLOWED_SORT_KEYS:
++        raise ProblemException(
++            code="INVALID_PARAMETER",
++            status=422,
++            title="Invalid Parameter",
++            detail=f"Unsupported sort value: {sort}",
++            headers=dict(PUBLIC_SHARE_HEADERS),
++        )
+ 
+-    stmt = (
+-        select(Issue, ObjectRecord)
+-        .join(ObjectRecord, ObjectRecord.id == Issue.id)
+-        .where(
+-            Issue.project_id == bundle.project.id,
+-            ObjectRecord.deleted_at.is_(None),
+-            ObjectRecord.archived_at.is_(None),
++    # Seed state_counts to 0 for every project WorkflowState so UI always has complete state keys.
++    state_dtos, _, _ = await _load_project_taxonomies(bundle.session, bundle.project.id)
++    state_counts: dict[str, int] = {str(st.id): 0 for st in state_dtos}
++
++    count_rows = (
++        await bundle.session.execute(
++            select(Issue.state_id, func.count(Issue.id))
++            .join(ObjectRecord, ObjectRecord.id == Issue.id)
++            .where(
++                Issue.project_id == bundle.project.id,
++                ObjectRecord.deleted_at.is_(None),
++                ObjectRecord.archived_at.is_(None),
++            )
++            .group_by(Issue.state_id)
+         )
+-    )
++    ).all()
++    for st_id, cnt in count_rows:
++        state_counts[str(st_id)] = int(cnt)
++    total_project = sum(state_counts.values())
++
++    base_filters: list[Any] = [
++        Issue.project_id == bundle.project.id,
++        ObjectRecord.deleted_at.is_(None),
++        ObjectRecord.archived_at.is_(None),
++    ]
+     if state_id is not None:
+-        stmt = stmt.where(Issue.state_id == state_id)
++        base_filters.append(Issue.state_id == state_id)
++    if parsed_state_ids is not None:
++        base_filters.append(Issue.state_id.in_(parsed_state_ids))
+     if cycle_id is not None:
+         if "cycles" not in bundle.effective_views:
+             public_not_found()
+-        stmt = stmt.where(Issue.cycle_id == cycle_id)
++        base_filters.append(Issue.cycle_id == cycle_id)
+     if module_id is not None:
+         if "modules" not in bundle.effective_views:
+             public_not_found()
+-        stmt = stmt.join(IssueModule, IssueModule.issue_id == Issue.id).where(
+-            IssueModule.module_id == module_id
++        base_filters.append(
++            Issue.id.in_(select(IssueModule.issue_id).where(IssueModule.module_id == module_id))
++        )
++    if exclude_terminal:
++        base_filters.append(WorkflowState.state_group.notin_(_TERMINAL_STATE_GROUPS))
++    elif explicit_groups is not None:
++        base_filters.append(WorkflowState.state_group.in_(explicit_groups))
++    if search_pattern is not None:
++        base_filters.append(
++            or_(
++                ObjectRecord.canonical_key.ilike(search_pattern, escape="\\"),
++                Issue.summary.ilike(search_pattern, escape="\\"),
++            )
++        )
++
++    total_stmt = (
++        select(func.count(Issue.id))
++        .join(ObjectRecord, ObjectRecord.id == Issue.id)
++        .join(WorkflowState, WorkflowState.id == Issue.state_id)
++        .where(*base_filters)
++    )
++    total = int((await bundle.session.execute(total_stmt)).scalar_one())
++
++    if sort == "updated_desc":
++        order_clauses: tuple[Any, ...] = (
++            ObjectRecord.updated_at.desc(),
++            Issue.sequence_id.desc(),
+         )
++    elif sort == "sequence_desc":
++        order_clauses = (Issue.sequence_id.desc(),)
++    elif sort == "priority":
++        order_clauses = (ProjectPriority.sort_order.asc(), Issue.sequence_id.asc())
++    else:
++        order_clauses = (Issue.board_rank.asc(), Issue.sequence_id.asc())
+ 
+     stmt = (
+-        stmt.order_by(Issue.board_rank.asc(), Issue.sequence_id.asc()).limit(limit).offset(offset)
++        select(Issue, ObjectRecord)
++        .join(ObjectRecord, ObjectRecord.id == Issue.id)
++        .join(WorkflowState, WorkflowState.id == Issue.state_id)
+     )
++    if sort == "priority":
++        stmt = stmt.join(ProjectPriority, ProjectPriority.id == Issue.priority_id)
++    stmt = stmt.where(*base_filters)
++
++    if per_lane_limit is not None:
++        lane_rn = (
++            func.row_number()
++            .over(
++                partition_by=Issue.state_id,
++                order_by=(Issue.board_rank.asc(), Issue.sequence_id.asc()),
++            )
++            .label("lane_rn")
++        )
++        ranked_subq = (
++            select(Issue.id.label("issue_id"), lane_rn)
++            .join(ObjectRecord, ObjectRecord.id == Issue.id)
++            .join(WorkflowState, WorkflowState.id == Issue.state_id)
++            .where(*base_filters)
++            .subquery()
++        )
++        stmt = stmt.join(ranked_subq, ranked_subq.c.issue_id == Issue.id).where(
++            ranked_subq.c.lane_rn <= per_lane_limit
++        )
++
++    stmt = stmt.order_by(*order_clauses).limit(limit).offset(offset)
+     rows = [(r[0], r[1]) for r in (await bundle.session.execute(stmt)).all()]
+     items = await _hydrate_public_issues(bundle, rows)
+-    return PublicShareIssueListResponse(items=items, total=len(items))
++    has_more = (offset + len(items)) < total
++    next_offset = (offset + len(items)) if has_more else None
++    return PublicShareIssueListResponse(
++        items=items,
++        total=total,
++        total_project=total_project,
++        state_counts=state_counts,
++        has_more=has_more,
++        next_offset=next_offset,
++    )
+ 
+ 
+ async def _resolve_public_issue_or_404(
+diff --git a/kanban/tests/api/test_public_share_pagination_and_filters.py b/kanban/tests/api/test_public_share_pagination_and_filters.py
+new file mode 100644
+index 00000000..3bae9832
+--- /dev/null
++++ b/kanban/tests/api/test_public_share_pagination_and_filters.py
+@@ -0,0 +1,592 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""API and service tests for paginated, filtered public share issues (KAN-882)."""
++
++from __future__ import annotations
++
++import uuid
++from datetime import UTC, datetime, timedelta
++from typing import TYPE_CHECKING, Any
++
++import pytest
++from sqlalchemy import select, text
++
++from database.models import (
++    Issue,
++    IssueAssignee,
++    IssueComment,
++    ProjectPriority,
++    WorkflowState,
++)
++from kanban.api.problems import ProblemException
++from kanban.services import public_share_service as svc
++from kanban.tests.security.helpers import create_registered_object, rebuild_era
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++async def _enroll_totp(api_env: ApiEnv, user: SeededUser) -> None:
++    await api_env.seed.execute(
++        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'kek-v1')"),
++        {
++            "p_id": user.id,
++            "blob": b"\x01" + b"\x00" * 28,
++            "dek": b"\x01" + b"\x00" * 44,
++        },
++    )
++    res = await api_env.seed.execute(
++        text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
++        {"p_id": user.id},
++    )
++    row = res.mappings().first()
++    if row:
++        await api_env.seed.execute(
++            text("SELECT kb_auth.totp_confirm(:p_fid, 100)"),
++            {"p_fid": row["id"]},
++        )
++    await api_env.seed.commit()
++
++
++def _assert_public_headers(resp: httpx.Response) -> None:
++    assert resp.headers.get("referrer-policy") == "no-referrer"
++    assert resp.headers.get("cache-control") == "no-store, max-age=0"
++    assert resp.headers.get("x-robots-tag") == "noindex, nofollow, noarchive"
++
++
++async def _seed_issue(  # noqa: PLR0913
++    api_env: ApiEnv,
++    *,
++    project_id: uuid.UUID,
++    created_by: uuid.UUID,
++    seq: int,
++    key: str,
++    summary: str,
++    state_id: uuid.UUID,
++    priority_id: uuid.UUID,
++    board_rank: str,
++    description_markdown: str | None = None,
++    updated_at: datetime | None = None,
++    deleted: bool = False,
++    archived: bool = False,
++) -> uuid.UUID:
++    alloc_seq = (
++        await api_env.seed.execute(
++            text("SELECT allocate_issue_sequence(:pid)"),
++            {"pid": project_id},
++        )
++    ).scalar_one()
++    assert alloc_seq == seq
++    iss_id = await create_registered_object(
++        api_env.seed,
++        api_env.workspace_id,
++        kind="issue",
++        key=key,
++        title=summary,
++        project_id=project_id,
++        created_by_id=created_by,
++    )
++    api_env.seed.add(
++        Issue(
++            id=iss_id,
++            object_type="issue",
++            workspace_id=api_env.workspace_id,
++            project_id=project_id,
++            sequence_id=seq,
++            summary=summary,
++            description_markdown=description_markdown,
++            state_id=state_id,
++            priority_id=priority_id,
++            board_rank=board_rank,
++            created_by_id=created_by,
++        )
++    )
++    await api_env.seed.flush()
++    if updated_at is not None:
++        await api_env.seed.execute(
++            text("UPDATE objects SET updated_at = :ts WHERE id = :oid"),
++            {"ts": updated_at, "oid": iss_id},
++        )
++    if deleted:
++        await api_env.seed.execute(
++            text("UPDATE objects SET deleted_at = NOW() WHERE id = :oid"),
++            {"oid": iss_id},
++        )
++    if archived:
++        await api_env.seed.execute(
++            text("UPDATE objects SET archived_at = NOW() WHERE id = :oid"),
++            {"oid": iss_id},
++        )
++    return iss_id
++
++
++@pytest.mark.asyncio
++async def test_public_share_pagination_state_counts_actionable_and_per_lane(  # noqa: PLR0915
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Verify state_counts, total, actionable custom states, per_lane_limit, and paging."""
++    ws_admin = await make_user("pg_ws_admin", workspace_role="WORKSPACE_ADMIN")
++    await _enroll_totp(api_env, ws_admin)
++    proj_id = await make_project("PGBD", created_by=ws_admin)
++
++    states = list(
++        (
++            await api_env.seed.execute(
++                select(WorkflowState)
++                .where(WorkflowState.project_id == proj_id)
++                .order_by(WorkflowState.sort_order.asc())
++            )
++        )
++        .scalars()
++        .all()
++    )
++    by_group = {st.state_group: st for st in states}
++    st_backlog = by_group["backlog"]
++    st_unstarted = by_group["unstarted"]
++    st_started = by_group["started"]
++    st_completed = by_group["completed"]
++    st_cancelled = by_group["cancelled"]
++
++    # Add a custom non-terminal state (Crazy_Ideas) and a 0-count state (Blocked_Empty)
++    st_crazy = WorkflowState(
++        workspace_id=api_env.workspace_id,
++        project_id=proj_id,
++        name="Crazy_Ideas",
++        state_group="unstarted",
++        color_hex="#7c3aed",
++        sort_order=25,
++    )
++    st_empty = WorkflowState(
++        workspace_id=api_env.workspace_id,
++        project_id=proj_id,
++        name="Blocked_Empty",
++        state_group="started",
++        color_hex="#64748b",
++        sort_order=26,
++    )
++    api_env.seed.add_all([st_crazy, st_empty])
++    await api_env.seed.flush()
++
++    priorities = list(
++        (
++            await api_env.seed.execute(
++                select(ProjectPriority)
++                .where(ProjectPriority.project_id == proj_id)
++                .order_by(ProjectPriority.sort_order.asc())
++            )
++        )
++        .scalars()
++        .all()
++    )
++    pr_default = priorities[0]
++
++    seq = 1
++    # 5 Backlog, 3 Crazy_Ideas, 4 Started, 6 Completed, 2 Cancelled -> 20 visible (12 active)
++    for idx in range(5):
++        await _seed_issue(
++            api_env,
++            project_id=proj_id,
++            created_by=ws_admin.id,
++            seq=seq,
++            key=f"PGBD-{seq}",
++            summary=f"Backlog card {idx}",
++            state_id=st_backlog.id,
++            priority_id=pr_default.id,
++            board_rank=f"a{seq:04d}",
++        )
++        seq += 1
++    for idx in range(3):
++        await _seed_issue(
++            api_env,
++            project_id=proj_id,
++            created_by=ws_admin.id,
++            seq=seq,
++            key=f"PGBD-{seq}",
++            summary=f"Crazy idea {idx}",
++            state_id=st_crazy.id,
++            priority_id=pr_default.id,
++            board_rank=f"b{seq:04d}",
++        )
++        seq += 1
++    for idx in range(4):
++        await _seed_issue(
++            api_env,
++            project_id=proj_id,
++            created_by=ws_admin.id,
++            seq=seq,
++            key=f"PGBD-{seq}",
++            summary=f"Active work {idx}",
++            state_id=st_started.id,
++            priority_id=pr_default.id,
++            board_rank=f"c{seq:04d}",
++        )
++        seq += 1
++    for idx in range(6):
++        await _seed_issue(
++            api_env,
++            project_id=proj_id,
++            created_by=ws_admin.id,
++            seq=seq,
++            key=f"PGBD-{seq}",
++            summary=f"Completed item {idx}",
++            state_id=st_completed.id,
++            priority_id=pr_default.id,
++            board_rank=f"d{seq:04d}",
++        )
++        seq += 1
++    for idx in range(2):
++        await _seed_issue(
++            api_env,
++            project_id=proj_id,
++            created_by=ws_admin.id,
++            seq=seq,
++            key=f"PGBD-{seq}",
++            summary=f"Cancelled item {idx}",
++            state_id=st_cancelled.id,
++            priority_id=pr_default.id,
++            board_rank=f"e{seq:04d}",
++        )
++        seq += 1
++
++    # Soft-deleted & archived issues must NEVER appear in items, total, or state_counts
++    await _seed_issue(
++        api_env,
++        project_id=proj_id,
++        created_by=ws_admin.id,
++        seq=seq,
++        key=f"PGBD-{seq}",
++        summary="Soft deleted ghost",
++        state_id=st_unstarted.id,
++        priority_id=pr_default.id,
++        board_rank="z0001",
++        deleted=True,
++    )
++    seq += 1
++    await _seed_issue(
++        api_env,
++        project_id=proj_id,
++        created_by=ws_admin.id,
++        seq=seq,
++        key=f"PGBD-{seq}",
++        summary="Archived ghost",
++        state_id=st_unstarted.id,
++        priority_id=pr_default.id,
++        board_rank="z0002",
++        archived=True,
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    r_create = await as_principal(ws_admin, aal_level=2).post(
++        "/api/v1/projects/PGBD/public-shares",
++        json={
++            "name": "Board Pagination Share",
++            "shared_views": ["board", "list", "table"],
++            "default_view": "board",
++            "metadata_policy": {
++                "show_descriptions": True,
++                "show_fields": True,
++                "show_assignees": False,
++                "show_comments": False,
++                "show_reactions": False,
++                "show_history": False,
++                "show_attachments": False,
++            },
++            "acknowledged_public_exposure": True,
++        },
++    )
++    assert r_create.status_code == 201
++    token = str(r_create.json()["share_path"]).removeprefix("/share/")
++    api_env.resolver.principal = None
++
++    # 1. state_groups=actionable + per_lane_limit=2 preserves Crazy_Ideas & hides closed
++    r_act = await api_env.client.get(
++        f"/api/v1/public/shares/{token}/issues?state_groups=actionable&per_lane_limit=2&limit=500"
++    )
++    assert r_act.status_code == 200
++    _assert_public_headers(r_act)
++    data_act: dict[str, Any] = r_act.json()
++    assert data_act["total"] == 12
++    assert data_act["total_project"] == 20
++    assert data_act["has_more"] is True
++    assert data_act["next_offset"] == 6
++    # Every project workflow state is seeded in state_counts including 0-count states
++    assert data_act["state_counts"][str(st_backlog.id)] == 5
++    assert data_act["state_counts"][str(st_crazy.id)] == 3
++    assert data_act["state_counts"][str(st_started.id)] == 4
++    assert data_act["state_counts"][str(st_completed.id)] == 6
++    assert data_act["state_counts"][str(st_cancelled.id)] == 2
++    assert data_act["state_counts"][str(st_empty.id)] == 0
++    assert data_act["state_counts"][str(st_unstarted.id)] == 0
++
++    returned_keys = [it["key"] for it in data_act["items"]]
++    assert returned_keys == [
++        "PGBD-1",
++        "PGBD-2",
++        "PGBD-6",
++        "PGBD-7",
++        "PGBD-9",
++        "PGBD-10",
++    ]
++    assert all(
++        it["state"]["state_group"] not in ("completed", "cancelled") for it in data_act["items"]
++    )
++
++    # 2. Per-column pagination: state_ids=<st_backlog>&offset=2&limit=2
++    r_col = await api_env.client.get(
++        f"/api/v1/public/shares/{token}/issues?state_ids={st_backlog.id}&offset=2&limit=2"
++    )
++    assert r_col.status_code == 200
++    col_data = r_col.json()
++    assert [it["key"] for it in col_data["items"]] == ["PGBD-3", "PGBD-4"]
++    assert col_data["total"] == 5
++    assert col_data["total_project"] == 20
++    assert col_data["has_more"] is True
++    assert col_data["next_offset"] == 4
++
++    r_col_tail = await api_env.client.get(
++        f"/api/v1/public/shares/{token}/issues?state_ids={st_backlog.id}&offset=4&limit=2"
++    )
++    assert r_col_tail.status_code == 200
++    assert [it["key"] for it in r_col_tail.json()["items"]] == ["PGBD-5"]
++    assert r_col_tail.json()["has_more"] is False
++    assert r_col_tail.json()["next_offset"] is None
++
++    # 3. Comma-separated state_groups=completed,cancelled & actionable,completed
++    r_closed = await api_env.client.get(
++        f"/api/v1/public/shares/{token}/issues?state_groups=completed,cancelled"
++    )
++    assert r_closed.status_code == 200
++    assert r_closed.json()["total"] == 8
++    assert len(r_closed.json()["items"]) == 8
++
++    r_mix = await api_env.client.get(
++        f"/api/v1/public/shares/{token}/issues?state_groups=actionable,cancelled"
++    )
++    assert r_mix.status_code == 200
++    assert r_mix.json()["total"] == 14
++
++
++@pytest.mark.asyncio
++async def test_public_share_search_sort_redaction_oracle_and_validation_boundaries(  # noqa: PLR0915
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Verify q ILIKE escaping, redaction protection, sort modes, and 422 boundary enforcement."""
++    ws_admin = await make_user("sr_ws_admin", workspace_role="WORKSPACE_ADMIN")
++    secret_user = await make_user("sr_secret_assignee")
++    await _enroll_totp(api_env, ws_admin)
++    proj_id = await make_project("SRCH", created_by=ws_admin)
++
++    st_todo = (
++        await api_env.seed.execute(
++            select(WorkflowState).where(
++                WorkflowState.project_id == proj_id,
++                WorkflowState.state_group == "unstarted",
++            )
++        )
++    ).scalar_one()
++    priorities = list(
++        (
++            await api_env.seed.execute(
++                select(ProjectPriority)
++                .where(ProjectPriority.project_id == proj_id)
++                .order_by(ProjectPriority.sort_order.asc())
++            )
++        )
++        .scalars()
++        .all()
++    )
++    pr_by_slug = {p.slug: p for p in priorities}
++    pr_urgent = pr_by_slug["urgent"]
++    pr_low = pr_by_slug["low"]
++
++    now = datetime.now(UTC)
++    iss1 = await _seed_issue(
++        api_env,
++        project_id=proj_id,
++        created_by=ws_admin.id,
++        seq=1,
++        key="SRCH-1",
++        summary="100% literal_match\\escape",
++        state_id=st_todo.id,
++        priority_id=pr_low.id,
++        board_rank="b0",
++        description_markdown="HIDDEN_SECRET_DESCRIPTION_TOKEN",
++        updated_at=now - timedelta(hours=2),
++    )
++    iss2 = await _seed_issue(
++        api_env,
++        project_id=proj_id,
++        created_by=ws_admin.id,
++        seq=2,
++        key="SRCH-2",
++        summary="Urgent public milestone",
++        state_id=st_todo.id,
++        priority_id=pr_urgent.id,
++        board_rank="a0",
++        description_markdown="Normal description",
++        updated_at=now - timedelta(minutes=5),
++    )
++    api_env.seed.add(
++        IssueComment(
++            issue_id=iss2,
++            workspace_id=api_env.workspace_id,
++            author_id=ws_admin.id,
++            body_markdown="HIDDEN_SECRET_COMMENT_TOKEN",
++        )
++    )
++    api_env.seed.add(
++        IssueAssignee(
++            issue_id=iss2,
++            workspace_id=api_env.workspace_id,
++            principal_id=secret_user.id,
++        )
++    )
++    api_env.seed.add(
++        IssueAssignee(
++            issue_id=iss2,
++            workspace_id=api_env.workspace_id,
++            free_text_assignee="HIDDEN_SECRET_ASSIGNEE_NAME",
++        )
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    r_create = await as_principal(ws_admin, aal_level=2).post(
++        "/api/v1/projects/SRCH/public-shares",
++        json={
++            "name": "Search & Sort Share",
++            "shared_views": ["list"],
++            "default_view": "list",
++            "metadata_policy": {
++                "show_descriptions": False,
++                "show_fields": True,
++                "show_assignees": False,
++                "show_comments": False,
++                "show_reactions": False,
++                "show_history": False,
++                "show_attachments": False,
++            },
++            "acknowledged_public_exposure": True,
++        },
++    )
++    assert r_create.status_code == 201
++    token = str(r_create.json()["share_path"]).removeprefix("/share/")
++    api_env.resolver.principal = None
++
++    # 1. Search by key & literal ILIKE wildcard characters (%, _, \)
++    r_pct = await api_env.client.get(
++        f"/api/v1/public/shares/{token}/issues", params={"q": "100% literal_match\\"}
++    )
++    assert r_pct.status_code == 200
++    assert [it["key"] for it in r_pct.json()["items"]] == ["SRCH-1"]
++
++    # Control characters stripped cleanly while matching key
++    r_ctrl = await api_env.client.get(
++        f"/api/v1/public/shares/{token}/issues", params={"q": "\x00srch-2\x07"}
++    )
++    assert r_ctrl.status_code == 200
++    assert [it["key"] for it in r_ctrl.json()["items"]] == ["SRCH-2"]
++
++    # Whitespace-only q returns all items
++    r_ws = await api_env.client.get(
++        f"/api/v1/public/shares/{token}/issues", params={"q": "   "}
++    )
++    assert r_ws.status_code == 200
++    assert r_ws.json()["total"] == 2
++
++    # 2. Redaction oracle protection: description, comment, and assignee NEVER leak via q
++    for secret_term in (
++        "HIDDEN_SECRET_DESCRIPTION_TOKEN",
++        "HIDDEN_SECRET_COMMENT_TOKEN",
++        "HIDDEN_SECRET_ASSIGNEE_NAME",
++        "Sr_Secret_Assignee",
++    ):
++        r_oracle = await api_env.client.get(
++            f"/api/v1/public/shares/{token}/issues", params={"q": secret_term}
++        )
++        assert r_oracle.status_code == 200
++        assert r_oracle.json()["items"] == []
++        assert r_oracle.json()["total"] == 0
++
++    # 3. Sort modes: board_rank, updated_desc, sequence_desc, priority
++    r_board = await api_env.client.get(f"/api/v1/public/shares/{token}/issues?sort=board_rank")
++    assert [i["key"] for i in r_board.json()["items"]] == ["SRCH-2", "SRCH-1"]
++
++    r_upd = await api_env.client.get(f"/api/v1/public/shares/{token}/issues?sort=updated_desc")
++    assert [i["key"] for i in r_upd.json()["items"]] == ["SRCH-2", "SRCH-1"]
++
++    r_seq = await api_env.client.get(f"/api/v1/public/shares/{token}/issues?sort=sequence_desc")
++    assert [i["key"] for i in r_seq.json()["items"]] == ["SRCH-2", "SRCH-1"]
++
++    r_prio = await api_env.client.get(f"/api/v1/public/shares/{token}/issues?sort=priority")
++    assert [i["key"] for i in r_prio.json()["items"]] == ["SRCH-2", "SRCH-1"]
++
++    # 4. Negative & boundary validation (all return 422 with PUBLIC_SHARE_HEADERS)
++    # 129 whitespace characters rejected BEFORE .strip()
++    r_long_ws = await api_env.client.get(
++        f"/api/v1/public/shares/{token}/issues", params={"q": " " * 129}
++    )
++    assert r_long_ws.status_code == 422
++    _assert_public_headers(r_long_ws)
++
++    # >25 state_ids -> 422
++    many_ids = ",".join(str(uuid.uuid4()) for _ in range(26))
++    r_many = await api_env.client.get(
++        f"/api/v1/public/shares/{token}/issues", params={"state_ids": many_ids}
++    )
++    assert r_many.status_code == 422
++    _assert_public_headers(r_many)
++
++    # Malformed UUID in state_ids -> 422
++    r_bad_uuid = await api_env.client.get(
++        f"/api/v1/public/shares/{token}/issues", params={"state_ids": "not-a-uuid"}
++    )
++    assert r_bad_uuid.status_code == 422
++    _assert_public_headers(r_bad_uuid)
++
++    # Invalid state_groups, sort, per_lane_limit, limit, offset -> 422
++    for bad_qs in (
++        "state_groups=bogus",
++        "sort=invalid_sort",
++        "per_lane_limit=0",
++        "per_lane_limit=101",
++        "limit=501",
++        "offset=50001",
++    ):
++        r_bad = await api_env.client.get(f"/api/v1/public/shares/{token}/issues?{bad_qs}")
++        assert r_bad.status_code == 422, bad_qs
++        _assert_public_headers(r_bad)
++
++    # Direct service-layer checks for lone UTF-16 surrogates, raw len > 128, and invalid params
++    with pytest.raises(ProblemException) as exc_surr:
++        svc._build_public_search_pattern("bad\ud800query")  # noqa: SLF001
++    assert exc_surr.value.status == 422
++    assert exc_surr.value.code == "INVALID_UTF8_SURROGATE"
++    assert exc_surr.value.headers == svc.PUBLIC_SHARE_HEADERS
++
++    with pytest.raises(ProblemException) as exc_len:
++        svc._build_public_search_pattern("a" * 129)  # noqa: SLF001
++    assert exc_len.value.status == 422
++    assert exc_len.value.headers == svc.PUBLIC_SHARE_HEADERS
++
++    with pytest.raises(ProblemException) as exc_lane:
++        svc._validate_per_lane_limit(True)  # noqa: SLF001, FBT003
++    assert exc_lane.value.status == 422
++    assert exc_lane.value.headers == svc.PUBLIC_SHARE_HEADERS
++
++    assert svc._parse_public_state_groups("  ") == (False, None)  # noqa: SLF001
++    assert svc._parse_public_state_ids(" , ") is None  # noqa: SLF001
++    assert iss1 != iss2
+diff --git a/kanban/web/src/features/public-share/PublicShareShellRoute.css b/kanban/web/src/features/public-share/PublicShareShellRoute.css
+index 76850911..114e17b9 100644
+--- a/kanban/web/src/features/public-share/PublicShareShellRoute.css
++++ b/kanban/web/src/features/public-share/PublicShareShellRoute.css
+@@ -306,6 +306,18 @@
+ }
+ 
+ /* Read-Only Board */
++.kb-public-board-wrap {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-4, 16px);
++  min-width: 0;
++  max-width: 100%;
++}
++
++.kb-public-tabular-num {
++  font-variant-numeric: tabular-nums;
++}
++
+ .kb-public-board {
+   display: flex;
+   align-items: flex-start;
+@@ -321,6 +333,7 @@
+   flex: 0 0 var(--board-col-w, 324px);
+   min-width: 0;
+   max-width: 100%;
++  max-height: calc(100dvh - 196px);
+   background: var(--surface-well);
+   border: 1px solid var(--border-subtle);
+   border-radius: var(--radius-lg, 10px);
+@@ -332,6 +345,7 @@
+ }
+ 
+ .kb-public-board__col-header {
++  flex-shrink: 0;
+   display: flex;
+   align-items: center;
+   justify-content: space-between;
+@@ -345,6 +359,12 @@
+ }
+ 
+ .kb-public-board__cards {
++  flex: 1 1 auto;
++  min-height: 0;
++  overflow-y: auto;
++  overflow-x: hidden;
++  -webkit-overflow-scrolling: touch;
++  padding-right: 2px;
+   display: flex;
+   flex-direction: column;
+   gap: var(--card-gap, 12px);
+@@ -352,6 +372,42 @@
+   max-width: 100%;
+ }
+ 
++.kb-public-board__col-footer {
++  flex-shrink: 0;
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  flex-wrap: wrap;
++  gap: 8px;
++  padding-top: var(--space-2, 8px);
++  border-top: 1px solid var(--border-subtle);
++}
++
++.kb-public-board__col-footer-text,
++.kb-public-pagination-footer__summary {
++  font-size: 0.78rem;
++  font-weight: 600;
++  color: var(--fg-secondary);
++}
++
++.kb-public-load-more-btn {
++  padding: 5px 10px;
++  font-size: 0.78rem;
++  white-space: nowrap;
++}
++
++.kb-public-pagination-footer {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  flex-wrap: wrap;
++  gap: var(--space-3, 12px);
++  padding: var(--space-3, 12px) var(--space-4, 16px);
++  background: var(--surface-card);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-lg, 10px);
++}
++
+ .kb-public-board__empty {
+   margin: 0;
+   padding: var(--space-4, 16px) 0;
+@@ -448,6 +504,14 @@
+   max-width: 100%;
+ }
+ 
++.kb-public-filter-toolbar {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-2, 8px);
++  min-width: 0;
++  max-width: 100%;
++}
++
+ .kb-public-filter-bar {
+   display: flex;
+   align-items: center;
+@@ -457,6 +521,168 @@
+   max-width: 100%;
+ }
+ 
++.kb-public-states-filter {
++  position: relative;
++  display: inline-flex;
++  align-items: center;
++}
++
++.kb-public-states-trigger {
++  white-space: nowrap;
++}
++
++.kb-public-states-popover {
++  position: absolute;
++  top: calc(100% + 6px);
++  left: 0;
++  z-index: 400;
++  width: min(320px, calc(100vw - 32px));
++  max-height: min(420px, 70dvh);
++  overflow-y: auto;
++  padding: var(--space-3, 12px);
++  border-radius: var(--radius-lg, 10px);
++  border: 1px solid var(--border-overlay, var(--border-subtle));
++  background: var(--surface-overlay, var(--surface-card));
++  box-shadow: var(--shadow-overlay);
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-3, 12px);
++  box-sizing: border-box;
++}
++
++.kb-public-states-popover__presets {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 6px;
++}
++
++.kb-public-preset-btn {
++  padding: 5px 10px;
++  border-radius: var(--radius-sm, 4px);
++  border: 1px solid var(--border-subtle);
++  background: var(--surface-well);
++  color: var(--fg-secondary);
++  font-size: 0.78rem;
++  font-weight: 600;
++  cursor: pointer;
++}
++
++.kb-public-preset-btn--active {
++  background: var(--bg-accent-subtle);
++  color: var(--accent-primary);
++  border-color: var(--border-accent-subtle, var(--accent-primary));
++}
++
++[data-theme="dark"] .kb-public-preset-btn--active {
++  color: var(--kb-color-primary-light, #60a5fa);
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .kb-public-preset-btn--active {
++    color: var(--kb-color-primary-light, #60a5fa);
++  }
++}
++
++.kb-public-states-popover__groups {
++  display: flex;
++  flex-direction: column;
++  gap: 10px;
++}
++
++.kb-public-states-popover__group {
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++}
++
++.kb-public-states-popover__group-title {
++  font-size: var(--type-overline, 0.72rem);
++  font-weight: 700;
++  text-transform: uppercase;
++  color: var(--fg-muted);
++}
++
++.kb-public-states-popover__option {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  padding: 4px 6px;
++  border-radius: var(--radius-sm, 4px);
++  font-size: 0.85rem;
++  color: var(--fg-primary);
++  cursor: pointer;
++}
++
++.kb-public-states-popover__option:hover {
++  background: var(--bg-hover);
++}
++
++.kb-public-states-popover__name {
++  flex: 1 1 auto;
++  min-width: 0;
++  overflow-wrap: anywhere;
++}
++
++.kb-public-states-popover__count {
++  font-size: 0.78rem;
++  font-weight: 600;
++  color: var(--fg-secondary);
++}
++
++.kb-public-closed-pill {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  padding: 5px 10px;
++  border-radius: var(--radius-full, 9999px);
++  border: 1px solid var(--border-subtle);
++  background: var(--surface-well);
++  color: var(--fg-secondary);
++  font-size: 0.78rem;
++  font-weight: 600;
++}
++
++.kb-public-closed-pill__btn {
++  border: none;
++  background: transparent;
++  padding: 0;
++  color: var(--accent-primary);
++  font-size: 0.78rem;
++  font-weight: 700;
++  cursor: pointer;
++  text-decoration: underline;
++}
++
++[data-theme="dark"] .kb-public-closed-pill__btn {
++  color: var(--kb-color-primary-light, #60a5fa);
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .kb-public-closed-pill__btn {
++    color: var(--kb-color-primary-light, #60a5fa);
++  }
++}
++
++.kb-public-closed-banner {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  flex-wrap: wrap;
++  gap: var(--space-2, 8px);
++  padding: 8px 12px;
++  border-radius: var(--radius-md, 6px);
++  background: var(--callout-info-bg);
++  color: var(--callout-info-fg);
++  border: 1px solid var(--callout-info-border);
++  font-size: 0.84rem;
++  font-weight: 600;
++}
++
++.kb-public-banner-btn {
++  padding: 4px 10px;
++  font-size: 0.78rem;
++}
++
+ .kb-public-filter-input,
+ .kb-public-shell .kb-select {
+   padding: 8px 12px;
+@@ -1113,7 +1339,11 @@
+   .kb-public-switcher__select,
+   .kb-public-docs__item,
+   .kb-public-docs__subitem,
+-  .kb-public-calendar__controls .kb-btn {
++  .kb-public-calendar__controls .kb-btn,
++  .kb-public-states-trigger,
++  .kb-public-preset-btn,
++  .kb-public-load-more-btn,
++  .kb-public-states-popover__option {
+     min-height: var(--tap-min, 44px);
+   }
+ }
+diff --git a/kanban/web/src/features/public-share/PublicShareShellRoute.tsx b/kanban/web/src/features/public-share/PublicShareShellRoute.tsx
+index 4b8aa4d1..f301039d 100644
+--- a/kanban/web/src/features/public-share/PublicShareShellRoute.tsx
++++ b/kanban/web/src/features/public-share/PublicShareShellRoute.tsx
+@@ -13,7 +13,7 @@
+  *   `PublicIssueDrawer` for `?peek=ISSUE-KEY`.
+  */
+ 
+-import React, { useCallback, useEffect, useMemo, useState, type JSX } from 'react';
++import React, { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
+ import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
+ import { EntityAvatar } from '../../components/entity/EntityAvatar';
+ import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
+@@ -43,8 +43,10 @@ import {
+   type PublicShareManifestResponse,
+   type PublicShareModule,
+   type PublicShareSavedView,
++  type PublicShareSortKey,
+   type PublicShareSticky,
+   type PublicShareViewKey,
++  type PublicShareWorkflowState,
+ } from './publicShareApi';
+ import { PublicIssueDrawer } from './PublicIssueDrawer';
+ import { PublicShareUnavailableView } from './PublicShareUnavailableView';
+@@ -68,6 +70,51 @@ const ISSUE_BEARING_VIEWS: ReadonlySet<PublicShareViewKey> = new Set([
+   'saved_views',
+ ]);
+ 
++const FILTERED_PRIMARY_VIEWS: ReadonlySet<PublicShareViewKey> = new Set(['board', 'list', 'table']);
++
++const VALID_SORT_KEYS: ReadonlySet<PublicShareSortKey> = new Set([
++  'board_rank',
++  'updated_desc',
++  'sequence_desc',
++  'priority',
++]);
++
++const STATE_GROUP_LABELS: Readonly<Record<string, string>> = {
++  backlog: 'Backlog',
++  unstarted: 'Unstarted',
++  started: 'Started',
++  completed: 'Completed',
++  cancelled: 'Cancelled',
++};
++
++const STATE_GROUP_ORDER: readonly string[] = [
++  'backlog',
++  'unstarted',
++  'started',
++  'completed',
++  'cancelled',
++];
++
++function isTerminalStateGroup(group: string): boolean {
++  const clean = group.toLowerCase();
++  return clean === 'completed' || clean === 'cancelled';
++}
++
++function mergeIssuesByKey(
++  existing: readonly PublicShareIssueSummary[],
++  incoming: readonly PublicShareIssueSummary[],
++): PublicShareIssueSummary[] {
++  const seen = new Set(existing.map((i) => i.key));
++  const merged = [...existing];
++  for (const item of incoming) {
++    if (!seen.has(item.key)) {
++      seen.add(item.key);
++      merged.push(item);
++    }
++  }
++  return merged;
++}
++
+ function normalizeStatePillClass(group: string): string {
+   const clean = group.toLowerCase();
+   if (
+@@ -224,6 +271,16 @@ export function PublicShareShellRoute(): JSX.Element {
+ 
+   const [issues, setIssues] = useState<PublicShareIssueSummary[]>([]);
+   const [issuesLoading, setIssuesLoading] = useState<boolean>(false);
++  const [totalIssues, setTotalIssues] = useState<number>(0);
++  const [totalProject, setTotalProject] = useState<number>(0);
++  const [stateCounts, setStateCounts] = useState<Record<string, number>>({});
++  const [hasMoreIssues, setHasMoreIssues] = useState<boolean>(false);
++  const [colTotalsByStateId, setColTotalsByStateId] = useState<
++    Record<string, { total: number; hasMore: boolean }>
++  >({});
++  const [loadingMoreColId, setLoadingMoreColId] = useState<string | null>(null);
++  const [loadingMoreList, setLoadingMoreList] = useState<boolean>(false);
++  const [liveAnnouncement, setLiveAnnouncement] = useState<string>('');
+ 
+   const [cycles, setCycles] = useState<PublicShareCycle[]>([]);
+   const [modules, setModules] = useState<PublicShareModule[]>([]);
+@@ -233,14 +290,100 @@ export function PublicShareShellRoute(): JSX.Element {
+   const [analytics, setAnalytics] = useState<PublicShareAnalyticsResponse | null>(null);
+   const [sectionLoading, setSectionLoading] = useState<boolean>(false);
+ 
+-  // Interactive read-only filters (client-side only)
+-  const [searchQuery, setSearchQuery] = useState<string>('');
+-  const [stateFilter, setStateFilter] = useState<string>('all');
++  // URL-synced read-only filter state (?states=&q=&sort=)
++  const urlQueryParam = searchParams.get('q') ?? '';
++  const rawStatesParam = searchParams.get('states');
++  const rawSortParam = searchParams.get('sort');
++
++  const [searchQuery, setSearchQuery] = useState<string>(urlQueryParam);
++  const [debouncedQuery, setDebouncedQuery] = useState<string>(urlQueryParam.trim());
++  const [statesPopoverOpen, setStatesPopoverOpen] = useState<boolean>(false);
+   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
+   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
+   const [selectedSavedViewId, setSelectedSavedViewId] = useState<string | null>(null);
+   const [calendarOffsetMonths, setCalendarOffsetMonths] = useState<number>(0);
+ 
++  const statesPopoverRef = useRef<HTMLDivElement | null>(null);
++
++  const sortKey: PublicShareSortKey =
++    rawSortParam && VALID_SORT_KEYS.has(rawSortParam as PublicShareSortKey)
++      ? (rawSortParam as PublicShareSortKey)
++      : 'board_rank';
++
++  const statesFilter = useMemo<{
++    mode: 'actionable' | 'all' | 'none' | 'custom';
++    selectedIds: readonly string[];
++  }>(() => {
++    if (!rawStatesParam || rawStatesParam === 'actionable') {
++      return { mode: 'actionable', selectedIds: [] };
++    }
++    if (rawStatesParam === 'all') {
++      return { mode: 'all', selectedIds: [] };
++    }
++    if (rawStatesParam === 'none') {
++      return { mode: 'none', selectedIds: [] };
++    }
++    const ids = rawStatesParam
++      .split(',')
++      .map((s) => s.trim())
++      .filter(Boolean);
++    if (ids.length === 0) {
++      return { mode: 'actionable', selectedIds: [] };
++    }
++    return { mode: 'custom', selectedIds: ids };
++  }, [rawStatesParam]);
++
++  /* v8 ignore next 4 */
++  const [prevUrlQuery, setPrevUrlQuery] = useState<string>(urlQueryParam);
++  if (prevUrlQuery !== urlQueryParam) {
++    setPrevUrlQuery(urlQueryParam);
++    setSearchQuery(urlQueryParam);
++    setDebouncedQuery(urlQueryParam.trim());
++  }
++
++  useEffect(() => {
++    const trimmed = searchQuery.trim();
++    const timer = window.setTimeout(() => {
++      setDebouncedQuery(trimmed);
++      if (trimmed !== urlQueryParam) {
++        const next = new URLSearchParams(searchParams);
++        if (trimmed.length > 0) {
++          next.set('q', trimmed);
++        } else {
++          next.delete('q');
++        }
++        setSearchParams(next, { replace: true });
++      }
++    }, 250);
++    return () => {
++      window.clearTimeout(timer);
++    };
++  }, [searchQuery, urlQueryParam, searchParams, setSearchParams]);
++
++  useEffect(() => {
++    if (!statesPopoverOpen) return;
++    const handlePointerDown = (event: MouseEvent): void => {
++      if (
++        statesPopoverRef.current &&
++        event.target instanceof Node &&
++        !statesPopoverRef.current.contains(event.target)
++      ) {
++        setStatesPopoverOpen(false);
++      }
++    };
++    const handleKeyDown = (event: KeyboardEvent): void => {
++      if (event.key === 'Escape') {
++        setStatesPopoverOpen(false);
++      }
++    };
++    document.addEventListener('mousedown', handlePointerDown);
++    window.addEventListener('keydown', handleKeyDown);
++    return () => {
++      document.removeEventListener('mousedown', handlePointerDown);
++      window.removeEventListener('keydown', handleKeyDown);
++    };
++  }, [statesPopoverOpen]);
++
+   const rawSegment = wildcard.split('/').find(Boolean) ?? '';
+   const requestedView = resolvePublicViewKeyFromSegment(rawSegment);
+   const peekIssueKey = searchParams.get('peek');
+@@ -301,19 +444,42 @@ export function PublicShareShellRoute(): JSX.Element {
+     [token],
+   );
+ 
+-  // Fetch issues whenever activeView is issue-bearing
++  // Fetch issues whenever activeView or server-side filters change
+   useEffect(() => {
+     if (manifestStatus !== 'ready' || !manifest || !activeView) return;
+     if (!ISSUE_BEARING_VIEWS.has(activeView)) return;
+ 
++    const isPrimaryFiltered = FILTERED_PRIMARY_VIEWS.has(activeView);
++    if (isPrimaryFiltered && statesFilter.mode === 'none') {
++      return;
++    }
++
+     const controller = new AbortController();
+     void (async () => {
+       try {
+         setIssuesLoading(true);
+-        const res = await fetchPublicShareIssues(token, { limit: 200 }, controller.signal);
++        const queryParams = isPrimaryFiltered
++          ? {
++              stateGroups: statesFilter.mode === 'actionable' ? 'actionable' : undefined,
++              stateIds: statesFilter.mode === 'custom' ? statesFilter.selectedIds : undefined,
++              q: debouncedQuery || undefined,
++              sort: activeView === 'board' ? undefined : sortKey,
++              perLaneLimit: activeView === 'board' ? 50 : undefined,
++              limit: activeView === 'board' ? 500 : 200,
++              offset: 0,
++            }
++          : { limit: 200 };
++        const res = await fetchPublicShareIssues(token, queryParams, controller.signal);
+         /* v8 ignore next */
+         if (!controller.signal.aborted) {
+           setIssues(res.items);
++          setTotalIssues(res.total);
++          setTotalProject(res.total_project ?? res.total);
++          if (res.state_counts) {
++            setStateCounts(res.state_counts);
++          }
++          setHasMoreIssues(Boolean(res.has_more));
++          setColTotalsByStateId({});
+           setIssuesLoading(false);
+         }
+       } catch (err: unknown) {
+@@ -330,7 +496,16 @@ export function PublicShareShellRoute(): JSX.Element {
+     return () => {
+       controller.abort();
+     };
+-  }, [manifestStatus, manifest, activeView, token]);
++  }, [
++    manifestStatus,
++    manifest,
++    activeView,
++    token,
++    statesFilter.mode,
++    statesFilter.selectedIds,
++    debouncedQuery,
++    sortKey,
++  ]);
+ 
+   // Fetch secondary view datasets on demand
+   useEffect(() => {
+@@ -421,10 +596,155 @@ export function PublicShareShellRoute(): JSX.Element {
+     [navigate, searchParams, token],
+   );
+ 
++  const applyStatesMode = useCallback(
++    (nextMode: 'actionable' | 'all' | 'none' | readonly string[]) => {
++      const next = new URLSearchParams(searchParams);
++      if (nextMode === 'actionable') {
++        next.delete('states');
++      } else if (nextMode === 'none') {
++        next.set('states', nextMode);
++        setIssues([]);
++        setTotalIssues(0);
++        setHasMoreIssues(false);
++        setColTotalsByStateId({});
++        setIssuesLoading(false);
++      } else if (nextMode === 'all') {
++        next.set('states', nextMode);
++      } else {
++        next.set('states', nextMode.join(','));
++      }
++      setSearchParams(next);
++    },
++    [searchParams, setSearchParams],
++  );
++
++  const applySortKey = useCallback(
++    (nextSort: PublicShareSortKey) => {
++      const next = new URLSearchParams(searchParams);
++      if (nextSort === 'board_rank') {
++        next.delete('sort');
++      } else {
++        next.set('sort', nextSort);
++      }
++      setSearchParams(next);
++    },
++    [searchParams, setSearchParams],
++  );
++
++  const isStateIncluded = useCallback(
++    (st: Pick<PublicShareWorkflowState, 'id' | 'state_group'>): boolean => {
++      if (statesFilter.mode === 'actionable') {
++        return !isTerminalStateGroup(st.state_group);
++      }
++      if (statesFilter.mode === 'all') {
++        return true;
++      }
++      if (statesFilter.mode === 'none') {
++        return false;
++      }
++      return statesFilter.selectedIds.includes(st.id);
++    },
++    [statesFilter],
++  );
++
++  const handleLoadMoreColumn = useCallback(
++    async (
++      stateId: string,
++      stateName: string,
++      loadedCount: number,
++      cardsEl: HTMLElement | null,
++    ) => {
++      const mainEl = document.getElementById('main');
++      const prevCardsScroll = cardsEl?.scrollTop ?? 0;
++      const prevMainScroll = mainEl?.scrollTop ?? 0;
++      setLoadingMoreColId(stateId);
++      try {
++        const res = await fetchPublicShareIssues(token, {
++          stateIds: [stateId],
++          q: debouncedQuery || undefined,
++          limit: 50,
++          offset: loadedCount,
++        });
++        setIssues((prev) => mergeIssuesByKey(prev, res.items));
++        setColTotalsByStateId((prev) => ({
++          ...prev,
++          [stateId]: { total: res.total, hasMore: Boolean(res.has_more) },
++        }));
++        if (res.state_counts) {
++          setStateCounts(res.state_counts);
++        }
++        if (res.total_project !== undefined) {
++          setTotalProject(res.total_project);
++        }
++        const nextLoaded = loadedCount + res.items.length;
++        setLiveAnnouncement(
++          `Loaded ${String(res.items.length)} more items in ${stateName}. Showing ${String(nextLoaded)} of ${String(res.total)}.`,
++        );
++        window.requestAnimationFrame(() => {
++          if (cardsEl) {
++            cardsEl.scrollTop = prevCardsScroll;
++          }
++          if (mainEl) {
++            mainEl.scrollTop = prevMainScroll;
++          }
++        });
++      } catch (err: unknown) {
++        if (err instanceof PublicShareHttpError && err.status === 404) {
++          setManifestStatus('unavailable');
++        }
++      } finally {
++        setLoadingMoreColId(null);
++      }
++    },
++    [debouncedQuery, token],
++  );
++
++  const handleLoadMoreList = useCallback(async () => {
++    const mainEl = document.getElementById('main');
++    const prevMainScroll = mainEl?.scrollTop ?? 0;
++    const prevLoaded = issues.length;
++    setLoadingMoreList(true);
++    try {
++      const res = await fetchPublicShareIssues(token, {
++        stateGroups: statesFilter.mode === 'actionable' ? 'actionable' : undefined,
++        stateIds: statesFilter.mode === 'custom' ? statesFilter.selectedIds : undefined,
++        q: debouncedQuery || undefined,
++        sort: sortKey,
++        limit: 50,
++        offset: prevLoaded,
++      });
++      setIssues((prev) => mergeIssuesByKey(prev, res.items));
++      setTotalIssues(res.total);
++      if (res.total_project !== undefined) {
++        setTotalProject(res.total_project);
++      }
++      if (res.state_counts) {
++        setStateCounts(res.state_counts);
++      }
++      setHasMoreIssues(Boolean(res.has_more));
++      const nextLoaded = prevLoaded + res.items.length;
++      setLiveAnnouncement(
++        `Loaded ${String(res.items.length)} more items. Showing ${String(nextLoaded)} of ${String(res.total)}.`,
++      );
++      window.requestAnimationFrame(() => {
++        if (mainEl) {
++          mainEl.scrollTop = prevMainScroll;
++        }
++      });
++    } catch (err: unknown) {
++      if (err instanceof PublicShareHttpError && err.status === 404) {
++        setManifestStatus('unavailable');
++      }
++    } finally {
++      setLoadingMoreList(false);
++    }
++  }, [debouncedQuery, issues.length, sortKey, statesFilter, token]);
++
+   const filteredIssues = useMemo(() => {
+     const q = searchQuery.trim().toLowerCase();
++    const useStateFilter = activeView ? FILTERED_PRIMARY_VIEWS.has(activeView) : false;
+     return issues.filter((issue) => {
+-      if (stateFilter !== 'all' && issue.state.id !== stateFilter) {
++      if (useStateFilter && !isStateIncluded(issue.state)) {
+         return false;
+       }
+       if (q.length > 0) {
+@@ -433,7 +753,7 @@ export function PublicShareShellRoute(): JSX.Element {
+       }
+       return true;
+     });
+-  }, [issues, searchQuery, stateFilter]);
++  }, [activeView, isStateIncluded, issues, searchQuery]);
+ 
+   const peekInitialIssue = useMemo(
+     () => (peekIssueKey ? issues.find((i) => i.key === peekIssueKey) ?? null : null),
+@@ -461,6 +781,252 @@ export function PublicShareShellRoute(): JSX.Element {
+ 
+   const { project, metadata_policy: policy } = manifest;
+ 
++  const orderedStates = [...project.workflow_states].sort((a, b) => a.sort_order - b.sort_order);
++  const closedHiddenCount = orderedStates
++    .filter((st) => isTerminalStateGroup(st.state_group))
++    .reduce((acc, st) => acc + (stateCounts[st.id] ?? 0), 0);
++
++  const statesSummaryLabel = (() => {
++    if (statesFilter.mode === 'actionable') {
++      return 'States: Actionable';
++    }
++    if (statesFilter.mode === 'all') {
++      return totalProject > 0 ? `States: All (${String(totalProject)})` : 'States: All';
++    }
++    if (statesFilter.mode === 'none') {
++      return 'States: None';
++    }
++    return `States: ${String(statesFilter.selectedIds.length)} selected`;
++  })();
++
++  const handleToggleStateCheckbox = (stateId: string) => {
++    const currentSet = new Set(
++      orderedStates.filter((st) => isStateIncluded(st)).map((st) => st.id),
++    );
++    if (currentSet.has(stateId)) {
++      currentSet.delete(stateId);
++    } else {
++      currentSet.add(stateId);
++    }
++    const nextIds = orderedStates.filter((st) => currentSet.has(st.id)).map((st) => st.id);
++    if (nextIds.length === 0) {
++      applyStatesMode('none');
++      return;
++    }
++    if (nextIds.length === orderedStates.length) {
++      applyStatesMode('all');
++      return;
++    }
++    const actionableIds = orderedStates
++      .filter((st) => !isTerminalStateGroup(st.state_group))
++      .map((st) => st.id);
++    if (
++      nextIds.length === actionableIds.length &&
++      nextIds.every((id, idx) => id === actionableIds[idx])
++    ) {
++      applyStatesMode('actionable');
++      return;
++    }
++    applyStatesMode(nextIds);
++  };
++
++  const renderFilterBar = (showSort: boolean) => {
++    const groupedStates = STATE_GROUP_ORDER.map((group) => ({
++      group,
++      label: STATE_GROUP_LABELS[group] ?? group,
++      states: orderedStates.filter((st) => st.state_group.toLowerCase() === group),
++    })).filter((bucket) => bucket.states.length > 0);
++    const otherStates = orderedStates.filter(
++      (st) => !STATE_GROUP_ORDER.includes(st.state_group.toLowerCase()),
++    );
++    if (otherStates.length > 0) {
++      groupedStates.push({ group: 'other', label: 'Other', states: otherStates });
++    }
++
++    return (
++      <div className="kb-public-filter-toolbar" data-testid="public-filter-toolbar">
++        <div className="kb-public-filter-bar">
++          <label htmlFor="public-issue-search" className="kb-visually-hidden">
++            Filter shared work items
++          </label>
++          <input
++            id="public-issue-search"
++            type="search"
++            maxLength={128}
++            className="kb-input kb-public-filter-input"
++            data-testid="public-issue-search-input"
++            placeholder="Filter by key or summary..."
++            value={searchQuery}
++            onChange={(e) => {
++              setSearchQuery(e.target.value);
++            }}
++          />
++
++          <div className="kb-public-states-filter" ref={statesPopoverRef}>
++            <button
++              type="button"
++              className="kb-btn kb-btn-secondary kb-public-states-trigger"
++              data-testid="public-states-filter-trigger"
++              aria-expanded={statesPopoverOpen}
++              aria-controls="public-states-popover"
++              onClick={() => {
++                setStatesPopoverOpen((prev) => !prev);
++              }}
++            >
++              {statesSummaryLabel}
++            </button>
++
++            {statesPopoverOpen && (
++              <div
++                id="public-states-popover"
++                className="kb-public-states-popover"
++                role="dialog"
++                aria-label="Filter workflow states"
++                data-testid="public-states-popover"
++              >
++                <div className="kb-public-states-popover__presets">
++                  <button
++                    type="button"
++                    className={`kb-public-preset-btn ${
++                      statesFilter.mode === 'actionable' ? 'kb-public-preset-btn--active' : ''
++                    }`}
++                    data-testid="public-states-preset-actionable"
++                    onClick={() => {
++                      applyStatesMode('actionable');
++                    }}
++                  >
++                    Actionable (Default)
++                  </button>
++                  <button
++                    type="button"
++                    className={`kb-public-preset-btn ${
++                      statesFilter.mode === 'all' ? 'kb-public-preset-btn--active' : ''
++                    }`}
++                    data-testid="public-states-preset-all"
++                    onClick={() => {
++                      applyStatesMode('all');
++                    }}
++                  >
++                    All
++                  </button>
++                  <button
++                    type="button"
++                    className={`kb-public-preset-btn ${
++                      statesFilter.mode === 'none' ? 'kb-public-preset-btn--active' : ''
++                    }`}
++                    data-testid="public-states-preset-none"
++                    onClick={() => {
++                      applyStatesMode('none');
++                    }}
++                  >
++                    None
++                  </button>
++                </div>
++
++                <div className="kb-public-states-popover__groups">
++                  {groupedStates.map((bucket) => (
++                    <div key={bucket.group} className="kb-public-states-popover__group">
++                      <div className="kb-public-states-popover__group-title">{bucket.label}</div>
++                      {bucket.states.map((st) => {
++                        const checked = isStateIncluded(st);
++                        const hasCount = Object.prototype.hasOwnProperty.call(stateCounts, st.id);
++                        return (
++                          <label key={st.id} className="kb-public-states-popover__option">
++                            <input
++                              type="checkbox"
++                              checked={checked}
++                              data-testid={`public-state-checkbox-${st.id}`}
++                              onChange={() => {
++                                handleToggleStateCheckbox(st.id);
++                              }}
++                            />
++                            <span className="kb-public-states-popover__name">
++                              {st.emoji ? `${st.emoji} ` : ''}
++                              {st.name}
++                            </span>
++                            {hasCount && (
++                              <span className="kb-public-states-popover__count kb-public-tabular-num">
++                                {stateCounts[st.id]}
++                              </span>
++                            )}
++                          </label>
++                        );
++                      })}
++                    </div>
++                  ))}
++                </div>
++              </div>
++            )}
++          </div>
++
++          {showSort && (
++            <>
++              <label htmlFor="public-sort-select" className="kb-visually-hidden">
++                Sort work items
++              </label>
++              <select
++                id="public-sort-select"
++                className="kb-select"
++                data-testid="public-sort-select"
++                value={sortKey}
++                onChange={(e) => {
++                  applySortKey(e.target.value as PublicShareSortKey);
++                }}
++              >
++                <option value="board_rank">Sort: Board order</option>
++                <option value="updated_desc">Sort: Recently updated</option>
++                <option value="sequence_desc">Sort: Newest key</option>
++                <option value="priority">Sort: Priority</option>
++              </select>
++            </>
++          )}
++
++          {activeView === 'board' &&
++            statesFilter.mode === 'actionable' &&
++            closedHiddenCount > 0 &&
++            debouncedQuery.length === 0 && (
++              <div className="kb-public-closed-pill" data-testid="public-closed-hidden-pill">
++                <span className="kb-public-tabular-num">
++                  {closedHiddenCount} closed hidden
++                </span>
++                <span aria-hidden="true">-</span>
++                <button
++                  type="button"
++                  className="kb-public-closed-pill__btn"
++                  data-testid="public-show-all-states-btn"
++                  onClick={() => {
++                    applyStatesMode('all');
++                  }}
++                >
++                  Show all
++                </button>
++              </div>
++            )}
++        </div>
++
++        {statesFilter.mode === 'actionable' &&
++          closedHiddenCount > 0 &&
++          debouncedQuery.length > 0 && (
++            <div className="kb-public-closed-banner" data-testid="public-closed-matches-banner">
++              <span className="kb-public-tabular-num">
++                Matches may exist in closed states ({closedHiddenCount} hidden)
++              </span>
++              <button
++                type="button"
++                className="kb-btn kb-btn-secondary kb-public-banner-btn"
++                data-testid="public-show-all-states-btn"
++                onClick={() => {
++                  applyStatesMode('all');
++                }}
++              >
++                Show all states
++              </button>
++            </div>
++          )}
++      </div>
++    );
++  };
++
+   const renderIssueCardMeta = (issue: PublicShareIssueSummary) => (
+     <div className="kb-public-card__meta">
+       {policy.show_fields && (
+@@ -491,96 +1057,154 @@ export function PublicShareShellRoute(): JSX.Element {
+   );
+ 
+   const renderBoardView = () => {
+-    const orderedStates = [...project.workflow_states].sort((a, b) => a.sort_order - b.sort_order);
++    const visibleStates = orderedStates.filter((st) => isStateIncluded(st));
+     return (
+-      <div className="kb-public-board" data-testid="public-board-view">
+-        {orderedStates.map((st) => {
+-          const colIssues = filteredIssues.filter((i) => i.state.id === st.id);
+-          return (
+-            <section
+-              key={st.id}
+-              className="kb-public-board__column"
+-              data-testid={`public-board-col-${st.id}`}
+-              aria-label={st.name}
+-            >
+-              <header className="kb-public-board__col-header">
+-                <span className={`kb-public-state-pill ${normalizeStatePillClass(st.state_group)}`}>
+-                  {st.emoji ? `${st.emoji} ` : ''}
+-                  {st.name}
+-                </span>
+-                <span className="kb-public-board__col-count">{colIssues.length}</span>
+-              </header>
+-              <div className="kb-public-board__cards">
+-                {colIssues.length === 0 ? (
+-                  <p className="kb-public-board__empty">No work items</p>
+-                ) : (
+-                  colIssues.map((issue) => (
+-                    <article
+-                      key={issue.key}
+-                      draggable={false}
+-                      className="kb-public-card"
+-                      data-testid={`public-board-card-${issue.key}`}
++      <div className="kb-public-board-wrap" data-testid="public-board-view">
++        {visibleStates.length === 0 ? (
++          <div className="kb-public-empty-state">
++            No workflow states selected. Choose states from the States filter above.
++          </div>
++        ) : (
++          <div className="kb-public-board">
++            {visibleStates.map((st) => {
++              const colIssues = filteredIssues.filter((i) => i.state.id === st.id);
++              const colOverride = colTotalsByStateId[st.id];
++              const hasServerCount =
++                debouncedQuery.length === 0 &&
++                Object.prototype.hasOwnProperty.call(stateCounts, st.id);
++              const colTotal = colOverride
++                ? colOverride.total
++                : hasServerCount
++                  ? (stateCounts[st.id] ?? colIssues.length)
++                  : colIssues.length;
++              const colHasMore = colOverride
++                ? colOverride.hasMore
++                : colIssues.length < colTotal;
++              const countLabel =
++                colIssues.length < colTotal
++                  ? `${String(colIssues.length)} / ${String(colTotal)}`
++                  : String(colTotal);
++              const isColLoadingMore = loadingMoreColId === st.id;
++
++              return (
++                <section
++                  key={st.id}
++                  className="kb-public-board__column"
++                  data-testid={`public-board-col-${st.id}`}
++                  aria-label={st.name}
++                >
++                  <header className="kb-public-board__col-header">
++                    <span
++                      className={`kb-public-state-pill ${normalizeStatePillClass(st.state_group)}`}
+                     >
++                      {st.emoji ? `${st.emoji} ` : ''}
++                      {st.name}
++                    </span>
++                    <span
++                      className="kb-public-board__col-count kb-public-tabular-num"
++                      data-testid={`public-board-col-count-${st.id}`}
++                    >
++                      {countLabel}
++                    </span>
++                  </header>
++                  <div className="kb-public-board__cards">
++                    {colIssues.length === 0 ? (
++                      <p className="kb-public-board__empty">No work items</p>
++                    ) : (
++                      colIssues.map((issue) => (
++                        <article
++                          key={issue.key}
++                          draggable={false}
++                          className="kb-public-card"
++                          data-testid={`public-board-card-${issue.key}`}
++                        >
++                          <button
++                            type="button"
++                            draggable={false}
++                            className="kb-public-card__trigger"
++                            onClick={() => {
++                              openPeek(issue.key);
++                            }}
++                          >
++                            <span className="kb-public-card__key">{issue.key}</span>
++                            <span className="kb-public-card__summary">{issue.summary}</span>
++                            {renderIssueCardMeta(issue)}
++                          </button>
++                        </article>
++                      ))
++                    )}
++                  </div>
++                  {(colHasMore || colIssues.length < colTotal) && (
++                    <footer
++                      className="kb-public-board__col-footer"
++                      data-testid={`public-board-col-footer-${st.id}`}
++                    >
++                      <span className="kb-public-board__col-footer-text kb-public-tabular-num">
++                        Showing {colIssues.length} of {colTotal}
++                      </span>
+                       <button
+                         type="button"
+-                        draggable={false}
+-                        className="kb-public-card__trigger"
+-                        onClick={() => {
+-                          openPeek(issue.key);
++                        className="kb-btn kb-btn-secondary kb-public-load-more-btn"
++                        data-testid={`public-board-load-more-${st.id}`}
++                        disabled={isColLoadingMore}
++                        onClick={(e) => {
++                          const cardsEl =
++                            e.currentTarget
++                              .closest('.kb-public-board__column')
++                              ?.querySelector<HTMLElement>('.kb-public-board__cards') ?? null;
++                          void handleLoadMoreColumn(st.id, st.name, colIssues.length, cardsEl);
+                         }}
+                       >
+-                        <span className="kb-public-card__key">{issue.key}</span>
+-                        <span className="kb-public-card__summary">{issue.summary}</span>
+-                        {renderIssueCardMeta(issue)}
++                        {isColLoadingMore ? 'Loading...' : 'Load 50 more'}
+                       </button>
+-                    </article>
+-                  ))
+-                )}
+-              </div>
+-            </section>
+-          );
+-        })}
++                    </footer>
++                  )}
++                </section>
++              );
++            })}
++          </div>
++        )}
+       </div>
+     );
+   };
+ 
+-  const renderListView = () => (
+-    <div className="kb-public-list-wrap" data-testid="public-list-view">
+-      <div className="kb-public-filter-bar">
+-        <label htmlFor="public-issue-search" className="kb-visually-hidden">
+-          Filter shared work items
+-        </label>
+-        <input
+-          id="public-issue-search"
+-          type="search"
+-          className="kb-input kb-public-filter-input"
+-          data-testid="public-issue-search-input"
+-          placeholder="Filter by key or summary..."
+-          value={searchQuery}
+-          onChange={(e) => {
+-            setSearchQuery(e.target.value);
+-          }}
+-        />
+-        <label htmlFor="public-state-filter" className="kb-visually-hidden">
+-          Filter by workflow state
+-        </label>
+-        <select
+-          id="public-state-filter"
+-          className="kb-select"
+-          data-testid="public-state-filter-select"
+-          value={stateFilter}
+-          onChange={(e) => {
+-            setStateFilter(e.target.value);
+-          }}
+-        >
+-          <option value="all">All states ({issues.length})</option>
+-          {project.workflow_states.map((st) => (
+-            <option key={st.id} value={st.id}>
+-              {st.name}
+-            </option>
+-          ))}
+-        </select>
++  const renderPaginationFooter = (testId: string) => {
++    const serverTotal = totalIssues > 0 ? totalIssues : filteredIssues.length;
++    const displayTotal = Math.max(serverTotal, filteredIssues.length);
++    const canLoadMore =
++      statesFilter.mode !== 'none' &&
++      (hasMoreIssues || issues.length < totalIssues) &&
++      searchQuery.trim() === debouncedQuery;
++
++    if (displayTotal === 0 && !canLoadMore) {
++      return null;
++    }
++
++    return (
++      <div className="kb-public-pagination-footer" data-testid={testId}>
++        <span className="kb-public-pagination-footer__summary kb-public-tabular-num">
++          Showing {filteredIssues.length} of {displayTotal}
++        </span>
++        {canLoadMore && (
++          <button
++            type="button"
++            className="kb-btn kb-btn-secondary kb-public-load-more-btn"
++            data-testid="public-list-load-more"
++            disabled={loadingMoreList}
++            onClick={() => {
++              void handleLoadMoreList();
++            }}
++          >
++            {loadingMoreList ? 'Loading...' : 'Load 50 more'}
++          </button>
++        )}
+       </div>
++    );
++  };
++
++  const renderListView = (withFilterBar = false) => (
++    <div className="kb-public-list-wrap" data-testid="public-list-view">
++      {withFilterBar && renderFilterBar(true)}
+ 
+       {filteredIssues.length === 0 ? (
+         <div className="kb-public-empty-state">No matching work items in this shared view.</div>
+@@ -621,71 +1245,77 @@ export function PublicShareShellRoute(): JSX.Element {
+           ))}
+         </ul>
+       )}
++
++      {renderPaginationFooter('public-list-pagination-footer')}
+     </div>
+   );
+ 
+   const renderTableView = () => (
+-    <div className="kb-public-table-card" data-testid="public-table-view">
+-      {filteredIssues.length === 0 ? (
+-        <div className="kb-public-empty-state">No work items in this shared table.</div>
+-      ) : (
+-        <div className="kb-public-table-scroll">
+-          <table className="kb-public-table">
+-            <thead>
+-              <tr>
+-                <th>Key</th>
+-                <th>Summary</th>
+-                <th>State</th>
+-                {policy.show_fields && <th>Priority</th>}
+-                {policy.show_fields && <th>Due Date</th>}
+-                {policy.show_assignees && <th>Assignees</th>}
+-              </tr>
+-            </thead>
+-            <tbody>
+-              {filteredIssues.map((issue) => (
+-                <tr key={issue.key} draggable={false}>
+-                  <td data-label="Key">
+-                    <button
+-                      type="button"
+-                      className="kb-public-table-link"
+-                      data-testid={`public-table-row-${issue.key}`}
+-                      onClick={() => {
+-                        openPeek(issue.key);
+-                      }}
+-                    >
+-                      {issue.key}
+-                    </button>
+-                  </td>
+-                  <td data-label="Summary">{issue.summary}</td>
+-                  <td data-label="State">
+-                    <span
+-                      className={`kb-public-state-pill ${normalizeStatePillClass(issue.state.state_group)}`}
+-                    >
+-                      {issue.state.name}
+-                    </span>
+-                  </td>
+-                  {policy.show_fields && (
+-                    <td data-label="Priority">
+-                      {issue.priority.emoji ? `${issue.priority.emoji} ` : ''}
+-                      {issue.priority.label}
++    <div className="kb-public-list-wrap" data-testid="public-table-view">
++      <div className="kb-public-table-card">
++        {filteredIssues.length === 0 ? (
++          <div className="kb-public-empty-state">No work items in this shared table.</div>
++        ) : (
++          <div className="kb-public-table-scroll">
++            <table className="kb-public-table">
++              <thead>
++                <tr>
++                  <th>Key</th>
++                  <th>Summary</th>
++                  <th>State</th>
++                  {policy.show_fields && <th>Priority</th>}
++                  {policy.show_fields && <th>Due Date</th>}
++                  {policy.show_assignees && <th>Assignees</th>}
++                </tr>
++              </thead>
++              <tbody>
++                {filteredIssues.map((issue) => (
++                  <tr key={issue.key} draggable={false}>
++                    <td data-label="Key">
++                      <button
++                        type="button"
++                        className="kb-public-table-link"
++                        data-testid={`public-table-row-${issue.key}`}
++                        onClick={() => {
++                          openPeek(issue.key);
++                        }}
++                      >
++                        {issue.key}
++                      </button>
+                     </td>
+-                  )}
+-                  {policy.show_fields && (
+-                    <td data-label="Due Date">{formatShortDate(issue.due_date)}</td>
+-                  )}
+-                  {policy.show_assignees && (
+-                    <td data-label="Assignees">
+-                      {issue.assignees.length > 0
+-                        ? issue.assignees.map((a) => a.display_name).join(', ')
+-                        : 'Unassigned'}
++                    <td data-label="Summary">{issue.summary}</td>
++                    <td data-label="State">
++                      <span
++                        className={`kb-public-state-pill ${normalizeStatePillClass(issue.state.state_group)}`}
++                      >
++                        {issue.state.name}
++                      </span>
+                     </td>
+-                  )}
+-                </tr>
+-              ))}
+-            </tbody>
+-          </table>
+-        </div>
+-      )}
++                    {policy.show_fields && (
++                      <td data-label="Priority">
++                        {issue.priority.emoji ? `${issue.priority.emoji} ` : ''}
++                        {issue.priority.label}
++                      </td>
++                    )}
++                    {policy.show_fields && (
++                      <td data-label="Due Date">{formatShortDate(issue.due_date)}</td>
++                    )}
++                    {policy.show_assignees && (
++                      <td data-label="Assignees">
++                        {issue.assignees.length > 0
++                          ? issue.assignees.map((a) => a.display_name).join(', ')
++                          : 'Unassigned'}
++                      </td>
++                    )}
++                  </tr>
++                ))}
++              </tbody>
++            </table>
++          </div>
++        )}
++      </div>
++
++      {renderPaginationFooter('public-table-pagination-footer')}
+     </div>
+   );
+ 
+@@ -1128,7 +1758,22 @@ export function PublicShareShellRoute(): JSX.Element {
+         </div>
+       </header>
+ 
+-      <main className="kb-public-main" id="main" data-testid="public-share-main" tabIndex={0}>
++      <main
++        className="kb-public-main"
++        id="main"
++        data-testid="public-share-main"
++        tabIndex={0}
++      >
++        <div
++          className="kb-visually-hidden"
++          role="status"
++          aria-live="polite"
++          data-testid="public-share-live-status"
++        >
++          {liveAnnouncement}
++        </div>
++        {(activeView === 'board' || activeView === 'list' || activeView === 'table') &&
++          renderFilterBar(activeView !== 'board')}
+         {issuesLoading || sectionLoading ? (
+           <div className="kb-public-loading-state" data-testid="public-share-view-loading">
+             Loading {getPublicViewShortLabel(activeView)}...
+diff --git a/kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx b/kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx
+index d587df9f..d23aff22 100644
+--- a/kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx
++++ b/kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx
+@@ -166,12 +166,18 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
+       .mockResolvedValueOnce(new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 }));
+     await fetchPublicShareIssues('shr_abc', {
+       stateId: 'st-1',
++      stateIds: ['st-1', 'st-2'],
++      stateGroups: 'actionable',
++      q: 'roadmap',
++      sort: 'priority',
++      perLaneLimit: 50,
+       cycleId: 'cyc-1',
+       moduleId: 'mod-1',
+       limit: 50,
++      offset: 100,
+     });
+     expect(fetchSpy).toHaveBeenCalledWith(
+-      '/api/v1/public/shares/shr_abc/issues?state_id=st-1&cycle_id=cyc-1&module_id=mod-1&limit=50',
++      '/api/v1/public/shares/shr_abc/issues?state_id=st-1&state_ids=st-1%2Cst-2&state_groups=actionable&q=roadmap&sort=priority&per_lane_limit=50&cycle_id=cyc-1&module_id=mod-1&limit=50&offset=100',
+       expect.objectContaining({ credentials: 'omit' }),
+     );
+     await fetchPublicShareIssues('shr_abc');
+@@ -865,19 +871,22 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
+       expect(screen.queryByTestId('public-issue-drawer')).toBeNull();
+     });
+ 
+-    // Switch via mobile select to list, filter by state, click list row
++    // Switch via mobile select to list, filter by state popover, close popover, click list row
+     fireEvent.change(screen.getByTestId('public-view-select'), { target: { value: 'list' } });
+     expect(await screen.findByTestId('public-list-view')).toBeDefined();
+-    fireEvent.change(screen.getByTestId('public-state-filter-select'), {
+-      target: { value: 'st-started' },
+-    });
++    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
++    fireEvent.click(screen.getByTestId('public-states-preset-none'));
++    fireEvent.click(screen.getByTestId('public-state-checkbox-st-started'));
++    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
+     const listRow = await screen.findByTestId('public-list-row-KAN-42');
+     fireEvent.click(listRow);
+     expect(await screen.findByTestId('public-issue-drawer')).toBeDefined();
+     fireEvent.click(screen.getByTestId('public-issue-drawer-close'));
+ 
+     // Reset state filter and test table, calendar (Prev/Next/Today + chip click), timeline, empty views & analytics
+-    fireEvent.change(screen.getByTestId('public-state-filter-select'), { target: { value: 'all' } });
++    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
++    fireEvent.click(screen.getByTestId('public-states-preset-all'));
++    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
+     fireEvent.click(screen.getByTestId('public-view-tab-table'));
+     const tableBtn = await screen.findByTestId('public-table-row-KAN-42');
+     fireEvent.click(tableBtn);
+@@ -1392,4 +1401,409 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
+     fireEvent.click(screen.getByTestId('public-view-tab-timeline'));
+     expect(await screen.findByText('No work items to display on timeline.')).toBeDefined();
+   });
++
++  it('KAN-882: defaults Board/List/Table to actionable states, syncs ?states=&q=&sort= URL params, and paginates columns & lists', async () => {
++    const manifest = makeManifest({
++      default_view: 'board',
++      shared_views: ['board', 'list', 'table'],
++    });
++    manifest.project.workflow_states = [
++      {
++        id: 'st-backlog',
++        name: 'Backlog',
++        state_group: 'backlog',
++        emoji: null,
++        color_hex: '#94a3b8',
++        sort_order: 10,
++        is_default: false,
++      },
++      {
++        id: 'st-crazy',
++        name: 'Crazy_Ideas',
++        state_group: 'unstarted',
++        emoji: '💡',
++        color_hex: '#7c3aed',
++        sort_order: 20,
++        is_default: false,
++      },
++      {
++        id: 'st-started',
++        name: 'In Progress',
++        state_group: 'started',
++        emoji: '🚧',
++        color_hex: '#f59e0b',
++        sort_order: 30,
++        is_default: false,
++      },
++      {
++        id: 'st-done',
++        name: 'Done',
++        state_group: 'completed',
++        emoji: '✅',
++        color_hex: '#10b981',
++        sort_order: 40,
++        is_default: false,
++      },
++      {
++        id: 'st-cancelled',
++        name: 'Cancelled',
++        state_group: 'cancelled',
++        emoji: '🚫',
++        color_hex: '#ef4444',
++        sort_order: 50,
++        is_default: false,
++      },
++    ];
++
++    const stateCounts = {
++      'st-backlog': 100,
++      'st-crazy': 50,
++      'st-started': 200,
++      'st-done': 400,
++      'st-cancelled': 120,
++    };
++
++    const mkIssue = (num: number, stateIdx: number): PublicShareIssueSummary => ({
++      ...SAMPLE_ISSUE,
++      key: `KAN-${String(num)}`,
++      sequence_id: num,
++      summary: `Work item ${String(num)}`,
++      state: manifest.project.workflow_states[stateIdx] ?? SAMPLE_ISSUE.state,
++    });
++
++    const requestedUrls: string[] = [];
++    let failLoadMore = false;
++
++    vi.spyOn(window, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      requestedUrls.push(url);
++      if (url === '/api/v1/public/shares/shr_882') {
++        return Promise.resolve(new Response(JSON.stringify(manifest), { status: 200 }));
++      }
++      if (url.includes('/issues')) {
++        const u = new URL(url, 'https://kanban.local');
++        const stateIdsParam = u.searchParams.get('state_ids');
++        const stateGroupsParam = u.searchParams.get('state_groups');
++        const offsetParam = Number(u.searchParams.get('offset') ?? '0');
++
++        if (failLoadMore && offsetParam > 0) {
++          return Promise.resolve(new Response('{}', { status: 404 }));
++        }
++        if (stateIdsParam === 'st-backlog' && offsetParam === 2) {
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({
++                items: [mkIssue(103, 0)],
++                total: 100,
++                total_project: 870,
++                state_counts: stateCounts,
++                has_more: true,
++                next_offset: 3,
++              }),
++              { status: 200 },
++            ),
++          );
++        }
++        if (offsetParam > 0 && !stateIdsParam) {
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({
++                items: [mkIssue(303, 2)],
++                total: 250,
++                total_project: 870,
++                state_counts: stateCounts,
++                has_more: false,
++                next_offset: null,
++              }),
++              { status: 200 },
++            ),
++          );
++        }
++        const items = [mkIssue(101, 0), mkIssue(102, 0), mkIssue(201, 1)];
++        if (stateGroupsParam !== 'actionable') {
++          items.push(mkIssue(401, 3), mkIssue(501, 4));
++        }
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({
++              items,
++              total: stateGroupsParam === 'actionable' ? 350 : 870,
++              total_project: 870,
++              state_counts: stateCounts,
++              has_more: true,
++              next_offset: items.length,
++            }),
++            { status: 200 },
++          ),
++        );
++      }
++      return Promise.resolve(new Response('{}', { status: 404 }));
++    });
++
++    const { router } = renderShareRouter('/share/shr_882/board');
++
++    // Default Actionable mode hides Done & Cancelled, keeps Crazy_Ideas, shows 520 closed hidden pill
++    expect(await screen.findByTestId('public-board-card-KAN-101')).toBeDefined();
++    expect(screen.getByTestId('public-board-col-st-backlog')).toBeDefined();
++    expect(screen.getByTestId('public-board-col-st-crazy')).toBeDefined();
++    expect(screen.queryByTestId('public-board-col-st-done')).toBeNull();
++    expect(screen.queryByTestId('public-board-col-st-cancelled')).toBeNull();
++    expect(screen.getByTestId('public-closed-hidden-pill').textContent).toContain('520 closed hidden');
++    expect(screen.getByTestId('public-board-col-count-st-backlog').textContent).toBe('2 / 100');
++
++    // Per-column Load 50 more preserves items, updates count, and announces via aria-live
++    fireEvent.click(screen.getByTestId('public-board-load-more-st-backlog'));
++    await waitFor(() => {
++      expect(screen.getByTestId('public-board-col-count-st-backlog').textContent).toBe('3 / 100');
++    });
++    expect(screen.getByTestId('public-share-live-status').textContent).toContain(
++      'Loaded 1 more items in Backlog. Showing 3 of 100.',
++    );
++
++    // Clicking Show all reveals Done and Cancelled lanes and syncs ?states=all
++    fireEvent.click(screen.getByTestId('public-show-all-states-btn'));
++    expect(await screen.findByTestId('public-board-col-st-done')).toBeDefined();
++    expect(screen.getByTestId('public-board-col-st-cancelled')).toBeDefined();
++    expect(router.state.location.search).toContain('states=all');
++
++    // Open States popover, test inside click + non-Escape key (stays open), Escape close, outside click close, None/Actionable/custom checkboxes
++    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
++    const popover = screen.getByTestId('public-states-popover');
++    expect(popover).toBeDefined();
++    fireEvent.mouseDown(popover);
++    fireEvent.keyDown(window, { key: 'Enter' });
++    expect(screen.getByTestId('public-states-popover')).toBeDefined();
++    fireEvent.keyDown(window, { key: 'Escape' });
++    await waitFor(() => {
++      expect(screen.queryByTestId('public-states-popover')).toBeNull();
++    });
++
++    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
++    fireEvent.mouseDown(document.body);
++    await waitFor(() => {
++      expect(screen.queryByTestId('public-states-popover')).toBeNull();
++    });
++
++    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
++    fireEvent.click(screen.getByTestId('public-states-preset-actionable'));
++    expect(router.state.location.search).not.toContain('states=');
++
++    // Toggle individual checkboxes to form custom subset, then back to actionable & all
++    fireEvent.click(screen.getByTestId('public-state-checkbox-st-backlog'));
++    expect(router.state.location.search).toContain('states=st-crazy%2Cst-started');
++    fireEvent.click(screen.getByTestId('public-state-checkbox-st-backlog'));
++    expect(router.state.location.search).not.toContain('states=');
++
++    fireEvent.click(screen.getByTestId('public-state-checkbox-st-done'));
++    fireEvent.click(screen.getByTestId('public-state-checkbox-st-cancelled'));
++    expect(router.state.location.search).toContain('states=all');
++
++    // Switch to None -> empty board state, zero /issues request on none
++    const reqCountBeforeNone = requestedUrls.length;
++    fireEvent.click(screen.getByTestId('public-states-preset-none'));
++    expect(await screen.findByText(/No workflow states selected/)).toBeDefined();
++    expect(requestedUrls.length).toBe(reqCountBeforeNone);
++
++    // Uncheck single remaining vs Preset Actionable, switch to List view and test debounced search + Sort + Load 50 more
++    fireEvent.click(screen.getByTestId('public-states-preset-actionable'));
++    fireEvent.click(screen.getByTestId('public-view-tab-list'));
++    expect(await screen.findByTestId('public-list-view')).toBeDefined();
++
++    // Sort selector updates ?sort=
++    fireEvent.change(screen.getByTestId('public-sort-select'), { target: { value: 'priority' } });
++    expect(router.state.location.search).toContain('sort=priority');
++    fireEvent.change(screen.getByTestId('public-sort-select'), { target: { value: 'board_rank' } });
++    expect(router.state.location.search).not.toContain('sort=');
++
++    // Debounced 250ms search updates ?q= and shows closed matches banner, then clearing removes ?q=
++    const searchInput = screen.getByTestId('public-issue-search-input');
++    fireEvent.change(searchInput, {
++      target: { value: 'Work item' },
++    });
++    await waitFor(
++      () => {
++        expect(router.state.location.search).toContain('q=Work+item');
++      },
++      { timeout: 1500 },
++    );
++    expect(await screen.findByTestId('public-closed-matches-banner')).toBeDefined();
++    expect(screen.getByTestId('public-closed-matches-banner').textContent).toContain(
++      'Matches may exist in closed states (520 hidden)',
++    );
++    const activeSearchInput = screen.getByTestId<HTMLInputElement>('public-issue-search-input');
++    expect(activeSearchInput.value).toBe('Work item');
++    fireEvent.input(activeSearchInput, { target: { value: '' } });
++    fireEvent.change(activeSearchInput, { target: { value: '' } });
++    expect(activeSearchInput.value).toBe('');
++    await waitFor(
++      () => {
++        expect(router.state.location.search).not.toContain('q=');
++      },
++      { timeout: 1500 },
++    );
++    fireEvent.input(activeSearchInput, { target: { value: 'Work item' } });
++    fireEvent.change(activeSearchInput, { target: { value: 'Work item' } });
++    await waitFor(
++      () => {
++        expect(router.state.location.search).toContain('q=Work+item');
++      },
++      { timeout: 1500 },
++    );
++    expect(await screen.findByTestId('public-closed-matches-banner')).toBeDefined();
++
++    // List pagination Load 50 more
++    fireEvent.click(await screen.findByTestId('public-list-load-more'));
++    await waitFor(() => {
++      expect(screen.getByTestId('public-list-row-KAN-303')).toBeDefined();
++    });
++    expect(screen.getByTestId('public-share-live-status').textContent).toContain(
++      'Loaded 1 more items.',
++    );
++
++    // Clicking Show all states on closed-matches banner switches to ?states=all
++    fireEvent.click(screen.getByTestId('public-show-all-states-btn'));
++    await waitFor(() => {
++      expect(router.state.location.search).toContain('states=all');
++    });
++
++    // Table view renders unified filter bar + pagination footer and handles 404 on load more cleanly
++    fireEvent.click(screen.getByTestId('public-view-tab-table'));
++    expect(await screen.findByTestId('public-table-view')).toBeDefined();
++    expect(screen.getByTestId('public-table-pagination-footer')).toBeDefined();
++
++    failLoadMore = true;
++    fireEvent.click(await screen.findByTestId('public-list-load-more'));
++    expect(await screen.findByTestId('public-share-unavailable-view')).toBeDefined();
++
++    // Zero auth or ws requests
++    expect(requestedUrls.some((u) => u.includes('/api/v1/auth/') || u.includes('/ws'))).toBe(false);
++  });
++
++  it('KAN-882: preserves query params across default redirect, parses custom ?states=&sort=, unchecks last state to none, and handles column load-more 404', async () => {
++    const manifest = makeManifest({
++      share_name: 'Edge Share',
++      shared_views: ['board', 'list'],
++      default_view: 'board',
++    });
++    manifest.project.name = 'Edge Board';
++    manifest.project.identifier = 'EDGE';
++    manifest.project.workflow_states = [
++      {
++        id: 'st-backlog',
++        name: 'Backlog',
++        state_group: 'backlog',
++        color_hex: '#64748b',
++        emoji: null,
++        sort_order: 1,
++        is_default: true,
++      },
++      {
++        id: 'st-done',
++        name: 'Done',
++        state_group: 'completed',
++        color_hex: '#16a34a',
++        emoji: null,
++        sort_order: 2,
++        is_default: false,
++      },
++      {
++        id: 'st-other',
++        name: 'Custom Triage',
++        state_group: 'custom',
++        color_hex: '#8b5cf6',
++        emoji: null,
++        sort_order: 3,
++        is_default: false,
++      },
++    ];
++
++    let boardLoadMoreStatus = 200;
++    vi.spyOn(window, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.endsWith('/api/v1/public/shares/shr_edge')) {
++        return Promise.resolve(new Response(JSON.stringify(manifest), { status: 200 }));
++      }
++      if (url.includes('/issues')) {
++        if (boardLoadMoreStatus !== 200 && url.includes('offset=')) {
++          return Promise.resolve(
++            new Response(JSON.stringify({ detail: 'err' }), { status: boardLoadMoreStatus }),
++          );
++        }
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({
++              items: [
++                {
++                  key: 'EDGE-1',
++                  sequence_id: 1,
++                  summary: 'Edge active card',
++                  state: manifest.project.workflow_states[0],
++                  priority: { id: 'p-1', label: 'Medium', color_hex: '#2563eb', emoji: null },
++                  board_rank: '0|a',
++                  labels: [],
++                  assignees: [],
++                  due_date: null,
++                  updated_at: '2026-04-01T00:00:00Z',
++                },
++              ],
++              total: boardLoadMoreStatus !== 200 ? 0 : 3,
++              total_project: url.includes('zero=1') ? 0 : 5,
++              state_counts: { 'st-backlog': 3, 'st-done': 2 },
++              has_more: true,
++              next_offset: 1,
++            }),
++            { status: 200 },
++          ),
++        );
++      }
++      return Promise.resolve(new Response('{}', { status: 404 }));
++    });
++
++    // 1. Default route redirect preserves ?states=none&sort=invalid&q=hi
++    const { router: r1, unmount } = renderShareRouter('/share/shr_edge?states=none&sort=invalid&q=hi');
++    expect(await screen.findByText(/No workflow states selected/)).toBeDefined();
++    expect(r1.state.location.pathname).toBe('/share/shr_edge/board');
++    expect(r1.state.location.search).toContain('states=none');
++    unmount();
++
++    // 2. Custom ?states=st-backlog&sort=updated_desc on List view, Load 50 more (duplicate key merge), uncheck last state -> none
++    const { router: r2, unmount: unmount2 } = renderShareRouter(
++      '/share/shr_edge/list?states=st-backlog&sort=updated_desc&q=Edge',
++    );
++    expect(await screen.findByTestId('public-list-row-EDGE-1')).toBeDefined();
++    expect(screen.getByTestId<HTMLSelectElement>('public-sort-select').value).toBe('updated_desc');
++    fireEvent.click(screen.getByTestId('public-list-load-more'));
++    await waitFor(() => {
++      expect(screen.getByTestId('public-share-live-status').textContent).toContain('Loaded 1 more items.');
++    });
++    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
++    fireEvent.click(screen.getByTestId('public-state-checkbox-st-backlog'));
++    expect(r2.state.location.search).toContain('states=none');
++    unmount2();
++
++    // 3. Empty comma-separated ?states=,, falls back to Actionable mode and renders board; total_project=0 omits count in States: All
++    const { unmount: unmount3 } = renderShareRouter('/share/shr_edge/board?states=%2C%2C');
++    expect(await screen.findByTestId('public-board-card-EDGE-1')).toBeDefined();
++    expect(screen.getByTestId('public-states-filter-trigger').textContent).toBe('States: Actionable');
++    unmount3();
++
++    const { unmount: unmount4 } = renderShareRouter('/share/shr_edge/board?states=all&zero=1');
++    expect(await screen.findByTestId('public-board-col-st-done')).toBeDefined();
++    expect(screen.getByTestId('public-states-filter-trigger').textContent).toBe('States: All');
++    fireEvent.click(screen.getByTestId('public-states-filter-trigger'));
++    expect(screen.getByText('Other')).toBeDefined();
++    unmount4();
++
++    // 4. Column Load 50 more: 500 stays on board, 404 switches shell to unavailable view
++    renderShareRouter('/share/shr_edge/board');
++    expect(await screen.findByTestId('public-board-load-more-st-backlog')).toBeDefined();
++    boardLoadMoreStatus = 500;
++    fireEvent.click(screen.getByTestId('public-board-load-more-st-backlog'));
++    await waitFor(() => {
++      expect(screen.getByTestId('public-board-load-more-st-backlog').textContent).toBe('Load 50 more');
++    });
++    boardLoadMoreStatus = 404;
++    fireEvent.click(screen.getByTestId('public-board-load-more-st-backlog'));
++    expect(await screen.findByTestId('public-share-unavailable-view')).toBeDefined();
++  });
+ });
+diff --git a/kanban/web/src/features/public-share/publicShareApi.ts b/kanban/web/src/features/public-share/publicShareApi.ts
+index 59b6ee97..b6a7c0f1 100644
+--- a/kanban/web/src/features/public-share/publicShareApi.ts
++++ b/kanban/web/src/features/public-share/publicShareApi.ts
+@@ -348,9 +348,28 @@ export interface PublicShareIssueSummary {
+   updated_at: string;
+ }
+ 
++export type PublicShareSortKey = 'board_rank' | 'updated_desc' | 'sequence_desc' | 'priority';
++
+ export interface PublicShareIssueListResponse {
+   items: PublicShareIssueSummary[];
+   total: number;
++  total_project?: number;
++  state_counts?: Record<string, number>;
++  has_more?: boolean;
++  next_offset?: number | null;
++}
++
++export interface FetchPublicShareIssuesParams {
++  stateId?: string | undefined;
++  stateIds?: readonly string[] | undefined;
++  stateGroups?: string | undefined;
++  q?: string | undefined;
++  sort?: PublicShareSortKey | undefined;
++  perLaneLimit?: number | undefined;
++  cycleId?: string | undefined;
++  moduleId?: string | undefined;
++  limit?: number | undefined;
++  offset?: number | undefined;
+ }
+ 
+ export interface PublicShareReactionCount {
+@@ -628,14 +647,22 @@ export function fetchPublicShareManifest(
+ 
+ export function fetchPublicShareIssues(
+   token: string,
+-  params?: { stateId?: string; cycleId?: string; moduleId?: string; limit?: number },
++  params?: FetchPublicShareIssuesParams,
+   signal?: AbortSignal,
+ ): Promise<PublicShareIssueListResponse> {
+   const search = new URLSearchParams();
+   if (params?.stateId) search.set('state_id', params.stateId);
++  if (params?.stateIds && params.stateIds.length > 0) {
++    search.set('state_ids', params.stateIds.join(','));
++  }
++  if (params?.stateGroups) search.set('state_groups', params.stateGroups);
++  if (params?.q && params.q.trim().length > 0) search.set('q', params.q.trim());
++  if (params?.sort) search.set('sort', params.sort);
++  if (params?.perLaneLimit !== undefined) search.set('per_lane_limit', String(params.perLaneLimit));
+   if (params?.cycleId) search.set('cycle_id', params.cycleId);
+   if (params?.moduleId) search.set('module_id', params.moduleId);
+-  if (params?.limit) search.set('limit', String(params.limit));
++  if (params?.limit !== undefined) search.set('limit', String(params.limit));
++  if (params?.offset !== undefined) search.set('offset', String(params.offset));
+   const qs = search.toString();
+   const base = `/api/v1/public/shares/${encodeURIComponent(token)}/issues`;
+   return fetchPublicJson<PublicShareIssueListResponse>(qs ? `${base}?${qs}` : base, signal);

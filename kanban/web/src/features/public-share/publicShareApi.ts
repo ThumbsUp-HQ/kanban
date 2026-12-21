@@ -348,9 +348,28 @@ export interface PublicShareIssueSummary {
   updated_at: string;
 }
 
+export type PublicShareSortKey = 'board_rank' | 'updated_desc' | 'sequence_desc' | 'priority';
+
 export interface PublicShareIssueListResponse {
   items: PublicShareIssueSummary[];
   total: number;
+  total_project?: number;
+  state_counts?: Record<string, number>;
+  has_more?: boolean;
+  next_offset?: number | null;
+}
+
+export interface FetchPublicShareIssuesParams {
+  stateId?: string | undefined;
+  stateIds?: readonly string[] | undefined;
+  stateGroups?: string | undefined;
+  q?: string | undefined;
+  sort?: PublicShareSortKey | undefined;
+  perLaneLimit?: number | undefined;
+  cycleId?: string | undefined;
+  moduleId?: string | undefined;
+  limit?: number | undefined;
+  offset?: number | undefined;
 }
 
 export interface PublicShareReactionCount {
@@ -628,14 +647,22 @@ export function fetchPublicShareManifest(
 
 export function fetchPublicShareIssues(
   token: string,
-  params?: { stateId?: string; cycleId?: string; moduleId?: string; limit?: number },
+  params?: FetchPublicShareIssuesParams,
   signal?: AbortSignal,
 ): Promise<PublicShareIssueListResponse> {
   const search = new URLSearchParams();
   if (params?.stateId) search.set('state_id', params.stateId);
+  if (params?.stateIds && params.stateIds.length > 0) {
+    search.set('state_ids', params.stateIds.join(','));
+  }
+  if (params?.stateGroups) search.set('state_groups', params.stateGroups);
+  if (params?.q && params.q.trim().length > 0) search.set('q', params.q.trim());
+  if (params?.sort) search.set('sort', params.sort);
+  if (params?.perLaneLimit !== undefined) search.set('per_lane_limit', String(params.perLaneLimit));
   if (params?.cycleId) search.set('cycle_id', params.cycleId);
   if (params?.moduleId) search.set('module_id', params.moduleId);
-  if (params?.limit) search.set('limit', String(params.limit));
+  if (params?.limit !== undefined) search.set('limit', String(params.limit));
+  if (params?.offset !== undefined) search.set('offset', String(params.offset));
   const qs = search.toString();
   const base = `/api/v1/public/shares/${encodeURIComponent(token)}/issues`;
   return fetchPublicJson<PublicShareIssueListResponse>(qs ? `${base}?${qs}` : base, signal);

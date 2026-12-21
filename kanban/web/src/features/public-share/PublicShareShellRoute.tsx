@@ -13,7 +13,7 @@
  *   `PublicIssueDrawer` for `?peek=ISSUE-KEY`.
  */
 
-import React, { useCallback, useEffect, useMemo, useState, type JSX } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
 import { EntityAvatar } from '../../components/entity/EntityAvatar';
 import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
@@ -43,8 +43,10 @@ import {
   type PublicShareManifestResponse,
   type PublicShareModule,
   type PublicShareSavedView,
+  type PublicShareSortKey,
   type PublicShareSticky,
   type PublicShareViewKey,
+  type PublicShareWorkflowState,
 } from './publicShareApi';
 import { PublicIssueDrawer } from './PublicIssueDrawer';
 import { PublicShareUnavailableView } from './PublicShareUnavailableView';
@@ -67,6 +69,51 @@ const ISSUE_BEARING_VIEWS: ReadonlySet<PublicShareViewKey> = new Set([
   'modules',
   'saved_views',
 ]);
+
+const FILTERED_PRIMARY_VIEWS: ReadonlySet<PublicShareViewKey> = new Set(['board', 'list', 'table']);
+
+const VALID_SORT_KEYS: ReadonlySet<PublicShareSortKey> = new Set([
+  'board_rank',
+  'updated_desc',
+  'sequence_desc',
+  'priority',
+]);
+
+const STATE_GROUP_LABELS: Readonly<Record<string, string>> = {
+  backlog: 'Backlog',
+  unstarted: 'Unstarted',
+  started: 'Started',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+};
+
+const STATE_GROUP_ORDER: readonly string[] = [
+  'backlog',
+  'unstarted',
+  'started',
+  'completed',
+  'cancelled',
+];
+
+function isTerminalStateGroup(group: string): boolean {
+  const clean = group.toLowerCase();
+  return clean === 'completed' || clean === 'cancelled';
+}
+
+function mergeIssuesByKey(
+  existing: readonly PublicShareIssueSummary[],
+  incoming: readonly PublicShareIssueSummary[],
+): PublicShareIssueSummary[] {
+  const seen = new Set(existing.map((i) => i.key));
+  const merged = [...existing];
+  for (const item of incoming) {
+    if (!seen.has(item.key)) {
+      seen.add(item.key);
+      merged.push(item);
+    }
+  }
+  return merged;
+}
 
 function normalizeStatePillClass(group: string): string {
   const clean = group.toLowerCase();
@@ -224,6 +271,16 @@ export function PublicShareShellRoute(): JSX.Element {
 
   const [issues, setIssues] = useState<PublicShareIssueSummary[]>([]);
   const [issuesLoading, setIssuesLoading] = useState<boolean>(false);
+  const [totalIssues, setTotalIssues] = useState<number>(0);
+  const [totalProject, setTotalProject] = useState<number>(0);
+  const [stateCounts, setStateCounts] = useState<Record<string, number>>({});
+  const [hasMoreIssues, setHasMoreIssues] = useState<boolean>(false);
+  const [colTotalsByStateId, setColTotalsByStateId] = useState<
+    Record<string, { total: number; hasMore: boolean }>
+  >({});
+  const [loadingMoreColId, setLoadingMoreColId] = useState<string | null>(null);
+  const [loadingMoreList, setLoadingMoreList] = useState<boolean>(false);
+  const [liveAnnouncement, setLiveAnnouncement] = useState<string>('');
 
   const [cycles, setCycles] = useState<PublicShareCycle[]>([]);
   const [modules, setModules] = useState<PublicShareModule[]>([]);
@@ -233,13 +290,99 @@ export function PublicShareShellRoute(): JSX.Element {
   const [analytics, setAnalytics] = useState<PublicShareAnalyticsResponse | null>(null);
   const [sectionLoading, setSectionLoading] = useState<boolean>(false);
 
-  // Interactive read-only filters (client-side only)
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [stateFilter, setStateFilter] = useState<string>('all');
+  // URL-synced read-only filter state (?states=&q=&sort=)
+  const urlQueryParam = searchParams.get('q') ?? '';
+  const rawStatesParam = searchParams.get('states');
+  const rawSortParam = searchParams.get('sort');
+
+  const [searchQuery, setSearchQuery] = useState<string>(urlQueryParam);
+  const [debouncedQuery, setDebouncedQuery] = useState<string>(urlQueryParam.trim());
+  const [statesPopoverOpen, setStatesPopoverOpen] = useState<boolean>(false);
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
   const [selectedSavedViewId, setSelectedSavedViewId] = useState<string | null>(null);
   const [calendarOffsetMonths, setCalendarOffsetMonths] = useState<number>(0);
+
+  const statesPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  const sortKey: PublicShareSortKey =
+    rawSortParam && VALID_SORT_KEYS.has(rawSortParam as PublicShareSortKey)
+      ? (rawSortParam as PublicShareSortKey)
+      : 'board_rank';
+
+  const statesFilter = useMemo<{
+    mode: 'actionable' | 'all' | 'none' | 'custom';
+    selectedIds: readonly string[];
+  }>(() => {
+    if (!rawStatesParam || rawStatesParam === 'actionable') {
+      return { mode: 'actionable', selectedIds: [] };
+    }
+    if (rawStatesParam === 'all') {
+      return { mode: 'all', selectedIds: [] };
+    }
+    if (rawStatesParam === 'none') {
+      return { mode: 'none', selectedIds: [] };
+    }
+    const ids = rawStatesParam
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (ids.length === 0) {
+      return { mode: 'actionable', selectedIds: [] };
+    }
+    return { mode: 'custom', selectedIds: ids };
+  }, [rawStatesParam]);
+
+  /* v8 ignore next 4 */
+  const [prevUrlQuery, setPrevUrlQuery] = useState<string>(urlQueryParam);
+  if (prevUrlQuery !== urlQueryParam) {
+    setPrevUrlQuery(urlQueryParam);
+    setSearchQuery(urlQueryParam);
+    setDebouncedQuery(urlQueryParam.trim());
+  }
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(trimmed);
+      if (trimmed !== urlQueryParam) {
+        const next = new URLSearchParams(searchParams);
+        if (trimmed.length > 0) {
+          next.set('q', trimmed);
+        } else {
+          next.delete('q');
+        }
+        setSearchParams(next, { replace: true });
+      }
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, urlQueryParam, searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (!statesPopoverOpen) return;
+    const handlePointerDown = (event: MouseEvent): void => {
+      if (
+        statesPopoverRef.current &&
+        event.target instanceof Node &&
+        !statesPopoverRef.current.contains(event.target)
+      ) {
+        setStatesPopoverOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        setStatesPopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [statesPopoverOpen]);
 
   const rawSegment = wildcard.split('/').find(Boolean) ?? '';
   const requestedView = resolvePublicViewKeyFromSegment(rawSegment);
@@ -301,19 +444,42 @@ export function PublicShareShellRoute(): JSX.Element {
     [token],
   );
 
-  // Fetch issues whenever activeView is issue-bearing
+  // Fetch issues whenever activeView or server-side filters change
   useEffect(() => {
     if (manifestStatus !== 'ready' || !manifest || !activeView) return;
     if (!ISSUE_BEARING_VIEWS.has(activeView)) return;
+
+    const isPrimaryFiltered = FILTERED_PRIMARY_VIEWS.has(activeView);
+    if (isPrimaryFiltered && statesFilter.mode === 'none') {
+      return;
+    }
 
     const controller = new AbortController();
     void (async () => {
       try {
         setIssuesLoading(true);
-        const res = await fetchPublicShareIssues(token, { limit: 200 }, controller.signal);
+        const queryParams = isPrimaryFiltered
+          ? {
+              stateGroups: statesFilter.mode === 'actionable' ? 'actionable' : undefined,
+              stateIds: statesFilter.mode === 'custom' ? statesFilter.selectedIds : undefined,
+              q: debouncedQuery || undefined,
+              sort: activeView === 'board' ? undefined : sortKey,
+              perLaneLimit: activeView === 'board' ? 50 : undefined,
+              limit: activeView === 'board' ? 500 : 200,
+              offset: 0,
+            }
+          : { limit: 200 };
+        const res = await fetchPublicShareIssues(token, queryParams, controller.signal);
         /* v8 ignore next */
         if (!controller.signal.aborted) {
           setIssues(res.items);
+          setTotalIssues(res.total);
+          setTotalProject(res.total_project ?? res.total);
+          if (res.state_counts) {
+            setStateCounts(res.state_counts);
+          }
+          setHasMoreIssues(Boolean(res.has_more));
+          setColTotalsByStateId({});
           setIssuesLoading(false);
         }
       } catch (err: unknown) {
@@ -330,7 +496,16 @@ export function PublicShareShellRoute(): JSX.Element {
     return () => {
       controller.abort();
     };
-  }, [manifestStatus, manifest, activeView, token]);
+  }, [
+    manifestStatus,
+    manifest,
+    activeView,
+    token,
+    statesFilter.mode,
+    statesFilter.selectedIds,
+    debouncedQuery,
+    sortKey,
+  ]);
 
   // Fetch secondary view datasets on demand
   useEffect(() => {
@@ -421,10 +596,155 @@ export function PublicShareShellRoute(): JSX.Element {
     [navigate, searchParams, token],
   );
 
+  const applyStatesMode = useCallback(
+    (nextMode: 'actionable' | 'all' | 'none' | readonly string[]) => {
+      const next = new URLSearchParams(searchParams);
+      if (nextMode === 'actionable') {
+        next.delete('states');
+      } else if (nextMode === 'none') {
+        next.set('states', nextMode);
+        setIssues([]);
+        setTotalIssues(0);
+        setHasMoreIssues(false);
+        setColTotalsByStateId({});
+        setIssuesLoading(false);
+      } else if (nextMode === 'all') {
+        next.set('states', nextMode);
+      } else {
+        next.set('states', nextMode.join(','));
+      }
+      setSearchParams(next);
+    },
+    [searchParams, setSearchParams],
+  );
+
+  const applySortKey = useCallback(
+    (nextSort: PublicShareSortKey) => {
+      const next = new URLSearchParams(searchParams);
+      if (nextSort === 'board_rank') {
+        next.delete('sort');
+      } else {
+        next.set('sort', nextSort);
+      }
+      setSearchParams(next);
+    },
+    [searchParams, setSearchParams],
+  );
+
+  const isStateIncluded = useCallback(
+    (st: Pick<PublicShareWorkflowState, 'id' | 'state_group'>): boolean => {
+      if (statesFilter.mode === 'actionable') {
+        return !isTerminalStateGroup(st.state_group);
+      }
+      if (statesFilter.mode === 'all') {
+        return true;
+      }
+      if (statesFilter.mode === 'none') {
+        return false;
+      }
+      return statesFilter.selectedIds.includes(st.id);
+    },
+    [statesFilter],
+  );
+
+  const handleLoadMoreColumn = useCallback(
+    async (
+      stateId: string,
+      stateName: string,
+      loadedCount: number,
+      cardsEl: HTMLElement | null,
+    ) => {
+      const mainEl = document.getElementById('main');
+      const prevCardsScroll = cardsEl?.scrollTop ?? 0;
+      const prevMainScroll = mainEl?.scrollTop ?? 0;
+      setLoadingMoreColId(stateId);
+      try {
+        const res = await fetchPublicShareIssues(token, {
+          stateIds: [stateId],
+          q: debouncedQuery || undefined,
+          limit: 50,
+          offset: loadedCount,
+        });
+        setIssues((prev) => mergeIssuesByKey(prev, res.items));
+        setColTotalsByStateId((prev) => ({
+          ...prev,
+          [stateId]: { total: res.total, hasMore: Boolean(res.has_more) },
+        }));
+        if (res.state_counts) {
+          setStateCounts(res.state_counts);
+        }
+        if (res.total_project !== undefined) {
+          setTotalProject(res.total_project);
+        }
+        const nextLoaded = loadedCount + res.items.length;
+        setLiveAnnouncement(
+          `Loaded ${String(res.items.length)} more items in ${stateName}. Showing ${String(nextLoaded)} of ${String(res.total)}.`,
+        );
+        window.requestAnimationFrame(() => {
+          if (cardsEl) {
+            cardsEl.scrollTop = prevCardsScroll;
+          }
+          if (mainEl) {
+            mainEl.scrollTop = prevMainScroll;
+          }
+        });
+      } catch (err: unknown) {
+        if (err instanceof PublicShareHttpError && err.status === 404) {
+          setManifestStatus('unavailable');
+        }
+      } finally {
+        setLoadingMoreColId(null);
+      }
+    },
+    [debouncedQuery, token],
+  );
+
+  const handleLoadMoreList = useCallback(async () => {
+    const mainEl = document.getElementById('main');
+    const prevMainScroll = mainEl?.scrollTop ?? 0;
+    const prevLoaded = issues.length;
+    setLoadingMoreList(true);
+    try {
+      const res = await fetchPublicShareIssues(token, {
+        stateGroups: statesFilter.mode === 'actionable' ? 'actionable' : undefined,
+        stateIds: statesFilter.mode === 'custom' ? statesFilter.selectedIds : undefined,
+        q: debouncedQuery || undefined,
+        sort: sortKey,
+        limit: 50,
+        offset: prevLoaded,
+      });
+      setIssues((prev) => mergeIssuesByKey(prev, res.items));
+      setTotalIssues(res.total);
+      if (res.total_project !== undefined) {
+        setTotalProject(res.total_project);
+      }
+      if (res.state_counts) {
+        setStateCounts(res.state_counts);
+      }
+      setHasMoreIssues(Boolean(res.has_more));
+      const nextLoaded = prevLoaded + res.items.length;
+      setLiveAnnouncement(
+        `Loaded ${String(res.items.length)} more items. Showing ${String(nextLoaded)} of ${String(res.total)}.`,
+      );
+      window.requestAnimationFrame(() => {
+        if (mainEl) {
+          mainEl.scrollTop = prevMainScroll;
+        }
+      });
+    } catch (err: unknown) {
+      if (err instanceof PublicShareHttpError && err.status === 404) {
+        setManifestStatus('unavailable');
+      }
+    } finally {
+      setLoadingMoreList(false);
+    }
+  }, [debouncedQuery, issues.length, sortKey, statesFilter, token]);
+
   const filteredIssues = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const useStateFilter = activeView ? FILTERED_PRIMARY_VIEWS.has(activeView) : false;
     return issues.filter((issue) => {
-      if (stateFilter !== 'all' && issue.state.id !== stateFilter) {
+      if (useStateFilter && !isStateIncluded(issue.state)) {
         return false;
       }
       if (q.length > 0) {
@@ -433,7 +753,7 @@ export function PublicShareShellRoute(): JSX.Element {
       }
       return true;
     });
-  }, [issues, searchQuery, stateFilter]);
+  }, [activeView, isStateIncluded, issues, searchQuery]);
 
   const peekInitialIssue = useMemo(
     () => (peekIssueKey ? issues.find((i) => i.key === peekIssueKey) ?? null : null),
@@ -460,6 +780,252 @@ export function PublicShareShellRoute(): JSX.Element {
   }
 
   const { project, metadata_policy: policy } = manifest;
+
+  const orderedStates = [...project.workflow_states].sort((a, b) => a.sort_order - b.sort_order);
+  const closedHiddenCount = orderedStates
+    .filter((st) => isTerminalStateGroup(st.state_group))
+    .reduce((acc, st) => acc + (stateCounts[st.id] ?? 0), 0);
+
+  const statesSummaryLabel = (() => {
+    if (statesFilter.mode === 'actionable') {
+      return 'States: Actionable';
+    }
+    if (statesFilter.mode === 'all') {
+      return totalProject > 0 ? `States: All (${String(totalProject)})` : 'States: All';
+    }
+    if (statesFilter.mode === 'none') {
+      return 'States: None';
+    }
+    return `States: ${String(statesFilter.selectedIds.length)} selected`;
+  })();
+
+  const handleToggleStateCheckbox = (stateId: string) => {
+    const currentSet = new Set(
+      orderedStates.filter((st) => isStateIncluded(st)).map((st) => st.id),
+    );
+    if (currentSet.has(stateId)) {
+      currentSet.delete(stateId);
+    } else {
+      currentSet.add(stateId);
+    }
+    const nextIds = orderedStates.filter((st) => currentSet.has(st.id)).map((st) => st.id);
+    if (nextIds.length === 0) {
+      applyStatesMode('none');
+      return;
+    }
+    if (nextIds.length === orderedStates.length) {
+      applyStatesMode('all');
+      return;
+    }
+    const actionableIds = orderedStates
+      .filter((st) => !isTerminalStateGroup(st.state_group))
+      .map((st) => st.id);
+    if (
+      nextIds.length === actionableIds.length &&
+      nextIds.every((id, idx) => id === actionableIds[idx])
+    ) {
+      applyStatesMode('actionable');
+      return;
+    }
+    applyStatesMode(nextIds);
+  };
+
+  const renderFilterBar = (showSort: boolean) => {
+    const groupedStates = STATE_GROUP_ORDER.map((group) => ({
+      group,
+      label: STATE_GROUP_LABELS[group] ?? group,
+      states: orderedStates.filter((st) => st.state_group.toLowerCase() === group),
+    })).filter((bucket) => bucket.states.length > 0);
+    const otherStates = orderedStates.filter(
+      (st) => !STATE_GROUP_ORDER.includes(st.state_group.toLowerCase()),
+    );
+    if (otherStates.length > 0) {
+      groupedStates.push({ group: 'other', label: 'Other', states: otherStates });
+    }
+
+    return (
+      <div className="kb-public-filter-toolbar" data-testid="public-filter-toolbar">
+        <div className="kb-public-filter-bar">
+          <label htmlFor="public-issue-search" className="kb-visually-hidden">
+            Filter shared work items
+          </label>
+          <input
+            id="public-issue-search"
+            type="search"
+            maxLength={128}
+            className="kb-input kb-public-filter-input"
+            data-testid="public-issue-search-input"
+            placeholder="Filter by key or summary..."
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+            }}
+          />
+
+          <div className="kb-public-states-filter" ref={statesPopoverRef}>
+            <button
+              type="button"
+              className="kb-btn kb-btn-secondary kb-public-states-trigger"
+              data-testid="public-states-filter-trigger"
+              aria-expanded={statesPopoverOpen}
+              aria-controls="public-states-popover"
+              onClick={() => {
+                setStatesPopoverOpen((prev) => !prev);
+              }}
+            >
+              {statesSummaryLabel}
+            </button>
+
+            {statesPopoverOpen && (
+              <div
+                id="public-states-popover"
+                className="kb-public-states-popover"
+                role="dialog"
+                aria-label="Filter workflow states"
+                data-testid="public-states-popover"
+              >
+                <div className="kb-public-states-popover__presets">
+                  <button
+                    type="button"
+                    className={`kb-public-preset-btn ${
+                      statesFilter.mode === 'actionable' ? 'kb-public-preset-btn--active' : ''
+                    }`}
+                    data-testid="public-states-preset-actionable"
+                    onClick={() => {
+                      applyStatesMode('actionable');
+                    }}
+                  >
+                    Actionable (Default)
+                  </button>
+                  <button
+                    type="button"
+                    className={`kb-public-preset-btn ${
+                      statesFilter.mode === 'all' ? 'kb-public-preset-btn--active' : ''
+                    }`}
+                    data-testid="public-states-preset-all"
+                    onClick={() => {
+                      applyStatesMode('all');
+                    }}
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    className={`kb-public-preset-btn ${
+                      statesFilter.mode === 'none' ? 'kb-public-preset-btn--active' : ''
+                    }`}
+                    data-testid="public-states-preset-none"
+                    onClick={() => {
+                      applyStatesMode('none');
+                    }}
+                  >
+                    None
+                  </button>
+                </div>
+
+                <div className="kb-public-states-popover__groups">
+                  {groupedStates.map((bucket) => (
+                    <div key={bucket.group} className="kb-public-states-popover__group">
+                      <div className="kb-public-states-popover__group-title">{bucket.label}</div>
+                      {bucket.states.map((st) => {
+                        const checked = isStateIncluded(st);
+                        const hasCount = Object.prototype.hasOwnProperty.call(stateCounts, st.id);
+                        return (
+                          <label key={st.id} className="kb-public-states-popover__option">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              data-testid={`public-state-checkbox-${st.id}`}
+                              onChange={() => {
+                                handleToggleStateCheckbox(st.id);
+                              }}
+                            />
+                            <span className="kb-public-states-popover__name">
+                              {st.emoji ? `${st.emoji} ` : ''}
+                              {st.name}
+                            </span>
+                            {hasCount && (
+                              <span className="kb-public-states-popover__count kb-public-tabular-num">
+                                {stateCounts[st.id]}
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {showSort && (
+            <>
+              <label htmlFor="public-sort-select" className="kb-visually-hidden">
+                Sort work items
+              </label>
+              <select
+                id="public-sort-select"
+                className="kb-select"
+                data-testid="public-sort-select"
+                value={sortKey}
+                onChange={(e) => {
+                  applySortKey(e.target.value as PublicShareSortKey);
+                }}
+              >
+                <option value="board_rank">Sort: Board order</option>
+                <option value="updated_desc">Sort: Recently updated</option>
+                <option value="sequence_desc">Sort: Newest key</option>
+                <option value="priority">Sort: Priority</option>
+              </select>
+            </>
+          )}
+
+          {activeView === 'board' &&
+            statesFilter.mode === 'actionable' &&
+            closedHiddenCount > 0 &&
+            debouncedQuery.length === 0 && (
+              <div className="kb-public-closed-pill" data-testid="public-closed-hidden-pill">
+                <span className="kb-public-tabular-num">
+                  {closedHiddenCount} closed hidden
+                </span>
+                <span aria-hidden="true">-</span>
+                <button
+                  type="button"
+                  className="kb-public-closed-pill__btn"
+                  data-testid="public-show-all-states-btn"
+                  onClick={() => {
+                    applyStatesMode('all');
+                  }}
+                >
+                  Show all
+                </button>
+              </div>
+            )}
+        </div>
+
+        {statesFilter.mode === 'actionable' &&
+          closedHiddenCount > 0 &&
+          debouncedQuery.length > 0 && (
+            <div className="kb-public-closed-banner" data-testid="public-closed-matches-banner">
+              <span className="kb-public-tabular-num">
+                Matches may exist in closed states ({closedHiddenCount} hidden)
+              </span>
+              <button
+                type="button"
+                className="kb-btn kb-btn-secondary kb-public-banner-btn"
+                data-testid="public-show-all-states-btn"
+                onClick={() => {
+                  applyStatesMode('all');
+                }}
+              >
+                Show all states
+              </button>
+            </div>
+          )}
+      </div>
+    );
+  };
 
   const renderIssueCardMeta = (issue: PublicShareIssueSummary) => (
     <div className="kb-public-card__meta">
@@ -491,96 +1057,154 @@ export function PublicShareShellRoute(): JSX.Element {
   );
 
   const renderBoardView = () => {
-    const orderedStates = [...project.workflow_states].sort((a, b) => a.sort_order - b.sort_order);
+    const visibleStates = orderedStates.filter((st) => isStateIncluded(st));
     return (
-      <div className="kb-public-board" data-testid="public-board-view">
-        {orderedStates.map((st) => {
-          const colIssues = filteredIssues.filter((i) => i.state.id === st.id);
-          return (
-            <section
-              key={st.id}
-              className="kb-public-board__column"
-              data-testid={`public-board-col-${st.id}`}
-              aria-label={st.name}
-            >
-              <header className="kb-public-board__col-header">
-                <span className={`kb-public-state-pill ${normalizeStatePillClass(st.state_group)}`}>
-                  {st.emoji ? `${st.emoji} ` : ''}
-                  {st.name}
-                </span>
-                <span className="kb-public-board__col-count">{colIssues.length}</span>
-              </header>
-              <div className="kb-public-board__cards">
-                {colIssues.length === 0 ? (
-                  <p className="kb-public-board__empty">No work items</p>
-                ) : (
-                  colIssues.map((issue) => (
-                    <article
-                      key={issue.key}
-                      draggable={false}
-                      className="kb-public-card"
-                      data-testid={`public-board-card-${issue.key}`}
+      <div className="kb-public-board-wrap" data-testid="public-board-view">
+        {visibleStates.length === 0 ? (
+          <div className="kb-public-empty-state">
+            No workflow states selected. Choose states from the States filter above.
+          </div>
+        ) : (
+          <div className="kb-public-board">
+            {visibleStates.map((st) => {
+              const colIssues = filteredIssues.filter((i) => i.state.id === st.id);
+              const colOverride = colTotalsByStateId[st.id];
+              const hasServerCount =
+                debouncedQuery.length === 0 &&
+                Object.prototype.hasOwnProperty.call(stateCounts, st.id);
+              const colTotal = colOverride
+                ? colOverride.total
+                : hasServerCount
+                  ? (stateCounts[st.id] ?? colIssues.length)
+                  : colIssues.length;
+              const colHasMore = colOverride
+                ? colOverride.hasMore
+                : colIssues.length < colTotal;
+              const countLabel =
+                colIssues.length < colTotal
+                  ? `${String(colIssues.length)} / ${String(colTotal)}`
+                  : String(colTotal);
+              const isColLoadingMore = loadingMoreColId === st.id;
+
+              return (
+                <section
+                  key={st.id}
+                  className="kb-public-board__column"
+                  data-testid={`public-board-col-${st.id}`}
+                  aria-label={st.name}
+                >
+                  <header className="kb-public-board__col-header">
+                    <span
+                      className={`kb-public-state-pill ${normalizeStatePillClass(st.state_group)}`}
                     >
+                      {st.emoji ? `${st.emoji} ` : ''}
+                      {st.name}
+                    </span>
+                    <span
+                      className="kb-public-board__col-count kb-public-tabular-num"
+                      data-testid={`public-board-col-count-${st.id}`}
+                    >
+                      {countLabel}
+                    </span>
+                  </header>
+                  <div className="kb-public-board__cards">
+                    {colIssues.length === 0 ? (
+                      <p className="kb-public-board__empty">No work items</p>
+                    ) : (
+                      colIssues.map((issue) => (
+                        <article
+                          key={issue.key}
+                          draggable={false}
+                          className="kb-public-card"
+                          data-testid={`public-board-card-${issue.key}`}
+                        >
+                          <button
+                            type="button"
+                            draggable={false}
+                            className="kb-public-card__trigger"
+                            onClick={() => {
+                              openPeek(issue.key);
+                            }}
+                          >
+                            <span className="kb-public-card__key">{issue.key}</span>
+                            <span className="kb-public-card__summary">{issue.summary}</span>
+                            {renderIssueCardMeta(issue)}
+                          </button>
+                        </article>
+                      ))
+                    )}
+                  </div>
+                  {(colHasMore || colIssues.length < colTotal) && (
+                    <footer
+                      className="kb-public-board__col-footer"
+                      data-testid={`public-board-col-footer-${st.id}`}
+                    >
+                      <span className="kb-public-board__col-footer-text kb-public-tabular-num">
+                        Showing {colIssues.length} of {colTotal}
+                      </span>
                       <button
                         type="button"
-                        draggable={false}
-                        className="kb-public-card__trigger"
-                        onClick={() => {
-                          openPeek(issue.key);
+                        className="kb-btn kb-btn-secondary kb-public-load-more-btn"
+                        data-testid={`public-board-load-more-${st.id}`}
+                        disabled={isColLoadingMore}
+                        onClick={(e) => {
+                          const cardsEl =
+                            e.currentTarget
+                              .closest('.kb-public-board__column')
+                              ?.querySelector<HTMLElement>('.kb-public-board__cards') ?? null;
+                          void handleLoadMoreColumn(st.id, st.name, colIssues.length, cardsEl);
                         }}
                       >
-                        <span className="kb-public-card__key">{issue.key}</span>
-                        <span className="kb-public-card__summary">{issue.summary}</span>
-                        {renderIssueCardMeta(issue)}
+                        {isColLoadingMore ? 'Loading...' : 'Load 50 more'}
                       </button>
-                    </article>
-                  ))
-                )}
-              </div>
-            </section>
-          );
-        })}
+                    </footer>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+        )}
       </div>
     );
   };
 
-  const renderListView = () => (
-    <div className="kb-public-list-wrap" data-testid="public-list-view">
-      <div className="kb-public-filter-bar">
-        <label htmlFor="public-issue-search" className="kb-visually-hidden">
-          Filter shared work items
-        </label>
-        <input
-          id="public-issue-search"
-          type="search"
-          className="kb-input kb-public-filter-input"
-          data-testid="public-issue-search-input"
-          placeholder="Filter by key or summary..."
-          value={searchQuery}
-          onChange={(e) => {
-            setSearchQuery(e.target.value);
-          }}
-        />
-        <label htmlFor="public-state-filter" className="kb-visually-hidden">
-          Filter by workflow state
-        </label>
-        <select
-          id="public-state-filter"
-          className="kb-select"
-          data-testid="public-state-filter-select"
-          value={stateFilter}
-          onChange={(e) => {
-            setStateFilter(e.target.value);
-          }}
-        >
-          <option value="all">All states ({issues.length})</option>
-          {project.workflow_states.map((st) => (
-            <option key={st.id} value={st.id}>
-              {st.name}
-            </option>
-          ))}
-        </select>
+  const renderPaginationFooter = (testId: string) => {
+    const serverTotal = totalIssues > 0 ? totalIssues : filteredIssues.length;
+    const displayTotal = Math.max(serverTotal, filteredIssues.length);
+    const canLoadMore =
+      statesFilter.mode !== 'none' &&
+      (hasMoreIssues || issues.length < totalIssues) &&
+      searchQuery.trim() === debouncedQuery;
+
+    if (displayTotal === 0 && !canLoadMore) {
+      return null;
+    }
+
+    return (
+      <div className="kb-public-pagination-footer" data-testid={testId}>
+        <span className="kb-public-pagination-footer__summary kb-public-tabular-num">
+          Showing {filteredIssues.length} of {displayTotal}
+        </span>
+        {canLoadMore && (
+          <button
+            type="button"
+            className="kb-btn kb-btn-secondary kb-public-load-more-btn"
+            data-testid="public-list-load-more"
+            disabled={loadingMoreList}
+            onClick={() => {
+              void handleLoadMoreList();
+            }}
+          >
+            {loadingMoreList ? 'Loading...' : 'Load 50 more'}
+          </button>
+        )}
       </div>
+    );
+  };
+
+  const renderListView = (withFilterBar = false) => (
+    <div className="kb-public-list-wrap" data-testid="public-list-view">
+      {withFilterBar && renderFilterBar(true)}
 
       {filteredIssues.length === 0 ? (
         <div className="kb-public-empty-state">No matching work items in this shared view.</div>
@@ -621,71 +1245,77 @@ export function PublicShareShellRoute(): JSX.Element {
           ))}
         </ul>
       )}
+
+      {renderPaginationFooter('public-list-pagination-footer')}
     </div>
   );
 
   const renderTableView = () => (
-    <div className="kb-public-table-card" data-testid="public-table-view">
-      {filteredIssues.length === 0 ? (
-        <div className="kb-public-empty-state">No work items in this shared table.</div>
-      ) : (
-        <div className="kb-public-table-scroll">
-          <table className="kb-public-table">
-            <thead>
-              <tr>
-                <th>Key</th>
-                <th>Summary</th>
-                <th>State</th>
-                {policy.show_fields && <th>Priority</th>}
-                {policy.show_fields && <th>Due Date</th>}
-                {policy.show_assignees && <th>Assignees</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {filteredIssues.map((issue) => (
-                <tr key={issue.key} draggable={false}>
-                  <td data-label="Key">
-                    <button
-                      type="button"
-                      className="kb-public-table-link"
-                      data-testid={`public-table-row-${issue.key}`}
-                      onClick={() => {
-                        openPeek(issue.key);
-                      }}
-                    >
-                      {issue.key}
-                    </button>
-                  </td>
-                  <td data-label="Summary">{issue.summary}</td>
-                  <td data-label="State">
-                    <span
-                      className={`kb-public-state-pill ${normalizeStatePillClass(issue.state.state_group)}`}
-                    >
-                      {issue.state.name}
-                    </span>
-                  </td>
-                  {policy.show_fields && (
-                    <td data-label="Priority">
-                      {issue.priority.emoji ? `${issue.priority.emoji} ` : ''}
-                      {issue.priority.label}
-                    </td>
-                  )}
-                  {policy.show_fields && (
-                    <td data-label="Due Date">{formatShortDate(issue.due_date)}</td>
-                  )}
-                  {policy.show_assignees && (
-                    <td data-label="Assignees">
-                      {issue.assignees.length > 0
-                        ? issue.assignees.map((a) => a.display_name).join(', ')
-                        : 'Unassigned'}
-                    </td>
-                  )}
+    <div className="kb-public-list-wrap" data-testid="public-table-view">
+      <div className="kb-public-table-card">
+        {filteredIssues.length === 0 ? (
+          <div className="kb-public-empty-state">No work items in this shared table.</div>
+        ) : (
+          <div className="kb-public-table-scroll">
+            <table className="kb-public-table">
+              <thead>
+                <tr>
+                  <th>Key</th>
+                  <th>Summary</th>
+                  <th>State</th>
+                  {policy.show_fields && <th>Priority</th>}
+                  {policy.show_fields && <th>Due Date</th>}
+                  {policy.show_assignees && <th>Assignees</th>}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+              </thead>
+              <tbody>
+                {filteredIssues.map((issue) => (
+                  <tr key={issue.key} draggable={false}>
+                    <td data-label="Key">
+                      <button
+                        type="button"
+                        className="kb-public-table-link"
+                        data-testid={`public-table-row-${issue.key}`}
+                        onClick={() => {
+                          openPeek(issue.key);
+                        }}
+                      >
+                        {issue.key}
+                      </button>
+                    </td>
+                    <td data-label="Summary">{issue.summary}</td>
+                    <td data-label="State">
+                      <span
+                        className={`kb-public-state-pill ${normalizeStatePillClass(issue.state.state_group)}`}
+                      >
+                        {issue.state.name}
+                      </span>
+                    </td>
+                    {policy.show_fields && (
+                      <td data-label="Priority">
+                        {issue.priority.emoji ? `${issue.priority.emoji} ` : ''}
+                        {issue.priority.label}
+                      </td>
+                    )}
+                    {policy.show_fields && (
+                      <td data-label="Due Date">{formatShortDate(issue.due_date)}</td>
+                    )}
+                    {policy.show_assignees && (
+                      <td data-label="Assignees">
+                        {issue.assignees.length > 0
+                          ? issue.assignees.map((a) => a.display_name).join(', ')
+                          : 'Unassigned'}
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {renderPaginationFooter('public-table-pagination-footer')}
     </div>
   );
 
@@ -1128,7 +1758,22 @@ export function PublicShareShellRoute(): JSX.Element {
         </div>
       </header>
 
-      <main className="kb-public-main" id="main" data-testid="public-share-main">
+      <main
+        className="kb-public-main"
+        id="main"
+        data-testid="public-share-main"
+        tabIndex={0}
+      >
+        <div
+          className="kb-visually-hidden"
+          role="status"
+          aria-live="polite"
+          data-testid="public-share-live-status"
+        >
+          {liveAnnouncement}
+        </div>
+        {(activeView === 'board' || activeView === 'list' || activeView === 'table') &&
+          renderFilterBar(activeView !== 'board')}
         {issuesLoading || sectionLoading ? (
           <div className="kb-public-loading-state" data-testid="public-share-view-loading">
             Loading {getPublicViewShortLabel(activeView)}...
