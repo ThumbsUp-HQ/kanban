@@ -1,0 +1,45 @@
+=== 1. Ruff Check ===
+All checks passed!
+
+=== 2. Mypy ===
+Success: no issues found in 1 source file
+
+=== 3. Check No Dashes ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-867-484eb384/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+
+=== 4. Check Docs Taxonomy (Hermetic Mode) ===
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-867-484eb384/kanban/web/src/features/docs-center/wikiManifest.ts (hermetic mode, no external wiki directory))...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+
+=== 5. Frontend Typecheck ===
+
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-867-484eb384/kanban/web
+> tsc -b --noEmit
+
+
+=== 6. Frontend ESLint (docs-center) ===
+
+=== 7. Frontend Production Build ===
+
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-867-484eb384/kanban/web
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 823 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             0.52 kB │ gzip:     0.31 kB
+dist/assets/mermaid.worker-DpboCUmS.js  1,530.54 kB
+dist/assets/index-BlrgIgac.css            880.82 kB │ gzip:   123.58 kB
+dist/assets/index-CzXfTAYg.js           3,671.12 kB │ gzip: 1,015.97 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1.44s
+
+=== 8. Secret Scan Gate (--staged) ===
+SECRET GATE PASSED (staged diff): 0 un-allowlisted secrets detected.

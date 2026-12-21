@@ -43,10 +43,16 @@ SHIPPED_FEATURES: Final[list[str]] = [
 ]
 
 EXPECTED_KANBAN_STATUS_OVERRIDES: Final[dict[str, str]] = {
-    "On-Prem Multi-Container": "🔐",
+    "On-Prem Multi-Container": "❌",
 }
 
-VALID_LEGEND_TOKENS: Final[frozenset[str]] = frozenset({"✅", "🔐", "🆓🔌", "💰", "💸", "❌"})
+VALID_LEGEND_TOKENS: Final[frozenset[str]] = frozenset({"✅", "⚠️", "🔐", "🆓🔌", "💰", "💸", "❌"})
+FOSS_ZERO_PAYWALL_COLUMNS: Final[dict[int, str]] = {
+    0: "👍kanban",
+    4: "Vibe Kanban",
+    5: "OpenAI Symphony",
+}
+FOSS_FORBIDDEN_PAYWALL_TOKENS: Final[frozenset[str]] = frozenset({"🔐", "💰"})
 
 OBSOLETE_FEATURE_TITLES: Final[tuple[str, ...]] = (
     "Prompt-Injection Taint Gate",
@@ -92,11 +98,54 @@ def extract_section_rows(content: str) -> tuple[list[tuple[str, list[str]]], dic
     return section_rows, section_counts
 
 
+def extract_section6_non_goal_rows(content: str) -> list[tuple[str, list[str]]]:
+    """Extract all 9-column Non-Goal comparison rows from Section 6."""
+    rows: list[tuple[str, list[str]]] = []
+    in_sec6 = False
+
+    for line in content.splitlines():
+        if line.startswith("## 6. "):
+            in_sec6 = True
+            continue
+        if not in_sec6:
+            continue
+        if line.startswith("| Use Case |"):
+            break
+        if line.startswith("|") and not line.startswith(("| Non-Goal Use Case", "| ---")):
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            assert len(cells) == 9, f"Expected 9 GFM columns in Section 6 row: {line}"
+            rows.append((cells[0], cells[1:]))
+
+    return rows
+
+
+def _validate_foss_zero_paywall(
+    row_label: str,
+    platform_cells: list[str],
+) -> list[str]:
+    """Enforce zero commercial paywall tokens on pure Apache-2.0 FOSS platform columns."""
+    violations: list[str] = []
+    for col_offset, platform_name in FOSS_ZERO_PAYWALL_COLUMNS.items():
+        token = platform_cells[col_offset]
+        if token in FOSS_FORBIDDEN_PAYWALL_TOKENS:
+            violations.append(
+                f"Feature '{row_label}' col {col_offset + 2} ({platform_name}) "
+                f"violates FOSS zero-paywall invariant with '{token}'"
+            )
+    if platform_cells[0] == "💸":
+        violations.append(
+            f"Feature '{row_label}' col 2 (👍kanban) "
+            "violates FOSS zero-paywall invariant with '💸'"
+        )
+    return violations
+
+
 def validate_feature_comparison_tables(content: str) -> list[str]:
-    """Validate Legend tokens and expected 👍kanban status overrides across Sections 1-5."""
+    """Validate Legend tokens, FOSS zero-paywall invariant, and Section 1-6 rows."""
     violations: list[str] = []
     try:
         section_rows, _ = extract_section_rows(content)
+        section6_rows = extract_section6_non_goal_rows(content)
     except AssertionError as exc:
         return [str(exc)]
 
@@ -112,6 +161,21 @@ def validate_feature_comparison_tables(content: str) -> list[str]:
             violations.append(
                 f"Feature '{feat_name}' has status '{actual_status}', expected '{expected_status}'"
             )
+        violations.extend(_validate_foss_zero_paywall(feat_name, platform_cells))
+
+    for non_goal_name, platform_cells in section6_rows:
+        for col_idx, cell in enumerate(platform_cells, start=2):
+            if cell not in VALID_LEGEND_TOKENS:
+                violations.append(
+                    f"Section 6 '{non_goal_name}' col {col_idx} has invalid legend token '{cell}'"
+                )
+        if platform_cells[0] != "❌":
+            violations.append(
+                f"Section 6 '{non_goal_name}' has status '{platform_cells[0]}', expected '❌'"
+            )
+        violations.extend(
+            _validate_foss_zero_paywall(f"Section 6: {non_goal_name}", platform_cells)
+        )
     return violations
 
 
@@ -185,6 +249,12 @@ def test_feature_comparison_tables_and_shipped_status() -> None:
     assert "Multi-Card OIDC & LDAPS" not in feature_names
     assert "Core Kanban & Issues" not in feature_names
     assert "## Skeptic's FAQ & Methodology Notes" in content
+
+    for token in VALID_LEGEND_TOKENS:
+        assert f"* `{token}`" in content, f"Missing Legend bullet for token '{token}'"
+
+    section6_rows = extract_section6_non_goal_rows(content)
+    assert len(section6_rows) == 6, f"Expected 6 Section 6 non-goal rows, got {len(section6_rows)}"
 
     table_violations = validate_feature_comparison_tables(content)
     assert not table_violations, f"Table validation failed: {table_violations}"
@@ -265,11 +335,28 @@ def test_feature_comparison_hygiene_negative_cases() -> None:
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
         "| On-Prem Multi-Container | ✅ | ❌ | ✅ | 💰 | 🎯✅ | ❌ | ❌ | 💰 |\n"
         "| Single-Container Run | 🔐 | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |\n"
+        "| Valid Partial Row | ✅ | ⚠️ | 🔐 | ⚠️ | ⚠️ | ⚠️ | ⚠️ | ⚠️ |\n"
+        "| FOSS Paywall Breach | 💸 | ❌ | ❌ | ❌ | 🔐 | 💰 | ❌ | ❌ |\n"
+        "## 6. When 👍kanban Is Not the Right Fit\n"
+        "| Non-Goal Use Case | 👍kanban | Jira | Plane | GitHub | "
+        "Vibe Kanban | OpenAI Symphony | Businessmap | Codebeamer |\n"
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
+        "| Bad Non-Goal Row | ✅ | ❌ | ❌ | ❌ | 🔐 | 💰 | 🎯✅ | ⚠️ |\n"
     )
     table_violations = validate_feature_comparison_tables(bad_table)
     assert any("invalid legend token '🎯✅'" in v for v in table_violations)
-    assert any("On-Prem Multi-Container" in v and "expected '🔐'" in v for v in table_violations)
+    assert any("On-Prem Multi-Container" in v and "expected '❌'" in v for v in table_violations)
     assert any("Single-Container Run" in v and "expected '✅'" in v for v in table_violations)
+    assert not any("Valid Partial Row" in v for v in table_violations)
+    assert any("FOSS Paywall Breach" in v and "👍kanban" in v for v in table_violations)
+    assert any("FOSS Paywall Breach" in v and "Vibe Kanban" in v for v in table_violations)
+    assert any("FOSS Paywall Breach" in v and "OpenAI Symphony" in v for v in table_violations)
+    assert any("Bad Non-Goal Row" in v and "expected '❌'" in v for v in table_violations)
+    assert any("Bad Non-Goal Row" in v and "Vibe Kanban" in v for v in table_violations)
+    assert any("Bad Non-Goal Row" in v and "OpenAI Symphony" in v for v in table_violations)
+    assert any(
+        "Bad Non-Goal Row" in v and "invalid legend token '🎯✅'" in v for v in table_violations
+    )
 
 
 def test_mcp_tool_counts_and_architecture_delta_parity() -> None:
