@@ -15,6 +15,7 @@ import { getActiveAal2StepUpHandler, isAal2StepUpCancelled } from '../../api/cli
 import { Callout } from '../../components/ui/Callout';
 import { ExampleSnippet } from '../../components/ui/ExampleSnippet';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import type { ProjectEffectiveFeatures } from '../feature-toggles/featureToggles';
 import {
   emitPublicSharesChanged,
@@ -521,6 +522,13 @@ export function ProjectPublicSharePanel({
         <div className="kb-public-share-header__info">
           <div className="kb-public-share-header__title-row">
             <h2 className="kb-public-share-header__title">Public Share Links</h2>
+            <FieldHelpHint
+              title="Public Share Links"
+              summary="Publish hardened, unauthenticated read-only views using high-entropy bearer tokens bound to a dedicated VIEWER principal under PostgreSQL FORCE RLS."
+              docHref={PUBLIC_SHARING_DOC_HREF}
+              tabbable={true}
+              testId="public-share-overview-help"
+            />
             {activeItems.length > 0 && (
               <span
                 className="kb-public-share-active-pill"

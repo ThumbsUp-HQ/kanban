@@ -370,6 +370,7 @@ export function CreatePublicShareModal({
                     summary="Human-readable label identifying this share link in Project Settings (1-80 characters). Unique among active shares for this project."
                     example="Public Roadmap"
                     docHref={PUBLIC_SHARING_DOC_HREF}
+                    forControlId="public-share-name-input"
                     testId="public-share-name-help"
                   />
                 </div>
@@ -418,6 +419,17 @@ export function CreatePublicShareModal({
               <legend className="kb-public-share-modal__legend">
                 Enabled Views ({sharedViews.length} selected)
               </legend>
+              <div className="kb-public-share-modal__label-row">
+                <span className="kb-public-share-modal__label">View Availability Policy</span>
+                <FieldHelpHint
+                  title="Enabled Views"
+                  summary="Choose which read-only project views visitors can open. Views disabled under Standard -> Features remain unavailable until re-enabled."
+                  defaultValue="Board + List"
+                  docHref={PUBLIC_SHARING_DOC_HREF}
+                  tabbable={true}
+                  testId="public-share-views-help"
+                />
+              </div>
               <p className="kb-public-share-modal__hint">
                 Select which read-only project views this link exposes. Views disabled in Standard
                 -&gt; Features cannot be shared until re-enabled.
@@ -490,6 +502,7 @@ export function CreatePublicShareModal({
                     summary="The initial view visitors land on when opening /share/<token>. Restricted to views enabled above."
                     defaultValue="Board (or Issues List)"
                     docHref={PUBLIC_SHARING_DOC_HREF}
+                    forControlId="public-share-default-view-select"
                     testId="public-share-default-view-help"
                   />
                 </div>
@@ -528,6 +541,17 @@ export function CreatePublicShareModal({
               <legend className="kb-public-share-modal__legend">
                 Optional Content &amp; Metadata Disclosure
               </legend>
+              <div className="kb-public-share-modal__label-row">
+                <span className="kb-public-share-modal__label">Metadata &amp; Content Policy</span>
+                <FieldHelpHint
+                  title="Metadata & Content Policy"
+                  summary="Controls which issue sections are exposed publicly. Comments, work history, reactions, assignees, and attachments default OFF and are scrubbed server-side."
+                  defaultValue="Descriptions & Fields ON; Sensitive sections OFF"
+                  docHref={PUBLIC_SHARING_DOC_HREF}
+                  tabbable={true}
+                  testId="public-share-policy-help"
+                />
+              </div>
               <p className="kb-public-share-modal__hint">
                 Sensitive sections default OFF. Disabled sections are omitted from both the public
                 API payloads and the viewer DOM.

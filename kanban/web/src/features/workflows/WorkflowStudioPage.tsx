@@ -30,6 +30,7 @@ import {
   type ReorderHooksPayload,
 } from './api';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
 import './workflows.css';
 
@@ -423,12 +424,22 @@ export function WorkflowStudioPage({
       >
         <div className="workflow-project-timeout-row">
           <div className="workflow-project-timeout-title-group">
-            <h2 className="workflow-project-timeout-heading">
-              <span>⏱️ Project Default Gate Timeout</span>
-              <span className="workflow-studio-title-badge" data-testid="project-timeout-current-badge">
-                {projectDefaultTimeout !== null ? `${String(projectDefaultTimeout)} ms` : 'Agent Default'}
-              </span>
-            </h2>
+            <div className="kb-settings-title-row">
+              <h2 className="workflow-project-timeout-heading">
+                <span>⏱️ Project Default Gate Timeout</span>
+                <span className="workflow-studio-title-badge" data-testid="project-timeout-current-badge">
+                  {projectDefaultTimeout !== null ? `${String(projectDefaultTimeout)} ms` : 'Agent Default'}
+                </span>
+              </h2>
+              <FieldHelpHint
+                title="Project Default Gate Timeout"
+                summary="Default execution deadline in milliseconds (1,000 to 600,000 ms) inherited by all workflow interceptor gates in this project unless overridden per hook."
+                defaultValue="Inherit agent default"
+                docHref="/docs/scripted-workflows-and-transition-helpers#the-transition-helper-pipeline"
+                tabbable={true}
+                testId="workflow-timeout-overview-help"
+              />
+            </div>
             <Callout variant="info" compact testId="studio-gate-explainer">
               An attached transition agent acts as an automatic clean-room approval gate (Transition, then Clean-Room Agent, then completion). It records its review comment on the ticket and returns pass or fail to the calling agent. A terminal transition with no gate enabled simply completes without review.
             </Callout>
@@ -540,6 +551,17 @@ export function WorkflowStudioPage({
         )}
       </section>
 
+      <div className="kb-settings-title-row">
+        <h3 className="workflow-section-heading">Transition Rules</h3>
+        <FieldHelpHint
+          title="Transition Rules"
+          summary="Ordered pre-transition Wasm validators, field mutators, and asynchronous clean-room agent gates evaluated before issues enter target workflow states."
+          docHref="/docs/scripted-workflows-and-transition-helpers#the-transition-helper-pipeline"
+          tabbable={true}
+          testId="workflow-transition-rules-overview-help"
+        />
+      </div>
+
       {/* Loading State */}
       {isLoading ? (
         <div className="empty-hooks-cta">Loading workflow helper rules...</div>
@@ -576,6 +598,16 @@ export function WorkflowStudioPage({
       )}
 
       {/* Git Repository Bindings Section */}
+      <div className="kb-settings-label-row">
+        <span className="kb-label">Repository Mirror Governance</span>
+        <FieldHelpHint
+          title="Git Repository Bindings"
+          summary="Read-only bare Git mirrors inspected by transition agents via ro_vfs_mount or bare_git_tools without write access to upstream remotes."
+          docHref="/docs/scripted-workflows-and-transition-helpers#read-only-bare-git-repository-bindings"
+          tabbable={true}
+          testId="workflow-repo-bindings-overview-help"
+        />
+      </div>
       <GitRepoBindingsSection
         projectKey={projectKey}
         isUserAdmin={isUserAdmin}

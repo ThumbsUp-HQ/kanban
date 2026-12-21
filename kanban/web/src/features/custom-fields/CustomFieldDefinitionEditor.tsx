@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSystemStatus } from '../../app/useSystemStatus';
 import { NotFoundView } from '../../app/routes';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
+import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { Callout } from '../../components/ui/Callout';
 import { useAal2DirtyKeepalive } from '../../components/help/WebSudoModalHost';
 import { FlavorDecisionMatrix } from './FlavorDecisionMatrix';
@@ -945,28 +946,44 @@ export function CustomFieldDefinitionEditor({
       {/* Main Canvas: Form & Security Controls */}
       <section className="custom-fields-editor-main" aria-label="Custom Field Configuration">
         <div className="custom-fields-editor-main__header">
-          <h2 className="custom-fields-editor-main__title">
-            {selectedField ? `Edit: ${selectedField.name}` : 'New Custom Field Definition'}
-          </h2>
+          <div className="kb-settings-title-row">
+            <h2 className="custom-fields-editor-main__title">
+              {selectedField ? `Edit: ${selectedField.name}` : 'New Custom Field Definition'}
+            </h2>
+            <FieldHelpHint
+              title="Custom Fields Studio"
+              summary="Define editable structured attributes (Text, URL, Number, Select, Date, Checkbox) or sandboxed scripted/computed fields with dual-control scope escalation."
+              docHref="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
+              tabbable={true}
+              testId="custom-fields-overview-help"
+            />
+          </div>
 
-          {fieldKind === 'scripted' && manifestSha ? (
-            <div className="custom-fields-sha-chip" data-testid="manifest-sha256-chip">
-              <span className="custom-fields-sha-label">SHA256:</span>
-              <span className="custom-fields-sha-val mono">
-                {manifestSha.slice(0, 16)}...
-              </span>
-              <button
-                type="button"
-                className="custom-field-copy-btn"
-                onClick={() => {
-                  handleCopySha(manifestSha);
-                }}
-                data-testid="copy-manifest-sha-btn"
-              >
-                {copiedSha ? 'Copied' : 'Copy'}
-              </button>
-            </div>
-          ) : null}
+          <div className="kb-settings-title-row">
+            <StudioDocLink
+              href="/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear"
+              title="Custom Fields Documentation"
+              testId="custom-fields-doc-link"
+            />
+            {fieldKind === 'scripted' && manifestSha ? (
+              <div className="custom-fields-sha-chip" data-testid="manifest-sha256-chip">
+                <span className="custom-fields-sha-label">SHA256:</span>
+                <span className="custom-fields-sha-val mono">
+                  {manifestSha.slice(0, 16)}...
+                </span>
+                <button
+                  type="button"
+                  className="custom-field-copy-btn"
+                  onClick={() => {
+                    handleCopySha(manifestSha);
+                  }}
+                  data-testid="copy-manifest-sha-btn"
+                >
+                  {copiedSha ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
 
         {submitError && (
@@ -1159,6 +1176,7 @@ export function CustomFieldDefinitionEditor({
                     summary="The human-readable label displayed on issue detail rails, tables, and boards."
                     example="CVSS 3.1 Score"
                     docHref="/docs/custom-fields#display-name"
+                    forControlId="field-name"
                     testId="hint-field-name"
                   />
                 </div>
@@ -1193,6 +1211,7 @@ export function CustomFieldDefinitionEditor({
                     }}
                     caution="Cannot be modified after creation."
                     docHref="/docs/custom-fields#slug"
+                    forControlId="field-slug"
                     testId="hint-field-slug"
                   />
                 </div>
@@ -1232,6 +1251,7 @@ export function CustomFieldDefinitionEditor({
                         { label: 'boolean', description: 'Checkbox / Yes-No toggle' },
                       ]}
                       docHref="/docs/custom-fields#editable-types"
+                      forControlId="editable-field-type"
                       testId="hint-editable-field-type"
                     />
                   </div>
@@ -1271,6 +1291,7 @@ export function CustomFieldDefinitionEditor({
                           { label: 'nsjail Script', description: 'Isolated Linux namespace script with optional egress (<=3,000ms)' },
                         ]}
                         docHref="/docs/custom-fields#flavors"
+                        forControlId="field-flavor"
                         testId="hint-field-flavor"
                       />
                     </div>
@@ -1333,6 +1354,7 @@ export function CustomFieldDefinitionEditor({
                           { label: 'severity_pill', description: 'Security threat level pill (low, medium, high, critical)' },
                         ]}
                         docHref="/docs/custom-fields#output-formats"
+                        forControlId="output-format"
                         testId="hint-output-format"
                       />
                     </div>
@@ -2337,6 +2359,7 @@ export function CustomFieldDefinitionEditor({
                       },
                     ]}
                     docHref="/docs/custom-fields#sandbox-tier"
+                    forControlId="execution-tier"
                     testId="hint-execution-tier"
                   />
                 </div>
@@ -2396,6 +2419,7 @@ export function CustomFieldDefinitionEditor({
                     ]}
                     caution="Elevating scope beyond PROJECT requires formal administrative approval."
                     docHref="/docs/custom-fields#target-scope"
+                    forControlId="target-scope"
                     testId="hint-target-scope"
                   />
                 </div>
@@ -2460,6 +2484,7 @@ export function CustomFieldDefinitionEditor({
                     ]}
                     caution="Service Principal execution grants elevated privileges regardless of who is viewing the issue."
                     docHref="/docs/custom-fields#credential-mode"
+                    forControlId="credential-mode"
                     testId="hint-credential-mode"
                   />
                 </div>
@@ -2494,6 +2519,7 @@ export function CustomFieldDefinitionEditor({
                     example={'api.github.com\n127.0.0.1'}
                     caution="Only active in nsjail sandbox; WebAssembly formulas have zero network egress."
                     docHref="/docs/custom-fields#egress-allowlist"
+                    forControlId="egress-allowlist"
                     testId="hint-egress-allowlist"
                   />
                 </div>

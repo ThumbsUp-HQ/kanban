@@ -1,0 +1,205 @@
+diff --git a/Enterprise-Whitespace-and-Kanban-Board.md b/Enterprise-Whitespace-and-Kanban-Board.md
+index ce47a39..e50a6ed 100644
+--- a/Enterprise-Whitespace-and-Kanban-Board.md
++++ b/Enterprise-Whitespace-and-Kanban-Board.md
+@@ -170,20 +170,29 @@ Saved views allow engineers and leads to persist, share, and rapidly recall cust
+ 
+ ---
+ 
+-## Project Settings Studio (10 Tabs) and Governance
+-
+-Project administrators configure project-level metadata, workflow states, custom emojis, access policies, AI agents, and retention through the overhauled 10-tab **Project Settings Studio** (`/projects/{project_key}/settings/`):
+-
+-1. **General (`general`):** Project name, custom project icon (emoji or uploaded image), description Markdown, module toggles, default modules, and auto-archive days.
+-2. **Workflow States (`states`):** Lifecycle stages (`backlog`, `unstarted`, `started`, `completed`, `cancelled`), sort order, custom workflow state emojis (e.g. `💡 Crazy_Ideas`), and soft/hard WIP limits.
+-3. **Priorities (`priorities`):** Custom priorities with semantic emojis, preset or custom hex colors, and ranking.
+-4. **Labels (`labels`):** Color-coded labels and mutual-exclusion groups.
+-5. **Members & Access (`members`):** Searchable principal picker (Users, Groups, Agents), role bindings, and `🛡️` Access Inspector.
+-6. **Roles & RBAC (`roles`):** Custom role labels and capability policy builder.
+-7. **Integrations & Automation (`integrations`):** Workflow transition rules, git repo bindings, custom fields, and Project MCP keys.
+-8. **AI & Agents (`ai-agents`):** Project-scoped AI provider overrides, agent studio, and 1-click agent onboarding prompt.
+-9. **Trash & Retention (`trash`):** Soft-deleted issues, cycles, modules, stickies, and docs with remaining retention days and 1-click restore.
+-10. **Danger Zone (`danger`):** 2-stage project deletion with blast-radius computation and `SERVER_ADMIN`-only permanent purge.
++## Project Settings Studio (3 Groups, 14 Tabs) and Governance
++
++Project administrators configure project-level metadata, feature toggles, workflow states, priorities, labels, access policies, automation, AI agents, and retention through the 3-group, 14-tab **Project Settings Studio** (`/projects/{project_key}/settings/`):
++
++### Group 1: Standard (5 Tabs)
++1. **General (`general`):** Project name, custom project icon (letters, emoji, or uploaded image), description Markdown, module enablement, default modules, Agent-Safe sequence numbering, auto-archive days, and default workflow gate timeout.
++2. **Features (`features`):** Non-destructive per-project feature overrides (`Inherit (On/Off)`, `Enabled`, `Disabled`) across **Project Layouts** (Board, Table, Calendar, Timeline) and **Project Planning & Knowledge** (Cycles, Modules, Project Stickies, Project Docs, Analytics, Saved Views), while **Work Items (Issues)** remains permanently locked active.
++3. **States & WIP (`states`):** Lifecycle stages (`backlog`, `unstarted`, `started`, `completed`, `cancelled`), sort order, custom workflow state emojis (e.g. `💡 Crazy_Ideas`), accent colors, default state designation, and soft/hard WIP limits (`hard >= soft`).
++4. **Priorities (`priorities`):** Custom priorities with normalized lowercase slugs, semantic emojis, preset or custom hex colors, sort order, and default priority assignment.
++5. **Labels (`labels`):** Color-coded labels and mutual-exclusion groups (`exclusive_group`).
++
++### Group 2: Security (4 Tabs)
++6. **Members & Access (`members`):** Searchable principal picker (Users, Groups, Agents), project role bindings (`MEMBER`, `PROJECT_ADMIN`, `VIEWER`), custom role labels, and the `🛡️` Inspect Effective Access inspector.
++7. **Roles & Permissions (`roles`):** Project-scoped capability policy builder configuring Workspace, Issue, and Field permissions per role tier.
++8. **MCP Keys (`mcp`):** Embedded project-scoped Model Context Protocol key management with monotonic credential boundaries and `/mcp/agent` onboarding guidance.
++9. **Public Share (`public-share`):** Hardened, unauthenticated read-only share presets with AAL2 creation/rotation, per-view availability intersected with Standard -> Features, granular metadata disclosure switches, and 1-click Revoke / Revoke All kill-switches.
++
++### Group 3: Advanced (5 Tabs)
++10. **Workflow Automation (`workflows`):** Project default gate timeout, ordered pre-transition Wasm validators/mutators and asynchronous agent gates, dry-run evaluation, and read-only bare Git repository mirror bindings.
++11. **Custom Fields (`custom-fields`):** Editable structured fields (Text, URL, Number, Select, Multi-Select, Date, Checkbox) and sandboxed scripted/computed fields (Scalar, Formula, WebAssembly, nsjail) with dual-control escalation approvals.
++12. **AI & Agents (`ai-agents`):** Project-scoped AI provider overrides, autonomous agent definitions, and the local-folder `/llms.txt` Agent Onboarding Prompt card.
++13. **Trash & Retention (`trash`):** Soft-deleted issues, cycles, modules, stickies, and docs with remaining retention days and 1-click restore.
++14. **Danger Zone (`danger`):** Two-stage project deletion with blast-radius computation (`Move Project to Trash`) and `SERVER_ADMIN`-only irreversible `Permanent Purge`.
+ 
+ ### General Settings and Default Modules
+ Configure project display name, identifier key prefix, lead owner, and default module attachments for incoming work items:
+diff --git a/Multi-Provider-AI-Engine-and-Runners.md b/Multi-Provider-AI-Engine-and-Runners.md
+index b322e15..4607a7a 100644
+--- a/Multi-Provider-AI-Engine-and-Runners.md
++++ b/Multi-Provider-AI-Engine-and-Runners.md
+@@ -419,3 +419,12 @@ The complete verbatim prompt text for local clipboard copying:
+ ```text
+ Read https://kanban.example.com/llms.txt, learn 👍kanban's ticket workflow, interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), Model/Quota Strategy (Gemini 4 Hydrogen, Hybrid, or Unconstrained Sol MAX / Claude Ultra), and QA Rigor, and save my preferences strictly to the local project folder (.agents/skills/ and AGENTS.md) - do NOT modify global home/system directories (~/.claude, ~/.codex, ~/.gemini, ~/.agents) unless I explicitly request global installation.
+ ```
++
++### Agent Onboarding Prompt Axes
++The `AgentOnboardingPromptCard` generates a deterministic onboarding prompt and persists `agent_onboarding_prefs` across five configuration axes:
++
++1. **Persistence Scope (`scope`):** Controls whether the agent writes `.agents/skills/` and `AGENTS.md` strictly inside the local repository (`local_only`, recommended default) or may modify global workstation dot-directories (`global_allowed`: `~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`).
++2. **Execution Topology (`execution_mode`):** Selects how work is parallelized: Multi-Agent Swarm (`swarm`, parallel worktree builders), Teamwork (`teamwork`, coordinator + sub-agents), or Single-Threaded Agent (`single_thread`, solo execution).
++3. **Model & Quota Strategy (`model_strategy`):** Balances cost and reasoning depth across Gemini 4 Hydrogen / Haiku (`quota_sipping_flash`, 2x multiplier default), Balanced Hybrid (`hybrid`), or Unconstrained Sol MAX / Claude Ultra / Gemini Carbon (`unconstrained_max`).
++4. **QA & Verification Rigor (`qa_rigor`):** Enforces either Clean-Room Forensic `reality-checker` + `>=95%` coverage (`strict_forensic`, default) or Pragmatic Baseline `>=80%` unit coverage (`standard`).
++5. **Custom Instructions / Constraints (`custom_notes`):** Optional project-specific constraints (up to 4096 characters) appended verbatim to the generated onboarding prompt.
+diff --git a/Studio-Configuration-Reference.md b/Studio-Configuration-Reference.md
+index fdc99e8..1ac48af 100644
+--- a/Studio-Configuration-Reference.md
++++ b/Studio-Configuration-Reference.md
+@@ -28,7 +28,7 @@ The Workspace Studio (`/workspaces/:ws/settings` or `/admin/workspace-settings`)
+ | `trash_retention_days` | Duration soft-deleted items remain in Trash before permanent purge | Integer between 7 and 365 days | 30 | Governs compliance data retention and recovery windows |
+ | `mcp_key_max_ttl_days` | Maximum validity period permitted for minted MCP API keys | Integer between 1 and 365 days | 90 | Caps autonomous agent credential lifetimes |
+ | `air_gap_mode` | Strict isolation mode blocking external cloud AI and external egress | Boolean (`true` / `false`) | `false` | When active, restricts AI execution strictly to local Ollama and on-prem runners |
+-| `default_skip_loaded_sequence_numbers` | Agent-Safe Sequence Numbering policy toggle | Boolean (`true` / `false`) | `false` | Skips culturally and technically loaded sequence numbers (`13`, `69`, `88`, `404`, `420`, `666`, `1337`, `1488`) during issue sequence allocation |
++| `default_skip_loaded_sequence_numbers` | Agent-Safe Sequence Numbering policy toggle | Boolean (`true` / `false`) | `false` | Skips distracting and culturally loaded sequence numbers (`13`, `69`, `88`, `404`, `420`, `666`, `1337`, `1488`) during issue allocation to prevent LLM context drift and superstitious or associative distractions |
+ | `issue_export_enabled` | Allows exporting work items to JSON or CSV archives | Boolean (`true` / `false`) | `true` | Controlled data exfiltration prevention |
+ | `issue_export_allowed_roles` | Explicit RBAC roles permitted to export work item data | List of role strings (`"workspace_admin"`, `"project_admin"`, `"member"`, `"guest"`) | `["workspace_admin", "project_admin", "member"]` | Restricts bulk export capability to authorized team members |
+ | `issue_import_enabled` | Allows lossless ingestion from external trackers | Boolean (`true` / `false`) | `true` | Gates administrative bulk ingestion workflows |
+@@ -46,7 +46,7 @@ The Workspace Studio (`/workspaces/:ws/settings` or `/admin/workspace-settings`)
+ - **trash_retention_days:** Defines how many days soft-deleted work items, docs, stickies, and cycles reside in the Trash Studio (`/trash`) before being permanently purged by the background vacuum worker. Values range from 7 to 365 days (default 30 days).
+ - **mcp_key_max_ttl_days:** Upper boundary enforced when administrators or developers mint Model Context Protocol (MCP) scoped tokens. The backend rejects any key creation request specifying a TTL exceeding this configured cap (1 to 365 days, default 90 days).
+ - **air_gap_mode:** When set to `true`, 👍kanban activates zero-external-egress enforcement. All outbound requests to cloud AI providers (OpenAI, Gemini) and remote webhooks are fail-closed blocked at the transport layer, restricting agent pipelines exclusively to LAN Ollama servers and local CLI runners.
+-- **default_skip_loaded_sequence_numbers:** An Agent-Safe Sequence Numbering policy flag. When enabled, the sequence allocator automatically skips culturally and technically loaded issue sequence numbers (`13`, `69`, `88`, `404`, `420`, `666`, `1337`, `1488`) during work item creation (DB/API default `false`).
++- **default_skip_loaded_sequence_numbers:** An Agent-Safe Sequence Numbering policy flag (overridable per project via `skip_loaded_sequence_numbers`). When enabled, the sequence allocator automatically skips distracting, superstitious, and culturally or technically loaded issue sequence numbers (`13`, `69`, `88`, `404`, `420`, `666`, `1337`, `1488`) during work item creation (DB/API default `false`), recording an immutable `SEQUENCE_SKIPPED` ledger event. The purpose of skipping distracting numbers is to keep LLMs focused on the work rather than latching onto irrelevant pretraining associations. In one real-world run that motivated this feature, a sub-agent encountered ticket `#13`, declared it an "unlucky ticket," and derailed its reasoning over the number instead of executing the task; similar distraction occurs when models misread `#404` as an HTTP `404 Not Found` error or hit safety-filter refusals on loaded numbers.
+ - **issue_export_enabled:** Master toggle for work item data extraction. Disabling this flag blocks `/api/v1/projects/{project}/issues/export` across both the REST API and the web interface to prevent bulk data exfiltration.
+ - **issue_export_allowed_roles:** Role allowlist determining who can trigger issue exports. Configurable with combinations of `"workspace_admin"`, `"project_admin"`, `"member"`, and `"guest"`, defaulting to `["workspace_admin", "project_admin", "member"]` (3 roles, excluding guest accounts).
+ - **issue_import_enabled:** Administrative toggle governing data ingestion from external platforms (Plane, Jira, GitHub, Linear). Disabling this blocks `/api/v1/admin/imports` to preserve data integrity during audit periods.
+@@ -65,7 +65,7 @@ The Workspace Studio (`/workspaces/:ws/settings` or `/admin/workspace-settings`)
+ ---
+ 
+ ## 2. Project Studio & Personal Settings
+-The Project Studio (`/projects/:proj/settings`) configures project workflows, custom status states, WIP limits, priority emojis, labels, and two-stage project deletion. Personal Settings (`/settings` or `/profile`) manages user profiles, canonical timezones, custom avatars, password rotation, Passkeys, TOTP 2FA, recovery codes, and external identity linking.
++The Project Studio (`/projects/:proj/settings`) organizes project governance into 3 top-level groups (`Standard`, `Security`, `Advanced`) across 14 tabs: General, Features, States & WIP, Priorities, Labels, Members & Access, Roles & Permissions, MCP Keys, Public Share, Workflow Automation, Custom Fields, AI & Agents, Trash & Retention, and Danger Zone. Personal Settings (`/settings` or `/profile`) manages user profiles, canonical timezones, custom avatars, password rotation, Passkeys, TOTP 2FA, recovery codes, and external identity linking.
+ 
+ ![Project Settings Priorities - Desktop Light](images/slice5-project-settings-priorities-desktop-1440x900-light.png)
+ ![Project Settings Priorities - Desktop Dark](images/slice5-project-settings-priorities-desktop-1440x900-dark.png)
+@@ -89,6 +89,7 @@ The Project Studio (`/projects/:proj/settings`) configures project workflows, cu
+ | :--- | :--- | :--- | :--- | :--- |
+ | `name` | Human-readable project display name | UTF-8 String (1 to 120 characters) | Required at creation | Scoped to workspace; surfaced in topbars and command palette |
+ | `key` | Issue identifier prefix (e.g. `KAN`, `CORE`) | Uppercase ASCII alphanumeric `^[A-Z][A-Z0-9]{1,9}$` (2 to 10 chars) | Required at creation | Immutable; generates unique issue keys across all surfaces |
++| `skip_loaded_sequence_numbers` | Per-project Agent-Safe Sequence Numbering toggle | Boolean (`true` / `false`) | Inherits workspace default (`false`) | Skips distracting sequence numbers (`13`, `69`, `88`, `404`, `420`, `666`, `1337`, `1488`) so LLMs do not fixate on superstitions (such as calling `#13` an "unlucky ticket") or false error associations |
+ | `state_name` | Name of workflow state (e.g. `In Progress`) | UTF-8 String (1 to 64 characters) | Required | Displayed on board columns, list groupings, and peek drawers |
+ | `group` | Lifecycle category mapping | `"backlog"`, `"unstarted"`, `"started"`, `"completed"`, `"cancelled"` | Required | Drives cycle velocity metrics, burn-downs, and SLA calculations |
+ | `color_hex` | Hexadecimal color accent for state badge | 7-character hex code (`^#[0-9A-Fa-f]{6}$`) | `#3B82F6` | Provides distinct visual identification across board and table views |
+@@ -104,6 +105,7 @@ The Project Studio (`/projects/:proj/settings`) configures project workflows, cu
+ 
+ - **name:** The project name displayed across navigation breadcrumbs, issue peek drawers, and workspace summary cards. Scoped strictly to the active workspace (max 120 characters).
+ - **key:** The immutable uppercase prefix key identifying work items within this project (e.g. `KAN` generates `KAN-1`, `KAN-2`). Validated against `^[A-Z][A-Z0-9]{1,9}$` (between 2 and 10 alphanumeric characters).
++- **skip_loaded_sequence_numbers:** Project-level toggle for Agent-Safe Sequence Numbering, initialized from the workspace `default_skip_loaded_sequence_numbers` policy at project creation. When enabled, issue creation and subtree cloning bypass distracting sequence numbers (`13`, `69`, `88`, `404`, `420`, `666`, `1337`, `1488`) and emit a `SEQUENCE_SKIPPED` audit record so autonomous sub-agents do not waste tokens or derail reasoning on number superstitions (for example, seeing `#13` and declaring it an "unlucky ticket") or HTTP status confusion (`#404`).
+ - **state_name:** The human-facing title of a workflow state (e.g. `Backlog`, `In Progress`, `Code Review`, `Done`). Renaming a state immediately reflects across all active cards without modifying historical audit events.
+ - **group:** The canonical lifecycle category to which the state belongs (`backlog`, `unstarted`, `started`, `completed`, `cancelled`). Group mapping is fundamental: cycle burndowns, cumulative flow diagrams, and throughput percentiles aggregate work based on group identity.
+ - **color_hex:** A 7-character hexadecimal color string (`#RRGGBB`) applied to column lane headers, state pills, and board drop zones to ensure high contrast and immediate readability.
+@@ -124,6 +126,48 @@ The Project Studio (`/projects/:proj/settings`) configures project workflows, cu
+ 5. **Reorder Board Columns:** Drag states up and down using the grip handle to adjust their execution sort order from left to right.
+ 6. **Save Changes:** Click **Save States** to persist the configuration. Board columns update immediately across all connected WebSockets.
+ 
++### Project General Settings and Icons
++The **General** tab (`Standard -> General`) configures core project identity and default policies:
++- **Project Icon:** Uses `EntityIconPicker` to choose between auto-generated `letters` monogram, semantic `emoji`, or uploaded raster `image` avatar (persisted under `URI-03` entity icon routes).
++- **Project Name & Description:** Human-readable display title (1 to 120 characters) and canonical UTF-8 Markdown project brief.
++- **Enable Modules & Default Modules:** Enables project modules and selects which modules auto-attach to newly created work items.
++- **Agent-Safe Sequence Numbering (`skip_loaded_sequence_numbers`):** Project-level override that skips distracting sequence numbers (`13`, `69`, `88`, `404`, `420`, `666`, `1337`, `1488`) during issue allocation, emitting `SEQUENCE_SKIPPED` audit entries.
++- **Auto-Archive Days & Default Workflow Gate Timeout:** Optional archival window (1 to 365 days) after completion/cancellation, and project default workflow interceptor deadline (1,000 to 600,000 ms, or inherit agent default).
++
++### Project Feature Toggles
++The **Features** tab (`Standard -> Features`) exposes non-destructive tri-state overrides (`Inherit (On/Off)`, `Enabled`, `Disabled`) per project without deleting underlying items:
++- **Work Items (Issues):** Core issue list, issue creation, detail drawer, search, and comments are permanently locked active (`issues: true`).
++- **Project Layouts:** Independently enables or disables **Board**, **Table**, **Calendar**, and **Timeline** layouts (and governs which views can be shared via Public Share).
++- **Project Planning & Knowledge:** Independently toggles **Cycles**, **Modules**, **Project Stickies**, **Project Docs**, **Analytics**, and **Saved Views**.
++
++### Project Workflow States and WIP Limits
++The **States & WIP** tab (`Standard -> States & WIP`) defines board columns and concurrency gates:
++- **State Group:** Maps each state to `backlog`, `unstarted`, `started`, `completed`, or `cancelled` for cycle velocity, burn-downs, and actionable filtering.
++- **Default State:** Marks the initial state assigned to newly created issues when no state is specified (exactly one default state per project).
++- **Sort Order & WIP Limits:** Controls left-to-right column ordering (`sort_order`), advisory amber **Soft WIP Limit** (`wip_soft_limit`), and API-enforced blocking **Hard WIP Limit** (`wip_hard_limit >= wip_soft_limit`, `0` = unlimited).
++
++### Project Priorities
++The **Priorities** tab (`Standard -> Priorities`) manages custom priority tiers:
++- **Priority Slug:** Normalized lowercase key (`^[a-z][a-z0-9_-]{0,31}$`) used in filters, formulas, and MCP queries.
++- **Sort Order & Default:** Sets ranking order across priority selectors (`Auto (+10)`) and designates the fallback default priority for new work items.
++
++### Project Labels
++The **Labels** tab (`Standard -> Labels`) defines color-coded issue tags and mutual-exclusion constraints:
++- **Exclusive Group (`exclusive_group`):** Optional group tag (e.g. `env`, `tier`) enforcing single-selection so applying one label in the group automatically removes any sibling label from the same exclusive group.
++
++### Project Members and Access
++The **Members & Access** tab (`Security -> Members & Access`) binds Users, Groups, and Agent principals to project roles:
++- **Inspect Effective Access:** Opens the live `AccessInspectorPopover` showing explicit principal bindings, inherited workspace scopes, and effective capability masks.
++- **Member Role:** Assigns `MEMBER` (read & write), `PROJECT_ADMIN` (full project control), or `VIEWER` (read-only) alongside optional custom RBAC role labels.
++
++### Project Trash and Retention
++The **Trash & Retention** tab (`Advanced -> Trash & Retention`) lists soft-deleted work items, cycles, modules, stickies, and docs filtered by entity kind, displaying remaining retention days before automated purge and providing 1-click **Restore**.
++
++### Project Danger Zone and Deletion
++The **Danger Zone** tab (`Advanced -> Danger Zone`) enforces two-stage confirmation (`destructive:request` + `destructive:execute`) with blast-radius counters (`issues`, `docs`, `stickies`, `modules`) and exact confirmation phrase matching:
++- **Move Project to Trash (Stage 1):** Soft-deletes the project and child items into Trash according to workspace retention days.
++- **Permanent Purge (Stage 2):** `SERVER_ADMIN`-only irreversible destruction requiring fresh AAL2 step-up and prior Stage 1 trash placement.
++
+ ---
+ 
+ ### Personal Settings
+diff --git a/Ticket-Screen-and-Work-Item-Features.md b/Ticket-Screen-and-Work-Item-Features.md
+index 5df6004..64768cb 100644
+--- a/Ticket-Screen-and-Work-Item-Features.md
++++ b/Ticket-Screen-and-Work-Item-Features.md
+@@ -173,7 +173,7 @@ Cloning work items, hierarchical sub-tasks, and attachments is governed by an at
+ 3. **Safety Caps:**
+    - Enforces `MAX_READABLE_ISSUES_LIMIT = 200` to prevent unbounded memory allocation and database timeouts during tree replication.
+ 4. **Agent-Safe Sequence Allocation:**
+-   - Calls `allocate_issue_sequences(p_project_id, p_count, false)` (`p4_24_agent_safe_sequences.up.sql`) to allocate contiguous sequence numbers atomically.
++   - Calls `allocate_issue_sequences(p_project_id, p_count, false)` (`p4_24_agent_safe_sequences.up.sql`) to allocate contiguous sequence numbers atomically, bypassing distracting numbers (`13`, `69`, `88`, `404`, `420`, `666`, `1337`, `1488`) when `skip_loaded_sequence_numbers` is enabled on the target project. Skipping these numbers prevents LLMs from getting sidetracked by irrelevant token associations (such as a real-world run where a sub-agent saw `#13` and declared it an "unlucky ticket," or models confusing `#404` with a missing resource).
+    - Any skipped sequences are recorded with an immutable `SEQUENCE_SKIPPED` ledger event.
+ 5. **Atomic Savepoint Registration:**
+    - Executes inside an atomic nested transaction (`session.begin_nested()`).
+diff --git a/Universal-Object-Graph-and-Link-Auditor.md b/Universal-Object-Graph-and-Link-Auditor.md
+index 6220068..db5d64e 100644
+--- a/Universal-Object-Graph-and-Link-Auditor.md
++++ b/Universal-Object-Graph-and-Link-Auditor.md
+@@ -187,7 +187,7 @@ Cloning work items, hierarchical sub-tasks, and attachments is governed by an at
+ 3. **Safety Caps:**
+    - Enforces `MAX_READABLE_ISSUES_LIMIT = 200` to prevent unbounded memory allocation and database timeouts during tree replication.
+ 4. **Agent-Safe Sequence Allocation:**
+-   - Calls `allocate_issue_sequences(p_project_id, p_count, false)` (`p4_24_agent_safe_sequences.up.sql`) to allocate contiguous sequence numbers atomically.
++   - Calls `allocate_issue_sequences(p_project_id, p_count, false)` (`p4_24_agent_safe_sequences.up.sql`) to allocate contiguous sequence numbers atomically, bypassing distracting numbers (`13`, `69`, `88`, `404`, `420`, `666`, `1337`, `1488`) when `skip_loaded_sequence_numbers` is enabled on the target project so LLMs are not derailed by superstitious or loaded number associations (such as a sub-agent seeing `#13` and declaring it an "unlucky ticket").
+    - Any skipped sequences are recorded with an immutable `SEQUENCE_SKIPPED` ledger event.
+ 5. **Atomic Savepoint Registration:**
+    - Executes inside an atomic nested transaction (`session.begin_nested()`).
+diff --git a/Zero-Trust-Security-and-Access-Visibility.md b/Zero-Trust-Security-and-Access-Visibility.md
+index 0eba5df..404f18b 100644
+--- a/Zero-Trust-Security-and-Access-Visibility.md
++++ b/Zero-Trust-Security-and-Access-Visibility.md
+@@ -184,3 +184,13 @@ For the complete architectural taxonomy, see [[Informational] Security Architect
+ | **Information Disclosure** | Cross-tenant data leakage or ID enumeration | PostgreSQL FORCE RLS on 100% of tables, `/internal/v1/mcp/*` edge isolation, and uniform 404 anti-enumeration responses. |
+ | **Denial of Service** | Deep query recursion or token exhaustion | Strict limit of 16 WebSocket conns per user, query depth caps, CIDR filtering, and MCP token budgets. |
+ | **Elevation of Privilege** | Agent tool escalation or script escape | Sandboxed Wasm/nsjail execution, monotonic `CredentialBoundary` ceiling, and two-stage destructive confirmation tokens. |
++
++---
++
++## Public Project Sharing
++
++Workspace Admins and Server Admins (with AAL2 verification) can publish one or more scoped, read-only public share links per project under **Project Settings -> Security -> Public Share**. Each link uses a high-entropy bearer token (`shr_...`) encrypted at rest with envelope encryption, bound to a dedicated per-project `VIEWER` service principal under PostgreSQL `FORCE ROW LEVEL SECURITY`.
++
++- **Role Governance:** Only Workspace Admins or Server Admins can create, edit, or rotate public share presets. Project Admins can inspect all active and revoked presets, copy active links, and execute immediate 1-click **Revoke** or **Revoke All** kill-switches.
++- **Default-Closed Disclosure:** Issue descriptions and static fields default ON; comments, work history, reactions, assignees/people, and attachments default OFF and must be explicitly opted in per preset. Workflow gates, emails, principal UUIDs, private saved views, and scripted custom fields are never exposed.
++- **Isolated Viewer (`/share/:token`):** Anonymous viewers render inside a dedicated read-only shell that never invokes `/api/v1/auth/me`, `/api/v1/workspaces`, or `/ws`, lands on the preset's configured `default_view`, and returns an unavailable view immediately after revocation.

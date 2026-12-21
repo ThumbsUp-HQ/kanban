@@ -578,3 +578,32 @@ class TestAuditIntegrationAndCLI:
             wiki_lines = wiki_file.read_text(encoding="utf-8").splitlines()
             assert wiki_lines[0] == "# [Informational] Feature Comparison Matrix (50 Features)"
             assert wiki_lines[1:] == spec_lines[1:]
+
+    def test_project_settings_14_tab_help_anchors_synced(self) -> None:
+        """Assert 3-group / 14-tab Project Settings & onboarding #header anchors sync."""
+        repo_root = Path(__file__).resolve().parents[3]
+        manifest_path = repo_root / DEFAULT_MANIFEST_PATH
+        manifest_anchors = build_manifest_chapter_anchors_map(manifest_path)
+
+        studio_anchors = manifest_anchors["studio-configuration-reference"]
+        for expected_anchor in (
+            "project-general-settings-and-icons",
+            "project-feature-toggles",
+            "project-workflow-states-and-wip-limits",
+            "project-priorities",
+            "project-labels",
+            "project-members-and-access",
+            "project-trash-and-retention",
+            "project-danger-zone-and-deletion",
+        ):
+            assert expected_anchor in studio_anchors, (
+                f"Missing Project Settings anchor '#{expected_anchor}' "
+                "in studio-configuration-reference"
+            )
+
+        board_anchors = manifest_anchors["enterprise-whitespace-and-kanban-board"]
+        assert "project-settings-studio-3-groups-14-tabs-and-governance" in board_anchors
+        assert "workflow-states-and-wip-limits" in board_anchors
+
+        ai_anchors = manifest_anchors["multi-provider-ai-engine-and-runners"]
+        assert "agent-onboarding-prompt-axes" in ai_anchors

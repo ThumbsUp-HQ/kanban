@@ -443,6 +443,8 @@
 .kb-members-actions-bar {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 .kb-add-member-form {
@@ -484,16 +486,33 @@
 }
 
 .kb-settings-label-row,
-.kb-state-label-row {
+.kb-state-label-row,
+.kb-inline-control-help {
   display: flex;
   align-items: center;
   gap: 6px;
   margin: 0;
+  min-width: 0;
+}
+
+.kb-inline-control-help {
+  display: inline-flex;
+  max-width: 100%;
 }
 
 .kb-settings-label-row .field-help-hint,
-.kb-state-label-row .field-help-hint {
+.kb-state-label-row .field-help-hint,
+.kb-inline-control-help .field-help-hint {
   margin: 0;
+}
+
+.kb-danger-card-header {
+  margin-bottom: 0.5rem;
+}
+
+.kb-danger-card-trash .kb-danger-card-header .kb-label,
+.kb-danger-card-purge .kb-danger-card-header .kb-label {
+  color: inherit;
 }
 
 .kb-settings-label-row label,
@@ -514,7 +533,9 @@
 
 .kb-form-group .kb-form-label-row > label,
 .kb-form-group .kb-form-label-row > .kb-label,
-.kb-form-group .kb-form-label-row > .kb-toggle-label {
+.kb-form-group .kb-form-label-row > .kb-toggle-label,
+.kb-form-group .kb-settings-label-row > label,
+.kb-form-group .kb-settings-label-row > .kb-label {
   width: auto;
 }
 
@@ -798,6 +819,34 @@
 }
 
 @media (max-width: 767px) {
+  .kb-settings-label-row,
+  .kb-state-label-row {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .kb-inline-control-help {
+    display: flex;
+    flex-wrap: nowrap;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .kb-inline-control-help > .kb-input,
+  .kb-inline-control-help > .kb-select {
+    flex: 1 1 0%;
+    min-width: 0;
+    width: auto;
+  }
+
+  .kb-settings-label-row label,
+  .kb-settings-label-row .kb-label,
+  .kb-state-label-row label,
+  .kb-state-label-row .kb-label {
+    white-space: normal;
+    min-width: 0;
+  }
+
   .kb-settings-tabs {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -945,7 +994,7 @@
     box-sizing: border-box;
   }
 
-  .kb-add-member-form .kb-form-row > * {
+  .kb-add-member-form .kb-form-row > *:not(.kb-visually-hidden) {
     width: 100%;
     box-sizing: border-box;
   }

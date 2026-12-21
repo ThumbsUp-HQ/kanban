@@ -1,0 +1,679 @@
+=== Touched Vitest Suites ===
+
+> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-860-d7b404cf/kanban/web
+> vitest run ProjectSettingsPage AgentOnboardingPromptCard ProjectPublicSharePanel CustomFieldDefinitionEditor WorkflowStudioPage workflowCoverageBooster GitRepoBindingsSection RbacPolicyBuilder McpAccessStudio formInputsA11y featureToggles_KAN602 WorkspaceAdminProjectRbac_KAN595
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-860-d7b404cf/kanban/web
+
+ ✓ src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx (22 tests) 893ms
+ ✓ src/features/workflows/__tests__/GitRepoBindingsSection.test.tsx (19 tests) 1171ms
+   ✓ GitRepoBindingsSection (19)
+     ✓ opens modal, validates slug and URL, and submits successfully 387ms
+ ✓ src/features/rbac/__tests__/RbacPolicyBuilder.test.tsx (14 tests) 1852ms
+   ✓ RbacPolicyBuilder Component (KAN-83) (14)
+     ✓ opens create new role popover, customizes slug/color/clone, creates role, and handles errors 358ms
+     ✓ supports category bulk permission quick-selectors (Select All, Clear All, Read-Only preset) 510ms
+stderr | src/features/a11y/formInputsA11y.test.tsx > Accessible Names, Associated Form Labels, and Error Announcements (KAN-357) > Case 1: Programmatic Label Binding across Form Controls > QuickCreateIssueModal binds accessible labels to summary, description, state, priority, module, and draft controls
+An update to QuickCreateIssueModal inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/settings/__tests__/McpAccessStudioModalScroll.test.tsx > McpAccessStudioModalScroll (KAN-382) > Mint Modal DOM Hierarchy and AdvancedSection Expansion > opens mint modal and enforces .kb-snippet-modal-card and .kb-mcp-mint-form container classes
+An update to WorkloadFederationSection inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to WorkloadFederationSection inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/settings/__tests__/McpAccessStudioModalScroll.test.tsx > McpAccessStudioModalScroll (KAN-382) > Mint Modal DOM Hierarchy and AdvancedSection Expansion > opens mint modal and enforces .kb-snippet-modal-card and .kb-mcp-mint-form container classes
+An update to McpAccessStudio inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to McpAccessStudio inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to McpAccessStudio inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx > KAN-595 WORKSPACE_ADMIN Project Settings RBAC > Sidebar shows Workflows, Custom Fields, and Settings for WORKSPACE_ADMIN and hides for plain MEMBER or explicit deny
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/settings/__tests__/McpAccessStudioModalScroll.test.tsx (9 tests) 464ms
+ ✓ src/features/settings/__tests__/McpAccessStudio.onboarding.test.tsx (3 tests) 702ms
+   ✓ McpAccessStudio Onboarding Custody Takeover & CWE-451 Hygiene (KAN-853) (3)
+     ✓ shows existing-keys warning badge when >0 active keys exist and warns on overprivileged settings 305ms
+ ✓ src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx (4 tests) 708ms
+   ✓ KAN-595 WORKSPACE_ADMIN Project Settings RBAC (4)
+     ✓ Topbar shows Workspace Settings for WORKSPACE_ADMIN and hides for plain MEMBER 310ms
+ ✓ src/features/settings/__tests__/ProjectPublicSharePanel.test.tsx (14 tests) 1345ms
+   ✓ ProjectPublicSharePanel & CreatePublicShareModal (KAN-605) (14)
+     ✓ renders Workspace Admin multi-link table, optional chips, filter toggle, revoked disclosure, rotate, revoke, and revoke-all 323ms
+ ✓ src/features/custom-fields/__tests__/CustomFieldDefinitionEditor.Editable.test.tsx (5 tests) 1666ms
+   ✓ CustomFieldDefinitionEditor Editable Mode (KAN-577) (5)
+     ✓ toggles Field Mode to Editable Value, hides sandbox/script panels, configures all 7 types, and submits 722ms
+     ✓ KAN-601: supports embedded mode without back-link and exercises text, url, number, date, and multi_select structured metadata controls 326ms
+ ✓ src/features/workflows/__tests__/WorkflowStudioPage.test.tsx (19 tests) 1949ms
+   ✓ WorkflowStudioPage (KB-P5-24, S14.4) (19)
+     ✓ reorders hooks with keyboard Move up and toggles enabled state (Mandatory Test Case 2) 371ms
+     ✓ handles edit hook, detach hook, and AAL2 cancellation without error banners 311ms
+ ✓ src/features/a11y/formInputsA11y.test.tsx (16 tests) 2478ms
+   ✓ Accessible Names, Associated Form Labels, and Error Announcements (KAN-357) (16)
+     ✓ Case 1: Programmatic Label Binding across Form Controls (6)
+       ✓ ProjectSettingsPage binds accessible labels across features, states, priorities, labels, and danger zone forms 427ms
+       ✓ McpAccessStudio binds accessible labels to mint key inputs, unlimited confirm, capability bits, and tool allow checkboxes 336ms
+stderr | src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx > KAN-602 Configurable Workspace & Project Feature Toggles > covers Breadcrumb switcher remote search/create and viewRegistry split-resizer, board gate status, saved-views URL hydration, query mode, and remote peek branches
+An update to ListView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssueSurfaceContent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx (11 tests) 3568ms
+   ✓ KAN-602 Configurable Workspace & Project Feature Toggles (11)
+     ✓ prunes Sidebar, LayoutSwitcher, Topbar, Breadcrumb, PropertiesRail, FilterDisplayBar, IssueNavigatorBar, and CommandPalette 474ms
+     ✓ redirects disabled project and workspace deep links cleanly with dismissible info notice 414ms
+     ✓ covers LayoutSwitcher path navigation & non-router fallback, CommandPalette create actions, and ?layout= query redirects 982ms
+     ✓ covers Breadcrumb switcher fallback, Sidebar prop workspace fallback, and Settings error rollback branches 679ms
+     ✓ covers Breadcrumb switcher remote search/create and viewRegistry split-resizer, board gate status, saved-views URL hydration, query mode, and remote peek branches 519ms
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > covers all remaining corner cases, null fallbacks, and boundary conditions
+Each child in a list should have a unique "key" prop.
+
+Check the render method of `div`. It was passed a child from RoleLabelPicker. See https://react.dev/link/warning-keys for more information.
+
+ ✓ src/features/custom-fields/__tests__/CustomFieldDefinitionEditor.test.tsx (49 tests) 4306ms
+ ✓ src/features/workflows/__tests__/workflowCoverageBooster.test.tsx (30 tests) 4391ms
+   ✓ Workflow Studio Coverage Booster (30)
+     ✓ HookPipelineRow variations (6)
+       ✓ renders different hook kinds and failure policies 317ms
+       ✓ exercises copy SHA timeout reset, repeat click, and unmount cleanup 2090ms
+     ✓ WorkflowStudioPage interactive actions (10)
+       ✓ opens and closes Add Transition Rule, Edit Hook, and Dry-Run drawer 445ms
+stderr | src/features/settings/__tests__/McpAccessStudio.test.tsx > McpAccessStudio & McpConfigSnippetModal (KB-P4-16) > KAN-714 (SEC-MCP-009) Admin Surface Scope & Capability Mask Alignment > renders explicit /mcp/admin scope checkboxes, syncs capabilityMask, and supports admin:destructive opt-in for SERVER_ADMIN
+An update to McpAccessStudio inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to McpAccessStudio inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to McpAccessStudio inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/settings/__tests__/McpAccessStudio.test.tsx (61 tests) 4743ms
+   ✓ McpAccessStudio & McpConfigSnippetModal (KB-P4-16) (61)
+     ✓ renders scope tiers correctly across all 4 mount routes 351ms
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated
+DOMPurify: USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR. Do not use these options together.
+
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated
+DOMPurify: USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR. Do not use these options together.
+
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated
+DOMPurify: USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR. Do not use these options together.
+DOMPurify: USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR. Do not use these options together.
+
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated
+An update to EntityIconPicker inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to EntityIconPicker inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectSettingsPage inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/settings/__tests__/ProjectSettingsPage.test.tsx (57 tests) 8870ms
+   ✓ ProjectSettingsPage (KANBA-202) (57)
+     ✓ renders project settings page tabs and switches between them 567ms
+     ✓ manages workflow states: list, add with WIP limits, soft > hard validation, reorder up/down, delete 381ms
+     ✓ handles error states on workflow states, priorities, labels, and trash restore 415ms
+     ✓ supports inline row edit for workflow states and labels (KAN-29 Problem 1) 351ms
+     ✓ supports full workflow state editing UI, live StateBadge preview, and cache invalidation (KAN-43 Problem 1) 472ms
+     ✓ KAN-601: 3-Group In-Place IA, Roles Subtitle, AI Onboarding & Embedded Studios (4)
+       ✓ covers custom-fields CSRF cookie sync, icon mutation guards & reset rethrow, standalone cache fallbacks, and priority/state/danger branches 609ms
+     ✓ KAN-860: 14-Tab Help Popovers, HelpDrawer Deep-Links, and Keyboard Accessibility (3)
+       ✓ 14-Tab ? Coverage Matrix: renders non-nested FieldHelpHints across all 14 tabs + Public Share modal and enforces mobile CSS label wrapping 435ms
+       ✓ In-App HelpDrawer Deep-Link Integration: clicking StudioDocLink and More info -> opens real HelpDrawer to exact #header anchors 618ms
+
+ Test Files  15 passed (15)
+      Tests  333 passed (333)
+   Start at  22:17:04
+   Duration  12.72s (tests 45%, environment 23%, import 20%, transform 11%)
+
+
+=== Combined Vitest Coverage (All 8 Owned Source Files) ===
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-860-d7b404cf/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/rbac/__tests__/RoleLabelPicker.test.tsx (9 tests) 633ms
+ ✓ src/features/workflows/__tests__/DryRunDrawer.test.tsx (11 tests) 1213ms
+   ✓ DryRunDrawer (KB-P5-24) (11)
+     ✓ runs dry-run against sample ticket missing docs/qa/, rendering rejected validator and skipped_async agent hooks with copyable CLI command (Mandatory Test Case 4) 421ms
+ ✓ src/features/custom-fields/__tests__/EscalationApprovalPanel.test.tsx (27 tests) 1240ms
+ ✓ src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx (22 tests) 1232ms
+   ✓ AgentOnboardingPromptCard component (22)
+     ✓ renders card with default values and local folder persistence 349ms
+ ✓ src/features/custom-fields/__tests__/CustomFieldsRailSection.test.tsx (18 tests) 1028ms
+   ✓ CustomFieldsRailSection (18)
+     ✓ renders literal section header and rows with 🧪 popover metadata 392ms
+ ✓ src/features/custom-fields/__tests__/CustomFieldsRailSection.Editable.test.tsx (6 tests) 1004ms
+   ✓ Editable Custom Fields Value & Rail Controls (KAN-577) (6)
+     ✓ renders all 7 editable field controls without 🧪 or ↻ and commits inline edits 383ms
+ ✓ src/features/workflows/__tests__/GitRepoBindingsSection.test.tsx (19 tests) 1729ms
+   ✓ GitRepoBindingsSection (19)
+     ✓ opens modal, validates slug and URL, and submits successfully 506ms
+stderr | src/features/a11y/formInputsA11y.test.tsx > Accessible Names, Associated Form Labels, and Error Announcements (KAN-357) > Case 1: Programmatic Label Binding across Form Controls > QuickCreateIssueModal binds accessible labels to summary, description, state, priority, module, and draft controls
+An update to QuickCreateIssueModal inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/rbac/__tests__/RbacPolicyBuilder.test.tsx (14 tests) 2942ms
+   ✓ RbacPolicyBuilder Component (KAN-83) (14)
+     ✓ renders narrative sentence header, fetches per-role permissions fallback, and selects/deselects roles 373ms
+     ✓ opens create new role popover, customizes slug/color/clone, creates role, and handles errors 570ms
+     ✓ supports category bulk permission quick-selectors (Select All, Clear All, Read-Only preset) 819ms
+ ✓ src/features/custom-fields/__tests__/PresetGallery.test.tsx (8 tests) 564ms
+stderr | src/features/custom-fields/__tests__/CustomFieldValue.test.tsx > CustomFieldValue > markdown_snippet format > renders safe markdown snippet (bold, italic, code) without raw HTML
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/custom-fields/__tests__/CustomFieldValue.test.tsx > CustomFieldValue > markdown_snippet format > strips <img src=x onerror=alert(1)> and retains safe formatting
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/workflows/TransitionRuleCardEdge.test.tsx (2 tests) 292ms
+stderr | src/features/custom-fields/__tests__/CustomFieldValue.test.tsx > CustomFieldValue > markdown_snippet format > clamps markdown to max_chars
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/custom-fields/__tests__/CustomFieldValue.test.tsx > CustomFieldValue > markdown_snippet format > handles empty lines and tokens correctly
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/custom-fields/__tests__/CustomFieldValue.test.tsx > CustomFieldValue > markdown_snippet format > preserves GFM autolinks and < / > comparisons while suppressing <script> and images
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/custom-fields/__tests__/FlavorDecisionMatrix.test.tsx (5 tests) 255ms
+stderr | src/features/custom-fields/__tests__/CustomFieldValue.test.tsx > CustomFieldValue > null / undefined / unknown format > handles stray asterisk in markdown snippet
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx > KAN-595 WORKSPACE_ADMIN Project Settings RBAC > Sidebar shows Workflows, Custom Fields, and Settings for WORKSPACE_ADMIN and hides for plain MEMBER or explicit deny
+An update to Sidebar inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/custom-fields/__tests__/CustomFieldValue.test.tsx (34 tests) 598ms
+ ✓ src/features/workflows/__tests__/DefaultWorkflowHooksStudio.test.tsx (15 tests) 2229ms
+   ✓ DefaultWorkflowHooksStudio & Inherited Hook Controls (KAN-438) (15)
+     ✓ opens create modal, enforces client-side timeout validation, and creates template 411ms
+     ✓ covers edit flows across agent_async, wasm_sync, and builtin templates plus Escape and error branches 731ms
+ ✓ src/app/__tests__/WorkspaceAdminProjectRbac_KAN595.test.tsx (4 tests) 1220ms
+   ✓ KAN-595 WORKSPACE_ADMIN Project Settings RBAC (4)
+     ✓ Sidebar shows Workflows, Custom Fields, and Settings for WORKSPACE_ADMIN and hides for plain MEMBER or explicit deny 447ms
+     ✓ Topbar shows Workspace Settings for WORKSPACE_ADMIN and hides for plain MEMBER 595ms
+ ✓ src/features/workflows/__tests__/AttachHookDialog.test.tsx (19 tests) 5077ms
+   ✓ AttachHookDialog (KB-P5-24) (19)
+     ✓ switches hook_kind between sync_validator, sync_mutator, and agent_interceptor showing/hiding selectors (Mandatory Test Case 3) 962ms
+     ✓ validates required fields and prevents from_state === to_state 348ms
+     ✓ successfully creates an agent_interceptor hook with selected mutable fields 481ms
+     ✓ covers saving agent hook when agent has no timeout_ms and non-Error save rejection 325ms
+     ✓ auto-selects single agent and permits immediate submission without 422 (KAN-431) 329ms
+     ✓ supports setting per-hook timeout override up to 600,000 ms with quick presets (KAN-437) 466ms
+     ✓ validates client-side [1000, 600000] range and increments activeOverridesCount on hook timeout (KAN-437) 455ms
+stderr | src/features/settings/__tests__/McpAccessStudioModalScroll.test.tsx > McpAccessStudioModalScroll (KAN-382) > Mint Modal DOM Hierarchy and AdvancedSection Expansion > opens mint modal and enforces .kb-snippet-modal-card and .kb-mcp-mint-form container classes
+An update to WorkloadFederationSection inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to WorkloadFederationSection inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/features/settings/__tests__/McpAccessStudioModalScroll.test.tsx > McpAccessStudioModalScroll (KAN-382) > Mint Modal DOM Hierarchy and AdvancedSection Expansion > opens mint modal and enforces .kb-snippet-modal-card and .kb-mcp-mint-form container classes
+An update to McpAccessStudio inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to McpAccessStudio inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to McpAccessStudio inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/settings/__tests__/ProjectPublicSharePanel.test.tsx (14 tests) 2701ms
+   ✓ ProjectPublicSharePanel & CreatePublicShareModal (KAN-605) (14)
+     ✓ renders Workspace Admin multi-link table, optional chips, filter toggle, revoked disclosure, rotate, revoke, and revoke-all 552ms
+     ✓ CreatePublicShareModal enforces feature toggles, default_view reassignment, reactions lock, acknowledgement, and submit 525ms
+     ✓ ProjectPublicSharePanel supports full Create and Edit modal flows and empty revoked state 562ms
+ ✓ src/features/settings/__tests__/McpAccessStudio.onboarding.test.tsx (3 tests) 996ms
+   ✓ McpAccessStudio Onboarding Custody Takeover & CWE-451 Hygiene (KAN-853) (3)
+     ✓ shows 0-active-keys integrity badge and quick-mints recommended local-coding-agent key 395ms
+     ✓ shows existing-keys warning badge when >0 active keys exist and warns on overprivileged settings 414ms
+ ✓ src/features/workflows/__tests__/CleanRoomGateCopy.test.tsx (1 test) 222ms
+ ✓ src/features/settings/__tests__/McpAccessStudioModalScroll.test.tsx (9 tests) 714ms
+   ✓ McpAccessStudioModalScroll (KAN-382) (9)
+     ✓ Mint Modal DOM Hierarchy and AdvancedSection Expansion (3)
+       ✓ opens mint modal and enforces .kb-snippet-modal-card and .kb-mcp-mint-form container classes 371ms
+ ✓ src/features/custom-fields/__tests__/CustomFieldsStudio.test.tsx (2 tests) 70ms
+ ✓ src/features/custom-fields/__tests__/presets.test.ts (3 tests) 18ms
+ ✓ src/features/custom-fields/__tests__/CustomFieldDefinitionEditor.Editable.test.tsx (5 tests) 3118ms
+   ✓ CustomFieldDefinitionEditor Editable Mode (KAN-577) (5)
+     ✓ toggles Field Mode to Editable Value, hides sandbox/script panels, configures all 7 types, and submits 1254ms
+     ✓ switches cleanly back from Editable Value to Scripted / Computed when creating a new field 360ms
+     ✓ KAN-601: supports embedded mode without back-link and exercises text, url, number, date, and multi_select structured metadata controls 544ms
+     ✓ loads pre-populated metadata across editable and badge formats and handles empty sort order 463ms
+     ✓ handles empty {} output_format_metadata fallbacks across all editable and badge formats 490ms
+ ✓ src/features/workflows/__tests__/WorkflowStudioPage.test.tsx (19 tests) 3998ms
+   ✓ WorkflowStudioPage (KB-P5-24, S14.4) (19)
+     ✓ renders In Review -> Done card with the 3 S14.4 hooks matching wireframe (Mandatory Test Case 1) 610ms
+     ✓ reorders hooks with keyboard Move up and toggles enabled state (Mandatory Test Case 2) 822ms
+     ✓ silently ignores Aal2StepUpCancelledError on hook detach (Mandatory Test Case 5) 391ms
+     ✓ rolls back optimistic order and shows alert on 422 REORDER_SET_MISMATCH (Mandatory Test Case 6) 382ms
+     ✓ handles edit hook, detach hook, and AAL2 cancellation without error banners 537ms
+ ✓ src/features/custom-fields/__tests__/api.test.ts (33 tests) 48ms
+ ✓ src/features/a11y/formInputsA11y.test.tsx (16 tests) 4751ms
+   ✓ Accessible Names, Associated Form Labels, and Error Announcements (KAN-357) (16)
+     ✓ Case 1: Programmatic Label Binding across Form Controls (6)
+       ✓ ProjectSettingsPage binds accessible labels across features, states, priorities, labels, and danger zone forms 862ms
+       ✓ WorkspaceSettingsPage binds accessible labels across export roles, new user, new group, group member, and trash search forms 340ms
+       ✓ McpAccessStudio binds accessible labels to mint key inputs, unlimited confirm, capability bits, and tool allow checkboxes 946ms
+       ✓ CustomFieldDefinitionEditor binds accessible labels to slug, name, tier, format, metadata textarea, enabled switch, and test issue key 367ms
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > covers all remaining corner cases, null fallbacks, and boundary conditions
+Each child in a list should have a unique "key" prop.
+
+Check the render method of `div`. It was passed a child from RoleLabelPicker. See https://react.dev/link/warning-keys for more information.
+
+stderr | src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx > KAN-602 Configurable Workspace & Project Feature Toggles > covers Breadcrumb switcher remote search/create and viewRegistry split-resizer, board gate status, saved-views URL hydration, query mode, and remote peek branches
+An update to ListView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssueSurfaceContent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to IssuesWorkspaceRoute inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx (11 tests) 5905ms
+   ✓ KAN-602 Configurable Workspace & Project Feature Toggles (11)
+     ✓ prunes Sidebar, LayoutSwitcher, Topbar, Breadcrumb, PropertiesRail, FilterDisplayBar, IssueNavigatorBar, and CommandPalette 953ms
+     ✓ redirects disabled project and workspace deep links cleanly with dismissible info notice 884ms
+     ✓ covers LayoutSwitcher path navigation & non-router fallback, CommandPalette create actions, and ?layout= query redirects 1711ms
+     ✓ covers Breadcrumb switcher fallback, Sidebar prop workspace fallback, and Settings error rollback branches 874ms
+     ✓ covers Breadcrumb switcher remote search/create and viewRegistry split-resizer, board gate status, saved-views URL hydration, query mode, and remote peek branches 614ms
+stderr | src/features/settings/__tests__/McpAccessStudio.test.tsx > McpAccessStudio & McpConfigSnippetModal (KB-P4-16) > KAN-714 (SEC-MCP-009) Admin Surface Scope & Capability Mask Alignment > renders explicit /mcp/admin scope checkboxes, syncs capabilityMask, and supports admin:destructive opt-in for SERVER_ADMIN
+An update to McpAccessStudio inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to McpAccessStudio inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to McpAccessStudio inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/custom-fields/__tests__/CustomFieldDefinitionEditor.test.tsx (49 tests) 6770ms
+   ✓ CustomFieldDefinitionEditor (49)
+     ✓ renders editor layout, definitions list, and manifest SHA chip for admin 457ms
+     ✓ creates new custom field definition with validation 417ms
+     ✓ prompts literal tamper warning dialog when editing script on approved field (S13.2) 399ms
+     ✓ displays validation error on invalid format metadata JSON 334ms
+ ✓ src/features/settings/__tests__/McpAccessStudio.test.tsx (61 tests) 6938ms
+   ✓ McpAccessStudio & McpConfigSnippetModal (KB-P4-16) (61)
+     ✓ renders scope tiers correctly across all 4 mount routes 492ms
+     ✓ mints key, opens snippet modal with plaintext, copies, and wipes secret on close (Test Case 3) 559ms
+     ✓ closes snippet modal on Escape key press and backdrop click 368ms
+     ✓ closes mint modal via cancel button and backdrop click, handles empty label and load error 463ms
+     ✓ renders visible role="alert" error banner inside mint modal when API fails 369ms
+ ✓ src/features/workflows/__tests__/workflowCoverageBooster.test.tsx (30 tests) 6967ms
+   ✓ Workflow Studio Coverage Booster (30)
+     ✓ HookPipelineRow variations (6)
+       ✓ renders different hook kinds and failure policies 607ms
+       ✓ exercises copy SHA timeout reset, repeat click, and unmount cleanup 2143ms
+     ✓ WorkflowStudioPage interactive actions (10)
+       ✓ opens and closes Add Transition Rule, Edit Hook, and Dry-Run drawer 1109ms
+       ✓ exercises onAddHook from card and non-AAL2 error handling in studio 587ms
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated
+DOMPurify: USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR. Do not use these options together.
+
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated
+DOMPurify: USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR. Do not use these options together.
+
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated
+DOMPurify: USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR. Do not use these options together.
+DOMPurify: USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR. Do not use these options together.
+
+stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated
+An update to EntityIconPicker inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to EntityIconPicker inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ProjectSettingsPage inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/settings/__tests__/ProjectSettingsPage.test.tsx (57 tests) 11442ms
+   ✓ ProjectSettingsPage (KANBA-202) (57)
+     ✓ renders project settings page tabs and switches between them 1104ms
+     ✓ allows adding and removing project members with role selection 379ms
+     ✓ handles 2-stage project deletion with blast radius confirmation and cancellation 342ms
+     ✓ covers access inspector event dispatch, { items } members response, and fallback error messages 308ms
+     ✓ manages workflow states: list, add with WIP limits, soft > hard validation, reorder up/down, delete 479ms
+     ✓ handles error states on workflow states, priorities, labels, and trash restore 458ms
+     ✓ covers fallback error messages when error object has no message property 461ms
+     ✓ supports inline row edit for workflow states and labels (KAN-29 Problem 1) 358ms
+     ✓ supports full workflow state editing UI, live StateBadge preview, and cache invalidation (KAN-43 Problem 1) 446ms
+     ✓ Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) (3)
+       ✓ supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated 314ms
+     ✓ KAN-601: 3-Group In-Place IA, Roles Subtitle, AI Onboarding & Embedded Studios (4)
+       ✓ covers custom-fields CSRF cookie sync, icon mutation guards & reset rethrow, standalone cache fallbacks, and priority/state/danger branches 518ms
+     ✓ KAN-860: 14-Tab Help Popovers, HelpDrawer Deep-Links, and Keyboard Accessibility (3)
+       ✓ 14-Tab ? Coverage Matrix: renders non-nested FieldHelpHints across all 14 tabs + Public Share modal and enforces mobile CSS label wrapping 613ms
+       ✓ In-App HelpDrawer Deep-Link Integration: clicking StudioDocLink and More info -> opens real HelpDrawer to exact #header anchors 757ms
+
+ Test Files  30 passed (30)
+      Tests  526 passed (526)
+   Start at  22:17:18
+   Duration  17.59s (tests 44%, environment 25%, import 18%, transform 11%, worker 2%)
+
+    Isolate  30 workers spawned · ~1.76s startup each (spawn + environment, per file)
+             at least ~1.02s faster with isolate: false - reuses workers across files instead of one per file
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   98.88 |     95.6 |   98.98 |   99.29 |                   
+ custom-fields     |   98.39 |    96.39 |   98.21 |   98.88 |                   
+  ...ionEditor.tsx |   98.39 |    96.39 |   98.21 |   98.88 | 409,925-927       
+ rbac              |     100 |    97.59 |     100 |     100 |                   
+  ...cyBuilder.tsx |     100 |    97.59 |     100 |     100 | 119,289           
+ settings          |   98.77 |    95.25 |   98.97 |   99.25 |                   
+  ...romptCard.tsx |     100 |      100 |     100 |     100 |                   
+  ...hareModal.tsx |   99.13 |    91.22 |   96.29 |   99.09 | 204               
+  ...essStudio.tsx |   98.67 |    95.34 |   99.05 |   99.58 | 457-458           
+  ...harePanel.tsx |     100 |    98.37 |     100 |     100 | 46,317            
+  ...tingsPage.tsx |   98.49 |    95.08 |   98.95 |   98.92 | ...2050,3810-3817 
+ workflows         |     100 |    96.94 |     100 |     100 |                   
+  ...tudioPage.tsx |     100 |    96.94 |     100 |     100 | 316-319,466,579   
+-------------------|---------|----------|---------|---------|-------------------
+
+=== Python Docs Taxonomy & Wiki Bundle Sync Tests (--noconftest; pure file/AST tests, zero DB) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-860-d7b404cf
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 35 items
+
+kanban/tests/docs/test_check_docs_taxonomy.py::TestSlugifyAnchor::test_slugify_clean_text PASSED [  2%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestSlugifyAnchor::test_slugify_gfm_anchor PASSED [  5%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestExtractWikiAnchors::test_extract_headings_and_anchor_tags PASSED [  8%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestExtractWikiAnchors::test_extract_renderer_anchors_deduplicates_and_ignores_code_fences PASSED [ 11%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_valid_wiki_directory PASSED [ 14%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_empty_directory_reports_violation PASSED [ 17%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_missing_h1_reports_violation PASSED [ 20%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_invalid_h1_prefix_reports_violation PASSED [ 22%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_missing_manifest_file PASSED [ 25%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_missing_array_pattern PASSED [ 28%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_invalid_json PASSED [ 31%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_valid_and_invalid_entries PASSED [ 34%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_invalid_home_metadata PASSED [ 37%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_internal_wiki_links PASSED [ 40%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_web_src_doc_links PASSED [ 42%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_problems_py_doc_links_positive_and_negative PASSED [ 45%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_wiki_manifest_sync_detects_drift PASSED [ 48%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_web_src_nonexistent_directory PASSED [ 51%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_clean_files_pass PASSED [ 54%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_forbidden_dashes_detected PASSED [ 57%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_invalid_utf8_file PASSED [ 60%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_live_repository_taxonomy_passes_hermetically_and_with_wiki PASSED [ 62%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_success_hermetic_and_full PASSED [ 65%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_missing_wiki_dir_or_manifest PASSED [ 68%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_failure_reports_nonzero PASSED [ 71%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_feature_comparison_matrix_sync_and_gfm_columns PASSED [ 74%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_project_settings_14_tab_help_anchors_synced PASSED [ 77%]
+kanban/tests/test_wiki_bundle_sync.py::test_wiki_and_public_images_sha256_parity PASSED [ 80%]
+kanban/tests/test_wiki_bundle_sync.py::test_zero_duplicate_numeric_prefix_collisions PASSED [ 82%]
+kanban/tests/test_wiki_bundle_sync.py::test_every_markdown_image_reference_resolves PASSED [ 85%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_external_image_links_in_wiki PASSED [ 88%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_unreferenced_orphan_images PASSED [ 91%]
+kanban/tests/test_wiki_bundle_sync.py::test_sync_wiki_bundle_execution PASSED [ 94%]
+kanban/tests/test_wiki_bundle_sync.py::test_feature_comparison_day2_clean_and_synced PASSED [ 97%]
+kanban/tests/test_wiki_bundle_sync.py::test_kan_563_config_env_vars_and_manifest_sync PASSED [100%]
+
+============================== 35 passed in 1.53s ==============================

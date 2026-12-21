@@ -18,6 +18,7 @@ import {
 } from './personalSettingsApi';
 import { buildAgentOnboardingPrompt } from './agentOnboardingPrompt';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { copyToClipboard } from '../../utils/clipboard';
 import './AgentOnboardingPromptCard.css';
 
@@ -135,9 +136,23 @@ function AgentOnboardingPromptCardInner({ projectKey }: AgentOnboardingPromptCar
 
       <div className="kb-agent-onboarding-grid">
         <div className="kb-agent-onboarding-field">
-          <label htmlFor="pref-scope-select" className="kb-agent-onboarding-label">
-            Persistence Scope
-          </label>
+          <div className="kb-settings-label-row">
+            <label htmlFor="pref-scope-select" className="kb-agent-onboarding-label">
+              Persistence Scope
+            </label>
+            <FieldHelpHint
+              title="Persistence Scope"
+              summary="Controls whether onboarding instructions stay strictly inside the local repository (.agents/skills/ and AGENTS.md) or may touch global user directories."
+              validValues={[
+                { label: 'Local project folder only', description: 'Writes only to .agents/skills/ and AGENTS.md (Recommended)' },
+                { label: 'Global workstation directories', description: 'Permits editing ~/.claude, ~/.codex, ~/.gemini, ~/.agents' },
+              ]}
+              defaultValue="Local project folder only"
+              docHref="/docs/multi-provider-ai-engine-and-runners#agent-onboarding-prompt-axes"
+              forControlId="pref-scope-select"
+              testId="pref-scope-help"
+            />
+          </div>
           <select
             id="pref-scope-select"
             data-testid="pref-scope-select"
@@ -157,9 +172,20 @@ function AgentOnboardingPromptCardInner({ projectKey }: AgentOnboardingPromptCar
         </div>
 
         <div className="kb-agent-onboarding-field">
-          <label htmlFor="pref-exec-mode-select" className="kb-agent-onboarding-label">
-            Execution Topology
-          </label>
+          <div className="kb-settings-label-row">
+            <label htmlFor="pref-exec-mode-select" className="kb-agent-onboarding-label">
+              Execution Topology
+            </label>
+            <FieldHelpHint
+              title="Execution Topology"
+              summary="Selects how coding agents coordinate work: parallel Swarm worktrees, Coordinator + Sub-Agents Teamwork, or a single solo thread."
+              validValues={['swarm', 'teamwork', 'single_thread']}
+              defaultValue="Multi-Agent Swarm"
+              docHref="/docs/multi-provider-ai-engine-and-runners#agent-onboarding-prompt-axes"
+              forControlId="pref-exec-mode-select"
+              testId="pref-exec-mode-help"
+            />
+          </div>
           <select
             id="pref-exec-mode-select"
             data-testid="pref-exec-mode-select"
@@ -176,9 +202,20 @@ function AgentOnboardingPromptCardInner({ projectKey }: AgentOnboardingPromptCar
         </div>
 
         <div className="kb-agent-onboarding-field">
-          <label htmlFor="pref-model-strat-select" className="kb-agent-onboarding-label">
-            Model &amp; Quota Strategy
-          </label>
+          <div className="kb-settings-label-row">
+            <label htmlFor="pref-model-strat-select" className="kb-agent-onboarding-label">
+              Model &amp; Quota Strategy
+            </label>
+            <FieldHelpHint
+              title="Model & Quota Strategy"
+              summary="Balances token multiplier efficiency and reasoning depth across Gemini 4 Hydrogen, Hybrid (Carbon/Sonnet + Hydrogen), or Unconstrained MAX."
+              validValues={['quota_sipping_flash', 'hybrid', 'unconstrained_max']}
+              defaultValue="Gemini 4 Hydrogen / Haiku"
+              docHref="/docs/multi-provider-ai-engine-and-runners#agent-onboarding-prompt-axes"
+              forControlId="pref-model-strat-select"
+              testId="pref-model-strat-help"
+            />
+          </div>
           <select
             id="pref-model-strat-select"
             data-testid="pref-model-strat-select"
@@ -201,9 +238,20 @@ function AgentOnboardingPromptCardInner({ projectKey }: AgentOnboardingPromptCar
         </div>
 
         <div className="kb-agent-onboarding-field">
-          <label htmlFor="pref-qa-rigor-select" className="kb-agent-onboarding-label">
-            QA &amp; Verification Rigor
-          </label>
+          <div className="kb-settings-label-row">
+            <label htmlFor="pref-qa-rigor-select" className="kb-agent-onboarding-label">
+              QA &amp; Verification Rigor
+            </label>
+            <FieldHelpHint
+              title="QA & Verification Rigor"
+              summary="Sets whether closure requires clean-room forensic reality-checker gating at >=95% coverage or a >=80% baseline."
+              validValues={['strict_forensic', 'standard']}
+              defaultValue="Clean-Room Forensic reality-checker + >=95% Coverage"
+              docHref="/docs/multi-provider-ai-engine-and-runners#agent-onboarding-prompt-axes"
+              forControlId="pref-qa-rigor-select"
+              testId="pref-qa-rigor-help"
+            />
+          </div>
           <select
             id="pref-qa-rigor-select"
             data-testid="pref-qa-rigor-select"
@@ -233,9 +281,19 @@ function AgentOnboardingPromptCardInner({ projectKey }: AgentOnboardingPromptCar
         )}
 
         <div className="kb-agent-onboarding-field kb-agent-onboarding-field-full">
-          <label htmlFor="pref-custom-notes" className="kb-agent-onboarding-label">
-            Custom Instructions / Constraints (Optional, max 4096 chars)
-          </label>
+          <div className="kb-settings-label-row">
+            <label htmlFor="pref-custom-notes" className="kb-agent-onboarding-label">
+              Custom Instructions / Constraints (Optional, max 4096 chars)
+            </label>
+            <FieldHelpHint
+              title="Custom Instructions / Constraints"
+              summary="Optional project-specific guardrails (up to 4096 characters) appended verbatim to the generated onboarding prompt."
+              defaultValue="None (empty)"
+              docHref="/docs/multi-provider-ai-engine-and-runners#agent-onboarding-prompt-axes"
+              forControlId="pref-custom-notes"
+              testId="pref-custom-notes-help"
+            />
+          </div>
           <textarea
             id="pref-custom-notes"
             data-testid="pref-custom-notes-input"

@@ -2061,7 +2061,7 @@ export function ProjectSettingsPage(): JSX.Element {
           </p>
         </div>
         <StudioDocLink
-          href="/docs/enterprise-whitespace-and-kanban-board#project-settings-studio-10-tabs-and-governance"
+          href="/docs/enterprise-whitespace-and-kanban-board#project-settings-studio-3-groups-14-tabs-and-governance"
           title="Project Settings Documentation"
           testId="project-settings-doc-link"
         />
@@ -2148,9 +2148,37 @@ export function ProjectSettingsPage(): JSX.Element {
         {/* 1. General Tab */}
         {activeTab === 'general' && (
           <form className="kb-settings-form" data-testid="project-general-form" onSubmit={handleSaveGeneral}>
+            <div className="kb-settings-header">
+              <div>
+                <div className="kb-settings-title-row">
+                  <h3>General Settings</h3>
+                  <FieldHelpHint
+                    title="General Settings"
+                    summary="Configure project identity, custom icon, Markdown description, module defaults, Agent-Safe sequence numbering, auto-archival, and default workflow gate timeout."
+                    docHref="/docs/studio-configuration-reference#project-general-settings-and-icons"
+                    tabbable={true}
+                    testId="proj-general-overview-help"
+                  />
+                </div>
+                <p className="kb-settings-subtitle">
+                  Manage project display metadata, icon, module defaults, and advanced policies.
+                </p>
+              </div>
+            </div>
             <div className="kb-settings-card kb-general-identity-card">
               <div className="kb-general-identity-grid">
                 <div className="kb-settings-icon-section" data-testid="project-icon-section">
+                  <div className="kb-settings-label-row">
+                    <span className="kb-label">Project Icon</span>
+                    <FieldHelpHint
+                      title="Project Icon"
+                      summary="Choose a generated letter monogram, semantic emoji, or custom raster image displayed across project navigation and boards."
+                      defaultValue="Letters monogram"
+                      docHref="/docs/studio-configuration-reference#project-general-settings-and-icons"
+                      tabbable={true}
+                      testId="proj-icon-help"
+                    />
+                  </div>
                   <EntityIconPicker
                     entityKind="project"
                     name={name.trim().length > 0 ? name : (project?.name ?? projectKey)}
@@ -2177,6 +2205,7 @@ export function ProjectSettingsPage(): JSX.Element {
                         summary="Human-readable project name displayed across project boards and navigation."
                         defaultValue="My Project"
                         docHref="/docs/studio-configuration-reference#project-studio-configuration-table"
+                        forControlId="proj-name-input"
                         testId="proj-name-help"
                       />
                     </div>
@@ -2201,6 +2230,7 @@ export function ProjectSettingsPage(): JSX.Element {
                         summary="Markdown-formatted project summary and scope guidelines."
                         defaultValue="None (blank)"
                         docHref="/docs/studio-configuration-reference#project-studio-configuration-table"
+                        forControlId="proj-desc-input"
                         testId="proj-desc-help"
                       />
                     </div>
@@ -2235,6 +2265,7 @@ export function ProjectSettingsPage(): JSX.Element {
                     summary="Enables multi-milestone and component bundling across project issues."
                     defaultValue="Enabled (true)"
                     docHref="/docs/ticket-screen-and-work-item-features#modules"
+                    forControlId="enable-modules"
                     testId="proj-modules-help"
                   />
                 </div>
@@ -2243,7 +2274,17 @@ export function ProjectSettingsPage(): JSX.Element {
               {/* Default Modules Selector (when modulesEnabled is true) */}
               {modulesEnabled && (
                 <div className="kb-default-modules-box" data-testid="default-modules-section">
-                  <label>Default Modules</label>
+                  <div className="kb-settings-label-row">
+                    <label>Default Modules</label>
+                    <FieldHelpHint
+                      title="Default Modules"
+                      summary="Select modules automatically attached to newly created work items in this project."
+                      defaultValue="None selected"
+                      docHref="/docs/studio-configuration-reference#project-general-settings-and-icons"
+                      tabbable={true}
+                      testId="proj-default-modules-help"
+                    />
+                  </div>
                   <p className="kb-settings-subtitle">
                     Select modules assigned by default to newly created work items.
                   </p>
@@ -2300,7 +2341,8 @@ export function ProjectSettingsPage(): JSX.Element {
                     title="Agent-Safe Sequence Numbering"
                     summary="Automatically skips culturally or technically ambiguous issue numbers (13, 69, 88, 404, 420, 666, 1337, 1488) in this project."
                     defaultValue="Inherits Workspace Default (Enabled)"
-                    docHref="/docs/studio-configuration-reference#setting-by-setting-technical-paragraphs-workspace-settings"
+                    docHref="/docs/studio-configuration-reference#project-general-settings-and-icons"
+                    forControlId="project-skip-loaded-seq"
                     testId="proj-skip-seq-help"
                   />
                 </div>
@@ -2318,6 +2360,7 @@ export function ProjectSettingsPage(): JSX.Element {
                     validValues={['1 to 365 days (Leave blank to disable auto-archival)']}
                     example="30"
                     docHref="/docs/ticket-screen-and-work-item-features#auto-archive"
+                    forControlId="proj-auto-archive-input"
                     testId="proj-auto-archive-help"
                   />
                 </div>
@@ -2346,6 +2389,7 @@ export function ProjectSettingsPage(): JSX.Element {
                     validValues={['1000 to 600000 ms (up to 10 minutes)']}
                     example="60000"
                     docHref="/docs/scripted-workflows-and-transition-helpers#the-transition-helper-pipeline"
+                    forControlId="project-gate-timeout-input"
                     testId="proj-default-gate-timeout-help"
                   />
                 </div>
@@ -2441,13 +2485,42 @@ export function ProjectSettingsPage(): JSX.Element {
             data-testid="project-features-section"
             onSubmit={handleSaveProjectFeatures}
           >
+            <div className="kb-settings-header">
+              <div>
+                <div className="kb-settings-title-row">
+                  <h3>Project Features</h3>
+                  <FieldHelpHint
+                    title="Project Feature Toggles"
+                    summary="Configure non-destructive per-project feature overrides (Inherit, Enabled, or Disabled) across layouts and planning modules without deleting existing records."
+                    defaultValue="Inherit workspace defaults"
+                    docHref="/docs/studio-configuration-reference#project-feature-toggles"
+                    tabbable={true}
+                    testId="proj-features-overview-help"
+                  />
+                </div>
+                <p className="kb-settings-subtitle">
+                  Customize which layouts and planning tools appear in this project navigation.
+                </p>
+              </div>
+            </div>
+
             <Callout variant="info" compact testId="project-features-note">
               {NON_DESTRUCTIVE_TOGGLE_NOTE_TEXT}
             </Callout>
 
             <div className="kb-features-core-card" data-testid="project-feature-issues-card">
               <div className="kb-features-core-meta">
-                <span className="kb-features-core-title">Work Items (Issues)</span>
+                <div className="kb-settings-label-row">
+                  <span className="kb-features-core-title">Work Items (Issues)</span>
+                  <FieldHelpHint
+                    title="Work Items (Issues)"
+                    summary="Core issue tracking (list view, creation, detail drawer, search, and comments) is permanently active and cannot be toggled off."
+                    defaultValue="Always Enabled (Locked)"
+                    docHref="/docs/studio-configuration-reference#project-feature-toggles"
+                    tabbable={true}
+                    testId="proj-feature-issues-help"
+                  />
+                </div>
                 <p className="kb-features-core-desc">
                   Work items list view, issue creation, detail drawer, search, and comments remain permanently active.
                 </p>
@@ -2468,9 +2541,19 @@ export function ProjectSettingsPage(): JSX.Element {
                 aria-labelledby={`proj-feature-group-heading-${group.id}`}
               >
                 <div className="kb-features-group-header">
-                  <h3 id={`proj-feature-group-heading-${group.id}`} className="kb-features-group-title">
-                    {group.title}
-                  </h3>
+                  <div className="kb-settings-label-row">
+                    <h3 id={`proj-feature-group-heading-${group.id}`} className="kb-features-group-title">
+                      {group.title}
+                    </h3>
+                    <FieldHelpHint
+                      title={group.title}
+                      summary={group.subtitle}
+                      defaultValue="Inherit workspace default"
+                      docHref="/docs/studio-configuration-reference#project-feature-toggles"
+                      tabbable={true}
+                      testId={`proj-feature-group-${group.id}-help`}
+                    />
+                  </div>
                   <p className="kb-features-group-subtitle">{group.subtitle}</p>
                 </div>
                 <div className="kb-features-rows">
@@ -2553,6 +2636,13 @@ export function ProjectSettingsPage(): JSX.Element {
             <div className="kb-settings-header">
               <div className="kb-settings-title-row">
                 <h3>Workflow States</h3>
+                <FieldHelpHint
+                  title="Workflow States & WIP Limits"
+                  summary="Configure project board columns, lifecycle group mappings (backlog, unstarted, started, completed, cancelled), custom emojis, sort order, and Soft/Hard WIP concurrency gates."
+                  docHref="/docs/studio-configuration-reference#project-workflow-states-and-wip-limits"
+                  tabbable={true}
+                  testId="states-overview-help"
+                />
                 {states.filter((st) => st.wip_soft_limit != null || st.wip_hard_limit != null).length > 0 && (
                   <span className="kb-wip-pill" data-testid="wip-overrides-active-badge">
                     {states.filter((st) => st.wip_soft_limit != null || st.wip_hard_limit != null).length} custom WIP{' '}
@@ -2597,32 +2687,43 @@ export function ProjectSettingsPage(): JSX.Element {
                   onChange={(e) => { setStateName(e.target.value); }}
                   required
                 />
-                <label htmlFor="state-group-select" className="kb-visually-hidden">
-                  State group
-                </label>
-                <select
-                  id="state-group-select"
-                  aria-label="State group"
-                  data-testid="state-group-select"
-                  className="kb-select"
-                  value={stateGroup}
-                  onChange={(e) => {
-                    setStateGroup(
-                      e.target.value as
-                        | 'backlog'
-                        | 'unstarted'
-                        | 'started'
-                        | 'completed'
-                        | 'cancelled',
-                    );
-                  }}
-                >
-                  <option value="backlog">Backlog</option>
-                  <option value="unstarted">Unstarted</option>
-                  <option value="started">Started</option>
-                  <option value="completed">Completed</option>
-                  <option value="cancelled">Cancelled</option>
-                </select>
+                <div className="kb-inline-control-help">
+                  <label htmlFor="state-group-select" className="kb-visually-hidden">
+                    State group
+                  </label>
+                  <select
+                    id="state-group-select"
+                    aria-label="State group"
+                    data-testid="state-group-select"
+                    className="kb-select"
+                    value={stateGroup}
+                    onChange={(e) => {
+                      setStateGroup(
+                        e.target.value as
+                          | 'backlog'
+                          | 'unstarted'
+                          | 'started'
+                          | 'completed'
+                          | 'cancelled',
+                      );
+                    }}
+                  >
+                    <option value="backlog">Backlog</option>
+                    <option value="unstarted">Unstarted</option>
+                    <option value="started">Started</option>
+                    <option value="completed">Completed</option>
+                    <option value="cancelled">Cancelled</option>
+                  </select>
+                  <FieldHelpHint
+                    title="State Group"
+                    summary="Canonical lifecycle category (backlog, unstarted, started, completed, cancelled) used by cycle velocity, actionable board filters, and burn-downs."
+                    validValues={['backlog', 'unstarted', 'started', 'completed', 'cancelled']}
+                    defaultValue="Started"
+                    docHref="/docs/studio-configuration-reference#project-workflow-states-and-wip-limits"
+                    forControlId="state-group-select"
+                    testId="state-group-help"
+                  />
+                </div>
                 <SingleEmojiPicker
                   value={stateEmoji}
                   onChange={setStateEmoji}
@@ -2636,17 +2737,27 @@ export function ProjectSettingsPage(): JSX.Element {
                   value={stateColor}
                   onChange={setStateColor}
                 />
-                <label className="kb-checkbox-label" htmlFor="state-default-checkbox">
-                  <input
-                    type="checkbox"
-                    id="state-default-checkbox"
-                    aria-label="Default state"
-                    data-testid="state-default-checkbox"
-                    checked={stateIsDefault}
-                    onChange={(e) => { setStateIsDefault(e.target.checked); }}
+                <div className="kb-settings-label-row">
+                  <label className="kb-checkbox-label" htmlFor="state-default-checkbox">
+                    <input
+                      type="checkbox"
+                      id="state-default-checkbox"
+                      aria-label="Default state"
+                      data-testid="state-default-checkbox"
+                      checked={stateIsDefault}
+                      onChange={(e) => { setStateIsDefault(e.target.checked); }}
+                    />
+                    <span>Default</span>
+                  </label>
+                  <FieldHelpHint
+                    title="Default State"
+                    summary="Assigns newly created issues to this state automatically when no explicit state is chosen. Only one state per project can be default."
+                    defaultValue="Unchecked (false)"
+                    docHref="/docs/studio-configuration-reference#project-workflow-states-and-wip-limits"
+                    forControlId="state-default-checkbox"
+                    testId="state-default-help"
                   />
-                  <span>Default</span>
-                </label>
+                </div>
                 <button type="submit" data-testid="create-state-btn" className="kb-btn kb-btn-primary">
                   Add State
                 </button>
@@ -2672,6 +2783,7 @@ export function ProjectSettingsPage(): JSX.Element {
                         summary="Numeric sequence ordering determining column position on the Kanban board (lower numbers appear first)."
                         defaultValue="Auto (+10)"
                         docHref="/docs/studio-configuration-reference#step-by-step-guide-setting-project-wip-limits-and-workflow-states"
+                        forControlId="state-sort-order-input"
                         testId="state-sort-order-help"
                       />
                     </div>
@@ -2698,6 +2810,7 @@ export function ProjectSettingsPage(): JSX.Element {
                         defaultValue="0 (unconstrained / unlimited)"
                         validValues={['0 for unlimited, or positive integer (e.g. 5)']}
                         docHref="/docs/studio-configuration-reference#step-by-step-guide-setting-project-wip-limits-and-workflow-states"
+                        forControlId="state-wip-soft-input"
                         testId="state-wip-soft-help"
                       />
                     </div>
@@ -2729,6 +2842,7 @@ export function ProjectSettingsPage(): JSX.Element {
                         defaultValue="0 (unconstrained / unlimited)"
                         validValues={['0 for unlimited, or positive integer >= soft WIP limit']}
                         docHref="/docs/studio-configuration-reference#step-by-step-guide-setting-project-wip-limits-and-workflow-states"
+                        forControlId="state-wip-hard-input"
                         testId="state-wip-hard-help"
                       />
                     </div>
@@ -3053,7 +3167,16 @@ export function ProjectSettingsPage(): JSX.Element {
           <div className="kb-members-section" data-testid="priorities-section">
             <div className="kb-settings-header">
               <div>
-                <h3>Project Priorities</h3>
+                <div className="kb-settings-title-row">
+                  <h3>Project Priorities</h3>
+                  <FieldHelpHint
+                    title="Project Priorities"
+                    summary="Define project priority levels with normalized lowercase slugs, semantic emojis, WCAG AA colors, sort ranking, and a default fallback tier."
+                    docHref="/docs/studio-configuration-reference#project-priorities"
+                    tabbable={true}
+                    testId="priorities-overview-help"
+                  />
+                </div>
                 <p className="kb-settings-subtitle">
                   Custom priorities with semantic emojis, colors, and ranking.
                 </p>
@@ -3064,20 +3187,30 @@ export function ProjectSettingsPage(): JSX.Element {
             <form className="kb-add-member-form" onSubmit={handleCreatePriority}>
               <h3>Add Priority</h3>
               <div className="kb-form-row">
-                <label htmlFor="priority-slug-input" className="kb-visually-hidden">
-                  Priority slug
-                </label>
-                <input
-                  type="text"
-                  id="priority-slug-input"
-                  aria-label="Priority slug"
-                  data-testid="priority-slug-input"
-                  className="kb-input"
-                  placeholder="Slug (e.g. urgent)"
-                  value={prioritySlug}
-                  onChange={(e) => { setPrioritySlug(e.target.value); }}
-                  required
-                />
+                <div className="kb-inline-control-help">
+                  <label htmlFor="priority-slug-input" className="kb-visually-hidden">
+                    Priority slug
+                  </label>
+                  <input
+                    type="text"
+                    id="priority-slug-input"
+                    aria-label="Priority slug"
+                    data-testid="priority-slug-input"
+                    className="kb-input"
+                    placeholder="Slug (e.g. urgent)"
+                    value={prioritySlug}
+                    onChange={(e) => { setPrioritySlug(e.target.value); }}
+                    required
+                  />
+                  <FieldHelpHint
+                    title="Priority Slug"
+                    summary="Normalized lowercase identifier (a-z, 0-9, hyphens, underscores) used in search filters, formulas, and MCP queries."
+                    example="urgent"
+                    docHref="/docs/studio-configuration-reference#project-priorities"
+                    forControlId="priority-slug-input"
+                    testId="priority-slug-help"
+                  />
+                </div>
                 <label htmlFor="priority-label-input" className="kb-visually-hidden">
                   Priority label
                 </label>
@@ -3112,30 +3245,50 @@ export function ProjectSettingsPage(): JSX.Element {
                   value={priorityColor}
                   onChange={setPriorityColor}
                 />
-                <label htmlFor="priority-sort-order-input" className="kb-visually-hidden">
-                  Priority sort order
-                </label>
-                <input
-                  type="number"
-                  id="priority-sort-order-input"
-                  aria-label="Priority sort order"
-                  data-testid="priority-sort-order-input"
-                  className="kb-input"
-                  placeholder={`Auto (${String(computeNextSortOrder(priorities))})`}
-                  value={prioritySortOrder}
-                  onChange={(e) => { setPrioritySortOrder(e.target.value); }}
-                />
-                <label className="kb-checkbox-label" htmlFor="priority-default-checkbox">
+                <div className="kb-inline-control-help">
+                  <label htmlFor="priority-sort-order-input" className="kb-visually-hidden">
+                    Priority sort order
+                  </label>
                   <input
-                    type="checkbox"
-                    id="priority-default-checkbox"
-                    aria-label="Default priority"
-                    data-testid="priority-default-checkbox"
-                    checked={priorityIsDefault}
-                    onChange={(e) => { setPriorityIsDefault(e.target.checked); }}
+                    type="number"
+                    id="priority-sort-order-input"
+                    aria-label="Priority sort order"
+                    data-testid="priority-sort-order-input"
+                    className="kb-input"
+                    placeholder={`Auto (${String(computeNextSortOrder(priorities))})`}
+                    value={prioritySortOrder}
+                    onChange={(e) => { setPrioritySortOrder(e.target.value); }}
                   />
-                  <span>Default</span>
-                </label>
+                  <FieldHelpHint
+                    title="Priority Sort Order"
+                    summary="Numeric ranking determining priority ordering in dropdowns and issue sorting (lower numbers appear first)."
+                    defaultValue="Auto (+10)"
+                    docHref="/docs/studio-configuration-reference#project-priorities"
+                    forControlId="priority-sort-order-input"
+                    testId="priority-sort-order-help"
+                  />
+                </div>
+                <div className="kb-settings-label-row">
+                  <label className="kb-checkbox-label" htmlFor="priority-default-checkbox">
+                    <input
+                      type="checkbox"
+                      id="priority-default-checkbox"
+                      aria-label="Default priority"
+                      data-testid="priority-default-checkbox"
+                      checked={priorityIsDefault}
+                      onChange={(e) => { setPriorityIsDefault(e.target.checked); }}
+                    />
+                    <span>Default</span>
+                  </label>
+                  <FieldHelpHint
+                    title="Default Priority"
+                    summary="Automatically assigns this priority to newly created work items when no explicit priority is selected."
+                    defaultValue="Unchecked (false)"
+                    docHref="/docs/studio-configuration-reference#project-priorities"
+                    forControlId="priority-default-checkbox"
+                    testId="priority-default-help"
+                  />
+                </div>
                 <button
                   type="submit"
                   data-testid="create-priority-btn"
@@ -3344,10 +3497,21 @@ export function ProjectSettingsPage(): JSX.Element {
         {activeTab === 'labels' && (
           <div className="kb-members-section" data-testid="labels-section">
             <div className="kb-settings-header">
-              <h3>Project Labels</h3>
-              <p className="kb-settings-subtitle">
-                Organize work items with color-coded labels and mutual-exclusion groups.
-              </p>
+              <div>
+                <div className="kb-settings-title-row">
+                  <h3>Project Labels</h3>
+                  <FieldHelpHint
+                    title="Project Labels"
+                    summary="Create color-coded tags and optional mutual-exclusion groups (exclusive_group) to categorize work items cleanly."
+                    docHref="/docs/studio-configuration-reference#project-labels"
+                    tabbable={true}
+                    testId="labels-overview-help"
+                  />
+                </div>
+                <p className="kb-settings-subtitle">
+                  Organize work items with color-coded labels and mutual-exclusion groups.
+                </p>
+              </div>
             </div>
 
             {/* Add Label Form */}
@@ -3396,6 +3560,7 @@ export function ProjectSettingsPage(): JSX.Element {
                       summary="Mutual exclusion group tag ensuring only one label in the group can be attached to an issue."
                       defaultValue="None (unrestricted)"
                       docHref="/docs/ticket-screen-and-work-item-features#labels"
+                      forControlId="label-exclusive-group-input"
                       testId="proj-exclusive-group-help"
                     />
                   </div>
@@ -3559,6 +3724,24 @@ export function ProjectSettingsPage(): JSX.Element {
         {/* 5. Members & Access Tab */}
         {activeTab === 'members' && (
           <div className="kb-members-section" data-testid="members-section">
+            <div className="kb-settings-header">
+              <div>
+                <div className="kb-settings-title-row">
+                  <h3>Members &amp; Access</h3>
+                  <FieldHelpHint
+                    title="Members & Access"
+                    summary="Grant Users, Groups, and Agent principals project access with explicit roles, inspect inherited permissions, and assign custom RBAC role labels."
+                    docHref="/docs/studio-configuration-reference#project-members-and-access"
+                    tabbable={true}
+                    testId="members-overview-help"
+                  />
+                </div>
+                <p className="kb-settings-subtitle">
+                  Manage project collaborators across users, groups, and service agents.
+                </p>
+              </div>
+            </div>
+
             <div className="kb-members-actions-bar">
               <button
                 type="button"
@@ -3568,6 +3751,13 @@ export function ProjectSettingsPage(): JSX.Element {
               >
                 🔍 Inspect Effective Access
               </button>
+              <FieldHelpHint
+                title="Inspect Effective Access"
+                summary="Opens the transparent Access Manifest showing every User, Group, and Agent with direct or inherited access and their effective capability mask."
+                docHref="/docs/studio-configuration-reference#project-members-and-access"
+                tabbable={true}
+                testId="members-inspect-access-help"
+              />
             </div>
 
             {/* Searchable Principal Picker */}
@@ -3654,23 +3844,34 @@ export function ProjectSettingsPage(): JSX.Element {
                   )}
                 </div>
 
-                <label htmlFor="member-role-select" className="kb-visually-hidden">
-                  Member role
-                </label>
-                <select
-                  id="member-role-select"
-                  aria-label="Member role"
-                  data-testid="member-role-select"
-                  className="kb-select"
-                  value={newRole}
-                  onChange={(e) => {
-                    setNewRole(e.target.value as 'PROJECT_ADMIN' | 'MEMBER' | 'VIEWER');
-                  }}
-                >
-                  <option value="MEMBER">Member (Read &amp; Write)</option>
-                  <option value="PROJECT_ADMIN">Project Admin (Full Control)</option>
-                  <option value="VIEWER">Viewer (Read-Only)</option>
-                </select>
+                <div className="kb-inline-control-help">
+                  <label htmlFor="member-role-select" className="kb-visually-hidden">
+                    Member role
+                  </label>
+                  <select
+                    id="member-role-select"
+                    aria-label="Member role"
+                    data-testid="member-role-select"
+                    className="kb-select"
+                    value={newRole}
+                    onChange={(e) => {
+                      setNewRole(e.target.value as 'PROJECT_ADMIN' | 'MEMBER' | 'VIEWER');
+                    }}
+                  >
+                    <option value="MEMBER">Member (Read &amp; Write)</option>
+                    <option value="PROJECT_ADMIN">Project Admin (Full Control)</option>
+                    <option value="VIEWER">Viewer (Read-Only)</option>
+                  </select>
+                  <FieldHelpHint
+                    title="Member Role"
+                    summary="Determines baseline project permissions: Viewer (read-only), Member (create and edit work items), or Project Admin (full project governance)."
+                    validValues={['MEMBER', 'PROJECT_ADMIN', 'VIEWER']}
+                    defaultValue="Member (Read & Write)"
+                    docHref="/docs/studio-configuration-reference#project-members-and-access"
+                    forControlId="member-role-select"
+                    testId="member-role-help"
+                  />
+                </div>
 
                 <button
                   type="submit"
@@ -3750,9 +3951,23 @@ export function ProjectSettingsPage(): JSX.Element {
         {/* 6. Roles & Permissions, MCP Keys, Workflow Automation, and Custom Fields Tabs */}
         {activeTab === 'roles' && (
           <div className="kb-settings-section" data-testid="project-roles-section">
-            <p className="kb-settings-subtitle kb-roles-section-subtitle" data-testid="project-roles-subtitle">
-              Configure which capabilities each role tier grants in this project; assign specific users, groups, and agents on the Members &amp; Access tab.
-            </p>
+            <div className="kb-settings-header">
+              <div>
+                <div className="kb-settings-title-row">
+                  <h3>Roles &amp; Permissions</h3>
+                  <FieldHelpHint
+                    title="Project Roles & Permissions"
+                    summary="Customize role capability masks for this project using the Narrative RBAC Policy Builder. Assign users, groups, and agents on the Members & Access tab."
+                    docHref="/docs/role-and-permission-matrix#granular-rbac-policy-builder"
+                    tabbable={true}
+                    testId="project-roles-overview-help"
+                  />
+                </div>
+                <p className="kb-settings-subtitle kb-roles-section-subtitle" data-testid="project-roles-subtitle">
+                  Configure which capabilities each role tier grants in this project; assign specific users, groups, and agents on the Members &amp; Access tab.
+                </p>
+              </div>
+            </div>
             <RbacPolicyBuilder
               projectId={project?.id}
               isServerAdmin={isServerAdmin}
@@ -3813,7 +4028,16 @@ export function ProjectSettingsPage(): JSX.Element {
           <div className="kb-members-section" data-testid="trash-section">
             <div className="kb-settings-header">
               <div>
-                <h3>Project Trash &amp; Retention</h3>
+                <div className="kb-settings-title-row">
+                  <h3>Project Trash &amp; Retention</h3>
+                  <FieldHelpHint
+                    title="Project Trash & Retention"
+                    summary="Inspect soft-deleted issues, cycles, modules, stickies, and docs with remaining retention days and 1-click restoration before automated purge."
+                    docHref="/docs/studio-configuration-reference#project-trash-and-retention"
+                    tabbable={true}
+                    testId="trash-overview-help"
+                  />
+                </div>
                 <p className="kb-settings-subtitle">
                   Soft-deleted work items, cycles, modules, stickies, and docs. Restorable before
                   retention period expires.
@@ -3919,6 +4143,18 @@ export function ProjectSettingsPage(): JSX.Element {
 
         {activeTab === 'ai-agents' && (
           <div className="kb-project-ai-agents-section" data-testid="project-ai-agents-section">
+            <div className="kb-settings-header">
+              <div className="kb-settings-title-row">
+                <h3>AI &amp; Agents</h3>
+                <FieldHelpHint
+                  title="Project AI & Agents"
+                  summary="Configure project-scoped AI provider overrides, autonomous agent definitions, and the local-folder /llms.txt agent onboarding prompt."
+                  docHref="/docs/multi-provider-ai-engine-and-runners#agent-definitions-studio"
+                  tabbable={true}
+                  testId="project-ai-agents-overview-help"
+                />
+              </div>
+            </div>
             <AgentOnboardingPromptCard projectKey={projectKey} />
             <div className="kb-project-agents-container">
               <AiStudioPage projectId={project?.id} showSubnav={false} />
@@ -3946,6 +4182,17 @@ export function ProjectSettingsPage(): JSX.Element {
             {dangerStage === 'idle' && (
               <div className="kb-danger-buttons-row">
                 <div className="kb-danger-card kb-danger-card-trash" data-testid="danger-card-trash">
+                  <div className="kb-settings-label-row kb-danger-card-header">
+                    <span className="kb-label">Stage 1: Soft Delete to Trash</span>
+                    <FieldHelpHint
+                      title="Move Project to Trash"
+                      summary="Two-stage soft deletion that moves the project and all child items into Trash according to workspace retention days."
+                      caution="Requires typing the exact confirmation phrase."
+                      docHref="/docs/studio-configuration-reference#project-danger-zone-and-deletion"
+                      tabbable={true}
+                      testId="danger-trash-overview-help"
+                    />
+                  </div>
                   <button
                     type="button"
                     data-testid="request-delete-btn"
@@ -3958,6 +4205,17 @@ export function ProjectSettingsPage(): JSX.Element {
 
                 {isServerAdmin && (
                   <div className="kb-danger-purge-container kb-danger-card kb-danger-card-purge" data-testid="danger-card-purge">
+                    <div className="kb-settings-label-row kb-danger-card-header">
+                      <span className="kb-label">Stage 2: Permanent Purge</span>
+                      <FieldHelpHint
+                        title="Permanent Purge"
+                        summary="Irreversibly destroys a trashed project and all associated records. Requires SERVER_ADMIN privileges, fresh AAL2 step-up, and prior Stage 1 trash placement."
+                        caution="Cannot be undone once executed."
+                        docHref="/docs/studio-configuration-reference#project-danger-zone-and-deletion"
+                        tabbable={true}
+                        testId="danger-purge-overview-help"
+                      />
+                    </div>
                     <button
                       type="button"
                       data-testid="request-purge-btn"

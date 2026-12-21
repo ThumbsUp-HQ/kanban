@@ -723,9 +723,9 @@ describe('Accessible Names, Associated Form Labels, and Error Announcements (KAN
       expect(alert.textContent).toContain('Soft WIP limit cannot exceed Hard WIP limit');
 
       expect(softWipInput.getAttribute('aria-invalid')).toBe('true');
-      expect(softWipInput.getAttribute('aria-describedby')).toBe('wip-limit-error');
+      expect((softWipInput.getAttribute('aria-describedby') ?? '').split(/\s+/)).toContain('wip-limit-error');
       expect(hardWipInput.getAttribute('aria-invalid')).toBe('true');
-      expect(hardWipInput.getAttribute('aria-describedby')).toBe('wip-limit-error');
+      expect((hardWipInput.getAttribute('aria-describedby') ?? '').split(/\s+/)).toContain('wip-limit-error');
     });
 
     it('AuthCardEditorDrawer announces field validation errors with role="alert" and binds aria-describedby and aria-invalid on invalid fields', async () => {
@@ -960,9 +960,9 @@ describe('Accessible Names, Associated Form Labels, and Error Announcements (KAN
       await waitFor(() => {
         expect(screen.queryByRole('alert')).toBeNull();
         expect(softWipInput.getAttribute('aria-invalid')).toBe('false');
-        expect(softWipInput.getAttribute('aria-describedby')).toBeNull();
+        expect((softWipInput.getAttribute('aria-describedby') ?? '').split(/\s+/)).not.toContain('wip-limit-error');
         expect(hardWipInput.getAttribute('aria-invalid')).toBe('false');
-        expect(hardWipInput.getAttribute('aria-describedby')).toBeNull();
+        expect((hardWipInput.getAttribute('aria-describedby') ?? '').split(/\s+/)).not.toContain('wip-limit-error');
       });
     });
 
