@@ -1,5 +1,28 @@
 # Reality Checker Forensic Verification Packet - KAN-853
 
+## Exact `repo_read_file(path, start_line, end_line)` Fast-Verify Index
+
+Batch-read these exact modified line ranges (no sequential paging needed):
+
+| File | Exact `start_line..end_line` Ranges | Feature Verified |
+| :--- | :--- | :--- |
+| `README.md` | `52..100`, `137..143`, `160..166`, `188..194` | Hero table, 38-word prompt, custody receipt, `127.0.0.1:8080:8080` |
+| `deploy/dockerhub/README.md` | `37..63`, `87..93`, `127..140`, `156..162`, `181..187` | Docker Hub hero & loopback port sync (`0` curl, `https://` links) |
+| `deploy/standalone/compose.yaml` | `5..11` | Loopback `"127.0.0.1:8080:8080"` binding |
+| `kanban/web/src/components/onboarding/AgentQuickSetupCard.tsx` | `1..251` | Shared roving-tablist onboarding card & `role="status"` copy UX |
+| `kanban/web/src/components/onboarding/AgentQuickSetupCard.css` | `1..200` | 4-tier tokens, `11ch` min-width, `44px` coarse-pointer targets |
+| `kanban/web/src/features/auth/authBroadcast.ts` | `1..104` | Secret-free `kb_auth` / `kb_auth_sync` cross-tab notifier |
+| `kanban/web/src/features/auth/authApi.ts` | `23..34`, `56..64`, `102..108`, `201..235` | `mfa_enrollment_required` type + `#fragment` safe-next validation |
+| `kanban/web/src/features/auth/useSessionGuard.ts` | `24..30`, `83..94`, `152..166`, `242..255`, `310..318`, `393..412` | `buildLoginRedirectTarget(pathname, search, hash)` on `mfa_pending` |
+| `kanban/web/src/features/auth/SetupClaimPage.tsx` | `19..27`, `58..73`, `126..136`, `393..404`, `460..468`, `709..715` | Bare `/setup` rescue card, `?next=` preservation, zero inline `style` |
+| `kanban/web/src/features/auth/LoginPage.tsx` | `27..61`, `95..113`, `143..206`, `225..259`, `340..379`, `456..465`, `616..642` | `mfa_enrollment_required` -> `/setup?next=`, Tab 2 auto-forward, `/llms.txt` footer |
+| `kanban/web/src/features/auth/auth.css` | `626..704` | Quiet Tier-2 `/llms.txt` footer styles & `44px` touch target |
+| `kanban/web/src/features/settings/PersonalSettingsPage.tsx` | `106..112`, `164..173`, `202..228`, `496..512`, `973..1037`, `1366..1389` | Tab 1 `#change-password` spotlight, `replace-totp-btn`, MCP link |
+| `kanban/web/src/features/settings/PersonalSettingsPage.css` | `72..112` | `#change-password` `scroll-margin-top: 88px` & onboarding callout styles |
+| `kanban/web/src/features/settings/McpAccessStudio.tsx` | `246..261`, `296..320`, `437..447`, `617..643`, `863..872`, `934..983`, `1113..1121`, `1962..1982` | CWE-451 `PROJECT_KEY_REGEX`, `0`-keys badge, quick-mint, overprivileged warning |
+| `kanban/web/src/features/settings/McpAccessStudio.css` | `986..1034` | Custody callout, zero-keys badge, & danger callout styling |
+| `kanban/tests/docs/test_first_run_onboarding.py` | `43..50`, `87..139`, `159..179` | README / Docker Hub / Compose loopback & hero parity assertions |
+
 **Scope:** Main-Page `Setup: Just copy it to your agent` Hero, `127.0.0.1:8080:8080` Loopback Default, Wiki Sync, Shared `<AgentQuickSetupCard />`, Bare `/setup` Rescue, Cross-Tab AAL2 Sync, and 2-Tab Custody Takeover UX (`KAN-853`).
 
 ## Primary Source & Test Files
