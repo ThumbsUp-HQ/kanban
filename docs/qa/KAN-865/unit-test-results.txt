@@ -1,0 +1,48 @@
+=== KAN-865 Unit Tests & Coverage ===
+
+> @kanban/web@0.1.0 test:coverage /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-865-794b370f/kanban/web
+> vitest run --coverage src/api/realtime.test.ts src/api/__tests__/realtime.test.ts src/api/RealtimeStatus.test.tsx src/api/__tests__/RealtimeStatus.test.tsx src/realtime/index.test.tsx src/realtime/__tests__/context.test.tsx src/realtime/__tests__/SEC_WEBAUTH_005.test.tsx src/app/routes.test.tsx src/features/notifications/NotificationsBell.test.tsx
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/5eddfc0e-d485-4923-8a7e-169a04a67736/swarm-b-865-794b370f/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/api/__tests__/realtime.test.ts (8 tests) 60ms
+ ✓ src/api/__tests__/RealtimeStatus.test.tsx (3 tests) 127ms
+ ✓ src/api/realtime.test.ts (49 tests) 203ms
+ ✓ src/realtime/index.test.tsx (21 tests) 205ms
+ ✓ src/api/RealtimeStatus.test.tsx (10 tests) 287ms
+ ✓ src/features/notifications/NotificationsBell.test.tsx (14 tests) 728ms
+ ✓ src/realtime/__tests__/context.test.tsx (5 tests) 1069ms
+   ✓ KAN-865 RealtimeProvider filtered storage, recovery, and refcounted singleton (5)
+     ✓ reference-counts RealtimeProvider across ProjectRouteContainer and RootShellLayout swaps without closing singleton mid-navigation 533ms
+ ✓ src/realtime/__tests__/SEC_WEBAUTH_005.test.tsx (9 tests) 1588ms
+   ✓ SEC-WEBAUTH-005 (KAN-765): Router-Scoped RealtimeProvider, Fail-Closed Null Session & Dev Bridge Gating (9)
+     ✓ 1. Authorized happy-path non-regression: authenticated workspace & project shells mount RealtimeProvider, connect /ws, receive live updates, and switch workspaces 359ms
+     ✓ 2b. Exploit closure: /login, /setup, /oauth/device, /activate, /docs, /help, and /__dev never mount RealtimeProvider or open /ws 605ms
+     ✓ 4. Resource, concurrency & boundary limits: rapid auth -> /share/:token -> auth route switches leak zero sockets or timers 416ms
+ ✓ src/app/routes.test.tsx (42 tests) 6441ms
+   ✓ routes and AppShell integration (15)
+     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 669ms
+     ✓ renders various project routes, auth routes, and dev story routes 848ms
+     ✓ fetches project metadata and applies modules_enabled 389ms
+   ✓ IssuesWorkspaceRoute (27)
+     ✓ KAN-11: Drafts empty-state CTA link and Mcp redirects (4)
+       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 1117ms
+
+ Test Files  9 passed (9)
+      Tests  161 passed (161)
+   Start at  21:20:04
+   Duration  9.47s (tests 41%, environment 30%, import 17%, transform 10%, worker 2%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |      99 |    95.02 |     100 |   98.99 |                   
+ api               |   98.77 |    95.11 |     100 |   98.77 |                   
+  ...imeStatus.tsx |     100 |    95.34 |     100 |     100 | 27,90             
+  realtime.ts      |   98.68 |    95.09 |     100 |   98.68 | ...26,587,714,719 
+ realtime          |   99.57 |    94.81 |     100 |   99.55 |                   
+  context.tsx      |   99.57 |    94.81 |     100 |   99.55 | 239               
+-------------------|---------|----------|---------|---------|-------------------
