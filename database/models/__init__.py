@@ -104,6 +104,7 @@ from database.models.spine import (
     ObjectRecord,
     Workspace,
 )
+from database.models.system_settings import SystemSettings
 from database.models.wasm_module import ApprovedWasmModule
 from database.models.webhooks import (
     ScmArtifact,
@@ -210,6 +211,7 @@ __all__ = [
     "SetupClaimToken",
     "ShredConfirmationTokenRecord",
     "Sticky",
+    "SystemSettings",
     "TotpFactor",
     "User",
     "UserAchievement",

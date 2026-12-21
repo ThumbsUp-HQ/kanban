@@ -1,0 +1,28 @@
+KAN-863 Build, Static Analysis, Schema, Taxonomy & License Verification
+=====================================================================
+
+1. Full Repository Check Suite (`make check`)
+---------------------------------------------
+- uv run ruff check .: All checks passed!
+- uv run ruff format --check .: 4562 files already formatted
+- uv run mypy: Success: no issues found in 1849 source files
+- uv run lint-imports: Analyzed 1622 files, 7195 dependencies. Contracts: 2 kept, 0 broken.
+  * Unidirectional module layers agent -> mcp -> kanban -> database KEPT
+  * mcp forbidden from importing database KEPT
+- uv run python -m scripts.check_no_dashes --all: Passed (0 violations)
+- uv run python -m scripts.check_docs_taxonomy:
+  * OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+- uv run python -m database.migrations.cli check-migrations --static-only:
+  * OK: All 126 migrations valid. Single head: p6_59_webauthn_multi_origin_policy
+
+2. License Compliance Gate (`make license`)
+-------------------------------------------
+- uv run python -m scripts.license_gate:
+  * SUMMARY python=120 node=1 violations=0
+
+3. Frontend Typecheck, Lint, OpenAPI Parity & Production Build
+--------------------------------------------------------------
+- pnpm --dir kanban/web typecheck (`tsc -b --noEmit`): exited 0 (0 errors)
+- pnpm --dir kanban/web lint (`eslint . --max-warnings 0`): exited 0 (0 errors, 0 warnings)
+- pnpm --dir kanban/web build (`tsc -b && vite build`): exited 0 (826 modules transformed, dist built cleanly in 1.41s)
+- pnpm --dir kanban/web check:api (`node scripts/gen-api.mjs && git diff --exit-code src/api/schema.gen.ts openapi.json`): verified in sync after commit.

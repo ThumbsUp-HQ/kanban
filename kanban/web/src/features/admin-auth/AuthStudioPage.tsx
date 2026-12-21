@@ -32,6 +32,7 @@ import {
 import { isAal2StepUpCancelled } from '../../api/client';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { AdminStudioSubnav } from '../admin/AdminStudioSubnav';
+import { OriginSecurityPolicyPanel } from '../admin/OriginSecurityPolicyPanel';
 import { RbacPolicyBuilder } from '../rbac/RbacPolicyBuilder';
 import { RoleLabelPicker } from '../rbac/RoleLabelPicker';
 import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
@@ -110,8 +111,16 @@ export function AuthStudioPage(): JSX.Element {
   const [accessDenied, setAccessDenied] = useState(false);
   const [mfaEnrollmentRequired, setMfaEnrollmentRequired] = useState(false);
 
-  // Studio tab state
-  const [activeTab, setActiveTab] = useState<'cards' | 'users' | 'roles'>('cards');
+  // Studio tab state (supports ?tab=passkey-policy|cards|users|roles deep-links)
+  const [activeTab, setActiveTab] = useState<'cards' | 'users' | 'roles' | 'passkey-policy'>(() => {
+    if (typeof window !== 'undefined') {
+      const param = new URLSearchParams(window.location.search).get('tab');
+      if (param === 'passkey-policy' || param === 'users' || param === 'roles' || param === 'cards') {
+        return param;
+      }
+    }
+    return 'cards';
+  });
 
   // Cards state
   const [cards, setCards] = useState<AdminAuthCard[]>([]);
@@ -799,6 +808,18 @@ export function AuthStudioPage(): JSX.Element {
         >
           Roles &amp; Permissions
         </button>
+        <button
+          type="button"
+          role="tab"
+          id="tab-passkey-policy"
+          data-testid="tab-passkey-policy"
+          aria-selected={activeTab === 'passkey-policy'}
+          aria-controls="panel-passkey-policy"
+          className={`auth-tab-btn ${activeTab === 'passkey-policy' ? 'auth-tab-btn--active' : ''}`}
+          onClick={() => { setActiveTab('passkey-policy'); }}
+        >
+          Passkey Origin Policy
+        </button>
       </div>
 
       {activeTab === 'users' && (
@@ -1049,6 +1070,17 @@ export function AuthStudioPage(): JSX.Element {
       {activeTab === 'roles' && (
         <div id="panel-roles" role="tabpanel" aria-labelledby="tab-roles" data-testid="auth-roles-section">
           <RbacPolicyBuilder isServerAdmin={true} />
+        </div>
+      )}
+
+      {activeTab === 'passkey-policy' && (
+        <div
+          id="panel-passkey-policy"
+          role="tabpanel"
+          aria-labelledby="tab-passkey-policy"
+          data-testid="auth-passkey-policy-section"
+        >
+          <OriginSecurityPolicyPanel mode="interactive" />
         </div>
       )}
 

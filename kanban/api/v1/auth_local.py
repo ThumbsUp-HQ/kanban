@@ -15,6 +15,7 @@ from starlette.responses import JSONResponse
 
 from database.session import RLSContext
 from kanban.auth.local.service import LocalAdminLoginService
+from kanban.auth.origin_policy import resolve_rp_id_pair_for_request
 from kanban.auth.sessions.cookies import (
     attach_session_and_csrf_cookies,
     extract_session_cookie,
@@ -95,6 +96,8 @@ async def local_login(request: Request, body: LocalLoginRequest) -> JSONResponse
     methods: list[str] = ["webauthn", "totp", "recovery"]
     preferred_method: str = "webauthn"
     enrolled_methods: list[str] = []
+    has_any_global_factor = False
+    mfa_domain_unavailable = False
 
     async with session_factory.session(anon_ctx) as async_session:
         issued = await login_service.login(
@@ -107,16 +110,26 @@ async def local_login(request: Request, body: LocalLoginRequest) -> JSONResponse
         )
 
         if issued.principal_id is not None:
+            current_rp_id, primary_rp_id = await resolve_rp_id_pair_for_request(
+                request,
+                session=async_session,
+            )
             status_res = await async_session.execute(
-                text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
-                {"p_id": issued.principal_id},
+                text("SELECT * FROM kb_auth.mfa_status(:p_id, :rp_id, :primary_rp_id)"),
+                {
+                    "p_id": issued.principal_id,
+                    "rp_id": current_rp_id,
+                    "primary_rp_id": primary_rp_id,
+                },
             )
             status_row = status_res.mappings().first()
             if status_row:
-                has_webauthn = int(status_row.get("webauthn_credential_count", 0)) > 0
+                has_global_webauthn = int(status_row.get("webauthn_credential_count", 0)) > 0
+                has_domain_webauthn = int(status_row.get("domain_webauthn_credential_count", 0)) > 0
                 has_totp = bool(status_row.get("has_active_totp"))
                 unused_codes = int(status_row.get("unused_recovery_codes", 0))
-                if has_webauthn:
+                has_any_global_factor = has_global_webauthn or has_totp or unused_codes > 0
+                if has_domain_webauthn:
                     enrolled_methods.append("webauthn")
                 if has_totp:
                     enrolled_methods.append("totp")
@@ -124,9 +137,15 @@ async def local_login(request: Request, body: LocalLoginRequest) -> JSONResponse
                     enrolled_methods.append("recovery")
                 if enrolled_methods:
                     methods = enrolled_methods
-                preferred_method = "webauthn" if has_webauthn else "totp"
+                    preferred_method = enrolled_methods[0]
+                elif has_any_global_factor:
+                    methods = []
+                    preferred_method = "totp"
+                    mfa_domain_unavailable = bool(issued.mfa_pending)
+                else:
+                    preferred_method = "totp"
 
-    mfa_enrollment_required = bool(issued.mfa_pending and not enrolled_methods)
+    mfa_enrollment_required = bool(issued.mfa_pending and not has_any_global_factor)
 
     response = JSONResponse(
         content={
@@ -139,6 +158,7 @@ async def local_login(request: Request, body: LocalLoginRequest) -> JSONResponse
             "aal_level": issued.aal_level,
             "mfa_pending": issued.mfa_pending,
             "mfa_enrollment_required": mfa_enrollment_required,
+            "mfa_domain_unavailable": mfa_domain_unavailable,
             "csrf_token": issued.csrf_token,
         }
     )

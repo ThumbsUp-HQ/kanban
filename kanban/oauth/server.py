@@ -524,8 +524,6 @@ def resolve_public_base_url(
     trusted_proxies: str | None = None,
 ) -> str:
     """Resolve canonical public base URL from settings, trusted proxy headers, or request."""
-    from kanban.settings import parse_extra_public_origins_env  # noqa: PLC0415
-
     primary_origin: str | None = None
     for env_key in (
         "KB_PUBLIC_ORIGIN",
@@ -539,7 +537,9 @@ def resolve_public_base_url(
             break
 
     if primary_origin:
-        extra_origins = parse_extra_public_origins_env()
+        from kanban.auth.origin_policy import get_origin_policy_snapshot  # noqa: PLC0415
+
+        extra_origins = get_origin_policy_snapshot().active_extra_origins
         if extra_origins and request is not None:
             return _match_configured_oauth_origin(
                 primary_origin, extra_origins, request, trusted_proxies

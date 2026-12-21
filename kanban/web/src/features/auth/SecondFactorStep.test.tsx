@@ -970,5 +970,23 @@ describe('SecondFactorStep (KB-P3-35)', () => {
         expect(screen.getByTestId('use-totp-fallback-btn')).toBeDefined();
       },
     );
+
+    it('renders domain-bound MFA unavailable guidance when mfaDomainUnavailable is true', () => {
+      render(
+        <SecondFactorStep
+          challengeId="chall-domain-unavailable"
+          methods={[]}
+          mfaDomainUnavailable
+          onSuccess={vi.fn()}
+          onError={vi.fn()}
+          onSessionExpired={vi.fn()}
+        />,
+      );
+
+      expect(screen.getByTestId('mfa-domain-unavailable-alert')).toBeDefined();
+      expect(screen.getByTestId('mfa-domain-unavailable-alert').textContent).toContain(
+        'enrolled passkey is bound to a different domain',
+      );
+    });
   });
 });

@@ -231,6 +231,8 @@ class ActivityEventType(StrEnum):
     PROJECT_PUBLIC_SHARE_UPDATED = "PROJECT_PUBLIC_SHARE_UPDATED"
     PROJECT_PUBLIC_SHARE_ROTATED = "PROJECT_PUBLIC_SHARE_ROTATED"
     PROJECT_PUBLIC_SHARE_REVOKED = "PROJECT_PUBLIC_SHARE_REVOKED"
+    WEBAUTHN_ORIGIN_REJECTED = "WEBAUTHN_ORIGIN_REJECTED"
+    SYSTEM_SETTINGS_UPDATED = "SYSTEM_SETTINGS_UPDATED"
 
 
 EVENT_CATEGORY: Final[Mapping[ActivityEventType, ActivityCategory]] = MappingProxyType(
@@ -403,6 +405,8 @@ EVENT_CATEGORY: Final[Mapping[ActivityEventType, ActivityCategory]] = MappingPro
         ActivityEventType.PROJECT_PUBLIC_SHARE_UPDATED: ActivityCategory.SYSTEM,
         ActivityEventType.PROJECT_PUBLIC_SHARE_ROTATED: ActivityCategory.SYSTEM,
         ActivityEventType.PROJECT_PUBLIC_SHARE_REVOKED: ActivityCategory.SYSTEM,
+        ActivityEventType.WEBAUTHN_ORIGIN_REJECTED: ActivityCategory.SYSTEM,
+        ActivityEventType.SYSTEM_SETTINGS_UPDATED: ActivityCategory.SYSTEM,
     }
 )
 

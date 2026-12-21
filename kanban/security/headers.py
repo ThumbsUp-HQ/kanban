@@ -137,7 +137,10 @@ def _normalize_csp_authority(raw_origin: str) -> tuple[str, str]:
 
 
 def _collect_csp_origins(settings: Settings) -> list[str]:
-    """Collect ordered primary and extra public origins from a Settings-like object."""
+    """Collect ordered primary and active extra public origins from a Settings object."""
+    from kanban.auth.origin_policy import get_origin_policy_snapshot  # noqa: PLC0415
+    from kanban.settings import Settings as ConcreteSettings  # noqa: PLC0415
+
     origins: list[str] = []
     raw_origin = getattr(settings, "public_origin", None)
     primary = raw_origin.strip() if isinstance(raw_origin, str) and raw_origin.strip() else None
@@ -150,7 +153,11 @@ def _collect_csp_origins(settings: Settings) -> list[str]:
     if primary is not None:
         origins.append(primary)
 
-    raw_extras = getattr(settings, "extra_public_origins", ())
+    settings_obj: object = settings
+    if isinstance(settings_obj, ConcreteSettings):
+        raw_extras: object = get_origin_policy_snapshot(settings_obj).active_extra_origins
+    else:
+        raw_extras = getattr(settings_obj, "extra_public_origins", ())
     if isinstance(raw_extras, (tuple, list, set, frozenset)):
         for extra in raw_extras:
             if isinstance(extra, str) and extra.strip() and extra.strip() not in origins:
@@ -377,7 +384,18 @@ class SecurityHeadersMiddleware:
         """Initialize middleware with inner ASGI application and settings."""
         self.app = app
         self.settings = settings
-        self._default_csp_bytes = build_csp_policy(settings).encode("latin1")
+        self._cached_origins_key: tuple[str, ...] | None = None
+        self._default_csp_bytes = self._resolve_default_csp_bytes()
+
+    def _resolve_default_csp_bytes(self) -> bytes:
+        """Compute (and cache by authorized_origins) dynamic Content-Security-Policy."""
+        from kanban.auth.origin_policy import get_origin_policy_snapshot  # noqa: PLC0415
+
+        snapshot = get_origin_policy_snapshot(self.settings)
+        if snapshot.authorized_origins != self._cached_origins_key:
+            self._default_csp_bytes = build_csp_policy(self.settings).encode("latin1")
+            self._cached_origins_key = snapshot.authorized_origins
+        return self._default_csp_bytes
 
     async def _check_standalone_cleartext(
         self,
@@ -508,7 +526,7 @@ class SecurityHeadersMiddleware:
             ):
                 raw_headers.append((name, value))
 
-        csp_val = custom_csp if custom_csp is not None else self._default_csp_bytes
+        csp_val = custom_csp if custom_csp is not None else self._resolve_default_csp_bytes()
         raw_headers.append((b"content-security-policy", csp_val))
         raw_headers.append((b"x-content-type-options", b"nosniff"))
         raw_headers.append((b"referrer-policy", b"no-referrer"))

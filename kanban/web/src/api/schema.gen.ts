@@ -1647,8 +1647,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get system settings (Server Admin + AAL2)
-         * @description Retrieve system-level governance and feature flags.
+         * Get system settings and WebAuthn origin policy (Server Admin + AAL2)
+         * @description Retrieve system-level governance flags and WebAuthn multi-origin security policy.
          */
         get: operations["get_system_settings_api_v1_admin_system_settings_get"];
         put?: never;
@@ -1657,8 +1657,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Update system settings (Server Admin + AAL2)
-         * @description Update system-level governance flags.
+         * Update system settings and WebAuthn origin policy (Server Admin + AAL2)
+         * @description Update system-level governance flags and WebAuthn multi-origin allowlist.
          */
         patch: operations["update_system_settings_api_v1_admin_system_settings_patch"];
         trace?: never;
@@ -7434,6 +7434,7 @@ export interface components {
             config?: components["schemas"]["ConfigSettingItem"][];
             database: components["schemas"]["DatabaseDiagnosticsInfo"];
             job_worker_pool: components["schemas"]["SubsystemHealthItem"];
+            origin_policy: components["schemas"]["OriginPolicyDiagnosticsInfo"];
             postgresql_rls: components["schemas"]["SubsystemHealthItem"];
             rate_limiter: components["schemas"]["SubsystemHealthItem"];
             realtime: components["schemas"]["RealtimeDiagnosticsInfo"];
@@ -10098,6 +10099,23 @@ export interface components {
             to_state_name?: string | null;
             /** Wasm Module Sha256 */
             wasm_module_sha256?: string | null;
+        };
+        /**
+         * DerivedOriginEntry
+         * @description Derived WebAuthn rpId and activation state for a configured origin.
+         */
+        DerivedOriginEntry: {
+            /** Active */
+            active: boolean;
+            /** Origin */
+            origin: string;
+            /** Rp Id */
+            rp_id: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "primary" | "env" | "admin";
         };
         /**
          * DestructiveExecuteIn
@@ -13504,6 +13522,56 @@ export interface components {
              * @description Subject principal UUID or handle
              */
             principal_id: string;
+        };
+        /**
+         * OriginPolicyDiagnosticsInfo
+         * @description Read-only WebAuthn multi-origin allow/deny policy and host telemetry.
+         */
+        OriginPolicyDiagnosticsInfo: {
+            /** Active Extra Origins */
+            active_extra_origins?: string[];
+            /** Db Extra Origins */
+            db_extra_origins?: string[];
+            /** Derived Origins */
+            derived_origins?: components["schemas"]["DerivedOriginEntry"][];
+            /** Derived Rp Id */
+            derived_rp_id: string;
+            /** Detected Origin */
+            detected_origin: string;
+            /** Env Extra Origins */
+            env_extra_origins?: string[];
+            /**
+             * Persisted
+             * @default false
+             */
+            persisted: boolean;
+            /**
+             * Policy
+             * @enum {string}
+             */
+            policy: "allow" | "deny";
+            /** Primary Origin */
+            primary_origin: string;
+            /** Primary Rp Id */
+            primary_rp_id: string;
+            /** Rejection Reason */
+            rejection_reason?: string | null;
+            /** Whitelist Match */
+            whitelist_match: boolean;
+        };
+        /**
+         * OriginRequestTelemetry
+         * @description Live diagnostic telemetry comparing current HTTP request to active origin policy.
+         */
+        OriginRequestTelemetry: {
+            /** Derived Rp Id */
+            derived_rp_id: string;
+            /** Detected Origin */
+            detected_origin: string;
+            /** Rejection Reason */
+            rejection_reason?: string | null;
+            /** Whitelist Match */
+            whitelist_match: boolean;
         };
         /**
          * OutboundLinkOut
@@ -17873,9 +17941,11 @@ export interface components {
         };
         /**
          * SystemSettingsResponse
-         * @description System-level operational and governance settings.
+         * @description System-level operational, governance, and WebAuthn origin policy settings.
          */
         SystemSettingsResponse: {
+            /** Active Extra Origins */
+            active_extra_origins?: string[];
             /**
              * Air Gap Mode
              * @default false
@@ -17886,6 +17956,8 @@ export interface components {
              * @default production
              */
             deployment_mode: string;
+            /** Derived Origins */
+            derived_origins?: components["schemas"]["DerivedOriginEntry"][];
             /**
              * Enable Issue Export
              * @default true
@@ -17896,16 +17968,50 @@ export interface components {
              * @default true
              */
             enable_issue_import: boolean;
+            /** Env Extra Origins */
+            env_extra_origins?: string[];
+            /** Extra Public Origins */
+            extra_public_origins?: string[];
+            /**
+             * Persisted
+             * @default false
+             */
+            persisted: boolean;
+            /**
+             * Primary Origin
+             * @default
+             */
+            primary_origin: string;
+            /**
+             * Primary Rp Id
+             * @default
+             */
+            primary_rp_id: string;
+            request_telemetry: components["schemas"]["OriginRequestTelemetry"];
+            /** Updated At */
+            updated_at?: string | null;
+            /** Updated By Principal Id */
+            updated_by_principal_id?: string | null;
+            /**
+             * Webauthn Multi Origin Policy
+             * @default deny
+             * @enum {string}
+             */
+            webauthn_multi_origin_policy: "allow" | "deny";
         };
         /**
          * SystemSettingsUpdate
-         * @description Payload for updating system-level governance settings.
+         * @description Payload for updating system-level governance and multi-origin settings.
          */
         SystemSettingsUpdate: {
             /** Enable Issue Export */
             enable_issue_export?: boolean | null;
             /** Enable Issue Import */
             enable_issue_import?: boolean | null;
+            /** Extra Public Origins */
+            extra_public_origins?: string[] | null;
+            /** Webauthn Multi Origin Policy */
+            webauthn_multi_origin_policy?: ("allow" | "deny") | null;
         };
         /**
          * SystemStatusResponse

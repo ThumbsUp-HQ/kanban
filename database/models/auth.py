@@ -328,6 +328,7 @@ class WebauthnCredential(Base):
         DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()")
     )
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rp_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     def __repr__(self) -> str:
         """Sanitized representation omitting public key and raw credential bytes."""
@@ -355,6 +356,12 @@ class WebauthnChallenge(Base):
     challenge: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rp_id: Mapped[str] = mapped_column(
+        String(255), nullable=False, default="", server_default=text("''")
+    )
+    expected_origin: Mapped[str] = mapped_column(
+        String(512), nullable=False, default="", server_default=text("''")
+    )
 
     def __repr__(self) -> str:
         """Sanitized representation omitting raw challenge bytes."""

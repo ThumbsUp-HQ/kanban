@@ -240,12 +240,18 @@ def _is_standalone_origin_allowed(
 
 
 def _collect_allowed_target_parts(settings: Settings) -> list[tuple[str, str, int | None]]:
-    """Parse primary and extra configured public origins into (scheme, host, port) tuples."""
+    """Parse primary and active extra public origins into (scheme, host, port) tuples."""
+    from kanban.auth.origin_policy import get_origin_policy_snapshot  # noqa: PLC0415
+
     candidates: list[str] = []
     primary = settings.public_origin or settings.public_base_url
     if primary:
         candidates.append(primary)
-    extra_origins = getattr(settings, "extra_public_origins", ())
+    settings_obj: object = settings
+    if isinstance(settings_obj, Settings):
+        extra_origins: object = get_origin_policy_snapshot(settings_obj).active_extra_origins
+    else:
+        extra_origins = getattr(settings_obj, "extra_public_origins", ())
     if isinstance(extra_origins, (tuple, list, set, frozenset)):
         candidates.extend(
             extra.strip() for extra in extra_origins if isinstance(extra, str) and extra.strip()

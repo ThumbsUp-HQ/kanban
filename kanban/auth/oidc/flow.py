@@ -458,8 +458,8 @@ class OidcFlow:
         return self._public_origin
 
     def _resolve_extra_public_origins(self, request: Request | None) -> tuple[str, ...]:
-        """Resolve configured extra public origins from env or app settings."""
-        from kanban.settings import parse_extra_public_origins_env  # noqa: PLC0415
+        """Resolve active extra public origins from live origin policy and env/app settings."""
+        from kanban.auth.origin_policy import get_origin_policy_snapshot  # noqa: PLC0415
 
         app: object = None
         if request is not None:
@@ -467,7 +467,7 @@ class OidcFlow:
             app = scope.get("app") if isinstance(scope, dict) else getattr(request, "app", None)
         state = getattr(app, "state", None) if app is not None else None
         settings = getattr(state, "settings", None) if state is not None else None
-        return parse_extra_public_origins_env(settings)
+        return get_origin_policy_snapshot(settings).active_extra_origins
 
     def _extract_direct_request_origin(self, request: Request) -> str | None:
         """Extract direct scheme + single validated Host header without proxy headers."""

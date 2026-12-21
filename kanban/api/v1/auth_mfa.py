@@ -23,6 +23,10 @@ from kanban.api.problems import ProblemException
 from kanban.auth.mfa.policy import ADMIN_AAL2_MAX_AGE_SECONDS, require_aal2
 from kanban.auth.mfa.recovery import RecoveryCodeService
 from kanban.auth.mfa.totp import TotpService
+from kanban.auth.origin_policy import (
+    resolve_display_rp_id_for_request,
+    resolve_rp_id_pair_for_request,
+)
 from kanban.auth.sessions.cookies import (
     attach_session_and_csrf_cookies,
 )
@@ -245,23 +249,37 @@ def _get_rate_limiter(request: Request) -> RateLimiter:
 async def _enrolled_methods_from_session(
     session: AsyncSession,
     principal_id: uuid.UUID,
+    *,
+    rp_id: str | None = None,
+    primary_rp_id: str | None = None,
 ) -> tuple[list[str], str]:
     """Query enrolled MFA methods and preferred method using an existing session."""
     status_res = await session.execute(
-        text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
-        {"p_id": principal_id},
+        text("SELECT * FROM kb_auth.mfa_status(:p_id, :rp_id, :primary_rp_id)"),
+        {
+            "p_id": principal_id,
+            "rp_id": rp_id,
+            "primary_rp_id": primary_rp_id,
+        },
     )
     status_row = status_res.mappings().first()
     if not status_row:
         return [], "totp"
     methods: list[str] = []
-    if int(status_row.get("webauthn_credential_count", 0)) > 0:
+    if int(status_row.get("domain_webauthn_credential_count", 0)) > 0:
         methods.append("webauthn")
     if bool(status_row.get("has_active_totp", False)):
         methods.append("totp")
     if int(status_row.get("unused_recovery_codes", 0)) > 0:
         methods.append("recovery")
-    preferred = "webauthn" if "webauthn" in methods else "totp"
+    if "webauthn" in methods:
+        preferred = "webauthn"
+    elif "totp" in methods:
+        preferred = "totp"
+    elif "recovery" in methods:
+        preferred = "recovery"
+    else:
+        preferred = "totp"
     return methods, preferred
 
 
@@ -269,6 +287,9 @@ async def _assert_fresh_aal2_for_totp_overwrite(
     session: AsyncSession,
     service: TotpService,
     principal: PrincipalContext,
+    *,
+    rp_id: str | None = None,
+    primary_rp_id: str | None = None,
 ) -> None:
     """Deny active TOTP overwrite unless caller holds a fresh, non-pending AAL2 session."""
     has_active = await service.has_active_factor(session, principal.principal_id)
@@ -288,7 +309,12 @@ async def _assert_fresh_aal2_for_totp_overwrite(
 
     verified_at = getattr(principal, "aal2_verified_at", None)
     if verified_at is None:
-        methods, preferred = await _enrolled_methods_from_session(session, principal.principal_id)
+        methods, preferred = await _enrolled_methods_from_session(
+            session,
+            principal.principal_id,
+            rp_id=rp_id,
+            primary_rp_id=primary_rp_id,
+        )
         raise ProblemException(
             code="AAL2_STALE",
             status=status.HTTP_403_FORBIDDEN,
@@ -307,7 +333,12 @@ async def _assert_fresh_aal2_for_totp_overwrite(
         verified_at = verified_at.replace(tzinfo=UTC)
     age = (datetime.now(UTC) - verified_at).total_seconds()
     if age > ADMIN_AAL2_MAX_AGE_SECONDS:
-        methods, preferred = await _enrolled_methods_from_session(session, principal.principal_id)
+        methods, preferred = await _enrolled_methods_from_session(
+            session,
+            principal.principal_id,
+            rp_id=rp_id,
+            primary_rp_id=primary_rp_id,
+        )
         raise ProblemException(
             code="AAL2_STALE",
             status=status.HTTP_403_FORBIDDEN,
@@ -345,8 +376,18 @@ async def enroll_totp(
     )
 
     async with session_factory.session(rls_ctx) as session:
+        current_rp_id, primary_rp_id = await resolve_rp_id_pair_for_request(
+            request,
+            session=session,
+        )
         # KAN-333 & KAN-823: Deny factor overwrite from pending, AAL1, or stale AAL2 sessions
-        await _assert_fresh_aal2_for_totp_overwrite(session, service, principal)
+        await _assert_fresh_aal2_for_totp_overwrite(
+            session,
+            service,
+            principal,
+            rp_id=current_rp_id,
+            primary_rp_id=primary_rp_id,
+        )
 
         username: str | None = None
         try:
@@ -457,7 +498,17 @@ async def confirm_totp(
     recovery_codes: list[str] | None = None
 
     async with session_factory.session(rls_ctx) as session:
-        await _assert_fresh_aal2_for_totp_overwrite(session, service, principal)
+        current_rp_id, primary_rp_id = await resolve_rp_id_pair_for_request(
+            request,
+            session=session,
+        )
+        await _assert_fresh_aal2_for_totp_overwrite(
+            session,
+            service,
+            principal,
+            rp_id=current_rp_id,
+            primary_rp_id=primary_rp_id,
+        )
         if body.enrollment_id is not None:
             await _validate_enrollment_id_binding(session, principal, body.enrollment_id)
         had_active_totp = await service.has_active_factor(session, principal.principal_id)
@@ -525,19 +576,42 @@ async def get_mfa_status(
     )
 
     async with session_factory.session(rls_ctx) as session:
+        current_rp_id, primary_rp_id = await resolve_rp_id_pair_for_request(
+            request,
+            session=session,
+        )
         res = await session.execute(
-            text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
-            {"p_id": principal.principal_id},
+            text("SELECT * FROM kb_auth.mfa_status(:p_id, :rp_id, :primary_rp_id)"),
+            {
+                "p_id": principal.principal_id,
+                "rp_id": current_rp_id,
+                "primary_rp_id": primary_rp_id,
+            },
         )
         row = res.mappings().first()
 
+    display_rp_id = resolve_display_rp_id_for_request(request)
+    totp_enabled = bool(row["has_active_totp"]) if row else False
     passkeys_count = int(row["webauthn_credential_count"]) if row else 0
+    domain_passkeys_count = int(row["domain_webauthn_credential_count"]) if row else 0
+    recovery_remaining = int(row["unused_recovery_codes"]) if row else 0
+    if domain_passkeys_count > 0:
+        preferred = "webauthn"
+    elif totp_enabled:
+        preferred = "totp"
+    elif recovery_remaining > 0:
+        preferred = "recovery"
+    else:
+        preferred = "totp"
+
     return JSONResponse(
         content={
-            "totp_enabled": bool(row["has_active_totp"]) if row else False,
+            "totp_enabled": totp_enabled,
             "passkeys_count": passkeys_count,
-            "recovery_codes_remaining": int(row["unused_recovery_codes"]) if row else 0,
-            "preferred_method": "webauthn" if passkeys_count > 0 else "totp",
+            "domain_passkeys_count": domain_passkeys_count,
+            "current_rp_id": display_rp_id,
+            "recovery_codes_remaining": recovery_remaining,
+            "preferred_method": preferred,
         }
     )
 

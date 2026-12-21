@@ -170,14 +170,14 @@ def _resolve_public_origin() -> str | None:
 
 
 def _resolve_extra_public_origins() -> tuple[str, ...]:
-    """Retrieve normalized extra public origins from environment or application settings."""
-    from kanban.settings import parse_extra_public_origins_env  # noqa: PLC0415
+    """Retrieve active extra public origins from live origin policy and settings."""
+    from kanban.auth.origin_policy import get_origin_policy_snapshot  # noqa: PLC0415
 
     try:
-        settings: object | None = get_settings()
+        settings = get_settings()
     except RuntimeError:
         settings = None
-    return parse_extra_public_origins_env(settings)
+    return get_origin_policy_snapshot(settings).active_extra_origins
 
 
 def _normalize_origin_for_match(raw: str) -> str:

@@ -52,6 +52,9 @@ export interface WebauthnCredentialItem {
   id: string;
   credential_id?: string | null;
   nickname?: string | null;
+  rp_id?: string | null;
+  current_rp_id?: string | null;
+  matches_current_domain?: boolean;
   created_at: string;
   last_used_at: string | null;
   aaguid: string | null;
@@ -63,8 +66,10 @@ export interface WebauthnCredentialItem {
 export interface MfaStatusResponse {
   totp_enabled: boolean;
   passkeys_count: number;
+  domain_passkeys_count?: number;
+  current_rp_id?: string | null;
   recovery_codes_remaining: number;
-  preferred_method?: 'webauthn' | 'totp';
+  preferred_method?: 'webauthn' | 'totp' | 'recovery';
 }
 
 export interface TotpEnrollResponse {

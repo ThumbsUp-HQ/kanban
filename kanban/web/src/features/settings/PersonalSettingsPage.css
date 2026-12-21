@@ -575,7 +575,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 @media (max-width: 900px) {
@@ -597,10 +597,70 @@
   }
 
   .kb-passkey-actions .kb-personal-settings-btn {
-    padding: 0 8px;
+    padding: 0 10px;
     font-size: var(--text-xs);
-    height: 30px;
+    min-height: var(--tap-min, 44px);
+    height: auto;
   }
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .kb-passkey-actions .kb-personal-settings-btn,
+  .kb-passkey-actions .kb-btn-sm,
+  .kb-passkey-actions .kb-btn-danger {
+    min-height: var(--tap-min, 44px);
+    height: auto;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+}
+
+.kb-passkey-domain-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.kb-passkey-domain-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  color: var(--fg-secondary);
+}
+
+.kb-passkey-domain-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.kb-passkey-domain-badge--this {
+  background: color-mix(in srgb, var(--ok-fg, #047857) 15%, var(--bg-surface));
+  color: var(--ok-fg, #047857);
+  border: 1px solid color-mix(in srgb, var(--ok-fg, #047857) 35%, transparent);
+}
+
+.kb-passkey-domain-badge--other {
+  background: color-mix(in srgb, var(--warn-fg, #78350f) 15%, var(--bg-surface));
+  color: var(--warn-fg, #78350f);
+  border: 1px solid color-mix(in srgb, var(--warn-fg, #78350f) 35%, transparent);
+}
+
+.kb-passkey-cross-domain-hint {
+  margin-top: 4px;
+  font-size: var(--text-xs);
+  color: var(--fg-secondary);
 }
 
 .kb-personal-settings-modal-backdrop--stepup {
