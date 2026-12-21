@@ -1,6 +1,8 @@
 // Copyright 2026 Kanban Platform Contributors
 // Apache-2.0 License. See LICENSE for details.
 
+import fs from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
@@ -1280,5 +1282,114 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
 
     fireEvent.click(screen.getByTestId('public-view-tab-project_stickies'));
     expect(await screen.findByText('Sticky text')).toBeDefined();
+  });
+
+  it('KAN-883: enforces viewport/scrollbar locks in PublicShareShellRoute.css and covers unscheduled calendar click, docs attachment URL, and secondary 500', async () => {
+    const cssText = fs.readFileSync(
+      path.resolve(__dirname, '../PublicShareShellRoute.css'),
+      'utf-8',
+    );
+    expect(cssText).toContain('height: 100dvh');
+    expect(cssText).toContain('max-height: 100dvh');
+    expect(cssText).toContain('flex: 1 1 0%');
+    expect(cssText).toContain('scrollbar-gutter: stable');
+    expect(cssText).toContain('max-width: 1600px');
+    expect(cssText).toContain('min-width: 640px');
+    expect(cssText).toContain('minmax(min(320px, 100%), 1fr)');
+    expect(cssText).toContain('minmax(min(280px, 100%), 1fr)');
+    expect(cssText).not.toContain('minmax(320px, 1fr)');
+    expect(cssText).not.toContain('minmax(280px, 1fr)');
+    expect(cssText).toContain('.kb-public-shell .kb-visually-hidden');
+    expect(cssText).toContain('.kb-public-filter-input');
+    expect(cssText).toContain('.kb-public-shell .kb-select');
+    expect(cssText).toContain('min-height: var(--tap-min, 44px)');
+
+    const manifest = makeManifest({
+      default_view: 'calendar',
+      shared_views: ['calendar', 'timeline', 'project_docs', 'cycles'],
+      metadata_policy: {
+        show_descriptions: true,
+        show_fields: true,
+        show_assignees: true,
+        show_comments: false,
+        show_reactions: false,
+        show_history: false,
+        show_attachments: true,
+      },
+    });
+    const unscheduled: PublicShareIssueSummary = {
+      ...SAMPLE_ISSUE,
+      key: 'KAN-88',
+      sequence_id: 88,
+      summary: 'Unscheduled calendar item',
+      start_date: null,
+      due_date: null,
+    };
+
+    let emptyIssues = false;
+    vi.spyOn(window, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === '/api/v1/public/shares/shr_kan883') {
+        return Promise.resolve(new Response(JSON.stringify(manifest), { status: 200 }));
+      }
+      if (url.endsWith('/issues/KAN-88')) {
+        return Promise.resolve(new Response(JSON.stringify(unscheduled), { status: 200 }));
+      }
+      if (url.includes('/issues')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ items: emptyIssues ? [] : [unscheduled], total: emptyIssues ? 0 : 1 }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/docs')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: 'd-att',
+                  title: 'Doc With Image',
+                  body_markdown: '![img](attachment://att_00000000-0000-0000-0000-000000000077)',
+                  pages: [],
+                  updated_at: '2026-12-06T00:00:00Z',
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/cycles')) {
+        return Promise.resolve(new Response('{}', { status: 500 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const { container } = renderShareRouter('/share/shr_kan883/calendar');
+    const mainEl = await screen.findByTestId('public-share-main');
+    expect(mainEl.getAttribute('tabindex')).toBe('0');
+    expect(container.querySelectorAll('[style]').length).toBe(0);
+
+    // Click unscheduled chip in calendar
+    const chip = await screen.findByText('KAN-88: Unscheduled calendar item');
+    fireEvent.click(chip);
+    expect(await screen.findByTestId('public-issue-drawer')).toBeDefined();
+    fireEvent.click(screen.getByTestId('public-issue-drawer-close'));
+
+    // Docs attachment resolver
+    fireEvent.click(screen.getByTestId('public-view-tab-project_docs'));
+    expect(await screen.findByTestId('public-docs-view')).toBeDefined();
+    const img = container.querySelector('img');
+    expect(img?.getAttribute('src')).toContain('/api/v1/public/shares/shr_kan883/attachments/');
+
+    // Secondary 500 error recovery & empty timeline
+    emptyIssues = true;
+    fireEvent.click(screen.getByTestId('public-view-tab-cycles'));
+    expect(await screen.findByTestId('public-cycles-view')).toBeDefined();
+
+    fireEvent.click(screen.getByTestId('public-view-tab-timeline'));
+    expect(await screen.findByText('No work items to display on timeline.')).toBeDefined();
   });
 });

@@ -1128,7 +1128,7 @@ export function PublicShareShellRoute(): JSX.Element {
         </div>
       </header>
 
-      <main className="kb-public-main" id="main" data-testid="public-share-main">
+      <main className="kb-public-main" id="main" data-testid="public-share-main" tabIndex={0}>
         {issuesLoading || sectionLoading ? (
           <div className="kb-public-loading-state" data-testid="public-share-view-loading">
             Loading {getPublicViewShortLabel(activeView)}...

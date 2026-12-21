@@ -16,6 +16,7 @@ import { PdfAttachmentCard } from '../../components/attachments/PdfAttachmentCar
 import { Callout } from '../../components/ui/Callout';
 import { parseGfmAlertMarker } from '../../components/ui/gfmAlerts';
 import { useCachedAirGapMode } from '../../app/useSystemStatus';
+import './SafeMarkdownPreview.css';
 
 export type CommentBodyRenderer = (markdown: string) => ReactNode;
 
@@ -868,11 +869,14 @@ export function SafeMarkdownPreview({
 }: SafeMarkdownPreviewProps): JSX.Element {
   const cachedAirGapMode = useCachedAirGapMode();
   const effectiveAirGapMode = airGapModeProp ?? cachedAirGapMode;
+  const rootClassName = className.split(/\s+/).includes('safe-md-preview')
+    ? className
+    : `safe-md-preview ${className}`.trim();
 
   if (customRenderer) {
     const customResult = customRenderer(markdown);
     if (customResult !== null && customResult !== undefined) {
-      return <div className={className}>{customResult}</div>;
+      return <div className={rootClassName}>{customResult}</div>;
     }
   }
 
@@ -888,5 +892,5 @@ export function SafeMarkdownPreview({
   };
   const blocks = renderBlockNodes(tree.children ?? [], ctx);
 
-  return <div className={className}>{blocks}</div>;
+  return <div className={rootClassName}>{blocks}</div>;
 }

@@ -8,16 +8,35 @@
  */
 
 .kb-public-shell {
-  min-height: 100dvh;
+  height: 100dvh;
+  max-height: 100dvh;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   background: var(--surface-canvas);
   color: var(--fg-primary);
 }
 
+.kb-public-shell .kb-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 .kb-public-header {
+  flex-shrink: 0;
   min-height: var(--topbar-h, 52px);
-  padding: 0 var(--space-5, 20px);
+  padding: 6px var(--space-5, 20px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -25,10 +44,11 @@
   gap: var(--space-3, 12px);
   background: var(--surface-card);
   border-bottom: 1px solid var(--border-subtle);
-  position: sticky;
-  top: 0;
   z-index: 300;
   box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .kb-public-header__left {
@@ -36,7 +56,9 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2, 8px);
+  flex: 1 1 auto;
   min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-header__brand {
@@ -55,6 +77,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-header__project-name {
@@ -65,7 +88,8 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 240px;
+  max-width: min(240px, 42vw);
+  min-width: 0;
 }
 
 .kb-public-header__project-key {
@@ -98,12 +122,16 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-3, 12px);
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* View Switcher */
 .kb-public-switcher {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-switcher__desktop {
@@ -114,6 +142,11 @@
   border-radius: var(--radius-md, 6px);
   background: var(--surface-well);
   border: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  max-width: 100%;
+  min-width: 0;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
 }
 
 .kb-public-switcher__btn {
@@ -169,6 +202,8 @@
   border-radius: var(--radius-md, 6px);
   background: var(--surface-well);
   border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .kb-public-theme-btn {
@@ -193,12 +228,28 @@
 
 /* Main Content Area */
 .kb-public-main {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
   padding: var(--space-6, 24px);
   box-sizing: border-box;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  -webkit-overflow-scrolling: touch;
+}
+
+.kb-public-main > * {
   width: 100%;
   max-width: 1600px;
-  margin: 0 auto;
+  margin-inline: auto;
+  min-width: 0;
+}
+
+.kb-public-main:focus-visible {
+  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .kb-public-loading-state,
@@ -260,11 +311,16 @@
   align-items: flex-start;
   gap: var(--board-col-gap, 20px);
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   padding-bottom: var(--space-4, 16px);
+  max-width: 100%;
+  min-width: 0;
 }
 
 .kb-public-board__column {
   flex: 0 0 var(--board-col-w, 324px);
+  min-width: 0;
+  max-width: 100%;
   background: var(--surface-well);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg, 10px);
@@ -292,6 +348,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--card-gap, 12px);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-board__empty {
@@ -307,10 +365,14 @@
   border: 1px solid var(--border-subtle);
   background: var(--surface-card);
   box-shadow: var(--shadow-sm);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-card__trigger {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   padding: var(--card-pad, 16px 18px);
   border: none;
   background: transparent;
@@ -322,6 +384,7 @@
   gap: 8px;
   border-radius: var(--radius-md, 6px);
   box-sizing: border-box;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-card__trigger:hover {
@@ -338,6 +401,9 @@
   font-size: 0.75rem;
   font-weight: 700;
   color: var(--fg-secondary);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-card__summary {
@@ -345,12 +411,17 @@
   font-weight: 600;
   line-height: 1.4;
   color: var(--fg-primary);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-card__meta {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-card__priority,
@@ -373,6 +444,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4, 16px);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-filter-bar {
@@ -380,11 +453,57 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-3, 12px);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kb-public-filter-input,
+.kb-public-shell .kb-select {
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 6px);
+  font-size: 0.9rem;
+  color: var(--fg-primary);
+  background: var(--bg-input, var(--surface-card));
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kb-public-filter-input:focus-visible,
+.kb-public-shell .kb-select:focus-visible {
+  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+  border-color: var(--accent-primary);
 }
 
 .kb-public-filter-input {
-  flex: 1 1 260px;
+  flex: 1 1 min(260px, 100%);
   max-width: 420px;
+}
+
+.kb-public-shell .kb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 12px;
+  border-radius: var(--radius-md, 6px);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--fg-primary);
+  box-sizing: border-box;
+}
+
+.kb-public-shell .kb-btn-secondary:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.kb-public-shell .kb-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .kb-public-issue-list {
@@ -395,10 +514,14 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg, 10px);
   overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-issue-list__item {
   border-bottom: 1px solid var(--border-subtle);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-issue-list__item:last-child {
@@ -407,6 +530,8 @@
 
 .kb-public-issue-row {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: var(--list-row-h, 46px);
   padding: 10px 16px;
   border: none;
@@ -418,6 +543,8 @@
   gap: var(--space-3, 12px);
   text-align: left;
   cursor: pointer;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-issue-row:hover {
@@ -433,10 +560,13 @@
 }
 
 .kb-public-issue-row__summary {
-  flex: 1 1 220px;
+  flex: 1 1 min(220px, 100%);
+  min-width: 0;
+  max-width: 100%;
   font-size: var(--text-base, 0.9375rem);
   font-weight: 500;
   color: var(--fg-primary);
+  overflow-wrap: anywhere;
 }
 
 /* Read-Only Table */
@@ -445,15 +575,20 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg, 10px);
   overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-table-scroll {
   width: 100%;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .kb-public-table {
   width: 100%;
+  min-width: 640px;
   border-collapse: collapse;
   text-align: left;
   font-size: var(--text-sm, 0.875rem);
@@ -467,6 +602,7 @@
   font-weight: 700;
   text-transform: uppercase;
   border-bottom: 1px solid var(--border-subtle);
+  white-space: nowrap;
 }
 
 .kb-public-table td {
@@ -487,6 +623,7 @@
   font-weight: 700;
   color: var(--accent-primary);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 [data-theme="dark"] .kb-public-table-link {
@@ -509,6 +646,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4, 16px);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-calendar__header {
@@ -542,10 +681,14 @@
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-calendar__cell {
   min-height: 92px;
+  min-width: 0;
+  max-width: 100%;
   padding: 8px;
   border-radius: var(--radius-md, 6px);
   border: 1px solid var(--border-subtle);
@@ -553,6 +696,8 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-calendar__day {
@@ -574,18 +719,25 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .kb-public-unscheduled {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-unscheduled__list {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-timeline__list {
@@ -595,16 +747,22 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-timeline__item {
   border-radius: var(--radius-md, 6px);
   border: 1px solid var(--border-subtle);
   background: var(--surface-card);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-timeline__row {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   padding: 12px 16px;
   border: none;
   background: transparent;
@@ -615,6 +773,8 @@
   gap: 12px;
   text-align: left;
   cursor: pointer;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-timeline__row:hover {
@@ -630,8 +790,10 @@
 /* Cycles, Modules & Saved Views Cards */
 .kb-public-cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: var(--space-4, 16px);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-info-card {
@@ -644,6 +806,10 @@
   gap: 8px;
   text-align: left;
   color: var(--fg-primary);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-info-card--selectable {
@@ -667,6 +833,9 @@
   font-size: 1rem;
   font-weight: 600;
   color: var(--fg-primary);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-info-card__badge {
@@ -677,32 +846,47 @@
   background: var(--surface-well);
   color: var(--fg-secondary);
   border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
 }
 
 .kb-public-info-card__meta {
   margin: 0;
   font-size: var(--text-sm, 0.875rem);
   color: var(--fg-secondary);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-saved-views {
   display: flex;
   flex-direction: column;
   gap: var(--space-5, 20px);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-saved-views__preview {
   display: flex;
   flex-direction: column;
   gap: var(--space-3, 12px);
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Docs View */
+.kb-public-docs {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .kb-public-docs__layout {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);
   gap: var(--space-5, 20px);
   align-items: start;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-docs__nav {
@@ -713,17 +897,24 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .kb-public-docs__group {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-docs__item,
 .kb-public-docs__subitem {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   padding: 8px 10px;
   border-radius: var(--radius-sm, 4px);
   border: none;
@@ -733,6 +924,8 @@
   font-weight: 600;
   text-align: left;
   cursor: pointer;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
 }
 
 .kb-public-docs__subitem {
@@ -755,13 +948,19 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4, 16px);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
 }
 
 /* Stickies Wall */
 .kb-public-stickies-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   gap: var(--space-4, 16px);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-sticky-card {
@@ -772,6 +971,10 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-sticky--amber,
@@ -811,10 +1014,16 @@
   margin: 0;
   font-size: 1rem;
   font-weight: 700;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-sticky-card__body {
   font-size: var(--text-sm, 0.875rem);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 /* Analytics */
@@ -822,12 +1031,16 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-5, 20px);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: var(--space-4, 16px);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-kpi-card {
@@ -838,6 +1051,9 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .kb-public-kpi-card__label {
@@ -860,8 +1076,15 @@
 
 .kb-public-analytics-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
   gap: var(--space-4, 16px);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kb-public-analytics-grid > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Responsive Tablet & Mobile */
@@ -875,11 +1098,23 @@
   }
 
   .kb-public-docs__layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .kb-public-calendar__grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .kb-public-filter-input,
+  .kb-public-shell .kb-select,
+  .kb-public-theme-btn,
+  .kb-public-switcher__select,
+  .kb-public-docs__item,
+  .kb-public-docs__subitem,
+  .kb-public-calendar__controls .kb-btn {
+    min-height: var(--tap-min, 44px);
   }
 }
 
@@ -890,6 +1125,11 @@
 
   .kb-public-main {
     padding: var(--space-3, 12px);
+    padding-bottom: calc(var(--space-4, 16px) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .kb-public-docs__body {
+    padding: var(--space-4, 16px);
   }
 
   .kb-public-theme-btn__label {

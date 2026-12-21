@@ -13,11 +13,18 @@
   display: flex;
   justify-content: flex-end;
   background: var(--scrim-bg, rgba(0, 0, 0, 0.55));
+  overflow: hidden;
+  max-width: 100%;
 }
 
 .kb-public-drawer {
-  width: min(920px, 100vw);
+  width: min(920px, 100%);
+  max-width: 100%;
+  min-width: 0;
   height: 100dvh;
+  max-height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   background: var(--surface-card);
@@ -28,6 +35,7 @@
 }
 
 .kb-public-drawer__header {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -35,6 +43,9 @@
   padding: var(--space-3, 12px) var(--space-5, 20px);
   border-bottom: 1px solid var(--border-subtle);
   background: var(--surface-well);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .kb-public-drawer__header-meta {
@@ -42,6 +53,9 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2, 8px);
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-drawer__key {
@@ -62,6 +76,7 @@
 }
 
 .kb-public-drawer__close {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -87,10 +102,21 @@
 }
 
 .kb-public-drawer__content {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
+  min-height: 0;
+  min-width: 0;
+  max-width: 100%;
   overflow-y: auto;
+  overflow-x: auto;
+  scrollbar-gutter: stable;
   -webkit-overflow-scrolling: touch;
   padding: var(--space-6, 24px);
+  box-sizing: border-box;
+}
+
+.kb-public-drawer__content:focus-visible {
+  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .kb-public-drawer__empty {
@@ -100,11 +126,20 @@
   font-size: var(--text-sm, 0.875rem);
 }
 
+.kb-public-drawer__empty-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--fg-secondary);
+}
+
 .kb-public-drawer__grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 280px;
   gap: var(--space-6, 24px);
   align-items: start;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-drawer__main {
@@ -112,6 +147,7 @@
   flex-direction: column;
   gap: var(--space-6, 24px);
   min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-drawer__title {
@@ -120,6 +156,9 @@
   font-weight: 700;
   line-height: 1.3;
   color: var(--fg-primary);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-drawer__section {
@@ -128,6 +167,8 @@
   gap: var(--space-3, 12px);
   padding-top: var(--space-4, 16px);
   border-top: 1px solid var(--border-subtle);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-drawer__section-title {
@@ -143,6 +184,9 @@
   font-size: var(--text-body, 0.9375rem);
   line-height: var(--leading-prose, 1.7);
   color: var(--fg-primary);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-drawer__muted {
@@ -160,11 +204,15 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3, 12px);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-drawer__attachment-item {
   display: flex;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-drawer__attachment-link {
@@ -179,6 +227,9 @@
   font-size: var(--text-sm, 0.875rem);
   font-weight: 600;
   text-decoration: none;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 [data-theme="dark"] .kb-public-drawer__attachment-link {
@@ -204,6 +255,10 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2, 8px);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-drawer__comment-header {
@@ -212,11 +267,16 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2, 8px);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-drawer__comment-author {
   font-size: var(--text-sm, 0.875rem);
   color: var(--fg-primary);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-drawer__comment-time {
@@ -252,6 +312,10 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-drawer__history-top {
@@ -260,6 +324,8 @@
   flex-wrap: wrap;
   gap: 8px;
   font-size: var(--text-sm, 0.875rem);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-drawer__history-event {
@@ -282,6 +348,9 @@
   font-size: 0.75rem;
   color: var(--fg-secondary);
   word-break: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-drawer__rail {
@@ -292,12 +361,18 @@
   border-radius: var(--radius-md, 6px);
   border: 1px solid var(--border-subtle);
   background: var(--surface-well);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-drawer__rail-group {
   display: flex;
   flex-direction: column;
   gap: var(--space-2, 8px);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-drawer__rail-title {
@@ -314,12 +389,16 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3, 12px);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-drawer__dl-row {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-drawer__dl-row dt {
@@ -332,12 +411,17 @@
   margin: 0;
   font-size: var(--text-sm, 0.875rem);
   color: var(--fg-primary);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .kb-public-drawer__chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kb-public-drawer__person-chip,
@@ -351,14 +435,27 @@
   background: var(--surface-card);
   color: var(--fg-primary);
   border: 1px solid var(--border-subtle);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 899px) {
+  .kb-public-drawer__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 767px) {
-  .kb-public-drawer__content {
-    padding: var(--space-4, 16px);
+  .kb-public-drawer {
+    border-left: none;
   }
 
-  .kb-public-drawer__grid {
-    grid-template-columns: 1fr;
+  .kb-public-drawer__header {
+    padding: var(--space-3, 12px) var(--space-4, 16px);
+  }
+
+  .kb-public-drawer__content {
+    padding: var(--space-4, 16px);
+    padding-bottom: calc(var(--space-4, 16px) + env(safe-area-inset-bottom, 0px));
   }
 }

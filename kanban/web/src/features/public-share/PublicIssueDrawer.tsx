@@ -317,17 +317,27 @@ export function PublicIssueDrawer({
           </button>
         </header>
 
-        <div className="kb-public-drawer__content">
+        <div className="kb-public-drawer__content" tabIndex={0}>
           {isLoadingIssue && !issue && (
             <div className="kb-public-drawer__empty" data-testid="public-issue-drawer-loading">
-              Loading work item {issueKey}...
+              <h2 id="public-issue-drawer-title" className="kb-public-drawer__empty-title">
+                Loading work item {issueKey}...
+              </h2>
             </div>
           )}
 
           {issueNotFound && !isLoadingIssue && (
             <div className="kb-public-drawer__empty" data-testid="public-issue-drawer-not-found">
-              Work item {issueKey} could not be found in this shared project.
+              <h2 id="public-issue-drawer-title" className="kb-public-drawer__empty-title">
+                Work item {issueKey} could not be found in this shared project.
+              </h2>
             </div>
+          )}
+
+          {!issue && !isLoadingIssue && !issueNotFound && (
+            <h2 id="public-issue-drawer-title" className="kb-public-drawer__empty-title">
+              {issueKey}
+            </h2>
           )}
 
           {issue && (

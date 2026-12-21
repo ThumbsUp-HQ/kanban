@@ -1,0 +1,1983 @@
+diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.css b/kanban/web/src/features/activity/SafeMarkdownPreview.css
+new file mode 100644
+index 00000000..8e1e461c
+--- /dev/null
++++ b/kanban/web/src/features/activity/SafeMarkdownPreview.css
+@@ -0,0 +1,265 @@
++/* Copyright 2026 Kanban Platform Contributors */
++/* Apache-2.0 License. See LICENSE for details. */
++
++/**
++ * Safe GFM Markdown Preview Styles (KAN-579, KAN-883).
++ * Imported directly by SafeMarkdownPreview.tsx so authenticated views and
++ * unauthenticated /share/:token views always share identical responsive wrapping,
++ * bounded code/table horizontal scrolling, media containment, and WCAG AA links.
++ */
++
++.safe-md-preview,
++.safe-md__details-inner {
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
++}
++
++.safe-md__p {
++  margin: 0 0 8px 0;
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
++}
++
++.safe-md__p:last-child {
++  margin-bottom: 0;
++}
++
++.safe-md__code-block {
++  background: var(--surface-well, var(--bg-canvas));
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md, 6px);
++  padding: 10px 12px;
++  max-width: 100%;
++  overflow-x: auto;
++  -webkit-overflow-scrolling: touch;
++  font-family: var(--font-mono, monospace);
++  font-variant-ligatures: none;
++  font-feature-settings: "liga" 0, "calt" 0;
++  font-size: 13px;
++  margin: 8px 0;
++  box-sizing: border-box;
++}
++
++.safe-md__code-block code {
++  white-space: pre;
++}
++
++.safe-md__inline-code {
++  background: var(--bg-hover);
++  color: var(--fg-primary);
++  border: 1px solid var(--border-subtle);
++  padding: 1px 5px;
++  border-radius: var(--radius-sm, 4px);
++  font-family: var(--font-mono, monospace);
++  font-variant-ligatures: none;
++  font-feature-settings: "liga" 0, "calt" 0;
++  font-size: 13px;
++  overflow-wrap: anywhere;
++}
++
++.safe-md__link {
++  color: var(--accent-primary);
++  text-decoration: underline;
++  overflow-wrap: anywhere;
++}
++
++[data-theme="dark"] .safe-md__link {
++  color: var(--kb-color-primary-light, #60a5fa);
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .safe-md__link {
++    color: var(--kb-color-primary-light, #60a5fa);
++  }
++}
++
++.safe-md__ul,
++.safe-md__ol {
++  margin: 6px 0 6px 20px;
++  padding: 0;
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
++}
++
++/* Safe Markdown Heading Elements */
++.safe-md__h1,
++.safe-md__h2,
++.safe-md__h3,
++.safe-md__h4,
++.safe-md__h5,
++.safe-md__h6 {
++  font-weight: 600;
++  color: var(--fg-primary);
++  margin: 10px 0 6px 0;
++  line-height: 1.35;
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
++}
++
++.safe-md__h1 { font-size: 1.25rem; }
++.safe-md__h2 { font-size: 1.125rem; }
++.safe-md__h3 { font-size: 1rem; }
++.safe-md__h4 { font-size: 0.9375rem; }
++.safe-md__h5 { font-size: 0.875rem; }
++.safe-md__h6 { font-size: 0.8125rem; }
++
++/* Media & Diagram Containment */
++.safe-md-preview img,
++.safe-md-preview svg {
++  max-width: 100%;
++  height: auto;
++}
++
++.safe-md-preview .media-viewport,
++.safe-md-preview .mermaid-block {
++  max-width: 100%;
++  box-sizing: border-box;
++}
++
++/* GFM Tables (KAN-579, KAN-883) - CSP-safe data-align attributes */
++.safe-md__table-wrap {
++  width: 100%;
++  max-width: 100%;
++  overflow-x: auto;
++  -webkit-overflow-scrolling: touch;
++  margin: 10px 0;
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md, 6px);
++  box-sizing: border-box;
++}
++
++.safe-md__table {
++  width: max-content;
++  min-width: 100%;
++  border-collapse: collapse;
++  font-size: 13px;
++  line-height: 1.45;
++}
++
++.safe-md__th,
++.safe-md__td {
++  padding: 8px 12px;
++  border-bottom: 1px solid var(--border-subtle);
++  border-right: 1px solid var(--border-subtle);
++  text-align: left;
++  vertical-align: top;
++  word-break: normal;
++  overflow-wrap: break-word;
++}
++
++.safe-md__th:last-child,
++.safe-md__td:last-child {
++  border-right: none;
++}
++
++.safe-md__table tbody tr:last-child .safe-md__td {
++  border-bottom: none;
++}
++
++.safe-md__th {
++  background: var(--bg-surface-raised);
++  color: var(--fg-primary);
++  font-weight: 600;
++}
++
++.safe-md__td {
++  color: var(--fg-secondary);
++}
++
++.safe-md__th[data-align="left"],
++.safe-md__td[data-align="left"] {
++  text-align: left;
++}
++
++.safe-md__th[data-align="center"],
++.safe-md__td[data-align="center"] {
++  text-align: center;
++}
++
++.safe-md__th[data-align="right"],
++.safe-md__td[data-align="right"] {
++  text-align: right;
++}
++
++/* GFM Blockquotes, Task Lists, HR, Strikethrough, Details */
++.safe-md__blockquote {
++  margin: 8px 0;
++  padding: 6px 12px;
++  border-left: 3px solid var(--accent-primary);
++  background: var(--surface-well);
++  border-radius: 0 var(--radius-sm, 4px) var(--radius-sm, 4px) 0;
++  color: var(--fg-secondary);
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
++}
++
++.safe-md__li {
++  margin: 3px 0;
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
++}
++
++.safe-md__task-item {
++  list-style: none;
++  display: flex;
++  align-items: flex-start;
++  gap: 8px;
++  margin-left: -18px;
++}
++
++.safe-md__task-checkbox {
++  margin-top: 3px;
++  accent-color: var(--accent-primary);
++  cursor: default;
++}
++
++.safe-md__task-label {
++  flex: 1 1 auto;
++  min-width: 0;
++  overflow-wrap: anywhere;
++}
++
++.safe-md__hr {
++  border: 0;
++  border-top: 1px solid var(--border-subtle);
++  margin: 12px 0;
++}
++
++.safe-md__del {
++  text-decoration: line-through;
++  color: var(--fg-muted);
++}
++
++.safe-md__details {
++  margin: 8px 0;
++  padding: 8px 12px;
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md, 6px);
++  background: var(--bg-surface-raised);
++  min-width: 0;
++  max-width: 100%;
++  box-sizing: border-box;
++}
++
++.safe-md__summary {
++  cursor: pointer;
++  font-weight: 600;
++  color: var(--fg-primary);
++  user-select: none;
++}
++
++.safe-md__details-body {
++  margin-top: 8px;
++  padding-top: 8px;
++  border-top: 1px solid var(--border-subtle);
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
++}
+diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.tsx b/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
+index c8d71cbc..6c003d6f 100644
+--- a/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
++++ b/kanban/web/src/features/activity/SafeMarkdownPreview.tsx
+@@ -16,6 +16,7 @@ import { PdfAttachmentCard } from '../../components/attachments/PdfAttachmentCar
+ import { Callout } from '../../components/ui/Callout';
+ import { parseGfmAlertMarker } from '../../components/ui/gfmAlerts';
+ import { useCachedAirGapMode } from '../../app/useSystemStatus';
++import './SafeMarkdownPreview.css';
+ 
+ export type CommentBodyRenderer = (markdown: string) => ReactNode;
+ 
+@@ -868,11 +869,14 @@ export function SafeMarkdownPreview({
+ }: SafeMarkdownPreviewProps): JSX.Element {
+   const cachedAirGapMode = useCachedAirGapMode();
+   const effectiveAirGapMode = airGapModeProp ?? cachedAirGapMode;
++  const rootClassName = className.split(/\s+/).includes('safe-md-preview')
++    ? className
++    : `safe-md-preview ${className}`.trim();
+ 
+   if (customRenderer) {
+     const customResult = customRenderer(markdown);
+     if (customResult !== null && customResult !== undefined) {
+-      return <div className={className}>{customResult}</div>;
++      return <div className={rootClassName}>{customResult}</div>;
+     }
+   }
+ 
+@@ -888,5 +892,5 @@ export function SafeMarkdownPreview({
+   };
+   const blocks = renderBlockNodes(tree.children ?? [], ctx);
+ 
+-  return <div className={className}>{blocks}</div>;
++  return <div className={rootClassName}>{blocks}</div>;
+ }
+diff --git a/kanban/web/src/features/activity/activity.css b/kanban/web/src/features/activity/activity.css
+index 95b8b6e2..8a0c8035 100644
+--- a/kanban/web/src/features/activity/activity.css
++++ b/kanban/web/src/features/activity/activity.css
+@@ -823,194 +823,4 @@
+   cursor: not-allowed;
+ }
+ 
+-/* Safe Markdown Elements */
+-.safe-md__p {
+-  margin: 0 0 8px 0;
+-}
+-
+-.safe-md__p:last-child {
+-  margin-bottom: 0;
+-}
+-
+-.safe-md__code-block {
+-  background: var(--bg-canvas, #141619);
+-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+-  border-radius: var(--radius-md, 6px);
+-  padding: 10px 12px;
+-  overflow-x: auto;
+-  font-family: var(--font-mono, monospace);
+-  font-variant-ligatures: none;
+-  font-feature-settings: "liga" 0, "calt" 0;
+-  font-size: 13px;
+-  margin: 8px 0;
+-}
+-
+-.safe-md__inline-code {
+-  background: var(--bg-hover);
+-  color: var(--fg-primary);
+-  border: 1px solid var(--border-subtle);
+-  padding: 1px 5px;
+-  border-radius: var(--radius-sm, 4px);
+-  font-family: var(--font-mono, monospace);
+-  font-variant-ligatures: none;
+-  font-feature-settings: "liga" 0, "calt" 0;
+-  font-size: 13px;
+-}
+-
+-.safe-md__link {
+-  color: var(--accent-primary);
+-  text-decoration: underline;
+-}
+-
+-.safe-md__ul,
+-.safe-md__ol {
+-  margin: 6px 0 6px 20px;
+-  padding: 0;
+-}
+-
+-/* Safe Markdown Heading Elements */
+-.safe-md__h1,
+-.safe-md__h2,
+-.safe-md__h3,
+-.safe-md__h4,
+-.safe-md__h5,
+-.safe-md__h6 {
+-  font-weight: 600;
+-  color: var(--fg-primary);
+-  margin: 10px 0 6px 0;
+-  line-height: 1.35;
+-}
+-
+-.safe-md__h1 { font-size: 1.25rem; }
+-.safe-md__h2 { font-size: 1.125rem; }
+-.safe-md__h3 { font-size: 1rem; }
+-.safe-md__h4 { font-size: 0.9375rem; }
+-.safe-md__h5 { font-size: 0.875rem; }
+-.safe-md__h6 { font-size: 0.8125rem; }
+-
+-/* GFM Tables (KAN-579) - CSP-safe data-align attributes */
+-.safe-md__table-wrap {
+-  width: 100%;
+-  max-width: 100%;
+-  overflow-x: auto;
+-  margin: 10px 0;
+-  border: 1px solid var(--border-subtle);
+-  border-radius: var(--radius-md, 6px);
+-}
+-
+-.safe-md__table {
+-  width: 100%;
+-  border-collapse: collapse;
+-  font-size: 13px;
+-  line-height: 1.45;
+-}
+-
+-.safe-md__th,
+-.safe-md__td {
+-  padding: 8px 12px;
+-  border-bottom: 1px solid var(--border-subtle);
+-  border-right: 1px solid var(--border-subtle);
+-  text-align: left;
+-  vertical-align: top;
+-  word-break: normal;
+-  overflow-wrap: break-word;
+-}
+-
+-.safe-md__th:last-child,
+-.safe-md__td:last-child {
+-  border-right: none;
+-}
+-
+-.safe-md__table tbody tr:last-child .safe-md__td {
+-  border-bottom: none;
+-}
+-
+-.safe-md__th {
+-  background: var(--bg-surface-raised);
+-  color: var(--fg-primary);
+-  font-weight: 600;
+-}
+-
+-.safe-md__td {
+-  color: var(--fg-secondary);
+-}
+-
+-.safe-md__th[data-align="left"],
+-.safe-md__td[data-align="left"] {
+-  text-align: left;
+-}
+-
+-.safe-md__th[data-align="center"],
+-.safe-md__td[data-align="center"] {
+-  text-align: center;
+-}
+-
+-.safe-md__th[data-align="right"],
+-.safe-md__td[data-align="right"] {
+-  text-align: right;
+-}
+-
+-/* GFM Blockquotes, Task Lists, HR, Strikethrough, Details */
+-.safe-md__blockquote {
+-  margin: 8px 0;
+-  padding: 6px 12px;
+-  border-left: 3px solid var(--accent-primary);
+-  background: var(--surface-well);
+-  border-radius: 0 var(--radius-sm, 4px) var(--radius-sm, 4px) 0;
+-  color: var(--fg-secondary);
+-}
+-
+-.safe-md__li {
+-  margin: 3px 0;
+-}
+-
+-.safe-md__task-item {
+-  list-style: none;
+-  display: flex;
+-  align-items: flex-start;
+-  gap: 8px;
+-  margin-left: -18px;
+-}
+-
+-.safe-md__task-checkbox {
+-  margin-top: 3px;
+-  accent-color: var(--accent-primary);
+-  cursor: default;
+-}
+-
+-.safe-md__task-label {
+-  flex: 1 1 auto;
+-  min-width: 0;
+-}
+-
+-.safe-md__hr {
+-  border: 0;
+-  border-top: 1px solid var(--border-subtle);
+-  margin: 12px 0;
+-}
+-
+-.safe-md__del {
+-  text-decoration: line-through;
+-  color: var(--fg-muted);
+-}
+-
+-.safe-md__details {
+-  margin: 8px 0;
+-  padding: 8px 12px;
+-  border: 1px solid var(--border-subtle);
+-  border-radius: var(--radius-md, 6px);
+-  background: var(--bg-surface-raised);
+-}
+-
+-.safe-md__summary {
+-  cursor: pointer;
+-  font-weight: 600;
+-  color: var(--fg-primary);
+-  user-select: none;
+-}
+-
+-.safe-md__details-body {
+-  margin-top: 8px;
+-  padding-top: 8px;
+-  border-top: 1px solid var(--border-subtle);
+-}
++/* Safe Markdown Elements moved to SafeMarkdownPreview.css (KAN-883) so both authenticated and /share/:token views load them cleanly. */
+diff --git a/kanban/web/src/features/public-share/PublicIssueDrawer.css b/kanban/web/src/features/public-share/PublicIssueDrawer.css
+index f05f3564..ed7622b7 100644
+--- a/kanban/web/src/features/public-share/PublicIssueDrawer.css
++++ b/kanban/web/src/features/public-share/PublicIssueDrawer.css
+@@ -13,11 +13,18 @@
+   display: flex;
+   justify-content: flex-end;
+   background: var(--scrim-bg, rgba(0, 0, 0, 0.55));
++  overflow: hidden;
++  max-width: 100%;
+ }
+ 
+ .kb-public-drawer {
+-  width: min(920px, 100vw);
++  width: min(920px, 100%);
++  max-width: 100%;
++  min-width: 0;
+   height: 100dvh;
++  max-height: 100dvh;
++  min-height: 0;
++  overflow: hidden;
+   display: flex;
+   flex-direction: column;
+   background: var(--surface-card);
+@@ -28,6 +35,7 @@
+ }
+ 
+ .kb-public-drawer__header {
++  flex-shrink: 0;
+   display: flex;
+   align-items: center;
+   justify-content: space-between;
+@@ -35,6 +43,9 @@
+   padding: var(--space-3, 12px) var(--space-5, 20px);
+   border-bottom: 1px solid var(--border-subtle);
+   background: var(--surface-well);
++  min-width: 0;
++  max-width: 100%;
++  box-sizing: border-box;
+ }
+ 
+ .kb-public-drawer__header-meta {
+@@ -42,6 +53,9 @@
+   align-items: center;
+   flex-wrap: wrap;
+   gap: var(--space-2, 8px);
++  flex: 1 1 auto;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-drawer__key {
+@@ -62,6 +76,7 @@
+ }
+ 
+ .kb-public-drawer__close {
++  flex-shrink: 0;
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
+@@ -87,10 +102,21 @@
+ }
+ 
+ .kb-public-drawer__content {
+-  flex: 1 1 auto;
++  flex: 1 1 0%;
++  min-height: 0;
++  min-width: 0;
++  max-width: 100%;
+   overflow-y: auto;
++  overflow-x: auto;
++  scrollbar-gutter: stable;
+   -webkit-overflow-scrolling: touch;
+   padding: var(--space-6, 24px);
++  box-sizing: border-box;
++}
++
++.kb-public-drawer__content:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
++  outline-offset: -2px;
+ }
+ 
+ .kb-public-drawer__empty {
+@@ -100,11 +126,20 @@
+   font-size: var(--text-sm, 0.875rem);
+ }
+ 
++.kb-public-drawer__empty-title {
++  margin: 0;
++  font-size: 1rem;
++  font-weight: 600;
++  color: var(--fg-secondary);
++}
++
+ .kb-public-drawer__grid {
+   display: grid;
+   grid-template-columns: minmax(0, 1fr) 280px;
+   gap: var(--space-6, 24px);
+   align-items: start;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-drawer__main {
+@@ -112,6 +147,7 @@
+   flex-direction: column;
+   gap: var(--space-6, 24px);
+   min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-drawer__title {
+@@ -120,6 +156,9 @@
+   font-weight: 700;
+   line-height: 1.3;
+   color: var(--fg-primary);
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-drawer__section {
+@@ -128,6 +167,8 @@
+   gap: var(--space-3, 12px);
+   padding-top: var(--space-4, 16px);
+   border-top: 1px solid var(--border-subtle);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-drawer__section-title {
+@@ -143,6 +184,9 @@
+   font-size: var(--text-body, 0.9375rem);
+   line-height: var(--leading-prose, 1.7);
+   color: var(--fg-primary);
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-drawer__muted {
+@@ -160,11 +204,15 @@
+   display: flex;
+   flex-direction: column;
+   gap: var(--space-3, 12px);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-drawer__attachment-item {
+   display: flex;
+   align-items: center;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-drawer__attachment-link {
+@@ -179,6 +227,9 @@
+   font-size: var(--text-sm, 0.875rem);
+   font-weight: 600;
+   text-decoration: none;
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
+ }
+ 
+ [data-theme="dark"] .kb-public-drawer__attachment-link {
+@@ -204,6 +255,10 @@
+   display: flex;
+   flex-direction: column;
+   gap: var(--space-2, 8px);
++  min-width: 0;
++  max-width: 100%;
++  box-sizing: border-box;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-drawer__comment-header {
+@@ -212,11 +267,16 @@
+   justify-content: space-between;
+   flex-wrap: wrap;
+   gap: var(--space-2, 8px);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-drawer__comment-author {
+   font-size: var(--text-sm, 0.875rem);
+   color: var(--fg-primary);
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-drawer__comment-time {
+@@ -252,6 +312,10 @@
+   display: flex;
+   flex-direction: column;
+   gap: 4px;
++  min-width: 0;
++  max-width: 100%;
++  box-sizing: border-box;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-drawer__history-top {
+@@ -260,6 +324,8 @@
+   flex-wrap: wrap;
+   gap: 8px;
+   font-size: var(--text-sm, 0.875rem);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-drawer__history-event {
+@@ -282,6 +348,9 @@
+   font-size: 0.75rem;
+   color: var(--fg-secondary);
+   word-break: break-word;
++  overflow-wrap: anywhere;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-drawer__rail {
+@@ -292,12 +361,18 @@
+   border-radius: var(--radius-md, 6px);
+   border: 1px solid var(--border-subtle);
+   background: var(--surface-well);
++  min-width: 0;
++  max-width: 100%;
++  box-sizing: border-box;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-drawer__rail-group {
+   display: flex;
+   flex-direction: column;
+   gap: var(--space-2, 8px);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-drawer__rail-title {
+@@ -314,12 +389,16 @@
+   display: flex;
+   flex-direction: column;
+   gap: var(--space-3, 12px);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-drawer__dl-row {
+   display: flex;
+   flex-direction: column;
+   gap: 2px;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-drawer__dl-row dt {
+@@ -332,12 +411,17 @@
+   margin: 0;
+   font-size: var(--text-sm, 0.875rem);
+   color: var(--fg-primary);
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-drawer__chips {
+   display: flex;
+   flex-wrap: wrap;
+   gap: 6px;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-drawer__person-chip,
+@@ -351,14 +435,27 @@
+   background: var(--surface-card);
+   color: var(--fg-primary);
+   border: 1px solid var(--border-subtle);
++  max-width: 100%;
++  overflow-wrap: anywhere;
++}
++
++@media (max-width: 899px) {
++  .kb-public-drawer__grid {
++    grid-template-columns: minmax(0, 1fr);
++  }
+ }
+ 
+ @media (max-width: 767px) {
+-  .kb-public-drawer__content {
+-    padding: var(--space-4, 16px);
++  .kb-public-drawer {
++    border-left: none;
+   }
+ 
+-  .kb-public-drawer__grid {
+-    grid-template-columns: 1fr;
++  .kb-public-drawer__header {
++    padding: var(--space-3, 12px) var(--space-4, 16px);
++  }
++
++  .kb-public-drawer__content {
++    padding: var(--space-4, 16px);
++    padding-bottom: calc(var(--space-4, 16px) + env(safe-area-inset-bottom, 0px));
+   }
+ }
+diff --git a/kanban/web/src/features/public-share/PublicIssueDrawer.tsx b/kanban/web/src/features/public-share/PublicIssueDrawer.tsx
+index 9d236f3c..adaeabf7 100644
+--- a/kanban/web/src/features/public-share/PublicIssueDrawer.tsx
++++ b/kanban/web/src/features/public-share/PublicIssueDrawer.tsx
+@@ -317,19 +317,29 @@ export function PublicIssueDrawer({
+           </button>
+         </header>
+ 
+-        <div className="kb-public-drawer__content">
++        <div className="kb-public-drawer__content" tabIndex={0}>
+           {isLoadingIssue && !issue && (
+             <div className="kb-public-drawer__empty" data-testid="public-issue-drawer-loading">
+-              Loading work item {issueKey}...
++              <h2 id="public-issue-drawer-title" className="kb-public-drawer__empty-title">
++                Loading work item {issueKey}...
++              </h2>
+             </div>
+           )}
+ 
+           {issueNotFound && !isLoadingIssue && (
+             <div className="kb-public-drawer__empty" data-testid="public-issue-drawer-not-found">
+-              Work item {issueKey} could not be found in this shared project.
++              <h2 id="public-issue-drawer-title" className="kb-public-drawer__empty-title">
++                Work item {issueKey} could not be found in this shared project.
++              </h2>
+             </div>
+           )}
+ 
++          {!issue && !isLoadingIssue && !issueNotFound && (
++            <h2 id="public-issue-drawer-title" className="kb-public-drawer__empty-title">
++              {issueKey}
++            </h2>
++          )}
++
+           {issue && (
+             <div className="kb-public-drawer__grid">
+               {/* Primary Prose & Activity Column */}
+diff --git a/kanban/web/src/features/public-share/PublicShareShellRoute.css b/kanban/web/src/features/public-share/PublicShareShellRoute.css
+index d6de87aa..76850911 100644
+--- a/kanban/web/src/features/public-share/PublicShareShellRoute.css
++++ b/kanban/web/src/features/public-share/PublicShareShellRoute.css
+@@ -8,16 +8,35 @@
+  */
+ 
+ .kb-public-shell {
+-  min-height: 100dvh;
++  height: 100dvh;
++  max-height: 100dvh;
++  width: 100%;
++  max-width: 100%;
++  min-width: 0;
++  overflow: hidden;
+   display: flex;
+   flex-direction: column;
+   background: var(--surface-canvas);
+   color: var(--fg-primary);
+ }
+ 
++.kb-public-shell .kb-visually-hidden {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  padding: 0;
++  margin: -1px;
++  overflow: hidden;
++  clip: rect(0, 0, 0, 0);
++  clip-path: inset(50%);
++  white-space: nowrap;
++  border: 0;
++}
++
+ .kb-public-header {
++  flex-shrink: 0;
+   min-height: var(--topbar-h, 52px);
+-  padding: 0 var(--space-5, 20px);
++  padding: 6px var(--space-5, 20px);
+   display: flex;
+   align-items: center;
+   justify-content: space-between;
+@@ -25,10 +44,11 @@
+   gap: var(--space-3, 12px);
+   background: var(--surface-card);
+   border-bottom: 1px solid var(--border-subtle);
+-  position: sticky;
+-  top: 0;
+   z-index: 300;
+   box-sizing: border-box;
++  width: 100%;
++  max-width: 100%;
++  min-width: 0;
+ }
+ 
+ .kb-public-header__left {
+@@ -36,7 +56,9 @@
+   align-items: center;
+   flex-wrap: wrap;
+   gap: var(--space-2, 8px);
++  flex: 1 1 auto;
+   min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-header__brand {
+@@ -55,6 +77,7 @@
+   align-items: center;
+   gap: 8px;
+   min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-header__project-name {
+@@ -65,7 +88,8 @@
+   white-space: nowrap;
+   overflow: hidden;
+   text-overflow: ellipsis;
+-  max-width: 240px;
++  max-width: min(240px, 42vw);
++  min-width: 0;
+ }
+ 
+ .kb-public-header__project-key {
+@@ -98,12 +122,16 @@
+   align-items: center;
+   flex-wrap: wrap;
+   gap: var(--space-3, 12px);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ /* View Switcher */
+ .kb-public-switcher {
+   display: inline-flex;
+   align-items: center;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-switcher__desktop {
+@@ -114,6 +142,11 @@
+   border-radius: var(--radius-md, 6px);
+   background: var(--surface-well);
+   border: 1px solid var(--border-subtle);
++  overflow-x: auto;
++  max-width: 100%;
++  min-width: 0;
++  scrollbar-width: thin;
++  -webkit-overflow-scrolling: touch;
+ }
+ 
+ .kb-public-switcher__btn {
+@@ -169,6 +202,8 @@
+   border-radius: var(--radius-md, 6px);
+   background: var(--surface-well);
+   border: 1px solid var(--border-subtle);
++  flex-shrink: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-theme-btn {
+@@ -193,12 +228,28 @@
+ 
+ /* Main Content Area */
+ .kb-public-main {
+-  flex: 1 1 auto;
++  flex: 1 1 0%;
++  min-height: 0;
++  min-width: 0;
++  width: 100%;
+   padding: var(--space-6, 24px);
+   box-sizing: border-box;
++  overflow-y: auto;
++  overflow-x: hidden;
++  scrollbar-gutter: stable;
++  -webkit-overflow-scrolling: touch;
++}
++
++.kb-public-main > * {
+   width: 100%;
+   max-width: 1600px;
+-  margin: 0 auto;
++  margin-inline: auto;
++  min-width: 0;
++}
++
++.kb-public-main:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
++  outline-offset: -2px;
+ }
+ 
+ .kb-public-loading-state,
+@@ -260,11 +311,16 @@
+   align-items: flex-start;
+   gap: var(--board-col-gap, 20px);
+   overflow-x: auto;
++  -webkit-overflow-scrolling: touch;
+   padding-bottom: var(--space-4, 16px);
++  max-width: 100%;
++  min-width: 0;
+ }
+ 
+ .kb-public-board__column {
+   flex: 0 0 var(--board-col-w, 324px);
++  min-width: 0;
++  max-width: 100%;
+   background: var(--surface-well);
+   border: 1px solid var(--border-subtle);
+   border-radius: var(--radius-lg, 10px);
+@@ -292,6 +348,8 @@
+   display: flex;
+   flex-direction: column;
+   gap: var(--card-gap, 12px);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-board__empty {
+@@ -307,10 +365,14 @@
+   border: 1px solid var(--border-subtle);
+   background: var(--surface-card);
+   box-shadow: var(--shadow-sm);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-card__trigger {
+   width: 100%;
++  min-width: 0;
++  max-width: 100%;
+   padding: var(--card-pad, 16px 18px);
+   border: none;
+   background: transparent;
+@@ -322,6 +384,7 @@
+   gap: 8px;
+   border-radius: var(--radius-md, 6px);
+   box-sizing: border-box;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-card__trigger:hover {
+@@ -338,6 +401,9 @@
+   font-size: 0.75rem;
+   font-weight: 700;
+   color: var(--fg-secondary);
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-card__summary {
+@@ -345,12 +411,17 @@
+   font-weight: 600;
+   line-height: 1.4;
+   color: var(--fg-primary);
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-card__meta {
+   display: flex;
+   flex-wrap: wrap;
+   gap: 6px;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-card__priority,
+@@ -373,6 +444,8 @@
+   display: flex;
+   flex-direction: column;
+   gap: var(--space-4, 16px);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-filter-bar {
+@@ -380,13 +453,59 @@
+   align-items: center;
+   flex-wrap: wrap;
+   gap: var(--space-3, 12px);
++  min-width: 0;
++  max-width: 100%;
++}
++
++.kb-public-filter-input,
++.kb-public-shell .kb-select {
++  padding: 8px 12px;
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md, 6px);
++  font-size: 0.9rem;
++  color: var(--fg-primary);
++  background: var(--bg-input, var(--surface-card));
++  box-sizing: border-box;
++  min-width: 0;
++  max-width: 100%;
++}
++
++.kb-public-filter-input:focus-visible,
++.kb-public-shell .kb-select:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
++  outline-offset: 2px;
++  border-color: var(--accent-primary);
+ }
+ 
+ .kb-public-filter-input {
+-  flex: 1 1 260px;
++  flex: 1 1 min(260px, 100%);
+   max-width: 420px;
+ }
+ 
++.kb-public-shell .kb-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  padding: 6px 12px;
++  border-radius: var(--radius-md, 6px);
++  font-size: 0.85rem;
++  font-weight: 600;
++  cursor: pointer;
++  border: 1px solid var(--border-subtle);
++  background: var(--surface-card);
++  color: var(--fg-primary);
++  box-sizing: border-box;
++}
++
++.kb-public-shell .kb-btn-secondary:hover:not(:disabled) {
++  background: var(--bg-hover);
++}
++
++.kb-public-shell .kb-btn:disabled {
++  opacity: 0.55;
++  cursor: not-allowed;
++}
++
+ .kb-public-issue-list {
+   list-style: none;
+   margin: 0;
+@@ -395,10 +514,14 @@
+   border: 1px solid var(--border-subtle);
+   border-radius: var(--radius-lg, 10px);
+   overflow: hidden;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-issue-list__item {
+   border-bottom: 1px solid var(--border-subtle);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-issue-list__item:last-child {
+@@ -407,6 +530,8 @@
+ 
+ .kb-public-issue-row {
+   width: 100%;
++  min-width: 0;
++  max-width: 100%;
+   min-height: var(--list-row-h, 46px);
+   padding: 10px 16px;
+   border: none;
+@@ -418,6 +543,8 @@
+   gap: var(--space-3, 12px);
+   text-align: left;
+   cursor: pointer;
++  box-sizing: border-box;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-issue-row:hover {
+@@ -433,10 +560,13 @@
+ }
+ 
+ .kb-public-issue-row__summary {
+-  flex: 1 1 220px;
++  flex: 1 1 min(220px, 100%);
++  min-width: 0;
++  max-width: 100%;
+   font-size: var(--text-base, 0.9375rem);
+   font-weight: 500;
+   color: var(--fg-primary);
++  overflow-wrap: anywhere;
+ }
+ 
+ /* Read-Only Table */
+@@ -445,15 +575,20 @@
+   border: 1px solid var(--border-subtle);
+   border-radius: var(--radius-lg, 10px);
+   overflow: hidden;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-table-scroll {
+   width: 100%;
++  max-width: 100%;
+   overflow-x: auto;
++  -webkit-overflow-scrolling: touch;
+ }
+ 
+ .kb-public-table {
+   width: 100%;
++  min-width: 640px;
+   border-collapse: collapse;
+   text-align: left;
+   font-size: var(--text-sm, 0.875rem);
+@@ -467,6 +602,7 @@
+   font-weight: 700;
+   text-transform: uppercase;
+   border-bottom: 1px solid var(--border-subtle);
++  white-space: nowrap;
+ }
+ 
+ .kb-public-table td {
+@@ -487,6 +623,7 @@
+   font-weight: 700;
+   color: var(--accent-primary);
+   cursor: pointer;
++  white-space: nowrap;
+ }
+ 
+ [data-theme="dark"] .kb-public-table-link {
+@@ -509,6 +646,8 @@
+   display: flex;
+   flex-direction: column;
+   gap: var(--space-4, 16px);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-calendar__header {
+@@ -542,10 +681,14 @@
+   display: grid;
+   grid-template-columns: repeat(7, minmax(0, 1fr));
+   gap: 8px;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-calendar__cell {
+   min-height: 92px;
++  min-width: 0;
++  max-width: 100%;
+   padding: 8px;
+   border-radius: var(--radius-md, 6px);
+   border: 1px solid var(--border-subtle);
+@@ -553,6 +696,8 @@
+   display: flex;
+   flex-direction: column;
+   gap: 4px;
++  box-sizing: border-box;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-calendar__day {
+@@ -574,18 +719,25 @@
+   white-space: nowrap;
+   overflow: hidden;
+   text-overflow: ellipsis;
++  max-width: 100%;
++  min-width: 0;
++  box-sizing: border-box;
+ }
+ 
+ .kb-public-unscheduled {
+   display: flex;
+   flex-direction: column;
+   gap: 8px;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-unscheduled__list {
+   display: flex;
+   flex-wrap: wrap;
+   gap: 6px;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-timeline__list {
+@@ -595,16 +747,22 @@
+   display: flex;
+   flex-direction: column;
+   gap: 8px;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-timeline__item {
+   border-radius: var(--radius-md, 6px);
+   border: 1px solid var(--border-subtle);
+   background: var(--surface-card);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-timeline__row {
+   width: 100%;
++  min-width: 0;
++  max-width: 100%;
+   padding: 12px 16px;
+   border: none;
+   background: transparent;
+@@ -615,6 +773,8 @@
+   gap: 12px;
+   text-align: left;
+   cursor: pointer;
++  box-sizing: border-box;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-timeline__row:hover {
+@@ -630,8 +790,10 @@
+ /* Cycles, Modules & Saved Views Cards */
+ .kb-public-cards-grid {
+   display: grid;
+-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
++  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+   gap: var(--space-4, 16px);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-info-card {
+@@ -644,6 +806,10 @@
+   gap: 8px;
+   text-align: left;
+   color: var(--fg-primary);
++  min-width: 0;
++  max-width: 100%;
++  box-sizing: border-box;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-info-card--selectable {
+@@ -667,6 +833,9 @@
+   font-size: 1rem;
+   font-weight: 600;
+   color: var(--fg-primary);
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-info-card__badge {
+@@ -677,32 +846,47 @@
+   background: var(--surface-well);
+   color: var(--fg-secondary);
+   border: 1px solid var(--border-subtle);
++  flex-shrink: 0;
+ }
+ 
+ .kb-public-info-card__meta {
+   margin: 0;
+   font-size: var(--text-sm, 0.875rem);
+   color: var(--fg-secondary);
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-saved-views {
+   display: flex;
+   flex-direction: column;
+   gap: var(--space-5, 20px);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-saved-views__preview {
+   display: flex;
+   flex-direction: column;
+   gap: var(--space-3, 12px);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ /* Docs View */
++.kb-public-docs {
++  min-width: 0;
++  max-width: 100%;
++}
++
+ .kb-public-docs__layout {
+   display: grid;
+   grid-template-columns: 260px minmax(0, 1fr);
+   gap: var(--space-5, 20px);
+   align-items: start;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-docs__nav {
+@@ -713,17 +897,24 @@
+   display: flex;
+   flex-direction: column;
+   gap: 6px;
++  min-width: 0;
++  max-width: 100%;
++  box-sizing: border-box;
+ }
+ 
+ .kb-public-docs__group {
+   display: flex;
+   flex-direction: column;
+   gap: 4px;
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-docs__item,
+ .kb-public-docs__subitem {
+   width: 100%;
++  min-width: 0;
++  max-width: 100%;
+   padding: 8px 10px;
+   border-radius: var(--radius-sm, 4px);
+   border: none;
+@@ -733,6 +924,8 @@
+   font-weight: 600;
+   text-align: left;
+   cursor: pointer;
++  overflow-wrap: anywhere;
++  box-sizing: border-box;
+ }
+ 
+ .kb-public-docs__subitem {
+@@ -755,13 +948,19 @@
+   display: flex;
+   flex-direction: column;
+   gap: var(--space-4, 16px);
++  min-width: 0;
++  max-width: 100%;
++  box-sizing: border-box;
++  overflow-wrap: anywhere;
+ }
+ 
+ /* Stickies Wall */
+ .kb-public-stickies-grid {
+   display: grid;
+-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
++  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+   gap: var(--space-4, 16px);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-sticky-card {
+@@ -772,6 +971,10 @@
+   display: flex;
+   flex-direction: column;
+   gap: 8px;
++  min-width: 0;
++  max-width: 100%;
++  box-sizing: border-box;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-sticky--amber,
+@@ -811,10 +1014,16 @@
+   margin: 0;
+   font-size: 1rem;
+   font-weight: 700;
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
+ }
+ 
+ .kb-public-sticky-card__body {
+   font-size: var(--text-sm, 0.875rem);
++  min-width: 0;
++  max-width: 100%;
++  overflow-wrap: anywhere;
+ }
+ 
+ /* Analytics */
+@@ -822,12 +1031,16 @@
+   display: flex;
+   flex-direction: column;
+   gap: var(--space-5, 20px);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-kpi-grid {
+   display: grid;
+-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
++  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+   gap: var(--space-4, 16px);
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ .kb-public-kpi-card {
+@@ -838,6 +1051,9 @@
+   display: flex;
+   flex-direction: column;
+   gap: 4px;
++  min-width: 0;
++  max-width: 100%;
++  box-sizing: border-box;
+ }
+ 
+ .kb-public-kpi-card__label {
+@@ -860,8 +1076,15 @@
+ 
+ .kb-public-analytics-grid {
+   display: grid;
+-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
++  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+   gap: var(--space-4, 16px);
++  min-width: 0;
++  max-width: 100%;
++}
++
++.kb-public-analytics-grid > * {
++  min-width: 0;
++  max-width: 100%;
+ }
+ 
+ /* Responsive Tablet & Mobile */
+@@ -875,7 +1098,7 @@
+   }
+ 
+   .kb-public-docs__layout {
+-    grid-template-columns: 1fr;
++    grid-template-columns: minmax(0, 1fr);
+   }
+ 
+   .kb-public-calendar__grid {
+@@ -883,6 +1106,18 @@
+   }
+ }
+ 
++@media (max-width: 767px), (pointer: coarse) {
++  .kb-public-filter-input,
++  .kb-public-shell .kb-select,
++  .kb-public-theme-btn,
++  .kb-public-switcher__select,
++  .kb-public-docs__item,
++  .kb-public-docs__subitem,
++  .kb-public-calendar__controls .kb-btn {
++    min-height: var(--tap-min, 44px);
++  }
++}
++
+ @media (max-width: 767px) {
+   .kb-public-header {
+     padding: 8px var(--space-3, 12px);
+@@ -890,6 +1125,11 @@
+ 
+   .kb-public-main {
+     padding: var(--space-3, 12px);
++    padding-bottom: calc(var(--space-4, 16px) + env(safe-area-inset-bottom, 0px));
++  }
++
++  .kb-public-docs__body {
++    padding: var(--space-4, 16px);
+   }
+ 
+   .kb-public-theme-btn__label {
+diff --git a/kanban/web/src/features/public-share/PublicShareShellRoute.tsx b/kanban/web/src/features/public-share/PublicShareShellRoute.tsx
+index ada6d9e8..4b8aa4d1 100644
+--- a/kanban/web/src/features/public-share/PublicShareShellRoute.tsx
++++ b/kanban/web/src/features/public-share/PublicShareShellRoute.tsx
+@@ -1128,7 +1128,7 @@ export function PublicShareShellRoute(): JSX.Element {
+         </div>
+       </header>
+ 
+-      <main className="kb-public-main" id="main" data-testid="public-share-main">
++      <main className="kb-public-main" id="main" data-testid="public-share-main" tabIndex={0}>
+         {issuesLoading || sectionLoading ? (
+           <div className="kb-public-loading-state" data-testid="public-share-view-loading">
+             Loading {getPublicViewShortLabel(activeView)}...
+diff --git a/kanban/web/src/features/public-share/__tests__/PublicIssueDrawer.test.tsx b/kanban/web/src/features/public-share/__tests__/PublicIssueDrawer.test.tsx
+new file mode 100644
+index 00000000..48462b60
+--- /dev/null
++++ b/kanban/web/src/features/public-share/__tests__/PublicIssueDrawer.test.tsx
+@@ -0,0 +1,258 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import fs from 'node:fs';
++import path from 'node:path';
++import React from 'react';
++import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
++import { render, screen, fireEvent, waitFor } from '@testing-library/react';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import { PublicIssueDrawer } from '../PublicIssueDrawer';
++import { SafeMarkdownPreview } from '../../activity/SafeMarkdownPreview';
++import type { PublicShareIssueSummary, PublicShareMetadataPolicy } from '../publicShareApi';
++
++const FULL_POLICY: PublicShareMetadataPolicy = {
++  show_descriptions: true,
++  show_fields: true,
++  show_assignees: true,
++  show_comments: true,
++  show_reactions: true,
++  show_history: true,
++  show_attachments: true,
++};
++
++const RICH_ISSUE: PublicShareIssueSummary = {
++  key: 'KAN-883',
++  sequence_id: 883,
++  summary:
++    'SuperLongUnbrokenProjectWorkItemSummaryTokenWithoutSpaces_1234567890_ABCDEFGHIJKLMNOPQRST',
++  description_markdown: [
++    '# Layout Regression Check',
++    '',
++    'See [documentation](https://example.com/docs/public-share-viewport) and `inline_token_that_is_very_long_without_spaces`.',
++    '',
++    '```ts',
++    'const veryLongSingleLineCodeToken = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";',
++    '```',
++    '',
++    '| Col1 | Col2 | Col3 | Col4 | Col5 |',
++    '| :--- | :--- | :--- | :--- | :--- |',
++    '| alpha | beta | gamma | delta | epsilon |',
++    '',
++    '![diagram](attachment://att_11111111-1111-1111-1111-111111111111)',
++  ].join('\n'),
++  state: {
++    id: 'st-started',
++    name: 'In Progress',
++    state_group: 'started',
++    emoji: '🚧',
++    color_hex: '#f59e0b',
++    sort_order: 20,
++    is_default: false,
++  },
++  priority: {
++    id: 'pr-high',
++    slug: 'high',
++    label: 'High',
++    emoji: '⚡',
++    color_hex: '#dc2626',
++    sort_order: 20,
++    is_default: false,
++  },
++  labels: [{ id: 'lbl-1', name: 'public-share', color_hex: '#2563eb', exclusive_group: null }],
++  assignees: [{ display_name: 'External Reviewer', kind: 'external' }],
++  cycle_id: 'cyc-1',
++  cycle_name: 'Sprint 42',
++  module_ids: ['mod-1'],
++  module_names: ['Public Viewer'],
++  parent_issue_key: 'KAN-100',
++  start_date: '2026-12-01',
++  due_date: '2026-12-28',
++  board_rank: 'a0',
++  custom_fields: [
++    {
++      slug: 'notes',
++      name: 'Notes',
++      output_format: 'text',
++      value: 'UnbrokenCustomFieldValue_0123456789_ABCDEFGHIJKLMNOPQRSTUVWXYZ',
++    },
++  ],
++  created_at: '2026-12-01T10:00:00Z',
++  updated_at: '2026-12-06T12:00:00Z',
++};
++
++function renderWithQuery(ui: React.ReactElement) {
++  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
++}
++
++describe('PublicIssueDrawer & SafeMarkdownPreview layout contracts (KAN-883)', () => {
++  beforeEach(() => {
++    vi.restoreAllMocks();
++  });
++
++  afterEach(() => {
++    vi.restoreAllMocks();
++  });
++
++  it('maintains valid aria-labelledby during loading, not-found, network-error fallback, and loaded states', async () => {
++    let resolveIssue!: (res: Response) => void;
++    const pendingIssue = new Promise<Response>((resolve) => {
++      resolveIssue = resolve;
++    });
++
++    vi.spyOn(window, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.endsWith('/issues/KAN-883')) {
++        return pendingIssue;
++      }
++      return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
++    });
++
++    const onClose = vi.fn();
++    const onShareRevoked = vi.fn();
++    const { rerender } = renderWithQuery(
++      <PublicIssueDrawer
++        token="shr_test"
++        issueKey="KAN-883"
++        policy={FULL_POLICY}
++        onClose={onClose}
++        onShareRevoked={onShareRevoked}
++      />,
++    );
++
++    const dialog = screen.getByTestId('public-issue-drawer');
++    const labelledId = dialog.getAttribute('aria-labelledby');
++    expect(labelledId).toBe('public-issue-drawer-title');
++    // Loading state still satisfies aria-labelledby
++    expect(document.getElementById('public-issue-drawer-title')?.textContent).toContain('KAN-883');
++
++    // Keyboard-focusable scroll container
++    const contentEl = dialog.querySelector('.kb-public-drawer__content');
++    expect(contentEl?.getAttribute('tabindex')).toBe('0');
++
++    // Resolve issue and verify heading updates cleanly with zero inline styles on drawer/markdown
++    resolveIssue(new Response(JSON.stringify(RICH_ISSUE), { status: 200 }));
++    await waitFor(() => {
++      expect(document.getElementById('public-issue-drawer-title')?.textContent).toBe(
++        RICH_ISSUE.summary,
++      );
++    });
++    expect(
++      dialog.querySelector('.kb-public-drawer__markdown')?.className,
++    ).toContain('safe-md-preview');
++    expect(
++      dialog.querySelectorAll('[style]:not(.media-viewport__img)').length,
++    ).toBe(0);
++
++    // Clicking inside drawer content does not trigger backdrop close; clicking backdrop does
++    fireEvent.mouseDown(dialog);
++    expect(onClose).not.toHaveBeenCalled();
++    fireEvent.mouseDown(screen.getByTestId('public-issue-drawer-backdrop'));
++    expect(onClose).toHaveBeenCalledTimes(1);
++
++    // Switch to missing key returning 404 -> valid aria-labelledby on not-found
++    vi.spyOn(window, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.endsWith('/issues/KAN-404')) {
++        return Promise.resolve(new Response('{}', { status: 404 }));
++      }
++      return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
++    });
++    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++    rerender(
++      <QueryClientProvider client={qc2}>
++        <PublicIssueDrawer
++          token="shr_test"
++          issueKey="KAN-404"
++          policy={FULL_POLICY}
++          onClose={onClose}
++          onShareRevoked={onShareRevoked}
++        />
++      </QueryClientProvider>,
++    );
++    expect(await screen.findByTestId('public-issue-drawer-not-found')).toBeDefined();
++    expect(document.getElementById('public-issue-drawer-title')?.textContent).toContain('KAN-404');
++
++    // Non-404 detail fetch failure still keeps valid aria-labelledby fallback heading
++    vi.spyOn(window, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.endsWith('/issues/KAN-500')) {
++        return Promise.resolve(new Response('{}', { status: 500 }));
++      }
++      return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
++    });
++    rerender(
++      <QueryClientProvider client={qc2}>
++        <PublicIssueDrawer
++          token="shr_test"
++          issueKey="KAN-500"
++          policy={FULL_POLICY}
++          onClose={onClose}
++          onShareRevoked={onShareRevoked}
++        />
++      </QueryClientProvider>,
++    );
++    await waitFor(() => {
++      expect(document.getElementById('public-issue-drawer-title')?.textContent).toContain('KAN-500');
++    });
++  });
++
++  it('calls onShareRevoked when initialIssue exists and detail fetch returns 404', async () => {
++    vi.spyOn(window, 'fetch').mockResolvedValue(new Response('{}', { status: 404 }));
++    const onShareRevoked = vi.fn();
++
++    renderWithQuery(
++      <PublicIssueDrawer
++        token="shr_revoked"
++        issueKey="KAN-883"
++        initialIssue={RICH_ISSUE}
++        policy={{ ...FULL_POLICY, show_comments: false, show_history: false }}
++        onClose={vi.fn()}
++        onShareRevoked={onShareRevoked}
++      />,
++    );
++
++    await waitFor(() => {
++      expect(onShareRevoked).toHaveBeenCalledTimes(1);
++    });
++  });
++
++  it('SafeMarkdownPreview retains safe-md-preview class when custom className is supplied', () => {
++    const { container } = renderWithQuery(
++      <SafeMarkdownPreview markdown="[link](https://example.com)" className="custom-md-host" />,
++    );
++    const root = container.firstElementChild;
++    expect(root?.className).toContain('safe-md-preview');
++    expect(root?.className).toContain('custom-md-host');
++  });
++
++  it('verifies SafeMarkdownPreview.css and PublicIssueDrawer.css enforce viewport locks, overflow wrapping, and tablet/mobile breakpoints', () => {
++    const safeMdCss = fs.readFileSync(
++      path.resolve(__dirname, '../../activity/SafeMarkdownPreview.css'),
++      'utf-8',
++    );
++    const drawerCss = fs.readFileSync(
++      path.resolve(__dirname, '../PublicIssueDrawer.css'),
++      'utf-8',
++    );
++
++    expect(safeMdCss).toContain('.safe-md__code-block');
++    expect(safeMdCss).toContain('max-width: 100%');
++    expect(safeMdCss).toContain('overflow-x: auto');
++    expect(safeMdCss).toContain('width: max-content');
++    expect(safeMdCss).toContain('min-width: 100%');
++    expect(safeMdCss).toContain('[data-theme="dark"] .safe-md__link');
++    expect(safeMdCss).toContain('--kb-color-primary-light');
++
++    expect(drawerCss).toContain('width: min(920px, 100%)');
++    expect(drawerCss).toContain('height: 100dvh');
++    expect(drawerCss).toContain('max-height: 100dvh');
++    expect(drawerCss).toContain('flex: 1 1 0%');
++    expect(drawerCss).toContain('scrollbar-gutter: stable');
++    expect(drawerCss).toContain('@media (max-width: 899px)');
++    expect(drawerCss).toContain('grid-template-columns: minmax(0, 1fr)');
++    expect(drawerCss).toContain('env(safe-area-inset-bottom');
++    expect(drawerCss).toContain('overflow-wrap: anywhere');
++  });
++});
+diff --git a/kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx b/kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx
+index a8c93fbc..d587df9f 100644
+--- a/kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx
++++ b/kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx
+@@ -1,6 +1,8 @@
+ // Copyright 2026 Kanban Platform Contributors
+ // Apache-2.0 License. See LICENSE for details.
+ 
++import fs from 'node:fs';
++import path from 'node:path';
+ import React from 'react';
+ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+@@ -1281,4 +1283,113 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
+     fireEvent.click(screen.getByTestId('public-view-tab-project_stickies'));
+     expect(await screen.findByText('Sticky text')).toBeDefined();
+   });
++
++  it('KAN-883: enforces viewport/scrollbar locks in PublicShareShellRoute.css and covers unscheduled calendar click, docs attachment URL, and secondary 500', async () => {
++    const cssText = fs.readFileSync(
++      path.resolve(__dirname, '../PublicShareShellRoute.css'),
++      'utf-8',
++    );
++    expect(cssText).toContain('height: 100dvh');
++    expect(cssText).toContain('max-height: 100dvh');
++    expect(cssText).toContain('flex: 1 1 0%');
++    expect(cssText).toContain('scrollbar-gutter: stable');
++    expect(cssText).toContain('max-width: 1600px');
++    expect(cssText).toContain('min-width: 640px');
++    expect(cssText).toContain('minmax(min(320px, 100%), 1fr)');
++    expect(cssText).toContain('minmax(min(280px, 100%), 1fr)');
++    expect(cssText).not.toContain('minmax(320px, 1fr)');
++    expect(cssText).not.toContain('minmax(280px, 1fr)');
++    expect(cssText).toContain('.kb-public-shell .kb-visually-hidden');
++    expect(cssText).toContain('.kb-public-filter-input');
++    expect(cssText).toContain('.kb-public-shell .kb-select');
++    expect(cssText).toContain('min-height: var(--tap-min, 44px)');
++
++    const manifest = makeManifest({
++      default_view: 'calendar',
++      shared_views: ['calendar', 'timeline', 'project_docs', 'cycles'],
++      metadata_policy: {
++        show_descriptions: true,
++        show_fields: true,
++        show_assignees: true,
++        show_comments: false,
++        show_reactions: false,
++        show_history: false,
++        show_attachments: true,
++      },
++    });
++    const unscheduled: PublicShareIssueSummary = {
++      ...SAMPLE_ISSUE,
++      key: 'KAN-88',
++      sequence_id: 88,
++      summary: 'Unscheduled calendar item',
++      start_date: null,
++      due_date: null,
++    };
++
++    let emptyIssues = false;
++    vi.spyOn(window, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url === '/api/v1/public/shares/shr_kan883') {
++        return Promise.resolve(new Response(JSON.stringify(manifest), { status: 200 }));
++      }
++      if (url.endsWith('/issues/KAN-88')) {
++        return Promise.resolve(new Response(JSON.stringify(unscheduled), { status: 200 }));
++      }
++      if (url.includes('/issues')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({ items: emptyIssues ? [] : [unscheduled], total: emptyIssues ? 0 : 1 }),
++            { status: 200 },
++          ),
++        );
++      }
++      if (url.includes('/docs')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify({
++              items: [
++                {
++                  id: 'd-att',
++                  title: 'Doc With Image',
++                  body_markdown: '![img](attachment://att_00000000-0000-0000-0000-000000000077)',
++                  pages: [],
++                  updated_at: '2026-12-06T00:00:00Z',
++                },
++              ],
++            }),
++            { status: 200 },
++          ),
++        );
++      }
++      if (url.includes('/cycles')) {
++        return Promise.resolve(new Response('{}', { status: 500 }));
++      }
++      return Promise.resolve(new Response('{}', { status: 404 }));
++    });
++
++    const { container } = renderShareRouter('/share/shr_kan883/calendar');
++    const mainEl = await screen.findByTestId('public-share-main');
++    expect(mainEl.getAttribute('tabindex')).toBe('0');
++    expect(container.querySelectorAll('[style]').length).toBe(0);
++
++    // Click unscheduled chip in calendar
++    const chip = await screen.findByText('KAN-88: Unscheduled calendar item');
++    fireEvent.click(chip);
++    expect(await screen.findByTestId('public-issue-drawer')).toBeDefined();
++    fireEvent.click(screen.getByTestId('public-issue-drawer-close'));
++
++    // Docs attachment resolver
++    fireEvent.click(screen.getByTestId('public-view-tab-project_docs'));
++    expect(await screen.findByTestId('public-docs-view')).toBeDefined();
++    const img = container.querySelector('img');
++    expect(img?.getAttribute('src')).toContain('/api/v1/public/shares/shr_kan883/attachments/');
++
++    // Secondary 500 error recovery & empty timeline
++    emptyIssues = true;
++    fireEvent.click(screen.getByTestId('public-view-tab-cycles'));
++    expect(await screen.findByTestId('public-cycles-view')).toBeDefined();
++
++    fireEvent.click(screen.getByTestId('public-view-tab-timeline'));
++    expect(await screen.findByText('No work items to display on timeline.')).toBeDefined();
++  });
+ });
