@@ -1,8 +1,10 @@
 c23e01d649b397bca82e68bbd44fc27d2c84a59eb907497e178da3f9816914c9  Dockerfile
+660271ec38b09d8a39075515308adac76bff5b303f0866e114f9733aa3aec8be  docs/qa/KAN-852/api-specialist-review.md
 f228cfa841177cdcdeba74541b570cdd69d93a40f15c273417e1d5fd77a8cad0  docs/qa/KAN-852/build-check.txt
 a4bcf3333a307b598e09838182a3db1a8717b24fd35a533ecce64c609f5ef12f  docs/qa/KAN-852/git-diff.patch
 5e17e6638b25996b211ca62f253812cd7e5fc8fd4081151c33138d0fe73545ac  docs/qa/KAN-852/llms-progressive-samples.txt
 0fbaae356d90b283ceaa2448cedccd186656dd9cff2a87a04613d4f006d55062  docs/qa/KAN-852/message-to-reality-checker.md
+1c0ee8cff79c057dd188f12287751f77192b740c4701e453bb867836d221b038  docs/qa/KAN-852/ui-specialist-review.md
 8634bc38f0c86db1ea0c62309160e42a4327e44e223c771952cd4f749a770f98  docs/qa/KAN-852/unit-test-results.txt
 724662e7671fd9bc052fd145da10b551e91c83b54d58bbee4f6d0f3cdea82ed2  kanban/api/v1/admin/mcp_keys.py
 fb5eaebc228844b0224bf7c7f1570f71ec7c3aa8b54f5ee74131d1654d433cec  kanban/api/v1/auth_local.py

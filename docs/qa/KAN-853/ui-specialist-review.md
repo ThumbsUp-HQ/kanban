@@ -1,26 +1,48 @@
-# UI & UX Specialist Review - KAN-853
+# UI Specialist Review - KAN-853
 
-**Status: APPROVED**
-**Reviewer:** `ui-reviewer-853` (Independent Read-Only UI/UX Audit, Swarm Message #44)
-**Target Files:** `kanban/web/src/components/onboarding/AgentQuickSetupCard.tsx`, `kanban/web/src/components/onboarding/AgentQuickSetupCard.css`, `kanban/web/src/features/auth/SetupClaimPage.tsx`, `kanban/web/src/features/auth/LoginPage.tsx`, `kanban/web/src/features/auth/auth.css`, `kanban/web/src/features/settings/PersonalSettingsPage.tsx`, `kanban/web/src/features/settings/PersonalSettingsPage.css`, `kanban/web/src/features/settings/McpAccessStudio.tsx`, `kanban/web/src/features/settings/McpAccessStudio.css`, `README.md`, `deploy/dockerhub/README.md`, `docs/qa/KAN-853/screenshots/`
+- **Ticket:** `KAN-853` (`[KB-AGENT-ONBOARD-02] Ship Main-Page 'Setup: Just Copy It to Your Agent' Hero, Bare /setup Rescue Card, Cross-Tab AAL2 Sync & 2-Tab Custody Takeover UX`)
+- **Reviewer:** `ux-architect` (Native Read-Only UI/UX Specialist Subagent)
+- **Audit Scope:** Onboarding hero information architecture & loopback defaults (`README.md`, `deploy/dockerhub/README.md`, `deploy/standalone/compose.yaml`, `thumbs-up-kanban.wiki/Home.md`), shared `<AgentQuickSetupCard />` & bare `/setup` rescue UX, `/login` 0-factor MFA enrollment routing + `BroadcastChannel('kb_auth')` cross-tab sync + quiet `/llms.txt` footer, 2-tab human custody takeover UX (`PersonalSettingsPage.tsx`, `McpAccessStudio.tsx`), CWE-451 query sanitization, WCAG 2.2 AA contrast, WAI-ARIA roving tablist & polite live regions, `44px` coarse-pointer targets, strict `CSP style-src 'self'` zero-inline-style compliance, and visual inspection of zero-mock Playwright screenshots across `1440x900` (Light and Dark), `1024x768`, and `390x844`.
 
 ---
 
-### Verification Summary
+## 1. UX Architecture, Accessibility & Security-UX Verification
 
-1. **Zero Inline `style={{}}`:** Verified 0 matches across `AgentQuickSetupCard.tsx`, `SetupClaimPage.tsx`, `LoginPage.tsx`, `PersonalSettingsPage.tsx`, `McpAccessStudio.tsx`, and `AgentOnboardingPromptCard.tsx`.
-2. **4-Tier CSS Tokens:** Verified `--surface-card`, `--surface-well`, `--surface-overlay`, `--bg-canvas`, `--fg-primary`/`--fg-secondary`, `--badge-fg`, `--focus-ring`, and `--callout-*` token usage across `AgentQuickSetupCard.css`, `auth.css`, `PersonalSettingsPage.css`, and `McpAccessStudio.css`.
-3. **WAI-ARIA Roving Tablist & `role="status"` Copy Feedback (Zero CLS):**
-   - `AgentQuickSetupCard.tsx` (`L126-163`) and `PersonalSettingsPage.tsx` (`L885-922`) implement `role="tablist"` + `onKeyDown={handleRovingTablistKeyDown}` (`rovingTablist.ts:10-42`) with `tabIndex={0 | -1}`, `aria-selected`, `aria-controls`, and `role="tabpanel"` + `aria-labelledby`.
-   - `AgentQuickSetupCard.tsx` (`L177-190, L210-223`) and `LoginPage.tsx` (`L627-637`) pair `role="status" aria-live="polite" className="sr-only"` with fixed-width copy label spans (`min-width: 11ch` in `AgentQuickSetupCard.css` and `auth.css`).
-4. **`44px` Coarse-Pointer Targets & Zero Horizontal Overflow:**
-   - `@media (max-width: 767px), (pointer: coarse)` enforces `min-height: var(--tap-min, 44px)` on `.kb-agent-quick-setup-tab`, `.kb-agent-quick-setup-copy-btn`, `.kb-agent-quick-setup-signin-link` (`AgentQuickSetupCard.css`), `.auth-agent-footer-copy-btn` (`auth.css`), and `.kb-onboarding-continue-link` (`PersonalSettingsPage.css`). On mobile (`<=768px`), `.kb-mcp-studio-mint-btn` and `.kb-studio-doc-link` enforce `min-height: 44px` (`McpAccessStudio.css`).
-   - Visually inspected desktop (`1440x900` Light/Dark), tablet (`1024x768`), and mobile (`390x844`) screenshots across bare `/setup` rescue card, `/login` footer, `/docs/home`, `/settings/profile` password spotlight + Replace Authenticator App, and `/settings/mcp` token callout + overprivileged warning with clean responsive wrapping and zero horizontal overflow.
-5. **CWE-451 Query Hygiene:**
-   - `SetupClaimPage.tsx` immediately strips `?token=` via `window.history.replaceState` while preserving only `resolveSafeNext`.
-   - `LoginPage.tsx` and `useSessionGuard.ts` validate redirects through `resolveSafeNext` / `buildSafeNextTarget` (stripping `user_code`).
-   - `PersonalSettingsPage.tsx` checks `onboarding === 'password'` by strict equality and removes `onboarding` after rotation; `McpAccessStudio.tsx` validates `project` against `PROJECT_KEY_REGEX` (`^[A-Z][A-Z0-9]{1,9}$`) and `scope`/`view`/`onboarding` against strict allowlists.
-6. **Dark/Light Contrast & Docs:**
-   - Both light and dark screenshots show legible WCAG AA contrast across tabs, callouts (`--callout-important-*`, `--callout-tip-*`, `--callout-danger-*`), `#047857` mint buttons, and `/llms.txt` footer actions. `README.md` and `deploy/dockerhub/README.md` match the canonical 38-word prompt and 2-tab URLs (`/settings/profile?onboarding=password#change-password`, `/settings/mcp?scope=project&onboarding=token`).
+1. **Above-the-Fold Onboarding Hero, `127.0.0.1` Loopback Default & Wiki Sync (`README.md`, `deploy/dockerhub/README.md`, `deploy/standalone/compose.yaml`, `Home.md`):**
+   - Promotes `### Setup: Just copy it to your agent` directly under `## Getting Started` with the 3-column pipeline table (`1. Paste 1 Prompt` | `2. Agent Boots & Tailors Board` | `3. You Take Over in 2 Tabs`), the exact 38-word prompt wrapped at `<= 75` chars/line (`<= 77` cap), and the 3-bullet Zero-Trust Custody Receipt explaining automatic project naming, role-based security vs developer board tailoring (`CVE / Advisory ID`, `Impact`, `Likelihood`), untouched `~/` directories, and 2-tab human takeover.
+   - Binds host ports to `"127.0.0.1:8080:8080"` across `deploy/standalone/compose.yaml` and Options 1/1B/2/3 while keeping `KB_PUBLIC_ORIGIN=http://localhost:8080` so WebAuthn Passkeys continue working cleanly on `localhost`. Preserves `Option 1 < Option 2 < Option 3 < First-Boot Claim Flow` heading order, `0` `curl` substrings, and `https://`-only links in `deploy/dockerhub/README.md`.
 
-Status: APPROVED
+2. **Shared `<AgentQuickSetupCard />`, Bare `/setup` Rescue & `/login` Cross-Tab Sync (`AgentQuickSetupCard.tsx`, `AgentQuickSetupCard.css`, `SetupClaimPage.tsx`, `LoginPage.tsx`, `authBroadcast.ts`, `useSessionGuard.ts`, `auth.css`):**
+   - **Roving Tablist & Zero-CLS Polite Copy:** `<AgentQuickSetupCard />` (`data-testid="agent-quick-setup-card"`) wires `handleRovingTablistKeyDown` on `role="tablist"` (`aria-label="Setup mode"`) with proper `role="tab"`, `tabIndex={isActive ? 0 : -1}`, `aria-selected`, `aria-controls`, and `role="tabpanel"` (`aria-labelledby`). Copy buttons (`agent-quick-setup-copy-btn`, `setup-manual-copy-btn`, `login-copy-llms-btn`) constrain label width (`min-width: 11ch; text-align: center`) to eliminate horizontal layout shift on `"Copied!"` and announce status via a persistently mounted `<span role="status" aria-live="polite" className="sr-only">`.
+   - **Bare `/setup` Rescue & Legacy Inline-Style Cleanup:** `SetupClaimPage.tsx` (`L451-455`) keeps `"This setup link is invalid or has already been used."` and replaces the container-log dead-end with `<AgentQuickSetupCard variant="setup-recovery" />` (`setup-manual-token-cmd`, `setup-recovery-signin-link`), cleans the legacy `style={{ marginBottom: 16 }}` inline style into `.auth-alert--spacious` (`L711`), preserves validated `?next=` across `?token=` history stripping, and emits `emitAuthStateChanged()` on Step 3 completion.
+   - **0-Factor Enrollment Routing, Tab 2 Auto-Forward & Quiet Footer:** `LoginPage.tsx` routes `mfa_enrollment_required === true` to `/setup?next=<encodedSafeNext>`, auto-forwards Tab 2 to `safeNext` upon verified authenticated non-MFA-pending session via mount / `BroadcastChannel('kb_auth')` / `storage` / `visibilitychange` (with strict same-origin guard and zero tokens/URLs sent over the broadcast channel), and places the compact 1-line `login-agent-footer` below the auth cards so sign-in cards remain above the fold.
+
+3. **Two-Tab Custody Takeover & CWE-451 Query Hygiene (`PersonalSettingsPage.tsx`, `PersonalSettingsPage.css`, `McpAccessStudio.tsx`, `McpAccessStudio.css`):**
+   - **Tab 1 (`PersonalSettingsPage.tsx`):** `#change-password` sets `scroll-margin-top: 88px`; strict closed-enum `searchParams.get('onboarding') === 'password'` check prevents query reflection; `prefers-reduced-motion: reduce`-aware `scrollIntoView` + `#current-password` auto-focus + `.kb-personal-settings-section--spotlight` guide attention immediately to password rotation alongside `<Callout variant="important" testId="onboarding-password-callout">` (`role="note"`). Adds `Replace Authenticator App` (`data-testid="replace-totp-btn"`) adjacent to `Disable Authenticator App` so rotating TOTP never deadlocks on `409 LAST_FACTOR`, and transitions cleanly to `onboarding-password-rotated-callout` (`onboarding-continue-to-mcp-link`) while stripping `onboarding` via `replace: true`.
+   - **Tab 2 (`McpAccessStudio.tsx`):** `sanitizeProjectKeyParam` validates `?project=` against `PROJECT_KEY_REGEX` (`/^[A-Z][A-Z0-9]{1,9}$/`), eliminating unvalidated `<option>` reflection (`CWE-451`). Renders `<Callout variant="important" testId="onboarding-mcp-token-callout">` with high-contrast `--callout-tip-*` `onboarding-zero-keys-badge` (`0 active keys - clean custody state`) vs `--callout-warning-*` `onboarding-existing-keys-badge`, `[+ Mint Recommended Agent Key]` (`onboarding-quick-mint-btn`) pre-filling `local-coding-agent` (`/mcp/agent`, `project`/`workspace`, capability mask `31`, `30`-day TTL), and `<Callout variant="danger" compact testId="mint-overprivileged-agent-warning">` inside the Mint Modal whenever `surface === 'admin'`, `scopeTier === 'global'`, or `(capabilityMask & 192) !== 0`.
+
+4. **WCAG 2.2 AA Contrast, `44px` Touch Targets, CSP & Typography:**
+   - All new surfaces use canonical 4-tier CSS tokens (`--surface-card`, `--surface-well`, `--surface-overlay`, `--fg-primary`, `--fg-secondary`, `--badge-fg` in light / `--kb-color-primary-light` `#60a5fa` in dark + `@media (prefers-color-scheme: dark)` parity, and `--callout-*`), achieving `>= 4.5:1` text contrast in both Light and Dark themes.
+   - `@media (max-width: 767px), (pointer: coarse)` enforces `min-height: var(--tap-min, 44px)` across `.kb-agent-quick-setup-tab`, `.kb-agent-quick-setup-copy-btn`, `.kb-agent-quick-setup-signin-link`, `.auth-agent-footer-copy-btn`, `.kb-onboarding-continue-link`, and mobile inputs (`font-size: 16px`).
+   - Confirmed `0` inline `style={{}}` attributes across all modified files and `0` Unicode em-dashes or en-dashes (`check_no_dashes --all` exit `0`).
+
+---
+
+## 2. Multi-Viewport Visual Inspection (`docs/qa/KAN-853/screenshots/`)
+
+Inspected the live zero-mock Playwright PNGs across `1440x900` (Light and Dark), `1024x768`, and `390x844`:
+
+- `01-setup-bare-rescue-{desktop-light,desktop-dark,tablet-light,mobile-light}` & `01b-setup-bare-manual-tab-desktop-light-1440x900.png`:
+  - Bare `/setup` displays a calm, well-proportioned recovery card inside `.auth-panel` with clear tab indicator (`1. Copy to Agent` active in blue `--badge-fg` / `#60a5fa` dark, switching cleanly to `2. Manual Token Command` showing `docker exec thumbs-up-kanban cat /run/kanban/setup_token` and `printf` claim URL snippet), readable monospace code wells, `44px` mobile touch targets on `390x844`, and `Already completed setup? Sign in ->` footer link with zero horizontal page overflow.
+- `02-login-llms-footer-{desktop-light,desktop-dark,tablet-light,mobile-light}`:
+  - Passkey, Okta Workforce SSO (`PRIMARY`), and Local Admin disclosure cards sit completely above the fold across all viewports; the `Connecting an agent? Point it at /llms.txt` + `Copy /llms.txt` footer anchors quietly at the bottom of `.auth-panel` with balanced whitespace and crisp Light/Dark contrast.
+- `03-docs-home-hero-{desktop-light,desktop-dark,tablet-light,mobile-light}`:
+  - Offline Docs Center (`/docs`) renders `Setup: Just copy it to your agent` near the top of the executive overview with the 3-column pipeline table, `On This Page` right-rail anchor, and clean dark/light surface hierarchy.
+- `04-profile-password-custody-{desktop-light,desktop-dark,tablet-light,mobile-light}` & `04b-profile-replace-totp-{desktop-light,desktop-dark,tablet-light,mobile-light}`:
+  - `/settings/profile?onboarding=password#change-password` scrolls cleanly below the sticky topbar (`scroll-margin-top: 88px`), highlights the `Change Password` card with the purple `--callout-important-accent` spotlight border, renders the `Step 1 of 2: Rotate Your Initial Admin Password` callout, places active focus ring on `#current-password`, and renders `Replace Authenticator App` cleanly beside `Disable Authenticator App` and `Regenerate Recovery Codes` (wrapping vertically without clipping on `390x844`).
+- `05-mcp-token-custody-{desktop-light,desktop-dark,tablet-light,mobile-light}` & `06-mcp-mint-overprivileged-warning-desktop-{light,dark}-1440x900.png`:
+  - `/settings/mcp?scope=project&project=GEN&onboarding=token` pre-selects `Project` scope + `GEN - General` target project, renders the `Step 2 of 2: Mint Your Scoped MCP Access Key` callout with the high-contrast green `0 active keys - clean custody state` badge and `+ Mint Recommended Agent Key` CTA (stacking cleanly on `390x844` mobile), and displays the red `Overprivileged Key Warning` danger callout inside the Mint Modal when `ADMIN (64)` is checked while keeping the sticky `Mint Key` / `Cancel` footer reachable.
+
+---
+
+Verdict: APPROVED

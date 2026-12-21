@@ -31,7 +31,7 @@ f1f1244f0515746c36533b1d6312cca85eb1f9d8882eca324a36adf2cbb4aa3b  docs/qa/KAN-85
 9705500ebb62beb18f08c727fbda7a14df55539bc65d2b21c7a8cf5fff464035  docs/qa/KAN-853/screenshots/05-mcp-token-custody-tablet-light-1024x768.png
 8a16e0ee6c9745e1c1a212b49f75c3459b53221c7749cf1d7182e38a20590800  docs/qa/KAN-853/screenshots/06-mcp-mint-overprivileged-warning-desktop-dark-1440x900.png
 ae4242a3f88396040aa07d1d97ba6f3b0d6a433a1d9832763a112165c2fa89fc  docs/qa/KAN-853/screenshots/06-mcp-mint-overprivileged-warning-desktop-light-1440x900.png
-2310c91057877fad9a4491973ea133794820c69745d972a3672b1e5fddb78314  docs/qa/KAN-853/ui-specialist-review.md
+8aff2e4f0bc42d1395b3cd657aef86c5e8d9a0031e239871382c863e6d6e7b74  docs/qa/KAN-853/ui-specialist-review.md
 211506fe18bf12d75bea0c09ef16ba3399d92252b4fc24249302e71cdd1ac366  docs/qa/KAN-853/unit-test-results.txt
 54b68865f56dc38f25ceaa79c03ec975bd69540ab95b89770e1d97b309f1532a  kanban/tests/docs/test_first_run_onboarding.py
 e47f4973fbea1ec6c9e4d1f61f501a4c059a4743fceb4767267b569e22888b2d  kanban/web/e2e/agent-onboarding-ux.spec.ts
