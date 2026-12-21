@@ -20034,6 +20034,28 @@
             "title": "Hub Running",
             "type": "boolean"
           },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "oldest_pending_age_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Pending Age Seconds"
+          },
           "outbox_dead_letter_count": {
             "title": "Outbox Dead Letter Count",
             "type": "integer"
@@ -28446,9 +28468,9 @@
   },
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.3312",
-    "x-build-commit": "941ccf5f0642",
-    "x-openapi-bundle-hash": "1c22412f828622b49827e94910671214fec098106a9b44f0b8b8709d5186f0ef"
+    "version": "0.2.3317",
+    "x-build-commit": "33a44df61797",
+    "x-openapi-bundle-hash": "d8eb2b625601aeea43384de398697082b6c832df11ade8a9401077e9dd4d2fe5"
   },
   "openapi": "3.1.0",
   "paths": {

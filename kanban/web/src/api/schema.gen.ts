@@ -16197,6 +16197,10 @@ export interface components {
             hub_draining: boolean;
             /** Hub Running */
             hub_running: boolean;
+            /** Last Error */
+            last_error?: string | null;
+            /** Oldest Pending Age Seconds */
+            oldest_pending_age_seconds?: number | null;
             /** Outbox Dead Letter Count */
             outbox_dead_letter_count: number;
             /** Outbox Pending Count */
