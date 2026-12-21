@@ -1612,6 +1612,8 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
       expect(resolveSafeDocLinkHref('Nonexistent-Unknown-Wiki-Page')).toBeNull();
       expect(resolveSafeDocLinkHref('javascript:alert(1)')).toBeNull();
       expect(resolveSafeDocLinkHref('//evil.example.com/phish')).toBeNull();
+      expect(resolveSafeDocLinkHref('bad\\path')).toBeNull();
+      expect(resolveSafeDocLinkHref('/\\evil')).toBeNull();
 
       const { unmount } = render(
         <DocMarkdownViewer
@@ -2095,12 +2097,22 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
     });
     it('renders escaped pipes, inline-code pipes, table alignment, h5/h6, and nested lists in DocMarkdownViewer', () => {
       const md = [
+        '#### Heading Four',
         '##### Heading Five',
         '###### Heading Six',
         '',
+        '~~~txt',
+        'tilde code block',
+        '~~~',
+        '',
+        '```bad`info',
+        'not a code fence',
+        '',
+        '![](/docs-images/01-login.png)',
+        '',
         '| Left | Center | Right |',
         '| :--- | :---: | ---: |',
-        '| `a | b` | Escaped \\| Pipe | 42 |',
+        '| `a | b` | Escaped \\| Pipe | ``x | y`` |',
         '',
         '- Parent item',
         '  - Nested bullet',
@@ -2133,11 +2145,116 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
       expect(mobileBlock).not.toContain('display: block;');
 
       const fc = getChapter('feature-comparison');
-      expect(fc?.content).toContain('**Edition & Verification Date:** 2026-12-04');
+      expect(fc?.content).toMatch(/\*\*Edition & Verification Date:\*\*\s*\d{4}-\d{2}-\d{2}\b/);
+      expect(fc?.content).toContain('**Edition & Verification Date:** 2026-12-20');
+      expect(fc?.content).toContain('⚠️');
+      expect(fc?.content).toContain('Partial / Limited Scope');
+      expect(fc?.content).toContain('Paywall-Capped');
       expect(fc?.content).toContain('Provenance & Blast-Radius Gate');
       expect(fc?.content).toContain('Idempotent Import & Full Export');
       expect(fc?.content).not.toContain('Prompt-Injection Taint Gate');
       expect(fc?.content).not.toContain('Lossless Import & Full Export');
+    });
+
+    it('KAN-867: wraps exact bare status and fit cells with semantic role="img" tooltips while leaving prose cells untouched', () => {
+      const md = [
+        '| Feature | 👍kanban | Jira | Plane | GitHub | Vibe Kanban | OpenAI Symphony | Businessmap | Codebeamer | Fit | Notes |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+        '| Core Item | ✅ | ⚠️ | 🔐 | 🆓🔌 | 💰 | 💸 | ❌ | ✅ | 🔗 Companion | Includes 🛡️ Pill |',
+        '| Dedicated Item | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | 🧭 Dedicated | 🔗 Companion bridge and ✅ Core |',
+      ].join('\n');
+
+      const { container } = render(<DocMarkdownViewer content={md} />);
+      const cells = Array.from(container.querySelectorAll('td'));
+      expect(cells).toHaveLength(22);
+
+      // Bare legend tokens and Section 6 fit tokens receive semantic span wrappers
+      const tokens = Array.from(container.querySelectorAll('.kb-doc-status-token'));
+      expect(tokens).toHaveLength(18);
+
+      const expectedEmojiLabels: [string, RegExp][] = [
+        ['✅', /^Included:/],
+        ['⚠️', /^Partial \/ Limited Scope:/],
+        ['🔐', /^Paywall-Capped:/],
+        ['🆓🔌', /^Free Extension:/],
+        ['💰', /^Paid Tier:/],
+        ['💸', /^Extra Cost:/],
+        ['❌', /^None:/],
+      ];
+      for (const [symbol, pattern] of expectedEmojiLabels) {
+        const match = tokens.find((el) => el.textContent === symbol);
+        expect(match, `Expected status token span for ${symbol}`).toBeDefined();
+        expect(match?.getAttribute('role')).toBe('img');
+        expect(match?.getAttribute('aria-label')).toMatch(pattern);
+        expect(match?.getAttribute('title')).toMatch(pattern);
+      }
+
+      // Section 6 fit tokens put role="img" ONLY on the leading emoji child span and do not center text cells
+      const fitTokens = Array.from(container.querySelectorAll('.kb-doc-status-token--fit'));
+      expect(fitTokens).toHaveLength(2);
+      expect(fitTokens[0]?.getAttribute('role')).toBeNull();
+      expect(fitTokens[0]?.getAttribute('title')).toMatch(/^Companion:/);
+      expect(fitTokens[0]?.querySelector('[role="img"]')?.textContent).toBe('🔗');
+      expect(fitTokens[0]?.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('🔗');
+      expect(fitTokens[1]?.getAttribute('role')).toBeNull();
+      expect(fitTokens[1]?.getAttribute('title')).toMatch(/^Dedicated:/);
+      expect(fitTokens[1]?.querySelector('[role="img"]')?.textContent).toBe('🧭');
+      expect(fitTokens[1]?.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('🧭');
+
+      // Bare emoji cells carry .kb-doc-td--status, fit cells and prose cells do not
+      expect(cells[1]?.classList.contains('kb-doc-td--status')).toBe(true);
+      expect(cells[9]?.classList.contains('kb-doc-td--status')).toBe(false);
+      expect(cells[20]?.classList.contains('kb-doc-td--status')).toBe(false);
+
+      // Normal prose cells (including mixed inline emojis and prototype keys) must NOT be wrapped as status tokens
+      const proseCell1 = cells[10];
+      const proseCell2 = cells[21];
+      expect(proseCell1?.classList.contains('kb-doc-td--status')).toBe(false);
+      expect(proseCell1?.querySelector('.kb-doc-status-token')).toBeNull();
+      expect(proseCell1?.textContent).toBe('Includes 🛡️ Pill');
+      expect(proseCell2?.classList.contains('kb-doc-td--status')).toBe(false);
+      expect(proseCell2?.querySelector('.kb-doc-status-token')).toBeNull();
+      expect(proseCell2?.textContent).toBe('🔗 Companion bridge and ✅ Core');
+    });
+
+    it('KAN-867: covers details summary/empty-body, onNavigateDoc, and blockquote/hr edges in DocMarkdownViewer', () => {
+      const onNavDoc = vi.fn();
+      const md = [
+        '<details><summary></summary>',
+        '</details>',
+        '',
+        '<details>',
+        '<summary>Expanded Section</summary>',
+        'Inner detail line.',
+        '</details>',
+        '',
+        '> [!NOTE]',
+        '> Alert body without inline lead.',
+        '',
+        '> ',
+        '> Second line after blank quote line.',
+        '> ',
+        '',
+        '1. First ordered',
+        '  - Nested bullet under ordered',
+        '2. Second ordered',
+        '',
+        '___',
+        '',
+        'Inline ![](images/01-login.png), ![](./images/01-login.png), and ![](docs-images/01-login.png).',
+        '',
+        'See [Comparison](Feature-Comparison#legend) and ![unsafe](https://evil.example/a.png).',
+      ].join('\n');
+
+      const { container } = render(
+        <DocMarkdownViewer content={md} onNavigateDoc={onNavDoc} />,
+      );
+      expect(container.querySelectorAll('details')).toHaveLength(2);
+      expect(container.querySelector('hr')).not.toBeNull();
+      expect(container.querySelectorAll('img')).toHaveLength(3);
+      const link = screen.getByRole('link', { name: 'Comparison' });
+      fireEvent.click(link);
+      expect(onNavDoc).toHaveBeenCalledWith('/docs/feature-comparison#legend');
     });
 
     it('KAN-607: unwraps inline backticks, deduplicates repeated headings, and highlights active anchor in DocMarkdownViewer, HelpDrawer, and DocsCenterPage', () => {

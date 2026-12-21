@@ -229,6 +229,27 @@
   white-space: nowrap;
 }
 
+.kb-doc-td--status {
+  text-align: center;
+  white-space: nowrap;
+}
+
+.kb-doc-status-token {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: help;
+  border-radius: var(--radius-sm, 4px);
+  padding: 0.125rem 0.25rem;
+}
+
+.kb-doc-status-token--fit {
+  justify-content: flex-start;
+  gap: 0.25rem;
+  white-space: nowrap;
+  padding: 0;
+}
+
 .kb-doc-tr:hover {
   background: var(--bg-hover);
 }
@@ -241,6 +262,16 @@
 
 .kb-doc-link:hover {
   color: var(--focus-ring);
+}
+
+[data-theme="dark"] .kb-doc-link {
+  color: var(--kb-color-primary-light, #60a5fa);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .kb-doc-link {
+    color: var(--kb-color-primary-light, #60a5fa);
+  }
 }
 
 .kb-doc-figure {

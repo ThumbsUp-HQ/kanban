@@ -254,6 +254,69 @@ function parseTableAlignments(separatorLine: string | undefined): ('left' | 'cen
   });
 }
 
+type StatusTokenEntry =
+  | {
+      kind: 'emoji';
+      description: string;
+    }
+  | {
+      kind: 'fit';
+      emoji: string;
+      text: string;
+      description: string;
+    };
+
+const STATUS_TOKEN_METADATA: Record<string, StatusTokenEntry> = {
+  '✅': {
+    kind: 'emoji',
+    description:
+      'Included: Built into the core product (free in FOSS/free tiers, or included in the entry commercial plan when no free tier exists).',
+  },
+  '⚠️': {
+    kind: 'emoji',
+    description:
+      'Partial / Limited Scope: Basic, single-node, preview, or conditional subset is included with no commercial paywall; full enforcement, scale, or feature completeness is absent.',
+  },
+  '🔐': {
+    kind: 'emoji',
+    description:
+      'Paywall-Capped: Included in the free or entry tier with user, quota, repo-visibility, or open-core limits; full scale or self-hosted/team governance is locked behind a paid tier.',
+  },
+  '🆓🔌': {
+    kind: 'emoji',
+    description:
+      'Free Extension: Free via a separate official plugin, external MCP server package, or external CLI harness.',
+  },
+  '💰': {
+    kind: 'emoji',
+    description:
+      'Paid Tier: Locked behind higher per-seat subscription tiers (Pro, Business, Premium, or Enterprise).',
+  },
+  '💸': {
+    kind: 'emoji',
+    description:
+      'Extra Cost: Separate paid product, paid Marketplace add-on, or metered credit/runner billing.',
+  },
+  '❌': {
+    kind: 'emoji',
+    description: 'None: Unsupported.',
+  },
+  '🔗 Companion': {
+    kind: 'fit',
+    emoji: '🔗',
+    text: 'Companion',
+    description:
+      'Companion: Keep 👍kanban as your hardened engineering and agentic hub, and bridge the specialized workload via links, safe SVG/PNG exports, REST, webhooks, or /mcp/agent.',
+  },
+  '🧭 Dedicated': {
+    kind: 'fit',
+    emoji: '🧭',
+    text: 'Dedicated',
+    description:
+      'Dedicated: Use a purpose-built platform as your primary system of record when this domain governs your daily workflow or regulatory boundary.',
+  },
+};
+
 function parseMarkdownTable(
   lines: string[],
   keyPrefix: string,
@@ -291,20 +354,50 @@ function parseMarkdownTable(
             const cells = splitTableCells(b);
             return (
               <tr key={`tr-${String(rowIdx)}`} className="kb-doc-tr">
-                {cells.map((cell, colIdx) => (
-                  <td
-                    key={`td-${String(rowIdx)}-${String(colIdx)}`}
-                    className="kb-doc-td"
-                    data-align={alignments[colIdx]}
-                  >
-                    {renderInlineMarkdown(
-                      cell,
-                      `${keyPrefix}-td-${String(rowIdx)}-${String(colIdx)}`,
-                      onNavigateSection,
-                      onNavigateDoc,
-                    )}
-                  </td>
-                ))}
+                {cells.map((cell, colIdx) => {
+                  const trimmedCell = cell.trim();
+                  const statusMeta = Object.hasOwn(STATUS_TOKEN_METADATA, trimmedCell)
+                    ? STATUS_TOKEN_METADATA[trimmedCell]
+                    : undefined;
+                  const isEmojiStatus = statusMeta?.kind === 'emoji';
+                  return (
+                    <td
+                      key={`td-${String(rowIdx)}-${String(colIdx)}`}
+                      className={isEmojiStatus ? 'kb-doc-td kb-doc-td--status' : 'kb-doc-td'}
+                      data-align={alignments[colIdx]}
+                    >
+                      {statusMeta ? (
+                        statusMeta.kind === 'emoji' ? (
+                          <span
+                            className="kb-doc-status-token"
+                            role="img"
+                            aria-label={statusMeta.description}
+                            title={statusMeta.description}
+                          >
+                            {trimmedCell}
+                          </span>
+                        ) : (
+                          <span
+                            className="kb-doc-status-token kb-doc-status-token--fit"
+                            title={statusMeta.description}
+                          >
+                            <span role="img" aria-label={statusMeta.emoji}>
+                              {statusMeta.emoji}
+                            </span>{' '}
+                            {statusMeta.text}
+                          </span>
+                        )
+                      ) : (
+                        renderInlineMarkdown(
+                          cell,
+                          `${keyPrefix}-td-${String(rowIdx)}-${String(colIdx)}`,
+                          onNavigateSection,
+                          onNavigateDoc,
+                        )
+                      )}
+                    </td>
+                  );
+                })}
               </tr>
             );
           })}
@@ -457,8 +550,7 @@ export function DocMarkdownViewer({
     }
 
     const parsed: ListEntry[] = currentLines.map((raw) => {
-      const indentMatch = /^(\s*)/.exec(raw);
-      const indent = indentMatch?.[1]?.length ?? 0;
+      const indent = raw.length - raw.trimStart().length;
       const t = raw.trim();
       const ordered = /^\d+\.\s/.test(t);
       const text = ordered ? t.replace(/^\d+\.\s*/, '') : t.replace(/^[-*]\s*/, '');
@@ -468,8 +560,10 @@ export function DocMarkdownViewer({
     const roots: ListEntry[] = [];
     const stack: ListEntry[] = [];
     for (const entry of parsed) {
-      while (stack.length > 0 && (stack[stack.length - 1]?.indent ?? 0) >= entry.indent) {
+      let top = stack[stack.length - 1];
+      while (top && top.indent >= entry.indent) {
         stack.pop();
+        top = stack[stack.length - 1];
       }
       const parent = stack[stack.length - 1];
       if (parent) {
@@ -493,10 +587,10 @@ export function DocMarkdownViewer({
                 onNavigateSection,
                 onNavigateDoc,
               )}
-              {entry.children.length > 0 &&
+              {entry.children[0] &&
                 renderListTree(
                   entry.children,
-                  entry.children[0]?.ordered ?? false,
+                  entry.children[0].ordered,
                   `${prefix}-${String(idx)}-sub`,
                 )}
             </li>
