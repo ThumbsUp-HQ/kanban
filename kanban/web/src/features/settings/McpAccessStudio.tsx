@@ -1015,7 +1015,17 @@ export function McpAccessStudio({
           <strong>Personal Keys vs Service Bot Keys:</strong> Personal keys act on your behalf across permitted surfaces, while Service Bot keys provide dedicated automation identities tied to project, workspace, or server scopes.
         </div>
         <div className="kb-mcp-explainer-item">
-          <strong>Scope Tiers:</strong> Project keys are confined to tickets and docs in designated projects. Workspace keys cover all projects in this workspace. Server keys have system-wide privileges for administrative orchestration.
+          <div className="kb-settings-label-row">
+            <strong>Scope Tiers:</strong>
+            <FieldHelpHint
+              title="MCP Scope Tiers & Credential Boundary"
+              summary="Project keys isolate access to designated projects, Workspace keys span all projects in a workspace, and Server keys cover global orchestration under monotonic capability ceilings and PostgreSQL FORCE RLS."
+              docHref="/docs/three-surface-mcp-server-architecture#scope-tiers"
+              tabbable={true}
+              testId="mcp-scope-tiers-overview-help"
+            />
+          </div>{' '}
+          Project keys are confined to tickets and docs in designated projects. Workspace keys cover all projects in this workspace. Server keys have system-wide privileges for administrative orchestration.
         </div>
         <div className="kb-mcp-explainer-item" data-testid="mcp-credential-boundary-explainer">
           <strong>Monotonic Credential Boundary:</strong> Keys enforce downward capability narrowing via capability ceilings and allowed source CIDRs without privilege escalation. PostgreSQL FORCE RLS guarantees access constraints are enforced equally across /mcp/* and /api/v1/*.
@@ -1681,6 +1691,7 @@ export function McpAccessStudio({
                     summary="Lifetime duration before newly minted MCP access key expires."
                     defaultValue="30 Days (Max: Workspace TTL)"
                     docHref="/docs/three-surface-mcp-server-architecture#scope-tiers"
+                    forControlId="mint-expiry-select"
                     testId="mcp-expiry-help"
                   />
                   {maxKeyTtlDays !== undefined && maxKeyTtlDays > 0 && (
@@ -1774,6 +1785,7 @@ export function McpAccessStudio({
                           : '31 (Standard Developer Agent)'
                       }
                       docHref="/docs/three-surface-mcp-server-architecture#scope-tiers"
+                      forControlId="capability-preset-select"
                       testId="mcp-capability-ceiling-help"
                     />
                   </div>

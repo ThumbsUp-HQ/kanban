@@ -411,6 +411,7 @@ export function RbacPolicyBuilder({
                 },
               ]}
               docHref="/docs/role-and-permission-matrix#system-roles"
+              forControlId="rbac-tier-select"
               testId="rbac-tier-help"
               ariaLabel="Help for Administrative Scope Tier"
             />

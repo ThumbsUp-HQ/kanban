@@ -19,6 +19,8 @@ import {
 import * as clientModule from '../../../api/client';
 import { ApiProblem } from '../../../api/problem';
 import { ensureSessionCsrfToken } from '../../auth/useSessionGuard';
+import { ShellPanelsProvider, registerShellPanel } from '../../../app/shellPanels';
+import { HelpDrawer } from '../../docs-center/HelpDrawer';
 
 let csrfToggle = false;
 vi.mock('../../auth/useSessionGuard', () => ({
@@ -4882,6 +4884,349 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       fireEvent.click(await screen.findByTestId('request-delete-btn'));
       const docsPill = await screen.findByTestId('blast-count-docs');
       expect(docsPill.textContent).toContain('5');
+    });
+  });
+
+  describe('KAN-860: 14-Tab Help Popovers, HelpDrawer Deep-Links, and Keyboard Accessibility', () => {
+    const mockFull14TabApi = () =>
+      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (method, path) => {
+        await Promise.resolve();
+        const url = path;
+        const m = method.toUpperCase();
+        if (url.includes('/api/v1/auth/me')) {
+          return { id: 'admin-860', aal_level: 2, is_server_admin: true, is_workspace_admin: true };
+        }
+        if (url.includes('/api/v1/users/me/preferences')) {
+          return {
+            agent_onboarding_prefs: {
+              scope: 'local_only',
+              execution_mode: 'swarm',
+              model_strategy: 'quota_sipping_flash',
+              qa_rigor: 'strict_forensic',
+              custom_notes: '',
+            },
+          };
+        }
+        if (url.includes('/api/v1/projects/KAN/features')) {
+          return {
+            workspace_features: {
+              issues: true,
+              board: true,
+              table: true,
+              calendar: true,
+              timeline: true,
+              cycles: true,
+              modules: true,
+              project_stickies: true,
+              project_docs: true,
+              analytics: true,
+              saved_views: true,
+            },
+            project_overrides: {},
+            effective_features: {
+              issues: true,
+              board: true,
+              table: true,
+              calendar: true,
+              timeline: true,
+              cycles: true,
+              modules: true,
+              project_stickies: true,
+              project_docs: true,
+              analytics: true,
+              saved_views: true,
+            },
+          };
+        }
+        if (url.includes('/api/v1/projects/KAN/states')) {
+          return [
+            {
+              id: 'st-1',
+              name: 'Todo',
+              group: 'unstarted',
+              color_hex: '#2563eb',
+              sort_order: 10,
+              is_default: true,
+              wip_soft_limit: null,
+              wip_hard_limit: null,
+            },
+          ];
+        }
+        if (url.includes('/api/v1/projects/KAN/priorities')) {
+          return [{ id: 'pr-1', slug: 'high', label: 'High', emoji: '🔥', color_hex: '#ea580c', sort_order: 10, is_default: true }];
+        }
+        if (url.includes('/api/v1/projects/KAN/labels')) {
+          return [{ id: 'lb-1', name: 'security', color_hex: '#dc2626', exclusive_group: null }];
+        }
+        if (url.includes('/api/v1/projects/KAN/members')) {
+          return [];
+        }
+        if (url.includes('/api/v1/projects/KAN/modules')) {
+          return [{ id: 'mod-1', name: 'Auth Module' }];
+        }
+        if (url.includes('/api/v1/admin/rbac/roles')) {
+          return [{ id: 'role-1', slug: 'users', name: 'Users', permissions: ['issue:view'] }];
+        }
+        if (url.includes('/api/v1/projects/KAN/mcp/keys') || url.includes('/mcp/keys')) {
+          return { items: [] };
+        }
+        if (url.includes('/api/v1/projects/KAN/public-shares')) {
+          return { items: [], active_count: 0, max_active_shares: 25 };
+        }
+        if (url.includes('/api/v1/projects/KAN/workflow-hooks')) {
+          return [];
+        }
+        if (url.includes('/api/v1/projects/KAN/repo-bindings')) {
+          return [];
+        }
+        if (url.includes('/api/v1/projects/KAN/approved-wasm-modules')) {
+          return [];
+        }
+        if (url.includes('/api/v1/projects/KAN/custom-fields')) {
+          return [];
+        }
+        if (url.includes('/api/v1/projects/KAN/trash-items')) {
+          return { items: [] };
+        }
+        if (url.includes('/api/v1/projects/KAN') && m === 'GET') {
+          return {
+            id: 'p-860',
+            identifier: 'KAN',
+            name: 'Kanban Platform',
+            modules_enabled: true,
+            is_project_admin: true,
+            capabilities: ['VIEW', 'EDIT', 'ADMIN'],
+          };
+        }
+        return [];
+      });
+
+    it('14-Tab ? Coverage Matrix: renders non-nested FieldHelpHints across all 14 tabs + Public Share modal and enforces mobile CSS label wrapping', async () => {
+      mockFull14TabApi();
+      const { container } = renderComponent('KAN');
+
+      // Page Header StudioDocLink updated to 3-group overview anchor
+      const pageDocLink = await screen.findByTestId('project-settings-doc-link');
+      expect(pageDocLink.getAttribute('href')).toBe(
+        '/docs/enterprise-whitespace-and-kanban-board#project-settings-studio-3-groups-14-tabs-and-governance',
+      );
+
+      const assertHintAndOpen = async (testId: string, expectedAnchorFragment: string) => {
+        const trigger = await screen.findByTestId(testId);
+        expect(trigger.closest('label')).toBeNull();
+        expect(trigger.closest('h1, h2, h3, h4')).toBeNull();
+        expect(trigger.closest('button:not([data-testid="' + testId + '"])')).toBeNull();
+        fireEvent.click(trigger);
+        const popover = await screen.findByTestId(`${testId}-popover`);
+        expect((popover.textContent || '').trim().length).toBeGreaterThan(15);
+        const docLink = await screen.findByTestId(`${testId}-doc-link`);
+        const href = docLink.getAttribute('href') ?? '';
+        expect(href).toContain('/docs/');
+        expect(href).toContain(expectedAnchorFragment);
+        fireEvent.click(trigger);
+      };
+
+      // 1. General
+      fireEvent.click(await screen.findByTestId('project-general-advanced-section-toggle'));
+      await assertHintAndOpen('proj-general-overview-help', '#project-general-settings-and-icons');
+      await assertHintAndOpen('proj-icon-help', '#project-general-settings-and-icons');
+      await assertHintAndOpen('proj-default-modules-help', '#project-general-settings-and-icons');
+      await assertHintAndOpen('proj-skip-seq-help', '#project-general-settings-and-icons');
+
+      // 2. Features
+      fireEvent.click(screen.getByTestId('tab-features'));
+      await assertHintAndOpen('proj-features-overview-help', '#project-feature-toggles');
+      await assertHintAndOpen('proj-feature-issues-help', '#project-feature-toggles');
+      await assertHintAndOpen('proj-feature-group-project-layouts-help', '#project-feature-toggles');
+      await assertHintAndOpen('proj-feature-group-project-planning-knowledge-help', '#project-feature-toggles');
+
+      // 3. States & WIP
+      fireEvent.click(screen.getByTestId('tab-states'));
+      fireEvent.click(await screen.findByTestId('state-advanced-section-toggle'));
+      await assertHintAndOpen('states-overview-help', '#project-workflow-states-and-wip-limits');
+      await assertHintAndOpen('state-group-help', '#project-workflow-states-and-wip-limits');
+      await assertHintAndOpen('state-default-help', '#project-workflow-states-and-wip-limits');
+
+      // 4. Priorities
+      fireEvent.click(screen.getByTestId('tab-priorities'));
+      await assertHintAndOpen('priorities-overview-help', '#project-priorities');
+      await assertHintAndOpen('priority-slug-help', '#project-priorities');
+      await assertHintAndOpen('priority-sort-order-help', '#project-priorities');
+      await assertHintAndOpen('priority-default-help', '#project-priorities');
+
+      // 5. Labels
+      fireEvent.click(screen.getByTestId('tab-labels'));
+      await assertHintAndOpen('labels-overview-help', '#project-labels');
+
+      // 6. Members & Access
+      fireEvent.click(screen.getByTestId('group-security'));
+      await assertHintAndOpen('members-overview-help', '#project-members-and-access');
+      await assertHintAndOpen('members-inspect-access-help', '#project-members-and-access');
+      await assertHintAndOpen('member-role-help', '#project-members-and-access');
+
+      // 7. Roles & Permissions
+      fireEvent.click(screen.getByTestId('tab-roles'));
+      await assertHintAndOpen('project-roles-overview-help', '#granular-rbac-policy-builder');
+
+      // 8. MCP Keys
+      fireEvent.click(screen.getByTestId('tab-mcp'));
+      await assertHintAndOpen('mcp-scope-tiers-overview-help', '#scope-tiers');
+
+      // 9. Public Share + CreatePublicShareModal
+      fireEvent.click(screen.getByTestId('tab-public-share'));
+      await assertHintAndOpen('public-share-overview-help', '#public-project-sharing');
+      fireEvent.click(await screen.findByTestId('create-public-share-btn'));
+      await assertHintAndOpen('public-share-views-help', '#public-project-sharing');
+      await assertHintAndOpen('public-share-policy-help', '#public-project-sharing');
+      fireEvent.click(screen.getByTestId('create-public-share-close-btn'));
+
+      // 10. Workflow Automation
+      fireEvent.click(screen.getByTestId('group-advanced'));
+      await assertHintAndOpen('workflow-timeout-overview-help', '#the-transition-helper-pipeline');
+      await assertHintAndOpen('workflow-transition-rules-overview-help', '#the-transition-helper-pipeline');
+      await assertHintAndOpen('workflow-repo-bindings-overview-help', '#read-only-bare-git-repository-bindings');
+
+      // 11. Custom Fields
+      fireEvent.click(screen.getByTestId('tab-custom-fields'));
+      const cfDocLink = await screen.findByTestId('custom-fields-doc-link');
+      expect(cfDocLink.getAttribute('href')).toBe(
+        '/docs/guide-custom-fields#what-custom-fields-do-and-where-values-appear',
+      );
+      await assertHintAndOpen('custom-fields-overview-help', '#what-custom-fields-do-and-where-values-appear');
+
+      // 12. AI & Agents
+      fireEvent.click(screen.getByTestId('tab-ai-agents'));
+      await assertHintAndOpen('project-ai-agents-overview-help', '#agent-definitions-studio');
+      await assertHintAndOpen('pref-scope-help', '#agent-onboarding-prompt-axes');
+      await assertHintAndOpen('pref-exec-mode-help', '#agent-onboarding-prompt-axes');
+      await assertHintAndOpen('pref-model-strat-help', '#agent-onboarding-prompt-axes');
+      await assertHintAndOpen('pref-qa-rigor-help', '#agent-onboarding-prompt-axes');
+      await assertHintAndOpen('pref-custom-notes-help', '#agent-onboarding-prompt-axes');
+
+      // 13. Trash & Retention
+      fireEvent.click(screen.getByTestId('tab-trash'));
+      await assertHintAndOpen('trash-overview-help', '#project-trash-and-retention');
+
+      // 14. Danger Zone
+      fireEvent.click(screen.getByTestId('tab-danger'));
+      await assertHintAndOpen('danger-trash-overview-help', '#project-danger-zone-and-deletion');
+      await assertHintAndOpen('danger-purge-overview-help', '#project-danger-zone-and-deletion');
+
+      // HTML 4.10.4: zero buttons inside labels
+      expect(container.querySelectorAll('label button').length).toBe(0);
+
+      // Mobile CSS invariant: white-space: normal on .kb-settings-label-row label inside @media (max-width: 767px)
+      const fs = await import('node:fs');
+      const pathMod = await import('node:path');
+      const projCss = fs.readFileSync(
+        pathMod.resolve(__dirname, '../ProjectSettingsPage.css'),
+        'utf8',
+      );
+      expect(projCss).toMatch(/@media \(max-width: 767px\)[\s\S]*white-space:\s*normal/);
+    });
+
+    it('In-App HelpDrawer Deep-Link Integration: clicking StudioDocLink and More info -> opens real HelpDrawer to exact #header anchors', async () => {
+      mockFull14TabApi();
+      Element.prototype.scrollIntoView = vi.fn();
+      const unregister = registerShellPanel('help', HelpDrawer);
+
+      try {
+        render(
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter initialEntries={['/projects/KAN/settings']}>
+              <ShellPanelsProvider>
+                <ProjectSettingsPage />
+              </ShellPanelsProvider>
+            </MemoryRouter>
+          </QueryClientProvider>,
+        );
+
+        // 1. Page Header StudioDocLink -> HelpDrawer
+        const pageDocLink = await screen.findByTestId('project-settings-doc-link');
+        fireEvent.click(pageDocLink);
+        const drawer = await screen.findByTestId('help-drawer');
+        expect(drawer.textContent).toContain('Project Settings Studio (3 Groups, 14 Tabs) and Governance');
+        expect(document.getElementById('project-settings-studio-3-groups-14-tabs-and-governance')).not.toBeNull();
+        fireEvent.click(screen.getByTestId('help-drawer-close-btn'));
+
+        // 2. Standard -> Features ? -> More info ->
+        fireEvent.click(screen.getByTestId('tab-features'));
+        fireEvent.click(await screen.findByTestId('proj-features-overview-help'));
+        fireEvent.click(await screen.findByTestId('proj-features-overview-help-doc-link'));
+        await screen.findByTestId('help-drawer');
+        expect(document.getElementById('project-feature-toggles')).not.toBeNull();
+        fireEvent.click(screen.getByTestId('help-drawer-close-btn'));
+
+        // 3. Security -> Public Share ? -> More info ->
+        fireEvent.click(screen.getByTestId('group-security'));
+        fireEvent.click(screen.getByTestId('tab-public-share'));
+        fireEvent.click(await screen.findByTestId('public-share-overview-help'));
+        fireEvent.click(await screen.findByTestId('public-share-overview-help-doc-link'));
+        await screen.findByTestId('help-drawer');
+        expect(document.getElementById('public-project-sharing')).not.toBeNull();
+        fireEvent.click(screen.getByTestId('help-drawer-close-btn'));
+
+        // 4. Advanced -> Danger Zone ? -> More info ->
+        fireEvent.click(screen.getByTestId('group-advanced'));
+        fireEvent.click(screen.getByTestId('tab-danger'));
+        fireEvent.click(await screen.findByTestId('danger-trash-overview-help'));
+        fireEvent.click(await screen.findByTestId('danger-trash-overview-help-doc-link'));
+        await screen.findByTestId('help-drawer');
+        expect(document.getElementById('project-danger-zone-and-deletion')).not.toBeNull();
+      } finally {
+        unregister();
+      }
+    });
+
+    it('Keyboard & Focus Accessibility: enforces tabIndex=0 on overview hints, tabIndex=-1 + aria-describedby + F1/Alt+/ + Escape focus restore on forControlId hints', async () => {
+      mockFull14TabApi();
+      renderComponent('KAN');
+
+      // Overview hints are tabbable (tabIndex=0); form-input hints are non-tabbable (tabIndex=-1)
+      const generalOverview = await screen.findByTestId('proj-general-overview-help');
+      expect(generalOverview.getAttribute('tabindex')).toBe('0');
+
+      const projNameHelp = screen.getByTestId('proj-name-help');
+      expect(projNameHelp.getAttribute('tabindex')).toBe('-1');
+
+      const projNameInput = screen.getByTestId('project-name-input');
+      await waitFor(() => {
+        expect(projNameInput.getAttribute('aria-describedby')).toContain('kb-field-help-sr-');
+      });
+
+      // F1 on proj-name-input opens popover; Escape closes and restores focus to input
+      projNameInput.focus();
+      fireEvent.keyDown(projNameInput, { key: 'F1' });
+      expect(await screen.findByTestId('proj-name-help-popover')).toBeDefined();
+      fireEvent.keyDown(projNameInput, { key: 'Escape' });
+      expect(screen.queryByTestId('proj-name-help-popover')).toBeNull();
+      expect(document.activeElement).toBe(projNameInput);
+
+      // Alt+/ on state-group-select opens popover; Escape closes and restores focus
+      fireEvent.click(screen.getByTestId('tab-states'));
+      const stateGroupSelect = await screen.findByTestId('state-group-select');
+      await waitFor(() => {
+        expect(stateGroupSelect.getAttribute('aria-describedby')).toContain('kb-field-help-sr-');
+      });
+      stateGroupSelect.focus();
+      fireEvent.keyDown(stateGroupSelect, { key: '/', altKey: true });
+      expect(await screen.findByTestId('state-group-help-popover')).toBeDefined();
+      fireEvent.keyDown(stateGroupSelect, { key: 'Escape' });
+      expect(screen.queryByTestId('state-group-help-popover')).toBeNull();
+      expect(document.activeElement).toBe(stateGroupSelect);
+
+      // Verify AgentOnboardingPromptCard forControlId + aria-describedby + F1
+      fireEvent.click(screen.getByTestId('group-advanced'));
+      fireEvent.click(screen.getByTestId('tab-ai-agents'));
+      const scopeSelect = await screen.findByTestId('pref-scope-select');
+      await waitFor(() => {
+        expect(scopeSelect.getAttribute('aria-describedby')).toContain('kb-field-help-sr-');
+      });
+      scopeSelect.focus();
+      fireEvent.keyDown(scopeSelect, { key: 'F1' });
+      expect(await screen.findByTestId('pref-scope-help-popover')).toBeDefined();
+      fireEvent.keyDown(scopeSelect, { key: 'Escape' });
+      expect(screen.queryByTestId('pref-scope-help-popover')).toBeNull();
     });
   });
 });
