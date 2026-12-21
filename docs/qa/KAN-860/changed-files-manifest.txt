@@ -1,7 +1,7 @@
 29231ef24912bda6e5a8edcf6f45865d26d2757c3bbed89396fd51417ad5307d  docs/qa/KAN-860/api-specialist-review.md
 1c1d7278872265b89fcc452a75b05909a336fe2f3612a4e245a8b079dbad6faa  docs/qa/KAN-860/build-check.txt
 b400c725e0d089633ca16d963bc0e9494e0cbb3d6be1df709a149b2f4c35f61b  docs/qa/KAN-860/git-diff.patch
-45650a41efb815f6d1607432094adea3a44008742c22b42d8458e2bc2fe3ce2b  docs/qa/KAN-860/message-to-reality-checker.md
+8ba3bcbee67a2c86a70fff494cfa82863ae5cc5ac759dd06a40fe0e73779a2ce  docs/qa/KAN-860/message-to-reality-checker.md
 d21d914c3bab2267390e7b4e6f7d2f01a5cc72cb96a9ba413c9724b673502584  docs/qa/KAN-860/screenshots/01-standard-general-popover-desktop-light-1440x900.png
 c8874533163342dbb315638f383d2ec253f2e3f71413eeecfd8f676aaf20f2f8  docs/qa/KAN-860/screenshots/02-standard-features-popover-desktop-dark-1440x900.png
 9186cd18dd13a4f6f04711c050568d2b3918852b88e7ca030c962dfb459ee2d5  docs/qa/KAN-860/screenshots/03-standard-states-popover-tablet-light-1024x768.png

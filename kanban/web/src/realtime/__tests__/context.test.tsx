@@ -184,7 +184,10 @@ function makeRouterFetchMock(overrides?: {
         }),
       );
     }
-    return Promise.resolve(makeSessionResponse({}));
+    if (url.includes('/api/v1/auth/webauthn/credentials')) {
+      return Promise.resolve(makeSessionResponse([]));
+    }
+    return Promise.resolve(makeSessionResponse({ detail: 'not mocked' }, 404));
   });
 }
 

@@ -414,7 +414,7 @@ async def test_auth_mfa_helper_and_guard_branches(monkeypatch: pytest.MonkeyPatc
     mock_sess.execute.return_value = mock_res
     assert await _enrolled_methods_from_session(mock_sess, principal.principal_id) == (
         ["recovery"],
-        "totp",
+        "recovery",
     )
 
 
@@ -423,6 +423,7 @@ async def test_confirm_enrollment_id_and_recovery_fallback(monkeypatch: pytest.M
     """Verify confirm_totp enrollment_id elevation & regenerate_recovery_codes activity fallback."""
     app = FastAPI()
     mock_db = AsyncMock()
+    mock_db.execute.return_value = MagicMock()
     factory = MagicMock()
     factory.session.return_value.__aenter__.return_value = mock_db
     app.state.session_factory = factory

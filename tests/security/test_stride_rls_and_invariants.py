@@ -76,6 +76,7 @@ ISOLATED_TABLES = {
     "setup_claim_tokens",
     "user_identities",
     "identity_link_intents",
+    "system_settings",
 }
 
 

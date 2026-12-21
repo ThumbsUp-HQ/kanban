@@ -414,7 +414,7 @@ async def test_01_zero_context_fail_closed(db_session: AsyncSession) -> None:
             "    'rate_limit_buckets', 'local_admin_credentials', 'sessions', "
             "    'totp_factors', 'recovery_codes', 'webauthn_credentials', "
             "    'webauthn_challenges', 'oidc_auth_requests', 'setup_claim_tokens', "
-            "    'user_identities', 'identity_link_intents'"
+            "    'user_identities', 'identity_link_intents', 'system_settings'"
             "  ) "
             "ORDER BY c.relname"
         )
@@ -476,6 +476,7 @@ async def test_01_zero_context_fail_closed(db_session: AsyncSession) -> None:
         "setup_claim_tokens",
         "user_identities",
         "identity_link_intents",
+        "system_settings",
     ]
     for auth_tbl in auth_isolated_tables:
         for priv in ("SELECT", "INSERT", "UPDATE", "DELETE"):

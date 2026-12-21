@@ -49,7 +49,7 @@ fi
 safe_sha="${GITHUB_SHA:-default}"
 safe_sha="${safe_sha//[^a-zA-Z0-9._-]/_}"
 dash_url="$DASH_ENDPOINT"
-query="provider=forgejo&owner=ThumbsUp-HQ&repo=kanban"
+query="provider=forgejo&owner=ThumbsUp-HQ&repo=kanban&workflow_id=ci.yml"
 if [[ -n "${GITHUB_SHA:-}" ]]; then
   query="$query&sha=${safe_sha}"
 fi

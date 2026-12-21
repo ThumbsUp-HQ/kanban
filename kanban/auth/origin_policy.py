@@ -536,9 +536,9 @@ def _is_synthetic_asgi_default_request(
 
 
 def _safe_scheme_and_netloc(request: Request) -> tuple[str, str]:
-    """Read URL scheme and netloc safely even on minimal test scopes lacking 'path'."""
+    """Read URL scheme and netloc safely even on minimal test scopes lacking 'path' or 'headers'."""
     scope = getattr(request, "scope", None)
-    if isinstance(scope, dict) and "path" not in scope:
+    if isinstance(scope, dict) and ("path" not in scope or "headers" not in scope):
         scheme = str(scope.get("scheme") or "https").lower()
         server = scope.get("server")
         netloc = ""

@@ -3,7 +3,7 @@ c78fcad8013fe879f9a7f8dbc59dd8e3a70b4a0b443868437a0b915c975f5a7c  deploy/dockerh
 f05ecdd296e82b716e60666cb6708560f2610bbd729ba31e7f2efd8927a31ac8  docs/qa/KAN-853/api-specialist-review.md
 264aa5a931b1e481f0dea98ced929648dadd117f815797469c8b34226c186f38  docs/qa/KAN-853/build-check.txt
 78a62df1a494603f6de1609e58018851f1251cb49e75c504f4c8197ef9b6c192  docs/qa/KAN-853/git-diff.patch
-d3ecfcead4a1c9b964398be8b8d8b2b2b05d764c6620b351d6a5d1054990229b  docs/qa/KAN-853/message-to-reality-checker.md
+46bbfc0dfa82cfb099fe8863f9907773bedc07c12f19a5abf1c1f5276c1ea3e6  docs/qa/KAN-853/message-to-reality-checker.md
 5cd1262514f47fc8b790538119c195a12b1e15a8b1a26cf0a96354666d323332  docs/qa/KAN-853/screenshots/01b-setup-bare-manual-tab-desktop-light-1440x900.png
 029d1d125fda69bb7751373f3aa26ed1c39e2d3d42dae2108646329b1fa92cd2  docs/qa/KAN-853/screenshots/01-setup-bare-rescue-desktop-dark-1440x900.png
 90447d6466167172c24a2338f4d1dda0316462a278e0f8cff5ed76ab1058ea72  docs/qa/KAN-853/screenshots/01-setup-bare-rescue-desktop-light-1440x900.png

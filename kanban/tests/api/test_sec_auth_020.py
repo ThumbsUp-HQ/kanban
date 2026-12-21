@@ -252,12 +252,19 @@ async def test_positive_totp_verify_emits_ledger_and_elevates(
 
     status_res = await client.get("/api/v1/auth/mfa/status")
     assert status_res.status_code == 200, status_res.text
-    assert status_res.json() == {
+    status_body = status_res.json()
+    assert {
+        k: status_body[k]
+        for k in ("totp_enabled", "passkeys_count", "recovery_codes_remaining", "preferred_method")
+    } == {
         "totp_enabled": True,
         "passkeys_count": 0,
         "recovery_codes_remaining": 10,
         "preferred_method": "totp",
     }
+    assert status_body["domain_passkeys_count"] == 0
+    assert isinstance(status_body["current_rp_id"], str)
+    assert status_body["current_rp_id"]
 
     valid_code = totp_at(base64.b32decode(secret_b32), int(time.time()))
     totp_res = await client.post(
