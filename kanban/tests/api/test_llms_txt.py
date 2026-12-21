@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
 from kanban.ops.llms_txt import (
     _SKILL_SIGNATURE_CACHE,
+    _SOURCE_KEY_ID_CACHE,
     ALLOWED_SETUP_STAGE_SLUGS,
     ALLOWED_SKILL_SLUGS,
     MAX_LLMS_FULL_BYTES,
@@ -32,6 +33,7 @@ from kanban.ops.llms_txt import (
     SKILL_SIGNING_ALG,
     SKILL_SIGNING_DOMAIN_PREFIX,
     SKILL_SIGNING_HKDF_PURPOSE,
+    _stat_keyring_descriptor,
     build_skill_signing_frame,
     clear_skill_signature_cache,
     get_llms_full_txt_content,
@@ -979,3 +981,46 @@ def test_llms_setup_repo_sync_limits_and_dockerfile(
     assert "HEALTHCHECK" in stage5_text
     assert "/opt/kanban/.venv/bin/python" in stage5_text
     assert "/api/v1/healthz" in stage5_text
+
+
+def test_llms_txt_stage_unknown_env_kek_and_keyring_descriptor_guards(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Cover unknown stage KeyError, env KEK descriptor, keyring stat guards, and key-id LRU."""
+    with pytest.raises(KeyError, match="Unknown setup stage slug"):
+        get_llms_setup_stage_content("stage-99-unknown")
+
+    # Exercise _stat_keyring_descriptor fail-closed branches (missing, dir, symlink, 0644)
+    assert _stat_keyring_descriptor(tmp_path / "does-not-exist.json") is None
+    assert _stat_keyring_descriptor(tmp_path) is None
+    real_kr = tmp_path / "kr.json"
+    real_kr.write_text("{}", encoding="utf-8")
+    real_kr.chmod(0o644)
+    assert _stat_keyring_descriptor(real_kr) is None
+    link_kr = tmp_path / "kr-link.json"
+    link_kr.symlink_to(real_kr)
+    assert _stat_keyring_descriptor(link_kr) is None
+
+    # Exercise env KEK descriptor path and _SOURCE_KEY_ID_CACHE bounded eviction
+    _clear_kek_env(monkeypatch)
+    clear_skill_signature_cache()
+    b64_kek = base64.urlsafe_b64encode(b"\x55" * 32).decode("ascii").rstrip("=")
+    b64_pep = base64.urlsafe_b64encode(b"\x66" * 32).decode("ascii").rstrip("=")
+    b64_ses = base64.urlsafe_b64encode(b"\x77" * 32).decode("ascii").rstrip("=")
+    monkeypatch.setenv("KANBAN_MASTER_KEK", b64_kek)
+    monkeypatch.setenv("KANBAN_AUTH_PEPPER", b64_pep)
+    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", b64_ses)
+    asset = get_skill_assets()["kanban-ticket"]
+    sig_env = sign_skill_asset(asset, settings=Settings(deployment_mode="production"))
+    assert sig_env.key_id.startswith("ed25519-")
+
+    monkeypatch.setattr("kanban.ops.llms_txt._MAX_KEY_ID_CACHE_ENTRIES", 1)
+    km_alt = KeyMaterial(
+        master_kek=b"\x88" * 32,
+        auth_pepper=b"\x66" * 32,
+        session_hmac_key=b"\x77" * 32,
+        master_kek_kid="kek-alt",
+    )
+    sign_skill_asset(asset, key_material=km_alt)
+    assert len(_SOURCE_KEY_ID_CACHE) == 1
