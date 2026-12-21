@@ -297,7 +297,9 @@ describe('SEC-WEBAUTH-004 (KAN-764): Fail-Closed SessionGuard, Reactive Auth Eve
       </MemoryRouter>,
     );
     await waitFor(() => {
-      expect(screen.getByTestId('location-echo').textContent).toBe('/login');
+      expect(screen.getByTestId('location-echo').textContent).toBe(
+        '/login?next=%2Fprojects%2FKAN',
+      );
     });
     unmountMfa();
   });

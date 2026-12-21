@@ -24,6 +24,7 @@ export interface SessionStatusPayload {
   readonly workspace_id?: string | null;
   readonly aal_level?: number;
   readonly mfa_pending?: boolean;
+  readonly mfa_enrollment_required?: boolean;
   readonly csrf_token?: string | null;
   readonly idle_expires_at?: string | null;
   readonly absolute_expires_at?: string | null;
@@ -82,8 +83,12 @@ function dispatchInternalAuthLogout(reason: InternalAuthRedirectReason): void {
   }
 }
 
-function buildLoginRedirectTarget(pathname: string, search: string): string {
-  const currentFullUrl = buildSafeNextTarget(pathname, search);
+export function buildLoginRedirectTarget(
+  pathname: string,
+  search: string,
+  hash = '',
+): string {
+  const currentFullUrl = buildSafeNextTarget(pathname, search, hash);
   const safeNext = resolveSafeNext(currentFullUrl);
   return safeNext && safeNext !== '/'
     ? `/login?next=${encodeURIComponent(safeNext)}`
@@ -147,14 +152,15 @@ export function isAuthResetPath(pathname: string): boolean {
   );
 }
 
-function buildSafeNextTarget(pathname: string, search: string): string {
+function buildSafeNextTarget(pathname: string, search: string, hash = ''): string {
+  const safeHash = /^#[A-Za-z0-9_-]{1,64}$/.test(hash) ? hash : '';
   if (!search) {
-    return pathname;
+    return `${pathname}${safeHash}`;
   }
   const params = new URLSearchParams(search);
   params.delete('user_code');
   const cleanSearch = params.toString();
-  return cleanSearch ? `${pathname}?${cleanSearch}` : pathname;
+  return cleanSearch ? `${pathname}?${cleanSearch}${safeHash}` : `${pathname}${safeHash}`;
 }
 
 /* v8 ignore start */
@@ -236,12 +242,14 @@ export function useSessionGuard(
   const navFn = useNavigate();
   const pathname = loc.pathname;
   const searchRef = useRef(loc.search);
+  const hashRef = useRef(loc.hash);
   const activeControllerRef = useRef<AbortController | null>(null);
   const authInvalidatedRef = useRef(false);
 
   useEffect(() => {
     searchRef.current = loc.search;
-  }, [loc.search]);
+    hashRef.current = loc.hash;
+  }, [loc.search, loc.hash]);
 
   const [state, setState] = useState<SessionGuardState>(() => {
     if (isAuthResetPath(pathname)) {
@@ -302,7 +310,9 @@ export function useSessionGuard(
       if (emitLogout) {
         dispatchInternalAuthLogout('login');
       }
-      void navFn(buildLoginRedirectTarget(pathname, searchRef.current), { replace: true });
+      void navFn(buildLoginRedirectTarget(pathname, searchRef.current, hashRef.current), {
+        replace: true,
+      });
     }
 
     async function verifySession(controller: AbortController): Promise<void> {
@@ -383,7 +393,20 @@ export function useSessionGuard(
             mfaPending: true,
           });
           dispatchInternalAuthLogout('mfa');
-          void navFn('/login', { replace: true });
+          if (sessionData.mfa_enrollment_required === true) {
+            const safeNext = resolveSafeNext(
+              buildSafeNextTarget(pathname, searchRef.current, hashRef.current),
+            );
+            const setupTarget =
+              safeNext && safeNext !== '/'
+                ? `/setup?next=${encodeURIComponent(safeNext)}`
+                : '/setup';
+            void navFn(setupTarget, { replace: true });
+            return;
+          }
+          void navFn(buildLoginRedirectTarget(pathname, searchRef.current, hashRef.current), {
+            replace: true,
+          });
           return;
         }
 

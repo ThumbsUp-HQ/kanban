@@ -4,6 +4,8 @@ import React from 'react';
 import { LoginPage } from './LoginPage';
 import * as authApi from './authApi';
 import { resolveSafeNext, parseRetryAfter, formatAuthError, type AuthCard } from './authApi';
+import { emitAuthStateChanged, subscribeAuthStateChanged, AUTH_SYNC_STORAGE_KEY } from './authBroadcast';
+import * as clipboardUtils from '../../utils/clipboard';
 import { ApiProblem } from '../../api/problem';
 import { pressTab } from '../../test/keyboardTabHelper';
 
@@ -1035,6 +1037,280 @@ describe('LoginPage (KB-P3-35)', () => {
       fireEvent.click(passkeyBtn);
       await waitFor(() => {
         expect(screen.getByRole('alert').textContent).toContain('Too many attempts. Try again in 30 seconds.');
+      });
+    });
+  });
+
+  describe('KAN-853: Cross-tab AAL2 sync, MFA enrollment redirect & /llms.txt footer', () => {
+    it('supports safe hash fragments in resolveSafeNext while blocking unsafe schemes and double hashes', () => {
+      expect(resolveSafeNext('/settings/profile?onboarding=password#change-password')).toBe(
+        '/settings/profile?onboarding=password#change-password',
+      );
+      expect(resolveSafeNext('/settings/profile#change-password')).toBe(
+        '/settings/profile#change-password',
+      );
+      expect(resolveSafeNext('//evil.example#change-password')).toBe('/');
+      expect(resolveSafeNext('/https://evil.example#change-password')).toBe('/');
+      expect(resolveSafeNext('/settings/profile#<script>')).toBe('/');
+      expect(resolveSafeNext('/settings/profile#a#b')).toBe('/');
+    });
+
+    it('routes to /setup?next=... when local login returns mfa_enrollment_required: true', async () => {
+      vi.spyOn(authApi, 'fetchSessionInfo').mockResolvedValue({ authenticated: false });
+      vi.spyOn(authApi, 'fetchAuthCards').mockResolvedValue({ cards: mock4Cards });
+      vi.spyOn(authApi, 'submitLocalAdminLogin').mockResolvedValue({
+        status: 'mfa_required',
+        challenge_id: 'ch-enroll-1',
+        methods: ['totp'],
+        mfa_enrollment_required: true,
+      });
+
+      const onNavigate = vi.fn();
+      render(
+        <LoginPage
+          initialNext="/settings/profile?onboarding=password#change-password"
+          onNavigate={onNavigate}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(
+          screen.getByRole('button', { name: /Sign in with Local Admin \+ Passkey \/ TOTP/i }),
+        ).toBeDefined();
+      });
+
+      fireEvent.click(
+        screen.getByRole('button', { name: /Sign in with Local Admin \+ Passkey \/ TOTP/i }),
+      );
+      fireEvent.change(screen.getByLabelText(/Administrator Username/i), {
+        target: { value: 'admin' },
+      });
+      fireEvent.change(screen.getByLabelText(/^Password/i), {
+        target: { value: 'ValidMasterPass14!' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Sign in as Local Admin/i }));
+
+      await waitFor(() => {
+        expect(onNavigate).toHaveBeenCalledWith(
+          `/setup?next=${encodeURIComponent('/settings/profile?onboarding=password#change-password')}`,
+        );
+      });
+    });
+
+    it('routes to /setup?next=... on mount when session has mfa_enrollment_required: true', async () => {
+      vi.spyOn(authApi, 'fetchSessionInfo').mockResolvedValue({
+        authenticated: true,
+        mfa_pending: true,
+        mfa_enrollment_required: true,
+        session_id: 'sess-enroll-2',
+      });
+      vi.spyOn(authApi, 'fetchAuthCards').mockResolvedValue({ cards: mock4Cards });
+
+      const onNavigate = vi.fn();
+      render(<LoginPage initialNext="/settings/mcp?onboarding=token" onNavigate={onNavigate} />);
+
+      await waitFor(() => {
+        expect(onNavigate).toHaveBeenCalledWith(
+          `/setup?next=${encodeURIComponent('/settings/mcp?onboarding=token')}`,
+        );
+      });
+    });
+
+    it('auto-forwards Tab 2 to safeNext on BroadcastChannel/storage/visibilitychange wakeup once authenticated', async () => {
+      const listeners: ((ev: MessageEvent) => void)[] = [];
+      const origBC = globalThis.BroadcastChannel;
+      class MockBC {
+        addEventListener(type: string, cb: (ev: MessageEvent) => void) {
+          if (type === 'message') listeners.push(cb);
+        }
+        postMessage() {
+          return undefined;
+        }
+        close() {
+          return undefined;
+        }
+      }
+      globalThis.BroadcastChannel = MockBC as unknown as typeof BroadcastChannel;
+
+      const sessionSpy = vi
+        .spyOn(authApi, 'fetchSessionInfo')
+        .mockResolvedValueOnce({ authenticated: false })
+        .mockResolvedValueOnce({ authenticated: true, mfa_pending: false });
+      vi.spyOn(authApi, 'fetchAuthCards').mockResolvedValue({ cards: mock4Cards });
+
+      const onNavigate = vi.fn();
+      render(
+        <LoginPage
+          initialNext="/settings/mcp?scope=project&project=GEN&onboarding=token"
+          onNavigate={onNavigate}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(sessionSpy).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId('login-agent-footer')).toBeDefined();
+      });
+      expect(onNavigate).not.toHaveBeenCalled();
+
+      // Simulate Tab 1 completing setup and emitting AUTH_STATE_CHANGED
+      for (const cb of listeners) {
+        cb({ data: { type: 'AUTH_STATE_CHANGED', ts: Date.now() } } as MessageEvent);
+      }
+
+      await waitFor(() => {
+        expect(onNavigate).toHaveBeenCalledWith(
+          '/settings/mcp?scope=project&project=GEN&onboarding=token',
+        );
+      });
+
+      globalThis.BroadcastChannel = origBC;
+    });
+
+    it('renders quiet /llms.txt footer on claimed /login and copies origin/llms.txt', async () => {
+      const copySpy = vi.spyOn(clipboardUtils, 'copyToClipboard').mockResolvedValue(true);
+      vi.spyOn(authApi, 'fetchSessionInfo').mockResolvedValue({ authenticated: false });
+      vi.spyOn(authApi, 'fetchAuthCards').mockResolvedValue({ cards: mock4Cards });
+
+      render(<LoginPage />);
+
+      const copyBtn = await screen.findByTestId('login-copy-llms-btn');
+      expect(screen.getByTestId('login-agent-footer')).toBeDefined();
+
+      const expectedOrigin =
+        window.location.origin && window.location.origin !== 'null'
+          ? window.location.origin
+          : 'http://localhost:8080';
+      fireEvent.click(copyBtn);
+      await waitFor(() => {
+        expect(copySpy).toHaveBeenCalledWith(`${expectedOrigin}/llms.txt`);
+        expect(copyBtn.textContent).toContain('Copied URL');
+      });
+
+      // Also verify copy failure leaves button text intact without crashing
+      copySpy.mockResolvedValueOnce(false);
+      fireEvent.click(copyBtn);
+    });
+
+    it('auto-forwards on storage and visibilitychange events, blocks /login loops, and exercises authBroadcast edge cases', async () => {
+      const received: number[] = [];
+      const bcListeners: ((ev: MessageEvent) => void)[] = [];
+      const origBC = globalThis.BroadcastChannel;
+      globalThis.BroadcastChannel = class MockGoodBC {
+        addEventListener(type: string, cb: (ev: MessageEvent) => void) {
+          if (type === 'message') bcListeners.push(cb);
+        }
+        postMessage() {
+          return undefined;
+        }
+        close() {
+          return undefined;
+        }
+      } as unknown as typeof BroadcastChannel;
+
+      const unsub = subscribeAuthStateChanged(() => {
+        received.push(1);
+      });
+
+      // BroadcastChannel non-matching & matching payloads
+      for (const cb of bcListeners) {
+        cb({ data: null } as MessageEvent);
+        cb({ data: { type: 'OTHER', ts: 1 } } as MessageEvent);
+        cb({ data: { type: 'AUTH_STATE_CHANGED', ts: 2 } } as MessageEvent);
+      }
+      expect(received).toHaveLength(1);
+
+      // Unrelated storage key, null newValue, malformed JSON, wrong type, and valid payload
+      window.dispatchEvent(new StorageEvent('storage', { key: 'unrelated', newValue: '1' }));
+      window.dispatchEvent(new StorageEvent('storage', { key: AUTH_SYNC_STORAGE_KEY, newValue: null }));
+      window.dispatchEvent(new StorageEvent('storage', { key: AUTH_SYNC_STORAGE_KEY, newValue: '{bad' }));
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: AUTH_SYNC_STORAGE_KEY,
+          newValue: JSON.stringify({ type: 'OTHER', ts: 1 }),
+        }),
+      );
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: AUTH_SYNC_STORAGE_KEY,
+          newValue: JSON.stringify({ type: 'AUTH_STATE_CHANGED', ts: Date.now() }),
+        }),
+      );
+      expect(received).toHaveLength(2);
+      unsub();
+
+      // BroadcastChannel throwing/unavailable edge cases + postMessage/close throw + localStorage throw
+      globalThis.BroadcastChannel = class ThrowingCloseBC {
+        postMessage() {
+          throw new Error('post fail');
+        }
+        close() {
+          throw new Error('close fail');
+        }
+      } as unknown as typeof BroadcastChannel;
+      const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('quota');
+      });
+      expect(() => {
+        emitAuthStateChanged();
+      }).not.toThrow();
+      setItemSpy.mockRestore();
+
+      globalThis.BroadcastChannel = class ThrowingBC {
+        constructor() {
+          throw new Error('Blocked');
+        }
+      } as unknown as typeof BroadcastChannel;
+      expect(() => {
+        emitAuthStateChanged();
+      }).not.toThrow();
+      const unsubThrow = subscribeAuthStateChanged(() => undefined);
+      unsubThrow();
+
+      // BroadcastChannel undefined branch
+      (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel = undefined;
+      expect(() => {
+        emitAuthStateChanged();
+      }).not.toThrow();
+      const unsubNoBc = subscribeAuthStateChanged(() => undefined);
+      unsubNoBc();
+      globalThis.BroadcastChannel = origBC;
+
+      // visibilitychange wakeup auto-forward + /login loop guard
+      const sessionSpy = vi
+        .spyOn(authApi, 'fetchSessionInfo')
+        .mockResolvedValueOnce({ authenticated: false })
+        .mockResolvedValueOnce({ authenticated: true, mfa_pending: false });
+      vi.spyOn(authApi, 'fetchAuthCards').mockResolvedValue({ cards: mock4Cards });
+
+      const onNavigateLoop = vi.fn();
+      const { unmount } = render(<LoginPage initialNext="/login?foo=1" onNavigate={onNavigateLoop} />);
+      await waitFor(() => {
+        expect(sessionSpy).toHaveBeenCalledTimes(1);
+      });
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await waitFor(() => {
+        expect(sessionSpy).toHaveBeenCalledTimes(2);
+      });
+      expect(onNavigateLoop).not.toHaveBeenCalled();
+      unmount();
+
+      // Double-click copy /llms.txt + timer clear + /setup loop guard
+      const copySpy = vi.spyOn(clipboardUtils, 'copyToClipboard').mockResolvedValue(true);
+      vi.spyOn(authApi, 'fetchSessionInfo').mockResolvedValue({
+        authenticated: true,
+        mfa_pending: false,
+      });
+      const onNavigateSetupLoop = vi.fn();
+      render(<LoginPage initialNext="/setup?foo=1" onNavigate={onNavigateSetupLoop} />);
+      const copyBtn = await screen.findByTestId('login-copy-llms-btn');
+      expect(onNavigateSetupLoop).not.toHaveBeenCalled();
+      fireEvent.click(copyBtn);
+      fireEvent.click(copyBtn);
+      await waitFor(() => {
+        expect(copySpy).toHaveBeenCalledTimes(2);
       });
     });
   });

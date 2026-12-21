@@ -986,5 +986,49 @@
   line-height: 1.4;
 }
 
+.kb-mcp-onboarding-callout {
+  margin-bottom: var(--space-4, 16px);
+}
+
+@media (max-width: 640px) {
+  .kb-mcp-onboarding-callout .kb-callout__header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .kb-mcp-onboarding-callout .kb-callout__actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+}
+
+.kb-mcp-onboarding-badge-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+}
+
+.kb-mcp-integrity-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.kb-mcp-integrity-badge--zero {
+  background-color: var(--callout-tip-bg);
+  color: var(--callout-tip-fg);
+  border: 1px solid var(--callout-tip-border);
+}
+
+.kb-mcp-integrity-badge--existing {
+  background-color: var(--callout-warning-bg);
+  color: var(--callout-warning-fg);
+  border: 1px solid var(--callout-warning-border);
+}
+
 
 

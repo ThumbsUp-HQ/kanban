@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 15s
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-http://localhost:8080}"
     volumes:

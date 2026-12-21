@@ -1,0 +1,200 @@
+/* Copyright 2026 Kanban Platform Contributors */
+/* Apache-2.0 License. See LICENSE for details. */
+
+.kb-agent-quick-setup-card {
+  margin-top: var(--space-4, 16px);
+  padding: var(--space-4, 16px);
+  background-color: var(--surface-card, var(--bg-surface));
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg, 10px);
+  color: var(--fg-primary);
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.kb-agent-quick-setup-header {
+  margin-bottom: var(--space-3, 12px);
+}
+
+.kb-agent-quick-setup-title {
+  margin: 0 0 var(--space-1, 4px) 0;
+  font-size: var(--type-section-title, 1.125rem);
+  font-weight: var(--type-section-title-weight, 600);
+  line-height: var(--type-section-title-lh, 1.35);
+  color: var(--fg-primary);
+}
+
+.kb-agent-quick-setup-subtitle {
+  margin: 0;
+  font-size: var(--text-sm, 0.875rem);
+  line-height: 1.5;
+  color: var(--fg-secondary);
+}
+
+.kb-agent-quick-setup-tablist {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--space-1, 4px);
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: var(--space-3, 12px);
+}
+
+.kb-agent-quick-setup-tab {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: var(--space-2, 8px) var(--space-2, 10px);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  min-height: 38px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+}
+
+.kb-agent-quick-setup-tab:hover {
+  color: var(--fg-primary);
+}
+
+.kb-agent-quick-setup-tab:focus-visible {
+  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm, 4px);
+}
+
+.kb-agent-quick-setup-tab--active {
+  color: var(--badge-fg);
+  border-bottom-color: var(--badge-fg);
+  font-weight: 600;
+}
+
+.kb-agent-quick-setup-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+}
+
+.kb-agent-quick-setup-pre {
+  margin: 0;
+  padding: var(--space-3, 12px);
+  background-color: var(--surface-well);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 6px);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--fg-primary);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  overflow-x: auto;
+}
+
+.kb-agent-quick-setup-hint {
+  margin: 0;
+  font-size: var(--text-xs, 0.75rem);
+  color: var(--fg-secondary);
+}
+
+.kb-agent-quick-setup-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3, 12px);
+}
+
+.kb-agent-quick-setup-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 14px;
+  min-height: 36px;
+  background-color: var(--surface-overlay, var(--surface-card));
+  color: var(--badge-fg);
+  border: 1px solid var(--border-strong, var(--border-subtle));
+  border-radius: var(--radius-md, 6px);
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kb-agent-quick-setup-copy-btn:hover {
+  background-color: var(--bg-hover);
+  border-color: var(--badge-fg);
+}
+
+.kb-agent-quick-setup-copy-btn:focus-visible {
+  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.kb-agent-quick-setup-copy-label {
+  display: inline-block;
+  min-width: 11ch;
+  text-align: center;
+}
+
+.kb-agent-quick-setup-footer {
+  margin-top: var(--space-4, 16px);
+  padding-top: var(--space-3, 12px);
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.kb-agent-quick-setup-signin-link {
+  color: var(--badge-fg);
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: 600;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
+
+.kb-agent-quick-setup-signin-link:hover {
+  text-decoration: underline;
+}
+
+.kb-agent-quick-setup-signin-link:focus-visible {
+  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm, 4px);
+}
+
+[data-theme='dark'] .kb-agent-quick-setup-tab--active {
+  color: var(--kb-color-primary-light, #60a5fa);
+  border-bottom-color: var(--kb-color-primary-light, #60a5fa);
+}
+
+[data-theme='dark'] .kb-agent-quick-setup-copy-btn,
+[data-theme='dark'] .kb-agent-quick-setup-signin-link {
+  color: var(--kb-color-primary-light, #60a5fa);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .kb-agent-quick-setup-tab--active {
+    color: var(--kb-color-primary-light, #60a5fa);
+    border-bottom-color: var(--kb-color-primary-light, #60a5fa);
+  }
+
+  :root:not([data-theme='light']) .kb-agent-quick-setup-copy-btn,
+  :root:not([data-theme='light']) .kb-agent-quick-setup-signin-link {
+    color: var(--kb-color-primary-light, #60a5fa);
+  }
+}
+
+@media (max-width: 480px) {
+  .kb-agent-quick-setup-tablist {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .kb-agent-quick-setup-tab,
+  .kb-agent-quick-setup-copy-btn,
+  .kb-agent-quick-setup-signin-link {
+    min-height: var(--tap-min, 44px);
+  }
+}

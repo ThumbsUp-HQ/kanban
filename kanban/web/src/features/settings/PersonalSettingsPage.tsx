@@ -106,6 +106,7 @@ export function PersonalSettingsPage(): JSX.Element {
   const location = useLocation();
   const activeTab: 'profile' | 'achievements' =
     searchParams.get('tab') === 'achievements' ? 'achievements' : 'profile';
+  const isOnboardingPassword = searchParams.get('onboarding') === 'password';
   const highlightedSlug = location.hash.length > 1 ? location.hash.slice(1) : undefined;
   const silentUnreadCount = useSilentAchievementUnreadCount();
 
@@ -163,6 +164,10 @@ export function PersonalSettingsPage(): JSX.Element {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showCurrentPw, setShowCurrentPw] = useState(false);
   const [showNewPw, setShowNewPw] = useState(false);
+  const [onboardingPasswordRotated, setOnboardingPasswordRotated] = useState(false);
+  const changePasswordSectionRef = useRef<HTMLElement | null>(null);
+  const currentPasswordInputRef = useRef<HTMLInputElement | null>(null);
+  const onboardingScrolledRef = useRef(false);
 
   // Modals state
   const [recoveryModalCodes, setRecoveryModalCodes] = useState<string[] | null>(null);
@@ -196,6 +201,27 @@ export function PersonalSettingsPage(): JSX.Element {
     queryKey: ['myProfile'],
     queryFn: fetchMyProfile,
   });
+
+  useEffect(() => {
+    if (!isOnboardingPassword || activeTab !== 'profile' || isProfileLoading) {
+      return;
+    }
+    if (onboardingScrolledRef.current) {
+      return;
+    }
+    onboardingScrolledRef.current = true;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (typeof changePasswordSectionRef.current?.scrollIntoView === 'function') {
+      changePasswordSectionRef.current.scrollIntoView({
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+        block: 'start',
+      });
+    }
+    currentPasswordInputRef.current?.focus();
+  }, [isOnboardingPassword, activeTab, isProfileLoading]);
 
   const currentAvatarUrl = profile?.avatar_url ?? null;
   const hasValidAvatar = Boolean(currentAvatarUrl && validAvatarUrl === currentAvatarUrl);
@@ -470,6 +496,17 @@ export function PersonalSettingsPage(): JSX.Element {
         setCurrentPassword('');
         setNewPassword('');
         setConfirmPassword('');
+        if (isOnboardingPassword) {
+          setOnboardingPasswordRotated(true);
+          setSearchParams(
+            (prev) => {
+              const next = new URLSearchParams(prev);
+              next.delete('onboarding');
+              return next;
+            },
+            { replace: true },
+          );
+        }
       } catch (err) {
         if (!handleInterceptAal2(err, action)) {
           setErrorMsg(err instanceof Error ? err.message : 'Failed to change password.');
@@ -936,7 +973,12 @@ export function PersonalSettingsPage(): JSX.Element {
       </section>
 
       {/* Section 2: Password Change */}
-      <section className="kb-personal-settings-section" aria-labelledby="section-password-title">
+      <section
+        id="change-password"
+        ref={changePasswordSectionRef}
+        className={`kb-personal-settings-section${isOnboardingPassword ? ' kb-personal-settings-section--spotlight' : ''}`}
+        aria-labelledby="section-password-title"
+      >
         <h2 id="section-password-title" className="kb-personal-settings-section-title">
           Change Password
         </h2>
@@ -945,6 +987,43 @@ export function PersonalSettingsPage(): JSX.Element {
           Updating your password will revoke all other active sessions across devices.
         </p>
 
+        {isOnboardingPassword && (
+          <Callout
+            variant="important"
+            title="Step 1 of 2: Rotate Your Initial Admin Password"
+            testId="onboarding-password-callout"
+            className="kb-personal-settings-onboarding-callout"
+          >
+            <p>
+              Take custody of your 👍kanban instance by setting a private password now. You can
+              also replace your Authenticator App in Section 4 below without disabling 2FA first.
+            </p>
+          </Callout>
+        )}
+
+        {onboardingPasswordRotated && (
+          <Callout
+            variant="tip"
+            title="Password Rotated"
+            testId="onboarding-password-rotated-callout"
+            className="kb-personal-settings-onboarding-callout"
+            actions={
+              <Link
+                to="/settings/mcp?onboarding=token"
+                className="kb-personal-settings-btn kb-personal-settings-btn-primary kb-onboarding-continue-link"
+                data-testid="onboarding-continue-to-mcp-link"
+              >
+                Continue to Step 2: Mint MCP Key -&gt;
+              </Link>
+            }
+          >
+            <p>
+              Your password is updated and prior sessions were revoked. Continue to Step 2 to mint
+              your scoped MCP key.
+            </p>
+          </Callout>
+        )}
+
         <form onSubmit={(e) => { void handlePasswordSubmit(e); }} className="kb-personal-settings-form">
           <div className="kb-personal-settings-field">
             <label htmlFor="current-password" className="kb-personal-settings-label">
@@ -952,6 +1031,7 @@ export function PersonalSettingsPage(): JSX.Element {
             </label>
             <div className="kb-personal-settings-password-wrapper">
               <input
+                ref={currentPasswordInputRef}
                 id="current-password"
                 data-testid="current-password-input"
                 type={showCurrentPw ? 'text' : 'password'}
@@ -1286,14 +1366,24 @@ export function PersonalSettingsPage(): JSX.Element {
                   Configure Authenticator App
                 </button>
               ) : (
-                <button
-                  type="button"
-                  className="kb-personal-settings-btn kb-personal-settings-btn-danger"
-                  data-testid="disable-totp-btn"
-                  onClick={() => { void handleDisableTotp(); }}
-                >
-                  Disable Authenticator App
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="kb-personal-settings-btn kb-personal-settings-btn-secondary"
+                    data-testid="replace-totp-btn"
+                    onClick={() => { void handleStartTotpEnroll(); }}
+                  >
+                    Replace Authenticator App
+                  </button>
+                  <button
+                    type="button"
+                    className="kb-personal-settings-btn kb-personal-settings-btn-danger"
+                    data-testid="disable-totp-btn"
+                    onClick={() => { void handleDisableTotp(); }}
+                  >
+                    Disable Authenticator App
+                  </button>
+                </>
               )}
 
               <button

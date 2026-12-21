@@ -27,8 +27,34 @@ import { AuthCardButton } from './AuthCardButton';
 import { LdapLoginForm } from './LdapLoginForm';
 import { LocalAdminDisclosure } from './LocalAdminDisclosure';
 import { SecondFactorStep } from './SecondFactorStep';
+import { emitAuthStateChanged, subscribeAuthStateChanged } from './authBroadcast';
+import { copyToClipboard } from '../../utils/clipboard';
 import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
 import './auth.css';
+
+function isStrictSameOriginForwardTarget(target: string): boolean {
+  if (!target.startsWith('/') || target.startsWith('//')) {
+    return false;
+  }
+  const [pathOnly = ''] = target.split(/[?#]/);
+  if (
+    pathOnly === '/login' ||
+    pathOnly.startsWith('/login/') ||
+    pathOnly === '/setup' ||
+    pathOnly.startsWith('/setup/')
+  ) {
+    return false;
+  }
+  try {
+    const base =
+      typeof window !== 'undefined' && window.location.origin
+        ? window.location.origin
+        : 'http://localhost';
+    return new URL(target, base).origin === base;
+  } catch {
+    return false;
+  }
+}
 
 export interface LoginPageProps {
   initialCards?: AuthCard[];
@@ -69,12 +95,18 @@ export function LoginPage({
     return null;
   });
   const [copiedCommand, setCopiedCommand] = useState(false);
+  const [copiedLlms, setCopiedLlms] = useState(false);
   const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const llmsCopyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoForwardedRef = useRef(false);
 
   useEffect(() => {
     return () => {
       if (copyTimeoutRef.current) {
         clearTimeout(copyTimeoutRef.current);
+      }
+      if (llmsCopyTimeoutRef.current) {
+        clearTimeout(llmsCopyTimeoutRef.current);
       }
     };
   }, []);
@@ -111,19 +143,64 @@ export function LoginPage({
     };
   }, []);
 
-  useEffect(() => {
-    const isMounted = { current: true };
-    void (async () => {
+  const navigateTo = useCallback(
+    (target: string) => {
+      if (onNavigate) {
+        onNavigate(target);
+      } else {
+        window.location.assign(target);
+      }
+    },
+    [onNavigate],
+  );
+
+  const handleAuthSuccess = useCallback(() => {
+    navigateTo(safeNext);
+  }, [navigateTo, safeNext]);
+
+  const routeToSetupEnrollment = useCallback(() => {
+    if (autoForwardedRef.current) return;
+    autoForwardedRef.current = true;
+    navigateTo(`/setup?next=${encodeURIComponent(safeNext)}`);
+  }, [navigateTo, safeNext]);
+
+  const syncSessionState = useCallback(
+    async (isMountedRef?: { current: boolean }): Promise<void> => {
       try {
         const sessionInfo = await fetchSessionInfo();
-        if (isMounted.current && sessionInfo.authenticated && sessionInfo.mfa_pending) {
+        if (isMountedRef && !isMountedRef.current) return;
+        if (sessionInfo.authenticated && sessionInfo.mfa_pending) {
+          if (sessionInfo.mfa_enrollment_required === true) {
+            routeToSetupEnrollment();
+            return;
+          }
           setMfaChallenge({
             challengeId: sessionInfo.session_id ?? 'session-mfa',
             methods: ['webauthn', 'totp', 'recovery'],
           });
+          return;
+        }
+        if (
+          sessionInfo.authenticated &&
+          !sessionInfo.mfa_pending &&
+          !autoForwardedRef.current &&
+          isStrictSameOriginForwardTarget(safeNext)
+        ) {
+          autoForwardedRef.current = true;
+          handleAuthSuccess();
         }
       } catch {
         // Session bootstrap error non-fatal; continue to card fetching
+      }
+    },
+    [handleAuthSuccess, routeToSetupEnrollment, safeNext],
+  );
+
+  useEffect(() => {
+    const isMounted = { current: true };
+    void (async () => {
+      try {
+        await syncSessionState(isMounted);
       } finally {
         if (isMounted.current) {
           setSessionChecked(true);
@@ -148,24 +225,34 @@ export function LoginPage({
       }
     })();
 
+    const unsubscribeBroadcast = subscribeAuthStateChanged(() => {
+      void syncSessionState(isMounted);
+    });
+
+    const handleVisibilityChange = (): void => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void syncSessionState(isMounted);
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
     return () => {
       isMounted.current = false;
+      unsubscribeBroadcast();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
     };
-  }, [initialCards]);
+  }, [initialCards, syncSessionState]);
 
   useEffect(() => {
     if (error && alertRef.current) {
       alertRef.current.focus();
     }
   }, [error]);
-
-  const handleAuthSuccess = useCallback(() => {
-    if (onNavigate) {
-      onNavigate(safeNext);
-    } else {
-      window.location.assign(safeNext);
-    }
-  }, [onNavigate, safeNext]);
 
   const handlePasskeyLogin = useCallback(async () => {
     if (passkeyLoadingRef.current) return;
@@ -192,6 +279,7 @@ export function LoginPage({
 
       setPasskeyPreferred();
       setPasskeyPreferredState(true);
+      emitAuthStateChanged();
       handleAuthSuccess();
     } catch (err: unknown) {
       if (isWebAuthnCancelError(err)) {
@@ -252,13 +340,37 @@ export function LoginPage({
 
   const handleLoginResponse = (response: AuthLoginResponse) => {
     setError(null);
+    if (response.mfa_enrollment_required === true) {
+      routeToSetupEnrollment();
+      return;
+    }
     if (response.status === 'mfa_required') {
       setMfaChallenge({
         challengeId: response.challenge_id,
         methods: response.methods,
       });
     } else {
+      emitAuthStateChanged();
       handleAuthSuccess();
+    }
+  };
+
+  const handleCopyLlmsUrl = async () => {
+    const origin =
+      typeof window !== 'undefined' &&
+      window.location.origin &&
+      window.location.origin !== 'null'
+        ? window.location.origin
+        : 'http://localhost:8080';
+    const ok = await copyToClipboard(`${origin}/llms.txt`);
+    if (ok) {
+      setCopiedLlms(true);
+      if (llmsCopyTimeoutRef.current) {
+        clearTimeout(llmsCopyTimeoutRef.current);
+      }
+      llmsCopyTimeoutRef.current = setTimeout(() => {
+        setCopiedLlms(false);
+      }, 2000);
     }
   };
 
@@ -344,7 +456,10 @@ export function LoginPage({
           <SecondFactorStep
             challengeId={mfaChallenge.challengeId}
             methods={mfaChallenge.methods}
-            onSuccess={handleAuthSuccess}
+            onSuccess={() => {
+              emitAuthStateChanged();
+              handleAuthSuccess();
+            }}
             onError={(err) => { setError(err); }}
             onSessionExpired={() => {
               setMfaChallenge(null);
@@ -501,6 +616,27 @@ export function LoginPage({
                 />
               </div>
             ) : null}
+
+            <footer className="auth-agent-footer" data-testid="login-agent-footer">
+              <span className="auth-agent-footer-text">
+                Connecting an agent? Point it at <code>/llms.txt</code>
+              </span>
+              <button
+                type="button"
+                className="auth-agent-footer-copy-btn"
+                data-testid="login-copy-llms-btn"
+                onClick={() => {
+                  void handleCopyLlmsUrl();
+                }}
+              >
+                <span className="auth-agent-copy-label">
+                  {copiedLlms ? 'Copied URL' : 'Copy /llms.txt'}
+                </span>
+              </button>
+              <span role="status" aria-live="polite" className="sr-only">
+                {copiedLlms ? 'Copied /llms.txt URL to clipboard.' : ''}
+              </span>
+            </footer>
           </>
         )}
       </div>

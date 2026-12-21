@@ -43,7 +43,8 @@ def _assert_valid_standalone_compose(compose_data: dict[str, Any], source_label:
     assert svc["container_name"] == "thumbs-up-kanban", source_label
     assert svc["restart"] == "unless-stopped", source_label
     assert svc["stop_grace_period"] == "15s", source_label
-    assert "8080:8080" in svc["ports"], source_label
+    assert "127.0.0.1:8080:8080" in svc["ports"], source_label
+    assert "8080:8080" not in svc["ports"], source_label
 
     env = cast("dict[str, Any]", svc["environment"])
     assert "http://localhost:8080" in str(env["KB_PUBLIC_ORIGIN"]), source_label
@@ -86,15 +87,53 @@ def test_standalone_compose_yamls_match_contract(
     _assert_valid_standalone_compose(parsed, source_name)
 
 
+_TEXT_FENCE_RE: Final[re.Pattern[str]] = re.compile(r"```text\n(.*?)```", re.DOTALL)
+_WIKI_MANIFEST: Final[Path] = (
+    REPO_ROOT / "kanban" / "web" / "src" / "features" / "docs-center" / "wikiManifest.ts"
+)
+_EXPECTED_HERO_PROMPT: Final[str] = (
+    "Goal: set up 👍kanban locally and hand control back to me. Read "
+    "https://raw.githubusercontent.com/ThumbsUp-HQ/kanban/main/llms-setup.txt "
+    "and execute one step at a time: start Docker, read "
+    "http://localhost:8080/llms.txt, tailor my project and repo skills, then open "
+    "the password and MCP token tabs."
+)
+
+
+def _assert_hero_onboarding_section(text: str, source_label: str) -> None:
+    """Assert Setup: Just copy it to your agent hero, 38-word prompt, and custody receipt."""
+    assert "1. Paste 1 Prompt" in text, source_label
+    assert "2. Agent Boots & Tailors Board" in text, source_label
+    assert "3. You Take Over in 2 Tabs" in text, source_label
+    assert "What your agent automates:" in text, source_label
+    assert "CVE / Advisory ID" in text, source_label
+    assert "What your agent never touches:" in text, source_label
+    assert "Where you take over:" in text, source_label
+
+    match = _TEXT_FENCE_RE.search(text)
+    assert match is not None, f"Missing ```text block in {source_label}"
+    fence_body = match.group(1).strip("\n")
+    lines = fence_body.splitlines()
+    assert all(len(line) <= 77 for line in lines), f"Line > 77 chars in {source_label}: {lines}"
+    joined = " ".join(line.strip() for line in lines)
+    assert joined == _EXPECTED_HERO_PROMPT, source_label
+    assert len(joined.split()) == 38, source_label
+
+
 def test_readme_documents_three_tracks_and_query_token_setup_flow() -> None:
-    """Positive: README.md documents all 3 tracks in order and requires /setup?token= flow."""
+    """Positive: README.md documents hero, loopback binding, 3 tracks, and /setup?token= flow."""
     text = ROOT_README.read_text(encoding="utf-8")
 
+    hero_idx = text.index("### Setup: Just copy it to your agent")
     opt1_idx = text.index("#### Option 1: Docker Compose from Docker Hub")
     opt2_idx = text.index("#### Option 2: Build and Run Directly from GitHub")
     opt3_idx = text.index("#### Option 3: Build and Run from Local Source")
     claim_idx = text.index("### First-Boot Claim Flow (Zero Default Passwords)")
-    assert opt1_idx < opt2_idx < opt3_idx < claim_idx
+    assert hero_idx < opt1_idx < opt2_idx < opt3_idx < claim_idx
+
+    _assert_hero_onboarding_section(text[hero_idx:opt1_idx], "README.md")
+    assert text.count("-p 127.0.0.1:8080:8080") >= 3
+    assert "-p 8080:8080" not in text
 
     assert "deploy/standalone/compose.yaml" in text
     assert "docker compose -f deploy/standalone/compose.yaml up -d --wait" in text
@@ -120,11 +159,21 @@ def test_dockerhub_readme_onboarding_order_hygiene_and_trusted_proxies_default()
     assert 0 < len(text.encode("utf-8")) <= sync_dockerhub_readme.MAX_README_BYTES
     assert "curl" not in text.lower()
 
+    hero_idx = text.index("### Setup: Just copy it to your agent")
     opt1_idx = text.index("## Option 1: Docker Compose from Docker Hub")
     docker_run_idx = text.index("### Option 1B: `docker run` from Docker Hub")
     opt2_idx = text.index("### Option 2: Build and Run Directly from GitHub")
     opt3_idx = text.index("### Option 3: Build and Run from Local Source")
-    assert opt1_idx < docker_run_idx < opt2_idx < opt3_idx
+    assert hero_idx < opt1_idx < docker_run_idx < opt2_idx < opt3_idx
+
+    _assert_hero_onboarding_section(text[hero_idx:opt1_idx], "deploy/dockerhub/README.md")
+    assert text.count("-p 127.0.0.1:8080:8080") >= 3
+    assert "-p 8080:8080" not in text
+
+    manifest_text = _WIKI_MANIFEST.read_text(encoding="utf-8")
+    assert "Setup: Just copy it to your agent" in manifest_text
+    assert "1. Paste 1 Prompt" in manifest_text
+    assert "CVE / Advisory ID" in manifest_text
 
     assert "printf 'http://localhost:8080/setup?token=%s\\n'" in text
     assert "$(docker exec thumbs-up-kanban cat /run/kanban/setup_token)" in text
