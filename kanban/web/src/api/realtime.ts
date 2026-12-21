@@ -46,6 +46,7 @@ export const SSE_EVENT_NAMES: readonly string[] = [
   'issue.transitioned',
   'issue.moved',
   'issue.deleted',
+  'column.rebalanced',
   'comment.created',
   'comment.updated',
   'comment.deleted',
@@ -777,9 +778,32 @@ export class RealtimeClient {
         this.sendFrame({ op: 'pong' });
         return;
       case 'subscribe_ack':
-      case 'subscribe_error':
       case 'server.draining':
         return;
+      case 'subscribe_error': {
+        const channel = typeof obj.channel === 'string' ? obj.channel : '';
+        const code = typeof obj.code === 'string' ? obj.code : 'UNKNOWN_ERROR';
+        const reqId = typeof obj.req_id === 'string' ? obj.req_id : '';
+        console.warn(
+          `[RealtimeClient] Subscription error (${code}) for channel ${channel || '(unknown)'}`,
+        );
+        this.setDiagnostic(
+          `Realtime subscription failed (${code}): ${channel || 'unknown channel'}`,
+        );
+        this.emit(
+          {
+            id: `subscribe_error:${reqId || channel}:${code}`,
+            channel,
+            type: 'subscribe_error',
+            payload: { code, channel, req_id: reqId },
+          },
+          false,
+        );
+        if (channel && (code === 'NOT_FOUND' || code === 'CHANNEL_LIMIT_EXCEEDED')) {
+          this.subscriptions.delete(channel);
+        }
+        return;
+      }
       case 'resync_required': {
         const latestEventId = typeof obj.latest_event_id === 'string' ? obj.latest_event_id : '';
         if (
@@ -955,6 +979,20 @@ export function bindQueryInvalidation(client: RealtimeClient, queryClient: Query
       void queryClient.invalidateQueries({ queryKey: ['your-work-issues'] });
       void queryClient.invalidateQueries({ queryKey: ['notifications'] });
       void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('kb:issue-updated', { detail: event }));
+      }
+      return;
+    }
+
+    // 1b. Board column rebalance events
+    if (event.type === 'column.rebalanced') {
+      const projectKey = stringField(event.payload, 'project_key', 'projectKey');
+      void queryClient.invalidateQueries({
+        predicate: (query) =>
+          query.queryKey[0] === 'issues' && (projectKey === undefined || query.queryKey[1] === projectKey),
+      });
+      void queryClient.invalidateQueries({ queryKey: ['your-work-issues'] });
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('kb:issue-updated', { detail: event }));
       }

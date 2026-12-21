@@ -315,14 +315,28 @@ describe('RealtimeClient', () => {
     expect(events).toHaveLength(1002);
   });
 
-  it('answers ping with pong and ignores acks, errors and draining notices', () => {
+  it('answers ping with pong, ignores acks and draining notices, and emits diagnostics on subscribe_error', () => {
     connectOpen();
+    const diags: (string | null)[] = [];
+    const received: RealtimeEvent[] = [];
+    const subEvents: RealtimeEvent[] = [];
+    client.onDiagnosticChange((msg) => diags.push(msg));
+    client.onEvent((ev) => received.push(ev));
+    client.subscribe('x', (ev) => subEvents.push(ev));
+
     ws().push({ type: 'ping' });
     ws().push({ type: 'subscribe_ack', req_id: 'c1', channels: [] });
     ws().push({ type: 'subscribe_error', req_id: 'c1', channel: 'x', code: 'NOT_FOUND' });
     ws().push({ type: 'server.draining', retry_ms: 1000 });
-    expect(ws().frames()).toEqual([{ op: 'pong' }]);
+
+    expect(ws().frames()).toEqual([
+      { op: 'subscribe', req_id: 'c1', channels: ['x'] },
+      { op: 'pong' },
+    ]);
     expect(client.droppedEvents).toBe(0);
+    expect(diags.some((d) => typeof d === 'string' && d.includes('NOT_FOUND') && d.includes('x'))).toBe(true);
+    expect(received.some((e) => e.type === 'subscribe_error' && e.channel === 'x')).toBe(true);
+    expect(subEvents.some((e) => e.type === 'subscribe_error')).toBe(true);
   });
 
   it('emits channel.revoked, removes the subscription and handles resync_required', () => {
@@ -527,6 +541,15 @@ describe('bindQueryInvalidation', () => {
     send({ id: 'g1', channel: 'project:KAN', type: 'gate.updated', payload: { key: 'KAN-10', project_key: 'KAN' } });
     expect(invalidate).toHaveBeenCalledTimes(2);
     expect(invalidate.mock.calls[0]?.[0]).toEqual({ queryKey: ['issue', 'KAN-10'] });
+
+    invalidate.mockClear();
+    send({ id: 'rb1', channel: 'project:KAN', type: 'column.rebalanced', payload: { project_key: 'KAN' } });
+    expect(invalidate).toHaveBeenCalledTimes(2);
+    const predRebal = (invalidate.mock.calls[0]?.[0] as unknown as { predicate: (q: { queryKey: unknown[] }) => boolean }).predicate;
+    expect(predRebal({ queryKey: ['issues', 'KAN', {}] })).toBe(true);
+    expect(predRebal({ queryKey: ['issues', 'OTHER', {}] })).toBe(false);
+    expect(invalidate.mock.calls[1]?.[0]).toEqual({ queryKey: ['your-work-issues'] });
+    expect(SSE_EVENT_NAMES).toContain('column.rebalanced');
 
     invalidate.mockClear();
     send({ id: 'i1', channel: 'project:KAN', type: 'issue.transitioned', payload: { key: 'KAN-10', project_key: 'KAN' } });

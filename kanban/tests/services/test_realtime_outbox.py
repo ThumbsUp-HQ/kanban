@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from database.models import Issue, Project
+from database.models import Issue, Project, Sticky
 from kanban.services.activity import (
     ActivityCategory,
     ActivityEnvelope,
@@ -26,6 +26,11 @@ from kanban.services.activity import (
 )
 from kanban.services.realtime_outbox import (
     _extract_string,
+    _extract_uuid,
+    _first_row,
+    _resolve_project_id_by_key,
+    _resolve_project_identifier,
+    _resolve_purged_issue_context,
     clear_realtime_outbox_listener,
     handle_activity_event,
     register_realtime_outbox_listener,
@@ -231,3 +236,111 @@ def test_listener_registration_and_reset() -> None:
     # Second call should be a no-op
     register_realtime_outbox_listener()
     clear_realtime_outbox_listener()
+
+
+@pytest.mark.asyncio
+async def test_realtime_outbox_context_helpers_and_sticky_edges() -> None:
+    """Cover UUID parsing, _first_row safety, project lookups, sticky, and purged helpers."""
+    uid = uuid.uuid4()
+    assert _extract_uuid({"project_id": uid}, "project_id") == uid
+    assert _extract_uuid({"project_id": "not-a-uuid", "pid": str(uid)}, "project_id", "pid") == uid
+    assert _extract_uuid({"project_id": "bad"}, "project_id") is None
+
+    async def _async_first() -> tuple[str, ...]:
+        return ("ignored",)
+
+    res_coro = MagicMock()
+    res_coro.first = _async_first
+    assert _first_row(res_coro) is None
+
+    res_awaitable = MagicMock()
+    coro_obj = _async_first()
+    res_awaitable.first.return_value = coro_obj
+    assert _first_row(res_awaitable) is None
+
+    # _resolve_project_id_by_key empty and found
+    sess = AsyncMock()
+    sess.identity_map = {}
+    assert await _resolve_project_id_by_key(sess, uuid.uuid4(), None) is None
+    proj_id = uuid.uuid4()
+    mock_res = MagicMock()
+    mock_res.first.return_value = (proj_id,)
+    sess.execute.return_value = mock_res
+    assert await _resolve_project_id_by_key(sess, uuid.uuid4(), "KAN") == proj_id
+
+    # _resolve_project_identifier cached vs DB lookup
+    cached_proj = MagicMock(identifier="CACHED")
+    sess.identity_map[(Project, (proj_id,))] = cached_proj
+    assert await _resolve_project_identifier(sess, proj_id) == "CACHED"
+    other_proj_id = uuid.uuid4()
+    id_res = MagicMock()
+    id_res.first.return_value = ("DBKEY",)
+    sess.execute.return_value = id_res
+    assert await _resolve_project_identifier(sess, other_proj_id) == "DBKEY"
+
+    # Sticky context via identity_map + project identifier fallback
+    sticky_id = uuid.uuid4()
+    ws_id = uuid.uuid4()
+    sess_sticky = AsyncMock()
+    sess_sticky.identity_map = {
+        (Sticky, (sticky_id,)): MagicMock(project_id=other_proj_id),
+    }
+    sticky_none_res = MagicMock()
+    sticky_none_res.first.return_value = None
+    sticky_id_res = MagicMock()
+    sticky_id_res.first.return_value = ("STK",)
+    sticky_insert_res = MagicMock()
+    sess_sticky.execute.side_effect = [sticky_none_res, sticky_id_res, sticky_insert_res]
+    await handle_activity_event(
+        sess_sticky,
+        ActivityEnvelope(
+            activity_id=uuid.uuid4(),
+            workspace_id=ws_id,
+            object_id=sticky_id,
+            actor_principal_id=uuid.uuid4(),
+            event_type=ActivityEventType.STICKY_CREATED,
+            category=ActivityCategory.HISTORY,
+            payload={},
+        ),
+    )
+    sticky_insert = sess_sticky.execute.call_args_list[-1][0][0].compile().params
+    assert sticky_insert["project_id"] == other_proj_id
+    assert sticky_insert["payload"]["project_key"] == "STK"
+
+    # Sticky context via DB row lookup
+    sess_sticky_db = AsyncMock()
+    sess_sticky_db.identity_map = {}
+    sticky_row_res = MagicMock()
+    sticky_row_res.first.return_value = (other_proj_id, "STDB")
+    sess_sticky_db.execute.side_effect = [sticky_row_res, MagicMock()]
+    await handle_activity_event(
+        sess_sticky_db,
+        ActivityEnvelope(
+            activity_id=uuid.uuid4(),
+            workspace_id=ws_id,
+            object_id=sticky_id,
+            actor_principal_id=uuid.uuid4(),
+            event_type=ActivityEventType.STICKY_UPDATED,
+            category=ActivityCategory.HISTORY,
+            payload={},
+        ),
+    )
+    sticky_db_insert = sess_sticky_db.execute.call_args_list[-1][0][0].compile().params
+    assert sticky_db_insert["project_id"] == other_proj_id
+    assert sticky_db_insert["payload"]["project_key"] == "STDB"
+
+    # Purged issue with payload issue_id and missing project_id
+    purged_sess = AsyncMock()
+    purged_sess.identity_map = {}
+    purged_lookup = MagicMock()
+    purged_lookup.first.return_value = (proj_id,)
+    purged_sess.execute.return_value = purged_lookup
+    resolved_pid, resolved_oid = await _resolve_purged_issue_context(
+        purged_sess,
+        ws_id,
+        None,
+        {"issue_id": str(uid), "project_key": "KAN"},
+        (None, "KAN-5"),
+    )
+    assert resolved_pid == proj_id
+    assert resolved_oid == uid

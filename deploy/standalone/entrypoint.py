@@ -38,7 +38,11 @@ from deploy.standalone.keyring import (
     compute_scram_sha256_verifier,
     load_or_create_keyring,
 )
-from deploy.standalone.pg_config import configure_postgres, generate_role_passwords_sql
+from deploy.standalone.pg_config import (
+    PG_HBA_CONTENT,
+    configure_postgres,
+    generate_role_passwords_sql,
+)
 from deploy.standalone.storage_probe import (
     DEFAULT_STATUS_PATH,
     emit_ephemeral_warning,
@@ -254,6 +258,9 @@ def bootstrap_database(
       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_rls_reader') THEN
         CREATE ROLE app_rls_reader LOGIN;
       END IF;
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_relay') THEN
+        CREATE ROLE kanban_relay LOGIN;
+      END IF;
       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kb_infra_owner') THEN
         CREATE ROLE kb_infra_owner NOLOGIN NOINHERIT NOBYPASSRLS;
       END IF;
@@ -263,6 +270,7 @@ def bootstrap_database(
     ALTER ROLE kanban_app      NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
     ALTER ROLE app_rls_reader  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
     ALTER ROLE app_rls_reader  SET default_transaction_read_only = on;
+    ALTER ROLE kanban_relay    NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
     ALTER ROLE kb_infra_owner  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
     GRANT kb_infra_owner TO kanban_migrator WITH ADMIN OPTION, INHERIT TRUE, SET TRUE;
     GRANT USAGE, CREATE ON SCHEMA public TO kb_infra_owner;
@@ -307,8 +315,9 @@ def bootstrap_database(
     REVOKE CREATE ON SCHEMA public FROM PUBLIC;
     GRANT USAGE, CREATE ON SCHEMA public TO kanban_migrator WITH GRANT OPTION;
     GRANT USAGE, CREATE ON SCHEMA public TO kb_infra_owner;
-    GRANT USAGE ON SCHEMA public TO kanban_app, app_rls_reader;
+    GRANT USAGE ON SCHEMA public TO kanban_app, app_rls_reader, kanban_relay;
     GRANT CREATE, TEMPORARY ON DATABASE kanban TO kanban_migrator;
+    GRANT CONNECT ON DATABASE kanban TO kanban_relay;
     ALTER ROLE kanban_migrator LOGIN;
     DO $$
     DECLARE
@@ -435,6 +444,81 @@ def ensure_backup_grants(run_dir: str = DEFAULT_RUN_DIR) -> None:
         log_phase("backup_grants", "granted SELECT on alembic_version to kanban_app")
     except Exception as exc:  # noqa: BLE001
         log_phase("backup_grants", f"Warning: grant SELECT on alembic_version failed: {exc}")
+
+
+def generate_ephemeral_relay_password() -> str:
+    """Mint an ephemeral per-boot 256-bit CSPRNG password for kanban_relay."""
+    return base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
+
+
+def ensure_relay_pg_hba(pgdata: Path) -> bool:
+    """Ensure pg_hba.conf permits local scram-sha-256 auth for kanban_relay on upgrade."""
+    hba_conf = pgdata / "pg_hba.conf"
+    if not hba_conf.is_file():
+        return False
+    existing = hba_conf.read_text(encoding="utf-8")
+    if "kanban_relay" in existing:
+        return False
+    hba_conf.write_text(PG_HBA_CONTENT, encoding="utf-8")
+    log_phase("pg_hba", "updated pg_hba.conf to include kanban_relay scram-sha-256")
+    return True
+
+
+def ensure_relay_role_and_grants(
+    run_dir: str = DEFAULT_RUN_DIR,
+    *,
+    relay_password: str | None = None,
+) -> None:
+    """Idempotently provision least-privilege kanban_relay role, password, and RPC grants."""
+    pw_clause = (
+        f" PASSWORD '{compute_scram_sha256_verifier(relay_password)}'" if relay_password else ""
+    )
+    alter_sql = (
+        "ALTER ROLE kanban_relay LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE "
+        f"NOREPLICATION NOBYPASSRLS{pw_clause};\n"
+    )
+    relay_sql = (
+        "DO $$\n"
+        "BEGIN\n"
+        "  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kanban_relay') THEN\n"
+        "    CREATE ROLE kanban_relay LOGIN;\n"
+        "  END IF;\n"
+        "END\n"
+        "$$;\n"
+        "GRANT USAGE ON SCHEMA public TO kanban_relay;\n"
+        "GRANT CONNECT ON DATABASE kanban TO kanban_relay;\n"
+        "DO $$\n"
+        "BEGIN\n"
+        "  IF to_regprocedure('public.claim_outbox_batch(integer, timestamp with time zone)') "
+        "IS NOT NULL THEN\n"
+        "    GRANT EXECUTE ON FUNCTION "
+        "public.claim_outbox_batch(integer, timestamp with time zone) TO kanban_relay;\n"
+        "  END IF;\n"
+        "  IF to_regprocedure('public.mark_outbox_published(uuid[], timestamp with time zone)') "
+        "IS NOT NULL THEN\n"
+        "    GRANT EXECUTE ON FUNCTION "
+        "public.mark_outbox_published(uuid[], timestamp with time zone) TO kanban_relay;\n"
+        "  END IF;\n"
+        "  IF to_regprocedure("
+        "'public.mark_outbox_failed(uuid, text, integer, timestamp with time zone)') "
+        "IS NOT NULL THEN\n"
+        "    GRANT EXECUTE ON FUNCTION "
+        "public.mark_outbox_failed(uuid, text, integer, timestamp with time zone) "
+        "TO kanban_relay;\n"
+        "  END IF;\n"
+        "  IF to_regprocedure('public.get_outbox_diagnostics_stats(uuid)') IS NOT NULL THEN\n"
+        "    GRANT EXECUTE ON FUNCTION public.get_outbox_diagnostics_stats(uuid) "
+        "TO kanban_relay;\n"
+        "  END IF;\n"
+        "END\n"
+        "$$;\n"
+    )
+    try:
+        run_psql_script(relay_sql, dbname="kanban", run_dir=run_dir)
+        run_psql_script(alter_sql, dbname="kanban", run_dir=run_dir)
+        log_phase("relay_role", "ensured least-privilege kanban_relay role and RPC grants")
+    except Exception as exc:  # noqa: BLE001
+        log_phase("relay_role", f"Warning: ensure_relay_role_and_grants failed: {exc}")
 
 
 MAX_OPS_PAYLOAD_SIZE: int = 1_048_576
@@ -1187,15 +1271,19 @@ _PASSTHROUGH_ENV_VARS: tuple[str, ...] = (
     "KB_KEYRING_PATH",
     "KB_RUN_DIR",
     "KANBAN_RUN_DIR",
+    "KANBAN_RELAY_DATABASE_URL",
+    "KB_RELAY_DATABASE_URL",
 )
 
 
-def build_child_env(
+def build_child_env(  # noqa: PLR0913
     keyring: Keyring | None = None,
     db_url: str | None = None,
     run_dir: str = DEFAULT_RUN_DIR,
     *,
     ops_token: str | None = None,
+    relay_password: str | None = None,
+    relay_db_url: str | None = None,
 ) -> dict[str, str]:
     """Build the explicit allowlist child environment for Uvicorn."""
     from kanban.storage_contracts import resolve_attachments_dir  # noqa: PLC0415
@@ -1223,6 +1311,15 @@ def build_child_env(
     for var_name in _PASSTHROUGH_ENV_VARS:
         if var_name in os.environ:
             env[var_name] = os.environ[var_name]
+
+    if relay_db_url:
+        env["KANBAN_RELAY_DATABASE_URL"] = relay_db_url
+    elif relay_password and not db_url:
+        encoded_relay_pw = quote(relay_password, safe="")
+        encoded_dir = quote(run_dir, safe="")
+        env["KANBAN_RELAY_DATABASE_URL"] = (
+            f"postgresql+asyncpg://kanban_relay:{encoded_relay_pw}@/kanban?host={encoded_dir}"
+        )
 
     if keyring is not None:
         env["KB_MASTER_KEK_B64"] = keyring.master_kek_b64
@@ -1514,6 +1611,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
     )
     is_warm = (pgdata / "PG_VERSION").is_file() and migrations_current and keyring_path.is_file()
     ops_token = secrets.token_urlsafe(32)
+    relay_password = generate_ephemeral_relay_password()
 
     if is_warm:
         # Storage probe & status write before spawning Uvicorn to avoid race condition
@@ -1534,10 +1632,23 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
         log_phase("bootstrap_sql", "existing cluster detected, skipping bootstrap_sql")
         log_phase("migrations", "migrations up to date, skipping alembic upgrade")
 
-        # Spawn Uvicorn concurrently as early as possible
-        log_phase("uvicorn_spawn", "spawning uvicorn as UID 65532 concurrently")
+        # Update pg_hba.conf before starting PostgreSQL on warm upgrades, then start PostgreSQL
+        # and ensure kanban_relay exists with fresh SCRAM credentials before Uvicorn starts.
+        if not (pgdata / "conf.d" / "kanban.conf").is_file():
+            configure_postgres(pgdata, run_dir=run_dir)
+        ensure_relay_pg_hba(pgdata)
+        start_postgres(pgdata, run_dir=run_dir)
+        ensure_backup_grants(run_dir=run_dir)
+        ensure_relay_role_and_grants(run_dir=run_dir, relay_password=relay_password)
+
+        log_phase("uvicorn_spawn", "spawning uvicorn as UID 65532")
         uvicorn_cmd = build_uvicorn_command()
-        child_env = build_child_env(keyring=keyring, run_dir=run_dir, ops_token=ops_token)
+        child_env = build_child_env(
+            keyring=keyring,
+            run_dir=run_dir,
+            ops_token=ops_token,
+            relay_password=relay_password,
+        )
         uvicorn_proc = subprocess.Popen(  # noqa: S603
             uvicorn_cmd,
             env=child_env,
@@ -1545,11 +1656,6 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
             text=True,
         )
 
-        # Start PostgreSQL while Uvicorn imports modules
-        if not (pgdata / "conf.d" / "kanban.conf").is_file():
-            configure_postgres(pgdata, run_dir=run_dir)
-        start_postgres(pgdata, run_dir=run_dir)
-        ensure_backup_grants(run_dir=run_dir)
         ops_server = OpsSocketServer(run_dir=run_dir, keyring=keyring, auth_token=ops_token)
         ops_server.start()
     else:
@@ -1572,6 +1678,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
 
         # Write configuration
         configure_postgres(pgdata, run_dir=run_dir)
+        ensure_relay_pg_hba(pgdata)
 
         # Start PostgreSQL
         start_postgres(pgdata, run_dir=run_dir)
@@ -1580,6 +1687,7 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
         bootstrap_database(run_dir=run_dir, keyring=keyring)
         run_migrations(pgdata, alembic_ini, run_dir=run_dir)
         ensure_backup_grants(run_dir=run_dir)
+        ensure_relay_role_and_grants(run_dir=run_dir, relay_password=relay_password)
         ops_server = OpsSocketServer(run_dir=run_dir, keyring=keyring, auth_token=ops_token)
         ops_server.start()
         if current_digest:
@@ -1589,7 +1697,12 @@ def main(_argv: Sequence[str] | None = None) -> int:  # noqa: C901, PLR0915
         # Spawn Uvicorn as UID 65532
         log_phase("uvicorn_spawn", "spawning uvicorn as UID 65532")
         uvicorn_cmd = build_uvicorn_command()
-        child_env = build_child_env(keyring=keyring, run_dir=run_dir, ops_token=ops_token)
+        child_env = build_child_env(
+            keyring=keyring,
+            run_dir=run_dir,
+            ops_token=ops_token,
+            relay_password=relay_password,
+        )
         uvicorn_proc = subprocess.Popen(  # noqa: S603
             uvicorn_cmd,
             env=child_env,

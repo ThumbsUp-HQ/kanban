@@ -26,7 +26,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import HTMLResponse, RedirectResponse
 
 from database.outbox.broker import build_realtime_broker
-from database.outbox.relay import OutboxRelay
+from database.outbox.relay import OutboxRelay, resolve_relay_database_dsn
 from database.seeds.achievement_catalog import (
     seed_achievement_definitions,
     seed_achievement_definitions_from_url,
@@ -238,41 +238,82 @@ def _bootstrap_realtime_state(
             logger.debug("Automatic realtime hub wiring skipped", exc_info=True)
 
 
+def _resolve_relay_database_url(app_settings: Settings | None) -> tuple[str | None, bool]:
+    """Resolve OutboxRelay DSN, returning (dsn, uses_dedicated_relay_credentials)."""
+    explicit = os.environ.get("KANBAN_RELAY_DATABASE_URL", "").strip()
+    if explicit:
+        return explicit, True
+
+    db_host = os.environ.get("KANBAN_DB_HOST", "").strip()
+    relay_pw_file = os.environ.get("KANBAN_RELAY_PASSWORD_FILE", "").strip()
+    if db_host and relay_pw_file and Path(relay_pw_file).is_file():
+        return resolve_relay_database_dsn(), True
+
+    db_url = getattr(app_settings, "database_url", None) if app_settings else None
+    if db_url and db_url.startswith("postgresql"):
+        return db_url, False
+    return None, False
+
+
 def _start_outbox_relay(
     app: FastAPI, session_target: RLSSessionFactory | None
 ) -> tuple[asyncio.Task[None] | None, asyncio.Event]:
     """Start in-process OutboxRelay background task when configured."""
     relay_stop_event = asyncio.Event()
     app_settings = getattr(app.state, "settings", None)
-    db_url = getattr(app_settings, "database_url", None) if app_settings else None
+    relay_dsn, uses_dedicated_relay = _resolve_relay_database_url(app_settings)
     broker = getattr(app.state, "broker", None)
 
     if not (
-        db_url
-        and db_url.startswith("postgresql")
+        relay_dsn
+        and relay_dsn.startswith("postgresql")
         and broker is not None
         and session_target is not None
     ):
         return None, relay_stop_event
 
-    engine = getattr(app.state, "engine", None) or getattr(session_target, "_engine", None)
-    if engine is None:
-        return None, relay_stop_event
+    engine: AsyncEngine | None = None
+    if uses_dedicated_relay:
+        try:
+            owned_relay_engine = create_async_engine(
+                relay_dsn,
+                pool_size=3,
+                max_overflow=2,
+            )
+            app.state.relay_engine = owned_relay_engine
+            engine = owned_relay_engine
+        except Exception as exc:
+            err_msg = f"{type(exc).__name__}: {exc}"
+            app.state.outbox_relay_error = err_msg
+            logger.exception("In-process OutboxRelay engine creation failed: %s", err_msg)
+            return None, relay_stop_event
+    else:
+        raw_engine = getattr(app.state, "engine", None) or getattr(session_target, "_engine", None)
+        if raw_engine is None:
+            return None, relay_stop_event
+        engine = raw_engine
 
     try:
-        relay = OutboxRelay(engine=engine, listen_dsn=db_url, broker=broker)
+        app.state.outbox_relay_error = None
+        relay = OutboxRelay(engine=engine, listen_dsn=relay_dsn, broker=broker)
         app.state.outbox_relay = relay
 
         async def _run_relay_safely() -> None:
             try:
                 await relay.run_until_stopped(relay_stop_event)
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("In-process OutboxRelay worker stopped: %s", exc)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                err_msg = f"{type(exc).__name__}: {exc}"
+                app.state.outbox_relay_error = err_msg
+                logger.exception("In-process OutboxRelay worker stopped: %s", err_msg)
 
         task = asyncio.create_task(_run_relay_safely())
         app.state.outbox_relay_task = task
-    except Exception:
-        logger.debug("In-process OutboxRelay startup skipped", exc_info=True)
+    except Exception as exc:
+        err_msg = f"{type(exc).__name__}: {exc}"
+        app.state.outbox_relay_error = err_msg
+        logger.exception("In-process OutboxRelay startup failed: %s", err_msg)
         return None, relay_stop_event
     else:
         return task, relay_stop_event
@@ -412,6 +453,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 await close_rl()
         if owned_engine is not None:
             await owned_engine.dispose()
+        owned_relay_engine = getattr(app.state, "relay_engine", None)
+        if owned_relay_engine is not None:
+            app.state.relay_engine = None
+            await owned_relay_engine.dispose()
 
 
 def create_internal_app(owner_app: FastAPI | None = None) -> FastAPI:

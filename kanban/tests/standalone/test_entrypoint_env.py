@@ -912,3 +912,64 @@ def test_resolve_status_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     # 3. Default
     monkeypatch.delenv("KB_RUN_DIR", raising=False)
     assert resolve_status_path().name == "standalone_status.json"
+
+
+def test_standalone_relay_provisioning_and_env(tmp_path: Path) -> None:
+    """Verify ephemeral kanban_relay provisioning, pg_hba idempotency, and child env injection."""
+    from deploy.standalone.entrypoint import (
+        ensure_relay_pg_hba,
+        ensure_relay_role_and_grants,
+        generate_ephemeral_relay_password,
+    )
+    from deploy.standalone.pg_config import PG_HBA_CONTENT, generate_role_passwords_sql
+
+    assert "local  kanban  kanban_relay                     scram-sha-256" in PG_HBA_CONTENT
+    sql = generate_role_passwords_sql(
+        "SCRAM-SHA-256$4096:salt$a:b",
+        "SCRAM-SHA-256$4096:salt$c:d",
+        relay_scram="SCRAM-SHA-256$4096:salt$e:f",
+    )
+    assert "ALTER ROLE kanban_relay PASSWORD" in sql
+
+    pgdata = tmp_path / "pgdata"
+    pgdata.mkdir()
+    hba = pgdata / "pg_hba.conf"
+    # Existing upgrade DB without kanban_relay rule: ensure_relay_pg_hba adds it before reject
+    hba.write_text(
+        "local  kanban  kanban_app  scram-sha-256\nlocal  all  all  reject\n",
+        encoding="utf-8",
+    )
+    assert ensure_relay_pg_hba(pgdata) is True
+    updated_hba = hba.read_text(encoding="utf-8")
+    assert "kanban_relay" in updated_hba
+    assert "kanban_app" in updated_hba
+    assert "local  all  all  reject" not in updated_hba
+    assert ensure_relay_pg_hba(pgdata) is False
+    # Second call is idempotent
+    assert ensure_relay_pg_hba(pgdata) is False
+
+    pw = generate_ephemeral_relay_password()
+    assert len(pw) >= 32
+    with patch("deploy.standalone.entrypoint.run_psql_script") as mock_psql:
+        ensure_relay_role_and_grants(run_dir=str(tmp_path), relay_password=pw)
+        assert mock_psql.call_count == 2
+
+    with patch("deploy.standalone.entrypoint.run_psql_script", side_effect=RuntimeError("boom")):
+        ensure_relay_role_and_grants(run_dir=str(tmp_path), relay_password=pw)
+
+    env_with_relay = build_child_env(
+        db_url=None, keyring=None, run_dir=str(tmp_path), relay_password="pw!"
+    )
+    assert env_with_relay["KANBAN_RELAY_DATABASE_URL"].startswith(
+        "postgresql+asyncpg://kanban_relay:pw%21@/kanban"
+    )
+    env_explicit_relay = build_child_env(
+        db_url=None,
+        keyring=None,
+        run_dir=str(tmp_path),
+        relay_db_url="postgresql+asyncpg://kanban_relay:x@pg:5432/kanban",
+    )
+    assert (
+        env_explicit_relay["KANBAN_RELAY_DATABASE_URL"]
+        == "postgresql+asyncpg://kanban_relay:x@pg:5432/kanban"
+    )

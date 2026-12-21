@@ -9,6 +9,7 @@ import os
 import signal
 import sys
 from collections.abc import Awaitable, Callable, Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -16,7 +17,7 @@ import asyncpg  # type: ignore[import-untyped]
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from database.dsn import resolve_cli_database_dsn
+from database.dsn import build_asyncpg_tcp_dsn, resolve_cli_database_dsn
 from database.outbox.broker import (
     OutboxEnvelope,
     RealtimeBroker,
@@ -29,6 +30,47 @@ if TYPE_CHECKING:
 logger = logging.getLogger("database.outbox.relay")
 
 EventHook = Callable[[OutboxEnvelope], Awaitable[None]]
+
+
+def resolve_relay_database_dsn() -> str:
+    """Resolve the PostgreSQL DSN for OutboxRelay, preferring dedicated kanban_relay credentials."""
+    explicit = os.environ.get("KANBAN_RELAY_DATABASE_URL", "").strip()
+    if explicit:
+        return explicit
+
+    db_host = os.environ.get("KANBAN_DB_HOST", "").strip()
+    if db_host:
+        db_user = os.environ.get("KANBAN_DB_USER", "").strip() or "kanban_relay"
+        db_name = os.environ.get("KANBAN_DB_NAME", "").strip() or "kanban"
+        raw_port = os.environ.get("KANBAN_DB_PORT", "").strip() or "5432"
+        db_port = int(raw_port)
+        pw: str | None = None
+        for pw_file_key in ("KANBAN_RELAY_PASSWORD_FILE", "KANBAN_DB_PASSWORD_FILE"):
+            pw_file = os.environ.get(pw_file_key, "").strip()
+            if pw_file and Path(pw_file).is_file():
+                pw = Path(pw_file).read_text(encoding="utf-8").strip()
+                break
+        if not pw:
+            for pw_key in ("KANBAN_RELAY_PASSWORD", "KANBAN_DB_PASSWORD", "PGPASSWORD"):
+                candidate = os.environ.get(pw_key, "").strip()
+                if candidate:
+                    pw = candidate
+                    break
+        return build_asyncpg_tcp_dsn(
+            db_name,
+            username=db_user,
+            host=db_host,
+            port=db_port,
+            password=pw,
+        )
+
+    return resolve_cli_database_dsn(
+        env_keys=("KANBAN_RELAY_DATABASE_URL", "DATABASE_URL"),
+        default_user_env=("KB_TEST_PGUSER",),
+        default_user="kanban_relay",
+        default_db_env=("KB_TEST_PGDATABASE",),
+        default_db="kanban",
+    )
 
 
 class OutboxRelay:
@@ -56,17 +98,27 @@ class OutboxRelay:
             list(event_hooks) if event_hooks else []
         )
         self._running = False
+        self._last_error: str | None = None
 
     @property
     def is_running(self) -> bool:
         """Whether the relay worker is actively running."""
         return self._running
 
+    @property
+    def last_error(self) -> str | None:
+        """Last fatal or loop error observed by the relay worker, if any."""
+        return self._last_error
+
     def add_event_hook(self, hook: Callable[[OutboxEnvelope], Awaitable[None]]) -> None:
         """Register an asynchronous event hook callback invoked on published outbox envelopes."""
         self._event_hooks.append(hook)
 
-    async def get_diagnostics_snapshot(self) -> dict[str, Any]:
+    async def get_diagnostics_snapshot(
+        self,
+        *,
+        workspace_id: UUID | None = None,
+    ) -> dict[str, Any]:
         """Return diagnostic status of outbox relay worker and pending event queue."""
         pending_count = 0
         dead_letter_count = 0
@@ -74,15 +126,10 @@ class OutboxRelay:
             async with self._engine.begin() as conn:
                 res = await conn.execute(
                     text(
-                        "SELECT "
-                        "  count(*) FILTER ("
-                        "    WHERE published_at IS NULL AND dead_lettered_at IS NULL"
-                        "  ) AS pending_count, "
-                        "  count(*) FILTER ("
-                        "    WHERE dead_lettered_at IS NOT NULL"
-                        "  ) AS dead_letter_count "
-                        "FROM outbox_events"
-                    )
+                        "SELECT pending_count, dead_letter_count "
+                        "FROM public.get_outbox_diagnostics_stats(:ws_id)"
+                    ),
+                    {"ws_id": workspace_id},
                 )
                 row = res.mappings().first()
                 if row is not None:
@@ -93,6 +140,7 @@ class OutboxRelay:
 
         return {
             "outbox_relay_running": self._running,
+            "last_error": self._last_error,
             "batch_size": self._batch_size,
             "poll_interval_s": self._poll_interval_s,
             "max_attempts": self._max_attempts,
@@ -100,9 +148,31 @@ class OutboxRelay:
             "outbox_dead_letter_count": dead_letter_count,
         }
 
-    async def get_status(self) -> dict[str, Any]:
+    async def get_oldest_pending_age_seconds(
+        self,
+        *,
+        workspace_id: UUID | None = None,
+    ) -> float | None:
+        """Return age in seconds of the oldest unpublished non-dead-lettered outbox event."""
+        try:
+            async with self._engine.begin() as conn:
+                res = await conn.execute(
+                    text(
+                        "SELECT oldest_pending_age_seconds "
+                        "FROM public.get_outbox_diagnostics_stats(:ws_id)"
+                    ),
+                    {"ws_id": workspace_id},
+                )
+                row = res.mappings().first()
+                if row is not None and row["oldest_pending_age_seconds"] is not None:
+                    return float(row["oldest_pending_age_seconds"])
+        except Exception as exc:
+            logger.warning("Could not query oldest pending age: %s", exc, exc_info=True)
+        return None
+
+    async def get_status(self, *, workspace_id: UUID | None = None) -> dict[str, Any]:
         """Alias for get_diagnostics_snapshot."""
-        return await self.get_diagnostics_snapshot()
+        return await self.get_diagnostics_snapshot(workspace_id=workspace_id)
 
     async def _invoke_event_hooks(self, envelope: OutboxEnvelope) -> None:
         """Execute registered event hooks in order, suppressing and logging exceptions."""
@@ -198,6 +268,7 @@ class OutboxRelay:
             wakeup_event.set()
 
         listener_conn: asyncpg.Connection | None = None
+        self._last_error = None
         self._running = True
         try:
             listener_conn = await asyncpg.connect(self._listen_dsn)
@@ -212,6 +283,12 @@ class OutboxRelay:
                 wakeup_event.clear()
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(wakeup_event.wait(), timeout=self._poll_interval_s)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self._last_error = f"{type(exc).__name__}: {exc}"
+            logger.exception("OutboxRelay loop failed: %s", self._last_error)
+            raise
         finally:
             self._running = False
             if listener_conn is not None and not listener_conn.is_closed():
@@ -247,13 +324,7 @@ async def main(stop_event: asyncio.Event | None = None) -> None:
     root.setLevel(logging.INFO)
     root.addHandler(handler)
 
-    pg_dsn = resolve_cli_database_dsn(
-        env_keys=("KANBAN_RELAY_DATABASE_URL", "DATABASE_URL"),
-        default_user_env=("KB_TEST_PGUSER",),
-        default_user="kanban_test",
-        default_db_env=("KB_TEST_PGDATABASE",),
-        default_db="kanban",
-    )
+    pg_dsn = resolve_relay_database_dsn()
 
     engine = create_async_engine(pg_dsn)
     broker = build_realtime_broker("standalone", pg_dsn=pg_dsn)

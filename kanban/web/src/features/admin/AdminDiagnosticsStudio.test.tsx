@@ -10,6 +10,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { AdminDiagnosticsStudio } from './AdminDiagnosticsStudio';
 import { apiFetch } from '../../api/client';
+import * as realtimeContext from '../../realtime/context';
 
 vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<typeof import('../../api/client')>(
@@ -1137,6 +1138,78 @@ describe('AdminDiagnosticsStudio Component', () => {
       expect(children[1]?.getAttribute('data-testid')).toBe('run-ws-ping-btn');
       expect(children[2]?.getAttribute('data-testid')).toBe('refresh-diagnostics-btn');
       expect(children[3]?.getAttribute('data-testid')).toBe('diagnostics-doc-link');
+    });
+
+    it('renders truthful stopped hub/relay badges, last_error, oldest age, and live tab connection state (KAN-864)', async () => {
+      const liveSpy = vi.spyOn(realtimeContext, 'useRealtimeLiveState').mockReturnValue('sse-fallback');
+      const degradedDiagnostics = {
+        ...mockDiagnosticsData,
+        status: 'unhealthy',
+        realtime: {
+          ...mockDiagnosticsData.realtime,
+          hub_running: false,
+          outbox_relay_running: false,
+          outbox_pending_count: 5,
+          outbox_dead_letter_count: 2,
+          oldest_pending_age_seconds: 42.3,
+          last_error: 'ProgrammingError: permission denied for function claim_outbox_batch',
+          active_connections_total: 4,
+        },
+        subsystems: {
+          ...mockDiagnosticsData.subsystems,
+          realtime_hub_outbox: {
+            ...mockDiagnosticsData.subsystems.realtime_hub_outbox,
+            status: 'unhealthy',
+          },
+        },
+      };
+
+      vi.mocked(apiFetch).mockImplementation((...args: unknown[]) => {
+        const p = extractPath(args);
+        if (p.includes('/api/v1/auth/session/me') || p.includes('/api/v1/auth/me')) {
+          return Promise.resolve(mockAdminUser);
+        }
+        if (p.includes('/api/v1/admin/diagnostics')) {
+          return Promise.resolve(degradedDiagnostics);
+        }
+        return Promise.resolve({});
+      });
+
+      renderStudio('/admin/diagnostics', 'realtime');
+
+      await waitFor(() => {
+        expect(screen.getByTestId('panel-realtime')).toBeDefined();
+      });
+
+      expect(screen.getByTestId('summary-realtime-badge').textContent).toBe('SSE Fallback');
+      expect(screen.getByTestId('summary-card-realtime').textContent).toContain('4 Server-wide connections');
+      expect(screen.getByTestId('realtime-hub-status-badge').textContent).toBe('Stopped');
+      expect(screen.getByTestId('your-connection-state').textContent).toBe('sse-fallback');
+      expect(screen.getByTestId('realtime-hub-card').textContent).toContain('Server-wide connections');
+      expect(screen.getByTestId('outbox-relay-status-badge').textContent).toBe('Unhealthy');
+      expect(screen.getByTestId('outbox-pending-count').textContent).toBe('5');
+      expect(screen.getByTestId('outbox-oldest-age').textContent).toBe('42.3s');
+      expect(screen.getByTestId('outbox-dead-letter-count').textContent).toBe('2');
+      expect(screen.getByTestId('outbox-relay-last-error').textContent).toContain('claim_outbox_batch');
+
+      liveSpy.mockReturnValue('reconnecting');
+      renderStudio('/admin/diagnostics', 'realtime');
+      await waitFor(() => {
+        expect(screen.getAllByTestId('summary-realtime-badge').some((el) => el.textContent === 'Reconnecting')).toBe(true);
+      });
+
+      liveSpy.mockReturnValue('closed');
+      renderStudio('/admin/diagnostics', 'realtime');
+      await waitFor(() => {
+        expect(screen.getAllByTestId('summary-realtime-badge').some((el) => el.textContent === 'Closed')).toBe(true);
+      });
+
+      liveSpy.mockRestore();
+
+      const cssPath = path.resolve(__dirname, 'AdminDiagnosticsStudio.css');
+      const cssContent = fs.readFileSync(cssPath, 'utf-8');
+      expect(cssContent).toContain('minmax(min(320px, 100%), 1fr)');
+      expect(cssContent).toContain('overflow-wrap: anywhere');
     });
   });
 });

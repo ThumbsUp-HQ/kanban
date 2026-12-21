@@ -12,6 +12,7 @@ import { AdvancedSection } from '../../ui/AdvancedSection';
 import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import { useRealtimeLiveState } from '../../realtime/context';
 import './AdminDiagnosticsStudio.css';
 
 export interface SubsystemHealth {
@@ -93,6 +94,8 @@ export interface AdminDiagnosticsData {
     outbox_relay_running: boolean;
     outbox_pending_count: number;
     outbox_dead_letter_count: number;
+    oldest_pending_age_seconds?: number | null;
+    last_error?: string | null;
     active_connections_total: number;
     workspace_connections: Record<string, number>;
     ws_connections: number;
@@ -201,8 +204,24 @@ const fetchAdmin = apiFetch as unknown as (
   options?: unknown,
 ) => Promise<unknown>;
 
+function formatTabRealtimeBadge(state: string): { label: string; badgeClass: string } {
+  switch (state) {
+    case 'open':
+      return { label: 'WS Open', badgeClass: 'admin-diag-badge--ok' };
+    case 'sse-fallback':
+      return { label: 'SSE Fallback', badgeClass: 'admin-diag-badge--warn' };
+    case 'reconnecting':
+    case 'connecting':
+      return { label: state === 'reconnecting' ? 'Reconnecting' : 'Connecting', badgeClass: 'admin-diag-badge--warn' };
+    default:
+      return { label: 'Closed', badgeClass: 'admin-diag-badge--danger' };
+  }
+}
+
 export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioProps): JSX.Element {
   const location = useLocation();
+  const tabLiveState = useRealtimeLiveState();
+  const tabBadge = formatTabRealtimeBadge(tabLiveState);
 
   // Determine active tab based on route or prop
   const routeTab: SectionTab = location.pathname.includes('/admin/link-auditor')
@@ -458,13 +477,19 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
         <div className="admin-diag-summary-card" data-testid="summary-card-realtime">
           <div className="admin-diag-summary-card-header">
             <span className="admin-diag-summary-card-title">Realtime Transport</span>
-            <span className="admin-diag-badge admin-diag-badge--ok">WS Open</span>
+            <span
+              className={`admin-diag-badge ${tabBadge.badgeClass}`}
+              data-testid="summary-realtime-badge"
+            >
+              {tabBadge.label}
+            </span>
           </div>
           <div className="admin-diag-summary-card-body">
-            {diag?.realtime.active_connections_total ?? 0} Active Conns
+            {diag?.realtime.active_connections_total ?? 0} Server-wide connections
           </div>
           <div className="admin-diag-summary-card-footer">
-            Broker: {diag?.realtime.broker_kind ?? 'pg_notify'} | Pending Outbox:{' '}
+            Hub: {diag?.realtime.hub_running ? 'Running' : 'Stopped'} | Relay:{' '}
+            {diag?.realtime.outbox_relay_running ? 'Active' : 'Stopped'} | Pending Outbox:{' '}
             {diag?.realtime.outbox_pending_count ?? 0}
           </div>
         </div>
@@ -677,12 +702,25 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
           </div>
 
           <div className="admin-diag-subsystems-grid">
-            <div className="admin-diag-subsystem-card">
+            <div className="admin-diag-subsystem-card" data-testid="realtime-hub-card">
               <div className="admin-diag-subsystem-card-header">
                 <span className="admin-diag-subsystem-card-title">Realtime Hub</span>
-                <span className="admin-diag-badge admin-diag-badge--ok">Running</span>
+                <span
+                  className={`admin-diag-badge ${
+                    diag?.realtime.hub_running ? 'admin-diag-badge--ok' : 'admin-diag-badge--danger'
+                  }`}
+                  data-testid="realtime-hub-status-badge"
+                >
+                  {diag?.realtime.hub_running ? 'Running' : 'Stopped'}
+                </span>
               </div>
               <div className="admin-diag-subsystem-details">
+                <div className="admin-diag-detail-row">
+                  <span className="admin-diag-detail-key">Your connection</span>
+                  <span className="admin-diag-detail-val" data-testid="your-connection-state">
+                    {tabLiveState}
+                  </span>
+                </div>
                 <div className="admin-diag-detail-row">
                   <span className="admin-diag-detail-key">WebSocket Paths</span>
                   <span className="admin-diag-detail-val">/ws, /api/v1/ws</span>
@@ -692,8 +730,8 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
                   <span className="admin-diag-detail-val">/sse</span>
                 </div>
                 <div className="admin-diag-detail-row">
-                  <span className="admin-diag-detail-key">Active Connections</span>
-                  <span className="admin-diag-detail-val">
+                  <span className="admin-diag-detail-key">Server-wide connections</span>
+                  <span className="admin-diag-detail-val" data-testid="server-wide-connections">
                     {diag?.realtime.active_connections_total ?? 0}
                   </span>
                 </div>
@@ -706,10 +744,21 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
               </div>
             </div>
 
-            <div className="admin-diag-subsystem-card">
+            <div className="admin-diag-subsystem-card" data-testid="outbox-relay-card">
               <div className="admin-diag-subsystem-card-header">
                 <span className="admin-diag-subsystem-card-title">Outbox Relay &amp; Broker</span>
-                <span className="admin-diag-badge admin-diag-badge--ok">Active</span>
+                <span
+                  className={`admin-diag-badge ${
+                    diag?.realtime.outbox_relay_running
+                      ? 'admin-diag-badge--ok'
+                      : 'admin-diag-badge--danger'
+                  }`}
+                  data-testid="outbox-relay-status-badge"
+                >
+                  {diag?.realtime.outbox_relay_running
+                    ? 'Active'
+                    : (diag?.realtime.last_error ? 'Unhealthy' : 'Stopped')}
+                </span>
               </div>
               <div className="admin-diag-subsystem-details">
                 <div className="admin-diag-detail-row">
@@ -720,16 +769,35 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
                 </div>
                 <div className="admin-diag-detail-row">
                   <span className="admin-diag-detail-key">Pending Events</span>
-                  <span className="admin-diag-detail-val">
+                  <span className="admin-diag-detail-val" data-testid="outbox-pending-count">
                     {diag?.realtime.outbox_pending_count ?? 0}
                   </span>
                 </div>
                 <div className="admin-diag-detail-row">
+                  <span className="admin-diag-detail-key">Oldest Pending Age</span>
+                  <span className="admin-diag-detail-val" data-testid="outbox-oldest-age">
+                    {diag?.realtime.oldest_pending_age_seconds != null
+                      ? `${diag.realtime.oldest_pending_age_seconds.toFixed(1)}s`
+                      : 'None'}
+                  </span>
+                </div>
+                <div className="admin-diag-detail-row">
                   <span className="admin-diag-detail-key">Dead Letter Events</span>
-                  <span className="admin-diag-detail-val">
+                  <span className="admin-diag-detail-val" data-testid="outbox-dead-letter-count">
                     {diag?.realtime.outbox_dead_letter_count ?? 0}
                   </span>
                 </div>
+                {diag?.realtime.last_error ? (
+                  <div className="admin-diag-detail-row admin-diag-detail-row--stacked">
+                    <span className="admin-diag-detail-key">Last Relay Error</span>
+                    <span
+                      className="admin-diag-detail-val admin-diag-detail-val--error"
+                      data-testid="outbox-relay-last-error"
+                    >
+                      {diag.realtime.last_error}
+                    </span>
+                  </div>
+                ) : null}
               </div>
             </div>
           </div>
