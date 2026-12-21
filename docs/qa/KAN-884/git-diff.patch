@@ -1,0 +1,441 @@
+diff --git a/kanban/api/v1/oauth.py b/kanban/api/v1/oauth.py
+index c89f64c3..75b1521d 100644
+--- a/kanban/api/v1/oauth.py
++++ b/kanban/api/v1/oauth.py
+@@ -2998,7 +2998,28 @@ async def activate_device(
+     caller: Caller,
+     session: Session,
+ ) -> JSONResponse:
+-    """Approve or deny a device authorization request with optional scope and project narrowing."""
++    """Approve or deny a device authorization request with optional scope and project narrowing.
++
++    Per RFC 8628 Sections 3.3 and 5.4 (and aligned with OAuth 2.0 Security BCP / RFC 9700),
++    device activation is a user-interaction endpoint and rejects non-interactive API keys,
++    MCP credentials, boundary-confined tokens, and callers without an interactive session
++    across all surfaces (agent, docs, admin). This prevents headless tokens from
++    self-approving persistent refresh grants without changing browser-based interaction.
++    """
++    if (
++        caller.is_mcp_credential
++        or caller.session_id is None
++        or caller.credential_boundary is not None
++    ):
++        raise ProblemException(
++            code="FORBIDDEN",
++            status=403,
++            title="Interactive Session Required",
++            detail=(
++                "RFC 8628 device activation requires an interactive browser session "
++                "(RFC 8628 Section 3.3 / 5.4)."
++            ),
++        )
+     client_ip = request.client.host if request.client else "unknown"
+     if body.approved:
+         code_row = await lookup_device_code_for_activation(session, body.user_code)
+@@ -3067,11 +3088,7 @@ async def activate_device(
+                     ),
+                 )
+ 
+-    is_aal2 = (
+-        caller.aal_level == _REQUIRED_AAL_LEVEL
+-        and not caller.is_mcp_credential
+-        and caller.credential_boundary is None
+-    )
++    is_aal2 = caller.aal_level == _REQUIRED_AAL_LEVEL
+     grant = await activate_device_code(
+         session,
+         raw_user_code=body.user_code,
+diff --git a/kanban/tests/api/test_sec_auth_004.py b/kanban/tests/api/test_sec_auth_004.py
+index 517f334c..9553c78c 100644
+--- a/kanban/tests/api/test_sec_auth_004.py
++++ b/kanban/tests/api/test_sec_auth_004.py
+@@ -41,6 +41,11 @@ from sqlalchemy import select, text, update
+ 
+ from database.models.oauth import OAuthClient
+ from kanban.api.deps import PrincipalContext
++from kanban.auth.sessions.csrf import (
++    CSRF_COOKIE_NAME,
++    CSRF_HEADER_NAME,
++    generate_csrf_token,
++)
+ from kanban.oauth.jwt import _get_signing_eckey, verify_access_token
+ from kanban.security.mcp_keys import introspect_subject_token
+ from kanban.tests.security.helpers import create_project, create_workspace
+@@ -551,10 +556,15 @@ async def test_sec_auth_004_environment_and_mode_compatibility(
+         "/oauth/device/authorize",
+         data={"client_id": pub_id, "resource": f"http://test/mcp/agent/w/{ws_slug}"},
+     )
++    dev_sid = uuid.uuid4()
++    dev_csrf = generate_csrf_token(dev_sid, b"\x00" * 32)
++    api_env.client.headers[CSRF_HEADER_NAME] = dev_csrf
++    api_env.client.cookies.set(CSRF_COOKIE_NAME, dev_csrf)
+     api_env.resolver.principal = PrincipalContext(
+         principal_id=member.id,
+         workspace_id=member.workspace_id,
+         aal_level=1,
++        session_id=dev_sid,
+     )
+     assert (
+         await api_env.client.post(
+diff --git a/kanban/tests/api/test_sec_auth_015.py b/kanban/tests/api/test_sec_auth_015.py
+index 86b39164..7b0aa6ed 100644
+--- a/kanban/tests/api/test_sec_auth_015.py
++++ b/kanban/tests/api/test_sec_auth_015.py
+@@ -83,6 +83,11 @@ from kanban.api.v1.oauth import (
+     oauth_token_endpoint,
+     revoke_user_oauth_grant,
+ )
++from kanban.auth.sessions.csrf import (
++    CSRF_COOKIE_NAME,
++    CSRF_HEADER_NAME,
++    generate_csrf_token,
++)
+ from kanban.oauth.device import (
+     _validate_device_client,
+     activate_device_code,
+@@ -101,6 +106,13 @@ from kanban.oauth.server import (
+ )
+ from kanban.tests.security.helpers import create_workspace
+ 
++
++def _bind_dev_csrf(api_env: ApiEnv, sid: uuid.UUID) -> None:
++    csrf = generate_csrf_token(sid, b"\x00" * 32)
++    api_env.client.headers[CSRF_HEADER_NAME] = csrf
++    api_env.client.cookies.set(CSRF_COOKIE_NAME, csrf)
++
++
+ if TYPE_CHECKING:
+     from collections.abc import Awaitable, Callable
+ 
+@@ -254,11 +266,14 @@ async def _create_and_approve_device_code(
+     device_code = str(dev_json["device_code"])
+     user_code = str(dev_json["user_code"])
+ 
++    dev_sid = uuid.uuid4()
++    _bind_dev_csrf(api_env, dev_sid)
+     api_env.resolver.principal = PrincipalContext(
+         principal_id=user.id,
+         workspace_id=user.workspace_id,
+         token_scopes=("session",),
+         aal_level=2,
++        session_id=dev_sid,
+     )
+     r_act = await api_env.client.post(
+         "/api/v1/oauth/device/activate",
+@@ -749,11 +764,14 @@ async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(
+     denied_dev_code = r_dev_denied.json()["device_code"]
+     denied_user_code = r_dev_denied.json()["user_code"]
+ 
++    dev_sid = uuid.uuid4()
++    _bind_dev_csrf(api_env, dev_sid)
+     api_env.resolver.principal = PrincipalContext(
+         principal_id=user.id,
+         workspace_id=user.workspace_id,
+         token_scopes=("session",),
+         aal_level=2,
++        session_id=dev_sid,
+     )
+     r_deny_act = await api_env.client.post(
+         "/api/v1/oauth/device/activate",
+@@ -867,11 +885,14 @@ async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(
+     assert await _fetch_device_poll_state(api_env.seed, exp_dev_code) == exp_status_state_before
+ 
+     # Approve the original pending device code
++    dev_sid = uuid.uuid4()
++    _bind_dev_csrf(api_env, dev_sid)
+     api_env.resolver.principal = PrincipalContext(
+         principal_id=user.id,
+         workspace_id=user.workspace_id,
+         token_scopes=("session",),
+         aal_level=2,
++        session_id=dev_sid,
+     )
+     r_act = await api_env.client.post(
+         "/api/v1/oauth/device/activate",
+@@ -1081,11 +1102,14 @@ async def test_sec_auth_015_rfc8628_error_and_auth_method_parity(
+     assert r_mixed.json()["error"] == "invalid_client"
+ 
+     # User denies -> access_denied
++    dev_sid = uuid.uuid4()
++    _bind_dev_csrf(api_env, dev_sid)
+     api_env.resolver.principal = PrincipalContext(
+         principal_id=user.id,
+         workspace_id=user.workspace_id,
+         token_scopes=("session",),
+         aal_level=2,
++        session_id=dev_sid,
+     )
+     assert (
+         await api_env.client.post(
+diff --git a/kanban/tests/oauth/test_device_flow.py b/kanban/tests/oauth/test_device_flow.py
+index dc064451..c2e1c9fa 100644
+--- a/kanban/tests/oauth/test_device_flow.py
++++ b/kanban/tests/oauth/test_device_flow.py
+@@ -14,12 +14,15 @@ import pytest
+ from sqlalchemy import update
+ 
+ from database.models.oauth import OAuthClient, OAuthDeviceCode, OAuthGrant
++from kanban.api.deps import PrincipalContext
+ from kanban.api.problems import ProblemException
+ from kanban.auth.sessions.csrf import (
+     CSRF_COOKIE_NAME,
+     CSRF_HEADER_NAME,
++    PRE_SESSION_ID,
+     generate_csrf_token,
+ )
++from kanban.auth.sessions.service import SessionService
+ from kanban.oauth.device import (
+     BASE20_ALPHABET,
+     USER_CODE_PATTERN,
+@@ -36,6 +39,19 @@ from kanban.oauth.device import (
+ )
+ from kanban.oauth.jwt import verify_access_token
+ from kanban.oauth.server import OAuth2Error
++from kanban.security.boundary import CredentialBoundary
++
++
++def _bind_interactive_session(api_env: ApiEnv) -> uuid.UUID:
++    """Attach a fresh interactive session_id and matching CSRF token to the test client."""
++    assert api_env.resolver.principal is not None
++    sid = uuid.uuid4()
++    api_env.resolver.principal = dataclasses.replace(api_env.resolver.principal, session_id=sid)
++    csrf_token = generate_csrf_token(sid, b"\x00" * 32)
++    api_env.client.headers[CSRF_HEADER_NAME] = csrf_token
++    api_env.client.cookies.set(CSRF_COOKIE_NAME, csrf_token)
++    return sid
++
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Callable
+@@ -159,6 +175,7 @@ async def test_case_1_positive_device_flow(  # noqa: PLR0915
+     # 4. User views /api/v1/oauth/device/info
+     user = await make_user("bob", workspace_role="WORKSPACE_MEMBER")
+     as_principal(user)
++    _bind_interactive_session(api_env)
+ 
+     resp_info = await client.get(
+         "/api/v1/oauth/device/info",
+@@ -235,7 +252,7 @@ async def test_case_1_positive_device_flow(  # noqa: PLR0915
+ # =========================================================================
+ 
+ 
+-async def test_case_2_device_flow_abuse_and_security(
++async def test_case_2_device_flow_abuse_and_security(  # noqa: PLR0915
+     api_env: ApiEnv,
+     make_user: Callable[..., Any],
+     as_principal: Callable[..., Any],
+@@ -309,6 +326,7 @@ async def test_case_2_device_flow_abuse_and_security(
+ 
+     # Reset rate limit for user
+     reset_rate_limits()
++    _bind_interactive_session(api_env)
+ 
+     # 4. User Denies authorization
+     resp_deny = await client.post(
+@@ -362,9 +380,29 @@ async def test_case_2_device_flow_abuse_and_security(
+     assert resp_act_aal1.status_code == 403
+     assert resp_act_aal1.json()["code"] == "AAL2_REQUIRED"
+ 
+-    # Now approve with an AAL2 principal
++    # Now approve with an AAL2 principal backed by a real interactive session row
+     admin_user = await make_user("admin_eve", workspace_role="WORKSPACE_ADMIN")
+-    as_principal(admin_user, aal_level=2)
++    svc = SessionService(b"s" * 32)
++    issued = await svc.create_after_login(
++        api_env.seed,
++        principal_id=admin_user.id,
++        workspace_id=admin_user.workspace_id,
++        aal_level=2,
++        mfa_pending=False,
++    )
++    await api_env.seed.commit()
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=admin_user.id,
++        workspace_id=admin_user.workspace_id,
++        token_scopes=("session",),
++        aal_level=2,
++        session_id=issued.session_id,
++        aal2_verified_at=issued.aal2_verified_at,
++        aal2_last_active_at=issued.aal2_last_active_at,
++    )
++    admin_csrf = generate_csrf_token(issued.session_id, b"\x00" * 32)
++    client.headers[CSRF_HEADER_NAME] = admin_csrf
++    client.cookies.set(CSRF_COOKIE_NAME, admin_csrf)
+     resp_act_aal2 = await client.post(
+         "/api/v1/oauth/device/activate",
+         json={
+@@ -792,3 +830,174 @@ async def test_device_flow_edge_cases(  # noqa: PLR0915
+     )
+     assert grant_default is not None
+     assert "agent:write" in grant_default.scopes
++
++
++async def test_rfc8628_device_activate_rejects_non_interactive_credentials(  # noqa: PLR0915
++    api_env: ApiEnv,
++    make_user: Callable[..., Any],
++) -> None:
++    """RFC 8628 Sec 3.3 / 5.4: reject MCP/OAuth Bearer, session_id=None, and CredentialBoundary."""
++    client = api_env.client
++    resp_reg = await client.post(
++        "/oauth/register",
++        json={
++            "client_name": "Device Guard Test CLI",
++            "redirect_uris": ["http://127.0.0.1:8080/callback"],
++        },
++    )
++    assert resp_reg.status_code == 201
++    client_id = resp_reg.json()["client_id"]
++
++    user = await make_user("guard_user", workspace_role="SERVER_ADMIN")
++
++    for surface in ("agent", "docs", "admin"):
++        resp_dev = await client.post(
++            "/oauth/device/authorize",
++            data={
++                "client_id": client_id,
++                "resource": f"http://test/mcp/{surface}",
++                "scope": f"{surface}:read",
++            },
++        )
++        assert resp_dev.status_code == 200
++        device_code = resp_dev.json()["device_code"]
++        user_code = resp_dev.json()["user_code"]
++        boundary_sid = uuid.uuid4()
++
++        bad_cases: list[tuple[PrincipalContext, str | None]] = [
++            # Ephemeral bootstrap admin key (kb_adm_*)
++            (
++                PrincipalContext(
++                    principal_id=user.id,
++                    workspace_id=user.workspace_id,
++                    token_scopes=(f"{surface}:read",),
++                    aal_level=2,
++                    session_id=None,
++                    is_mcp_credential=True,
++                    token_kind="api_key",  # noqa: S106
++                ),
++                "Bearer kb_" + "adm_synthetic_test_token",
++            ),
++            # Scoped agent key (kb_agt_*)
++            (
++                PrincipalContext(
++                    principal_id=user.id,
++                    workspace_id=user.workspace_id,
++                    token_scopes=(f"{surface}:read",),
++                    aal_level=1,
++                    session_id=None,
++                    is_mcp_credential=True,
++                    token_kind="api_key",  # noqa: S106
++                ),
++                "Bearer kb_" + "agt_synthetic_test_token",
++            ),
++            # OAuth Bearer token (no interactive session)
++            (
++                PrincipalContext(
++                    principal_id=user.id,
++                    workspace_id=user.workspace_id,
++                    token_scopes=(f"{surface}:read",),
++                    aal_level=1,
++                    session_id=None,
++                    token_kind="oauth",  # noqa: S106
++                ),
++                "Bearer oauth_synthetic_access_token",
++            ),
++            # Missing interactive session_id on session-scoped principal
++            (
++                PrincipalContext(
++                    principal_id=user.id,
++                    workspace_id=user.workspace_id,
++                    token_scopes=("session",),
++                    aal_level=2,
++                    session_id=None,
++                ),
++                None,
++            ),
++            # Non-null CredentialBoundary even with session_id present
++            (
++                PrincipalContext(
++                    principal_id=user.id,
++                    workspace_id=user.workspace_id,
++                    token_scopes=("session",),
++                    aal_level=2,
++                    session_id=boundary_sid,
++                    credential_boundary=CredentialBoundary(
++                        scope_tier="workspace",
++                        surface=surface,
++                        workspace_allowlist=frozenset({user.workspace_id}),
++                        has_aal2_provenance=True,
++                    ),
++                ),
++                None,
++            ),
++        ]
++
++        for bad_principal, auth_header in bad_cases:
++            api_env.resolver.principal = bad_principal
++            client.headers.pop("Authorization", None)
++            if auth_header is not None:
++                # Bearer auth bypasses CSRF middleware, hitting activate_device guard directly
++                client.headers["Authorization"] = auth_header
++                client.headers.pop(CSRF_HEADER_NAME, None)
++                client.cookies.delete(CSRF_COOKIE_NAME)
++            elif bad_principal.session_id is not None:
++                csrf_token = generate_csrf_token(bad_principal.session_id, b"\x00" * 32)
++                client.headers[CSRF_HEADER_NAME] = csrf_token
++                client.cookies.set(CSRF_COOKIE_NAME, csrf_token)
++            else:
++                pre_csrf = generate_csrf_token(PRE_SESSION_ID, b"\x00" * 32)
++                client.headers[CSRF_HEADER_NAME] = pre_csrf
++                client.cookies.set(CSRF_COOKIE_NAME, pre_csrf)
++            resp = await client.post(
++                "/api/v1/oauth/device/activate",
++                json={"user_code": user_code, "approved": True},
++            )
++            assert resp.status_code == 403, (surface, resp.text)
++            if bad_principal.credential_boundary is not None and surface == "docs":
++                assert resp.json()["code"] in {"FORBIDDEN", "INSUFFICIENT_SCOPE"}
++            else:
++                assert resp.json()["code"] == "FORBIDDEN"
++                assert resp.json()["title"] == "Interactive Session Required"
++        client.headers.pop("Authorization", None)
++
++        # Confirm the device code remained strictly pending (unapproved)
++        api_env.resolver.principal = None
++        info = await get_device_code_info(
++            api_env.seed,
++            user_code,
++            rate_limit_key=f"guard-{surface}",
++        )
++        assert info.user_code == user_code
++
++        # Positive interactive browser activation + token exchange for docs surface
++        if surface == "docs":
++            interactive_sid = uuid.uuid4()
++            api_env.resolver.principal = PrincipalContext(
++                principal_id=user.id,
++                workspace_id=user.workspace_id,
++                token_scopes=("session",),
++                aal_level=1,
++                session_id=interactive_sid,
++            )
++            csrf_token = generate_csrf_token(interactive_sid, b"\x00" * 32)
++            client.headers[CSRF_HEADER_NAME] = csrf_token
++            client.cookies.set(CSRF_COOKIE_NAME, csrf_token)
++            resp_ok = await client.post(
++                "/api/v1/oauth/device/activate",
++                json={"user_code": user_code, "approved": True, "scopes": ["docs:read"]},
++            )
++            assert resp_ok.status_code == 200, resp_ok.text
++            assert resp_ok.json()["status"] == "approved"
++            api_env.resolver.principal = None
++            resp_tok = await client.post(
++                "/oauth/token",
++                data={
++                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
++                    "client_id": client_id,
++                    "device_code": device_code,
++                },
++            )
++            assert resp_tok.status_code == 200, resp_tok.text
++            claims = verify_access_token(resp_tok.json()["access_token"])
++            assert "docs:read" in claims["scope"]

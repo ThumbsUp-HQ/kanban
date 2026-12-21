@@ -41,6 +41,11 @@ from sqlalchemy import select, text, update
 
 from database.models.oauth import OAuthClient
 from kanban.api.deps import PrincipalContext
+from kanban.auth.sessions.csrf import (
+    CSRF_COOKIE_NAME,
+    CSRF_HEADER_NAME,
+    generate_csrf_token,
+)
 from kanban.oauth.jwt import _get_signing_eckey, verify_access_token
 from kanban.security.mcp_keys import introspect_subject_token
 from kanban.tests.security.helpers import create_project, create_workspace
@@ -551,10 +556,15 @@ async def test_sec_auth_004_environment_and_mode_compatibility(
         "/oauth/device/authorize",
         data={"client_id": pub_id, "resource": f"http://test/mcp/agent/w/{ws_slug}"},
     )
+    dev_sid = uuid.uuid4()
+    dev_csrf = generate_csrf_token(dev_sid, b"\x00" * 32)
+    api_env.client.headers[CSRF_HEADER_NAME] = dev_csrf
+    api_env.client.cookies.set(CSRF_COOKIE_NAME, dev_csrf)
     api_env.resolver.principal = PrincipalContext(
         principal_id=member.id,
         workspace_id=member.workspace_id,
         aal_level=1,
+        session_id=dev_sid,
     )
     assert (
         await api_env.client.post(

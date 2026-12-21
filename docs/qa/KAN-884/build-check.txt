@@ -1,0 +1,4 @@
+All checks passed!
+4 files already formatted
+Success: no issues found in 1 source file
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)

@@ -83,6 +83,11 @@ from kanban.api.v1.oauth import (
     oauth_token_endpoint,
     revoke_user_oauth_grant,
 )
+from kanban.auth.sessions.csrf import (
+    CSRF_COOKIE_NAME,
+    CSRF_HEADER_NAME,
+    generate_csrf_token,
+)
 from kanban.oauth.device import (
     _validate_device_client,
     activate_device_code,
@@ -100,6 +105,13 @@ from kanban.oauth.server import (
     hash_token,
 )
 from kanban.tests.security.helpers import create_workspace
+
+
+def _bind_dev_csrf(api_env: ApiEnv, sid: uuid.UUID) -> None:
+    csrf = generate_csrf_token(sid, b"\x00" * 32)
+    api_env.client.headers[CSRF_HEADER_NAME] = csrf
+    api_env.client.cookies.set(CSRF_COOKIE_NAME, csrf)
+
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -254,11 +266,14 @@ async def _create_and_approve_device_code(
     device_code = str(dev_json["device_code"])
     user_code = str(dev_json["user_code"])
 
+    dev_sid = uuid.uuid4()
+    _bind_dev_csrf(api_env, dev_sid)
     api_env.resolver.principal = PrincipalContext(
         principal_id=user.id,
         workspace_id=user.workspace_id,
         token_scopes=("session",),
         aal_level=2,
+        session_id=dev_sid,
     )
     r_act = await api_env.client.post(
         "/api/v1/oauth/device/activate",
@@ -749,11 +764,14 @@ async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(  
     denied_dev_code = r_dev_denied.json()["device_code"]
     denied_user_code = r_dev_denied.json()["user_code"]
 
+    dev_sid = uuid.uuid4()
+    _bind_dev_csrf(api_env, dev_sid)
     api_env.resolver.principal = PrincipalContext(
         principal_id=user.id,
         workspace_id=user.workspace_id,
         token_scopes=("session",),
         aal_level=2,
+        session_id=dev_sid,
     )
     r_deny_act = await api_env.client.post(
         "/api/v1/oauth/device/activate",
@@ -867,11 +885,14 @@ async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(  
     assert await _fetch_device_poll_state(api_env.seed, exp_dev_code) == exp_status_state_before
 
     # Approve the original pending device code
+    dev_sid = uuid.uuid4()
+    _bind_dev_csrf(api_env, dev_sid)
     api_env.resolver.principal = PrincipalContext(
         principal_id=user.id,
         workspace_id=user.workspace_id,
         token_scopes=("session",),
         aal_level=2,
+        session_id=dev_sid,
     )
     r_act = await api_env.client.post(
         "/api/v1/oauth/device/activate",
@@ -1081,11 +1102,14 @@ async def test_sec_auth_015_rfc8628_error_and_auth_method_parity(
     assert r_mixed.json()["error"] == "invalid_client"
 
     # User denies -> access_denied
+    dev_sid = uuid.uuid4()
+    _bind_dev_csrf(api_env, dev_sid)
     api_env.resolver.principal = PrincipalContext(
         principal_id=user.id,
         workspace_id=user.workspace_id,
         token_scopes=("session",),
         aal_level=2,
+        session_id=dev_sid,
     )
     assert (
         await api_env.client.post(

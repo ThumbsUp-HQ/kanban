@@ -2998,7 +2998,28 @@ async def activate_device(
     caller: Caller,
     session: Session,
 ) -> JSONResponse:
-    """Approve or deny a device authorization request with optional scope and project narrowing."""
+    """Approve or deny a device authorization request with optional scope and project narrowing.
+
+    Per RFC 8628 Sections 3.3 and 5.4 (and aligned with OAuth 2.0 Security BCP / RFC 9700),
+    device activation is a user-interaction endpoint and rejects non-interactive API keys,
+    MCP credentials, boundary-confined tokens, and callers without an interactive session
+    across all surfaces (agent, docs, admin). This prevents headless tokens from
+    self-approving persistent refresh grants without changing browser-based interaction.
+    """
+    if (
+        caller.is_mcp_credential
+        or caller.session_id is None
+        or caller.credential_boundary is not None
+    ):
+        raise ProblemException(
+            code="FORBIDDEN",
+            status=403,
+            title="Interactive Session Required",
+            detail=(
+                "RFC 8628 device activation requires an interactive browser session "
+                "(RFC 8628 Section 3.3 / 5.4)."
+            ),
+        )
     client_ip = request.client.host if request.client else "unknown"
     if body.approved:
         code_row = await lookup_device_code_for_activation(session, body.user_code)
@@ -3067,11 +3088,7 @@ async def activate_device(
                     ),
                 )
 
-    is_aal2 = (
-        caller.aal_level == _REQUIRED_AAL_LEVEL
-        and not caller.is_mcp_credential
-        and caller.credential_boundary is None
-    )
+    is_aal2 = caller.aal_level == _REQUIRED_AAL_LEVEL
     grant = await activate_device_code(
         session,
         raw_user_code=body.user_code,

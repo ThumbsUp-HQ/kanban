@@ -1,0 +1,10 @@
+384bdad0c6a4c82b7d8702e49ff99fe272f54f784edcda8e42bde3a79004782b  kanban/api/v1/oauth.py
+bd2a4ecd91fc644188ca836d7b46024715a3096d1e2eae98d0b07ee60059688b  kanban/tests/oauth/test_device_flow.py
+b1afb698575c259b8ff0a9c26538b7a3b0460d4ed9cfc0bb9c415779c58f841d  kanban/tests/api/test_sec_auth_004.py
+c9aa5d119cec45f1c5425ae592e405f24b8044ee513cba0a2cc1669e0053c0b9  kanban/tests/api/test_sec_auth_015.py
+269a56af936b142c974b3d698d5a691fdcb74d77cf69e105a9821d5cd38688ed  docs/qa/KAN-884/api-specialist-review.md
+921da03aad2f7a458258dd3f1b1b232f101de2fe4d3f25e438556b628cb8dd47  docs/qa/KAN-884/ui-specialist-review.md
+74ee94aab65ca0733c5fcd7b61366b8f56d7784fe747d5082ea4a7ceae2d2009  docs/qa/KAN-884/build-check.txt
+76992c8b04983379d7ff6cdd707ca26825ff82dc25d43efa4aeba04a5deb5a91  docs/qa/KAN-884/git-diff.patch
+1eb398063557935de20d4912ec51bd14b349311b0387d3b5445233d0e08cdaed  docs/qa/KAN-884/message-to-reality-checker.md
+2073bd2534a48b8d7335e6bbb4b033cc8759e33a07a235f5a88925e22d6b43af  docs/qa/KAN-884/unit-test-results.txt
