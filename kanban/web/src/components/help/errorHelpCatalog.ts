@@ -100,6 +100,16 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
     docHref: '/docs/multi-card-authentication-studio#lockout-prevention',
     isAal2StepUp: false,
   },
+  WEBAUTHN_ORIGIN_NOT_ALLOWED: {
+    code: 'WEBAUTHN_ORIGIN_NOT_ALLOWED',
+    title: 'WebAuthn Origin Not Allowed',
+    summary:
+      'Passkey operations from this domain are blocked because the origin is not in the authorized allowlist or Multi-Origin Passkey Policy is set to Deny.',
+    remediation:
+      'Open Admin Auth Studio -> Multi-Origin Passkey Policy (or Admin Diagnostics) as a Server Admin to switch the policy to Allow and whitelist this https:// origin.',
+    docHref: '/docs/multi-card-authentication-studio#webauthn-multi-origin-rp-id',
+    isAal2StepUp: false,
+  },
   HARD_WIP_LIMIT_EXCEEDED: {
     code: 'HARD_WIP_LIMIT_EXCEEDED',
     title: 'Work-In-Progress (WIP) Limit Exceeded',
@@ -290,6 +300,7 @@ const PATTERN_RULES: readonly [RegExp, string][] = [
   [/not.*found|\b404\b/i, 'NOT_FOUND'],
   [/scope.*violation|insufficient.*scope|scope.*tier/i, 'INSUFFICIENT_SCOPE'],
   [/lockout.*prevented|last.*active.*admin/i, 'LOCKOUT_PREVENTED'],
+  [/webauthn.*origin.*not.*allowed|multi-origin.*deny|bound to a different domain/i, 'WEBAUTHN_ORIGIN_NOT_ALLOWED'],
   [/wip.*limit/i, 'HARD_WIP_LIMIT_EXCEEDED'],
   [/gate.*timeout|workflow.*timeout|validator.*timeout/i, 'GATE_TIMEOUT'],
   [/recursion|re-entrant/i, 'SCRIPT_RECURSION_BLOCKED'],

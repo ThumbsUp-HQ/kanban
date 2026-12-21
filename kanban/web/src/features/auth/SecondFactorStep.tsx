@@ -20,6 +20,7 @@ import './auth.css';
 export interface SecondFactorStepProps {
   challengeId: string;
   methods: MfaMethod[];
+  mfaDomainUnavailable?: boolean | undefined;
   onSuccess: () => void;
   onError: (formattedError: FormattedError) => void;
   onSessionExpired: () => void;
@@ -30,6 +31,7 @@ export interface SecondFactorStepProps {
 export function SecondFactorStep({
   challengeId,
   methods,
+  mfaDomainUnavailable,
   onSuccess,
   onError,
   onSessionExpired,
@@ -131,6 +133,7 @@ export function SecondFactorStep({
 
   useEffect(() => {
     if (
+      mfaDomainUnavailable ||
       autoPasskeyAttemptedRef.current ||
       selectedMethod !== 'webauthn' ||
       !supportsWebAuthn ||
@@ -140,7 +143,32 @@ export function SecondFactorStep({
     }
     autoPasskeyAttemptedRef.current = true;
     void handleAssertion();
-  }, [selectedMethod, supportsWebAuthn, handleAssertion]);
+  }, [mfaDomainUnavailable, selectedMethod, supportsWebAuthn, handleAssertion]);
+
+  if (mfaDomainUnavailable) {
+    return (
+      <div className="auth-section" data-testid="mfa-domain-unavailable-alert" role="alert">
+        <div className="auth-alert">
+          <div className="auth-alert-content">
+            Your account requires 2FA, but your enrolled passkey is bound to a different domain and no
+            authenticator app (TOTP) or recovery code is configured for this domain. Sign in from your
+            registered passkey domain or ask an administrator for assistance.
+          </div>
+        </div>
+        {onCancel ? (
+          <div className="auth-cancel-row">
+            <button
+              type="button"
+              className="auth-copy-btn"
+              onClick={onCancel}
+            >
+              {cancelButtonLabel ?? 'Back to Sign In'}
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
 
   const submitTotp = async (codeStr: string) => {
     if (isVerifying) return;

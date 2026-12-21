@@ -2601,5 +2601,54 @@ describe('AuthStudioPage (KB-P3-36)', () => {
         unregister();
       }
     });
+
+    it('renders Passkey Origin Policy tab and supports ?tab=passkey-policy deep link', async () => {
+      vi.spyOn(client, 'apiFetch').mockImplementation(async (_method, path) => {
+        await Promise.resolve();
+        if ((path as string) === '/api/v1/auth/me') return adminUser;
+        if ((path as string) === '/api/v1/admin/auth-cards') return { cards: mockCards };
+        if ((path as string) === '/api/v1/admin/system-settings') {
+          return {
+            enable_issue_export: true,
+            enable_issue_import: true,
+            deployment_mode: 'production',
+            air_gap_mode: false,
+            webauthn_multi_origin_policy: 'deny',
+            extra_public_origins: [],
+            env_extra_origins: [],
+            active_extra_origins: [],
+            primary_origin: 'https://k.hackedyour.info',
+            primary_rp_id: 'k.hackedyour.info',
+            derived_origins: [
+              { origin: 'https://k.hackedyour.info', rp_id: 'k.hackedyour.info', source: 'primary', active: true },
+            ],
+            request_telemetry: {
+              detected_origin: 'https://k.hackedyour.info',
+              derived_rp_id: 'k.hackedyour.info',
+              whitelist_match: true,
+              rejection_reason: null,
+            },
+            persisted: false,
+          };
+        }
+        return {};
+      });
+
+      render(
+        <ShellPanelsProvider>
+          <AuthStudioPage />
+        </ShellPanelsProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('tab-passkey-policy')).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByTestId('tab-passkey-policy'));
+      await waitFor(() => {
+        expect(screen.getByTestId('auth-passkey-policy-section')).toBeDefined();
+        expect(screen.getByTestId('origin-security-policy-panel')).toBeDefined();
+      });
+    });
   });
 });

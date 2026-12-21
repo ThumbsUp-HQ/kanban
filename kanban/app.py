@@ -11,6 +11,7 @@ import contextlib
 import importlib
 import logging
 import os
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -392,6 +393,51 @@ async def _stop_background_task(
         await task
 
 
+async def _warmup_origin_policy_cache(app: FastAPI) -> None:
+    """Best-effort initial hydration of the live WebAuthn origin policy cache."""
+    session_target = getattr(app.state, "session_factory", None)
+    if session_target is None:
+        return
+    from database.session import RLSContext  # noqa: PLC0415
+    from kanban.auth.origin_policy import load_origin_policy_snapshot  # noqa: PLC0415
+
+    try:
+        async with session_target.session(
+            RLSContext(
+                principal_id=uuid.UUID(int=0),
+                workspace_id=uuid.UUID(int=0),
+                token_scopes=("auth",),
+                aal_level=1,
+            )
+        ) as warmup_session:
+            await load_origin_policy_snapshot(
+                warmup_session,
+                getattr(app.state, "settings", None),
+                force_refresh=True,
+            )
+    except Exception:
+        logger.debug("Initial origin policy cache warmup skipped", exc_info=True)
+
+
+def _ensure_rate_limiter(app: FastAPI) -> object | None:
+    """Create and attach a default rate limiter to app.state if not already supplied."""
+    if getattr(app.state, "rate_limiter", None) is not None:
+        return None
+    from kanban.security.ratelimit.decorator import build_rate_limiter  # noqa: PLC0415
+
+    sf = getattr(app.state, "session_factory", None)
+    sf_engine = (
+        getattr(sf, "engine", None) or getattr(sf, "_engine", None) if sf is not None else None
+    )
+    shared_engine = getattr(app.state, "engine", None) or sf_engine
+    owned_rate_limiter = build_rate_limiter(
+        getattr(app.state, "settings", None),
+        engine=shared_engine,
+    )
+    app.state.rate_limiter = owned_rate_limiter
+    return owned_rate_limiter
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Manage application lifespan, starting background workers and draining on shutdown."""
@@ -400,20 +446,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.job_registry = jobs_registry
 
     owned_engine = _bootstrap_runtime_state(app)
-    owned_rate_limiter: object | None = None
-    if getattr(app.state, "rate_limiter", None) is None:
-        from kanban.security.ratelimit.decorator import build_rate_limiter  # noqa: PLC0415
-
-        sf = getattr(app.state, "session_factory", None)
-        sf_engine = (
-            getattr(sf, "engine", None) or getattr(sf, "_engine", None) if sf is not None else None
-        )
-        shared_engine = getattr(app.state, "engine", None) or sf_engine
-        owned_rate_limiter = build_rate_limiter(
-            getattr(app.state, "settings", None),
-            engine=shared_engine,
-        )
-        app.state.rate_limiter = owned_rate_limiter
+    await _warmup_origin_policy_cache(app)
+    owned_rate_limiter = _ensure_rate_limiter(app)
     run_startup_storage_audit(app)
     session_target = getattr(app.state, "session_factory", None)
     should_run = getattr(app.state, "enable_background_jobs", False)

@@ -73,6 +73,13 @@ PROBLEM_HELP_CATALOG: dict[str, tuple[str, str]] = {
         "/docs/multi-card-authentication-studio#lockout-prevention",
         "Cannot disable or delete the last active administrator authentication card.",
     ),
+    "WEBAUTHN_ORIGIN_NOT_ALLOWED": (
+        "/docs/multi-card-authentication-studio#webauthn-multi-origin-rp-id",
+        (
+            "Request origin is not in the configured WebAuthn origin allowlist or "
+            "multi-origin policy is set to Deny."
+        ),
+    ),
     "HARD_WIP_LIMIT_EXCEEDED": (
         "/docs/enterprise-whitespace-and-kanban-board#workflow-states-and-wip-limits",
         "Target column has reached its Hard Work-In-Progress (WIP) limit.",

@@ -32,8 +32,14 @@ from database.outbox.broker import sanitize_relay_error
 from kanban.api.deps import PrincipalContext, get_rls_session
 from kanban.api.problems import ProblemException
 from kanban.api.timing import timing_floor
+from kanban.api.v1.admin.system_settings import DerivedOriginEntry
 from kanban.api.ws import is_origin_allowed
 from kanban.auth.mfa.policy import require_admin_aal2
+from kanban.auth.origin_policy import (
+    build_derived_origins_list,
+    inspect_request_origin_telemetry,
+    load_origin_policy_snapshot,
+)
 from kanban.runners.hub import get_global_hub
 from kanban.sandbox.probe import probe_nsjail_userns
 from kanban.sandbox.wasm_runner import TierAWasmRunner
@@ -188,6 +194,25 @@ class RealtimeDiagnosticsInfo(BaseModel):
     background_tasks: BackgroundTasksInfo
 
 
+class OriginPolicyDiagnosticsInfo(BaseModel):
+    """Read-only WebAuthn multi-origin allow/deny policy and host telemetry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    policy: Literal["allow", "deny"]
+    primary_origin: str
+    primary_rp_id: str
+    env_extra_origins: list[str] = Field(default_factory=list)
+    db_extra_origins: list[str] = Field(default_factory=list)
+    active_extra_origins: list[str] = Field(default_factory=list)
+    derived_origins: list[DerivedOriginEntry] = Field(default_factory=list)
+    detected_origin: str
+    derived_rp_id: str
+    whitelist_match: bool
+    rejection_reason: str | None = None
+    persisted: bool = False
+
+
 class RequestProxyCheckInfo(BaseModel):
     """Reverse-proxy inspection for WebSocket upgrade and scheme preservation."""
 
@@ -335,6 +360,7 @@ class AdminDiagnosticsResponse(BaseModel):
     database: DatabaseDiagnosticsInfo
     realtime: RealtimeDiagnosticsInfo
     request_proxy_check: RequestProxyCheckInfo
+    origin_policy: OriginPolicyDiagnosticsInfo
     sandbox: SandboxDiagnosticsInfo
     services: ServicesDiagnosticsInfo
     config: list[ConfigSettingItem] = Field(default_factory=list)
@@ -1096,9 +1122,36 @@ async def get_admin_diagnostics_endpoint(
             ),
         )
 
-        # 6. Request Proxy Check
+        # 6. Request Proxy Check & WebAuthn Origin Policy Telemetry
         origin = request.headers.get("origin")
         host = request.headers.get("host")
+        diag_settings = settings or Settings()
+        origin_snapshot = await load_origin_policy_snapshot(
+            session, diag_settings, force_refresh=True
+        )
+        origin_telemetry = inspect_request_origin_telemetry(request, diag_settings, origin_snapshot)
+        origin_policy_info = OriginPolicyDiagnosticsInfo(
+            policy=origin_snapshot.policy,
+            primary_origin=origin_snapshot.primary_origin,
+            primary_rp_id=origin_snapshot.primary_rp_id,
+            env_extra_origins=list(origin_snapshot.env_extra_origins),
+            db_extra_origins=list(origin_snapshot.db_extra_origins),
+            active_extra_origins=list(origin_snapshot.active_extra_origins),
+            derived_origins=[
+                DerivedOriginEntry(
+                    origin=item.origin,
+                    rp_id=item.rp_id,
+                    source=item.source,
+                    active=item.active,
+                )
+                for item in build_derived_origins_list(origin_snapshot, diag_settings)
+            ],
+            detected_origin=origin_telemetry.detected_origin,
+            derived_rp_id=origin_telemetry.derived_rp_id,
+            whitelist_match=origin_telemetry.whitelist_match,
+            rejection_reason=origin_telemetry.rejection_reason,
+            persisted=origin_snapshot.persisted,
+        )
         ws_origin_ok = is_origin_allowed(origin, settings or Settings(), host)
         warnings: list[str] = []
         if not ws_origin_ok:
@@ -1394,6 +1447,7 @@ async def get_admin_diagnostics_endpoint(
             database=database_info,
             realtime=realtime_info,
             request_proxy_check=proxy_check_info,
+            origin_policy=origin_policy_info,
             sandbox=sandbox_info,
             services=services_info,
             config=config_items,

@@ -15,6 +15,7 @@ from starlette.requests import Request  # noqa: TC002  # Required at runtime for
 from database.session import RLSContext
 from kanban.api.deps import PrincipalContext, get_principal, resolve_scoped_workspace_id
 from kanban.api.problems import ProblemException
+from kanban.auth.origin_policy import resolve_rp_id_pair_for_request
 
 if TYPE_CHECKING:
     import uuid
@@ -52,15 +53,23 @@ async def _get_enrolled_methods(
         aal_level=cast("Literal[1, 2]", principal.aal_level),
     )
     async with session_factory.session(rls_ctx) as db_session:
+        current_rp_id, primary_rp_id = await resolve_rp_id_pair_for_request(
+            request,
+            session=db_session,
+        )
         status_res = await db_session.execute(
-            text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
-            {"p_id": principal.principal_id},
+            text("SELECT * FROM kb_auth.mfa_status(:p_id, :rp_id, :primary_rp_id)"),
+            {
+                "p_id": principal.principal_id,
+                "rp_id": current_rp_id,
+                "primary_rp_id": primary_rp_id,
+            },
         )
         status_row = status_res.mappings().first()
         if not status_row:
             return []
         methods: list[str] = []
-        if int(status_row.get("webauthn_credential_count", 0)) > 0:
+        if int(status_row.get("domain_webauthn_credential_count", 0)) > 0:
             methods.append("webauthn")
         if bool(status_row.get("has_active_totp")):
             methods.append("totp")
@@ -103,7 +112,7 @@ class _RequireAal2:
             verified_at = principal.aal2_verified_at
             if verified_at is None:
                 methods = await _get_enrolled_methods(request, principal)
-                preferred = "webauthn" if "webauthn" in methods else "totp"
+                preferred = methods[0] if methods else "totp"
                 raise ProblemException(
                     code="AAL2_STALE",
                     status=403,
@@ -125,7 +134,7 @@ class _RequireAal2:
             max_age = self.max_age_seconds or ADMIN_AAL2_MAX_AGE_SECONDS
             if age > max_age:
                 methods = await _get_enrolled_methods(request, principal)
-                preferred = "webauthn" if "webauthn" in methods else "totp"
+                preferred = methods[0] if methods else "totp"
                 detail_msg = (
                     f"AAL2 verification is stale ({int(age)}s > {max_age}s). "
                     "Your 15-minute Admin 2FA security window "
@@ -172,7 +181,7 @@ class _RequireAal2:
 
                 if not is_active:
                     methods = await _get_enrolled_methods(request, principal)
-                    preferred = "webauthn" if "webauthn" in methods else "totp"
+                    preferred = methods[0] if methods else "totp"
                     raise ProblemException(
                         code="AAL2_STALE",
                         status=403,
@@ -192,7 +201,7 @@ class _RequireAal2:
             verified_at = principal.aal2_verified_at
             if verified_at is None:
                 methods = await _get_enrolled_methods(request, principal)
-                preferred = "webauthn" if "webauthn" in methods else "totp"
+                preferred = methods[0] if methods else "totp"
                 raise ProblemException(
                     code="AAL2_STALE",
                     status=403,
@@ -213,7 +222,7 @@ class _RequireAal2:
             age = (now - verified_at).total_seconds()
             if age > self.max_age_seconds:
                 methods = await _get_enrolled_methods(request, principal)
-                preferred = "webauthn" if "webauthn" in methods else "totp"
+                preferred = methods[0] if methods else "totp"
                 detail_msg = (
                     f"AAL2 verification is stale ({int(age)}s > {self.max_age_seconds}s). "
                     "Your 15-minute Admin 2FA security window "
@@ -364,7 +373,33 @@ async def require_aal2_freshness(
     )
 
 
-async def require_admin_aal2(  # noqa: C901, PLR0912
+def _compute_admin_mfa_methods(
+    *,
+    has_domain_webauthn: bool,
+    has_active_totp: bool,
+    unused_codes: int,
+) -> tuple[list[str], str]:
+    """Return usable per-domain MFA methods and preferred method for admin step-up."""
+    admin_methods: list[str] = []
+    if has_domain_webauthn:
+        admin_methods.append("webauthn")
+    if has_active_totp:
+        admin_methods.append("totp")
+    if unused_codes > 0:
+        admin_methods.append("recovery")
+
+    if has_domain_webauthn:
+        preferred = "webauthn"
+    elif has_active_totp:
+        preferred = "totp"
+    elif unused_codes > 0:
+        preferred = "recovery"
+    else:
+        preferred = "totp"
+    return admin_methods, preferred
+
+
+async def require_admin_aal2(  # noqa: C901
     request: Request,
     principal: Annotated[PrincipalContext, Depends(get_principal)],
 ) -> PrincipalContext:
@@ -438,20 +473,33 @@ async def require_admin_aal2(  # noqa: C901, PLR0912
                 detail="Principal does not possess an administrative role.",
             )
 
+        current_rp_id, primary_rp_id = await resolve_rp_id_pair_for_request(
+            request,
+            session=db_session,
+        )
         status_res = await db_session.execute(
-            text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
-            {"p_id": principal.principal_id},
+            text("SELECT * FROM kb_auth.mfa_status(:p_id, :rp_id, :primary_rp_id)"),
+            {
+                "p_id": principal.principal_id,
+                "rp_id": current_rp_id,
+                "primary_rp_id": primary_rp_id,
+            },
         )
         status_row = status_res.mappings().first()
         has_active_totp = bool(status_row["has_active_totp"]) if status_row else False
         unused_codes = int(status_row["unused_recovery_codes"]) if status_row else 0
-        has_webauthn = (
+        has_global_webauthn = (
             int(status_row["webauthn_credential_count"]) > 0
             if status_row and "webauthn_credential_count" in status_row
             else False
         )
+        has_domain_webauthn = (
+            int(status_row["domain_webauthn_credential_count"]) > 0
+            if status_row and "domain_webauthn_credential_count" in status_row
+            else has_global_webauthn
+        )
 
-        if not has_active_totp and unused_codes == 0 and not has_webauthn:
+        if not has_active_totp and unused_codes == 0 and not has_global_webauthn:
             # Headless admin credentials with verified AAL2 provenance bypass interactive TOTP
             is_verified_admin_key = bool(
                 principal.is_mcp_credential
@@ -467,15 +515,11 @@ async def require_admin_aal2(  # noqa: C901, PLR0912
                     detail="Administrators must enroll and confirm a second authentication factor.",
                 )
 
-    admin_methods: list[str] = []
-    if has_webauthn:
-        admin_methods.append("webauthn")
-    if has_active_totp:
-        admin_methods.append("totp")
-    if unused_codes > 0:
-        admin_methods.append("recovery")
-
-    preferred = "webauthn" if has_webauthn else "totp"
+    admin_methods, preferred = _compute_admin_mfa_methods(
+        has_domain_webauthn=has_domain_webauthn,
+        has_active_totp=has_active_totp,
+        unused_codes=unused_codes,
+    )
 
     if principal.aal_level < AAL2_LEVEL:
         raise ProblemException(

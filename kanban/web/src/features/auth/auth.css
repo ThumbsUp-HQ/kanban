@@ -435,6 +435,7 @@
   padding: 4px 10px;
   font-size: 0.75rem;
   font-weight: 500;
+  color: var(--fg-primary, #0f172a);
   background-color: var(--bg-surface, #ffffff);
   border: 1px solid var(--border-subtle, #cbd5e1);
   border-radius: var(--radius-sm, 4px);
@@ -627,8 +628,13 @@
     min-height: 44px;
   }
 
-  .auth-agent-footer-copy-btn {
+  .auth-agent-footer-copy-btn,
+  .auth-copy-btn,
+  .auth-fallback-btn {
     min-height: var(--tap-min, 44px);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 }
 

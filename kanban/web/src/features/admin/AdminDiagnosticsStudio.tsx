@@ -12,6 +12,7 @@ import { AdvancedSection } from '../../ui/AdvancedSection';
 import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
 import { FieldHelpHint } from '../../components/help/FieldHelpHint';
 import { StudioDocLink } from '../../components/help/StudioDocLink';
+import { OriginSecurityPolicyPanel, type OriginPolicySnapshotPayload } from './OriginSecurityPolicyPanel';
 import { useRealtimeLiveState } from '../../realtime/context';
 import './AdminDiagnosticsStudio.css';
 
@@ -190,9 +191,10 @@ export interface AdminDiagnosticsData {
   agent_runtime_providers: SubsystemHealth;
   remote_runner_fleet: SubsystemHealth;
   rate_limiter: SubsystemHealth;
+  origin_policy?: OriginPolicySnapshotPayload | null;
 }
 
-export type SectionTab = 'all' | 'health' | 'realtime' | 'runtime' | 'config' | 'links';
+export type SectionTab = 'all' | 'health' | 'realtime' | 'security' | 'runtime' | 'config' | 'links';
 
 export interface AdminDiagnosticsStudioProps {
   defaultTab?: SectionTab | undefined;
@@ -223,11 +225,23 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
   const tabLiveState = useRealtimeLiveState();
   const tabBadge = formatTabRealtimeBadge(tabLiveState);
 
-  // Determine active tab based on route or prop
+  // Determine active tab based on route or prop or query string
+  const urlTabParam = new URLSearchParams(location.search).get('tab');
+  const queryTab: SectionTab | null =
+    urlTabParam === 'security' || urlTabParam === 'origins'
+      ? 'security'
+      : urlTabParam === 'realtime' ||
+          urlTabParam === 'runtime' ||
+          urlTabParam === 'config' ||
+          urlTabParam === 'links' ||
+          urlTabParam === 'all' ||
+          urlTabParam === 'health'
+        ? urlTabParam
+        : null;
   const routeTab: SectionTab = location.pathname.includes('/admin/link-auditor')
     ? 'links'
     : 'health';
-  const effectiveDefaultTab: SectionTab = defaultTab ?? routeTab;
+  const effectiveDefaultTab: SectionTab = queryTab ?? defaultTab ?? routeTab;
   const [selectedTab, setSelectedTab] = useState<SectionTab | null>(null);
   const activeTab: SectionTab = selectedTab ?? effectiveDefaultTab;
 
@@ -584,6 +598,16 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
         <button
           type="button"
           role="tab"
+          aria-selected={activeTab === 'security'}
+          className={`admin-diag-tab ${activeTab === 'security' ? 'admin-diag-tab--active' : ''}`}
+          data-testid="tab-security"
+          onClick={() => { setSelectedTab('security'); }}
+        >
+          Security &amp; Origin Audit
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={activeTab === 'runtime'}
           className={`admin-diag-tab ${activeTab === 'runtime' ? 'admin-diag-tab--active' : ''}`}
           data-testid="tab-runtime"
@@ -801,6 +825,23 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
               </div>
             </div>
           </div>
+        </section>
+      )}
+
+      {/* Panel 2b: Security & Origin Audit (WebAuthn Multi-Origin Policy) */}
+      {(activeTab === 'all' || activeTab === 'security') && (
+        <section
+          className="admin-diag-panel"
+          data-testid="panel-security"
+          aria-label="Security and Origin Audit"
+        >
+          <OriginSecurityPolicyPanel
+            mode={user?.is_server_admin === true ? 'interactive' : 'readonly'}
+            diagnosticsOriginPolicy={diag?.origin_policy ?? null}
+            onPolicyUpdated={() => {
+              void refetch();
+            }}
+          />
         </section>
       )}
 

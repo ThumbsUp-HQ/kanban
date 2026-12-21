@@ -1119,15 +1119,39 @@ export function PersonalSettingsPage(): JSX.Element {
 
       {/* Section 3: Passkeys (WebAuthn) */}
       <section className="kb-personal-settings-section" aria-labelledby="section-passkeys-title">
-        <div className="kb-personal-settings-header-row">
-          <div>
-            <h2 id="section-passkeys-title" className="kb-personal-settings-section-title">
-              Passkeys & Security Keys
-            </h2>
-            <p className="kb-personal-settings-section-desc">
-              Fast, phishing-resistant authentication with WebAuthn / FIDO2 security keys or biometrics.
-            </p>
-          </div>
+        {(() => {
+          const currentDomainRpId =
+            mfaStatus?.current_rp_id ??
+            passkeys?.[0]?.current_rp_id ??
+            (typeof window !== 'undefined' && window.location.hostname
+              ? window.location.hostname.toLowerCase()
+              : '');
+          return (
+            <>
+              <div className="kb-personal-settings-header-row">
+                <div>
+                  <h2 id="section-passkeys-title" className="kb-personal-settings-section-title">
+                    Passkeys &amp; Security Keys
+                  </h2>
+                  <p className="kb-personal-settings-section-desc">
+                    Fast, phishing-resistant authentication with WebAuthn / FIDO2 security keys or biometrics.
+                  </p>
+                  {currentDomainRpId ? (
+                    <div className="kb-passkey-domain-header" data-testid="passkeys-current-domain-pill">
+                      <span className="kb-passkey-domain-pill">
+                        Current domain: <code>{currentDomainRpId}</code>
+                      </span>
+                      <FieldHelpHint
+                        title="Domain-Bound Passkeys"
+                        summary="WebAuthn passkeys are cryptographically bound to the Relying Party ID (rpId) of the domain where they were registered."
+                        caution="Keys bound to another domain remain listed so you can rename or remove them, and must be tested on their registered domain."
+                        docHref="/docs/multi-card-authentication-studio#webauthn-multi-origin-rp-id"
+                        tabbable={true}
+                        testId="passkeys-domain-help"
+                      />
+                    </div>
+                  ) : null}
+                </div>
           <div className="kb-personal-settings-header-actions">
             <div className="kb-passkey-action-card">
               <button
@@ -1212,6 +1236,16 @@ export function PersonalSettingsPage(): JSX.Element {
                     !transports.some((t) => t === 'internal' || t === 'hybrid');
                   const badgeKind = isFido2Key ? 'security-key' : 'passkey';
                   const badgeLabel = isFido2Key ? '🔑 FIDO2 Security Key' : '📱 Passkey';
+                  const currentDomainRpId =
+                    pk.current_rp_id ??
+                    mfaStatus?.current_rp_id ??
+                    (typeof window !== 'undefined' && window.location.hostname
+                      ? window.location.hostname.toLowerCase()
+                      : '');
+                  const keyRpId = (pk.rp_id ?? currentDomainRpId).trim().toLowerCase();
+                  const isThisDomain =
+                    pk.matches_current_domain ??
+                    (!pk.rp_id || !currentDomainRpId || keyRpId === currentDomainRpId.toLowerCase());
 
                   return (
                     <tr key={pk.id} data-testid={`passkey-row-${pk.id}`}>
@@ -1226,6 +1260,18 @@ export function PersonalSettingsPage(): JSX.Element {
                           >
                             {badgeLabel}
                           </span>
+                          {keyRpId ? (
+                            <span
+                              className={`kb-passkey-domain-badge ${
+                                isThisDomain
+                                  ? 'kb-passkey-domain-badge--this'
+                                  : 'kb-passkey-domain-badge--other'
+                              }`}
+                              data-testid={`passkey-domain-badge-${pk.id}`}
+                            >
+                              {keyRpId} ({isThisDomain ? 'this domain' : 'other domain'})
+                            </span>
+                          ) : null}
                           {pk.suspect_clone_at && (
                             <span
                               className="kb-passkey-clone-warning"
@@ -1283,7 +1329,9 @@ export function PersonalSettingsPage(): JSX.Element {
                             type="button"
                             className="kb-personal-settings-btn kb-personal-settings-btn-secondary"
                             data-testid={`test-passkey-${pk.id}`}
-                            disabled={testingPasskeyId === pk.id}
+                            disabled={testingPasskeyId === pk.id || !isThisDomain}
+                            aria-label={!isThisDomain && keyRpId ? `Test on ${keyRpId}` : undefined}
+                            title={!isThisDomain && keyRpId ? `Test on ${keyRpId}` : undefined}
                             onClick={() => { void handleTestKey(pk); }}
                           >
                             {testingPasskeyId === pk.id ? 'Testing...' : 'Test Key'}
@@ -1308,6 +1356,14 @@ export function PersonalSettingsPage(): JSX.Element {
                             Remove
                           </button>
                         </div>
+                        {!isThisDomain && keyRpId ? (
+                          <div
+                            className="kb-passkey-cross-domain-hint"
+                            data-testid={`passkey-test-hint-${pk.id}`}
+                          >
+                            Test on {keyRpId}
+                          </div>
+                        ) : null}
                       </td>
                     </tr>
                   );
@@ -1320,6 +1376,9 @@ export function PersonalSettingsPage(): JSX.Element {
             No passkeys registered yet.
           </p>
         )}
+            </>
+          );
+        })()}
       </section>
 
       {/* Section 4: Two-Factor Authentication & Recovery Codes */}

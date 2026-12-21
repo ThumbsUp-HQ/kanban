@@ -28,7 +28,9 @@ export type AuthLoginResponse =
       status: 'mfa_required';
       challenge_id: string;
       methods: MfaMethod[];
+      preferred_method?: MfaMethod;
       mfa_enrollment_required?: boolean;
+      mfa_domain_unavailable?: boolean;
     };
 
 export interface SetupClaimResponse {
@@ -103,6 +105,8 @@ export interface SessionInfoResponse {
   } | null;
   mfa_pending?: boolean;
   mfa_enrollment_required?: boolean;
+  mfa_methods?: MfaMethod[];
+  mfa_domain_unavailable?: boolean;
   session_id?: string | null;
   csrf_token?: string;
 }

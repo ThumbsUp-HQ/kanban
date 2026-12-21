@@ -25,6 +25,11 @@ from kanban.api.v1.auth_mfa import _get_auth_pepper
 from kanban.auth.mfa.policy import require_aal2
 from kanban.auth.mfa.recovery import RecoveryCodeService
 from kanban.auth.mfa.webauthn import WebauthnCloneDetectedError, WebauthnService
+from kanban.auth.origin_policy import (
+    derive_rp_id_for_origin,
+    resolve_request_candidate_origin,
+    resolve_webauthn_origin_and_rp_id,
+)
 from kanban.auth.sessions.cookies import (
     attach_session_and_csrf_cookies,
     extract_session_cookie,
@@ -36,6 +41,9 @@ from kanban.security.ratelimit.decorator import build_rate_limiter
 from kanban.settings import Settings
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from sqlalchemy.engine import RowMapping
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from database.session import RLSSessionFactory
@@ -97,9 +105,68 @@ def _get_webauthn_service(request: Request) -> WebauthnService:
         rp_id=settings.effective_rp_id,
         rp_name=settings.webauthn_rp_name,
         expected_origin=settings.effective_origin,
+        primary_rp_id=settings.effective_rp_id,
     )
     request.app.state.webauthn_service = service
     return service
+
+
+async def _resolve_request_webauthn_service(
+    request: Request,
+    session: AsyncSession | None,
+    *,
+    enforce_origin: bool = True,
+    actor_principal_id: uuid.UUID | None = None,
+    workspace_id: uuid.UUID | None = None,
+) -> WebauthnService:
+    """Resolve a per-request WebauthnService without caching origin state on app.state.
+
+    Honors pre-injected ``request.app.state.webauthn_service`` mocks if explicitly
+    configured by existing unit tests; otherwise derives ``(expected_origin, rp_id)``
+    dynamically per request via the whitelisted multi-origin security policy.
+    """
+    settings: Settings | None = getattr(request.app.state, "settings", None)
+    if settings is None:
+        settings = Settings()
+
+    injected: WebauthnService | None = getattr(request.app.state, "webauthn_service", None)
+    if injected is not None:
+        return injected
+
+    if enforce_origin:
+        resolved_origin, resolved_rp_id, _ = await resolve_webauthn_origin_and_rp_id(
+            request,
+            settings,
+            session,
+            check_browser_origin_header=True,
+            actor_principal_id=actor_principal_id,
+            workspace_id=workspace_id,
+        )
+    else:
+        try:
+            resolved_origin, resolved_rp_id, _ = await resolve_webauthn_origin_and_rp_id(
+                request,
+                settings,
+                session,
+                check_browser_origin_header=False,
+                actor_principal_id=actor_principal_id,
+                workspace_id=workspace_id,
+            )
+        except ProblemException:
+            try:
+                cand_origin = resolve_request_candidate_origin(request, settings)
+                resolved_origin = cand_origin
+                resolved_rp_id = derive_rp_id_for_origin(cand_origin, settings)
+            except (ProblemException, ValueError):
+                resolved_origin = settings.effective_origin
+                resolved_rp_id = settings.effective_rp_id
+
+    return WebauthnService(
+        rp_id=resolved_rp_id,
+        rp_name=settings.webauthn_rp_name,
+        expected_origin=resolved_origin,
+        primary_rp_id=settings.effective_rp_id,
+    )
 
 
 def _get_rate_limiter(request: Request) -> RateLimiter:
@@ -181,31 +248,62 @@ def _build_elevated_response(
     return response
 
 
-async def _assert_can_register(
-    session: AsyncSession,
-    principal: PrincipalContext,
-) -> bool:
-    """Verify principal has AAL2 or is eligible for first-factor enrollment."""
-    status_res = await session.execute(
-        text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
-        {"p_id": principal.principal_id},
-    )
-    status_row = status_res.mappings().first()
+def _compute_registration_step_up_methods(
+    status_row: RowMapping | Mapping[str, Any] | None,
+) -> tuple[bool, int, list[str], str]:
+    """Compute global MFA presence and per-domain step-up options from mfa_status row."""
     has_totp = bool(status_row["has_active_totp"]) if status_row else False
-    webauthn_count = int(status_row["webauthn_credential_count"]) if status_row else 0
+    global_webauthn_count = int(status_row["webauthn_credential_count"]) if status_row else 0
+    domain_webauthn_count = int(status_row["domain_webauthn_credential_count"]) if status_row else 0
     unused_recovery = int(status_row["unused_recovery_codes"]) if status_row else 0
 
     methods: list[str] = []
-    if webauthn_count > 0:
+    if domain_webauthn_count > 0:
         methods.append("webauthn")
     if has_totp:
         methods.append("totp")
     if unused_recovery > 0:
         methods.append("recovery")
 
-    preferred = "webauthn" if webauthn_count > 0 else "totp"
+    if domain_webauthn_count > 0:
+        preferred = "webauthn"
+    elif has_totp:
+        preferred = "totp"
+    elif unused_recovery > 0:
+        preferred = "recovery"
+    else:
+        preferred = "totp"
+    return has_totp, global_webauthn_count, methods, preferred
 
-    if not has_totp and webauthn_count == 0:
+
+async def _assert_can_register(
+    session: AsyncSession,
+    principal: PrincipalContext,
+    *,
+    rp_id: str | None = None,
+    primary_rp_id: str | None = None,
+) -> bool:
+    """Verify principal has AAL2 or is eligible for first-factor enrollment.
+
+    Security invariant: first-factor AAL1 enrollment is permitted ONLY when the
+    principal has zero MFA factors GLOBALLY across all domains (preventing AAL1
+    cross-domain passkey self-enrollment hijack). Prompted step-up ``methods``
+    and ``preferred_method`` use the per-domain passkey count so Domain B never
+    prompts a non-functional Domain A passkey.
+    """
+    status_res = await session.execute(
+        text("SELECT * FROM kb_auth.mfa_status(:p_id, :rp_id, :primary_rp_id)"),
+        {
+            "p_id": principal.principal_id,
+            "rp_id": rp_id,
+            "primary_rp_id": primary_rp_id,
+        },
+    )
+    has_totp, global_webauthn_count, methods, preferred = _compute_registration_step_up_methods(
+        status_res.mappings().first()
+    )
+
+    if not has_totp and global_webauthn_count == 0:
         return True
 
     if principal.aal_level < AAL2_ELEVATED_LEVEL:
@@ -401,8 +499,6 @@ async def register_options(
         msg = "Session factory is not configured on app.state.session_factory"
         raise RuntimeError(msg)
 
-    service = _get_webauthn_service(request)
-
     rls_ctx = RLSContext(
         principal_id=principal.principal_id,
         workspace_id=principal.workspace_id,
@@ -411,7 +507,18 @@ async def register_options(
     )
 
     async with session_factory.session(rls_ctx) as session:
-        await _assert_can_register(session, principal)
+        service = await _resolve_request_webauthn_service(
+            request,
+            session,
+            actor_principal_id=principal.principal_id,
+            workspace_id=principal.workspace_id,
+        )
+        await _assert_can_register(
+            session,
+            principal,
+            rp_id=service.rp_id,
+            primary_rp_id=service.primary_rp_id,
+        )
 
         # Lookup username and display_name
         username: str | None = None
@@ -498,7 +605,6 @@ async def register_verify(
         )
 
     nickname, credential_payload = await _parse_credential_payload(request)
-    service = _get_webauthn_service(request)
 
     rls_ctx = RLSContext(
         principal_id=principal.principal_id,
@@ -508,12 +614,23 @@ async def register_verify(
     )
 
     async with session_factory.session(rls_ctx) as session:
+        service = await _resolve_request_webauthn_service(
+            request,
+            session,
+            actor_principal_id=principal.principal_id,
+            workspace_id=principal.workspace_id,
+        )
         # Serialize first-enrollment check and recovery-code generation per principal.
         await session.execute(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
             {"lock_key": f"webauthn_first_enroll:{principal.principal_id}"},
         )
-        is_first_enrollment = await _assert_can_register(session, principal)
+        is_first_enrollment = await _assert_can_register(
+            session,
+            principal,
+            rp_id=service.rp_id,
+            primary_rp_id=service.primary_rp_id,
+        )
         _, require_uv = await _resolve_uv_policy(session, principal, request)
 
         cred_record = await service.verify_registration(
@@ -595,8 +712,6 @@ async def authenticate_options(
         msg = "Session factory is not configured on app.state.session_factory"
         raise RuntimeError(msg)
 
-    service = _get_webauthn_service(request)
-
     rls_ctx = RLSContext(
         principal_id=principal.principal_id,
         workspace_id=principal.workspace_id,
@@ -605,6 +720,12 @@ async def authenticate_options(
     )
 
     async with session_factory.session(rls_ctx) as session:
+        service = await _resolve_request_webauthn_service(
+            request,
+            session,
+            actor_principal_id=principal.principal_id,
+            workspace_id=principal.workspace_id,
+        )
         uv_req, _ = await _resolve_uv_policy(session, principal, request)
         options = await service.authentication_options(
             session,
@@ -665,7 +786,6 @@ async def authenticate_verify(
         )
 
     _, credential_payload = await _parse_credential_payload(request)
-    service = _get_webauthn_service(request)
 
     rls_ctx = RLSContext(
         principal_id=principal.principal_id,
@@ -678,6 +798,12 @@ async def authenticate_verify(
     cred_id_str: str | None = None
     elevated: IssuedSession | None = None
     async with session_factory.session(rls_ctx) as session:
+        service = await _resolve_request_webauthn_service(
+            request,
+            session,
+            actor_principal_id=principal.principal_id,
+            workspace_id=principal.workspace_id,
+        )
         try:
             _, require_uv = await _resolve_uv_policy(session, principal, request)
             cred_record, _ = await service.verify_authentication(
@@ -730,7 +856,6 @@ async def login_options(request: Request) -> JSONResponse:
     client_ip = resolve_client_ip(request.scope)
     await _enforce_rate_limit(request, AUTH_LOGIN_IP, client_ip)
 
-    service = _get_webauthn_service(request)
     anon_ctx = RLSContext(
         principal_id=uuid.UUID(int=0),
         workspace_id=uuid.UUID(int=0),
@@ -739,6 +864,10 @@ async def login_options(request: Request) -> JSONResponse:
     )
 
     async with session_factory.session(anon_ctx) as session:
+        service = await _resolve_request_webauthn_service(
+            request,
+            session,
+        )
         options = await service.login_options(session)
 
     return JSONResponse(content=options)
@@ -761,7 +890,6 @@ async def login_verify(request: Request) -> JSONResponse:
     await _enforce_rate_limit(request, AUTH_LOGIN_IP, client_ip)
 
     _, credential_payload, remember_me = await _parse_credential_body(request)
-    service = _get_webauthn_service(request)
     existing_cookie = extract_session_cookie(request.headers.get("cookie"), request=request)
     limiter = _get_rate_limiter(request)
 
@@ -785,6 +913,10 @@ async def login_verify(request: Request) -> JSONResponse:
     issued: IssuedSession | None = None
 
     async with session_factory.session(anon_ctx) as challenge_session:
+        service = await _resolve_request_webauthn_service(
+            request,
+            challenge_session,
+        )
         consumed_challenge_bytes = await service.consume_login_challenge(
             challenge_session,
             credential_payload=credential_payload,
@@ -850,8 +982,6 @@ async def list_credentials(
         msg = "Session factory is not configured on app.state.session_factory"
         raise RuntimeError(msg)
 
-    service = _get_webauthn_service(request)
-
     rls_ctx = RLSContext(
         principal_id=principal.principal_id,
         workspace_id=principal.workspace_id,
@@ -860,6 +990,13 @@ async def list_credentials(
     )
 
     async with session_factory.session(rls_ctx) as session:
+        service = await _resolve_request_webauthn_service(
+            request,
+            session,
+            enforce_origin=False,
+            actor_principal_id=principal.principal_id,
+            workspace_id=principal.workspace_id,
+        )
         records = await service.list_credentials(session, principal.principal_id)
 
     return JSONResponse(
@@ -868,6 +1005,11 @@ async def list_credentials(
                 "id": str(r.id),
                 "credential_id": bytes_to_base64url(bytes(r.credential_id)),
                 "nickname": r.nickname,
+                "rp_id": r.effective_rp_id(service.primary_rp_id),
+                "current_rp_id": service.rp_id,
+                "matches_current_domain": (
+                    r.effective_rp_id(service.primary_rp_id) == service.rp_id
+                ),
                 "sign_count": r.sign_count,
                 "aaguid": str(r.aaguid) if r.aaguid else None,
                 "transports": r.transports,
@@ -895,8 +1037,6 @@ async def rename_credential(
         msg = "Session factory is not configured on app.state.session_factory"
         raise RuntimeError(msg)
 
-    service = _get_webauthn_service(request)
-
     rls_ctx = RLSContext(
         principal_id=principal.principal_id,
         workspace_id=principal.workspace_id,
@@ -905,6 +1045,13 @@ async def rename_credential(
     )
 
     async with session_factory.session(rls_ctx) as session:
+        service = await _resolve_request_webauthn_service(
+            request,
+            session,
+            enforce_origin=False,
+            actor_principal_id=principal.principal_id,
+            workspace_id=principal.workspace_id,
+        )
         res = await session.execute(
             text("SELECT kb_auth.webauthn_credential_update_nickname(:cred_id, :p_id, :nickname)"),
             {
@@ -929,6 +1076,11 @@ async def rename_credential(
         content={
             "id": str(credential_id),
             "nickname": body.nickname.strip(),
+            "rp_id": (matched.effective_rp_id(service.primary_rp_id) if matched else service.rp_id),
+            "current_rp_id": service.rp_id,
+            "matches_current_domain": (
+                matched.effective_rp_id(service.primary_rp_id) == service.rp_id if matched else True
+            ),
             "sign_count": matched.sign_count if matched else 0,
             "aaguid": str(matched.aaguid) if (matched and matched.aaguid) else None,
             "transports": matched.transports if matched else [],
@@ -960,8 +1112,6 @@ async def delete_credential(
         msg = "Session factory is not configured on app.state.session_factory"
         raise RuntimeError(msg)
 
-    service = _get_webauthn_service(request)
-
     rls_ctx = RLSContext(
         principal_id=principal.principal_id,
         workspace_id=principal.workspace_id,
@@ -970,6 +1120,13 @@ async def delete_credential(
     )
 
     async with session_factory.session(rls_ctx) as session:
+        service = await _resolve_request_webauthn_service(
+            request,
+            session,
+            enforce_origin=False,
+            actor_principal_id=principal.principal_id,
+            workspace_id=principal.workspace_id,
+        )
         is_admin = bool(getattr(principal, "is_server_admin", False))
         if not is_admin:
             admin_res = await session.execute(

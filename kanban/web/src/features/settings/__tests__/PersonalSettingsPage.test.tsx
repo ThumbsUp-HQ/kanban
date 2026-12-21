@@ -2927,5 +2927,88 @@ describe('PersonalSettingsPage', () => {
       expect(cssContent).toContain('@media (prefers-color-scheme: dark)');
       expect(cssContent).toContain(":root:not([data-theme='light']) .kb-personal-settings-label");
     });
+
+    it('renders Current domain pill, per-passkey domain badges, cross-domain disabled Test Key hint, and 44px mobile tap targets', async () => {
+      vi.mocked(api.fetchMfaStatus).mockResolvedValueOnce({
+        totp_enabled: true,
+        passkeys_count: 2,
+        domain_passkeys_count: 1,
+        current_rp_id: 'kanban.adamoutler.com',
+        recovery_codes_remaining: 8,
+        preferred_method: 'webauthn',
+      });
+      vi.mocked(api.fetchPasskeys).mockResolvedValueOnce([
+        {
+          id: 'pk-local',
+          nickname: 'Workstation Key',
+          rp_id: 'kanban.adamoutler.com',
+          current_rp_id: 'kanban.adamoutler.com',
+          matches_current_domain: true,
+          created_at: '2026-01-01T00:00:00Z',
+          last_used_at: null,
+          aaguid: null,
+          transports: ['internal'],
+        },
+        {
+          id: 'pk-remote',
+          nickname: 'Primary YubiKey',
+          rp_id: 'k.hackedyour.info',
+          current_rp_id: 'kanban.adamoutler.com',
+          matches_current_domain: false,
+          created_at: '2026-01-02T00:00:00Z',
+          last_used_at: null,
+          aaguid: null,
+          transports: ['usb'],
+        },
+      ]);
+
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <MemoryRouter initialEntries={['/settings/profile']}>
+            <ShellPanelsProvider>
+              <PersonalSettingsPage />
+            </ShellPanelsProvider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('passkeys-current-domain-pill')).toBeDefined();
+      });
+      expect(screen.getByTestId('passkeys-current-domain-pill').textContent).toContain(
+        'kanban.adamoutler.com',
+      );
+      expect(screen.getByTestId('passkey-domain-badge-pk-local').textContent).toBe(
+        'kanban.adamoutler.com (this domain)',
+      );
+      expect(screen.getByTestId('passkey-domain-badge-pk-remote').textContent).toBe(
+        'k.hackedyour.info (other domain)',
+      );
+
+      expect(screen.getByTestId('test-passkey-pk-local').hasAttribute('disabled')).toBe(false);
+      expect(screen.getByTestId('test-passkey-pk-remote').hasAttribute('disabled')).toBe(true);
+      expect(screen.getByTestId('passkey-test-hint-pk-remote').textContent).toBe(
+        'Test on k.hackedyour.info',
+      );
+      // Rename and Remove remain enabled on cross-domain passkey
+      expect(screen.getByTestId('rename-passkey-pk-remote').hasAttribute('disabled')).toBe(false);
+      expect(screen.getByTestId('delete-passkey-pk-remote').hasAttribute('disabled')).toBe(false);
+
+      // Verify 44px mobile tap-target CSS rule exists without legacy height: 30px override
+      const cssPath = path.resolve(__dirname, '../PersonalSettingsPage.css');
+      const cssContent = fs.readFileSync(cssPath, 'utf8');
+      expect(cssContent).toContain('@media (max-width: 767px), (pointer: coarse)');
+      expect(cssContent).toContain('min-height: var(--tap-min, 44px);');
+
+      // Switch between Trophy Yard and Profile & Security tabs cleanly
+      fireEvent.click(screen.getByTestId('tab-achievements'));
+      await waitFor(() => {
+        expect(screen.getByTestId('tab-achievements').getAttribute('aria-selected')).toBe('true');
+      });
+      fireEvent.click(screen.getByTestId('tab-profile'));
+      await waitFor(() => {
+        expect(screen.getByTestId('tab-profile').getAttribute('aria-selected')).toBe('true');
+      });
+    });
   });
 });

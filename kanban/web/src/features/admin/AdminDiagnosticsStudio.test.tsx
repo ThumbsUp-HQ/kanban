@@ -1211,5 +1211,48 @@ describe('AdminDiagnosticsStudio Component', () => {
       expect(cssContent).toContain('minmax(min(320px, 100%), 1fr)');
       expect(cssContent).toContain('overflow-wrap: anywhere');
     });
+
+    it('renders Security & Origin Audit tab with OriginSecurityPolicyPanel', async () => {
+      vi.mocked(apiFetch).mockImplementation((_method, path) => {
+        if ((path as string) === '/api/v1/auth/me') return Promise.resolve(mockAdminUser);
+        if ((path as string) === '/api/v1/admin/diagnostics') {
+          return Promise.resolve({
+            ...mockDiagnosticsData,
+            origin_policy: {
+              policy: 'allow',
+              primary_origin: 'https://k.hackedyour.info',
+              primary_rp_id: 'k.hackedyour.info',
+              env_extra_origins: [],
+              db_extra_origins: ['https://kanban.adamoutler.com'],
+              active_extra_origins: ['https://kanban.adamoutler.com'],
+              derived_origins: [
+                { origin: 'https://k.hackedyour.info', rp_id: 'k.hackedyour.info', source: 'primary', active: true },
+                { origin: 'https://kanban.adamoutler.com', rp_id: 'kanban.adamoutler.com', source: 'admin', active: true },
+              ],
+              detected_origin: 'https://k.hackedyour.info',
+              derived_rp_id: 'k.hackedyour.info',
+              whitelist_match: true,
+              rejection_reason: null,
+              persisted: true,
+            },
+          });
+        }
+        return Promise.resolve({});
+      });
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/admin/diagnostics?tab=security']}>
+            <AdminDiagnosticsStudio defaultTab="health" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('panel-security')).toBeDefined();
+      });
+      expect(screen.getByTestId('origin-security-policy-panel')).toBeDefined();
+    });
   });
 });

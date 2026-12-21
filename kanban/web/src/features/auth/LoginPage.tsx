@@ -84,6 +84,7 @@ export function LoginPage({
   const [mfaChallenge, setMfaChallenge] = useState<{
     challengeId: string;
     methods: MfaMethod[];
+    mfaDomainUnavailable?: boolean;
   } | null>(null);
 
   const [error, setError] = useState<FormattedError | null>(() => {
@@ -176,7 +177,11 @@ export function LoginPage({
           }
           setMfaChallenge({
             challengeId: sessionInfo.session_id ?? 'session-mfa',
-            methods: ['webauthn', 'totp', 'recovery'],
+            methods:
+              sessionInfo.mfa_methods && sessionInfo.mfa_methods.length > 0
+                ? sessionInfo.mfa_methods
+                : ['webauthn', 'totp', 'recovery'],
+            mfaDomainUnavailable: sessionInfo.mfa_domain_unavailable === true,
           });
           return;
         }
@@ -348,6 +353,7 @@ export function LoginPage({
       setMfaChallenge({
         challengeId: response.challenge_id,
         methods: response.methods,
+        mfaDomainUnavailable: response.mfa_domain_unavailable === true,
       });
     } else {
       emitAuthStateChanged();
@@ -456,6 +462,7 @@ export function LoginPage({
           <SecondFactorStep
             challengeId={mfaChallenge.challengeId}
             methods={mfaChallenge.methods}
+            mfaDomainUnavailable={mfaChallenge.mfaDomainUnavailable}
             onSuccess={() => {
               emitAuthStateChanged();
               handleAuthSuccess();

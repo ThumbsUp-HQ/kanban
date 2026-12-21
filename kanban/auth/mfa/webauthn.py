@@ -35,8 +35,9 @@ from kanban.api.problems import ProblemException
 from kanban.services.activity import ActivityEventType, record_activity
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Mapping
 
+    from sqlalchemy.engine import RowMapping
     from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,11 @@ class WebauthnCredentialRecord:
     suspect_clone_at: datetime | None
     created_at: datetime
     last_used_at: datetime | None
+    rp_id: str | None = None
+
+    def effective_rp_id(self, primary_rp_id: str) -> str:
+        """Return this credential's bound rp_id, resolving legacy NULL to primary."""
+        return (self.rp_id or primary_rp_id).strip().lower()
 
 
 def _extract_client_data(resp_dict: object, expected_type: str) -> bytes:
@@ -185,6 +191,7 @@ class WebauthnService:
         rp_id: str,
         rp_name: str = "👍kanban",
         expected_origin: str,
+        primary_rp_id: str | None = None,
     ) -> None:
         """Initialize WebAuthn service with RP identifier, name, and origin."""
         self.rp_id = rp_id.strip().lower()
@@ -193,6 +200,44 @@ class WebauthnService:
             raise ValueError(msg)
         self.rp_name = rp_name
         self.expected_origin = expected_origin.rstrip("/")
+        self.primary_rp_id = (primary_rp_id or self.rp_id).strip().lower()
+
+    def _effective_cred_rp_id(self, raw_rp_id: object) -> str:
+        """Resolve stored credential rp_id (falling back to primary_rp_id for legacy NULL)."""
+        if isinstance(raw_rp_id, str) and raw_rp_id.strip():
+            return raw_rp_id.strip().lower()
+        return self.primary_rp_id
+
+    def _assert_challenge_origin_binding(
+        self,
+        row: RowMapping | Mapping[str, Any] | None,
+    ) -> tuple[str, str]:
+        """Validate consumed challenge exists and matches this request's (rp_id, origin)."""
+        if row is None:
+            logger.info("WebAuthn challenge not found, expired, or already consumed")
+            raise ProblemException(
+                code="MFA_INVALID",
+                status=401,
+                title="MFA Invalid",
+                detail="WebAuthn verification failed.",
+            )
+        chal_rp = str(row.get("rp_id") or "").strip().lower()
+        chal_origin = str(row.get("expected_origin") or "").strip().rstrip("/")
+        if (chal_rp and chal_rp != self.rp_id) or (
+            chal_origin and chal_origin != self.expected_origin
+        ):
+            logger.warning(
+                "WebAuthn challenge cross-origin replay blocked: expected_rp=%s challenge_rp=%s",
+                self.rp_id,
+                chal_rp or "<unset>",
+            )
+            raise ProblemException(
+                code="WEBAUTHN_ORIGIN_NOT_ALLOWED",
+                status=403,
+                title="WebAuthn Origin Not Allowed",
+                detail="Request origin does not match the WebAuthn challenge origin.",
+            )
+        return (chal_rp or self.rp_id), (chal_origin or self.expected_origin)
 
     async def registration_options(  # noqa: PLR0913
         self,
@@ -207,13 +252,16 @@ class WebauthnService:
     ) -> dict[str, Any]:
         """Generate PublicKeyCredentialCreationOptions and store a single-use challenge."""
         creds_res = await session.execute(
-            text("SELECT credential_id FROM kb_auth.webauthn_credentials_for_principal(:p_id)"),
+            text(
+                "SELECT credential_id, rp_id FROM kb_auth.webauthn_credentials_for_principal(:p_id)"
+            ),
             {"p_id": principal_id},
         )
         existing_creds = [
-            PublicKeyCredentialDescriptor(id=row[0])
-            for row in creds_res.all()
-            if row[0] is not None
+            PublicKeyCredentialDescriptor(id=row["credential_id"])
+            for row in creds_res.mappings().all()
+            if row["credential_id"] is not None
+            and self._effective_cred_rp_id(row.get("rp_id")) == self.rp_id
         ]
 
         challenge_bytes = secrets.token_bytes(32)
@@ -221,12 +269,14 @@ class WebauthnService:
         await session.execute(
             text(
                 "SELECT kb_auth.webauthn_challenge_create("
-                "  :session_id, 'register', :challenge, 300"
+                "  :session_id, 'register', :challenge, 300, :rp_id, :expected_origin"
                 ")"
             ),
             {
                 "session_id": session_id,
                 "challenge": challenge_bytes,
+                "rp_id": self.rp_id,
+                "expected_origin": self.expected_origin,
             },
         )
 
@@ -287,28 +337,25 @@ class WebauthnService:
         # Atomically consume single-use challenge
         consume_res = await session.execute(
             text(
-                "SELECT kb_auth.webauthn_challenge_consume(  :session_id, 'register', :challenge)"
+                "SELECT rp_id, expected_origin FROM kb_auth.webauthn_challenge_consume("
+                "  :session_id, 'register', :challenge"
+                ")"
             ),
             {
                 "session_id": session_id,
                 "challenge": challenge_bytes,
             },
         )
-        if not consume_res.scalar_one():
-            logger.info("WebAuthn registration challenge not found, expired, or already consumed")
-            raise ProblemException(
-                code="MFA_INVALID",
-                status=401,
-                title="MFA Invalid",
-                detail="WebAuthn verification failed.",
-            )
+        expected_rp_id, expected_origin = self._assert_challenge_origin_binding(
+            consume_res.mappings().first()
+        )
 
         try:
             verified = verify_registration_response(
                 credential=credential_payload,
                 expected_challenge=challenge_bytes,
-                expected_rp_id=self.rp_id,
-                expected_origin=self.expected_origin,
+                expected_rp_id=expected_rp_id,
+                expected_origin=expected_origin,
                 require_user_verification=require_user_verification,
                 supported_pub_key_algs=[
                     COSEAlgorithmIdentifier.ECDSA_SHA_256,
@@ -348,7 +395,8 @@ class WebauthnService:
             insert_res = await session.execute(
                 text(
                     "SELECT kb_auth.webauthn_credential_create("
-                    "  :p_id, :cred_id, :pub_key, :sign_count, :aaguid, :transports, :nickname"
+                    "  :p_id, :cred_id, :pub_key, :sign_count, "
+                    "  :aaguid, :transports, :nickname, :rp_id"
                     ")"
                 ),
                 {
@@ -359,6 +407,7 @@ class WebauthnService:
                     "aaguid": aaguid_val,
                     "transports": transports,
                     "nickname": nickname,
+                    "rp_id": expected_rp_id,
                 },
             )
             cred_uuid = insert_res.scalar_one()
@@ -397,6 +446,7 @@ class WebauthnService:
             suspect_clone_at=None,
             created_at=datetime.now(tz=UTC),
             last_used_at=None,
+            rp_id=expected_rp_id,
         )
 
     async def authentication_options(
@@ -409,13 +459,16 @@ class WebauthnService:
     ) -> dict[str, Any]:
         """Generate PublicKeyCredentialRequestOptions and store a single-use challenge."""
         creds_res = await session.execute(
-            text("SELECT credential_id FROM kb_auth.webauthn_credentials_for_principal(:p_id)"),
+            text(
+                "SELECT credential_id, rp_id FROM kb_auth.webauthn_credentials_for_principal(:p_id)"
+            ),
             {"p_id": principal_id},
         )
         allowed_creds = [
-            PublicKeyCredentialDescriptor(id=row[0])
-            for row in creds_res.all()
-            if row[0] is not None
+            PublicKeyCredentialDescriptor(id=row["credential_id"])
+            for row in creds_res.mappings().all()
+            if row["credential_id"] is not None
+            and self._effective_cred_rp_id(row.get("rp_id")) == self.rp_id
         ]
 
         challenge_bytes = secrets.token_bytes(32)
@@ -423,12 +476,14 @@ class WebauthnService:
         await session.execute(
             text(
                 "SELECT kb_auth.webauthn_challenge_create("
-                "  :session_id, 'authenticate', :challenge, 300"
+                "  :session_id, 'authenticate', :challenge, 300, :rp_id, :expected_origin"
                 ")"
             ),
             {
                 "session_id": session_id,
                 "challenge": challenge_bytes,
+                "rp_id": self.rp_id,
+                "expected_origin": self.expected_origin,
             },
         )
 
@@ -535,9 +590,13 @@ class WebauthnService:
         workspace_id: uuid.UUID | None,
         check_principal_active: bool = False,
         on_principal_resolved: Callable[[uuid.UUID], Awaitable[None]] | None = None,
+        expected_rp_id: str | None = None,
+        expected_origin: str | None = None,
     ) -> tuple[WebauthnCredentialRecord, int, uuid.UUID | None]:
         """Verify WebAuthn assertion against stored credential, sign count, and principal."""
         cred_id_bytes = _resolve_credential_id(credential_payload)
+        resolved_rp_id = (expected_rp_id or self.rp_id).strip().lower()
+        resolved_origin = (expected_origin or self.expected_origin).rstrip("/")
 
         cred_res = await session.execute(
             text("SELECT * FROM kb_auth.webauthn_credential_get(:cred_id)"),
@@ -564,6 +623,20 @@ class WebauthnService:
                 detail="WebAuthn verification failed.",
             )
 
+        cred_effective_rp_id = self._effective_cred_rp_id(cred_row.get("rp_id"))
+        if cred_effective_rp_id != resolved_rp_id:
+            logger.warning(
+                "WebAuthn credential rp_id mismatch: cred_rp=%s expected_rp=%s",
+                cred_effective_rp_id,
+                resolved_rp_id,
+            )
+            raise ProblemException(
+                code="WEBAUTHN_ORIGIN_NOT_ALLOWED",
+                status=403,
+                title="WebAuthn Origin Not Allowed",
+                detail="Passkey is bound to a different domain and cannot be used on this origin.",
+            )
+
         principal_id: uuid.UUID = cred_row["principal_id"]
         if on_principal_resolved is not None:
             await on_principal_resolved(principal_id)
@@ -574,8 +647,8 @@ class WebauthnService:
             verified = verify_authentication_response(
                 credential=credential_payload,
                 expected_challenge=challenge_bytes,
-                expected_rp_id=self.rp_id,
-                expected_origin=self.expected_origin,
+                expected_rp_id=resolved_rp_id,
+                expected_origin=resolved_origin,
                 credential_public_key=cred_row["public_key"],
                 credential_current_sign_count=0,
                 require_user_verification=require_user_verification,
@@ -653,6 +726,7 @@ class WebauthnService:
             suspect_clone_at=cred_row["suspect_clone_at"],
             created_at=cred_row["created_at"],
             last_used_at=datetime.now(tz=UTC),
+            rp_id=cred_row.get("rp_id"),
         )
         return record, new_sign_count, effective_workspace_id
 
@@ -661,10 +735,16 @@ class WebauthnService:
         challenge_bytes = secrets.token_bytes(32)
 
         await session.execute(
-            text("SELECT kb_auth.passkey_login_challenge_create(:challenge, :ttl_seconds)"),
+            text(
+                "SELECT kb_auth.passkey_login_challenge_create("
+                "  :challenge, :ttl_seconds, :rp_id, :expected_origin"
+                ")"
+            ),
             {
                 "challenge": challenge_bytes,
                 "ttl_seconds": LOGIN_CHALLENGE_TTL_SECONDS,
+                "rp_id": self.rp_id,
+                "expected_origin": self.expected_origin,
             },
         )
 
@@ -689,17 +769,13 @@ class WebauthnService:
         challenge_bytes = _extract_client_data(resp_dict, "webauthn.get")
 
         consume_res = await session.execute(
-            text("SELECT kb_auth.passkey_login_challenge_consume(:challenge)"),
+            text(
+                "SELECT rp_id, expected_origin "
+                "FROM kb_auth.passkey_login_challenge_consume(:challenge)"
+            ),
             {"challenge": challenge_bytes},
         )
-        if not consume_res.scalar_one():
-            logger.info("WebAuthn login challenge not found, expired, or already consumed")
-            raise ProblemException(
-                code="MFA_INVALID",
-                status=401,
-                title="MFA Invalid",
-                detail="WebAuthn verification failed.",
-            )
+        self._assert_challenge_origin_binding(consume_res.mappings().first())
         return challenge_bytes
 
     async def verify_login(
@@ -729,6 +805,8 @@ class WebauthnService:
             workspace_id=None,
             check_principal_active=True,
             on_principal_resolved=on_principal_resolved,
+            expected_rp_id=self.rp_id,
+            expected_origin=self.expected_origin,
         )
         if resolved_workspace_id is None:  # pragma: no cover - guarded by check_principal_active
             raise ProblemException(
@@ -756,7 +834,7 @@ class WebauthnService:
         # Atomically consume single-use challenge
         consume_res = await session.execute(
             text(
-                "SELECT kb_auth.webauthn_challenge_consume("
+                "SELECT rp_id, expected_origin FROM kb_auth.webauthn_challenge_consume("
                 "  :session_id, 'authenticate', :challenge"
                 ")"
             ),
@@ -765,14 +843,9 @@ class WebauthnService:
                 "challenge": challenge_bytes,
             },
         )
-        if not consume_res.scalar_one():
-            logger.info("WebAuthn authentication challenge not found, expired, or already consumed")
-            raise ProblemException(
-                code="MFA_INVALID",
-                status=401,
-                title="MFA Invalid",
-                detail="WebAuthn verification failed.",
-            )
+        expected_rp_id, expected_origin = self._assert_challenge_origin_binding(
+            consume_res.mappings().first()
+        )
 
         record, new_sign_count, _ = await self._verify_credential_assertion(
             session,
@@ -782,6 +855,8 @@ class WebauthnService:
             require_user_verification=require_user_verification,
             workspace_id=workspace_id,
             check_principal_active=False,
+            expected_rp_id=expected_rp_id,
+            expected_origin=expected_origin,
         )
         return record, new_sign_count
 
@@ -808,6 +883,7 @@ class WebauthnService:
                 suspect_clone_at=row["suspect_clone_at"],
                 created_at=row["created_at"],
                 last_used_at=row["last_used_at"],
+                rp_id=row.get("rp_id"),
             )
             for row in res.mappings().all()
         ]

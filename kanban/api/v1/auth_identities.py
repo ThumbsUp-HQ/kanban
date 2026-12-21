@@ -20,6 +20,7 @@ from kanban.api.deps import PrincipalContext, get_principal
 from kanban.api.problems import ProblemException
 from kanban.auth.identity_service import IdentityLinkService
 from kanban.auth.mfa.policy import AAL2_LEVEL, require_aal2
+from kanban.auth.origin_policy import resolve_rp_id_pair_for_request
 
 if TYPE_CHECKING:
     from database.session import RLSSessionFactory
@@ -34,6 +35,7 @@ MAX_AAL2_AGE_SECONDS: Final[int] = 900
 async def _check_mfa_and_admin(
     session_factory: RLSSessionFactory,
     principal: PrincipalContext,
+    request: Request | None = None,
 ) -> tuple[bool, list[str]]:
     """Check if user has enrolled MFA or holds admin role, returning (is_required, methods)."""
     rls_ctx = RLSContext(
@@ -55,21 +57,39 @@ async def _check_mfa_and_admin(
         )
         is_admin = admin_res.scalar_one_or_none() is not None
 
+        if request is not None:
+            current_rp_id, primary_rp_id = await resolve_rp_id_pair_for_request(
+                request,
+                session=db_session,
+            )
+        else:
+            current_rp_id, primary_rp_id = None, None
         status_res = await db_session.execute(
-            text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
-            {"p_id": principal.principal_id},
+            text("SELECT * FROM kb_auth.mfa_status(:p_id, :rp_id, :primary_rp_id)"),
+            {
+                "p_id": principal.principal_id,
+                "rp_id": current_rp_id,
+                "primary_rp_id": primary_rp_id,
+            },
         )
         status_row = status_res.mappings().first()
         has_active_totp = bool(status_row.get("has_active_totp")) if status_row else False
-        webauthn_count = int(status_row.get("webauthn_credential_count", 0)) if status_row else 0
-        has_webauthn = webauthn_count > 0
+        global_webauthn_count = (
+            int(status_row.get("webauthn_credential_count", 0)) if status_row else 0
+        )
+        domain_webauthn_count = (
+            int(status_row["domain_webauthn_credential_count"])
+            if status_row and "domain_webauthn_credential_count" in status_row
+            else global_webauthn_count
+        )
+        has_webauthn = global_webauthn_count > 0
         unused_recovery = int(status_row.get("unused_recovery_codes", 0)) if status_row else 0
 
     has_enrolled_mfa = has_active_totp or has_webauthn
     is_required = has_enrolled_mfa or is_admin
 
     methods: list[str] = []
-    if has_webauthn:
+    if domain_webauthn_count > 0:
         methods.append("webauthn")
     if has_active_totp:
         methods.append("totp")
@@ -97,11 +117,11 @@ async def require_link_aal2(
         msg = "Session factory is not configured on app.state.session_factory"
         raise RuntimeError(msg)
 
-    is_required, methods = await _check_mfa_and_admin(session_factory, principal)
+    is_required, methods = await _check_mfa_and_admin(session_factory, principal, request)
     if not is_required:
         return principal
 
-    preferred = "webauthn" if "webauthn" in methods else "totp"
+    preferred = methods[0] if methods else "totp"
 
     if principal.aal_level < AAL2_LEVEL:
         raise ProblemException(

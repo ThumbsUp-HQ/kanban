@@ -24,6 +24,7 @@ from kanban.api.v1.auth_mfa import (
     verify_mfa,
 )
 from kanban.api.v1.user_settings import UserProfileResponse, build_me_response
+from kanban.auth.origin_policy import resolve_rp_id_pair_for_request
 from kanban.auth.sessions.cookies import (
     build_clear_cookie_header,
     build_clear_fallback_cookie_header,
@@ -92,14 +93,14 @@ async def _fetch_session_expiry(
     return None, None, False
 
 
-async def _fetch_enrolled_mfa_methods(
+async def _fetch_enrolled_mfa_status(
     request: Request,
     principal_ctx: PrincipalContext,
-) -> list[str]:
-    """Query enrolled MFA method names for a pending-MFA principal."""
+) -> tuple[list[str], bool]:
+    """Query usable per-domain MFA methods and global factor state for a pending user."""
     session_factory = getattr(request.app.state, "session_factory", None)
     if session_factory is None:
-        return []
+        return [], False
     anon_ctx = RLSContext(
         principal_id=uuid.UUID(int=0),
         workspace_id=uuid.UUID(int=0),
@@ -107,20 +108,42 @@ async def _fetch_enrolled_mfa_methods(
         aal_level=1,
     )
     async with session_factory.session(anon_ctx) as async_session:
+        current_rp_id, primary_rp_id = await resolve_rp_id_pair_for_request(
+            request,
+            session=async_session,
+        )
         res = await async_session.execute(
-            text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
-            {"p_id": principal_ctx.principal_id},
+            text("SELECT * FROM kb_auth.mfa_status(:p_id, :rp_id, :primary_rp_id)"),
+            {
+                "p_id": principal_ctx.principal_id,
+                "rp_id": current_rp_id,
+                "primary_rp_id": primary_rp_id,
+            },
         )
         row = res.mappings().first()
     if not row:
-        return []
+        return [], False
     enrolled_methods: list[str] = []
-    if int(row.get("webauthn_credential_count", 0)) > 0:
+    if int(row.get("domain_webauthn_credential_count", 0)) > 0:
         enrolled_methods.append("webauthn")
     if bool(row.get("has_active_totp", False)):
         enrolled_methods.append("totp")
     if int(row.get("unused_recovery_codes", 0)) > 0:
         enrolled_methods.append("recovery")
+    has_any_global = (
+        int(row.get("webauthn_credential_count", 0)) > 0
+        or bool(row.get("has_active_totp", False))
+        or int(row.get("unused_recovery_codes", 0)) > 0
+    )
+    return enrolled_methods, has_any_global
+
+
+async def _fetch_enrolled_mfa_methods(
+    request: Request,
+    principal_ctx: PrincipalContext,
+) -> list[str]:
+    """Query enrolled MFA method names for a pending-MFA principal."""
+    enrolled_methods, _ = await _fetch_enrolled_mfa_status(request, principal_ctx)
     return enrolled_methods
 
 
@@ -222,9 +245,15 @@ async def get_session_info(request: Request) -> JSONResponse:
         aal2_active, aal2_expires_at_iso = _compute_aal2_status(principal_ctx)
         mfa_pending = bool(getattr(principal_ctx, "mfa_pending", False))
         mfa_enrollment_required = False
+        mfa_methods: list[str] = []
+        mfa_domain_unavailable = False
         if mfa_pending:
-            enrolled_methods = await _fetch_enrolled_mfa_methods(request, principal_ctx)
-            mfa_enrollment_required = not enrolled_methods
+            enrolled_methods, has_any_global = await _fetch_enrolled_mfa_status(
+                request, principal_ctx
+            )
+            mfa_methods = enrolled_methods
+            mfa_enrollment_required = not has_any_global
+            mfa_domain_unavailable = bool(has_any_global and not enrolled_methods)
 
         data: dict[str, Any] = {
             "authenticated": True,
@@ -234,6 +263,8 @@ async def get_session_info(request: Request) -> JSONResponse:
             "aal_level": principal_ctx.aal_level,
             "mfa_pending": mfa_pending,
             "mfa_enrollment_required": mfa_enrollment_required,
+            "mfa_methods": mfa_methods,
+            "mfa_domain_unavailable": mfa_domain_unavailable,
             "csrf_token": csrf_token,
             "idle_expires_at": idle_expires_at.isoformat() if idle_expires_at else None,
             "absolute_expires_at": (

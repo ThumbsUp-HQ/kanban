@@ -1,0 +1,97 @@
+KAN-863 Unit, Integration, Coverage & End-to-End Verification Results
+====================================================================
+
+1. Targeted Backend Regression Suite (PostgreSQL Hermetic Test DB, -W error)
+------------------------------------------------------------------------------
+Command:
+  uv run pytest -q -W error \
+    database/tests/migrations/test_p6_59_webauthn_multi_origin_policy_migration.py \
+    database/tests/test_p1_14_rls_catalog.py \
+    database/tests/test_p1_17_models.py \
+    database/tests/test_rls_equivalence_prover.py \
+    database/tests/test_migration_consistency_static.py \
+    kanban/tests/auth/test_origin_policy_unit.py \
+    kanban/tests/auth/test_webauthn_multi_origin.py \
+    kanban/tests/api/test_admin_system_settings_origins.py \
+    kanban/tests/api/test_kan27_targeted_coverage.py \
+    kanban/tests/api/test_extra_public_origins.py \
+    kanban/tests/api/test_issue_csv_import_export.py \
+    kanban/tests/auth/test_webauthn.py \
+    kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py \
+    kanban/tests/auth/test_setup_claim.py \
+    kanban/tests/security/test_sec_auth_014.py \
+    kanban/tests/security/test_sec_auth_016.py \
+    kanban/tests/api/test_admin_diagnostics.py
+
+Result: 179 passed in 40.81s (0 warnings, 0 skipped, 0 failed)
+
+Covered Test Assertions:
+- Migration lifecycle up->down->up parity (p6_58 -> p6_59 -> p6_58 -> p6_59) on live Postgres
+- public.system_settings FORCE RLS + kb_auth_owner isolation + kb_auth.system_settings_{get,upsert} RPC guards
+- SQLAlchemy ORM parity (SystemSettings, WebauthnCredential.rp_id, WebauthnChallenge.rp_id/expected_origin)
+- Origin policy validation: raw IPv4/IPv6 rejection, wildcard/userinfo/path rejection, non-localhost HTTP rejection, Punycode FQDN normalization
+- Trusted-proxy X-Forwarded-Proto/Host extraction using rightmost token across headers.getlist()
+- Dual-domain WebAuthn register/login/step-up across k.hackedyour.info + kanban.adamoutler.com, legacy rp_id IS NULL binding
+- Global vs per-domain MFA count gating: blocks AAL1 cross-domain first-factor hijack while preventing dead Domain-A passkey prompts on Domain B
+- Cross-origin challenge replay blocked (403 WEBAUTHN_ORIGIN_NOT_ALLOWED), static error detail with zero Host header reflection, WEBAUTHN_ORIGIN_REJECTED audit logging
+- Admin system-settings RBAC + AAL2 + interactive browser session guard (rejects non-interactive MCP/API tokens with 403), SYSTEM_SETTINGS_UPDATED audit event, live OriginPolicySnapshot cache propagation into CSRF, WebSocket, OIDC, OAuth, and CSP connect-src
+
+2. Backend Statement & Branch Coverage
+--------------------------------------
+Command:
+  uv run pytest -q -W error --cov=kanban.auth.origin_policy --cov=kanban.auth.mfa.webauthn --cov=kanban.api.v1.admin.system_settings --cov=database.models.system_settings --cov-branch --cov-report=term-missing \
+    database/tests/migrations/test_p6_59_webauthn_multi_origin_policy_migration.py \
+    kanban/tests/auth/test_origin_policy_unit.py \
+    kanban/tests/auth/test_webauthn_multi_origin.py \
+    kanban/tests/api/test_admin_system_settings_origins.py
+
+Result: 64 passed in 35.57s
+Name                                     Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------------------
+database/models/system_settings.py          19      1      0      0    95%   72
+kanban/api/v1/admin/system_settings.py     102      1     10      2    97%   105, 263->267
+kanban/auth/mfa/webauthn.py                264      9     68      3    96%   432-433, 527->529, 542-543, 561, 667-668, 712-713
+kanban/auth/origin_policy.py               398     11    138     12    96%   168-169, 240-241, 242->231, 265->264, 278->277, 436->446, 438->437, 443->437, 467->464, 521, 614, 636-637, 855, 929-936
+------------------------------------------------------------------------------------
+TOTAL                                      783     22    216     17    96%
+
+3. Frontend Vitest Unit Suite & V8 Coverage
+-------------------------------------------
+Command:
+  pnpm --dir kanban/web exec vitest run --coverage \
+    --coverage.include='src/features/admin/OriginSecurityPolicyPanel.tsx' \
+    --coverage.include='src/features/settings/PersonalSettingsPage.tsx' \
+    src/features/admin/OriginSecurityPolicyPanel.test.tsx \
+    src/features/admin/AdminDiagnosticsStudio.test.tsx \
+    src/features/admin-auth/AuthStudioPage.test.tsx \
+    src/features/settings/__tests__/PersonalSettingsPage.test.tsx \
+    src/features/settings/__tests__/PersonalSettingsPage.onboarding.test.tsx \
+    src/features/auth/SecondFactorStep.test.tsx
+
+Result: Test Files 6 passed (6), Tests 200 passed (200), Duration 16.64s
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s
+-------------------|---------|----------|---------|---------|-------------------
+All files          |    98.4 |    96.02 |   99.27 |   99.63 |
+ admin             |   96.06 |    96.42 |     100 |     100 |
+  ...licyPanel.tsx |   96.06 |    96.42 |     100 |     100 | ...48,173,228,253
+ settings          |   99.08 |    95.84 |   99.13 |   99.52 |
+  ...tingsPage.tsx |   99.08 |    95.84 |   99.13 |   99.52 | 115,210
+-------------------|---------|----------|---------|---------|-------------------
+
+4. Zero-Mock Playwright Visual Verification (Real Vite Dist + FastAPI + Postgres)
+--------------------------------------------------------------------------------
+Runner: Playwright headless Chromium against real FastAPI server + built frontend dist (0 page.route() API mocks, 0 console errors, 0 page errors, 0 >=400 API responses)
+Verified Viewports & Themes (10 PNG screenshots in docs/qa/KAN-863/screenshots/):
+- auth-studio-passkey-policy-desktop-light.png (1440x900 Light)
+- auth-studio-passkey-policy-desktop-dark.png (1440x900 Dark)
+- auth-studio-passkey-policy-mobile-light.png (390x844 Mobile Light, Allow/Deny tap targets >= 44px, wrapped tab bar)
+- auth-studio-passkey-policy-mobile-dark.png (390x844 Mobile Dark, Allow/Deny tap targets >= 44px, wrapped tab bar)
+- admin-diagnostics-security-desktop-light.png (1440x900 Light, /admin/diagnostics?tab=security)
+- admin-diagnostics-security-desktop-dark.png (1440x900 Dark, /admin/diagnostics?tab=security)
+- personal-settings-passkeys-desktop-light.png (1440x900 Light, single-line actions + cross-domain hint)
+- personal-settings-passkeys-desktop-dark.png (1440x900 Dark, single-line actions + cross-domain hint)
+- personal-settings-passkeys-mobile-light.png (390x844 Mobile Light, >= 44px tap targets)
+- personal-settings-passkeys-mobile-dark.png (390x844 Mobile Dark, >= 44px tap targets)
