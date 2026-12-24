@@ -8,12 +8,12 @@
 
 ## Proof Artifacts in `docs/qa/KAN-862/`
 
-1. `docs/qa/KAN-862/git-diff.patch` - Unified diff of all 35 changed and newly added non-proof files relative to `HEAD`.
-2. `docs/qa/KAN-862/unit-test-results.txt` - Raw output of the literal verbose `KAN-862` verification command (198 tests including full `kanban/tests/attachments/`, `-W error`, branch coverage for `kanban.attachments.reference_guard` and `kanban.security.access_manifest`) plus the 142-test domain regression run.
+1. `docs/qa/KAN-862/git-diff.patch` - Unified diff of all 37 changed and newly added non-proof files relative to pre-KAN-862 base `7471f2d4` (including `README.md` and `kanban/tests/test_feature_comparison_parity.py` parity metrics).
+2. `docs/qa/KAN-862/unit-test-results.txt` - Raw output of the literal verbose `KAN-862` verification command (198 tests including full `kanban/tests/attachments/`, `-W error`, branch coverage for `kanban.attachments.reference_guard` and `kanban.security.access_manifest`), the 142-test domain regression run, and the 10-test `kanban/tests/test_feature_comparison_parity.py` run after updating OpenAPI and migration parity counts.
 3. `docs/qa/KAN-862/build-check.txt` - Raw output of `ruff check .`, `ruff format --check .`, `mypy kanban database`, bare `mypy`, `lint-imports`, `scripts.check_no_dashes --all`, `scripts.check_docs_taxonomy`, `kanban-ctl db check-migrations --static-only`, `kanban-ctl db audit-rls --equivalence`, `kanban.tools.export_openapi`, `pnpm --dir kanban/web gen:api`, `pnpm --dir kanban/web typecheck`, and `pnpm --dir kanban/web lint`.
 4. `docs/qa/KAN-862/api-specialist-review.md` - Post-implementation review from `backend-architect`.
 5. `docs/qa/KAN-862/ui-specialist-review.md` - Post-implementation review from `ux-architect`.
-6. `docs/qa/KAN-862/changed-files-manifest.txt` - Sorted `sha256sum` manifest covering all 35 changed/added files and the 6 other files in `docs/qa/KAN-862/`.
+6. `docs/qa/KAN-862/changed-files-manifest.txt` - Sorted `sha256sum` manifest covering all 37 changed/added non-proof files and the 6 other files in `docs/qa/KAN-862/`.
 7. `docs/qa/KAN-862/message-to-reality-checker.md` - This index.
 
 ---
@@ -33,3 +33,4 @@
 | Public-share owner confinement, `VIEW` clamp, principal deactivation at 0 active shares & reactivation reuse | `kanban/services/public_share_service.py:856-961,3614-3761`, `kanban/tests/api/test_public_shares_api.py`, `kanban/tests/api/test_sec_pubshr_{001,002,007}.py` | `test_public_shares_api.py`, `test_sec_pubshr_{001,002,007,008,009}.py`, `test_access_manifest_conservation_labels_denies_cross_ws_and_public_share_lifecycle` |
 | Unified `AccessManifest` accounting (`VIEW` bit, `ACTIVE` filter, group `DENY` subtraction, non-empty `capabilities`, non-admin group visibility, `PrincipalRoleLabel`, merged `deny_overrides`, cross-WS `redacted_count`, draft manifest) and `list_issues?limit=100` query deduplication | `kanban/security/access_manifest.py:157-1452`, `kanban/services/issues.py:840-1435` | `test_access_manifest_conservation_labels_denies_cross_ws_and_public_share_lifecycle`, `test_hypothesis_access_manifest_conservation_property`, `test_access_manifest_edge_branches_for_coverage`, `test_sec_rbac_013.py`, `test_kan85_list_issues_100_items_query_count_bound` (96% branch coverage in `unit-test-results.txt`) |
 | Importer explicit owner binding & module manifests | `kanban/importer/{github,jira,linear,plane}_importer.py`, `database/AGENTS.md`, `kanban/AGENTS.md` | `kanban/tests/importer/test_multi_source_importers.py`, `kanban/tests/importer/test_plane_importer.py` |
+| Codebase metrics parity (`127` migrations, `329` OpenAPI paths, `436` operations, `461` schemas) | `README.md:350-351`, `kanban/tests/test_feature_comparison_parity.py:414-423` | `kanban/tests/test_feature_comparison_parity.py` (10 passed in `unit-test-results.txt`) |
