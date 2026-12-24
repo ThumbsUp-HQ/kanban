@@ -111,7 +111,8 @@ def _extract_ids_from_string(raw: str, out: set[uuid.UUID]) -> None:
 
         for path_match in _RE_REL_PATH_CANDIDATE.finditer(text_val):
             token = path_match.group(0).rstrip(".,;:!?")
-            base = urlsplit(token).path
+            normalized_token = "/" + token.lstrip("/") if token.startswith("//") else token
+            base = urlsplit(normalized_token).path
             if base:
                 _extract_from_normalized_path(base, out)
 

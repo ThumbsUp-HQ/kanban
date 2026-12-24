@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import select, text
@@ -25,6 +26,7 @@ from kanban.api.v1.schemas.issue_copy import (
 )
 from kanban.api.v1.schemas.links import LinkCreateRequest
 from kanban.attachments.reference_guard import extract_attachment_ids
+from kanban.attachments.storage import acquire_cas_storage_key_locks
 from kanban.content import ContentNormalizeError, normalize_to_markdown
 from kanban.security.granular_permissions import GranularPermission, require_permissions
 from kanban.security.permissions import Capability, evaluate_capabilities
@@ -433,6 +435,11 @@ async def copy_issue(  # noqa: C901, PLR0912, PLR0915
                 )
 
                 att_id_map: dict[str, str] = {}
+                if att_rows:
+                    await acquire_cas_storage_key_locks(
+                        session,
+                        [att.storage_key for att in att_rows],
+                    )
                 for att in att_rows:
                     new_att = Attachment(
                         workspace_id=caller.workspace_id,
@@ -462,8 +469,12 @@ async def copy_issue(  # noqa: C901, PLR0912, PLR0915
                         referenced_ids = extract_attachment_ids(updated_desc)
                         for old_id_str, new_id_str in att_id_map.items():
                             if any(str(rid) == old_id_str for rid in referenced_ids):
-                                updated_desc = updated_desc.replace(old_id_str, new_id_str)
-                                updated_desc = updated_desc.replace(old_id_str.upper(), new_id_str)
+                                updated_desc = re.sub(
+                                    re.escape(old_id_str),
+                                    new_id_str,
+                                    updated_desc,
+                                    flags=re.IGNORECASE,
+                                )
                         target_issue_obj.description_markdown = updated_desc
 
             await session.flush()

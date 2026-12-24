@@ -6,6 +6,14 @@ import hashlib
 import os
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+from sqlalchemy import text
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 # CASCADING CONTRACT [URI-01]: Content-addressed SHA-256 storage key format; must match
 # PostgreSQL CHECK constraints in attachments, workspaces, and projects.
@@ -14,6 +22,45 @@ STORAGE_KEY_REGEX = re.compile(r"^sha256/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}$")
 
 class BlobStorageError(ValueError):
     """Raised when blob storage operations fail or paths are invalid."""
+
+
+def compute_storage_key(data: bytes) -> tuple[str, bytes]:
+    """Compute canonical URI-01 storage key and raw SHA-256 digest for blob bytes."""
+    raw_sha = hashlib.sha256(data).digest()
+    h = raw_sha.hex()
+    # CASCADING CONTRACT [URI-01]: Two-level hex fan-out storage key persisted in DB rows.
+    return f"sha256/{h[:2]}/{h[2:4]}/{h}", raw_sha
+
+
+def _validate_storage_key(storage_key: str) -> None:
+    """Validate storage key format against URI-01 before locking or path resolution."""
+    if not STORAGE_KEY_REGEX.match(storage_key):
+        msg = f"Invalid storage key format: {storage_key!r}"
+        raise BlobStorageError(msg)
+
+
+async def acquire_cas_storage_key_lock(session: AsyncSession, storage_key: str) -> None:
+    """Acquire transaction-scoped advisory lock matching app_filter_unreferenced_storage_keys."""
+    _validate_storage_key(storage_key)
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended('cas:' || :key, 0))"),
+        {"key": storage_key},
+    )
+
+
+async def acquire_cas_storage_key_locks(
+    session: AsyncSession,
+    storage_keys: Iterable[str],
+) -> None:
+    """Acquire CAS advisory locks for unique keys in sorted order to avoid deadlocks."""
+    validated_keys = sorted(set(storage_keys))
+    for storage_key in validated_keys:
+        _validate_storage_key(storage_key)
+    for storage_key in validated_keys:
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended('cas:' || :key, 0))"),
+            {"key": storage_key},
+        )
 
 
 class LocalFilesystemBlobStore:
@@ -42,10 +89,8 @@ class LocalFilesystemBlobStore:
             Tuple of (storage_key, raw_sha256_bytes).
 
         """
-        raw_sha = hashlib.sha256(data).digest()
-        h = hashlib.sha256(data).hexdigest()
-        # CASCADING CONTRACT [URI-01]: Two-level hex fan-out storage key persisted in DB rows.
-        storage_key = f"sha256/{h[:2]}/{h[2:4]}/{h}"
+        storage_key, raw_sha = compute_storage_key(data)
+        h = raw_sha.hex()
 
         target_dir = self.root_dir / "sha256" / h[:2] / h[2:4]
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -70,9 +115,7 @@ class LocalFilesystemBlobStore:
 
     def get_path(self, storage_key: str) -> Path:
         """Resolve storage key to an absolute filesystem Path ensuring no directory traversal."""
-        if not STORAGE_KEY_REGEX.match(storage_key):
-            msg = f"Invalid storage key format: {storage_key!r}"
-            raise BlobStorageError(msg)
+        _validate_storage_key(storage_key)
 
         resolved = (self.root_dir / storage_key).resolve()
         if not resolved.is_relative_to(self.root_dir):

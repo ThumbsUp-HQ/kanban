@@ -1231,6 +1231,7 @@ async def put_workspace_icon(
             filename=filename,
             declared_ct=declared_ct,
             raw_bytes=raw_bytes,
+            session=session,
         )
 
         row = (

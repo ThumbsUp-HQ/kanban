@@ -17,13 +17,18 @@ from kanban.attachments.raster import (
     sanitize_and_reencode_entity_icon,
 )
 from kanban.attachments.sniff import MEDIA_TYPE_TO_DEFAULT_EXT, sniff_media_type
-from kanban.attachments.storage import LocalFilesystemBlobStore
+from kanban.attachments.storage import (
+    LocalFilesystemBlobStore,
+    acquire_cas_storage_key_lock,
+    compute_storage_key,
+)
 from kanban.content.icon_validator import validate_icon_emoji
 from kanban.storage_contracts import resolve_attachments_dir
 
 if TYPE_CHECKING:
     import uuid
 
+    from sqlalchemy.ext.asyncio import AsyncSession
     from starlette.requests import Request
 
 ICON_MAX_BYTES: Final[int] = MAX_ENTITY_ICON_BYTES  # 2 MiB exact
@@ -219,6 +224,7 @@ async def process_and_store_icon(
     filename: str,
     declared_ct: str | None,
     raw_bytes: bytes,
+    session: AsyncSession | None = None,
 ) -> tuple[str, str, bytes]:
     """Sniff, sanitize/re-encode, and store an entity icon returning ``(key, ct, sha256)``."""
     if len(raw_bytes) > ICON_MAX_BYTES:
@@ -247,6 +253,9 @@ async def process_and_store_icon(
 
     processed = await sanitize_and_reencode_entity_icon(raw_bytes, detected)
     blob_store = get_blob_store(request)
+    if session is not None:
+        storage_key, _ = compute_storage_key(processed.clean_bytes)
+        await acquire_cas_storage_key_lock(session, storage_key)
     storage_key, raw_sha = blob_store.store(processed.clean_bytes)
     return storage_key, processed.content_type, raw_sha
 

@@ -209,6 +209,7 @@ async def put_project_icon(
             filename=filename,
             declared_ct=declared_ct,
             raw_bytes=raw_bytes,
+            session=session,
         )
 
         project.icon_type = "image"

@@ -312,15 +312,6 @@ async def create_comment(
         )
         or ""
     )
-    await guard_and_bind_attachment_references(
-        session,
-        caller,
-        workspace_id=caller.workspace_id,
-        project_id=issue.project_id,
-        target_owner_id=issue.id,
-        target_owner_type=ObjectKind.ISSUE,
-        new_payload=normalized_body,
-    )
     extracted_handles = extract_mentions(normalized_body)
 
     authorized_mentions, unnotified_mentions, newly_acked_pids = await resolve_mentions(
@@ -331,16 +322,26 @@ async def create_comment(
         acknowledge_mentions=body.acknowledge_mentions,
     )
 
-    comment = IssueComment(
-        workspace_id=caller.workspace_id,
-        issue_id=issue.id,
-        parent_comment_id=body.parent_comment_id,
-        author_id=caller.principal_id,
-        body_markdown=normalized_body,
-    )
-    session.add(comment)
-    await session.flush()
-    await session.refresh(comment)
+    async with session.begin_nested():
+        await guard_and_bind_attachment_references(
+            session,
+            caller,
+            workspace_id=caller.workspace_id,
+            project_id=issue.project_id,
+            target_owner_id=issue.id,
+            target_owner_type=ObjectKind.ISSUE,
+            new_payload=normalized_body,
+        )
+        comment = IssueComment(
+            workspace_id=caller.workspace_id,
+            issue_id=issue.id,
+            parent_comment_id=body.parent_comment_id,
+            author_id=caller.principal_id,
+            body_markdown=normalized_body,
+        )
+        session.add(comment)
+        await session.flush()
+        await session.refresh(comment)
 
     body_sha256_hex = (
         comment.body_sha256.hex()

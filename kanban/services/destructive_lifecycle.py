@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import secrets
 import uuid
 from dataclasses import dataclass
@@ -39,10 +40,12 @@ from database.models.projects import (
 )
 from database.models.spine import ObjectLink, ObjectRecord, Workspace
 from kanban.api.problems import ProblemException, not_found
-from kanban.attachments.storage import LocalFilesystemBlobStore
+from kanban.attachments.storage import BlobStorageError, LocalFilesystemBlobStore
 from kanban.security.permissions import Capability, require_capability
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.storage_contracts import resolve_attachments_dir
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -89,7 +92,14 @@ def _on_cas_after_commit(sync_session: Any) -> None:  # noqa: ANN401
         _CAS_QUEUE_INFO_KEY, []
     )
     for _txn, store, storage_key in pending:
-        store.delete(storage_key)
+        try:
+            store.delete(storage_key)
+        except (OSError, BlobStorageError):
+            logger.warning(
+                "cas_blob_unlink_failed",
+                extra={"storage_key": storage_key},
+                exc_info=True,
+            )
 
 
 def _on_cas_after_soft_rollback(
@@ -150,7 +160,15 @@ def drain_pending_cas_unlinks(session: AsyncSession) -> list[str]:
     )
     removed: list[str] = []
     for _txn, store, storage_key in pending:
-        store.delete(storage_key)
+        try:
+            store.delete(storage_key)
+        except (OSError, BlobStorageError):
+            logger.warning(
+                "cas_blob_unlink_failed",
+                extra={"storage_key": storage_key},
+                exc_info=True,
+            )
+            continue
         removed.append(storage_key)
     return removed
 
@@ -182,6 +200,32 @@ def _build_purge_ref_conditions(
     return ref_conditions
 
 
+async def _filter_and_queue_unreferenced_cas_keys(
+    session: AsyncSession,
+    candidate_keys: Sequence[str],
+    *,
+    blob_store: LocalFilesystemBlobStore | None = None,
+) -> list[str]:
+    """Filter candidate CAS storage keys against all live references and queue unlinks."""
+    unique_keys = sorted({k for k in candidate_keys if k})
+    if not unique_keys:
+        return []
+    unreferenced = list(
+        (
+            await session.execute(
+                text(
+                    "SELECT unnest(public.app_filter_unreferenced_storage_keys("
+                    "CAST(:keys AS text[])))"
+                ),
+                {"keys": unique_keys},
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return queue_cas_blob_unlinks(session, unreferenced, blob_store=blob_store)
+
+
 async def _purge_owned_attachments_and_queue_unlinks(  # noqa: PLR0913
     session: AsyncSession,
     *,
@@ -192,6 +236,7 @@ async def _purge_owned_attachments_and_queue_unlinks(  # noqa: PLR0913
     purged_comment_ids: Sequence[uuid.UUID],
     extra_storage_keys: Sequence[str] = (),
     blob_store: LocalFilesystemBlobStore | None = None,
+    defer_filter: bool = False,
 ) -> list[str]:
     """Delete owned AttachmentReference and Attachment rows and queue unreferenced CAS blobs."""
     att_conditions: list[Any] = []
@@ -238,23 +283,12 @@ async def _purge_owned_attachments_and_queue_unlinks(  # noqa: PLR0913
             )
         )
 
-    if not candidate_keys:
-        return []
+    if defer_filter:
+        return candidate_keys
 
-    unreferenced = list(
-        (
-            await session.execute(
-                text(
-                    "SELECT unnest(public.app_filter_unreferenced_storage_keys("
-                    "CAST(:keys AS text[])))"
-                ),
-                {"keys": candidate_keys},
-            )
-        )
-        .scalars()
-        .all()
+    return await _filter_and_queue_unreferenced_cas_keys(
+        session, candidate_keys, blob_store=blob_store
     )
-    return queue_cas_blob_unlinks(session, unreferenced, blob_store=blob_store)
 
 
 ALLOWED_TARGET_KINDS: Final[frozenset[str]] = frozenset(
@@ -1363,7 +1397,7 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             if sp_rows:
                 await session.flush()
 
-            await _purge_owned_attachments_and_queue_unlinks(
+            proj_candidate_keys = await _purge_owned_attachments_and_queue_unlinks(
                 session,
                 workspace_id=caller.workspace_id,
                 target_kind=target_kind,
@@ -1378,6 +1412,7 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                 purged_comment_ids=proj_comment_ids,
                 extra_storage_keys=extra_keys,
                 blob_store=blob_store,
+                defer_filter=True,
             )
 
             # 1. Project contained issues
@@ -1476,6 +1511,10 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                 delete(WorkflowState).where(WorkflowState.project_id == target_obj.id)
             )
             await session.execute(delete(Project).where(Project.id == target_obj.id))
+            await session.flush()
+            await _filter_and_queue_unreferenced_cas_keys(
+                session, proj_candidate_keys, blob_store=blob_store
+            )
 
         # Automatically crypto-shred activity_record_keys for purged object_ids (KB-SEC-SHRED-01)
         if mode == "permanent_purge":

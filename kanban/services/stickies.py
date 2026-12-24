@@ -1280,6 +1280,16 @@ async def unarchive_sticky_copy(
         )
         session.add(new_sticky)
         await session.flush()
+        await guard_and_bind_attachment_references(
+            session,
+            caller,
+            workspace_id=caller.workspace_id,
+            project_id=sticky.project_id,
+            target_owner_id=new_sticky.id,
+            target_owner_type=ObjectKind.STICKY,
+            new_payload=sticky.body_markdown,
+        )
+        await session.refresh(new_sticky)
 
         direct_acls = (
             (

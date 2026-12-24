@@ -15,6 +15,11 @@ from kanban.attachments.sniff import (
     sanitize_original_filename,
     sniff_media_type,
 )
+from kanban.attachments.storage import (
+    LocalFilesystemBlobStore,
+    acquire_cas_storage_key_lock,
+    compute_storage_key,
+)
 from kanban.security.permissions import Capability, evaluate_capabilities
 from kanban.services.activity import ActivityEventType, record_activity
 
@@ -24,7 +29,6 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from kanban.api.deps import PrincipalContext
-    from kanban.attachments.storage import LocalFilesystemBlobStore
 
 _ALLOWED_OWNER_KINDS = frozenset(
     {
@@ -458,7 +462,9 @@ class AttachmentService:
             pixel_width = processed.pixel_width
             pixel_height = processed.pixel_height
 
-        # 3. Content-addressed atomic filesystem storage
+        # 3. Content-addressed atomic filesystem storage under CAS advisory lock
+        storage_key, _ = compute_storage_key(clean_bytes)
+        await acquire_cas_storage_key_lock(session, storage_key)
         storage_key, _ = self.blob_store.store(clean_bytes)
 
         # 4. Safe filename handling for metadata row

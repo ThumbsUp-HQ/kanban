@@ -779,7 +779,9 @@ async def _hydrate_roles_and_labels(
             select(
                 PrincipalGroupClosure.member_id,
                 PrincipalGroupClosure.ancestor_group_id,
-            ).where(closure_cond)
+            )
+            .join(Principal, Principal.id == PrincipalGroupClosure.ancestor_group_id)
+            .where(closure_cond, Principal.status == "ACTIVE")
         )
     ).all():
         batch.ancestors_by_member.setdefault(member_id, set()).add(anc_id)
@@ -1183,6 +1185,30 @@ async def build_access_manifest(
     return assemble_access_manifest_for_object(object_id, caller, caller_caps, batch)
 
 
+def _classify_draft_admin_pids(
+    admin_pids: set[uuid.UUID],
+    principals_by_id: dict[uuid.UUID, Principal],
+    members_by_anc: dict[uuid.UUID, list[uuid.UUID]],
+) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
+    """Partition admin role targets into concrete principals and active group IDs."""
+    admin_concrete_pids: set[uuid.UUID] = set()
+    admin_group_pids: set[uuid.UUID] = set()
+    for pid in admin_pids:
+        p = principals_by_id.get(pid)
+        if p is not None and p.status != "ACTIVE":
+            continue
+        if p is not None and p.principal_type == "GROUP":
+            admin_group_pids.add(p.id)
+            admin_concrete_pids.update(members_by_anc.get(p.id, ()))
+        elif p is None:
+            if pid not in members_by_anc:
+                admin_concrete_pids.add(pid)
+        else:
+            admin_concrete_pids.add(p.id)
+            admin_concrete_pids.update(members_by_anc.get(p.id, ()))
+    return admin_concrete_pids, admin_group_pids
+
+
 async def _load_draft_admin_principals(
     session: AsyncSession,
     attachment: Attachment,
@@ -1214,7 +1240,35 @@ async def _load_draft_admin_principals(
         .scalars()
         .all()
     )
-    admin_pids = {rb.principal_id for rb in rb_rows}
+    admin_bit = int(Capability.ADMIN)
+    prl_pids = set(
+        (
+            await session.execute(
+                select(PrincipalRoleLabel.principal_id)
+                .join(RbacRoleModel, RbacRoleModel.id == PrincipalRoleLabel.role_id)
+                .where(
+                    (
+                        (PrincipalRoleLabel.project_id == attachment.project_id)
+                        & (
+                            (RbacRoleModel.system_role == "PROJECT_ADMIN")
+                            | (RbacRoleModel.base_capability_mask.op("&")(admin_bit) == admin_bit)
+                        )
+                    )
+                    | (
+                        (PrincipalRoleLabel.workspace_id == attachment.workspace_id)
+                        & PrincipalRoleLabel.project_id.is_(None)
+                        & (
+                            RbacRoleModel.system_role.in_(("WORKSPACE_ADMIN", "SERVER_ADMIN"))
+                            | (RbacRoleModel.base_capability_mask.op("&")(admin_bit) == admin_bit)
+                        )
+                    )
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    admin_pids = {rb.principal_id for rb in rb_rows} | prl_pids
     all_target_pids = admin_pids | {attachment.uploaded_by_id, caller_id}
     members_by_anc: dict[uuid.UUID, list[uuid.UUID]] = {}
     if admin_pids:
@@ -1223,7 +1277,12 @@ async def _load_draft_admin_principals(
                 select(
                     PrincipalGroupClosure.member_id,
                     PrincipalGroupClosure.ancestor_group_id,
-                ).where(PrincipalGroupClosure.ancestor_group_id.in_(list(admin_pids)))
+                )
+                .join(Principal, Principal.id == PrincipalGroupClosure.ancestor_group_id)
+                .where(
+                    PrincipalGroupClosure.ancestor_group_id.in_(list(admin_pids)),
+                    Principal.status == "ACTIVE",
+                )
             )
         ).all():
             members_by_anc.setdefault(anc_id, []).append(m_id)
@@ -1250,15 +1309,9 @@ async def _load_draft_admin_principals(
             if ckey:
                 user_handles[oid] = f"@{ckey.lstrip('@')}"
 
-    admin_concrete_pids: set[uuid.UUID] = set()
-    admin_group_pids: set[uuid.UUID] = set()
-    for rb in rb_rows:
-        p = principals_by_id.get(rb.principal_id)
-        if p is not None and p.principal_type == "GROUP" and p.status == "ACTIVE":
-            admin_group_pids.add(p.id)
-        else:
-            admin_concrete_pids.add(rb.principal_id)
-        admin_concrete_pids.update(members_by_anc.get(rb.principal_id, ()))
+    admin_concrete_pids, admin_group_pids = _classify_draft_admin_pids(
+        admin_pids, principals_by_id, members_by_anc
+    )
     return principals_by_id, user_handles, admin_concrete_pids, admin_group_pids, members_by_anc
 
 

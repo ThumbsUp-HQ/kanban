@@ -1,5 +1,5 @@
 diff --git a/README.md b/README.md
-index 86adfc30..7a3c7d60 100644
+index 86adfc30..38f20ada 100644
 --- a/README.md
 +++ b/README.md
 @@ -347,8 +347,8 @@ flowchart LR
@@ -8,20 +8,25 @@ index 86adfc30..7a3c7d60 100644
  | :--- | :--- | :--- |
 -| **`database/`** | 101 SQLAlchemy 2.0 models, 126 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
 -| **`kanban/`** | FastAPI app (`328` paths, `435` operations, `461` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
-+| **`database/`** | 101 SQLAlchemy 2.0 models, 127 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
++| **`database/`** | 101 SQLAlchemy 2.0 models, 128 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
 +| **`kanban/`** | FastAPI app (`329` paths, `436` operations, `461` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
  | **`mcp/`** | 3 isolated Streamable HTTP surfaces (`10` agent + `3` docs + `12` admin = `25` tools), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` detail-tier (LOD) YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
  | **`agent/`** | LLM `ProviderRouter` (`openai`, `gemini`, `ollama`, `fixture`), Inline Editor AI Autocomplete (Sparkle `1.5s` cloud / `3s` Ollama), stdin-pipe CLI & mTLS `remote_runner` | `AirGapGuard` fail-closed egress, direct stdin-pipe `execve`, `kanban-agent validate-*` offline test workbench |
  
 diff --git a/database/AGENTS.md b/database/AGENTS.md
-index bd4585a5..510c39ea 100644
+index bd4585a5..8a85abb3 100644
 --- a/database/AGENTS.md
 +++ b/database/AGENTS.md
-@@ -22,6 +22,7 @@ None. This is the foundational leaf module in the workspace dependency hierarchy
+@@ -18,10 +18,11 @@ None. This is the foundational leaf module in the workspace dependency hierarchy
+ - **Protected Pre-Production Database Boundary (`test kanban` / `inferrence1` / `192.168.1.101` / `k.hackedyour.info`):** Never run destructive database tests, schema resets (`dropdb`, `TRUNCATE`, `downgrade`), or unprompted mutations against the live `👍kanban` instance on `inferrence1` / `192.168.1.101` / `k.hackedyour.info`. That deployment is actively used by the user via human interfaces to validate project progression and will transition into production. Only interact with its database when explicitly asked by the user (e.g., diagnosing catastrophic database problems, login issues, or troubleshooting live examples), or via non-destructive application-level validation (creating an isolated test workspace/project/ticket/list/view/cycle/module/doc/sticky). All automated migration and RLS test suites must run strictly against local ephemeral test containers (`make testdb-up` / `SAVEPOINT` fixtures).
+ 
+ ## Outbound Contracts
+-- database.models: 94 typed SQLAlchemy 2.0 DeclarativeBase models matching the Universal Object Graph (spine, principals, projects, issues, knowledge, activity, outbox, embeddings, auth, ratelimit, sessions, agent_definitions, attachments, local_admin_credentials, oidc_auth_requests, comment_reactions, totp_factors, recovery_codes, mcp_api_keys, ldap_group_mappings, notifications, webauthn_credentials, webauthn_challenges, custom_field_definitions, custom_field_values, issue_custom_field_values, custom_field_approvals, user_identities, identity_link_intents, setup_claim_tokens, oauth_clients, oauth_grants, oauth_authorization_codes, oauth_refresh_tokens, oauth_revoked_jtis, oauth_device_codes, import_entity_mappings, ai_provider_configs, ai_token_ledgers), custom LtreeType, and 5 PostgreSQL StrEnums.
++- database.models: 101 typed SQLAlchemy 2.0 DeclarativeBase models matching the Universal Object Graph (spine, principals, projects, issues, knowledge, activity, outbox, embeddings, auth, ratelimit, sessions, agent_definitions, attachments, local_admin_credentials, oidc_auth_requests, comment_reactions, totp_factors, recovery_codes, mcp_api_keys, ldap_group_mappings, notifications, webauthn_credentials, webauthn_challenges, custom_field_definitions, custom_field_values, issue_custom_field_values, custom_field_approvals, user_identities, identity_link_intents, setup_claim_tokens, oauth_clients, oauth_grants, oauth_authorization_codes, oauth_refresh_tokens, oauth_revoked_jtis, oauth_device_codes, import_entity_mappings, ai_provider_configs, ai_token_ledgers), custom LtreeType, and 5 PostgreSQL StrEnums.
  - database.migrations: Alembic migrations including p6_31_oauth_grant_resource_and_pkce_enforce adding scope_tier/resource to oauth_grants and pkce_enforce to oauth_clients, p6_30_workflow_state_emoji adding custom emoji override column and check constraint to workflow_states, p6_29_editable_custom_fields adding field_kind and issue_custom_field_values with FORCE ROW LEVEL SECURITY, p6_16_oauth_confidential_clients updating oauth_clients with confidential client secret hash/prefix and check constraints, p5_12_custom_field_approvals with FORCE ROW LEVEL SECURITY and custom_field_manifest_tamper_revoke trigger on custom_field_definitions, p5_05a_ai_providers_and_ledgers with envelope-encrypted ai_provider_configs and atomic ai_token_ledgers, and p4_16_oauth_device_codes.
  - database.session: RLSContext, bind_rls_context, RLSSessionFactory, create_rls_engine, and fail-closed security exceptions (RLSContextError, UnboundRLSSessionError, RLSRoleViolationError).
  - database.rls.catalog_inspector: Read-only PostgreSQL RLS governance inspector (`inspect_rls_catalog`, `RlsCatalogSnapshot`, `RlsTableSnapshot`, `RlsPolicyEntry`, `RlsRoleSnapshot`, `SecurityDefinerFuncSnapshot`, `RlsExposedViewSnapshot`, `is_pinned_safe_search_path`, `EXPECTED_RLS_GUCS`, `EXEMPT_RLS_TABLES`) excluding `kb_harness` and maintaining zero `kanban`/`mcp`/`agent` imports, paired with migration `p6_57_restrictive_rls_and_secdef_hardening` enforcing `AS RESTRICTIVE` workspace guards and `SECURITY DEFINER` `PUBLIC` revocation.
-+- Attachment ownership & manifest conservation (`p6_60_attachment_owner_and_manifest_conservation`, `database/models/attachments.py`): composite FK `(owner_object_id, owner_object_type) REFERENCES objects(id, object_type) ON DELETE RESTRICT`, `attachments.issue_id ON DELETE RESTRICT`, 3-tier historical backfill (`issue_id`, `attachment_references` including soft-deleted objects, and legacy `(project_id, 'project')`), non-recursive `app_attachment_owner_has_capability`, `app_filter_unreferenced_storage_keys` cross-tenant CAS ref-count filter, `public-share:%` `VIEW`-only clamping in `rebuild_effective_access_for_workspace`, and `ACTIVE`-only filtering in `list_objects_effective_access`.
++- Attachment ownership & manifest conservation (`p6_60_attachment_owner_and_manifest_conservation`, `p6_61_cas_refcount_include_user_avatars`, `database/models/attachments.py`): composite FK `(owner_object_id, owner_object_type) REFERENCES objects(id, object_type) ON DELETE RESTRICT`, `attachments.issue_id ON DELETE RESTRICT`, 3-tier historical backfill (`issue_id`, `attachment_references` including soft-deleted objects, and legacy `(project_id, 'project')`), non-recursive `app_attachment_owner_has_capability`, `app_filter_unreferenced_storage_keys` cross-tenant CAS ref-count filter (extended in `p6_61` to also preserve `user_preferences.avatar_storage_key`), `public-share:%` `VIEW`-only clamping in `rebuild_effective_access_for_workspace`, and `ACTIVE`-only filtering in `list_objects_effective_access`.
  - database.repositories: BaseRepository generic base providing type-safe CRUD operations, bounded pagination (1..500), and mandatory RLS session verification.
  - database.outbox: OutboxEnvelope, enqueue_outbox_event, topic_matches, RealtimeBroker, PgNotifyBroker, ValkeyBroker, and OutboxRelay (run via `python -m database.outbox.relay`).
  - PL/pgSQL audit triggers detecting and recording broken object links.
@@ -1406,6 +1411,148 @@ index 00000000..13572a27
 +    FROM PUBLIC, app_rls_reader, kanban_relay;
 +GRANT EXECUTE ON FUNCTION public.list_objects_effective_access(UUID[])
 +    TO kanban_app, kanban_migrator;
+diff --git a/database/migrations/sql/p6_61_cas_refcount_include_user_avatars.down.sql b/database/migrations/sql/p6_61_cas_refcount_include_user_avatars.down.sql
+new file mode 100644
+index 00000000..82ffe01e
+--- /dev/null
++++ b/database/migrations/sql/p6_61_cas_refcount_include_user_avatars.down.sql
+@@ -0,0 +1,63 @@
++-- Rollback: p6_61_cas_refcount_include_user_avatars
++-- Restore p6_60 version of app_filter_unreferenced_storage_keys (attachments, projects, workspaces).
++
++CREATE OR REPLACE FUNCTION public.app_filter_unreferenced_storage_keys(p_keys TEXT[])
++RETURNS TEXT[]
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_caller_role TEXT := COALESCE(
++        NULLIF(NULLIF(current_setting('role', true), ''), 'none'),
++        SESSION_USER
++    );
++    v_is_privileged BOOLEAN := (
++        v_caller_role IN ('postgres', 'kanban_migrator', 'kb_auth_owner', 'kb_infra_owner')
++        OR EXISTS (
++            SELECT 1 FROM pg_catalog.pg_roles r
++            WHERE r.rolname = v_caller_role AND r.rolsuper
++        )
++    );
++    v_key TEXT;
++    v_result TEXT[] := ARRAY[]::TEXT[];
++BEGIN
++    IF p_keys IS NULL OR cardinality(p_keys) = 0 THEN
++        RETURN ARRAY[]::TEXT[];
++    END IF;
++
++    IF NOT v_is_privileged
++       AND NOT public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) THEN
++        RETURN ARRAY[]::TEXT[];
++    END IF;
++
++    FOR v_key IN
++        SELECT DISTINCT k
++        FROM unnest(p_keys) AS k
++        WHERE k IS NOT NULL
++          AND k ~ '^sha256/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}$'
++        ORDER BY k
++    LOOP
++        PERFORM pg_advisory_xact_lock(hashtextextended('cas:' || v_key, 0));
++
++        IF NOT EXISTS (
++            SELECT 1 FROM public.attachments a WHERE a.storage_key = v_key
++        )
++        AND NOT EXISTS (
++            SELECT 1 FROM public.projects p WHERE p.icon_storage_key = v_key
++        )
++        AND NOT EXISTS (
++            SELECT 1 FROM public.workspaces w WHERE w.icon_storage_key = v_key
++        ) THEN
++            v_result := array_append(v_result, v_key);
++        END IF;
++    END LOOP;
++
++    RETURN v_result;
++END;
++$$;
++
++ALTER FUNCTION public.app_filter_unreferenced_storage_keys(TEXT[]) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.app_filter_unreferenced_storage_keys(TEXT[]) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION public.app_filter_unreferenced_storage_keys(TEXT[])
++    TO kanban_app, kanban_migrator;
+diff --git a/database/migrations/sql/p6_61_cas_refcount_include_user_avatars.up.sql b/database/migrations/sql/p6_61_cas_refcount_include_user_avatars.up.sql
+new file mode 100644
+index 00000000..563da967
+--- /dev/null
++++ b/database/migrations/sql/p6_61_cas_refcount_include_user_avatars.up.sql
+@@ -0,0 +1,67 @@
++-- Migration: p6_61_cas_refcount_include_user_avatars
++-- Include public.user_preferences.avatar_storage_key in app_filter_unreferenced_storage_keys
++-- so permanent_purge never unlinks a shared STOR-02 CAS blob still used as a user avatar.
++
++CREATE OR REPLACE FUNCTION public.app_filter_unreferenced_storage_keys(p_keys TEXT[])
++RETURNS TEXT[]
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_caller_role TEXT := COALESCE(
++        NULLIF(NULLIF(current_setting('role', true), ''), 'none'),
++        SESSION_USER
++    );
++    v_is_privileged BOOLEAN := (
++        v_caller_role IN ('postgres', 'kanban_migrator', 'kb_auth_owner', 'kb_infra_owner')
++        OR EXISTS (
++            SELECT 1 FROM pg_catalog.pg_roles r
++            WHERE r.rolname = v_caller_role AND r.rolsuper
++        )
++    );
++    v_key TEXT;
++    v_result TEXT[] := ARRAY[]::TEXT[];
++BEGIN
++    IF p_keys IS NULL OR cardinality(p_keys) = 0 THEN
++        RETURN ARRAY[]::TEXT[];
++    END IF;
++
++    IF NOT v_is_privileged
++       AND NOT public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN']) THEN
++        RETURN ARRAY[]::TEXT[];
++    END IF;
++
++    FOR v_key IN
++        SELECT DISTINCT k
++        FROM unnest(p_keys) AS k
++        WHERE k IS NOT NULL
++          AND k ~ '^sha256/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}$'
++        ORDER BY k
++    LOOP
++        PERFORM pg_advisory_xact_lock(hashtextextended('cas:' || v_key, 0));
++
++        IF NOT EXISTS (
++            SELECT 1 FROM public.attachments a WHERE a.storage_key = v_key
++        )
++        AND NOT EXISTS (
++            SELECT 1 FROM public.projects p WHERE p.icon_storage_key = v_key
++        )
++        AND NOT EXISTS (
++            SELECT 1 FROM public.workspaces w WHERE w.icon_storage_key = v_key
++        )
++        AND NOT EXISTS (
++            SELECT 1 FROM public.user_preferences up WHERE up.avatar_storage_key = v_key
++        ) THEN
++            v_result := array_append(v_result, v_key);
++        END IF;
++    END LOOP;
++
++    RETURN v_result;
++END;
++$$;
++
++ALTER FUNCTION public.app_filter_unreferenced_storage_keys(TEXT[]) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.app_filter_unreferenced_storage_keys(TEXT[]) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION public.app_filter_unreferenced_storage_keys(TEXT[])
++    TO kanban_app, kanban_migrator;
 diff --git a/database/migrations/versions/p6_60_attachment_owner_and_manifest_conservation.py b/database/migrations/versions/p6_60_attachment_owner_and_manifest_conservation.py
 new file mode 100644
 index 00000000..a786de18
@@ -1440,6 +1587,40 @@ index 00000000..a786de18
 +def downgrade() -> None:
 +    """Revert p6_60_attachment_owner_and_manifest_conservation migration."""
 +    execute_sql_file("p6_60_attachment_owner_and_manifest_conservation.down.sql")
+diff --git a/database/migrations/versions/p6_61_cas_refcount_include_user_avatars.py b/database/migrations/versions/p6_61_cas_refcount_include_user_avatars.py
+new file mode 100644
+index 00000000..4354c2ec
+--- /dev/null
++++ b/database/migrations/versions/p6_61_cas_refcount_include_user_avatars.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Include user_preferences.avatar_storage_key in app_filter_unreferenced_storage_keys.
++
++Revision ID: p6_61_cas_refcount_include_user_avatars
++Revises: p6_60_attachment_owner_and_manifest_conservation
++Create Date: 2026-12-24 15:49:18.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_61_cas_refcount_include_user_avatars"
++down_revision: str | None = "p6_60_attachment_owner_and_manifest_conservation"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_61_cas_refcount_include_user_avatars migration."""
++    execute_sql_file("p6_61_cas_refcount_include_user_avatars.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_61_cas_refcount_include_user_avatars migration."""
++    execute_sql_file("p6_61_cas_refcount_include_user_avatars.down.sql")
 diff --git a/database/models/attachments.py b/database/models/attachments.py
 index 13d2353c..2735b592 100644
 --- a/database/models/attachments.py
@@ -1995,6 +2176,88 @@ index 00000000..ac07d417
 +                assert denied_unref == []
 +        finally:
 +            await conn.close()
+diff --git a/database/tests/migrations/test_p6_61_cas_refcount_include_user_avatars_migration.py b/database/tests/migrations/test_p6_61_cas_refcount_include_user_avatars_migration.py
+new file mode 100644
+index 00000000..53789377
+--- /dev/null
++++ b/database/tests/migrations/test_p6_61_cas_refcount_include_user_avatars_migration.py
+@@ -0,0 +1,76 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle and avatar CAS refcount tests for p6_61."""
++
++from __future__ import annotations
++
++import hashlib
++import uuid
++
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_61_cas_refcount_include_user_avatars_migration_lifecycle() -> None:
++    """Verify p6_61 upgrade -> downgrade -> upgrade cleanly reverts and preserves avatars."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_61_cas_refcount_include_user_avatars")
++        assert prev_rev == "p6_60_attachment_owner_and_manifest_conservation"
++
++        await harness.upgrade("p6_61_cas_refcount_include_user_avatars")
++
++        ws_id = uuid.uuid4()
++        u_id = uuid.uuid4()
++        av_sha = hashlib.sha256(b"shared-user-avatar").digest()
++        av_hex = av_sha.hex()
++        av_key = f"sha256/{av_hex[:2]}/{av_hex[2:4]}/{av_hex}"
++        free_hex = hashlib.sha256(b"unreferenced-blob").hexdigest()
++        free_key = f"sha256/{free_hex[:2]}/{free_hex[2:4]}/{free_hex}"
++
++        await harness.execute(
++            "INSERT INTO public.workspaces (id, slug, name) VALUES ($1, $2, 'AV WS')",
++            ws_id,
++            f"av-{ws_id.hex[:6]}",
++        )
++        await harness.execute(
++            "INSERT INTO public.principals "
++            "(id, workspace_id, principal_type, status, display_name) "
++            "VALUES ($1, $2, 'USER', 'ACTIVE', 'Avatar Owner')",
++            u_id,
++            ws_id,
++        )
++        await harness.execute(
++            "INSERT INTO public.user_preferences "
++            "(principal_id, workspace_id, avatar_storage_key, avatar_content_type, avatar_sha256) "
++            "VALUES ($1, $2, $3, 'image/png', $4)",
++            u_id,
++            ws_id,
++            av_key,
++            av_sha,
++        )
++
++        # Under p6_61, avatar-referenced key is preserved and unreferenced key is returned.
++        unref_up = await harness.fetchval(
++            "SELECT public.app_filter_unreferenced_storage_keys($1::text[])",
++            [av_key, free_key],
++        )
++        assert unref_up == [free_key]
++
++        # Downgrade to p6_60 restores pre-avatar check; both keys are reported unreferenced.
++        await harness.downgrade(prev_rev)
++        unref_down = await harness.fetchval(
++            "SELECT public.app_filter_unreferenced_storage_keys($1::text[])",
++            [av_key, free_key],
++        )
++        assert isinstance(unref_down, list)
++        assert sorted(unref_down) == sorted([av_key, free_key])
++
++        # Re-upgrade to p6_61 restores avatar protection.
++        await harness.upgrade("p6_61_cas_refcount_include_user_avatars")
++        unref_reup = await harness.fetchval(
++            "SELECT public.app_filter_unreferenced_storage_keys($1::text[])",
++            [av_key, free_key],
++        )
++        assert unref_reup == [free_key]
 diff --git a/kanban/AGENTS.md b/kanban/AGENTS.md
 index 664e395d..943f8964 100644
 --- a/kanban/AGENTS.md
@@ -2124,12 +2387,62 @@ index ec6864a2..d7a30b1f 100644
          blob_bytes = service.blob_store.read(attachment.storage_key)
  
      # 4. Mandatory HTTP response headers
+diff --git a/kanban/api/v1/projects.py b/kanban/api/v1/projects.py
+index 3b3dd586..17bdda0a 100644
+--- a/kanban/api/v1/projects.py
++++ b/kanban/api/v1/projects.py
+@@ -209,6 +209,7 @@ async def put_project_icon(
+             filename=filename,
+             declared_ct=declared_ct,
+             raw_bytes=raw_bytes,
++            session=session,
+         )
+ 
+         project.icon_type = "image"
+diff --git a/kanban/api/v1/user_settings.py b/kanban/api/v1/user_settings.py
+index 41f9a54e..7fdabee1 100644
+--- a/kanban/api/v1/user_settings.py
++++ b/kanban/api/v1/user_settings.py
+@@ -33,7 +33,11 @@ from kanban.api.timing import timing_floor
+ from kanban.api.v1.schemas.projects import IDENTIFIER_PATTERN
+ from kanban.attachments.raster import sanitize_and_reencode_avatar
+ from kanban.attachments.sniff import sniff_media_type
+-from kanban.attachments.storage import LocalFilesystemBlobStore
++from kanban.attachments.storage import (
++    LocalFilesystemBlobStore,
++    acquire_cas_storage_key_lock,
++    compute_storage_key,
++)
+ from kanban.auth.local.hashing import get_auth_pepper, hash_password, verify_password
+ from kanban.content.unicode_guard import strip_invisible_and_control_chars
+ from kanban.security.granular_permissions import (
+@@ -685,6 +689,8 @@ async def _process_and_store_avatar(  # noqa: PLR0913
+ 
+     async with _resolve_account_rls_session(request, principal, session) as db_session:
+         blob_store = _get_blob_store(request)
++        storage_key, _ = compute_storage_key(processed.clean_bytes)
++        await acquire_cas_storage_key_lock(db_session, storage_key)
+         storage_key, raw_sha = blob_store.store(processed.clean_bytes)
+         await db_session.execute(
+             text(
+diff --git a/kanban/api/v1/workspaces.py b/kanban/api/v1/workspaces.py
+index 5f7cfc45..c5db34e3 100644
+--- a/kanban/api/v1/workspaces.py
++++ b/kanban/api/v1/workspaces.py
+@@ -1231,6 +1231,7 @@ async def put_workspace_icon(
+             filename=filename,
+             declared_ct=declared_ct,
+             raw_bytes=raw_bytes,
++            session=session,
+         )
+ 
+         row = (
 diff --git a/kanban/attachments/reference_guard.py b/kanban/attachments/reference_guard.py
 new file mode 100644
-index 00000000..42defbef
+index 00000000..7485c2eb
 --- /dev/null
 +++ b/kanban/attachments/reference_guard.py
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,286 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Write-time attachment reference guard and first-save draft auto-binding (KAN-862).
@@ -2243,7 +2556,8 @@ index 00000000..42defbef
 +
 +        for path_match in _RE_REL_PATH_CANDIDATE.finditer(text_val):
 +            token = path_match.group(0).rstrip(".,;:!?")
-+            base = urlsplit(token).path
++            normalized_token = "/" + token.lstrip("/") if token.startswith("//") else token
++            base = urlsplit(normalized_token).path
 +            if base:
 +                _extract_from_normalized_path(base, out)
 +
@@ -2416,7 +2730,7 @@ index 00000000..42defbef
 +
 +    return bound_ids
 diff --git a/kanban/attachments/service.py b/kanban/attachments/service.py
-index 015f14eb..4c7ea71f 100644
+index 015f14eb..8b51c679 100644
 --- a/kanban/attachments/service.py
 +++ b/kanban/attachments/service.py
 @@ -4,10 +4,10 @@ from __future__ import annotations
@@ -2433,18 +2747,25 @@ index 015f14eb..4c7ea71f 100644
  from kanban.attachments.pdf import sanitize_and_validate_pdf
  from kanban.attachments.raster import sanitize_and_reencode_raster
  from kanban.attachments.signing import sign_attachment_url
-@@ -15,6 +15,7 @@ from kanban.attachments.sniff import (
+@@ -15,6 +15,12 @@ from kanban.attachments.sniff import (
      sanitize_original_filename,
      sniff_media_type,
  )
++from kanban.attachments.storage import (
++    LocalFilesystemBlobStore,
++    acquire_cas_storage_key_lock,
++    compute_storage_key,
++)
 +from kanban.security.permissions import Capability, evaluate_capabilities
  from kanban.services.activity import ActivityEventType, record_activity
  
  if TYPE_CHECKING:
-@@ -25,6 +26,379 @@ if TYPE_CHECKING:
-     from kanban.api.deps import PrincipalContext
-     from kanban.attachments.storage import LocalFilesystemBlobStore
+@@ -23,7 +29,379 @@ if TYPE_CHECKING:
+     from sqlalchemy.ext.asyncio import AsyncSession
  
+     from kanban.api.deps import PrincipalContext
+-    from kanban.attachments.storage import LocalFilesystemBlobStore
++
 +_ALLOWED_OWNER_KINDS = frozenset(
 +    {
 +        ObjectKind.ISSUE,
@@ -2817,11 +3138,10 @@ index 015f14eb..4c7ea71f 100644
 +        )
 +
 +    return att
-+
+ 
  
  class AttachmentService:
-     """Service orchestrating attachment upload, RLS verification, and signed URL generation."""
-@@ -38,6 +412,15 @@ class AttachmentService:
+@@ -38,6 +416,15 @@ class AttachmentService:
          self.blob_store = blob_store
          self.session_hmac_key = session_hmac_key
  
@@ -2837,7 +3157,17 @@ index 015f14eb..4c7ea71f 100644
      async def upload_attachment(  # noqa: PLR0913, PLR0917
          self,
          session: AsyncSession,
-@@ -82,10 +465,15 @@ class AttachmentService:
+@@ -75,17 +462,24 @@ class AttachmentService:
+             pixel_width = processed.pixel_width
+             pixel_height = processed.pixel_height
+ 
+-        # 3. Content-addressed atomic filesystem storage
++        # 3. Content-addressed atomic filesystem storage under CAS advisory lock
++        storage_key, _ = compute_storage_key(clean_bytes)
++        await acquire_cas_storage_key_lock(session, storage_key)
+         storage_key, _ = self.blob_store.store(clean_bytes)
+ 
+         # 4. Safe filename handling for metadata row
          safe_db_filename = sanitize_original_filename(raw_filename)
  
          # 5. Database metadata persistence under RLS
@@ -2854,10 +3184,95 @@ index 015f14eb..4c7ea71f 100644
              original_filename=safe_db_filename,
              content_type=detected_type,
 diff --git a/kanban/attachments/storage.py b/kanban/attachments/storage.py
-index 57047b49..7f9cf482 100644
+index 57047b49..df0922db 100644
 --- a/kanban/attachments/storage.py
 +++ b/kanban/attachments/storage.py
-@@ -95,3 +95,13 @@ class LocalFilesystemBlobStore:
+@@ -6,6 +6,14 @@ import hashlib
+ import os
+ import re
+ from pathlib import Path
++from typing import TYPE_CHECKING
++
++from sqlalchemy import text
++
++if TYPE_CHECKING:
++    from collections.abc import Iterable
++
++    from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ # CASCADING CONTRACT [URI-01]: Content-addressed SHA-256 storage key format; must match
+ # PostgreSQL CHECK constraints in attachments, workspaces, and projects.
+@@ -16,6 +24,45 @@ class BlobStorageError(ValueError):
+     """Raised when blob storage operations fail or paths are invalid."""
+ 
+ 
++def compute_storage_key(data: bytes) -> tuple[str, bytes]:
++    """Compute canonical URI-01 storage key and raw SHA-256 digest for blob bytes."""
++    raw_sha = hashlib.sha256(data).digest()
++    h = raw_sha.hex()
++    # CASCADING CONTRACT [URI-01]: Two-level hex fan-out storage key persisted in DB rows.
++    return f"sha256/{h[:2]}/{h[2:4]}/{h}", raw_sha
++
++
++def _validate_storage_key(storage_key: str) -> None:
++    """Validate storage key format against URI-01 before locking or path resolution."""
++    if not STORAGE_KEY_REGEX.match(storage_key):
++        msg = f"Invalid storage key format: {storage_key!r}"
++        raise BlobStorageError(msg)
++
++
++async def acquire_cas_storage_key_lock(session: AsyncSession, storage_key: str) -> None:
++    """Acquire transaction-scoped advisory lock matching app_filter_unreferenced_storage_keys."""
++    _validate_storage_key(storage_key)
++    await session.execute(
++        text("SELECT pg_advisory_xact_lock(hashtextextended('cas:' || :key, 0))"),
++        {"key": storage_key},
++    )
++
++
++async def acquire_cas_storage_key_locks(
++    session: AsyncSession,
++    storage_keys: Iterable[str],
++) -> None:
++    """Acquire CAS advisory locks for unique keys in sorted order to avoid deadlocks."""
++    validated_keys = sorted(set(storage_keys))
++    for storage_key in validated_keys:
++        _validate_storage_key(storage_key)
++    for storage_key in validated_keys:
++        await session.execute(
++            text("SELECT pg_advisory_xact_lock(hashtextextended('cas:' || :key, 0))"),
++            {"key": storage_key},
++        )
++
++
+ class LocalFilesystemBlobStore:
+     """Content-addressed filesystem blob store for immutable attachment blobs."""
+ 
+@@ -42,10 +89,8 @@ class LocalFilesystemBlobStore:
+             Tuple of (storage_key, raw_sha256_bytes).
+ 
+         """
+-        raw_sha = hashlib.sha256(data).digest()
+-        h = hashlib.sha256(data).hexdigest()
+-        # CASCADING CONTRACT [URI-01]: Two-level hex fan-out storage key persisted in DB rows.
+-        storage_key = f"sha256/{h[:2]}/{h[2:4]}/{h}"
++        storage_key, raw_sha = compute_storage_key(data)
++        h = raw_sha.hex()
+ 
+         target_dir = self.root_dir / "sha256" / h[:2] / h[2:4]
+         target_dir.mkdir(parents=True, exist_ok=True)
+@@ -70,9 +115,7 @@ class LocalFilesystemBlobStore:
+ 
+     def get_path(self, storage_key: str) -> Path:
+         """Resolve storage key to an absolute filesystem Path ensuring no directory traversal."""
+-        if not STORAGE_KEY_REGEX.match(storage_key):
+-            msg = f"Invalid storage key format: {storage_key!r}"
+-            raise BlobStorageError(msg)
++        _validate_storage_key(storage_key)
+ 
+         resolved = (self.root_dir / storage_key).resolve()
+         if not resolved.is_relative_to(self.root_dir):
+@@ -95,3 +138,13 @@ class LocalFilesystemBlobStore:
              return self.get_path(storage_key).is_file()
          except BlobStorageError:
              return False
@@ -2872,7 +3287,7 @@ index 57047b49..7f9cf482 100644
 +        else:
 +            return True
 diff --git a/kanban/custom_fields/values_service.py b/kanban/custom_fields/values_service.py
-index ad67f668..c5f956f8 100644
+index ad67f668..db594caf 100644
 --- a/kanban/custom_fields/values_service.py
 +++ b/kanban/custom_fields/values_service.py
 @@ -15,10 +15,12 @@ from database.models import (
@@ -2913,7 +3328,29 @@ index ad67f668..c5f956f8 100644
          old_val, saved_row = await _upsert_or_delete_value(
              session,
              workspace_id=issue.workspace_id,
-@@ -584,6 +604,24 @@ class IssueCustomFieldValueService:
+@@ -391,13 +411,14 @@ class IssueCustomFieldValueService:
+             session, caller, issue, fencing_token=fencing_token
+         )
+ 
+-        changes = await cls.apply_to_issue_in_tx(
+-            session,
+-            caller=caller,
+-            issue=issue,
+-            values_map=values_map,
+-            is_create=False,
+-        )
++        async with session.begin_nested():
++            changes = await cls.apply_to_issue_in_tx(
++                session,
++                caller=caller,
++                issue=issue,
++                values_map=values_map,
++                is_create=False,
++            )
+         if changes:
+             await session.execute(
+                 update(ObjectRecord)
+@@ -584,6 +605,24 @@ class IssueCustomFieldValueService:
  
          changes: list[tuple[str, Any, Any]] = []
          for defn, validated in prepared:
@@ -2939,10 +3376,31 @@ index ad67f668..c5f956f8 100644
                  session,
                  workspace_id=issue.workspace_id,
 diff --git a/kanban/importer/github_importer.py b/kanban/importer/github_importer.py
-index 1c69eb85..d33df4d5 100644
+index 1c69eb85..d6881339 100644
 --- a/kanban/importer/github_importer.py
 +++ b/kanban/importer/github_importer.py
-@@ -621,6 +621,8 @@ class GitHubIssuesImporter:
+@@ -36,7 +36,11 @@ from database.models import (
+ from kanban.attachments.pdf import sanitize_and_validate_pdf
+ from kanban.attachments.raster import sanitize_and_reencode_raster
+ from kanban.attachments.sniff import sniff_media_type
+-from kanban.attachments.storage import LocalFilesystemBlobStore
++from kanban.attachments.storage import (
++    LocalFilesystemBlobStore,
++    acquire_cas_storage_key_lock,
++    compute_storage_key,
++)
+ from kanban.content.normalize import normalize_to_markdown
+ from kanban.content.svg_sanitizer import sanitize_svg
+ from kanban.importer.cutover_verifier import CheckResult, CutoverAuditReport
+@@ -615,12 +619,16 @@ class GitHubIssuesImporter:
+                             None,
+                         )
+ 
++                    storage_key, _ = compute_storage_key(clean_bytes)
++                    await acquire_cas_storage_key_lock(self.session, storage_key)
+                     storage_key, raw_sha = blob_store.store(clean_bytes)
+                     att = Attachment(
+                         id=uuid.uuid4(),
                          workspace_id=workspace_id,
                          project_id=target_proj.id,
                          issue_id=issue_id,
@@ -2952,10 +3410,31 @@ index 1c69eb85..d33df4d5 100644
                          original_filename=att_filename,
                          content_type=detected_type,
 diff --git a/kanban/importer/jira_importer.py b/kanban/importer/jira_importer.py
-index 946a78e7..54aeb454 100644
+index 946a78e7..2ca2d31d 100644
 --- a/kanban/importer/jira_importer.py
 +++ b/kanban/importer/jira_importer.py
-@@ -907,6 +907,8 @@ class JiraImporter:
+@@ -34,7 +34,11 @@ from database.models import (
+ from kanban.attachments.pdf import sanitize_and_validate_pdf
+ from kanban.attachments.raster import sanitize_and_reencode_raster
+ from kanban.attachments.sniff import sniff_media_type
+-from kanban.attachments.storage import LocalFilesystemBlobStore
++from kanban.attachments.storage import (
++    LocalFilesystemBlobStore,
++    acquire_cas_storage_key_lock,
++    compute_storage_key,
++)
+ from kanban.content.html_to_gfm import is_safe_url
+ from kanban.content.normalize import normalize_to_markdown
+ from kanban.content.svg_sanitizer import sanitize_svg
+@@ -901,12 +905,16 @@ class JiraImporter:
+                             None,
+                         )
+ 
++                    storage_key, _ = compute_storage_key(clean_bytes)
++                    await acquire_cas_storage_key_lock(self.session, storage_key)
+                     storage_key, raw_sha = blob_store.store(clean_bytes)
+                     att = Attachment(
+                         id=uuid.uuid4(),
                          workspace_id=workspace_id,
                          project_id=target_proj.id,
                          issue_id=issue_id,
@@ -2965,10 +3444,31 @@ index 946a78e7..54aeb454 100644
                          original_filename=att_filename,
                          content_type=detected_type,
 diff --git a/kanban/importer/linear_importer.py b/kanban/importer/linear_importer.py
-index 96ecb0c7..4a17289c 100644
+index 96ecb0c7..95a18118 100644
 --- a/kanban/importer/linear_importer.py
 +++ b/kanban/importer/linear_importer.py
-@@ -573,6 +573,8 @@ class LinearImporter:
+@@ -35,7 +35,11 @@ from database.models import (
+ from kanban.attachments.pdf import sanitize_and_validate_pdf
+ from kanban.attachments.raster import sanitize_and_reencode_raster
+ from kanban.attachments.sniff import sniff_media_type
+-from kanban.attachments.storage import LocalFilesystemBlobStore
++from kanban.attachments.storage import (
++    LocalFilesystemBlobStore,
++    acquire_cas_storage_key_lock,
++    compute_storage_key,
++)
+ from kanban.content.normalize import normalize_to_markdown
+ from kanban.content.svg_sanitizer import sanitize_svg
+ from kanban.importer.cutover_verifier import CheckResult, CutoverAuditReport
+@@ -567,12 +571,16 @@ class LinearImporter:
+                             None,
+                         )
+ 
++                    storage_key, _ = compute_storage_key(clean_bytes)
++                    await acquire_cas_storage_key_lock(self.session, storage_key)
+                     storage_key, raw_sha = blob_store.store(clean_bytes)
+                     att = Attachment(
+                         id=uuid.uuid4(),
                          workspace_id=workspace_id,
                          project_id=target_proj.id,
                          issue_id=issue_id,
@@ -2978,10 +3478,31 @@ index 96ecb0c7..4a17289c 100644
                          original_filename=att_filename,
                          content_type=detected_type,
 diff --git a/kanban/importer/plane_importer.py b/kanban/importer/plane_importer.py
-index 35a261c3..45cef08a 100644
+index 35a261c3..6c99bc7c 100644
 --- a/kanban/importer/plane_importer.py
 +++ b/kanban/importer/plane_importer.py
-@@ -820,6 +820,8 @@ class PlaneImporter:
+@@ -37,7 +37,11 @@ from database.models import (
+ from kanban.attachments.pdf import sanitize_and_validate_pdf
+ from kanban.attachments.raster import sanitize_and_reencode_raster
+ from kanban.attachments.sniff import sniff_media_type
+-from kanban.attachments.storage import LocalFilesystemBlobStore
++from kanban.attachments.storage import (
++    LocalFilesystemBlobStore,
++    acquire_cas_storage_key_lock,
++    compute_storage_key,
++)
+ from kanban.content.normalize import normalize_plain_text, normalize_to_markdown
+ from kanban.content.svg_sanitizer import sanitize_svg
+ from kanban.importer.plane_mapper import (
+@@ -814,12 +818,16 @@ class PlaneImporter:
+                     clean_bytes = processed.clean_bytes
+                     p_w, p_h, page_cnt = processed.pixel_width, processed.pixel_height, None
+ 
++                storage_key, _ = compute_storage_key(clean_bytes)
++                await acquire_cas_storage_key_lock(self.session, storage_key)
+                 storage_key, clean_sha = self.blob_store.store(clean_bytes)
+                 att_id = uuid.uuid4()
+                 att = Attachment(
                      id=att_id,
                      workspace_id=workspace_id,
                      project_id=target_project_id,
@@ -3039,7 +3560,7 @@ index d251cf1b..a84992b0 100644
      workpad = IssueWorkpad(
          id=new_id,
 diff --git a/kanban/security/access_manifest.py b/kanban/security/access_manifest.py
-index ffe39f62..b4aac390 100644
+index ffe39f62..bb3b3bcb 100644
 --- a/kanban/security/access_manifest.py
 +++ b/kanban/security/access_manifest.py
 @@ -4,26 +4,31 @@ from __future__ import annotations
@@ -3346,7 +3867,7 @@ index ffe39f62..b4aac390 100644
  def _create_manifest_agent(
      principal: Principal,
      eff_mask: int,
-@@ -293,291 +379,608 @@ def _create_manifest_agent(
+@@ -293,291 +379,610 @@ def _create_manifest_agent(
      )
  
  
@@ -3714,19 +4235,12 @@ index ffe39f62..b4aac390 100644
 +    direct_allow = {acl.principal_id for acl in direct_acls if acl.effect == "ALLOW"}
 +    proj_obj = batch.objects_by_id.get(project_rec.id) if project_rec is not None else None
 +    project_owner_id = proj_obj.created_by_id if proj_obj is not None else None
- 
--    # 2. Fetch object record
--    object_rec = await session.get(ObjectRecord, object_id)
--    if object_rec is None:
--        not_found()
++
 +    proj_roles = (
 +        batch.project_roles_by_project.get(project_rec.id, {}) if project_rec is not None else {}
 +    )
 +    ws_roles = batch.workspace_roles_by_ws.get(object_rec.workspace_id, {})
- 
--    # 3. Fetch workspace and project records
--    workspace_rec = await session.get(Workspace, object_rec.workspace_id)
--    workspace_name = workspace_rec.name if workspace_rec else "Workspace"
++
 +    prelim_ctx = _ManifestContext(
 +        caller_ws_id=batch.caller_ws_id,
 +        project_owner_id=project_owner_id,
@@ -3748,8 +4262,15 @@ index ffe39f62..b4aac390 100644
 +        caller_is_guest=caller_is_guest,
 +    )
 +    return m_ctx, direct_allow
-+
-+
+ 
+-    # 2. Fetch object record
+-    object_rec = await session.get(ObjectRecord, object_id)
+-    if object_rec is None:
+-        not_found()
+ 
+-    # 3. Fetch workspace and project records
+-    workspace_rec = await session.get(Workspace, object_rec.workspace_id)
+-    workspace_name = workspace_rec.name if workspace_rec else "Workspace"
 +def _apply_role_binding_tuples_to_batch(
 +    rb_entries: Sequence[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID, str, str]],
 +    batch: HydratedManifestBatch,
@@ -3770,8 +4291,16 @@ index ffe39f62..b4aac390 100644
 +                role_val,
 +                batch.members_by_ancestor,
 +            )
-+
-+
+ 
+-    project_rec: Project | None = None
+-    if object_rec.project_id is not None:
+-        project_rec = await session.get(Project, object_rec.project_id)
+-    elif object_rec.object_type == ObjectKind.PROJECT:
+-        project_rec = await session.get(Project, object_rec.id)
+ 
+-    # 4. Resolve inherited scope
+-    inherited_scope = await _resolve_inherited_scope(
+-        session, object_rec, project_rec, workspace_name
 +def _apply_role_label_tuples_to_batch(
 +    label_entries: Sequence[
 +        tuple[uuid.UUID, uuid.UUID | None, uuid.UUID, str | None, str | None, int]
@@ -3802,16 +4331,8 @@ index ffe39f62..b4aac390 100644
 +                    role_tok,
 +                    batch.members_by_ancestor,
 +                )
- 
--    project_rec: Project | None = None
--    if object_rec.project_id is not None:
--        project_rec = await session.get(Project, object_rec.project_id)
--    elif object_rec.object_type == ObjectKind.PROJECT:
--        project_rec = await session.get(Project, object_rec.id)
- 
--    # 4. Resolve inherited scope
--    inherited_scope = await _resolve_inherited_scope(
--        session, object_rec, project_rec, workspace_name
++
++
 +async def _hydrate_roles_and_labels(
 +    session: AsyncSession,
 +    *,
@@ -3827,7 +4348,7 @@ index ffe39f62..b4aac390 100644
 +    )
 +    rb_filter = (
 +        RoleBinding.project_id.in_(project_ids) | ws_role_filter if project_ids else ws_role_filter
-+    )
+     )
 +    label_proj_filter = (
 +        PrincipalRoleLabel.project_id.is_(None) | PrincipalRoleLabel.project_id.in_(project_ids)
 +        if project_ids
@@ -3872,23 +4393,6 @@ index ffe39f62..b4aac390 100644
 +            label_entries.append(
 +                (ws_id, proj_id, princ_id, role_or_slug, sys_role, int(base_mask or 0))
 +            )
-+
-+    closure_cond = (
-+        PrincipalGroupClosure.member_id.in_(caller_pids)
-+        | PrincipalGroupClosure.ancestor_group_id.in_(list(binding_pids))
-+        if binding_pids
-+        else PrincipalGroupClosure.member_id.in_(caller_pids)
-     )
-+    for member_id, anc_id in (
-+        await session.execute(
-+            select(
-+                PrincipalGroupClosure.member_id,
-+                PrincipalGroupClosure.ancestor_group_id,
-+            ).where(closure_cond)
-+        )
-+    ).all():
-+        batch.ancestors_by_member.setdefault(member_id, set()).add(anc_id)
-+        batch.members_by_ancestor.setdefault(anc_id, []).append(member_id)
  
 -    # 5. Project owner identification
 -    project_owner_id: uuid.UUID | None = None
@@ -3896,12 +4400,24 @@ index ffe39f62..b4aac390 100644
 -        proj_obj = await session.get(ObjectRecord, project_rec.id)
 -        if proj_obj:
 -            project_owner_id = proj_obj.created_by_id
-+    for wid in workspace_ids:
-+        batch.workspace_roles_by_ws.setdefault(wid, {})
-+        batch.workspace_label_masks_by_ws.setdefault(wid, {})
-+    for pid in project_ids:
-+        batch.project_roles_by_project.setdefault(pid, {})
-+        batch.project_label_masks_by_project.setdefault(pid, {})
++    closure_cond = (
++        PrincipalGroupClosure.member_id.in_(caller_pids)
++        | PrincipalGroupClosure.ancestor_group_id.in_(list(binding_pids))
++        if binding_pids
++        else PrincipalGroupClosure.member_id.in_(caller_pids)
++    )
++    for member_id, anc_id in (
++        await session.execute(
++            select(
++                PrincipalGroupClosure.member_id,
++                PrincipalGroupClosure.ancestor_group_id,
++            )
++            .join(Principal, Principal.id == PrincipalGroupClosure.ancestor_group_id)
++            .where(closure_cond, Principal.status == "ACTIVE")
++        )
++    ).all():
++        batch.ancestors_by_member.setdefault(member_id, set()).add(anc_id)
++        batch.members_by_ancestor.setdefault(anc_id, []).append(member_id)
  
 -    # 6. Query direct ACL entries and role bindings
 -    direct_acl_stmt = select(ResourceAclEntry).where(ResourceAclEntry.object_id == object_id)
@@ -3920,6 +4436,13 @@ index ffe39f62..b4aac390 100644
 -            project_roles[rb.principal_id] = r_val
 -            m_stmt = select(PrincipalGroupClosure.member_id).where(
 -                PrincipalGroupClosure.ancestor_group_id == rb.principal_id
++    for wid in workspace_ids:
++        batch.workspace_roles_by_ws.setdefault(wid, {})
++        batch.workspace_label_masks_by_ws.setdefault(wid, {})
++    for pid in project_ids:
++        batch.project_roles_by_project.setdefault(pid, {})
++        batch.project_label_masks_by_project.setdefault(pid, {})
++
 +    _apply_role_binding_tuples_to_batch(rb_entries, batch)
 +    _apply_role_label_tuples_to_batch(label_entries, batch)
 +    return binding_pids
@@ -4180,7 +4703,7 @@ index ffe39f62..b4aac390 100644
              EffectiveResourceAccess(
                  object_id=obj_id,
                  principal_id=pid,
-@@ -585,37 +988,165 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
+@@ -585,37 +990,165 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
                  allow_mask=allow_mask,
                  deny_mask=deny_mask,
                  effective_mask=effective_mask,
@@ -4368,7 +4891,7 @@ index ffe39f62..b4aac390 100644
      canonical_key = object_rec.canonical_key or (
          f"{inherited_scope.project_key}" if inherited_scope.project_key else str(object_rec.id)[:8]
      )
-@@ -624,7 +1155,6 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
+@@ -624,7 +1157,6 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
          if hasattr(object_rec.object_type, "value")
          else str(object_rec.object_type)
      )
@@ -4376,7 +4899,7 @@ index ffe39f62..b4aac390 100644
      return AccessManifest(
          pill_label=pill_label,
          explicit_grant_count=explicit_grant_count,
-@@ -634,8 +1164,289 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
+@@ -634,8 +1166,340 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
          agents=agents,
          deny_overrides=deny_overrides,
          redacted_entries=redacted_entries,
@@ -4399,6 +4922,30 @@ index ffe39f62..b4aac390 100644
 +    caller_caps = await evaluate_capabilities(session, caller, object_id)
 +    batch = await hydrate_access_manifest_batch(session, caller, [object_id])
 +    return assemble_access_manifest_for_object(object_id, caller, caller_caps, batch)
++
++
++def _classify_draft_admin_pids(
++    admin_pids: set[uuid.UUID],
++    principals_by_id: dict[uuid.UUID, Principal],
++    members_by_anc: dict[uuid.UUID, list[uuid.UUID]],
++) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
++    """Partition admin role targets into concrete principals and active group IDs."""
++    admin_concrete_pids: set[uuid.UUID] = set()
++    admin_group_pids: set[uuid.UUID] = set()
++    for pid in admin_pids:
++        p = principals_by_id.get(pid)
++        if p is not None and p.status != "ACTIVE":
++            continue
++        if p is not None and p.principal_type == "GROUP":
++            admin_group_pids.add(p.id)
++            admin_concrete_pids.update(members_by_anc.get(p.id, ()))
++        elif p is None:
++            if pid not in members_by_anc:
++                admin_concrete_pids.add(pid)
++        else:
++            admin_concrete_pids.add(p.id)
++            admin_concrete_pids.update(members_by_anc.get(p.id, ()))
++    return admin_concrete_pids, admin_group_pids
 +
 +
 +async def _load_draft_admin_principals(
@@ -4432,7 +4979,35 @@ index ffe39f62..b4aac390 100644
 +        .scalars()
 +        .all()
 +    )
-+    admin_pids = {rb.principal_id for rb in rb_rows}
++    admin_bit = int(Capability.ADMIN)
++    prl_pids = set(
++        (
++            await session.execute(
++                select(PrincipalRoleLabel.principal_id)
++                .join(RbacRoleModel, RbacRoleModel.id == PrincipalRoleLabel.role_id)
++                .where(
++                    (
++                        (PrincipalRoleLabel.project_id == attachment.project_id)
++                        & (
++                            (RbacRoleModel.system_role == "PROJECT_ADMIN")
++                            | (RbacRoleModel.base_capability_mask.op("&")(admin_bit) == admin_bit)
++                        )
++                    )
++                    | (
++                        (PrincipalRoleLabel.workspace_id == attachment.workspace_id)
++                        & PrincipalRoleLabel.project_id.is_(None)
++                        & (
++                            RbacRoleModel.system_role.in_(("WORKSPACE_ADMIN", "SERVER_ADMIN"))
++                            | (RbacRoleModel.base_capability_mask.op("&")(admin_bit) == admin_bit)
++                        )
++                    )
++                )
++            )
++        )
++        .scalars()
++        .all()
++    )
++    admin_pids = {rb.principal_id for rb in rb_rows} | prl_pids
 +    all_target_pids = admin_pids | {attachment.uploaded_by_id, caller_id}
 +    members_by_anc: dict[uuid.UUID, list[uuid.UUID]] = {}
 +    if admin_pids:
@@ -4441,7 +5016,12 @@ index ffe39f62..b4aac390 100644
 +                select(
 +                    PrincipalGroupClosure.member_id,
 +                    PrincipalGroupClosure.ancestor_group_id,
-+                ).where(PrincipalGroupClosure.ancestor_group_id.in_(list(admin_pids)))
++                )
++                .join(Principal, Principal.id == PrincipalGroupClosure.ancestor_group_id)
++                .where(
++                    PrincipalGroupClosure.ancestor_group_id.in_(list(admin_pids)),
++                    Principal.status == "ACTIVE",
++                )
 +            )
 +        ).all():
 +            members_by_anc.setdefault(anc_id, []).append(m_id)
@@ -4468,15 +5048,9 @@ index ffe39f62..b4aac390 100644
 +            if ckey:
 +                user_handles[oid] = f"@{ckey.lstrip('@')}"
 +
-+    admin_concrete_pids: set[uuid.UUID] = set()
-+    admin_group_pids: set[uuid.UUID] = set()
-+    for rb in rb_rows:
-+        p = principals_by_id.get(rb.principal_id)
-+        if p is not None and p.principal_type == "GROUP" and p.status == "ACTIVE":
-+            admin_group_pids.add(p.id)
-+        else:
-+            admin_concrete_pids.add(rb.principal_id)
-+        admin_concrete_pids.update(members_by_anc.get(rb.principal_id, ()))
++    admin_concrete_pids, admin_group_pids = _classify_draft_admin_pids(
++        admin_pids, principals_by_id, members_by_anc
++    )
 +    return principals_by_id, user_handles, admin_concrete_pids, admin_group_pids, members_by_anc
 +
 +
@@ -4689,7 +5263,7 @@ index b40b0ebb..a1aab3f9 100644
          ActivityEventType.MODULE_UPDATED: ActivityCategory.HISTORY,
          ActivityEventType.MODULE_DELETED: ActivityCategory.HISTORY,
 diff --git a/kanban/services/comments.py b/kanban/services/comments.py
-index 39c41a8c..69121ac4 100644
+index 39c41a8c..7b278e9e 100644
 --- a/kanban/services/comments.py
 +++ b/kanban/services/comments.py
 @@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Final
@@ -4708,23 +5282,44 @@ index 39c41a8c..69121ac4 100644
  from kanban.content import ContentNormalizeError, is_hostile_paste, normalize_inspect
  from kanban.security.granular_permissions import GranularPermission, require_permissions
  from kanban.security.permissions import Capability, evaluate_capabilities, require_capability
-@@ -310,6 +312,15 @@ async def create_comment(
-         )
-         or ""
+@@ -320,16 +322,26 @@ async def create_comment(
+         acknowledge_mentions=body.acknowledge_mentions,
      )
-+    await guard_and_bind_attachment_references(
-+        session,
-+        caller,
-+        workspace_id=caller.workspace_id,
-+        project_id=issue.project_id,
-+        target_owner_id=issue.id,
-+        target_owner_type=ObjectKind.ISSUE,
-+        new_payload=normalized_body,
-+    )
-     extracted_handles = extract_mentions(normalized_body)
  
-     authorized_mentions, unnotified_mentions, newly_acked_pids = await resolve_mentions(
-@@ -623,6 +634,16 @@ async def update_comment(
+-    comment = IssueComment(
+-        workspace_id=caller.workspace_id,
+-        issue_id=issue.id,
+-        parent_comment_id=body.parent_comment_id,
+-        author_id=caller.principal_id,
+-        body_markdown=normalized_body,
+-    )
+-    session.add(comment)
+-    await session.flush()
+-    await session.refresh(comment)
++    async with session.begin_nested():
++        await guard_and_bind_attachment_references(
++            session,
++            caller,
++            workspace_id=caller.workspace_id,
++            project_id=issue.project_id,
++            target_owner_id=issue.id,
++            target_owner_type=ObjectKind.ISSUE,
++            new_payload=normalized_body,
++        )
++        comment = IssueComment(
++            workspace_id=caller.workspace_id,
++            issue_id=issue.id,
++            parent_comment_id=body.parent_comment_id,
++            author_id=caller.principal_id,
++            body_markdown=normalized_body,
++        )
++        session.add(comment)
++        await session.flush()
++        await session.refresh(comment)
+ 
+     body_sha256_hex = (
+         comment.body_sha256.hex()
+@@ -623,6 +635,16 @@ async def update_comment(
      )
  
      new_sha256 = hashlib.sha256(normalized_body.encode("utf-8")).hexdigest()
@@ -4742,10 +5337,17 @@ index 39c41a8c..69121ac4 100644
      comment.edited_at = datetime.now(UTC)
      await session.flush()
 diff --git a/kanban/services/destructive_lifecycle.py b/kanban/services/destructive_lifecycle.py
-index 30d0df97..617ad9f9 100644
+index 30d0df97..c2729c7b 100644
 --- a/kanban/services/destructive_lifecycle.py
 +++ b/kanban/services/destructive_lifecycle.py
-@@ -12,8 +12,9 @@ from dataclasses import dataclass
+@@ -6,14 +6,16 @@ from __future__ import annotations
+ 
+ import hashlib
+ import json
++import logging
+ import secrets
+ import uuid
+ from dataclasses import dataclass
  from datetime import UTC, datetime, timedelta
  from typing import TYPE_CHECKING, Any, Final, Literal
  
@@ -4756,7 +5358,7 @@ index 30d0df97..617ad9f9 100644
  from database.models.base import ObjectKind
  from database.models.destructive_token import DestructiveConfirmationToken
  from database.models.issues import (
-@@ -25,6 +26,7 @@ from database.models.issues import (
+@@ -25,6 +27,7 @@ from database.models.issues import (
      IssueSubscription,
  )
  from database.models.knowledge import Doc, Page, PageVersion, Sticky
@@ -4764,14 +5366,16 @@ index 30d0df97..617ad9f9 100644
  from database.models.projects import (
      Cycle,
      Module,
-@@ -37,10 +39,14 @@ from database.models.projects import (
+@@ -37,10 +40,16 @@ from database.models.projects import (
  )
  from database.models.spine import ObjectLink, ObjectRecord, Workspace
  from kanban.api.problems import ProblemException, not_found
-+from kanban.attachments.storage import LocalFilesystemBlobStore
++from kanban.attachments.storage import BlobStorageError, LocalFilesystemBlobStore
  from kanban.security.permissions import Capability, require_capability
  from kanban.services.activity import ActivityEventType, record_activity
 +from kanban.storage_contracts import resolve_attachments_dir
++
++logger = logging.getLogger(__name__)
  
  if TYPE_CHECKING:
 +    from collections.abc import Sequence
@@ -4779,7 +5383,7 @@ index 30d0df97..617ad9f9 100644
      from sqlalchemy.ext.asyncio import AsyncSession
  
      from kanban.api.deps import PrincipalContext
-@@ -52,11 +58,205 @@ __all__ = [
+@@ -52,11 +61,236 @@ __all__ = [
      "DestructiveRestoreResult",
      "ObjectBlastRadius",
      "compute_object_blast_radius",
@@ -4814,7 +5418,14 @@ index 30d0df97..617ad9f9 100644
 +        _CAS_QUEUE_INFO_KEY, []
 +    )
 +    for _txn, store, storage_key in pending:
-+        store.delete(storage_key)
++        try:
++            store.delete(storage_key)
++        except (OSError, BlobStorageError):
++            logger.warning(
++                "cas_blob_unlink_failed",
++                extra={"storage_key": storage_key},
++                exc_info=True,
++            )
 +
 +
 +def _on_cas_after_soft_rollback(
@@ -4875,7 +5486,15 @@ index 30d0df97..617ad9f9 100644
 +    )
 +    removed: list[str] = []
 +    for _txn, store, storage_key in pending:
-+        store.delete(storage_key)
++        try:
++            store.delete(storage_key)
++        except (OSError, BlobStorageError):
++            logger.warning(
++                "cas_blob_unlink_failed",
++                extra={"storage_key": storage_key},
++                exc_info=True,
++            )
++            continue
 +        removed.append(storage_key)
 +    return removed
 +
@@ -4907,6 +5526,32 @@ index 30d0df97..617ad9f9 100644
 +    return ref_conditions
 +
 +
++async def _filter_and_queue_unreferenced_cas_keys(
++    session: AsyncSession,
++    candidate_keys: Sequence[str],
++    *,
++    blob_store: LocalFilesystemBlobStore | None = None,
++) -> list[str]:
++    """Filter candidate CAS storage keys against all live references and queue unlinks."""
++    unique_keys = sorted({k for k in candidate_keys if k})
++    if not unique_keys:
++        return []
++    unreferenced = list(
++        (
++            await session.execute(
++                text(
++                    "SELECT unnest(public.app_filter_unreferenced_storage_keys("
++                    "CAST(:keys AS text[])))"
++                ),
++                {"keys": unique_keys},
++            )
++        )
++        .scalars()
++        .all()
++    )
++    return queue_cas_blob_unlinks(session, unreferenced, blob_store=blob_store)
++
++
 +async def _purge_owned_attachments_and_queue_unlinks(  # noqa: PLR0913
 +    session: AsyncSession,
 +    *,
@@ -4917,6 +5562,7 @@ index 30d0df97..617ad9f9 100644
 +    purged_comment_ids: Sequence[uuid.UUID],
 +    extra_storage_keys: Sequence[str] = (),
 +    blob_store: LocalFilesystemBlobStore | None = None,
++    defer_filter: bool = False,
 +) -> list[str]:
 +    """Delete owned AttachmentReference and Attachment rows and queue unreferenced CAS blobs."""
 +    att_conditions: list[Any] = []
@@ -4963,29 +5609,18 @@ index 30d0df97..617ad9f9 100644
 +            )
 +        )
 +
-+    if not candidate_keys:
-+        return []
++    if defer_filter:
++        return candidate_keys
 +
-+    unreferenced = list(
-+        (
-+            await session.execute(
-+                text(
-+                    "SELECT unnest(public.app_filter_unreferenced_storage_keys("
-+                    "CAST(:keys AS text[])))"
-+                ),
-+                {"keys": candidate_keys},
-+            )
-+        )
-+        .scalars()
-+        .all()
++    return await _filter_and_queue_unreferenced_cas_keys(
++        session, candidate_keys, blob_store=blob_store
 +    )
-+    return queue_cas_blob_unlinks(session, unreferenced, blob_store=blob_store)
 +
 +
  ALLOWED_TARGET_KINDS: Final[frozenset[str]] = frozenset(
      {"issue", "project", "doc", "page", "sticky", "cycle", "module", "view"}
  )
-@@ -505,7 +705,10 @@ async def compute_object_blast_radius(  # noqa: PLR0913, PLR0915
+@@ -505,7 +739,10 @@ async def compute_object_blast_radius(  # noqa: PLR0913, PLR0915
          ).scalar_one() or 0
          attachment_count = (
              await session.execute(
@@ -4997,7 +5632,7 @@ index 30d0df97..617ad9f9 100644
                  {"issue_id": obj.id},
              )
          ).scalar_one() or 0
-@@ -764,6 +967,8 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+@@ -764,6 +1001,8 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
      confirmation_token: str,
      confirm_phrase: str,
      reason: str,
@@ -5006,7 +5641,7 @@ index 30d0df97..617ad9f9 100644
  ) -> DestructiveExecuteResult:
      """Stage 2: Atomic single-use claim, fail-closed verification, and destructive execution."""
      if caller.aal_level < _REQUIRED_AAL:
-@@ -998,9 +1203,27 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+@@ -998,9 +1237,27 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                  },
              )
  
@@ -5035,7 +5670,7 @@ index 30d0df97..617ad9f9 100644
              await session.execute(
                  delete(IssueComment).where(IssueComment.issue_id == target_obj.id)
              )
-@@ -1016,6 +1239,15 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+@@ -1016,6 +1273,15 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
  
          elif target_kind == "page":
              affected_page_ids = [target_obj.id, *live_blast.descendant_ids]
@@ -5051,7 +5686,7 @@ index 30d0df97..617ad9f9 100644
              await session.execute(
                  delete(PageVersion).where(PageVersion.page_id.in_(affected_page_ids))
              )
-@@ -1028,6 +1260,15 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+@@ -1028,6 +1294,15 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
          elif target_kind == "doc":
              pages_res = await session.execute(select(Page.id).where(Page.doc_id == target_obj.id))
              doc_page_ids = list(pages_res.scalars().all())
@@ -5067,7 +5702,7 @@ index 30d0df97..617ad9f9 100644
              if doc_page_ids:
                  await session.execute(
                      delete(PageVersion).where(PageVersion.page_id.in_(doc_page_ids))
-@@ -1055,14 +1296,91 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+@@ -1055,14 +1330,92 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
              await session.execute(delete(View).where(View.id == target_obj.id))
  
          elif target_kind == "sticky":
@@ -5139,7 +5774,7 @@ index 30d0df97..617ad9f9 100644
 +            if sp_rows:
 +                await session.flush()
 +
-+            await _purge_owned_attachments_and_queue_unlinks(
++            proj_candidate_keys = await _purge_owned_attachments_and_queue_unlinks(
 +                session,
 +                workspace_id=caller.workspace_id,
 +                target_kind=target_kind,
@@ -5154,13 +5789,14 @@ index 30d0df97..617ad9f9 100644
 +                purged_comment_ids=proj_comment_ids,
 +                extra_storage_keys=extra_keys,
 +                blob_store=blob_store,
++                defer_filter=True,
 +            )
 +
 +            # 1. Project contained issues
              if proj_issue_ids:
                  await session.execute(
                      delete(IssueComment).where(IssueComment.issue_id.in_(proj_issue_ids))
-@@ -1085,14 +1403,6 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+@@ -1085,14 +1438,6 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                  )
  
              # 2. Project contained pages and docs
@@ -5175,7 +5811,7 @@ index 30d0df97..617ad9f9 100644
              if proj_page_ids:
                  await session.execute(
                      delete(PageVersion).where(PageVersion.page_id.in_(proj_page_ids))
-@@ -1106,10 +1416,6 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+@@ -1106,10 +1451,6 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                  await session.execute(delete(ObjectRecord).where(ObjectRecord.id.in_(proj_doc_ids)))
  
              # 3. Project contained stickies
@@ -5186,6 +5822,17 @@ index 30d0df97..617ad9f9 100644
              if proj_sticky_ids:
                  await session.execute(delete(Sticky).where(Sticky.id.in_(proj_sticky_ids)))
                  await session.execute(
+@@ -1170,6 +1511,10 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+                 delete(WorkflowState).where(WorkflowState.project_id == target_obj.id)
+             )
+             await session.execute(delete(Project).where(Project.id == target_obj.id))
++            await session.flush()
++            await _filter_and_queue_unreferenced_cas_keys(
++                session, proj_candidate_keys, blob_store=blob_store
++            )
+ 
+         # Automatically crypto-shred activity_record_keys for purged object_ids (KB-SEC-SHRED-01)
+         if mode == "permanent_purge":
 diff --git a/kanban/services/docs.py b/kanban/services/docs.py
 index f44e682f..13d36704 100644
 --- a/kanban/services/docs.py
@@ -5304,11 +5951,61 @@ index f44e682f..13d36704 100644
      page_row.title = historical.title
      page_row.body_markdown = historical.body_markdown
  
+diff --git a/kanban/services/entity_icons.py b/kanban/services/entity_icons.py
+index 57a0b936..a0e95ba9 100644
+--- a/kanban/services/entity_icons.py
++++ b/kanban/services/entity_icons.py
+@@ -17,13 +17,18 @@ from kanban.attachments.raster import (
+     sanitize_and_reencode_entity_icon,
+ )
+ from kanban.attachments.sniff import MEDIA_TYPE_TO_DEFAULT_EXT, sniff_media_type
+-from kanban.attachments.storage import LocalFilesystemBlobStore
++from kanban.attachments.storage import (
++    LocalFilesystemBlobStore,
++    acquire_cas_storage_key_lock,
++    compute_storage_key,
++)
+ from kanban.content.icon_validator import validate_icon_emoji
+ from kanban.storage_contracts import resolve_attachments_dir
+ 
+ if TYPE_CHECKING:
+     import uuid
+ 
++    from sqlalchemy.ext.asyncio import AsyncSession
+     from starlette.requests import Request
+ 
+ ICON_MAX_BYTES: Final[int] = MAX_ENTITY_ICON_BYTES  # 2 MiB exact
+@@ -219,6 +224,7 @@ async def process_and_store_icon(
+     filename: str,
+     declared_ct: str | None,
+     raw_bytes: bytes,
++    session: AsyncSession | None = None,
+ ) -> tuple[str, str, bytes]:
+     """Sniff, sanitize/re-encode, and store an entity icon returning ``(key, ct, sha256)``."""
+     if len(raw_bytes) > ICON_MAX_BYTES:
+@@ -247,6 +253,9 @@ async def process_and_store_icon(
+ 
+     processed = await sanitize_and_reencode_entity_icon(raw_bytes, detected)
+     blob_store = get_blob_store(request)
++    if session is not None:
++        storage_key, _ = compute_storage_key(processed.clean_bytes)
++        await acquire_cas_storage_key_lock(session, storage_key)
+     storage_key, raw_sha = blob_store.store(processed.clean_bytes)
+     return storage_key, processed.content_type, raw_sha
+ 
 diff --git a/kanban/services/issue_copy.py b/kanban/services/issue_copy.py
-index 2bede5aa..7df94093 100644
+index 2bede5aa..cea018bb 100644
 --- a/kanban/services/issue_copy.py
 +++ b/kanban/services/issue_copy.py
-@@ -11,6 +11,7 @@ from database.models import (
+@@ -2,6 +2,7 @@
+ 
+ from __future__ import annotations
+ 
++import re
+ from typing import TYPE_CHECKING, Any, Final
+ 
+ from sqlalchemy import select, text
+@@ -11,6 +12,7 @@ from database.models import (
      Issue,
      IssueLabel,
      IssueModule,
@@ -5316,15 +6013,16 @@ index 2bede5aa..7df94093 100644
      ObjectRecord,
      Project,
      WorkflowState,
-@@ -23,6 +24,7 @@ from kanban.api.v1.schemas.issue_copy import (
+@@ -23,6 +25,8 @@ from kanban.api.v1.schemas.issue_copy import (
      IssueCopySkipped,
  )
  from kanban.api.v1.schemas.links import LinkCreateRequest
 +from kanban.attachments.reference_guard import extract_attachment_ids
++from kanban.attachments.storage import acquire_cas_storage_key_locks
  from kanban.content import ContentNormalizeError, normalize_to_markdown
  from kanban.security.granular_permissions import GranularPermission, require_permissions
  from kanban.security.permissions import Capability, evaluate_capabilities
-@@ -394,19 +396,34 @@ async def copy_issue(  # noqa: C901, PLR0912, PLR0915
+@@ -394,19 +398,34 @@ async def copy_issue(  # noqa: C901, PLR0912, PLR0915
                  CopiedSubIssueSummary(source_key=r.canonical_key, copy_key=sub_canonical_key)
              )
  
@@ -5362,11 +6060,16 @@ index 2bede5aa..7df94093 100644
                                  Attachment.workspace_id == caller.workspace_id,
                              )
                          )
-@@ -415,24 +432,42 @@ async def copy_issue(  # noqa: C901, PLR0912, PLR0915
+@@ -415,24 +434,51 @@ async def copy_issue(  # noqa: C901, PLR0912, PLR0915
                      .all()
                  )
  
 +                att_id_map: dict[str, str] = {}
++                if att_rows:
++                    await acquire_cas_storage_key_locks(
++                        session,
++                        [att.storage_key for att in att_rows],
++                    )
                  for att in att_rows:
                      new_att = Attachment(
                          workspace_id=caller.workspace_id,
@@ -5396,8 +6099,12 @@ index 2bede5aa..7df94093 100644
 +                        referenced_ids = extract_attachment_ids(updated_desc)
 +                        for old_id_str, new_id_str in att_id_map.items():
 +                            if any(str(rid) == old_id_str for rid in referenced_ids):
-+                                updated_desc = updated_desc.replace(old_id_str, new_id_str)
-+                                updated_desc = updated_desc.replace(old_id_str.upper(), new_id_str)
++                                updated_desc = re.sub(
++                                    re.escape(old_id_str),
++                                    new_id_str,
++                                    updated_desc,
++                                    flags=re.IGNORECASE,
++                                )
 +                        target_issue_obj.description_markdown = updated_desc
 +
              await session.flush()
@@ -5406,7 +6113,7 @@ index 2bede5aa..7df94093 100644
          # 7. Optional RELATES_TO link from top copy to original issue
          link_id: uuid.UUID | None = None
 diff --git a/kanban/services/issues.py b/kanban/services/issues.py
-index 96bcdae4..9f77be1d 100644
+index 96bcdae4..d4a00f5e 100644
 --- a/kanban/services/issues.py
 +++ b/kanban/services/issues.py
 @@ -32,7 +32,7 @@ from dataclasses import dataclass
@@ -5426,7 +6133,7 @@ index 96bcdae4..9f77be1d 100644
      Issue,
      IssueAssignee,
      IssueLabel,
-@@ -50,19 +49,14 @@ from database.models import (
+@@ -50,21 +49,17 @@ from database.models import (
      ObjectKind,
      ObjectRecord,
      Principal,
@@ -5445,8 +6152,11 @@ index 96bcdae4..9f77be1d 100644
 -    Workspace,
  )
  from kanban.achievements.evaluator import record_hostile_paste_metric
++from kanban.api.deps import resolve_active_workspace_id
  from kanban.api.problems import ProblemException, not_found
-@@ -93,6 +87,7 @@ from kanban.api.v1.schemas.issues import (
+ from kanban.api.v1.schemas.assignees import (
+     FREE_TEXT_HINT,
+@@ -93,6 +88,7 @@ from kanban.api.v1.schemas.issues import (
      RestrictedParentSummary,
      StateSummary,
  )
@@ -5454,7 +6164,7 @@ index 96bcdae4..9f77be1d 100644
  from kanban.content import (
      ContentNormalizeError,
      is_hostile_paste,
-@@ -108,16 +103,11 @@ from kanban.issues.serializers import (
+@@ -108,16 +104,11 @@ from kanban.issues.serializers import (
      resolve_pending_gate,
  )
  from kanban.security.access_manifest import (
@@ -5474,9 +6184,12 @@ index 96bcdae4..9f77be1d 100644
  )
  from kanban.security.granular_permissions import (
      FIELD_PERMISSION_PROPERTY_MAP,
-@@ -857,22 +847,16 @@ class _BatchIssueHydrationContext:
+@@ -855,24 +846,18 @@ class _BatchIssueHydrationContext:
+     labels_by_issue: dict[uuid.UUID, list[LabelSummary]]
+     modules_by_issue: dict[uuid.UUID, list[Module]]
      assignees_by_issue: dict[uuid.UUID, list[AssigneeResponse]]
-     era_by_issue: dict[uuid.UUID, list[tuple[EffectiveResourceAccess, Principal]]]
+-    era_by_issue: dict[uuid.UUID, list[tuple[EffectiveResourceAccess, Principal]]]
++    era_by_issue: dict[uuid.UUID, list[EffectiveResourceAccess]]
      principals_by_id: dict[uuid.UUID, Principal]
 -    direct_acls_by_issue: dict[uuid.UUID, list[ResourceAclEntry]]
 -    project_roles_by_project: dict[uuid.UUID, dict[uuid.UUID, str]]
@@ -5498,9 +6211,27 @@ index 96bcdae4..9f77be1d 100644
  
  
  def _batch_creator_summary(
-@@ -952,51 +936,6 @@ def _batch_evaluate_capabilities(
-     return Capability(human_mask & agent_mask & ctx.effective_token_mask)
+@@ -937,7 +922,7 @@ def _batch_evaluate_capabilities(
+     human_deny = 0
+     agent_allow = 0
+     agent_deny = 0
+-    for era_row, _ in ctx.era_by_issue.get(issue.id, []):
++    for era_row in ctx.era_by_issue.get(issue.id, []):
+         if era_row.principal_id in ctx.human_all_pids:
+             human_allow |= era_row.allow_mask
+             human_deny |= era_row.deny_mask
+@@ -947,54 +932,14 @@ def _batch_evaluate_capabilities(
  
+     human_mask = Capability(human_allow & (~human_deny))
+     if caller.agent_principal_id is None:
+-        return Capability(human_mask & ctx.effective_token_mask)
+-    agent_mask = Capability(agent_allow & (~agent_deny))
+-    return Capability(human_mask & agent_mask & ctx.effective_token_mask)
+-
++        base_caps = Capability(human_mask & ctx.effective_token_mask)
++    else:
++        agent_mask = Capability(agent_allow & (~agent_deny))
++        base_caps = Capability(human_mask & agent_mask & ctx.effective_token_mask)
  
 -def _batch_collect_groups(
 -    direct_acls: list[ResourceAclEntry],
@@ -5545,12 +6276,13 @@ index 96bcdae4..9f77be1d 100644
 -            )
 -        )
 -    return groups, redacted_count
--
--
++    if caller.credential_boundary is not None:
++        return Capability(base_caps & caller.credential_boundary.capability_mask)
++    return base_caps
+ 
+ 
  async def _batch_build_access_manifest(
-     session: AsyncSession,
-     caller: PrincipalContext,
-@@ -1004,127 +943,12 @@ async def _batch_build_access_manifest(
+@@ -1004,127 +949,12 @@ async def _batch_build_access_manifest(
      caller_caps: Capability,
      ctx: _BatchIssueHydrationContext,
  ) -> AccessManifest:
@@ -5682,9 +6414,14 @@ index 96bcdae4..9f77be1d 100644
  
  
  async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
-@@ -1272,143 +1096,41 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
-         iid: [] for iid in issue_ids
-     }
+@@ -1268,220 +1098,89 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
+                 )
+             )
+ 
+-    era_by_issue: dict[uuid.UUID, list[tuple[EffectiveResourceAccess, Principal]]] = {
+-        iid: [] for iid in issue_ids
+-    }
++    era_by_issue: dict[uuid.UUID, list[EffectiveResourceAccess]] = {iid: [] for iid in issue_ids}
      principals_by_id: dict[uuid.UUID, Principal] = {}
 -    direct_acls_by_issue: dict[uuid.UUID, list[ResourceAclEntry]] = {iid: [] for iid in issue_ids}
 -    project_roles_by_project: dict[uuid.UUID, dict[uuid.UUID, str]] = {
@@ -5834,8 +6571,6 @@ index 96bcdae4..9f77be1d 100644
 -                        effective_mask=effective_mask,
 -                    ),
 -                    princ_row,
--                )
--            )
 +    manifest_batch: HydratedManifestBatch | None = None
 +    if lod != "summary":
 +        manifest_batch = await hydrate_access_manifest_batch(
@@ -5847,16 +6582,41 @@ index 96bcdae4..9f77be1d 100644
 +        )
 +        objects_by_id = manifest_batch.objects_by_id
 +        principals_by_id = manifest_batch.principals_by_id
++        # list_objects_effective_access (p6_60) already filters to ACTIVE principals
++        # under SECURITY DEFINER; preserve cross-workspace SERVER_ADMIN rows even when
++        # principals_restrictive_ws_rls hides their home-workspace Principal row.
 +        for obj_id, era_rows in manifest_batch.raw_era_by_object.items():
-+            target_list = era_by_issue.setdefault(obj_id, [])
-+            for era_row in era_rows:
-+                princ_row = principals_by_id.get(era_row.principal_id)
-+                if princ_row is not None:
-+                    target_list.append((era_row, princ_row))
- 
-         human_p = principals_by_id.get(caller.principal_id)
-         human_active = human_p is not None and human_p.status == "ACTIVE"
-@@ -1421,67 +1143,24 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
++            era_by_issue[obj_id] = list(era_rows)
++
++        active_ws_id = resolve_active_workspace_id(session, caller)
++        human_p = principals_by_id.get(caller.principal_id)
++        if human_p is not None:
++            human_active = human_p.status == "ACTIVE"
++        else:
++            human_active = bool(
++                await session.scalar(
++                    text("SELECT public.app_is_active_principal_in_workspace(:pid, :ws_id)"),
++                    {"pid": caller.principal_id, "ws_id": active_ws_id},
+                 )
+             )
+-
+-        human_p = principals_by_id.get(caller.principal_id)
+-        human_active = human_p is not None and human_p.status == "ACTIVE"
+         agent_active = True
+         if caller.agent_principal_id is not None:
+             agent_p = principals_by_id.get(caller.agent_principal_id)
+-            agent_active = agent_p is not None and agent_p.status == "ACTIVE"
++            if agent_p is not None:
++                agent_active = agent_p.status == "ACTIVE"
++            else:
++                agent_active = bool(
++                    await session.scalar(
++                        text("SELECT public.app_is_active_principal_in_workspace(:pid, :ws_id)"),
++                        {"pid": caller.agent_principal_id, "ws_id": active_ws_id},
++                    )
++                )
+         effective_token_mask = (
+             parse_token_scope_mask(caller.token_scopes)
              if (human_active and agent_active)
              else Capability.NONE
          )
@@ -5938,7 +6698,7 @@ index 96bcdae4..9f77be1d 100644
  
      candidate_archive_ids = [
          i.id
-@@ -1616,22 +1295,16 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
+@@ -1616,22 +1315,16 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
          assignees_by_issue=assignees_by_issue,
          era_by_issue=era_by_issue,
          principals_by_id=principals_by_id,
@@ -5962,7 +6722,7 @@ index 96bcdae4..9f77be1d 100644
      )
  
  
-@@ -1670,9 +1343,9 @@ async def _batch_resolve_scope_granular_permissions(  # noqa: PLR0913, PLR0917
+@@ -1670,9 +1363,9 @@ async def _batch_resolve_scope_granular_permissions(  # noqa: PLR0913, PLR0917
  ) -> tuple[list[str], list[str]]:
      """Resolve (editable_fields, issue_permissions) for a project scope using pre-fetched roles."""
      g_perms: set[str] | None = None
@@ -5975,7 +6735,7 @@ index 96bcdae4..9f77be1d 100644
          has_full_issue_admin = any(
              ws_roles.get(pid) in ("SERVER_ADMIN", "WORKSPACE_ADMIN")
              or proj_roles.get(pid) == "PROJECT_ADMIN"
-@@ -1706,8 +1379,13 @@ async def _batch_resolve_issue_granular_permissions(  # noqa: PLR0913, PLR0917
+@@ -1706,8 +1399,13 @@ async def _batch_resolve_issue_granular_permissions(  # noqa: PLR0913, PLR0917
      caller_acl_pids: set[uuid.UUID],
  ) -> tuple[list[str], list[str]]:
      """Resolve (editable_fields, issue_permissions) respecting per-issue ACL overrides."""
@@ -5991,7 +6751,7 @@ index 96bcdae4..9f77be1d 100644
      )
      if has_caller_issue_acl:
          g_perms = await evaluate_granular_permissions(
-@@ -1997,6 +1675,15 @@ async def create_issue(  # noqa: PLR0915
+@@ -1997,6 +1695,15 @@ async def create_issue(  # noqa: PLR0915
              )
              session.add(issue)
              await session.flush()
@@ -6007,7 +6767,7 @@ index 96bcdae4..9f77be1d 100644
  
              if body.module_ids is not None:
                  await session.execute(delete(IssueModule).where(IssueModule.issue_id == issue_id))
-@@ -2331,6 +2018,17 @@ async def update_issue(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+@@ -2331,6 +2038,17 @@ async def update_issue(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
  
      try:
          async with session.begin_nested():
@@ -6367,7 +7127,7 @@ index d6c5e9ea..8530625a 100644
      if allowed_sources:
          ref_rows = (
 diff --git a/kanban/services/stickies.py b/kanban/services/stickies.py
-index 02bc7e57..f404f411 100644
+index 02bc7e57..ad026f67 100644
 --- a/kanban/services/stickies.py
 +++ b/kanban/services/stickies.py
 @@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Final
@@ -6466,6 +7226,35 @@ index 02bc7e57..f404f411 100644
          link = ObjectLink(
              workspace_id=caller.workspace_id,
              source_id=sticky.id,
+@@ -1219,6 +1280,16 @@ async def unarchive_sticky_copy(
+         )
+         session.add(new_sticky)
+         await session.flush()
++        await guard_and_bind_attachment_references(
++            session,
++            caller,
++            workspace_id=caller.workspace_id,
++            project_id=sticky.project_id,
++            target_owner_id=new_sticky.id,
++            target_owner_type=ObjectKind.STICKY,
++            new_payload=sticky.body_markdown,
++        )
++        await session.refresh(new_sticky)
+ 
+         direct_acls = (
+             (
+diff --git a/kanban/storage_contracts.py b/kanban/storage_contracts.py
+index 9f660358..bcfd6bba 100644
+--- a/kanban/storage_contracts.py
++++ b/kanban/storage_contracts.py
+@@ -281,6 +281,7 @@ PERSISTED_URI_CONTRACTS: Final[dict[str, PersistedUriContract]] = {
+             "attachments.storage_key",
+             "workspaces.icon_storage_key",
+             "projects.icon_storage_key",
++            "user_preferences.avatar_storage_key",
+             "portable_bundle.tar.gz:attachments/sha256/<64hex>",
+         ),
+         cascade_impact=(
 diff --git a/kanban/tests/api/test_public_shares_api.py b/kanban/tests/api/test_public_shares_api.py
 index 5aee2184..6a1f36ed 100644
 --- a/kanban/tests/api/test_public_shares_api.py
@@ -6667,10 +7456,10 @@ index 7bdc66b7..68ec2dee 100644
      # Direct DENY on issue KAN-142:
 diff --git a/kanban/tests/security/test_attachment_owner_reparent_and_manifest.py b/kanban/tests/security/test_attachment_owner_reparent_and_manifest.py
 new file mode 100644
-index 00000000..c10b7c1d
+index 00000000..0f38bcf6
 --- /dev/null
 +++ b/kanban/tests/security/test_attachment_owner_reparent_and_manifest.py
-@@ -0,0 +1,1412 @@
+@@ -0,0 +1,2825 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +# ruff: noqa: PLR0913, PLR0915, SLF001
@@ -6680,7 +7469,9 @@ index 00000000..c10b7c1d
 +
 +import hashlib
 +import io
++import logging
 +import uuid
++from datetime import UTC, datetime
 +from typing import TYPE_CHECKING
 +
 +import pytest
@@ -6692,12 +7483,17 @@ index 00000000..c10b7c1d
 +from database.models import (
 +    Attachment,
 +    AttachmentReference,
++    CustomFieldDefinition,
 +    Doc,
++    Issue,
++    IssueCustomFieldValue,
 +    ObjectKind,
 +    Page,
 +    Principal,
 +    PrincipalRoleLabel,
++    Project,
 +    RbacRoleModel,
++    Sticky,
 +)
 +from kanban.api.deps import PrincipalContext
 +from kanban.api.problems import ProblemException
@@ -6705,12 +7501,22 @@ index 00000000..c10b7c1d
 +from kanban.api.v1.schemas.docs import DocCreate, DocUpdate, PageCreate
 +from kanban.api.v1.schemas.issue_copy import IssueCopyRequest
 +from kanban.api.v1.schemas.issues import IssueCreate, IssuePatch
++from kanban.api.v1.schemas.public_share import PublicShareCreateRequest
 +from kanban.api.v1.schemas.stickies import StickyCreate, StickyPromoteRequest
 +from kanban.attachments.reference_guard import (
 +    extract_attachment_ids,
 +)
-+from kanban.attachments.service import AttachmentService, reparent_attachment
-+from kanban.attachments.storage import LocalFilesystemBlobStore
++from kanban.attachments.service import (
++    AttachmentService,
++    reparent_attachment,
++    require_attachment_view,
++)
++from kanban.attachments.storage import (
++    BlobStorageError,
++    LocalFilesystemBlobStore,
++    acquire_cas_storage_key_locks,
++    compute_storage_key,
++)
 +from kanban.auth.sessions.csrf import (
 +    CSRF_COOKIE_NAME,
 +    CSRF_HEADER_NAME,
@@ -6720,9 +7526,14 @@ index 00000000..c10b7c1d
 +from kanban.custom_fields.values_service import IssueCustomFieldValueService
 +from kanban.issues.workpad_service import put_issue_workpad
 +from kanban.security.access_manifest import (
++    _load_draft_admin_principals,
 +    build_access_manifest,
++    build_attachment_access_manifest,
++    hydrate_access_manifest_batch,
 +)
++from kanban.security.envelope import StaticKekProvider
 +from kanban.security.keys import KeyMaterial
++from kanban.security.lemmas.primitives import CredentialBoundary
 +from kanban.security.permissions import Capability
 +from kanban.security.ratelimit.pg import PgRateLimiter
 +from kanban.services import comments as comment_svc
@@ -8083,8 +8894,1399 @@ index 00000000..c10b7c1d
 +    assert any(
 +        a.principal_id == ag_a and a.scope_summary == "Draft Uploader" for a in da_man.agents
 +    )
++
++
++@pytest.mark.asyncio
++async def test_promote_sticky_to_doc_survives_sticky_purge(
++    db_session: AsyncSession,
++    tmp_path: Path,
++) -> None:
++    """Re-parented Sticky attachment survives source Sticky soft-delete and permanent purge."""
++    ws_id = await create_workspace(db_session, name="Promo Purge WS")
++    sa_id = await create_user(db_session, ws_id, handle="@pp_sa", display_name="Promo SA")
++    await add_role_binding(db_session, ws_id, sa_id, role="SERVER_ADMIN", scope_type="server")
++    proj_id = await create_project(
++        db_session, ws_id, identifier="PPRG", name="Promo Purge Proj", created_by_id=sa_id
++    )
++    await add_role_binding(
++        db_session, ws_id, sa_id, role="PROJECT_ADMIN", scope_type="project", project_id=proj_id
++    )
++    await _enroll_totp(db_session, sa_id)
++    await rebuild_era(db_session, ws_id)
++
++    store = LocalFilesystemBlobStore(tmp_path / "promo_purge_blobs")
++    svc = AttachmentService(store, b"\x33" * 32)
++    sa_ctx = PrincipalContext(
++        principal_id=sa_id, workspace_id=ws_id, token_scopes=("session",), aal_level=2
++    )
++    up = await svc.upload_attachment(
++        db_session,
++        sa_ctx,
++        proj_id,
++        ws_id,
++        None,
++        "sticky-note.png",
++        _make_png_bytes("purple"),
++        "image/png",
++    )
++    att_id = uuid.UUID(str(up["id"]))
++    att_row = await db_session.get(Attachment, att_id)
++    assert att_row is not None
++    storage_key = att_row.storage_key
++    assert store.exists(storage_key)
++
++    stk_resp, _ = await sticky_svc.create_sticky(
++        db_session,
++        sa_ctx,
++        "PPRG",
++        StickyCreate(body_markdown=f"Keep this ![n](attachment://att_{att_id})"),
++    )
++    promoted_resp, _ = await sticky_svc.promote_sticky_to_doc(
++        db_session, sa_ctx, stk_resp.id, StickyPromoteRequest(title="Promoted Doc Survival")
++    )
++    doc_id = promoted_resp.promoted_to_doc_id
++    assert doc_id is not None
++
++    # Soft-delete and permanently purge the source Sticky
++    await db_session.execute(
++        text("UPDATE objects SET deleted_at = clock_timestamp() WHERE id = :id"),
++        {"id": stk_resp.id},
++    )
++    await db_session.execute(
++        text(
++            "SELECT set_config('app.workspace_id', :ws, true), "
++            "set_config('app.principal_id', :p, true), "
++            "set_config('app.aal_level', '2', true), "
++            "set_config('app.token_scopes', 'session', true)"
++        ),
++        {"ws": str(ws_id), "p": str(sa_id)},
++    )
++    await db_session.flush()
++    req = await lifecycle_svc.request_delete(
++        db_session, sa_ctx, "sticky", str(stk_resp.id), mode="permanent_purge"
++    )
++    await lifecycle_svc.execute_delete(
++        db_session,
++        sa_ctx,
++        "sticky",
++        str(stk_resp.id),
++        mode="permanent_purge",
++        confirmation_token=req.confirmation_token,
++        confirm_phrase=req.confirm_phrase,
++        reason="Verify promoted Doc attachment survives Sticky purge",
++        blob_store=store,
++    )
++    assert lifecycle_svc.drain_pending_cas_unlinks(db_session) == []
++    assert store.exists(storage_key)
++    assert await db_session.get(Sticky, stk_resp.id) is None
++
++    surviving_att = await db_session.get(Attachment, att_id)
++    assert surviving_att is not None
++    assert surviving_att.owner_object_id == doc_id
++    assert surviving_att.owner_object_type == ObjectKind.DOC
++    await require_attachment_view(db_session, sa_ctx, surviving_att)
++
++
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_private_doc_attachment_smuggled_into_public_shared_issue_returns_422_and_404(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    tmp_path: Path,
++) -> None:
++    """Private Doc attachment smuggled into public-shared Issue gets 422 and anon 404."""
++    _setup_api_state(api_env, tmp_path)
++    admin = await make_user("ps_smug_admin", workspace_role="WORKSPACE_ADMIN")
++    restricted = await make_user("ps_smug_rest", workspace_role="WORKSPACE_MEMBER")
++    proj_id = await make_project(
++        "PSMG",
++        created_by=admin,
++        roles={admin: "PROJECT_ADMIN", restricted: "MEMBER"},
++    )
++    doc_id, _ = await _seed_doc_with_page(
++        api_env.seed, api_env.workspace_id, proj_id, admin.id, "private-smug-doc"
++    )
++    png_bytes = _make_png_bytes("navy")
++    att_doc_key, att_doc_sha = compute_storage_key(png_bytes)
++    store = api_env.client._transport.app.state.attachment_blob_store  # type: ignore[attr-defined]
++    store.store(png_bytes)
++    doc_att_id = uuid.uuid4()
++    api_env.seed.add(
++        Attachment(
++            id=doc_att_id,
++            workspace_id=api_env.workspace_id,
++            project_id=proj_id,
++            owner_object_id=doc_id,
++            owner_object_type=ObjectKind.DOC,
++            uploaded_by_id=admin.id,
++            original_filename="private.png",
++            content_type="image/png",
++            byte_size=len(png_bytes),
++            blob_sha256=att_doc_sha,
++            storage_key=att_doc_key,
++        )
++    )
++    await add_acl_entry(
++        api_env.seed,
++        api_env.workspace_id,
++        doc_id,
++        restricted.id,
++        effect="DENY",
++        capability_mask=int(Capability.VIEW),
++    )
++    await _enroll_totp(api_env.seed, admin.id)
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    # 1. Create a real project public share (enable issues/board + attachments + comments)
++    share_resp = await as_principal(admin, aal_level=2).post(
++        "/api/v1/projects/PSMG/public-shares",
++        json={
++            "name": "Public Smuggle Audit",
++            "shared_views": ["board", "list"],
++            "default_view": "board",
++            "metadata_policy": {
++                "show_descriptions": True,
++                "show_fields": True,
++                "show_assignees": False,
++                "show_comments": True,
++                "show_reactions": False,
++                "show_history": False,
++                "show_attachments": True,
++            },
++            "acknowledged_public_exposure": True,
++        },
++    )
++    assert share_resp.status_code == 201, share_resp.text
++    share_token = share_resp.json()["share_path"].rstrip("/").rsplit("/", 1)[-1]
++
++    # 2. Upload an attachment owned by a public-shared Issue (via create_issue API)
++    admin_client = as_principal(admin)
++    iss_resp = await admin_client.post(
++        "/api/v1/projects/PSMG/issues",
++        json={"summary": "Public Issue"},
++    )
++    assert iss_resp.status_code == 201, iss_resp.text
++    iss_key = iss_resp.json()["key"]
++    iss_id = uuid.UUID(iss_resp.json()["id"])
++
++    up_iss = await admin_client.post(
++        f"/api/v1/projects/PSMG/attachments?issue_id={iss_id}",
++        files={"file": ("public-ok.png", png_bytes, "image/png")},
++    )
++    assert up_iss.status_code == 201, up_iss.text
++    iss_att_id = up_iss.json()["id"]
++    patch_iss = await admin_client.patch(
++        f"/api/v1/issues/{iss_key}",
++        json={"description_markdown": f"Public diagram ![ok](attachment://att_{iss_att_id})"},
++        headers={"If-Match": iss_resp.json()["etag"]},
++    )
++    assert patch_iss.status_code == 200, patch_iss.text
++
++    # 3. Restricted user pasting private Doc attachment into shared Issue gets 422
++    bad_comment = await as_principal(restricted).post(
++        f"/api/v1/issues/{iss_key}/comments",
++        json={"body_markdown": f"Leak attempt ![x](attachment://att_{doc_att_id})"},
++    )
++    assert bad_comment.status_code == 422, bad_comment.text
++    assert bad_comment.json()["code"] == "ATTACHMENT_NOT_ACCESSIBLE"
++
++    # 4. Even if a reference row is forced directly in DB, anonymous public share returns 404
++    api_env.seed.add(
++        AttachmentReference(
++            workspace_id=api_env.workspace_id,
++            project_id=proj_id,
++            attachment_id=doc_att_id,
++            source_type="issue",
++            source_id=iss_id,
++        )
++    )
++    await api_env.seed.commit()
++    anon_bad = await api_env.client.get(
++        f"/api/v1/public/shares/{share_token}/attachments/{doc_att_id}"
++    )
++    assert anon_bad.status_code == 404
++
++    # 5. Legitimate attachment owned by the exposed Issue returns 200 anonymously
++    anon_ok = await api_env.client.get(
++        f"/api/v1/public/shares/{share_token}/attachments/{iss_att_id}"
++    )
++    assert anon_ok.status_code == 200, anon_ok.text
++
++
++@pytest.mark.asyncio
++async def test_permanent_purge_project_icon_doc_page_sticky_and_cas_error_logging(
++    db_session: AsyncSession,
++    tmp_path: Path,
++    caplog: pytest.LogCaptureFixture,
++) -> None:
++    """Project purge unlinks icon (incl. deduped att); doc/sticky purge; CAS locks & error log."""
++    ws1 = await create_workspace(db_session, name="ProjPurge WS1")
++    ws2 = await create_workspace(db_session, name="ProjPurge WS2")
++    sa_id = await create_user(db_session, ws1, handle="@ppj_sa", display_name="PPJ SA")
++    u2_id = await create_user(db_session, ws2, handle="@ppj_u2", display_name="PPJ U2")
++    await add_role_binding(db_session, ws1, sa_id, role="SERVER_ADMIN", scope_type="server")
++    proj_del = await create_project(db_session, ws1, identifier="PDEL", created_by_id=sa_id)
++    proj_keep = await create_project(db_session, ws1, identifier="PKEEP", created_by_id=sa_id)
++    proj_ws2 = await create_project(db_session, ws2, identifier="PWS2", created_by_id=u2_id)
++    for pid in (proj_del, proj_keep):
++        await add_role_binding(
++            db_session, ws1, sa_id, role="PROJECT_ADMIN", scope_type="project", project_id=pid
++        )
++    await _enroll_totp(db_session, sa_id)
++    await rebuild_era(db_session, ws1)
++    await rebuild_era(db_session, ws2)
++
++    store = LocalFilesystemBlobStore(tmp_path / "proj_purge_blobs")
++    icon_key, icon_sha = store.store(_make_png_bytes("teal"))
++    shared_key, shared_sha = store.store(_make_png_bytes("orange"))
++    doc_key, doc_sha = store.store(_make_png_bytes("lime"))
++    page_key, page_sha = store.store(_make_png_bytes("gray"))
++    stk_key, stk_sha = store.store(_make_png_bytes("pink"))
++
++    # Assign icon_storage_key on proj_del AND deduplicate an attachment onto the same key
++    proj_del_obj = await db_session.get(Project, proj_del)
++    assert proj_del_obj is not None
++    proj_del_obj.icon_type = "image"
++    proj_del_obj.icon_storage_key = icon_key
++    proj_del_obj.icon_content_type = "image/png"
++    proj_del_obj.icon_sha256 = icon_sha
++
++    # Seed doc + child page + sticky in proj_keep
++    doc_id, page_id = await _seed_doc_with_page(db_session, ws1, proj_keep, sa_id, "purge-doc")
++    stk_id = await create_registered_object(
++        db_session,
++        ws1,
++        kind="sticky",
++        key="PKEEP/stickies/purge-s",
++        project_id=proj_keep,
++        created_by_id=sa_id,
++    )
++    db_session.add(
++        Sticky(id=stk_id, workspace_id=ws1, project_id=proj_keep, body_markdown="bye sticky")
++    )
++    db_session.add_all(
++        [
++            Attachment(
++                id=uuid.uuid4(),
++                workspace_id=ws1,
++                project_id=proj_del,
++                owner_object_id=proj_del,
++                owner_object_type=ObjectKind.PROJECT,
++                uploaded_by_id=sa_id,
++                original_filename="dup-icon.png",
++                content_type="image/png",
++                byte_size=10,
++                blob_sha256=icon_sha,
++                storage_key=icon_key,
++            ),
++            Attachment(
++                id=uuid.uuid4(),
++                workspace_id=ws1,
++                project_id=proj_del,
++                owner_object_id=proj_del,
++                owner_object_type=ObjectKind.PROJECT,
++                uploaded_by_id=sa_id,
++                original_filename="shared-p1.png",
++                content_type="image/png",
++                byte_size=10,
++                blob_sha256=shared_sha,
++                storage_key=shared_key,
++            ),
++            Attachment(
++                id=uuid.uuid4(),
++                workspace_id=ws2,
++                project_id=proj_ws2,
++                owner_object_id=proj_ws2,
++                owner_object_type=ObjectKind.PROJECT,
++                uploaded_by_id=u2_id,
++                original_filename="shared-ws2.png",
++                content_type="image/png",
++                byte_size=10,
++                blob_sha256=shared_sha,
++                storage_key=shared_key,
++            ),
++            Attachment(
++                id=uuid.uuid4(),
++                workspace_id=ws1,
++                project_id=proj_keep,
++                owner_object_id=doc_id,
++                owner_object_type=ObjectKind.DOC,
++                uploaded_by_id=sa_id,
++                original_filename="doc.png",
++                content_type="image/png",
++                byte_size=10,
++                blob_sha256=doc_sha,
++                storage_key=doc_key,
++            ),
++            Attachment(
++                id=uuid.uuid4(),
++                workspace_id=ws1,
++                project_id=proj_keep,
++                owner_object_id=page_id,
++                owner_object_type=ObjectKind.PAGE,
++                uploaded_by_id=sa_id,
++                original_filename="page.png",
++                content_type="image/png",
++                byte_size=10,
++                blob_sha256=page_sha,
++                storage_key=page_key,
++            ),
++            Attachment(
++                id=uuid.uuid4(),
++                workspace_id=ws1,
++                project_id=proj_keep,
++                owner_object_id=stk_id,
++                owner_object_type=ObjectKind.STICKY,
++                uploaded_by_id=sa_id,
++                original_filename="stk.png",
++                content_type="image/png",
++                byte_size=10,
++                blob_sha256=stk_sha,
++                storage_key=stk_key,
++            ),
++        ]
++    )
++    await db_session.flush()
++
++    sa_ctx = PrincipalContext(
++        principal_id=sa_id, workspace_id=ws1, token_scopes=("session",), aal_level=2
++    )
++    await db_session.execute(
++        text("UPDATE objects SET deleted_at = clock_timestamp() WHERE id = ANY(:ids)"),
++        {"ids": [proj_del, doc_id, stk_id]},
++    )
++    await db_session.execute(
++        text(
++            "SELECT set_config('app.workspace_id', :ws, true), "
++            "set_config('app.principal_id', :p, true), "
++            "set_config('app.aal_level', '2', true), "
++            "set_config('app.token_scopes', 'session', true)"
++        ),
++        {"ws": str(ws1), "p": str(sa_id)},
++    )
++    await db_session.flush()
++
++    # 1. Project permanent_purge unlinks deduped icon_storage_key AFTER deleting projects row
++    req_p = await lifecycle_svc.request_delete(
++        db_session, sa_ctx, "project", "PDEL", mode="permanent_purge"
++    )
++    await lifecycle_svc.execute_delete(
++        db_session,
++        sa_ctx,
++        "project",
++        "PDEL",
++        mode="permanent_purge",
++        confirmation_token=req_p.confirmation_token,
++        confirm_phrase=req_p.confirm_phrase,
++        reason="Project icon CAS purge verification",
++        blob_store=store,
++    )
++    drained_p = lifecycle_svc.drain_pending_cas_unlinks(db_session)
++    assert drained_p == [icon_key]
++    assert not store.exists(icon_key)
++    assert store.exists(shared_key)
++
++    # 2. Doc purge removes both Doc and child Page attachments
++    req_d = await lifecycle_svc.request_delete(
++        db_session, sa_ctx, "doc", str(doc_id), mode="permanent_purge"
++    )
++    await lifecycle_svc.execute_delete(
++        db_session,
++        sa_ctx,
++        "doc",
++        str(doc_id),
++        mode="permanent_purge",
++        confirmation_token=req_d.confirmation_token,
++        confirm_phrase=req_d.confirm_phrase,
++        reason="Doc and child Page CAS purge verification",
++        blob_store=store,
++    )
++    assert sorted(lifecycle_svc.drain_pending_cas_unlinks(db_session)) == sorted(
++        [doc_key, page_key]
++    )
++    assert not store.exists(doc_key)
++    assert not store.exists(page_key)
++
++    # 3. Sticky purge removes Sticky attachment
++    req_s = await lifecycle_svc.request_delete(
++        db_session, sa_ctx, "sticky", str(stk_id), mode="permanent_purge"
++    )
++    await lifecycle_svc.execute_delete(
++        db_session,
++        sa_ctx,
++        "sticky",
++        str(stk_id),
++        mode="permanent_purge",
++        confirmation_token=req_s.confirmation_token,
++        confirm_phrase=req_s.confirm_phrase,
++        reason="Sticky CAS purge verification",
++        blob_store=store,
++    )
++    assert lifecycle_svc.drain_pending_cas_unlinks(db_session) == [stk_key]
++    assert not store.exists(stk_key)
++
++    # 4. CAS advisory lock helper validates format and locks in sorted order
++    await acquire_cas_storage_key_locks(db_session, [shared_key, icon_key, shared_key])
++    with pytest.raises(BlobStorageError):
++        await acquire_cas_storage_key_locks(db_session, ["../etc/passwd"])
++
++    # 5. _on_cas_after_commit and drain_pending_cas_unlinks log warning without raising on OSError
++    class _FailingStore:
++        def delete(self, _key: str) -> bool:
++            msg = "simulated disk error"
++            raise OSError(msg)
++
++    caplog.set_level(logging.WARNING, logger="kanban.services.destructive_lifecycle")
++    lifecycle_svc.queue_cas_blob_unlinks(
++        db_session,
++        [doc_key],
++        blob_store=_FailingStore(),  # type: ignore[arg-type]
++    )
++    assert lifecycle_svc.drain_pending_cas_unlinks(db_session) == []
++    assert any(r.message == "cas_blob_unlink_failed" for r in caplog.records)
++
++
++@pytest.mark.asyncio
++async def test_real_revoke_project_public_share_and_singular_era_disabled_filter(
++    db_session: AsyncSession,
++) -> None:
++    """Real share revoke leaves zero ghost agents; singular ERA excludes disabled users."""
++    ws_id = await create_workspace(db_session, name="RealShare WS")
++    admin_id = await create_user(db_session, ws_id, handle="@rs_admin", display_name="RS Admin")
++    user_id = await create_user(db_session, ws_id, handle="@rs_user", display_name="RS User")
++    await add_role_binding(
++        db_session, ws_id, admin_id, role="WORKSPACE_ADMIN", scope_type="workspace"
++    )
++    proj_id = await create_project(
++        db_session, ws_id, identifier="RSH", name="Real Share Proj", created_by_id=admin_id
++    )
++    await add_role_binding(
++        db_session, ws_id, admin_id, role="PROJECT_ADMIN", scope_type="project", project_id=proj_id
++    )
++    await add_role_binding(
++        db_session, ws_id, user_id, role="MEMBER", scope_type="project", project_id=proj_id
++    )
++    await _enroll_totp(db_session, admin_id)
++    await rebuild_era(db_session, ws_id)
++
++    admin_ctx = PrincipalContext(
++        principal_id=admin_id,
++        workspace_id=ws_id,
++        token_scopes=("session",),
++        aal_level=2,
++        aal2_verified_at=datetime.now(UTC),
++    )
++    iss_resp, _ = await issue_svc.create_issue(
++        db_session, admin_ctx, "RSH", IssueCreate(summary="Shared item")
++    )
++    iss_id = uuid.UUID(str(iss_resp.id))
++    await db_session.execute(
++        text(
++            "SELECT set_config('app.workspace_id', :ws, true), "
++            "set_config('app.principal_id', :p, true), "
++            "set_config('app.aal_level', '2', true), "
++            "set_config('app.token_scopes', 'session', true)"
++        ),
++        {"ws": str(ws_id), "p": str(admin_id)},
++    )
++    await db_session.flush()
++
++    kek = StaticKekProvider({"k1": b"\x44" * 32}, current="k1")
++    created = await share_svc.create_project_public_share(
++        db_session,
++        admin_ctx,
++        "RSH",
++        PublicShareCreateRequest(
++            name="Real Revoke Check",
++            shared_views=["board"],
++            default_view="board",
++            acknowledged_public_exposure=True,
++        ),
++        kek=kek,
++        base_url="https://example.test",
++    )
++    sp = (
++        await db_session.execute(
++            select(Principal).where(
++                Principal.workspace_id == ws_id,
++                Principal.display_name == f"public-share:{proj_id}",
++            )
++        )
++    ).scalar_one()
++    assert sp.status == "ACTIVE"
++    await rebuild_era(db_session, ws_id)
++
++    # Active share principal appears clamped to VIEW (mask=1) in singular ERA & AccessManifest
++    era_active = (
++        await db_session.execute(
++            text(
++                "SELECT effective_mask FROM list_object_effective_access(:oid) "
++                "WHERE principal_id = :pid"
++            ),
++            {"oid": iss_id, "pid": sp.id},
++        )
++    ).scalar_one_or_none()
++    assert era_active == 1
++    man_active = await build_access_manifest(db_session, admin_ctx, iss_id)
++    assert any(a.principal_id == sp.id for a in man_active.agents)
++
++    # Revoke via real service: DISABLED principal, 0 ERA rows, absent from ERA & AccessManifest
++    await share_svc.revoke_project_public_share(db_session, admin_ctx, "RSH", created.id)
++    await rebuild_era(db_session, ws_id)
++    assert (await db_session.get(Principal, sp.id)).status == "DISABLED"  # type: ignore[union-attr]
++    era_cnt = int(
++        await db_session.scalar(
++            text("SELECT count(*) FROM effective_resource_access WHERE principal_id = :pid"),
++            {"pid": sp.id},
++        )
++        or 0
++    )
++    assert era_cnt == 0
++    assert (
++        await db_session.execute(
++            text(
++                "SELECT principal_id FROM list_object_effective_access(:oid) "
++                "WHERE principal_id = :pid"
++            ),
++            {"oid": iss_id, "pid": sp.id},
++        )
++    ).scalar_one_or_none() is None
++    assert (
++        await db_session.execute(
++            text(
++                "SELECT principal_id FROM list_objects_effective_access(CAST(:oids AS uuid[])) "
++                "WHERE principal_id = :pid"
++            ),
++            {"oids": [iss_id], "pid": sp.id},
++        )
++    ).scalar_one_or_none() is None
++    man_revoked = await build_access_manifest(db_session, admin_ctx, iss_id)
++    assert all(a.principal_id != sp.id for a in man_revoked.agents)
++
++    # Flip user_id DISABLED WITHOUT rebuilding ERA -> singular ERA immediately excludes user_id
++    await db_session.execute(
++        text("UPDATE principals SET status = 'DISABLED' WHERE id = :pid"),
++        {"pid": user_id},
++    )
++    assert (
++        await db_session.execute(
++            text(
++                "SELECT principal_id FROM list_object_effective_access(:oid) "
++                "WHERE principal_id = :pid"
++            ),
++            {"oid": iss_id, "pid": user_id},
++        )
++    ).scalar_one_or_none() is None
++
++
++@pytest.mark.asyncio
++async def test_disabled_admin_group_and_role_label_draft_manifest(
++    db_session: AsyncSession,
++    tmp_path: Path,
++) -> None:
++    """DISABLED admin GROUP never expands members; ACTIVE PrincipalRoleLabel admin GROUP appears."""
++    ws_id = await create_workspace(db_session, name="DraftGrp WS")
++    uploader_id = await create_user(db_session, ws_id, handle="@dg_up", display_name="DG Uploader")
++    m_dis_id = await create_user(db_session, ws_id, handle="@dg_mdis", display_name="Disabled Mbr")
++    m_lbl_id = await create_user(db_session, ws_id, handle="@dg_mlbl", display_name="Label Mbr")
++    grp_dis = await create_group(db_session, ws_id, "Disabled Admin Group")
++    grp_lbl = await create_group(db_session, ws_id, "Label Admin Group")
++    await add_group_member(db_session, ws_id, grp_dis, m_dis_id)
++    await add_group_member(db_session, ws_id, grp_lbl, m_lbl_id)
++    await db_session.execute(
++        text("UPDATE principals SET status = 'DISABLED' WHERE id = :gid"),
++        {"gid": grp_dis},
++    )
++
++    proj_id = await create_project(
++        db_session, ws_id, identifier="DGR", name="Draft Grp Proj", created_by_id=uploader_id
++    )
++    await add_role_binding(
++        db_session, ws_id, uploader_id, role="MEMBER", scope_type="project", project_id=proj_id
++    )
++    await add_role_binding(
++        db_session, ws_id, grp_dis, role="PROJECT_ADMIN", scope_type="project", project_id=proj_id
++    )
++    await db_session.execute(text("SET LOCAL ROLE kanban_migrator"))
++    try:
++        pa_role = RbacRoleModel(
++            id=uuid.uuid4(),
++            workspace_id=ws_id,
++            slug="custom-proj-admin",
++            name="Custom Project Admin",
++            color_hex="#2563eb",
++            system_role="PROJECT_ADMIN",
++            scope_tier="project",
++            base_capability_mask=int(Capability.ALL),
++        )
++        db_session.add(pa_role)
++        await db_session.flush()
++        db_session.add(
++            PrincipalRoleLabel(
++                workspace_id=ws_id,
++                project_id=proj_id,
++                principal_id=grp_lbl,
++                role_id=pa_role.id,
++            )
++        )
++        await db_session.flush()
++    finally:
++        await db_session.execute(text("RESET ROLE"))
++    await rebuild_era(db_session, ws_id)
++
++    store = LocalFilesystemBlobStore(tmp_path / "draft_grp_blobs")
++    key, sha = store.store(_make_png_bytes("maroon"))
++    draft_att = Attachment(
++        id=uuid.uuid4(),
++        workspace_id=ws_id,
++        project_id=proj_id,
++        owner_object_id=None,
++        owner_object_type=None,
++        uploaded_by_id=uploader_id,
++        original_filename="draft.png",
++        content_type="image/png",
++        byte_size=10,
++        blob_sha256=sha,
++        storage_key=key,
++    )
++    db_session.add(draft_att)
++    await db_session.flush()
++
++    up_ctx = PrincipalContext(
++        principal_id=uploader_id, workspace_id=ws_id, token_scopes=("session",)
++    )
++    # _hydrate_roles_and_labels skips disabled ancestor group grp_dis
++    batch = await hydrate_access_manifest_batch(db_session, up_ctx, [proj_id])
++    assert grp_dis not in batch.members_by_ancestor
++    assert grp_lbl in batch.members_by_ancestor
++
++    # _load_draft_admin_principals excludes disabled grp_dis and includes grp_lbl via role label
++    princ_map, _, adm_concrete, adm_groups, _ = await _load_draft_admin_principals(
++        db_session, draft_att, uploader_id
++    )
++    assert grp_dis not in adm_groups
++    assert m_dis_id not in adm_concrete
++    assert grp_lbl in adm_groups
++    assert m_lbl_id in adm_concrete
++
++    # Verify _partition_draft_principals counts missing principal (p is None) in redacted_count
++    from kanban.security.access_manifest import _partition_draft_principals  # noqa: PLC0415
++
++    orphan_admin = uuid.uuid4()
++    _, _, orphan_redacted = _partition_draft_principals(
++        draft_att, ws_id, princ_map, {}, {orphan_admin}
++    )
++    assert orphan_redacted == 1
++
++    draft_man = await build_attachment_access_manifest(db_session, up_ctx, draft_att)
++    assert all(g.principal_id != grp_dis for g in draft_man.groups)
++    assert any(g.principal_id == grp_lbl for g in draft_man.groups)
++    assert all(u.principal_id != m_dis_id for u in draft_man.users)
++    assert any(u.principal_id == m_lbl_id and "ADMIN" in u.capabilities for u in draft_man.users)
++    assert draft_man.redacted_count == 0
++
++
++@pytest.mark.asyncio
++async def test_low_fixes_mixed_case_copy_protocol_rel_and_custom_field_savepoint(
++    db_session: AsyncSession,
++    tmp_path: Path,
++) -> None:
++    """Verify mixed-case UUID rewrite, //api/v1/./ extraction, and patch_fields_batch rollback."""
++    # 1. Protocol-relative dot-segment URL extraction
++    proto_id = uuid.uuid4()
++    assert extract_attachment_ids(f"//api/v1/./attachments/{proto_id}") == {proto_id}
++
++    # 2. Mixed-case UUID rewrite in copy_issue
++    ws_id = await create_workspace(db_session, name="LowFix WS")
++    ed_id = await create_user(db_session, ws_id, handle="@lf_ed", display_name="LF Editor")
++    proj_id = await create_project(
++        db_session, ws_id, identifier="LFX", name="Low Fix Proj", created_by_id=ed_id
++    )
++    await add_role_binding(
++        db_session, ws_id, ed_id, role="PROJECT_ADMIN", scope_type="project", project_id=proj_id
++    )
++    await rebuild_era(db_session, ws_id)
++
++    store = LocalFilesystemBlobStore(tmp_path / "lowfix_blobs")
++    svc = AttachmentService(store, b"\x33" * 32)
++    ed_ctx = PrincipalContext(principal_id=ed_id, workspace_id=ws_id, token_scopes=("session",))
++
++    iss_resp, _ = await issue_svc.create_issue(
++        db_session, ed_ctx, "LFX", IssueCreate(summary="Mixed Case Copy Source")
++    )
++    iss_id = uuid.UUID(str(iss_resp.id))
++    up_src = await svc.upload_attachment(
++        db_session, ed_ctx, proj_id, ws_id, iss_id, "mc.png", _make_png_bytes("gold"), "image/png"
++    )
++    src_uuid = str(up_src["id"])
++    mixed_uuid = "".join(
++        ch.upper() if i % 2 == 0 and ch.isalpha() else ch for i, ch in enumerate(src_uuid)
++    )
++    assert mixed_uuid != src_uuid
++    assert mixed_uuid != src_uuid.upper()
++    await issue_svc.update_issue(
++        db_session,
++        ed_ctx,
++        iss_resp.key,
++        IssuePatch(description_markdown=f"Mixed ![m](attachment://att_{mixed_uuid})"),
++        if_match=iss_resp.etag,
++    )
++    copy_res, _ = await copy_issue(
++        db_session, ed_ctx, iss_resp.key, IssueCopyRequest(include_attachments=True)
++    )
++    copied_desc = copy_res.issue.description_markdown or ""
++    assert mixed_uuid.lower() not in copied_desc.lower()
++    assert "attachment://att_" in copied_desc
++
++    # 3. patch_fields_batch savepoint rolls back field #1 draft binding when field #2 fails 422
++    cf1 = CustomFieldDefinition(
++        workspace_id=ws_id,
++        project_id=proj_id,
++        slug="cf-one",
++        name="CF One",
++        field_kind="editable",
++        tier=None,
++        output_format="text",
++        output_format_metadata={},
++        script_source=None,
++        manifest_sha256=hashlib.sha256(b"cf1").digest(),
++        created_by_id=ed_id,
++    )
++    cf2 = CustomFieldDefinition(
++        workspace_id=ws_id,
++        project_id=proj_id,
++        slug="cf-two",
++        name="CF Two",
++        field_kind="editable",
++        tier=None,
++        output_format="text",
++        output_format_metadata={},
++        script_source=None,
++        manifest_sha256=hashlib.sha256(b"cf2").digest(),
++        created_by_id=ed_id,
++    )
++    db_session.add_all([cf1, cf2])
++    await db_session.flush()
++
++    up_draft = await svc.upload_attachment(
++        db_session,
++        ed_ctx,
++        proj_id,
++        ws_id,
++        None,
++        "rollback.png",
++        _make_png_bytes("red"),
++        "image/png",
++    )
++    draft_id = uuid.UUID(str(up_draft["id"]))
++    with pytest.raises(ProblemException) as exc_batch:
++        await IssueCustomFieldValueService.patch_fields_batch(
++            db_session,
++            ed_ctx,
++            iss_resp.key,
++            {
++                "cf-one": f"attachment://att_{draft_id}",
++                "cf-two": f"attachment://att_{uuid.uuid4()}",
++            },
++        )
++    assert exc_batch.value.status == 422
++    assert exc_batch.value.code == "ATTACHMENT_NOT_ACCESSIBLE"
++    await db_session.refresh(await db_session.get(Attachment, draft_id))
++    assert (await db_session.get(Attachment, draft_id)).owner_object_id is None  # type: ignore[union-attr]
++    assert (
++        await db_session.execute(
++            select(IssueCustomFieldValue).where(
++                IssueCustomFieldValue.issue_id == iss_id,
++                IssueCustomFieldValue.field_id == cf1.id,
++            )
++        )
++    ).scalar_one_or_none() is None
++    assert await db_session.get(Issue, iss_id) is not None
++
++
++@pytest.mark.asyncio
++async def test_attachment_service_and_storage_edge_branches(
++    db_session: AsyncSession,
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Exercise error/edge branches across storage.py and service.py for >=95% branch coverage."""
++    import os  # noqa: PLC0415
++    from pathlib import Path as _Path  # noqa: PLC0415
++
++    from database.models import ObjectRecord  # noqa: PLC0415
++    from kanban.attachments import service as att_svc_mod  # noqa: PLC0415
++
++    # 1. storage.py edge branches: PermissionError, FileExistsError, symlink traversal, missing del
++    orig_mkdir = _Path.mkdir
++
++    def _deny_mkdir(self: _Path, *args: object, **kwargs: object) -> None:
++        if "deny_root" in str(self):
++            msg = "denied"
++            raise PermissionError(msg)
++        orig_mkdir(self, *args, **kwargs)  # type: ignore[arg-type]
++
++    monkeypatch.setattr(_Path, "mkdir", _deny_mkdir)
++    monkeypatch.setenv("PYTEST_CURRENT_TEST", "edge-test")
++    fallback_store = LocalFilesystemBlobStore(tmp_path / "deny_root")
++    assert "kanban-pytest-blobs" in str(fallback_store.root_dir)
++    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
++    with pytest.raises(PermissionError):
++        LocalFilesystemBlobStore(tmp_path / "deny_root")
++    monkeypatch.setattr(_Path, "mkdir", orig_mkdir)
++
++    store = LocalFilesystemBlobStore(tmp_path / "edge_blobs")
++    key_ok, _ = store.store(b"hello-edge")
++    # Concurrent FileExistsError branch in store()
++    monkeypatch.setattr(os, "open", lambda *_a, **_kw: (_ for _ in ()).throw(FileExistsError()))
++    key_race, _ = store.store(b"race-edge-bytes")
++    assert key_race.startswith("sha256/")
++    monkeypatch.undo()
++
++    # Symlink escaping root_dir rejected by get_path()
++    outside = tmp_path / "outside.bin"
++    outside.write_bytes(b"secret")
++    fake_h = "ab" * 32
++    fake_key = f"sha256/{fake_h[:2]}/{fake_h[2:4]}/{fake_h}"
++    sym_path = store.root_dir / "sha256" / fake_h[:2] / fake_h[2:4] / fake_h
++    sym_path.parent.mkdir(parents=True, exist_ok=True)
++    sym_path.symlink_to(outside)
++    with pytest.raises(BlobStorageError):
++        store.get_path(fake_key)
++
++    assert store.delete(key_ok) is True
++    assert store.delete(key_ok) is False
++
++    # 2. service.py edge branches
++    ws_id = await create_workspace(db_session, name="SvcEdge WS")
++    adm_id = await create_user(db_session, ws_id, handle="@se_adm", display_name="SE Admin")
++    mem_id = await create_user(db_session, ws_id, handle="@se_mem", display_name="SE Member")
++    vw_id = await create_user(db_session, ws_id, handle="@se_vw", display_name="SE Viewer")
++    out_id = await create_user(db_session, ws_id, handle="@se_out", display_name="SE Outsider")
++    sp_id = await create_agent(
++        db_session, ws_id, f"public-share:{uuid.uuid4()}", principal_type="SERVICE_PRINCIPAL"
++    )
++    proj_id = await create_project(db_session, ws_id, identifier="SEDG", created_by_id=adm_id)
++    await add_role_binding(
++        db_session, ws_id, adm_id, role="PROJECT_ADMIN", scope_type="project", project_id=proj_id
++    )
++    await add_role_binding(
++        db_session, ws_id, mem_id, role="MEMBER", scope_type="project", project_id=proj_id
++    )
++    await add_role_binding(
++        db_session, ws_id, vw_id, role="VIEWER", scope_type="project", project_id=proj_id
++    )
++    doc_id, page_id = await _seed_doc_with_page(db_session, ws_id, proj_id, adm_id, "edge-doc")
++    doc_arch_id, _ = await _seed_doc_with_page(db_session, ws_id, proj_id, adm_id, "arch-doc")
++    ws_doc_id, _ = await _seed_doc_with_page(db_session, ws_id, None, adm_id, "ws-only-doc")
++    doc_del_id, page_del_id = await _seed_doc_with_page(db_session, ws_id, proj_id, adm_id, "del-d")
++    await db_session.execute(
++        text("UPDATE objects SET archived_at = clock_timestamp() WHERE id = :id"),
++        {"id": doc_arch_id},
++    )
++    await db_session.execute(
++        text("UPDATE objects SET deleted_at = clock_timestamp() WHERE id = :id"),
++        {"id": doc_del_id},
++    )
++    await db_session.execute(
++        text("UPDATE objects SET project_id = NULL WHERE id = :id"),
++        {"id": page_id},
++    )
++    await add_acl_entry(
++        db_session, ws_id, doc_id, out_id, effect="DENY", capability_mask=int(Capability.VIEW)
++    )
++    await add_acl_entry(
++        db_session,
++        ws_id,
++        ws_doc_id,
++        adm_id,
++        effect="ALLOW",
++        capability_mask=int(Capability.VIEW | Capability.EDIT),
++    )
++    await rebuild_era(db_session, ws_id)
++
++    proj_obj = await db_session.get(ObjectRecord, proj_id)
++    page_obj = await db_session.get(ObjectRecord, page_id)
++    assert proj_obj is not None
++    assert page_obj is not None
++    assert await att_svc_mod._resolve_owner_project_id(db_session, proj_obj) == proj_id
++    assert await att_svc_mod._resolve_owner_project_id(db_session, page_obj) == proj_id
++    await db_session.execute(
++        text("UPDATE objects SET project_id = :pid WHERE id = :id"),
++        {"pid": proj_id, "id": page_id},
++    )
++    await rebuild_era(db_session, ws_id)
++    assert await att_svc_mod._check_widens_public_exposure(db_session, set()) is False
++    assert await att_svc_mod._check_widens_public_exposure(db_session, {sp_id}) is True
++
++    adm_ctx = PrincipalContext(principal_id=adm_id, workspace_id=ws_id, token_scopes=("session",))
++    vw_ctx = PrincipalContext(principal_id=vw_id, workspace_id=ws_id, token_scopes=("session",))
++    out_ctx = PrincipalContext(principal_id=out_id, workspace_id=ws_id, token_scopes=("session",))
++
++    svc = AttachmentService(store, b"\x33" * 32)
++    up_d = await svc.upload_attachment(
++        db_session, adm_ctx, proj_id, ws_id, None, "d.png", _make_png_bytes("black"), "image/png"
++    )
++    draft_id = uuid.UUID(str(up_d["id"]))
++    draft_att = await db_session.get(Attachment, draft_id)
++    assert draft_att is not None
++
++    # require_attachment_view edge cases: non-admin draft 404, missing page 404, deleted obj 404
++    with pytest.raises(ProblemException) as e_dr:
++        await require_attachment_view(db_session, vw_ctx, draft_att)
++    assert e_dr.value.status == 404
++    with pytest.raises(ProblemException) as e_no_pg:
++        await require_attachment_view(
++            db_session,
++            adm_ctx,
++            Attachment(
++                id=uuid.uuid4(),
++                workspace_id=ws_id,
++                project_id=proj_id,
++                owner_object_id=uuid.uuid4(),
++                owner_object_type=ObjectKind.PAGE,
++                uploaded_by_id=adm_id,
++                original_filename="x.png",
++                content_type="image/png",
++                byte_size=1,
++                blob_sha256=draft_att.blob_sha256,
++                storage_key=draft_att.storage_key,
++            ),
++        )
++    assert e_no_pg.value.status == 404
++    with pytest.raises(ProblemException) as e_del:
++        await att_svc_mod._require_live_object_view(db_session, adm_ctx, doc_del_id)
++    assert e_del.value.status == 404
++    with pytest.raises(ProblemException) as e_no_view:
++        await att_svc_mod._require_live_object_view(db_session, out_ctx, doc_id)
++    assert e_no_view.value.status == 404
++
++    # reparent_attachment validation errors
++    with pytest.raises(ProblemException) as e_bad_str:
++        await reparent_attachment(
++            db_session, adm_ctx, draft_id, new_owner_id=doc_id, new_owner_type="bogus"
++        )
++    assert e_bad_str.value.code == "INVALID_OWNER_TYPE"
++    with pytest.raises(ProblemException) as e_bad_kind:
++        await reparent_attachment(
++            db_session, adm_ctx, draft_id, new_owner_id=doc_id, new_owner_type=ObjectKind.USER
++        )
++    assert e_bad_kind.value.code == "INVALID_OWNER_TYPE"
++    with pytest.raises(ProblemException) as e_miss:
++        await reparent_attachment(
++            db_session, adm_ctx, uuid.uuid4(), new_owner_id=doc_id, new_owner_type=ObjectKind.DOC
++        )
++    assert e_miss.value.status == 404
++    with pytest.raises(ProblemException) as e_unbound:
++        await reparent_attachment(
++            db_session, adm_ctx, draft_id, new_owner_id=doc_id, new_owner_type=ObjectKind.DOC
++        )
++    assert e_unbound.value.code == "ATTACHMENT_NOT_BOUND"
++
++    # Bind to page_id and exercise same-owner no-op + archived/cross-scope/cap errors
++    draft_att.owner_object_id = page_id
++    draft_att.owner_object_type = ObjectKind.PAGE
++    await db_session.flush()
++    noop = await reparent_attachment(
++        db_session, adm_ctx, draft_id, new_owner_id=page_id, new_owner_type=ObjectKind.PAGE
++    )
++    assert noop.id == draft_id
++    # Page -> Page reparent exercises both current_doc_id and new_doc_id ERA intersection lines
++    _doc2_id, page2_id = await _seed_doc_with_page(db_session, ws_id, proj_id, adm_id, "edge-doc-2")
++    await rebuild_era(db_session, ws_id)
++    moved_p2 = await reparent_attachment(
++        db_session, adm_ctx, draft_id, new_owner_id=page2_id, new_owner_type=ObjectKind.PAGE
++    )
++    assert moved_p2.owner_object_id == page2_id
++    draft_att.owner_object_id = page_id
++    draft_att.owner_object_type = ObjectKind.PAGE
++    await db_session.flush()
++
++    with pytest.raises(ProblemException) as e_arch:
++        await reparent_attachment(
++            db_session, adm_ctx, draft_id, new_owner_id=doc_arch_id, new_owner_type=ObjectKind.DOC
++        )
++    assert e_arch.value.code == "OBJECT_ARCHIVED"
++    with pytest.raises(ProblemException) as e_xscope:
++        await reparent_attachment(
++            db_session, adm_ctx, draft_id, new_owner_id=ws_doc_id, new_owner_type=ObjectKind.DOC
++        )
++    assert e_xscope.value.code == "CROSS_SCOPE_REPARENT_FORBIDDEN"
++    with pytest.raises(ProblemException) as e_src_view:
++        await reparent_attachment(
++            db_session, out_ctx, draft_id, new_owner_id=doc_id, new_owner_type=ObjectKind.DOC
++        )
++    assert e_src_view.value.status == 404
++    with pytest.raises(ProblemException) as e_src_edit:
++        await reparent_attachment(
++            db_session, vw_ctx, draft_id, new_owner_id=doc_id, new_owner_type=ObjectKind.DOC
++        )
++    assert e_src_edit.value.status == 403
++    with pytest.raises(ProblemException) as e_tgt_miss:
++        await reparent_attachment(
++            db_session, adm_ctx, draft_id, new_owner_id=uuid.uuid4(), new_owner_type=ObjectKind.DOC
++        )
++    assert e_tgt_miss.value.status == 404
++
++    # Denied parent Doc for deleted-parent page check + viewer lacking EDIT|COMMENT on target
++    mem_ctx = PrincipalContext(principal_id=mem_id, workspace_id=ws_id, token_scopes=("session",))
++    locked_doc_del = await db_session.get(ObjectRecord, doc_del_id)
++    assert locked_doc_del is not None
++    with pytest.raises(ProblemException) as e_par_del:
++        await att_svc_mod._verify_reparent_caps(
++            db_session,
++            adm_ctx,
++            (page_del_id, doc_id),
++            (doc_del_id, None),
++            {doc_del_id: locked_doc_del},
++        )
++    assert e_par_del.value.status == 404
++    doc_live = await db_session.get(ObjectRecord, doc_id)
++    assert doc_live is not None
++    with pytest.raises(ProblemException) as e_par_view:
++        await att_svc_mod._verify_reparent_caps(
++            db_session,
++            out_ctx,
++            (page_id, doc_id),
++            (doc_id, None),
++            {doc_id: doc_live},
++        )
++    assert e_par_view.value.status == 404
++    await add_acl_entry(
++        db_session,
++        ws_id,
++        doc_id,
++        mem_id,
++        effect="DENY",
++        capability_mask=int(Capability.EDIT | Capability.COMMENT),
++    )
++    # Give out_id VIEW on page_id but not doc_id, and test target VIEW 404
++    await add_acl_entry(
++        db_session, ws_id, ws_doc_id, mem_id, effect="DENY", capability_mask=int(Capability.VIEW)
++    )
++    await rebuild_era(db_session, ws_id)
++    with pytest.raises(ProblemException) as e_tgt_edit:
++        await att_svc_mod._verify_reparent_caps(
++            db_session,
++            mem_ctx,
++            (page_id, doc_id),
++            (None, None),
++            {},
++        )
++    assert e_tgt_edit.value.status == 403
++    with pytest.raises(ProblemException) as e_tgt_view:
++        await att_svc_mod._verify_reparent_caps(
++            db_session,
++            mem_ctx,
++            (page_id, ws_doc_id),
++            (None, None),
++            {},
++        )
++    assert e_tgt_view.value.status == 404
++    await add_acl_entry(
++        db_session, ws_id, page_id, out_id, effect="DENY", capability_mask=int(Capability.VIEW)
++    )
++    await rebuild_era(db_session, ws_id)
++    with pytest.raises(ProblemException) as e_cur_view:
++        await att_svc_mod._verify_reparent_caps(
++            db_session,
++            out_ctx,
++            (page_id, doc_id),
++            (None, None),
++            {},
++        )
++    assert e_cur_view.value.status == 404
++
++    # 3. Direct access_manifest helper branches for >=95% branch coverage on access_manifest.py
++    from kanban.security.access_manifest import (  # noqa: PLC0415
++        HydratedManifestBatch,
++        _create_manifest_user,
++        _hydrate_principals_and_groups,
++        _ManifestContext,
++    )
++
++    adm_p = await db_session.get(Principal, adm_id)
++    vw_p = await db_session.get(Principal, vw_id)
++    assert adm_p is not None
++    assert vw_p is not None
++    m_ctx = _ManifestContext(
++        caller_ws_id=ws_id,
++        project_owner_id=adm_id,
++        direct_allow=set(),
++        project_roles={},
++        workspace_roles={},
++        caller_id=adm_id,
++    )
++    u_with_key = await _create_manifest_user(db_session, adm_p, int(Capability.VIEW), m_ctx)
++    assert u_with_key.handle.startswith("@")
++    orphan_user_id = uuid.uuid4()
++    orphan_p = Principal(
++        id=orphan_user_id,
++        workspace_id=ws_id,
++        principal_type="USER",
++        status="ACTIVE",
++        display_name="No Obj Key",
++    )
++    u_no_key = await _create_manifest_user(db_session, orphan_p, int(Capability.VIEW), m_ctx)
++    assert u_no_key.handle == f"@{orphan_user_id.hex[:8]}"
++    await _hydrate_principals_and_groups(db_session, [], HydratedManifestBatch(caller_ws_id=ws_id))
++
++
++@pytest.mark.asyncio
++async def test_cross_ws_server_admin_list_issues_and_credential_boundary_mask(
++    db_session: AsyncSession,
++) -> None:
++    """Cross-WS SERVER_ADMIN gets 200 on list_issues (lod=full); boundary mask intersected."""
++    ws_a = await create_workspace(db_session, name="CrossWS SA Home")
++    ws_b = await create_workspace(db_session, name="CrossWS SA Target")
++    sa_id = await create_user(db_session, ws_a, handle="@xws_sa", display_name="XWS SA")
++    await add_role_binding(db_session, ws_a, sa_id, role="SERVER_ADMIN", scope_type="server")
++    wsb_owner = await create_user(db_session, ws_b, handle="@xws_own", display_name="WSB Owner")
++    proj_b = await create_project(db_session, ws_b, identifier="XWS", created_by_id=wsb_owner)
++    await add_role_binding(
++        db_session, ws_b, wsb_owner, role="PROJECT_ADMIN", scope_type="project", project_id=proj_b
++    )
++    await rebuild_era(db_session, ws_a)
++    await rebuild_era(db_session, ws_b)
++
++    owner_ctx = PrincipalContext(
++        principal_id=wsb_owner, workspace_id=ws_b, token_scopes=("session",)
++    )
++    iss_resp, _ = await issue_svc.create_issue(
++        db_session, owner_ctx, "XWS", IssueCreate(summary="Cross-WS issue")
++    )
++    iss_id = uuid.UUID(str(iss_resp.id))
++
++    # Switch session RLS to WS_B while caller.principal_id resides in WS_A (hidden by RLS!)
++    await db_session.execute(
++        text(
++            "SELECT set_config('app.workspace_id', :ws, true), "
++            "set_config('app.principal_id', :p, true), "
++            "set_config('app.token_scopes', 'session', true)"
++        ),
++        {"ws": str(ws_b), "p": str(sa_id)},
++    )
++    db_session.info["scoped_workspace_id"] = ws_b
++    sa_ctx = PrincipalContext(
++        principal_id=sa_id,
++        workspace_id=ws_b,
++        token_scopes=("session",),
++    )
++    await db_session.execute(text("SET LOCAL ROLE kanban_app"))
++    try:
++        listed = await issue_svc.list_issues(
++            db_session, sa_ctx, "XWS", cursor=None, limit=50, lod="full"
++        )
++        assert len(listed.items) == 1
++        assert listed.items[0].id == iss_id
++        assert listed.items[0].access_manifest is not None
++
++        # Verify _batch_evaluate_capabilities intersects credential_boundary.capability_mask
++        bnd_ctx = PrincipalContext(
++            principal_id=sa_id,
++            workspace_id=ws_b,
++            token_scopes=("session",),
++            credential_boundary=CredentialBoundary(capability_mask=int(Capability.VIEW)),
++        )
++        iss_row = await db_session.get(Issue, iss_id)
++        assert iss_row is not None
++        batch_ctx = await issue_svc._hydrate_batch_issue_context(
++            db_session, bnd_ctx, [iss_row], lod="full"
++        )
++        eff = issue_svc._batch_evaluate_capabilities(bnd_ctx, iss_row, batch_ctx)
++        assert eff == Capability.VIEW
++    finally:
++        await db_session.execute(text("RESET ROLE"))
++        db_session.info.pop("scoped_workspace_id", None)
++
++
++@pytest.mark.asyncio
++async def test_shared_user_avatar_blob_survives_permanent_purge(
++    db_session: AsyncSession,
++    tmp_path: Path,
++) -> None:
++    """CAS blob referenced by user_preferences.avatar_storage_key survives issue purge."""
++    ws1 = await create_workspace(db_session, name="AvPurge WS1")
++    ws2 = await create_workspace(db_session, name="AvPurge WS2")
++    sa_id = await create_user(db_session, ws1, handle="@avp_sa", display_name="AVP SA")
++    av_user = await create_user(db_session, ws2, handle="@avp_u", display_name="AVP User")
++    await add_role_binding(db_session, ws1, sa_id, role="SERVER_ADMIN", scope_type="server")
++    proj1 = await create_project(db_session, ws1, identifier="AVP", created_by_id=sa_id)
++    await add_role_binding(
++        db_session, ws1, sa_id, role="PROJECT_ADMIN", scope_type="project", project_id=proj1
++    )
++    await _enroll_totp(db_session, sa_id)
++    await rebuild_era(db_session, ws1)
++    await rebuild_era(db_session, ws2)
++
++    store = LocalFilesystemBlobStore(tmp_path / "avatar_purge_blobs")
++    shared_key, shared_sha = store.store(_make_png_bytes("beige"))
++    await db_session.execute(
++        text(
++            "INSERT INTO public.user_preferences "
++            "(principal_id, workspace_id, avatar_storage_key, avatar_content_type, "
++            "avatar_sha256) VALUES (:p, :ws, :k, 'image/png', :sha)"
++        ),
++        {"p": av_user, "ws": ws2, "k": shared_key, "sha": shared_sha},
++    )
++
++    sa_ctx = PrincipalContext(
++        principal_id=sa_id, workspace_id=ws1, token_scopes=("session",), aal_level=2
++    )
++    iss_resp, _ = await issue_svc.create_issue(
++        db_session, sa_ctx, "AVP", IssueCreate(summary="Avatar collision issue")
++    )
++    iss_id = uuid.UUID(str(iss_resp.id))
++    db_session.add(
++        Attachment(
++            id=uuid.uuid4(),
++            workspace_id=ws1,
++            project_id=proj1,
++            issue_id=iss_id,
++            owner_object_id=iss_id,
++            owner_object_type=ObjectKind.ISSUE,
++            uploaded_by_id=sa_id,
++            original_filename="dup-avatar.png",
++            content_type="image/png",
++            byte_size=10,
++            blob_sha256=shared_sha,
++            storage_key=shared_key,
++        )
++    )
++    await db_session.execute(
++        text("UPDATE objects SET deleted_at = clock_timestamp() WHERE id = :id"),
++        {"id": iss_id},
++    )
++    await db_session.execute(
++        text(
++            "SELECT set_config('app.workspace_id', :ws, true), "
++            "set_config('app.principal_id', :p, true), "
++            "set_config('app.aal_level', '2', true), "
++            "set_config('app.token_scopes', 'session', true)"
++        ),
++        {"ws": str(ws1), "p": str(sa_id)},
++    )
++    await db_session.flush()
++    req = await lifecycle_svc.request_delete(
++        db_session, sa_ctx, "issue", iss_resp.key, mode="permanent_purge"
++    )
++    await lifecycle_svc.execute_delete(
++        db_session,
++        sa_ctx,
++        "issue",
++        iss_resp.key,
++        mode="permanent_purge",
++        confirmation_token=req.confirmation_token,
++        confirm_phrase=req.confirm_phrase,
++        reason="Verify avatar CAS blob survives issue purge",
++        blob_store=store,
++    )
++    assert lifecycle_svc.drain_pending_cas_unlinks(db_session) == []
++    assert store.exists(shared_key)
++
++
++@pytest.mark.asyncio
++async def test_unarchive_sticky_copy_guard_and_create_comment_mention_failure_order(
++    db_session: AsyncSession,
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """unarchive_sticky_copy fails closed 422; create_comment mention error keeps draft unbound."""
++    ws_id = await create_workspace(db_session, name="StickyOrder WS")
++    adm_id = await create_user(db_session, ws_id, handle="@so_adm", display_name="SO Admin")
++    ed_id = await create_user(db_session, ws_id, handle="@so_ed", display_name="SO Editor")
++    proj_id = await create_project(db_session, ws_id, identifier="SORD", created_by_id=adm_id)
++    await add_role_binding(
++        db_session, ws_id, adm_id, role="PROJECT_ADMIN", scope_type="project", project_id=proj_id
++    )
++    await add_role_binding(
++        db_session, ws_id, ed_id, role="MEMBER", scope_type="project", project_id=proj_id
++    )
++    await rebuild_era(db_session, ws_id)
++
++    store = LocalFilesystemBlobStore(tmp_path / "sticky_order_blobs")
++    svc = AttachmentService(store, b"\x33" * 32)
++    adm_ctx = PrincipalContext(principal_id=adm_id, workspace_id=ws_id, token_scopes=("session",))
++    ed_ctx = PrincipalContext(principal_id=ed_id, workspace_id=ws_id, token_scopes=("session",))
++
++    # 1. Sticky promoted to Doc; Doc denied for ed_id -> unarchive_sticky_copy fails 422 cleanly
++    up_s = await svc.upload_attachment(
++        db_session, adm_ctx, proj_id, ws_id, None, "s.png", _make_png_bytes("navy"), "image/png"
++    )
++    stk_att_id = uuid.UUID(str(up_s["id"]))
++    stk_resp, _ = await sticky_svc.create_sticky(
++        db_session,
++        adm_ctx,
++        "SORD",
++        StickyCreate(body_markdown=f"Sticky ref ![s](attachment://att_{stk_att_id})"),
++    )
++    promoted, _ = await sticky_svc.promote_sticky_to_doc(
++        db_session, adm_ctx, stk_resp.id, StickyPromoteRequest(title="Restricted Promo Doc")
++    )
++    assert promoted.promoted_to_doc_id is not None
++    await add_acl_entry(
++        db_session,
++        ws_id,
++        promoted.promoted_to_doc_id,
++        ed_id,
++        effect="DENY",
++        capability_mask=int(Capability.VIEW),
++    )
++    await rebuild_era(db_session, ws_id)
++    before_cnt = int(
++        await db_session.scalar(
++            text("SELECT count(*) FROM stickies WHERE project_id = :pid"),
++            {"pid": proj_id},
++        )
++        or 0
++    )
++    with pytest.raises(ProblemException) as exc_unarch:
++        await sticky_svc.unarchive_sticky_copy(db_session, ed_ctx, stk_resp.id)
++    assert exc_unarch.value.status == 422
++    assert exc_unarch.value.code == "ATTACHMENT_NOT_ACCESSIBLE"
++    after_cnt = int(
++        await db_session.scalar(
++            text("SELECT count(*) FROM stickies WHERE project_id = :pid"),
++            {"pid": proj_id},
++        )
++        or 0
++    )
++    assert after_cnt == before_cnt
++
++    # 2. create_comment: error from resolve_mentions leaves caller's draft attachment unbound
++    iss_resp, _ = await issue_svc.create_issue(
++        db_session, ed_ctx, "SORD", IssueCreate(summary="Comment order target")
++    )
++    up_d = await svc.upload_attachment(
++        db_session, ed_ctx, proj_id, ws_id, None, "draft.png", _make_png_bytes("gray"), "image/png"
++    )
++    draft_id = uuid.UUID(str(up_d["id"]))
++
++    async def _fail_mentions(*_args: object, **_kwargs: object) -> tuple[list[object], ...]:
++        raise ProblemException(
++            code="INVALID_REFERENCE",
++            status=422,
++            title="Invalid Mention",
++            detail="Simulated mention failure",
++        )
++
++    monkeypatch.setattr(comment_svc, "resolve_mentions", _fail_mentions)
++    with pytest.raises(ProblemException) as exc_ment:
++        await comment_svc.create_comment(
++            db_session,
++            ed_ctx,
++            iss_resp.key,
++            CommentCreate(body_markdown=f"Hi @someone ![d](attachment://att_{draft_id})"),
++        )
++    assert exc_ment.value.status == 422
++    draft_after = await db_session.get(Attachment, draft_id)
++    assert draft_after is not None
++    assert draft_after.owner_object_id is None
 diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
-index 84698282..b80279b8 100644
+index 84698282..80e6e6d3 100644
 --- a/kanban/tests/test_feature_comparison_parity.py
 +++ b/kanban/tests/test_feature_comparison_parity.py
 @@ -411,15 +411,15 @@ def test_codebase_metrics_parity() -> None:
@@ -8102,7 +10304,7 @@ index 84698282..b80279b8 100644
 -    assert "126 Alembic single-head migrations" in readme_text
 -    assert "328" in readme_text
 -    assert "435" in readme_text
-+    assert "127 Alembic single-head migrations" in readme_text
++    assert "128 Alembic single-head migrations" in readme_text
 +    assert "329" in readme_text
 +    assert "436" in readme_text
      assert "461" in readme_text

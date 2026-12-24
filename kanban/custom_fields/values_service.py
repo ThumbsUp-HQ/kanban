@@ -411,13 +411,14 @@ class IssueCustomFieldValueService:
             session, caller, issue, fencing_token=fencing_token
         )
 
-        changes = await cls.apply_to_issue_in_tx(
-            session,
-            caller=caller,
-            issue=issue,
-            values_map=values_map,
-            is_create=False,
-        )
+        async with session.begin_nested():
+            changes = await cls.apply_to_issue_in_tx(
+                session,
+                caller=caller,
+                issue=issue,
+                values_map=values_map,
+                is_create=False,
+            )
         if changes:
             await session.execute(
                 update(ObjectRecord)

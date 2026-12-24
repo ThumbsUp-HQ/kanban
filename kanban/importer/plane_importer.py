@@ -37,7 +37,11 @@ from database.models import (
 from kanban.attachments.pdf import sanitize_and_validate_pdf
 from kanban.attachments.raster import sanitize_and_reencode_raster
 from kanban.attachments.sniff import sniff_media_type
-from kanban.attachments.storage import LocalFilesystemBlobStore
+from kanban.attachments.storage import (
+    LocalFilesystemBlobStore,
+    acquire_cas_storage_key_lock,
+    compute_storage_key,
+)
 from kanban.content.normalize import normalize_plain_text, normalize_to_markdown
 from kanban.content.svg_sanitizer import sanitize_svg
 from kanban.importer.plane_mapper import (
@@ -814,6 +818,8 @@ class PlaneImporter:
                     clean_bytes = processed.clean_bytes
                     p_w, p_h, page_cnt = processed.pixel_width, processed.pixel_height, None
 
+                storage_key, _ = compute_storage_key(clean_bytes)
+                await acquire_cas_storage_key_lock(self.session, storage_key)
                 storage_key, clean_sha = self.blob_store.store(clean_bytes)
                 att_id = uuid.uuid4()
                 att = Attachment(

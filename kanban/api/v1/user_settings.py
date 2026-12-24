@@ -33,7 +33,11 @@ from kanban.api.timing import timing_floor
 from kanban.api.v1.schemas.projects import IDENTIFIER_PATTERN
 from kanban.attachments.raster import sanitize_and_reencode_avatar
 from kanban.attachments.sniff import sniff_media_type
-from kanban.attachments.storage import LocalFilesystemBlobStore
+from kanban.attachments.storage import (
+    LocalFilesystemBlobStore,
+    acquire_cas_storage_key_lock,
+    compute_storage_key,
+)
 from kanban.auth.local.hashing import get_auth_pepper, hash_password, verify_password
 from kanban.content.unicode_guard import strip_invisible_and_control_chars
 from kanban.security.granular_permissions import (
@@ -685,6 +689,8 @@ async def _process_and_store_avatar(  # noqa: PLR0913
 
     async with _resolve_account_rls_session(request, principal, session) as db_session:
         blob_store = _get_blob_store(request)
+        storage_key, _ = compute_storage_key(processed.clean_bytes)
+        await acquire_cas_storage_key_lock(db_session, storage_key)
         storage_key, raw_sha = blob_store.store(processed.clean_bytes)
         await db_session.execute(
             text(

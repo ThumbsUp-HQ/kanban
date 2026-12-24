@@ -1,53 +1,54 @@
-# Post-Implementation UI/UX & API Contract Specialist Review - KAN-862
+# UI / UX & OpenAPI Contract Specialist Review - KAN-862 (Round 3 Final Delta Sign-Off)
 
 - **Ticket:** `KAN-862` (`[KB-LEMMA-SEC-02B] Attachment (owner_object_id, owner_object_type) Binding, Authorized Re-Parenting, Purge/Public-Share Confinement & AccessManifest Accounting`)
-- **Specialist Auditor:** `ux-architect` (Technical UX & Admin Studio Architect)
-- **Mandatory Gate Scope:** `AGENTS.md` Mandatory Gate #2 (Post-implementation UX, client compatibility, S3.4 anti-enumeration, and OpenAPI / TypeScript schema contract audit)
-- **Frontend Source & Style Diff Audit:** Verified `docs/qa/KAN-862/git-diff.patch` (lines `1-8411`). Zero `.tsx`, `.css`, or handwritten frontend `.ts` files were modified; `kanban/web/` changes consist exclusively of machine-regenerated `kanban/web/openapi.json` and `kanban/web/src/api/schema.gen.ts`.
-- **Playwright Browser Visual Proof / Screenshots:** `N/A - Non-UI Backend Security & OpenAPI Contract Ticket` (interactive attachment inspector UI consumption is scoped to downstream `KAN-859`).
+- **Reviewer:** `ux-architect` (Technical UX & Frontend/OpenAPI Contract Specialist)
+- **Audit Round:** Round 3 (Post-Remediation Final Delta Audit against base `7471f2d4`, 46 non-proof files / 10,653 lines in [git-diff.patch](file:///home/adamoutler/kanban/docs/qa/KAN-862/git-diff.patch))
+- **Browser Screenshots Scope:** `N/A - Non-UI Backend Security Ticket` (`kanban/web/` changes remain strictly machine-regenerated [openapi.json](file:///home/adamoutler/kanban/kanban/web/openapi.json) and [schema.gen.ts](file:///home/adamoutler/kanban/kanban/web/src/api/schema.gen.ts); zero `.tsx`, `.css`, or handwritten frontend `.ts` edits; UI consumption and Playwright multi-viewport screenshots are scoped to `KAN-859`).
 
 ---
 
-## 1. `kanban/security/access_manifest.py` UX & React Rendering Parity Audit
+## 1. Round 3 Delta Verification (Primary Files Inspected)
 
-1. **Backward-Compatible Owner Lineage & Inherited Deny Fields (`access_manifest.py:157-220`, `1440-1452`):**
-   - `AccessManifest` adds nullable `owner_object_id`, `owner_object_type`, and `owner_canonical_key` (`default=None`), and `ManifestDenyOverride` adds `inherited: bool = Field(default=False, ...)`.
-   - For bound attachments (`owner_object_id IS NOT NULL`), `build_attachment_access_manifest` (`access_manifest.py:1402-1452`) emits `object_type="attachment"`, `canonical_key=f"att_{attachment.id}"`, `inherited_scope.scope_label=f"Bound to {owner_type_str}: {owner_key}"`, and populates the three owner fields while intersecting `Page`-bound attachment capabilities and viewers with the parent `Doc` (`lines 1419-1438`).
-2. **Merged `deny_overrides` per `principal_id` (Zero Duplicate React Keys, `access_manifest.py:554-612`):**
-   - `_collect_merged_deny_overrides` folds direct `DENY` masks on `object_id` and inherited `DENY` masks from `eff_project_id` and `parent_doc_id` into a single per-principal bitmask dictionary (`merged_masks`), setting `inherited = pid not in direct_pids`.
-   - Emits at most one `ManifestDenyOverride` per in-boundary `principal_id`, preventing duplicate React `key={override.principal_id}` warnings in `AccessInspectorPopover.tsx:467` and duplicate `data-testid="revoke-btn-<id>"` collisions in `ManageAccessModal.tsx:583,599`.
-3. **Non-Empty `ManifestGroup.capabilities` Invariant & Parent Doc `DENY VIEW` Omission (`access_manifest.py:499-551`, `1041-1073`):**
-   - `_collect_group_masks_for_object` folds direct group `ALLOW` ACLs, `RoleBinding` grants, and `PrincipalRoleLabel` masks, subtracts transitive group and project `DENY` masks (`_compute_group_deny_mask`, `lines 457-466`), and filters by `net_mask > 0 and (deny_mask & view_bit) != view_bit` (`line 549`).
-   - `_assemble_manifest_groups` additionally subtracts `parent_doc_denies` on `Page`-bound attachments and omits groups where `eff_mask == 0 or (doc_deny & view_bit) == view_bit` (`lines 1052-1056`, verified by `test_access_manifest_edge_branches_for_coverage` at `git-diff.patch:8055-8056`). No `ManifestGroup` can ever reach `AccessInspectorPopover.tsx:42-53` with `capabilities=[]`, eliminating false `"View"` badge fallbacks.
-4. **Non-Admin Group Visibility & Reader Conservation (`access_manifest.py:710-797`, `1000-1039`, `1137-1149`):**
-   - Unified `hydrate_access_manifest_batch` + `assemble_access_manifest_for_object` preserves in-boundary group visibility for non-admin project members (such as `AlphaReviewers` in `kanban/tests/api/test_sec_rbac_013.py:89-132`), accounts for active cross-workspace `ERA` viewers hidden by `principals_restrictive_ws_rls` (`princ is None` at `lines 1021-1026`), and preserves exact `"N External Collaborator(s)"` label formatting (`lines 1138-1149`) without doubling the JSX suffix in `AccessInspectorPopover.tsx:489`.
-5. **Private Draft Attachment Manifest Contract (`access_manifest.py:1314-1399`):**
-   - `_build_draft_attachment_access_manifest` emits `object_type="attachment"`, `canonical_key=f"att_{attachment.id}"`, `pill_label="Private Draft"`, `explicit_grant_count=0`, `inherited_scope.kind="private"`, `inherited_scope.scope_label="Private Draft (Uploader & Workspace Admins)"`, and restricts `caller_capabilities` strictly to `VIEW` / `DELETE` (`lines 1357-1367`). Omitting `SHARE` and `ADMIN` keeps `[Manage Access...]` hidden in `AccessInspectorPopover.tsx:255,286` on unbound drafts.
+### 1.1 Cross-Workspace `SERVER_ADMIN` Board Hydration & `CredentialBoundary` Capability Parity
+- **Cross-workspace `SERVER_ADMIN` `list_issues` (`lod="full"`) fix ([issues.py](file:///home/adamoutler/kanban/kanban/services/issues.py#L1132-L1165)):**
+  - `_hydrate_batch_issue_context` now preserves all `manifest_batch.raw_era_by_object` rows returned by `list_objects_effective_access` (which already filters to `ACTIVE` principals under `SECURITY DEFINER`) instead of discarding rows whose home-workspace `Principal` record is hidden by `principals_restrictive_ws_rls`, and falls back to `SELECT public.app_is_active_principal_in_workspace(:pid, :ws_id)` (`lines 1143-1160`) when `principals_by_id.get(...)` is `None`. From an operator UX perspective, this prevents cross-workspace `SERVER_ADMIN` board/list views from receiving false `404` responses or stripped capability arrays when inspecting foreign workspaces at `lod="full"`.
+- **Batch `CredentialBoundary.capability_mask` intersection ([issues.py](file:///home/adamoutler/kanban/kanban/services/issues.py#L910-L943)):**
+  - `_batch_evaluate_capabilities` (`lines 940-942`) now intersects `base_caps` with `caller.credential_boundary.capability_mask` whenever `caller.credential_boundary is not None`, aligning batch `Issue.capabilities` payloads with single-object `evaluate_capabilities` and `AccessManifest.caller_capabilities` so scoped clients do not receive optimistic `EDIT`/`DELETE`/`SHARE` flags that fail on mutation.
 
----
+### 1.2 User Avatar CAS Ref-Count Protection (`p6_61`), Advisory Locking & `URI-01` Contract
+- **Append-only migration `p6_61_cas_refcount_include_user_avatars` ([p6_61_cas_refcount_include_user_avatars.up.sql](file:///home/adamoutler/kanban/database/migrations/sql/p6_61_cas_refcount_include_user_avatars.up.sql#L35-L62)):**
+  - Preserves `p6_60` untouched and updates `public.app_filter_unreferenced_storage_keys` (`lines 53-55`) to check `NOT EXISTS (SELECT 1 FROM public.user_preferences up WHERE up.avatar_storage_key = v_key)` under `pg_advisory_xact_lock(hashtextextended('cas:' || v_key, 0))` (`line 42`). Permanently purging an attachment or entity icon can no longer unlink a content-addressed `STOR-02` blob that also backs a user's avatar in the UI.
+- **Avatar upload CAS advisory lock & `URI-01` contract parity ([user_settings.py](file:///home/adamoutler/kanban/kanban/api/v1/user_settings.py#L690-L695), [storage_contracts.py](file:///home/adamoutler/kanban/kanban/storage_contracts.py#L275-L291)):**
+  - `_process_and_store_avatar` (`user_settings.py:692-694`) computes `storage_key` and acquires `acquire_cas_storage_key_lock(db_session, storage_key)` prior to `blob_store.store(...)` and the `user_preferences` upsert.
+  - `PERSISTED_URI_CONTRACTS["URI-01"]` (`storage_contracts.py:280-286`) registers `"user_preferences.avatar_storage_key"` in `persisted_locations`.
 
-## 2. Attachment Endpoint & RFC 7807 Error Contract Audit
+### 1.3 Sticky Unarchive Attachment Guard & Comment Mention-Before-Bind Ordering
+- **Sticky unarchive copy reference guard ([stickies.py](file:///home/adamoutler/kanban/kanban/services/stickies.py#L1283-L1292)):**
+  - `unarchive_sticky_copy` runs `guard_and_bind_attachment_references` inside `async with session.begin_nested():`, ensuring an unarchived sticky copy cannot silently retain attachment references whose owning doc/page is no longer accessible to the caller.
+- **Comment mention resolution prior to draft auto-binding ([comments.py](file:///home/adamoutler/kanban/kanban/services/comments.py#L317-L345)):**
+  - `create_comment` executes `resolve_mentions` (`lines 317-323`) ahead of `async with session.begin_nested(): await guard_and_bind_attachment_references(...)` (`lines 325-334`). If a comment requires mention acknowledgment (e.g., mentioning a principal without access to the issue) while also embedding a fresh draft image, the mention confirmation flow returns cleanly without prematurely mutating or binding the draft attachment.
 
-1. **`GET /api/v1/attachments/{attachment_id}/access` (`kanban/api/v1/attachments.py:470-487`):**
-   - Executes `get_attachment_or_404`, `require_attachment_view`, and `build_attachment_access_manifest` inside `async with timing_floor(floor_ms=25.0):`, returning uniform `404 NOT_FOUND` across missing, cross-workspace, soft-deleted-owner, and unauthorized attachments.
-2. **`422 ATTACHMENT_NOT_ACCESSIBLE` (`kanban/attachments/reference_guard.py:269-276`, `338-402`; `kanban/api/problems.py:134-140`):**
-   - Enforces write-time `Refs(new) - Refs(old)` verification across normalized Markdown, URL-encoded/relative API paths, comments, docs, pages, page version restores, stickies, workpads, and editable custom fields inside `async with timing_floor(floor_ms=25.0):`.
-   - Collapses missing, cross-tenant, trashed, denied, and unauthorized draft references into one non-enumerating `422 ATTACHMENT_NOT_ACCESSIBLE` response paired with a verified `PROBLEM_HELP_CATALOG` remediation entry (`build-check.txt:32-34`).
-3. **`409 ATTACHMENT_REPARENT_WIDENS_ACCESS` (`kanban/attachments/service.py:205-286`, `339-370`; `kanban/api/problems.py:141-147`):**
-   - Evaluated inside a `SAVEPOINT` strictly after `_validate_reparent_target_locks` confirms live `VIEW` (plus `EDIT`/`COMMENT`) on both source and target resources and any parent `Doc`s (`404` otherwise).
-   - `extra` payload (`attachment_refs`, `widened_principal_count`, `widens_public_exposure`, `requires_capability: "SHARE"`) provides clean operator/agent widening context while leaking zero restricted principal IDs, handles, display names, or group names.
-
----
-
-## 3. OpenAPI, TypeScript Schema Parity, & Build Gate Audit
-
-- Inspected `docs/qa/KAN-862/git-diff.patch:8072-8411` (`kanban/web/openapi.json` and `kanban/web/src/api/schema.gen.ts`) and `docs/qa/KAN-862/build-check.txt:1-59`:
-  - `/api/v1/attachments/{attachment_id}/access`, `AccessManifest` (`owner_canonical_key`, `owner_object_id`, `owner_object_type`), and `ManifestDenyOverride` (`inherited`) are cleanly generated via `openapi-typescript`.
-  - `check_no_dashes --all`, `check_docs_taxonomy` (0 violations), `tsc -b --noEmit`, and `eslint . --max-warnings 0` all pass cleanly.
+### 1.4 Documentation Metrics (`128` Migrations), OpenAPI Check & Test Proof
+- **Metrics & manifest synchronization ([README.md](file:///home/adamoutler/kanban/README.md#L350-L351), [database/AGENTS.md](file:///home/adamoutler/kanban/database/AGENTS.md#L21-L25), [test_feature_comparison_parity.py](file:///home/adamoutler/kanban/kanban/tests/test_feature_comparison_parity.py#L414-L424)):**
+  - `README.md:350`, `test_feature_comparison_parity.py:420`, and `build-check.txt:36` all match `101` SQLAlchemy 2.0 models, `128` Alembic single-head migrations (`p6_61_cas_refcount_include_user_avatars`), `329` paths, `436` operations, and `461` schemas.
+  - `database/AGENTS.md:25` documents both `p6_60_attachment_owner_and_manifest_conservation` and `p6_61_cas_refcount_include_user_avatars` (`user_preferences.avatar_storage_key` CAS preservation).
+- **Static gates, OpenAPI parity & coverage ([build-check.txt](file:///home/adamoutler/kanban/docs/qa/KAN-862/build-check.txt#L1-L50), [unit-test-results.txt](file:///home/adamoutler/kanban/docs/qa/KAN-862/unit-test-results.txt#L1-L234)):**
+  - `ruff check`, `ruff format --check` (`4,575` files), `mypy` (`1,864` files), `lint-imports` (`2 kept, 0 broken`), `scripts.check_no_dashes --all`, `scripts.check_docs_taxonomy` (`0` violations), `check-migrations --static-only` (`128` migrations), `audit-rls --equivalence` (`PROVEN=108 LEAK=0 POSSIBLE=0 UNKNOWN=0 EXEMPT=2`, `11/11` probes), and `pnpm --dir kanban/web check:api` all exit `0`.
+  - `unit-test-results.txt` records `192 passed` with `98%` combined branch coverage across the 4 target modules (`reference_guard.py` `99%`, `service.py` `100%`, `storage.py` `99%`, `access_manifest.py` `96%`), `127 passed` in the expanded regression suite, and `test_kan85_list_issues_100_items_query_count_bound` passing (`1.67s`).
 
 ---
 
-## VERDICT: APPROVED
+## 2. Residual UX & Documentation Observations (Non-Blocking / Deferred to `KAN-859`)
 
-- **Post-Implementation Status:** `APPROVED` (zero defects or UX/contract regressions found).
-- **Audited References:** `kanban/security/access_manifest.py:157-220`, `kanban/security/access_manifest.py:499-612`, `kanban/security/access_manifest.py:1000-1452`, `kanban/api/v1/attachments.py:470-487`, `kanban/attachments/reference_guard.py:269-402`, `kanban/attachments/service.py:205-370`, `kanban/api/problems.py:134-148`, `kanban/web/openapi.json`, `kanban/web/src/api/schema.gen.ts`, and `docs/qa/KAN-862/build-check.txt:1-59`.
+1. **Frontend UI Consumption & Playwright Multi-Viewport Screenshots Deferred to `KAN-859`:**
+   - Machine-generated `kanban/web/src/api/schema.gen.ts` exposes `/api/v1/attachments/{attachment_id}/access`, `AccessManifest.{owner_object_id, owner_object_type, owner_canonical_key}`, and `ManifestDenyOverride.inherited`, while handwritten `kanban/web/src/features/access/types.ts`, `AccessInspectorPopover.tsx` (rendering `inherited_scope.scope_label` and attachment container linkage), `ManageAccessModal.tsx` (disabling `Revoke` when `d.inherited === true`), `MediaViewport.tsx` attachment `🛡️` inspector triggers, and desktop/tablet/mobile Playwright screenshots remain intentionally deferred to `KAN-859`.
+2. **Uniform Document-Level `422 ATTACHMENT_NOT_ACCESSIBLE` & Static `errorHelpCatalog.ts` Mirroring:**
+   - `_raise_not_accessible()` ([reference_guard.py](file:///home/adamoutler/kanban/kanban/attachments/reference_guard.py#L153-L160)) intentionally omits per-UUID failure lists in `extra` to maintain zero-oracle anti-enumeration uniformity, providing remediation guidance via RFC 7807 `PROBLEM_HELP_CATALOG` (`doc_href` and `help_summary` in [problems.py](file:///home/adamoutler/kanban/kanban/api/problems.py#L134-L148)). Static frontend catalog keys in `kanban/web/src/components/help/errorHelpCatalog.ts` and Sticky-to-Doc `409 ATTACHMENT_REPARENT_WIDENS_ACCESS` confirmation UI should be wired during `KAN-859`.
+3. **Minor Prose Enumeration Nit in `database/AGENTS.md:30`:**
+   - While `database/AGENTS.md:25` explicitly documents `p6_61` preserving `user_preferences.avatar_storage_key` and `kanban/storage_contracts.py:284` lists `"user_preferences.avatar_storage_key"` in `URI-01`, the prose summary bullet at [database/AGENTS.md](file:///home/adamoutler/kanban/database/AGENTS.md#L30) still mentions only the first three columns (`attachments.storage_key`, `workspaces.icon_storage_key`, `projects.icon_storage_key`). Non-blocking documentation polish.
+
+---
+
+## 3. Specialist Gate Decision
+
+**VERDICT: APPROVED**

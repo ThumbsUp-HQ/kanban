@@ -281,6 +281,7 @@ PERSISTED_URI_CONTRACTS: Final[dict[str, PersistedUriContract]] = {
             "attachments.storage_key",
             "workspaces.icon_storage_key",
             "projects.icon_storage_key",
+            "user_preferences.avatar_storage_key",
             "portable_bundle.tar.gz:attachments/sha256/<64hex>",
         ),
         cascade_impact=(

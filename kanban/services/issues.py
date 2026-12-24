@@ -59,6 +59,7 @@ from database.models import (
     WorkflowTransitionHook,
 )
 from kanban.achievements.evaluator import record_hostile_paste_metric
+from kanban.api.deps import resolve_active_workspace_id
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.v1.schemas.assignees import (
     FREE_TEXT_HINT,
@@ -845,7 +846,7 @@ class _BatchIssueHydrationContext:
     labels_by_issue: dict[uuid.UUID, list[LabelSummary]]
     modules_by_issue: dict[uuid.UUID, list[Module]]
     assignees_by_issue: dict[uuid.UUID, list[AssigneeResponse]]
-    era_by_issue: dict[uuid.UUID, list[tuple[EffectiveResourceAccess, Principal]]]
+    era_by_issue: dict[uuid.UUID, list[EffectiveResourceAccess]]
     principals_by_id: dict[uuid.UUID, Principal]
     human_all_pids: set[uuid.UUID]
     agent_all_pids: set[uuid.UUID]
@@ -921,7 +922,7 @@ def _batch_evaluate_capabilities(
     human_deny = 0
     agent_allow = 0
     agent_deny = 0
-    for era_row, _ in ctx.era_by_issue.get(issue.id, []):
+    for era_row in ctx.era_by_issue.get(issue.id, []):
         if era_row.principal_id in ctx.human_all_pids:
             human_allow |= era_row.allow_mask
             human_deny |= era_row.deny_mask
@@ -931,9 +932,14 @@ def _batch_evaluate_capabilities(
 
     human_mask = Capability(human_allow & (~human_deny))
     if caller.agent_principal_id is None:
-        return Capability(human_mask & ctx.effective_token_mask)
-    agent_mask = Capability(agent_allow & (~agent_deny))
-    return Capability(human_mask & agent_mask & ctx.effective_token_mask)
+        base_caps = Capability(human_mask & ctx.effective_token_mask)
+    else:
+        agent_mask = Capability(agent_allow & (~agent_deny))
+        base_caps = Capability(human_mask & agent_mask & ctx.effective_token_mask)
+
+    if caller.credential_boundary is not None:
+        return Capability(base_caps & caller.credential_boundary.capability_mask)
+    return base_caps
 
 
 async def _batch_build_access_manifest(
@@ -1092,9 +1098,7 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
                 )
             )
 
-    era_by_issue: dict[uuid.UUID, list[tuple[EffectiveResourceAccess, Principal]]] = {
-        iid: [] for iid in issue_ids
-    }
+    era_by_issue: dict[uuid.UUID, list[EffectiveResourceAccess]] = {iid: [] for iid in issue_ids}
     principals_by_id: dict[uuid.UUID, Principal] = {}
     objects_by_id: dict[uuid.UUID, ObjectRecord] = {}
     human_all_pids = {caller.principal_id}
@@ -1125,19 +1129,35 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
         )
         objects_by_id = manifest_batch.objects_by_id
         principals_by_id = manifest_batch.principals_by_id
+        # list_objects_effective_access (p6_60) already filters to ACTIVE principals
+        # under SECURITY DEFINER; preserve cross-workspace SERVER_ADMIN rows even when
+        # principals_restrictive_ws_rls hides their home-workspace Principal row.
         for obj_id, era_rows in manifest_batch.raw_era_by_object.items():
-            target_list = era_by_issue.setdefault(obj_id, [])
-            for era_row in era_rows:
-                princ_row = principals_by_id.get(era_row.principal_id)
-                if princ_row is not None:
-                    target_list.append((era_row, princ_row))
+            era_by_issue[obj_id] = list(era_rows)
 
+        active_ws_id = resolve_active_workspace_id(session, caller)
         human_p = principals_by_id.get(caller.principal_id)
-        human_active = human_p is not None and human_p.status == "ACTIVE"
+        if human_p is not None:
+            human_active = human_p.status == "ACTIVE"
+        else:
+            human_active = bool(
+                await session.scalar(
+                    text("SELECT public.app_is_active_principal_in_workspace(:pid, :ws_id)"),
+                    {"pid": caller.principal_id, "ws_id": active_ws_id},
+                )
+            )
         agent_active = True
         if caller.agent_principal_id is not None:
             agent_p = principals_by_id.get(caller.agent_principal_id)
-            agent_active = agent_p is not None and agent_p.status == "ACTIVE"
+            if agent_p is not None:
+                agent_active = agent_p.status == "ACTIVE"
+            else:
+                agent_active = bool(
+                    await session.scalar(
+                        text("SELECT public.app_is_active_principal_in_workspace(:pid, :ws_id)"),
+                        {"pid": caller.agent_principal_id, "ws_id": active_ws_id},
+                    )
+                )
         effective_token_mask = (
             parse_token_scope_mask(caller.token_scopes)
             if (human_active and agent_active)
