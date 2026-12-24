@@ -92,6 +92,7 @@ class ActivityEventType(StrEnum):
     LABEL_UPDATED = "LABEL_UPDATED"
     LABEL_DELETED = "LABEL_DELETED"
     ATTACHMENT_UPLOADED = "ATTACHMENT_UPLOADED"
+    ATTACHMENT_REPARENTED = "ATTACHMENT_REPARENTED"
     MODULE_CREATED = "MODULE_CREATED"
     MODULE_UPDATED = "MODULE_UPDATED"
     MODULE_DELETED = "MODULE_DELETED"
@@ -267,6 +268,7 @@ EVENT_CATEGORY: Final[Mapping[ActivityEventType, ActivityCategory]] = MappingPro
         ActivityEventType.LABEL_UPDATED: ActivityCategory.HISTORY,
         ActivityEventType.LABEL_DELETED: ActivityCategory.HISTORY,
         ActivityEventType.ATTACHMENT_UPLOADED: ActivityCategory.HISTORY,
+        ActivityEventType.ATTACHMENT_REPARENTED: ActivityCategory.HISTORY,
         ActivityEventType.MODULE_CREATED: ActivityCategory.HISTORY,
         ActivityEventType.MODULE_UPDATED: ActivityCategory.HISTORY,
         ActivityEventType.MODULE_DELETED: ActivityCategory.HISTORY,

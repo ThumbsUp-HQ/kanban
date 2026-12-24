@@ -43,7 +43,7 @@
         "type": "object"
       },
       "AccessManifest": {
-        "description": "Complete S3.4 access manifest powering the \ud83d\udee1\ufe0f access pill and inspector.",
+        "description": "Complete S3.4 access manifest powering the access pill and inspector.",
         "properties": {
           "agents": {
             "description": "In-boundary active agents",
@@ -107,8 +107,45 @@
                 "type": "null"
               }
             ],
-            "description": "Type of object (e.g. issue, project)",
+            "description": "Type of object (e.g. issue, project, attachment)",
             "title": "Object Type"
+          },
+          "owner_canonical_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Owning container canonical key for bound attachments",
+            "title": "Owner Canonical Key"
+          },
+          "owner_object_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Owning container object UUID for bound attachments",
+            "title": "Owner Object Id"
+          },
+          "owner_object_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Owning container object kind for bound attachments",
+            "title": "Owner Object Type"
           },
           "pill_label": {
             "description": "Compact header pill label, e.g. 'Project + 2'",
@@ -117,7 +154,7 @@
           },
           "redacted_count": {
             "default": 0,
-            "description": "Total count of redacted out-of-boundary principals",
+            "description": "Total count of redacted out-of-boundary concrete viewers",
             "title": "Redacted Count",
             "type": "integer"
           },
@@ -11880,6 +11917,12 @@
             "description": "Principal name or '1 Restricted Principal' if redacted",
             "title": "Display Name",
             "type": "string"
+          },
+          "inherited": {
+            "default": false,
+            "description": "True if override is inherited solely from project/parent scope",
+            "title": "Inherited",
+            "type": "boolean"
           },
           "principal_id": {
             "anyOf": [
@@ -28742,9 +28785,9 @@
   },
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.3321",
-    "x-build-commit": "36da40f49504",
-    "x-openapi-bundle-hash": "6ded1f1b49f7b638cc3661b78179ec3773e1c9c54967c1826734ad1e428d64b6"
+    "version": "0.2.3327",
+    "x-build-commit": "7471f2d4c866",
+    "x-openapi-bundle-hash": "3f75044984f289ef539f8f87b0f8ccc4deff322b415bfd48bb4578cde2e83c1c"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -36843,6 +36886,78 @@
         ]
       }
     },
+    "/api/v1/attachments/{attachment_id}/access": {
+      "get": {
+        "description": "Retrieve AccessManifest for an attachment enforcing live owner VIEW and timing floor.",
+        "operationId": "get_attachment_access_api_v1_attachments__attachment_id__access_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessManifest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests - rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Retrieve anti-enumeration access manifest for an attachment",
+        "tags": [
+          "attachments"
+        ]
+      }
+    },
     "/api/v1/attachments/{attachment_id}/content": {
       "get": {
         "description": "Retrieve attachment content blob enforcing signature, live RLS, and .svg sandbox shield.",
@@ -44835,7 +44950,7 @@
     },
     "/api/v1/oauth/device/activate": {
       "post": {
-        "description": "Approve or deny a device authorization request with optional scope and project narrowing.",
+        "description": "Approve or deny a device authorization request with optional scope and project narrowing.\n\nPer RFC 8628 Sections 3.3 and 5.4 (and aligned with OAuth 2.0 Security BCP / RFC 9700),\ndevice activation is a user-interaction endpoint and rejects non-interactive API keys,\nMCP credentials, boundary-confined tokens, and callers without an interactive session\nacross all surfaces (agent, docs, admin). This prevents headless tokens from\nself-approving persistent refresh grants without changing browser-based interaction.",
         "operationId": "activate_device_api_v1_oauth_device_activate_post",
         "requestBody": {
           "content": {

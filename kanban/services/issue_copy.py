@@ -11,6 +11,7 @@ from database.models import (
     Issue,
     IssueLabel,
     IssueModule,
+    ObjectKind,
     ObjectRecord,
     Project,
     WorkflowState,
@@ -23,6 +24,7 @@ from kanban.api.v1.schemas.issue_copy import (
     IssueCopySkipped,
 )
 from kanban.api.v1.schemas.links import LinkCreateRequest
+from kanban.attachments.reference_guard import extract_attachment_ids
 from kanban.content import ContentNormalizeError, normalize_to_markdown
 from kanban.security.granular_permissions import GranularPermission, require_permissions
 from kanban.security.permissions import Capability, evaluate_capabilities
@@ -394,19 +396,34 @@ async def copy_issue(  # noqa: C901, PLR0912, PLR0915
                 CopiedSubIssueSummary(source_key=r.canonical_key, copy_key=sub_canonical_key)
             )
 
-        # 6. Copy attachments if requested
+        # 6. Copy attachments if requested and rewrite embedded attachment IDs
         copied_attachments = 0
         if req.include_attachments:
-            # Collect all issues copied: top-level + readable sub-issues
             source_to_copy_pairs = [(source_issue.id, top_copy.id)]
             source_to_copy_pairs.extend((r.issue_id, id_map[r.issue_id]) for r in readable_rows)
+            copy_objs: dict[uuid.UUID, Issue] = {top_copy.id: top_copy}
+            if readable_rows:
+                sub_copies = (
+                    (
+                        await session.execute(
+                            select(Issue).where(
+                                Issue.id.in_([id_map[r.issue_id] for r in readable_rows])
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                for sc in sub_copies:
+                    copy_objs[sc.id] = sc
 
             for src_id, target_id in source_to_copy_pairs:
                 att_rows = (
                     (
                         await session.execute(
                             select(Attachment).where(
-                                Attachment.issue_id == src_id,
+                                Attachment.owner_object_id == src_id,
+                                Attachment.owner_object_type == ObjectKind.ISSUE,
                                 Attachment.workspace_id == caller.workspace_id,
                             )
                         )
@@ -415,24 +432,42 @@ async def copy_issue(  # noqa: C901, PLR0912, PLR0915
                     .all()
                 )
 
+                att_id_map: dict[str, str] = {}
                 for att in att_rows:
                     new_att = Attachment(
                         workspace_id=caller.workspace_id,
                         project_id=project.id,
                         issue_id=target_id,
+                        owner_object_id=target_id,
+                        owner_object_type=ObjectKind.ISSUE,
                         uploaded_by_id=caller.principal_id,
                         original_filename=att.original_filename,
                         content_type=att.content_type,
                         byte_size=att.byte_size,
                         pixel_width=att.pixel_width,
                         pixel_height=att.pixel_height,
+                        page_count=att.page_count,
                         blob_sha256=att.blob_sha256,
                         storage_key=att.storage_key,
                     )
                     session.add(new_att)
+                    await session.flush()
+                    att_id_map[str(att.id)] = str(new_att.id)
                     copied_attachments += 1
 
+                if att_id_map:
+                    target_issue_obj = copy_objs.get(target_id)
+                    if target_issue_obj is not None and target_issue_obj.description_markdown:
+                        updated_desc = target_issue_obj.description_markdown
+                        referenced_ids = extract_attachment_ids(updated_desc)
+                        for old_id_str, new_id_str in att_id_map.items():
+                            if any(str(rid) == old_id_str for rid in referenced_ids):
+                                updated_desc = updated_desc.replace(old_id_str, new_id_str)
+                                updated_desc = updated_desc.replace(old_id_str.upper(), new_id_str)
+                        target_issue_obj.description_markdown = updated_desc
+
             await session.flush()
+            await session.refresh(top_copy)
 
         # 7. Optional RELATES_TO link from top copy to original issue
         link_id: uuid.UUID | None = None

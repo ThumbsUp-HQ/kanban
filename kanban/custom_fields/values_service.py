@@ -15,10 +15,12 @@ from database.models import (
     CustomFieldDefinition,
     Issue,
     IssueCustomFieldValue,
+    ObjectKind,
     ObjectRecord,
 )
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.v1.schemas.custom_fields import CustomFieldValueItem
+from kanban.attachments.reference_guard import guard_and_bind_attachment_references
 from kanban.content.unicode_guard import ContentNormalizeError
 from kanban.custom_fields.output_formats import (
     check_no_surrogates,
@@ -342,6 +344,24 @@ class IssueCustomFieldValueService:
             )
 
         validated = validate_and_scan_editable_value(defn, raw_value, enforce_required=True)
+        existing_cf = (
+            await session.execute(
+                select(IssueCustomFieldValue).where(
+                    IssueCustomFieldValue.issue_id == issue.id,
+                    IssueCustomFieldValue.field_id == defn.id,
+                )
+            )
+        ).scalar_one_or_none()
+        await guard_and_bind_attachment_references(
+            session,
+            caller,
+            workspace_id=issue.workspace_id,
+            project_id=issue.project_id,
+            target_owner_id=issue.id,
+            target_owner_type=ObjectKind.ISSUE,
+            new_payload=validated,
+            old_payload=existing_cf.value_json if existing_cf is not None else None,
+        )
         old_val, saved_row = await _upsert_or_delete_value(
             session,
             workspace_id=issue.workspace_id,
@@ -584,6 +604,24 @@ class IssueCustomFieldValueService:
 
         changes: list[tuple[str, Any, Any]] = []
         for defn, validated in prepared:
+            existing_cf = (
+                await session.execute(
+                    select(IssueCustomFieldValue).where(
+                        IssueCustomFieldValue.issue_id == issue.id,
+                        IssueCustomFieldValue.field_id == defn.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            await guard_and_bind_attachment_references(
+                session,
+                caller,
+                workspace_id=issue.workspace_id,
+                project_id=issue.project_id,
+                target_owner_id=issue.id,
+                target_owner_type=ObjectKind.ISSUE,
+                new_payload=validated,
+                old_payload=existing_cf.value_json if existing_cf is not None else None,
+            )
             old_val, _ = await _upsert_or_delete_value(
                 session,
                 workspace_id=issue.workspace_id,

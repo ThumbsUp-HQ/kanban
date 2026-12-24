@@ -820,6 +820,8 @@ class PlaneImporter:
                     id=att_id,
                     workspace_id=workspace_id,
                     project_id=target_project_id,
+                    owner_object_id=target_project_id,
+                    owner_object_type=ObjectKind.PROJECT,
                     uploaded_by_id=self.caller.principal_id,
                     original_filename=att_filename,
                     content_type=detected_type,

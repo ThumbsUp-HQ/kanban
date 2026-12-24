@@ -12,8 +12,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final, Literal
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, event, func, or_, select, text
 
+from database.models.attachments import Attachment, AttachmentReference
 from database.models.base import ObjectKind
 from database.models.destructive_token import DestructiveConfirmationToken
 from database.models.issues import (
@@ -25,6 +26,7 @@ from database.models.issues import (
     IssueSubscription,
 )
 from database.models.knowledge import Doc, Page, PageVersion, Sticky
+from database.models.principals import Principal
 from database.models.projects import (
     Cycle,
     Module,
@@ -37,10 +39,14 @@ from database.models.projects import (
 )
 from database.models.spine import ObjectLink, ObjectRecord, Workspace
 from kanban.api.problems import ProblemException, not_found
+from kanban.attachments.storage import LocalFilesystemBlobStore
 from kanban.security.permissions import Capability, require_capability
 from kanban.services.activity import ActivityEventType, record_activity
+from kanban.storage_contracts import resolve_attachments_dir
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from kanban.api.deps import PrincipalContext
@@ -52,10 +58,204 @@ __all__ = [
     "DestructiveRestoreResult",
     "ObjectBlastRadius",
     "compute_object_blast_radius",
+    "drain_pending_cas_unlinks",
     "execute_delete",
+    "queue_cas_blob_unlinks",
     "request_delete",
     "restore_object",
 ]
+
+_CAS_QUEUE_INFO_KEY: Final[str] = "_cas_unlink_queue"
+_CAS_LISTENERS_INFO_KEY: Final[str] = "_cas_unlink_listeners_installed"
+
+
+def _txn_is_descendant_or_eq(candidate: object, ancestor: object) -> bool:
+    """Return True if candidate SQLAlchemy SessionTransaction is ancestor or nested under it."""
+    cur = candidate
+    while cur is not None:
+        if cur is ancestor:
+            return True
+        cur = getattr(cur, "parent", None)
+    return False
+
+
+def _on_cas_after_commit(sync_session: Any) -> None:  # noqa: ANN401
+    """Execute queued CAS blob unlinks strictly after top-level DB commit."""
+    # SQLAlchemy also emits after_commit when a SAVEPOINT (begin_nested) releases;
+    # defer filesystem unlinks until the outermost transaction commits.
+    if sync_session.in_transaction():
+        return
+    pending: list[tuple[object, LocalFilesystemBlobStore, str]] = sync_session.info.pop(
+        _CAS_QUEUE_INFO_KEY, []
+    )
+    for _txn, store, storage_key in pending:
+        store.delete(storage_key)
+
+
+def _on_cas_after_soft_rollback(
+    sync_session: Any,  # noqa: ANN401
+    previous_transaction: object,
+) -> None:
+    """Discard queued CAS blob unlinks belonging to a rolled-back savepoint or transaction."""
+    pending: list[tuple[object, LocalFilesystemBlobStore, str]] | None = sync_session.info.get(
+        _CAS_QUEUE_INFO_KEY
+    )
+    if not pending:
+        return
+    kept = [item for item in pending if not _txn_is_descendant_or_eq(item[0], previous_transaction)]
+    if kept:
+        sync_session.info[_CAS_QUEUE_INFO_KEY] = kept
+    else:
+        sync_session.info.pop(_CAS_QUEUE_INFO_KEY, None)
+
+
+def _ensure_cas_listeners(session: AsyncSession) -> None:
+    """Install idempotent after_commit and after_soft_rollback listeners on sync_session."""
+    sync_session = session.sync_session
+    if sync_session.info.get(_CAS_LISTENERS_INFO_KEY):
+        return
+    event.listen(sync_session, "after_commit", _on_cas_after_commit)
+    event.listen(sync_session, "after_soft_rollback", _on_cas_after_soft_rollback)
+    sync_session.info[_CAS_LISTENERS_INFO_KEY] = True
+
+
+def queue_cas_blob_unlinks(
+    session: AsyncSession,
+    storage_keys: Sequence[str],
+    blob_store: LocalFilesystemBlobStore | None = None,
+) -> list[str]:
+    """Queue unreferenced CAS storage keys for post-commit filesystem unlink."""
+    unique_keys = sorted({k for k in storage_keys if k})
+    if not unique_keys:
+        return []
+    _ensure_cas_listeners(session)
+    store = (
+        blob_store
+        if blob_store is not None
+        else LocalFilesystemBlobStore(resolve_attachments_dir())
+    )
+    sync_session = session.sync_session
+    txn = sync_session.get_nested_transaction() or sync_session.get_transaction()
+    queue: list[tuple[object, LocalFilesystemBlobStore, str]] = sync_session.info.setdefault(
+        _CAS_QUEUE_INFO_KEY, []
+    )
+    queue.extend((txn, store, key) for key in unique_keys)
+    return unique_keys
+
+
+def drain_pending_cas_unlinks(session: AsyncSession) -> list[str]:
+    """Flush and unlink queued CAS blobs immediately (for SAVEPOINT-isolated tests)."""
+    pending: list[tuple[object, LocalFilesystemBlobStore, str]] = session.sync_session.info.pop(
+        _CAS_QUEUE_INFO_KEY, []
+    )
+    removed: list[str] = []
+    for _txn, store, storage_key in pending:
+        store.delete(storage_key)
+        removed.append(storage_key)
+    return removed
+
+
+def _build_purge_ref_conditions(
+    *,
+    target_kind: str,
+    target_id: uuid.UUID,
+    att_ids: list[uuid.UUID],
+    purged_owner_ids: Sequence[uuid.UUID],
+    purged_comment_ids: Sequence[uuid.UUID],
+) -> list[Any]:
+    """Build SQLAlchemy OR filters for AttachmentReference rows deleted during purge."""
+    ref_conditions: list[Any] = []
+    if att_ids:
+        ref_conditions.append(AttachmentReference.attachment_id.in_(att_ids))
+    if purged_owner_ids:
+        ref_conditions.append(
+            (AttachmentReference.source_type.in_(("issue", "doc", "page", "sticky")))
+            & (AttachmentReference.source_id.in_(list(purged_owner_ids)))
+        )
+    if purged_comment_ids:
+        ref_conditions.append(
+            (AttachmentReference.source_type == "issue_comment")
+            & (AttachmentReference.source_id.in_(list(purged_comment_ids)))
+        )
+    if target_kind == "project":
+        ref_conditions.append(AttachmentReference.project_id == target_id)
+    return ref_conditions
+
+
+async def _purge_owned_attachments_and_queue_unlinks(  # noqa: PLR0913
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    target_kind: str,
+    target_id: uuid.UUID,
+    purged_owner_ids: Sequence[uuid.UUID],
+    purged_comment_ids: Sequence[uuid.UUID],
+    extra_storage_keys: Sequence[str] = (),
+    blob_store: LocalFilesystemBlobStore | None = None,
+) -> list[str]:
+    """Delete owned AttachmentReference and Attachment rows and queue unreferenced CAS blobs."""
+    att_conditions: list[Any] = []
+    if purged_owner_ids:
+        att_conditions.append(Attachment.owner_object_id.in_(list(purged_owner_ids)))
+    if target_kind == "project":
+        att_conditions.append(Attachment.project_id == target_id)
+
+    att_rows: list[tuple[uuid.UUID, str]] = []
+    if att_conditions:
+        raw_att_rows = (
+            await session.execute(
+                select(Attachment.id, Attachment.storage_key).where(
+                    Attachment.workspace_id == workspace_id,
+                    or_(*att_conditions),
+                )
+            )
+        ).all()
+        att_rows = [(r[0], r[1]) for r in raw_att_rows]
+
+    att_ids = [r[0] for r in att_rows]
+    candidate_keys = sorted({r[1] for r in att_rows} | {k for k in extra_storage_keys if k})
+    ref_conditions = _build_purge_ref_conditions(
+        target_kind=target_kind,
+        target_id=target_id,
+        att_ids=att_ids,
+        purged_owner_ids=purged_owner_ids,
+        purged_comment_ids=purged_comment_ids,
+    )
+
+    if ref_conditions:
+        await session.execute(
+            delete(AttachmentReference).where(
+                AttachmentReference.workspace_id == workspace_id,
+                or_(*ref_conditions),
+            )
+        )
+
+    if att_ids:
+        await session.execute(
+            delete(Attachment).where(
+                Attachment.workspace_id == workspace_id,
+                Attachment.id.in_(att_ids),
+            )
+        )
+
+    if not candidate_keys:
+        return []
+
+    unreferenced = list(
+        (
+            await session.execute(
+                text(
+                    "SELECT unnest(public.app_filter_unreferenced_storage_keys("
+                    "CAST(:keys AS text[])))"
+                ),
+                {"keys": candidate_keys},
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return queue_cas_blob_unlinks(session, unreferenced, blob_store=blob_store)
+
 
 ALLOWED_TARGET_KINDS: Final[frozenset[str]] = frozenset(
     {"issue", "project", "doc", "page", "sticky", "cycle", "module", "view"}
@@ -505,7 +705,10 @@ async def compute_object_blast_radius(  # noqa: PLR0913, PLR0915
         ).scalar_one() or 0
         attachment_count = (
             await session.execute(
-                text("SELECT count(*) FROM attachments WHERE issue_id = :issue_id"),
+                text(
+                    "SELECT count(*) FROM attachments "
+                    "WHERE owner_object_id = :issue_id OR issue_id = :issue_id"
+                ),
                 {"issue_id": obj.id},
             )
         ).scalar_one() or 0
@@ -764,6 +967,8 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     confirmation_token: str,
     confirm_phrase: str,
     reason: str,
+    *,
+    blob_store: LocalFilesystemBlobStore | None = None,
 ) -> DestructiveExecuteResult:
     """Stage 2: Atomic single-use claim, fail-closed verification, and destructive execution."""
     if caller.aal_level < _REQUIRED_AAL:
@@ -998,9 +1203,27 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                 },
             )
 
-        # 4b: Delete entity rows and objects spine
+        # 4b: Delete owned attachments/references, entity rows, and objects spine
         await session.execute(text("SET LOCAL kanban.allow_project_delete = 'on'"))
         if target_kind == "issue":
+            comment_ids = list(
+                (
+                    await session.execute(
+                        select(IssueComment.id).where(IssueComment.issue_id == target_obj.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            await _purge_owned_attachments_and_queue_unlinks(
+                session,
+                workspace_id=caller.workspace_id,
+                target_kind=target_kind,
+                target_id=target_obj.id,
+                purged_owner_ids=[target_obj.id],
+                purged_comment_ids=comment_ids,
+                blob_store=blob_store,
+            )
             await session.execute(
                 delete(IssueComment).where(IssueComment.issue_id == target_obj.id)
             )
@@ -1016,6 +1239,15 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
 
         elif target_kind == "page":
             affected_page_ids = [target_obj.id, *live_blast.descendant_ids]
+            await _purge_owned_attachments_and_queue_unlinks(
+                session,
+                workspace_id=caller.workspace_id,
+                target_kind=target_kind,
+                target_id=target_obj.id,
+                purged_owner_ids=affected_page_ids,
+                purged_comment_ids=(),
+                blob_store=blob_store,
+            )
             await session.execute(
                 delete(PageVersion).where(PageVersion.page_id.in_(affected_page_ids))
             )
@@ -1028,6 +1260,15 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         elif target_kind == "doc":
             pages_res = await session.execute(select(Page.id).where(Page.doc_id == target_obj.id))
             doc_page_ids = list(pages_res.scalars().all())
+            await _purge_owned_attachments_and_queue_unlinks(
+                session,
+                workspace_id=caller.workspace_id,
+                target_kind=target_kind,
+                target_id=target_obj.id,
+                purged_owner_ids=[target_obj.id, *doc_page_ids],
+                purged_comment_ids=(),
+                blob_store=blob_store,
+            )
             if doc_page_ids:
                 await session.execute(
                     delete(PageVersion).where(PageVersion.page_id.in_(doc_page_ids))
@@ -1055,14 +1296,91 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             await session.execute(delete(View).where(View.id == target_obj.id))
 
         elif target_kind == "sticky":
+            await _purge_owned_attachments_and_queue_unlinks(
+                session,
+                workspace_id=caller.workspace_id,
+                target_kind=target_kind,
+                target_id=target_obj.id,
+                purged_owner_ids=[target_obj.id],
+                purged_comment_ids=(),
+                blob_store=blob_store,
+            )
             await session.execute(delete(Sticky).where(Sticky.id == target_obj.id))
 
         elif target_kind == "project":
-            # 1. Project contained issues
+            # 0. Collect descendant IDs, comments, and project icon storage key for attachment purge
             issues_res = await session.execute(
                 select(Issue.id).where(Issue.project_id == target_obj.id)
             )
             proj_issue_ids = list(issues_res.scalars().all())
+            proj_comment_ids: list[uuid.UUID] = []
+            if proj_issue_ids:
+                proj_comment_ids = list(
+                    (
+                        await session.execute(
+                            select(IssueComment.id).where(IssueComment.issue_id.in_(proj_issue_ids))
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            docs_res = await session.execute(select(Doc.id).where(Doc.project_id == target_obj.id))
+            proj_doc_ids = list(docs_res.scalars().all())
+            pages_res = await session.execute(
+                select(Page.id).where(Page.doc_id.in_(proj_doc_ids))
+                if proj_doc_ids
+                else select(Page.id).where(text("false"))
+            )
+            proj_page_ids = list(pages_res.scalars().all())
+            stickies_res = await session.execute(
+                select(Sticky.id).where(Sticky.project_id == target_obj.id)
+            )
+            proj_sticky_ids = list(stickies_res.scalars().all())
+            proj_icon_key = (
+                await session.execute(
+                    select(Project.icon_storage_key).where(Project.id == target_obj.id)
+                )
+            ).scalar_one_or_none()
+
+            extra_keys = [proj_icon_key] if proj_icon_key else []
+            # Disable any public-share:<project_id> principal before deleting the project.
+            sp_rows = list(
+                (
+                    await session.execute(
+                        select(Principal).where(
+                            Principal.workspace_id == caller.workspace_id,
+                            Principal.principal_type == "SERVICE_PRINCIPAL",
+                            Principal.display_name == f"public-share:{target_obj.id}",
+                            Principal.status == "ACTIVE",
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for sp_row in sp_rows:
+                sp_row.status = "DISABLED"
+            if sp_rows:
+                await session.flush()
+
+            await _purge_owned_attachments_and_queue_unlinks(
+                session,
+                workspace_id=caller.workspace_id,
+                target_kind=target_kind,
+                target_id=target_obj.id,
+                purged_owner_ids=[
+                    target_obj.id,
+                    *proj_issue_ids,
+                    *proj_doc_ids,
+                    *proj_page_ids,
+                    *proj_sticky_ids,
+                ],
+                purged_comment_ids=proj_comment_ids,
+                extra_storage_keys=extra_keys,
+                blob_store=blob_store,
+            )
+
+            # 1. Project contained issues
             if proj_issue_ids:
                 await session.execute(
                     delete(IssueComment).where(IssueComment.issue_id.in_(proj_issue_ids))
@@ -1085,14 +1403,6 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                 )
 
             # 2. Project contained pages and docs
-            docs_res = await session.execute(select(Doc.id).where(Doc.project_id == target_obj.id))
-            proj_doc_ids = list(docs_res.scalars().all())
-            pages_res = await session.execute(
-                select(Page.id).where(Page.doc_id.in_(proj_doc_ids))
-                if proj_doc_ids
-                else select(Page.id).where(text("false"))
-            )
-            proj_page_ids = list(pages_res.scalars().all())
             if proj_page_ids:
                 await session.execute(
                     delete(PageVersion).where(PageVersion.page_id.in_(proj_page_ids))
@@ -1106,10 +1416,6 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                 await session.execute(delete(ObjectRecord).where(ObjectRecord.id.in_(proj_doc_ids)))
 
             # 3. Project contained stickies
-            stickies_res = await session.execute(
-                select(Sticky.id).where(Sticky.project_id == target_obj.id)
-            )
-            proj_sticky_ids = list(stickies_res.scalars().all())
             if proj_sticky_ids:
                 await session.execute(delete(Sticky).where(Sticky.id.in_(proj_sticky_ids)))
                 await session.execute(

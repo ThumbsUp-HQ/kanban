@@ -52,6 +52,7 @@ from database.models import (
     IssueLabel,
     IssueModule,
     Module,
+    ObjectKind,
     ObjectRecord,
     Page,
     Principal,
@@ -118,6 +119,7 @@ from kanban.api.v1.schemas.public_share import (
     PublicShareViewKey,
     PublicShareWorkflowState,
 )
+from kanban.attachments.reference_guard import extract_attachment_ids
 from kanban.auth.mfa.policy import AAL2_LEVEL, require_aal2_freshness
 from kanban.security.envelope import KekProvider, SealedSecret, open_bound, seal_bound
 from kanban.security.permissions import Capability, require_capability
@@ -856,16 +858,19 @@ async def _ensure_project_share_principal(
     workspace_id: uuid.UUID,
     project_id: uuid.UUID,
 ) -> uuid.UUID:
-    """Lazily provision a per-project read-only VIEWER SERVICE_PRINCIPAL for public shares."""
+    """Lazily provision or reactivate the per-project read-only public-share SERVICE_PRINCIPAL."""
     sp_name = f"public-share:{project_id}"
     existing_sp = (
         await session.execute(
-            select(Principal).where(
+            select(Principal)
+            .where(
                 Principal.workspace_id == workspace_id,
                 Principal.principal_type == "SERVICE_PRINCIPAL",
                 Principal.display_name == sp_name,
-                Principal.status == "ACTIVE",
             )
+            .order_by(Principal.created_at.asc(), Principal.id.asc())
+            .limit(1)
+            .with_for_update()
         )
     ).scalar_one_or_none()
 
@@ -881,6 +886,9 @@ async def _ensure_project_share_principal(
         sp_id = sp.id
     else:
         sp_id = existing_sp.id
+        if existing_sp.status != "ACTIVE":
+            existing_sp.status = "ACTIVE"
+            await session.flush()
 
     existing_rb = (
         await session.execute(
@@ -906,6 +914,51 @@ async def _ensure_project_share_principal(
         await session.flush()
 
     return sp_id
+
+
+async def _sync_project_share_principal_liveness(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+) -> None:
+    """Disable public-share:<project_id> and purge ERA when active project shares drop to 0."""
+    sp_name = f"public-share:{project_id}"
+    sp_rows = list(
+        (
+            await session.execute(
+                select(Principal)
+                .where(
+                    Principal.workspace_id == workspace_id,
+                    Principal.principal_type == "SERVICE_PRINCIPAL",
+                    Principal.display_name == sp_name,
+                )
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not sp_rows:
+        return
+
+    active_count = int(
+        (
+            await session.execute(
+                select(func.count(ProjectPublicShare.id)).where(
+                    ProjectPublicShare.project_id == project_id,
+                    ProjectPublicShare.revoked_at.is_(None),
+                )
+            )
+        ).scalar_one()
+    )
+    target_status = "ACTIVE" if active_count > 0 else "DISABLED"
+    changed = False
+    for sp in sp_rows:
+        if sp.status != target_status:
+            sp.status = target_status
+            changed = True
+    if changed:
+        await session.flush()
 
 
 async def _caller_has_verified_fresh_aal2(
@@ -1414,6 +1467,7 @@ async def revoke_project_public_share(
         row.revoked_by_id = caller.principal_id
         row.updated_at = now
         await session.flush()
+        await _sync_project_share_principal_liveness(session, project.workspace_id, project.id)
 
         await record_activity(
             session,
@@ -1462,6 +1516,7 @@ async def revoke_all_project_public_shares(
 
     if rows:
         await session.flush()
+        await _sync_project_share_principal_liveness(session, project.workspace_id, project.id)
         for row in rows:
             await record_activity(
                 session,
@@ -3265,7 +3320,7 @@ async def _has_live_attachment_source(
     project_id: uuid.UUID,
     refs_by_type: Mapping[str, list[uuid.UUID]],
 ) -> bool:
-    """Confirm at least one referenced entity ID in refs_by_type is live and non-deleted."""
+    """Confirm at least one referenced entity ID in refs_by_type is live and readable."""
     surface_queries: dict[str, Any] = {}
     if "issue" in refs_by_type:
         surface_queries["issue"] = (
@@ -3276,6 +3331,7 @@ async def _has_live_attachment_source(
                 Issue.project_id == project_id,
                 ObjectRecord.deleted_at.is_(None),
                 ObjectRecord.archived_at.is_(None),
+                func.app_has_object_capability(Issue.id, 1).is_(True),
             )
             .limit(1)
         )
@@ -3290,6 +3346,7 @@ async def _has_live_attachment_source(
                 ObjectRecord.deleted_at.is_(None),
                 ObjectRecord.archived_at.is_(None),
                 IssueComment.deleted_at.is_(None),
+                func.app_has_object_capability(Issue.id, 1).is_(True),
             )
             .limit(1)
         )
@@ -3302,6 +3359,7 @@ async def _has_live_attachment_source(
                 Doc.project_id == project_id,
                 ObjectRecord.deleted_at.is_(None),
                 ObjectRecord.archived_at.is_(None),
+                func.app_has_object_capability(Doc.id, 1).is_(True),
             )
             .limit(1)
         )
@@ -3320,6 +3378,8 @@ async def _has_live_attachment_source(
                 doc_obj.archived_at.is_(None),
                 page_obj.deleted_at.is_(None),
                 page_obj.archived_at.is_(None),
+                func.app_has_object_capability(Doc.id, 1).is_(True),
+                func.app_has_object_capability(Page.id, 1).is_(True),
             )
             .limit(1)
         )
@@ -3332,6 +3392,7 @@ async def _has_live_attachment_source(
                 Sticky.project_id == project_id,
                 ObjectRecord.deleted_at.is_(None),
                 ObjectRecord.archived_at.is_(None),
+                func.app_has_object_capability(Sticky.id, 1).is_(True),
             )
             .limit(1)
         )
@@ -3342,32 +3403,16 @@ async def _has_live_attachment_source(
     return False
 
 
-_RE_ATTACHMENT_REF_ID: Final[re.Pattern[str]] = re.compile(
-    r"(?:attachment://(?:att_)?|/api/v1/(?:public/shares/[^/\s]+/)?attachments/(?:att_)?)"
-    r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
-    re.IGNORECASE,
-)
-
-
 def _text_references_attachment(text_val: str | None, attachment_id: uuid.UUID) -> bool:
-    """Return True if text_val contains a URI-02 attachment reference targeting attachment_id."""
+    """Return True if text_val holds a normalized reference targeting attachment_id."""
     if not text_val:
         return False
-    for match in _RE_ATTACHMENT_REF_ID.finditer(text_val):
-        if uuid.UUID(match.group(1)) == attachment_id:
-            return True
-    return False
+    return attachment_id in extract_attachment_ids(text_val)
 
 
 def _value_references_attachment(val: object, attachment_id: uuid.UUID) -> bool:
     """Return True if a sanitized custom field value references attachment_id."""
-    if isinstance(val, str):
-        return _text_references_attachment(val, attachment_id)
-    if isinstance(val, list):
-        return any(_value_references_attachment(item, attachment_id) for item in val)
-    if isinstance(val, dict):
-        return any(_value_references_attachment(v, attachment_id) for v in val.values())
-    return False
+    return attachment_id in extract_attachment_ids(val)
 
 
 def _any_cf_row_references_attachment(
@@ -3566,22 +3611,128 @@ def _allowed_unattached_reference_sources(
     return allowed
 
 
+async def _owner_permitted_on_public_share(
+    bundle: PublicShareSessionBundle,
+    attachment: Attachment,
+    *,
+    issues_enabled: bool,
+) -> bool:
+    """Verify attachment owner is bound, live, unarchived, on an enabled view, and readable."""
+    owner_id = attachment.owner_object_id
+    owner_type = attachment.owner_object_type
+    if owner_id is None or owner_type is None:
+        return False
+
+    session = bundle.session
+    project_id = bundle.project.id
+    effective_views = set(bundle.effective_views)
+
+    if owner_type == ObjectKind.PAGE:
+        doc_obj = aliased(ObjectRecord)
+        page_obj = aliased(ObjectRecord)
+        return bool(
+            "project_docs" in effective_views
+            and (
+                await session.execute(
+                    select(Page.id)
+                    .join(Doc, Doc.id == Page.doc_id)
+                    .join(doc_obj, doc_obj.id == Doc.id)
+                    .join(page_obj, page_obj.id == Page.id)
+                    .where(
+                        Page.id == owner_id,
+                        Doc.project_id == project_id,
+                        doc_obj.deleted_at.is_(None),
+                        doc_obj.archived_at.is_(None),
+                        page_obj.deleted_at.is_(None),
+                        page_obj.archived_at.is_(None),
+                        func.app_has_object_capability(Doc.id, 1).is_(True),
+                        func.app_has_object_capability(Page.id, 1).is_(True),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            is not None
+        )
+
+    stmt_by_kind: dict[ObjectKind, tuple[bool, Any]] = {
+        ObjectKind.ISSUE: (
+            issues_enabled,
+            select(Issue.id)
+            .join(ObjectRecord, ObjectRecord.id == Issue.id)
+            .where(
+                Issue.id == owner_id,
+                Issue.project_id == project_id,
+                ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
+                func.app_has_object_capability(Issue.id, 1).is_(True),
+            )
+            .limit(1),
+        ),
+        ObjectKind.DOC: (
+            "project_docs" in effective_views,
+            select(Doc.id)
+            .join(ObjectRecord, ObjectRecord.id == Doc.id)
+            .where(
+                Doc.id == owner_id,
+                Doc.project_id == project_id,
+                ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
+                func.app_has_object_capability(Doc.id, 1).is_(True),
+            )
+            .limit(1),
+        ),
+        ObjectKind.STICKY: (
+            "project_stickies" in effective_views,
+            select(Sticky.id)
+            .join(ObjectRecord, ObjectRecord.id == Sticky.id)
+            .where(
+                Sticky.id == owner_id,
+                Sticky.project_id == project_id,
+                ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
+                func.app_has_object_capability(Sticky.id, 1).is_(True),
+            )
+            .limit(1),
+        ),
+        ObjectKind.PROJECT: (
+            owner_id == project_id,
+            select(Project.id)
+            .join(ObjectRecord, ObjectRecord.id == Project.id)
+            .where(
+                Project.id == project_id,
+                ObjectRecord.deleted_at.is_(None),
+                ObjectRecord.archived_at.is_(None),
+                func.app_has_object_capability(Project.id, 1).is_(True),
+            )
+            .limit(1),
+        ),
+    }
+    entry = stmt_by_kind.get(owner_type)
+    if entry is None or not entry[0]:
+        return False
+    return (await session.execute(entry[1])).scalar_one_or_none() is not None
+
+
 async def _is_attachment_actively_referenced(
     bundle: PublicShareSessionBundle,
     attachment: Attachment,
 ) -> bool:
-    """Verify attachment belongs to an active, RLS-visible, policy-enabled project entity."""
+    """Verify attachment owner is bound, readable, unarchived, and actively referenced."""
     session = bundle.session
     project_id = bundle.project.id
     policy = bundle.share.metadata_policy
     issues_enabled = bool(ISSUE_BEARING_VIEW_KEYS & set(bundle.effective_views))
 
-    if attachment.issue_id is not None:
-        if not issues_enabled:
-            return False
+    if not await _owner_permitted_on_public_share(
+        bundle, attachment, issues_enabled=issues_enabled
+    ):
+        return False
+
+    if attachment.owner_object_type == ObjectKind.ISSUE:
         return await _is_issue_bound_attachment_referenced(bundle, attachment)
 
-    # Unattached (project-scoped) attachment must be actively referenced via indexed tracking
+    # Non-issue bound attachments (doc, page, sticky, legacy project) must be actively referenced
+    # on an enabled, live, unarchived, public-share-readable surface.
     allowed_sources = _allowed_unattached_reference_sources(bundle, issues_enabled=issues_enabled)
     if allowed_sources:
         ref_rows = (

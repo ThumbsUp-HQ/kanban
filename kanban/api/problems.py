@@ -131,6 +131,20 @@ PROBLEM_HELP_CATALOG: dict[str, tuple[str, str]] = {
         "/docs/zero-trust-security-and-access-visibility#stride-threat-mitigation-matrix",
         "Too many requests in the current window. Wait before retrying.",
     ),
+    "ATTACHMENT_NOT_ACCESSIBLE": (
+        "/docs/canonical-markdown-and-safe-media-pipeline#unicode-lone-surrogate-rejection",
+        (
+            "Remove inaccessible attachment:// references or re-upload the file "
+            "in this workspace before saving."
+        ),
+    ),
+    "ATTACHMENT_REPARENT_WIDENS_ACCESS": (
+        "/docs/zero-trust-security-and-access-visibility#anti-enumeration-and-timing-defense",
+        (
+            "Explicit SHARE or ADMIN capability on the source resource is required "
+            "before binding an attachment to a resource with wider read access."
+        ),
+    ),
 }
 
 DEFAULT_PROBLEM_HELP: tuple[str, str] = (

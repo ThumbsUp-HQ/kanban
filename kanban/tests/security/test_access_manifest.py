@@ -125,13 +125,23 @@ async def test_case_5_positive_access_manifest(db_session: AsyncSession) -> None
     )
 
     # Direct ALLOW ACLs on issue KAN-142:
-    # Maya -> EDIT (Direct Share)
+    # Maya -> VIEW | EDIT (Direct Share)
     await add_acl_entry(
-        db_session, ws_id, issue_id, maya_id, effect="ALLOW", capability_mask=Capability.EDIT
+        db_session,
+        ws_id,
+        issue_id,
+        maya_id,
+        effect="ALLOW",
+        capability_mask=Capability.VIEW | Capability.EDIT,
     )
-    # SecOps -> COMMENT (Direct Share)
+    # SecOps -> VIEW | COMMENT (Direct Share)
     await add_acl_entry(
-        db_session, ws_id, issue_id, g_secops, effect="ALLOW", capability_mask=Capability.COMMENT
+        db_session,
+        ws_id,
+        issue_id,
+        g_secops,
+        effect="ALLOW",
+        capability_mask=Capability.VIEW | Capability.COMMENT,
     )
 
     # Direct DENY on issue KAN-142:

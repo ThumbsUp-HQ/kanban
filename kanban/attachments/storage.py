@@ -95,3 +95,13 @@ class LocalFilesystemBlobStore:
             return self.get_path(storage_key).is_file()
         except BlobStorageError:
             return False
+
+    def delete(self, storage_key: str) -> bool:
+        """Delete blob for a validated storage key; return True if a file was removed."""
+        path = self.get_path(storage_key)
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            return False
+        else:
+            return True

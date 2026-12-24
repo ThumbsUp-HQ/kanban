@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final, Literal
 
-from sqlalchemy import delete, distinct, func, select, text, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import defer
 
@@ -41,7 +41,6 @@ from database.models import (
     AgentDefinition,
     Cycle,
     EffectiveResourceAccess,
-    Group,
     Issue,
     IssueAssignee,
     IssueLabel,
@@ -50,19 +49,14 @@ from database.models import (
     ObjectKind,
     ObjectRecord,
     Principal,
-    PrincipalGroupClosure,
-    PrincipalGroupEdge,
     Project,
     ProjectLabel,
     ProjectModuleDefault,
     ProjectPriority,
-    ResourceAclEntry,
-    RoleBinding,
     WorkflowHookInvocation,
     WorkflowState,
     WorkflowTransitionExecution,
     WorkflowTransitionHook,
-    Workspace,
 )
 from kanban.achievements.evaluator import record_hostile_paste_metric
 from kanban.api.problems import ProblemException, not_found
@@ -93,6 +87,7 @@ from kanban.api.v1.schemas.issues import (
     RestrictedParentSummary,
     StateSummary,
 )
+from kanban.attachments.reference_guard import guard_and_bind_attachment_references
 from kanban.content import (
     ContentNormalizeError,
     is_hostile_paste,
@@ -108,16 +103,11 @@ from kanban.issues.serializers import (
     resolve_pending_gate,
 )
 from kanban.security.access_manifest import (
-    _RBAC_ROLE_CAPABILITY_MAP,
     AccessManifest,
-    InheritedScope,
-    ManifestGroup,
-    ManifestRedactedEntry,
-    _collect_deny_overrides,
-    _collect_users_and_agents,
-    _is_out_of_boundary,
-    _ManifestContext,
+    HydratedManifestBatch,
+    assemble_access_manifest_for_object,
     build_access_manifest,
+    hydrate_access_manifest_batch,
 )
 from kanban.security.granular_permissions import (
     FIELD_PERMISSION_PROPERTY_MAP,
@@ -857,22 +847,16 @@ class _BatchIssueHydrationContext:
     assignees_by_issue: dict[uuid.UUID, list[AssigneeResponse]]
     era_by_issue: dict[uuid.UUID, list[tuple[EffectiveResourceAccess, Principal]]]
     principals_by_id: dict[uuid.UUID, Principal]
-    direct_acls_by_issue: dict[uuid.UUID, list[ResourceAclEntry]]
-    project_roles_by_project: dict[uuid.UUID, dict[uuid.UUID, str]]
-    workspace_roles_by_ws: dict[uuid.UUID, dict[uuid.UUID, str]]
-    guest_pids: set[uuid.UUID]
     human_all_pids: set[uuid.UUID]
     agent_all_pids: set[uuid.UUID]
     effective_token_mask: Capability
     objects_by_id: dict[uuid.UUID, ObjectRecord]
-    groups_by_id: dict[uuid.UUID, Group]
-    group_member_counts: dict[uuid.UUID, int]
-    workspace_names_by_id: dict[uuid.UUID, str]
     parents_with_open_subs: set[uuid.UUID]
     pending_gates_by_exec_id: dict[uuid.UUID, PendingGateSummary]
     latest_verdicts_by_issue: dict[uuid.UUID, LatestGateVerdictSummary]
     override_reasons_by_issue: dict[uuid.UUID, str | None]
     custom_fields_by_issue: dict[uuid.UUID, dict[str, Any]]
+    manifest_batch: HydratedManifestBatch | None = None
 
 
 def _batch_creator_summary(
@@ -952,51 +936,6 @@ def _batch_evaluate_capabilities(
     return Capability(human_mask & agent_mask & ctx.effective_token_mask)
 
 
-def _batch_collect_groups(
-    direct_acls: list[ResourceAclEntry],
-    m_ctx: _ManifestContext,
-    ctx: _BatchIssueHydrationContext,
-) -> tuple[list[ManifestGroup], int]:
-    """Collect active in-boundary groups with pre-fetched member counts."""
-    grant_entries: list[tuple[uuid.UUID, str, Capability]] = [
-        (acl.principal_id, "direct_share", Capability(acl.capability_mask))
-        for acl in direct_acls
-        if acl.effect == "ALLOW"
-    ]
-    grant_entries.extend(
-        (pid, "project_role", _RBAC_ROLE_CAPABILITY_MAP.get(role_val, Capability.NONE))
-        for pid, role_val in m_ctx.project_roles.items()
-    )
-    grant_entries.extend(
-        (pid, "workspace_role", _RBAC_ROLE_CAPABILITY_MAP.get(role_val, Capability.NONE))
-        for pid, role_val in m_ctx.workspace_roles.items()
-    )
-
-    seen_gids: set[uuid.UUID] = set()
-    groups: list[ManifestGroup] = []
-    redacted_count = 0
-    for pid, grant_src, caps in grant_entries:
-        if pid in seen_gids or pid not in ctx.groups_by_id:
-            continue
-        seen_gids.add(pid)
-        p = ctx.principals_by_id[pid]
-        g = ctx.groups_by_id[pid]
-        if _is_out_of_boundary(p, m_ctx):
-            redacted_count += 1
-            continue
-        groups.append(
-            ManifestGroup(
-                principal_id=g.id,
-                name=g.name,
-                member_count=ctx.group_member_counts.get(g.id, 0),
-                external_source=g.external_source,  # type: ignore[arg-type]
-                capabilities=capabilities_to_names(caps),
-                grant_source=grant_src,
-            )
-        )
-    return groups, redacted_count
-
-
 async def _batch_build_access_manifest(
     session: AsyncSession,
     caller: PrincipalContext,
@@ -1004,127 +943,12 @@ async def _batch_build_access_manifest(
     caller_caps: Capability,
     ctx: _BatchIssueHydrationContext,
 ) -> AccessManifest:
-    """Build S3.4 AccessManifest for an issue from pre-fetched context."""
+    """Build S3.4 AccessManifest for an issue via the unified manifest batch assembler."""
     if Capability.VIEW not in caller_caps:  # pragma: no cover
         not_found()
-
-    object_rec = ctx.objects_by_id.get(issue_id)
-    if object_rec is None:  # pragma: no cover
-        not_found()
-
-    workspace_name = ctx.workspace_names_by_id.get(object_rec.workspace_id, "Workspace")
-    project_rec = (
-        ctx.projects_by_id.get(object_rec.project_id) if object_rec.project_id is not None else None
-    )
-
-    if project_rec is not None:
-        inherited_scope = InheritedScope(
-            kind="project",
-            scope_label=f"Project: {project_rec.identifier}",
-            workspace_id=object_rec.workspace_id,
-            workspace_name=workspace_name,
-            project_id=project_rec.id,
-            project_key=project_rec.identifier,
-            project_name=project_rec.name,
-        )
-    else:  # pragma: no cover
-        inherited_scope = InheritedScope(
-            kind="workspace",
-            scope_label=f"Workspace: {workspace_name}",
-            workspace_id=object_rec.workspace_id,
-            workspace_name=workspace_name,
-        )
-
-    direct_acls = ctx.direct_acls_by_issue.get(issue_id, [])
-    direct_allow = {acl.principal_id for acl in direct_acls if acl.effect == "ALLOW"}
-    direct_deny_acls = [acl for acl in direct_acls if acl.effect == "DENY"]
-
-    proj_obj = ctx.objects_by_id.get(project_rec.id) if project_rec is not None else None
-    project_owner_id = proj_obj.created_by_id if proj_obj is not None else None
-
-    m_ctx = _ManifestContext(
-        caller_ws_id=caller.workspace_id,
-        project_owner_id=project_owner_id,
-        direct_allow=direct_allow,
-        project_roles=(
-            ctx.project_roles_by_project.get(project_rec.id, {}) if project_rec is not None else {}
-        ),
-        workspace_roles=ctx.workspace_roles_by_ws.get(object_rec.workspace_id, {}),
-        caller_id=caller.principal_id,
-        caller_is_guest=caller.principal_id in ctx.guest_pids,
-    )
-
-    explicit_grant_count = sum(
-        1
-        for grant_pid in direct_allow
-        if (grant_princ := ctx.principals_by_id.get(grant_pid)) is not None
-        and not _is_out_of_boundary(grant_princ, m_ctx)
-    )
-
-    base_label = "Project" if inherited_scope.kind == "project" else "Workspace"
-    pill_label = (
-        f"{base_label} + {explicit_grant_count}" if explicit_grant_count > 0 else base_label
-    )
-
-    users, agents, red_users = await _collect_users_and_agents(
-        session, ctx.era_by_issue.get(issue_id, []), m_ctx
-    )
-    groups, red_groups = _batch_collect_groups(direct_acls, m_ctx, ctx)
-    deny_overrides = await _collect_deny_overrides(session, direct_deny_acls, m_ctx)
-
-    total_redacted = red_users + red_groups
-    redacted_entries: list[ManifestRedactedEntry] = []
-    if total_redacted > 0:
-        plural = "s" if total_redacted > 1 else ""
-        redacted_entries.append(
-            ManifestRedactedEntry(
-                redacted=True,
-                label=f"{total_redacted} External Collaborator{plural}",
-            )
-        )
-
-    caller_capabilities = capabilities_to_names(caller_caps)
-    canonical_key = object_rec.canonical_key or (
-        f"{inherited_scope.project_key}" if inherited_scope.project_key else str(object_rec.id)[:8]
-    )
-    object_type = (
-        object_rec.object_type.value
-        if hasattr(object_rec.object_type, "value")
-        else str(object_rec.object_type)
-    )
-
-    return AccessManifest(
-        pill_label=pill_label,
-        explicit_grant_count=explicit_grant_count,
-        inherited_scope=inherited_scope,
-        users=users,
-        groups=groups,
-        agents=agents,
-        deny_overrides=deny_overrides,
-        redacted_entries=redacted_entries,
-        redacted_count=total_redacted,
-        caller_capabilities=caller_capabilities,
-        canonical_key=canonical_key,
-        object_type=object_type,
-    )
-
-
-def _record_role_binding_scope(
-    role_map: dict[uuid.UUID, str],
-    principal_id: uuid.UUID,
-    role_val: str,
-    members_by_ancestor: dict[uuid.UUID, list[uuid.UUID]],
-    guest_pids: set[uuid.UUID],
-) -> None:
-    """Populate a scope role map and guest set including transitive group members."""
-    if role_val == "WORKSPACE_GUEST":
-        guest_pids.add(principal_id)
-    role_map[principal_id] = role_val
-    for mid in members_by_ancestor.get(principal_id, []):
-        if role_val == "WORKSPACE_GUEST":
-            guest_pids.add(mid)
-        if mid not in role_map:  # pragma: no branch
-            role_map[mid] = role_val
+    if ctx.manifest_batch is None:  # pragma: no cover
+        return await build_access_manifest(session, caller, issue_id)
+    return assemble_access_manifest_for_object(issue_id, caller, caller_caps, ctx.manifest_batch)
 
 
 async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
@@ -1272,189 +1096,10 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
         iid: [] for iid in issue_ids
     }
     principals_by_id: dict[uuid.UUID, Principal] = {}
-    direct_acls_by_issue: dict[uuid.UUID, list[ResourceAclEntry]] = {iid: [] for iid in issue_ids}
-    project_roles_by_project: dict[uuid.UUID, dict[uuid.UUID, str]] = {
-        pid: {} for pid in project_ids
-    }
-    workspace_roles_by_ws: dict[uuid.UUID, dict[uuid.UUID, str]] = {}
-    guest_pids: set[uuid.UUID] = set()
-    groups_by_id: dict[uuid.UUID, Group] = {}
-    group_member_counts: dict[uuid.UUID, int] = {}
+    objects_by_id: dict[uuid.UUID, ObjectRecord] = {}
     human_all_pids = {caller.principal_id}
     agent_all_pids = {caller.agent_principal_id} if caller.agent_principal_id is not None else set()
     effective_token_mask = parse_token_scope_mask(caller.token_scopes)
-
-    raw_era_rows: list[Any] = []
-    if lod != "summary":
-        raw_era_rows = list(
-            (
-                await session.execute(
-                    text(
-                        "SELECT object_id, principal_id, workspace_id, "
-                        "allow_mask, deny_mask, effective_mask "
-                        "FROM list_objects_effective_access(CAST(:obj_ids AS uuid[]))"
-                    ),
-                    {"obj_ids": list(issue_ids)},
-                )
-            ).all()
-        )
-
-        all_direct_acls = list(
-            (
-                await session.execute(
-                    select(ResourceAclEntry).where(ResourceAclEntry.object_id.in_(issue_ids))
-                )
-            )
-            .scalars()
-            .all()
-        )
-        for acl in all_direct_acls:
-            direct_acls_by_issue[acl.object_id].append(acl)
-
-        workspace_ids = list(
-            {p.workspace_id for p in projects_by_id.values()} | {caller.workspace_id}
-        )
-        all_rbs = list(
-            (
-                await session.execute(
-                    select(RoleBinding).where(
-                        (RoleBinding.project_id.in_(project_ids))
-                        | (
-                            (RoleBinding.workspace_id.in_(workspace_ids))
-                            & (RoleBinding.scope_type.in_(("workspace", "server")))
-                        )
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-
-        caller_pids: list[uuid.UUID] = [caller.principal_id]
-        if caller.agent_principal_id is not None:
-            caller_pids.append(caller.agent_principal_id)
-
-        rb_and_acl_pids = list(
-            {rb.principal_id for rb in all_rbs} | {acl.principal_id for acl in all_direct_acls}
-        )
-        ancestors_by_member: dict[uuid.UUID, set[uuid.UUID]] = {}
-        members_by_ancestor: dict[uuid.UUID, list[uuid.UUID]] = {}
-        closure_cond = (
-            (PrincipalGroupClosure.member_id.in_(caller_pids))
-            | (PrincipalGroupClosure.ancestor_group_id.in_(rb_and_acl_pids))
-            if rb_and_acl_pids
-            else PrincipalGroupClosure.member_id.in_(caller_pids)
-        )
-        closure_stmt = select(
-            PrincipalGroupClosure.member_id,
-            PrincipalGroupClosure.ancestor_group_id,
-        ).where(closure_cond)
-        for m_id, anc_id in (await session.execute(closure_stmt)).all():
-            ancestors_by_member.setdefault(m_id, set()).add(anc_id)
-            members_by_ancestor.setdefault(anc_id, []).append(m_id)
-
-        workspace_roles_by_ws = {wid: {} for wid in workspace_ids}
-        for rb in all_rbs:
-            r_val = str(rb.role.value if hasattr(rb.role, "value") else rb.role)
-            if rb.project_id is not None and rb.project_id in project_roles_by_project:
-                _record_role_binding_scope(
-                    project_roles_by_project[rb.project_id],
-                    rb.principal_id,
-                    r_val,
-                    members_by_ancestor,
-                    guest_pids,
-                )
-            if (
-                rb.scope_type in ("workspace", "server")
-                and rb.workspace_id in workspace_roles_by_ws
-            ):
-                _record_role_binding_scope(
-                    workspace_roles_by_ws[rb.workspace_id],
-                    rb.principal_id,
-                    r_val,
-                    members_by_ancestor,
-                    guest_pids,
-                )
-
-        needed_pids = (
-            set(caller_pids)
-            | {r[1] for r in raw_era_rows}
-            | {acl.principal_id for acl in all_direct_acls}
-            | {pid for pr in project_roles_by_project.values() for pid in pr}
-            | {pid for wr in workspace_roles_by_ws.values() for pid in wr}
-        )
-        missing_pids = list(needed_pids - set(principals_by_id.keys()))
-        if missing_pids:
-            for p_row in (
-                (await session.execute(select(Principal).where(Principal.id.in_(missing_pids))))
-                .scalars()
-                .all()
-            ):
-                principals_by_id[p_row.id] = p_row
-
-        for obj_id, pid, ws_id, allow_mask, deny_mask, effective_mask in raw_era_rows:
-            princ_row = principals_by_id.get(pid)
-            if princ_row is None:
-                continue
-            era_by_issue[obj_id].append(
-                (
-                    EffectiveResourceAccess(
-                        object_id=obj_id,
-                        principal_id=pid,
-                        workspace_id=ws_id,
-                        allow_mask=allow_mask,
-                        deny_mask=deny_mask,
-                        effective_mask=effective_mask,
-                    ),
-                    princ_row,
-                )
-            )
-
-        human_p = principals_by_id.get(caller.principal_id)
-        human_active = human_p is not None and human_p.status == "ACTIVE"
-        agent_active = True
-        if caller.agent_principal_id is not None:
-            agent_p = principals_by_id.get(caller.agent_principal_id)
-            agent_active = agent_p is not None and agent_p.status == "ACTIVE"
-        effective_token_mask = (
-            parse_token_scope_mask(caller.token_scopes)
-            if (human_active and agent_active)
-            else Capability.NONE
-        )
-        human_all_pids = {caller.principal_id} | ancestors_by_member.get(caller.principal_id, set())
-        agent_all_pids = (
-            {caller.agent_principal_id} | ancestors_by_member.get(caller.agent_principal_id, set())
-            if caller.agent_principal_id is not None
-            else set()
-        )
-
-        group_pids = [
-            p.id
-            for p in principals_by_id.values()
-            if p.principal_type == "GROUP" and p.status == "ACTIVE"
-        ]
-        if group_pids:
-            groups_by_id = {
-                g.id: g
-                for g in (await session.execute(select(Group).where(Group.id.in_(group_pids))))
-                .scalars()
-                .all()
-            }
-            edge_rows = (
-                await session.execute(
-                    select(
-                        PrincipalGroupEdge.group_id,
-                        func.count(distinct(PrincipalGroupEdge.member_id)),
-                    )
-                    .where(PrincipalGroupEdge.group_id.in_(group_pids))
-                    .group_by(PrincipalGroupEdge.group_id)
-                )
-            ).all()
-            edge_counts = {gid: int(cnt or 0) for gid, cnt in edge_rows}
-            for gid in group_pids:
-                group_member_counts[gid] = edge_counts.get(gid, 0) or len(
-                    set(members_by_ancestor.get(gid, []))
-                )
 
     creator_pids: set[uuid.UUID] = set()
     overridden_issue_ids: list[uuid.UUID] = []
@@ -1469,19 +1114,53 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
             if issue.creator_modified_by_id is not None:  # pragma: no branch
                 creator_pids.add(issue.creator_modified_by_id)
 
-    era_user_pids = {p.id for p in principals_by_id.values() if p.principal_type == "USER"}
-    all_object_ids = list(set(issue_ids) | set(project_ids) | era_user_pids | creator_pids)
-    objects_by_id: dict[uuid.UUID, ObjectRecord] = {}
-    workspace_names_by_id: dict[uuid.UUID, str] = {}
-    obj_ws_stmt = (
-        select(ObjectRecord, Workspace.name)
-        .join(Workspace, Workspace.id == ObjectRecord.workspace_id)
-        .where(ObjectRecord.id.in_(all_object_ids))
-        .execution_options(populate_existing=True)
-    )
-    for o_rec, ws_name in (await session.execute(obj_ws_stmt)).all():
-        objects_by_id[o_rec.id] = o_rec
-        workspace_names_by_id[o_rec.workspace_id] = ws_name
+    manifest_batch: HydratedManifestBatch | None = None
+    if lod != "summary":
+        manifest_batch = await hydrate_access_manifest_batch(
+            session,
+            caller,
+            issue_ids,
+            extra_scope_ids=list(set(project_ids) | creator_pids),
+            preloaded_projects=projects_by_id,
+        )
+        objects_by_id = manifest_batch.objects_by_id
+        principals_by_id = manifest_batch.principals_by_id
+        for obj_id, era_rows in manifest_batch.raw_era_by_object.items():
+            target_list = era_by_issue.setdefault(obj_id, [])
+            for era_row in era_rows:
+                princ_row = principals_by_id.get(era_row.principal_id)
+                if princ_row is not None:
+                    target_list.append((era_row, princ_row))
+
+        human_p = principals_by_id.get(caller.principal_id)
+        human_active = human_p is not None and human_p.status == "ACTIVE"
+        agent_active = True
+        if caller.agent_principal_id is not None:
+            agent_p = principals_by_id.get(caller.agent_principal_id)
+            agent_active = agent_p is not None and agent_p.status == "ACTIVE"
+        effective_token_mask = (
+            parse_token_scope_mask(caller.token_scopes)
+            if (human_active and agent_active)
+            else Capability.NONE
+        )
+        human_all_pids = {caller.principal_id} | manifest_batch.ancestors_by_member.get(
+            caller.principal_id, set()
+        )
+        agent_all_pids = (
+            {caller.agent_principal_id}
+            | manifest_batch.ancestors_by_member.get(caller.agent_principal_id, set())
+            if caller.agent_principal_id is not None
+            else set()
+        )
+    else:
+        summary_object_ids = list(set(issue_ids) | set(project_ids) | creator_pids)
+        obj_ws_stmt = (
+            select(ObjectRecord)
+            .where(ObjectRecord.id.in_(summary_object_ids))
+            .execution_options(populate_existing=True)
+        )
+        for o_rec in (await session.execute(obj_ws_stmt)).scalars().all():
+            objects_by_id[o_rec.id] = o_rec
 
     candidate_archive_ids = [
         i.id
@@ -1616,22 +1295,16 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
         assignees_by_issue=assignees_by_issue,
         era_by_issue=era_by_issue,
         principals_by_id=principals_by_id,
-        direct_acls_by_issue=direct_acls_by_issue,
-        project_roles_by_project=project_roles_by_project,
-        workspace_roles_by_ws=workspace_roles_by_ws,
-        guest_pids=guest_pids,
         human_all_pids=human_all_pids,
         agent_all_pids=agent_all_pids,
         effective_token_mask=effective_token_mask,
         objects_by_id=objects_by_id,
-        groups_by_id=groups_by_id,
-        group_member_counts=group_member_counts,
-        workspace_names_by_id=workspace_names_by_id,
         parents_with_open_subs=parents_with_open_subs,
         pending_gates_by_exec_id=pending_gates_by_exec_id,
         latest_verdicts_by_issue=latest_verdicts_by_issue,
         override_reasons_by_issue=override_reasons_by_issue,
         custom_fields_by_issue=custom_fields_by_issue,
+        manifest_batch=manifest_batch,
     )
 
 
@@ -1670,9 +1343,9 @@ async def _batch_resolve_scope_granular_permissions(  # noqa: PLR0913, PLR0917
 ) -> tuple[list[str], list[str]]:
     """Resolve (editable_fields, issue_permissions) for a project scope using pre-fetched roles."""
     g_perms: set[str] | None = None
-    if lod != "summary" and caller.agent_principal_id is None:
-        ws_roles = ctx.workspace_roles_by_ws.get(workspace_id, {})
-        proj_roles = ctx.project_roles_by_project.get(project_id, {})
+    if lod != "summary" and caller.agent_principal_id is None and ctx.manifest_batch is not None:
+        ws_roles = ctx.manifest_batch.workspace_roles_by_ws.get(workspace_id, {})
+        proj_roles = ctx.manifest_batch.project_roles_by_project.get(project_id, {})
         has_full_issue_admin = any(
             ws_roles.get(pid) in ("SERVER_ADMIN", "WORKSPACE_ADMIN")
             or proj_roles.get(pid) == "PROJECT_ADMIN"
@@ -1706,8 +1379,13 @@ async def _batch_resolve_issue_granular_permissions(  # noqa: PLR0913, PLR0917
     caller_acl_pids: set[uuid.UUID],
 ) -> tuple[list[str], list[str]]:
     """Resolve (editable_fields, issue_permissions) respecting per-issue ACL overrides."""
-    has_caller_issue_acl = lod != "summary" and any(
-        acl.principal_id in caller_acl_pids for acl in ctx.direct_acls_by_issue.get(issue.id, [])
+    has_caller_issue_acl = (
+        lod != "summary"
+        and ctx.manifest_batch is not None
+        and any(
+            acl.principal_id in caller_acl_pids
+            for acl in ctx.manifest_batch.acls_by_object.get(issue.id, [])
+        )
     )
     if has_caller_issue_acl:
         g_perms = await evaluate_granular_permissions(
@@ -1997,6 +1675,15 @@ async def create_issue(  # noqa: PLR0915
             )
             session.add(issue)
             await session.flush()
+            await guard_and_bind_attachment_references(
+                session,
+                caller,
+                workspace_id=caller.workspace_id,
+                project_id=project.id,
+                target_owner_id=issue_id,
+                target_owner_type=ObjectKind.ISSUE,
+                new_payload=[description, [val for _, val in validated_custom_fields]],
+            )
 
             if body.module_ids is not None:
                 await session.execute(delete(IssueModule).where(IssueModule.issue_id == issue_id))
@@ -2331,6 +2018,17 @@ async def update_issue(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
 
     try:
         async with session.begin_nested():
+            if desc_changed:
+                await guard_and_bind_attachment_references(
+                    session,
+                    caller,
+                    workspace_id=issue.workspace_id,
+                    project_id=issue.project_id,
+                    target_owner_id=issue_id,
+                    target_owner_type=ObjectKind.ISSUE,
+                    new_payload=new_desc,
+                    old_payload=issue.description_markdown,
+                )
             if update_vals:
                 update_stmt = (
                     update(Issue)

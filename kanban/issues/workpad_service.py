@@ -10,8 +10,10 @@ from typing import TYPE_CHECKING, Final
 
 from sqlalchemy import select
 
+from database.models import ObjectKind
 from database.models.issue_workpad import IssueWorkpad
 from kanban.api.problems import ProblemException
+from kanban.attachments.reference_guard import guard_and_bind_attachment_references
 from kanban.content.normalize import ContentNormalizeError, normalize_to_markdown
 from kanban.issues.lease_service import validate_caller_lease_and_fencing
 from kanban.security.permissions import Capability, require_capability
@@ -153,6 +155,16 @@ async def put_issue_workpad(  # noqa: PLR0913, PLR0917
                 ),
             )
 
+        await guard_and_bind_attachment_references(
+            session,
+            caller,
+            workspace_id=issue.workspace_id,
+            project_id=issue.project_id,
+            target_owner_id=issue.id,
+            target_owner_type=ObjectKind.ISSUE,
+            new_payload=normalized,
+            old_payload=existing.body_markdown,
+        )
         existing.body_markdown = normalized
         existing.revision += 1
         existing.updated_at = now
@@ -168,6 +180,15 @@ async def put_issue_workpad(  # noqa: PLR0913, PLR0917
             detail=f"Initial workpad creation expects revision 0, got {target_rev}",
         )
 
+    await guard_and_bind_attachment_references(
+        session,
+        caller,
+        workspace_id=issue.workspace_id,
+        project_id=issue.project_id,
+        target_owner_id=issue.id,
+        target_owner_type=ObjectKind.ISSUE,
+        new_payload=normalized,
+    )
     new_id = uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4()
     workpad = IssueWorkpad(
         id=new_id,

@@ -54,6 +54,7 @@ from database.models import (
     Issue,
     IssueComment,
     IssueCustomFieldValue,
+    ObjectKind,
     Page,
 )
 from database.session import RLSContext, RLSSessionFactory
@@ -224,13 +225,27 @@ def _add_attachment(  # noqa: PLR0913
     filename: str,
     att_key: str,
     att_sha: bytes,
+    owner_object_id: uuid.UUID | None = None,
+    owner_object_type: ObjectKind | None = None,
 ) -> None:
+    eff_owner_id = (
+        owner_object_id
+        if owner_object_id is not None
+        else (issue_id if issue_id is not None else project_id)
+    )
+    eff_owner_type = (
+        owner_object_type
+        if owner_object_type is not None
+        else (ObjectKind.ISSUE if issue_id is not None else ObjectKind.PROJECT)
+    )
     session.add(
         Attachment(
             id=attachment_id,
             workspace_id=workspace_id,
             project_id=project_id,
             issue_id=issue_id,
+            owner_object_id=eff_owner_id,
+            owner_object_type=eff_owner_type,
             uploaded_by_id=uploaded_by_id,
             original_filename=filename,
             content_type="image/png",

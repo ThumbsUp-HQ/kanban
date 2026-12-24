@@ -35,12 +35,13 @@ from kanban.attachments.sniff import (
     sanitize_content_disposition_filename,
 )
 from kanban.attachments.storage import LocalFilesystemBlobStore
+from kanban.security.access_manifest import AccessManifest, build_attachment_access_manifest
 from kanban.security.granular_permissions import (
     GranularPermission,
     evaluate_granular_permissions,
     require_permissions,
 )
-from kanban.security.permissions import Capability, evaluate_capabilities, require_capability
+from kanban.security.permissions import Capability, evaluate_capabilities
 from kanban.security.ratelimit import ATTACHMENT_UPLOAD_PRINCIPAL
 from kanban.security.ratelimit.decorator import rate_limited
 from kanban.services.projects import get_project_or_404
@@ -461,12 +462,28 @@ async def create_signed_url(
     async with timing_floor(floor_ms=25.0):
         service = get_attachment_service(request)
         attachment = await service.get_attachment_or_404(session, attachment_id)
-        target_resource = (
-            attachment.issue_id if attachment.issue_id is not None else attachment.project_id
-        )
-        await require_capability(session, caller, target_resource, Capability.VIEW)
+        await service.require_attachment_view(session, caller, attachment)
         url = service.mint_signed_url(attachment.id, caller.principal_id)
         return SignedUrlResponse(signed_url=url, expires_in=300)
+
+
+@router.get(
+    "/attachments/{attachment_id}/access",
+    response_model=AccessManifest,
+    summary="Retrieve anti-enumeration access manifest for an attachment",
+)
+async def get_attachment_access(
+    attachment_id: uuid.UUID,
+    request: Request,
+    caller: Caller,
+    session: Session,
+) -> AccessManifest:
+    """Retrieve AccessManifest for an attachment enforcing live owner VIEW and timing floor."""
+    async with timing_floor(floor_ms=25.0):
+        service = get_attachment_service(request)
+        attachment = await service.get_attachment_or_404(session, attachment_id)
+        await service.require_attachment_view(session, caller, attachment)
+        return await build_attachment_access_manifest(session, caller, attachment)
 
 
 @router.get(
@@ -484,10 +501,7 @@ async def get_attachment_meta(
     async with timing_floor(floor_ms=25.0):
         service = get_attachment_service(request)
         attachment = await service.get_attachment_or_404(session, attachment_id)
-        target_resource = (
-            attachment.issue_id if attachment.issue_id is not None else attachment.project_id
-        )
-        await require_capability(session, caller, target_resource, Capability.VIEW)
+        await service.require_attachment_view(session, caller, attachment)
         sha_hex = attachment.blob_sha256.hex() if attachment.blob_sha256 else ""
         return AttachmentMetaResponse(
             id=attachment.id,
@@ -513,10 +527,7 @@ async def get_attachment_direct(
     async with timing_floor(floor_ms=25.0):
         service = get_attachment_service(request)
         attachment = await service.get_attachment_or_404(session, attachment_id)
-        target_resource = (
-            attachment.issue_id if attachment.issue_id is not None else attachment.project_id
-        )
-        await require_capability(session, caller, target_resource, Capability.VIEW)
+        await service.require_attachment_view(session, caller, attachment)
         blob_bytes = service.blob_store.read(attachment.storage_key)
 
     headers: dict[str, str] = {
@@ -576,10 +587,7 @@ async def get_attachment_content(  # noqa: PLR0913, PLR0917
     # 3. Live RLS re-verification inside timing floor
     async with timing_floor(floor_ms=25.0):
         attachment = await service.get_attachment_or_404(session, attachment_id)
-        target_resource = (
-            attachment.issue_id if attachment.issue_id is not None else attachment.project_id
-        )
-        await require_capability(session, caller, target_resource, Capability.VIEW)
+        await service.require_attachment_view(session, caller, attachment)
         blob_bytes = service.blob_store.read(attachment.storage_key)
 
     # 4. Mandatory HTTP response headers

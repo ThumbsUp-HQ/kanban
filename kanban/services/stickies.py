@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Final
 from sqlalchemy import func, or_, select, text
 
 from database.models import (
+    Attachment,
     Doc,
     LinkKind,
     ObjectKind,
@@ -32,6 +33,8 @@ from kanban.api.v1.schemas.stickies import (
     StickyResponse,
     StickyUpdate,
 )
+from kanban.attachments.reference_guard import guard_and_bind_attachment_references
+from kanban.attachments.service import reparent_attachment
 from kanban.content.normalize import is_hostile_paste, normalize_inspect, normalize_to_markdown
 from kanban.security.access_manifest import build_access_manifest
 from kanban.security.permissions import (
@@ -422,6 +425,15 @@ async def create_sticky(
         )
         session.add(sticky)
         await session.flush()
+        await guard_and_bind_attachment_references(
+            session,
+            caller,
+            workspace_id=caller.workspace_id,
+            project_id=project.id,
+            target_owner_id=sticky_id,
+            target_owner_type=ObjectKind.STICKY,
+            new_payload=clean_body,
+        )
         await session.refresh(sticky)
 
         sticky_payload: dict[str, Any] = {
@@ -609,6 +621,16 @@ async def update_sticky(
                     clean_body, field="body_markdown", mode=PushProtectionMode.REDACT_ON_WRITE
                 )
                 or ""
+            )
+            await guard_and_bind_attachment_references(
+                session,
+                caller,
+                workspace_id=caller.workspace_id,
+                project_id=sticky.project_id,
+                target_owner_id=sticky.id,
+                target_owner_type=ObjectKind.STICKY,
+                new_payload=clean_body,
+                old_payload=sticky.body_markdown,
             )
             sticky.body_markdown = clean_body
             assessment = evaluate_sticky_promotion(
@@ -1115,6 +1137,45 @@ async def promote_sticky_to_doc(
         await _copy_direct_acls_verbatim(
             session, caller.workspace_id, caller.principal_id, direct_acls, acl_targets
         )
+
+        # Guard newly introduced attachment refs in structured_body_markdown against sticky body.
+        target_owner_id = target_doc_id if parent_doc is None else page.id
+        target_owner_type = ObjectKind.DOC if parent_doc is None else ObjectKind.PAGE
+        await guard_and_bind_attachment_references(
+            session,
+            caller,
+            workspace_id=caller.workspace_id,
+            project_id=sticky.project_id,
+            target_owner_id=target_owner_id,
+            target_owner_type=target_owner_type,
+            new_payload=target_body,
+            old_payload=sticky.body_markdown,
+        )
+
+        # Re-home attachments owned by this sticky onto the promoted Doc / Page.
+        if sticky.project_id is not None:
+            owned_att_ids = list(
+                (
+                    await session.execute(
+                        select(Attachment.id).where(
+                            Attachment.owner_object_id == sticky.id,
+                            Attachment.owner_object_type == ObjectKind.STICKY,
+                            Attachment.workspace_id == caller.workspace_id,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for att_id in owned_att_ids:
+                await reparent_attachment(
+                    session,
+                    caller,
+                    att_id,
+                    new_owner_id=target_owner_id,
+                    new_owner_type=target_owner_type,
+                    allow_access_widening=False,
+                )
 
         link = ObjectLink(
             workspace_id=caller.workspace_id,

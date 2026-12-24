@@ -1964,6 +1964,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/attachments/{attachment_id}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve anti-enumeration access manifest for an attachment
+         * @description Retrieve AccessManifest for an attachment enforcing live owner VIEW and timing floor.
+         */
+        get: operations["get_attachment_access_api_v1_attachments__attachment_id__access_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/attachments/{attachment_id}/content": {
         parameters: {
             query?: never;
@@ -3948,6 +3968,12 @@ export interface paths {
         /**
          * Activate or deny RFC 8628 device code
          * @description Approve or deny a device authorization request with optional scope and project narrowing.
+         *
+         *     Per RFC 8628 Sections 3.3 and 5.4 (and aligned with OAuth 2.0 Security BCP / RFC 9700),
+         *     device activation is a user-interaction endpoint and rejects non-interactive API keys,
+         *     MCP credentials, boundary-confined tokens, and callers without an interactive session
+         *     across all surfaces (agent, docs, admin). This prevents headless tokens from
+         *     self-approving persistent refresh grants without changing browser-based interaction.
          */
         post: operations["activate_device_api_v1_oauth_device_activate_post"];
         delete?: never;
@@ -7113,7 +7139,7 @@ export interface components {
         };
         /**
          * AccessManifest
-         * @description Complete S3.4 access manifest powering the 🛡️ access pill and inspector.
+         * @description Complete S3.4 access manifest powering the access pill and inspector.
          */
         AccessManifest: {
             /**
@@ -7150,9 +7176,24 @@ export interface components {
             inherited_scope: components["schemas"]["InheritedScope"];
             /**
              * Object Type
-             * @description Type of object (e.g. issue, project)
+             * @description Type of object (e.g. issue, project, attachment)
              */
             object_type?: string | null;
+            /**
+             * Owner Canonical Key
+             * @description Owning container canonical key for bound attachments
+             */
+            owner_canonical_key?: string | null;
+            /**
+             * Owner Object Id
+             * @description Owning container object UUID for bound attachments
+             */
+            owner_object_id?: string | null;
+            /**
+             * Owner Object Type
+             * @description Owning container object kind for bound attachments
+             */
+            owner_object_type?: string | null;
             /**
              * Pill Label
              * @description Compact header pill label, e.g. 'Project + 2'
@@ -7160,7 +7201,7 @@ export interface components {
             pill_label: string;
             /**
              * Redacted Count
-             * @description Total count of redacted out-of-boundary principals
+             * @description Total count of redacted out-of-boundary concrete viewers
              * @default 0
              */
             redacted_count: number;
@@ -12654,6 +12695,12 @@ export interface components {
              * @description Principal name or '1 Restricted Principal' if redacted
              */
             display_name: string;
+            /**
+             * Inherited
+             * @description True if override is inherited solely from project/parent scope
+             * @default false
+             */
+            inherited: boolean;
             /**
              * Principal Id
              * @description Principal identifier (None if redacted)
@@ -24970,6 +25017,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Too Many Requests - rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    get_attachment_access_api_v1_attachments__attachment_id__access_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attachment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessManifest"];
                 };
             };
             /** @description Unauthorized - authentication required */

@@ -11,6 +11,7 @@ from sqlalchemy import Select, literal, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import aliased
 
+from database.models.base import ObjectKind
 from database.models.knowledge import Doc, Page, PageVersion
 from database.models.principals import Principal, PrincipalGroupClosure, RoleBinding
 from database.models.projects import Project
@@ -30,6 +31,7 @@ from kanban.api.v1.schemas.docs import (
     PageUpdate,
     PageVersionResponse,
 )
+from kanban.attachments.reference_guard import guard_and_bind_attachment_references
 from kanban.content.normalize import is_hostile_paste, normalize_inspect
 from kanban.security.access_manifest import build_access_manifest
 from kanban.security.permissions import (
@@ -741,6 +743,15 @@ async def create_doc(
         )
         session.add(doc)
         await session.flush()
+        await guard_and_bind_attachment_references(
+            session,
+            caller,
+            workspace_id=caller.workspace_id,
+            project_id=body.project_id,
+            target_owner_id=doc_id,
+            target_owner_type=ObjectKind.DOC,
+            new_payload=clean_body,
+        )
         await session.refresh(doc)
 
         await record_activity(
@@ -898,9 +909,18 @@ async def update_doc(
     if body.body_markdown is not None:
         _verify_if_match(if_match, doc_row.body_sha256)
         cleaned_body, hostile_doc_edit = _clean_body_inspect(body.body_markdown)
-        doc_row.body_markdown = (
-            enforce_secret_push_protection(cleaned_body, field="body_markdown") or ""
+        new_doc_body = enforce_secret_push_protection(cleaned_body, field="body_markdown") or ""
+        await guard_and_bind_attachment_references(
+            session,
+            caller,
+            workspace_id=caller.workspace_id,
+            project_id=doc_row.project_id,
+            target_owner_id=doc_row.id,
+            target_owner_type=ObjectKind.DOC,
+            new_payload=new_doc_body,
+            old_payload=doc_row.body_markdown,
         )
+        doc_row.body_markdown = new_doc_body
 
     if body.title is not None:
         clean_title = _clean_title(body.title)
@@ -1349,6 +1369,16 @@ async def create_page(
         except DBAPIError as exc:
             _handle_page_db_error(exc)
 
+        await guard_and_bind_attachment_references(
+            session,
+            caller,
+            workspace_id=caller.workspace_id,
+            project_id=doc_entity.project_id,
+            target_owner_id=page_id,
+            target_owner_type=ObjectKind.PAGE,
+            new_payload=clean_body,
+        )
+
         await record_activity(
             session,
             workspace_id=caller.workspace_id,
@@ -1512,9 +1542,21 @@ async def update_page(
     if body.body_markdown is not None:
         _verify_if_match(if_match, page_row.body_sha256)
         cleaned_body, hostile_page_edit = _clean_body_inspect(body.body_markdown)
-        page_row.body_markdown = (
-            enforce_secret_push_protection(cleaned_body, field="body_markdown") or ""
+        new_page_body = enforce_secret_push_protection(cleaned_body, field="body_markdown") or ""
+        parent_doc_proj = (
+            await session.execute(select(Doc.project_id).where(Doc.id == page_row.doc_id))
+        ).scalar_one_or_none()
+        await guard_and_bind_attachment_references(
+            session,
+            caller,
+            workspace_id=caller.workspace_id,
+            project_id=parent_doc_proj,
+            target_owner_id=page_row.id,
+            target_owner_type=ObjectKind.PAGE,
+            new_payload=new_page_body,
+            old_payload=page_row.body_markdown,
         )
+        page_row.body_markdown = new_page_body
 
     if body.title is not None:
         clean_title = _clean_title(body.title)
@@ -1762,6 +1804,19 @@ async def restore_page_version(
     if historical is None:
         not_found()
 
+    parent_doc_proj = (
+        await session.execute(select(Doc.project_id).where(Doc.id == page_row.doc_id))
+    ).scalar_one_or_none()
+    await guard_and_bind_attachment_references(
+        session,
+        caller,
+        workspace_id=caller.workspace_id,
+        project_id=parent_doc_proj,
+        target_owner_id=page_row.id,
+        target_owner_type=ObjectKind.PAGE,
+        new_payload=historical.body_markdown,
+        old_payload=page_row.body_markdown,
+    )
     page_row.title = historical.title
     page_row.body_markdown = historical.body_markdown
 

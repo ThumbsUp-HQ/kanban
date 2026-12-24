@@ -907,6 +907,8 @@ class JiraImporter:
                         workspace_id=workspace_id,
                         project_id=target_proj.id,
                         issue_id=issue_id,
+                        owner_object_id=issue_id,
+                        owner_object_type=ObjectKind.ISSUE,
                         uploaded_by_id=self.caller.principal_id,
                         original_filename=att_filename,
                         content_type=detected_type,

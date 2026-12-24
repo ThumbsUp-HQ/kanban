@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Final
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
+from database.models.base import ObjectKind
 from database.models.issues import CommentReaction, Issue, IssueComment
 from database.models.principals import EffectiveResourceAccess, Principal
 from database.models.projects import Project
@@ -31,6 +32,7 @@ from kanban.api.v1.schemas.comments import (
     ReactionResponse,
     ReactionSummary,
 )
+from kanban.attachments.reference_guard import guard_and_bind_attachment_references
 from kanban.content import ContentNormalizeError, is_hostile_paste, normalize_inspect
 from kanban.security.granular_permissions import GranularPermission, require_permissions
 from kanban.security.permissions import Capability, evaluate_capabilities, require_capability
@@ -309,6 +311,15 @@ async def create_comment(
             normalized_body, field="body_markdown", mode=PushProtectionMode.REDACT_ON_WRITE
         )
         or ""
+    )
+    await guard_and_bind_attachment_references(
+        session,
+        caller,
+        workspace_id=caller.workspace_id,
+        project_id=issue.project_id,
+        target_owner_id=issue.id,
+        target_owner_type=ObjectKind.ISSUE,
+        new_payload=normalized_body,
     )
     extracted_handles = extract_mentions(normalized_body)
 
@@ -623,6 +634,16 @@ async def update_comment(
     )
 
     new_sha256 = hashlib.sha256(normalized_body.encode("utf-8")).hexdigest()
+    await guard_and_bind_attachment_references(
+        session,
+        caller,
+        workspace_id=caller.workspace_id,
+        project_id=issue.project_id,
+        target_owner_id=issue.id,
+        target_owner_type=ObjectKind.ISSUE,
+        new_payload=normalized_body,
+        old_payload=comment.body_markdown,
+    )
     comment.body_markdown = normalized_body
     comment.edited_at = datetime.now(UTC)
     await session.flush()

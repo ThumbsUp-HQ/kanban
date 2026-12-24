@@ -1,0 +1,61 @@
+=== ruff check . ===
+All checks passed!
+=== ruff format --check . ===
+4570 files already formatted
+=== mypy kanban database ===
+Success: no issues found in 1281 source files
+=== lint-imports ===
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1626 files, 7252 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (84 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+=== check_no_dashes --all ===
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+=== check_docs_taxonomy ===
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/kanban/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+=== kanban-ctl db check-migrations --static-only ===
+OK: All 127 migrations valid. Single head: p6_60_attachment_owner_and_manifest_conservation
+=== kanban-ctl db audit-rls --equivalence ===
+NOTICE:  database "kanban_audit_tmp" does not exist, skipping
+DROP DATABASE
+CREATE DATABASE
+✅ pgrls overall_verdict=PROVEN PROVEN=108 LEAK=0 POSSIBLE=0 UNKNOWN=0 EXEMPT=2
+✅ equivalence_probes: 11/11 passed
+DROP DATABASE
+=== export_openapi + gen:api ===
+
+> @kanban/web@0.1.0 gen:api /home/adamoutler/kanban/kanban/web
+> node scripts/gen-api.mjs
+
+✨ openapi-typescript 7.6.1
+🚀 /home/adamoutler/kanban/kanban/web/openapi.json → /home/adamoutler/kanban/kanban/web/src/api/schema.gen.ts [762.2ms]
+=== web typecheck && lint ===
+
+> @kanban/web@0.1.0 typecheck /home/adamoutler/kanban/kanban/web
+> tsc -b --noEmit
+
+
+> @kanban/web@0.1.0 lint /home/adamoutler/kanban/kanban/web
+> eslint . --max-warnings 0
+
+=== mypy (bare) ===
+Success: no issues found in 1862 source files
