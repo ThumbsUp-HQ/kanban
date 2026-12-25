@@ -1,3 +1,42 @@
+# UI & UX Specialist Gate Audit (Round 3 Delta Sign-Off) - KAN-857
+
+- **Ticket:** `KAN-857` (`[KB-LEMMA-SEC-04] Implement Scrubbed LemmaProofReceipt Ledger, Admin Security Lemma REST API, Diagnostics Health, AccessManifest Proof & kanban-ctl lemmas verify`)
+- **Specialist Reviewer:** `ux-architect` (ArchitectUX)
+- **Audit Round:** Round 3 Deterministic Embedded `AccessManifest.proof_receipt` Parity Delta (`25` files vs base `c4992f40`)
+- **Browser Screenshots & Layout Scope:** `N/A - Non-UI REST/CLI Backend Ticket` (`0` `.tsx` or `.css` edits; OpenAPI schema unchanged from Round 2; `SecurityLemmaStudio` and `<LemmaProofReceiptChip />` UI surfaces and Playwright screenshots remain scoped to `KAN-859`)
+
+---
+
+## 1. Round 3 Delta Verification (UX, React Query Cache Stability & Request Correlation)
+
+1. **Deterministic Content-Addressed `receipt_id` & Honest `duration_us=0` on Manifest Receipts:**
+   - `_build_manifest_proof_receipt` ([access_manifest.py](file:///home/adamoutler/kanban/kanban/security/access_manifest.py#L249-L315)) now derives `receipt_id` via `uuid.uuid5(_MANIFEST_RECEIPT_UUID_NAMESPACE, receipt_key)` over `(catalog_root, workspace_id, object_id, object_type, caller_caps, delegation_depth, has_public_share, discharged, request_id)` and sets `duration_us=0`.
+   - **Frontend / React Query benefit:** Embedded `access_manifest` payloads on list/detail endpoints (`issues`, `docs`, `projects`, `stickies`, `views`) are now byte-for-byte deterministic across repeated reads when permissions and catalog hashes are unchanged, eliminating spurious `@tanstack/react-query` structural-sharing diffs and unnecessary re-renders on board/ticket polling.
+
+2. **Preserved `X-Request-ID` Correlation on All 5 Dedicated Access Inspector Endpoints:**
+   - Explicit `request_id=get_request_id()` is passed on `GET /api/v1/objects/{object_id}/access` ([objects_access.py](file:///home/adamoutler/kanban/kanban/api/v1/objects_access.py#L45)), `POST /api/v1/objects/{object_id}/access/agent-kill-switch` ([objects_access.py](file:///home/adamoutler/kanban/kanban/api/v1/objects_access.py#L165-L167)), `POST /api/v1/objects/{object_id}/access/entries` ([objects_access.py](file:///home/adamoutler/kanban/kanban/api/v1/objects_access.py#L227-L229)), `DELETE /api/v1/objects/{object_id}/access/entries` ([objects_access.py](file:///home/adamoutler/kanban/kanban/api/v1/objects_access.py#L269-L271)), and `GET /api/v1/attachments/{attachment_id}/access` ([attachments.py](file:///home/adamoutler/kanban/kanban/api/v1/attachments.py#L487-L489)).
+   - Confirmed in [contract-sample.json](file:///home/adamoutler/kanban/docs/qa/KAN-857/contract-sample.json#L775-L812): `AccessInspectorPopover` and `ManageAccessModal` responses retain exact `proof_receipt.request_id == X-Request-ID` forensic correlation while keeping `principal_id`, `agent_principal_id`, `fencing_token`, `credential_fingerprint_12`, and HMAC fields `null`.
+
+3. **Static Gates & Expanded Regression Proof:**
+   - [build-check.txt](file:///home/adamoutler/kanban/docs/qa/KAN-857/build-check.txt#L1-L78): all 9 static, docs-taxonomy, dash, secret-scan, and web TypeScript/ESLint/Vite checks exit `0` (`STATIC_EXIT=0`).
+   - [unit-test-results.txt](file:///home/adamoutler/kanban/docs/qa/KAN-857/unit-test-results.txt#L1-L74): `31 + 188 + 13 = 232` tests pass under `-W error` (`TEST_EXIT=0`, `97%` combined branch coverage across `880` statements / `220` branches, including `test_issues.py` and `test_attachments_api.py`).
+
+---
+
+## 2. Non-Blocking UX Handoff Note for `KAN-859` (In Addition to Round 2 Notes)
+
+- **`duration_us === 0` Display Copy in `<LemmaProofReceiptChip />` (`KAN-859`):** Because manifest receipts reuse the pre-verified process catalog Merkle digest (`duration_us: 0`), `<LemmaProofReceiptChip />` in `KAN-859` should format `duration_us === 0` as `"Pre-verified catalog digest (<1 ms)"` rather than `"0.0 ms"`, reserving numeric millisecond/microsecond formatting (`duration_us > 0`) for live `POST /verify` and gate receipts.
+
+---
+
+## VERDICT: APPROVED
+
+`KAN-857` Round 3 passes the UI & UX Specialist Gate. Deterministic content-addressed manifest `receipt_id` generation restores byte-for-byte resource parity and improves React Query cache stability while preserving live `request_id` correlation on all dedicated Access Inspector endpoints.
+
+---
+
+## Appendix: Verbatim Round 2 Delta Sign-Off
+
 # UI & UX Specialist Gate Audit (Round 2 Delta Sign-Off) - KAN-857
 
 - **Ticket:** `KAN-857` (`[KB-LEMMA-SEC-04] Implement Scrubbed LemmaProofReceipt Ledger, Admin Security Lemma REST API, Diagnostics Health, AccessManifest Proof & kanban-ctl lemmas verify`)

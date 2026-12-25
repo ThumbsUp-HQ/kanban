@@ -22,6 +22,7 @@ from kanban.api.deps import (
     resolve_active_workspace_id,
 )
 from kanban.api.problems import ProblemException, not_found
+from kanban.api.request_id import get_request_id
 from kanban.api.timing import timing_floor
 from kanban.api.v1.schemas.attachments import (
     AttachmentMetaResponse,
@@ -483,7 +484,9 @@ async def get_attachment_access(
         service = get_attachment_service(request)
         attachment = await service.get_attachment_or_404(session, attachment_id)
         await service.require_attachment_view(session, caller, attachment)
-        return await build_attachment_access_manifest(session, caller, attachment)
+        return await build_attachment_access_manifest(
+            session, caller, attachment, request_id=get_request_id()
+        )
 
 
 @router.get(

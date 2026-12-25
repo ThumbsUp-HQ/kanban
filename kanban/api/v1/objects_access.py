@@ -162,7 +162,9 @@ async def agent_kill_switch(
         await session.flush()
 
         # 7. Return refreshed AccessManifest
-        return await build_access_manifest(session, caller, resolved_id)
+        return await build_access_manifest(
+            session, caller, resolved_id, request_id=get_request_id()
+        )
 
 
 class ObjectAclGrantRequest(BaseModel):
@@ -222,7 +224,9 @@ async def grant_object_acl_entry(
             effect=body.effect,
             capabilities=body.capabilities,
         )
-        return await build_access_manifest(session, caller, resolved_obj.id)
+        return await build_access_manifest(
+            session, caller, resolved_obj.id, request_id=get_request_id()
+        )
 
 
 @router.delete(
@@ -262,7 +266,9 @@ async def revoke_object_acl_entry(
             principal_id=body.principal_id,
             effect=body.effect,
         )
-        return await build_access_manifest(session, caller, resolved_obj.id)
+        return await build_access_manifest(
+            session, caller, resolved_obj.id, request_id=get_request_id()
+        )
 
 
 @router.get(

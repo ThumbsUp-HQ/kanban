@@ -888,8 +888,31 @@ index 00000000..bca8adeb
 +            for row in rows
 +        ]
 +        return LemmaReceiptsResponseOut(count=len(items), items=items)
+diff --git a/kanban/api/v1/attachments.py b/kanban/api/v1/attachments.py
+index d7a30b1f..103a4a37 100644
+--- a/kanban/api/v1/attachments.py
++++ b/kanban/api/v1/attachments.py
+@@ -22,6 +22,7 @@ from kanban.api.deps import (
+     resolve_active_workspace_id,
+ )
+ from kanban.api.problems import ProblemException, not_found
++from kanban.api.request_id import get_request_id
+ from kanban.api.timing import timing_floor
+ from kanban.api.v1.schemas.attachments import (
+     AttachmentMetaResponse,
+@@ -483,7 +484,9 @@ async def get_attachment_access(
+         service = get_attachment_service(request)
+         attachment = await service.get_attachment_or_404(session, attachment_id)
+         await service.require_attachment_view(session, caller, attachment)
+-        return await build_attachment_access_manifest(session, caller, attachment)
++        return await build_attachment_access_manifest(
++            session, caller, attachment, request_id=get_request_id()
++        )
+ 
+ 
+ @router.get(
 diff --git a/kanban/api/v1/objects_access.py b/kanban/api/v1/objects_access.py
-index 572c31e5..9ff40e1d 100644
+index 572c31e5..3b579b7c 100644
 --- a/kanban/api/v1/objects_access.py
 +++ b/kanban/api/v1/objects_access.py
 @@ -18,6 +18,7 @@ from database.models import (
@@ -909,6 +932,39 @@ index 572c31e5..9ff40e1d 100644
  
  
  @router.post(
+@@ -161,7 +162,9 @@ async def agent_kill_switch(
+         await session.flush()
+ 
+         # 7. Return refreshed AccessManifest
+-        return await build_access_manifest(session, caller, resolved_id)
++        return await build_access_manifest(
++            session, caller, resolved_id, request_id=get_request_id()
++        )
+ 
+ 
+ class ObjectAclGrantRequest(BaseModel):
+@@ -221,7 +224,9 @@ async def grant_object_acl_entry(
+             effect=body.effect,
+             capabilities=body.capabilities,
+         )
+-        return await build_access_manifest(session, caller, resolved_obj.id)
++        return await build_access_manifest(
++            session, caller, resolved_obj.id, request_id=get_request_id()
++        )
+ 
+ 
+ @router.delete(
+@@ -261,7 +266,9 @@ async def revoke_object_acl_entry(
+             principal_id=body.principal_id,
+             effect=body.effect,
+         )
+-        return await build_access_manifest(session, caller, resolved_obj.id)
++        return await build_access_manifest(
++            session, caller, resolved_obj.id, request_id=get_request_id()
++        )
+ 
+ 
+ @router.get(
 diff --git a/kanban/cli/ctl.py b/kanban/cli/ctl.py
 index 6f36a312..76ff7c33 100644
 --- a/kanban/cli/ctl.py
@@ -1524,14 +1580,22 @@ index 63565a3e..3d8ef2cc 100644
      return VerifyInstallReport(
          mode=effective_mode,
 diff --git a/kanban/security/access_manifest.py b/kanban/security/access_manifest.py
-index 878b7b1c..7b6ddc48 100644
+index 878b7b1c..84c509e1 100644
 --- a/kanban/security/access_manifest.py
 +++ b/kanban/security/access_manifest.py
-@@ -45,6 +45,12 @@ from database.models import (
+@@ -3,7 +3,7 @@
+ from __future__ import annotations
+ 
+ import re
+-import uuid  # noqa: TC003  # Required at runtime for Pydantic field validation
++import uuid  # Required at runtime for Pydantic field validation and UUIDv5 namespace
+ from dataclasses import dataclass, field
+ from typing import TYPE_CHECKING, Final, Literal
+ 
+@@ -45,6 +45,11 @@ from database.models import (
  )
  from kanban.api.deps import resolve_active_workspace_id
  from kanban.api.problems import not_found
-+from kanban.api.request_id import get_request_id
 +from kanban.security.lemmas.receipts import (
 +    LemmaProofReceiptOut,
 +    build_lemma_proof_receipt,
@@ -1540,7 +1604,7 @@ index 878b7b1c..7b6ddc48 100644
  from kanban.security.permissions import (
      Capability,
      capabilities_to_names,
-@@ -232,6 +238,61 @@ class AccessManifest(BaseModel):
+@@ -232,6 +237,83 @@ class AccessManifest(BaseModel):
      owner_canonical_key: str | None = Field(
          default=None, description="Owning container canonical key for bound attachments"
      )
@@ -1551,6 +1615,11 @@ index 878b7b1c..7b6ddc48 100644
 +            "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK invariants with zero principal leakage"
 +        ),
 +    )
++
++
++_MANIFEST_RECEIPT_UUID_NAMESPACE = uuid.uuid5(
++    uuid.NAMESPACE_URL, "https://kanban.local/lemma-manifest-receipt/v1"
++)
 +
 +
 +def _build_manifest_proof_receipt(  # noqa: PLR0913
@@ -1564,7 +1633,7 @@ index 878b7b1c..7b6ddc48 100644
 +    has_public_share: bool = False,
 +    request_id: str | None = None,
 +) -> LemmaProofReceiptOut:
-+    """Build fast (<1ms, 0 SQL, 0 BDD solves) caller-scoped receipt for AccessManifest."""
++    """Build deterministic (<1ms, 0 SQL, 0 BDD solves) caller-scoped receipt for AccessManifest."""
 +    catalog_root, _constants_sha, _spec_hashes = get_cached_catalog_digest_meta()
 +    discharged: list[str] = [
 +        "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
@@ -1578,13 +1647,29 @@ index 878b7b1c..7b6ddc48 100644
 +    if object_type == "attachment":
 +        discharged.append("INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION")
 +
-+    effective_request_id = request_id if request_id is not None else (get_request_id() or None)
++    effective_request_id = request_id
++    delegation_depth = 1 if caller.agent_principal_id is not None else 0
++    receipt_key = "|".join(
++        (
++            catalog_root,
++            str(workspace_id),
++            str(object_id),
++            object_type,
++            str(int(caller_caps)),
++            str(delegation_depth),
++            "1" if has_public_share else "0",
++            ",".join(discharged),
++            effective_request_id or "",
++        )
++    )
++    deterministic_receipt_id = uuid.uuid5(_MANIFEST_RECEIPT_UUID_NAMESPACE, receipt_key)
 +    # Omit fencing_token, credential_fingerprint_12, HMAC, and principal IDs from manifest chips.
 +    receipt = build_lemma_proof_receipt(
 +        theorem_id="THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
 +        discharged_lemmas=discharged,
 +        spec_tree_sha256=catalog_root,
 +        verdict="PROVEN",
++        receipt_id=deterministic_receipt_id,
 +        request_id=effective_request_id,
 +        principal_id=None,
 +        agent_principal_id=None,
@@ -1593,8 +1678,9 @@ index 878b7b1c..7b6ddc48 100644
 +        capability_mask=int(caller_caps),
 +        capabilities=capabilities_to_names(caller_caps),
 +        fencing_token=None,
-+        delegation_depth=1 if caller.agent_principal_id is not None else 0,
++        delegation_depth=delegation_depth,
 +        credential_fingerprint_12=None,
++        duration_us=0,
 +        complete_sharing_verified=True,
 +        public_share_active=has_public_share,
 +    )
@@ -1602,7 +1688,7 @@ index 878b7b1c..7b6ddc48 100644
  
  
  _RBAC_ROLE_CAPABILITY_MAP: dict[str, Capability] = {
-@@ -1165,13 +1226,14 @@ def _assemble_manifest_groups(
+@@ -1165,13 +1247,14 @@ def _assemble_manifest_groups(
      return groups
  
  
@@ -1618,7 +1704,7 @@ index 878b7b1c..7b6ddc48 100644
  ) -> AccessManifest:
      """Assemble an AccessManifest from a HydratedManifestBatch with exact reader conservation."""
      object_rec = batch.objects_by_id.get(object_id)
-@@ -1240,6 +1302,21 @@ def assemble_access_manifest_for_object(
+@@ -1240,6 +1323,21 @@ def assemble_access_manifest_for_object(
          if hasattr(object_rec.object_type, "value")
          else str(object_rec.object_type)
      )
@@ -1640,7 +1726,7 @@ index 878b7b1c..7b6ddc48 100644
      return AccessManifest(
          pill_label=pill_label,
          explicit_grant_count=explicit_grant_count,
-@@ -1253,6 +1330,7 @@ def assemble_access_manifest_for_object(
+@@ -1253,6 +1351,7 @@ def assemble_access_manifest_for_object(
          caller_capabilities=capabilities_to_names(caller_caps),
          canonical_key=canonical_key,
          object_type=object_type,
@@ -1648,7 +1734,7 @@ index 878b7b1c..7b6ddc48 100644
      )
  
  
-@@ -1260,12 +1338,16 @@ async def build_access_manifest(
+@@ -1260,12 +1359,16 @@ async def build_access_manifest(
      session: AsyncSession,
      caller: PrincipalContext,
      object_id: uuid.UUID,
@@ -1666,7 +1752,7 @@ index 878b7b1c..7b6ddc48 100644
  
  
  def _classify_draft_admin_pids(
-@@ -1623,6 +1705,8 @@ async def _build_draft_attachment_access_manifest(
+@@ -1623,6 +1726,8 @@ async def _build_draft_attachment_access_manifest(
      session: AsyncSession,
      caller: PrincipalContext,
      attachment: Attachment,
@@ -1675,7 +1761,7 @@ index 878b7b1c..7b6ddc48 100644
  ) -> AccessManifest:
      """Build AccessManifest for an unbound draft attachment (uploader + admins only)."""
      ws = await session.get(Workspace, attachment.workspace_id)
-@@ -1707,6 +1791,21 @@ async def _build_draft_attachment_access_manifest(
+@@ -1707,6 +1812,21 @@ async def _build_draft_attachment_access_manifest(
          if redacted_count > 0
          else []
      )
@@ -1697,7 +1783,7 @@ index 878b7b1c..7b6ddc48 100644
      return AccessManifest(
          pill_label="Private Draft",
          explicit_grant_count=0,
-@@ -1728,6 +1827,7 @@ async def _build_draft_attachment_access_manifest(
+@@ -1728,6 +1848,7 @@ async def _build_draft_attachment_access_manifest(
          caller_capabilities=draft_caller_caps,
          canonical_key=f"att_{attachment.id}",
          object_type="attachment",
@@ -1705,7 +1791,7 @@ index 878b7b1c..7b6ddc48 100644
      )
  
  
-@@ -1735,11 +1835,15 @@ async def build_attachment_access_manifest(
+@@ -1735,11 +1856,15 @@ async def build_attachment_access_manifest(
      session: AsyncSession,
      caller: PrincipalContext,
      attachment: Attachment,
@@ -1722,7 +1808,7 @@ index 878b7b1c..7b6ddc48 100644
  
      owner_type_str = (
          attachment.owner_object_type.value
-@@ -1772,6 +1876,18 @@ async def build_attachment_access_manifest(
+@@ -1772,6 +1897,18 @@ async def build_attachment_access_manifest(
      new_scope = base_manifest.inherited_scope.model_copy(
          update={"scope_label": f"Bound to {owner_type_str}: {owner_key}"}
      )
@@ -1741,7 +1827,7 @@ index 878b7b1c..7b6ddc48 100644
      return base_manifest.model_copy(
          update={
              "object_type": "attachment",
-@@ -1780,5 +1896,6 @@ async def build_attachment_access_manifest(
+@@ -1780,5 +1917,6 @@ async def build_attachment_access_manifest(
              "owner_object_id": owner_id,
              "owner_object_type": owner_type_str,
              "owner_canonical_key": owner_key,
@@ -2821,10 +2907,10 @@ index bcfd6bba..a247152d 100644
  
 diff --git a/kanban/tests/api/admin/test_admin_lemmas.py b/kanban/tests/api/admin/test_admin_lemmas.py
 new file mode 100644
-index 00000000..63b5dfda
+index 00000000..cb7c69f5
 --- /dev/null
 +++ b/kanban/tests/api/admin/test_admin_lemmas.py
-@@ -0,0 +1,978 @@
+@@ -0,0 +1,990 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Tests for LemmaProofReceipt, Admin Security Lemma REST API, Diagnostics & AccessManifest."""
@@ -3444,6 +3530,8 @@ index 00000000..63b5dfda
 +        assert pr["fencing_token"] is None
 +        assert pr["receipt_hmac_sha256"] is None
 +        assert pr["principal_id"] is None
++        assert pr["duration_us"] == 0
++        assert pr["request_id"] == res_acc.headers["x-request-id"]
 +        assert pr["complete_sharing_verified"] is True
 +        assert verify_lemma_proof_receipt(pr) is True
 +
@@ -3711,6 +3799,7 @@ index 00000000..63b5dfda
 +            from database.models.base import ObjectKind  # noqa: PLC0415
 +            from kanban.api.deps import PrincipalContext  # noqa: PLC0415
 +            from kanban.security.access_manifest import (  # noqa: PLC0415
++                build_access_manifest,
 +                build_attachment_access_manifest,
 +            )
 +
@@ -3759,6 +3848,15 @@ index 00000000..63b5dfda
 +                "INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION"
 +                in bound_man.proof_receipt.discharged_lemmas
 +            )
++            # Embedded AccessManifest.proof_receipt without explicit request_id is deterministic
++            # across repeated calls (batch/single and multi-GET parity).
++            man_a = await build_access_manifest(sess, sa_ctx, ids["issue_id"])
++            man_b = await build_access_manifest(sess, sa_ctx, ids["issue_id"])
++            assert man_a.proof_receipt is not None
++            assert man_b.proof_receipt is not None
++            assert man_a.proof_receipt.request_id is None
++            assert man_a.proof_receipt.duration_us == 0
++            assert man_a.proof_receipt.model_dump() == man_b.proof_receipt.model_dump()
 +            enc_id = uuid.uuid4()
 +            await sess.execute(
 +                text(

@@ -617,6 +617,8 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
         assert pr["fencing_token"] is None
         assert pr["receipt_hmac_sha256"] is None
         assert pr["principal_id"] is None
+        assert pr["duration_us"] == 0
+        assert pr["request_id"] == res_acc.headers["x-request-id"]
         assert pr["complete_sharing_verified"] is True
         assert verify_lemma_proof_receipt(pr) is True
 
@@ -884,6 +886,7 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
             from database.models.base import ObjectKind  # noqa: PLC0415
             from kanban.api.deps import PrincipalContext  # noqa: PLC0415
             from kanban.security.access_manifest import (  # noqa: PLC0415
+                build_access_manifest,
                 build_attachment_access_manifest,
             )
 
@@ -932,6 +935,15 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
                 "INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION"
                 in bound_man.proof_receipt.discharged_lemmas
             )
+            # Embedded AccessManifest.proof_receipt without explicit request_id is deterministic
+            # across repeated calls (batch/single and multi-GET parity).
+            man_a = await build_access_manifest(sess, sa_ctx, ids["issue_id"])
+            man_b = await build_access_manifest(sess, sa_ctx, ids["issue_id"])
+            assert man_a.proof_receipt is not None
+            assert man_b.proof_receipt is not None
+            assert man_a.proof_receipt.request_id is None
+            assert man_a.proof_receipt.duration_us == 0
+            assert man_a.proof_receipt.model_dump() == man_b.proof_receipt.model_dump()
             enc_id = uuid.uuid4()
             await sess.execute(
                 text(

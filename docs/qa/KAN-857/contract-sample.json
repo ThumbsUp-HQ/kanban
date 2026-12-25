@@ -774,8 +774,8 @@
         "owner_canonical_key": null,
         "proof_receipt": {
           "schema_version": "kb-lemma-receipt/v1",
-          "receipt_id": "e86e5c96-4b93-42e2-b806-ab2f3e4971bd",
-          "receipt_sha256": "62231fe867f4393d9be4cc8c3e484816c0f4bc046de1fdfc447378a7bc4557b0",
+          "receipt_id": "d38757fc-9163-578b-97ef-1e1c2b5f16d7",
+          "receipt_sha256": "9c7a6ec49fba80a85265517bf0105aa41caa68efb14d03354b2b726dfd01c7a2",
           "request_id": "e1c745fbaf9b46d7820dad3d2375a5b8",
           "theorem_id": "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
           "discharged_lemmas": [
@@ -804,7 +804,7 @@
           "delegation_depth": 0,
           "credential_fingerprint_12": null,
           "verdict": "PROVEN",
-          "duration_us": 584,
+          "duration_us": 0,
           "receipt_hmac_sha256": null,
           "receipt_key_id": null,
           "complete_sharing_verified": true,

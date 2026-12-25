@@ -1,3 +1,31 @@
+# KAN-857 (`[KB-LEMMA-SEC-04]`) Backend, Security & API Specialist Gate Audit (Round 3 Delta)
+
+## Round 3 Delta Verification (CI Run 367 `py-kanban-api` Parity Fix)
+
+Inspected the 4 modified files and refreshed verification artifacts in `docs/qa/KAN-857/` directly on disk:
+
+1. **Deterministic Content-Addressed Manifest Proof Receipt (`kanban/security/access_manifest.py:6,249-315`):**
+   - Removed the implicit `get_request_id()` fallback from `_build_manifest_proof_receipt` so embedded `AccessManifest` fields on entity responses (such as `IssueOut.access_manifest` in `list_issues` vs `get_issue`) remain byte-for-byte deterministic across separate HTTP requests (`request_id=None`, `duration_us=0`, and content-addressed `receipt_id = uuid.uuid5(_MANIFEST_RECEIPT_UUID_NAMESPACE, receipt_key)`).
+   - Because the first 8 components of `receipt_key` (`catalog_root`, `workspace_id`, `object_id`, `object_type`, `int(caller_caps)`, `delegation_depth`, `has_public_share`, and `",".join(discharged)`) are fixed-format hex/UUID/int/enum tokens containing no `|` characters, the UUIDv5 preimage tuple is unambiguous, and `receipt_sha256` continues to hash the full canonical JSON body independently.
+   - Removed the unused `# noqa: TC003` directive on `import uuid` cleanly (`ruff check .` passes with 0 warnings).
+
+2. **Explicit `request_id` Correlation on Dedicated Access Endpoints (`kanban/api/v1/objects_access.py:45,165-167,227-229,269-271`, `kanban/api/v1/attachments.py:25,487-489`):**
+   - All 4 `build_access_manifest(...)` calls in `objects_access.py` (`get_object_access_manifest`, `agent_kill_switch`, `grant_object_acl_entry`, `revoke_object_acl_entry`) and `get_attachment_access` in `attachments.py` explicitly pass `request_id=get_request_id()`, preserving `X-Request-ID` correlation on dedicated access inspection and ACL mutation endpoints without polluting embedded entity DTO parity.
+
+3. **Regression, Parity & Static Gate Evidence (`kanban/tests/api/admin/test_admin_lemmas.py:620-623,940-946`, `docs/qa/KAN-857/build-check.txt:1-78`, `docs/qa/KAN-857/unit-test-results.txt:1-74`, `docs/qa/KAN-857/contract-sample.json:775-812`):**
+   - `test_admin_lemmas.py` verifies `pr["duration_us"] == 0` and `pr["request_id"] == res_acc.headers["x-request-id"]` on `GET /api/v1/objects/{id}/access`, plus byte-identical `model_dump()` parity across repeated `build_access_manifest(sess, sa_ctx, ids["issue_id"])` calls.
+   - `docs/qa/KAN-857/unit-test-results.txt` confirms 232 tests passed under `-W error` (`31 + 188 + 13`, including `kanban/tests/api/test_issues.py` and `kanban/tests/attachments/test_attachments_api.py`) with 97% combined branch coverage, and `docs/qa/KAN-857/build-check.txt` confirms `STATIC_EXIT=0` across `ruff`, `format`, `mypy`, `lint-imports`, `check_no_dashes`, `check_docs_taxonomy`, `secret_scan_gate`, and frontend `typecheck`/`lint`/`build`.
+
+---
+
+## Verdict
+
+`VERDICT: APPROVED`
+
+---
+
+## Appendix: Verbatim Round 2 Delta Audit
+
 # KAN-857 (`[KB-LEMMA-SEC-04]`) Backend, Security & API Specialist Gate Audit (Round 2 Delta)
 
 ## Round 2 Delta Verification

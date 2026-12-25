@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-import uuid  # noqa: TC003  # Required at runtime for Pydantic field validation
+import uuid  # Required at runtime for Pydantic field validation and UUIDv5 namespace
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, Literal
 
@@ -45,7 +45,6 @@ from database.models import (
 )
 from kanban.api.deps import resolve_active_workspace_id
 from kanban.api.problems import not_found
-from kanban.api.request_id import get_request_id
 from kanban.security.lemmas.receipts import (
     LemmaProofReceiptOut,
     build_lemma_proof_receipt,
@@ -247,6 +246,11 @@ class AccessManifest(BaseModel):
     )
 
 
+_MANIFEST_RECEIPT_UUID_NAMESPACE = uuid.uuid5(
+    uuid.NAMESPACE_URL, "https://kanban.local/lemma-manifest-receipt/v1"
+)
+
+
 def _build_manifest_proof_receipt(  # noqa: PLR0913
     *,
     object_id: uuid.UUID,
@@ -258,7 +262,7 @@ def _build_manifest_proof_receipt(  # noqa: PLR0913
     has_public_share: bool = False,
     request_id: str | None = None,
 ) -> LemmaProofReceiptOut:
-    """Build fast (<1ms, 0 SQL, 0 BDD solves) caller-scoped receipt for AccessManifest."""
+    """Build deterministic (<1ms, 0 SQL, 0 BDD solves) caller-scoped receipt for AccessManifest."""
     catalog_root, _constants_sha, _spec_hashes = get_cached_catalog_digest_meta()
     discharged: list[str] = [
         "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
@@ -272,13 +276,29 @@ def _build_manifest_proof_receipt(  # noqa: PLR0913
     if object_type == "attachment":
         discharged.append("INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION")
 
-    effective_request_id = request_id if request_id is not None else (get_request_id() or None)
+    effective_request_id = request_id
+    delegation_depth = 1 if caller.agent_principal_id is not None else 0
+    receipt_key = "|".join(
+        (
+            catalog_root,
+            str(workspace_id),
+            str(object_id),
+            object_type,
+            str(int(caller_caps)),
+            str(delegation_depth),
+            "1" if has_public_share else "0",
+            ",".join(discharged),
+            effective_request_id or "",
+        )
+    )
+    deterministic_receipt_id = uuid.uuid5(_MANIFEST_RECEIPT_UUID_NAMESPACE, receipt_key)
     # Omit fencing_token, credential_fingerprint_12, HMAC, and principal IDs from manifest chips.
     receipt = build_lemma_proof_receipt(
         theorem_id="THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
         discharged_lemmas=discharged,
         spec_tree_sha256=catalog_root,
         verdict="PROVEN",
+        receipt_id=deterministic_receipt_id,
         request_id=effective_request_id,
         principal_id=None,
         agent_principal_id=None,
@@ -287,8 +307,9 @@ def _build_manifest_proof_receipt(  # noqa: PLR0913
         capability_mask=int(caller_caps),
         capabilities=capabilities_to_names(caller_caps),
         fencing_token=None,
-        delegation_depth=1 if caller.agent_principal_id is not None else 0,
+        delegation_depth=delegation_depth,
         credential_fingerprint_12=None,
+        duration_us=0,
         complete_sharing_verified=True,
         public_share_active=has_public_share,
     )
