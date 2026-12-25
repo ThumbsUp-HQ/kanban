@@ -1,0 +1,99 @@
+# UI & UX Specialist Gate Audit (Round 2 Delta Sign-Off) - KAN-857
+
+- **Ticket:** `KAN-857` (`[KB-LEMMA-SEC-04] Implement Scrubbed LemmaProofReceipt Ledger, Admin Security Lemma REST API, Diagnostics Health, AccessManifest Proof & kanban-ctl lemmas verify`)
+- **Specialist Reviewer:** `ux-architect` (ArchitectUX)
+- **Audit Round:** Round 2 Post-Remediation Verification & Final Sign-Off
+- **Browser Screenshots & Layout Scope:** `N/A - Non-UI REST/CLI Backend Ticket` (`0` `.tsx` or `.css` files modified; `kanban/web/openapi.json` and `kanban/web/src/api/schema.gen.ts` are machine-generated OpenAPI schema artifacts required by `check:api`; Admin Studio `SecurityLemmaStudio` and `<LemmaProofReceiptChip />` UI surfaces and multi-viewport Playwright screenshots remain scoped to `KAN-859`)
+
+---
+
+## 1. Round 1 Blocking Findings Verified Resolved
+
+1. **B1 Resolved (`ruff`, `mypy`, and Strict `build-check.txt` Execution):**
+   - Split compound assertion in [test_ctl_lemmas.py](file:///home/adamoutler/kanban/kanban/tests/cli/test_ctl_lemmas.py#L318-L321), widened `_has_valid_receipt_envelope(receipt_data: object, ...)` in [receipts.py](file:///home/adamoutler/kanban/kanban/security/lemmas/receipts.py#L548-L553), and replaced string-typed conditional narrowing on `verdict_lit` with explicit `if/elif/else` `Literal` branches in [lemmas.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/lemmas.py#L301-L310).
+   - Verified in [build-check.txt](file:///home/adamoutler/kanban/docs/qa/KAN-857/build-check.txt#L1-L78): `ruff check .` (`All checks passed!`), `ruff format --check .` (`4596 files already formatted`), `mypy` (`Success: no issues found in 1881 source files`), `lint-imports` (`2 kept, 0 broken`), `check_no_dashes --all`, `check_docs_taxonomy` (`0 violations`), `secret_scan_gate.py --full-history` (`0 un-allowlisted secrets`), and `pnpm --dir kanban/web` `typecheck` / `lint` / `build` all pass cleanly (`STATIC_EXIT=0`).
+
+2. **B2 Resolved (`WORKSPACE_ADMIN` Cross-Workspace Actor Redaction Under `principals` `FORCE RLS`):**
+   - [lemma_receipts.py](file:///home/adamoutler/kanban/kanban/services/lemma_receipts.py#L225-L235) now checks `if not is_server_admin and actor_id is not None and (actor_ws is None or actor_ws != workspace_id):` and sets both `actor_name = "Restricted Principal"` and `actor_id = None` on the outer `StoredLemmaReceiptRow` item ([lemma_receipts.py](file:///home/adamoutler/kanban/kanban/services/lemma_receipts.py#L245-L246)).
+   - When `principals_restrictive_ws_rls` hides a cross-workspace `SERVER_ADMIN` row during `LEFT JOIN principals`, `WORKSPACE_ADMIN` callers on `GET /api/v1/admin/security/lemmas/receipts` now receive a consistent `"Restricted Principal"` label and `actor_principal_id: null` rather than a blank `null` display name or leaked cross-workspace principal UUID.
+
+3. **Additional Contract Polish Verified:**
+   - [diagnostics.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/diagnostics.py#L352-L353) updates the `AdminDiagnosticsResponse` docstring to `"covering all 8 subsystems"` (propagated into regenerated `openapi.json` and `schema.gen.ts`).
+   - `_build_manifest_proof_receipt` ([access_manifest.py](file:///home/adamoutler/kanban/kanban/security/access_manifest.py#L275-L282)) populates `effective_request_id` from `get_request_id()` whenever `request_id` is omitted by attachment or mutation callers, keeping `proof_receipt.request_id` correlated with `X-Request-ID`.
+   - Verified full test and coverage evidence in [unit-test-results.txt](file:///home/adamoutler/kanban/docs/qa/KAN-857/unit-test-results.txt#L17-L73): `31 + 154 + 13 = 198` tests passed (`TEST_EXIT=0`) with `97%` combined branch coverage across `880` statements / `220` branches (`admin/lemmas.py` `95%`, `cli/lemmas.py` `97%`, `receipts.py` `98%`, `lemma_receipts.py` `100%`).
+
+---
+
+## 2. Non-Blocking Residual Observations (Scoped to `KAN-859`)
+
+1. **Tamper-Resilient `LemmaReceiptItemOut.receipt` Narrowing in UI (`KAN-859`):** `LemmaReceiptItemOut.receipt` ([lemmas.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/lemmas.py#L203)) remains intentionally typed `dict[str, Any]` so tampered ledger rows serialize with `integrity_verified: false` instead of raising a `500` schema error; `SecurityLemmaStudio` in `KAN-859` should gate typed receipt rendering on `item.integrity_verified`.
+2. **Static Frontend Error Help Entries & Dynamic Subsystem Count Tab Label (`KAN-859`):** Adding static client-side `ERROR_HELP_CATALOG` overrides for `UNKNOWN_SECURITY_LEMMA` and `INVALID_PROOF_RECEIPT` in [errorHelpCatalog.ts](file:///home/adamoutler/kanban/kanban/web/src/components/help/errorHelpCatalog.ts#L238-L261) and updating the hardcoded `"System Health (7 Subsystems)"` tab label in [AdminDiagnosticsStudio.tsx](file:///home/adamoutler/kanban/kanban/web/src/features/admin/AdminDiagnosticsStudio.tsx#L586) to reflect 8 subsystems remain deferred to `KAN-859`.
+
+---
+
+## VERDICT: APPROVED
+
+`KAN-857` Round 2 passes the UI & UX Specialist Gate. Both Round 1 blocking findings (`B1` and `B2`) are resolved and verified on disk; `kb-lemma-report/v1`, `kb-lemma-receipts/v1`, `AccessManifest.proof_receipt`, flat-scalar `diagnostics.lemma_security`, RFC 9457 error help anchors, and regenerated OpenAPI/TypeScript contracts are clean and ready for `KAN-859` frontend consumption.
+
+---
+
+## Appendix: Verbatim Round 1 Audit (Prior to Remediation)
+
+# UI & UX Specialist Gate Audit (Round 1) - KAN-857
+
+- **Ticket:** `KAN-857` (`[KB-LEMMA-SEC-04] Implement Scrubbed LemmaProofReceipt Ledger, Admin Security Lemma REST API, Diagnostics Health, AccessManifest Proof & kanban-ctl lemmas verify`)
+- **Specialist Reviewer:** `ux-architect` (ArchitectUX)
+- **Audit Round:** Round 1 Post-Implementation Contract & Ergonomics Audit
+- **Browser Screenshots & Layout Scope:** `N/A - Non-UI REST/CLI Backend Ticket` (`0` `.tsx` or `.css` files modified; `kanban/web/openapi.json` and `kanban/web/src/api/schema.gen.ts` are machine-generated OpenAPI schema artifacts required by `check:api`; Admin Studio `SecurityLemmaStudio` and `<LemmaProofReceiptChip />` UI surfaces and multi-viewport Playwright screenshots are scoped to `KAN-859`)
+
+---
+
+## 1. Blocking Findings Requiring Remediation Before Approval
+
+### B1. Active `ruff` and `mypy` Errors Masked in `docs/qa/KAN-857/build-check.txt`
+- **Evidence:** [build-check.txt](file:///home/adamoutler/kanban/docs/qa/KAN-857/build-check.txt#L1-L31) records 1 `ruff check .` failure and 2 `mypy` errors while still printing `STATIC_EXIT=0` at line 100 from the final command in an un-chained shell run:
+  1. [test_ctl_lemmas.py](file:///home/adamoutler/kanban/kanban/tests/cli/test_ctl_lemmas.py#L318): `PT018 Assertion should be broken down into multiple parts` (`assert combined is not None and "(set-logic QF_BV)" in combined`).
+  2. [receipts.py](file:///home/adamoutler/kanban/kanban/security/lemmas/receipts.py#L537-L542): `Statement is unreachable [unreachable]` because `receipt_data` is typed `Mapping[str, Any]`, making `if not isinstance(receipt_data, Mapping): return None` unreachable under `mypy` (widen parameter annotation to `object` if runtime non-mapping rejection is intended).
+  3. [lemmas.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/lemmas.py#L301-L304): `Incompatible types in assignment (expression has type "str", variable has type "Literal['PROVEN', 'LEAK', 'POSSIBLE', 'UNKNOWN']") [assignment]` on `verdict_lit`.
+- **Required Fix:** Resolve all 3 lint/type errors and regenerate `docs/qa/KAN-857/build-check.txt` with `set -e` so every static gate genuinely exits `0`.
+
+### B2. Cross-Workspace Actor Redaction Gap on `GET /api/v1/admin/security/lemmas/receipts` Under `principals` `FORCE RLS`
+- **Evidence:** In [lemma_receipts.py](file:///home/adamoutler/kanban/kanban/services/lemma_receipts.py#L189-L191) and [lemma_receipts.py](file:///home/adamoutler/kanban/kanban/services/lemma_receipts.py#L225-L246), `list_workspace_lemma_receipts` executes `LEFT JOIN principals p ON p.id = a.actor_id` under `kanban_app` (`FORCE RLS`). When a cross-workspace `SERVER_ADMIN` executes `POST /api/v1/admin/security/lemmas/verify` (or records a lemma receipt) while scoped to Workspace B (`X-KB-Scope-Workspace`), `principals_restrictive_ws_rls` hides their home-workspace `principals` row, causing both `row["actor_display_name"]` and `row["actor_workspace_id"]` (`actor_ws`) to evaluate to `None`.
+- Because line 230 requires `actor_ws is not None and actor_ws != workspace_id`, the redaction branch is skipped whenever `FORCE RLS` hides the out-of-workspace principal row. A `WORKSPACE_ADMIN` in Workspace B therefore receives `actor_display_name: null` (producing a blank/misleading actor label in `KAN-859`) alongside the unredacted cross-workspace `actor_principal_id` UUID.
+- **Required Fix:** When `not is_server_admin and row["actor_principal_id"] is not None and (actor_ws is None or actor_ws != workspace_id)`, set `actor_display_name = "Restricted Principal"` and `actor_principal_id = None` on the outer `StoredLemmaReceiptRow` item (matching `ManifestDenyOverride` S3.4 redaction in [access_manifest.py](file:///home/adamoutler/kanban/kanban/security/access_manifest.py#L175-L180)).
+
+---
+
+## 2. Verified UX, OpenAPI & Progressive-Disclosure Contracts (Passing)
+
+1. **`kb-lemma-report/v1` Ergonomics for `KAN-859` (`SecurityLemmaStudio`):**
+   - Verified in [lemmas.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/lemmas.py#L84-L174), [schema.gen.ts](file:///home/adamoutler/kanban/kanban/web/src/api/schema.gen.ts#L12576-L12650), and live ASGI transcripts ([contract-sample.json](file:///home/adamoutler/kanban/docs/qa/KAN-857/contract-sample.json#L31-L198) and [contract-sample.json](file:///home/adamoutler/kanban/docs/qa/KAN-857/contract-sample.json#L399-L560)).
+   - Includes `spec_tree_sha256`, `reflected_constants_sha256`, `all_proven`, `verified_at`, `verification_mode` (`"cached" | "live"`), `total_duration_ms`, `caller_can_reverify` (`false` for `WORKSPACE_ADMIN`, `true` for `SERVER_ADMIN`), typed `LemmaReportSummaryOut` (`by_tier`, `by_domain`, canary and DRT counters), `depended_on_by` reverse adjacency lists, `entrypoints`, `assets`, `counterexample_redacted`, and single-line ASCII-clean `predicate_summary` (`<= 240` chars) with strict `^[A-Z0-9_]+$` `lemma_id` identifiers safe for `beautiful-mermaid` DAG rendering.
+   - `WORKSPACE_ADMIN` redaction on `rls_equivalence_summary` ([lemmas.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/lemmas.py#L327-L345)), `counterexample_redacted` ([lemmas.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/lemmas.py#L375-L385)), and `drt.mismatch` ([lemmas.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/lemmas.py#L390-L391)) cleanly distinguishes redacted failures from empty states.
+
+2. **`kb-lemma-receipts/v1` Shape, Empty State & Query Filters:**
+   - Verified in [lemmas.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/lemmas.py#L188-L214), [lemmas.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/lemmas.py#L657-L709), and [contract-sample.json](file:///home/adamoutler/kanban/docs/qa/KAN-857/contract-sample.json#L561-L622): supports `limit` (`1..100`, default `50`), `verdict` validation (`422 INVALID_PROOF_RECEIPT` on unknown verdict), `object_id` filtering, `integrity_verified: bool`, and deterministic `{"schema_version": "kb-lemma-receipts/v1", "count": 0, "items": []}` empty state.
+
+3. **`AccessManifest.proof_receipt` Progressive Disclosure & Zero Principal/Token Leakage:**
+   - Verified in [access_manifest.py](file:///home/adamoutler/kanban/kanban/security/access_manifest.py#L240-L294), [access_manifest.py](file:///home/adamoutler/kanban/kanban/security/access_manifest.py#L1303-L1332), [access_manifest.py](file:///home/adamoutler/kanban/kanban/security/access_manifest.py#L1797-L1899), and [contract-sample.json](file:///home/adamoutler/kanban/docs/qa/KAN-857/contract-sample.json#L666-L815).
+   - `pill_label` (`"Project"`, `"Private Draft"`) remains compact and unchanged; `proof_receipt` omits `principal_id`, `agent_principal_id`, `fencing_token`, `credential_fingerprint_12`, `receipt_hmac_sha256`, and `receipt_key_id` (`null`), exposes `complete_sharing_verified: true` and `public_share_active: bool`, and evaluates in sub-millisecond time (`584 us` in live transcript) across standard objects, bound attachments, and unbound drafts.
+
+4. **Admin Diagnostics `"lemma_security"` Flat-Scalar Card Compatibility:**
+   - Verified in [diagnostics.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/diagnostics.py#L376), [diagnostics.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/diagnostics.py#L1426-L1469), and [contract-sample.json](file:///home/adamoutler/kanban/docs/qa/KAN-857/contract-sample.json#L650-L662).
+   - Every value in `lemma_security.details` (`all_proven`, `proven_lemmas`, `canaries_killed`, `rls_equivalence`, `spec_tree_sha256`) is a flat `bool` or `str` primitive, ensuring `{String(v)}` in [AdminDiagnosticsStudio.tsx](file:///home/adamoutler/kanban/kanban/web/src/features/admin/AdminDiagnosticsStudio.tsx#L695-L700) renders clean values with zero `[object Object]` or `null` artifacts.
+
+5. **RFC 7807 / 9457 Error Catalog, Wiki `#header-anchor` Taxonomy & Frontend Build Parity:**
+   - Verified in [problems.py](file:///home/adamoutler/kanban/kanban/api/problems.py#L162-L170) and [build-check.txt](file:///home/adamoutler/kanban/docs/qa/KAN-857/build-check.txt#L56-L98): `UNKNOWN_SECURITY_LEMMA` and `INVALID_PROOF_RECEIPT` use valid existing wiki anchors (`check_docs_taxonomy` `0` violations, `check_no_dashes --all` clean, zero regex collisions in [errorHelpCatalog.ts](file:///home/adamoutler/kanban/kanban/web/src/components/help/errorHelpCatalog.ts#L294-L315)), and `pnpm --dir kanban/web typecheck`, `lint`, `build`, and web Vitest (`343` files / `5,237` tests) all pass.
+
+---
+
+## 3. Non-Blocking Observations (Deferred to `KAN-859`)
+
+1. **Untyped `LemmaReceiptItemOut.receipt` Envelope for Tamper Resilience (`KAN-859`):** `LemmaReceiptItemOut.receipt` ([lemmas.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/lemmas.py#L203)) is intentionally typed `dict[str, Any]` (`{ [key: string]: unknown }` in [schema.gen.ts](file:///home/adamoutler/kanban/kanban/web/src/api/schema.gen.ts#L12547-L12549)) so tampered or corrupted ledger rows still serialize with `integrity_verified: false` rather than raising a `500` response-validation failure. In `KAN-859`, `SecurityLemmaStudio` should guard field reads behind `item.integrity_verified` and a runtime type guard.
+2. **Static `ERROR_HELP_CATALOG` & Dynamic Subsystem Count Heading (`KAN-859`):** Adding static client-side `ERROR_HELP_CATALOG` overrides for `UNKNOWN_SECURITY_LEMMA` / `INVALID_PROOF_RECEIPT` and updating the hardcoded `"System Health (7 Subsystems)"` tab label in [AdminDiagnosticsStudio.tsx](file:///home/adamoutler/kanban/kanban/web/src/features/admin/AdminDiagnosticsStudio.tsx#L586) to reflect 8 subsystems remain cleanly scoped to `KAN-859`.
+
+---
+
+## VERDICT: CHANGES_REQUESTED
+
+Remediate blocking findings **B1** (`ruff` PT018 and 2 `mypy` errors in `build-check.txt`) and **B2** (`actor_ws is None` cross-workspace actor redaction in `list_workspace_lemma_receipts` under `principals` `FORCE RLS`), then re-submit for quick Round 2 sign-off.

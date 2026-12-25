@@ -37,6 +37,8 @@ __all__ = [
     "GIT_MIRRORS_DIR_ENV_VARS",
     "IMPORTS_DIR_ENV_VARS",
     "KEYRING_FILE_ENV_VARS",
+    "LEMMA_RECEIPT_HKDF_INFO",
+    "LEMMA_RECEIPT_HKDF_PURPOSE",
     "MASTER_KEK_HKDF_PURPOSES",
     "PERSISTED_URI_CONTRACTS",
     "RUNNER_STATE_DIR_ENV_VARS",
@@ -346,6 +348,8 @@ PERSISTED_URI_CONTRACTS: Final[dict[str, PersistedUriContract]] = {
 }
 
 # CASCADING CONTRACT [CRYP-01]: Frozen MASTER_KEK HKDF-SHA256 subkey purpose strings.
+LEMMA_RECEIPT_HKDF_PURPOSE: Final[str] = "lemma-receipt/v1"
+LEMMA_RECEIPT_HKDF_INFO: Final[bytes] = b"kanban/lemma-receipt/v1"
 MASTER_KEK_HKDF_PURPOSES: Final[tuple[str, ...]] = (
     "internal-service-v2/{principal}",
     "mcp-internal-v1",
@@ -353,6 +357,7 @@ MASTER_KEK_HKDF_PURPOSES: Final[tuple[str, ...]] = (
     "oauth-jwt-signing-v1",
     "runner-ca/{workspace_id}",
     "llms-skills-ed25519-v1",
+    LEMMA_RECEIPT_HKDF_PURPOSE,
 )
 STANDALONE_KBKP_HKDF_INFO: Final[bytes] = b"kanban-standalone-backup-v1"
 

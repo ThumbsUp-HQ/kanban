@@ -189,6 +189,7 @@ def test_verify_install_positive_cli_json_out(
         "PG-FORCE-RLS",
         "NET-ZERO-TCP-PG",
         "BUNDLE-SRI-STOR",
+        "LEMMA-DAG-PROVEN",
     }
     assert all(chk["status"] == "PASS" for chk in payload["checks"])
 

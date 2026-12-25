@@ -350,7 +350,7 @@ class BuildDiagnosticsInfo(BaseModel):
 
 
 class AdminDiagnosticsResponse(BaseModel):
-    """Consolidated administrative diagnostics response covering all 7 subsystems."""
+    """Consolidated administrative diagnostics response covering all 8 subsystems."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -373,6 +373,7 @@ class AdminDiagnosticsResponse(BaseModel):
     agent_runtime_providers: SubsystemHealthItem
     remote_runner_fleet: SubsystemHealthItem
     rate_limiter: SubsystemHealthItem
+    lemma_security: SubsystemHealthItem
 
 
 class RealtimeProbeResponse(BaseModel):
@@ -1422,6 +1423,40 @@ async def get_admin_diagnostics_endpoint(
             },
         )
 
+        # Subsystem 8: lemma_security (flat scalar values only for UI card rendering)
+        from kanban.api.v1.admin.lemmas import get_cached_lemma_proof_snapshot  # noqa: PLC0415
+
+        lemma_report, _drt_report, _verified_at = get_cached_lemma_proof_snapshot()
+        lemma_total = len(lemma_report.results)
+        lemma_proven = lemma_report.summary_counts.get("PROVEN", 0)
+        lemma_stale = lemma_report.summary_counts.get("STALE_DEPENDENCY", 0)
+        lemma_counterex = lemma_report.summary_counts.get("COUNTEREXAMPLE", 0)
+        lemma_vacuous = lemma_report.summary_counts.get("VACUOUS_ASSUMPTIONS", 0)
+        canaries_killed = sum(r.canaries_killed for r in lemma_report.results)
+        canaries_total = sum(r.canaries_total for r in lemma_report.results)
+        if lemma_counterex > 0 or lemma_vacuous > 0:
+            sub8_status: Literal["healthy", "degraded", "unhealthy"] = "unhealthy"
+        elif not lemma_report.all_proven or lemma_stale > 0 or not force_rls_verified:
+            sub8_status = "degraded"
+        else:
+            sub8_status = "healthy"
+        sub8 = SubsystemHealthItem(
+            subsystem="lemma_security",
+            name="Formal Security Lemmas & Proofs",
+            status=sub8_status,
+            description=(
+                "Compositional QF_BV ROBDD security lemma prover, AMEP delegation "
+                "invariants, and RLS equivalence catalog"
+            ),
+            details={
+                "all_proven": bool(lemma_report.all_proven),
+                "proven_lemmas": f"{lemma_proven}/{lemma_total}",
+                "canaries_killed": f"{canaries_killed}/{canaries_total}",
+                "rls_equivalence": "PROVEN" if force_rls_verified else "UNKNOWN",
+                "spec_tree_sha256": lemma_report.catalog_merkle_root[:12],
+            },
+        )
+
         subsystems_dict = {
             "postgresql_rls": sub1,
             "realtime_hub_outbox": sub2,
@@ -1430,6 +1465,7 @@ async def get_admin_diagnostics_endpoint(
             "agent_runtime_providers": sub5,
             "remote_runner_fleet": sub6,
             "rate_limiter": sub7,
+            "lemma_security": sub8,
         }
 
         overall_status: Literal["healthy", "degraded", "unhealthy"] = "healthy"
@@ -1460,6 +1496,7 @@ async def get_admin_diagnostics_endpoint(
             agent_runtime_providers=sub5,
             remote_runner_fleet=sub6,
             rate_limiter=sub7,
+            lemma_security=sub8,
         )
 
 

@@ -1,0 +1,73 @@
+# KAN-857 Unit, Contract, Coverage, Parity, and Regression Test Results
+# Note on coverage invocation: passing dotted --cov=kanban.api.v1.admin.lemmas triggers coverage.py find_spec
+# pre-import of kanban.api.v1 before pytest conftest initialization, causing numpy 2.5.4 multiarray reload
+# ImportError under Python 3.12.7. Running --cov=kanban --cov-branch (matching .forgejo/workflows/ci.yml:108)
+# followed by coverage report --include=... measures exact branch coverage for all touched modules.
+
+$ uv run pytest -W error kanban/tests/api/admin/test_admin_lemmas.py kanban/tests/cli/test_ctl_lemmas.py kanban/tests/security/test_security_model_contract.py kanban/tests/contracts/test_storage_and_url_contracts.py --cov=kanban --cov-branch --cov-report= -v
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
+hypothesis profile 'default'
+rootdir: /home/adamoutler/kanban
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 31 items
+
+kanban/tests/api/admin/test_admin_lemmas.py::test_lemma_receipt_scrubbing_surrogates_hmac_size_and_perf PASSED [  3%]
+kanban/tests/api/admin/test_admin_lemmas.py::test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest PASSED [  6%]
+kanban/tests/cli/test_ctl_lemmas.py::test_ctl_lemmas_verify_positive_smt2_and_json_out PASSED [  9%]
+kanban/tests/cli/test_ctl_lemmas.py::test_ctl_lemmas_verify_subset_smt2_stdout_and_json_file PASSED [ 12%]
+kanban/tests/cli/test_ctl_lemmas.py::test_ctl_lemmas_verify_counterexample_unknown_and_secret_argv PASSED [ 16%]
+kanban/tests/cli/test_ctl_lemmas.py::test_ctl_lemmas_verify_symlink_safety_and_rls_modes PASSED [ 19%]
+kanban/tests/cli/test_ctl_lemmas.py::test_execute_role_aware_rls_audit_rejects_probes_on_runtime_role PASSED [ 22%]
+kanban/tests/cli/test_ctl_lemmas.py::test_verify_install_lemma_dag_proven_pass_and_fail PASSED [ 25%]
+kanban/tests/cli/test_ctl_lemmas.py::test_ctl_lemmas_edge_branches_for_coverage PASSED [ 29%]
+kanban/tests/cli/test_ctl_lemmas.py::test_execute_role_aware_rls_audit_privileged_and_catalog_paths PASSED [ 32%]
+kanban/tests/security/test_security_model_contract.py::test_create_app_routes_100_percent_classified PASSED [ 35%]
+kanban/tests/security/test_security_model_contract.py::test_create_internal_app_routes_100_percent_classified PASSED [ 38%]
+kanban/tests/security/test_security_model_contract.py::test_create_mcp_app_routes_100_percent_classified PASSED [ 41%]
+kanban/tests/security/test_security_model_contract.py::test_create_agent_app_routes_100_percent_classified PASSED [ 45%]
+kanban/tests/security/test_security_model_contract.py::test_all_admin_routes_enforce_require_admin_aal2 PASSED [ 48%]
+kanban/tests/security/test_security_model_contract.py::test_all_internal_routes_enforce_verify_internal_service_auth PASSED [ 51%]
+kanban/tests/security/test_security_model_contract.py::test_docs_and_wiki_contain_all_asset_and_entrypoint_tiers PASSED [ 54%]
+kanban/tests/security/test_security_model_contract.py::test_negative_unclassified_route_fails_closed PASSED [ 58%]
+kanban/tests/security/test_security_model_contract.py::test_negative_admin_route_without_aal2_fails_closed PASSED [ 61%]
+kanban/tests/security/test_security_model_contract.py::test_boundary_empty_or_mount_route_handling PASSED [ 64%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults PASSED [ 67%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_kb_data_dir_derivation_and_legacy_alias_precedence PASSED [ 70%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_compose_exporter_dockerfile_and_cutover_runbook_parity PASSED [ 74%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_cascading_contract_annotations_and_docs_invariants PASSED [ 77%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors PASSED [ 80%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_persisted_uri_contracts_and_paste_normalization PASSED [ 83%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_audit_detector_persistent_vs_ephemeral PASSED [ 87%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_system_status_surfaces_ephemeral_warnings_only_to_server_admin PASSED [ 90%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_and_portable_exporter_round_trip_blobs PASSED [ 93%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 96%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [100%]
+
+============================= 31 passed in 31.30s ==============================
+
+$ uv run coverage report --include="kanban/security/lemmas/receipts.py,kanban/api/v1/admin/lemmas.py,kanban/cli/lemmas.py,kanban/services/lemma_receipts.py" --show-missing
+Name                                 Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------------------------
+kanban/api/v1/admin/lemmas.py          307      8     52      7    95%   228, 307-310, 387, 397, 484, 566->571, 589
+kanban/cli/lemmas.py                   243      3     74      5    97%   84->88, 101->103, 193->200, 262-263, 420
+kanban/security/lemmas/receipts.py     247      4     68      3    98%   334, 455-456, 539
+kanban/services/lemma_receipts.py       83      0     26      0   100%
+--------------------------------------------------------------------------------
+TOTAL                                  880     15    220     15    97%
+PART1_EXIT=0
+
+$ uv run pytest -W error kanban/tests/security/lemmas/ kanban/tests/util/test_verify_install.py kanban/tests/api/test_admin_diagnostics.py kanban/tests/security/test_access_manifest.py kanban/tests/security/test_attachment_owner_reparent_and_manifest.py kanban/tests/api/test_objects_access_endpoint.py kanban/tests/api/test_sec_rbac_013.py kanban/tests/test_export_openapi.py kanban/tests/docs/test_check_docs_taxonomy.py kanban/tests/test_feature_comparison_parity.py kanban/tests/test_wiki_bundle_sync.py -q
+........................................................................ [ 46%]
+........................................................................ [ 93%]
+..........                                                               [100%]
+154 passed in 55.05s
+PART2_EXIT=0
+
+$ uv run pytest -W error kanban/tests/ci/test_secret_scan_gate.py -q
+.............                                                            [100%]
+13 passed in 0.85s
+PART3_EXIT=0
+TEST_EXIT=0

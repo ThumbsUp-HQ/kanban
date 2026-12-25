@@ -16,6 +16,7 @@ from kanban.cli.db import register_db_subparsers
 from kanban.cli.export import register_export_subparsers
 from kanban.cli.import_plane import register_import_subparsers
 from kanban.cli.jobs import register_jobs_subparsers
+from kanban.cli.lemmas import register_lemmas_subparsers
 from kanban.cli.ops import (
     FORBIDDEN_ARGV_MSG,
     check_forbidden_secret_args,
@@ -112,6 +113,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     register_import_subparsers(subparsers)
     register_cutover_subparsers(subparsers)
     register_db_subparsers(subparsers)
+    register_lemmas_subparsers(subparsers)
     register_verify_install_subparser(subparsers)
 
     try:

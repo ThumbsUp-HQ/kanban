@@ -1455,6 +1455,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/security/lemmas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get cached formal security lemma DAG report
+         * @description Return cached kb-lemma-report/v1 proof status with role-scoped RLS redaction.
+         */
+        get: operations["get_admin_security_lemmas_api_v1_admin_security_lemmas_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/security/lemmas/receipts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List recent workspace-visible hash-chained lemma proof receipts
+         * @description List workspace-visible LemmaProofReceipt rows under FORCE RLS with integrity check.
+         */
+        get: operations["get_admin_security_lemma_receipts_api_v1_admin_security_lemmas_receipts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/security/lemmas/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run live security lemma verification and record hash-chained proof receipt
+         * @description Execute live LemmaDAG proof, DRT, and catalog-only RLS audit (SERVER_ADMIN + AAL2).
+         */
+        post: operations["post_verify_admin_security_lemmas_api_v1_admin_security_lemmas_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/standalone/backup": {
         parameters: {
             query?: never;
@@ -7199,6 +7259,8 @@ export interface components {
              * @description Compact header pill label, e.g. 'Project + 2'
              */
             pill_label: string;
+            /** @description Optional kb-lemma-receipt/v1 proof receipt binding evaluated THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK invariants with zero principal leakage */
+            proof_receipt?: components["schemas"]["LemmaProofReceiptOut"] | null;
             /**
              * Redacted Count
              * @description Total count of redacted out-of-boundary concrete viewers
@@ -7466,7 +7528,7 @@ export interface components {
         };
         /**
          * AdminDiagnosticsResponse
-         * @description Consolidated administrative diagnostics response covering all 7 subsystems.
+         * @description Consolidated administrative diagnostics response covering all 8 subsystems.
          */
         AdminDiagnosticsResponse: {
             agent_runtime_providers: components["schemas"]["SubsystemHealthItem"];
@@ -7475,6 +7537,7 @@ export interface components {
             config?: components["schemas"]["ConfigSettingItem"][];
             database: components["schemas"]["DatabaseDiagnosticsInfo"];
             job_worker_pool: components["schemas"]["SubsystemHealthItem"];
+            lemma_security: components["schemas"]["SubsystemHealthItem"];
             origin_policy: components["schemas"]["OriginPolicyDiagnosticsInfo"];
             postgresql_rls: components["schemas"]["SubsystemHealthItem"];
             rate_limiter: components["schemas"]["SubsystemHealthItem"];
@@ -12327,6 +12390,293 @@ export interface components {
             ttl_seconds: number;
         };
         /**
+         * LemmaNodeOut
+         * @description Single security lemma DAG node and verification result.
+         */
+        LemmaNodeOut: {
+            /** Assets */
+            assets?: string[];
+            /**
+             * Canaries Killed
+             * @default 0
+             */
+            canaries_killed: number;
+            /**
+             * Canaries Total
+             * @default 0
+             */
+            canaries_total: number;
+            /** Complexity */
+            complexity?: {
+                [key: string]: unknown;
+            };
+            /** Counterexample */
+            counterexample?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Counterexample Redacted
+             * @default false
+             */
+            counterexample_redacted: boolean;
+            /** Depended On By */
+            depended_on_by?: string[];
+            /** Depends On */
+            depends_on?: string[];
+            /** Description */
+            description: string;
+            /** Domain */
+            domain: string;
+            /** Drt */
+            drt?: {
+                [key: string]: unknown;
+            } | null;
+            /** Entrypoints */
+            entrypoints?: string[];
+            /** Lemma Id */
+            lemma_id: string;
+            /** Merkle Sha256 */
+            merkle_sha256: string;
+            /** Predicate Summary */
+            predicate_summary: string;
+            /** Spec Sha256 */
+            spec_sha256: string;
+            /** Stale Reasons */
+            stale_reasons?: string[];
+            /** Tier */
+            tier: string;
+            /** Title */
+            title: string;
+            /** Verdict */
+            verdict: string;
+        };
+        /**
+         * LemmaProofReceiptOut
+         * @description Pydantic API contract for serialized kb-lemma-receipt/v1 proof receipts.
+         */
+        LemmaProofReceiptOut: {
+            /** Agent Principal Id */
+            agent_principal_id?: string | null;
+            /** Capabilities */
+            capabilities?: string[];
+            /**
+             * Capability Mask
+             * @default 0
+             */
+            capability_mask: number;
+            /** Complete Sharing Verified */
+            complete_sharing_verified?: boolean | null;
+            /** Credential Fingerprint 12 */
+            credential_fingerprint_12?: string | null;
+            /**
+             * Delegation Depth
+             * @default 0
+             */
+            delegation_depth: number;
+            /** Discharged Lemmas */
+            discharged_lemmas?: string[];
+            /**
+             * Duration Us
+             * @default 0
+             */
+            duration_us: number;
+            /** Failed Lemma */
+            failed_lemma?: string | null;
+            /** Fencing Token */
+            fencing_token?: number | null;
+            /** Object Id */
+            object_id?: string | null;
+            /** Principal Id */
+            principal_id?: string | null;
+            /** Public Share Active */
+            public_share_active?: boolean | null;
+            /** Receipt Hmac Sha256 */
+            receipt_hmac_sha256?: string | null;
+            /** Receipt Id */
+            receipt_id: string;
+            /** Receipt Key Id */
+            receipt_key_id?: string | null;
+            /** Receipt Sha256 */
+            receipt_sha256: string;
+            /** Request Id */
+            request_id?: string | null;
+            /**
+             * Schema Version
+             * @default kb-lemma-receipt/v1
+             */
+            schema_version: string;
+            /** Spec Tree Sha256 */
+            spec_tree_sha256: string;
+            /** Theorem Id */
+            theorem_id: string;
+            /** Verdict */
+            verdict: string;
+            /** Workspace Id */
+            workspace_id?: string | null;
+        };
+        /**
+         * LemmaReceiptItemOut
+         * @description Hydrated activity_records entry wrapping a kb-lemma-receipt/v1 payload.
+         */
+        LemmaReceiptItemOut: {
+            /**
+             * Activity Id
+             * Format: uuid
+             */
+            activity_id: string;
+            /** Actor Display Name */
+            actor_display_name?: string | null;
+            /** Actor Principal Id */
+            actor_principal_id?: string | null;
+            /** Canonical Key */
+            canonical_key?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Event Type */
+            event_type: string;
+            /** Integrity Verified */
+            integrity_verified: boolean;
+            /** Object Id */
+            object_id?: string | null;
+            /** Object Type */
+            object_type?: string | null;
+            /** Receipt */
+            receipt: {
+                [key: string]: unknown;
+            };
+            /**
+             * Workspace Id
+             * Format: uuid
+             */
+            workspace_id: string;
+        };
+        /**
+         * LemmaReceiptsResponseOut
+         * @description Authoritative kb-lemma-receipts/v1 paginated audit response.
+         */
+        LemmaReceiptsResponseOut: {
+            /** Count */
+            count: number;
+            /** Items */
+            items: components["schemas"]["LemmaReceiptItemOut"][];
+            /**
+             * Schema Version
+             * @default kb-lemma-receipts/v1
+             * @constant
+             */
+            schema_version: "kb-lemma-receipts/v1";
+        };
+        /**
+         * LemmaReportOut
+         * @description Authoritative kb-lemma-report/v1 REST response envelope.
+         */
+        LemmaReportOut: {
+            /** All Proven */
+            all_proven: boolean;
+            /** Caller Can Reverify */
+            caller_can_reverify: boolean;
+            /** Lemmas */
+            lemmas: components["schemas"]["LemmaNodeOut"][];
+            receipt?: components["schemas"]["LemmaProofReceiptOut"] | null;
+            /** Reflected Constants Sha256 */
+            reflected_constants_sha256: string;
+            rls_equivalence_summary?: components["schemas"]["RlsEquivalenceSummaryOut"] | null;
+            /**
+             * Schema Version
+             * @default kb-lemma-report/v1
+             * @constant
+             */
+            schema_version: "kb-lemma-report/v1";
+            /** Smt2 Bundle */
+            smt2_bundle?: {
+                [key: string]: string;
+            } | null;
+            /** Spec Tree Sha256 */
+            spec_tree_sha256: string;
+            summary: components["schemas"]["LemmaReportSummaryOut"];
+            /** Total Duration Ms */
+            total_duration_ms: number;
+            /**
+             * Verification Mode
+             * @enum {string}
+             */
+            verification_mode: "cached" | "live";
+            /**
+             * Verified At
+             * Format: date-time
+             */
+            verified_at: string;
+        };
+        /**
+         * LemmaReportSummaryOut
+         * @description Typed aggregate KPI counts for SecurityLemmaStudio and Diagnostics.
+         */
+        LemmaReportSummaryOut: {
+            /** By Domain */
+            by_domain: {
+                [key: string]: number;
+            };
+            /** By Tier */
+            by_tier: {
+                [key: string]: number;
+            };
+            /** Canaries Killed */
+            canaries_killed: number;
+            /** Canaries Total */
+            canaries_total: number;
+            /** Complexity Exceeded Count */
+            complexity_exceeded_count: number;
+            /** Counterexample Count */
+            counterexample_count: number;
+            /** Drt Executed */
+            drt_executed: boolean;
+            /** Drt Mismatches Count */
+            drt_mismatches_count: number;
+            /** Drt Oracles Checked */
+            drt_oracles_checked: number;
+            /** Drt Samples Total */
+            drt_samples_total: number;
+            /** Proven Count */
+            proven_count: number;
+            /** Stale Dependency Count */
+            stale_dependency_count: number;
+            /** Total Lemmas */
+            total_lemmas: number;
+            /** Vacuous Assumptions Count */
+            vacuous_assumptions_count: number;
+        };
+        /**
+         * LemmaVerifyRequest
+         * @description Bounded payload for live SERVER_ADMIN formal verification execution.
+         */
+        LemmaVerifyRequest: {
+            /**
+             * Complexity Permutations
+             * @default 8
+             */
+            complexity_permutations: number;
+            /**
+             * Drt Samples Per Lemma
+             * @default 256
+             */
+            drt_samples_per_lemma: number;
+            /**
+             * Include Rls
+             * @default true
+             */
+            include_rls: boolean;
+            /**
+             * Include Smt2
+             * @default false
+             */
+            include_smt2: boolean;
+            /** Lemma Ids */
+            lemma_ids?: string[] | null;
+        };
+        /**
          * LinkAuditListResponse
          * @description Paginated list of invalid object link audit records.
          */
@@ -16838,6 +17188,77 @@ export interface components {
              * @description Subject principal UUID whose capability entry is being removed
              */
             principal_id: string;
+        };
+        /**
+         * RlsEquivalenceSummaryOut
+         * @description PostgreSQL RLS catalog/equivalence summary with WORKSPACE_ADMIN redaction.
+         */
+        RlsEquivalenceSummaryOut: {
+            /** All Proven */
+            all_proven: boolean;
+            /** Counts */
+            counts?: {
+                [key: string]: number;
+            };
+            /**
+             * Equivalence Probes Executed
+             * @default false
+             */
+            equivalence_probes_executed: boolean;
+            /**
+             * Equivalence Probes Passed
+             * @default 0
+             */
+            equivalence_probes_passed: number;
+            /**
+             * Equivalence Probes Total
+             * @default 0
+             */
+            equivalence_probes_total: number;
+            /** Executed */
+            executed: boolean;
+            /**
+             * Exposed View Violation Count
+             * @default 0
+             */
+            exposed_view_violation_count: number;
+            /** Exposed View Violations */
+            exposed_view_violations?: string[];
+            /**
+             * Overall Verdict
+             * @enum {string}
+             */
+            overall_verdict: "PROVEN" | "LEAK" | "POSSIBLE" | "UNKNOWN";
+            /**
+             * Redacted
+             * @default false
+             */
+            redacted: boolean;
+            /**
+             * Role Violation Count
+             * @default 0
+             */
+            role_violation_count: number;
+            /** Role Violations */
+            role_violations?: string[];
+            /**
+             * Secdef Violation Count
+             * @default 0
+             */
+            secdef_violation_count: number;
+            /** Secdef Violations */
+            secdef_violations?: string[];
+            /** Table Findings */
+            table_findings?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Violation Count
+             * @default 0
+             */
+            violation_count: number;
+            /** Violations */
+            violations?: string[];
         };
         /**
          * RoleBindingRequest
@@ -23686,6 +24107,119 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_admin_security_lemmas_api_v1_admin_security_lemmas_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LemmaReportOut"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    get_admin_security_lemma_receipts_api_v1_admin_security_lemmas_receipts_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                verdict?: string | null;
+                object_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LemmaReceiptsResponseOut"];
+                };
+            };
+            /** @description Unauthorized - authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_verify_admin_security_lemmas_api_v1_admin_security_lemmas_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LemmaVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LemmaReportOut"];
                 };
             };
             /** @description Unauthorized - authentication required */

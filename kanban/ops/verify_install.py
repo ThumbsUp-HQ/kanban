@@ -10,6 +10,7 @@ Implements ``kanban-ctl verify-install`` checks (KAN-840 / TRUST-VERIFY-09):
 4. NET-ZERO-TCP-PG: Pure-Python /proc/net/tcp* scan for zero TCP 5432 listeners and
    listen_addresses='' verification in standalone mode.
 5. BUNDLE-SRI-STOR: Frontend sri-manifest.json SHA-384 integrity and persistent storage audit.
+6. LEMMA-DAG-PROVEN: Canonical QF_BV LemmaDAG proofs, mutation canaries, CV stability, and DRT.
 """
 
 from __future__ import annotations
@@ -134,7 +135,7 @@ class PgAuditSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class VerifyInstallReport:
-    """Aggregated install verification report across all 5 security checks."""
+    """Aggregated install verification report across all 6 security checks."""
 
     mode: Literal["standalone", "slim"]
     strict_storage: bool
@@ -868,6 +869,46 @@ def _check_bundle_sri_stor(
     )
 
 
+def _check_lemma_dag_proven() -> CheckResult:
+    """Verify LEMMA-DAG-PROVEN canonical QF_BV proofs, mutation canaries, and DRT."""
+    from kanban.security.lemmas.catalog import build_canonical_lemma_dag  # noqa: PLC0415
+    from kanban.security.lemmas.drt import DEFAULT_DRT_SEED, run_drt_suite  # noqa: PLC0415
+    from kanban.security.lemmas.prover import FiniteDomainProver  # noqa: PLC0415
+
+    try:
+        dag = build_canonical_lemma_dag()
+        report = dag.prove_all(prover=FiniteDomainProver(permutations=4), verify_canaries=True)
+        drt = run_drt_suite(dag, seed=DEFAULT_DRT_SEED, samples_per_lemma=64)
+    except Exception as exc:  # noqa: BLE001
+        return CheckResult(
+            id="LEMMA-DAG-PROVEN",
+            status="FAIL",
+            detail=f"Security lemma verification raised error: {exc}",
+        )
+
+    total = len(report.results)
+    proven = report.summary_counts.get("PROVEN", 0)
+    mismatches = sum(1 for item in drt.results if not item.passed)
+    if not report.all_proven or not drt.all_passed:
+        return CheckResult(
+            id="LEMMA-DAG-PROVEN",
+            status="FAIL",
+            detail=(
+                f"Lemma DAG failed verification: {proven}/{total} PROVEN, "
+                f"DRT mismatches={mismatches}, root={report.catalog_merkle_root[:12]}"
+            ),
+        )
+    return CheckResult(
+        id="LEMMA-DAG-PROVEN",
+        status="PASS",
+        detail=(
+            f"Verified {proven}/{total} canonical lemmas PROVEN and "
+            f"{drt.total_samples_checked} DRT samples (0 mismatches, "
+            f"root={report.catalog_merkle_root[:12]})"
+        ),
+    )
+
+
 def run_install_verification(  # noqa: PLR0913
     *,
     mode: Literal["auto", "standalone", "slim"] = "auto",
@@ -881,7 +922,7 @@ def run_install_verification(  # noqa: PLR0913
     mounts_text: str | None = None,
     mountinfo_text: str | None = None,
 ) -> VerifyInstallReport:
-    """Execute all 5 post-deployment runtime security, RLS, keyring, and SRI checks."""
+    """Execute all 6 post-deployment runtime security, RLS, keyring, SRI, and lemma checks."""
     effective_uid = _effective_euid() if euid is None else euid
     effective_mode = resolve_install_mode(mode, euid=effective_uid)
     effective_proc = _DEFAULT_PROC_ROOT if proc_root is None else proc_root
@@ -930,8 +971,9 @@ def run_install_verification(  # noqa: PLR0913
         mounts_text=mounts_text,
         mountinfo_text=mountinfo_text,
     )
+    c6 = _check_lemma_dag_proven()
 
-    checks: Sequence[CheckResult] = (c1, c2, c3, c4, c5)
+    checks: Sequence[CheckResult] = (c1, c2, c3, c4, c5, c6)
     passed = all(chk.status != "FAIL" for chk in checks)
     return VerifyInstallReport(
         mode=effective_mode,

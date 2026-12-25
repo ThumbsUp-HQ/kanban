@@ -234,6 +234,9 @@ class ActivityEventType(StrEnum):
     PROJECT_PUBLIC_SHARE_REVOKED = "PROJECT_PUBLIC_SHARE_REVOKED"
     WEBAUTHN_ORIGIN_REJECTED = "WEBAUTHN_ORIGIN_REJECTED"
     SYSTEM_SETTINGS_UPDATED = "SYSTEM_SETTINGS_UPDATED"
+    LEMMA_VERIFICATION_EXECUTED = "LEMMA_VERIFICATION_EXECUTED"
+    LEMMA_POLICY_DENIED = "LEMMA_POLICY_DENIED"
+    LEMMA_WITNESS_VIOLATION = "LEMMA_WITNESS_VIOLATION"
 
 
 EVENT_CATEGORY: Final[Mapping[ActivityEventType, ActivityCategory]] = MappingProxyType(
@@ -409,6 +412,9 @@ EVENT_CATEGORY: Final[Mapping[ActivityEventType, ActivityCategory]] = MappingPro
         ActivityEventType.PROJECT_PUBLIC_SHARE_REVOKED: ActivityCategory.SYSTEM,
         ActivityEventType.WEBAUTHN_ORIGIN_REJECTED: ActivityCategory.SYSTEM,
         ActivityEventType.SYSTEM_SETTINGS_UPDATED: ActivityCategory.SYSTEM,
+        ActivityEventType.LEMMA_VERIFICATION_EXECUTED: ActivityCategory.SYSTEM,
+        ActivityEventType.LEMMA_POLICY_DENIED: ActivityCategory.SYSTEM,
+        ActivityEventType.LEMMA_WITNESS_VIOLATION: ActivityCategory.SYSTEM,
     }
 )
 
@@ -509,6 +515,9 @@ _UNENCRYPTED_EVENT_TYPES: Final[frozenset[str]] = frozenset(
         "DESTRUCTIVE_LIFECYCLE_EXECUTED",
         "INVALID_OBJECT_LINK_PURGED",
         "CRYPTO_SHRED_EXECUTED",
+        "LEMMA_VERIFICATION_EXECUTED",
+        "LEMMA_POLICY_DENIED",
+        "LEMMA_WITNESS_VIOLATION",
         # Deprecated / historical-only
         "MCP_TAINT_BLOCKED",
     }
@@ -647,3 +656,31 @@ async def record_activity(  # noqa: PLR0913  # Keyword-only API mandated by KB-P
 async def emit_ephemeral_event(session: AsyncSession, envelope: EphemeralEnvelope) -> None:
     """Deliver an ephemeral envelope to listeners without writing ``activity_records``."""
     await _notify(session, envelope)
+
+
+async def record_lemma_receipt(  # noqa: PLR0913
+    session: AsyncSession,
+    *,
+    receipt: object,
+    event_type: ActivityEventType = ActivityEventType.LEMMA_VERIFICATION_EXECUTED,
+    workspace_id: uuid.UUID | None = None,
+    object_id: uuid.UUID | None = None,
+    actor_principal_id: uuid.UUID | None = None,
+) -> uuid.UUID:
+    """Re-export wrapper delegating to ``kanban.services.lemma_receipts.record_lemma_receipt``."""
+    from kanban.security.lemmas.receipts import LemmaProofReceipt  # noqa: PLC0415
+    from kanban.services.lemma_receipts import (  # noqa: PLC0415
+        record_lemma_receipt as _impl,
+    )
+
+    if not isinstance(receipt, LemmaProofReceipt):
+        msg = "receipt must be a LemmaProofReceipt instance"
+        raise TypeError(msg)
+    return await _impl(
+        session,
+        receipt=receipt,
+        event_type=event_type,
+        workspace_id=workspace_id,
+        object_id=object_id,
+        actor_principal_id=actor_principal_id,
+    )

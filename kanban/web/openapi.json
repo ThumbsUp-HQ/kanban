@@ -152,6 +152,17 @@
             "title": "Pill Label",
             "type": "string"
           },
+          "proof_receipt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LemmaProofReceiptOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional kb-lemma-receipt/v1 proof receipt binding evaluated THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK invariants with zero principal leakage"
+          },
           "redacted_count": {
             "default": 0,
             "description": "Total count of redacted out-of-boundary concrete viewers",
@@ -637,7 +648,7 @@
       },
       "AdminDiagnosticsResponse": {
         "additionalProperties": false,
-        "description": "Consolidated administrative diagnostics response covering all 7 subsystems.",
+        "description": "Consolidated administrative diagnostics response covering all 8 subsystems.",
         "properties": {
           "agent_runtime_providers": {
             "$ref": "#/components/schemas/SubsystemHealthItem"
@@ -656,6 +667,9 @@
             "$ref": "#/components/schemas/DatabaseDiagnosticsInfo"
           },
           "job_worker_pool": {
+            "$ref": "#/components/schemas/SubsystemHealthItem"
+          },
+          "lemma_security": {
             "$ref": "#/components/schemas/SubsystemHealthItem"
           },
           "origin_policy": {
@@ -728,7 +742,8 @@
           "wasm_script_sandbox",
           "agent_runtime_providers",
           "remote_runner_fleet",
-          "rate_limiter"
+          "rate_limiter",
+          "lemma_security"
         ],
         "title": "AdminDiagnosticsResponse",
         "type": "object"
@@ -11389,6 +11404,706 @@
         "title": "LeaseHeartbeatRequest",
         "type": "object"
       },
+      "LemmaNodeOut": {
+        "additionalProperties": false,
+        "description": "Single security lemma DAG node and verification result.",
+        "properties": {
+          "assets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "canaries_killed": {
+            "default": 0,
+            "title": "Canaries Killed",
+            "type": "integer"
+          },
+          "canaries_total": {
+            "default": 0,
+            "title": "Canaries Total",
+            "type": "integer"
+          },
+          "complexity": {
+            "additionalProperties": true,
+            "title": "Complexity",
+            "type": "object"
+          },
+          "counterexample": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counterexample"
+          },
+          "counterexample_redacted": {
+            "default": false,
+            "title": "Counterexample Redacted",
+            "type": "boolean"
+          },
+          "depended_on_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Depended On By",
+            "type": "array"
+          },
+          "depends_on": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Depends On",
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "domain": {
+            "title": "Domain",
+            "type": "string"
+          },
+          "drt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drt"
+          },
+          "entrypoints": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entrypoints",
+            "type": "array"
+          },
+          "lemma_id": {
+            "title": "Lemma Id",
+            "type": "string"
+          },
+          "merkle_sha256": {
+            "title": "Merkle Sha256",
+            "type": "string"
+          },
+          "predicate_summary": {
+            "title": "Predicate Summary",
+            "type": "string"
+          },
+          "spec_sha256": {
+            "title": "Spec Sha256",
+            "type": "string"
+          },
+          "stale_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Stale Reasons",
+            "type": "array"
+          },
+          "tier": {
+            "title": "Tier",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lemma_id",
+          "tier",
+          "domain",
+          "title",
+          "description",
+          "predicate_summary",
+          "verdict",
+          "spec_sha256",
+          "merkle_sha256"
+        ],
+        "title": "LemmaNodeOut",
+        "type": "object"
+      },
+      "LemmaProofReceiptOut": {
+        "additionalProperties": false,
+        "description": "Pydantic API contract for serialized kb-lemma-receipt/v1 proof receipts.",
+        "properties": {
+          "agent_principal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Principal Id"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "capability_mask": {
+            "default": 0,
+            "title": "Capability Mask",
+            "type": "integer"
+          },
+          "complete_sharing_verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Complete Sharing Verified"
+          },
+          "credential_fingerprint_12": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Fingerprint 12"
+          },
+          "delegation_depth": {
+            "default": 0,
+            "title": "Delegation Depth",
+            "type": "integer"
+          },
+          "discharged_lemmas": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Discharged Lemmas",
+            "type": "array"
+          },
+          "duration_us": {
+            "default": 0,
+            "title": "Duration Us",
+            "type": "integer"
+          },
+          "failed_lemma": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Lemma"
+          },
+          "fencing_token": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fencing Token"
+          },
+          "object_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Id"
+          },
+          "principal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal Id"
+          },
+          "public_share_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Share Active"
+          },
+          "receipt_hmac_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt Hmac Sha256"
+          },
+          "receipt_id": {
+            "title": "Receipt Id",
+            "type": "string"
+          },
+          "receipt_key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt Key Id"
+          },
+          "receipt_sha256": {
+            "title": "Receipt Sha256",
+            "type": "string"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "schema_version": {
+            "default": "kb-lemma-receipt/v1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "spec_tree_sha256": {
+            "title": "Spec Tree Sha256",
+            "type": "string"
+          },
+          "theorem_id": {
+            "title": "Theorem Id",
+            "type": "string"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Id"
+          }
+        },
+        "required": [
+          "receipt_id",
+          "receipt_sha256",
+          "theorem_id",
+          "spec_tree_sha256",
+          "verdict"
+        ],
+        "title": "LemmaProofReceiptOut",
+        "type": "object"
+      },
+      "LemmaReceiptItemOut": {
+        "additionalProperties": false,
+        "description": "Hydrated activity_records entry wrapping a kb-lemma-receipt/v1 payload.",
+        "properties": {
+          "activity_id": {
+            "format": "uuid",
+            "title": "Activity Id",
+            "type": "string"
+          },
+          "actor_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Display Name"
+          },
+          "actor_principal_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Principal Id"
+          },
+          "canonical_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Key"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "event_type": {
+            "title": "Event Type",
+            "type": "string"
+          },
+          "integrity_verified": {
+            "title": "Integrity Verified",
+            "type": "boolean"
+          },
+          "object_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Id"
+          },
+          "object_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Type"
+          },
+          "receipt": {
+            "additionalProperties": true,
+            "title": "Receipt",
+            "type": "object"
+          },
+          "workspace_id": {
+            "format": "uuid",
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "activity_id",
+          "created_at",
+          "event_type",
+          "workspace_id",
+          "integrity_verified",
+          "receipt"
+        ],
+        "title": "LemmaReceiptItemOut",
+        "type": "object"
+      },
+      "LemmaReceiptsResponseOut": {
+        "additionalProperties": false,
+        "description": "Authoritative kb-lemma-receipts/v1 paginated audit response.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LemmaReceiptItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "kb-lemma-receipts/v1",
+            "default": "kb-lemma-receipts/v1",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "count",
+          "items"
+        ],
+        "title": "LemmaReceiptsResponseOut",
+        "type": "object"
+      },
+      "LemmaReportOut": {
+        "additionalProperties": false,
+        "description": "Authoritative kb-lemma-report/v1 REST response envelope.",
+        "properties": {
+          "all_proven": {
+            "title": "All Proven",
+            "type": "boolean"
+          },
+          "caller_can_reverify": {
+            "title": "Caller Can Reverify",
+            "type": "boolean"
+          },
+          "lemmas": {
+            "items": {
+              "$ref": "#/components/schemas/LemmaNodeOut"
+            },
+            "title": "Lemmas",
+            "type": "array"
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LemmaProofReceiptOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reflected_constants_sha256": {
+            "title": "Reflected Constants Sha256",
+            "type": "string"
+          },
+          "rls_equivalence_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RlsEquivalenceSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "schema_version": {
+            "const": "kb-lemma-report/v1",
+            "default": "kb-lemma-report/v1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "smt2_bundle": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Smt2 Bundle"
+          },
+          "spec_tree_sha256": {
+            "title": "Spec Tree Sha256",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/LemmaReportSummaryOut"
+          },
+          "total_duration_ms": {
+            "title": "Total Duration Ms",
+            "type": "number"
+          },
+          "verification_mode": {
+            "enum": [
+              "cached",
+              "live"
+            ],
+            "title": "Verification Mode",
+            "type": "string"
+          },
+          "verified_at": {
+            "format": "date-time",
+            "title": "Verified At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "spec_tree_sha256",
+          "reflected_constants_sha256",
+          "all_proven",
+          "verified_at",
+          "verification_mode",
+          "total_duration_ms",
+          "caller_can_reverify",
+          "summary",
+          "lemmas"
+        ],
+        "title": "LemmaReportOut",
+        "type": "object"
+      },
+      "LemmaReportSummaryOut": {
+        "additionalProperties": false,
+        "description": "Typed aggregate KPI counts for SecurityLemmaStudio and Diagnostics.",
+        "properties": {
+          "by_domain": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Domain",
+            "type": "object"
+          },
+          "by_tier": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Tier",
+            "type": "object"
+          },
+          "canaries_killed": {
+            "title": "Canaries Killed",
+            "type": "integer"
+          },
+          "canaries_total": {
+            "title": "Canaries Total",
+            "type": "integer"
+          },
+          "complexity_exceeded_count": {
+            "title": "Complexity Exceeded Count",
+            "type": "integer"
+          },
+          "counterexample_count": {
+            "title": "Counterexample Count",
+            "type": "integer"
+          },
+          "drt_executed": {
+            "title": "Drt Executed",
+            "type": "boolean"
+          },
+          "drt_mismatches_count": {
+            "title": "Drt Mismatches Count",
+            "type": "integer"
+          },
+          "drt_oracles_checked": {
+            "title": "Drt Oracles Checked",
+            "type": "integer"
+          },
+          "drt_samples_total": {
+            "title": "Drt Samples Total",
+            "type": "integer"
+          },
+          "proven_count": {
+            "title": "Proven Count",
+            "type": "integer"
+          },
+          "stale_dependency_count": {
+            "title": "Stale Dependency Count",
+            "type": "integer"
+          },
+          "total_lemmas": {
+            "title": "Total Lemmas",
+            "type": "integer"
+          },
+          "vacuous_assumptions_count": {
+            "title": "Vacuous Assumptions Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_lemmas",
+          "proven_count",
+          "counterexample_count",
+          "stale_dependency_count",
+          "vacuous_assumptions_count",
+          "complexity_exceeded_count",
+          "by_tier",
+          "by_domain",
+          "canaries_killed",
+          "canaries_total",
+          "drt_executed",
+          "drt_oracles_checked",
+          "drt_samples_total",
+          "drt_mismatches_count"
+        ],
+        "title": "LemmaReportSummaryOut",
+        "type": "object"
+      },
+      "LemmaVerifyRequest": {
+        "additionalProperties": false,
+        "description": "Bounded payload for live SERVER_ADMIN formal verification execution.",
+        "properties": {
+          "complexity_permutations": {
+            "default": 8,
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Complexity Permutations",
+            "type": "integer"
+          },
+          "drt_samples_per_lemma": {
+            "default": 256,
+            "maximum": 2000.0,
+            "minimum": 16.0,
+            "title": "Drt Samples Per Lemma",
+            "type": "integer"
+          },
+          "include_rls": {
+            "default": true,
+            "title": "Include Rls",
+            "type": "boolean"
+          },
+          "include_smt2": {
+            "default": false,
+            "title": "Include Smt2",
+            "type": "boolean"
+          },
+          "lemma_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 64,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lemma Ids"
+          }
+        },
+        "title": "LemmaVerifyRequest",
+        "type": "object"
+      },
       "LinkAuditListResponse": {
         "additionalProperties": false,
         "description": "Paginated list of invalid object link audit records.",
@@ -21425,6 +22140,120 @@
         "title": "RevokeAclEntryRequest",
         "type": "object"
       },
+      "RlsEquivalenceSummaryOut": {
+        "additionalProperties": false,
+        "description": "PostgreSQL RLS catalog/equivalence summary with WORKSPACE_ADMIN redaction.",
+        "properties": {
+          "all_proven": {
+            "title": "All Proven",
+            "type": "boolean"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "equivalence_probes_executed": {
+            "default": false,
+            "title": "Equivalence Probes Executed",
+            "type": "boolean"
+          },
+          "equivalence_probes_passed": {
+            "default": 0,
+            "title": "Equivalence Probes Passed",
+            "type": "integer"
+          },
+          "equivalence_probes_total": {
+            "default": 0,
+            "title": "Equivalence Probes Total",
+            "type": "integer"
+          },
+          "executed": {
+            "title": "Executed",
+            "type": "boolean"
+          },
+          "exposed_view_violation_count": {
+            "default": 0,
+            "title": "Exposed View Violation Count",
+            "type": "integer"
+          },
+          "exposed_view_violations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exposed View Violations",
+            "type": "array"
+          },
+          "overall_verdict": {
+            "enum": [
+              "PROVEN",
+              "LEAK",
+              "POSSIBLE",
+              "UNKNOWN"
+            ],
+            "title": "Overall Verdict",
+            "type": "string"
+          },
+          "redacted": {
+            "default": false,
+            "title": "Redacted",
+            "type": "boolean"
+          },
+          "role_violation_count": {
+            "default": 0,
+            "title": "Role Violation Count",
+            "type": "integer"
+          },
+          "role_violations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Role Violations",
+            "type": "array"
+          },
+          "secdef_violation_count": {
+            "default": 0,
+            "title": "Secdef Violation Count",
+            "type": "integer"
+          },
+          "secdef_violations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Secdef Violations",
+            "type": "array"
+          },
+          "table_findings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Table Findings",
+            "type": "array"
+          },
+          "violation_count": {
+            "default": 0,
+            "title": "Violation Count",
+            "type": "integer"
+          },
+          "violations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Violations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "executed",
+          "overall_verdict",
+          "all_proven"
+        ],
+        "title": "RlsEquivalenceSummaryOut",
+        "type": "object"
+      },
       "RoleBindingRequest": {
         "description": "Schema for binding or unbinding an RBAC role.",
         "properties": {
@@ -28785,9 +29614,9 @@
   },
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.3327",
-    "x-build-commit": "7471f2d4c866",
-    "x-openapi-bundle-hash": "3f75044984f289ef539f8f87b0f8ccc4deff322b415bfd48bb4578cde2e83c1c"
+    "version": "0.2.3340",
+    "x-build-commit": "c4992f408cb2",
+    "x-openapi-bundle-hash": "fa0be889c4f035b3cc26d2e02c218b23da7a4b2c084c85eadc9e07dba5fd4fd4"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -34832,6 +35661,205 @@
         "summary": "Bind RBAC role to principal",
         "tags": [
           "admin-principals"
+        ]
+      }
+    },
+    "/api/v1/admin/security/lemmas": {
+      "get": {
+        "description": "Return cached kb-lemma-report/v1 proof status with role-scoped RLS redaction.",
+        "operationId": "get_admin_security_lemmas_api_v1_admin_security_lemmas_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LemmaReportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Get cached formal security lemma DAG report",
+        "tags": [
+          "admin-security-lemmas"
+        ]
+      }
+    },
+    "/api/v1/admin/security/lemmas/receipts": {
+      "get": {
+        "description": "List workspace-visible LemmaProofReceipt rows under FORCE RLS with integrity check.",
+        "operationId": "get_admin_security_lemma_receipts_api_v1_admin_security_lemmas_receipts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "verdict",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Verdict"
+            }
+          },
+          {
+            "in": "query",
+            "name": "object_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Object Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LemmaReceiptsResponseOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "List recent workspace-visible hash-chained lemma proof receipts",
+        "tags": [
+          "admin-security-lemmas"
+        ]
+      }
+    },
+    "/api/v1/admin/security/lemmas/verify": {
+      "post": {
+        "description": "Execute live LemmaDAG proof, DRT, and catalog-only RLS audit (SERVER_ADMIN + AAL2).",
+        "operationId": "post_verify_admin_security_lemmas_api_v1_admin_security_lemmas_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LemmaVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LemmaReportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized - authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "CsrfHeaderAuth": [],
+            "SessionCookieAuth": []
+          },
+          {
+            "BearerTokenAuth": []
+          }
+        ],
+        "summary": "Run live security lemma verification and record hash-chained proof receipt",
+        "tags": [
+          "admin-security-lemmas"
         ]
       }
     },

@@ -159,6 +159,14 @@ PROBLEM_HELP_CATALOG: dict[str, tuple[str, str]] = {
             "or expired. Re-authenticate and mint a fresh token."
         ),
     ),
+    "UNKNOWN_SECURITY_LEMMA": (
+        "/docs/admin-diagnostics-and-link-inspector-studio#operational-runbooks-inspections-and-remediation",
+        "Select a registered lemma_id from GET /api/v1/admin/security/lemmas and retry.",
+    ),
+    "INVALID_PROOF_RECEIPT": (
+        "/docs/zero-trust-security-and-access-visibility#effective-resource-access-era-evaluation",
+        "Supply a valid kb-lemma-receipt/v1 payload matching the active security lemma catalog.",
+    ),
 }
 
 DEFAULT_PROBLEM_HELP: tuple[str, str] = (

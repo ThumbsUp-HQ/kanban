@@ -27,6 +27,7 @@ from kanban.api.v1.admin.destructive import router as admin_destructive_router
 from kanban.api.v1.admin.diagnostics import router as admin_diagnostics_router
 from kanban.api.v1.admin.exports import router as admin_exports_router
 from kanban.api.v1.admin.imports import router as admin_imports_router
+from kanban.api.v1.admin.lemmas import router as admin_lemmas_router
 from kanban.api.v1.admin.link_auditor import router as admin_link_auditor_router
 from kanban.api.v1.admin.mcp_keys import router as admin_mcp_keys_router
 from kanban.api.v1.admin.principals import router as admin_principals_router
@@ -170,6 +171,7 @@ def build_v1_router() -> APIRouter:  # noqa: PLR0915
     v1.include_router(admin_exports_router)
     v1.include_router(admin_imports_router)
     v1.include_router(admin_diagnostics_router)
+    v1.include_router(admin_lemmas_router)
     v1.include_router(admin_link_auditor_router)
     v1.include_router(admin_mcp_keys_router)
     v1.include_router(admin_workspace_settings_router)

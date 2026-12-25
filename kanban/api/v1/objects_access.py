@@ -18,6 +18,7 @@ from database.models import (
 from kanban.admin import acl_service, principal_service
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.problems import ProblemException, not_found
+from kanban.api.request_id import get_request_id
 from kanban.api.timing import timing_floor
 from kanban.security.access_manifest import AccessManifest, build_access_manifest
 from kanban.security.permissions import Capability, evaluate_capabilities
@@ -41,7 +42,7 @@ async def get_object_access_manifest(
         obj = await resolve_object_ref(session, object_id)
         if obj is None:
             not_found()
-        return await build_access_manifest(session, caller, obj.id)
+        return await build_access_manifest(session, caller, obj.id, request_id=get_request_id())
 
 
 @router.post(

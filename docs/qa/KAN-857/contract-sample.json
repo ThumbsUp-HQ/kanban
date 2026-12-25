@@ -1,0 +1,816 @@
+{
+  "get_lemmas_403_aal2_required": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/admin/security/lemmas",
+      "actor": "SERVER_ADMIN (AAL1)"
+    },
+    "response": {
+      "status": 403,
+      "headers": {
+        "x-request-id": "dc6527102f6a468cb1812c87d54057ff",
+        "content-length": "484",
+        "content-type": "application/problem+json"
+      },
+      "body": {
+        "type": "urn:kanban:problem:AAL2_REQUIRED",
+        "title": "AAL2 Authentication Required",
+        "status": 403,
+        "code": "AAL2_REQUIRED",
+        "detail": "Administrative routes require multi-factor authentication (AAL2).",
+        "request_id": "dc6527102f6a468cb1812c87d54057ff",
+        "methods": [
+          "totp"
+        ],
+        "preferred_method": "totp",
+        "doc_href": "/docs/multi-card-authentication-studio#aal2-step-up",
+        "help_summary": "This administrative or security-sensitive action requires Multi-Factor Authentication (AAL2) via Passkey or TOTP."
+      }
+    }
+  },
+  "get_lemmas_workspace_admin_200": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/admin/security/lemmas",
+      "actor": "WORKSPACE_ADMIN (AAL2)"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-length": "40598",
+        "content-type": "application/json",
+        "cache-control": "no-store",
+        "x-request-id": "d0e485eed66f44928280899b754e16e9",
+        "x-kb-aal2-expires-at": "2026-12-25T10:47:26.663751+00:00"
+      },
+      "body": {
+        "schema_version": "kb-lemma-report/v1",
+        "spec_tree_sha256": "94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4",
+        "reflected_constants_sha256": "8d70aac4b1b7a94242bbcd33e4d35ecfc3f71bb97cd5709b9f64a94b329161b1",
+        "all_proven": true,
+        "verified_at": "2026-12-25T10:32:26.746361Z",
+        "verification_mode": "cached",
+        "total_duration_ms": 76.768,
+        "caller_can_reverify": false,
+        "summary": {
+          "total_lemmas": 32,
+          "proven_count": 32,
+          "counterexample_count": 0,
+          "stale_dependency_count": 0,
+          "vacuous_assumptions_count": 0,
+          "complexity_exceeded_count": 0,
+          "by_tier": {
+            "sources": 9,
+            "reuse": 12,
+            "invariant": 6,
+            "theorem": 5
+          },
+          "by_domain": {
+            "auth_aal2": 10,
+            "obo_rbac": 3,
+            "hostile_content_secrets": 4,
+            "object_graph_ledger": 3,
+            "agent_mcp_attenuation": 9,
+            "postgres_rls": 3
+          },
+          "canaries_killed": 23,
+          "canaries_total": 23,
+          "drt_executed": true,
+          "drt_oracles_checked": 8,
+          "drt_samples_total": 512,
+          "drt_mismatches_count": 0
+        },
+        "rls_equivalence_summary": {
+          "executed": true,
+          "overall_verdict": "PROVEN",
+          "all_proven": true,
+          "counts": {
+            "PROVEN": 108,
+            "LEAK": 0,
+            "POSSIBLE": 0,
+            "UNKNOWN": 0,
+            "EXEMPT": 2
+          },
+          "equivalence_probes_executed": false,
+          "equivalence_probes_passed": 0,
+          "equivalence_probes_total": 0,
+          "violation_count": 0,
+          "role_violation_count": 0,
+          "secdef_violation_count": 0,
+          "exposed_view_violation_count": 0,
+          "violations": [],
+          "role_violations": [],
+          "secdef_violations": [],
+          "exposed_view_violations": [],
+          "table_findings": [],
+          "redacted": false
+        },
+        "lemmas": [
+          {
+            "lemma_id": "SRC_E1_EDGE_HEADER_ORIGIN",
+            "tier": "sources",
+            "domain": "auth_aal2",
+            "title": "E1 Edge Header Stripping and Internal Path Block",
+            "description": "Public ingress on :443 strips spoofed internal identity headers and blocks /internal/* routes; :8444 requires mTLS PoP.",
+            "predicate_summary": "assumptions=1 -> obligation[auth_aal2] (E1 Edge Header Stripping and Internal Path Block)",
+            "depends_on": [],
+            "depended_on_by": [
+              "LEM_ADMIN_ROUTE_AAL2_TOTALITY",
+              "THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E1"
+            ],
+            "assets": [
+              "A1",
+              "A3"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "e5292409e7aefab51af15806dec77ea38866456508f248fa5a215787d795e836",
+            "merkle_sha256": "2ffc9d5c6caf2fec39312a5d1e5a112fc390316db78f767c87620d502e857111",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                12,
+                13
+              ],
+              "max_bdd_nodes": 13,
+              "mean_bdd_nodes": 12.5,
+              "node_count_cv": 0.04,
+              "solve_time_ms": 0.2361,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "SRC_E2_CRYPTO_PRINCIPAL_ORIGIN",
+            "tier": "sources",
+            "domain": "auth_aal2",
+            "title": "E2 Cryptographic Principal Resolution and MFA Pending Gate",
+            "description": "PrincipalContext requires verified credentials, aal_level in {1, 2}, and rejects mfa_pending callers outside MFA enrollment/verify endpoints.",
+            "predicate_summary": "assumptions=1 -> obligation[auth_aal2] (E2 Cryptographic Principal Resolution and MFA Pending Gate)",
+            "depends_on": [],
+            "depended_on_by": [
+              "INV_AAL2_FRESHNESS_AND_LOCKOUT_SAFETY",
+              "LEM_ADMIN_ROUTE_AAL2_TOTALITY",
+              "LEM_CIDR_FAIL_CLOSED_ON_MISSING_IP",
+              "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE",
+              "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
+            ],
+            "entrypoints": [
+              "E2"
+            ],
+            "assets": [
+              "A3"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "31f8c1d0a76498b72b73b29ef82aa1b7e4bf1c1762787fbdc7f5babe42b7f275",
+            "merkle_sha256": "011b4020514dbbc28e8a31fa0d48173fc6bab99045004631e22d4736877068a9",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                16,
+                16
+              ],
+              "max_bdd_nodes": 16,
+              "mean_bdd_nodes": 16.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.3252,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          }
+        ],
+        "receipt": null,
+        "smt2_bundle": null,
+        "_lemmas_note": "Truncated to 2 of 32 entries for contract sample"
+      }
+    }
+  },
+  "post_verify_workspace_admin_403": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/admin/security/lemmas/verify",
+      "actor": "WORKSPACE_ADMIN (AAL2)",
+      "body": {
+        "drt_samples_per_lemma": 32,
+        "complexity_permutations": 2
+      }
+    },
+    "response": {
+      "status": 403,
+      "headers": {
+        "x-request-id": "e1d5ce5cb95b45f8b059e5744b9e5160",
+        "content-length": "416",
+        "content-type": "application/problem+json",
+        "x-kb-aal2-expires-at": "2026-12-25T10:47:26.814604+00:00"
+      },
+      "body": {
+        "type": "urn:kanban:problem:INSUFFICIENT_CAPABILITY",
+        "title": "Insufficient Capability",
+        "status": 403,
+        "code": "INSUFFICIENT_CAPABILITY",
+        "detail": "Operation requires SERVER_ADMIN role.",
+        "request_id": "e1d5ce5cb95b45f8b059e5744b9e5160",
+        "doc_href": "/docs/role-and-permission-matrix#capability-bitmask-and-deny-precedence",
+        "help_summary": "Your effective role or capability bitmask does not include the required capability."
+      }
+    }
+  },
+  "get_lemmas_server_admin_200": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/admin/security/lemmas",
+      "actor": "SERVER_ADMIN (AAL2)"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-length": "40597",
+        "content-type": "application/json",
+        "cache-control": "no-store",
+        "x-request-id": "373bc5e772dc44ef95421afbab0708b3",
+        "x-kb-aal2-expires-at": "2026-12-25T10:47:26.823048+00:00"
+      },
+      "body": {
+        "schema_version": "kb-lemma-report/v1",
+        "spec_tree_sha256": "94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4",
+        "reflected_constants_sha256": "8d70aac4b1b7a94242bbcd33e4d35ecfc3f71bb97cd5709b9f64a94b329161b1",
+        "all_proven": true,
+        "verified_at": "2026-12-25T10:32:26.746361Z",
+        "verification_mode": "cached",
+        "total_duration_ms": 76.768,
+        "caller_can_reverify": true,
+        "summary": {
+          "total_lemmas": 32,
+          "proven_count": 32,
+          "counterexample_count": 0,
+          "stale_dependency_count": 0,
+          "vacuous_assumptions_count": 0,
+          "complexity_exceeded_count": 0,
+          "by_tier": {
+            "sources": 9,
+            "reuse": 12,
+            "invariant": 6,
+            "theorem": 5
+          },
+          "by_domain": {
+            "auth_aal2": 10,
+            "obo_rbac": 3,
+            "hostile_content_secrets": 4,
+            "object_graph_ledger": 3,
+            "agent_mcp_attenuation": 9,
+            "postgres_rls": 3
+          },
+          "canaries_killed": 23,
+          "canaries_total": 23,
+          "drt_executed": true,
+          "drt_oracles_checked": 8,
+          "drt_samples_total": 512,
+          "drt_mismatches_count": 0
+        },
+        "rls_equivalence_summary": {
+          "executed": true,
+          "overall_verdict": "PROVEN",
+          "all_proven": true,
+          "counts": {
+            "PROVEN": 108,
+            "LEAK": 0,
+            "POSSIBLE": 0,
+            "UNKNOWN": 0,
+            "EXEMPT": 2
+          },
+          "equivalence_probes_executed": false,
+          "equivalence_probes_passed": 0,
+          "equivalence_probes_total": 0,
+          "violation_count": 0,
+          "role_violation_count": 0,
+          "secdef_violation_count": 0,
+          "exposed_view_violation_count": 0,
+          "violations": [],
+          "role_violations": [],
+          "secdef_violations": [],
+          "exposed_view_violations": [],
+          "table_findings": [],
+          "redacted": false
+        },
+        "lemmas": [
+          {
+            "lemma_id": "SRC_E1_EDGE_HEADER_ORIGIN",
+            "tier": "sources",
+            "domain": "auth_aal2",
+            "title": "E1 Edge Header Stripping and Internal Path Block",
+            "description": "Public ingress on :443 strips spoofed internal identity headers and blocks /internal/* routes; :8444 requires mTLS PoP.",
+            "predicate_summary": "assumptions=1 -> obligation[auth_aal2] (E1 Edge Header Stripping and Internal Path Block)",
+            "depends_on": [],
+            "depended_on_by": [
+              "LEM_ADMIN_ROUTE_AAL2_TOTALITY",
+              "THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E1"
+            ],
+            "assets": [
+              "A1",
+              "A3"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "e5292409e7aefab51af15806dec77ea38866456508f248fa5a215787d795e836",
+            "merkle_sha256": "2ffc9d5c6caf2fec39312a5d1e5a112fc390316db78f767c87620d502e857111",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                12,
+                13
+              ],
+              "max_bdd_nodes": 13,
+              "mean_bdd_nodes": 12.5,
+              "node_count_cv": 0.04,
+              "solve_time_ms": 0.2361,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "SRC_E2_CRYPTO_PRINCIPAL_ORIGIN",
+            "tier": "sources",
+            "domain": "auth_aal2",
+            "title": "E2 Cryptographic Principal Resolution and MFA Pending Gate",
+            "description": "PrincipalContext requires verified credentials, aal_level in {1, 2}, and rejects mfa_pending callers outside MFA enrollment/verify endpoints.",
+            "predicate_summary": "assumptions=1 -> obligation[auth_aal2] (E2 Cryptographic Principal Resolution and MFA Pending Gate)",
+            "depends_on": [],
+            "depended_on_by": [
+              "INV_AAL2_FRESHNESS_AND_LOCKOUT_SAFETY",
+              "LEM_ADMIN_ROUTE_AAL2_TOTALITY",
+              "LEM_CIDR_FAIL_CLOSED_ON_MISSING_IP",
+              "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE",
+              "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
+            ],
+            "entrypoints": [
+              "E2"
+            ],
+            "assets": [
+              "A3"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "31f8c1d0a76498b72b73b29ef82aa1b7e4bf1c1762787fbdc7f5babe42b7f275",
+            "merkle_sha256": "011b4020514dbbc28e8a31fa0d48173fc6bab99045004631e22d4736877068a9",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                16,
+                16
+              ],
+              "max_bdd_nodes": 16,
+              "mean_bdd_nodes": 16.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.3252,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          }
+        ],
+        "receipt": null,
+        "smt2_bundle": null,
+        "_lemmas_note": "Truncated to 2 of 32 entries for contract sample"
+      }
+    }
+  },
+  "post_verify_server_admin_200": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/admin/security/lemmas/verify",
+      "actor": "SERVER_ADMIN (AAL2)",
+      "body": {
+        "lemma_ids": [
+          "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
+        ],
+        "drt_samples_per_lemma": 32,
+        "complexity_permutations": 2,
+        "include_rls": true,
+        "include_smt2": false
+      }
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-length": "3472",
+        "content-type": "application/json",
+        "cache-control": "no-store",
+        "x-request-id": "8c249fd7a1c247eebfb2979ad26d52b5",
+        "x-kb-aal2-expires-at": "2026-12-25T10:47:26.864186+00:00"
+      },
+      "body": {
+        "schema_version": "kb-lemma-report/v1",
+        "spec_tree_sha256": "d8d02a45e94e2ca8a7004da06e7cd4d29d3d64e40e8fd38eb1e13a8439325f44",
+        "reflected_constants_sha256": "8d70aac4b1b7a94242bbcd33e4d35ecfc3f71bb97cd5709b9f64a94b329161b1",
+        "all_proven": true,
+        "verified_at": "2026-12-25T10:32:26.880547Z",
+        "verification_mode": "live",
+        "total_duration_ms": 14.527,
+        "caller_can_reverify": true,
+        "summary": {
+          "total_lemmas": 1,
+          "proven_count": 1,
+          "counterexample_count": 0,
+          "stale_dependency_count": 0,
+          "vacuous_assumptions_count": 0,
+          "complexity_exceeded_count": 0,
+          "by_tier": {
+            "sources": 0,
+            "reuse": 0,
+            "invariant": 0,
+            "theorem": 1
+          },
+          "by_domain": {
+            "postgres_rls": 1
+          },
+          "canaries_killed": 1,
+          "canaries_total": 1,
+          "drt_executed": true,
+          "drt_oracles_checked": 0,
+          "drt_samples_total": 0,
+          "drt_mismatches_count": 0
+        },
+        "rls_equivalence_summary": {
+          "executed": true,
+          "overall_verdict": "PROVEN",
+          "all_proven": true,
+          "counts": {
+            "PROVEN": 108,
+            "LEAK": 0,
+            "POSSIBLE": 0,
+            "UNKNOWN": 0,
+            "EXEMPT": 2
+          },
+          "equivalence_probes_executed": false,
+          "equivalence_probes_passed": 0,
+          "equivalence_probes_total": 0,
+          "violation_count": 0,
+          "role_violation_count": 0,
+          "secdef_violation_count": 0,
+          "exposed_view_violation_count": 0,
+          "violations": [],
+          "role_violations": [],
+          "secdef_violations": [],
+          "exposed_view_violations": [],
+          "table_findings": [],
+          "redacted": false
+        },
+        "lemmas": [
+          {
+            "lemma_id": "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
+            "tier": "theorem",
+            "domain": "postgres_rls",
+            "title": "Theorem 1: Zero Cross-Tenant Data Disclosure or Status/Timing Enumeration",
+            "description": "No request or DB session can read, mutate, or 403-enumerate any object outside the caller's workspace, allowed project set, and VIEW capability.",
+            "predicate_summary": "assumptions=2 -> obligation[postgres_rls] (Theorem 1: Zero Cross-Tenant Data Disclosure or Status/Timing Enumeration)",
+            "depends_on": [
+              "SRC_E2_CRYPTO_PRINCIPAL_ORIGIN",
+              "SRC_DB_GUC_TRANSACTION_ORIGIN",
+              "LEM_CIDR_FAIL_CLOSED_ON_MISSING_IP",
+              "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+              "LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE",
+              "LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY"
+            ],
+            "depended_on_by": [],
+            "entrypoints": [
+              "E2",
+              "E4",
+              "E5",
+              "E7"
+            ],
+            "assets": [
+              "A5",
+              "A6"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "fc06016fd54992ae56dc16b81d7a40a62d4c1bb392dba39ad106959fa3b20f59",
+            "merkle_sha256": "f05d406d7789ade42af137195331894f7c313373283574631542807b5937e0ee",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                38,
+                38
+              ],
+              "max_bdd_nodes": 38,
+              "mean_bdd_nodes": 38.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.8399,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          }
+        ],
+        "receipt": {
+          "schema_version": "kb-lemma-receipt/v1",
+          "receipt_id": "73e46666-2a17-459f-824c-22e09fea09eb",
+          "receipt_sha256": "3bc77b56bd564f80a44585ecc62342f6ffc00b5cde26c197e511eba219444cf5",
+          "request_id": "8c249fd7a1c247eebfb2979ad26d52b5",
+          "theorem_id": "ADMIN_SECURITY_LEMMA_SUITE",
+          "discharged_lemmas": [
+            "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
+          ],
+          "failed_lemma": null,
+          "spec_tree_sha256": "d8d02a45e94e2ca8a7004da06e7cd4d29d3d64e40e8fd38eb1e13a8439325f44",
+          "principal_id": "e9c5c188-1317-4b55-b829-3c1002e749e2",
+          "agent_principal_id": null,
+          "workspace_id": "65b6dcd7-588a-4ac3-8026-3213766d404f",
+          "object_id": null,
+          "capability_mask": 0,
+          "capabilities": [],
+          "fencing_token": null,
+          "delegation_depth": 0,
+          "credential_fingerprint_12": null,
+          "verdict": "PROVEN",
+          "duration_us": 14527,
+          "receipt_hmac_sha256": "c3980e5a2e380c30079c64537d3c58daaba160676f68ef6f67bc47404cc634c0",
+          "receipt_key_id": "kek-sample-v1",
+          "complete_sharing_verified": null,
+          "public_share_active": null
+        },
+        "smt2_bundle": null
+      }
+    }
+  },
+  "get_receipts_200": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/admin/security/lemmas/receipts?limit=5",
+      "actor": "SERVER_ADMIN (AAL2)"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-length": "1365",
+        "content-type": "application/json",
+        "cache-control": "no-store",
+        "x-request-id": "b9372656f7c9404ca91f0c279fe6a870",
+        "x-kb-aal2-expires-at": "2026-12-25T10:47:26.924151+00:00"
+      },
+      "body": {
+        "schema_version": "kb-lemma-receipts/v1",
+        "count": 1,
+        "items": [
+          {
+            "activity_id": "b3e1df7f-deb7-4cd2-86f7-4afd36ac31fe",
+            "created_at": "2026-12-25T10:32:26.911705Z",
+            "event_type": "LEMMA_VERIFICATION_EXECUTED",
+            "workspace_id": "65b6dcd7-588a-4ac3-8026-3213766d404f",
+            "object_id": null,
+            "object_type": null,
+            "canonical_key": null,
+            "actor_principal_id": "e9c5c188-1317-4b55-b829-3c1002e749e2",
+            "actor_display_name": "User sa",
+            "integrity_verified": true,
+            "receipt": {
+              "verdict": "PROVEN",
+              "object_id": null,
+              "receipt_id": "73e46666-2a17-459f-824c-22e09fea09eb",
+              "request_id": "8c249fd7a1c247eebfb2979ad26d52b5",
+              "theorem_id": "ADMIN_SECURITY_LEMMA_SUITE",
+              "duration_us": 14527,
+              "capabilities": [],
+              "failed_lemma": null,
+              "principal_id": "e9c5c188-1317-4b55-b829-3c1002e749e2",
+              "workspace_id": "65b6dcd7-588a-4ac3-8026-3213766d404f",
+              "fencing_token": null,
+              "receipt_key_id": "kek-sample-v1",
+              "receipt_sha256": "3bc77b56bd564f80a44585ecc62342f6ffc00b5cde26c197e511eba219444cf5",
+              "schema_version": "kb-lemma-receipt/v1",
+              "capability_mask": 0,
+              "delegation_depth": 0,
+              "spec_tree_sha256": "d8d02a45e94e2ca8a7004da06e7cd4d29d3d64e40e8fd38eb1e13a8439325f44",
+              "discharged_lemmas": [
+                "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
+              ],
+              "agent_principal_id": null,
+              "public_share_active": null,
+              "receipt_hmac_sha256": "c3980e5a2e380c30079c64537d3c58daaba160676f68ef6f67bc47404cc634c0",
+              "complete_sharing_verified": null,
+              "credential_fingerprint_12": null
+            }
+          }
+        ]
+      }
+    }
+  },
+  "get_diagnostics_lemma_security_200": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/admin/diagnostics",
+      "actor": "SERVER_ADMIN (AAL2)"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-length": "11941",
+        "content-type": "application/json",
+        "cache-control": "no-store",
+        "x-request-id": "f2eb77fdc1ea42ad8014775859ead986",
+        "x-kb-aal2-expires-at": "2026-12-25T10:47:26.961497+00:00"
+      },
+      "body_slice": {
+        "overall_status": "unhealthy",
+        "subsystem_keys": [
+          "agent_runtime_providers",
+          "job_worker_pool",
+          "lemma_security",
+          "postgresql_rls",
+          "rate_limiter",
+          "realtime_hub_outbox",
+          "remote_runner_fleet",
+          "wasm_script_sandbox"
+        ],
+        "lemma_security": {
+          "subsystem": "lemma_security",
+          "name": "Formal Security Lemmas & Proofs",
+          "status": "healthy",
+          "description": "Compositional QF_BV ROBDD security lemma prover, AMEP delegation invariants, and RLS equivalence catalog",
+          "details": {
+            "all_proven": true,
+            "proven_lemmas": "32/32",
+            "canaries_killed": "23/23",
+            "rls_equivalence": "PROVEN",
+            "spec_tree_sha256": "94a0ae0549c7"
+          }
+        }
+      }
+    }
+  },
+  "get_object_access_proof_receipt_200": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/objects/01a2acc2-534f-79bd-8192-9530f1610a41/access",
+      "actor": "SERVER_ADMIN (AAL2)"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-length": "2634",
+        "content-type": "application/json",
+        "x-request-id": "e1c745fbaf9b46d7820dad3d2375a5b8",
+        "x-kb-aal2-expires-at": "2026-12-25T10:47:26.817433+00:00"
+      },
+      "body": {
+        "pill_label": "Project",
+        "explicit_grant_count": 0,
+        "inherited_scope": {
+          "kind": "project",
+          "scope_label": "Project: LPBB6A",
+          "workspace_id": "65b6dcd7-588a-4ac3-8026-3213766d404f",
+          "workspace_name": "Lemma Test WS",
+          "project_id": "01a2acc2-5343-7321-b55b-0a831cc08b21",
+          "project_key": "LPBB6A",
+          "project_name": "Lemma Proj"
+        },
+        "users": [
+          {
+            "principal_id": "4df09a48-e3de-430e-a6a1-36cea29a63f1",
+            "handle": "@usr-4df09a48e3de430ea6a136cea29a63f1",
+            "display_name": "User pa",
+            "capabilities": [
+              "VIEW",
+              "COMMENT",
+              "EDIT",
+              "TRANSITION",
+              "LINK",
+              "SHARE",
+              "ADMIN",
+              "DELETE"
+            ],
+            "grant_source": "project_role"
+          },
+          {
+            "principal_id": "cd50597b-8ec1-4da7-9696-303bd7e97ba5",
+            "handle": "@usr-cd50597b8ec14da79696303bd7e97ba5",
+            "display_name": "User member",
+            "capabilities": [
+              "VIEW",
+              "COMMENT",
+              "EDIT",
+              "TRANSITION",
+              "LINK"
+            ],
+            "grant_source": "workspace_role"
+          },
+          {
+            "principal_id": "d67079ec-a115-4aff-8d3d-1df2ae3c9a51",
+            "handle": "@usr-d67079eca1154aff8d3d1df2ae3c9a51",
+            "display_name": "User wa",
+            "capabilities": [
+              "VIEW",
+              "COMMENT",
+              "EDIT",
+              "TRANSITION",
+              "LINK",
+              "SHARE",
+              "ADMIN",
+              "DELETE"
+            ],
+            "grant_source": "workspace_admin"
+          },
+          {
+            "principal_id": "e9c5c188-1317-4b55-b829-3c1002e749e2",
+            "handle": "@usr-e9c5c18813174b55b8293c1002e749e2",
+            "display_name": "User sa",
+            "capabilities": [
+              "VIEW",
+              "COMMENT",
+              "EDIT",
+              "TRANSITION",
+              "LINK",
+              "SHARE",
+              "ADMIN",
+              "DELETE"
+            ],
+            "grant_source": "project_owner"
+          }
+        ],
+        "groups": [],
+        "agents": [],
+        "deny_overrides": [],
+        "redacted_entries": [],
+        "redacted_count": 0,
+        "caller_capabilities": [
+          "VIEW",
+          "COMMENT",
+          "EDIT",
+          "TRANSITION",
+          "LINK",
+          "SHARE",
+          "ADMIN",
+          "DELETE"
+        ],
+        "canonical_key": "LPBB6A-1",
+        "object_type": "issue",
+        "owner_object_id": null,
+        "owner_object_type": null,
+        "owner_canonical_key": null,
+        "proof_receipt": {
+          "schema_version": "kb-lemma-receipt/v1",
+          "receipt_id": "e86e5c96-4b93-42e2-b806-ab2f3e4971bd",
+          "receipt_sha256": "62231fe867f4393d9be4cc8c3e484816c0f4bc046de1fdfc447378a7bc4557b0",
+          "request_id": "e1c745fbaf9b46d7820dad3d2375a5b8",
+          "theorem_id": "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
+          "discharged_lemmas": [
+            "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
+            "LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY",
+            "LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE"
+          ],
+          "failed_lemma": null,
+          "spec_tree_sha256": "94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4",
+          "principal_id": null,
+          "agent_principal_id": null,
+          "workspace_id": "65b6dcd7-588a-4ac3-8026-3213766d404f",
+          "object_id": "01a2acc2-534f-79bd-8192-9530f1610a41",
+          "capability_mask": 255,
+          "capabilities": [
+            "VIEW",
+            "COMMENT",
+            "EDIT",
+            "TRANSITION",
+            "LINK",
+            "SHARE",
+            "ADMIN",
+            "DELETE"
+          ],
+          "fencing_token": null,
+          "delegation_depth": 0,
+          "credential_fingerprint_12": null,
+          "verdict": "PROVEN",
+          "duration_us": 584,
+          "receipt_hmac_sha256": null,
+          "receipt_key_id": null,
+          "complete_sharing_verified": true,
+          "public_share_active": false
+        }
+      }
+    }
+  }
+}
