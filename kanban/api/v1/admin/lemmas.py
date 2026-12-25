@@ -46,7 +46,7 @@ from kanban.security.lemmas.receipts import (
 )
 from kanban.security.lemmas.rls_prover import RlsEquivalenceReport, verify_rls_catalog_equivalence
 from kanban.security.lemmas.smt2 import export_catalog_smt2, export_lemma_smt2
-from kanban.security.lemmas.types import LemmaSpec, ProofVerdict
+from kanban.security.lemmas.types import LemmaDomain, LemmaSpec, ProofVerdict
 from kanban.services.activity import ActivityEventType
 from kanban.services.lemma_receipts import list_workspace_lemma_receipts, record_lemma_receipt
 
@@ -444,7 +444,7 @@ def _serialize_report(  # noqa: PLR0913
         by_domain=by_domain,
         canaries_killed=sum(r.canaries_killed for r in selected_results),
         canaries_total=sum(r.canaries_total for r in selected_results),
-        drt_executed=True,
+        drt_executed=len(selected_drt) > 0,
         drt_oracles_checked=len(selected_drt),
         drt_samples_total=sum(d.samples_checked for d in selected_drt),
         drt_mismatches_count=sum(1 for d in selected_drt if not d.passed),
@@ -505,7 +505,9 @@ async def get_admin_security_lemmas(
     async with timing_floor(floor_ms=25.0):
         is_sa = await _is_server_admin(session)
         dag = build_canonical_lemma_dag()
-        proof_report, drt_report, verified_at = get_cached_lemma_proof_snapshot()
+        proof_report, drt_report, verified_at = await asyncio.to_thread(
+            get_cached_lemma_proof_snapshot
+        )
         rls_report = await verify_rls_catalog_equivalence(session, run_equivalence_probes=False)
         return _serialize_report(
             dag=dag,
@@ -516,6 +518,76 @@ async def get_admin_security_lemmas(
             verification_mode="cached",
             is_server_admin=is_sa,
         )
+
+
+def _summarize_closure_verdict(
+    eval_dag: LemmaDAG,
+    proof_report: CatalogProofReport,
+    drt_report: DrtSuiteReport,
+    *,
+    rls_failed: bool,
+    filter_ids: set[str] | None,
+) -> tuple[list[str], str | None, str]:
+    """Propagate proof/DRT/RLS failures transitively and preserve non-counterexample verdicts."""
+    reverse_edges = _build_reverse_edges(eval_dag)
+    tainted_ids: set[str] = {
+        r.lemma_id for r in proof_report.results if r.verdict != ProofVerdict.PROVEN
+    }
+    tainted_ids.update(d.lemma_id for d in drt_report.results if not d.passed)
+    if rls_failed:
+        tainted_ids.update(
+            s.lemma_id for s in eval_dag.topological_specs() if s.domain == LemmaDomain.POSTGRES_RLS
+        )
+    taint_queue = list(tainted_ids)
+    while taint_queue:
+        cur_id = taint_queue.pop()
+        for child_id in reverse_edges.get(cur_id, ()):
+            if child_id not in tainted_ids:
+                tainted_ids.add(child_id)
+                taint_queue.append(child_id)
+
+    discharged = [
+        r.lemma_id
+        for r in proof_report.results
+        if r.verdict == ProofVerdict.PROVEN
+        and r.lemma_id not in tainted_ids
+        and (filter_ids is None or r.lemma_id in filter_ids)
+    ]
+    first_failed_proof = next(
+        (r for r in proof_report.results if r.verdict != ProofVerdict.PROVEN),
+        None,
+    )
+    first_failed_drt = next(
+        (d for d in drt_report.results if not d.passed),
+        None,
+    )
+    if first_failed_proof is not None:
+        return discharged, first_failed_proof.lemma_id, first_failed_proof.verdict.value
+    if first_failed_drt is not None:
+        return discharged, first_failed_drt.lemma_id, "COUNTEREXAMPLE"
+    if rls_failed:
+        return discharged, "RLS_CATALOG_EQUIVALENCE", "COUNTEREXAMPLE"
+    return discharged, None, "PROVEN"
+
+
+def _resolve_eval_dag(
+    full_dag: LemmaDAG, lemma_ids: list[str] | None
+) -> tuple[LemmaDAG, set[str] | None]:
+    """Validate optional lemma_ids subset and construct its dependency-closed LemmaDAG."""
+    if lemma_ids is None:
+        return full_dag, None
+    known_ids = {s.lemma_id for s in full_dag.topological_specs()}
+    if any(lid not in known_ids for lid in lemma_ids):
+        raise ProblemException(
+            code="UNKNOWN_SECURITY_LEMMA",
+            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            title="Unknown Security Lemma",
+            detail=("Requested lemma_id is not registered in the active security lemma catalog."),
+        )
+    if not lemma_ids:
+        return full_dag, None
+    closure = _dependency_closure(full_dag, lemma_ids)
+    return LemmaDAG([full_dag.get(lid) for lid in closure]), set(lemma_ids)
 
 
 @router.post(
@@ -547,30 +619,16 @@ async def post_verify_admin_security_lemmas(
         async with timing_floor(floor_ms=25.0):
             ws_id = ensure_verified_workspace_id(caller, session)
             full_dag = build_canonical_lemma_dag()
-            known_ids = {s.lemma_id for s in full_dag.topological_specs()}
-
-            filter_ids: set[str] | None = None
-            eval_dag = full_dag
-            if body.lemma_ids is not None:
-                unknown = [lid for lid in body.lemma_ids if lid not in known_ids]
-                if unknown:
-                    raise ProblemException(
-                        code="UNKNOWN_SECURITY_LEMMA",
-                        status=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                        title="Unknown Security Lemma",
-                        detail=(
-                            "Requested lemma_id is not registered in the active "
-                            "security lemma catalog."
-                        ),
-                    )
-                if body.lemma_ids:
-                    closure = _dependency_closure(full_dag, body.lemma_ids)
-                    eval_dag = LemmaDAG([full_dag.get(lid) for lid in closure])
-                    filter_ids = set(body.lemma_ids)
+            eval_dag, filter_ids = _resolve_eval_dag(full_dag, body.lemma_ids)
 
             prover = FiniteDomainProver(permutations=body.complexity_permutations)
-            proof_report = eval_dag.prove_all(prover=prover, verify_canaries=True)
-            drt_report = run_drt_suite(
+            proof_report = await asyncio.to_thread(
+                eval_dag.prove_all,
+                prover=prover,
+                verify_canaries=True,
+            )
+            drt_report = await asyncio.to_thread(
+                run_drt_suite,
                 eval_dag,
                 seed=DEFAULT_DRT_SEED,
                 samples_per_lemma=body.drt_samples_per_lemma,
@@ -592,26 +650,14 @@ async def post_verify_admin_security_lemmas(
                         lid: export_lemma_smt2(eval_dag.get(lid)) for lid in sorted(filter_ids)
                     }
 
-            discharged = [
-                r.lemma_id
-                for r in proof_report.results
-                if r.verdict == ProofVerdict.PROVEN
-                and (filter_ids is None or r.lemma_id in filter_ids)
-            ]
-            failed = next(
-                (
-                    r.lemma_id
-                    for r in proof_report.results
-                    if r.verdict != ProofVerdict.PROVEN
-                    and (filter_ids is None or r.lemma_id in filter_ids)
-                ),
-                None,
+            discharged, failed, receipt_verdict = _summarize_closure_verdict(
+                eval_dag,
+                proof_report,
+                drt_report,
+                rls_failed=rls_report is not None and not rls_report.all_proven,
+                filter_ids=filter_ids,
             )
-            all_ok = (
-                proof_report.all_proven
-                and drt_report.all_passed
-                and (rls_report is None or rls_report.all_proven)
-            )
+
             master_kek, master_kek_kid = _extract_app_key_material(request)
             req_id = getattr(request.state, "request_id", None)
             receipt = build_lemma_proof_receipt(
@@ -619,7 +665,7 @@ async def post_verify_admin_security_lemmas(
                 discharged_lemmas=discharged[:48],
                 failed_lemma=failed,
                 spec_tree_sha256=proof_report.catalog_merkle_root,
-                verdict="PROVEN" if all_ok else "COUNTEREXAMPLE",
+                verdict=receipt_verdict,
                 request_id=str(req_id) if req_id is not None else None,
                 principal_id=caller.principal_id,
                 agent_principal_id=caller.agent_principal_id,

@@ -1425,8 +1425,22 @@ async def get_admin_diagnostics_endpoint(
 
         # Subsystem 8: lemma_security (flat scalar values only for UI card rendering)
         from kanban.api.v1.admin.lemmas import get_cached_lemma_proof_snapshot  # noqa: PLC0415
+        from kanban.security.lemmas.rls_prover import (  # noqa: PLC0415
+            verify_rls_catalog_equivalence,
+        )
 
-        lemma_report, _drt_report, _verified_at = get_cached_lemma_proof_snapshot()
+        lemma_report, drt_report, _verified_at = await asyncio.to_thread(
+            get_cached_lemma_proof_snapshot
+        )
+        try:
+            rls_report = await verify_rls_catalog_equivalence(session, run_equivalence_probes=False)
+            rls_verdict = str(rls_report.overall_verdict.value)
+            rls_all_proven = bool(rls_report.all_proven)
+        except Exception as exc:
+            _logger.warning("Diagnostics RLS catalog equivalence check failed closed: %s", exc)
+            rls_verdict = "UNKNOWN"
+            rls_all_proven = False
+
         lemma_total = len(lemma_report.results)
         lemma_proven = lemma_report.summary_counts.get("PROVEN", 0)
         lemma_stale = lemma_report.summary_counts.get("STALE_DEPENDENCY", 0)
@@ -1434,9 +1448,12 @@ async def get_admin_diagnostics_endpoint(
         lemma_vacuous = lemma_report.summary_counts.get("VACUOUS_ASSUMPTIONS", 0)
         canaries_killed = sum(r.canaries_killed for r in lemma_report.results)
         canaries_total = sum(r.canaries_total for r in lemma_report.results)
-        if lemma_counterex > 0 or lemma_vacuous > 0:
+        drt_all_passed = bool(drt_report.all_passed)
+        drt_mismatches = sum(1 for r in drt_report.results if not r.passed)
+        all_proven = bool(lemma_report.all_proven and drt_all_passed and rls_all_proven)
+        if lemma_counterex > 0 or lemma_vacuous > 0 or not drt_all_passed or rls_verdict == "LEAK":
             sub8_status: Literal["healthy", "degraded", "unhealthy"] = "unhealthy"
-        elif not lemma_report.all_proven or lemma_stale > 0 or not force_rls_verified:
+        elif not all_proven or lemma_stale > 0 or rls_verdict in ("POSSIBLE", "UNKNOWN"):
             sub8_status = "degraded"
         else:
             sub8_status = "healthy"
@@ -1449,10 +1466,12 @@ async def get_admin_diagnostics_endpoint(
                 "invariants, and RLS equivalence catalog"
             ),
             details={
-                "all_proven": bool(lemma_report.all_proven),
+                "all_proven": all_proven,
                 "proven_lemmas": f"{lemma_proven}/{lemma_total}",
                 "canaries_killed": f"{canaries_killed}/{canaries_total}",
-                "rls_equivalence": "PROVEN" if force_rls_verified else "UNKNOWN",
+                "drt_passed": drt_all_passed,
+                "drt_mismatches": drt_mismatches,
+                "rls_equivalence": rls_verdict,
                 "spec_tree_sha256": lemma_report.catalog_merkle_root[:12],
             },
         )

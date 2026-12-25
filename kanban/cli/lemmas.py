@@ -87,17 +87,18 @@ def _atomic_write_text_secure(target: Path, content: str) -> None:
 
     fd, tmp_name = tempfile.mkstemp(prefix=".kb_lemma_", dir=str(parent))
     tmp_path = Path(tmp_name)
+    fd_owned = True
     try:
-        os.close(fd)
-        tmp_path.unlink()
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-        new_fd = os.open(str(tmp_path), flags, 0o600)
-        with os.fdopen(new_fd, "w", encoding="utf-8") as fh:
+        os.fchmod(fd, 0o600)
+        fd_owned = False
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(content)
             fh.flush()
             os.fsync(fh.fileno())
         tmp_path.replace(target)
     except Exception:
+        if fd_owned:
+            os.close(fd)
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
         raise
@@ -383,7 +384,7 @@ def run_lemmas_verify(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
             ),
             "canaries_killed": sum(r.canaries_killed for r in selected_results),
             "canaries_total": sum(r.canaries_total for r in selected_results),
-            "drt_executed": True,
+            "drt_executed": len(selected_drt) > 0,
             "drt_oracles_checked": len(selected_drt),
             "drt_samples_total": sum(r.samples_checked for r in selected_drt),
             "drt_mismatches_count": sum(1 for r in selected_drt if not r.passed),

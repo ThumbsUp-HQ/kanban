@@ -215,10 +215,11 @@ async def list_workspace_lemma_receipts(  # noqa: PLR0913
             verified = False
         else:
             payload_dict = dict(raw_payload)
-            check_kek = master_kek if payload_dict.get("receipt_hmac_sha256") is not None else None
+            # Fail closed when master_kek is configured so stripping HMAC fields
+            # and recomputing an unkeyed receipt_sha256 never verifies as intact.
             verified = verify_lemma_proof_receipt(
                 payload_dict,
-                master_kek=check_kek,
+                master_kek=master_kek,
                 expected_workspace_id=row["workspace_id"],
             )
 

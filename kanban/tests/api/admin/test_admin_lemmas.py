@@ -58,6 +58,8 @@ from kanban.tests.security.helpers import create_project, create_registered_obje
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+    from kanban.security.lemmas.prover import FiniteDomainProver
+
 
 def _syn(*parts: str) -> str:
     """Dynamically construct synthetic test strings so secret scanners never see raw literals."""
@@ -617,6 +619,9 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
         assert pr["fencing_token"] is None
         assert pr["receipt_hmac_sha256"] is None
         assert pr["principal_id"] is None
+        assert pr["agent_principal_id"] is None
+        assert pr["credential_fingerprint_12"] is None
+        assert pr["receipt_key_id"] is None
         assert pr["duration_us"] == 0
         assert pr["request_id"] == res_acc.headers["x-request-id"]
         assert pr["complete_sharing_verified"] is True
@@ -686,6 +691,7 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
         assert rls_wa["table_findings"] == []
 
         # Also test serialize_report counterexample redaction & DRT mismatch redaction
+        # (plus SERVER_ADMIN counterexample, truncation, and POSSIBLE/UNKNOWN RLS verdicts).
         dag = build_canonical_lemma_dag()
         p_rep, d_rep, v_at = admin_lemmas_mod.get_cached_lemma_proof_snapshot()
         first_spec = dag.topological_specs()[0]
@@ -731,6 +737,322 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
         first_node = next(n for n in wa_serialized.lemmas if n.lemma_id == first_spec.lemma_id)
         assert first_node.counterexample_redacted is True
         assert first_node.counterexample is None
+
+        # Cover SERVER_ADMIN counterexample serialization, _clean_plain_text truncation,
+        # POSSIBLE/UNKNOWN RLS verdicts, and WORKSPACE_ADMIN DRT mismatch redaction.
+        from kanban.security.lemmas.drt import DrtLemmaResult, DrtMismatch, DrtSuiteReport  # noqa: PLC0415
+
+        assert admin_lemmas_mod._clean_plain_text("abcdef" * 5, max_len=10).endswith("...")  # noqa: SLF001
+        sa_ce_serialized = admin_lemmas_mod._serialize_report(  # noqa: SLF001
+            dag=dag,
+            proof_report=fake_report,
+            drt_report=d_rep,
+            rls_report=None,
+            verified_at=v_at,
+            verification_mode="live",
+            is_server_admin=True,
+        )
+        sa_first_node = next(
+            n for n in sa_ce_serialized.lemmas if n.lemma_id == first_spec.lemma_id
+        )
+        assert sa_first_node.counterexample is not None
+        assert sa_first_node.counterexample_redacted is False
+
+        for verdict_enum in (RlsVerdict.POSSIBLE, RlsVerdict.UNKNOWN):
+            rls_v_rep = RlsEquivalenceReport(
+                schema_version=fake_rls.schema_version,
+                overall_verdict=verdict_enum,
+                all_proven=False,
+                counts={verdict_enum.value: 1},
+                role_violations=(),
+                secdef_violations=(),
+                exposed_view_violations=(),
+                tables=(),
+                equivalence_probes_executed=False,
+                equivalence_probes=(),
+            )
+            rls_v_out = admin_lemmas_mod._serialize_rls_summary(  # noqa: SLF001
+                rls_v_rep, is_server_admin=True
+            )
+            assert rls_v_out.overall_verdict == verdict_enum.value
+
+        first_drt = d_rep.results[0]
+        bad_drt_item = DrtLemmaResult(
+            lemma_id=first_drt.lemma_id,
+            oracle_id=first_drt.oracle_id,
+            seed_hex=first_drt.seed_hex,
+            samples_checked=first_drt.samples_checked,
+            sample_trace_sha256=first_drt.sample_trace_sha256,
+            passed=False,
+            mismatch=DrtMismatch(
+                lemma_id=first_drt.lemma_id,
+                oracle_id=first_drt.oracle_id,
+                original_vector=(1, 2),
+                shrunk_vector=(1,),
+                shrunk_assignments={"a": 1},
+            ),
+        )
+        bad_drt_full = DrtSuiteReport(
+            seed_hex=d_rep.seed_hex,
+            samples_per_lemma=d_rep.samples_per_lemma,
+            all_passed=False,
+            total_samples_checked=d_rep.total_samples_checked,
+            duration_ms=d_rep.duration_ms,
+            results=(bad_drt_item, *d_rep.results[1:]),
+        )
+        wa_drt_serialized = admin_lemmas_mod._serialize_report(  # noqa: SLF001
+            dag=dag,
+            proof_report=p_rep,
+            drt_report=bad_drt_full,
+            rls_report=None,
+            verified_at=v_at,
+            verification_mode="live",
+            is_server_admin=False,
+        )
+        wa_drt_node = next(n for n in wa_drt_serialized.lemmas if n.lemma_id == first_drt.lemma_id)
+        assert wa_drt_node.drt is not None
+        assert wa_drt_node.drt["mismatch"] == {"redacted": True}
+
+        # 9b. Diagnostics lemma_security reflects DRT failure, RLS LEAK, POSSIBLE, and exception
+        import kanban.security.lemmas.rls_prover as rls_prover_mod  # noqa: PLC0415
+
+        await _set_session_cookies(
+            client,
+            factory,
+            session_service,
+            principal_id=ids["sa"],
+            workspace_id=ws_id,
+            aal_level=2,
+        )
+        orig_snapshot_fn = admin_lemmas_mod.get_cached_lemma_proof_snapshot
+        orig_rls_fn = rls_prover_mod.verify_rls_catalog_equivalence
+
+        monkeypatch.setattr(
+            admin_lemmas_mod,
+            "get_cached_lemma_proof_snapshot",
+            lambda: (p_rep, bad_drt_full, v_at),
+        )
+        diag_drt_fail = await client.get("/api/v1/admin/diagnostics")
+        assert diag_drt_fail.status_code == 200
+        sub_drt = diag_drt_fail.json()["subsystems"]["lemma_security"]
+        assert sub_drt["status"] == "unhealthy"
+        assert sub_drt["details"]["all_proven"] is False
+        assert sub_drt["details"]["drt_passed"] is False
+        assert sub_drt["details"]["drt_mismatches"] == 1
+
+        monkeypatch.setattr(admin_lemmas_mod, "get_cached_lemma_proof_snapshot", orig_snapshot_fn)
+        monkeypatch.setattr(rls_prover_mod, "verify_rls_catalog_equivalence", _fake_rls)
+        diag_rls_leak = await client.get("/api/v1/admin/diagnostics")
+        assert diag_rls_leak.status_code == 200
+        sub_leak = diag_rls_leak.json()["subsystems"]["lemma_security"]
+        assert sub_leak["status"] == "unhealthy"
+        assert sub_leak["details"]["all_proven"] is False
+        assert sub_leak["details"]["rls_equivalence"] == "LEAK"
+
+        async def _possible_rls(*_a: object, **_kw: object) -> RlsEquivalenceReport:
+            return RlsEquivalenceReport(
+                schema_version=fake_rls.schema_version,
+                overall_verdict=RlsVerdict.POSSIBLE,
+                all_proven=False,
+                counts={"POSSIBLE": 1},
+                role_violations=(),
+                secdef_violations=(),
+                exposed_view_violations=(),
+                tables=(),
+                equivalence_probes_executed=False,
+                equivalence_probes=(),
+            )
+
+        monkeypatch.setattr(rls_prover_mod, "verify_rls_catalog_equivalence", _possible_rls)
+        diag_rls_poss = await client.get("/api/v1/admin/diagnostics")
+        assert diag_rls_poss.status_code == 200
+        sub_poss = diag_rls_poss.json()["subsystems"]["lemma_security"]
+        assert sub_poss["status"] == "degraded"
+        assert sub_poss["details"]["all_proven"] is False
+        assert sub_poss["details"]["rls_equivalence"] == "POSSIBLE"
+
+        async def _boom_rls(*_a: object, **_kw: object) -> RlsEquivalenceReport:
+            msg = "catalog unavailable"
+            raise RuntimeError(msg)
+
+        monkeypatch.setattr(rls_prover_mod, "verify_rls_catalog_equivalence", _boom_rls)
+        diag_rls_err = await client.get("/api/v1/admin/diagnostics")
+        assert diag_rls_err.status_code == 200
+        sub_err = diag_rls_err.json()["subsystems"]["lemma_security"]
+        assert sub_err["status"] == "degraded"
+        assert sub_err["details"]["all_proven"] is False
+        assert sub_err["details"]["rls_equivalence"] == "UNKNOWN"
+        monkeypatch.setattr(rls_prover_mod, "verify_rls_catalog_equivalence", orig_rls_fn)
+
+        # 9c. POST /verify subset attribution, verdict preservation, empty lemma_ids & full smt2
+        target_thm = "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
+        thm_spec = dag.get(target_thm)
+        upstream_id = thm_spec.depends_on[0]
+        rls_dep_id = next(
+            lid
+            for lid in admin_lemmas_mod._dependency_closure(dag, [target_thm])  # noqa: SLF001
+            if dag.get(lid).domain == LemmaDomain.POSTGRES_RLS
+        )
+
+        # Subset theorem without direct DRT oracle reports drt_executed=False
+        orig_rls_admin = rls_prover_mod.verify_rls_catalog_equivalence
+        monkeypatch.setattr(admin_lemmas_mod, "verify_rls_catalog_equivalence", orig_rls_fn)
+        res_sub_ok = await client.post(
+            "/api/v1/admin/security/lemmas/verify",
+            json={
+                "lemma_ids": [target_thm],
+                "drt_samples_per_lemma": 16,
+                "complexity_permutations": 1,
+                "include_rls": True,
+                "include_smt2": False,
+            },
+        )
+        assert res_sub_ok.status_code == 200
+        sub_ok_json = res_sub_ok.json()
+        assert sub_ok_json["all_proven"] is True
+        assert sub_ok_json["summary"]["drt_executed"] is False
+        assert sub_ok_json["summary"]["drt_oracles_checked"] == 0
+        assert sub_ok_json["receipt"]["verdict"] == "PROVEN"
+        assert target_thm in sub_ok_json["receipt"]["discharged_lemmas"]
+
+        # Upstream STALE_DEPENDENCY preserves verdict, sets failed_lemma, drops theorem
+        from kanban.security.lemmas import drt as drt_mod  # noqa: PLC0415
+        from kanban.security.lemmas.dag import CatalogProofReport, LemmaDAG  # noqa: PLC0415
+
+        orig_prove_all = LemmaDAG.prove_all
+
+        def _fake_stale_prove_all(
+            self_dag: LemmaDAG,
+            *,
+            prover: FiniteDomainProver | None = None,
+            verify_canaries: bool = True,
+        ) -> CatalogProofReport:
+            real_rep = orig_prove_all(self_dag, prover=prover, verify_canaries=verify_canaries)
+            stale_results = tuple(
+                type(r)(
+                    lemma_id=r.lemma_id,
+                    tier=r.tier,
+                    domain=r.domain,
+                    spec_sha256=r.spec_sha256,
+                    merkle_sha256=r.merkle_sha256,
+                    verdict=ProofVerdict.STALE_DEPENDENCY
+                    if r.lemma_id == upstream_id
+                    else r.verdict,
+                    non_vacuous_witness=r.non_vacuous_witness,
+                    counterexample=r.counterexample,
+                    complexity=r.complexity,
+                    canaries_killed=r.canaries_killed,
+                    canaries_total=r.canaries_total,
+                    stale_reasons=("upstream_changed",) if r.lemma_id == upstream_id else (),
+                )
+                for r in real_rep.results
+            )
+            return CatalogProofReport(
+                schema_version=real_rep.schema_version,
+                catalog_merkle_root=real_rep.catalog_merkle_root,
+                reflected_constants_sha256=real_rep.reflected_constants_sha256,
+                all_proven=False,
+                total_duration_ms=real_rep.total_duration_ms,
+                results=stale_results,
+                summary_counts=real_rep.summary_counts,
+            )
+
+        monkeypatch.setattr(LemmaDAG, "prove_all", _fake_stale_prove_all)
+        res_stale = await client.post(
+            "/api/v1/admin/security/lemmas/verify",
+            json={
+                "lemma_ids": [target_thm],
+                "drt_samples_per_lemma": 16,
+                "complexity_permutations": 1,
+                "include_rls": False,
+            },
+        )
+        assert res_stale.status_code == 200
+        stale_rec = res_stale.json()["receipt"]
+        assert stale_rec["verdict"] == "STALE_DEPENDENCY"
+        assert stale_rec["failed_lemma"] == upstream_id
+        assert target_thm not in stale_rec["discharged_lemmas"]
+        monkeypatch.setattr(LemmaDAG, "prove_all", orig_prove_all)
+
+        # Upstream DRT failure sets failed_lemma to DRT oracle and excludes downstream theorem
+        orig_run_drt = drt_mod.run_drt_suite
+
+        def _fake_bad_drt_suite(
+            eval_dag_arg: LemmaDAG,
+            *,
+            seed: int = 0,
+            samples_per_lemma: int = 16,
+        ) -> DrtSuiteReport:
+            real_drt = orig_run_drt(eval_dag_arg, seed=seed, samples_per_lemma=samples_per_lemma)
+            drt_target = real_drt.results[0]
+            drt_bad_item = DrtLemmaResult(
+                lemma_id=drt_target.lemma_id,
+                oracle_id=drt_target.oracle_id,
+                seed_hex=drt_target.seed_hex,
+                samples_checked=drt_target.samples_checked,
+                sample_trace_sha256=drt_target.sample_trace_sha256,
+                passed=False,
+                mismatch=None,
+            )
+            return DrtSuiteReport(
+                seed_hex=real_drt.seed_hex,
+                samples_per_lemma=real_drt.samples_per_lemma,
+                all_passed=False,
+                total_samples_checked=real_drt.total_samples_checked,
+                duration_ms=real_drt.duration_ms,
+                results=(drt_bad_item, *real_drt.results[1:]),
+            )
+
+        monkeypatch.setattr(admin_lemmas_mod, "run_drt_suite", _fake_bad_drt_suite)
+        res_drt_sub = await client.post(
+            "/api/v1/admin/security/lemmas/verify",
+            json={
+                "lemma_ids": [target_thm],
+                "drt_samples_per_lemma": 16,
+                "complexity_permutations": 1,
+                "include_rls": False,
+            },
+        )
+        assert res_drt_sub.status_code == 200
+        drt_rec = res_drt_sub.json()["receipt"]
+        assert drt_rec["verdict"] == "COUNTEREXAMPLE"
+        assert drt_rec["failed_lemma"] is not None
+        assert drt_rec["failed_lemma"] != target_thm
+        monkeypatch.setattr(admin_lemmas_mod, "run_drt_suite", orig_run_drt)
+
+        # RLS catalog failure sets failed_lemma="RLS_CATALOG_EQUIVALENCE" & taints RLS domain
+        monkeypatch.setattr(admin_lemmas_mod, "verify_rls_catalog_equivalence", _fake_rls)
+        res_rls_sub = await client.post(
+            "/api/v1/admin/security/lemmas/verify",
+            json={
+                "lemma_ids": [rls_dep_id, target_thm],
+                "drt_samples_per_lemma": 16,
+                "complexity_permutations": 1,
+                "include_rls": True,
+            },
+        )
+        assert res_rls_sub.status_code == 200
+        rls_rec = res_rls_sub.json()["receipt"]
+        assert rls_rec["verdict"] == "COUNTEREXAMPLE"
+        assert rls_rec["failed_lemma"] == "RLS_CATALOG_EQUIVALENCE"
+        assert rls_dep_id not in rls_rec["discharged_lemmas"]
+        assert target_thm not in rls_rec["discharged_lemmas"]
+        monkeypatch.setattr(admin_lemmas_mod, "verify_rls_catalog_equivalence", orig_rls_admin)
+
+        # Empty lemma_ids=[] with include_smt2=True exercises full catalog SMT2 export branch
+        res_empty_smt2 = await client.post(
+            "/api/v1/admin/security/lemmas/verify",
+            json={
+                "lemma_ids": [],
+                "drt_samples_per_lemma": 16,
+                "complexity_permutations": 1,
+                "include_rls": False,
+                "include_smt2": True,
+            },
+        )
+        assert res_empty_smt2.status_code == 200
+        assert res_empty_smt2.json()["smt2_bundle"] is not None
+        assert len(res_empty_smt2.json()["smt2_bundle"]) == 32
 
         # 10. Test direct record_lemma_receipt validations and object_id filtering
         async with factory.session(
@@ -944,6 +1266,58 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
             assert man_a.proof_receipt.request_id is None
             assert man_a.proof_receipt.duration_us == 0
             assert man_a.proof_receipt.model_dump() == man_b.proof_receipt.model_dump()
+
+            # HMAC-stripping downgrade check: when master_kek is configured, stripping
+            # receipt_hmac_sha256/receipt_key_id and recomputing unkeyed receipt_sha256
+            # must report integrity_verified=False.
+            from kanban.security.lemmas.receipts import _compute_receipt_sha256  # noqa: PLC0415
+
+            kek_check = b"\x55" * 32
+            signed_rec = build_lemma_proof_receipt(
+                theorem_id="THM_HMAC_REQUIRED",
+                discharged_lemmas=("LEM_A",),
+                spec_tree_sha256=root_sha,
+                verdict="PROVEN",
+                workspace_id=ws_id,
+                principal_id=ids["sa"],
+                master_kek=kek_check,
+                master_kek_kid="kid-test-1",
+            )
+            signed_act_id = await svc_record_receipt(
+                sess,
+                receipt=signed_rec,
+                event_type=ActivityEventType.LEMMA_VERIFICATION_EXECUTED,
+                workspace_id=ws_id,
+                actor_principal_id=ids["sa"],
+            )
+            stripped_payload = signed_rec.to_dict()
+            stripped_payload["receipt_hmac_sha256"] = None
+            stripped_payload["receipt_key_id"] = None
+            stripped_payload["receipt_sha256"] = _compute_receipt_sha256(stripped_payload)
+            stripped_id = uuid.uuid4()
+            await sess.execute(
+                text(
+                    "SELECT append_activity("
+                    "  :ws, NULL, NULL, :actor, 'LEMMA_VERIFICATION_EXECUTED',"
+                    "  CAST(:payload AS jsonb), CAST(0 AS smallint),"
+                    "  NULL, NULL, NULL, :act_id"
+                    ")"
+                ),
+                {
+                    "ws": ws_id,
+                    "actor": ids["sa"],
+                    "payload": json.dumps(stripped_payload),
+                    "act_id": stripped_id,
+                },
+            )
+            hmac_rows = await list_workspace_lemma_receipts(
+                sess, workspace_id=ws_id, limit=50, master_kek=kek_check
+            )
+            signed_match = next(r for r in hmac_rows if r.activity_id == signed_act_id)
+            stripped_match = next(r for r in hmac_rows if r.activity_id == stripped_id)
+            assert signed_match.integrity_verified is True
+            assert stripped_match.integrity_verified is False
+
             enc_id = uuid.uuid4()
             await sess.execute(
                 text(

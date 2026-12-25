@@ -96,6 +96,8 @@ def test_ctl_lemmas_verify_subset_smt2_stdout_and_json_file(tmp_path: Path) -> N
     saved = json.loads(json_file.read_text(encoding="utf-8"))
     assert len(saved["lemmas"]) == 1
     assert saved["summary"]["total_lemmas"] == 1
+    assert saved["summary"]["drt_executed"] is False
+    assert saved["summary"]["drt_oracles_checked"] == 0
     assert saved["lemmas"][0]["lemma_id"] == "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
 
 
