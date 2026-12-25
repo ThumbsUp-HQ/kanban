@@ -219,6 +219,20 @@ index 943f8964..908a524a 100644
  - Timing floor on object retrieval endpoints = 25.0ms (statistical jitter delta <= 5.0ms).
  - Realtime WebSocket and SSE broadcast latency < 25ms from trigger event.
  
+diff --git a/kanban/api/deps.py b/kanban/api/deps.py
+index a53e2e80..d0fc1ca0 100644
+--- a/kanban/api/deps.py
++++ b/kanban/api/deps.py
+@@ -12,6 +12,9 @@ from sqlalchemy import text
+ from starlette.requests import Request  # noqa: TC002  # Required at runtime for FastAPI dependency analysis
+ 
+ from database.session import RLSContext
++from database.session import (
++    UnboundRLSSessionError as UnboundRLSSessionError,  # noqa: PLC0414  # Explicit re-export
++)
+ from kanban.api.problems import ProblemException
+ from kanban.api.request_id import bind_request_log_user, format_log_actor
+ from kanban.settings import Settings
 diff --git a/kanban/api/problems.py b/kanban/api/problems.py
 index b580db7b..d30a6445 100644
 --- a/kanban/api/problems.py
@@ -1028,17 +1042,18 @@ index 00000000..6929abc1
 +    )
 diff --git a/kanban/security/lemmas/guards.py b/kanban/security/lemmas/guards.py
 new file mode 100644
-index 00000000..725d6e7f
+index 00000000..ffa09ea4
 --- /dev/null
 +++ b/kanban/security/lemmas/guards.py
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,324 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""FastAPI Depends() witness guards preserving S3.4 25.0ms anti-enumeration (KB-LEMMA-SEC-03).
 +
-+NOTE: This module transitively imports database via kanban.api.deps and MUST NOT
-+be imported or re-exported from kanban.security.lemmas.__init__ (preserving
-+import-linter contract: mcp -/-> database).
++NOTE: This module has zero direct `database` imports (it transitively reaches
++`database` via `kanban.api.deps`) and MUST NOT be imported or re-exported from
++`kanban.security.lemmas.__init__` (preserving import-linter contract:
++`mcp -/-> database`).
 +"""
 +
 +from __future__ import annotations
@@ -1050,9 +1065,9 @@ index 00000000..725d6e7f
 +from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002  # Required at runtime for FastAPI
 +from starlette.requests import Request  # noqa: TC002  # Required at runtime for FastAPI
 +
-+from database.rls.context import UnboundRLSSessionError
 +from kanban.api.deps import (
 +    PrincipalContext,
++    UnboundRLSSessionError,
 +    get_principal,
 +    get_rls_session,
 +    resolve_active_workspace_id,

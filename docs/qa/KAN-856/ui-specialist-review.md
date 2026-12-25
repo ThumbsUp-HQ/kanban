@@ -50,3 +50,39 @@
 ## VERDICT: APPROVED
 
 `KAN-856` Round 2 passes the UI & UX Specialist Gate. All Round 2 backend witness/guard/attenuation fixes strengthen multi-workspace operator ergonomics and error-contract accuracy while maintaining strict S3.4 anti-enumeration, AAL2 WebSudo step-up compatibility, zero docs-taxonomy or dash violations, and `N/A - Non-UI Security Runtime Ticket` frontend visual scope.
+
+
+---
+
+# UI & UX Specialist Gate Audit (Round 3 Delta Sign-Off) - KAN-856
+
+- **Ticket:** `KAN-856` (`[KB-LEMMA-SEC-03] Implement GDP LemmaWitness[L] Capabilities, rls_tx_epoch TOCTOU Binding, FastAPI Guards & AMEP I1..I6 Attenuation`)
+- **Specialist Reviewer:** `ux-architect` (ArchitectUX)
+- **Audit Round:** Round 3 Post-CI Import-Boundary Delta Confirmation (`15` files, `3,660` patch lines vs base `a0d08ca869b1492552c0f8e4f0d136aae1d61fd3`)
+- **Browser Screenshots & Layout Scope:** `N/A - Non-UI Security Runtime Ticket` (zero `.tsx`, `.css`, or frontend bundle modifications; Admin Studio proof explorer and receipt chips remain scoped to `KAN-859`)
+
+---
+
+## 1. Round 3 Delta Verification (`kanban.security.lemmas` Zero-`database` AST Boundary)
+
+1. **Module Boundary Re-Export & Guard Import Cleanup:**
+   - [deps.py](file:///home/adamoutler/kanban/kanban/api/deps.py#L15-L17) explicitly re-exports `UnboundRLSSessionError` from `database.session`.
+   - [guards.py](file:///home/adamoutler/kanban/kanban/security/lemmas/guards.py#L5-L9) and [guards.py](file:///home/adamoutler/kanban/kanban/security/lemmas/guards.py#L20-L27) import `UnboundRLSSessionError` via `kanban.api.deps` rather than `database.rls.context`, keeping every module under `kanban/security/lemmas/` free of direct `database` or `mcp` AST imports while raising the identical `UnboundRLSSessionError` class at runtime when `rls_tx_epoch` is absent.
+   - `test_zero_database_and_zero_mcp_imports_in_lemmas_package` passes in [unit-test-results.txt](file:///home/adamoutler/kanban/docs/qa/KAN-856/unit-test-results.txt#L20), and `lint-imports` preserves both layer contracts (`2 kept, 0 broken` across `1,639` files / `7,302` dependencies in [build-check.txt](file:///home/adamoutler/kanban/docs/qa/KAN-856/build-check.txt#L23-L29)).
+
+2. **Preserved UX, RFC 9457, S3.4 Anti-Enumeration & Docs-Taxonomy Contracts:**
+   - Zero changes to [problems.py](file:///home/adamoutler/kanban/kanban/api/problems.py#L148-L162) (`DELEGATION_ATTENUATION_VIOLATION` 403 and `DELEGATION_CHAIN_REVOKED` 401 wiki `#header-anchor` links and remediation copy), [errorHelpCatalog.ts](file:///home/adamoutler/kanban/kanban/web/src/components/help/errorHelpCatalog.ts#L252-L344) compatibility, `25.0ms` S3.4 `404`-before-`403` guard timing, `X-KB-Scope-Workspace` ambient admin witness scoping, coherent `request.state.witness_request_id`, or `Depends(require_admin_aal2)` WebSudo step-up semantics.
+   - Static checks and full test suites pass in [build-check.txt](file:///home/adamoutler/kanban/docs/qa/KAN-856/build-check.txt#L1-L35) (`check_no_dashes --all` and `check_docs_taxonomy` 0 violations) and [unit-test-results.txt](file:///home/adamoutler/kanban/docs/qa/KAN-856/unit-test-results.txt#L51-L58) (`36 passed in 6.69s` across all `kanban/tests/security/lemmas/` with `99%` combined branch coverage over `505` statements / `174` branches; Part 1B `654 passed`; Part 2 `603 passed`).
+
+---
+
+## 2. Non-Blocking Residual Observations (Unchanged from Round 2)
+
+1. **Static Client Error Catalog Entries (`KAN-859`):** Adding explicit `ERROR_HELP_CATALOG` entries for `DELEGATION_ATTENUATION_VIOLATION` and `DELEGATION_CHAIN_REVOKED` in [errorHelpCatalog.ts](file:///home/adamoutler/kanban/kanban/web/src/components/help/errorHelpCatalog.ts#L238-L261) remains deferred to `KAN-859` when `kanban/web/` is modified (server-supplied RFC 9457 `help_url` and `help_summary` render cleanly today).
+2. **UUID-Only Parameter Parsing in `_extract_target_object_id` (`KAN-857`):** Routes accepting human-readable canonical keys (such as `KAN-142`) that adopt `LemmaWitness` in `KAN-857` should resolve `EntityResolver` keys to UUIDs inside `timing_floor(floor_ms=25.0)` rather than binding `_extract_target_object_id` ([guards.py](file:///home/adamoutler/kanban/kanban/security/lemmas/guards.py#L120-L144)) directly to a human-key parameter.
+
+---
+
+## VERDICT: APPROVED
+
+`KAN-856` Round 3 passes the UI & UX Specialist Gate. The 1-import boundary remediation resolves the AST layering check cleanly with zero regression to RFC 9457 problem contracts, S3.4 anti-enumeration, AAL2 WebSudo step-up parity, or `N/A - Non-UI Security Runtime Ticket` visual scope.

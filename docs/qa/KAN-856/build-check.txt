@@ -1,7 +1,7 @@
 === ruff check . ===
 All checks passed!
 === ruff format --check . ===
-4587 files already formatted
+4589 files already formatted
 === mypy ===
 Success: no issues found in 1875 source files
 === lint-imports ===
@@ -20,7 +20,7 @@ Success: no issues found in 1875 source files
 Contracts
 ---------
 
-Analyzed 1639 files, 7303 dependencies.
+Analyzed 1639 files, 7302 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)

@@ -12,6 +12,9 @@ from sqlalchemy import text
 from starlette.requests import Request  # noqa: TC002  # Required at runtime for FastAPI dependency analysis
 
 from database.session import RLSContext
+from database.session import (
+    UnboundRLSSessionError as UnboundRLSSessionError,  # noqa: PLC0414  # Explicit re-export
+)
 from kanban.api.problems import ProblemException
 from kanban.api.request_id import bind_request_log_user, format_log_actor
 from kanban.settings import Settings

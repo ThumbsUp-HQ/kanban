@@ -1,4 +1,4 @@
-=== PART 1A: KAN-856 lemma tests (strict -W error, zero ignores) ===
+=== PART 1A: ALL kanban/tests/security/lemmas/ (strict -W error, zero ignores) ===
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
 hypothesis profile 'default'
@@ -6,18 +6,44 @@ rootdir: /home/adamoutler/kanban
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 10 items
+collecting ... collected 36 items
 
-kanban/tests/security/lemmas/test_witness_and_guards.py::test_mint_assert_bound_and_all_fields PASSED [ 10%]
-kanban/tests/security/lemmas/test_witness_and_guards.py::test_witness_forgery_vectors_and_no_sentinel_leak PASSED [ 20%]
-kanban/tests/security/lemmas/test_witness_and_guards.py::test_witness_binding_mismatches_and_combine PASSED [ 30%]
-kanban/tests/security/lemmas/test_witness_and_guards.py::test_assert_bound_latency_budget_flake_free PASSED [ 40%]
-kanban/tests/security/lemmas/test_witness_and_guards.py::test_problem_help_catalog_new_codes_and_guard_helpers PASSED [ 50%]
-kanban/tests/security/lemmas/test_witness_and_guards.py::test_rls_tx_epoch_lifecycle_savepoint_rebind_and_end PASSED [ 60%]
-kanban/tests/security/lemmas/test_witness_and_guards.py::test_fastapi_guards_s34_anti_enum_and_admin_audit PASSED [ 70%]
-kanban/tests/security/lemmas/test_amep_attenuation.py::test_4_hop_single_step_and_fingerprint_hygiene PASSED [ 80%]
-kanban/tests/security/lemmas/test_amep_attenuation.py::test_amep_i1_to_i6_negative_invariants PASSED [ 90%]
-kanban/tests/security/lemmas/test_amep_attenuation.py::test_live_ephemeral_and_mcp_key_attenuation_wiring PASSED [100%]
+kanban/tests/security/lemmas/test_amep_attenuation.py::test_4_hop_single_step_and_fingerprint_hygiene PASSED [  2%]
+kanban/tests/security/lemmas/test_amep_attenuation.py::test_amep_i1_to_i6_negative_invariants PASSED [  5%]
+kanban/tests/security/lemmas/test_amep_attenuation.py::test_live_ephemeral_and_mcp_key_attenuation_wiring PASSED [  8%]
+kanban/tests/security/lemmas/test_dag_catalog_and_drt.py::test_canonical_32_lemma_catalog_proves_under_250ms_with_witnesses_and_canaries PASSED [ 11%]
+kanban/tests/security/lemmas/test_dag_catalog_and_drt.py::test_untraced_full_catalog_proof_and_256_sample_drt_under_250ms PASSED [ 13%]
+kanban/tests/security/lemmas/test_dag_catalog_and_drt.py::test_every_registered_mutation_canary_yields_explicit_counterexample PASSED [ 16%]
+kanban/tests/security/lemmas/test_dag_catalog_and_drt.py::test_lemma_dag_tier_inversion_cycle_detection_and_staleness_invalidation PASSED [ 19%]
+kanban/tests/security/lemmas/test_dag_catalog_and_drt.py::test_seeded_drt_suite_determinism_mcp_scoping_parity_and_delta_shrinking PASSED [ 22%]
+kanban/tests/security/lemmas/test_dag_catalog_and_drt.py::test_live_s132_approvals_escalation_tuple_and_cache_partition_drt PASSED [ 25%]
+kanban/tests/security/lemmas/test_prover_and_smt2.py::test_zero_database_and_zero_mcp_imports_in_lemmas_package PASSED [ 27%]
+kanban/tests/security/lemmas/test_prover_and_smt2.py::test_unified_credential_boundary_identity_and_cidr_fail_closed PASSED [ 30%]
+kanban/tests/security/lemmas/test_prover_and_smt2.py::test_credential_boundary_normalization_and_allowlists PASSED [ 33%]
+kanban/tests/security/lemmas/test_prover_and_smt2.py::test_credential_boundary_request_validation_and_introspection PASSED [ 36%]
+kanban/tests/security/lemmas/test_prover_and_smt2.py::test_primitives_helpers_and_empty_capability_set PASSED [ 38%]
+kanban/tests/security/lemmas/test_prover_and_smt2.py::test_ast_variable_type_validation PASSED [ 41%]
+kanban/tests/security/lemmas/test_prover_and_smt2.py::test_ast_operator_type_validation PASSED [ 44%]
+kanban/tests/security/lemmas/test_prover_and_smt2.py::test_ast_flattening_concrete_evaluation_and_spec_guards PASSED [ 47%]
+kanban/tests/security/lemmas/test_prover_and_smt2.py::test_prover_counterexample_vacuity_canary_survival_and_complexity_caps PASSED [ 50%]
+kanban/tests/security/lemmas/test_prover_and_smt2.py::test_smt2_exporter_well_formed_qf_bv_scripts_across_full_catalog PASSED [ 52%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_is_pinned_safe_search_path_variants PASSED [ 55%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_positive_clean_catalog_100_percent_proven_and_kb_harness_excluded PASSED [ 58%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_negative_savepoint_mutation_traps_a_b_c_d PASSED [ 61%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_negative_savepoint_partition_and_capability_select_traps_e_f PASSED [ 63%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_evaluate_catalog_snapshot_edge_branches PASSED [ 66%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_verify_rls_catalog_equivalence_flags_unbound_leak_when_probe_detects_it PASSED [ 69%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_hypothesis_savepoint_python_vs_sql_force_rls_8bit_equivalence PASSED [ 72%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_secdef_helpers_fail_closed_against_cross_tenant_oracles_under_kanban_app PASSED [ 75%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_mint_assert_bound_and_all_fields PASSED [ 77%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_witness_forgery_vectors_and_no_sentinel_leak PASSED [ 80%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_witness_binding_mismatches_and_combine PASSED [ 83%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_assert_bound_latency_budget_flake_free PASSED [ 86%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_problem_help_catalog_new_codes_and_guard_helpers PASSED [ 88%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_rls_tx_epoch_lifecycle_savepoint_rebind_and_end PASSED [ 91%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_fastapi_guards_s34_anti_enum_and_admin_audit PASSED [ 94%]
+kanban/tests/security/lemmas/test_z3_smt2_parity.py::test_z3_proves_all_32_canonical_lemmas_and_non_vacuity PASSED [ 97%]
+kanban/tests/security/lemmas/test_z3_smt2_parity.py::test_z3_kills_all_23_mutation_canaries PASSED [100%]
 
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
@@ -25,11 +51,11 @@ _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 Name                                    Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------------------
 kanban/security/lemmas/attenuation.py     148      0     70      0   100%
-kanban/security/lemmas/guards.py          101      0     38      1    99%   135->137
+kanban/security/lemmas/guards.py          100      0     38      1    99%   136->138
 kanban/security/lemmas/witness.py         257      0     66      0   100%
 -----------------------------------------------------------------------------------
-TOTAL                                     506      0    174      1    99%
-============================== 10 passed in 1.90s ==============================
+TOTAL                                     505      0    174      1    99%
+============================== 36 passed in 6.69s ==============================
 
 === PART 1B: KAN-856 lemma tests + database/tests/ (strict -W error, targeted pytest_socket ignore) ===
 ============================= test session starts ==============================
@@ -702,11 +728,11 @@ _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 Name                                    Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------------------
 kanban/security/lemmas/attenuation.py     148      0     70      0   100%
-kanban/security/lemmas/guards.py          101      0     38      1    99%   135->137
+kanban/security/lemmas/guards.py          100      0     38      1    99%   136->138
 kanban/security/lemmas/witness.py         257      0     66      0   100%
 -----------------------------------------------------------------------------------
-TOTAL                                     506      0    174      1    99%
-======================= 654 passed in 151.97s (0:02:31) ========================
+TOTAL                                     505      0    174      1    99%
+======================= 654 passed in 151.70s (0:02:31) ========================
 
 === PART 2: MCP and ephemeral key regressions (strict -W error, zero ignores) ===
 ============================= test session starts ==============================
@@ -1322,6 +1348,6 @@ mcp/tests/test_yaml_out.py::test_dump_custom_class_raises_type_error PASSED [ 99
 mcp/tests/test_yaml_out.py::test_dump_empty_cases PASSED                 [ 99%]
 mcp/tests/test_yaml_out.py::test_free_text_secret_scrubbing_in_yaml_and_dict PASSED [100%]
 
-======================== 603 passed in 90.71s (0:01:30) ========================
+======================== 603 passed in 91.01s (0:01:31) ========================
 
 === ALL 3 TEST PARTS PASSED ===

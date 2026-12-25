@@ -2,9 +2,10 @@
 # Apache-2.0 License. See LICENSE for details.
 """FastAPI Depends() witness guards preserving S3.4 25.0ms anti-enumeration (KB-LEMMA-SEC-03).
 
-NOTE: This module transitively imports database via kanban.api.deps and MUST NOT
-be imported or re-exported from kanban.security.lemmas.__init__ (preserving
-import-linter contract: mcp -/-> database).
+NOTE: This module has zero direct `database` imports (it transitively reaches
+`database` via `kanban.api.deps`) and MUST NOT be imported or re-exported from
+`kanban.security.lemmas.__init__` (preserving import-linter contract:
+`mcp -/-> database`).
 """
 
 from __future__ import annotations
@@ -16,9 +17,9 @@ from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002  # Required at runtime for FastAPI
 from starlette.requests import Request  # noqa: TC002  # Required at runtime for FastAPI
 
-from database.rls.context import UnboundRLSSessionError
 from kanban.api.deps import (
     PrincipalContext,
+    UnboundRLSSessionError,
     get_principal,
     get_rls_session,
     resolve_active_workspace_id,
