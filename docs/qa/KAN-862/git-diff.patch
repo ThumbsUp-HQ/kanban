@@ -1,5 +1,5 @@
 diff --git a/README.md b/README.md
-index 86adfc30..25d50c81 100644
+index 86adfc30..d4518f71 100644
 --- a/README.md
 +++ b/README.md
 @@ -347,8 +347,8 @@ flowchart LR
@@ -8,13 +8,13 @@ index 86adfc30..25d50c81 100644
  | :--- | :--- | :--- |
 -| **`database/`** | 101 SQLAlchemy 2.0 models, 126 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
 -| **`kanban/`** | FastAPI app (`328` paths, `435` operations, `461` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
-+| **`database/`** | 101 SQLAlchemy 2.0 models, 129 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
++| **`database/`** | 101 SQLAlchemy 2.0 models, 130 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
 +| **`kanban/`** | FastAPI app (`329` paths, `436` operations, `461` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
  | **`mcp/`** | 3 isolated Streamable HTTP surfaces (`10` agent + `3` docs + `12` admin = `25` tools), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` detail-tier (LOD) YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
  | **`agent/`** | LLM `ProviderRouter` (`openai`, `gemini`, `ollama`, `fixture`), Inline Editor AI Autocomplete (Sparkle `1.5s` cloud / `3s` Ollama), stdin-pipe CLI & mTLS `remote_runner` | `AirGapGuard` fail-closed egress, direct stdin-pipe `execve`, `kanban-agent validate-*` offline test workbench |
  
 diff --git a/database/AGENTS.md b/database/AGENTS.md
-index bd4585a5..a315ceb9 100644
+index bd4585a5..98108548 100644
 --- a/database/AGENTS.md
 +++ b/database/AGENTS.md
 @@ -18,15 +18,16 @@ None. This is the foundational leaf module in the workspace dependency hierarchy
@@ -26,7 +26,7 @@ index bd4585a5..a315ceb9 100644
  - database.migrations: Alembic migrations including p6_31_oauth_grant_resource_and_pkce_enforce adding scope_tier/resource to oauth_grants and pkce_enforce to oauth_clients, p6_30_workflow_state_emoji adding custom emoji override column and check constraint to workflow_states, p6_29_editable_custom_fields adding field_kind and issue_custom_field_values with FORCE ROW LEVEL SECURITY, p6_16_oauth_confidential_clients updating oauth_clients with confidential client secret hash/prefix and check constraints, p5_12_custom_field_approvals with FORCE ROW LEVEL SECURITY and custom_field_manifest_tamper_revoke trigger on custom_field_definitions, p5_05a_ai_providers_and_ledgers with envelope-encrypted ai_provider_configs and atomic ai_token_ledgers, and p4_16_oauth_device_codes.
  - database.session: RLSContext, bind_rls_context, RLSSessionFactory, create_rls_engine, and fail-closed security exceptions (RLSContextError, UnboundRLSSessionError, RLSRoleViolationError).
  - database.rls.catalog_inspector: Read-only PostgreSQL RLS governance inspector (`inspect_rls_catalog`, `RlsCatalogSnapshot`, `RlsTableSnapshot`, `RlsPolicyEntry`, `RlsRoleSnapshot`, `SecurityDefinerFuncSnapshot`, `RlsExposedViewSnapshot`, `is_pinned_safe_search_path`, `EXPECTED_RLS_GUCS`, `EXEMPT_RLS_TABLES`) excluding `kb_harness` and maintaining zero `kanban`/`mcp`/`agent` imports, paired with migration `p6_57_restrictive_rls_and_secdef_hardening` enforcing `AS RESTRICTIVE` workspace guards and `SECURITY DEFINER` `PUBLIC` revocation.
-+- Attachment ownership & manifest conservation (`p6_60_attachment_owner_and_manifest_conservation`, `p6_61_cas_refcount_include_user_avatars`, `p6_62_attachments_rls_view_bit_symmetry`, `database/models/attachments.py`): composite FK `(owner_object_id, owner_object_type) REFERENCES objects(id, object_type) ON DELETE RESTRICT`, `attachments.issue_id ON DELETE RESTRICT`, 3-tier historical backfill (`issue_id`, `attachment_references` including soft-deleted objects, and legacy `(project_id, 'project')`), non-recursive `app_attachment_owner_has_capability`, `VIEW`-bit symmetry (`5`/`3`) across `attachments_insert_rls` and uploader `attachments_delete_rls` (`p6_62`), `app_filter_unreferenced_storage_keys` cross-tenant CAS ref-count filter (extended in `p6_61` to also preserve `user_preferences.avatar_storage_key`), `public-share:%` `VIEW`-only clamping in `rebuild_effective_access_for_workspace`, and `ACTIVE`-only filtering in `list_objects_effective_access`.
++- Attachment ownership & manifest conservation (`p6_60_attachment_owner_and_manifest_conservation`, `p6_61_cas_refcount_include_user_avatars`, `p6_62_attachments_rls_view_bit_symmetry`, `p6_63_access_manifest_role_bindings_rpc`, `database/models/attachments.py`): composite FK `(owner_object_id, owner_object_type) REFERENCES objects(id, object_type) ON DELETE RESTRICT`, `attachments.issue_id ON DELETE RESTRICT`, 3-tier historical backfill (`issue_id`, `attachment_references` including soft-deleted objects, and legacy `(project_id, 'project')`), non-recursive `app_attachment_owner_has_capability`, `VIEW`-bit symmetry (`5`/`3`) across `attachments_insert_rls` and uploader `attachments_delete_rls` (`p6_62`), capability-gated guest-safe `list_objects_manifest_role_bindings` RPC (`p6_63`), `app_filter_unreferenced_storage_keys` cross-tenant CAS ref-count filter (extended in `p6_61` to also preserve `user_preferences.avatar_storage_key`), `public-share:%` `VIEW`-only clamping in `rebuild_effective_access_for_workspace`, and `ACTIVE`-only filtering in `list_objects_effective_access`.
  - database.repositories: BaseRepository generic base providing type-safe CRUD operations, bounded pagination (1..500), and mandatory RLS session verification.
  - database.outbox: OutboxEnvelope, enqueue_outbox_event, topic_matches, RealtimeBroker, PgNotifyBroker, ValkeyBroker, and OutboxRelay (run via `python -m database.outbox.relay`).
  - PL/pgSQL audit triggers detecting and recording broken object links.
@@ -1749,6 +1749,161 @@ index 00000000..2cdc2082
 +            )
 +        )
 +    );
+diff --git a/database/migrations/sql/p6_63_access_manifest_role_bindings_rpc.down.sql b/database/migrations/sql/p6_63_access_manifest_role_bindings_rpc.down.sql
+new file mode 100644
+index 00000000..87f7e96d
+--- /dev/null
++++ b/database/migrations/sql/p6_63_access_manifest_role_bindings_rpc.down.sql
+@@ -0,0 +1,4 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++DROP FUNCTION IF EXISTS public.list_objects_manifest_role_bindings(UUID[]);
+diff --git a/database/migrations/sql/p6_63_access_manifest_role_bindings_rpc.up.sql b/database/migrations/sql/p6_63_access_manifest_role_bindings_rpc.up.sql
+new file mode 100644
+index 00000000..858bcf74
+--- /dev/null
++++ b/database/migrations/sql/p6_63_access_manifest_role_bindings_rpc.up.sql
+@@ -0,0 +1,139 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++-- Add capability-gated, guest-safe SECURITY DEFINER RPC for AccessManifest role_bindings
++-- hydration so non-admin project members can resolve active group/user role grants on objects
++-- they can VIEW, while WORKSPACE_GUEST callers see only their own effective principal bindings.
++
++CREATE OR REPLACE FUNCTION public.list_objects_manifest_role_bindings(
++    p_object_ids UUID[]
++)
++RETURNS TABLE (
++    workspace_id UUID,
++    project_id UUID,
++    principal_id UUID,
++    scope_type TEXT,
++    role TEXT
++)
++LANGUAGE plpgsql
++STABLE
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_ws UUID := public.app_current_workspace_id();
++    v_caller_role TEXT := COALESCE(
++        NULLIF(NULLIF(current_setting('role', true), ''), 'none'),
++        SESSION_USER
++    );
++    v_is_privileged BOOLEAN := (
++        v_caller_role IN ('postgres', 'kanban_migrator')
++        OR EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname = v_caller_role AND r.rolsuper)
++    );
++    v_is_ws_admin BOOLEAN := FALSE;
++    v_pset UUID[] := ARRAY[]::UUID[];
++    v_auth_ws UUID[] := ARRAY[]::UUID[];
++    v_auth_projects UUID[] := ARRAY[]::UUID[];
++    v_is_non_guest BOOLEAN := FALSE;
++BEGIN
++    IF p_object_ids IS NULL OR cardinality(p_object_ids) = 0 THEN
++        RETURN;
++    END IF;
++
++    IF NOT v_is_privileged THEN
++        IF v_ws IS NULL THEN
++            RETURN;
++        END IF;
++        v_is_ws_admin := public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN']);
++        v_pset := public.app_effective_principal_set();
++    END IF;
++
++    SELECT
++        COALESCE(array_agg(DISTINCT o.workspace_id), ARRAY[]::UUID[]),
++        COALESCE(
++            array_agg(
++                DISTINCT CASE
++                    WHEN o.object_type = 'project' THEN o.id
++                    ELSE COALESCE(o.project_id, d.project_id)
++                END
++            ) FILTER (
++                WHERE CASE
++                    WHEN o.object_type = 'project' THEN o.id
++                    ELSE COALESCE(o.project_id, d.project_id)
++                END IS NOT NULL
++            ),
++            ARRAY[]::UUID[]
++        )
++    INTO v_auth_ws, v_auth_projects
++    FROM public.objects o
++    LEFT JOIN public.pages pg ON pg.id = o.id
++    LEFT JOIN public.docs d ON d.id = pg.doc_id
++    WHERE o.id = ANY (p_object_ids)
++      AND (
++          (v_ws IS NOT NULL AND o.workspace_id = v_ws)
++          OR (v_ws IS NULL AND v_is_privileged)
++      )
++      AND (
++          v_is_privileged
++          OR v_is_ws_admin
++          OR public.app_has_object_capability(o.id, 1)
++      );
++
++    IF cardinality(v_auth_ws) = 0 THEN
++        RETURN;
++    END IF;
++
++    v_is_non_guest := (
++        v_is_privileged
++        OR v_is_ws_admin
++        OR EXISTS (
++            SELECT 1
++            FROM public.role_bindings rb
++            WHERE rb.principal_id = ANY (v_pset)
++              AND rb.workspace_id = ANY (v_auth_ws)
++              AND (
++                  rb.scope_type IN ('workspace', 'server')
++                  OR (rb.scope_type = 'project' AND rb.project_id = ANY (v_auth_projects))
++              )
++              AND rb.role::text <> 'WORKSPACE_GUEST'
++        )
++        OR EXISTS (
++            SELECT 1
++            FROM public.principal_role_labels prl
++            JOIN public.rbac_roles rr ON rr.id = prl.role_id
++            WHERE prl.principal_id = ANY (v_pset)
++              AND prl.workspace_id = ANY (v_auth_ws)
++              AND (
++                  prl.project_id IS NULL
++                  OR prl.project_id = ANY (v_auth_projects)
++              )
++              AND COALESCE(rr.system_role, '') <> 'WORKSPACE_GUEST'
++        )
++    );
++
++    RETURN QUERY
++    SELECT
++        rb.workspace_id,
++        rb.project_id,
++        rb.principal_id,
++        rb.scope_type::text,
++        rb.role::text
++    FROM public.role_bindings rb
++    JOIN public.principals p ON p.id = rb.principal_id AND p.status = 'ACTIVE'
++    WHERE rb.workspace_id = ANY (v_auth_ws)
++      AND (
++          rb.scope_type IN ('workspace', 'server')
++          OR (rb.scope_type = 'project' AND rb.project_id = ANY (v_auth_projects))
++      )
++      AND (
++          v_is_non_guest
++          OR rb.principal_id = ANY (v_pset)
++      );
++END;
++$$;
++
++ALTER FUNCTION public.list_objects_manifest_role_bindings(UUID[]) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.list_objects_manifest_role_bindings(UUID[])
++    FROM PUBLIC, app_rls_reader, kanban_relay;
++GRANT EXECUTE ON FUNCTION public.list_objects_manifest_role_bindings(UUID[])
++    TO kanban_app, kanban_migrator;
 diff --git a/database/migrations/versions/p6_60_attachment_owner_and_manifest_conservation.py b/database/migrations/versions/p6_60_attachment_owner_and_manifest_conservation.py
 new file mode 100644
 index 00000000..a786de18
@@ -1851,6 +2006,40 @@ index 00000000..09925f78
 +def downgrade() -> None:
 +    """Revert p6_62_attachments_rls_view_bit_symmetry migration."""
 +    execute_sql_file("p6_62_attachments_rls_view_bit_symmetry.down.sql")
+diff --git a/database/migrations/versions/p6_63_access_manifest_role_bindings_rpc.py b/database/migrations/versions/p6_63_access_manifest_role_bindings_rpc.py
+new file mode 100644
+index 00000000..4cb397d3
+--- /dev/null
++++ b/database/migrations/versions/p6_63_access_manifest_role_bindings_rpc.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Add capability-gated guest-safe list_objects_manifest_role_bindings RPC for AccessManifest.
++
++Revision ID: p6_63_access_manifest_role_bindings_rpc
++Revises: p6_62_attachments_rls_view_bit_symmetry
++Create Date: 2026-12-25 03:20:58.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_63_access_manifest_role_bindings_rpc"
++down_revision: str | None = "p6_62_attachments_rls_view_bit_symmetry"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_63_access_manifest_role_bindings_rpc migration."""
++    execute_sql_file("p6_63_access_manifest_role_bindings_rpc.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_63_access_manifest_role_bindings_rpc migration."""
++    execute_sql_file("p6_63_access_manifest_role_bindings_rpc.down.sql")
 diff --git a/database/models/attachments.py b/database/models/attachments.py
 index 13d2353c..2735b592 100644
 --- a/database/models/attachments.py
@@ -2753,6 +2942,895 @@ index 00000000..53ed6144
 +        assert "3, false" in ins_qual
 +        assert "5, false" in del_qual
 +        assert "3, false" in del_qual
+diff --git a/database/tests/migrations/test_p6_63_access_manifest_role_bindings_rpc_migration.py b/database/tests/migrations/test_p6_63_access_manifest_role_bindings_rpc_migration.py
+new file mode 100644
+index 00000000..b2f4e1c5
+--- /dev/null
++++ b/database/tests/migrations/test_p6_63_access_manifest_role_bindings_rpc_migration.py
+@@ -0,0 +1,186 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle and guest-safe RPC tests for p6_63."""
++
++from __future__ import annotations
++
++import uuid
++
++import asyncpg  # type: ignore[import-untyped]
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++async def _seed_rpc_fixture(harness: MigrationHarness) -> dict[str, uuid.UUID]:
++    """Seed two workspaces, member/guest/outsider/disabled users, group, project, and issue."""
++    ws_id = uuid.uuid4()
++    ws_other_id = uuid.uuid4()
++    member_id = uuid.uuid4()
++    guest_id = uuid.uuid4()
++    outsider_id = uuid.uuid4()
++    disabled_id = uuid.uuid4()
++    other_ws_user_id = uuid.uuid4()
++    group_id = uuid.uuid4()
++    proj_id = uuid.uuid4()
++    issue_id = uuid.uuid4()
++
++    await harness.execute(
++        "INSERT INTO public.workspaces (id, slug, name) VALUES ($1, $2, 'RPC WS'), "
++        "($3, $4, 'Other WS')",
++        ws_id,
++        f"rpc-{ws_id.hex[:6]}",
++        ws_other_id,
++        f"oth-{ws_other_id.hex[:6]}",
++    )
++    await harness.execute(
++        "INSERT INTO public.principals (id, workspace_id, principal_type, status, display_name) "
++        "VALUES "
++        "($1, $6, 'USER', 'ACTIVE', 'Member'), "
++        "($2, $6, 'USER', 'ACTIVE', 'Guest'), "
++        "($3, $6, 'USER', 'ACTIVE', 'Outsider'), "
++        "($4, $6, 'USER', 'DISABLED', 'Disabled'), "
++        "($5, $6, 'GROUP', 'ACTIVE', 'AlphaReviewers'), "
++        "($7, $8, 'USER', 'ACTIVE', 'OtherWSUser')",
++        member_id,
++        guest_id,
++        outsider_id,
++        disabled_id,
++        group_id,
++        ws_id,
++        other_ws_user_id,
++        ws_other_id,
++    )
++    proj_key = f"RP{proj_id.hex[:4].upper()}"
++    await harness.execute(
++        "INSERT INTO public.objects "
++        "(id, workspace_id, object_type, project_id, canonical_key, display_title, created_by_id) "
++        "VALUES ($1, $2, 'project'::public.object_kind, NULL, $3, 'RPC Proj', $4)",
++        proj_id,
++        ws_id,
++        proj_key,
++        member_id,
++    )
++    await harness.execute(
++        "INSERT INTO public.projects (id, workspace_id, identifier, name) "
++        "VALUES ($1, $2, $3, 'RPC Proj')",
++        proj_id,
++        ws_id,
++        proj_key,
++    )
++    await harness.execute(
++        "INSERT INTO public.objects "
++        "(id, workspace_id, object_type, project_id, canonical_key, display_title, created_by_id) "
++        "VALUES ($1, $2, 'issue'::public.object_kind, $3, $4, 'RPC Issue', $5)",
++        issue_id,
++        ws_id,
++        proj_id,
++        f"{proj_key}-1",
++        member_id,
++    )
++    await harness.execute(
++        "INSERT INTO public.role_bindings "
++        "(workspace_id, principal_id, role, scope_type, project_id) VALUES "
++        "($1, $2, 'MEMBER', 'project', $6), "
++        "($1, $3, 'VIEWER', 'project', $6), "
++        "($1, $4, 'WORKSPACE_GUEST', 'workspace', NULL), "
++        "($1, $5, 'MEMBER', 'project', $6)",
++        ws_id,
++        member_id,
++        group_id,
++        guest_id,
++        disabled_id,
++        proj_id,
++    )
++    await harness.execute(
++        "INSERT INTO public.resource_acl_entries "
++        "(workspace_id, object_id, principal_id, effect, capability_mask) "
++        "VALUES ($1, $2, $3, 'ALLOW', 1)",
++        ws_id,
++        issue_id,
++        guest_id,
++    )
++    await harness.execute("SELECT public.rebuild_effective_access_for_workspace($1)", ws_id)
++    return {
++        "ws_id": ws_id,
++        "ws_other_id": ws_other_id,
++        "member_id": member_id,
++        "guest_id": guest_id,
++        "outsider_id": outsider_id,
++        "disabled_id": disabled_id,
++        "other_ws_user_id": other_ws_user_id,
++        "group_id": group_id,
++        "issue_id": issue_id,
++    }
++
++
++async def _fetch_as(
++    conn: asyncpg.Connection,
++    ws_id: uuid.UUID,
++    principal_id: uuid.UUID,
++    issue_id: uuid.UUID,
++) -> set[uuid.UUID]:
++    """Call list_objects_manifest_role_bindings under kanban_app RLS GUCs."""
++    async with conn.transaction():
++        await conn.execute("SET LOCAL ROLE kanban_app")
++        await conn.execute(
++            "SELECT set_config('app.workspace_id', $1, true), "
++            "set_config('app.principal_id', $2, true), "
++            "set_config('app.aal_level', '2', true), "
++            "set_config('app.token_scopes', 'session', true)",
++            str(ws_id),
++            str(principal_id),
++        )
++        rows = await conn.fetch(
++            "SELECT principal_id FROM public.list_objects_manifest_role_bindings($1::uuid[])",
++            [issue_id],
++        )
++        return {r["principal_id"] for r in rows}
++
++
++@pytest.mark.migration
++async def test_p6_63_access_manifest_role_bindings_rpc_lifecycle_and_acl() -> None:
++    """Verify p6_63 upgrade -> downgrade -> upgrade and guest-safe capability gating."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_63_access_manifest_role_bindings_rpc")
++        assert prev_rev == "p6_62_attachments_rls_view_bit_symmetry"
++
++        await harness.upgrade("p6_63_access_manifest_role_bindings_rpc")
++        ids = await _seed_rpc_fixture(harness)
++
++        conn = await asyncpg.connect(
++            user=harness.user,
++            database=harness.db_name,
++            host=harness.socket_dir,
++        )
++        try:
++            member_pids = await _fetch_as(conn, ids["ws_id"], ids["member_id"], ids["issue_id"])
++            assert ids["group_id"] in member_pids
++            assert ids["member_id"] in member_pids
++            assert ids["guest_id"] in member_pids
++            assert ids["disabled_id"] not in member_pids
++
++            guest_pids = await _fetch_as(conn, ids["ws_id"], ids["guest_id"], ids["issue_id"])
++            assert guest_pids == {ids["guest_id"]}
++
++            outsider_pids = await _fetch_as(conn, ids["ws_id"], ids["outsider_id"], ids["issue_id"])
++            assert outsider_pids == set()
++
++            cross_ws_pids = await _fetch_as(
++                conn, ids["ws_other_id"], ids["other_ws_user_id"], ids["issue_id"]
++            )
++            assert cross_ws_pids == set()
++        finally:
++            await conn.close()
++
++        await harness.downgrade(prev_rev)
++        exists_down = await harness.fetchval(
++            "SELECT to_regprocedure('public.list_objects_manifest_role_bindings(uuid[])')"
++        )
++        assert exists_down is None
++
++        await harness.upgrade("p6_63_access_manifest_role_bindings_rpc")
++        exists_up = await harness.fetchval(
++            "SELECT to_regprocedure('public.list_objects_manifest_role_bindings(uuid[])')"
++        )
++        assert exists_up is not None
+diff --git a/docs/qa/KAN-18/contract-sample.yaml b/docs/qa/KAN-18/contract-sample.yaml
+index 2f324548..9c19ec0a 100644
+--- a/docs/qa/KAN-18/contract-sample.yaml
++++ b/docs/qa/KAN-18/contract-sample.yaml
+@@ -28,8 +28,8 @@ search_read_doc_standard:
+ 
+       Authentication overview.'
+     etag: 25da1324e14efbc20ccf12ece7314acf98e606e26782edc41da760b76f9d9383
+-    access: '{''kind'': ''project'', ''scope_label'': ''project: arch'', ''workspace_id'': ''01a21cee-747a-73c0-b798-aeab0b4ce0ca'',
+-      ''workspace_name'': ''engineering docs'', ''project_id'': ''01a21cee-74e2-706e-8765-32adf4faad82'', ''project_key'':
++    access: '{''kind'': ''project'', ''scope_label'': ''project: arch'', ''workspace_id'': ''01a2ab32-e414-7684-8075-489d85b07afb'',
++      ''workspace_name'': ''engineering docs'', ''project_id'': ''01a2ab32-e457-7ab2-81ab-a1dc6c60004d'', ''project_key'':
+       ''arch'', ''project_name'': ''architecture project''}'
+ create_doc:
+   tool: create
+@@ -45,7 +45,7 @@ create_doc:
+   response:
+     status: created
+     kind: doc
+-    id: 01a21cee-77aa-7971-8391-aa3abee90495
++    id: 01a2ab32-e558-7c18-bd04-c839f4026de9
+     key: docs/architecture
+     title: Architecture
+     version_seq: 1
+@@ -65,7 +65,7 @@ create_sticky:
+   response:
+     status: created
+     kind: sticky
+-    id: a57e41c2-95dc-4440-8706-4c0d3628e6e4
++    id: 614ad85b-d4f0-4f1e-9551-d888e5268eb0
+     color: sky
+     title: Quick Sticky Note
+     promotion_recommended: false
+@@ -80,7 +80,7 @@ update_diff_patch:
+   response:
+     status: updated
+     kind: page
+-    id: 01a21cee-7823-7fca-8bf1-5fcc6ea5af28
++    id: 01a2ab32-e5af-76b5-a70c-37dbd34cbf75
+     key: docs/architecture/auth-studio
+     title: Auth Studio
+     version_seq: 2
+@@ -88,7 +88,7 @@ update_diff_patch:
+ update_sticky_auto_promotion:
+   tool: update
+   arguments:
+-    id: a57e41c2-95dc-4440-8706-4c0d3628e6e4
++    id: 614ad85b-d4f0-4f1e-9551-d888e5268eb0
+     type: DOC
+     title: TLS Verification Guide
+     parent: docs/architecture
+@@ -98,7 +98,7 @@ update_sticky_auto_promotion:
+       Preserved permissions and converted to Doc.'
+   response:
+     status: promoted
+-    id: a57e41c2-95dc-4440-8706-4c0d3628e6e4
++    id: 614ad85b-d4f0-4f1e-9551-d888e5268eb0
+     doc: docs/architecture
+     link: PROMOTED_TO_DOC
+     title: Architecture
+@@ -112,7 +112,7 @@ update_inline_links:
+   response:
+     status: updated
+     kind: page
+-    id: 01a21cee-7823-7fca-8bf1-5fcc6ea5af28
++    id: 01a2ab32-e5af-76b5-a70c-37dbd34cbf75
+     key: docs/architecture/auth-studio
+     title: Auth Studio
+     version_seq: 2
+diff --git a/docs/qa/KAN-307/contract-sample.json b/docs/qa/KAN-307/contract-sample.json
+index b9c01652..e794ca5e 100644
+--- a/docs/qa/KAN-307/contract-sample.json
++++ b/docs/qa/KAN-307/contract-sample.json
+@@ -4,18 +4,18 @@
+   "probe_endpoint": "POST /api/v1/admin/diagnostics/probes/realtime",
+   "ws_endpoint": "WS /ws (ping/pong)",
+   "server_admin_diagnostics_sample": {
+-    "status": "healthy",
++    "status": "unhealthy",
+     "runtime_and_container": {
+       "deployment_mode": "production",
+       "in_container": false,
+       "container_runtime": "bare_metal",
+       "container_id_short": null,
+-      "os_platform": "Linux-7.0.0-43-generic-x86_64-with-glibc2.43",
++      "os_platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+       "python_version": "3.12.7",
+       "process_uid": 1000,
+       "process_gid": 126,
+       "is_non_root": true,
+-      "uptime_seconds": 46.3,
++      "uptime_seconds": 34.9,
+       "cgroup_version": "v2",
+       "memory_limit_bytes": null,
+       "memory_current_bytes": null,
+@@ -48,7 +48,7 @@
+         },
+         {
+           "name": "git_mirrors",
+-          "path": "/var/lib/kanban/data/git_mirrors",
++          "path": "/var/lib/kanban/data/git-mirrors",
+           "exists": false,
+           "writable": false,
+           "free_bytes": 0,
+@@ -74,28 +74,28 @@
+     },
+     "database": {
+       "connected": true,
+-      "latency_ms": 0.32,
++      "latency_ms": 0.28,
+       "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+       "active_role_non_bypass": false,
+       "force_rls_verified": true,
+       "alembic_head_current": true,
+       "code_heads": [
+-        "p6_15_hardened_workspace_switch_and_module_issues"
++        "p6_62_attachments_rls_view_bit_symmetry"
+       ],
+       "db_heads": [
+-        "p6_15_hardened_workspace_switch_and_module_issues"
++        "p6_62_attachments_rls_view_bit_symmetry"
+       ],
+       "pool": {
+         "size": 2,
+-        "checked_in": 1,
++        "checked_in": 0,
+         "checked_out": 1,
+-        "overflow": 0
++        "overflow": -1
+       },
+       "sanitized_dsn_target": {
+         "dialect": "postgresql+asyncpg",
+         "host": null,
+         "port": null,
+-        "database": "kanban_test_gw3",
++        "database": "kanban_test_gw2",
+         "is_unix_socket": false
+       }
+     },
+@@ -115,6 +115,8 @@
+       "outbox_relay_running": false,
+       "outbox_pending_count": 0,
+       "outbox_dead_letter_count": 0,
++      "oldest_pending_age_seconds": null,
++      "last_error": null,
+       "active_connections_total": 0,
+       "workspace_connections": {},
+       "ws_connections": 0,
+@@ -135,13 +137,35 @@
+       "forwarded_proto_present": false,
+       "forwarded_host": null,
+       "origin_header": null,
+-      "origin_allowed_for_ws": true,
++      "origin_allowed_for_ws": false,
+       "trusted_proxies_configured": false,
+       "csp_connect_src_allows_wss": true,
+       "warnings": [
++        "Origin header 'None' is not permitted by WebSocket security policy",
+         "Connection is not using HTTPS; WebSocket upgrades will use insecure ws://"
+       ]
+     },
++    "origin_policy": {
++      "policy": "deny",
++      "primary_origin": "https://kanban.hackedyour.info",
++      "primary_rp_id": "kanban.hackedyour.info",
++      "env_extra_origins": [],
++      "db_extra_origins": [],
++      "active_extra_origins": [],
++      "derived_origins": [
++        {
++          "origin": "https://kanban.hackedyour.info",
++          "rp_id": "kanban.hackedyour.info",
++          "source": "primary",
++          "active": true
++        }
++      ],
++      "detected_origin": "http://test",
++      "derived_rp_id": "kanban.hackedyour.info",
++      "whitelist_match": true,
++      "rejection_reason": null,
++      "persisted": false
++    },
+     "sandbox": {
+       "tier_a_wasm": {
+         "available": true,
+@@ -331,12 +355,12 @@
+       }
+     ],
+     "build": {
+-      "version": "0.2.1322",
+-      "git_commit": "e65b511f9a1e",
++      "version": "0.2.3331",
++      "git_commit": "6099747b2f40",
+       "build_timestamp": null,
+-      "openapi_version": "0.2.1322",
+-      "openapi_bundle_hash": "747dc162122598c20859659dd46359f583438d2daf7cbd7de9427561f38b4652",
+-      "frontend_bundle_hash": "f9d9536ccfe4eb2f3802c8a697901fdb268b1f60ab9fba0ee287f180a446453d"
++      "openapi_version": "0.2.3331",
++      "openapi_bundle_hash": "9cc1f3b071aa20b3bea3e78ea91e4e7a15bbb8cb3fe71cd436d0dc5584cd8690",
++      "frontend_bundle_hash": "0008eb79ddaa9292e04a3cebf6af8c38fcf9fdb5f6f0adab359b3a5c4d7393f6"
+     },
+     "subsystems": {
+       "postgresql_rls": {
+@@ -345,7 +369,7 @@
+         "status": "healthy",
+         "description": "Row-Level Security isolation, migration consistency, and connection pool status",
+         "details": {
+-          "latency_ms": 0.32,
++          "latency_ms": 0.28,
+           "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+           "active_role_non_bypass": false,
+           "force_rls_verified": true,
+@@ -355,13 +379,16 @@
+       "realtime_hub_outbox": {
+         "subsystem": "realtime_hub_outbox",
+         "name": "Realtime Hub & Outbox Relay",
+-        "status": "healthy",
++        "status": "unhealthy",
+         "description": "WebSocket/SSE fanout hub, transactional outbox worker, and pub/sub broker",
+         "details": {
+           "hub_running": true,
++          "outbox_relay_running": false,
+           "broker_kind": "pg_notify",
+           "active_connections": 0,
+-          "outbox_pending": 0
++          "outbox_pending": 0,
++          "oldest_pending_age_seconds": null,
++          "last_error": null
+         }
+       },
+       "job_worker_pool": {
+@@ -422,7 +449,7 @@
+       "status": "healthy",
+       "description": "Row-Level Security isolation, migration consistency, and connection pool status",
+       "details": {
+-        "latency_ms": 0.32,
++        "latency_ms": 0.28,
+         "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+         "active_role_non_bypass": false,
+         "force_rls_verified": true,
+@@ -432,13 +459,16 @@
+     "realtime_hub_outbox": {
+       "subsystem": "realtime_hub_outbox",
+       "name": "Realtime Hub & Outbox Relay",
+-      "status": "healthy",
++      "status": "unhealthy",
+       "description": "WebSocket/SSE fanout hub, transactional outbox worker, and pub/sub broker",
+       "details": {
+         "hub_running": true,
++        "outbox_relay_running": false,
+         "broker_kind": "pg_notify",
+         "active_connections": 0,
+-        "outbox_pending": 0
++        "outbox_pending": 0,
++        "oldest_pending_age_seconds": null,
++        "last_error": null
+       }
+     },
+     "job_worker_pool": {
+@@ -494,18 +524,18 @@
+     }
+   },
+   "workspace_admin_diagnostics_sample": {
+-    "status": "healthy",
++    "status": "unhealthy",
+     "runtime_and_container": {
+       "deployment_mode": "production",
+       "in_container": false,
+       "container_runtime": "bare_metal",
+       "container_id_short": null,
+-      "os_platform": "Linux-7.0.0-43-generic-x86_64-with-glibc2.43",
++      "os_platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+       "python_version": "3.12.7",
+       "process_uid": 1000,
+       "process_gid": 126,
+       "is_non_root": true,
+-      "uptime_seconds": 47.8,
++      "uptime_seconds": 36.6,
+       "cgroup_version": "v2",
+       "memory_limit_bytes": null,
+       "memory_current_bytes": null,
+@@ -564,22 +594,22 @@
+     },
+     "database": {
+       "connected": true,
+-      "latency_ms": 0.26,
++      "latency_ms": 0.21,
+       "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+       "active_role_non_bypass": false,
+       "force_rls_verified": true,
+       "alembic_head_current": true,
+       "code_heads": [
+-        "p6_15_hardened_workspace_switch_and_module_issues"
++        "p6_62_attachments_rls_view_bit_symmetry"
+       ],
+       "db_heads": [
+-        "p6_15_hardened_workspace_switch_and_module_issues"
++        "p6_62_attachments_rls_view_bit_symmetry"
+       ],
+       "pool": {
+         "size": 2,
+-        "checked_in": 1,
++        "checked_in": 0,
+         "checked_out": 1,
+-        "overflow": 0
++        "overflow": -1
+       },
+       "sanitized_dsn_target": null
+     },
+@@ -599,6 +629,8 @@
+       "outbox_relay_running": false,
+       "outbox_pending_count": 0,
+       "outbox_dead_letter_count": 0,
++      "oldest_pending_age_seconds": null,
++      "last_error": null,
+       "active_connections_total": 0,
+       "workspace_connections": {},
+       "ws_connections": 0,
+@@ -619,13 +651,35 @@
+       "forwarded_proto_present": false,
+       "forwarded_host": null,
+       "origin_header": null,
+-      "origin_allowed_for_ws": true,
++      "origin_allowed_for_ws": false,
+       "trusted_proxies_configured": false,
+       "csp_connect_src_allows_wss": true,
+       "warnings": [
++        "Origin header 'None' is not permitted by WebSocket security policy",
+         "Connection is not using HTTPS; WebSocket upgrades will use insecure ws://"
+       ]
+     },
++    "origin_policy": {
++      "policy": "deny",
++      "primary_origin": "https://kanban.hackedyour.info",
++      "primary_rp_id": "kanban.hackedyour.info",
++      "env_extra_origins": [],
++      "db_extra_origins": [],
++      "active_extra_origins": [],
++      "derived_origins": [
++        {
++          "origin": "https://kanban.hackedyour.info",
++          "rp_id": "kanban.hackedyour.info",
++          "source": "primary",
++          "active": true
++        }
++      ],
++      "detected_origin": "http://test",
++      "derived_rp_id": "kanban.hackedyour.info",
++      "whitelist_match": true,
++      "rejection_reason": null,
++      "persisted": false
++    },
+     "sandbox": {
+       "tier_a_wasm": {
+         "available": true,
+@@ -815,12 +869,12 @@
+       }
+     ],
+     "build": {
+-      "version": "0.2.1322",
+-      "git_commit": "e65b511f9a1e",
++      "version": "0.2.3331",
++      "git_commit": "6099747b2f40",
+       "build_timestamp": null,
+-      "openapi_version": "0.2.1322",
+-      "openapi_bundle_hash": "747dc162122598c20859659dd46359f583438d2daf7cbd7de9427561f38b4652",
+-      "frontend_bundle_hash": "f9d9536ccfe4eb2f3802c8a697901fdb268b1f60ab9fba0ee287f180a446453d"
++      "openapi_version": "0.2.3331",
++      "openapi_bundle_hash": "9cc1f3b071aa20b3bea3e78ea91e4e7a15bbb8cb3fe71cd436d0dc5584cd8690",
++      "frontend_bundle_hash": "0008eb79ddaa9292e04a3cebf6af8c38fcf9fdb5f6f0adab359b3a5c4d7393f6"
+     },
+     "subsystems": {
+       "postgresql_rls": {
+@@ -829,7 +883,7 @@
+         "status": "healthy",
+         "description": "Row-Level Security isolation, migration consistency, and connection pool status",
+         "details": {
+-          "latency_ms": 0.26,
++          "latency_ms": 0.21,
+           "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+           "active_role_non_bypass": false,
+           "force_rls_verified": true,
+@@ -839,13 +893,16 @@
+       "realtime_hub_outbox": {
+         "subsystem": "realtime_hub_outbox",
+         "name": "Realtime Hub & Outbox Relay",
+-        "status": "healthy",
++        "status": "unhealthy",
+         "description": "WebSocket/SSE fanout hub, transactional outbox worker, and pub/sub broker",
+         "details": {
+           "hub_running": true,
++          "outbox_relay_running": false,
+           "broker_kind": "pg_notify",
+           "active_connections": 0,
+-          "outbox_pending": 0
++          "outbox_pending": 0,
++          "oldest_pending_age_seconds": null,
++          "last_error": null
+         }
+       },
+       "job_worker_pool": {
+@@ -906,7 +963,7 @@
+       "status": "healthy",
+       "description": "Row-Level Security isolation, migration consistency, and connection pool status",
+       "details": {
+-        "latency_ms": 0.26,
++        "latency_ms": 0.21,
+         "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+         "active_role_non_bypass": false,
+         "force_rls_verified": true,
+@@ -916,13 +973,16 @@
+     "realtime_hub_outbox": {
+       "subsystem": "realtime_hub_outbox",
+       "name": "Realtime Hub & Outbox Relay",
+-      "status": "healthy",
++      "status": "unhealthy",
+       "description": "WebSocket/SSE fanout hub, transactional outbox worker, and pub/sub broker",
+       "details": {
+         "hub_running": true,
++        "outbox_relay_running": false,
+         "broker_kind": "pg_notify",
+         "active_connections": 0,
+-        "outbox_pending": 0
++        "outbox_pending": 0,
++        "oldest_pending_age_seconds": null,
++        "last_error": null
+       }
+     },
+     "job_worker_pool": {
+@@ -979,10 +1039,10 @@
+   },
+   "realtime_probe_sample": {
+     "success": true,
+-    "db_latency_ms": 0.23,
++    "db_latency_ms": 0.18,
+     "notify_rtt_ms": 0.85,
+-    "channel": "kb_diag_a72aed7a7dd6",
+-    "message": "LISTEN/NOTIFY roundtrip successful on kb_diag_a72aed7a7dd6 (RTT: 0.85ms)"
++    "channel": "kb_diag_be0a0f5b5d1f",
++    "message": "LISTEN/NOTIFY roundtrip successful on kb_diag_be0a0f5b5d1f (RTT: 0.85ms)"
+   },
+   "ws_ping_pong_frame_sample": {
+     "inbound_client_frame": {
+diff --git a/docs/qa/KANBA-57/timing-equalization.txt b/docs/qa/KANBA-57/timing-equalization.txt
+index 4c0ff1ac..d4d5afd7 100644
+--- a/docs/qa/KANBA-57/timing-equalization.txt
++++ b/docs/qa/KANBA-57/timing-equalization.txt
+@@ -5,14 +5,14 @@ Configured timing floor: 25.0 ms
+ 
+ Group A (Non-existent object UUID):
+   Count:  100
+-  Median: 28.22 ms
+-  P95:    29.57 ms
++  Median: 27.97 ms
++  P95:    29.09 ms
+ 
+ Group B (Existing object, unreadable under PostgreSQL RLS):
+   Count:  100
+-  Median: 28.19 ms
+-  P95:    29.66 ms
++  Median: 27.97 ms
++  P95:    28.87 ms
+ 
+-Absolute Median Delta: 0.04 ms
++Absolute Median Delta: 0.01 ms
+ Requirement: abs(median(a) - median(b)) <= 5.0 ms
+-Status: PASS (Delta 0.04 ms <= 5.0 ms threshold)
++Status: PASS (Delta 0.01 ms <= 5.0 ms threshold)
+diff --git a/docs/qa/KANBA-59/contract-sample.json b/docs/qa/KANBA-59/contract-sample.json
+index 5aa1f49e..6dc85967 100644
+--- a/docs/qa/KANBA-59/contract-sample.json
++++ b/docs/qa/KANBA-59/contract-sample.json
+@@ -8,20 +8,20 @@
+           "status_code": 200,
+           "description": "Full AccessManifest serialization including users, groups, agents, deny_overrides, and redacted_entries",
+           "payload": {
+-            "pill_label": "Project + 3",
+-            "explicit_grant_count": 3,
++            "pill_label": "Project + 2",
++            "explicit_grant_count": 2,
+             "inherited_scope": {
+               "kind": "project",
+               "scope_label": "Project: KAN",
+-              "workspace_id": "01a20840-6c62-7b77-a73b-3ac0b57d6d25",
++              "workspace_id": "01a2ab33-c7a8-7192-a340-52774673a101",
+               "workspace_name": "Platform Engineering",
+-              "project_id": "01a20840-6c7c-7fcb-abae-ff7bef26cb72",
++              "project_id": "01a2ab33-c7c1-79eb-bdce-9a8870a48b0e",
+               "project_key": "KAN",
+               "project_name": "Kanban"
+             },
+             "users": [
+               {
+-                "principal_id": "01a20840-6c65-71b0-8ac8-64115a55c4b5",
++                "principal_id": "01a2ab33-c7aa-7e1e-865c-1a2913596dc5",
+                 "handle": "@admin_user",
+                 "display_name": "Admin User",
+                 "capabilities": [
+@@ -37,7 +37,7 @@
+                 "grant_source": "project_owner"
+               },
+               {
+-                "principal_id": "01a20840-6c6d-7eb6-9de6-03376f9ab086",
++                "principal_id": "01a2ab33-c7af-70d9-a42a-e17b15203ac5",
+                 "handle": "@viewer_user",
+                 "display_name": "Viewer User",
+                 "capabilities": [
+@@ -50,7 +50,7 @@
+                 "grant_source": "project_role"
+               },
+               {
+-                "principal_id": "01a20840-6c71-72dd-b500-9d3dcebffe48",
++                "principal_id": "01a2ab33-c7b5-753f-9e56-19cb8d18f7b1",
+                 "handle": "@guest_ext",
+                 "display_name": "Guest Partner",
+                 "capabilities": [
+@@ -59,7 +59,7 @@
+                 "grant_source": "direct_share"
+               },
+               {
+-                "principal_id": "01a20840-6c76-7f55-a12a-5a18aedeb510",
++                "principal_id": "01a2ab33-c7ba-70be-914f-97c9627057f9",
+                 "handle": "@core_member",
+                 "display_name": "Core Member",
+                 "capabilities": [
+@@ -74,7 +74,7 @@
+             ],
+             "groups": [
+               {
+-                "principal_id": "01a20840-6c73-77fd-bef4-894c0420aa02",
++                "principal_id": "01a2ab33-c7b9-72a8-a620-3ab947ef6cf7",
+                 "name": "Core Platform Team",
+                 "member_count": 1,
+                 "external_source": "LDAP",
+@@ -87,7 +87,7 @@
+             ],
+             "agents": [
+               {
+-                "principal_id": "01a20840-6c73-7dea-b7d9-d627166736fd",
++                "principal_id": "01a2ab33-c7b8-7c06-8abe-e51088023cc4",
+                 "display_name": "Codebot (openai/gpt-4o)",
+                 "principal_type": "AGENT",
+                 "provider_badge": "openai/gpt-4o",
+@@ -100,13 +100,14 @@
+             ],
+             "deny_overrides": [
+               {
+-                "principal_id": "01a20840-6c75-74b0-acd0-a6ed1fa9a3bf",
++                "principal_id": "01a2ab33-c7ba-77c6-879a-b94eb251be8b",
+                 "principal_type": "GROUP",
+                 "display_name": "Third-Party Contractors",
+                 "redacted": false,
+                 "denied_capabilities": [
+                   "EDIT"
+-                ]
++                ],
++                "inherited": false
+               }
+             ],
+             "redacted_entries": [
+@@ -124,7 +125,10 @@
+               "LINK"
+             ],
+             "canonical_key": "KAN-1",
+-            "object_type": "issue"
++            "object_type": "issue",
++            "owner_object_id": null,
++            "owner_object_type": null,
++            "owner_canonical_key": null
+           }
+         },
+         "404_NOT_FOUND": {
+@@ -135,7 +139,9 @@
+             "title": "Not Found",
+             "status": 404,
+             "code": "NOT_FOUND",
+-            "request_id": "9921e167fa9845ed83ac469224e4bc4b"
++            "request_id": "c1a49f892f5148fb92459b1a0cbf02c8",
++            "doc_href": "/docs/zero-trust-security-and-access-visibility#anti-enumeration-and-timing-defense",
++            "help_summary": "The requested resource was not found or you do not have access to view it."
+           }
+         }
+       }
+@@ -151,7 +157,9 @@
+             "title": "Insufficient Capability",
+             "status": 403,
+             "code": "INSUFFICIENT_CAPABILITY",
+-            "request_id": "79e6b4e20f6245b88abb1a7fe59afd34"
++            "request_id": "403c025a26234760b8ca4467fa2f1433",
++            "doc_href": "/docs/role-and-permission-matrix#capability-bitmask-and-deny-precedence",
++            "help_summary": "Your effective role or capability bitmask does not include the required capability."
+           }
+         }
+       }
+diff --git a/docs/qa/KANBA-59/timing-equalization.txt b/docs/qa/KANBA-59/timing-equalization.txt
+index bb0206f4..6b13fd61 100644
+--- a/docs/qa/KANBA-59/timing-equalization.txt
++++ b/docs/qa/KANBA-59/timing-equalization.txt
+@@ -2,7 +2,7 @@ KANBA-59 / KB-P2-11 Timing Equalization Statistical Verification (S3.4)
+ =========================================================================
+ Samples per class:      50 alternating pairs (100 requests total)
+ Floor Duration:         25.0 ms
+-Class A (Non-existent): Median = 29.036 ms | p95 = 30.439 ms
+-Class B (Unreadable):   Median = 29.231 ms | p95 = 29.949 ms
+-Median Delta:           0.195 ms (Mandate: <= 5.0 ms)
++Class A (Non-existent): Median = 28.257 ms | p95 = 28.553 ms
++Class B (Unreadable):   Median = 28.453 ms | p95 = 28.701 ms
++Median Delta:           0.196 ms (Mandate: <= 5.0 ms)
+ Anti-enumeration Check: PASS (Indistinguishable 404 status, headers & body)
+diff --git a/docs/qa/KANBA-69/contract-sample.json b/docs/qa/KANBA-69/contract-sample.json
+index 0dce1089..077a4c0a 100644
+--- a/docs/qa/KANBA-69/contract-sample.json
++++ b/docs/qa/KANBA-69/contract-sample.json
+@@ -2,7 +2,7 @@
+   "resolve_200_success": {
+     "status": 200,
+     "body": {
+-      "id": "ddf392c0-8082-4270-b73c-cdf523af6096",
++      "id": "890a8fb2-1c63-4d82-b59b-2ab1fc28caa2",
+       "kind": "project",
+       "key": "KAN",
+       "title": "Kanban Core"
+@@ -15,7 +15,9 @@
+       "title": "Not Found",
+       "status": 404,
+       "code": "NOT_FOUND",
+-      "request_id": "91b48f0f19af4b51bea762b16ebfccdd"
++      "request_id": "146ddaed60ce4a249f57cc0bff9bf703",
++      "doc_href": "/docs/zero-trust-security-and-access-visibility#anti-enumeration-and-timing-defense",
++      "help_summary": "The requested resource was not found or you do not have access to view it."
+     }
+   },
+   "resolve_409_ambiguous_identifier": {
+@@ -26,7 +28,7 @@
+       "status": 409,
+       "code": "AMBIGUOUS_IDENTIFIER",
+       "detail": "Reference 'bug' matched multiple candidates for kind 'label'",
+-      "request_id": "9293e54867bb440eb6ab2b5d4abc00de",
++      "request_id": "9640f98a3fd245c69a417a5e02408b8c",
+       "candidates": [
+         {
+           "key": "Bug",
+@@ -36,7 +38,9 @@
+           "key": "bug",
+           "title": "bug"
+         }
+-      ]
++      ],
++      "doc_href": "/docs/admin-diagnostics-and-link-inspector-studio#operational-runbooks-inspections-and-remediation",
++      "help_summary": "Review the error details and open the platform documentation for troubleshooting steps."
+     }
+   }
+ }
+\ No newline at end of file
+diff --git a/docs/qa/KANBA-83/suggestions-explain.txt b/docs/qa/KANBA-83/suggestions-explain.txt
+index 871754d1..7a6a88a1 100644
+--- a/docs/qa/KANBA-83/suggestions-explain.txt
++++ b/docs/qa/KANBA-83/suggestions-explain.txt
+@@ -1,25 +1,25 @@
+-Limit  (cost=16.68..16.68 rows=1 width=57) (actual time=0.035..0.037 rows=2 loops=1)
++Limit  (cost=16.67..16.67 rows=1 width=94) (actual time=0.033..0.034 rows=2 loops=1)
+   Buffers: shared hit=10
+-  ->  Sort  (cost=16.68..16.68 rows=1 width=57) (actual time=0.035..0.035 rows=2 loops=1)
++  ->  Sort  (cost=16.67..16.67 rows=1 width=94) (actual time=0.032..0.033 rows=2 loops=1)
+         Sort Key: p.display_name, o.canonical_key
+         Sort Method: quicksort  Memory: 25kB
+         Buffers: shared hit=10
+-        ->  Nested Loop  (cost=0.45..16.67 rows=1 width=57) (actual time=0.024..0.029 rows=2 loops=1)
++        ->  Nested Loop  (cost=0.45..16.66 rows=1 width=94) (actual time=0.021..0.027 rows=2 loops=1)
+               Buffers: shared hit=10
+-              ->  Nested Loop  (cost=0.30..16.38 rows=1 width=50) (actual time=0.013..0.016 rows=2 loops=1)
++              ->  Nested Loop  (cost=0.30..16.38 rows=1 width=46) (actual time=0.012..0.015 rows=2 loops=1)
+                     Buffers: shared hit=6
+-                    ->  Index Scan using effective_resource_access_pkey on effective_resource_access era  (cost=0.15..8.18 rows=1 width=16) (actual time=0.009..0.010 rows=2 loops=1)
+-                          Index Cond: (object_id = '01a2083f-d195-75ae-a3e0-0eadab49ac1e'::uuid)
+-                          Filter: ((workspace_id = '01a2083f-d179-76d6-9372-eaa119bf8eda'::uuid) AND ((allow_mask & 1) = 1) AND ((deny_mask & 1) = 0))
++                    ->  Index Scan using effective_resource_access_pkey on effective_resource_access era  (cost=0.15..8.18 rows=1 width=16) (actual time=0.007..0.008 rows=2 loops=1)
++                          Index Cond: (object_id = '01a2ab32-95e0-7f9a-be9b-5160ef39e22c'::uuid)
++                          Filter: ((workspace_id = '01a2ab32-95c2-782a-be5d-a9aa553f3521'::uuid) AND ((allow_mask & 1) = 1) AND ((deny_mask & 1) = 0))
+                           Buffers: shared hit=2
+-                    ->  Index Scan using objects_id_object_type_key on objects o  (cost=0.15..8.17 rows=1 width=34) (actual time=0.002..0.002 rows=1 loops=2)
++                    ->  Index Scan using objects_id_object_type_key on objects o  (cost=0.15..8.17 rows=1 width=30) (actual time=0.002..0.002 rows=1 loops=2)
+                           Index Cond: (id = era.principal_id)
+                           Buffers: shared hit=4
+-              ->  Index Scan using principals_id_principal_type_key on principals p  (cost=0.15..0.28 rows=1 width=39) (actual time=0.006..0.006 rows=1 loops=2)
++              ->  Index Scan using principals_id_principal_type_key on principals p  (cost=0.15..0.27 rows=1 width=80) (actual time=0.005..0.005 rows=1 loops=2)
+                     Index Cond: (id = o.id)
+-                    Filter: ((principal_type = ANY ('{USER,AGENT}'::text[])) AND (workspace_id = '01a2083f-d179-76d6-9372-eaa119bf8eda'::uuid) AND (status = 'ACTIVE'::text) AND ((o.canonical_key ~~* 'a%'::text) OR (display_name ~~* 'a%'::text)))
++                    Filter: ((principal_type = ANY ('{USER,AGENT}'::text[])) AND (workspace_id = '01a2ab32-95c2-782a-be5d-a9aa553f3521'::uuid) AND (status = 'ACTIVE'::text) AND ((o.canonical_key ~~* 'a%'::text) OR (display_name ~~* 'a%'::text)))
+                     Buffers: shared hit=4
+ Planning:
+-  Buffers: shared hit=28
+-Planning Time: 0.342 ms
+-Execution Time: 0.057 ms
++  Buffers: shared hit=34
++Planning Time: 0.462 ms
++Execution Time: 0.059 ms
 diff --git a/kanban/AGENTS.md b/kanban/AGENTS.md
 index 664e395d..943f8964 100644
 --- a/kanban/AGENTS.md
@@ -4072,10 +5150,10 @@ index d251cf1b..a84992b0 100644
      workpad = IssueWorkpad(
          id=new_id,
 diff --git a/kanban/security/access_manifest.py b/kanban/security/access_manifest.py
-index ffe39f62..840fc6c2 100644
+index ffe39f62..acb39c4c 100644
 --- a/kanban/security/access_manifest.py
 +++ b/kanban/security/access_manifest.py
-@@ -4,26 +4,32 @@ from __future__ import annotations
+@@ -4,26 +4,46 @@ from __future__ import annotations
  
  import re
  import uuid  # noqa: TC003  # Required at runtime for Pydantic field validation
@@ -4086,7 +5164,21 @@ index ffe39f62..840fc6c2 100644
  
  from pydantic import BaseModel, Field
 -from sqlalchemy import distinct, func, select, text
-+from sqlalchemy import Integer, String, cast, distinct, func, literal, select, text, union_all
++from sqlalchemy import (
++    Integer,
++    String,
++    bindparam,
++    cast,
++    column,
++    distinct,
++    func,
++    literal,
++    select,
++    text,
++    union_all,
++)
++from sqlalchemy.dialects.postgresql import ARRAY
++from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 +from sqlalchemy.orm import aliased
  
  from database.models import (
@@ -4111,7 +5203,7 @@ index ffe39f62..840fc6c2 100644
  from kanban.api.problems import not_found
  from kanban.security.permissions import (
      Capability,
-@@ -33,6 +39,8 @@ from kanban.security.permissions import (
+@@ -33,6 +53,8 @@ from kanban.security.permissions import (
  )
  
  if TYPE_CHECKING:
@@ -4120,7 +5212,7 @@ index ffe39f62..840fc6c2 100644
      from sqlalchemy.ext.asyncio import AsyncSession
  
      from kanban.api.deps import PrincipalContext
-@@ -41,6 +49,21 @@ GrantSourceType = Literal[
+@@ -41,6 +63,21 @@ GrantSourceType = Literal[
      "project_owner", "project_role", "workspace_role", "workspace_admin", "direct_share"
  ]
  
@@ -4142,7 +5234,7 @@ index ffe39f62..840fc6c2 100644
  
  @dataclass(frozen=True, slots=True)
  class _ManifestContext:
-@@ -55,6 +78,31 @@ class _ManifestContext:
+@@ -55,6 +92,31 @@ class _ManifestContext:
      caller_is_guest: bool = False
  
  
@@ -4174,7 +5266,7 @@ index ffe39f62..840fc6c2 100644
  class InheritedScope(BaseModel):
      """Inherited access boundary and naming scope for an object."""
  
-@@ -117,6 +165,10 @@ class ManifestDenyOverride(BaseModel):
+@@ -117,6 +179,10 @@ class ManifestDenyOverride(BaseModel):
      display_name: str = Field(description="Principal name or '1 Restricted Principal' if redacted")
      redacted: bool = Field(default=False, description="True if principal was redacted")
      denied_capabilities: list[str] = Field(description="List of denied capability names")
@@ -4185,7 +5277,7 @@ index ffe39f62..840fc6c2 100644
  
  
  class ManifestRedactedEntry(BaseModel):
-@@ -127,7 +179,7 @@ class ManifestRedactedEntry(BaseModel):
+@@ -127,7 +193,7 @@ class ManifestRedactedEntry(BaseModel):
  
  
  class AccessManifest(BaseModel):
@@ -4194,7 +5286,7 @@ index ffe39f62..840fc6c2 100644
  
      pill_label: str = Field(description="Compact header pill label, e.g. 'Project + 2'")
      explicit_grant_count: int = Field(description="Count of explicit direct shares on this object")
-@@ -146,7 +198,7 @@ class AccessManifest(BaseModel):
+@@ -146,7 +212,7 @@ class AccessManifest(BaseModel):
          default_factory=list, description="Redacted placeholder entries"
      )
      redacted_count: int = Field(
@@ -4203,7 +5295,7 @@ index ffe39f62..840fc6c2 100644
      )
      caller_capabilities: list[str] = Field(
          default_factory=list, description="Effective capability names granted to calling principal"
-@@ -155,7 +207,16 @@ class AccessManifest(BaseModel):
+@@ -155,7 +221,16 @@ class AccessManifest(BaseModel):
          default=None, description="Canonical display key (e.g. KAN-142)"
      )
      object_type: str | None = Field(
@@ -4221,7 +5313,7 @@ index ffe39f62..840fc6c2 100644
      )
  
  
-@@ -182,6 +243,28 @@ _RBAC_ROLE_CAPABILITY_MAP: dict[str, Capability] = {
+@@ -182,6 +257,28 @@ _RBAC_ROLE_CAPABILITY_MAP: dict[str, Capability] = {
  }
  
  
@@ -4250,13 +5342,32 @@ index ffe39f62..840fc6c2 100644
  def _is_out_of_boundary(principal: Principal, ctx: _ManifestContext) -> bool:
      """Determine whether a principal is outside the caller visibility boundary."""
      if principal.workspace_id != ctx.caller_ws_id:
-@@ -192,68 +275,71 @@ def _is_out_of_boundary(principal: Principal, ctx: _ManifestContext) -> bool:
+@@ -192,68 +289,71 @@ def _is_out_of_boundary(principal: Principal, ctx: _ManifestContext) -> bool:
          return False
      if ctx.caller_is_guest:
          return True
 -    ws_role = ctx.workspace_roles.get(principal.id)
 -    pr_role = ctx.project_roles.get(principal.id)
 -    return ws_role == "WORKSPACE_GUEST" or pr_role == "WORKSPACE_GUEST"
+-
+-
+-async def _resolve_inherited_scope(
+-    session: AsyncSession,
+-    object_rec: ObjectRecord,
+-    project_rec: Project | None,
+-    workspace_name: str,
+-) -> InheritedScope:
+-    """Resolve inherited scope metadata for the object."""
+-    if object_rec.object_type == ObjectKind.VIEW:
+-        view_stmt = select(View.visibility).where(View.id == object_rec.id)
+-        view_vis = (await session.execute(view_stmt)).scalar_one_or_none()
+-        if view_vis == "private":
+-            return InheritedScope(
+-                kind="private",
+-                scope_label="Private",
+-                workspace_id=object_rec.workspace_id,
+-                workspace_name=workspace_name,
+-            )
 +    return _highest_role_for_principal(principal.id, ctx) == "WORKSPACE_GUEST"
 +
 +
@@ -4293,25 +5404,6 @@ index ffe39f62..840fc6c2 100644
 +    for member_id in members_by_ancestor.get(principal_id, ()):
 +        _merge_role(role_map, member_id, role_val)
  
- 
--async def _resolve_inherited_scope(
--    session: AsyncSession,
--    object_rec: ObjectRecord,
--    project_rec: Project | None,
--    workspace_name: str,
--) -> InheritedScope:
--    """Resolve inherited scope metadata for the object."""
--    if object_rec.object_type == ObjectKind.VIEW:
--        view_stmt = select(View.visibility).where(View.id == object_rec.id)
--        view_vis = (await session.execute(view_stmt)).scalar_one_or_none()
--        if view_vis == "private":
--            return InheritedScope(
--                kind="private",
--                scope_label="Private",
--                workspace_id=object_rec.workspace_id,
--                workspace_name=workspace_name,
--            )
--
 -    if project_rec and object_rec.object_type != ObjectKind.PROJECT:
 -        return InheritedScope(
 -            kind="project",
@@ -4322,7 +5414,7 @@ index ffe39f62..840fc6c2 100644
 -            project_key=project_rec.identifier,
 -            project_name=project_rec.name,
 -        )
--
+ 
 -    return InheritedScope(
 -        kind="workspace",
 -        scope_label=f"Workspace: {workspace_name}",
@@ -4370,7 +5462,7 @@ index ffe39f62..840fc6c2 100644
          grant_src = "workspace_admin"
      else:
          grant_src = "workspace_role"
-@@ -267,6 +353,21 @@ async def _create_manifest_user(
+@@ -267,6 +367,21 @@ async def _create_manifest_user(
      )
  
  
@@ -4392,7 +5484,7 @@ index ffe39f62..840fc6c2 100644
  def _create_manifest_agent(
      principal: Principal,
      eff_mask: int,
-@@ -293,291 +394,624 @@ def _create_manifest_agent(
+@@ -293,291 +408,631 @@ def _create_manifest_agent(
      )
  
  
@@ -4911,44 +6003,21 @@ index ffe39f62..840fc6c2 100644
 +async def _hydrate_roles_and_labels(
 +    session: AsyncSession,
 +    *,
-+    scope_ids: tuple[list[uuid.UUID], list[uuid.UUID]],
++    scope_ids: tuple[list[uuid.UUID], list[uuid.UUID], list[uuid.UUID]],
 +    caller_pids: list[uuid.UUID],
 +    acl_pids: set[uuid.UUID],
 +    batch: HydratedManifestBatch,
 +) -> set[uuid.UUID]:
-+    """Hydrate RoleBindings, PrincipalRoleLabels (1 UNION ALL), and group closure."""
-+    workspace_ids, project_ids = scope_ids
-+    ws_role_filter = RoleBinding.workspace_id.in_(workspace_ids) & RoleBinding.scope_type.in_(
-+        ("workspace", "server")
-+    )
-+    rb_filter = (
-+        RoleBinding.project_id.in_(project_ids) | ws_role_filter if project_ids else ws_role_filter
-+    )
++    """Hydrate RoleBindings (via guest-safe RPC), PrincipalRoleLabels, and group closure."""
++    workspace_ids, project_ids, object_ids = scope_ids
 +    label_proj_filter = (
 +        PrincipalRoleLabel.project_id.is_(None) | PrincipalRoleLabel.project_id.in_(project_ids)
 +        if project_ids
 +        else PrincipalRoleLabel.project_id.is_(None)
 +    )
-+    rb_q = select(
-+        literal("rb").label("kind"),
-+        RoleBinding.workspace_id,
-+        RoleBinding.project_id,
-+        RoleBinding.principal_id,
-+        RoleBinding.scope_type,
-+        cast(RoleBinding.role, String).label("role_or_slug"),
-+        cast(literal(None), String).label("system_role"),
-+        literal(0, Integer).label("base_mask"),
-+    ).where(rb_filter)
-+    prl_q = (
-+        select(
-+            literal("prl").label("kind"),
-+            PrincipalRoleLabel.workspace_id,
-+            PrincipalRoleLabel.project_id,
-+            PrincipalRoleLabel.principal_id,
-+            literal("").label("scope_type"),
-+            RbacRoleModel.slug.label("role_or_slug"),
-+            RbacRoleModel.system_role,
-+            RbacRoleModel.base_capability_mask.label("base_mask"),
++    rb_tvf = (
++        func.public.list_objects_manifest_role_bindings(
++            bindparam("manifest_obj_ids", value=object_ids, type_=ARRAY(PG_UUID(as_uuid=True)))
          )
 -        for mid in (await session.execute(m_stmt)).scalars().all():
 -            if ws_r_val == "WORKSPACE_GUEST":
@@ -4964,9 +6033,39 @@ index ffe39f62..840fc6c2 100644
 -        workspace_roles=workspace_roles,
 -        caller_id=caller.principal_id,
 -        caller_is_guest=caller.principal_id in guest_pids,
++        .table_valued(
++            column("workspace_id", PG_UUID(as_uuid=True)),
++            column("project_id", PG_UUID(as_uuid=True)),
++            column("principal_id", PG_UUID(as_uuid=True)),
++            column("scope_type", String),
++            column("role", String),
++        )
++        .alias("mrb")
+     )
++    rb_q = select(
++        literal("rb").label("kind"),
++        rb_tvf.c.workspace_id,
++        rb_tvf.c.project_id,
++        rb_tvf.c.principal_id,
++        rb_tvf.c.scope_type,
++        rb_tvf.c.role.label("role_or_slug"),
++        cast(literal(None), String).label("system_role"),
++        literal(0, Integer).label("base_mask"),
++    )
++    prl_q = (
++        select(
++            literal("prl").label("kind"),
++            PrincipalRoleLabel.workspace_id,
++            PrincipalRoleLabel.project_id,
++            PrincipalRoleLabel.principal_id,
++            literal("").label("scope_type"),
++            RbacRoleModel.slug.label("role_or_slug"),
++            RbacRoleModel.system_role,
++            RbacRoleModel.base_capability_mask.label("base_mask"),
++        )
 +        .join(RbacRoleModel, RbacRoleModel.id == PrincipalRoleLabel.role_id)
 +        .where(PrincipalRoleLabel.workspace_id.in_(workspace_ids), label_proj_filter)
-     )
++    )
 +    rb_entries: list[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID, str, str]] = []
 +    label_entries: list[
 +        tuple[uuid.UUID, uuid.UUID | None, uuid.UUID, str | None, str | None, int]
@@ -5219,7 +6318,7 @@ index ffe39f62..840fc6c2 100644
 +        caller_pids.append(caller.agent_principal_id)
 +    binding_pids = await _hydrate_roles_and_labels(
 +        session,
-+        scope_ids=(workspace_ids, project_ids),
++        scope_ids=(workspace_ids, project_ids, fetch_ids),
 +        caller_pids=caller_pids,
 +        acl_pids={acl.principal_id for acl in all_acls},
 +        batch=batch,
@@ -5242,7 +6341,7 @@ index ffe39f62..840fc6c2 100644
              EffectiveResourceAccess(
                  object_id=obj_id,
                  principal_id=pid,
-@@ -585,37 +1019,165 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
+@@ -585,37 +1040,165 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
                  allow_mask=allow_mask,
                  deny_mask=deny_mask,
                  effective_mask=effective_mask,
@@ -5430,7 +6529,7 @@ index ffe39f62..840fc6c2 100644
      canonical_key = object_rec.canonical_key or (
          f"{inherited_scope.project_key}" if inherited_scope.project_key else str(object_rec.id)[:8]
      )
-@@ -624,7 +1186,6 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
+@@ -624,7 +1207,6 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
          if hasattr(object_rec.object_type, "value")
          else str(object_rec.object_type)
      )
@@ -5438,7 +6537,7 @@ index ffe39f62..840fc6c2 100644
      return AccessManifest(
          pill_label=pill_label,
          explicit_grant_count=explicit_grant_count,
-@@ -634,8 +1195,466 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
+@@ -634,8 +1216,466 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
          agents=agents,
          deny_overrides=deny_overrides,
          redacted_entries=redacted_entries,
@@ -11488,7 +12587,7 @@ index 00000000..7d917415
 +    assert exc_403.value.status == 403
 +    assert exc_403.value.code == "INSUFFICIENT_CAPABILITY"
 diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
-index 84698282..3e0f67c1 100644
+index 84698282..ec6e2a57 100644
 --- a/kanban/tests/test_feature_comparison_parity.py
 +++ b/kanban/tests/test_feature_comparison_parity.py
 @@ -411,15 +411,15 @@ def test_codebase_metrics_parity() -> None:
@@ -11506,7 +12605,7 @@ index 84698282..3e0f67c1 100644
 -    assert "126 Alembic single-head migrations" in readme_text
 -    assert "328" in readme_text
 -    assert "435" in readme_text
-+    assert "129 Alembic single-head migrations" in readme_text
++    assert "130 Alembic single-head migrations" in readme_text
 +    assert "329" in readme_text
 +    assert "436" in readme_text
      assert "461" in readme_text

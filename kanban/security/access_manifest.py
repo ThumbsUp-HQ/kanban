@@ -8,7 +8,21 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, Literal
 
 from pydantic import BaseModel, Field
-from sqlalchemy import Integer, String, cast, distinct, func, literal, select, text, union_all
+from sqlalchemy import (
+    Integer,
+    String,
+    bindparam,
+    cast,
+    column,
+    distinct,
+    func,
+    literal,
+    select,
+    text,
+    union_all,
+)
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import aliased
 
 from database.models import (
@@ -733,34 +747,41 @@ def _apply_role_label_tuples_to_batch(
 async def _hydrate_roles_and_labels(
     session: AsyncSession,
     *,
-    scope_ids: tuple[list[uuid.UUID], list[uuid.UUID]],
+    scope_ids: tuple[list[uuid.UUID], list[uuid.UUID], list[uuid.UUID]],
     caller_pids: list[uuid.UUID],
     acl_pids: set[uuid.UUID],
     batch: HydratedManifestBatch,
 ) -> set[uuid.UUID]:
-    """Hydrate RoleBindings, PrincipalRoleLabels (1 UNION ALL), and group closure."""
-    workspace_ids, project_ids = scope_ids
-    ws_role_filter = RoleBinding.workspace_id.in_(workspace_ids) & RoleBinding.scope_type.in_(
-        ("workspace", "server")
-    )
-    rb_filter = (
-        RoleBinding.project_id.in_(project_ids) | ws_role_filter if project_ids else ws_role_filter
-    )
+    """Hydrate RoleBindings (via guest-safe RPC), PrincipalRoleLabels, and group closure."""
+    workspace_ids, project_ids, object_ids = scope_ids
     label_proj_filter = (
         PrincipalRoleLabel.project_id.is_(None) | PrincipalRoleLabel.project_id.in_(project_ids)
         if project_ids
         else PrincipalRoleLabel.project_id.is_(None)
     )
+    rb_tvf = (
+        func.public.list_objects_manifest_role_bindings(
+            bindparam("manifest_obj_ids", value=object_ids, type_=ARRAY(PG_UUID(as_uuid=True)))
+        )
+        .table_valued(
+            column("workspace_id", PG_UUID(as_uuid=True)),
+            column("project_id", PG_UUID(as_uuid=True)),
+            column("principal_id", PG_UUID(as_uuid=True)),
+            column("scope_type", String),
+            column("role", String),
+        )
+        .alias("mrb")
+    )
     rb_q = select(
         literal("rb").label("kind"),
-        RoleBinding.workspace_id,
-        RoleBinding.project_id,
-        RoleBinding.principal_id,
-        RoleBinding.scope_type,
-        cast(RoleBinding.role, String).label("role_or_slug"),
+        rb_tvf.c.workspace_id,
+        rb_tvf.c.project_id,
+        rb_tvf.c.principal_id,
+        rb_tvf.c.scope_type,
+        rb_tvf.c.role.label("role_or_slug"),
         cast(literal(None), String).label("system_role"),
         literal(0, Integer).label("base_mask"),
-    ).where(rb_filter)
+    )
     prl_q = (
         select(
             literal("prl").label("kind"),
@@ -992,7 +1013,7 @@ async def hydrate_access_manifest_batch(
         caller_pids.append(caller.agent_principal_id)
     binding_pids = await _hydrate_roles_and_labels(
         session,
-        scope_ids=(workspace_ids, project_ids),
+        scope_ids=(workspace_ids, project_ids, fetch_ids),
         caller_pids=caller_pids,
         acl_pids={acl.principal_id for acl in all_acls},
         batch=batch,
