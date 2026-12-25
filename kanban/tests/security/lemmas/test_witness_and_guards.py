@@ -295,6 +295,26 @@ def test_witness_forgery_vectors_and_no_sentinel_leak() -> None:
             fencing_token="1",  # type: ignore[arg-type]  # noqa: S106
             request_id="r",
         )
+    with pytest.raises(WitnessForgeryError, match="fencing_token"):
+        _mint_witness(
+            lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+            principal_id=pid,
+            workspace_id=None,
+            object_id=None,
+            capability_mask=1,
+            fencing_token=-1,
+            request_id="r",
+        )
+    with pytest.raises(WitnessForgeryError, match="rls_tx_epoch"):
+        _mint_witness(
+            lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+            principal_id=pid,
+            workspace_id=None,
+            object_id=None,
+            capability_mask=1,
+            rls_tx_epoch=object(),  # type: ignore[arg-type]
+            request_id="r",
+        )
 
     # Copy, deepcopy, replace, pickle, reduce, getstate, subclassing all fail closed.
     with pytest.raises(WitnessForgeryError):
@@ -712,6 +732,38 @@ async def test_rls_tx_epoch_lifecycle_savepoint_rebind_and_end(
         assert raw_sess.info.get("rls_tx_epoch") is None
         with pytest.raises(UnboundRLSSessionError):
             await raw_sess.execute(select(literal(1)))
+
+    # Double-nested SAVEPOINT rollbacks preserve outer snapshot keyed by transaction id.
+    ctx_third = RLSContext(
+        principal_id=uuid.uuid4(), workspace_id=ws_id, token_scopes=("session",), aal_level=1
+    )
+    async with factory.session(ctx) as sess:
+        base_epoch = sess.info["rls_tx_epoch"]
+        async with sess.begin_nested() as sp1:
+            await bind_rls_context(sess, ctx_other)
+            ep1 = sess.info["rls_tx_epoch"]
+            assert ep1 > base_epoch
+            async with sess.begin_nested() as sp2:
+                await bind_rls_context(sess, ctx_third)
+                ep2 = sess.info["rls_tx_epoch"]
+                assert ep2 > ep1
+                await sp2.rollback()
+            assert sess.info["rls_context"] == ctx_other
+            ep_after_sp2 = sess.info["rls_tx_epoch"]
+            assert ep_after_sp2 > ep2
+            await sp1.rollback()
+        assert sess.info["rls_context"] == ctx
+        ep_after_sp1 = sess.info["rls_tx_epoch"]
+        assert ep_after_sp1 > ep_after_sp2
+        # Rolling back outer sp1 while inner sp2 is still open ends both before soft rollback.
+        async with sess.begin_nested() as sp_outer:
+            await bind_rls_context(sess, ctx_other)
+            async with sess.begin_nested():
+                await bind_rls_context(sess, ctx_third)
+                ep_nested = sess.info["rls_tx_epoch"]
+                await sp_outer.rollback()
+        assert sess.info["rls_context"] == ctx
+        assert sess.info["rls_tx_epoch"] > ep_nested
 
 
 @pytest.mark.asyncio

@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import secrets
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
@@ -210,10 +211,14 @@ def verify_ephemeral_delegation_chain(  # noqa: PLR0913
     now_ns = time.monotonic_ns()
     exp_ns = _expiry_to_mono_ns(expires_at, eff_now_utc, now_ns)
     remaining = max_calls - calls_used
-    root_step = (
-        parent_step
-        if parent_step is not None
-        else DelegationStep(
+    if parent_step is not None:
+        root_step = (
+            parent_step
+            if (parent_active and execution_active)
+            else replace(parent_step, active=False)
+        )
+    else:
+        root_step = DelegationStep(
             step_kind="workflow_execution",
             credential_id=execution_id,
             token_fingerprint_12=None,
@@ -230,7 +235,6 @@ def verify_ephemeral_delegation_chain(  # noqa: PLR0913
             active=parent_active and execution_active,
             surface=surface,
         )
-    )
     eph_step = DelegationStep(
         step_kind="ephemeral_token",
         credential_id=execution_id,
@@ -566,7 +570,7 @@ async def revoke_ephemeral_tokens_by_execution(
     return int(result.scalar_one() or 0)
 
 
-async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR0912
+async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR0912, PLR0915
     session: AsyncSession,
     *,
     token: str,
@@ -619,17 +623,6 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
         # Bind workspace/principal GUCs before querying RLS-enforced tables
         await _bind_ephemeral_principal_workspace(session, workspace_id, invoking_principal_id)
         exec_active = await _is_execution_active(session, execution_id)
-        if exec_active and calls_used >= max_calls:
-            return McpIntrospectionResult(
-                active=False,
-                reason="EPHEMERAL_CALL_BUDGET_EXCEEDED",
-                calls_used=calls_used,
-                max_calls=max_calls,
-                workspace_id=workspace_id,
-                project_id=project_id,
-                execution_id=execution_id,
-            )
-
         principals_active = (
             await _are_principals_active(
                 session,
@@ -639,6 +632,16 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
             if exec_active
             else False
         )
+        if exec_active and principals_active and calls_used >= max_calls:
+            return McpIntrospectionResult(
+                active=False,
+                reason="EPHEMERAL_CALL_BUDGET_EXCEEDED",
+                calls_used=calls_used,
+                max_calls=max_calls,
+                workspace_id=workspace_id,
+                project_id=project_id,
+                execution_id=execution_id,
+            )
         # Note: mcp_ephemeral_tokens has no parent_key_id column in KAN-856 (0 migrations);
         # parent McpApiKey liveness is enforced at mint time via parent_step (401
         # DELEGATION_CHAIN_REVOKED) and via parent_active on verify_ephemeral_delegation_chain.
@@ -690,19 +693,27 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
     if tool_name not in ALLOWED_EPHEMERAL_TOOLS or tool_name not in surface_allowed_set:
         return McpIntrospectionResult(active=False, reason="EPHEMERAL_TOOL_FORBIDDEN")
 
-    # Fail closed before incrementing calls_used if token is revoked/expired or execution inactive
+    # Fail closed before incrementing calls_used if token is revoked/expired,
+    # execution inactive, or invoking/agent principal disabled.
     pre_stmt = text(
-        "SELECT workspace_id, execution_id, invoking_principal_id, expires_at, revoked_at "
+        "SELECT workspace_id, execution_id, invoking_principal_id, agent_principal_id, "
+        "expires_at, revoked_at "
         "FROM introspect_ephemeral_mcp_token(:digest)"
     )
     pre_row = (await session.execute(pre_stmt, {"digest": digest})).first()
     if pre_row is None:
         return McpIntrospectionResult(active=False, reason="NOT_FOUND")
-    pre_ws_id, pre_exec_id, pre_inv_pid, pre_expires_at, pre_revoked_at = pre_row
+    pre_ws_id, pre_exec_id, pre_inv_pid, pre_agent_pid, pre_expires_at, pre_revoked_at = pre_row
     if pre_revoked_at is not None or pre_expires_at <= now:
         return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
     await _bind_ephemeral_principal_workspace(session, pre_ws_id, pre_inv_pid)
     if not await _is_execution_active(session, pre_exec_id):
+        return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
+    if not await _are_principals_active(
+        session,
+        invoking_principal_id=pre_inv_pid,
+        agent_principal_id=pre_agent_pid,
+    ):
         return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
 
     # Atomic call budget decrement via narrowly keyed SECURITY DEFINER RPC

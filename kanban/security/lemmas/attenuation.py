@@ -94,10 +94,13 @@ class DelegationRevokedError(RuntimeError):
         self.detail = detail
 
 
+_TOKEN_FINGERPRINT_DOMAIN: Final[bytes] = b"kb-amep-token-fp/v1\x00"
+
+
 def fingerprint_token_12(raw: str | bytes) -> str:
-    """Compute a 12-char lowercase hex SHA-256 fingerprint without retaining raw token bytes."""
+    """Compute a domain-separated 12-char lowercase hex SHA-256 fingerprint."""
     data = raw.encode("utf-8") if isinstance(raw, str) else raw
-    return hashlib.sha256(data).hexdigest()[:12]
+    return hashlib.sha256(_TOKEN_FINGERPRINT_DOMAIN + data).hexdigest()[:12]
 
 
 def _is_subset_optional(
@@ -258,6 +261,7 @@ def _validate_pair_narrowing(
     if (
         child.depth != parent.depth + 1
         or child.depth > root_max_depth
+        or child.depth > child.max_depth
         or child.max_depth > parent.max_depth
     ):
         _raise_att(

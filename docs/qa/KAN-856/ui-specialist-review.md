@@ -127,3 +127,46 @@
 ## VERDICT: APPROVED
 
 `KAN-856` Round 4 passes the UI & UX Specialist Gate. All Clean-Room R1 runtime hardening and secret-scan hygiene updates preserve RFC 9457 problem contracts, MCP introspection compatibility, S3.4 anti-enumeration, AAL2 WebSudo step-up parity, zero docs-taxonomy or dash violations, and `N/A - Non-UI Security Runtime Ticket` visual scope.
+
+
+---
+
+# UI & UX Specialist Gate Audit (Round 5 Delta Sign-Off) - KAN-856
+
+- **Ticket:** `KAN-856` (`[KB-LEMMA-SEC-03] Implement GDP LemmaWitness[L] Capabilities, rls_tx_epoch TOCTOU Binding, FastAPI Guards & AMEP I1..I6 Attenuation`)
+- **Specialist Reviewer:** `ux-architect` (ArchitectUX)
+- **Audit Round:** Round 5 Clean-Room R2 Remediation Delta (`16` files, `3,996` patch lines vs base `a0d08ca869b1492552c0f8e4f0d136aae1d61fd3`)
+- **Browser Screenshots & Layout Scope:** `N/A - Non-UI Security Runtime Ticket` (zero `.tsx`, `.css`, or frontend bundle modifications; Admin Studio proof explorer and receipt chips remain scoped to `KAN-859`)
+
+---
+
+## 1. Round 5 Delta Verification (Fingerprint Hygiene, Ephemeral Error Precedence & Runtime Hardening)
+
+1. **Domain-Separated `token_fingerprint_12` & `AMEP_I1` Local Depth Cap:**
+   - `fingerprint_token_12` ([attenuation.py](file:///home/adamoutler/kanban/kanban/security/lemmas/attenuation.py#L97-L104)) now prepends `_TOKEN_FINGERPRINT_DOMAIN = b"kb-amep-token-fp/v1\x00"` prior to SHA-256 truncation. Any `token_fingerprint_12` surfaced in `DelegationRevokedError` diagnostics or future `KAN-859` receipt chips is cryptographically decoupled from both raw tokens and database `token_sha256` column prefixes.
+   - `_validate_pair_narrowing` ([attenuation.py](file:///home/adamoutler/kanban/kanban/security/lemmas/attenuation.py#L261-L271)) adds `child.depth > child.max_depth` to `AMEP_I1`, ensuring narrowed intermediate `max_depth` caps fail closed immediately with `403 DELEGATION_ATTENUATION_VIOLATION`.
+
+2. **Ephemeral Introspection Error Precedence & Call-Budget Conservation:**
+   - `verify_ephemeral_delegation_chain` ([ephemeral_mcp_tokens.py](file:///home/adamoutler/kanban/kanban/security/ephemeral_mcp_tokens.py#L214-L220)) propagates `parent_active and execution_active` onto an explicit `parent_step` via `replace(parent_step, active=False)` whenever either liveness signal is false.
+   - In `introspect_and_consume_ephemeral_token`, non-consuming checks ([ephemeral_mcp_tokens.py](file:///home/adamoutler/kanban/kanban/security/ephemeral_mcp_tokens.py#L625-L644)) evaluate `_are_principals_active` before returning `EPHEMERAL_CALL_BUDGET_EXCEEDED` (avoiding call-budget state disclosure to disabled principals), and consuming checks ([ephemeral_mcp_tokens.py](file:///home/adamoutler/kanban/kanban/security/ephemeral_mcp_tokens.py#L709-L718)) verify `_are_principals_active` prior to `consume_ephemeral_mcp_token`, preventing disabled principals from burning `calls_used` counters while preserving uniform `reason="TOKEN_EXPIRED_OR_REVOKED"` for MCP clients.
+
+3. **Strict Witness Field Bounds & Multi-Level Nested `SAVEPOINT` Rollback Tracking:**
+   - `LemmaWitness.__post_init__` ([witness.py](file:///home/adamoutler/kanban/kanban/security/lemmas/witness.py#L309-L320)) rejects non-`(int, str, None)` `rls_tx_epoch` values and negative `fencing_token` values (`raw_fencing < 0`) with `WitnessForgeryError`.
+   - `_after_soft_rollback` and `_after_transaction_end` ([session.py](file:///home/adamoutler/kanban/database/session.py#L84-L129)) store ended nested snapshots in dict-keyed `_rls_ended_sp_snaps[id(transaction)]`, preserving fail-closed `rls_tx_epoch` rotation across double-nested `SAVEPOINT` rollbacks.
+
+4. **Preserved RFC 9457, S3.4 Anti-Enumeration, Docs-Taxonomy & Test Evidence:**
+   - Zero changes to [problems.py](file:///home/adamoutler/kanban/kanban/api/problems.py#L148-L162), [errorHelpCatalog.ts](file:///home/adamoutler/kanban/kanban/web/src/components/help/errorHelpCatalog.ts#L252-L344), `25.0ms` S3.4 `404`-before-`403` timing, `X-KB-Scope-Workspace` ambient admin witness scoping, or `Depends(require_admin_aal2)` WebSudo step-up UX.
+   - All `7/7` static and security checks pass in [build-check.txt](file:///home/adamoutler/kanban/docs/qa/KAN-856/build-check.txt#L1-L37) (`0` taxonomy, dash, import-layer, or secret-gate violations), and all test suites pass with verbatim commands in [unit-test-results.txt](file:///home/adamoutler/kanban/docs/qa/KAN-856/unit-test-results.txt#L1-L65) (`36 passed in 6.97s` across `kanban/tests/security/lemmas/` with `100%` branch coverage on `attenuation.py` and `witness.py`, `99%` on `guards.py`, `99%` combined across `513` statements / `178` branches; `13 passed` secret-scan gate; `654 passed` Part 1B; `603 passed` Part 2).
+
+---
+
+## 2. Non-Blocking Residual Observations (Unchanged from Rounds 2-4)
+
+1. **Static Client Error Catalog Entries (`KAN-859`):** Adding explicit `ERROR_HELP_CATALOG` entries for `DELEGATION_ATTENUATION_VIOLATION` and `DELEGATION_CHAIN_REVOKED` in [errorHelpCatalog.ts](file:///home/adamoutler/kanban/kanban/web/src/components/help/errorHelpCatalog.ts#L238-L261) remains deferred to `KAN-859` when `kanban/web/` is modified (server-supplied RFC 9457 `help_url` and `help_summary` render cleanly today).
+2. **UUID-Only Parameter Parsing in `_extract_target_object_id` (`KAN-857`):** Endpoints accepting human-readable canonical keys (such as `KAN-142`) that adopt `LemmaWitness` in `KAN-857` should resolve `EntityResolver` keys to UUIDs inside `timing_floor(floor_ms=25.0)` rather than binding `_extract_target_object_id` ([guards.py](file:///home/adamoutler/kanban/kanban/security/lemmas/guards.py#L120-L144)) directly to a human-key parameter.
+
+---
+
+## VERDICT: APPROVED
+
+`KAN-856` Round 5 passes the UI & UX Specialist Gate. Domain-separated `token_fingerprint_12` hashing, ephemeral principal-liveness precedence, strict witness field validation, and multi-level `SAVEPOINT` epoch tracking strengthen security and diagnostic hygiene without regression to RFC 9457 contracts, S3.4 anti-enumeration, AAL2 WebSudo step-up parity, or `N/A - Non-UI Security Runtime Ticket` visual scope.

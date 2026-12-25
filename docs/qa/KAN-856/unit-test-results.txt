@@ -1,4 +1,5 @@
 === PART 1A: ALL kanban/tests/security/lemmas/ (strict -W error, zero ignores) ===
+$ uv run pytest -W error kanban/tests/security/lemmas/ --cov=kanban.security.lemmas.witness --cov=kanban.security.lemmas.attenuation --cov=kanban.security.lemmas.guards --cov-branch --cov-report=term-missing -v
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
 hypothesis profile 'default'
@@ -50,18 +51,20 @@ _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
 Name                                    Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------------------
-kanban/security/lemmas/attenuation.py     151      1     72      1    99%   324
+kanban/security/lemmas/attenuation.py     152      0     72      0   100%
 kanban/security/lemmas/guards.py          100      0     38      1    99%   136->138
 kanban/security/lemmas/witness.py         261      0     68      0   100%
 -----------------------------------------------------------------------------------
-TOTAL                                     512      1    178      2    99%
-============================== 36 passed in 6.86s ==============================
+TOTAL                                     513      0    178      1    99%
+============================== 36 passed in 6.97s ==============================
 
 === PART 1A-SEC: test_secret_scan_gate.py (strict -W error, -q avoids parametrized ID secret patterns) ===
+$ uv run pytest -W error kanban/tests/ci/test_secret_scan_gate.py -q
 .............                                                            [100%]
-13 passed in 0.87s
+13 passed in 0.86s
 
 === PART 1B: KAN-856 lemma tests + database/tests/ (strict -W error, targeted pytest_socket ignore) ===
+$ uv run pytest -W error -W "ignore:A test tried to use socket.socket.:UserWarning:pytest_socket" kanban/tests/security/lemmas/test_witness_and_guards.py kanban/tests/security/lemmas/test_amep_attenuation.py database/tests/ --cov=kanban.security.lemmas.witness --cov=kanban.security.lemmas.attenuation --cov=kanban.security.lemmas.guards --cov-branch --cov-report=term-missing -v
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
 hypothesis profile 'default'
@@ -731,14 +734,15 @@ _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
 Name                                    Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------------------
-kanban/security/lemmas/attenuation.py     151      1     72      1    99%   322
+kanban/security/lemmas/attenuation.py     152      0     72      0   100%
 kanban/security/lemmas/guards.py          100      0     38      1    99%   136->138
 kanban/security/lemmas/witness.py         261      0     68      0   100%
 -----------------------------------------------------------------------------------
-TOTAL                                     512      1    178      2    99%
-======================= 654 passed in 149.53s (0:02:29) ========================
+TOTAL                                     513      0    178      1    99%
+======================= 654 passed in 152.40s (0:02:32) ========================
 
 === PART 2: MCP and ephemeral key regressions (strict -W error, zero ignores) ===
+$ uv run pytest -W error kanban/tests/security/test_ephemeral_mcp_tokens.py kanban/tests/security/test_mcp_keys.py kanban/tests/security/test_mcp_scopable_keys.py mcp/tests/ -v
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/kanban/.venv/bin/python3
 hypothesis profile 'default'
@@ -1352,6 +1356,6 @@ mcp/tests/test_yaml_out.py::test_dump_custom_class_raises_type_error PASSED [ 99
 mcp/tests/test_yaml_out.py::test_dump_empty_cases PASSED                 [ 99%]
 mcp/tests/test_yaml_out.py::test_free_text_secret_scrubbing_in_yaml_and_dict PASSED [100%]
 
-======================== 603 passed in 89.92s (0:01:29) ========================
+======================== 603 passed in 89.66s (0:01:29) ========================
 
 === ALL TEST PARTS PASSED ===

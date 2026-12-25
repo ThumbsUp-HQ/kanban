@@ -81,22 +81,15 @@ def _after_nested_begin(
             )
 
 
-_ENDED_SP_SNAP_PAIR_LEN = 2
-
-
 def _after_soft_rollback(session: Session, previous_transaction: SessionTransaction) -> None:
     if previous_transaction.parent is None:
         return
     snapshots = session.info.get("_rls_savepoint_snapshots")
     snap = snapshots.pop(id(previous_transaction), None) if isinstance(snapshots, dict) else None
     if snap is None:
-        ended = session.info.pop("_rls_ended_sp_snap", None)
-        if (
-            isinstance(ended, tuple)
-            and len(ended) == _ENDED_SP_SNAP_PAIR_LEN
-            and ended[0] == id(previous_transaction)
-        ):
-            snap = ended[1]
+        ended_snaps = session.info.get("_rls_ended_sp_snaps")
+        if isinstance(ended_snaps, dict):
+            snap = ended_snaps.pop(id(previous_transaction), None)
     if snap is None:
         return
     prev_bound, prev_ctx, prev_epoch = snap
@@ -121,7 +114,7 @@ def _after_transaction_end(session: Session, transaction: SessionTransaction) ->
         session.info.pop("rls_context", None)
         session.info.pop("rls_tx_epoch", None)
         session.info.pop("_rls_savepoint_snapshots", None)
-        session.info.pop("_rls_ended_sp_snap", None)
+        session.info.pop("_rls_ended_sp_snaps", None)
         session.info.pop("witness_request_id", None)
     else:
         snapshots = session.info.get("_rls_savepoint_snapshots")
@@ -129,8 +122,10 @@ def _after_transaction_end(session: Session, transaction: SessionTransaction) ->
             snap = snapshots.pop(id(transaction), None)
             if snap is not None:
                 # SQLAlchemy emits after_transaction_end before after_soft_rollback;
-                # retain only the most recently ended nested snapshot for rollback matching.
-                session.info["_rls_ended_sp_snap"] = (id(transaction), snap)
+                # retain ended nested snapshots keyed by transaction id for rollback matching.
+                ended_snaps = session.info.setdefault("_rls_ended_sp_snaps", {})
+                if isinstance(ended_snaps, dict):
+                    ended_snaps[id(transaction)] = snap
 
 
 event.listen(RLSSyncSession, "do_orm_execute", _do_orm_execute)
@@ -254,7 +249,7 @@ class RLSSessionFactory:
             sync_sess.info.pop("rls_context", None)
             sync_sess.info.pop("rls_tx_epoch", None)
             sync_sess.info.pop("_rls_savepoint_snapshots", None)
-            sync_sess.info.pop("_rls_ended_sp_snap", None)
+            sync_sess.info.pop("_rls_ended_sp_snaps", None)
             sync_sess.info.pop("witness_request_id", None)
             if conn is None:
                 return
@@ -296,6 +291,6 @@ class RLSSessionFactory:
             sess.info.pop("rls_context", None)
             sess.info.pop("rls_tx_epoch", None)
             sess.info.pop("_rls_savepoint_snapshots", None)
-            sess.info.pop("_rls_ended_sp_snap", None)
+            sess.info.pop("_rls_ended_sp_snaps", None)
             sess.info.pop("witness_request_id", None)
             await sess.close()

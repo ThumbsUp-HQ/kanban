@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -156,6 +157,15 @@ def test_4_hop_single_step_and_fingerprint_hygiene() -> None:
         now_mono_ns=now_ns + 1_000,
     )
 
+    # Verify domain separation decouples token_fingerprint_12 from raw SHA-256 DB digest prefix.
+    probe_tok = _syn_tok("kb", "agt", "domain", "sep", "probe", "value")
+    fp_probe = fingerprint_token_12(probe_tok)
+    assert (
+        fp_probe
+        == hashlib.sha256(b"kb-amep-token-fp/v1\x00" + probe_tok.encode("utf-8")).hexdigest()[:12]
+    )
+    assert fp_probe != hashlib.sha256(probe_tok.encode("utf-8")).hexdigest()[:12]
+
     # Single-step root chain and max depth=4 (5 hops: 0..4).
     w_root = verify_attenuation_chain((chain[0],), now_mono_ns=now_ns)
     assert w_root.principal_id == chain[0].principal_id
@@ -294,6 +304,7 @@ def test_amep_i1_to_i6_negative_invariants() -> None:
         (_mod(s0, max_depth=5),),
         (s0, _mod(s1, depth=2)),
         (_mod(s0, max_depth=1), s1, s2),
+        (s0, _mod(s1, max_depth=1), _mod(s2, max_depth=1)),
     ]
     for bad_chain in i1_cases:
         with pytest.raises(DelegationAttenuationError) as exc_i1:
@@ -355,6 +366,7 @@ def test_amep_i1_to_i6_negative_invariants() -> None:
         (s0, s1, _mod(s2, remaining_calls=-1)),
         (s0, s1, _mod(s2, expires_at_mono_ns=None)),
         (s0, s1, _mod(s2, expires_at_mono_ns=s1.expires_at_mono_ns + 1)),
+        (s0, _mod(s1, remaining_calls=10), _mod(s2, remaining_calls=15)),
         (s0, s1, s2, _mod(s3, remaining_calls=None)),
         (s0, s1, s2, _mod(s3, remaining_calls=26)),
         (s0, s1, s2, _mod(s3, expires_at_mono_ns=now_ns + MAX_EPHEMERAL_TTL_NS + 1)),
@@ -503,24 +515,47 @@ async def test_live_ephemeral_and_mcp_key_attenuation_wiring(
     )
     assert res_c.active is True
 
-    # Parent revocation helper raises DelegationRevokedError (AMEP_I6).
-    with pytest.raises(DelegationRevokedError):
-        verify_ephemeral_delegation_chain(
-            token_fingerprint=fingerprint_token_12(eph_tok),
-            workspace_id=ws_id,
-            execution_id=exec_id,
-            invoking_principal_id=user_id,
-            agent_principal_id=agent_id,
-            project_id=proj_id,
-            allowed_tools=["read_ticket"],
-            max_calls=5,
-            calls_used=1,
-            expires_at=datetime.now(UTC) + timedelta(seconds=60),
-            parent_active=False,
-        )
+    # Parent revocation helper raises DelegationRevokedError (AMEP_I6) both with and
+    # without an explicit active parent_step.
+    active_parent = DelegationStep(
+        step_kind="mcp_api_key",
+        credential_id=uuid.uuid4(),
+        token_fingerprint_12=fingerprint_token_12("active-parent"),
+        principal_id=user_id,
+        agent_principal_id=agent_id,
+        workspace_allowlist=frozenset({ws_id}),
+        project_allowlist=frozenset({proj_id}),
+        capability_mask=int(Capability.VIEW),
+        allowed_tools=ALLOWED_EPHEMERAL_TOOLS,
+        remaining_calls=25,
+        depth=0,
+        active=True,
+    )
+    for opt_parent in (None, active_parent):
+        with pytest.raises(DelegationRevokedError):
+            verify_ephemeral_delegation_chain(
+                token_fingerprint=fingerprint_token_12(eph_tok),
+                workspace_id=ws_id,
+                execution_id=exec_id,
+                invoking_principal_id=user_id,
+                agent_principal_id=agent_id,
+                project_id=proj_id,
+                allowed_tools=["read_ticket"],
+                max_calls=5,
+                calls_used=1,
+                expires_at=datetime.now(UTC) + timedelta(seconds=60),
+                parent_step=opt_parent,
+                parent_active=False,
+            )
 
     # Deactivating root user principal immediately fails child non-consume and consume
-    # through the live verify_ephemeral_delegation_chain(parent_active=False) AMEP_I6 path.
+    # without burning calls_used in Postgres.
+    calls_before = (
+        await db_session.execute(
+            text("SELECT calls_used FROM mcp_ephemeral_tokens WHERE execution_id = :eid"),
+            {"eid": exec_id},
+        )
+    ).scalar_one()
     await db_session.execute(
         text("UPDATE principals SET status = 'DISABLED' WHERE id = :id"), {"id": user_id}
     )
@@ -534,6 +569,13 @@ async def test_live_ephemeral_and_mcp_key_attenuation_wiring(
     )
     assert res_dead.active is False
     assert res_dead.reason == "TOKEN_EXPIRED_OR_REVOKED"
+    calls_after = (
+        await db_session.execute(
+            text("SELECT calls_used FROM mcp_ephemeral_tokens WHERE execution_id = :eid"),
+            {"eid": exec_id},
+        )
+    ).scalar_one()
+    assert calls_after == calls_before
 
     # Re-enable user and verify mcp_keys introspect_subject_token + invalid mask guard.
     await db_session.execute(

@@ -132,3 +132,48 @@ Round 3 delta cleanly resolves the `test_zero_database_and_zero_mcp_imports_in_l
 ## VERDICT: APPROVED
 
 All Clean-Room R1 hardening items are soundly implemented, covered by negative regression tests, and verified across all 7 static/security gates and `1,306` passing unit/integration tests (`99%` branch coverage). Ready for CI push and final Dual-Gate closure.
+
+
+---
+
+# API & Backend Specialist Gate Audit (Round 5 Delta): KAN-856
+
+- **Ticket:** `KAN-856` (`[KB-LEMMA-SEC-03] Implement GDP LemmaWitness[L] Capabilities, rls_tx_epoch TOCTOU Binding, FastAPI Guards & AMEP I1..I6 Attenuation`)
+- **Auditor:** `backend-architect` (Read-Only Native Subagent)
+- **Reviewed Delta & Artifacts:** 16 changed/added files (`3,996` patch lines, `+3,548 / -26`) against base `a0d08ca869b1492552c0f8e4f0d136aae1d61fd3` (`docs/qa/KAN-856/{git-diff.patch,build-check.txt,mypy-phantom-rejection-proof.txt,unit-test-results.txt}`)
+
+---
+
+## Round 5 Clean-Room R2 Remediation Verification
+
+1. **Multi-Level Nested Savepoint Snapshot Map (`database/session.py:84-129, 252, 294`, `kanban/tests/security/lemmas/test_witness_and_guards.py:736-767`):**
+   - Replaced single-slot `_rls_ended_sp_snap` with `_rls_ended_sp_snaps` dictionary keyed by `id(transaction)` (populated in `_after_transaction_end`, popped by `id(previous_transaction)` in `_after_soft_rollback`, and cleared on top-level `_after_transaction_end`, `_rebind_on_begin`, and `finally:`).
+   - Verified under both sequential double-nested savepoint rollbacks (`sp2.rollback()` followed by `sp1.rollback()`) and direct outer rollback while an inner savepoint remains open (`sp_outer.rollback()`). Even if CPython reuses an ended savepoint's memory address within the same outer transaction, `_after_transaction_end` overwrites `ended_snaps[id(tx)]` with the new savepoint's snapshot immediately before `_after_soft_rollback` pops it.
+2. **Domain-Separated `fingerprint_token_12`, `child.max_depth` Enforcement & `100%` `attenuation.py` Coverage (`kanban/security/lemmas/attenuation.py:97-104, 261-266, 323-330`, `kanban/tests/security/lemmas/test_amep_attenuation.py:307, 369`):**
+   - `fingerprint_token_12` prepends `_TOKEN_FINGERPRINT_DOMAIN = b"kb-amep-token-fp/v1\x00"` prior to SHA-256 hashing so 12-hex AMEP fingerprints are cryptographically domain-separated from persisted `token_sha256` / `key_hash` digests.
+   - `_validate_pair_narrowing` now enforces `child.depth <= child.max_depth` alongside `root_max_depth` and `child.max_depth <= parent.max_depth` (`AMEP_I1`).
+   - Sub-25 `remaining_calls` widening (`10 -> 15`) is covered directly, bringing `kanban/security/lemmas/attenuation.py` to `100%` statement and `100%` branch coverage (`152/152` statements, `72/72` branches).
+3. **`parent_step` Liveness Propagation & Pre-Decrement Principal Check (`kanban/security/ephemeral_mcp_tokens.py:214-220, 626-645, 698-718`, `test_amep_attenuation.py:520-579`):**
+   - `verify_ephemeral_delegation_chain` propagates `not (parent_active and execution_active)` onto explicit `parent_step` inputs via `replace(parent_step, active=False)`, guaranteeing `AMEP_I6` (`DelegationRevokedError`) fires regardless of whether `parent_step` was supplied.
+   - Non-consuming `introspect_and_consume_ephemeral_token` gates `EPHEMERAL_CALL_BUDGET_EXCEEDED` on `exec_active and principals_active` so disabled principals return `TOKEN_EXPIRED_OR_REVOKED` without leaking call-budget counters.
+   - Consuming `introspect_and_consume_ephemeral_token` verifies `_are_principals_active` before calling `consume_ephemeral_mcp_token(:digest, :tool_name)`, preventing revoked/disabled principals from incrementing `calls_used` in PostgreSQL.
+4. **Strict `rls_tx_epoch` & Non-Negative `fencing_token` Guards (`kanban/security/lemmas/witness.py:309-320`, `test_witness_and_guards.py:298-318`):**
+   - `LemmaWitness.__post_init__` rejects non-`(int | str)` / `bool` `rls_tx_epoch` values and negative / `bool` / non-`int` `fencing_token` values with `WitnessForgeryError`, maintaining `100%` statement and `100%` branch coverage (`261/261` statements, `68/68` branches).
+5. **Static, Security & Coverage Proof Verification (`docs/qa/KAN-856/{build-check.txt,unit-test-results.txt}`):**
+   - All 7 static and security gates exit `0` (`ruff check`, `ruff format --check` across `4,589` files, `mypy` across `1,875` files, `lint-imports` `2 kept / 0 broken`, `check_no_dashes --all`, `check_docs_taxonomy` `0` violations, `secret_scan_gate.py --full-history` `0` un-allowlisted secrets).
+   - `unit-test-results.txt` records verbatim `uv run pytest` invocations with `36` (`Part 1A`), `13` (`Part 1A-SEC`), `654` (`Part 1B`), and `603` (`Part 2`) passing tests under `-W error`, achieving `99%` combined branch coverage (`attenuation.py` `100%`, `witness.py` `100%`, `guards.py` `99%`; `513/513` statements, `177/178` branches).
+
+---
+
+## Non-Blocking Residual Notes
+
+1. **Minor Manifest Prose Drift (`database/AGENTS.md:23`):**
+   - `database/AGENTS.md:23` still mentions `with single-slot _rls_ended_sp_snap` from Round 2 rather than `_rls_ended_sp_snaps` keyed by transaction ID. Updating that single identifier in `database/AGENTS.md:23` is optional polish to avoid any doc-vs-code nit in Clean-Room R3.
+2. **Remaining Scope Notes (`guards.py:136->138`, in-process 5s witness lifetime, pre-existing `mcp_keys.py:1052`):**
+   - Single partial branch `136->138` in `guards.py` fails closed via `not_found()` (HTTP `404`) on non-`dict` JSON bodies; `LemmaWitness` remains intentionally unpicklable and process-local (`5s` max TTL).
+
+---
+
+## VERDICT: APPROVED
+
+All Clean-Room R2 findings are soundly remediated and backed by negative regression tests with `100%` statement coverage (`513/513`) and `99%` branch coverage (`177/178`). Ready for CI push and final Dual-Gate closure.

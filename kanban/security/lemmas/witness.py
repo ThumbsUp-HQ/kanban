@@ -307,14 +307,16 @@ class LemmaWitness[L: ProofTag]:
             msg = "Witness issued_at_mono_ns must be an integer."
             raise WitnessForgeryError(msg)
         raw_epoch: object = self.rls_tx_epoch
-        if isinstance(raw_epoch, bool):
-            msg = "Witness rls_tx_epoch must not be a boolean."
+        if raw_epoch is not None and (
+            isinstance(raw_epoch, bool) or not isinstance(raw_epoch, (int, str))
+        ):
+            msg = "Witness rls_tx_epoch must be an integer, string, or None."
             raise WitnessForgeryError(msg)
         raw_fencing: object = self.fencing_token
         if raw_fencing is not None and (
-            isinstance(raw_fencing, bool) or not isinstance(raw_fencing, int)
+            isinstance(raw_fencing, bool) or not isinstance(raw_fencing, int) or raw_fencing < 0
         ):
-            msg = "Witness fencing_token must be an integer or None."
+            msg = "Witness fencing_token must be a non-negative integer or None."
             raise WitnessForgeryError(msg)
         object.__setattr__(self, "principal_id", _normalize_uuid(self.principal_id))
         object.__setattr__(self, "agent_principal_id", _normalize_uuid(self.agent_principal_id))
