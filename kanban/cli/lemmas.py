@@ -253,6 +253,7 @@ def run_lemmas_verify(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
     equivalence_override: bool | None = None,
     require_equivalence_probes: bool = False,
     db_url: str | None = None,
+    check_db_url_password: bool = True,
     emit_smt2: str | None = None,
     json_out: str | None = None,
     stdout: Any = None,  # noqa: ANN401
@@ -266,7 +267,7 @@ def run_lemmas_verify(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
         err_stream.write("Error: --emit-smt2 - and --json-out - cannot both write to stdout.\n")
         return EXIT_FINDING
 
-    if db_url and has_database_url_password(db_url):
+    if check_db_url_password and db_url and has_database_url_password(db_url):
         err_stream.write(FORBIDDEN_ARGV_MSG + "\n")
         return EXIT_FINDING
 
@@ -435,6 +436,7 @@ def _cmd_lemmas_verify(args: argparse.Namespace) -> int:
         equivalence_override=args.equivalence,
         require_equivalence_probes=bool(args.require_equivalence_probes),
         db_url=db_url,
+        check_db_url_password=bool(getattr(args, "db_url", None)),
         emit_smt2=args.emit_smt2,
         json_out=args.json_out,
     )

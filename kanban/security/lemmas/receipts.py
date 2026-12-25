@@ -34,7 +34,11 @@ from typing import Any, Final, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from kanban.security.keys import derive_subkey
-from kanban.security.scrubber import contains_lone_surrogates, scrub_transcript_payload
+from kanban.security.scrubber import (
+    contains_lone_surrogates,
+    outbound_secret_scrubber,
+    scrub_transcript_payload,
+)
 from kanban.storage_contracts import LEMMA_RECEIPT_HKDF_INFO, LEMMA_RECEIPT_HKDF_PURPOSE
 
 __all__ = [
@@ -91,6 +95,7 @@ _RESIDUAL_SECRET_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
         "cookie_header",
         re.compile(r"(?i)\b(?:Cookie|Set-Cookie)\s*:\s*(?!\[REDACTED:)"),
     ),
+    ("basic_auth", re.compile(r"(?i)\bBasic\s+[A-Za-z0-9+/=]{12,}")),
 )
 
 _HEX64_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
@@ -265,6 +270,9 @@ def _assert_no_residual_secrets(
         if pattern.search(serialized_json) is not None:
             msg = f"Receipt payload rejected due to residual secret pattern ({label})"
             raise ReceiptValidationError(_CODE_SECRET, msg)
+    if outbound_secret_scrubber(serialized_json).redacted:
+        msg = "Receipt payload rejected due to residual outbound secret pattern"
+        raise ReceiptValidationError(_CODE_SECRET, msg)
     for raw in (*extra_secrets, verdict_nonce or ""):
         if raw and raw in serialized_json:
             msg = "Receipt payload rejected due to residual caller secret substring"
@@ -293,9 +301,9 @@ def _canonical_body_bytes(receipt_dict: Mapping[str, Any]) -> bytes:
     """Encode receipt payload deterministically excluding derived hash/MAC fields."""
     excluded = {"receipt_sha256", "receipt_hmac_sha256", "receipt_key_id"}
     body = {k: v for k, v in receipt_dict.items() if k not in excluded}
-    return json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
-        "utf-8"
-    )
+    return json.dumps(
+        body, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    ).encode("utf-8")
 
 
 def _compute_receipt_sha256(receipt_dict: Mapping[str, Any]) -> str:
@@ -490,7 +498,9 @@ def build_lemma_proof_receipt(  # noqa: PLR0913
     scrubbed["receipt_hmac_sha256"] = receipt_hmac
     scrubbed["receipt_key_id"] = effective_kid
 
-    serialized = json.dumps(scrubbed, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    serialized = json.dumps(
+        scrubbed, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
     _assert_no_residual_secrets(
         serialized,
         extra_secrets=extra_secrets,
@@ -562,6 +572,32 @@ _REQUIRED_RECEIPT_KEYS: Final[tuple[str, ...]] = (
     "duration_us",
     "verdict",
 )
+_OPTIONAL_STR_KEYS: Final[tuple[str, ...]] = (
+    "request_id",
+    "failed_lemma",
+    "principal_id",
+    "agent_principal_id",
+    "workspace_id",
+    "object_id",
+    "receipt_hmac_sha256",
+    "receipt_key_id",
+)
+_OPTIONAL_BOOL_KEYS: Final[tuple[str, ...]] = (
+    "complete_sharing_verified",
+    "public_share_active",
+)
+_ALLOWED_RECEIPT_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "schema_version",
+        "receipt_sha256",
+        "spec_tree_sha256",
+        "fencing_token",
+        "credential_fingerprint_12",
+        *_REQUIRED_RECEIPT_KEYS,
+        *_OPTIONAL_STR_KEYS,
+        *_OPTIONAL_BOOL_KEYS,
+    }
+)
 
 
 def _has_valid_receipt_envelope(
@@ -570,7 +606,10 @@ def _has_valid_receipt_envelope(
 ) -> tuple[Mapping[str, Any], str] | None:
     if not isinstance(receipt_data, Mapping):
         return None
-    if any(k not in receipt_data for k in _REQUIRED_RECEIPT_KEYS):
+    keys = set(receipt_data.keys())
+    if not keys.issubset(_ALLOWED_RECEIPT_KEYS) or any(
+        k not in receipt_data for k in _REQUIRED_RECEIPT_KEYS
+    ):
         return None
     raw_sha = receipt_data.get("receipt_sha256")
     spec_sha = receipt_data.get("spec_tree_sha256")
@@ -584,6 +623,13 @@ def _has_valid_receipt_envelope(
     )
     ws_ok = expected_workspace_id is None or receipt_data.get("workspace_id") == str(
         expected_workspace_id
+    )
+    opt_types_ok = all(
+        receipt_data.get(k) is None or isinstance(receipt_data.get(k), str)
+        for k in _OPTIONAL_STR_KEYS
+    ) and all(
+        receipt_data.get(k) is None or isinstance(receipt_data.get(k), bool)
+        for k in _OPTIONAL_BOOL_KEYS
     )
     strings_ok = (
         isinstance(receipt_id, str)
@@ -604,6 +650,7 @@ def _has_valid_receipt_envelope(
         and _HEX64_RE.fullmatch(spec_sha) is not None
         and fp_ok
         and ws_ok
+        and opt_types_ok
         and strings_ok
     )
     if not valid_meta or not isinstance(raw_sha, str):
@@ -636,7 +683,11 @@ def verify_lemma_proof_receipt(
 
     try:
         serialized = json.dumps(
-            dict(mapping_data), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            dict(mapping_data),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
         )
         if len(serialized.encode("utf-8")) > MAX_RECEIPT_BYTES:
             return False

@@ -653,11 +653,13 @@ async def post_verify_admin_security_lemmas(
             smt2_bundle: dict[str, str] | None = None
             if body.include_smt2:
                 if filter_ids is None:
-                    smt2_bundle = export_catalog_smt2(eval_dag)
+                    smt2_bundle = await asyncio.to_thread(export_catalog_smt2, eval_dag)
                 else:
-                    smt2_bundle = {
-                        lid: export_lemma_smt2(eval_dag.get(lid)) for lid in sorted(filter_ids)
-                    }
+                    smt2_bundle = await asyncio.to_thread(
+                        lambda: {
+                            lid: export_lemma_smt2(eval_dag.get(lid)) for lid in sorted(filter_ids)
+                        }
+                    )
 
             discharged, failed, receipt_verdict = _summarize_closure_verdict(
                 eval_dag,
@@ -674,7 +676,7 @@ async def post_verify_admin_security_lemmas(
             req_id = getattr(request.state, "request_id", None)
             receipt = build_lemma_proof_receipt(
                 theorem_id="ADMIN_SECURITY_LEMMA_SUITE",
-                discharged_lemmas=discharged[:48],
+                discharged_lemmas=discharged,
                 failed_lemma=failed,
                 spec_tree_sha256=proof_report.catalog_merkle_root,
                 verdict=receipt_verdict,
@@ -685,7 +687,7 @@ async def post_verify_admin_security_lemmas(
                 object_id=None,
                 capability_mask=0,
                 capabilities=(),
-                delegation_depth=0,
+                delegation_depth=1 if caller.agent_principal_id is not None else 0,
                 duration_us=round(
                     (proof_report.total_duration_ms + drt_report.duration_ms) * 1000.0
                 ),
@@ -699,6 +701,7 @@ async def post_verify_admin_security_lemmas(
                 workspace_id=ws_id,
                 object_id=None,
                 actor_principal_id=caller.principal_id,
+                master_kek=master_kek,
             )
 
             receipt_out = LemmaProofReceiptOut.from_receipt(receipt)

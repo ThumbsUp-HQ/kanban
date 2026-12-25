@@ -105,6 +105,7 @@ async def record_lemma_receipt(  # noqa: PLR0913
     workspace_id: uuid.UUID | None = None,
     object_id: uuid.UUID | None = None,
     actor_principal_id: uuid.UUID | None = None,
+    master_kek: bytes | None = None,
 ) -> uuid.UUID:
     """Append a scrubbed, hash-verified LemmaProofReceipt into hash-chained activity_records."""
     if event_type not in LEMMA_ACTIVITY_EVENT_TYPES:
@@ -113,7 +114,7 @@ async def record_lemma_receipt(  # noqa: PLR0913
 
     receipt_dict = receipt.to_dict()
     serialized_bytes = json.dumps(
-        receipt_dict, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        receipt_dict, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
     ).encode("utf-8")
     if len(serialized_bytes) > MAX_RECEIPT_BYTES:
         msg = (
@@ -121,7 +122,7 @@ async def record_lemma_receipt(  # noqa: PLR0913
             f"{MAX_RECEIPT_BYTES} bytes"
         )
         raise ReceiptValidationError(_CODE_TOO_LARGE, msg)
-    if not verify_lemma_proof_receipt(receipt_dict):
+    if not verify_lemma_proof_receipt(receipt_dict, master_kek=master_kek):
         msg = "Refusing to persist LemmaProofReceipt that fails integrity or secret checks"
         raise ReceiptValidationError(_CODE_INVALID_RECEIPT, msg)
 
@@ -162,6 +163,38 @@ async def record_lemma_receipt(  # noqa: PLR0913
     )
 
 
+def _redact_row_actor_fields(  # noqa: PLR0913
+    *,
+    actor_id: uuid.UUID | None,
+    actor_name: str | None,
+    actor_ws: uuid.UUID | None,
+    payload_pid_ws: uuid.UUID | None,
+    payload_aid_ws: uuid.UUID | None,
+    payload_dict: dict[str, Any],
+    workspace_id: uuid.UUID,
+    is_server_admin: bool,
+) -> tuple[uuid.UUID | None, str | None]:
+    """Redact cross-workspace or RLS-hidden actor and embedded receipt principal UUIDs."""
+    if is_server_admin:
+        return actor_id, actor_name
+    cross_ws_actor = actor_id is not None and (actor_ws is None or actor_ws != workspace_id)
+    embedded_actor_only = actor_id is None and (
+        payload_dict.get("principal_id") is not None
+        or payload_dict.get("agent_principal_id") is not None
+    )
+    if cross_ws_actor or embedded_actor_only:
+        if payload_dict:
+            payload_dict["principal_id"] = None
+            payload_dict["agent_principal_id"] = None
+        return None, "Restricted Principal"
+    if payload_dict:
+        if payload_dict.get("principal_id") is not None and payload_pid_ws != workspace_id:
+            payload_dict["principal_id"] = None
+        if payload_dict.get("agent_principal_id") is not None and payload_aid_ws != workspace_id:
+            payload_dict["agent_principal_id"] = None
+    return actor_id, actor_name
+
+
 async def list_workspace_lemma_receipts(  # noqa: PLR0913
     session: AsyncSession,
     *,
@@ -186,11 +219,31 @@ async def list_workspace_lemma_receipts(  # noqa: PLR0913
         "  a.actor_id AS actor_principal_id,",
         "  p.display_name AS actor_display_name,",
         "  p.workspace_id AS actor_workspace_id,",
+        "  pp.workspace_id AS payload_principal_workspace_id,",
+        "  pa.workspace_id AS payload_agent_workspace_id,",
         "  a.payload,",
         "  a.encryption_ver",
         "FROM activity_records a",
         "LEFT JOIN objects o ON o.id = a.object_id",
         "LEFT JOIN principals p ON p.id = a.actor_id",
+        "LEFT JOIN principals pp ON pp.id = CASE",
+        "  WHEN a.encryption_ver = 0",
+        (
+            "    AND (a.payload->>'principal_id') ~ "
+            "'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'"
+        ),
+        "  THEN (a.payload->>'principal_id')::uuid",
+        "  ELSE NULL",
+        "END",
+        "LEFT JOIN principals pa ON pa.id = CASE",
+        "  WHEN a.encryption_ver = 0",
+        (
+            "    AND (a.payload->>'agent_principal_id') ~ "
+            "'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'"
+        ),
+        "  THEN (a.payload->>'agent_principal_id')::uuid",
+        "  ELSE NULL",
+        "END",
         "WHERE a.workspace_id = :ws_id",
         "  AND a.event_type = ANY(:event_types)",
     ]
@@ -226,20 +279,16 @@ async def list_workspace_lemma_receipts(  # noqa: PLR0913
                 expected_workspace_id=row["workspace_id"],
             )
 
-        actor_id: uuid.UUID | None = row["actor_principal_id"]
-        actor_name = row["actor_display_name"]
-        actor_ws = row["actor_workspace_id"]
-        cross_ws_actor = actor_id is not None and (actor_ws is None or actor_ws != workspace_id)
-        embedded_actor_only = actor_id is None and (
-            payload_dict.get("principal_id") is not None
-            or payload_dict.get("agent_principal_id") is not None
+        actor_id, actor_name = _redact_row_actor_fields(
+            actor_id=row["actor_principal_id"],
+            actor_name=row["actor_display_name"],
+            actor_ws=row["actor_workspace_id"],
+            payload_pid_ws=row.get("payload_principal_workspace_id"),
+            payload_aid_ws=row.get("payload_agent_workspace_id"),
+            payload_dict=payload_dict,
+            workspace_id=workspace_id,
+            is_server_admin=is_server_admin,
         )
-        if not is_server_admin and (cross_ws_actor or embedded_actor_only):
-            actor_name = "Restricted Principal"
-            actor_id = None
-            if payload_dict:
-                payload_dict["principal_id"] = None
-                payload_dict["agent_principal_id"] = None
 
         results.append(
             StoredLemmaReceiptRow(

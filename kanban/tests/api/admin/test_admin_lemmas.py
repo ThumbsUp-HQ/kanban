@@ -506,6 +506,33 @@ def test_lemma_receipt_scrubbing_surrogates_hmac_size_and_perf() -> None:
         verify_lemma_proof_receipt({**r_dict, "theorem_id": _syn("kb_", "val_", "1234567890")})
         is False
     )
+    # Extra unknown keys rejected (matching LemmaProofReceiptOut extra="forbid")
+    extra_key_dict = {**r_dict, "injected": "x"}
+    extra_key_dict["receipt_sha256"] = _compute_receipt_sha256(extra_key_dict)
+    assert verify_lemma_proof_receipt(extra_key_dict) is False
+    # Invalid optional field types rejected
+    for bad_opt in (
+        {"complete_sharing_verified": "yes"},
+        {"request_id": 123},
+        {"receipt_key_id": 999},
+    ):
+        bad_opt_dict = {**r_dict, **bad_opt}
+        bad_opt_dict["receipt_sha256"] = _compute_receipt_sha256(bad_opt_dict)
+        assert verify_lemma_proof_receipt(bad_opt_dict) is False
+    # Non-RFC-8259 NaN / Infinity values rejected
+    assert verify_lemma_proof_receipt({**r_dict, "duration_us": float("nan")}) is False
+    assert verify_lemma_proof_receipt({**r_dict, "capability_mask": float("inf")}) is False
+    # Outbound scrubber secret classes and Basic Auth rejected in recomputed forged dicts
+    for raw_val in (
+        _syn("Bearer ", "AbCdEfGhIjKlMnOpQrStUvWx0123"),
+        _syn("Basic ", "dXNlcjpzZWNyZXQ="),
+        _syn("AKIA", "0123456789ABCDEF"),
+        _syn("ghp_", "a" * 36),
+        _syn("postgresql://user:", "pw123", "@127.0.0.1:5432/db"),
+    ):
+        forged_sec = {**r_dict, "theorem_id": raw_val}
+        forged_sec["receipt_sha256"] = _compute_receipt_sha256(forged_sec)
+        assert verify_lemma_proof_receipt(forged_sec) is False
     assert LemmaProofReceiptOut.from_receipt(receipt).receipt_sha256 == receipt.receipt_sha256
 
 
@@ -1286,6 +1313,38 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
             assert hidden_rows[0].receipt["principal_id"] is None
             assert hidden_rows[0].receipt["agent_principal_id"] is None
 
+            # Same-workspace actor_id with mismatched cross-workspace embedded principal_id and
+            # agent_principal_id must redact embedded UUIDs for WORKSPACE_ADMIN only.
+            mixed_rec = build_lemma_proof_receipt(
+                theorem_id="THM_MIXED_EMBEDDED",
+                discharged_lemmas=("LEM_A",),
+                spec_tree_sha256=root_sha,
+                verdict="PROVEN",
+                workspace_id=ws_id,
+                principal_id=ids["outsider"],
+                agent_principal_id=ids["outsider"],
+            )
+            mixed_act_id = await svc_record_receipt(
+                sess,
+                receipt=mixed_rec,
+                event_type=ActivityEventType.LEMMA_VERIFICATION_EXECUTED,
+                workspace_id=ws_id,
+                actor_principal_id=ids["sa"],
+            )
+            mixed_wa_rows = await list_workspace_lemma_receipts(
+                sess, workspace_id=ws_id, limit=50, is_server_admin=False
+            )
+            mixed_wa = next(r for r in mixed_wa_rows if r.activity_id == mixed_act_id)
+            assert mixed_wa.actor_principal_id == ids["sa"]
+            assert mixed_wa.receipt["principal_id"] is None
+            assert mixed_wa.receipt["agent_principal_id"] is None
+            mixed_sa_rows = await list_workspace_lemma_receipts(
+                sess, workspace_id=ws_id, limit=50, is_server_admin=True
+            )
+            mixed_sa = next(r for r in mixed_sa_rows if r.activity_id == mixed_act_id)
+            assert mixed_sa.receipt["principal_id"] == str(ids["outsider"])
+            assert mixed_sa.receipt["agent_principal_id"] == str(ids["outsider"])
+
             # Verify subset _serialize_report honors upstream DRT failure (BLOCKING-3)
             from kanban.security.lemmas.drt import DrtSuiteReport  # noqa: PLC0415
 
@@ -1423,6 +1482,16 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
             stripped_match = next(r for r in hmac_rows if r.activity_id == stripped_id)
             assert signed_match.integrity_verified is True
             assert stripped_match.integrity_verified is False
+
+            # Write-time master_kek check rejects unsigned receipt when key is provided
+            with pytest.raises(ReceiptValidationError) as exc_unsigned:
+                await svc_record_receipt(
+                    sess,
+                    receipt=rec_obj,
+                    workspace_id=ws_id,
+                    master_kek=kek_check,
+                )
+            assert exc_unsigned.value.code == "INVALID_PROOF_RECEIPT"
 
             enc_id = uuid.uuid4()
             await sess.execute(
