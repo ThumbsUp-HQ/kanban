@@ -90,8 +90,9 @@ def _atomic_write_text_secure(target: Path, content: str) -> None:
     fd_owned = True
     try:
         os.fchmod(fd, 0o600)
+        fh = os.fdopen(fd, "w", encoding="utf-8")
         fd_owned = False
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with fh:
             fh.write(content)
             fh.flush()
             os.fsync(fh.fileno())
@@ -225,10 +226,16 @@ def _format_human_summary(payload: dict[str, Any]) -> str:
     ]
     rls_info = payload.get("rls_equivalence_summary")
     if isinstance(rls_info, dict) and rls_info.get("executed"):
-        lines.append(
+        rls_line = (
             f"RLS ({rls_info.get('mode', 'unknown')}): {rls_info['overall_verdict']} "
             f"(all_proven={rls_info['all_proven']})"
         )
+        if rls_info.get("missing_required_probes"):
+            rls_line += (
+                " [missing_required_probes=True "
+                "(privileged role required for --require-equivalence-probes)]"
+            )
+        lines.append(rls_line)
     if payload.get("smt2_files"):
         lines.append(f"Emitted {len(payload['smt2_files'])} SMT-LIB v2.6 file(s)")
     lines.append(f"Overall: {overall} (exit_code={payload['exit_code']})")

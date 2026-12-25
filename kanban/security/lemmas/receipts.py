@@ -308,13 +308,22 @@ def _compute_receipt_hmac(
     master_kek: bytes,
     receipt_sha256: str,
     workspace_id: str | None,
+    receipt_key_id: str | None = None,
 ) -> str:
-    """Compute CRYP-01 HKDF-derived HMAC-SHA256 binding workspace scope to receipt_sha256."""
+    """Compute CRYP-01 HKDF-derived HMAC-SHA256 binding workspace scope, key ID, and digest."""
     # CASCADING CONTRACT [CRYP-01]: Frozen MASTER_KEK HKDF purpose "lemma-receipt/v1"
     # (info = b"kanban/lemma-receipt/v1").
     subkey = derive_subkey(master_kek, LEMMA_RECEIPT_HKDF_PURPOSE)
     ws_bytes = (workspace_id or "").encode("utf-8", errors="strict")
-    msg = RECEIPT_HMAC_DOMAIN + ws_bytes + b"\x00" + bytes.fromhex(receipt_sha256)
+    kid_bytes = (receipt_key_id or "").encode("utf-8", errors="strict")
+    msg = (
+        RECEIPT_HMAC_DOMAIN
+        + ws_bytes
+        + b"\x00"
+        + kid_bytes
+        + b"\x00"
+        + bytes.fromhex(receipt_sha256)
+    )
     return hmac.new(subkey, msg, hashlib.sha256).hexdigest()
 
 
@@ -410,6 +419,9 @@ def build_lemma_proof_receipt(  # noqa: PLR0913
 ) -> LemmaProofReceipt:
     """Build a scrubbed, bounded (<= 4096B), hash-verified LemmaProofReceipt."""
     t0 = time.perf_counter_ns()
+    if _HEX64_RE.fullmatch(spec_tree_sha256) is None:
+        msg = "spec_tree_sha256 must be a 64-character lowercase hex digest"
+        raise ReceiptValidationError(_CODE_INVALID_FIELD, msg)
     _validate_receipt_scalars(
         verdict=verdict,
         capability_mask=capability_mask,
@@ -440,9 +452,7 @@ def build_lemma_proof_receipt(  # noqa: PLR0913
         "complete_sharing_verified": complete_sharing_verified,
         "public_share_active": public_share_active,
     }
-    if _has_lone_surrogates_deep(raw_fields) or _has_lone_surrogates_deep(
-        (verdict_nonce, extra_secrets)
-    ):
+    if _has_lone_surrogates_deep((verdict_nonce, extra_secrets)):
         msg = "Receipt input contains forbidden UTF-16 lone surrogate code point"
         raise ReceiptValidationError(_CODE_SURROGATE, msg)
 
@@ -455,14 +465,6 @@ def build_lemma_proof_receipt(  # noqa: PLR0913
         msg = "Scrubbed receipt payload must be a JSON object"
         raise ReceiptValidationError(_CODE_INVALID_FIELD, msg)
 
-    # Reject short/unmatched caller secrets or residual credential formats before hashing
-    pre_hash_json = json.dumps(scrubbed, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    _assert_no_residual_secrets(
-        pre_hash_json,
-        extra_secrets=extra_secrets,
-        verdict_nonce=verdict_nonce,
-    )
-
     elapsed_us = (
         duration_us if duration_us is not None else max(0, (time.perf_counter_ns() - t0) // 1000)
     )
@@ -474,15 +476,16 @@ def build_lemma_proof_receipt(  # noqa: PLR0913
     receipt_hmac: str | None = None
     effective_kid: str | None = None
     if master_kek is not None:
-        receipt_hmac = _compute_receipt_hmac(
-            master_kek=master_kek,
-            receipt_sha256=receipt_sha256,
-            workspace_id=scrubbed["workspace_id"],
-        )
         effective_kid = _scrub_scalar_str(
             master_kek_kid,
             verdict_nonce=verdict_nonce,
             extra_secrets=extra_secrets,
+        )
+        receipt_hmac = _compute_receipt_hmac(
+            master_kek=master_kek,
+            receipt_sha256=receipt_sha256,
+            workspace_id=scrubbed["workspace_id"],
+            receipt_key_id=effective_kid,
         )
     scrubbed["receipt_hmac_sha256"] = receipt_hmac
     scrubbed["receipt_key_id"] = effective_kid
@@ -533,16 +536,32 @@ def _verify_receipt_hmac(
 ) -> bool:
     raw_hmac = receipt_data.get("receipt_hmac_sha256")
     ws_val = receipt_data.get("workspace_id")
+    kid_val = receipt_data.get("receipt_key_id")
     if not isinstance(raw_hmac, str) or _HEX64_RE.fullmatch(raw_hmac) is None:
         return False
     if ws_val is not None and not isinstance(ws_val, str):
+        return False
+    if kid_val is not None and not isinstance(kid_val, str):
         return False
     expected_hmac = _compute_receipt_hmac(
         master_kek=master_kek,
         receipt_sha256=raw_sha,
         workspace_id=ws_val,
+        receipt_key_id=kid_val,
     )
     return hmac.compare_digest(raw_hmac, expected_hmac)
+
+
+_REQUIRED_RECEIPT_KEYS: Final[tuple[str, ...]] = (
+    "receipt_id",
+    "theorem_id",
+    "discharged_lemmas",
+    "capability_mask",
+    "delegation_depth",
+    "capabilities",
+    "duration_us",
+    "verdict",
+)
 
 
 def _has_valid_receipt_envelope(
@@ -551,14 +570,30 @@ def _has_valid_receipt_envelope(
 ) -> tuple[Mapping[str, Any], str] | None:
     if not isinstance(receipt_data, Mapping):
         return None
+    if any(k not in receipt_data for k in _REQUIRED_RECEIPT_KEYS):
+        return None
     raw_sha = receipt_data.get("receipt_sha256")
     spec_sha = receipt_data.get("spec_tree_sha256")
+    receipt_id = receipt_data.get("receipt_id")
+    theorem_id = receipt_data.get("theorem_id")
+    discharged = receipt_data.get("discharged_lemmas")
+    caps = receipt_data.get("capabilities")
     fp12 = receipt_data.get("credential_fingerprint_12")
     fp_ok = fp12 is None or (
         isinstance(fp12, str) and FINGERPRINT_12_RE.fullmatch(fp12) is not None
     )
     ws_ok = expected_workspace_id is None or receipt_data.get("workspace_id") == str(
         expected_workspace_id
+    )
+    strings_ok = (
+        isinstance(receipt_id, str)
+        and bool(receipt_id)
+        and isinstance(theorem_id, str)
+        and bool(theorem_id)
+        and isinstance(discharged, (list, tuple))
+        and all(isinstance(x, str) for x in discharged)
+        and isinstance(caps, (list, tuple))
+        and all(isinstance(x, str) for x in caps)
     )
     valid_meta = (
         receipt_data.get("schema_version") == RECEIPT_SCHEMA_VERSION
@@ -569,16 +604,17 @@ def _has_valid_receipt_envelope(
         and _HEX64_RE.fullmatch(spec_sha) is not None
         and fp_ok
         and ws_ok
+        and strings_ok
     )
     if not valid_meta or not isinstance(raw_sha, str):
         return None
     try:
         _validate_receipt_scalars(
             verdict=receipt_data.get("verdict"),
-            capability_mask=receipt_data.get("capability_mask", 0),
-            delegation_depth=receipt_data.get("delegation_depth", 0),
+            capability_mask=receipt_data.get("capability_mask"),
+            delegation_depth=receipt_data.get("delegation_depth"),
             fencing_token=receipt_data.get("fencing_token"),
-            duration_us=receipt_data.get("duration_us", 0),
+            duration_us=receipt_data.get("duration_us"),
             credential_fingerprint_12=fp12,
         )
     except ReceiptValidationError:

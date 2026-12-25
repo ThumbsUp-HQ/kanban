@@ -66,7 +66,6 @@ _VERIFY_ACQUIRE_TIMEOUT_S = 0.05
 _MAX_PREDICATE_SUMMARY_LEN = 240
 _VALID_VERDICTS: frozenset[str] = frozenset(v.value for v in ProofVerdict)
 
-_verify_sems: weakref.WeakKeyDictionary[Any, asyncio.Semaphore] = weakref.WeakKeyDictionary()
 _cache_lock = threading.Lock()
 _cached_snapshot: tuple[str, str, CatalogProofReport, DrtSuiteReport, datetime] | None = None
 
@@ -214,10 +213,18 @@ class LemmaReceiptsResponseOut(BaseModel):
 
 
 def _get_verify_semaphore(app_state: Any) -> asyncio.Semaphore:  # noqa: ANN401
-    sem = _verify_sems.get(app_state)
+    """Return the per-app, per-event-loop semaphore capping concurrent lemma verifications."""
+    loop = asyncio.get_running_loop()
+    loop_map: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = (
+        getattr(app_state, "_lemma_verify_semaphores", None)
+    )
+    if loop_map is None:
+        loop_map = weakref.WeakKeyDictionary()
+        app_state._lemma_verify_semaphores = loop_map  # noqa: SLF001
+    sem = loop_map.get(loop)
     if sem is None:
         sem = asyncio.Semaphore(_VERIFY_MAX_CONCURRENT)
-        _verify_sems[app_state] = sem
+        loop_map[loop] = sem
     return sem
 
 
@@ -520,12 +527,13 @@ async def get_admin_security_lemmas(
         )
 
 
-def _summarize_closure_verdict(
+def _summarize_closure_verdict(  # noqa: PLR0913
     eval_dag: LemmaDAG,
     proof_report: CatalogProofReport,
     drt_report: DrtSuiteReport,
     *,
     rls_failed: bool,
+    rls_verdict_value: str | None = None,
     filter_ids: set[str] | None,
 ) -> tuple[list[str], str | None, str]:
     """Propagate proof/DRT/RLS failures transitively and preserve non-counterexample verdicts."""
@@ -566,7 +574,8 @@ def _summarize_closure_verdict(
     if first_failed_drt is not None:
         return discharged, first_failed_drt.lemma_id, "COUNTEREXAMPLE"
     if rls_failed:
-        return discharged, "RLS_CATALOG_EQUIVALENCE", "COUNTEREXAMPLE"
+        rls_receipt_verdict = "COUNTEREXAMPLE" if rls_verdict_value == "LEAK" else "UNVERIFIED"
+        return discharged, "RLS_CATALOG_EQUIVALENCE", rls_receipt_verdict
     return discharged, None, "PROVEN"
 
 
@@ -655,6 +664,9 @@ async def post_verify_admin_security_lemmas(
                 proof_report,
                 drt_report,
                 rls_failed=rls_report is not None and not rls_report.all_proven,
+                rls_verdict_value=(
+                    str(rls_report.overall_verdict.value) if rls_report is not None else None
+                ),
                 filter_ids=filter_ids,
             )
 

@@ -1433,7 +1433,10 @@ async def get_admin_diagnostics_endpoint(
             get_cached_lemma_proof_snapshot
         )
         try:
-            rls_report = await verify_rls_catalog_equivalence(session, run_equivalence_probes=False)
+            async with _maybe_savepoint(session):
+                rls_report = await verify_rls_catalog_equivalence(
+                    session, run_equivalence_probes=False
+                )
             rls_verdict = str(rls_report.overall_verdict.value)
             rls_all_proven = bool(rls_report.all_proven)
         except Exception as exc:

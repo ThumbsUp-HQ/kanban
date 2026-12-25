@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import time
 import uuid
 from typing import TYPE_CHECKING
@@ -264,7 +265,38 @@ def test_lemma_receipt_scrubbing_surrogates_hmac_size_and_perf() -> None:
         master_kek_kid="kek-v1",
     )
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    assert elapsed_ms < 25.0  # Generous CI headroom for single call
+    assert elapsed_ms < 25.0  # Generous CI headroom for cold first call
+    # Warm 200-iteration p95 latency benchmark matching kanban/AGENTS.md <= 1.0ms budget
+    samples_ms: list[float] = []
+    for _ in range(200):
+        t_iter = time.perf_counter_ns()
+        build_lemma_proof_receipt(
+            theorem_id="THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
+            discharged_lemmas=("LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY",),
+            spec_tree_sha256=root_sha,
+            verdict="PROVEN",
+            request_id="req-12345678",
+            principal_id=uuid.uuid4(),
+            workspace_id=ws_id,
+            object_id=uuid.uuid4(),
+            capability_mask=31,
+            capabilities=("VIEW", "COMMENT", "EDIT", "TRANSITION", "LINK"),
+            fencing_token=7,
+            delegation_depth=1,
+            credential_fingerprint_12="abcdef012345",
+            master_kek=kek,
+            master_kek_kid="kek-v1",
+        )
+        samples_ms.append((time.perf_counter_ns() - t_iter) / 1_000_000.0)
+    samples_ms.sort()
+    p95_ms = samples_ms[int(len(samples_ms) * 0.95) - 1]
+    is_traced = sys.gettrace() is not None or any(
+        sys.monitoring.get_tool(t) is not None for t in range(6)
+    )
+    budget_ms = 5.0 if is_traced else 1.0
+    assert p95_ms <= budget_ms, (
+        f"Receipt build p95={p95_ms:.3f}ms exceeded {budget_ms:.1f}ms budget"
+    )
     r_dict = receipt.to_dict()
     assert (
         len(json.dumps(r_dict, sort_keys=True, separators=(",", ":")).encode("utf-8"))
@@ -411,8 +443,54 @@ def test_lemma_receipt_scrubbing_surrogates_hmac_size_and_perf() -> None:
     )
     assert verify_lemma_proof_receipt({**r_dict, "workspace_id": 123}, master_kek=kek) is False
     assert verify_lemma_proof_receipt({**r_dict, "theorem_id": "X" * 5000}) is False
-    # Forged scalars or non-ASCII workspace_id with recomputed receipt_sha256 must return False
-    from kanban.security.lemmas.receipts import _compute_receipt_sha256  # noqa: PLC0415
+    # Forged scalars, mutated receipt_key_id, missing mandatory keys, or non-ASCII workspace_id
+    from kanban.security.lemmas.receipts import (  # noqa: PLC0415
+        _compute_receipt_sha256,
+        _verify_receipt_hmac,
+    )
+
+    with pytest.raises(ReceiptValidationError) as exc_spec:
+        build_lemma_proof_receipt(
+            theorem_id="THM_BAD_SPEC",
+            discharged_lemmas=("LEM_A",),
+            spec_tree_sha256="not-a-hex-digest",
+            verdict="PROVEN",
+        )
+    assert exc_spec.value.code == "INVALID_RECEIPT_FIELD"
+
+    assert (
+        verify_lemma_proof_receipt({**r_dict, "receipt_key_id": "kek-tampered"}, master_kek=kek)
+        is False
+    )
+    assert (
+        _verify_receipt_hmac(
+            {"receipt_hmac_sha256": "a" * 64, "workspace_id": 123},
+            raw_sha="b" * 64,
+            master_kek=kek,
+        )
+        is False
+    )
+    assert (
+        _verify_receipt_hmac(
+            {"receipt_hmac_sha256": "a" * 64, "workspace_id": str(ws_id), "receipt_key_id": 456},
+            raw_sha="b" * 64,
+            master_kek=kek,
+        )
+        is False
+    )
+    for missing_key in (
+        "receipt_id",
+        "theorem_id",
+        "discharged_lemmas",
+        "capability_mask",
+        "delegation_depth",
+        "capabilities",
+        "duration_us",
+        "verdict",
+    ):
+        stripped = {k: v for k, v in r_dict.items() if k != missing_key}
+        stripped["receipt_sha256"] = _compute_receipt_sha256(stripped)
+        assert verify_lemma_proof_receipt(stripped) is False
 
     for forged_patch in (
         {"verdict": "BOGUS"},
@@ -871,11 +949,12 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
         assert sub_poss["details"]["all_proven"] is False
         assert sub_poss["details"]["rls_equivalence"] == "POSSIBLE"
 
-        async def _boom_rls(*_a: object, **_kw: object) -> RlsEquivalenceReport:
-            msg = "catalog unavailable"
+        async def _sql_boom_rls(diag_session: AsyncSession, **_kw: object) -> RlsEquivalenceReport:
+            await diag_session.execute(text("SELECT 1 / 0"))
+            msg = "unreachable"
             raise RuntimeError(msg)
 
-        monkeypatch.setattr(rls_prover_mod, "verify_rls_catalog_equivalence", _boom_rls)
+        monkeypatch.setattr(rls_prover_mod, "verify_rls_catalog_equivalence", _sql_boom_rls)
         diag_rls_err = await client.get("/api/v1/admin/diagnostics")
         assert diag_rls_err.status_code == 200
         sub_err = diag_rls_err.json()["subsystems"]["lemma_security"]
@@ -968,6 +1047,7 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
             },
         )
         assert res_stale.status_code == 200
+        assert res_stale.json()["all_proven"] is False
         stale_rec = res_stale.json()["receipt"]
         assert stale_rec["verdict"] == "STALE_DEPENDENCY"
         assert stale_rec["failed_lemma"] == upstream_id
@@ -1037,6 +1117,22 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
         assert rls_rec["failed_lemma"] == "RLS_CATALOG_EQUIVALENCE"
         assert rls_dep_id not in rls_rec["discharged_lemmas"]
         assert target_thm not in rls_rec["discharged_lemmas"]
+
+        # Non-LEAK RLS failure (POSSIBLE) emits verdict="UNVERIFIED"
+        monkeypatch.setattr(admin_lemmas_mod, "verify_rls_catalog_equivalence", _possible_rls)
+        res_rls_poss = await client.post(
+            "/api/v1/admin/security/lemmas/verify",
+            json={
+                "lemma_ids": [rls_dep_id, target_thm],
+                "drt_samples_per_lemma": 16,
+                "complexity_permutations": 1,
+                "include_rls": True,
+            },
+        )
+        assert res_rls_poss.status_code == 200
+        poss_rec = res_rls_poss.json()["receipt"]
+        assert poss_rec["verdict"] == "UNVERIFIED"
+        assert poss_rec["failed_lemma"] == "RLS_CATALOG_EQUIVALENCE"
         monkeypatch.setattr(admin_lemmas_mod, "verify_rls_catalog_equivalence", orig_rls_admin)
 
         # Empty lemma_ids=[] with include_smt2=True exercises full catalog SMT2 export branch
@@ -1126,7 +1222,12 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
             with pytest.raises(ValueError, match="workspace_id"):
                 await svc_record_receipt(sess, receipt=no_ws_rec, workspace_id=None)
 
-            # Cross-workspace actor redaction for WORKSPACE_ADMIN & encrypted payload safety
+            # Write-side workspace mismatch rejected before DB insert
+            with pytest.raises(ReceiptValidationError) as exc_ws_mismatch:
+                await svc_record_receipt(sess, receipt=rec_obj, workspace_id=ids["other_ws_id"])
+            assert exc_ws_mismatch.value.code == "INVALID_PROOF_RECEIPT"
+
+            # Cross-workspace actor redaction for WORKSPACE_ADMIN (outer AND embedded receipt UUIDs)
             cross_rec = build_lemma_proof_receipt(
                 theorem_id="THM_CROSS",
                 discharged_lemmas=("LEM_A",),
@@ -1134,6 +1235,7 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
                 verdict="PROVEN",
                 workspace_id=ws_id,
                 principal_id=ids["outsider"],
+                agent_principal_id=ids["outsider"],
             )
             await svc_record_receipt(
                 sess,
@@ -1150,8 +1252,10 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
             restricted_rows = [r for r in ws_rows if r.actor_display_name == "Restricted Principal"]
             assert restricted_rows
             assert all(r.actor_principal_id is None for r in restricted_rows)
+            assert all(r.receipt.get("principal_id") is None for r in restricted_rows)
+            assert all(r.receipt.get("agent_principal_id") is None for r in restricted_rows)
 
-            # Direct check: RLS-hidden actor (actor_ws is None) also redacts actor UUID & label
+            # Direct check: RLS-hidden actor (actor_ws is None) redacts outer & embedded UUIDs
             from unittest.mock import AsyncMock, MagicMock  # noqa: PLC0415
 
             hidden_actor_id = uuid.uuid4()
@@ -1179,6 +1283,8 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
             )
             assert hidden_rows[0].actor_display_name == "Restricted Principal"
             assert hidden_rows[0].actor_principal_id is None
+            assert hidden_rows[0].receipt["principal_id"] is None
+            assert hidden_rows[0].receipt["agent_principal_id"] is None
 
             # Verify subset _serialize_report honors upstream DRT failure (BLOCKING-3)
             from kanban.security.lemmas.drt import DrtSuiteReport  # noqa: PLC0415
@@ -1341,6 +1447,84 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
             enc_match = next(r for r in enc_rows if r.activity_id == enc_id)
             assert enc_match.integrity_verified is False
             assert enc_match.receipt == {}
+
+        # 10b. HTTP request_id correlation on remaining 4 dedicated /access endpoints
+        import tempfile  # noqa: PLC0415
+        from pathlib import Path  # noqa: PLC0415
+
+        from kanban.attachments.storage import LocalFilesystemBlobStore  # noqa: PLC0415
+
+        await _set_session_cookies(
+            client,
+            factory,
+            session_service,
+            principal_id=ids["sa"],
+            workspace_id=ws_id,
+            aal_level=2,
+        )
+        res_grant = await client.post(
+            f"/api/v1/objects/{ids['issue_id']}/access/entries",
+            json={
+                "principal_id": str(ids["member"]),
+                "effect": "ALLOW",
+                "capabilities": ["VIEW"],
+            },
+        )
+        assert res_grant.status_code == 200
+        pr_grant = res_grant.json()["proof_receipt"]
+        assert pr_grant["request_id"] == res_grant.headers["x-request-id"]
+        assert verify_lemma_proof_receipt(pr_grant) is True
+
+        res_revoke = await client.request(
+            "DELETE",
+            f"/api/v1/objects/{ids['issue_id']}/access/entries",
+            json={"principal_id": str(ids["member"]), "effect": "ALLOW"},
+        )
+        assert res_revoke.status_code == 200
+        pr_rev = res_revoke.json()["proof_receipt"]
+        assert pr_rev["request_id"] == res_revoke.headers["x-request-id"]
+        assert verify_lemma_proof_receipt(pr_rev) is True
+
+        res_kill = await client.post(f"/api/v1/objects/{ids['issue_id']}/access/agent-kill-switch")
+        assert res_kill.status_code == 200
+        pr_kill = res_kill.json()["proof_receipt"]
+        assert pr_kill["request_id"] == res_kill.headers["x-request-id"]
+        assert verify_lemma_proof_receipt(pr_kill) is True
+
+        att_http_id = uuid.uuid4()
+        async with factory.session(
+            RLSContext(principal_id=ids["sa"], workspace_id=ws_id, aal_level=2)
+        ) as sess_att:
+            await sess_att.execute(
+                text(
+                    "INSERT INTO attachments ("
+                    "  id, workspace_id, project_id, owner_object_id, owner_object_type,"
+                    "  uploaded_by_id, original_filename, content_type, byte_size,"
+                    "  blob_sha256, storage_key"
+                    ") VALUES ("
+                    "  :id, :ws, :proj, :owner, CAST('project' AS object_kind),"
+                    "  :up, 'proof.png', 'image/png', 16, :sha, :skey"
+                    ")"
+                ),
+                {
+                    "id": att_http_id,
+                    "ws": ws_id,
+                    "proj": ids["proj_id"],
+                    "owner": ids["proj_id"],
+                    "up": ids["sa"],
+                    "sha": b"\x03" * 32,
+                    "skey": "sha256/03/03/" + ("03" * 32),
+                },
+            )
+            await sess_att.commit()
+
+        with tempfile.TemporaryDirectory() as tmp_att_dir:
+            app.state.attachment_blob_store = LocalFilesystemBlobStore(Path(tmp_att_dir))
+            res_att = await client.get(f"/api/v1/attachments/{att_http_id}/access")
+            assert res_att.status_code == 200
+            pr_att = res_att.json()["proof_receipt"]
+            assert pr_att["request_id"] == res_att.headers["x-request-id"]
+            assert verify_lemma_proof_receipt(pr_att) is True
 
         # 11. Concurrency semaphore 429 guard check
         sem = admin_lemmas_mod._get_verify_semaphore(app.state)  # noqa: SLF001

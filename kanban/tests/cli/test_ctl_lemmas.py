@@ -418,9 +418,97 @@ def test_ctl_lemmas_edge_branches_for_coverage(tmp_path: Path) -> None:
     assert _cmd_lemmas_verify(args_pw) == EXIT_FINDING
 
 
+def test_ctl_lemmas_overwrite_fchmod_and_summary(tmp_path: Path) -> None:
+    """Cover direct inline-pw guard, valid db_url, atomic overwrite, fchmod error, and summary."""
+    import argparse  # noqa: PLC0415
+
+    bad_scheme = "postgresql://"
+    err_pw = io.StringIO()
+    assert (
+        run_lemmas_verify(
+            db_url=f"{bad_scheme}u:{'p'}@h/db",
+            stdout=io.StringIO(),
+            stderr=err_pw,
+        )
+        == EXIT_FINDING
+    )
+    assert "SECRET_IN_ARGV_FORBIDDEN" in err_pw.getvalue()
+
+    args_valid_url = argparse.Namespace(
+        lemma=None,
+        drt_samples=16,
+        permutations=1,
+        include_rls=True,
+        equivalence=None,
+        require_equivalence_probes=False,
+        db_url="postgresql+asyncpg://kanban_app@/kanban?host=/run/pg",
+        emit_smt2=None,
+        json_out=None,
+    )
+    with patch("kanban.cli.lemmas.run_lemmas_verify", return_value=EXIT_OK) as mock_run:
+        assert _cmd_lemmas_verify(args_valid_url) == EXIT_OK
+        mock_run.assert_called_once()
+
+    existing_out = tmp_path / "existing.json"
+    existing_out.write_text('{"old": true}\n', encoding="utf-8")
+    assert (
+        run_lemmas_verify(
+            drt_samples=16,
+            permutations=1,
+            json_out=str(existing_out),
+            stdout=io.StringIO(),
+            stderr=io.StringIO(),
+        )
+        == EXIT_OK
+    )
+    assert '"all_proven": true' in existing_out.read_text(encoding="utf-8")
+
+    with patch("kanban.cli.lemmas.os.fchmod", side_effect=OSError("chmod blocked")):
+        err_chmod = io.StringIO()
+        assert (
+            run_lemmas_verify(
+                drt_samples=16,
+                permutations=1,
+                json_out=str(tmp_path / "chmod_fail.json"),
+                stdout=io.StringIO(),
+                stderr=err_chmod,
+            )
+            == EXIT_RUNTIME_ERROR
+        )
+    assert "chmod blocked" in err_chmod.getvalue()
+
+    # _format_human_summary surfaces missing_required_probes=True explanation
+    from kanban.cli.lemmas import _format_human_summary  # noqa: PLC0415
+
+    human_txt = _format_human_summary(
+        {
+            "all_proven": False,
+            "exit_code": 2,
+            "spec_tree_sha256": "0" * 64,
+            "summary": {
+                "proven_count": 32,
+                "total_lemmas": 32,
+                "canaries_killed": 23,
+                "canaries_total": 23,
+                "drt_samples_total": 64,
+                "drt_mismatches_count": 0,
+            },
+            "rls_equivalence_summary": {
+                "executed": True,
+                "mode": "catalog_only",
+                "overall_verdict": "PROVEN",
+                "all_proven": True,
+                "missing_required_probes": True,
+            },
+            "smt2_files": [],
+        }
+    )
+    assert "missing_required_probes=True" in human_txt
+
+
 @pytest.mark.asyncio
 async def test_execute_role_aware_rls_audit_privileged_and_catalog_paths() -> None:
-    """Cover privileged auto-probe and runtime catalog_only branches in _execute_role_aware_rls_audit."""
+    """Cover privileged auto-probe, explicit --no-equivalence, and catalog_only branches."""
     fake_report = RlsEquivalenceReport(
         overall_verdict=RlsVerdict.PROVEN,
         all_proven=True,
@@ -456,6 +544,14 @@ async def test_execute_role_aware_rls_audit_privileged_and_catalog_paths() -> No
             equivalence_override=None,
             require_equivalence_probes=True,
         )
+        rep_no_eq, mode_no_eq, missing_no_eq = await _execute_role_aware_rls_audit(
+            "postgresql+asyncpg://kanban_migrator@/kanban?host=/run/pg",
+            equivalence_override=False,
+            require_equivalence_probes=True,
+        )
     assert rep.all_proven is True
     assert mode == "catalog_and_equivalence_probes"
     assert missing is False
+    assert rep_no_eq.all_proven is True
+    assert mode_no_eq == "catalog_only"
+    assert missing_no_eq is True

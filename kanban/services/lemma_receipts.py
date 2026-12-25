@@ -131,6 +131,9 @@ async def record_lemma_receipt(  # noqa: PLR0913
     if resolved_ws_id is None:
         msg = "record_lemma_receipt requires an explicit workspace_id"
         raise ValueError(msg)
+    if receipt.workspace_id is not None and receipt.workspace_id != str(resolved_ws_id):
+        msg = "Receipt workspace_id does not match target workspace_id"
+        raise ReceiptValidationError(_CODE_INVALID_RECEIPT, msg)
 
     resolved_actor_id = actor_principal_id
     if resolved_actor_id is None and receipt.principal_id is not None:
@@ -226,13 +229,17 @@ async def list_workspace_lemma_receipts(  # noqa: PLR0913
         actor_id: uuid.UUID | None = row["actor_principal_id"]
         actor_name = row["actor_display_name"]
         actor_ws = row["actor_workspace_id"]
-        if (
-            not is_server_admin
-            and actor_id is not None
-            and (actor_ws is None or actor_ws != workspace_id)
-        ):
+        cross_ws_actor = actor_id is not None and (actor_ws is None or actor_ws != workspace_id)
+        embedded_actor_only = actor_id is None and (
+            payload_dict.get("principal_id") is not None
+            or payload_dict.get("agent_principal_id") is not None
+        )
+        if not is_server_admin and (cross_ws_actor or embedded_actor_only):
             actor_name = "Restricted Principal"
             actor_id = None
+            if payload_dict:
+                payload_dict["principal_id"] = None
+                payload_dict["agent_principal_id"] = None
 
         results.append(
             StoredLemmaReceiptRow(
