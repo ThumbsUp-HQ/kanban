@@ -1090,20 +1090,60 @@ def _assemble_concrete_viewers(
     return users, agents, redacted_concrete_viewers
 
 
+def _resolve_parent_doc_constraints(
+    parent_doc_id: uuid.UUID | None,
+    project_rec: Project | None,
+    workspace_name: str,
+    eff_project_id: uuid.UUID | None,
+    batch: HydratedManifestBatch,
+) -> tuple[set[uuid.UUID] | None, dict[uuid.UUID, tuple[int, str]] | None]:
+    """Compute parent Doc concrete viewers and group capability masks for Page attachments."""
+    if parent_doc_id is None:
+        return None, None
+    view_bit = int(Capability.VIEW)
+    parent_doc_viewers = {
+        era.principal_id
+        for era in batch.raw_era_by_object.get(parent_doc_id, [])
+        if ((era.effective_mask or 0) & view_bit) == view_bit
+    }
+    parent_doc_rec = batch.objects_by_id.get(parent_doc_id)
+    if parent_doc_rec is None:
+        return parent_doc_viewers, {}
+    parent_doc_proj = (
+        batch.projects_by_id.get(parent_doc_rec.project_id)
+        if parent_doc_rec.project_id is not None
+        else project_rec
+    )
+    parent_doc_scope = _resolve_scope_from_batch(
+        parent_doc_rec, parent_doc_proj, workspace_name, batch
+    )
+    parent_doc_eff_proj_id = parent_doc_proj.id if parent_doc_proj is not None else eff_project_id
+    parent_doc_group_masks = _collect_group_masks_for_object(
+        parent_doc_id,
+        parent_doc_rec,
+        parent_doc_scope.kind,
+        parent_doc_eff_proj_id,
+        batch,
+    )
+    return parent_doc_viewers, parent_doc_group_masks
+
+
 def _assemble_manifest_groups(
     group_masks: dict[uuid.UUID, tuple[int, str]],
     m_ctx: _ManifestContext,
     batch: HydratedManifestBatch,
-    parent_doc_denies: dict[uuid.UUID, int] | None,
+    parent_doc_group_masks: dict[uuid.UUID, tuple[int, str]] | None,
 ) -> list[ManifestGroup]:
     """Convert net group capability masks into in-boundary ManifestGroup entries."""
     view_bit = int(Capability.VIEW)
     groups: list[ManifestGroup] = []
     for gid, (raw_net_mask, grant_src) in group_masks.items():
         eff_mask = raw_net_mask
-        if parent_doc_denies is not None:
-            doc_deny = _compute_group_deny_mask(gid, parent_doc_denies, batch.ancestors_by_member)
-            eff_mask = raw_net_mask & (~doc_deny)
+        if parent_doc_group_masks is not None:
+            parent_entry = parent_doc_group_masks.get(gid)
+            if parent_entry is None:
+                continue
+            eff_mask = raw_net_mask & parent_entry[0]
         if (eff_mask & view_bit) != view_bit:
             continue
         g_princ = batch.principals_by_id.get(gid)
@@ -1165,16 +1205,9 @@ def assemble_access_manifest_for_object(
         f"{base_label} + {explicit_grant_count}" if explicit_grant_count > 0 else base_label
     )
 
-    parent_doc_viewers: set[uuid.UUID] | None = None
-    parent_doc_denies: dict[uuid.UUID, int] | None = None
-    if parent_doc_id is not None:
-        view_bit = int(Capability.VIEW)
-        parent_doc_viewers = {
-            era.principal_id
-            for era in batch.raw_era_by_object.get(parent_doc_id, [])
-            if ((era.effective_mask or 0) & view_bit) == view_bit
-        }
-        parent_doc_denies = _collect_deny_map_for_acls(batch.acls_by_object.get(parent_doc_id, []))
+    parent_doc_viewers, parent_doc_group_masks = _resolve_parent_doc_constraints(
+        parent_doc_id, project_rec, workspace_name, eff_project_id, batch
+    )
 
     users, agents, redacted_concrete_viewers = _assemble_concrete_viewers(
         object_id, m_ctx, batch, parent_doc_viewers
@@ -1182,7 +1215,7 @@ def assemble_access_manifest_for_object(
     group_masks = _collect_group_masks_for_object(
         object_id, object_rec, inherited_scope.kind, eff_project_id, batch
     )
-    groups = _assemble_manifest_groups(group_masks, m_ctx, batch, parent_doc_denies)
+    groups = _assemble_manifest_groups(group_masks, m_ctx, batch, parent_doc_group_masks)
     deny_overrides = _collect_merged_deny_overrides(
         object_id, eff_project_id, m_ctx, batch, parent_doc_id=parent_doc_id
     )
@@ -1259,10 +1292,84 @@ def _classify_draft_admin_pids(
     return admin_concrete_pids, admin_group_pids
 
 
+def _extract_batch_draft_admin_pids(
+    attachment: Attachment,
+    batch: HydratedManifestBatch,
+) -> set[uuid.UUID]:
+    """Extract admin principal/group IDs from the RPC-hydrated AccessManifest batch."""
+    admin_bit = int(Capability.ADMIN)
+    batch_admin_pids: set[uuid.UUID] = {
+        pid
+        for pid, role_val in batch.project_roles_by_project.get(attachment.project_id, {}).items()
+        if role_val == "PROJECT_ADMIN"
+    }
+    batch_admin_pids.update(
+        pid
+        for pid, role_val in batch.workspace_roles_by_ws.get(attachment.workspace_id, {}).items()
+        if role_val in _WS_ADMIN_ROLES
+    )
+    batch_admin_pids.update(
+        pid
+        for pid, mask_val in batch.project_label_masks_by_project.get(
+            attachment.project_id, {}
+        ).items()
+        if (mask_val & admin_bit) == admin_bit
+    )
+    batch_admin_pids.update(
+        pid
+        for pid, mask_val in batch.workspace_label_masks_by_ws.get(
+            attachment.workspace_id, {}
+        ).items()
+        if (mask_val & admin_bit) == admin_bit
+    )
+    return batch_admin_pids
+
+
+async def _hydrate_draft_principals_and_handles(
+    session: AsyncSession,
+    all_target_pids: set[uuid.UUID],
+    batch: HydratedManifestBatch | None,
+) -> tuple[dict[uuid.UUID, Principal], dict[uuid.UUID, str]]:
+    """Load draft target principals and handles while reusing batch entries when provided."""
+    principals_by_id: dict[uuid.UUID, Principal] = (
+        dict(batch.principals_by_id) if batch is not None else {}
+    )
+    user_handles: dict[uuid.UUID, str] = dict(batch.user_handles_by_id) if batch is not None else {}
+    missing_pids = [pid for pid in all_target_pids if pid not in principals_by_id]
+    if missing_pids:
+        for princ in (
+            (await session.execute(select(Principal).where(Principal.id.in_(missing_pids))))
+            .scalars()
+            .all()
+        ):
+            principals_by_id[princ.id] = princ
+
+    missing_handle_pids = [
+        pid
+        for pid in all_target_pids
+        if (target_p := principals_by_id.get(pid)) is not None
+        and target_p.principal_type == "USER"
+        and pid not in user_handles
+    ]
+    if missing_handle_pids:
+        for oid, ckey in (
+            await session.execute(
+                select(ObjectRecord.id, ObjectRecord.canonical_key).where(
+                    ObjectRecord.id.in_(missing_handle_pids)
+                )
+            )
+        ).all():
+            if ckey:
+                user_handles[oid] = f"@{ckey.lstrip('@')}"
+    return principals_by_id, user_handles
+
+
 async def _load_draft_admin_principals(
     session: AsyncSession,
     attachment: Attachment,
     caller_id: uuid.UUID,
+    *,
+    batch: HydratedManifestBatch | None = None,
 ) -> tuple[
     dict[uuid.UUID, Principal],
     dict[uuid.UUID, str],
@@ -1319,8 +1426,15 @@ async def _load_draft_admin_principals(
         .all()
     )
     admin_pids = {rb.principal_id for rb in rb_rows} | prl_pids
+    if batch is not None:
+        admin_pids |= _extract_batch_draft_admin_pids(attachment, batch)
     all_target_pids = admin_pids | {attachment.uploaded_by_id, caller_id}
     members_by_anc: dict[uuid.UUID, list[uuid.UUID]] = {}
+    if batch is not None:
+        for pid in admin_pids:
+            if (b_members := batch.members_by_ancestor.get(pid)) is not None:
+                members_by_anc[pid] = list(dict.fromkeys(b_members))
+                all_target_pids.update(b_members)
     if admin_pids:
         for m_id, anc_id in (
             await session.execute(
@@ -1335,30 +1449,14 @@ async def _load_draft_admin_principals(
                 )
             )
         ).all():
-            members_by_anc.setdefault(anc_id, []).append(m_id)
+            existing = members_by_anc.setdefault(anc_id, [])
+            if m_id not in existing:
+                existing.append(m_id)
             all_target_pids.add(m_id)
 
-    principals_by_id = {
-        p.id: p
-        for p in (
-            await session.execute(select(Principal).where(Principal.id.in_(list(all_target_pids))))
-        )
-        .scalars()
-        .all()
-    }
-    user_handles: dict[uuid.UUID, str] = {}
-    user_pids = [p.id for p in principals_by_id.values() if p.principal_type == "USER"]
-    if user_pids:
-        for oid, ckey in (
-            await session.execute(
-                select(ObjectRecord.id, ObjectRecord.canonical_key).where(
-                    ObjectRecord.id.in_(user_pids)
-                )
-            )
-        ).all():
-            if ckey:
-                user_handles[oid] = f"@{ckey.lstrip('@')}"
-
+    principals_by_id, user_handles = await _hydrate_draft_principals_and_handles(
+        session, all_target_pids, batch
+    )
     admin_concrete_pids, admin_group_pids = _classify_draft_admin_pids(
         admin_pids, principals_by_id, members_by_anc
     )
@@ -1491,12 +1589,16 @@ async def _collect_draft_manifest_groups(
         return []
     view_bit = int(Capability.VIEW)
     proj_deny_map = _collect_deny_map_for_acls(batch.acls_by_object.get(project_id, []))
+    group_rows: list[Group] = [
+        batch.groups_by_id[gid] for gid in admin_group_pids if gid in batch.groups_by_id
+    ]
+    missing_gids = [gid for gid in admin_group_pids if gid not in batch.groups_by_id]
+    if missing_gids:
+        group_rows.extend(
+            (await session.execute(select(Group).where(Group.id.in_(missing_gids)))).scalars().all()
+        )
     groups: list[ManifestGroup] = []
-    for g in (
-        (await session.execute(select(Group).where(Group.id.in_(list(admin_group_pids)))))
-        .scalars()
-        .all()
-    ):
+    for g in group_rows:
         gp = principals_by_id.get(g.id)
         if gp is None or _is_out_of_boundary(gp, m_ctx):
             continue
@@ -1507,7 +1609,8 @@ async def _collect_draft_manifest_groups(
             ManifestGroup(
                 principal_id=g.id,
                 name=g.name,
-                member_count=len(set(members_by_anc.get(g.id, []))),
+                member_count=batch.group_member_counts.get(g.id)
+                or len(set(members_by_anc.get(g.id, []))),
                 external_source=g.external_source,  # type: ignore[arg-type]
                 capabilities=["VIEW", "ADMIN", "DELETE"],
                 grant_source="workspace_admin",
@@ -1556,7 +1659,7 @@ async def _build_draft_attachment_access_manifest(
         admin_concrete_pids,
         admin_group_pids,
         members_by_anc,
-    ) = await _load_draft_admin_principals(session, attachment, caller.principal_id)
+    ) = await _load_draft_admin_principals(session, attachment, caller.principal_id, batch=batch)
     merged_principals = {**batch.principals_by_id, **principals_by_id}
     merged_handles = {**batch.user_handles_by_id, **user_handles}
     effective_admin_pids = _augment_draft_admin_pids_from_era(

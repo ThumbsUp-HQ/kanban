@@ -1,9 +1,9 @@
 === RUFF CHECK ===
 All checks passed!
 === RUFF FORMAT CHECK ===
-4579 files already formatted
+4581 files already formatted
 === MYPY ===
-Success: no issues found in 1868 source files
+Success: no issues found in 1870 source files
 === LINT-IMPORTS ===
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
@@ -20,7 +20,7 @@ Success: no issues found in 1868 source files
 Contracts
 ---------
 
-Analyzed 1632 files, 7264 dependencies.
+Analyzed 1634 files, 7266 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
@@ -33,18 +33,17 @@ Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt ex
 Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/kanban/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
 OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
 === CHECK MIGRATIONS ===
-OK: All 130 migrations valid. Single head: p6_63_access_manifest_role_bindings_rpc
+OK: All 131 migrations valid. Single head: p6_64_harden_manifest_role_bindings_rpc
 === AUDIT RLS EQUIVALENCE ===
-DROP DATABASE
 NOTICE:  database "kanban_audit_tmp" does not exist, skipping
+DROP DATABASE
 CREATE DATABASE
 ✅ pgrls overall_verdict=PROVEN PROVEN=108 LEAK=0 POSSIBLE=0 UNKNOWN=0 EXEMPT=2
 ✅ equivalence_probes: 11/11 passed
-DROP DATABASE
 === WEB CHECK API ===
 
 > @kanban/web@0.1.0 check:api /home/adamoutler/kanban/kanban/web
 > node scripts/gen-api.mjs && git diff --exit-code src/api/schema.gen.ts openapi.json
 
 ✨ openapi-typescript 7.6.1
-🚀 /home/adamoutler/kanban/kanban/web/openapi.json → /home/adamoutler/kanban/kanban/web/src/api/schema.gen.ts [693.4ms]
+🚀 /home/adamoutler/kanban/kanban/web/openapi.json → /home/adamoutler/kanban/kanban/web/src/api/schema.gen.ts [706.1ms]

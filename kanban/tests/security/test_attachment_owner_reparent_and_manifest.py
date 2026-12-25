@@ -3351,3 +3351,172 @@ async def test_draft_manifest_admin_agent_guest_boundary_and_non_issue_comment_r
         )
     assert exc_403.value.status == 403
     assert exc_403.value.code == "INSUFFICIENT_CAPABILITY"
+
+
+@pytest.mark.asyncio
+async def test_page_manifest_excludes_page_only_group_and_draft_shows_rb_admin_grp(
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """Verify Page parent-Doc group VIEW intersection and draft RB admin group visibility."""
+    ws_id = await create_workspace(db_session, name="R3Fixes WS")
+    admin_id = await create_user(db_session, ws_id, handle="@r3_adm", display_name="R3 Admin")
+    uploader_id = await create_user(db_session, ws_id, handle="@r3_upl", display_name="R3 Uploader")
+    guest_id = await create_user(db_session, ws_id, handle="@r3_gst", display_name="R3 Guest")
+    pg_member_id = await create_user(db_session, ws_id, handle="@r3_pgm", display_name="R3 PGM")
+    grp_admin_member_id = await create_user(
+        db_session, ws_id, handle="@r3_gam", display_name="R3 GroupAdminMem"
+    )
+    page_only_grp_id = await create_group(db_session, ws_id, name="PageOnlyGroup")
+    rb_admin_grp_id = await create_group(db_session, ws_id, name="ProjAdminsGrp")
+    await add_group_member(db_session, ws_id, page_only_grp_id, pg_member_id)
+    await add_group_member(db_session, ws_id, rb_admin_grp_id, grp_admin_member_id)
+
+    proj_id = await create_project(
+        db_session, ws_id, identifier="R3FX", name="R3 Fixes Proj", created_by_id=admin_id
+    )
+    await add_role_binding(
+        db_session, ws_id, admin_id, role="PROJECT_ADMIN", scope_type="project", project_id=proj_id
+    )
+    await add_role_binding(
+        db_session,
+        ws_id,
+        rb_admin_grp_id,
+        role="PROJECT_ADMIN",
+        scope_type="project",
+        project_id=proj_id,
+    )
+    await add_role_binding(
+        db_session, ws_id, uploader_id, role="MEMBER", scope_type="project", project_id=proj_id
+    )
+    await add_role_binding(
+        db_session, ws_id, guest_id, role="WORKSPACE_GUEST", scope_type="workspace"
+    )
+    await add_acl_entry(
+        db_session,
+        ws_id,
+        proj_id,
+        guest_id,
+        effect="ALLOW",
+        capability_mask=int(Capability.VIEW | Capability.EDIT),
+    )
+
+    doc_id, page_id = await _seed_doc_with_page(db_session, ws_id, proj_id, admin_id, "r3-parent")
+    # Grant PageOnlyGroup direct ALLOW VIEW strictly on child Page P (no grant on parent Doc D).
+    await add_acl_entry(
+        db_session,
+        ws_id,
+        page_id,
+        page_only_grp_id,
+        effect="ALLOW",
+        capability_mask=int(Capability.VIEW),
+    )
+    await rebuild_era(db_session, ws_id)
+
+    store = LocalFilesystemBlobStore(tmp_path / "r3_blobs")
+    svc = AttachmentService(store, b"\x55" * 32)
+    admin_ctx = PrincipalContext(
+        principal_id=admin_id, workspace_id=ws_id, token_scopes=("session",)
+    )
+    uploader_ctx = PrincipalContext(
+        principal_id=uploader_id, workspace_id=ws_id, token_scopes=("session",)
+    )
+    guest_ctx = PrincipalContext(
+        principal_id=guest_id, workspace_id=ws_id, token_scopes=("session",)
+    )
+
+    key_p, sha_p = store.store(_make_png_bytes("teal"))
+    page_att = Attachment(
+        id=uuid.uuid4(),
+        workspace_id=ws_id,
+        project_id=proj_id,
+        owner_object_id=page_id,
+        owner_object_type=ObjectKind.PAGE,
+        uploaded_by_id=admin_id,
+        original_filename="page-only.png",
+        content_type="image/png",
+        byte_size=10,
+        blob_sha256=sha_p,
+        storage_key=key_p,
+    )
+    db_session.add(page_att)
+    await db_session.flush()
+
+    # 1a. PageOnlyGroup lacks VIEW on parent Doc D -> excluded from Page attachment manifest.
+    pa_man_before = await build_attachment_access_manifest(db_session, admin_ctx, page_att)
+    assert all(g.principal_id != page_only_grp_id for g in pa_man_before.groups)
+    assert all(u.principal_id != pg_member_id for u in pa_man_before.users)
+
+    # 1b. Granting VIEW on parent Doc D too -> PageOnlyGroup appears with VIEW.
+    await add_acl_entry(
+        db_session,
+        ws_id,
+        doc_id,
+        page_only_grp_id,
+        effect="ALLOW",
+        capability_mask=int(Capability.VIEW),
+    )
+    await rebuild_era(db_session, ws_id)
+    pa_man_after = await build_attachment_access_manifest(db_session, admin_ctx, page_att)
+    pg_entry = next((g for g in pa_man_after.groups if g.principal_id == page_only_grp_id), None)
+    assert pg_entry is not None
+    assert "VIEW" in pg_entry.capabilities
+
+    # 2. Draft attachment manifests under SET LOCAL ROLE kanban_app (FORCE RLS):
+    # RoleBinding-backed PROJECT_ADMIN group (no PrincipalRoleLabel) is visible to
+    # non-admin MEMBER uploader and hidden from WORKSPACE_GUEST uploader.
+    up_mem = await svc.upload_attachment(
+        db_session,
+        uploader_ctx,
+        proj_id,
+        ws_id,
+        None,
+        "member-draft.png",
+        _make_png_bytes("gold"),
+        "image/png",
+    )
+    up_gst = await svc.upload_attachment(
+        db_session,
+        guest_ctx,
+        proj_id,
+        ws_id,
+        None,
+        "guest-draft.png",
+        _make_png_bytes("silver"),
+        "image/png",
+    )
+    mem_att_id = uuid.UUID(str(up_mem["id"]))
+    gst_att_id = uuid.UUID(str(up_gst["id"]))
+
+    async with db_session.begin_nested():
+        await db_session.execute(text("SET LOCAL ROLE kanban_app"))
+        await db_session.execute(
+            text(
+                "SELECT set_config('app.workspace_id', :ws, true), "
+                "set_config('app.principal_id', :p, true), "
+                "set_config('app.aal_level', '1', true), "
+                "set_config('app.token_scopes', 'session', true)"
+            ),
+            {"ws": str(ws_id), "p": str(uploader_id)},
+        )
+        mem_att = await db_session.get(Attachment, mem_att_id)
+        assert mem_att is not None
+        mem_man = await build_attachment_access_manifest(db_session, uploader_ctx, mem_att)
+        assert any(g.principal_id == rb_admin_grp_id for g in mem_man.groups)
+
+    async with db_session.begin_nested():
+        await db_session.execute(text("SET LOCAL ROLE kanban_app"))
+        await db_session.execute(
+            text(
+                "SELECT set_config('app.workspace_id', :ws, true), "
+                "set_config('app.principal_id', :p, true), "
+                "set_config('app.aal_level', '1', true), "
+                "set_config('app.token_scopes', 'session', true)"
+            ),
+            {"ws": str(ws_id), "p": str(guest_id)},
+        )
+        gst_att = await db_session.get(Attachment, gst_att_id)
+        assert gst_att is not None
+        gst_man = await build_attachment_access_manifest(db_session, guest_ctx, gst_att)
+        assert all(g.principal_id != rb_admin_grp_id for g in gst_man.groups)
+        assert [u.principal_id for u in gst_man.users] == [guest_id]

@@ -1,5 +1,5 @@
 diff --git a/README.md b/README.md
-index 86adfc30..d4518f71 100644
+index 86adfc30..7a8d5919 100644
 --- a/README.md
 +++ b/README.md
 @@ -347,8 +347,8 @@ flowchart LR
@@ -8,13 +8,13 @@ index 86adfc30..d4518f71 100644
  | :--- | :--- | :--- |
 -| **`database/`** | 101 SQLAlchemy 2.0 models, 126 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
 -| **`kanban/`** | FastAPI app (`328` paths, `435` operations, `461` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
-+| **`database/`** | 101 SQLAlchemy 2.0 models, 130 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
++| **`database/`** | 101 SQLAlchemy 2.0 models, 131 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
 +| **`kanban/`** | FastAPI app (`329` paths, `436` operations, `461` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
  | **`mcp/`** | 3 isolated Streamable HTTP surfaces (`10` agent + `3` docs + `12` admin = `25` tools), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` detail-tier (LOD) YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
  | **`agent/`** | LLM `ProviderRouter` (`openai`, `gemini`, `ollama`, `fixture`), Inline Editor AI Autocomplete (Sparkle `1.5s` cloud / `3s` Ollama), stdin-pipe CLI & mTLS `remote_runner` | `AirGapGuard` fail-closed egress, direct stdin-pipe `execve`, `kanban-agent validate-*` offline test workbench |
  
 diff --git a/database/AGENTS.md b/database/AGENTS.md
-index bd4585a5..98108548 100644
+index bd4585a5..d2789d98 100644
 --- a/database/AGENTS.md
 +++ b/database/AGENTS.md
 @@ -18,15 +18,16 @@ None. This is the foundational leaf module in the workspace dependency hierarchy
@@ -26,7 +26,7 @@ index bd4585a5..98108548 100644
  - database.migrations: Alembic migrations including p6_31_oauth_grant_resource_and_pkce_enforce adding scope_tier/resource to oauth_grants and pkce_enforce to oauth_clients, p6_30_workflow_state_emoji adding custom emoji override column and check constraint to workflow_states, p6_29_editable_custom_fields adding field_kind and issue_custom_field_values with FORCE ROW LEVEL SECURITY, p6_16_oauth_confidential_clients updating oauth_clients with confidential client secret hash/prefix and check constraints, p5_12_custom_field_approvals with FORCE ROW LEVEL SECURITY and custom_field_manifest_tamper_revoke trigger on custom_field_definitions, p5_05a_ai_providers_and_ledgers with envelope-encrypted ai_provider_configs and atomic ai_token_ledgers, and p4_16_oauth_device_codes.
  - database.session: RLSContext, bind_rls_context, RLSSessionFactory, create_rls_engine, and fail-closed security exceptions (RLSContextError, UnboundRLSSessionError, RLSRoleViolationError).
  - database.rls.catalog_inspector: Read-only PostgreSQL RLS governance inspector (`inspect_rls_catalog`, `RlsCatalogSnapshot`, `RlsTableSnapshot`, `RlsPolicyEntry`, `RlsRoleSnapshot`, `SecurityDefinerFuncSnapshot`, `RlsExposedViewSnapshot`, `is_pinned_safe_search_path`, `EXPECTED_RLS_GUCS`, `EXEMPT_RLS_TABLES`) excluding `kb_harness` and maintaining zero `kanban`/`mcp`/`agent` imports, paired with migration `p6_57_restrictive_rls_and_secdef_hardening` enforcing `AS RESTRICTIVE` workspace guards and `SECURITY DEFINER` `PUBLIC` revocation.
-+- Attachment ownership & manifest conservation (`p6_60_attachment_owner_and_manifest_conservation`, `p6_61_cas_refcount_include_user_avatars`, `p6_62_attachments_rls_view_bit_symmetry`, `p6_63_access_manifest_role_bindings_rpc`, `database/models/attachments.py`): composite FK `(owner_object_id, owner_object_type) REFERENCES objects(id, object_type) ON DELETE RESTRICT`, `attachments.issue_id ON DELETE RESTRICT`, 3-tier historical backfill (`issue_id`, `attachment_references` including soft-deleted objects, and legacy `(project_id, 'project')`), non-recursive `app_attachment_owner_has_capability`, `VIEW`-bit symmetry (`5`/`3`) across `attachments_insert_rls` and uploader `attachments_delete_rls` (`p6_62`), capability-gated guest-safe `list_objects_manifest_role_bindings` RPC (`p6_63`), `app_filter_unreferenced_storage_keys` cross-tenant CAS ref-count filter (extended in `p6_61` to also preserve `user_preferences.avatar_storage_key`), `public-share:%` `VIEW`-only clamping in `rebuild_effective_access_for_workspace`, and `ACTIVE`-only filtering in `list_objects_effective_access`.
++- Attachment ownership & manifest conservation (`p6_60_attachment_owner_and_manifest_conservation`, `p6_61_cas_refcount_include_user_avatars`, `p6_62_attachments_rls_view_bit_symmetry`, `p6_63_access_manifest_role_bindings_rpc`, `p6_64_harden_manifest_role_bindings_rpc`, `database/models/attachments.py`): composite FK `(owner_object_id, owner_object_type) REFERENCES objects(id, object_type) ON DELETE RESTRICT`, `attachments.issue_id ON DELETE RESTRICT`, 3-tier historical backfill (`issue_id`, `attachment_references` including soft-deleted objects, and legacy `(project_id, 'project')`), non-recursive `app_attachment_owner_has_capability`, `VIEW`-bit symmetry (`5`/`3`) across `attachments_insert_rls` and uploader `attachments_delete_rls` (`p6_62`), capability-gated per-scope guest-safe `list_objects_manifest_role_bindings` RPC (`p6_63`, hardened in `p6_64` with per-workspace/per-project guest arrays and explicit non-guest role-label allowlist), `app_filter_unreferenced_storage_keys` cross-tenant CAS ref-count filter (extended in `p6_61` to also preserve `user_preferences.avatar_storage_key`), `public-share:%` `VIEW`-only clamping in `rebuild_effective_access_for_workspace`, and `ACTIVE`-only filtering in `list_objects_effective_access`.
  - database.repositories: BaseRepository generic base providing type-safe CRUD operations, bounded pagination (1..500), and mandatory RLS session verification.
  - database.outbox: OutboxEnvelope, enqueue_outbox_event, topic_matches, RealtimeBroker, PgNotifyBroker, ValkeyBroker, and OutboxRelay (run via `python -m database.outbox.relay`).
  - PL/pgSQL audit triggers detecting and recording broken object links.
@@ -1904,6 +1904,403 @@ index 00000000..858bcf74
 +    FROM PUBLIC, app_rls_reader, kanban_relay;
 +GRANT EXECUTE ON FUNCTION public.list_objects_manifest_role_bindings(UUID[])
 +    TO kanban_app, kanban_migrator;
+diff --git a/database/migrations/sql/p6_64_harden_manifest_role_bindings_rpc.down.sql b/database/migrations/sql/p6_64_harden_manifest_role_bindings_rpc.down.sql
+new file mode 100644
+index 00000000..ae67d1f4
+--- /dev/null
++++ b/database/migrations/sql/p6_64_harden_manifest_role_bindings_rpc.down.sql
+@@ -0,0 +1,137 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++-- Restore p6_63 definition of public.list_objects_manifest_role_bindings(UUID[]).
++
++CREATE OR REPLACE FUNCTION public.list_objects_manifest_role_bindings(
++    p_object_ids UUID[]
++)
++RETURNS TABLE (
++    workspace_id UUID,
++    project_id UUID,
++    principal_id UUID,
++    scope_type TEXT,
++    role TEXT
++)
++LANGUAGE plpgsql
++STABLE
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_ws UUID := public.app_current_workspace_id();
++    v_caller_role TEXT := COALESCE(
++        NULLIF(NULLIF(current_setting('role', true), ''), 'none'),
++        SESSION_USER
++    );
++    v_is_privileged BOOLEAN := (
++        v_caller_role IN ('postgres', 'kanban_migrator')
++        OR EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname = v_caller_role AND r.rolsuper)
++    );
++    v_is_ws_admin BOOLEAN := FALSE;
++    v_pset UUID[] := ARRAY[]::UUID[];
++    v_auth_ws UUID[] := ARRAY[]::UUID[];
++    v_auth_projects UUID[] := ARRAY[]::UUID[];
++    v_is_non_guest BOOLEAN := FALSE;
++BEGIN
++    IF p_object_ids IS NULL OR cardinality(p_object_ids) = 0 THEN
++        RETURN;
++    END IF;
++
++    IF NOT v_is_privileged THEN
++        IF v_ws IS NULL THEN
++            RETURN;
++        END IF;
++        v_is_ws_admin := public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN']);
++        v_pset := public.app_effective_principal_set();
++    END IF;
++
++    SELECT
++        COALESCE(array_agg(DISTINCT o.workspace_id), ARRAY[]::UUID[]),
++        COALESCE(
++            array_agg(
++                DISTINCT CASE
++                    WHEN o.object_type = 'project' THEN o.id
++                    ELSE COALESCE(o.project_id, d.project_id)
++                END
++            ) FILTER (
++                WHERE CASE
++                    WHEN o.object_type = 'project' THEN o.id
++                    ELSE COALESCE(o.project_id, d.project_id)
++                END IS NOT NULL
++            ),
++            ARRAY[]::UUID[]
++        )
++    INTO v_auth_ws, v_auth_projects
++    FROM public.objects o
++    LEFT JOIN public.pages pg ON pg.id = o.id
++    LEFT JOIN public.docs d ON d.id = pg.doc_id
++    WHERE o.id = ANY (p_object_ids)
++      AND (
++          (v_ws IS NOT NULL AND o.workspace_id = v_ws)
++          OR (v_ws IS NULL AND v_is_privileged)
++      )
++      AND (
++          v_is_privileged
++          OR v_is_ws_admin
++          OR public.app_has_object_capability(o.id, 1)
++      );
++
++    IF cardinality(v_auth_ws) = 0 THEN
++        RETURN;
++    END IF;
++
++    v_is_non_guest := (
++        v_is_privileged
++        OR v_is_ws_admin
++        OR EXISTS (
++            SELECT 1
++            FROM public.role_bindings rb
++            WHERE rb.principal_id = ANY (v_pset)
++              AND rb.workspace_id = ANY (v_auth_ws)
++              AND (
++                  rb.scope_type IN ('workspace', 'server')
++                  OR (rb.scope_type = 'project' AND rb.project_id = ANY (v_auth_projects))
++              )
++              AND rb.role::text <> 'WORKSPACE_GUEST'
++        )
++        OR EXISTS (
++            SELECT 1
++            FROM public.principal_role_labels prl
++            JOIN public.rbac_roles rr ON rr.id = prl.role_id
++            WHERE prl.principal_id = ANY (v_pset)
++              AND prl.workspace_id = ANY (v_auth_ws)
++              AND (
++                  prl.project_id IS NULL
++                  OR prl.project_id = ANY (v_auth_projects)
++              )
++              AND COALESCE(rr.system_role, '') <> 'WORKSPACE_GUEST'
++        )
++    );
++
++    RETURN QUERY
++    SELECT
++        rb.workspace_id,
++        rb.project_id,
++        rb.principal_id,
++        rb.scope_type::text,
++        rb.role::text
++    FROM public.role_bindings rb
++    JOIN public.principals p ON p.id = rb.principal_id AND p.status = 'ACTIVE'
++    WHERE rb.workspace_id = ANY (v_auth_ws)
++      AND (
++          rb.scope_type IN ('workspace', 'server')
++          OR (rb.scope_type = 'project' AND rb.project_id = ANY (v_auth_projects))
++      )
++      AND (
++          v_is_non_guest
++          OR rb.principal_id = ANY (v_pset)
++      );
++END;
++$$;
++
++ALTER FUNCTION public.list_objects_manifest_role_bindings(UUID[]) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.list_objects_manifest_role_bindings(UUID[])
++    FROM PUBLIC, app_rls_reader, kanban_relay;
++GRANT EXECUTE ON FUNCTION public.list_objects_manifest_role_bindings(UUID[])
++    TO kanban_app, kanban_migrator;
+diff --git a/database/migrations/sql/p6_64_harden_manifest_role_bindings_rpc.up.sql b/database/migrations/sql/p6_64_harden_manifest_role_bindings_rpc.up.sql
+new file mode 100644
+index 00000000..9b3f1c8d
+--- /dev/null
++++ b/database/migrations/sql/p6_64_harden_manifest_role_bindings_rpc.up.sql
+@@ -0,0 +1,248 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++-- Harden public.list_objects_manifest_role_bindings(UUID[]) to:
++-- 1. Scope guest vs non-guest checks per workspace and per project so a mixed-array
++--    call [proj_A, doc_B] by a WORKSPACE_GUEST with a role on Project A never leaks
++--    peer bindings from Project B or workspace/server scopes.
++-- 2. Allowlist explicit non-guest system_role and canonical slug values matching
++--    Python _effective_label_role_token_values() so custom system_role IS NULL labels
++--    never elevate a WORKSPACE_GUEST at the SQL RPC layer.
++
++CREATE OR REPLACE FUNCTION public.list_objects_manifest_role_bindings(
++    p_object_ids UUID[]
++)
++RETURNS TABLE (
++    workspace_id UUID,
++    project_id UUID,
++    principal_id UUID,
++    scope_type TEXT,
++    role TEXT
++)
++LANGUAGE plpgsql
++STABLE
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++DECLARE
++    v_ws UUID := public.app_current_workspace_id();
++    v_caller_role TEXT := COALESCE(
++        NULLIF(NULLIF(current_setting('role', true), ''), 'none'),
++        SESSION_USER
++    );
++    v_is_privileged BOOLEAN := (
++        v_caller_role IN ('postgres', 'kanban_migrator')
++        OR EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname = v_caller_role AND r.rolsuper)
++    );
++    v_is_ws_admin BOOLEAN := FALSE;
++    v_pset UUID[] := ARRAY[]::UUID[];
++    v_auth_ws UUID[] := ARRAY[]::UUID[];
++    v_auth_projects UUID[] := ARRAY[]::UUID[];
++    v_non_guest_ws UUID[] := ARRAY[]::UUID[];
++    v_guest_ws UUID[] := ARRAY[]::UUID[];
++    v_non_guest_projects UUID[] := ARRAY[]::UUID[];
++    v_ws_allow_ws_bindings UUID[] := ARRAY[]::UUID[];
++BEGIN
++    IF p_object_ids IS NULL OR cardinality(p_object_ids) = 0 THEN
++        RETURN;
++    END IF;
++
++    IF NOT v_is_privileged THEN
++        IF v_ws IS NULL THEN
++            RETURN;
++        END IF;
++        v_is_ws_admin := public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', 'WORKSPACE_ADMIN']);
++        v_pset := public.app_effective_principal_set();
++    END IF;
++
++    SELECT
++        COALESCE(array_agg(DISTINCT o.workspace_id), ARRAY[]::UUID[]),
++        COALESCE(
++            array_agg(
++                DISTINCT CASE
++                    WHEN o.object_type = 'project' THEN o.id
++                    ELSE COALESCE(o.project_id, d.project_id)
++                END
++            ) FILTER (
++                WHERE CASE
++                    WHEN o.object_type = 'project' THEN o.id
++                    ELSE COALESCE(o.project_id, d.project_id)
++                END IS NOT NULL
++            ),
++            ARRAY[]::UUID[]
++        )
++    INTO v_auth_ws, v_auth_projects
++    FROM public.objects o
++    LEFT JOIN public.pages pg ON pg.id = o.id
++    LEFT JOIN public.docs d ON d.id = pg.doc_id
++    WHERE o.id = ANY (p_object_ids)
++      AND (
++          (v_ws IS NOT NULL AND o.workspace_id = v_ws)
++          OR (v_ws IS NULL AND v_is_privileged)
++      )
++      AND (
++          v_is_privileged
++          OR v_is_ws_admin
++          OR public.app_has_object_capability(o.id, 1)
++      );
++
++    IF cardinality(v_auth_ws) = 0 THEN
++        RETURN;
++    END IF;
++
++    IF NOT v_is_privileged AND NOT v_is_ws_admin THEN
++        SELECT COALESCE(array_agg(DISTINCT ngw.w_id), ARRAY[]::UUID[])
++        INTO v_non_guest_ws
++        FROM (
++            SELECT rb.workspace_id AS w_id
++            FROM public.role_bindings rb
++            WHERE rb.principal_id = ANY (v_pset)
++              AND rb.workspace_id = ANY (v_auth_ws)
++              AND rb.scope_type IN ('workspace', 'server')
++              AND rb.role::text IN (
++                  'SERVER_ADMIN',
++                  'WORKSPACE_ADMIN',
++                  'PROJECT_ADMIN',
++                  'WORKSPACE_MEMBER',
++                  'MEMBER',
++                  'VIEWER'
++              )
++            UNION
++            SELECT prl.workspace_id AS w_id
++            FROM public.principal_role_labels prl
++            JOIN public.rbac_roles rr ON rr.id = prl.role_id
++            WHERE prl.principal_id = ANY (v_pset)
++              AND prl.workspace_id = ANY (v_auth_ws)
++              AND prl.project_id IS NULL
++              AND (
++                  rr.system_role IN (
++                      'SERVER_ADMIN',
++                      'WORKSPACE_ADMIN',
++                      'PROJECT_ADMIN',
++                      'WORKSPACE_MEMBER',
++                      'MEMBER',
++                      'VIEWER'
++                  )
++                  OR lower(COALESCE(rr.slug, '')) IN (
++                      'system-admin',
++                      'workspace-admin',
++                      'users',
++                      'workspace-member'
++                  )
++              )
++        ) AS ngw;
++
++        SELECT COALESCE(array_agg(DISTINCT gw.w_id), ARRAY[]::UUID[])
++        INTO v_guest_ws
++        FROM (
++            SELECT rb.workspace_id AS w_id
++            FROM public.role_bindings rb
++            WHERE rb.principal_id = ANY (v_pset)
++              AND rb.workspace_id = ANY (v_auth_ws)
++              AND rb.role::text = 'WORKSPACE_GUEST'
++            UNION
++            SELECT prl.workspace_id AS w_id
++            FROM public.principal_role_labels prl
++            JOIN public.rbac_roles rr ON rr.id = prl.role_id
++            WHERE prl.principal_id = ANY (v_pset)
++              AND prl.workspace_id = ANY (v_auth_ws)
++              AND rr.system_role = 'WORKSPACE_GUEST'
++        ) AS gw;
++
++        SELECT COALESCE(array_agg(DISTINCT ngp.p_id), ARRAY[]::UUID[])
++        INTO v_non_guest_projects
++        FROM (
++            SELECT rb.project_id AS p_id
++            FROM public.role_bindings rb
++            WHERE rb.principal_id = ANY (v_pset)
++              AND rb.workspace_id = ANY (v_auth_ws)
++              AND rb.scope_type = 'project'
++              AND rb.project_id = ANY (v_auth_projects)
++              AND rb.role::text IN (
++                  'SERVER_ADMIN',
++                  'WORKSPACE_ADMIN',
++                  'PROJECT_ADMIN',
++                  'WORKSPACE_MEMBER',
++                  'MEMBER',
++                  'VIEWER'
++              )
++            UNION
++            SELECT prl.project_id AS p_id
++            FROM public.principal_role_labels prl
++            JOIN public.rbac_roles rr ON rr.id = prl.role_id
++            WHERE prl.principal_id = ANY (v_pset)
++              AND prl.workspace_id = ANY (v_auth_ws)
++              AND prl.project_id = ANY (v_auth_projects)
++              AND (
++                  rr.system_role IN (
++                      'SERVER_ADMIN',
++                      'WORKSPACE_ADMIN',
++                      'PROJECT_ADMIN',
++                      'WORKSPACE_MEMBER',
++                      'MEMBER',
++                      'VIEWER'
++                  )
++                  OR lower(COALESCE(rr.slug, '')) IN (
++                      'system-admin',
++                      'workspace-admin',
++                      'users',
++                      'workspace-member'
++                  )
++              )
++            UNION
++            SELECT p.id AS p_id
++            FROM public.projects p
++            WHERE p.id = ANY (v_auth_projects)
++              AND p.workspace_id = ANY (v_non_guest_ws)
++        ) AS ngp;
++
++        SELECT COALESCE(array_agg(DISTINCT w), ARRAY[]::UUID[])
++        INTO v_ws_allow_ws_bindings
++        FROM unnest(v_auth_ws) AS w
++        WHERE w = ANY (v_non_guest_ws)
++           OR (
++               NOT (w = ANY (v_guest_ws))
++               AND EXISTS (
++                   SELECT 1
++                   FROM public.projects p
++                   WHERE p.workspace_id = w
++                     AND p.id = ANY (v_non_guest_projects)
++               )
++           );
++    END IF;
++
++    RETURN QUERY
++    SELECT
++        rb.workspace_id,
++        rb.project_id,
++        rb.principal_id,
++        rb.scope_type::text,
++        rb.role::text
++    FROM public.role_bindings rb
++    JOIN public.principals p ON p.id = rb.principal_id AND p.status = 'ACTIVE'
++    WHERE rb.workspace_id = ANY (v_auth_ws)
++      AND (
++          rb.scope_type IN ('workspace', 'server')
++          OR (rb.scope_type = 'project' AND rb.project_id = ANY (v_auth_projects))
++      )
++      AND (
++          v_is_privileged
++          OR v_is_ws_admin
++          OR rb.principal_id = ANY (v_pset)
++          OR (
++              rb.scope_type IN ('workspace', 'server')
++              AND rb.workspace_id = ANY (v_ws_allow_ws_bindings)
++          )
++          OR (
++              rb.scope_type = 'project'
++              AND rb.project_id = ANY (v_non_guest_projects)
++          )
++      );
++END;
++$$;
++
++ALTER FUNCTION public.list_objects_manifest_role_bindings(UUID[]) OWNER TO kanban_migrator;
++REVOKE ALL ON FUNCTION public.list_objects_manifest_role_bindings(UUID[])
++    FROM PUBLIC, app_rls_reader, kanban_relay;
++GRANT EXECUTE ON FUNCTION public.list_objects_manifest_role_bindings(UUID[])
++    TO kanban_app, kanban_migrator;
 diff --git a/database/migrations/versions/p6_60_attachment_owner_and_manifest_conservation.py b/database/migrations/versions/p6_60_attachment_owner_and_manifest_conservation.py
 new file mode 100644
 index 00000000..a786de18
@@ -2040,6 +2437,40 @@ index 00000000..4cb397d3
 +def downgrade() -> None:
 +    """Revert p6_63_access_manifest_role_bindings_rpc migration."""
 +    execute_sql_file("p6_63_access_manifest_role_bindings_rpc.down.sql")
+diff --git a/database/migrations/versions/p6_64_harden_manifest_role_bindings_rpc.py b/database/migrations/versions/p6_64_harden_manifest_role_bindings_rpc.py
+new file mode 100644
+index 00000000..44371346
+--- /dev/null
++++ b/database/migrations/versions/p6_64_harden_manifest_role_bindings_rpc.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Scope guest checks per workspace/project and allowlist non-guest role labels in manifest RPC.
++
++Revision ID: p6_64_harden_manifest_role_bindings_rpc
++Revises: p6_63_access_manifest_role_bindings_rpc
++Create Date: 2026-12-25 04:12:35.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_64_harden_manifest_role_bindings_rpc"
++down_revision: str | None = "p6_63_access_manifest_role_bindings_rpc"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_64_harden_manifest_role_bindings_rpc migration."""
++    execute_sql_file("p6_64_harden_manifest_role_bindings_rpc.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_64_harden_manifest_role_bindings_rpc migration."""
++    execute_sql_file("p6_64_harden_manifest_role_bindings_rpc.down.sql")
 diff --git a/database/models/attachments.py b/database/models/attachments.py
 index 13d2353c..2735b592 100644
 --- a/database/models/attachments.py
@@ -3134,6 +3565,287 @@ index 00000000..b2f4e1c5
 +            "SELECT to_regprocedure('public.list_objects_manifest_role_bindings(uuid[])')"
 +        )
 +        assert exists_up is not None
+diff --git a/database/tests/migrations/test_p6_64_harden_manifest_role_bindings_rpc_migration.py b/database/tests/migrations/test_p6_64_harden_manifest_role_bindings_rpc_migration.py
+new file mode 100644
+index 00000000..f048d2e5
+--- /dev/null
++++ b/database/tests/migrations/test_p6_64_harden_manifest_role_bindings_rpc_migration.py
+@@ -0,0 +1,275 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle and per-scope guest isolation tests for p6_64."""
++
++from __future__ import annotations
++
++import uuid
++
++import asyncpg  # type: ignore[import-untyped]
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++async def _seed_p6_64_fixture(harness: MigrationHarness) -> dict[str, uuid.UUID]:
++    """Seed one workspace, two projects, Doc B, ws member, mixed guest, and custom-label guest."""
++    ws_id = uuid.uuid4()
++    ws_member_id = uuid.uuid4()
++    member_a_id = uuid.uuid4()
++    member_b_id = uuid.uuid4()
++    guest_id = uuid.uuid4()
++    label_guest_id = uuid.uuid4()
++    proj_a_id = uuid.uuid4()
++    proj_b_id = uuid.uuid4()
++    doc_b_id = uuid.uuid4()
++    custom_role_id = uuid.uuid4()
++
++    await harness.execute(
++        "INSERT INTO public.workspaces (id, slug, name) VALUES ($1, $2, 'P664 WS')",
++        ws_id,
++        f"p664-{ws_id.hex[:6]}",
++    )
++    await harness.execute(
++        "INSERT INTO public.principals (id, workspace_id, principal_type, status, display_name) "
++        "VALUES "
++        "($1, $6, 'USER', 'ACTIVE', 'WS Member'), "
++        "($2, $6, 'USER', 'ACTIVE', 'Member A'), "
++        "($3, $6, 'USER', 'ACTIVE', 'Member B'), "
++        "($4, $6, 'USER', 'ACTIVE', 'Mixed Guest'), "
++        "($5, $6, 'USER', 'ACTIVE', 'Label Guest')",
++        ws_member_id,
++        member_a_id,
++        member_b_id,
++        guest_id,
++        label_guest_id,
++        ws_id,
++    )
++    key_a = f"PA{proj_a_id.hex[:4].upper()}"
++    key_b = f"PB{proj_b_id.hex[:4].upper()}"
++    await harness.execute(
++        "INSERT INTO public.objects "
++        "(id, workspace_id, object_type, project_id, canonical_key, display_title, created_by_id) "
++        "VALUES "
++        "($1, $3, 'project'::public.object_kind, NULL, $4, 'Proj A', $6), "
++        "($2, $3, 'project'::public.object_kind, NULL, $5, 'Proj B', $6)",
++        proj_a_id,
++        proj_b_id,
++        ws_id,
++        key_a,
++        key_b,
++        ws_member_id,
++    )
++    await harness.execute(
++        "INSERT INTO public.projects (id, workspace_id, identifier, name) VALUES "
++        "($1, $3, $4, 'Proj A'), "
++        "($2, $3, $5, 'Proj B')",
++        proj_a_id,
++        proj_b_id,
++        ws_id,
++        key_a,
++        key_b,
++    )
++    await harness.execute(
++        "INSERT INTO public.objects "
++        "(id, workspace_id, object_type, project_id, canonical_key, display_title, created_by_id) "
++        "VALUES ($1, $2, 'doc'::public.object_kind, $3, $4, 'Doc B', $5)",
++        doc_b_id,
++        ws_id,
++        proj_b_id,
++        f"docs/doc-{doc_b_id.hex[:6]}",
++        ws_member_id,
++    )
++    await harness.execute(
++        "INSERT INTO public.docs "
++        "(id, workspace_id, project_id, title, body_markdown, hierarchy_path) "
++        "VALUES ($1, $2, $3, 'Doc B', 'body', $4)",
++        doc_b_id,
++        ws_id,
++        proj_b_id,
++        f"doc_{doc_b_id.hex[:6]}",
++    )
++    await harness.execute(
++        "INSERT INTO public.role_bindings "
++        "(workspace_id, principal_id, role, scope_type, project_id) VALUES "
++        "($1, $2, 'WORKSPACE_MEMBER', 'workspace', NULL), "
++        "($1, $3, 'MEMBER', 'project', $7), "
++        "($1, $4, 'MEMBER', 'project', $8), "
++        "($1, $5, 'WORKSPACE_GUEST', 'workspace', NULL), "
++        "($1, $5, 'VIEWER', 'project', $7), "
++        "($1, $6, 'WORKSPACE_GUEST', 'workspace', NULL)",
++        ws_id,
++        ws_member_id,
++        member_a_id,
++        member_b_id,
++        guest_id,
++        label_guest_id,
++        proj_a_id,
++        proj_b_id,
++    )
++    conn = await asyncpg.connect(
++        user=harness.user,
++        database=harness.db_name,
++        host=harness.socket_dir,
++    )
++    try:
++        async with conn.transaction():
++            await conn.execute("SET LOCAL ROLE kanban_migrator")
++            await conn.execute(
++                "INSERT INTO public.rbac_roles "
++                "(id, workspace_id, slug, name, color_hex, system_role, "
++                "scope_tier, base_capability_mask) "
++                "VALUES ($1, $2, 'custom-tag', 'Custom Tag', '#112233', NULL, 'workspace', 1)",
++                custom_role_id,
++                ws_id,
++            )
++            await conn.execute(
++                "INSERT INTO public.principal_role_labels "
++                "(workspace_id, principal_id, role_id, project_id) "
++                "VALUES ($1, $2, $3, NULL), ($1, $2, $3, $4)",
++                ws_id,
++                label_guest_id,
++                custom_role_id,
++                proj_b_id,
++            )
++    finally:
++        await conn.close()
++    await harness.execute(
++        "INSERT INTO public.resource_acl_entries "
++        "(workspace_id, object_id, principal_id, effect, capability_mask) VALUES "
++        "($1, $2, $3, 'ALLOW', 1), "
++        "($1, $2, $4, 'ALLOW', 1)",
++        ws_id,
++        doc_b_id,
++        guest_id,
++        label_guest_id,
++    )
++    await harness.execute("SELECT public.rebuild_effective_access_for_workspace($1)", ws_id)
++    return {
++        "ws_id": ws_id,
++        "ws_member_id": ws_member_id,
++        "member_a_id": member_a_id,
++        "member_b_id": member_b_id,
++        "guest_id": guest_id,
++        "label_guest_id": label_guest_id,
++        "proj_a_id": proj_a_id,
++        "proj_b_id": proj_b_id,
++        "doc_b_id": doc_b_id,
++    }
++
++
++async def _fetch_rows_as(
++    conn: asyncpg.Connection,
++    ws_id: uuid.UUID,
++    principal_id: uuid.UUID,
++    object_ids: list[uuid.UUID],
++) -> list[asyncpg.Record]:
++    """Call list_objects_manifest_role_bindings under kanban_app RLS GUCs."""
++    async with conn.transaction():
++        await conn.execute("SET LOCAL ROLE kanban_app")
++        await conn.execute(
++            "SELECT set_config('app.workspace_id', $1, true), "
++            "set_config('app.principal_id', $2, true), "
++            "set_config('app.aal_level', '2', true), "
++            "set_config('app.token_scopes', 'session', true)",
++            str(ws_id),
++            str(principal_id),
++        )
++        return list(
++            await conn.fetch(
++                "SELECT principal_id, scope_type, project_id "
++                "FROM public.list_objects_manifest_role_bindings($1::uuid[])",
++                object_ids,
++            )
++        )
++
++
++@pytest.mark.migration
++async def test_p6_64_harden_manifest_role_bindings_rpc_migration_lifecycle() -> None:
++    """Verify p6_64 lifecycle, mixed-array guest isolation, and custom label non-escalation."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_64_harden_manifest_role_bindings_rpc")
++        assert prev_rev == "p6_63_access_manifest_role_bindings_rpc"
++
++        await harness.upgrade("p6_64_harden_manifest_role_bindings_rpc")
++        ids = await _seed_p6_64_fixture(harness)
++
++        conn = await asyncpg.connect(
++            user=harness.user,
++            database=harness.db_name,
++            host=harness.socket_dir,
++        )
++        try:
++            # 1. Mixed-array [proj_A, doc_B] as guest with VIEWER on proj_A + ALLOW VIEW on doc_B
++            guest_rows = await _fetch_rows_as(
++                conn,
++                ids["ws_id"],
++                ids["guest_id"],
++                [ids["proj_a_id"], ids["doc_b_id"]],
++            )
++            guest_pids = {r["principal_id"] for r in guest_rows}
++            assert ids["guest_id"] in guest_pids
++            assert ids["member_a_id"] in guest_pids
++            assert ids["member_b_id"] not in guest_pids
++            assert ids["ws_member_id"] not in guest_pids
++            assert all(
++                r["principal_id"] == ids["guest_id"]
++                or (r["scope_type"] == "project" and r["project_id"] == ids["proj_a_id"])
++                for r in guest_rows
++            )
++
++            # 2. Custom system_role IS NULL label on a WORKSPACE_GUEST does not widen RPC visibility
++            label_guest_rows = await _fetch_rows_as(
++                conn,
++                ids["ws_id"],
++                ids["label_guest_id"],
++                [ids["doc_b_id"]],
++            )
++            assert {r["principal_id"] for r in label_guest_rows} == {ids["label_guest_id"]}
++
++            # 3. Non-regression: workspace member sees workspace, Project A, and Project B bindings
++            member_rows = await _fetch_rows_as(
++                conn,
++                ids["ws_id"],
++                ids["ws_member_id"],
++                [ids["proj_a_id"], ids["doc_b_id"]],
++            )
++            member_pids = {r["principal_id"] for r in member_rows}
++            assert {ids["ws_member_id"], ids["member_a_id"], ids["member_b_id"]} <= member_pids
++        finally:
++            await conn.close()
++
++        # Verify downgrade restores p6_63 behavior cleanly, then re-upgrade to p6_64
++        await harness.downgrade(prev_rev)
++        conn2 = await asyncpg.connect(
++            user=harness.user,
++            database=harness.db_name,
++            host=harness.socket_dir,
++        )
++        try:
++            down_rows = await _fetch_rows_as(
++                conn2,
++                ids["ws_id"],
++                ids["guest_id"],
++                [ids["proj_a_id"], ids["doc_b_id"]],
++            )
++            assert ids["member_b_id"] in {r["principal_id"] for r in down_rows}
++        finally:
++            await conn2.close()
++
++        await harness.upgrade("p6_64_harden_manifest_role_bindings_rpc")
++        conn3 = await asyncpg.connect(
++            user=harness.user,
++            database=harness.db_name,
++            host=harness.socket_dir,
++        )
++        try:
++            up_rows = await _fetch_rows_as(
++                conn3,
++                ids["ws_id"],
++                ids["guest_id"],
++                [ids["proj_a_id"], ids["doc_b_id"]],
++            )
++            assert ids["member_b_id"] not in {r["principal_id"] for r in up_rows}
++        finally:
++            await conn3.close()
 diff --git a/kanban/AGENTS.md b/kanban/AGENTS.md
 index 664e395d..943f8964 100644
 --- a/kanban/AGENTS.md
@@ -4453,7 +5165,7 @@ index d251cf1b..a84992b0 100644
      workpad = IssueWorkpad(
          id=new_id,
 diff --git a/kanban/security/access_manifest.py b/kanban/security/access_manifest.py
-index ffe39f62..acb39c4c 100644
+index ffe39f62..878b7b1c 100644
 --- a/kanban/security/access_manifest.py
 +++ b/kanban/security/access_manifest.py
 @@ -4,26 +4,46 @@ from __future__ import annotations
@@ -5644,7 +6356,7 @@ index ffe39f62..acb39c4c 100644
              EffectiveResourceAccess(
                  object_id=obj_id,
                  principal_id=pid,
-@@ -585,37 +1040,165 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
+@@ -585,37 +1040,198 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
                  allow_mask=allow_mask,
                  deny_mask=deny_mask,
                  effective_mask=effective_mask,
@@ -5665,10 +6377,8 @@ index ffe39f62..acb39c4c 100644
 +        session, list(set(caller_pids) | binding_pids | era_pids), batch
      )
 +    return batch
- 
--    groups, red_groups = await _collect_groups(session, direct_acls, ctx)
- 
--    deny_overrides = await _collect_deny_overrides(session, direct_deny_acls, ctx)
++
++
 +def _assemble_concrete_viewers(
 +    object_id: uuid.UUID,
 +    m_ctx: _ManifestContext,
@@ -5681,15 +6391,7 @@ index ffe39f62..acb39c4c 100644
 +    redacted_concrete_viewers = 0
 +    seen_viewers: set[uuid.UUID] = set()
 +    view_bit = int(Capability.VIEW)
- 
--    total_redacted = red_users + red_groups
--    redacted_entries: list[ManifestRedactedEntry] = []
--    if total_redacted > 0:
--        plural = "s" if total_redacted > 1 else ""
--        redacted_entries.append(
--            ManifestRedactedEntry(
--                redacted=True,
--                label=f"{total_redacted} External Collaborator{plural}",
++
 +    for era in batch.raw_era_by_object.get(object_id, []):
 +        eff_mask = era.effective_mask or 0
 +        pid = era.principal_id
@@ -5697,7 +6399,8 @@ index ffe39f62..acb39c4c 100644
 +            continue
 +        if parent_doc_viewers is not None and pid not in parent_doc_viewers:
 +            continue
-+
+ 
+-    groups, red_groups = await _collect_groups(session, direct_acls, ctx)
 +        princ = batch.principals_by_id.get(pid)
 +        if princ is None:
 +            # Active cross-workspace ERA viewer hidden by principals_restrictive_ws_rls.
@@ -5716,22 +6419,71 @@ index ffe39f62..acb39c4c 100644
 +        elif princ.principal_type in ("AGENT", "SERVICE_PRINCIPAL"):
 +            agents.append(_create_manifest_agent(princ, eff_mask, m_ctx))
 +    return users, agents, redacted_concrete_viewers
+ 
+-    deny_overrides = await _collect_deny_overrides(session, direct_deny_acls, ctx)
+ 
+-    total_redacted = red_users + red_groups
+-    redacted_entries: list[ManifestRedactedEntry] = []
+-    if total_redacted > 0:
+-        plural = "s" if total_redacted > 1 else ""
+-        redacted_entries.append(
+-            ManifestRedactedEntry(
+-                redacted=True,
+-                label=f"{total_redacted} External Collaborator{plural}",
++def _resolve_parent_doc_constraints(
++    parent_doc_id: uuid.UUID | None,
++    project_rec: Project | None,
++    workspace_name: str,
++    eff_project_id: uuid.UUID | None,
++    batch: HydratedManifestBatch,
++) -> tuple[set[uuid.UUID] | None, dict[uuid.UUID, tuple[int, str]] | None]:
++    """Compute parent Doc concrete viewers and group capability masks for Page attachments."""
++    if parent_doc_id is None:
++        return None, None
++    view_bit = int(Capability.VIEW)
++    parent_doc_viewers = {
++        era.principal_id
++        for era in batch.raw_era_by_object.get(parent_doc_id, [])
++        if ((era.effective_mask or 0) & view_bit) == view_bit
++    }
++    parent_doc_rec = batch.objects_by_id.get(parent_doc_id)
++    if parent_doc_rec is None:
++        return parent_doc_viewers, {}
++    parent_doc_proj = (
++        batch.projects_by_id.get(parent_doc_rec.project_id)
++        if parent_doc_rec.project_id is not None
++        else project_rec
++    )
++    parent_doc_scope = _resolve_scope_from_batch(
++        parent_doc_rec, parent_doc_proj, workspace_name, batch
++    )
++    parent_doc_eff_proj_id = parent_doc_proj.id if parent_doc_proj is not None else eff_project_id
++    parent_doc_group_masks = _collect_group_masks_for_object(
++        parent_doc_id,
++        parent_doc_rec,
++        parent_doc_scope.kind,
++        parent_doc_eff_proj_id,
++        batch,
++    )
++    return parent_doc_viewers, parent_doc_group_masks
 +
 +
 +def _assemble_manifest_groups(
 +    group_masks: dict[uuid.UUID, tuple[int, str]],
 +    m_ctx: _ManifestContext,
 +    batch: HydratedManifestBatch,
-+    parent_doc_denies: dict[uuid.UUID, int] | None,
++    parent_doc_group_masks: dict[uuid.UUID, tuple[int, str]] | None,
 +) -> list[ManifestGroup]:
 +    """Convert net group capability masks into in-boundary ManifestGroup entries."""
 +    view_bit = int(Capability.VIEW)
 +    groups: list[ManifestGroup] = []
 +    for gid, (raw_net_mask, grant_src) in group_masks.items():
 +        eff_mask = raw_net_mask
-+        if parent_doc_denies is not None:
-+            doc_deny = _compute_group_deny_mask(gid, parent_doc_denies, batch.ancestors_by_member)
-+            eff_mask = raw_net_mask & (~doc_deny)
++        if parent_doc_group_masks is not None:
++            parent_entry = parent_doc_group_masks.get(gid)
++            if parent_entry is None:
++                continue
++            eff_mask = raw_net_mask & parent_entry[0]
 +        if (eff_mask & view_bit) != view_bit:
 +            continue
 +        g_princ = batch.principals_by_id.get(gid)
@@ -5795,16 +6547,9 @@ index ffe39f62..acb39c4c 100644
 +        f"{base_label} + {explicit_grant_count}" if explicit_grant_count > 0 else base_label
 +    )
 +
-+    parent_doc_viewers: set[uuid.UUID] | None = None
-+    parent_doc_denies: dict[uuid.UUID, int] | None = None
-+    if parent_doc_id is not None:
-+        view_bit = int(Capability.VIEW)
-+        parent_doc_viewers = {
-+            era.principal_id
-+            for era in batch.raw_era_by_object.get(parent_doc_id, [])
-+            if ((era.effective_mask or 0) & view_bit) == view_bit
-+        }
-+        parent_doc_denies = _collect_deny_map_for_acls(batch.acls_by_object.get(parent_doc_id, []))
++    parent_doc_viewers, parent_doc_group_masks = _resolve_parent_doc_constraints(
++        parent_doc_id, project_rec, workspace_name, eff_project_id, batch
++    )
 +
 +    users, agents, redacted_concrete_viewers = _assemble_concrete_viewers(
 +        object_id, m_ctx, batch, parent_doc_viewers
@@ -5812,7 +6557,7 @@ index ffe39f62..acb39c4c 100644
 +    group_masks = _collect_group_masks_for_object(
 +        object_id, object_rec, inherited_scope.kind, eff_project_id, batch
 +    )
-+    groups = _assemble_manifest_groups(group_masks, m_ctx, batch, parent_doc_denies)
++    groups = _assemble_manifest_groups(group_masks, m_ctx, batch, parent_doc_group_masks)
 +    deny_overrides = _collect_merged_deny_overrides(
 +        object_id, eff_project_id, m_ctx, batch, parent_doc_id=parent_doc_id
 +    )
@@ -5832,7 +6577,7 @@ index ffe39f62..acb39c4c 100644
      canonical_key = object_rec.canonical_key or (
          f"{inherited_scope.project_key}" if inherited_scope.project_key else str(object_rec.id)[:8]
      )
-@@ -624,7 +1207,6 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
+@@ -624,7 +1240,6 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
          if hasattr(object_rec.object_type, "value")
          else str(object_rec.object_type)
      )
@@ -5840,7 +6585,7 @@ index ffe39f62..acb39c4c 100644
      return AccessManifest(
          pill_label=pill_label,
          explicit_grant_count=explicit_grant_count,
-@@ -634,8 +1216,466 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
+@@ -634,8 +1249,536 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
          agents=agents,
          deny_overrides=deny_overrides,
          redacted_entries=redacted_entries,
@@ -5889,10 +6634,84 @@ index ffe39f62..acb39c4c 100644
 +    return admin_concrete_pids, admin_group_pids
 +
 +
++def _extract_batch_draft_admin_pids(
++    attachment: Attachment,
++    batch: HydratedManifestBatch,
++) -> set[uuid.UUID]:
++    """Extract admin principal/group IDs from the RPC-hydrated AccessManifest batch."""
++    admin_bit = int(Capability.ADMIN)
++    batch_admin_pids: set[uuid.UUID] = {
++        pid
++        for pid, role_val in batch.project_roles_by_project.get(attachment.project_id, {}).items()
++        if role_val == "PROJECT_ADMIN"
++    }
++    batch_admin_pids.update(
++        pid
++        for pid, role_val in batch.workspace_roles_by_ws.get(attachment.workspace_id, {}).items()
++        if role_val in _WS_ADMIN_ROLES
++    )
++    batch_admin_pids.update(
++        pid
++        for pid, mask_val in batch.project_label_masks_by_project.get(
++            attachment.project_id, {}
++        ).items()
++        if (mask_val & admin_bit) == admin_bit
++    )
++    batch_admin_pids.update(
++        pid
++        for pid, mask_val in batch.workspace_label_masks_by_ws.get(
++            attachment.workspace_id, {}
++        ).items()
++        if (mask_val & admin_bit) == admin_bit
++    )
++    return batch_admin_pids
++
++
++async def _hydrate_draft_principals_and_handles(
++    session: AsyncSession,
++    all_target_pids: set[uuid.UUID],
++    batch: HydratedManifestBatch | None,
++) -> tuple[dict[uuid.UUID, Principal], dict[uuid.UUID, str]]:
++    """Load draft target principals and handles while reusing batch entries when provided."""
++    principals_by_id: dict[uuid.UUID, Principal] = (
++        dict(batch.principals_by_id) if batch is not None else {}
++    )
++    user_handles: dict[uuid.UUID, str] = dict(batch.user_handles_by_id) if batch is not None else {}
++    missing_pids = [pid for pid in all_target_pids if pid not in principals_by_id]
++    if missing_pids:
++        for princ in (
++            (await session.execute(select(Principal).where(Principal.id.in_(missing_pids))))
++            .scalars()
++            .all()
++        ):
++            principals_by_id[princ.id] = princ
++
++    missing_handle_pids = [
++        pid
++        for pid in all_target_pids
++        if (target_p := principals_by_id.get(pid)) is not None
++        and target_p.principal_type == "USER"
++        and pid not in user_handles
++    ]
++    if missing_handle_pids:
++        for oid, ckey in (
++            await session.execute(
++                select(ObjectRecord.id, ObjectRecord.canonical_key).where(
++                    ObjectRecord.id.in_(missing_handle_pids)
++                )
++            )
++        ).all():
++            if ckey:
++                user_handles[oid] = f"@{ckey.lstrip('@')}"
++    return principals_by_id, user_handles
++
++
 +async def _load_draft_admin_principals(
 +    session: AsyncSession,
 +    attachment: Attachment,
 +    caller_id: uuid.UUID,
++    *,
++    batch: HydratedManifestBatch | None = None,
 +) -> tuple[
 +    dict[uuid.UUID, Principal],
 +    dict[uuid.UUID, str],
@@ -5949,8 +6768,15 @@ index ffe39f62..acb39c4c 100644
 +        .all()
 +    )
 +    admin_pids = {rb.principal_id for rb in rb_rows} | prl_pids
++    if batch is not None:
++        admin_pids |= _extract_batch_draft_admin_pids(attachment, batch)
 +    all_target_pids = admin_pids | {attachment.uploaded_by_id, caller_id}
 +    members_by_anc: dict[uuid.UUID, list[uuid.UUID]] = {}
++    if batch is not None:
++        for pid in admin_pids:
++            if (b_members := batch.members_by_ancestor.get(pid)) is not None:
++                members_by_anc[pid] = list(dict.fromkeys(b_members))
++                all_target_pids.update(b_members)
 +    if admin_pids:
 +        for m_id, anc_id in (
 +            await session.execute(
@@ -5965,30 +6791,14 @@ index ffe39f62..acb39c4c 100644
 +                )
 +            )
 +        ).all():
-+            members_by_anc.setdefault(anc_id, []).append(m_id)
++            existing = members_by_anc.setdefault(anc_id, [])
++            if m_id not in existing:
++                existing.append(m_id)
 +            all_target_pids.add(m_id)
 +
-+    principals_by_id = {
-+        p.id: p
-+        for p in (
-+            await session.execute(select(Principal).where(Principal.id.in_(list(all_target_pids))))
-+        )
-+        .scalars()
-+        .all()
-+    }
-+    user_handles: dict[uuid.UUID, str] = {}
-+    user_pids = [p.id for p in principals_by_id.values() if p.principal_type == "USER"]
-+    if user_pids:
-+        for oid, ckey in (
-+            await session.execute(
-+                select(ObjectRecord.id, ObjectRecord.canonical_key).where(
-+                    ObjectRecord.id.in_(user_pids)
-+                )
-+            )
-+        ).all():
-+            if ckey:
-+                user_handles[oid] = f"@{ckey.lstrip('@')}"
-+
++    principals_by_id, user_handles = await _hydrate_draft_principals_and_handles(
++        session, all_target_pids, batch
++    )
 +    admin_concrete_pids, admin_group_pids = _classify_draft_admin_pids(
 +        admin_pids, principals_by_id, members_by_anc
 +    )
@@ -6121,12 +6931,16 @@ index ffe39f62..acb39c4c 100644
 +        return []
 +    view_bit = int(Capability.VIEW)
 +    proj_deny_map = _collect_deny_map_for_acls(batch.acls_by_object.get(project_id, []))
++    group_rows: list[Group] = [
++        batch.groups_by_id[gid] for gid in admin_group_pids if gid in batch.groups_by_id
++    ]
++    missing_gids = [gid for gid in admin_group_pids if gid not in batch.groups_by_id]
++    if missing_gids:
++        group_rows.extend(
++            (await session.execute(select(Group).where(Group.id.in_(missing_gids)))).scalars().all()
++        )
 +    groups: list[ManifestGroup] = []
-+    for g in (
-+        (await session.execute(select(Group).where(Group.id.in_(list(admin_group_pids)))))
-+        .scalars()
-+        .all()
-+    ):
++    for g in group_rows:
 +        gp = principals_by_id.get(g.id)
 +        if gp is None or _is_out_of_boundary(gp, m_ctx):
 +            continue
@@ -6137,7 +6951,8 @@ index ffe39f62..acb39c4c 100644
 +            ManifestGroup(
 +                principal_id=g.id,
 +                name=g.name,
-+                member_count=len(set(members_by_anc.get(g.id, []))),
++                member_count=batch.group_member_counts.get(g.id)
++                or len(set(members_by_anc.get(g.id, []))),
 +                external_source=g.external_source,  # type: ignore[arg-type]
 +                capabilities=["VIEW", "ADMIN", "DELETE"],
 +                grant_source="workspace_admin",
@@ -6186,7 +7001,7 @@ index ffe39f62..acb39c4c 100644
 +        admin_concrete_pids,
 +        admin_group_pids,
 +        members_by_anc,
-+    ) = await _load_draft_admin_principals(session, attachment, caller.principal_id)
++    ) = await _load_draft_admin_principals(session, attachment, caller.principal_id, batch=batch)
 +    merged_principals = {**batch.principals_by_id, **principals_by_id}
 +    merged_handles = {**batch.user_handles_by_id, **user_handles}
 +    effective_admin_pids = _augment_draft_admin_pids_from_era(
@@ -8532,10 +9347,10 @@ index 7bdc66b7..68ec2dee 100644
      # Direct DENY on issue KAN-142:
 diff --git a/kanban/tests/security/test_attachment_owner_reparent_and_manifest.py b/kanban/tests/security/test_attachment_owner_reparent_and_manifest.py
 new file mode 100644
-index 00000000..7d917415
+index 00000000..201954fc
 --- /dev/null
 +++ b/kanban/tests/security/test_attachment_owner_reparent_and_manifest.py
-@@ -0,0 +1,3353 @@
+@@ -0,0 +1,3522 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +# ruff: noqa: PLR0913, PLR0915, SLF001
@@ -11889,8 +12704,177 @@ index 00000000..7d917415
 +        )
 +    assert exc_403.value.status == 403
 +    assert exc_403.value.code == "INSUFFICIENT_CAPABILITY"
++
++
++@pytest.mark.asyncio
++async def test_page_manifest_excludes_page_only_group_and_draft_shows_rb_admin_grp(
++    db_session: AsyncSession,
++    tmp_path: Path,
++) -> None:
++    """Verify Page parent-Doc group VIEW intersection and draft RB admin group visibility."""
++    ws_id = await create_workspace(db_session, name="R3Fixes WS")
++    admin_id = await create_user(db_session, ws_id, handle="@r3_adm", display_name="R3 Admin")
++    uploader_id = await create_user(db_session, ws_id, handle="@r3_upl", display_name="R3 Uploader")
++    guest_id = await create_user(db_session, ws_id, handle="@r3_gst", display_name="R3 Guest")
++    pg_member_id = await create_user(db_session, ws_id, handle="@r3_pgm", display_name="R3 PGM")
++    grp_admin_member_id = await create_user(
++        db_session, ws_id, handle="@r3_gam", display_name="R3 GroupAdminMem"
++    )
++    page_only_grp_id = await create_group(db_session, ws_id, name="PageOnlyGroup")
++    rb_admin_grp_id = await create_group(db_session, ws_id, name="ProjAdminsGrp")
++    await add_group_member(db_session, ws_id, page_only_grp_id, pg_member_id)
++    await add_group_member(db_session, ws_id, rb_admin_grp_id, grp_admin_member_id)
++
++    proj_id = await create_project(
++        db_session, ws_id, identifier="R3FX", name="R3 Fixes Proj", created_by_id=admin_id
++    )
++    await add_role_binding(
++        db_session, ws_id, admin_id, role="PROJECT_ADMIN", scope_type="project", project_id=proj_id
++    )
++    await add_role_binding(
++        db_session,
++        ws_id,
++        rb_admin_grp_id,
++        role="PROJECT_ADMIN",
++        scope_type="project",
++        project_id=proj_id,
++    )
++    await add_role_binding(
++        db_session, ws_id, uploader_id, role="MEMBER", scope_type="project", project_id=proj_id
++    )
++    await add_role_binding(
++        db_session, ws_id, guest_id, role="WORKSPACE_GUEST", scope_type="workspace"
++    )
++    await add_acl_entry(
++        db_session,
++        ws_id,
++        proj_id,
++        guest_id,
++        effect="ALLOW",
++        capability_mask=int(Capability.VIEW | Capability.EDIT),
++    )
++
++    doc_id, page_id = await _seed_doc_with_page(db_session, ws_id, proj_id, admin_id, "r3-parent")
++    # Grant PageOnlyGroup direct ALLOW VIEW strictly on child Page P (no grant on parent Doc D).
++    await add_acl_entry(
++        db_session,
++        ws_id,
++        page_id,
++        page_only_grp_id,
++        effect="ALLOW",
++        capability_mask=int(Capability.VIEW),
++    )
++    await rebuild_era(db_session, ws_id)
++
++    store = LocalFilesystemBlobStore(tmp_path / "r3_blobs")
++    svc = AttachmentService(store, b"\x55" * 32)
++    admin_ctx = PrincipalContext(
++        principal_id=admin_id, workspace_id=ws_id, token_scopes=("session",)
++    )
++    uploader_ctx = PrincipalContext(
++        principal_id=uploader_id, workspace_id=ws_id, token_scopes=("session",)
++    )
++    guest_ctx = PrincipalContext(
++        principal_id=guest_id, workspace_id=ws_id, token_scopes=("session",)
++    )
++
++    key_p, sha_p = store.store(_make_png_bytes("teal"))
++    page_att = Attachment(
++        id=uuid.uuid4(),
++        workspace_id=ws_id,
++        project_id=proj_id,
++        owner_object_id=page_id,
++        owner_object_type=ObjectKind.PAGE,
++        uploaded_by_id=admin_id,
++        original_filename="page-only.png",
++        content_type="image/png",
++        byte_size=10,
++        blob_sha256=sha_p,
++        storage_key=key_p,
++    )
++    db_session.add(page_att)
++    await db_session.flush()
++
++    # 1a. PageOnlyGroup lacks VIEW on parent Doc D -> excluded from Page attachment manifest.
++    pa_man_before = await build_attachment_access_manifest(db_session, admin_ctx, page_att)
++    assert all(g.principal_id != page_only_grp_id for g in pa_man_before.groups)
++    assert all(u.principal_id != pg_member_id for u in pa_man_before.users)
++
++    # 1b. Granting VIEW on parent Doc D too -> PageOnlyGroup appears with VIEW.
++    await add_acl_entry(
++        db_session,
++        ws_id,
++        doc_id,
++        page_only_grp_id,
++        effect="ALLOW",
++        capability_mask=int(Capability.VIEW),
++    )
++    await rebuild_era(db_session, ws_id)
++    pa_man_after = await build_attachment_access_manifest(db_session, admin_ctx, page_att)
++    pg_entry = next((g for g in pa_man_after.groups if g.principal_id == page_only_grp_id), None)
++    assert pg_entry is not None
++    assert "VIEW" in pg_entry.capabilities
++
++    # 2. Draft attachment manifests under SET LOCAL ROLE kanban_app (FORCE RLS):
++    # RoleBinding-backed PROJECT_ADMIN group (no PrincipalRoleLabel) is visible to
++    # non-admin MEMBER uploader and hidden from WORKSPACE_GUEST uploader.
++    up_mem = await svc.upload_attachment(
++        db_session,
++        uploader_ctx,
++        proj_id,
++        ws_id,
++        None,
++        "member-draft.png",
++        _make_png_bytes("gold"),
++        "image/png",
++    )
++    up_gst = await svc.upload_attachment(
++        db_session,
++        guest_ctx,
++        proj_id,
++        ws_id,
++        None,
++        "guest-draft.png",
++        _make_png_bytes("silver"),
++        "image/png",
++    )
++    mem_att_id = uuid.UUID(str(up_mem["id"]))
++    gst_att_id = uuid.UUID(str(up_gst["id"]))
++
++    async with db_session.begin_nested():
++        await db_session.execute(text("SET LOCAL ROLE kanban_app"))
++        await db_session.execute(
++            text(
++                "SELECT set_config('app.workspace_id', :ws, true), "
++                "set_config('app.principal_id', :p, true), "
++                "set_config('app.aal_level', '1', true), "
++                "set_config('app.token_scopes', 'session', true)"
++            ),
++            {"ws": str(ws_id), "p": str(uploader_id)},
++        )
++        mem_att = await db_session.get(Attachment, mem_att_id)
++        assert mem_att is not None
++        mem_man = await build_attachment_access_manifest(db_session, uploader_ctx, mem_att)
++        assert any(g.principal_id == rb_admin_grp_id for g in mem_man.groups)
++
++    async with db_session.begin_nested():
++        await db_session.execute(text("SET LOCAL ROLE kanban_app"))
++        await db_session.execute(
++            text(
++                "SELECT set_config('app.workspace_id', :ws, true), "
++                "set_config('app.principal_id', :p, true), "
++                "set_config('app.aal_level', '1', true), "
++                "set_config('app.token_scopes', 'session', true)"
++            ),
++            {"ws": str(ws_id), "p": str(guest_id)},
++        )
++        gst_att = await db_session.get(Attachment, gst_att_id)
++        assert gst_att is not None
++        gst_man = await build_attachment_access_manifest(db_session, guest_ctx, gst_att)
++        assert all(g.principal_id != rb_admin_grp_id for g in gst_man.groups)
++        assert [u.principal_id for u in gst_man.users] == [guest_id]
 diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
-index 84698282..ec6e2a57 100644
+index 84698282..4a1ec86c 100644
 --- a/kanban/tests/test_feature_comparison_parity.py
 +++ b/kanban/tests/test_feature_comparison_parity.py
 @@ -411,15 +411,15 @@ def test_codebase_metrics_parity() -> None:
@@ -11908,7 +12892,7 @@ index 84698282..ec6e2a57 100644
 -    assert "126 Alembic single-head migrations" in readme_text
 -    assert "328" in readme_text
 -    assert "435" in readme_text
-+    assert "130 Alembic single-head migrations" in readme_text
++    assert "131 Alembic single-head migrations" in readme_text
 +    assert "329" in readme_text
 +    assert "436" in readme_text
      assert "461" in readme_text
