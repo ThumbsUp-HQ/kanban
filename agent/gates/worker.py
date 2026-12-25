@@ -46,6 +46,8 @@ _PRESERVED_FAILURE_CODES: frozenset[str] = frozenset(
         "MODEL_INELIGIBLE_FOR_TASK",
         "EGRESS_DENIED",
         "REDIRECT_REFUSED",
+        "DELEGATION_ATTENUATION_VIOLATION",
+        "DELEGATION_CHAIN_REVOKED",
     }
 )
 _RC_AGENT_SLUGS: Final[frozenset[str]] = frozenset(
@@ -401,7 +403,7 @@ class GateWorker:
             ),
         )
 
-    async def handle_dispatch(self, event: object) -> None:  # noqa: C901, PLR0915
+    async def handle_dispatch(self, event: object) -> None:  # noqa: C901, PLR0912, PLR0915
         """Handle a single workflow.gate.dispatch event."""
         payload: dict[str, Any] = (
             event
@@ -466,6 +468,36 @@ class GateWorker:
             except Exception as exc:  # noqa: BLE001
                 await self._record_failure(execution_id, hook_id, "CONTEXT_BUILD_FAILED", exc)
                 return
+
+            from agent.gates.runner import (  # noqa: PLC0415
+                GateAttenuationViolationError,
+                attest_gate_dispatch_attenuation,
+            )
+
+            try:
+                attest_gate_dispatch_attenuation(
+                    ctx=ctx,
+                    execution=execution,
+                    issue=issue,
+                    agent_def=effective_agent_def,
+                    payload=payload,
+                    execution_id=execution_id,
+                    hook_id=hook_id,
+                    timeout_ms=timeout_ms,
+                )
+            except GateAttenuationViolationError as exc:
+                await self._persist_ctx_transcript(
+                    execution_id,
+                    hook_id,
+                    ctx,
+                    "error",
+                    is_partial=True,
+                    error_code=exc.code,
+                    force_outcome=True,
+                )
+                await self._record_failure(execution_id, hook_id, exc.code, exc)
+                return
+
             t_run_start = time.perf_counter()
             try:
                 async with asyncio.timeout(float(timeout_ms) / 1000.0):

@@ -22,6 +22,20 @@ __all__ = [
 MAX_PREVIEW_CHARS: Final[int] = 16_384
 MAX_SERIALIZED_ARRAY_BYTES: Final[int] = 900_000
 MAX_HARNESS_METADATA_BYTES: Final[int] = 56_000
+_MAX_PROOF_RECEIPT_BYTES: Final[int] = 4096
+
+
+def _truncate_harness_metadata(scrubbed_meta: dict[str, Any]) -> dict[str, Any]:
+    if len(json.dumps(scrubbed_meta).encode("utf-8")) <= MAX_HARNESS_METADATA_BYTES:
+        return scrubbed_meta
+    preserved_receipt = scrubbed_meta.get("proof_receipt")
+    truncated: dict[str, Any] = {"truncated": True}
+    if (
+        isinstance(preserved_receipt, dict)
+        and len(json.dumps(preserved_receipt).encode("utf-8")) <= _MAX_PROOF_RECEIPT_BYTES
+    ):
+        truncated["proof_receipt"] = preserved_receipt
+    return truncated
 
 
 def _bound_text(text: str, max_chars: int = MAX_PREVIEW_CHARS) -> str:
@@ -277,8 +291,7 @@ class TranscriptCollector:
             scrubbed_tools.pop(0)
             scrubbed_meta["tool_calls_truncated"] = True
 
-        if len(json.dumps(scrubbed_meta).encode("utf-8")) > MAX_HARNESS_METADATA_BYTES:
-            scrubbed_meta = {"truncated": True}
+        scrubbed_meta = _truncate_harness_metadata(scrubbed_meta)
 
         raw_llm_turns = scrubbed_meta.get("llm_turn_count")
         if isinstance(raw_llm_turns, int) and not isinstance(raw_llm_turns, bool):

@@ -188,11 +188,18 @@ def _bound_transcript_payloads(
         meta["tool_calls_truncated"] = True
 
     if _json_byte_len(meta) > MAX_HARNESS_METADATA_BYTES:
-        trunc_flags = {
+        max_receipt_bytes = 4096
+        preserved_receipt = meta.get("proof_receipt")
+        trunc_flags: dict[str, Any] = {
             k: bool(meta[k])
             for k in ("messages_truncated", "tool_calls_truncated", "tool_previews_compacted")
             if meta.get(k)
         }
+        if (
+            isinstance(preserved_receipt, dict)
+            and _json_byte_len(preserved_receipt) <= max_receipt_bytes
+        ):
+            trunc_flags["proof_receipt"] = preserved_receipt
         meta = {"truncated": True, **trunc_flags}
 
     return meta, msgs, tools

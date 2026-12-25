@@ -650,7 +650,7 @@ class KanbanApiClient:
         )
 
     @staticmethod
-    def _enrich_progressive_disclosure(  # noqa: C901
+    def _enrich_progressive_disclosure(  # noqa: C901, PLR0912
         mapped_code: McpErrorCode,
         problem: dict[str, Any],
         hint_str: str | None,
@@ -720,6 +720,28 @@ class KanbanApiClient:
         ):
             fix_hint = fix_hint or (
                 "Remove sensitive credentials, tokens, or private keys before submission."
+            )
+        elif mapped_code == McpErrorCode.LEMMA_PROOF_FAILED:
+            fix_hint = fix_hint or (
+                "Inspect failing lemma predicates and stale_reasons with action='lemma_status' "
+                "at lod='standard', or run offline verification via kanban-agent validate-lemmas."
+            )
+            cli_example = cli_example or (
+                "kanban-cli-admin manage_access_policies --action=lemma_status --lod=standard"
+            )
+        elif mapped_code == McpErrorCode.DELEGATION_ATTENUATION_VIOLATION:
+            fix_hint = fix_hint or (
+                "Delegated credentials can only narrow parent workspace, project, "
+                "capability_mask, allowed_tools, and TTL bounds (AMEP I1..I6)."
+            )
+            cli_example = cli_example or (
+                "kanban-cli-admin manage_access_policies --action=inspect "
+                "--object=KAN-1 --lod=summary"
+            )
+        elif mapped_code == McpErrorCode.AAL2_REQUIRED:
+            fix_hint = fix_hint or (
+                "Complete AAL2 multi-factor step-up authentication (Passkey or TOTP) or use a "
+                "verified admin-surface kb_adm_* credential."
             )
         elif mapped_code in (McpErrorCode.NOT_FOUND, McpErrorCode.SECTION_NOT_FOUND):
             if not fix_hint:
@@ -801,8 +823,17 @@ class KanbanApiClient:
         """Determine McpErrorCode from HTTP status and problem type."""
         code_map: dict[str, McpErrorCode] = {
             "AAL2_REQUIRED": McpErrorCode.AAL2_REQUIRED,
+            "AAL2_STALE": McpErrorCode.AAL2_REQUIRED,
+            "MFA_ENROLLMENT_REQUIRED": McpErrorCode.AAL2_REQUIRED,
+            "FORBIDDEN": McpErrorCode.INSUFFICIENT_PERMISSION,
             "INSUFFICIENT_PERMISSION": McpErrorCode.INSUFFICIENT_PERMISSION,
             "INSUFFICIENT_CAPABILITY": McpErrorCode.INSUFFICIENT_PERMISSION,
+            "DELEGATION_ATTENUATION_VIOLATION": McpErrorCode.DELEGATION_ATTENUATION_VIOLATION,
+            "DELEGATION_CHAIN_REVOKED": McpErrorCode.TOKEN_EXPIRED_OR_REVOKED,
+            "LEMMA_PROOF_FAILED": McpErrorCode.LEMMA_PROOF_FAILED,
+            "UNKNOWN_SECURITY_LEMMA": McpErrorCode.VALIDATION_FAILED,
+            "INVALID_PROOF_RECEIPT": McpErrorCode.VALIDATION_FAILED,
+            "PROBE_CONCURRENCY_LIMIT": McpErrorCode.RATE_LIMITED,
             "MODULES_DISABLED": McpErrorCode.MODULES_DISABLED,
             "FEATURE_DISABLED": McpErrorCode.FEATURE_DISABLED,
             "SECTION_NOT_FOUND": McpErrorCode.SECTION_NOT_FOUND,
@@ -847,7 +878,15 @@ class KanbanApiClient:
         suffix_map: dict[str, McpErrorCode] = {
             "secret-detected-in-payload": McpErrorCode.SECRET_DETECTED_IN_PAYLOAD,
             "secret-detected-push-protection": McpErrorCode.SECRET_DETECTED_PUSH_PROTECTION,
+            "delegation-attenuation-violation": McpErrorCode.DELEGATION_ATTENUATION_VIOLATION,
+            "delegation-chain-revoked": McpErrorCode.TOKEN_EXPIRED_OR_REVOKED,
+            "lemma-proof-failed": McpErrorCode.LEMMA_PROOF_FAILED,
+            "unknown-security-lemma": McpErrorCode.VALIDATION_FAILED,
+            "invalid-proof-receipt": McpErrorCode.VALIDATION_FAILED,
+            "probe-concurrency-limit": McpErrorCode.RATE_LIMITED,
             "aal2-required": McpErrorCode.AAL2_REQUIRED,
+            "aal2-stale": McpErrorCode.AAL2_REQUIRED,
+            "mfa-enrollment-required": McpErrorCode.AAL2_REQUIRED,
             "insufficient-capability": McpErrorCode.INSUFFICIENT_PERMISSION,
             "insufficient-permission": McpErrorCode.INSUFFICIENT_PERMISSION,
             "modules-disabled": McpErrorCode.MODULES_DISABLED,

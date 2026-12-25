@@ -100,8 +100,11 @@ ADMIN_ACTION_REQUIRED_SCOPES: Final[dict[tuple[str, str], str]] = {
     ("manage_principals_and_groups", "unbind_role"): "admin:write",
     # 4. manage_access_policies
     ("manage_access_policies", "inspect"): "admin:read",
+    ("manage_access_policies", "lemma_status"): "admin:read",
+    ("manage_access_policies", "inspect_proof_receipts"): "admin:read",
     ("manage_access_policies", "help"): "admin:read",
     ("manage_access_policies", "grant"): "admin:write",
+    ("manage_access_policies", "verify_lemmas"): "admin:write",
     ("manage_access_policies", "revoke"): "admin:destructive",
     # 5. architect_project
     ("architect_project", "get"): "admin:read",

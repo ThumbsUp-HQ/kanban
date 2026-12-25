@@ -1,0 +1,44 @@
+$ uv run ruff check .
+All checks passed!
+
+$ uv run ruff format --check .
+4601 files already formatted
+
+$ uv run mypy
+Success: no issues found in 1884 source files
+
+$ uv run lint-imports
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1648 files, 7425 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (93 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+
+$ uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+
+$ uv run python -m scripts.check_docs_taxonomy
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/kanban/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+
+$ python3 scripts/ci/secret_scan_gate.py --full-history
+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+
+STATIC_EXIT=0

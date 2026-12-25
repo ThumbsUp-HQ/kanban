@@ -452,8 +452,28 @@ async def claim_gate_invocations(  # noqa: C901, PLR0912, PLR0915
                 if to_state is not None and isinstance(to_state.state_group, str)
                 else None
             )
+            exec_ws = getattr(execution, "workspace_id", None) if execution else None
+            exec_proj = getattr(execution, "project_id", None) if execution else None
+            hook_proj = getattr(hook, "project_id", None) if hook else None
+            exec_issue = getattr(execution, "issue_id", None) if execution else None
+            exec_invoker = getattr(execution, "invoking_principal_id", None) if execution else None
+            exec_status = getattr(execution, "status", None) if execution else None
+            exec_hop = getattr(execution, "hop_depth", None) if execution else None
+            hook_en = getattr(hook, "is_enabled", True) if hook else True
             exec_dict: dict[str, Any] = {
                 "id": str(execution.id) if execution else str(inv.execution_id),
+                "workspace_id": str(exec_ws) if exec_ws is not None else str(inv_ws),
+                "project_id": str(exec_proj) if exec_proj is not None else None,
+                "hook_project_id": str(hook_proj) if hook_proj is not None else None,
+                "issue_id": str(exec_issue) if exec_issue is not None else None,
+                "invoking_principal_id": str(exec_invoker) if exec_invoker is not None else None,
+                "execution_status": exec_status if isinstance(exec_status, str) else None,
+                "hop_depth": (
+                    int(exec_hop)
+                    if isinstance(exec_hop, int) and not isinstance(exec_hop, bool)
+                    else 0
+                ),
+                "hook_enabled": bool(hook_en),
                 "project_key": project.identifier if project else "KAN",
                 "from_state": from_state.name if from_state else "Unknown",
                 "to_state": to_state_name,
@@ -475,8 +495,14 @@ async def claim_gate_invocations(  # noqa: C901, PLR0912, PLR0915
             if issue is not None:
                 issue_dict["comments"] = await _load_comments_plain(session, issue.id)
 
+            ag_pid = getattr(agent_def, "principal_id", None) if agent_def else None
+            ag_ws = getattr(agent_def, "workspace_id", None) if agent_def else None
+            ag_proj = getattr(agent_def, "project_id", None) if agent_def else None
             agent_dict: dict[str, Any] = {
                 "slug": agent_def.slug if agent_def else "agent",
+                "agent_principal_id": str(ag_pid) if ag_pid is not None else None,
+                "agent_workspace_id": str(ag_ws) if ag_ws is not None else None,
+                "agent_project_id": str(ag_proj) if ag_proj is not None else None,
                 "harness_kind": agent_def.harness_kind if agent_def else "in_app_sdk",
                 "timeout_ms": timeout_ms,
                 "repo_access_mode": agent_def.repo_access_mode if agent_def else "read-only",

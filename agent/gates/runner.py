@@ -9,8 +9,10 @@ import contextlib
 import datetime as dt
 import logging
 import os
+import time
 import uuid
-from typing import TYPE_CHECKING, Any, Literal
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from sqlalchemy import or_, select, text
 
@@ -29,20 +31,461 @@ from database.models.workflow import (
     WorkflowTransitionHook,
 )
 from database.session import RLSContext, RLSSessionFactory
+from kanban.security.lemmas.attenuation import (
+    ALLOWED_EPHEMERAL_TOOLS,
+    MAX_DELEGATION_DEPTH,
+    MAX_EPHEMERAL_CALLS,
+    MAX_EPHEMERAL_TTL_NS,
+    DelegationAttenuationError,
+    DelegationRevokedError,
+    DelegationStep,
+    fingerprint_token_12,
+    verify_attenuation_chain,
+)
+from kanban.security.lemmas.primitives import Capability, capabilities_to_names
+from kanban.security.lemmas.receipts import (
+    FINGERPRINT_12_RE,
+    LemmaProofReceipt,
+    build_lemma_proof_receipt,
+    get_cached_catalog_digest_meta,
+)
+from kanban.security.lemmas.witness import (
+    AttenuatedDelegationProven,
+    LemmaWitness,
+    WitnessBindingError,
+    WitnessForgeryError,
+)
 from kanban.security.scrubber import scrub_text
 from kanban.workflows.async_gate import GateCoordinator
 from kanban.workflows.gate_types import resolve_effective_gate_timeout_ms
 
 if TYPE_CHECKING:
-    from agent.context.transition_context import RepoContext
+    from agent.context.transition_context import RenderedContext, RepoContext
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "DEFAULT_GATE_EPHEMERAL_TOOLS",
+    "GATE_CONFINEMENT_DISCHARGED_LEMMAS",
+    "GATE_CONFINEMENT_THEOREM_ID",
+    "GateAttenuationResult",
+    "GateAttenuationViolationError",
     "GateRunner",
     "GateWorkerRunner",
+    "attest_gate_dispatch_attenuation",
     "start_gate_worker",
 ]
+
+GATE_CONFINEMENT_THEOREM_ID: Final[str] = "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+GATE_CONFINEMENT_DISCHARGED_LEMMAS: Final[tuple[str, ...]] = (
+    "SRC_E4_REALTIME_AND_RUNNER_POP_ORIGIN",
+    "SRC_E5_MCP_SURFACE_AND_SESSION_ORIGIN",
+    "SRC_E6_SANDBOX_NAMESPACE_AND_DEPTH_ORIGIN",
+    "LEM_MCP_CONNECTION_SCOPE_NARROWING",
+    "LEM_MCP_SURFACE_AND_TOOL_CONFINEMENT",
+    "LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT",
+    "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
+    "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS",
+    "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION",
+)
+DEFAULT_GATE_EPHEMERAL_TOOLS: Final[frozenset[str]] = frozenset(
+    {"search_tickets", "read_ticket", "search_knowledge", "read_doc"}
+)
+_ACTIVE_EXECUTION_STATES: Final[frozenset[str]] = frozenset({"running_sync", "pending_async"})
+_MAX_CAP_MASK: Final[int] = 0xFF
+
+
+@dataclass(frozen=True, slots=True)
+class GateAttenuationResult:
+    """Verified AMEP I1..I6 gate delegation witness and scrubbed proof receipt."""
+
+    witness: LemmaWitness[AttenuatedDelegationProven]
+    receipt: LemmaProofReceipt
+
+
+class GateAttenuationViolationError(RuntimeError):
+    """Fail-closed pre-launch abort when gate delegation claims violate AMEP I1..I6."""
+
+    def __init__(
+        self,
+        *,
+        code: str,
+        invariant_id: str,
+        failed_lemma: str,
+        detail: str,
+        receipt: LemmaProofReceipt,
+    ) -> None:
+        """Initialize pre-launch attenuation failure with attached COUNTEREXAMPLE receipt."""
+        super().__init__(f"{code} ({invariant_id}): {detail}")
+        self.code = code
+        self.invariant_id = invariant_id
+        self.failed_lemma = failed_lemma
+        self.detail = detail
+        self.receipt = receipt
+
+
+def _extract_attr_or_key(source: object, key: str) -> object:
+    """Read key from dict or attribute from non-dict object, ignoring MagicMock auto-attrs."""
+    if isinstance(source, dict):
+        return source.get(key)
+    val = getattr(source, key, None)
+    if type(val).__module__.startswith("unittest.mock"):
+        return None
+    return val
+
+
+def _resolve_entity_uuid(raw: object, *, kind: str, fallback_seed: str) -> uuid.UUID:
+    """Resolve a UUID from an explicit UUID/string or deterministic UUIDv5 fallback."""
+    if isinstance(raw, uuid.UUID):
+        return raw
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        if cleaned:
+            with contextlib.suppress(ValueError):
+                return uuid.UUID(cleaned)
+            return uuid.uuid5(uuid.NAMESPACE_OID, f"kb-gate:{kind}:{cleaned}")
+    return uuid.uuid5(uuid.NAMESPACE_OID, f"kb-gate:{kind}:{fallback_seed}")
+
+
+def _resolve_uuid_allowlist(
+    raw: object,
+    *,
+    kind: str,
+    default_uuid: uuid.UUID,
+) -> frozenset[uuid.UUID] | None:
+    """Coerce an optional sequence/set/single UUID allowlist into frozenset[uuid.UUID]."""
+    if raw is None:
+        return frozenset({default_uuid})
+    if isinstance(raw, str) and raw.strip() == "*":
+        return None
+    if isinstance(raw, (uuid.UUID, str)):
+        return frozenset({_resolve_entity_uuid(raw, kind=kind, fallback_seed="single")})
+    if isinstance(raw, (list, tuple, set, frozenset)):
+        return frozenset(
+            _resolve_entity_uuid(item, kind=kind, fallback_seed=f"idx-{idx}")
+            for idx, item in enumerate(raw)
+        )
+    return frozenset({default_uuid})
+
+
+def _resolve_ephemeral_tools(
+    ephemeral_claims: dict[str, Any],
+    agent_def: object,
+) -> frozenset[str] | None:
+    """Resolve Step 2 ephemeral allowed_tools preserving explicit negative overrides."""
+    if "allowed_tools" in ephemeral_claims:
+        raw_tools = ephemeral_claims["allowed_tools"]
+        if raw_tools is None:
+            return None
+        if isinstance(raw_tools, (list, tuple, set, frozenset)):
+            return frozenset(str(t) for t in raw_tools)
+        return frozenset()
+    agent_tools = _extract_attr_or_key(agent_def, "mcp_allowed_tools")
+    if isinstance(agent_tools, (list, tuple, set, frozenset)) and len(agent_tools) > 0:
+        return frozenset(str(t) for t in agent_tools)
+    return DEFAULT_GATE_EPHEMERAL_TOOLS
+
+
+def attest_gate_dispatch_attenuation(  # noqa: PLR0913, PLR0915
+    *,
+    ctx: RenderedContext,
+    execution: object,
+    issue: object,
+    agent_def: object,
+    payload: dict[str, Any] | None = None,
+    execution_id: str = "",
+    hook_id: str = "",
+    timeout_ms: int = 60_000,
+) -> GateAttenuationResult:
+    """Verify AMEP I1..I6 3-hop gate confinement before harness launch and attach proof_receipt."""
+    t0_ns = time.perf_counter_ns()
+    payload_dict = payload if isinstance(payload, dict) else {}
+    raw_claims = (
+        payload_dict.get("ephemeral_claims")
+        or _extract_attr_or_key(execution, "ephemeral_claims")
+        or _extract_attr_or_key(agent_def, "ephemeral_claims")
+    )
+    ephemeral_claims: dict[str, Any] = dict(raw_claims) if isinstance(raw_claims, dict) else {}
+
+    now_ns = (
+        int(ephemeral_claims["now_mono_ns"])
+        if isinstance(ephemeral_claims.get("now_mono_ns"), int)
+        and not isinstance(ephemeral_claims.get("now_mono_ns"), bool)
+        else time.monotonic_ns()
+    )
+
+    eff_exec_seed = (
+        execution_id
+        or str(_extract_attr_or_key(execution, "id") or "")
+        or (ctx.execution_id or "default-exec")
+    )
+    exec_uuid = _resolve_entity_uuid(eff_exec_seed, kind="execution", fallback_seed="exec")
+    hook_uuid = _resolve_entity_uuid(
+        hook_id or _extract_attr_or_key(execution, "hook_id"),
+        kind="hook",
+        fallback_seed=f"hook:{eff_exec_seed}",
+    )
+    ws_uuid = _resolve_entity_uuid(
+        _extract_attr_or_key(execution, "workspace_id") or payload_dict.get("workspace_id"),
+        kind="workspace",
+        fallback_seed="default-ws",
+    )
+    proj_uuid = _resolve_entity_uuid(
+        _extract_attr_or_key(execution, "project_id")
+        or _extract_attr_or_key(execution, "project_key")
+        or payload_dict.get("project_id"),
+        kind="project",
+        fallback_seed="default-proj",
+    )
+    issue_uuid = _resolve_entity_uuid(
+        _extract_attr_or_key(execution, "issue_id")
+        or _extract_attr_or_key(issue, "id")
+        or _extract_attr_or_key(issue, "key"),
+        kind="issue",
+        fallback_seed=f"issue:{eff_exec_seed}",
+    )
+    invoking_pid = _resolve_entity_uuid(
+        _extract_attr_or_key(execution, "invoking_principal_id")
+        or _extract_attr_or_key(execution, "actor")
+        or payload_dict.get("admin_principal_id"),
+        kind="principal",
+        fallback_seed="invoking-principal",
+    )
+    agent_pid = _resolve_entity_uuid(
+        _extract_attr_or_key(agent_def, "agent_principal_id")
+        or _extract_attr_or_key(agent_def, "principal_id")
+        or payload_dict.get("agent_principal_id")
+        or _extract_attr_or_key(agent_def, "slug"),
+        kind="agent",
+        fallback_seed="gate-agent",
+    )
+
+    raw_exec_status = _extract_attr_or_key(execution, "execution_status")
+    exec_status_ok = (
+        raw_exec_status in _ACTIVE_EXECUTION_STATES if isinstance(raw_exec_status, str) else True
+    )
+    raw_hop_depth = _extract_attr_or_key(execution, "hop_depth")
+    hop_depth = (
+        int(raw_hop_depth)
+        if isinstance(raw_hop_depth, int) and not isinstance(raw_hop_depth, bool)
+        else 0
+    )
+    raw_inv_active = _extract_attr_or_key(execution, "invoking_principal_active")
+    invoking_active = bool(raw_inv_active) if isinstance(raw_inv_active, bool) else True
+    root_active = bool(ephemeral_claims.get("root_active", invoking_active and exec_status_ok))
+
+    agent_ws_uuid = _resolve_entity_uuid(
+        _extract_attr_or_key(agent_def, "agent_workspace_id") or ws_uuid,
+        kind="workspace",
+        fallback_seed="default-ws",
+    )
+    scope_proj_uuid = _resolve_entity_uuid(
+        _extract_attr_or_key(agent_def, "agent_project_id")
+        or _extract_attr_or_key(execution, "hook_project_id")
+        or proj_uuid,
+        kind="project",
+        fallback_seed="default-proj",
+    )
+    raw_agent_active = _extract_attr_or_key(agent_def, "agent_principal_active")
+    agent_active = bool(raw_agent_active) if isinstance(raw_agent_active, bool) else True
+    raw_hook_enabled = _extract_attr_or_key(execution, "hook_enabled")
+    hook_enabled = bool(raw_hook_enabled) if isinstance(raw_hook_enabled, bool) else True
+    scope_active = bool(ephemeral_claims.get("scope_active", agent_active and hook_enabled))
+
+    eph_bytes = bytes(ctx.ephemeral_token)
+    eph_str = eph_bytes.decode("utf-8", errors="ignore")
+    fp12 = str(ephemeral_claims.get("token_fingerprint_12") or fingerprint_token_12(eph_bytes))
+    request_id = f"gate-exec:{eff_exec_seed}:{hook_id or 'default'}"
+    spec_tree_sha256 = get_cached_catalog_digest_meta()[0]
+
+    bounded_timeout_ns = min(MAX_EPHEMERAL_TTL_NS, max(1, int(timeout_ms)) * 1_000_000)
+    leaf_principal_uuid = _resolve_entity_uuid(
+        ephemeral_claims.get("principal_id", invoking_pid),
+        kind="principal",
+        fallback_seed="invoking-principal",
+    )
+    leaf_agent_uuid = _resolve_entity_uuid(
+        ephemeral_claims.get("agent_principal_id", agent_pid),
+        kind="agent",
+        fallback_seed="gate-agent",
+    )
+    leaf_ws_allowlist = _resolve_uuid_allowlist(
+        ephemeral_claims.get("workspace_allowlist", ephemeral_claims.get("workspace_id")),
+        kind="workspace",
+        default_uuid=ws_uuid,
+    )
+    leaf_proj_allowlist = _resolve_uuid_allowlist(
+        ephemeral_claims.get("project_allowlist", ephemeral_claims.get("project_id")),
+        kind="project",
+        default_uuid=proj_uuid,
+    )
+    leaf_cap_mask = (
+        int(ephemeral_claims["capability_mask"])
+        if "capability_mask" in ephemeral_claims
+        and isinstance(ephemeral_claims["capability_mask"], int)
+        and not isinstance(ephemeral_claims["capability_mask"], bool)
+        else int(Capability.VIEW)
+    )
+    leaf_tools = _resolve_ephemeral_tools(ephemeral_claims, agent_def)
+    leaf_calls = ephemeral_claims.get("remaining_calls", MAX_EPHEMERAL_CALLS)
+    leaf_issued_ns = int(ephemeral_claims.get("issued_at_mono_ns", now_ns))
+    if "ttl_ns" in ephemeral_claims and isinstance(ephemeral_claims["ttl_ns"], int):
+        leaf_expires_ns: int | None = leaf_issued_ns + int(ephemeral_claims["ttl_ns"])
+    elif "expires_at_mono_ns" in ephemeral_claims:
+        raw_exp = ephemeral_claims["expires_at_mono_ns"]
+        leaf_expires_ns = int(raw_exp) if raw_exp is not None else None
+    else:
+        leaf_expires_ns = now_ns + bounded_timeout_ns
+    leaf_depth = int(ephemeral_claims.get("depth", 2 + hop_depth))
+    leaf_max_depth = int(ephemeral_claims.get("max_depth", MAX_DELEGATION_DEPTH))
+    leaf_active = bool(ephemeral_claims.get("active", True))
+
+    try:
+        step0 = DelegationStep(
+            step_kind="workflow_execution",
+            credential_id=exec_uuid,
+            token_fingerprint_12=None,
+            principal_id=invoking_pid,
+            agent_principal_id=agent_pid,
+            workspace_allowlist=frozenset({ws_uuid}),
+            project_allowlist=frozenset({proj_uuid}),
+            capability_mask=int(Capability.VIEW),
+            allowed_tools=ALLOWED_EPHEMERAL_TOOLS,
+            remaining_calls=MAX_EPHEMERAL_CALLS,
+            issued_at_mono_ns=now_ns,
+            expires_at_mono_ns=now_ns + MAX_EPHEMERAL_TTL_NS,
+            depth=hop_depth,
+            max_depth=MAX_DELEGATION_DEPTH,
+            active=root_active,
+        )
+        step1 = DelegationStep(
+            step_kind="connection_scope",
+            credential_id=hook_uuid,
+            token_fingerprint_12=None,
+            principal_id=invoking_pid,
+            agent_principal_id=agent_pid,
+            workspace_allowlist=frozenset({agent_ws_uuid}),
+            project_allowlist=frozenset({scope_proj_uuid}),
+            capability_mask=int(Capability.VIEW),
+            allowed_tools=DEFAULT_GATE_EPHEMERAL_TOOLS,
+            remaining_calls=MAX_EPHEMERAL_CALLS,
+            issued_at_mono_ns=now_ns,
+            expires_at_mono_ns=now_ns + bounded_timeout_ns,
+            depth=1 + hop_depth,
+            max_depth=MAX_DELEGATION_DEPTH,
+            active=scope_active,
+        )
+        step2 = DelegationStep(
+            step_kind="ephemeral_token",
+            credential_id=exec_uuid,
+            token_fingerprint_12=fp12,
+            principal_id=leaf_principal_uuid,
+            agent_principal_id=leaf_agent_uuid,
+            workspace_allowlist=leaf_ws_allowlist,
+            project_allowlist=leaf_proj_allowlist,
+            capability_mask=leaf_cap_mask,
+            allowed_tools=leaf_tools,
+            remaining_calls=leaf_calls,
+            issued_at_mono_ns=leaf_issued_ns,
+            expires_at_mono_ns=leaf_expires_ns,
+            depth=leaf_depth,
+            max_depth=leaf_max_depth,
+            active=leaf_active,
+        )
+        witness = verify_attenuation_chain(
+            (step0, step1, step2),
+            now_mono_ns=now_ns,
+            workspace_id=ws_uuid,
+            request_id=request_id,
+        )
+        witness.assert_bound(
+            principal_id=invoking_pid,
+            agent_principal_id=agent_pid,
+            require_agent_match=True,
+            workspace_id=ws_uuid,
+            required_mask=int(Capability.VIEW),
+            request_id=request_id,
+            now_mono_ns=now_ns,
+        )
+    except (
+        DelegationRevokedError,
+        DelegationAttenuationError,
+        WitnessBindingError,
+        WitnessForgeryError,
+        TypeError,
+        ValueError,
+    ) as exc:
+        if isinstance(exc, DelegationRevokedError):
+            err_code = "DELEGATION_CHAIN_REVOKED"
+            invariant_id = "AMEP_I6"
+            failed_lemma = "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS"
+            detail = exc.detail
+        elif isinstance(exc, DelegationAttenuationError):
+            err_code = "DELEGATION_ATTENUATION_VIOLATION"
+            invariant_id = exc.invariant_id
+            failed_lemma = "INV_AMEP_DELEGATION_ATTENUATION_CHAIN"
+            detail = exc.detail
+        else:
+            err_code = "DELEGATION_ATTENUATION_VIOLATION"
+            invariant_id = "AMEP_STEP_INVALID"
+            failed_lemma = "INV_AMEP_DELEGATION_ATTENUATION_CHAIN"
+            detail = "Invalid ephemeral delegation step or witness binding."
+
+        safe_fp12 = fp12 if FINGERPRINT_12_RE.fullmatch(fp12) is not None else None
+        safe_mask = leaf_cap_mask if 0 <= leaf_cap_mask <= _MAX_CAP_MASK else 0
+        elapsed_us = max(0, (time.perf_counter_ns() - t0_ns) // 1000)
+        fail_receipt = build_lemma_proof_receipt(
+            theorem_id=GATE_CONFINEMENT_THEOREM_ID,
+            discharged_lemmas=(),
+            failed_lemma=failed_lemma,
+            spec_tree_sha256=spec_tree_sha256,
+            verdict="COUNTEREXAMPLE",
+            request_id=request_id,
+            principal_id=invoking_pid,
+            agent_principal_id=agent_pid,
+            workspace_id=ws_uuid,
+            object_id=issue_uuid,
+            capability_mask=safe_mask,
+            capabilities=capabilities_to_names(Capability(safe_mask)),
+            delegation_depth=max(0, leaf_depth),
+            credential_fingerprint_12=safe_fp12,
+            duration_us=elapsed_us,
+            verdict_nonce=ctx.verdict_nonce,
+            extra_secrets=(eph_str,) if eph_str else (),
+        )
+        if ctx.transcript_collector is not None:
+            ctx.transcript_collector.harness_metadata["proof_receipt"] = fail_receipt.to_dict()
+        raise GateAttenuationViolationError(
+            code=err_code,
+            invariant_id=invariant_id,
+            failed_lemma=failed_lemma,
+            detail=detail,
+            receipt=fail_receipt,
+        ) from exc
+
+    elapsed_us = max(0, (time.perf_counter_ns() - t0_ns) // 1000)
+    proven_receipt = build_lemma_proof_receipt(
+        theorem_id=GATE_CONFINEMENT_THEOREM_ID,
+        discharged_lemmas=GATE_CONFINEMENT_DISCHARGED_LEMMAS,
+        failed_lemma=None,
+        spec_tree_sha256=spec_tree_sha256,
+        verdict="PROVEN",
+        request_id=request_id,
+        principal_id=invoking_pid,
+        agent_principal_id=agent_pid,
+        workspace_id=ws_uuid,
+        object_id=issue_uuid,
+        capability_mask=int(Capability.VIEW),
+        capabilities=capabilities_to_names(Capability.VIEW),
+        delegation_depth=leaf_depth,
+        credential_fingerprint_12=fp12,
+        duration_us=elapsed_us,
+        verdict_nonce=ctx.verdict_nonce,
+        extra_secrets=(eph_str,) if eph_str else (),
+    )
+    if ctx.transcript_collector is not None:
+        ctx.transcript_collector.harness_metadata["proof_receipt"] = proven_receipt.to_dict()
+    return GateAttenuationResult(witness=witness, receipt=proven_receipt)
 
 
 MAX_GATE_COMMENTS = 200
@@ -449,6 +892,49 @@ class GateWorkerRunner:
             to_state_group = raw_to_group if isinstance(raw_to_group, str) else None
             exec_dict: dict[str, Any] = {
                 "id": str(execution.id) if execution else execution_id_str,
+                "workspace_id": (
+                    str(execution.workspace_id)
+                    if execution and isinstance(getattr(execution, "workspace_id", None), uuid.UUID)
+                    else str(ws_id)
+                ),
+                "project_id": (
+                    str(execution.project_id)
+                    if execution and isinstance(getattr(execution, "project_id", None), uuid.UUID)
+                    else None
+                ),
+                "hook_project_id": (
+                    str(hook.project_id)
+                    if hook and isinstance(getattr(hook, "project_id", None), uuid.UUID)
+                    else None
+                ),
+                "issue_id": (
+                    str(execution.issue_id)
+                    if execution and isinstance(getattr(execution, "issue_id", None), uuid.UUID)
+                    else None
+                ),
+                "invoking_principal_id": (
+                    str(execution.invoking_principal_id)
+                    if execution
+                    and isinstance(getattr(execution, "invoking_principal_id", None), uuid.UUID)
+                    else None
+                ),
+                "execution_status": (
+                    execution.status
+                    if execution and isinstance(getattr(execution, "status", None), str)
+                    else None
+                ),
+                "hop_depth": (
+                    int(execution.hop_depth)
+                    if execution
+                    and isinstance(getattr(execution, "hop_depth", None), int)
+                    and not isinstance(getattr(execution, "hop_depth", None), bool)
+                    else 0
+                ),
+                "hook_enabled": (
+                    bool(hook.is_enabled)
+                    if hook and isinstance(getattr(hook, "is_enabled", None), bool)
+                    else True
+                ),
                 "project_key": project.identifier if project else "KAN",
                 "from_state": from_state.name if from_state else "Unknown",
                 "to_state": to_state_name,
@@ -481,6 +967,21 @@ class GateWorkerRunner:
             )
             agent_dict: dict[str, Any] = {
                 "slug": agent_def.slug if agent_def else "agent",
+                "agent_principal_id": (
+                    str(agent_def.principal_id)
+                    if agent_def and isinstance(getattr(agent_def, "principal_id", None), uuid.UUID)
+                    else None
+                ),
+                "agent_workspace_id": (
+                    str(agent_def.workspace_id)
+                    if agent_def and isinstance(getattr(agent_def, "workspace_id", None), uuid.UUID)
+                    else None
+                ),
+                "agent_project_id": (
+                    str(agent_def.project_id)
+                    if agent_def and isinstance(getattr(agent_def, "project_id", None), uuid.UUID)
+                    else None
+                ),
                 "harness_kind": agent_def.harness_kind if agent_def else "in_app_sdk",
                 "timeout_ms": base_timeout,
                 "repo_access_mode": agent_def.repo_access_mode if agent_def else "read-only",

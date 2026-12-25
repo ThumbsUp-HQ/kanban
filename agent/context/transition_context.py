@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import re
 import secrets
@@ -382,9 +383,10 @@ def build_transition_context(  # noqa: C901, PLR0912, PLR0913, PLR0915
         docs_url = getattr(mcp_urls, "docs_url", "https://kanban.internal/mcp/docs")
     mcp_access = McpAccess(agent_url=agent_url, docs_url=docs_url)
 
-    # Ephemeral token management (kept exclusively in bytearray)
+    # Ephemeral token management (kept exclusively in bytearray; default to kb_agt_eph_* format)
     if ephemeral_token is None:
-        token_bytes = secrets.token_bytes(32)
+        raw_eph = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii").rstrip("=")
+        token_bytes = f"kb_agt_eph_{raw_eph}".encode("ascii")
     elif isinstance(ephemeral_token, bytearray):
         token_bytes = bytes(ephemeral_token)
     elif isinstance(ephemeral_token, bytes):

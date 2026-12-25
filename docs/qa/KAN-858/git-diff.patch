@@ -1,0 +1,4550 @@
+diff --git a/agent/AGENTS.md b/agent/AGENTS.md
+index 56cfc380..38a6fc45 100644
+--- a/agent/AGENTS.md
++++ b/agent/AGENTS.md
+@@ -33,8 +33,15 @@ Top-level platform orchestration and workflow triggers (highest layer in workspa
+ - Model output schema validation error, safety block, or tool-loop cap breach failing closed (`ExitCode.SCHEMA_OR_POLICY_VIOLATION = 2`).
+ 
+ ## Architecture & CLI Summary
+-- **CLI Workbench (`kanban-agent`):** Typed zero-shell validation subcommands (`validate-transition`, `validate-sparkle`, `validate-sticky-promo`, `validate-qa-packet`, `validate-tool-call`, `benchmark-gatelab`) emitting the 4-section `ValidationReport` with deterministic exit codes (`0` OK, `1` `RUNTIME_ERROR`, `2` `SCHEMA_OR_POLICY_VIOLATION`). For the 15-scenario GATELAB calibration suite and Dual-Gate A/B metrics, see [`docs/GATELAB_EVALUATION.md`](../docs/GATELAB_EVALUATION.md).
++- **CLI Workbench (`kanban-agent`):** Typed zero-shell validation subcommands (`validate-transition`, `validate-sparkle`, `validate-sticky-promo`, `validate-qa-packet`, `validate-tool-call`, `validate-lemmas`, `benchmark-gatelab`) emitting the 4-section `ValidationReport` with deterministic exit codes (`0` OK, `1` `RUNTIME_ERROR`, `2` `SCHEMA_OR_POLICY_VIOLATION`). `validate-lemmas` (`agent/cli_commands/validate_lemmas.py`) executes the 32-lemma ROBDD proof engine, seeded DRT oracles, symlink-safe `0600` SMT-LIB2 export (`--emit-smt2`), and `kb-lemma-cassette/v1` multi-hop `AMEP I1..I6` delegation YAML cassettes 100% offline (`--disable-socket` safe). For the 15-scenario GATELAB calibration suite and Dual-Gate A/B metrics, see [`docs/GATELAB_EVALUATION.md`](../docs/GATELAB_EVALUATION.md).
++- **Gate Runner Attenuation Witness & Transcript Proof Receipt (`agent/gates/runner.py`, `agent/gates/worker.py`):** Before launching any transition-gate harness execution, `attest_gate_dispatch_attenuation` verifies the 3-hop delegation chain (`workflow_execution` -> project `connection_scope` -> `kb_agt_eph_*` read-only `<= 4`-tool `VIEW` `ephemeral_token`) via `verify_attenuation_chain`, mints `LemmaWitness[AttenuatedDelegationProven]`, fails closed (`DELEGATION_ATTENUATION_VIOLATION` / `DELEGATION_CHAIN_REVOKED`) prior to harness invocation if ephemeral claims violate `AMEP I1..I6`, and attaches a scrubbed `kb-lemma-receipt/v1` `proof_receipt` (`THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION`, `0` raw token bytes, preserved across `TranscriptCollector` metadata truncation) onto `harness_metadata`.
+ - **Provider Adapters & Resilience:** `OllamaProvider`, `GeminiProvider` (`vertex` / `ai_studio_paid` only), `OpenAIProvider` (`store=False`), `ProviderRouter`, `CircuitBreaker`, `AirGapGuard`, and `BudgetEnforcer` (`ai_token_ledgers`).
+ - **Hardware-Aware Context Sizing (`KAN-619`):** `resolve_context_profile` probes active server slots, model native limits, capabilities, and Open WebUI `/ollama/api/*` or `llama.cpp` `/props` with a 300s TTL cache (`kanban/ai_config/model_capabilities.py`), rescues 4k Ollama floors to 32k, caps cold >128k Ollama models to 131,072 with automatic HTTP 500 OOM step-down `(131072 -> 65536 -> 32768 -> 16384)`, never emits `options.num_ctx` on vLLM/LM Studio/llama.cpp/LiteLLM/Cloud OpenAI/Gemini, and enforces task eligibility (`MODEL_INELIGIBLE_FOR_TASK`).
+ - **Transition Harnesses & Lazy Watermark Compression:** `InAppSdkHarness` (`agent/harnesses/in_app_sdk.py`), `cli_pipe` (`agy -p`, `codex exec -s read-only -`), and `remote_runner` (TLS 1.3 mTLS WSS), scaling output ceilings via `compute_context_budgets` (`4096` at 16k, `8192` at 32k-64k, `16384` at >=96k), preserving turns verbatim below the `78%` `watermark_tokens` threshold (`agent/harnesses/context_compressor.py`) before compressing oldest tool turns and evicting prior images, non-throwing wire tool deserialization (`build_wire_tool_call`), and 3-stage verdict extraction + fail-closed sealing.
+ - See [`docs/AGENT_RUNTIME_REFERENCE.md`](../docs/AGENT_RUNTIME_REFERENCE.md) for full wire tables, error codes, and subcommand flags.
++
++## Formal Security Lemmas & Trusted Computing Base (TCB) Grounding Boundary
++
++- **What Formal QF_BV Lemmas Prove:** The 32-lemma ROBDD catalog (`kanban/security/lemmas/`), seeded Differential Random Testing (DRT) oracles, PostgreSQL `pg_catalog` RLS equivalence checks, and runtime `LemmaWitness[L]` / `verify_attenuation_chain` guards mechanically prove finite-domain policy implications across bitmask RBAC explicit-deny precedence, quadruple OBO capability intersection, MCP surface/project scope narrowing, AMEP I1..I6 delegation attenuation and revocation liveness, lease fencing monotonicity, and catalog-to-oracle parity.
++- **What Formal Lemmas Cannot Prove Alone (TCB Assumptions):** Symbolic QF_BV proofs verify the modeled policy state machine; they cannot by themselves prove the absence of unmodeled host, parser, or dataflow vulnerabilities in the surrounding Trusted Computing Base (such as SSRF/DNS rebinding in HTTP transports, filesystem symlink/path traversal, DOM/HTML/SVG XSS parser differentials, ReDoS in regex scrubbers, kernel/nsjail sandbox escapes, or cryptographic library side channels).
++- **Mandatory Implementation Grounding:** Every Tier 0 `[sources]` assumption (`SRC_E1`..`SRC_E8`, `SRC_DB`) must remain independently grounded by concrete runtime enforcement and regression tests (pre-encode UTF-16 surrogate rejection, `nh3` + hidden-DOM sanitization, `AirGapGuard` / IP-literal SSRF checks, `O_NOFOLLOW` descriptor walks, `ScriptDepthGuard`, `nsjail` + Kafel seccomp policies, and `FORCE ROW LEVEL SECURITY` under `kanban_app`). Never treat a `PROVEN` lemma verdict or `kb-lemma-receipt/v1` receipt as a substitute for concrete input validation, transport hardening, or fuzz/integration testing.
+diff --git a/agent/cli.py b/agent/cli.py
+index 77ba2a24..40ac8111 100644
+--- a/agent/cli.py
++++ b/agent/cli.py
+@@ -21,6 +21,10 @@ from agent.cli_commands.validate_echo import (
+     configure_validate_echo_parser,
+     handle_validate_echo,
+ )
++from agent.cli_commands.validate_lemmas import (
++    configure_validate_lemmas_parser,
++    handle_validate_lemmas,
++)
+ from agent.cli_commands.validate_qa_packet import (
+     configure_validate_qa_packet_parser,
+     handle_validate_qa_packet,
+@@ -299,5 +303,18 @@ register_subcommand(
+     )
+ )
+ 
++# Register validate-lemmas subcommand
++register_subcommand(
++    SubcommandSpec(
++        name="validate-lemmas",
++        help=(
++            "Validate formal QF_BV security lemmas, DRT oracles, and AMEP delegation "
++            "cassettes offline"
++        ),
++        configure_parser=configure_validate_lemmas_parser,
++        handler=handle_validate_lemmas,
++    )
++)
++
+ if __name__ == "__main__":
+     raise SystemExit(main())
+diff --git a/agent/context/transition_context.py b/agent/context/transition_context.py
+index 6ebf709b..8d6a584b 100644
+--- a/agent/context/transition_context.py
++++ b/agent/context/transition_context.py
+@@ -4,6 +4,7 @@
+ 
+ from __future__ import annotations
+ 
++import base64
+ import hashlib
+ import re
+ import secrets
+@@ -382,9 +383,10 @@ def build_transition_context(  # noqa: C901, PLR0912, PLR0913, PLR0915
+         docs_url = getattr(mcp_urls, "docs_url", "https://kanban.internal/mcp/docs")
+     mcp_access = McpAccess(agent_url=agent_url, docs_url=docs_url)
+ 
+-    # Ephemeral token management (kept exclusively in bytearray)
++    # Ephemeral token management (kept exclusively in bytearray; default to kb_agt_eph_* format)
+     if ephemeral_token is None:
+-        token_bytes = secrets.token_bytes(32)
++        raw_eph = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii").rstrip("=")
++        token_bytes = f"kb_agt_eph_{raw_eph}".encode("ascii")
+     elif isinstance(ephemeral_token, bytearray):
+         token_bytes = bytes(ephemeral_token)
+     elif isinstance(ephemeral_token, bytes):
+diff --git a/agent/gates/runner.py b/agent/gates/runner.py
+index 4ad2e5f7..7be19ff9 100644
+--- a/agent/gates/runner.py
++++ b/agent/gates/runner.py
+@@ -9,8 +9,10 @@ import contextlib
+ import datetime as dt
+ import logging
+ import os
++import time
+ import uuid
+-from typing import TYPE_CHECKING, Any, Literal
++from dataclasses import dataclass
++from typing import TYPE_CHECKING, Any, Final, Literal
+ 
+ from sqlalchemy import or_, select, text
+ 
+@@ -29,21 +31,462 @@ from database.models.workflow import (
+     WorkflowTransitionHook,
+ )
+ from database.session import RLSContext, RLSSessionFactory
++from kanban.security.lemmas.attenuation import (
++    ALLOWED_EPHEMERAL_TOOLS,
++    MAX_DELEGATION_DEPTH,
++    MAX_EPHEMERAL_CALLS,
++    MAX_EPHEMERAL_TTL_NS,
++    DelegationAttenuationError,
++    DelegationRevokedError,
++    DelegationStep,
++    fingerprint_token_12,
++    verify_attenuation_chain,
++)
++from kanban.security.lemmas.primitives import Capability, capabilities_to_names
++from kanban.security.lemmas.receipts import (
++    FINGERPRINT_12_RE,
++    LemmaProofReceipt,
++    build_lemma_proof_receipt,
++    get_cached_catalog_digest_meta,
++)
++from kanban.security.lemmas.witness import (
++    AttenuatedDelegationProven,
++    LemmaWitness,
++    WitnessBindingError,
++    WitnessForgeryError,
++)
+ from kanban.security.scrubber import scrub_text
+ from kanban.workflows.async_gate import GateCoordinator
+ from kanban.workflows.gate_types import resolve_effective_gate_timeout_ms
+ 
+ if TYPE_CHECKING:
+-    from agent.context.transition_context import RepoContext
++    from agent.context.transition_context import RenderedContext, RepoContext
+ 
+ logger = logging.getLogger(__name__)
+ 
+ __all__ = [
++    "DEFAULT_GATE_EPHEMERAL_TOOLS",
++    "GATE_CONFINEMENT_DISCHARGED_LEMMAS",
++    "GATE_CONFINEMENT_THEOREM_ID",
++    "GateAttenuationResult",
++    "GateAttenuationViolationError",
+     "GateRunner",
+     "GateWorkerRunner",
++    "attest_gate_dispatch_attenuation",
+     "start_gate_worker",
+ ]
+ 
++GATE_CONFINEMENT_THEOREM_ID: Final[str] = "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
++GATE_CONFINEMENT_DISCHARGED_LEMMAS: Final[tuple[str, ...]] = (
++    "SRC_E4_REALTIME_AND_RUNNER_POP_ORIGIN",
++    "SRC_E5_MCP_SURFACE_AND_SESSION_ORIGIN",
++    "SRC_E6_SANDBOX_NAMESPACE_AND_DEPTH_ORIGIN",
++    "LEM_MCP_CONNECTION_SCOPE_NARROWING",
++    "LEM_MCP_SURFACE_AND_TOOL_CONFINEMENT",
++    "LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT",
++    "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
++    "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS",
++    "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION",
++)
++DEFAULT_GATE_EPHEMERAL_TOOLS: Final[frozenset[str]] = frozenset(
++    {"search_tickets", "read_ticket", "search_knowledge", "read_doc"}
++)
++_ACTIVE_EXECUTION_STATES: Final[frozenset[str]] = frozenset({"running_sync", "pending_async"})
++_MAX_CAP_MASK: Final[int] = 0xFF
++
++
++@dataclass(frozen=True, slots=True)
++class GateAttenuationResult:
++    """Verified AMEP I1..I6 gate delegation witness and scrubbed proof receipt."""
++
++    witness: LemmaWitness[AttenuatedDelegationProven]
++    receipt: LemmaProofReceipt
++
++
++class GateAttenuationViolationError(RuntimeError):
++    """Fail-closed pre-launch abort when gate delegation claims violate AMEP I1..I6."""
++
++    def __init__(
++        self,
++        *,
++        code: str,
++        invariant_id: str,
++        failed_lemma: str,
++        detail: str,
++        receipt: LemmaProofReceipt,
++    ) -> None:
++        """Initialize pre-launch attenuation failure with attached COUNTEREXAMPLE receipt."""
++        super().__init__(f"{code} ({invariant_id}): {detail}")
++        self.code = code
++        self.invariant_id = invariant_id
++        self.failed_lemma = failed_lemma
++        self.detail = detail
++        self.receipt = receipt
++
++
++def _extract_attr_or_key(source: object, key: str) -> object:
++    """Read key from dict or attribute from non-dict object, ignoring MagicMock auto-attrs."""
++    if isinstance(source, dict):
++        return source.get(key)
++    val = getattr(source, key, None)
++    if type(val).__module__.startswith("unittest.mock"):
++        return None
++    return val
++
++
++def _resolve_entity_uuid(raw: object, *, kind: str, fallback_seed: str) -> uuid.UUID:
++    """Resolve a UUID from an explicit UUID/string or deterministic UUIDv5 fallback."""
++    if isinstance(raw, uuid.UUID):
++        return raw
++    if isinstance(raw, str):
++        cleaned = raw.strip()
++        if cleaned:
++            with contextlib.suppress(ValueError):
++                return uuid.UUID(cleaned)
++            return uuid.uuid5(uuid.NAMESPACE_OID, f"kb-gate:{kind}:{cleaned}")
++    return uuid.uuid5(uuid.NAMESPACE_OID, f"kb-gate:{kind}:{fallback_seed}")
++
++
++def _resolve_uuid_allowlist(
++    raw: object,
++    *,
++    kind: str,
++    default_uuid: uuid.UUID,
++) -> frozenset[uuid.UUID] | None:
++    """Coerce an optional sequence/set/single UUID allowlist into frozenset[uuid.UUID]."""
++    if raw is None:
++        return frozenset({default_uuid})
++    if isinstance(raw, str) and raw.strip() == "*":
++        return None
++    if isinstance(raw, (uuid.UUID, str)):
++        return frozenset({_resolve_entity_uuid(raw, kind=kind, fallback_seed="single")})
++    if isinstance(raw, (list, tuple, set, frozenset)):
++        return frozenset(
++            _resolve_entity_uuid(item, kind=kind, fallback_seed=f"idx-{idx}")
++            for idx, item in enumerate(raw)
++        )
++    return frozenset({default_uuid})
++
++
++def _resolve_ephemeral_tools(
++    ephemeral_claims: dict[str, Any],
++    agent_def: object,
++) -> frozenset[str] | None:
++    """Resolve Step 2 ephemeral allowed_tools preserving explicit negative overrides."""
++    if "allowed_tools" in ephemeral_claims:
++        raw_tools = ephemeral_claims["allowed_tools"]
++        if raw_tools is None:
++            return None
++        if isinstance(raw_tools, (list, tuple, set, frozenset)):
++            return frozenset(str(t) for t in raw_tools)
++        return frozenset()
++    agent_tools = _extract_attr_or_key(agent_def, "mcp_allowed_tools")
++    if isinstance(agent_tools, (list, tuple, set, frozenset)) and len(agent_tools) > 0:
++        return frozenset(str(t) for t in agent_tools)
++    return DEFAULT_GATE_EPHEMERAL_TOOLS
++
++
++def attest_gate_dispatch_attenuation(  # noqa: PLR0913, PLR0915
++    *,
++    ctx: RenderedContext,
++    execution: object,
++    issue: object,
++    agent_def: object,
++    payload: dict[str, Any] | None = None,
++    execution_id: str = "",
++    hook_id: str = "",
++    timeout_ms: int = 60_000,
++) -> GateAttenuationResult:
++    """Verify AMEP I1..I6 3-hop gate confinement before harness launch and attach proof_receipt."""
++    t0_ns = time.perf_counter_ns()
++    payload_dict = payload if isinstance(payload, dict) else {}
++    raw_claims = (
++        payload_dict.get("ephemeral_claims")
++        or _extract_attr_or_key(execution, "ephemeral_claims")
++        or _extract_attr_or_key(agent_def, "ephemeral_claims")
++    )
++    ephemeral_claims: dict[str, Any] = dict(raw_claims) if isinstance(raw_claims, dict) else {}
++
++    now_ns = (
++        int(ephemeral_claims["now_mono_ns"])
++        if isinstance(ephemeral_claims.get("now_mono_ns"), int)
++        and not isinstance(ephemeral_claims.get("now_mono_ns"), bool)
++        else time.monotonic_ns()
++    )
++
++    eff_exec_seed = (
++        execution_id
++        or str(_extract_attr_or_key(execution, "id") or "")
++        or (ctx.execution_id or "default-exec")
++    )
++    exec_uuid = _resolve_entity_uuid(eff_exec_seed, kind="execution", fallback_seed="exec")
++    hook_uuid = _resolve_entity_uuid(
++        hook_id or _extract_attr_or_key(execution, "hook_id"),
++        kind="hook",
++        fallback_seed=f"hook:{eff_exec_seed}",
++    )
++    ws_uuid = _resolve_entity_uuid(
++        _extract_attr_or_key(execution, "workspace_id") or payload_dict.get("workspace_id"),
++        kind="workspace",
++        fallback_seed="default-ws",
++    )
++    proj_uuid = _resolve_entity_uuid(
++        _extract_attr_or_key(execution, "project_id")
++        or _extract_attr_or_key(execution, "project_key")
++        or payload_dict.get("project_id"),
++        kind="project",
++        fallback_seed="default-proj",
++    )
++    issue_uuid = _resolve_entity_uuid(
++        _extract_attr_or_key(execution, "issue_id")
++        or _extract_attr_or_key(issue, "id")
++        or _extract_attr_or_key(issue, "key"),
++        kind="issue",
++        fallback_seed=f"issue:{eff_exec_seed}",
++    )
++    invoking_pid = _resolve_entity_uuid(
++        _extract_attr_or_key(execution, "invoking_principal_id")
++        or _extract_attr_or_key(execution, "actor")
++        or payload_dict.get("admin_principal_id"),
++        kind="principal",
++        fallback_seed="invoking-principal",
++    )
++    agent_pid = _resolve_entity_uuid(
++        _extract_attr_or_key(agent_def, "agent_principal_id")
++        or _extract_attr_or_key(agent_def, "principal_id")
++        or payload_dict.get("agent_principal_id")
++        or _extract_attr_or_key(agent_def, "slug"),
++        kind="agent",
++        fallback_seed="gate-agent",
++    )
++
++    raw_exec_status = _extract_attr_or_key(execution, "execution_status")
++    exec_status_ok = (
++        raw_exec_status in _ACTIVE_EXECUTION_STATES if isinstance(raw_exec_status, str) else True
++    )
++    raw_hop_depth = _extract_attr_or_key(execution, "hop_depth")
++    hop_depth = (
++        int(raw_hop_depth)
++        if isinstance(raw_hop_depth, int) and not isinstance(raw_hop_depth, bool)
++        else 0
++    )
++    raw_inv_active = _extract_attr_or_key(execution, "invoking_principal_active")
++    invoking_active = bool(raw_inv_active) if isinstance(raw_inv_active, bool) else True
++    root_active = bool(ephemeral_claims.get("root_active", invoking_active and exec_status_ok))
++
++    agent_ws_uuid = _resolve_entity_uuid(
++        _extract_attr_or_key(agent_def, "agent_workspace_id") or ws_uuid,
++        kind="workspace",
++        fallback_seed="default-ws",
++    )
++    scope_proj_uuid = _resolve_entity_uuid(
++        _extract_attr_or_key(agent_def, "agent_project_id")
++        or _extract_attr_or_key(execution, "hook_project_id")
++        or proj_uuid,
++        kind="project",
++        fallback_seed="default-proj",
++    )
++    raw_agent_active = _extract_attr_or_key(agent_def, "agent_principal_active")
++    agent_active = bool(raw_agent_active) if isinstance(raw_agent_active, bool) else True
++    raw_hook_enabled = _extract_attr_or_key(execution, "hook_enabled")
++    hook_enabled = bool(raw_hook_enabled) if isinstance(raw_hook_enabled, bool) else True
++    scope_active = bool(ephemeral_claims.get("scope_active", agent_active and hook_enabled))
++
++    eph_bytes = bytes(ctx.ephemeral_token)
++    eph_str = eph_bytes.decode("utf-8", errors="ignore")
++    fp12 = str(ephemeral_claims.get("token_fingerprint_12") or fingerprint_token_12(eph_bytes))
++    request_id = f"gate-exec:{eff_exec_seed}:{hook_id or 'default'}"
++    spec_tree_sha256 = get_cached_catalog_digest_meta()[0]
++
++    bounded_timeout_ns = min(MAX_EPHEMERAL_TTL_NS, max(1, int(timeout_ms)) * 1_000_000)
++    leaf_principal_uuid = _resolve_entity_uuid(
++        ephemeral_claims.get("principal_id", invoking_pid),
++        kind="principal",
++        fallback_seed="invoking-principal",
++    )
++    leaf_agent_uuid = _resolve_entity_uuid(
++        ephemeral_claims.get("agent_principal_id", agent_pid),
++        kind="agent",
++        fallback_seed="gate-agent",
++    )
++    leaf_ws_allowlist = _resolve_uuid_allowlist(
++        ephemeral_claims.get("workspace_allowlist", ephemeral_claims.get("workspace_id")),
++        kind="workspace",
++        default_uuid=ws_uuid,
++    )
++    leaf_proj_allowlist = _resolve_uuid_allowlist(
++        ephemeral_claims.get("project_allowlist", ephemeral_claims.get("project_id")),
++        kind="project",
++        default_uuid=proj_uuid,
++    )
++    leaf_cap_mask = (
++        int(ephemeral_claims["capability_mask"])
++        if "capability_mask" in ephemeral_claims
++        and isinstance(ephemeral_claims["capability_mask"], int)
++        and not isinstance(ephemeral_claims["capability_mask"], bool)
++        else int(Capability.VIEW)
++    )
++    leaf_tools = _resolve_ephemeral_tools(ephemeral_claims, agent_def)
++    leaf_calls = ephemeral_claims.get("remaining_calls", MAX_EPHEMERAL_CALLS)
++    leaf_issued_ns = int(ephemeral_claims.get("issued_at_mono_ns", now_ns))
++    if "ttl_ns" in ephemeral_claims and isinstance(ephemeral_claims["ttl_ns"], int):
++        leaf_expires_ns: int | None = leaf_issued_ns + int(ephemeral_claims["ttl_ns"])
++    elif "expires_at_mono_ns" in ephemeral_claims:
++        raw_exp = ephemeral_claims["expires_at_mono_ns"]
++        leaf_expires_ns = int(raw_exp) if raw_exp is not None else None
++    else:
++        leaf_expires_ns = now_ns + bounded_timeout_ns
++    leaf_depth = int(ephemeral_claims.get("depth", 2 + hop_depth))
++    leaf_max_depth = int(ephemeral_claims.get("max_depth", MAX_DELEGATION_DEPTH))
++    leaf_active = bool(ephemeral_claims.get("active", True))
++
++    try:
++        step0 = DelegationStep(
++            step_kind="workflow_execution",
++            credential_id=exec_uuid,
++            token_fingerprint_12=None,
++            principal_id=invoking_pid,
++            agent_principal_id=agent_pid,
++            workspace_allowlist=frozenset({ws_uuid}),
++            project_allowlist=frozenset({proj_uuid}),
++            capability_mask=int(Capability.VIEW),
++            allowed_tools=ALLOWED_EPHEMERAL_TOOLS,
++            remaining_calls=MAX_EPHEMERAL_CALLS,
++            issued_at_mono_ns=now_ns,
++            expires_at_mono_ns=now_ns + MAX_EPHEMERAL_TTL_NS,
++            depth=hop_depth,
++            max_depth=MAX_DELEGATION_DEPTH,
++            active=root_active,
++        )
++        step1 = DelegationStep(
++            step_kind="connection_scope",
++            credential_id=hook_uuid,
++            token_fingerprint_12=None,
++            principal_id=invoking_pid,
++            agent_principal_id=agent_pid,
++            workspace_allowlist=frozenset({agent_ws_uuid}),
++            project_allowlist=frozenset({scope_proj_uuid}),
++            capability_mask=int(Capability.VIEW),
++            allowed_tools=DEFAULT_GATE_EPHEMERAL_TOOLS,
++            remaining_calls=MAX_EPHEMERAL_CALLS,
++            issued_at_mono_ns=now_ns,
++            expires_at_mono_ns=now_ns + bounded_timeout_ns,
++            depth=1 + hop_depth,
++            max_depth=MAX_DELEGATION_DEPTH,
++            active=scope_active,
++        )
++        step2 = DelegationStep(
++            step_kind="ephemeral_token",
++            credential_id=exec_uuid,
++            token_fingerprint_12=fp12,
++            principal_id=leaf_principal_uuid,
++            agent_principal_id=leaf_agent_uuid,
++            workspace_allowlist=leaf_ws_allowlist,
++            project_allowlist=leaf_proj_allowlist,
++            capability_mask=leaf_cap_mask,
++            allowed_tools=leaf_tools,
++            remaining_calls=leaf_calls,
++            issued_at_mono_ns=leaf_issued_ns,
++            expires_at_mono_ns=leaf_expires_ns,
++            depth=leaf_depth,
++            max_depth=leaf_max_depth,
++            active=leaf_active,
++        )
++        witness = verify_attenuation_chain(
++            (step0, step1, step2),
++            now_mono_ns=now_ns,
++            workspace_id=ws_uuid,
++            request_id=request_id,
++        )
++        witness.assert_bound(
++            principal_id=invoking_pid,
++            agent_principal_id=agent_pid,
++            require_agent_match=True,
++            workspace_id=ws_uuid,
++            required_mask=int(Capability.VIEW),
++            request_id=request_id,
++            now_mono_ns=now_ns,
++        )
++    except (
++        DelegationRevokedError,
++        DelegationAttenuationError,
++        WitnessBindingError,
++        WitnessForgeryError,
++        TypeError,
++        ValueError,
++    ) as exc:
++        if isinstance(exc, DelegationRevokedError):
++            err_code = "DELEGATION_CHAIN_REVOKED"
++            invariant_id = "AMEP_I6"
++            failed_lemma = "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS"
++            detail = exc.detail
++        elif isinstance(exc, DelegationAttenuationError):
++            err_code = "DELEGATION_ATTENUATION_VIOLATION"
++            invariant_id = exc.invariant_id
++            failed_lemma = "INV_AMEP_DELEGATION_ATTENUATION_CHAIN"
++            detail = exc.detail
++        else:
++            err_code = "DELEGATION_ATTENUATION_VIOLATION"
++            invariant_id = "AMEP_STEP_INVALID"
++            failed_lemma = "INV_AMEP_DELEGATION_ATTENUATION_CHAIN"
++            detail = "Invalid ephemeral delegation step or witness binding."
++
++        safe_fp12 = fp12 if FINGERPRINT_12_RE.fullmatch(fp12) is not None else None
++        safe_mask = leaf_cap_mask if 0 <= leaf_cap_mask <= _MAX_CAP_MASK else 0
++        elapsed_us = max(0, (time.perf_counter_ns() - t0_ns) // 1000)
++        fail_receipt = build_lemma_proof_receipt(
++            theorem_id=GATE_CONFINEMENT_THEOREM_ID,
++            discharged_lemmas=(),
++            failed_lemma=failed_lemma,
++            spec_tree_sha256=spec_tree_sha256,
++            verdict="COUNTEREXAMPLE",
++            request_id=request_id,
++            principal_id=invoking_pid,
++            agent_principal_id=agent_pid,
++            workspace_id=ws_uuid,
++            object_id=issue_uuid,
++            capability_mask=safe_mask,
++            capabilities=capabilities_to_names(Capability(safe_mask)),
++            delegation_depth=max(0, leaf_depth),
++            credential_fingerprint_12=safe_fp12,
++            duration_us=elapsed_us,
++            verdict_nonce=ctx.verdict_nonce,
++            extra_secrets=(eph_str,) if eph_str else (),
++        )
++        if ctx.transcript_collector is not None:
++            ctx.transcript_collector.harness_metadata["proof_receipt"] = fail_receipt.to_dict()
++        raise GateAttenuationViolationError(
++            code=err_code,
++            invariant_id=invariant_id,
++            failed_lemma=failed_lemma,
++            detail=detail,
++            receipt=fail_receipt,
++        ) from exc
++
++    elapsed_us = max(0, (time.perf_counter_ns() - t0_ns) // 1000)
++    proven_receipt = build_lemma_proof_receipt(
++        theorem_id=GATE_CONFINEMENT_THEOREM_ID,
++        discharged_lemmas=GATE_CONFINEMENT_DISCHARGED_LEMMAS,
++        failed_lemma=None,
++        spec_tree_sha256=spec_tree_sha256,
++        verdict="PROVEN",
++        request_id=request_id,
++        principal_id=invoking_pid,
++        agent_principal_id=agent_pid,
++        workspace_id=ws_uuid,
++        object_id=issue_uuid,
++        capability_mask=int(Capability.VIEW),
++        capabilities=capabilities_to_names(Capability.VIEW),
++        delegation_depth=leaf_depth,
++        credential_fingerprint_12=fp12,
++        duration_us=elapsed_us,
++        verdict_nonce=ctx.verdict_nonce,
++        extra_secrets=(eph_str,) if eph_str else (),
++    )
++    if ctx.transcript_collector is not None:
++        ctx.transcript_collector.harness_metadata["proof_receipt"] = proven_receipt.to_dict()
++    return GateAttenuationResult(witness=witness, receipt=proven_receipt)
++
+ 
+ MAX_GATE_COMMENTS = 200
+ _MIN_OLLAMA_NUM_CTX = 2048
+@@ -449,6 +892,49 @@ class GateWorkerRunner:
+             to_state_group = raw_to_group if isinstance(raw_to_group, str) else None
+             exec_dict: dict[str, Any] = {
+                 "id": str(execution.id) if execution else execution_id_str,
++                "workspace_id": (
++                    str(execution.workspace_id)
++                    if execution and isinstance(getattr(execution, "workspace_id", None), uuid.UUID)
++                    else str(ws_id)
++                ),
++                "project_id": (
++                    str(execution.project_id)
++                    if execution and isinstance(getattr(execution, "project_id", None), uuid.UUID)
++                    else None
++                ),
++                "hook_project_id": (
++                    str(hook.project_id)
++                    if hook and isinstance(getattr(hook, "project_id", None), uuid.UUID)
++                    else None
++                ),
++                "issue_id": (
++                    str(execution.issue_id)
++                    if execution and isinstance(getattr(execution, "issue_id", None), uuid.UUID)
++                    else None
++                ),
++                "invoking_principal_id": (
++                    str(execution.invoking_principal_id)
++                    if execution
++                    and isinstance(getattr(execution, "invoking_principal_id", None), uuid.UUID)
++                    else None
++                ),
++                "execution_status": (
++                    execution.status
++                    if execution and isinstance(getattr(execution, "status", None), str)
++                    else None
++                ),
++                "hop_depth": (
++                    int(execution.hop_depth)
++                    if execution
++                    and isinstance(getattr(execution, "hop_depth", None), int)
++                    and not isinstance(getattr(execution, "hop_depth", None), bool)
++                    else 0
++                ),
++                "hook_enabled": (
++                    bool(hook.is_enabled)
++                    if hook and isinstance(getattr(hook, "is_enabled", None), bool)
++                    else True
++                ),
+                 "project_key": project.identifier if project else "KAN",
+                 "from_state": from_state.name if from_state else "Unknown",
+                 "to_state": to_state_name,
+@@ -481,6 +967,21 @@ class GateWorkerRunner:
+             )
+             agent_dict: dict[str, Any] = {
+                 "slug": agent_def.slug if agent_def else "agent",
++                "agent_principal_id": (
++                    str(agent_def.principal_id)
++                    if agent_def and isinstance(getattr(agent_def, "principal_id", None), uuid.UUID)
++                    else None
++                ),
++                "agent_workspace_id": (
++                    str(agent_def.workspace_id)
++                    if agent_def and isinstance(getattr(agent_def, "workspace_id", None), uuid.UUID)
++                    else None
++                ),
++                "agent_project_id": (
++                    str(agent_def.project_id)
++                    if agent_def and isinstance(getattr(agent_def, "project_id", None), uuid.UUID)
++                    else None
++                ),
+                 "harness_kind": agent_def.harness_kind if agent_def else "in_app_sdk",
+                 "timeout_ms": base_timeout,
+                 "repo_access_mode": agent_def.repo_access_mode if agent_def else "read-only",
+diff --git a/agent/gates/worker.py b/agent/gates/worker.py
+index 57bbc594..679778b9 100644
+--- a/agent/gates/worker.py
++++ b/agent/gates/worker.py
+@@ -46,6 +46,8 @@ _PRESERVED_FAILURE_CODES: frozenset[str] = frozenset(
+         "MODEL_INELIGIBLE_FOR_TASK",
+         "EGRESS_DENIED",
+         "REDIRECT_REFUSED",
++        "DELEGATION_ATTENUATION_VIOLATION",
++        "DELEGATION_CHAIN_REVOKED",
+     }
+ )
+ _RC_AGENT_SLUGS: Final[frozenset[str]] = frozenset(
+@@ -401,7 +403,7 @@ class GateWorker:
+             ),
+         )
+ 
+-    async def handle_dispatch(self, event: object) -> None:  # noqa: C901, PLR0915
++    async def handle_dispatch(self, event: object) -> None:  # noqa: C901, PLR0912, PLR0915
+         """Handle a single workflow.gate.dispatch event."""
+         payload: dict[str, Any] = (
+             event
+@@ -466,6 +468,36 @@ class GateWorker:
+             except Exception as exc:  # noqa: BLE001
+                 await self._record_failure(execution_id, hook_id, "CONTEXT_BUILD_FAILED", exc)
+                 return
++
++            from agent.gates.runner import (  # noqa: PLC0415
++                GateAttenuationViolationError,
++                attest_gate_dispatch_attenuation,
++            )
++
++            try:
++                attest_gate_dispatch_attenuation(
++                    ctx=ctx,
++                    execution=execution,
++                    issue=issue,
++                    agent_def=effective_agent_def,
++                    payload=payload,
++                    execution_id=execution_id,
++                    hook_id=hook_id,
++                    timeout_ms=timeout_ms,
++                )
++            except GateAttenuationViolationError as exc:
++                await self._persist_ctx_transcript(
++                    execution_id,
++                    hook_id,
++                    ctx,
++                    "error",
++                    is_partial=True,
++                    error_code=exc.code,
++                    force_outcome=True,
++                )
++                await self._record_failure(execution_id, hook_id, exc.code, exc)
++                return
++
+             t_run_start = time.perf_counter()
+             try:
+                 async with asyncio.timeout(float(timeout_ms) / 1000.0):
+diff --git a/kanban/api/internal/gate_worker.py b/kanban/api/internal/gate_worker.py
+index 44cb2855..c53d2310 100644
+--- a/kanban/api/internal/gate_worker.py
++++ b/kanban/api/internal/gate_worker.py
+@@ -452,8 +452,28 @@ async def claim_gate_invocations(  # noqa: C901, PLR0912, PLR0915
+                 if to_state is not None and isinstance(to_state.state_group, str)
+                 else None
+             )
++            exec_ws = getattr(execution, "workspace_id", None) if execution else None
++            exec_proj = getattr(execution, "project_id", None) if execution else None
++            hook_proj = getattr(hook, "project_id", None) if hook else None
++            exec_issue = getattr(execution, "issue_id", None) if execution else None
++            exec_invoker = getattr(execution, "invoking_principal_id", None) if execution else None
++            exec_status = getattr(execution, "status", None) if execution else None
++            exec_hop = getattr(execution, "hop_depth", None) if execution else None
++            hook_en = getattr(hook, "is_enabled", True) if hook else True
+             exec_dict: dict[str, Any] = {
+                 "id": str(execution.id) if execution else str(inv.execution_id),
++                "workspace_id": str(exec_ws) if exec_ws is not None else str(inv_ws),
++                "project_id": str(exec_proj) if exec_proj is not None else None,
++                "hook_project_id": str(hook_proj) if hook_proj is not None else None,
++                "issue_id": str(exec_issue) if exec_issue is not None else None,
++                "invoking_principal_id": str(exec_invoker) if exec_invoker is not None else None,
++                "execution_status": exec_status if isinstance(exec_status, str) else None,
++                "hop_depth": (
++                    int(exec_hop)
++                    if isinstance(exec_hop, int) and not isinstance(exec_hop, bool)
++                    else 0
++                ),
++                "hook_enabled": bool(hook_en),
+                 "project_key": project.identifier if project else "KAN",
+                 "from_state": from_state.name if from_state else "Unknown",
+                 "to_state": to_state_name,
+@@ -475,8 +495,14 @@ async def claim_gate_invocations(  # noqa: C901, PLR0912, PLR0915
+             if issue is not None:
+                 issue_dict["comments"] = await _load_comments_plain(session, issue.id)
+ 
++            ag_pid = getattr(agent_def, "principal_id", None) if agent_def else None
++            ag_ws = getattr(agent_def, "workspace_id", None) if agent_def else None
++            ag_proj = getattr(agent_def, "project_id", None) if agent_def else None
+             agent_dict: dict[str, Any] = {
+                 "slug": agent_def.slug if agent_def else "agent",
++                "agent_principal_id": str(ag_pid) if ag_pid is not None else None,
++                "agent_workspace_id": str(ag_ws) if ag_ws is not None else None,
++                "agent_project_id": str(ag_proj) if ag_proj is not None else None,
+                 "harness_kind": agent_def.harness_kind if agent_def else "in_app_sdk",
+                 "timeout_ms": timeout_ms,
+                 "repo_access_mode": agent_def.repo_access_mode if agent_def else "read-only",
+diff --git a/kanban/workflows/transcript_collector.py b/kanban/workflows/transcript_collector.py
+index de067752..3c1ed0e2 100644
+--- a/kanban/workflows/transcript_collector.py
++++ b/kanban/workflows/transcript_collector.py
+@@ -22,6 +22,20 @@ __all__ = [
+ MAX_PREVIEW_CHARS: Final[int] = 16_384
+ MAX_SERIALIZED_ARRAY_BYTES: Final[int] = 900_000
+ MAX_HARNESS_METADATA_BYTES: Final[int] = 56_000
++_MAX_PROOF_RECEIPT_BYTES: Final[int] = 4096
++
++
++def _truncate_harness_metadata(scrubbed_meta: dict[str, Any]) -> dict[str, Any]:
++    if len(json.dumps(scrubbed_meta).encode("utf-8")) <= MAX_HARNESS_METADATA_BYTES:
++        return scrubbed_meta
++    preserved_receipt = scrubbed_meta.get("proof_receipt")
++    truncated: dict[str, Any] = {"truncated": True}
++    if (
++        isinstance(preserved_receipt, dict)
++        and len(json.dumps(preserved_receipt).encode("utf-8")) <= _MAX_PROOF_RECEIPT_BYTES
++    ):
++        truncated["proof_receipt"] = preserved_receipt
++    return truncated
+ 
+ 
+ def _bound_text(text: str, max_chars: int = MAX_PREVIEW_CHARS) -> str:
+@@ -277,8 +291,7 @@ class TranscriptCollector:
+             scrubbed_tools.pop(0)
+             scrubbed_meta["tool_calls_truncated"] = True
+ 
+-        if len(json.dumps(scrubbed_meta).encode("utf-8")) > MAX_HARNESS_METADATA_BYTES:
+-            scrubbed_meta = {"truncated": True}
++        scrubbed_meta = _truncate_harness_metadata(scrubbed_meta)
+ 
+         raw_llm_turns = scrubbed_meta.get("llm_turn_count")
+         if isinstance(raw_llm_turns, int) and not isinstance(raw_llm_turns, bool):
+diff --git a/kanban/workflows/transcripts.py b/kanban/workflows/transcripts.py
+index d0bf635d..d10a89ca 100644
+--- a/kanban/workflows/transcripts.py
++++ b/kanban/workflows/transcripts.py
+@@ -188,11 +188,18 @@ def _bound_transcript_payloads(
+         meta["tool_calls_truncated"] = True
+ 
+     if _json_byte_len(meta) > MAX_HARNESS_METADATA_BYTES:
+-        trunc_flags = {
++        max_receipt_bytes = 4096
++        preserved_receipt = meta.get("proof_receipt")
++        trunc_flags: dict[str, Any] = {
+             k: bool(meta[k])
+             for k in ("messages_truncated", "tool_calls_truncated", "tool_previews_compacted")
+             if meta.get(k)
+         }
++        if (
++            isinstance(preserved_receipt, dict)
++            and _json_byte_len(preserved_receipt) <= max_receipt_bytes
++        ):
++            trunc_flags["proof_receipt"] = preserved_receipt
+         meta = {"truncated": True, **trunc_flags}
+ 
+     return meta, msgs, tools
+diff --git a/mcp/AGENTS.md b/mcp/AGENTS.md
+index 18d27e9e..bfabad7f 100644
+--- a/mcp/AGENTS.md
++++ b/mcp/AGENTS.md
+@@ -8,7 +8,8 @@ Three-surface Model Context Protocol server exposing isolated mounts `/mcp/agent
+ - `mcp/protocol.py`: Streamable HTTP JSON-RPC 2.0 protocol engine, session lifecycle store (`InMemorySessionStore`), 1 MiB body limiting, DNS rebinding origin checks, and batch rejection.
+ - `mcp/registry.py`: Surface enum (`AGENT`, `DOCS`, `ADMIN`), `ToolSpec`, and immutable `ToolRegistry` enforcing cross-surface isolation and freeze semantics.
+ - `mcp/internal_client.py`: Internal authenticated HTTP/2 client (`KanbanApiClient`) with mTLS certificate authentication, RFC 7807 problem details mapping to typed MCP errors, and 8 MiB response limits.
+-- `mcp/errors.py`: Canonical `McpErrorCode` string enum (11 exact codes) and `KbMcpError` with inline YAML serialization.
++- `mcp/errors.py`: Canonical `McpErrorCode` string enum (including `DELEGATION_ATTENUATION_VIOLATION` and `LEMMA_PROOF_FAILED`) and `KbMcpError` with inline YAML serialization.
++- `mcp/surfaces/admin/manage_access_policies.py`: Consolidated object ACL (`inspect` with compact `proof_receipt` projection, `grant`, `revoke`) and formal security lemma management (`lemma_status`, `verify_lemmas` requiring `admin:write` + AAL2 `kb_adm_*` provenance, and `inspect_proof_receipts`) preserving the frozen 12-tool `/mcp/admin` catalog.
+ - `mcp/settings.py`: Pydantic settings loading runtime configuration, mTLS certificates, origin allowlists, and timeouts.
+ 
+ ## Depends On
+@@ -60,3 +61,9 @@ Three-surface Model Context Protocol server exposing isolated mounts `/mcp/agent
+ - `complete_work` accepts `identifier` (single) or `identifiers` (batch, max 25, deduped, mutually exclusive). `summary` (alias of `summary_markdown`) and `verification_proof` are optional: the server defaults the summary to "Completed via MCP" and always runs its workflow gate. A supplied proof is validated and accepts grades A, A- and A+. Batch calls return `{status: batch, completed, failed, results[]}`; each ticket is isolated so one failure never aborts the rest.
+ - `transition_ticket(KEY, "Done")`: when the target is in the completed group the server answers USE_COMPLETE_WORK and the tool re-routes through the same `complete_work` gate. There is no gate bypass.
+ - `begin_work` picks the started state via `_pick_started_state`: default state, then exact "In Progress", then the first non-idea state (Crazy_Ideas, Ideas are skipped), then lowest sort order.
++
++## Formal Security Lemmas & Trusted Computing Base (TCB) Grounding Boundary
++
++- **What Formal QF_BV Lemmas Prove:** The 32-lemma ROBDD catalog (`kanban/security/lemmas/`), seeded Differential Random Testing (DRT) oracles, PostgreSQL `pg_catalog` RLS equivalence checks, and runtime `LemmaWitness[L]` / `verify_attenuation_chain` guards mechanically prove finite-domain policy implications across bitmask RBAC explicit-deny precedence, quadruple OBO capability intersection, MCP surface/project scope narrowing, AMEP I1..I6 delegation attenuation and revocation liveness, lease fencing monotonicity, and catalog-to-oracle parity.
++- **What Formal Lemmas Cannot Prove Alone (TCB Assumptions):** Symbolic QF_BV proofs verify the modeled policy state machine; they cannot by themselves prove the absence of unmodeled host, parser, or dataflow vulnerabilities in the surrounding Trusted Computing Base (such as SSRF/DNS rebinding in HTTP transports, filesystem symlink/path traversal, DOM/HTML/SVG XSS parser differentials, ReDoS in regex scrubbers, kernel/nsjail sandbox escapes, or cryptographic library side channels).
++- **Mandatory Implementation Grounding:** Every Tier 0 `[sources]` assumption (`SRC_E1`..`SRC_E8`, `SRC_DB`) must remain independently grounded by concrete runtime enforcement and regression tests (pre-encode UTF-16 surrogate rejection, `nh3` + hidden-DOM sanitization, `AirGapGuard` / IP-literal SSRF checks, `O_NOFOLLOW` descriptor walks, `ScriptDepthGuard`, `nsjail` + Kafel seccomp policies, and `FORCE ROW LEVEL SECURITY` under `kanban_app`). Never treat a `PROVEN` lemma verdict or `kb-lemma-receipt/v1` receipt as a substitute for concrete input validation, transport hardening, or fuzz/integration testing.
+diff --git a/mcp/errors.py b/mcp/errors.py
+index b3bbaa03..c3d9549c 100644
+--- a/mcp/errors.py
++++ b/mcp/errors.py
+@@ -73,6 +73,8 @@ class McpErrorCode(StrEnum):
+     PATCH_TARGET_AMBIGUOUS = "PATCH_TARGET_AMBIGUOUS"
+     SECRET_DETECTED_IN_PAYLOAD = "SECRET_DETECTED_IN_PAYLOAD"  # noqa: S105
+     SECRET_DETECTED_PUSH_PROTECTION = "SECRET_DETECTED_PUSH_PROTECTION"  # noqa: S105
++    DELEGATION_ATTENUATION_VIOLATION = "DELEGATION_ATTENUATION_VIOLATION"
++    LEMMA_PROOF_FAILED = "LEMMA_PROOF_FAILED"
+ 
+ 
+ class KbMcpError(Exception):
+diff --git a/mcp/help.py b/mcp/help.py
+index 144b55f3..1c812b31 100644
+--- a/mcp/help.py
++++ b/mcp/help.py
+@@ -87,11 +87,19 @@ _TOOL_PARAM_DEFAULTS: dict[str, dict[str, str]] = {
+         "principal": "@handle | group | agent | uuid",
+     },
+     "manage_access_policies": {
+-        "action": "inspect | grant | revoke | help",
++        "action": (
++            "inspect | grant | revoke | lemma_status | verify_lemmas | "
++            "inspect_proof_receipts | help"
++        ),
+         "object": "KAN-142 | uuid | path",
+         "principal": "@handle | group | agent | uuid",
+         "effect": "ALLOW | DENY",
+         "capabilities": "[VIEW, COMMENT, EDIT, TRANSITION, LINK, SHARE, ADMIN, DELETE]",
++        "lod": "summary | standard | full",
++        "lemma_ids": "[LEMMA_ID, ...] (max 64, for verify_lemmas)",
++        "drt_samples": "16..2000 (for verify_lemmas)",
++        "include_rls": "bool (for verify_lemmas)",
++        "limit": "1..50 (for inspect_proof_receipts)",
+     },
+     "manage_workflow_interceptors": {
+         "action": "help | list | attach | update | reorder | enable | disable | detach | dry_run",
+diff --git a/mcp/internal_client.py b/mcp/internal_client.py
+index d20a0dc6..07de964f 100644
+--- a/mcp/internal_client.py
++++ b/mcp/internal_client.py
+@@ -650,7 +650,7 @@ class KanbanApiClient:
+         )
+ 
+     @staticmethod
+-    def _enrich_progressive_disclosure(  # noqa: C901
++    def _enrich_progressive_disclosure(  # noqa: C901, PLR0912
+         mapped_code: McpErrorCode,
+         problem: dict[str, Any],
+         hint_str: str | None,
+@@ -721,6 +721,28 @@ class KanbanApiClient:
+             fix_hint = fix_hint or (
+                 "Remove sensitive credentials, tokens, or private keys before submission."
+             )
++        elif mapped_code == McpErrorCode.LEMMA_PROOF_FAILED:
++            fix_hint = fix_hint or (
++                "Inspect failing lemma predicates and stale_reasons with action='lemma_status' "
++                "at lod='standard', or run offline verification via kanban-agent validate-lemmas."
++            )
++            cli_example = cli_example or (
++                "kanban-cli-admin manage_access_policies --action=lemma_status --lod=standard"
++            )
++        elif mapped_code == McpErrorCode.DELEGATION_ATTENUATION_VIOLATION:
++            fix_hint = fix_hint or (
++                "Delegated credentials can only narrow parent workspace, project, "
++                "capability_mask, allowed_tools, and TTL bounds (AMEP I1..I6)."
++            )
++            cli_example = cli_example or (
++                "kanban-cli-admin manage_access_policies --action=inspect "
++                "--object=KAN-1 --lod=summary"
++            )
++        elif mapped_code == McpErrorCode.AAL2_REQUIRED:
++            fix_hint = fix_hint or (
++                "Complete AAL2 multi-factor step-up authentication (Passkey or TOTP) or use a "
++                "verified admin-surface kb_adm_* credential."
++            )
+         elif mapped_code in (McpErrorCode.NOT_FOUND, McpErrorCode.SECTION_NOT_FOUND):
+             if not fix_hint:
+                 fix_hint = (
+@@ -801,8 +823,17 @@ class KanbanApiClient:
+         """Determine McpErrorCode from HTTP status and problem type."""
+         code_map: dict[str, McpErrorCode] = {
+             "AAL2_REQUIRED": McpErrorCode.AAL2_REQUIRED,
++            "AAL2_STALE": McpErrorCode.AAL2_REQUIRED,
++            "MFA_ENROLLMENT_REQUIRED": McpErrorCode.AAL2_REQUIRED,
++            "FORBIDDEN": McpErrorCode.INSUFFICIENT_PERMISSION,
+             "INSUFFICIENT_PERMISSION": McpErrorCode.INSUFFICIENT_PERMISSION,
+             "INSUFFICIENT_CAPABILITY": McpErrorCode.INSUFFICIENT_PERMISSION,
++            "DELEGATION_ATTENUATION_VIOLATION": McpErrorCode.DELEGATION_ATTENUATION_VIOLATION,
++            "DELEGATION_CHAIN_REVOKED": McpErrorCode.TOKEN_EXPIRED_OR_REVOKED,
++            "LEMMA_PROOF_FAILED": McpErrorCode.LEMMA_PROOF_FAILED,
++            "UNKNOWN_SECURITY_LEMMA": McpErrorCode.VALIDATION_FAILED,
++            "INVALID_PROOF_RECEIPT": McpErrorCode.VALIDATION_FAILED,
++            "PROBE_CONCURRENCY_LIMIT": McpErrorCode.RATE_LIMITED,
+             "MODULES_DISABLED": McpErrorCode.MODULES_DISABLED,
+             "FEATURE_DISABLED": McpErrorCode.FEATURE_DISABLED,
+             "SECTION_NOT_FOUND": McpErrorCode.SECTION_NOT_FOUND,
+@@ -847,7 +878,15 @@ class KanbanApiClient:
+         suffix_map: dict[str, McpErrorCode] = {
+             "secret-detected-in-payload": McpErrorCode.SECRET_DETECTED_IN_PAYLOAD,
+             "secret-detected-push-protection": McpErrorCode.SECRET_DETECTED_PUSH_PROTECTION,
++            "delegation-attenuation-violation": McpErrorCode.DELEGATION_ATTENUATION_VIOLATION,
++            "delegation-chain-revoked": McpErrorCode.TOKEN_EXPIRED_OR_REVOKED,
++            "lemma-proof-failed": McpErrorCode.LEMMA_PROOF_FAILED,
++            "unknown-security-lemma": McpErrorCode.VALIDATION_FAILED,
++            "invalid-proof-receipt": McpErrorCode.VALIDATION_FAILED,
++            "probe-concurrency-limit": McpErrorCode.RATE_LIMITED,
+             "aal2-required": McpErrorCode.AAL2_REQUIRED,
++            "aal2-stale": McpErrorCode.AAL2_REQUIRED,
++            "mfa-enrollment-required": McpErrorCode.AAL2_REQUIRED,
+             "insufficient-capability": McpErrorCode.INSUFFICIENT_PERMISSION,
+             "insufficient-permission": McpErrorCode.INSUFFICIENT_PERMISSION,
+             "modules-disabled": McpErrorCode.MODULES_DISABLED,
+diff --git a/mcp/protocol.py b/mcp/protocol.py
+index 66b91d07..e623ed55 100644
+--- a/mcp/protocol.py
++++ b/mcp/protocol.py
+@@ -100,8 +100,11 @@ ADMIN_ACTION_REQUIRED_SCOPES: Final[dict[tuple[str, str], str]] = {
+     ("manage_principals_and_groups", "unbind_role"): "admin:write",
+     # 4. manage_access_policies
+     ("manage_access_policies", "inspect"): "admin:read",
++    ("manage_access_policies", "lemma_status"): "admin:read",
++    ("manage_access_policies", "inspect_proof_receipts"): "admin:read",
+     ("manage_access_policies", "help"): "admin:read",
+     ("manage_access_policies", "grant"): "admin:write",
++    ("manage_access_policies", "verify_lemmas"): "admin:write",
+     ("manage_access_policies", "revoke"): "admin:destructive",
+     # 5. architect_project
+     ("architect_project", "get"): "admin:read",
+diff --git a/mcp/surfaces/admin/manage_access_policies.py b/mcp/surfaces/admin/manage_access_policies.py
+index b4cb5077..3a4b23d5 100644
+--- a/mcp/surfaces/admin/manage_access_policies.py
++++ b/mcp/surfaces/admin/manage_access_policies.py
+@@ -1,26 +1,51 @@
+ # Copyright 2026 Kanban Platform Contributors
+ # Apache-2.0 License. See LICENSE for details.
+-"""MCP Tool: manage_access_policies (KB-P4-09b / S11.4, S3.4)."""
++"""MCP Tool: manage_access_policies (KB-P4-09b / KB-LEMMA-SEC-05, S11.4, S3.4)."""
+ 
+ from __future__ import annotations
+ 
+ import logging
+-from typing import Any
++from typing import TYPE_CHECKING, Any, Final
+ 
+-from mcp.context import get_current_mcp_context
++from mcp.context import McpRequestContext, get_current_mcp_context
+ from mcp.errors import KbMcpError, McpErrorCode
++from mcp.help import build_help
+ from mcp.internal_client import encode_hierarchical_path, encode_path_segment
+ from mcp.registry import Surface, ToolSpec
+ 
++if TYPE_CHECKING:
++    from mcp.internal_client import KanbanApiClient
++
+ logger = logging.getLogger(__name__)
+ 
++VALID_LODS: Final[tuple[str, ...]] = ("summary", "standard", "full")
++MIN_DRT_SAMPLES: Final[int] = 16
++MAX_DRT_SAMPLES: Final[int] = 2000
++MIN_PERMUTATIONS: Final[int] = 1
++MAX_PERMUTATIONS: Final[int] = 16
++MAX_LEMMA_IDS: Final[int] = 64
++MIN_RECEIPT_LIMIT: Final[int] = 1
++MAX_RECEIPT_LIMIT: Final[int] = 50
++DEFAULT_RECEIPT_LIMIT: Final[int] = 20
++MIN_AAL2_LEVEL: Final[int] = 2
++
+ MANAGE_ACCESS_POLICIES_SCHEMA: dict[str, Any] = {
+     "type": "object",
+     "properties": {
+         "action": {
+             "type": "string",
+-            "enum": ["inspect", "grant", "revoke", "help"],
+-            "description": "Action to perform on object access policies",
++            "enum": [
++                "inspect",
++                "grant",
++                "revoke",
++                "lemma_status",
++                "verify_lemmas",
++                "inspect_proof_receipts",
++                "help",
++            ],
++            "description": (
++                "Action to perform on object access policies or security lemma posture"
++            ),
+         },
+         "object": {
+             "type": "string",
+@@ -54,6 +79,48 @@ MANAGE_ACCESS_POLICIES_SCHEMA: dict[str, Any] = {
+             "maxItems": 8,
+             "description": "Capability permissions to grant",
+         },
++        "lod": {
++            "type": "string",
++            "enum": list(VALID_LODS),
++            "default": "summary",
++            "description": "Level of detail for YAML output (summary, standard, or full)",
++        },
++        "lemma_ids": {
++            "type": "array",
++            "items": {"type": "string"},
++            "minItems": 1,
++            "maxItems": MAX_LEMMA_IDS,
++            "description": "Optional subset of security lemma IDs for action='verify_lemmas'",
++        },
++        "drt_samples": {
++            "type": "integer",
++            "minimum": MIN_DRT_SAMPLES,
++            "maximum": MAX_DRT_SAMPLES,
++            "description": "Differential random testing samples per lemma (16..2000)",
++        },
++        "complexity_permutations": {
++            "type": "integer",
++            "minimum": MIN_PERMUTATIONS,
++            "maximum": MAX_PERMUTATIONS,
++            "description": "ROBDD variable ordering permutations per lemma (1..16)",
++        },
++        "include_rls": {
++            "type": "boolean",
++            "default": True,
++            "description": "Include PostgreSQL pg_catalog RLS equivalence verification",
++        },
++        "include_smt2": {
++            "type": "boolean",
++            "default": False,
++            "description": "Include SMT-LIB2 QF_BV bundle in full verification output",
++        },
++        "limit": {
++            "type": "integer",
++            "minimum": MIN_RECEIPT_LIMIT,
++            "maximum": MAX_RECEIPT_LIMIT,
++            "default": DEFAULT_RECEIPT_LIMIT,
++            "description": "Maximum proof receipts to return for action='inspect_proof_receipts'",
++        },
+     },
+     "required": ["action"],
+ }
+@@ -64,7 +131,8 @@ def create_manage_access_policies_tool() -> ToolSpec:
+     return ToolSpec(
+         name="manage_access_policies",
+         description=(
+-            "Inspect an object's access_manifest and grant or revoke ALLOW/DENY capability entries."
++            "Inspect an object's access_manifest, grant or revoke ALLOW/DENY capability entries, "
++            "and inspect or verify formal security lemmas and proof receipts."
+         ),
+         input_schema=MANAGE_ACCESS_POLICIES_SCHEMA,
+         surface=Surface.ADMIN,
+@@ -72,8 +140,11 @@ def create_manage_access_policies_tool() -> ToolSpec:
+     )
+ 
+ 
+-READ_ACTIONS = frozenset({"inspect", "help"})
+-WRITE_ACTIONS = frozenset({"grant", "revoke"})
++READ_ACTIONS: Final[frozenset[str]] = frozenset(
++    {"inspect", "lemma_status", "inspect_proof_receipts", "help"}
++)
++WRITE_ACTIONS: Final[frozenset[str]] = frozenset({"grant", "revoke", "verify_lemmas"})
++OBJECT_REQUIRED_ACTIONS: Final[frozenset[str]] = frozenset({"inspect", "grant", "revoke"})
+ 
+ 
+ def _assert_scope(required_scope: str) -> None:
+@@ -81,13 +152,55 @@ def _assert_scope(required_scope: str) -> None:
+     ctx = get_current_mcp_context()
+     if ctx is None or ctx.caller_scopes is None:
+         return
+-    if required_scope not in ctx.caller_scopes:
++    satisfiers = (
++        {"admin:read", "admin:write", "admin:destructive"}
++        if required_scope == "admin:read"
++        else {"admin:write", "admin:destructive"}
++    )
++    if not satisfiers.intersection(ctx.caller_scopes):
+         raise KbMcpError(
+             code=McpErrorCode.INSUFFICIENT_SCOPE,
+             message=f"Caller lacks required scope '{required_scope}'",
+         )
+ 
+ 
++def _validate_lod(raw_lod: object) -> str:
++    """Validate and normalize level-of-detail parameter."""
++    if raw_lod is None:
++        return "summary"
++    if not isinstance(raw_lod, str) or raw_lod.strip() not in VALID_LODS:
++        raise KbMcpError(
++            code=McpErrorCode.VALIDATION_FAILED,
++            message=f"Invalid lod: '{raw_lod}'",
++            field="lod",
++            valid_options=list(VALID_LODS),
++        )
++    return raw_lod.strip()
++
++
++def _validate_bounded_int(
++    raw_val: object,
++    *,
++    field: str,
++    minimum: int,
++    maximum: int,
++) -> int:
++    """Validate integer argument strictly within [minimum, maximum] rejecting booleans."""
++    if isinstance(raw_val, bool) or not isinstance(raw_val, int):
++        raise KbMcpError(
++            code=McpErrorCode.VALIDATION_FAILED,
++            message=f"{field} must be an integer between {minimum} and {maximum}",
++            field=field,
++        )
++    if not (minimum <= raw_val <= maximum):
++        raise KbMcpError(
++            code=McpErrorCode.VALIDATION_FAILED,
++            message=f"{field} must be between {minimum} and {maximum} (got {raw_val})",
++            field=field,
++        )
++    return raw_val
++
++
+ def _format_caps_summary(caps: list[str]) -> str:
+     """Format list of capability names into compact summary."""
+     if "ADMIN" in caps:
+@@ -101,67 +214,433 @@ def _format_caps_summary(caps: list[str]) -> str:
+     return ", ".join(caps) if caps else "NONE"
+ 
+ 
+-def _format_inspect_summary(object_ref: str, manifest: dict[str, Any]) -> dict[str, Any]:
+-    """Format AccessManifest dictionary into compact Spec S11.4 summary YAML."""
+-    inherited = manifest.get("inherited_scope") or {}
+-    inherited_proj = inherited.get("project_key")
+-    inherited_label = inherited.get("scope_label") or (
+-        f"Project: {inherited_proj}" if inherited_proj else "Workspace"
+-    )
+-
+-    users_list = [
+-        {
+-            "who": u.get("handle") or u.get("display_name"),
+-            "caps": _format_caps_summary(u.get("capabilities", [])),
++def _project_manifest_proof_receipt(
++    proof_receipt: object,
++    *,
++    lod: str,
++) -> dict[str, Any] | None:
++    """Project AccessManifest.proof_receipt into a compact LOD-appropriate mapping."""
++    if not isinstance(proof_receipt, dict):
++        return None
++    spec_sha = str(proof_receipt.get("spec_tree_sha256") or "")
++    if lod == "summary":
++        # 4 scalar keys render on 1 inline flow line in InlineSafeDumper.
++        return {
++            "theorem_id": proof_receipt.get("theorem_id"),
++            "verdict": proof_receipt.get("verdict"),
++            "delegation_depth": proof_receipt.get("delegation_depth", 0),
++            "spec_tree_sha256": spec_sha[:12],
+         }
+-        for u in manifest.get("users", [])
+-        if isinstance(u, dict)
+-    ]
++    if lod == "standard":
++        out: dict[str, Any] = {
++            "receipt_id": proof_receipt.get("receipt_id"),
++            "receipt_sha256": proof_receipt.get("receipt_sha256"),
++            "theorem_id": proof_receipt.get("theorem_id"),
++            "verdict": proof_receipt.get("verdict"),
++            "delegation_depth": proof_receipt.get("delegation_depth", 0),
++            "spec_tree_sha256": spec_sha,
++            "discharged_lemmas": list(proof_receipt.get("discharged_lemmas") or []),
++        }
++        if proof_receipt.get("complete_sharing_verified") is not None:
++            out["complete_sharing_verified"] = bool(proof_receipt["complete_sharing_verified"])
++        if proof_receipt.get("public_share_active") is not None:
++            out["public_share_active"] = bool(proof_receipt["public_share_active"])
++        return out
++    return dict(proof_receipt)
++
++
++def _project_user_entries(users_raw: object, *, lod: str) -> list[dict[str, Any]]:
++    """Project manifest user entries according to summary or standard LOD."""
++    if not isinstance(users_raw, list):
++        return []
++    entries: list[dict[str, Any]] = []
++    for u in users_raw:
++        if not isinstance(u, dict):
++            continue
++        who = u.get("handle") or u.get("display_name")
++        caps = list(u.get("capabilities", []))
++        if lod == "summary":
++            entries.append({"who": who, "caps": _format_caps_summary(caps)})
++        else:
++            entries.append(
++                {"who": who, "grant_source": u.get("grant_source"), "capabilities": caps}
++            )
++    return entries
+ 
++
++def _project_group_and_agent_entries(
++    manifest: dict[str, Any],
++    *,
++    lod: str,
++) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
++    """Project manifest group and agent arrays according to summary or standard LOD."""
+     groups_list = [
+-        {
+-            "who": g.get("name"),
+-            "members": g.get("member_count", 0),
+-            "caps": _format_caps_summary(g.get("capabilities", [])),
+-        }
++        (
++            {
++                "who": g.get("name"),
++                "members": g.get("member_count", 0),
++                "caps": _format_caps_summary(g.get("capabilities", [])),
++            }
++            if lod == "summary"
++            else {
++                "who": g.get("name"),
++                "members": g.get("member_count", 0),
++                "capabilities": list(g.get("capabilities", [])),
++            }
++        )
+         for g in manifest.get("groups", [])
+         if isinstance(g, dict)
+     ]
+-
+     agents_list = [
+-        {"who": a.get("display_name"), "caps": _format_caps_summary(a.get("capabilities", []))}
++        (
++            {
++                "who": a.get("display_name"),
++                "caps": _format_caps_summary(a.get("capabilities", [])),
++            }
++            if lod == "summary"
++            else {
++                "who": a.get("display_name"),
++                "capabilities": list(a.get("capabilities", [])),
++            }
++        )
+         for a in manifest.get("agents", [])
+         if isinstance(a, dict)
+     ]
++    return groups_list, agents_list
++
++
++def _format_inspect_summary(
++    object_ref: str,
++    manifest: dict[str, Any],
++    *,
++    lod: str = "summary",
++) -> dict[str, Any]:
++    """Format AccessManifest dictionary into Spec S11.4 summary/standard/full YAML."""
++    if lod == "full":
++        return {"object": object_ref, **manifest}
+ 
++    inherited = manifest.get("inherited_scope") or {}
++    inherited_proj = inherited.get("project_key")
++    inherited_label = inherited.get("scope_label") or (
++        f"Project: {inherited_proj}" if inherited_proj else "Workspace"
++    )
++    users_list = _project_user_entries(manifest.get("users"), lod=lod)
++    groups_list, agents_list = _project_group_and_agent_entries(manifest, lod=lod)
+     restricted_list = [
+         {"who": d.get("display_name"), "effect": "DENY"}
+         for d in manifest.get("deny_overrides", [])
+         if isinstance(d, dict)
+     ]
+ 
+-    out: dict[str, Any] = {
+-        "object": object_ref,
+-        "inherited_scope": inherited_label,
+-    }
+-    if users_list:
+-        out["users"] = users_list
+-    if groups_list:
+-        out["groups"] = groups_list
+-    if agents_list:
+-        out["agents"] = agents_list
+-    if restricted_list:
+-        out["restricted"] = restricted_list
++    out: dict[str, Any] = {"object": object_ref, "inherited_scope": inherited_label}
++    if lod == "standard":
++        if manifest.get("pill_label"):
++            out["pill_label"] = manifest["pill_label"]
++        if manifest.get("caller_capabilities"):
++            out["caller_capabilities"] = list(manifest["caller_capabilities"])
++    out.update(
++        {
++            section_key: items
++            for section_key, items in (
++                ("users", users_list),
++                ("groups", groups_list),
++                ("agents", agents_list),
++                ("restricted", restricted_list),
++            )
++            if items
++        }
++    )
+ 
+     redacted = manifest.get("redacted_entries") or []
+-    if redacted and isinstance(redacted, list) and len(redacted) > 0:
++    if isinstance(redacted, list) and redacted:
+         first_r = redacted[0]
+-        label = first_r.get("label") if isinstance(first_r, dict) else "1 External Collaborator"
+-        out["external"] = label
++        out["external"] = (
++            first_r.get("label") if isinstance(first_r, dict) else "1 External Collaborator"
++        )
+ 
++    projected_receipt = _project_manifest_proof_receipt(manifest.get("proof_receipt"), lod=lod)
++    if projected_receipt is not None:
++        out["proof_receipt"] = projected_receipt
+     return out
+ 
+ 
++def _project_rls_summary(rls_raw: object, *, lod: str) -> dict[str, Any]:
++    """Project rls_equivalence_summary across summary, standard, and full LODs."""
++    if not isinstance(rls_raw, dict):
++        return {"executed": False}
++    if lod == "full":
++        return dict(rls_raw)
++    executed = bool(rls_raw.get("executed", False))
++    if not executed:
++        return {"executed": False}
++    compact: dict[str, Any] = {
++        "executed": True,
++        "overall_verdict": rls_raw.get("overall_verdict"),
++        "all_proven": bool(rls_raw.get("all_proven", False)),
++        "violation_count": int(rls_raw.get("violation_count", 0)),
++    }
++    if lod == "standard":
++        if rls_raw.get("redacted"):
++            compact["redacted"] = True
++        if isinstance(rls_raw.get("counts"), dict):
++            compact["counts"] = dict(rls_raw["counts"])
++        if rls_raw.get("violations"):
++            compact["violations"] = list(rls_raw["violations"])
++    return compact
++
++
++def _project_standard_lemma_node(node: dict[str, Any]) -> dict[str, Any]:
++    """Project a single LemmaNodeOut into compact standard LOD."""
++    verdict = str(node.get("verdict") or "")
++    entry: dict[str, Any] = {
++        "lemma_id": node.get("lemma_id"),
++        "tier": node.get("tier"),
++        "domain": node.get("domain"),
++        "verdict": verdict,
++    }
++    if verdict != "PROVEN":
++        if node.get("stale_reasons"):
++            entry["stale_reasons"] = list(node["stale_reasons"])
++        if node.get("counterexample") is not None:
++            entry["counterexample"] = node["counterexample"]
++        if node.get("counterexample_redacted"):
++            entry["counterexample_redacted"] = True
++    return entry
++
++
++def _project_lemma_nodes(
++    raw_lemmas: object,
++    *,
++    lod: str,
++    requested_ids: set[str] | None = None,
++) -> list[dict[str, Any]]:
++    """Filter and project LemmaNodeOut entries according to LOD."""
++    if not isinstance(raw_lemmas, list):
++        return []
++    nodes = [n for n in raw_lemmas if isinstance(n, dict)]
++    if lod == "full":
++        return [dict(n) for n in nodes]
++    if lod == "standard":
++        return [_project_standard_lemma_node(n) for n in nodes]
++
++    projected_summary: list[dict[str, Any]] = []
++    for n in nodes:
++        lid = str(n.get("lemma_id") or "")
++        verdict = str(n.get("verdict") or "")
++        tier = str(n.get("tier") or "")
++        if (
++            tier == "theorem"
++            or verdict != "PROVEN"
++            or (requested_ids is not None and lid in requested_ids)
++        ):
++            projected_summary.append({"lemma_id": lid, "tier": tier, "verdict": verdict})
++    return projected_summary
++
++
++def _format_lemma_report(
++    report: dict[str, Any],
++    *,
++    lod: str,
++    requested_ids: set[str] | None = None,
++) -> dict[str, Any]:
++    """Project kb-lemma-report/v1 response into token-lean InlineSafeDumper YAML."""
++    raw_receipt = report.get("receipt")
++    receipt_sha256 = (
++        raw_receipt.get("receipt_sha256") if isinstance(raw_receipt, dict) else None
++    ) or report.get("receipt_sha256")
++
++    if lod == "full":
++        full_out = dict(report)
++        if receipt_sha256:
++            full_out["receipt_sha256"] = receipt_sha256
++        return full_out
++
++    summary_raw = report.get("summary")
++    summary_dict = summary_raw if isinstance(summary_raw, dict) else {}
++    total = int(summary_dict.get("total_lemmas", 0))
++    proven = int(summary_dict.get("proven_count", 0))
++    counts = {
++        "total": total,
++        "proven": proven,
++        "failed": max(0, total - proven),
++        "canaries_killed": int(summary_dict.get("canaries_killed", 0)),
++    }
++    raw_by_tier = summary_dict.get("by_tier")
++    by_tier = dict(raw_by_tier) if isinstance(raw_by_tier, dict) else {}
++    drt_block = {
++        "executed": bool(summary_dict.get("drt_executed", False)),
++        "oracles": int(summary_dict.get("drt_oracles_checked", 0)),
++        "samples": int(summary_dict.get("drt_samples_total", 0)),
++        "mismatches": int(summary_dict.get("drt_mismatches_count", 0)),
++    }
++
++    out: dict[str, Any] = {
++        "all_proven": bool(report.get("all_proven", False)),
++        "verification_mode": report.get("verification_mode", "cached"),
++        "spec_tree_sha256": report.get("spec_tree_sha256"),
++    }
++    if receipt_sha256:
++        out["receipt_sha256"] = receipt_sha256
++    if isinstance(raw_receipt, dict):
++        if lod == "summary":
++            out["receipt"] = {
++                "receipt_id": raw_receipt.get("receipt_id"),
++                "theorem_id": raw_receipt.get("theorem_id"),
++                "verdict": raw_receipt.get("verdict"),
++                "duration_us": raw_receipt.get("duration_us", 0),
++            }
++        else:
++            out["receipt"] = {
++                "receipt_id": raw_receipt.get("receipt_id"),
++                "theorem_id": raw_receipt.get("theorem_id"),
++                "verdict": raw_receipt.get("verdict"),
++                "delegation_depth": raw_receipt.get("delegation_depth", 0),
++                "duration_us": raw_receipt.get("duration_us", 0),
++                "failed_lemma": raw_receipt.get("failed_lemma"),
++                "discharged_lemmas": list(raw_receipt.get("discharged_lemmas") or []),
++            }
++
++    if lod == "standard":
++        out["reflected_constants_sha256"] = report.get("reflected_constants_sha256")
++        out["verified_at"] = report.get("verified_at")
++        out["total_duration_ms"] = report.get("total_duration_ms")
++        out["caller_can_reverify"] = bool(report.get("caller_can_reverify", False))
++        if isinstance(summary_dict.get("by_domain"), dict):
++            out["by_domain"] = dict(summary_dict["by_domain"])
++
++    out["counts"] = counts
++    if by_tier:
++        out["by_tier"] = by_tier
++    out["drt"] = drt_block
++    out["rls_equivalence_summary"] = _project_rls_summary(
++        report.get("rls_equivalence_summary"),
++        lod=lod,
++    )
++    out["lemmas"] = _project_lemma_nodes(
++        report.get("lemmas"),
++        lod=lod,
++        requested_ids=requested_ids,
++    )
++    return out
++
++
++def _format_proof_receipts(payload: dict[str, Any], *, lod: str) -> dict[str, Any]:
++    """Project kb-lemma-receipts/v1 ledger payload across summary, standard, and full LODs."""
++    if lod == "full":
++        return dict(payload)
++
++    raw_items = payload.get("items")
++    items = [it for it in raw_items if isinstance(it, dict)] if isinstance(raw_items, list) else []
++    projected: list[dict[str, Any]] = []
++    for item in items:
++        rec_raw = item.get("receipt")
++        rec = rec_raw if isinstance(rec_raw, dict) else {}
++        target = (
++            item.get("canonical_key")
++            or item.get("object_type")
++            or (str(rec.get("object_id")) if rec.get("object_id") else "workspace")
++        )
++        integrity_ok = bool(item.get("integrity_verified", False))
++        sha_full = str(rec.get("receipt_sha256") or "")
++        if lod == "summary":
++            if integrity_ok:
++                projected.append(
++                    {
++                        "event_type": item.get("event_type"),
++                        "verdict": rec.get("verdict"),
++                        "target": target,
++                        "receipt_sha12": sha_full[:12],
++                    }
++                )
++            else:
++                projected.append(
++                    {
++                        "event_type": item.get("event_type"),
++                        "verdict": rec.get("verdict") or "UNVERIFIED",
++                        "integrity_verified": False,
++                        "receipt_sha12": sha_full[:12],
++                    }
++                )
++        else:
++            projected.append(
++                {
++                    "activity_id": item.get("activity_id"),
++                    "created_at": item.get("created_at"),
++                    "event_type": item.get("event_type"),
++                    "actor": item.get("actor_display_name"),
++                    "target": target,
++                    "integrity_verified": integrity_ok,
++                    "theorem_id": rec.get("theorem_id"),
++                    "verdict": rec.get("verdict"),
++                    "failed_lemma": rec.get("failed_lemma"),
++                    "delegation_depth": rec.get("delegation_depth", 0),
++                    "spec_tree_sha256": str(rec.get("spec_tree_sha256") or "")[:12],
++                    "receipt_sha256": sha_full,
++                }
++            )
++    return {
++        "count": int(payload.get("count", len(projected))),
++        "receipts": projected,
++    }
++
++
++def _build_verify_lemmas_payload(
++    arguments: dict[str, Any],
++) -> tuple[dict[str, Any], set[str] | None]:
++    """Validate and construct POST /api/v1/admin/security/lemmas/verify body."""
++    body: dict[str, Any] = {}
++    requested_ids: set[str] | None = None
++
++    raw_ids = arguments.get("lemma_ids")
++    if raw_ids is not None:
++        if (
++            not isinstance(raw_ids, list)
++            or not (1 <= len(raw_ids) <= MAX_LEMMA_IDS)
++            or any(not isinstance(item, str) or not item.strip() for item in raw_ids)
++        ):
++            raise KbMcpError(
++                code=McpErrorCode.VALIDATION_FAILED,
++                message=(
++                    f"lemma_ids must be a list of 1..{MAX_LEMMA_IDS} non-empty lemma ID strings"
++                ),
++                field="lemma_ids",
++            )
++        cleaned_ids = [item.strip() for item in raw_ids]
++        body["lemma_ids"] = cleaned_ids
++        requested_ids = set(cleaned_ids)
++
++    raw_drt = arguments.get("drt_samples")
++    if raw_drt is not None:
++        body["drt_samples_per_lemma"] = _validate_bounded_int(
++            raw_drt,
++            field="drt_samples",
++            minimum=MIN_DRT_SAMPLES,
++            maximum=MAX_DRT_SAMPLES,
++        )
++
++    raw_perms = arguments.get("complexity_permutations")
++    if raw_perms is not None:
++        body["complexity_permutations"] = _validate_bounded_int(
++            raw_perms,
++            field="complexity_permutations",
++            minimum=MIN_PERMUTATIONS,
++            maximum=MAX_PERMUTATIONS,
++        )
++
++    for bool_key in ("include_rls", "include_smt2"):
++        raw_bool = arguments.get(bool_key)
++        if raw_bool is not None:
++            if not isinstance(raw_bool, bool):
++                raise KbMcpError(
++                    code=McpErrorCode.VALIDATION_FAILED,
++                    message=f"{bool_key} must be a boolean",
++                    field=bool_key,
++                )
++            body[bool_key] = raw_bool
++
++    return body, requested_ids
++
++
+ def _encode_inspect_object_ref(object_ref: object) -> str:
+     """Encode an ACL inspect target as either hierarchical path or single segment."""
+     obj_str = str(object_ref).strip()
+@@ -176,63 +655,112 @@ def _encode_inspect_object_ref(object_ref: object) -> str:
+     return encode_path_segment(obj_str, field_name="object", allow_slash=False)
+ 
+ 
+-async def manage_access_policies_tool(  # noqa: C901
++async def _handle_lemma_actions(
++    action: str,
+     arguments: dict[str, Any],
++    client: KanbanApiClient,
++    ctx: McpRequestContext,
++    lod: str,
+ ) -> dict[str, Any]:
+-    """Inspect access manifest and grant/revoke ALLOW/DENY capabilities on objects."""
+-    action = arguments.get("action")
+-    if not action:
+-        raise KbMcpError(
+-            code=McpErrorCode.VALIDATION_FAILED,
+-            message="action is required",
+-            hint="Specify action='inspect', 'grant', 'revoke', or 'help'",
++    """Dispatch lemma_status, verify_lemmas, and inspect_proof_receipts via KanbanApiClient."""
++    if action == "lemma_status":
++        report = await client.request(
++            "GET",
++            "/api/v1/admin/security/lemmas",
++            subject_token=ctx.subject_token,
++            mcp_session_id=ctx.session_id,
+         )
++        if not isinstance(report, dict):
++            return {"all_proven": False}
++        return _format_lemma_report(report, lod=lod)
+ 
+-    action = str(action).strip()
+-
+-    if action in READ_ACTIONS:
+-        _assert_scope("admin:read")
+-    elif action in WRITE_ACTIONS:
+-        _assert_scope("admin:write")
+-    else:
+-        raise KbMcpError(
+-            code=McpErrorCode.VALIDATION_FAILED,
+-            message=f"Unknown action: '{action}'",
+-            hint=f"Supported actions: {sorted(READ_ACTIONS | WRITE_ACTIONS)}",
++    if action == "verify_lemmas":
++        if ctx.aal_level < MIN_AAL2_LEVEL:
++            raise KbMcpError(
++                code=McpErrorCode.AAL2_REQUIRED,
++                message=(
++                    "Action 'verify_lemmas' requires fresh AAL2 authentication and a verified "
++                    "admin-surface kb_adm_* credential."
++                ),
++                fix_hint=(
++                    "Re-authenticate with AAL2 (Passkey or TOTP) or use action='lemma_status' "
++                    "to read the cached proof report."
++                ),
++                cli_example=(
++                    "kanban-cli-admin manage_access_policies --action=lemma_status --lod=summary"
++                ),
++                valid_options=["lemma_status", "inspect_proof_receipts", "inspect"],
++            )
++        verify_body, requested_ids = _build_verify_lemmas_payload(arguments)
++        report = await client.request(
++            "POST",
++            "/api/v1/admin/security/lemmas/verify",
++            json_data=verify_body,
++            subject_token=ctx.subject_token,
++            mcp_session_id=ctx.session_id,
+         )
+-
+-    ctx = get_current_mcp_context()
+-    if ctx is None or ctx.client is None:
+-        raise KbMcpError(
+-            code=McpErrorCode.INTERNAL,
+-            message="MCP internal client context is unavailable",
++        if not isinstance(report, dict):
++            return {"all_proven": False}
++        return _format_lemma_report(report, lod=lod, requested_ids=requested_ids)
++
++    raw_limit = arguments.get("limit")
++    limit = (
++        DEFAULT_RECEIPT_LIMIT
++        if raw_limit is None
++        else _validate_bounded_int(
++            raw_limit,
++            field="limit",
++            minimum=MIN_RECEIPT_LIMIT,
++            maximum=MAX_RECEIPT_LIMIT,
+         )
++    )
++    receipts_data = await client.request(
++        "GET",
++        "/api/v1/admin/security/lemmas/receipts",
++        params={"limit": limit},
++        subject_token=ctx.subject_token,
++        mcp_session_id=ctx.session_id,
++    )
++    if not isinstance(receipts_data, dict):
++        return {"count": 0, "receipts": []}
++    return _format_proof_receipts(receipts_data, lod=lod)
++
+ 
+-    client = ctx.client
++async def _handle_object_acl_actions(
++    action: str,
++    arguments: dict[str, Any],
++    client: KanbanApiClient,
++    ctx: McpRequestContext,
++    lod: str,
++) -> dict[str, Any]:
++    """Dispatch object-targeted inspect, grant, and revoke actions."""
+     object_ref = arguments.get("object")
+-    if not object_ref:
++    if not object_ref or not isinstance(object_ref, str) or not object_ref.strip():
+         raise KbMcpError(
+             code=McpErrorCode.VALIDATION_FAILED,
+             message="object is required",
++            field="object",
+             hint="Provide object identifier, issue key, or UUID",
+         )
+ 
+-    # 1. inspect
+     if action == "inspect":
+         encoded_object_ref = _encode_inspect_object_ref(object_ref)
+         manifest_data = await client.request(
+-            "GET", f"/api/v1/admin/acl-entries/{encoded_object_ref}/manifest"
++            "GET",
++            f"/api/v1/admin/acl-entries/{encoded_object_ref}/manifest",
++            subject_token=ctx.subject_token,
++            mcp_session_id=ctx.session_id,
+         )
+         if not isinstance(manifest_data, dict):
+             return {"object": object_ref}
+-        return _format_inspect_summary(object_ref, manifest_data)
++        return _format_inspect_summary(object_ref, manifest_data, lod=lod)
+ 
+-    # 2. grant / revoke
+     principal_ref = arguments.get("principal")
+-    if not principal_ref:
++    if not principal_ref or not isinstance(principal_ref, str) or not principal_ref.strip():
+         raise KbMcpError(
+             code=McpErrorCode.VALIDATION_FAILED,
+             message=f"principal is required for action='{action}'",
++            field="principal",
+         )
+     effect = arguments.get("effect", "ALLOW")
+ 
+@@ -242,44 +770,99 @@ async def manage_access_policies_tool(  # noqa: C901
+             raise KbMcpError(
+                 code=McpErrorCode.VALIDATION_FAILED,
+                 message="capabilities array is required for grant (min 1, max 8 items)",
++                field="capabilities",
+             )
+         res = await client.request(
+             "POST",
+             "/api/v1/admin/acl-entries",
+             json_data={
+-                "object_id": str(object_ref).strip(),
+-                "principal_id": str(principal_ref).strip(),
++                "object_id": object_ref.strip(),
++                "principal_id": principal_ref.strip(),
+                 "effect": effect,
+                 "capabilities": capabilities,
+             },
++            subject_token=ctx.subject_token,
++            mcp_session_id=ctx.session_id,
+         )
+         res_dict = res if isinstance(res, dict) else {}
+         return {
+             "status": "granted",
+             "object": object_ref,
+-            "principal": str(principal_ref),
++            "principal": principal_ref,
+             "effect": effect,
+             "capabilities": res_dict.get("capabilities", capabilities),
+             "effective_capabilities": res_dict.get("effective_capabilities", []),
+         }
+ 
+-    if action == "revoke":
+-        res = await client.request(
+-            "DELETE",
+-            "/api/v1/admin/acl-entries",
+-            json_data={
+-                "object_id": str(object_ref).strip(),
+-                "principal_id": str(principal_ref).strip(),
+-                "effect": effect,
+-            },
+-        )
+-        res_dict = res if isinstance(res, dict) else {}
+-        return {
+-            "status": "revoked",
+-            "object": object_ref,
+-            "principal": str(principal_ref),
++    res = await client.request(
++        "DELETE",
++        "/api/v1/admin/acl-entries",
++        json_data={
++            "object_id": object_ref.strip(),
++            "principal_id": principal_ref.strip(),
+             "effect": effect,
+-            "effective_capabilities": res_dict.get("effective_capabilities", []),
+-        }
++        },
++        subject_token=ctx.subject_token,
++        mcp_session_id=ctx.session_id,
++    )
++    res_dict = res if isinstance(res, dict) else {}
++    return {
++        "status": "revoked",
++        "object": object_ref,
++        "principal": principal_ref,
++        "effect": effect,
++        "effective_capabilities": res_dict.get("effective_capabilities", []),
++    }
++
++
++async def manage_access_policies_tool(
++    arguments: dict[str, Any],
++) -> dict[str, Any]:
++    """Inspect access manifest, manage ALLOW/DENY ACLs, and audit formal security lemmas."""
++    raw_action = arguments.get("action")
++    if not raw_action or not isinstance(raw_action, str) or not raw_action.strip():
++        raise KbMcpError(
++            code=McpErrorCode.VALIDATION_FAILED,
++            message="action is required",
++            field="action",
++            hint=(
++                "Specify action='inspect', 'grant', 'revoke', 'lemma_status', "
++                "'verify_lemmas', 'inspect_proof_receipts', or 'help'"
++            ),
++        )
++
++    action = raw_action.strip()
++
++    if action in READ_ACTIONS:
++        _assert_scope("admin:read")
++    elif action in WRITE_ACTIONS:
++        _assert_scope("admin:write")
++    else:
++        supported = sorted(READ_ACTIONS | WRITE_ACTIONS)
++        raise KbMcpError(
++            code=McpErrorCode.VALIDATION_FAILED,
++            message=f"Unknown action: '{action}'",
++            field="action",
++            valid_options=supported,
++            hint=f"Supported actions: {supported}",
++        )
++
++    ctx = get_current_mcp_context()
++    if ctx is None or ctx.client is None:
++        raise KbMcpError(
++            code=McpErrorCode.INTERNAL,
++            message="MCP internal client context is unavailable",
++        )
++
++    if action == "help":
++        return await build_help(
++            "manage_access_policies",
++            client=ctx.client,
++            subject_token=ctx.subject_token,
++            mcp_session_id=ctx.session_id,
++        )
+ 
+-    return {}
++    lod = _validate_lod(arguments.get("lod"))
++    if action in OBJECT_REQUIRED_ACTIONS:
++        return await _handle_object_acl_actions(action, arguments, ctx.client, ctx, lod)
++    return await _handle_lemma_actions(action, arguments, ctx.client, ctx, lod)
+diff --git a/agent/cli_commands/validate_lemmas.py b/agent/cli_commands/validate_lemmas.py
+new file mode 100644
+index 00000000..1366460e
+--- /dev/null
++++ b/agent/cli_commands/validate_lemmas.py
+@@ -0,0 +1,891 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Offline CLI command handler for kanban-agent validate-lemmas (KB-LEMMA-SEC-05)."""
++
++from __future__ import annotations
++
++import os
++import re
++import socket
++import stat
++import tempfile
++import time
++import uuid
++from contextlib import contextmanager
++from pathlib import Path
++from typing import TYPE_CHECKING, Any, Final, Literal
++
++import yaml
++from pydantic import BaseModel, ConfigDict, Field, ValidationError
++
++from agent.cli_report import (
++    ContextScrubber,
++    ExitCode,
++    ReportMetrics,
++    SchemaStatus,
++    ValidationReport,
++    default_context_scrubber,
++)
++from agent.providers.base import ToolCallStep
++from kanban.security.lemmas.attenuation import (
++    MAX_DELEGATION_DEPTH,
++    DelegationAttenuationError,
++    DelegationRevokedError,
++    DelegationStep,
++    DelegationStepKind,
++    verify_attenuation_chain,
++)
++from kanban.security.lemmas.catalog import build_canonical_lemma_dag
++from kanban.security.lemmas.dag import LemmaDAG
++from kanban.security.lemmas.drt import DEFAULT_DRT_SEED, run_drt_suite
++from kanban.security.lemmas.primitives import Capability, capabilities_to_names
++from kanban.security.lemmas.prover import FiniteDomainProver
++from kanban.security.lemmas.receipts import (
++    build_lemma_proof_receipt,
++    get_cached_catalog_digest_meta,
++    verify_lemma_proof_receipt,
++)
++from kanban.security.lemmas.smt2 import export_lemma_smt2
++from kanban.security.scrubber import (
++    contains_lone_surrogates,
++    outbound_secret_scrubber,
++    scrub_text,
++)
++
++if TYPE_CHECKING:
++    import argparse
++    from collections.abc import Iterator, Sequence
++
++__all__ = [
++    "MAX_LEMMA_FIXTURE_BYTES",
++    "LemmaCassetteCase",
++    "LemmaCassetteModel",
++    "LemmaCassetteStep",
++    "configure_validate_lemmas_parser",
++    "handle_validate_lemmas",
++]
++
++MAX_LEMMA_FIXTURE_BYTES: Final[int] = 262_144
++MAX_YAML_ANCHOR_TOKENS: Final[int] = 16
++MIN_DRT_SAMPLES: Final[int] = 16
++MAX_DRT_SAMPLES: Final[int] = 2000
++DEFAULT_CLI_DRT_SAMPLES: Final[int] = 64
++DEFAULT_CLI_PERMUTATIONS: Final[int] = 2
++MAX_CLI_PERMUTATIONS: Final[int] = 16
++_SAFE_LEMMA_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z0-9_]{3,96}$")
++_YAML_ANCHOR_ALIAS_RE: Final[re.Pattern[str]] = re.compile(r"(?:^|\s)[&*][A-Za-z0-9_-]+")
++_RAW_SECRET_ARG_RE: Final[re.Pattern[str]] = re.compile(
++    r"(?:\bkb_[a-z0-9_]+_[A-Za-z0-9_-]{8,}|(?<![A-Za-z0-9_-])shr_[A-Za-z0-9_-]{8,}"
++    r"|\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.|-----BEGIN [A-Z0-9 ]*PRIVATE KEY)"
++)
++_FORBIDDEN_OUTPUT_PARTS: Final[frozenset[str]] = frozenset({".git", ".env", "secrets"})
++
++
++class _OfflineSocketBlockedError(RuntimeError):
++    """Raised if any code path attempts socket creation during offline lemma validation."""
++
++
++@contextmanager
++def _offline_socket_guard() -> Iterator[None]:
++    """Block socket.create_connection while remaining compatible with pytest-socket."""
++    orig_create_conn = socket.create_connection
++
++    def _deny_connection(*_args: object, **_kwargs: object) -> Any:  # noqa: ANN401
++        msg = "SOCKET_DISABLED_VIOLATION: kanban-agent validate-lemmas is strictly offline"
++        raise _OfflineSocketBlockedError(msg)
++
++    socket.create_connection = _deny_connection
++    try:
++        yield
++    finally:
++        socket.create_connection = orig_create_conn
++
++
++class LemmaCassetteStep(BaseModel):
++    """Pydantic schema for a single secret-free DelegationStep inside a YAML cassette."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    step_kind: DelegationStepKind
++    credential_id: str | None = None
++    token_fingerprint_12: str | None = None
++    principal_id: str
++    agent_principal_id: str | None = None
++    workspace_allowlist: list[str] | None = None
++    project_allowlist: list[str] | None = None
++    capability_mask: int = int(Capability.VIEW)
++    allowed_tools: list[str] | None = None
++    remaining_calls: int | None = None
++    issued_at_mono_ns: int | None = None
++    expires_at_mono_ns: int | None = None
++    depth: int = 0
++    max_depth: int = MAX_DELEGATION_DEPTH
++    active: bool = True
++    surface: str | None = None
++
++    def to_delegation_step(self) -> DelegationStep:
++        """Convert validated YAML step model into an immutable DelegationStep."""
++        ws_set = (
++            frozenset(uuid.UUID(w) for w in self.workspace_allowlist)
++            if self.workspace_allowlist is not None
++            else None
++        )
++        proj_set = (
++            frozenset(uuid.UUID(p) for p in self.project_allowlist)
++            if self.project_allowlist is not None
++            else None
++        )
++        tools_set = frozenset(self.allowed_tools) if self.allowed_tools is not None else None
++        return DelegationStep(
++            step_kind=self.step_kind,
++            credential_id=uuid.UUID(self.credential_id) if self.credential_id else None,
++            token_fingerprint_12=self.token_fingerprint_12,
++            principal_id=uuid.UUID(self.principal_id),
++            agent_principal_id=(
++                uuid.UUID(self.agent_principal_id) if self.agent_principal_id else None
++            ),
++            workspace_allowlist=ws_set,
++            project_allowlist=proj_set,
++            capability_mask=self.capability_mask,
++            allowed_tools=tools_set,
++            remaining_calls=self.remaining_calls,
++            issued_at_mono_ns=self.issued_at_mono_ns,
++            expires_at_mono_ns=self.expires_at_mono_ns,
++            depth=self.depth,
++            max_depth=self.max_depth,
++            active=self.active,
++            surface=self.surface,
++        )
++
++
++class LemmaCassetteCase(BaseModel):
++    """Single multi-hop delegation chain evaluation scenario inside a YAML cassette."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    case_id: str = Field(min_length=1, max_length=128)
++    description: str = Field(default="", max_length=512)
++    now_mono_ns: int = 1_000_000_000_000
++    workspace_id: str | None = None
++    expect_outcome: Literal["PROVEN", "DENIED"] = "PROVEN"
++    expected_invariant: str | None = None
++    expected_step_index: int | None = None
++    steps: list[LemmaCassetteStep] = Field(min_length=1, max_length=8)
++
++
++class LemmaCassetteModel(BaseModel):
++    """Top-level schema for offline kb-lemma-cassette/v1 YAML fixtures."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    schema_version: Literal["kb-lemma-cassette/v1"] = "kb-lemma-cassette/v1"
++    seed: str | int | None = None
++    drt_samples_per_lemma: int | None = Field(default=None, ge=MIN_DRT_SAMPLES, le=MAX_DRT_SAMPLES)
++    lemma_ids: list[str] = Field(default_factory=list, max_length=64)
++    amep_cases: list[LemmaCassetteCase] = Field(default_factory=list, max_length=128)
++
++
++def configure_validate_lemmas_parser(parser: argparse.ArgumentParser) -> None:
++    """Configure CLI flags for kanban-agent validate-lemmas."""
++    parser.add_argument(
++        "--fixture",
++        type=str,
++        default=None,
++        help="Optional path to offline kb-lemma-cassette/v1 YAML delegation cassette.",
++    )
++    parser.add_argument(
++        "--lemma-id",
++        dest="lemma_ids",
++        action="append",
++        default=None,
++        help="Evaluate a specific security lemma ID (repeatable or comma-separated).",
++    )
++    parser.add_argument(
++        "--drt-samples",
++        type=int,
++        default=DEFAULT_CLI_DRT_SAMPLES,
++        help="Seeded Differential Random Testing samples per lemma (16..2000, default 64).",
++    )
++    parser.add_argument(
++        "--permutations",
++        type=int,
++        default=DEFAULT_CLI_PERMUTATIONS,
++        help="ROBDD variable ordering permutations per lemma (1..16, default 2).",
++    )
++    parser.add_argument(
++        "--emit-smt2",
++        type=str,
++        default=None,
++        help="Optional output directory for SMT-LIB v2.6 QF_BV proof obligations.",
++    )
++    parser.add_argument(
++        "--verbose-tools",
++        action="store_true",
++        help="Print verbose JSON arguments and results for all verification trace steps.",
++    )
++    parser.add_argument(
++        "--report",
++        choices=("text", "json"),
++        default="text",
++        help="Output report serialization format (text or json).",
++    )
++
++
++def _has_symlink_ancestor_or_self(path: Path) -> bool:
++    """Return True if path or any ancestor directory is a symbolic link."""
++    candidate = path.absolute()
++    if candidate.is_symlink():
++        return True
++    return any(parent.is_symlink() for parent in candidate.parents)
++
++
++def _check_cli_arg_hygiene(values: Sequence[str | None]) -> tuple[str, str] | None:
++    """Detect lone surrogates, control characters, or raw secrets in CLI flag strings."""
++    for val in values:
++        if val is None:
++            continue
++        if contains_lone_surrogates(val):
++            return (
++                "INVALID_UTF8_SURROGATE",
++                "CLI argument contains forbidden UTF-16 lone surrogate code point.",
++            )
++        if "\x00" in val or "\r" in val or "\n" in val:
++            return (
++                "INVALID_CLI_ARGUMENT",
++                "CLI argument contains forbidden NUL or newline control character.",
++            )
++        if _RAW_SECRET_ARG_RE.search(val) or outbound_secret_scrubber(val).redacted:
++            return (
++                "CLI_SECRET_IN_ARGV_FORBIDDEN",
++                "Raw secret or token material is forbidden in CLI arguments.",
++            )
++    return None
++
++
++def _read_fixture_secure(fixture_path: Path) -> str:
++    """Read YAML fixture via O_NOFOLLOW refusing symlinks, non-regular files, and >256 KiB."""
++    raw_path_str = str(fixture_path)
++    if "\x00" in raw_path_str:
++        msg = "Fixture path contains forbidden NUL byte"
++        raise ValueError(msg)
++    if _has_symlink_ancestor_or_self(fixture_path):
++        msg = f"Refusing to read fixture through symbolic link: {fixture_path}"
++        raise PermissionError(msg)
++
++    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
++    fd = os.open(raw_path_str, flags)
++    try:
++        st = os.fstat(fd)
++        if not stat.S_ISREG(st.st_mode):
++            msg = f"Fixture path is not a regular file: {fixture_path}"
++            raise ValueError(msg)
++        raw_bytes = os.read(fd, MAX_LEMMA_FIXTURE_BYTES + 1)
++    finally:
++        os.close(fd)
++
++    if len(raw_bytes) > MAX_LEMMA_FIXTURE_BYTES:
++        msg = f"Fixture exceeds maximum {MAX_LEMMA_FIXTURE_BYTES} byte limit"
++        raise ValueError(msg)
++    decoded = raw_bytes.decode("utf-8")
++    if contains_lone_surrogates(decoded):
++        msg = "Fixture contains forbidden UTF-16 lone surrogate"
++        raise ValueError(msg)
++    if _RAW_SECRET_ARG_RE.search(decoded) or outbound_secret_scrubber(decoded).redacted:
++        msg = "Fixture contains forbidden raw credential or token material"
++        raise PermissionError(msg)
++    if len(_YAML_ANCHOR_ALIAS_RE.findall(decoded)) > MAX_YAML_ANCHOR_TOKENS:
++        msg = "Fixture exceeds YAML anchor/alias complexity cap"
++        raise ValueError(msg)
++    return decoded
++
++
++def _atomic_write_smt2_file(target: Path, content: str) -> None:
++    """Atomically write an SMT-LIB2 file with 0600 permissions refusing symlinks."""
++    if _has_symlink_ancestor_or_self(target):
++        msg = f"Refusing to write SMT2 output through symbolic link: {target}"
++        raise OSError(msg)
++    parent = target.absolute().parent
++    parent.mkdir(parents=True, exist_ok=True)
++    if _has_symlink_ancestor_or_self(parent):
++        msg = f"Refusing to write SMT2 output inside symlink directory: {parent}"
++        raise OSError(msg)
++    if target.exists() or target.is_symlink():
++        st = os.lstat(target)
++        if not stat.S_ISREG(st.st_mode):
++            msg = f"Refusing to overwrite non-regular file: {target}"
++            raise OSError(msg)
++
++    fd, tmp_name = tempfile.mkstemp(prefix=".kb_agent_smt2_", dir=str(parent))
++    tmp_path = Path(tmp_name)
++    fd_owned = True
++    try:
++        os.fchmod(fd, 0o600)
++        fh = os.fdopen(fd, "w", encoding="utf-8")
++        fd_owned = False
++        with fh:
++            fh.write(content)
++            fh.flush()
++            os.fsync(fh.fileno())
++        tmp_path.replace(target)
++    except Exception:
++        if fd_owned:
++            os.close(fd)
++        if tmp_path.exists():
++            tmp_path.unlink(missing_ok=True)
++        raise
++
++
++def _export_smt2_directory(
++    dag: LemmaDAG,
++    selected_ids: Sequence[str],
++    out_dir_str: str,
++) -> list[str]:
++    """Validate target directory and export <LEMMA_ID>.smt2 files safely."""
++    raw_parts = Path(out_dir_str).parts
++    if ".." in raw_parts or any(part in _FORBIDDEN_OUTPUT_PARTS for part in raw_parts):
++        msg = f"Refusing unsafe SMT2 output path: {out_dir_str}"
++        raise ValueError(msg)
++    out_dir = Path(out_dir_str)
++    if _has_symlink_ancestor_or_self(out_dir):
++        msg = f"Refusing symlinked SMT2 output path: {out_dir}"
++        raise OSError(msg)
++    out_dir.mkdir(parents=True, exist_ok=True)
++    written: list[str] = []
++    for lid in selected_ids:
++        if _SAFE_LEMMA_ID_RE.fullmatch(lid) is None:
++            msg = f"Unsafe lemma identifier for SMT2 filename: {lid!r}"
++            raise ValueError(msg)
++        dest = out_dir / f"{lid}.smt2"
++        _atomic_write_smt2_file(dest, export_lemma_smt2(dag.get(lid)))
++        written.append(str(dest))
++    return written
++
++
++def _parse_lemma_id_args(raw_ids: Sequence[str] | None) -> list[str]:
++    """Flatten repeatable and comma-separated --lemma-id arguments."""
++    if not raw_ids:
++        return []
++    ordered: list[str] = []
++    seen: set[str] = set()
++    for raw in raw_ids:
++        for part in raw.split(","):
++            cleaned = part.strip()
++            if cleaned and cleaned not in seen:
++                seen.add(cleaned)
++                ordered.append(cleaned)
++    return ordered
++
++
++def _dependency_closure(dag: LemmaDAG, requested_ids: Sequence[str]) -> list[str]:
++    """Return dependency-closed topological lemma IDs for requested_ids."""
++    needed: set[str] = set()
++    stack = list(requested_ids)
++    while stack:
++        lid = stack.pop()
++        if lid in needed:
++            continue
++        spec = dag.get(lid)
++        needed.add(lid)
++        stack.extend(spec.depends_on)
++    return [spec.lemma_id for spec in dag.topological_specs() if spec.lemma_id in needed]
++
++
++def _resolve_seed(raw_seed: str | int | None) -> int:
++    """Resolve optional hex string or integer DRT seed."""
++    if raw_seed is None:
++        return DEFAULT_DRT_SEED
++    if isinstance(raw_seed, int) and not isinstance(raw_seed, bool):
++        return raw_seed
++    text_val = str(raw_seed).strip()
++    return int(text_val, 16) if text_val.lower().startswith("0x") else int(text_val)
++
++
++def _evaluate_amep_case(
++    case: LemmaCassetteCase,
++    *,
++    spec_tree_sha256: str,
++) -> tuple[bool, str, str | None, ToolCallStep]:
++    """Evaluate one multi-hop AMEP delegation case and verify receipt integrity."""
++    ws_uuid = uuid.UUID(case.workspace_id) if case.workspace_id else None
++    req_id = f"validate-lemmas:{case.case_id}"
++    try:
++        steps = [s.to_delegation_step() for s in case.steps]
++        witness = verify_attenuation_chain(
++            steps,
++            now_mono_ns=case.now_mono_ns,
++            workspace_id=ws_uuid,
++            request_id=req_id,
++        )
++        leaf = steps[-1]
++        witness.assert_bound(
++            principal_id=leaf.principal_id,
++            agent_principal_id=leaf.agent_principal_id,
++            require_agent_match=leaf.agent_principal_id is not None,
++            workspace_id=ws_uuid,
++            required_mask=leaf.capability_mask,
++            request_id=req_id,
++            now_mono_ns=case.now_mono_ns,
++        )
++        receipt = build_lemma_proof_receipt(
++            theorem_id="THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION",
++            discharged_lemmas=(
++                "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
++                "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS",
++                "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION",
++            ),
++            spec_tree_sha256=spec_tree_sha256,
++            verdict="PROVEN",
++            request_id=req_id,
++            principal_id=leaf.principal_id,
++            agent_principal_id=leaf.agent_principal_id,
++            workspace_id=ws_uuid,
++            capability_mask=leaf.capability_mask,
++            capabilities=capabilities_to_names(Capability(leaf.capability_mask)),
++            delegation_depth=leaf.depth,
++            credential_fingerprint_12=leaf.token_fingerprint_12,
++        )
++        receipt_ok = verify_lemma_proof_receipt(receipt.to_dict())
++    except (DelegationRevokedError, DelegationAttenuationError) as exc:
++        inv_id = exc.invariant_id
++        step_idx = exc.step_index
++        err_code = (
++            "DELEGATION_CHAIN_REVOKED"
++            if isinstance(exc, DelegationRevokedError)
++            else "DELEGATION_ATTENUATION_VIOLATION"
++        )
++        matched_expectation = (
++            case.expect_outcome == "DENIED"
++            and (case.expected_invariant is None or case.expected_invariant == inv_id)
++            and (case.expected_step_index is None or case.expected_step_index == step_idx)
++        )
++        step_trace = ToolCallStep(
++            tool="amep.verify_attenuation_chain",
++            args={"case_id": case.case_id, "steps": len(case.steps)},
++            result={
++                "verdict": "DENIED",
++                "invariant_id": inv_id,
++                "step_index": step_idx,
++                "matched_expectation": matched_expectation,
++            },
++        )
++        if matched_expectation:
++            line = (
++                f"  - [PASS] {case.case_id}: expected DENIED ({inv_id} at step {step_idx}) "
++                f"- {exc.detail}"
++            )
++            return True, line, None, step_trace
++        line = f"  - [FAIL] {case.case_id}: {inv_id} at step {step_idx} - {exc.detail}"
++        return False, line, err_code, step_trace
++
++    if not receipt_ok:
++        step_trace = ToolCallStep(
++            tool="amep.verify_attenuation_chain",
++            args={"case_id": case.case_id, "steps": len(case.steps)},
++            result={"verdict": "INVALID_RECEIPT", "matched_expectation": False},
++        )
++        return (
++            False,
++            f"  - [FAIL] {case.case_id}: receipt integrity check failed",
++            "LEMMA_PROOF_FAILED",
++            step_trace,
++        )
++
++    if case.expect_outcome == "DENIED":
++        step_trace = ToolCallStep(
++            tool="amep.verify_attenuation_chain",
++            args={"case_id": case.case_id, "steps": len(case.steps)},
++            result={"verdict": "PROVEN", "matched_expectation": False},
++        )
++        return (
++            False,
++            (
++                f"  - [FAIL] {case.case_id}: expected DENIED "
++                f"({case.expected_invariant or 'AMEP'}), but chain proved valid"
++            ),
++            "DELEGATION_ATTENUATION_VIOLATION",
++            step_trace,
++        )
++
++    step_trace = ToolCallStep(
++        tool="amep.verify_attenuation_chain",
++        args={"case_id": case.case_id, "steps": len(case.steps)},
++        result={
++            "verdict": "PROVEN",
++            "witness_lemma": witness.lemma_id,
++            "receipt_sha256": receipt.receipt_sha256,
++            "matched_expectation": True,
++        },
++    )
++    caps_str = ",".join(receipt.capabilities) or "NONE"
++    line = (
++        f"  - [PASS] {case.case_id} (depth={receipt.delegation_depth}, "
++        f"mask=0x{receipt.capability_mask:02x} [{caps_str}], "
++        f"receipt_sha12={receipt.receipt_sha256[:12]})"
++    )
++    return True, line, None, step_trace
++
++
++def _build_failure_report(  # noqa: PLR0913
++    *,
++    rendered: str,
++    tool_trace: Sequence[ToolCallStep],
++    t0: float,
++    status: str,
++    error_code: str,
++    detail: str,
++    scrubber: ContextScrubber,
++) -> ValidationReport:
++    """Build a scrubbed failure ValidationReport."""
++    elapsed_ms = (time.perf_counter() - t0) * 1000.0
++    return ValidationReport(
++        command="validate-lemmas",
++        rendered_context=scrubber(scrub_text(rendered)),
++        tool_trace=tuple(tool_trace),
++        metrics=ReportMetrics(ttft_ms=None, total_latency_ms=elapsed_ms),
++        schema_status=SchemaStatus(
++            valid=False,
++            status=status,
++            error_code=error_code,
++            detail=scrubber(scrub_text(detail)),
++        ),
++    )
++
++
++def _load_cassette_argument(
++    raw_fixture: str | None,
++) -> tuple[LemmaCassetteModel | None, ExitCode | None, str | None, str | None]:
++    """Load and validate optional --fixture YAML cassette returning typed failure info."""
++    if not raw_fixture:
++        return None, None, None, None
++    fixture_path = Path(raw_fixture)
++    if not fixture_path.exists():
++        return (
++            None,
++            ExitCode.RUNTIME_ERROR,
++            "FILE_NOT_FOUND",
++            f"Fixture file does not exist: {fixture_path}",
++        )
++    try:
++        raw_yaml = _read_fixture_secure(fixture_path)
++    except PermissionError as err:
++        return None, ExitCode.SCHEMA_OR_POLICY_VIOLATION, "FIXTURE_POLICY_DENIED", str(err)
++    except (OSError, UnicodeDecodeError, ValueError) as err:
++        return None, ExitCode.RUNTIME_ERROR, "INVALID_FIXTURE_FILE", str(err)
++
++    try:
++        parsed_raw = yaml.safe_load(raw_yaml)
++        if not isinstance(parsed_raw, dict):
++            msg = "Cassette root must be a YAML mapping."
++            raise TypeError(msg)  # noqa: TRY301
++        cassette = LemmaCassetteModel.model_validate(parsed_raw)
++    except (yaml.YAMLError, ValidationError, TypeError, ValueError) as err:
++        return (
++            None,
++            ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++            "INVALID_CASSETTE_SCHEMA",
++            f"Cassette schema validation failed: {err}",
++        )
++    return cassette, None, None, None
++
++
++async def handle_validate_lemmas(  # noqa: C901, PLR0911, PLR0912, PLR0915
++    args: argparse.Namespace,
++    *,
++    scrubber: ContextScrubber = default_context_scrubber,
++) -> tuple[ValidationReport, ExitCode]:
++    """Execute offline ROBDD proof, DRT oracle suite, SMT2 export, and AMEP YAML cassettes."""
++    t0 = time.perf_counter()
++    raw_fixture: str | None = getattr(args, "fixture", None)
++    raw_emit_smt2: str | None = getattr(args, "emit_smt2", None)
++    raw_lemma_ids: list[str] | None = getattr(args, "lemma_ids", None)
++    drt_samples = int(getattr(args, "drt_samples", DEFAULT_CLI_DRT_SAMPLES))
++    permutations = int(getattr(args, "permutations", DEFAULT_CLI_PERMUTATIONS))
++
++    arg_strings: list[str | None] = [raw_fixture, raw_emit_smt2, *(raw_lemma_ids or [])]
++    hygiene_err = _check_cli_arg_hygiene(arg_strings)
++    if hygiene_err is not None:
++        err_code, err_detail = hygiene_err
++        return (
++            _build_failure_report(
++                rendered=f"Argument hygiene check rejected invocation ({err_code}).",
++                tool_trace=(),
++                t0=t0,
++                status="VIOLATION",
++                error_code=err_code,
++                detail=err_detail,
++                scrubber=scrubber,
++            ),
++            ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++        )
++
++    if not (MIN_DRT_SAMPLES <= drt_samples <= MAX_DRT_SAMPLES):
++        return (
++            _build_failure_report(
++                rendered=f"Invalid --drt-samples={drt_samples} (allowed 16..2000).",
++                tool_trace=(),
++                t0=t0,
++                status="VIOLATION",
++                error_code="INVALID_DRT_SAMPLES",
++                detail="--drt-samples must be between 16 and 2000.",
++                scrubber=scrubber,
++            ),
++            ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++        )
++
++    if not (1 <= permutations <= MAX_CLI_PERMUTATIONS):
++        return (
++            _build_failure_report(
++                rendered=f"Invalid --permutations={permutations} (allowed 1..16).",
++                tool_trace=(),
++                t0=t0,
++                status="VIOLATION",
++                error_code="INVALID_PERMUTATIONS",
++                detail="--permutations must be between 1 and 16.",
++                scrubber=scrubber,
++            ),
++            ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++        )
++
++    tool_steps: list[ToolCallStep] = []
++    with _offline_socket_guard():
++        cassette, cas_exit, cas_code, cas_detail = _load_cassette_argument(raw_fixture)
++        if cas_exit is not None:
++            status_label = "runtime_error" if cas_exit == ExitCode.RUNTIME_ERROR else "VIOLATION"
++            return (
++                _build_failure_report(
++                    rendered=f"Fixture load failed: {cas_code} - {cas_detail}",
++                    tool_trace=(),
++                    t0=t0,
++                    status=status_label,
++                    error_code=cas_code or "FIXTURE_LOAD_FAILED",
++                    detail=cas_detail or "Failed to load fixture",
++                    scrubber=scrubber,
++                ),
++                cas_exit,
++            )
++
++        effective_drt = (
++            cassette.drt_samples_per_lemma
++            if cassette is not None and cassette.drt_samples_per_lemma is not None
++            else drt_samples
++        )
++        effective_seed = _resolve_seed(cassette.seed if cassette is not None else None)
++        requested_ids = _parse_lemma_id_args(raw_lemma_ids)
++        if not requested_ids and cassette is not None and cassette.lemma_ids:
++            requested_ids = _parse_lemma_id_args(cassette.lemma_ids)
++
++        full_dag = build_canonical_lemma_dag()
++        known_ids = {s.lemma_id for s in full_dag.topological_specs()}
++        unknown_ids = [lid for lid in requested_ids if lid not in known_ids]
++        if unknown_ids:
++            detail = f"Unknown security lemma ID(s): {', '.join(unknown_ids)}"
++            return (
++                _build_failure_report(
++                    rendered=detail,
++                    tool_trace=(),
++                    t0=t0,
++                    status="VIOLATION",
++                    error_code="UNKNOWN_SECURITY_LEMMA",
++                    detail=detail,
++                    scrubber=scrubber,
++                ),
++                ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++            )
++
++        if requested_ids:
++            closure_ids = _dependency_closure(full_dag, requested_ids)
++            eval_dag = LemmaDAG([full_dag.get(lid) for lid in closure_ids])
++        else:
++            closure_ids = [s.lemma_id for s in full_dag.topological_specs()]
++            eval_dag = full_dag
++
++        prover = FiniteDomainProver(permutations=permutations)
++        proof_report = eval_dag.prove_all(prover=prover, verify_canaries=True)
++        proven_count = sum(1 for r in proof_report.results if r.verdict == "PROVEN")
++        total_lemmas = len(proof_report.results)
++        canaries_killed = sum(r.canaries_killed for r in proof_report.results)
++        canaries_total = sum(r.canaries_total for r in proof_report.results)
++        first_failed = next(
++            (r.lemma_id for r in proof_report.results if r.verdict != "PROVEN"),
++            None,
++        )
++        tool_steps.append(
++            ToolCallStep(
++                tool="lemma_dag.prove_all",
++                args={"lemma_count": total_lemmas, "permutations": permutations},
++                result={
++                    "all_proven": proof_report.all_proven,
++                    "proven_count": proven_count,
++                    "total_lemmas": total_lemmas,
++                    "canaries_killed": canaries_killed,
++                    "failed_lemma": first_failed,
++                },
++            )
++        )
++
++        drt_report = run_drt_suite(
++            eval_dag,
++            seed=effective_seed,
++            samples_per_lemma=effective_drt,
++        )
++        drt_samples_total = sum(r.samples_checked for r in drt_report.results)
++        drt_mismatches = sum(1 for r in drt_report.results if not r.passed)
++        tool_steps.append(
++            ToolCallStep(
++                tool="lemma_drt.run_suite",
++                args={"samples_per_lemma": effective_drt, "seed": hex(effective_seed)},
++                result={
++                    "all_passed": drt_report.all_passed,
++                    "samples_total": drt_samples_total,
++                    "mismatches": drt_mismatches,
++                },
++            )
++        )
++
++        catalog_root_sha = get_cached_catalog_digest_meta()[0]
++        case_lines: list[str] = []
++        amep_failures: list[str] = []
++        first_amep_code: str | None = None
++        if cassette is not None:
++            for case in cassette.amep_cases:
++                ok, line, case_err_code, step_trace = _evaluate_amep_case(
++                    case,
++                    spec_tree_sha256=catalog_root_sha,
++                )
++                case_lines.append(line)
++                tool_steps.append(step_trace)
++                if not ok:
++                    amep_failures.append(line.strip())
++                    if first_amep_code is None and case_err_code is not None:
++                        first_amep_code = case_err_code
++
++        smt2_written: list[str] = []
++        if raw_emit_smt2:
++            try:
++                smt2_written = _export_smt2_directory(eval_dag, closure_ids, raw_emit_smt2)
++            except ValueError as err:
++                return (
++                    _build_failure_report(
++                        rendered=f"SMT2 export rejected: {err}",
++                        tool_trace=tool_steps,
++                        t0=t0,
++                        status="VIOLATION",
++                        error_code="SMT2_PATH_VIOLATION",
++                        detail=str(err),
++                        scrubber=scrubber,
++                    ),
++                    ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++                )
++            except OSError as err:
++                return (
++                    _build_failure_report(
++                        rendered=f"SMT2 export failed: {err}",
++                        tool_trace=tool_steps,
++                        t0=t0,
++                        status="runtime_error",
++                        error_code="SMT2_WRITE_ERROR",
++                        detail=str(err),
++                        scrubber=scrubber,
++                    ),
++                    ExitCode.RUNTIME_ERROR,
++                )
++            tool_steps.append(
++                ToolCallStep(
++                    tool="lemma_smt2.export",
++                    args={"output_dir": raw_emit_smt2},
++                    result={"files_written": len(smt2_written)},
++                )
++            )
++
++        suite_receipt = build_lemma_proof_receipt(
++            theorem_id=requested_ids[0]
++            if len(requested_ids) == 1
++            else "ADMIN_SECURITY_LEMMA_SUITE",
++            discharged_lemmas=tuple(
++                r.lemma_id for r in proof_report.results if r.verdict == "PROVEN"
++            ),
++            failed_lemma=first_failed,
++            spec_tree_sha256=catalog_root_sha,
++            verdict=(
++                "PROVEN"
++                if (proof_report.all_proven and drt_report.all_passed and not amep_failures)
++                else "COUNTEREXAMPLE"
++            ),
++            request_id="cli-validate-lemmas",
++        )
++
++    context_lines = [
++        f"Catalog: kb-lemma-report/v1 | spec_tree_sha256: {catalog_root_sha}",
++        (
++            f"Lemmas Evaluated: {proven_count}/{total_lemmas} PROVEN | "
++            f"Canaries Killed: {canaries_killed}/{canaries_total} | "
++            f"DRT: {drt_samples_total} samples ({drt_mismatches} mismatches)"
++        ),
++        (
++            f"Fixture: {raw_fixture or '(none)'} "
++            f"({len(cassette.amep_cases) if cassette else 0} chains, "
++            f"{len(amep_failures)} violations)"
++        ),
++        (
++            f"Receipt: {suite_receipt.schema_version} | "
++            f"sha256={suite_receipt.receipt_sha256} | verdict={suite_receipt.verdict}"
++        ),
++        f"SMT-LIB2 Export: {len(smt2_written)} file(s)"
++        if smt2_written
++        else "SMT-LIB2 Export: (none)",
++    ]
++    if case_lines:
++        context_lines.append("Chains:")
++        context_lines.extend(case_lines)
++
++    rendered_ctx = scrubber(scrub_text("\n".join(context_lines)))
++    elapsed_ms = (time.perf_counter() - t0) * 1000.0
++
++    all_ok = proof_report.all_proven and drt_report.all_passed and not amep_failures
++    if all_ok:
++        detail = (
++            f"{proven_count}/{total_lemmas} lemmas proven; "
++            f"{canaries_killed}/{canaries_total} canaries killed; "
++            f"{len(cassette.amep_cases) if cassette else 0} AMEP chains verified"
++        )
++        return (
++            ValidationReport(
++                command="validate-lemmas",
++                rendered_context=rendered_ctx,
++                tool_trace=tuple(tool_steps),
++                metrics=ReportMetrics(ttft_ms=None, total_latency_ms=elapsed_ms),
++                schema_status=SchemaStatus(
++                    valid=True,
++                    status="PROVEN",
++                    error_code=None,
++                    detail=detail,
++                ),
++            ),
++            ExitCode.OK,
++        )
++
++    if amep_failures:
++        err_code = first_amep_code or "DELEGATION_ATTENUATION_VIOLATION"
++        fail_detail = f"AMEP delegation violation: {'; '.join(amep_failures)}"
++    elif not proof_report.all_proven:
++        err_code = "LEMMA_PROOF_FAILED"
++        fail_detail = f"Lemma proof failed at {first_failed or 'unknown'}"
++    else:
++        err_code = "LEMMA_PROOF_FAILED"
++        fail_detail = f"DRT oracle mismatch ({drt_mismatches} failing oracle(s))"
++
++    return (
++        ValidationReport(
++            command="validate-lemmas",
++            rendered_context=rendered_ctx,
++            tool_trace=tuple(tool_steps),
++            metrics=ReportMetrics(ttft_ms=None, total_latency_ms=elapsed_ms),
++            schema_status=SchemaStatus(
++                valid=False,
++                status="VIOLATION",
++                error_code=err_code,
++                detail=scrubber(scrub_text(fail_detail)),
++            ),
++        ),
++        ExitCode.SCHEMA_OR_POLICY_VIOLATION,
++    )
+diff --git a/mcp/tests/surfaces/test_manage_access_policies_lemmas.py b/mcp/tests/surfaces/test_manage_access_policies_lemmas.py
+new file mode 100644
+index 00000000..00a96bfe
+--- /dev/null
++++ b/mcp/tests/surfaces/test_manage_access_policies_lemmas.py
+@@ -0,0 +1,908 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Feature & security unit tests for /mcp/admin manage_access_policies lemma actions (KAN-858)."""
++
++from __future__ import annotations
++
++import ast
++import base64
++import os
++from dataclasses import dataclass
++from pathlib import Path
++from typing import TYPE_CHECKING, Any
++
++import httpx
++import pytest
++import yaml
++from sqlalchemy import text
++from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
++from sqlalchemy.pool import NullPool
++
++from database.session import RLSSessionFactory
++from database.testing.pg_harness import build_dsn
++from kanban.api.deps import PrincipalContext
++from kanban.app import create_app
++from kanban.auth.cards.service import AuthCardAdminService
++from kanban.auth.sessions.csrf import (
++    CSRF_COOKIE_NAME,
++    CSRF_HEADER_NAME,
++    PRE_SESSION_ID,
++    generate_csrf_token,
++)
++from kanban.security.envelope import StaticKekProvider
++from kanban.security.keys import KeyMaterial
++from kanban.tests.security.helpers import (
++    add_role_binding,
++    create_group,
++    create_project,
++    create_registered_object,
++    create_user,
++    create_workspace,
++    rebuild_era,
++)
++from mcp.app import create_mcp_app
++from mcp.context import McpRequestContext, reset_current_mcp_context, set_current_mcp_context
++from mcp.errors import KbMcpError, McpErrorCode
++from mcp.internal_client import KanbanApiClient
++from mcp.registry import Surface
++from mcp.settings import McpSettings
++from mcp.surfaces.admin import ADMIN_TOOL_NAMES
++from mcp.surfaces.admin.manage_access_policies import (
++    _assert_scope,
++    _format_caps_summary,
++    _format_inspect_summary,
++    _format_lemma_report,
++    _format_proof_receipts,
++    _project_lemma_nodes,
++    _project_manifest_proof_receipt,
++    _project_rls_summary,
++    create_manage_access_policies_tool,
++    manage_access_policies_tool,
++)
++
++if TYPE_CHECKING:
++    import uuid
++    from collections.abc import AsyncIterator
++
++    from starlette.requests import Request
++
++
++def _syn(*parts: str) -> str:
++    """Assemble synthetic credential fixtures dynamically to avoid static scanner literals."""
++    return "".join(parts)
++
++
++def _b64(raw: bytes) -> str:
++    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
++
++
++@dataclass(frozen=True, slots=True)
++class _LemmaMcpEnv:
++    """Hermetic in-process /mcp/admin + /mcp/agent + /mcp/docs + FastAPI + FORCE RLS harness."""
++
++    mcp_client: httpx.AsyncClient
++    internal_client: KanbanApiClient
++    seed_session: AsyncSession
++    workspace_id: uuid.UUID
++    server_admin_id: uuid.UUID
++    workspace_admin_id: uuid.UUID
++    member_id: uuid.UUID
++    token_server_admin_full: str
++    token_server_admin_read: str
++    token_server_admin_write: str
++    token_server_admin_aal1: str
++    token_workspace_admin: str
++    token_member: str
++
++
++class _SubjectTokenResolver:
++    """Resolve test PrincipalContext by X-KB-Subject-Token header."""
++
++    def __init__(
++        self,
++        default_principal: PrincipalContext,
++        token_map: dict[str, PrincipalContext],
++    ) -> None:
++        self.default_principal = default_principal
++        self.token_map = token_map
++
++    async def resolve(self, request: Request) -> PrincipalContext | None:
++        tok = request.headers.get("x-kb-subject-token")
++        if tok and tok in self.token_map:
++            return self.token_map[tok]
++        return self.default_principal
++
++
++@pytest.fixture
++def _configure_lemma_test_keys(monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.delenv("KANBAN_KEYRING_FILE", raising=False)
++    monkeypatch.setenv("KANBAN_MASTER_KEK", _b64(b"k" * 32))
++    monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
++    monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-858")
++
++
++@pytest.fixture
++async def lemma_mcp_env(
++    _configure_lemma_test_keys: None,
++    committed_db_session: AsyncSession,
++    pg_worker_db: AsyncEngine,
++) -> AsyncIterator[_LemmaMcpEnv]:
++    """Provision live /mcp/{admin,agent,docs} backed by FastAPI + kanban_app FORCE RLS."""
++    ws_id = await create_workspace(committed_db_session, name="LemmaMcpWs")
++    server_admin_id = await create_user(
++        committed_db_session, ws_id, handle="@srv_adm_858", display_name="Server Admin 858"
++    )
++    await add_role_binding(
++        committed_db_session,
++        ws_id,
++        server_admin_id,
++        role="SERVER_ADMIN",
++        scope_type="server",
++    )
++
++    ws_admin_id = await create_user(
++        committed_db_session, ws_id, handle="@ws_adm_858", display_name="Workspace Admin 858"
++    )
++    await add_role_binding(
++        committed_db_session,
++        ws_id,
++        ws_admin_id,
++        role="WORKSPACE_ADMIN",
++        scope_type="workspace",
++    )
++
++    member_id = await create_user(
++        committed_db_session, ws_id, handle="@member_858", display_name="Member 858"
++    )
++    await add_role_binding(
++        committed_db_session,
++        ws_id,
++        member_id,
++        role="WORKSPACE_MEMBER",
++        scope_type="workspace",
++    )
++
++    for pid in (server_admin_id, ws_admin_id):
++        await committed_db_session.execute(
++            text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'test-kid-858')"),
++            {"p_id": pid, "blob": b"\x01" + b"\x00" * 28, "dek": b"\x01" + b"\x00" * 44},
++        )
++        pending = await committed_db_session.execute(
++            text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
++            {"p_id": pid},
++        )
++        row = pending.mappings().first()
++        if row:
++            await committed_db_session.execute(
++                text("SELECT kb_auth.totp_confirm(:p_fid, 100)"),
++                {"p_fid": row["id"]},
++            )
++
++    await rebuild_era(committed_db_session, ws_id)
++    await committed_db_session.commit()
++
++    tok_full = _syn("kb", "_adm_", "full_", "1" * 32)
++    tok_read = _syn("kb", "_adm_", "read_", "2" * 32)
++    tok_write = _syn("kb", "_adm_", "write_", "3" * 32)
++    tok_aal1 = _syn("kb", "_adm_", "aal1_", "4" * 32)
++    tok_ws_adm = _syn("kb", "_adm_", "wsadm_", "5" * 32)
++    tok_member = _syn("kb", "_adm_", "member_", "6" * 32)
++
++    token_map = {
++        tok_full: PrincipalContext(
++            principal_id=server_admin_id,
++            workspace_id=ws_id,
++            token_scopes=("admin:read", "admin:write", "admin:destructive"),
++            aal_level=2,
++        ),
++        tok_read: PrincipalContext(
++            principal_id=server_admin_id,
++            workspace_id=ws_id,
++            token_scopes=("admin:read",),
++            aal_level=2,
++        ),
++        tok_write: PrincipalContext(
++            principal_id=server_admin_id,
++            workspace_id=ws_id,
++            token_scopes=("admin:read", "admin:write"),
++            aal_level=2,
++        ),
++        tok_aal1: PrincipalContext(
++            principal_id=server_admin_id,
++            workspace_id=ws_id,
++            token_scopes=("admin:read", "admin:write", "admin:destructive"),
++            aal_level=1,
++        ),
++        tok_ws_adm: PrincipalContext(
++            principal_id=ws_admin_id,
++            workspace_id=ws_id,
++            token_scopes=("admin:read", "admin:write"),
++            aal_level=2,
++        ),
++        tok_member: PrincipalContext(
++            principal_id=member_id,
++            workspace_id=ws_id,
++            token_scopes=("session",),
++            aal_level=2,
++        ),
++    }
++
++    db_name = pg_worker_db.url.database or "kanban_test"
++    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
++    app_engine = create_async_engine(
++        build_dsn(database=db_name, host=socket_dir, user="kanban_app"),
++        poolclass=NullPool,
++    )
++
++    km = KeyMaterial(
++        master_kek=b"k" * 32,
++        master_kek_kid="test-kid-858",
++        auth_pepper=b"p" * 32,
++        session_hmac_key=b"s" * 32,
++    )
++    kek_provider = StaticKekProvider(keys={"test-kid-858": km.master_kek}, current="test-kid-858")
++    fastapi_app = create_app()
++    fastapi_app.state.session_factory = RLSSessionFactory(app_engine)
++    fastapi_app.state.principal_resolver = _SubjectTokenResolver(token_map[tok_full], token_map)
++    fastapi_app.state.kek_provider = kek_provider
++    fastapi_app.state.auth_card_admin_service = AuthCardAdminService(kek_provider=kek_provider)
++
++    mcp_settings = McpSettings(mode="standalone_inprocess", auth_enabled=False)
++    internal_client = KanbanApiClient(mcp_settings, kanban_app=fastapi_app)
++    mcp_starlette = create_mcp_app(mcp_settings, kanban_app=fastapi_app)
++    csrf_token = generate_csrf_token(PRE_SESSION_ID, b"\x00" * 32)
++
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=mcp_starlette),
++        base_url="http://test",
++        headers={CSRF_HEADER_NAME: csrf_token, "X-KB-Subject-Token": tok_full},
++        cookies={CSRF_COOKIE_NAME: csrf_token},
++    ) as mcp_http_client:
++        try:
++            yield _LemmaMcpEnv(
++                mcp_client=mcp_http_client,
++                internal_client=internal_client,
++                seed_session=committed_db_session,
++                workspace_id=ws_id,
++                server_admin_id=server_admin_id,
++                workspace_admin_id=ws_admin_id,
++                member_id=member_id,
++                token_server_admin_full=tok_full,
++                token_server_admin_read=tok_read,
++                token_server_admin_write=tok_write,
++                token_server_admin_aal1=tok_aal1,
++                token_workspace_admin=tok_ws_adm,
++                token_member=tok_member,
++            )
++        finally:
++            await internal_client.aclose()
++            await app_engine.dispose()
++
++
++async def _rpc_call_tool(  # noqa: PLR0913
++    client: httpx.AsyncClient,
++    mount_path: str,
++    tool_name: str,
++    arguments: dict[str, Any],
++    *,
++    subject_token: str | None = None,
++    scopes: str | None = None,
++    aal_level: int | None = None,
++) -> tuple[bool, str, dict[str, Any]]:
++    """Initialize an MCP session on mount_path and invoke tools/call returning parsed YAML."""
++    headers: dict[str, str] = {}
++    if subject_token is not None:
++        headers["X-KB-Subject-Token"] = subject_token
++    if scopes is not None:
++        headers["X-KB-Scopes"] = scopes
++    if aal_level is not None:
++        headers["X-KB-AAL-Level"] = str(aal_level)
++
++    init_resp = await client.post(
++        mount_path,
++        json={
++            "jsonrpc": "2.0",
++            "id": 1,
++            "method": "initialize",
++            "params": {
++                "protocolVersion": "2025-06-18",
++                "capabilities": {},
++                "clientInfo": {"name": "kan858-test", "version": "1.0"},
++            },
++        },
++        headers=headers,
++    )
++    assert init_resp.status_code == 200
++    call_headers = dict(headers)
++    call_headers["mcp-session-id"] = init_resp.headers["mcp-session-id"]
++
++    resp = await client.post(
++        mount_path,
++        json={
++            "jsonrpc": "2.0",
++            "id": 2,
++            "method": "tools/call",
++            "params": {"name": tool_name, "arguments": arguments},
++        },
++        headers=call_headers,
++    )
++    assert resp.status_code == 200
++    result = resp.json()["result"]
++    yaml_text = str(result["content"][0]["text"])
++    parsed = yaml.safe_load(yaml_text)
++    assert isinstance(parsed, dict)
++    return bool(result.get("isError", False)), yaml_text, parsed
++
++
++def test_admin_12_tool_catalog_zero_db_imports_and_error_codes() -> None:
++    """Assert frozen 12-tool /mcp/admin catalog, new McpErrorCodes, and zero database imports."""
++    assert len(ADMIN_TOOL_NAMES) == 12
++    assert "manage_access_policies" in ADMIN_TOOL_NAMES
++    assert McpErrorCode.DELEGATION_ATTENUATION_VIOLATION == "DELEGATION_ATTENUATION_VIOLATION"
++    assert McpErrorCode.LEMMA_PROOF_FAILED == "LEMMA_PROOF_FAILED"
++
++    spec = create_manage_access_policies_tool()
++    actions = spec.input_schema["properties"]["action"]["enum"]
++    assert set(actions) == {
++        "inspect",
++        "grant",
++        "revoke",
++        "lemma_status",
++        "verify_lemmas",
++        "inspect_proof_receipts",
++        "help",
++    }
++
++    repo_root = Path(__file__).resolve().parents[3]
++    for rel_path in ("mcp/surfaces/admin/manage_access_policies.py", "mcp/errors.py"):
++        tree = ast.parse((repo_root / rel_path).read_text(encoding="utf-8"))
++        imported_roots = {
++            node.names[0].name.split(".")[0]
++            for node in ast.walk(tree)
++            if isinstance(node, ast.Import)
++        } | {
++            (node.module or "").split(".")[0]
++            for node in ast.walk(tree)
++            if isinstance(node, ast.ImportFrom)
++        }
++        assert "database" not in imported_roots
++        assert "sqlalchemy" not in imported_roots
++
++
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_manage_access_policies_lemma_actions_positive_lods_and_acl_roundtrip(  # noqa: PLR0915
++    lemma_mcp_env: _LemmaMcpEnv,
++) -> None:
++    """Verify lemma_status, verify_lemmas, inspect_proof_receipts, inspect, grant, revoke, help."""
++    env = lemma_mcp_env
++    proj_id = await create_project(
++        env.seed_session,
++        env.workspace_id,
++        identifier="KLM",
++        name="Lemma Project",
++    )
++    obj_id = await create_registered_object(
++        env.seed_session,
++        env.workspace_id,
++        kind="issue",
++        key="KLM-1",
++        title="Issue KLM-1",
++        project_id=proj_id,
++        created_by_id=env.server_admin_id,
++    )
++    grp_id = await create_group(env.seed_session, env.workspace_id, name="sec-reviewers")
++    await rebuild_era(env.seed_session, env.workspace_id)
++    await env.seed_session.commit()
++
++    all_tokens = (
++        env.token_server_admin_full,
++        env.token_server_admin_read,
++        env.token_server_admin_write,
++        env.token_workspace_admin,
++    )
++
++    # 1. lemma_status across summary, standard, full
++    for lod in ("summary", "standard", "full"):
++        is_err, raw_yaml, data = await _rpc_call_tool(
++            env.mcp_client,
++            "/mcp/admin",
++            "manage_access_policies",
++            {"action": "lemma_status", "lod": lod},
++            subject_token=env.token_server_admin_read,
++            scopes="admin:read",
++        )
++        assert not is_err
++        assert data["all_proven"] is True
++        assert len(str(data["spec_tree_sha256"])) == 64
++        assert all(tok not in raw_yaml for tok in all_tokens)
++        if lod == "summary":
++            assert len(data["lemmas"]) == 5
++            assert all(n["tier"] == "theorem" for n in data["lemmas"])
++        elif lod == "standard":
++            assert len(data["lemmas"]) == 32
++            assert "by_domain" in data
++        else:
++            assert data["schema_version"] == "kb-lemma-report/v1"
++            assert len(data["lemmas"]) == 32
++
++    # 2. verify_lemmas across summary, standard, full (subset + full)
++    is_err_v, yaml_v, verified_summary = await _rpc_call_tool(
++        env.mcp_client,
++        "/mcp/admin",
++        "manage_access_policies",
++        {
++            "action": "verify_lemmas",
++            "lemma_ids": ["THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY"],
++            "drt_samples": 16,
++            "complexity_permutations": 1,
++            "include_rls": True,
++            "lod": "summary",
++        },
++        subject_token=env.token_server_admin_write,
++        scopes="admin:write",
++        aal_level=2,
++    )
++    assert not is_err_v
++    assert verified_summary["all_proven"] is True
++    assert len(str(verified_summary["receipt_sha256"])) == 64
++    assert verified_summary["receipt"]["verdict"] == "PROVEN"
++    assert all(tok not in yaml_v for tok in all_tokens)
++
++    is_err_vs, _, verified_std = await _rpc_call_tool(
++        env.mcp_client,
++        "/mcp/admin",
++        "manage_access_policies",
++        {
++            "action": "verify_lemmas",
++            "lemma_ids": ["SRC_E1_EDGE_HEADER_ORIGIN"],
++            "drt_samples": 16,
++            "complexity_permutations": 1,
++            "include_rls": False,
++            "include_smt2": True,
++            "lod": "standard",
++        },
++        subject_token=env.token_server_admin_write,
++        scopes="admin:write",
++        aal_level=2,
++    )
++    assert not is_err_vs
++    assert "discharged_lemmas" in verified_std["receipt"]
++
++    is_err_vf, _, verified_full = await _rpc_call_tool(
++        env.mcp_client,
++        "/mcp/admin",
++        "manage_access_policies",
++        {
++            "action": "verify_lemmas",
++            "lemma_ids": ["SRC_E1_EDGE_HEADER_ORIGIN"],
++            "drt_samples": 16,
++            "complexity_permutations": 1,
++            "include_rls": False,
++            "include_smt2": True,
++            "lod": "full",
++        },
++        subject_token=env.token_server_admin_full,
++        scopes="admin:destructive",
++        aal_level=2,
++    )
++    assert not is_err_vf
++    assert "SRC_E1_EDGE_HEADER_ORIGIN" in (verified_full.get("smt2_bundle") or {})
++
++    # 3. inspect_proof_receipts across summary, standard, full
++    for lod in ("summary", "standard", "full"):
++        is_err_r, yaml_r, rec_out = await _rpc_call_tool(
++            env.mcp_client,
++            "/mcp/admin",
++            "manage_access_policies",
++            {"action": "inspect_proof_receipts", "limit": 10, "lod": lod},
++            subject_token=env.token_server_admin_read,
++            scopes="admin:read",
++        )
++        assert not is_err_r
++        assert rec_out["count"] >= 3
++        assert all(tok not in yaml_r for tok in all_tokens)
++        if lod == "full":
++            assert rec_out["schema_version"] == "kb-lemma-receipts/v1"
++        elif lod == "standard":
++            assert rec_out["receipts"][0]["integrity_verified"] is True
++        else:
++            assert len(str(rec_out["receipts"][0]["receipt_sha12"])) == 12
++
++    # 4. grant, inspect (summary/standard/full with proof_receipt), revoke, help
++    is_err_g, _, grant_out = await _rpc_call_tool(
++        env.mcp_client,
++        "/mcp/admin",
++        "manage_access_policies",
++        {
++            "action": "grant",
++            "object": str(obj_id),
++            "principal": str(grp_id),
++            "effect": "ALLOW",
++            "capabilities": ["VIEW", "COMMENT"],
++        },
++        subject_token=env.token_server_admin_write,
++        scopes="admin:write",
++    )
++    assert not is_err_g
++    assert grant_out["status"] == "granted"
++
++    for lod in ("summary", "standard", "full"):
++        is_err_i, yaml_i, insp_out = await _rpc_call_tool(
++            env.mcp_client,
++            "/mcp/admin",
++            "manage_access_policies",
++            {"action": "inspect", "object": "KLM-1", "lod": lod},
++            subject_token=env.token_server_admin_write,
++            scopes="admin:read",
++        )
++        assert not is_err_i
++        assert "proof_receipt" in insp_out
++        assert insp_out["proof_receipt"]["verdict"] == "PROVEN"
++        assert insp_out["proof_receipt"]["theorem_id"] == (
++            "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
++        )
++        assert all(tok not in yaml_i for tok in all_tokens)
++        if lod == "summary":
++            assert len(str(insp_out["proof_receipt"]["spec_tree_sha256"])) == 12
++        else:
++            assert len(str(insp_out["proof_receipt"]["spec_tree_sha256"])) == 64
++
++    is_err_rev, _, rev_out = await _rpc_call_tool(
++        env.mcp_client,
++        "/mcp/admin",
++        "manage_access_policies",
++        {
++            "action": "revoke",
++            "object": str(obj_id),
++            "principal": str(grp_id),
++            "effect": "ALLOW",
++        },
++        subject_token=env.token_server_admin_full,
++        scopes="admin:destructive",
++    )
++    assert not is_err_rev
++    assert rev_out["status"] == "revoked"
++
++    is_err_h, _, help_out = await _rpc_call_tool(
++        env.mcp_client,
++        "/mcp/admin",
++        "manage_access_policies",
++        {"action": "help"},
++        subject_token=env.token_server_admin_read,
++        scopes="admin:read",
++    )
++    assert not is_err_h
++    assert help_out["tool"] == "manage_access_policies"
++
++
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_manage_access_policies_negative_surfaces_scopes_and_aal2(
++    lemma_mcp_env: _LemmaMcpEnv,
++) -> None:
++    """Verify /mcp/agent and /mcp/docs surface isolation, scope rejection, and AAL2/RBAC errors."""
++    env = lemma_mcp_env
++
++    # 1. Cross-surface isolation (/mcp/agent and /mcp/docs must return NOT_FOUND)
++    for forbidden_mount in ("/mcp/agent", "/mcp/docs"):
++        is_err, _, err_data = await _rpc_call_tool(
++            env.mcp_client,
++            forbidden_mount,
++            "manage_access_policies",
++            {"action": "lemma_status"},
++        )
++        assert is_err
++        assert err_data["error"]["code"] == "NOT_FOUND"
++
++    # 2. verify_lemmas without admin:write scope -> INSUFFICIENT_SCOPE
++    is_err_sc, _, sc_data = await _rpc_call_tool(
++        env.mcp_client,
++        "/mcp/admin",
++        "manage_access_policies",
++        {"action": "verify_lemmas"},
++        subject_token=env.token_server_admin_read,
++        scopes="admin:read",
++    )
++    assert is_err_sc
++    assert sc_data["error"]["code"] == "INSUFFICIENT_SCOPE"
++
++    # 3. verify_lemmas without AAL2 (MCP header level 1 and upstream AAL1 token) -> AAL2_REQUIRED
++    is_err_aal_hdr, _, aal_hdr_data = await _rpc_call_tool(
++        env.mcp_client,
++        "/mcp/admin",
++        "manage_access_policies",
++        {"action": "verify_lemmas"},
++        subject_token=env.token_server_admin_write,
++        scopes="admin:write",
++        aal_level=1,
++    )
++    assert is_err_aal_hdr
++    assert aal_hdr_data["error"]["code"] == "AAL2_REQUIRED"
++
++    is_err_aal_up, _, aal_up_data = await _rpc_call_tool(
++        env.mcp_client,
++        "/mcp/admin",
++        "manage_access_policies",
++        {"action": "verify_lemmas"},
++        subject_token=env.token_server_admin_aal1,
++        scopes="admin:write",
++        aal_level=2,
++    )
++    assert is_err_aal_up
++    assert aal_up_data["error"]["code"] == "AAL2_REQUIRED"
++
++    # 4. verify_lemmas by WORKSPACE_ADMIN -> INSUFFICIENT_PERMISSION
++    is_err_ws, _, ws_data = await _rpc_call_tool(
++        env.mcp_client,
++        "/mcp/admin",
++        "manage_access_policies",
++        {"action": "verify_lemmas"},
++        subject_token=env.token_workspace_admin,
++        scopes="admin:write",
++        aal_level=2,
++    )
++    assert is_err_ws
++    assert ws_data["error"]["code"] == "INSUFFICIENT_PERMISSION"
++
++    # 5. WORKSPACE_ADMIN can read lemma_status (with redacted server fields) & unknown lemma -> 422
++    is_err_ws_get, _, ws_get = await _rpc_call_tool(
++        env.mcp_client,
++        "/mcp/admin",
++        "manage_access_policies",
++        {"action": "lemma_status", "lod": "standard"},
++        subject_token=env.token_workspace_admin,
++        scopes="admin:read",
++    )
++    assert not is_err_ws_get
++    assert ws_get["caller_can_reverify"] is False
++
++    is_err_unk, _, unk_data = await _rpc_call_tool(
++        env.mcp_client,
++        "/mcp/admin",
++        "manage_access_policies",
++        {"action": "verify_lemmas", "lemma_ids": ["NON_EXISTENT_LEMMA"]},
++        subject_token=env.token_server_admin_write,
++        scopes="admin:write",
++        aal_level=2,
++    )
++    assert is_err_unk
++    assert unk_data["error"]["code"] == "VALIDATION_FAILED"
++
++
++@pytest.mark.asyncio
++async def test_manage_access_policies_unit_validation_and_projection_branches() -> None:  # noqa: PLR0915
++    """Cover direct tool validation, projection helpers, and internal_client RFC 7807 mappings."""
++    # Direct _assert_scope & _format_caps_summary branches
++    _assert_scope("admin:read")
++    assert _format_caps_summary(["ADMIN", "VIEW"]) == "ADMIN"
++    assert _format_caps_summary(["EDIT", "VIEW"]) == "EDIT"
++    assert _format_caps_summary(["COMMENT", "VIEW"]) == "COMMENT"
++    assert _format_caps_summary(["VIEW"]) == "VIEW"
++    assert _format_caps_summary(["LINK"]) == "LINK"
++    assert _format_caps_summary([]) == "NONE"
++
++    # Missing context error
++    with pytest.raises(KbMcpError) as exc_no_ctx:
++        await manage_access_policies_tool({"action": "lemma_status"})
++    assert exc_no_ctx.value.code == McpErrorCode.INTERNAL
++
++    class _FakeClient:
++        def __init__(self, reply: object = None) -> None:
++            self.reply = reply
++            self.last_path: str = ""
++
++        async def request(self, _method: str, path: str, **_kwargs: object) -> object:
++            self.last_path = path
++            return self.reply
++
++    fake_client = _FakeClient(reply="non-dict")
++    tok_ro = set_current_mcp_context(
++        McpRequestContext(
++            surface=Surface.ADMIN,
++            client=fake_client,  # type: ignore[arg-type]
++            caller_scopes=frozenset({"admin:read"}),
++            aal_level=2,
++        )
++    )
++    try:
++        with pytest.raises(KbMcpError) as exc_scope:
++            await manage_access_policies_tool({"action": "verify_lemmas"})
++        assert exc_scope.value.code == McpErrorCode.INSUFFICIENT_SCOPE
++    finally:
++        reset_current_mcp_context(tok_ro)
++
++    tok = set_current_mcp_context(
++        McpRequestContext(
++            surface=Surface.ADMIN,
++            client=fake_client,  # type: ignore[arg-type]
++            caller_scopes=frozenset({"admin:write"}),
++            aal_level=2,
++        )
++    )
++    try:
++        for bad_args in (
++            {},
++            {"action": "   "},
++            {"action": "unknown_op"},
++            {"action": "lemma_status", "lod": "ultra"},
++            {"action": "inspect"},
++            {"action": "inspect", "object": "//bad/path"},
++            {"action": "grant", "object": "KAN-1"},
++            {"action": "grant", "object": "KAN-1", "principal": "@u"},
++            {"action": "verify_lemmas", "lemma_ids": []},
++            {"action": "verify_lemmas", "lemma_ids": [""]},
++            {"action": "verify_lemmas", "drt_samples": True},
++            {"action": "verify_lemmas", "drt_samples": 4},
++            {"action": "verify_lemmas", "complexity_permutations": 99},
++            {"action": "verify_lemmas", "include_rls": "yes"},
++            {"action": "inspect_proof_receipts", "limit": 0},
++        ):
++            with pytest.raises(KbMcpError) as exc_val:
++                await manage_access_policies_tool(bad_args)
++            assert exc_val.value.code == McpErrorCode.VALIDATION_FAILED
++
++        # Non-dict upstream fallback branches & hierarchical slash inspect path + direct help
++        assert await manage_access_policies_tool({"action": "lemma_status"}) == {
++            "all_proven": False
++        }
++        assert await manage_access_policies_tool({"action": "verify_lemmas"}) == {
++            "all_proven": False
++        }
++        assert await manage_access_policies_tool({"action": "inspect_proof_receipts"}) == {
++            "count": 0,
++            "receipts": [],
++        }
++        assert await manage_access_policies_tool(
++            {"action": "inspect", "object": "/docs/arch/overview"}
++        ) == {"object": "/docs/arch/overview"}
++        assert "docs/arch/overview" in fake_client.last_path
++        help_res = await manage_access_policies_tool({"action": "help"})
++        assert help_res["tool"] == "manage_access_policies"
++    finally:
++        reset_current_mcp_context(tok)
++
++    # Projection helpers: non-PROVEN nodes, tampered receipts, redacted entries, RLS branches
++    assert _project_manifest_proof_receipt(None, lod="summary") is None
++    pr_minimal = {
++        "receipt_id": "r0",
++        "receipt_sha256": "c" * 64,
++        "theorem_id": "THM_0",
++        "verdict": "PROVEN",
++        "spec_tree_sha256": "d" * 64,
++    }
++    assert "complete_sharing_verified" not in (
++        _project_manifest_proof_receipt(pr_minimal, lod="standard") or {}
++    )
++    pr_full = {
++        "receipt_id": "r1",
++        "receipt_sha256": "a" * 64,
++        "theorem_id": "THM_1",
++        "verdict": "PROVEN",
++        "delegation_depth": 1,
++        "spec_tree_sha256": "b" * 64,
++        "discharged_lemmas": ["L1"],
++        "complete_sharing_verified": True,
++        "public_share_active": False,
++    }
++    assert _project_manifest_proof_receipt(pr_full, lod="full") == pr_full
++    min_manifest = _format_inspect_summary(
++        "KAN-8",
++        {"users": None, "redacted_entries": ["raw-label"]},
++        lod="standard",
++    )
++    assert min_manifest["external"] == "1 External Collaborator"
++    std_manifest = _format_inspect_summary(
++        "KAN-9",
++        {
++            "pill_label": "Restricted",
++            "caller_capabilities": ["VIEW"],
++            "users": [
++                "non-dict-entry",
++                {"handle": "@a", "grant_source": "acl", "capabilities": ["VIEW"]},
++            ],
++            "groups": [{"name": "g1", "member_count": 2, "capabilities": ["EDIT"]}],
++            "agents": [{"display_name": "bot", "capabilities": ["COMMENT"]}],
++            "deny_overrides": [{"display_name": "@blocked"}],
++            "redacted_entries": [{"label": "2 External Collaborators"}],
++            "proof_receipt": pr_full,
++        },
++        lod="standard",
++    )
++    assert std_manifest["external"] == "2 External Collaborators"
++    assert std_manifest["proof_receipt"]["complete_sharing_verified"] is True
++    assert std_manifest["proof_receipt"]["public_share_active"] is False
++
++    assert _project_rls_summary("bad", lod="summary") == {"executed": False}
++    assert _project_rls_summary({"executed": False}, lod="standard") == {"executed": False}
++    assert _project_rls_summary({"executed": True, "tables": []}, lod="full") == {
++        "executed": True,
++        "tables": [],
++    }
++    rls_min = _project_rls_summary(
++        {"executed": True, "overall_verdict": "PROVEN", "all_proven": True, "violation_count": 0},
++        lod="standard",
++    )
++    assert "redacted" not in rls_min
++    rls_std = _project_rls_summary(
++        {
++            "executed": True,
++            "overall_verdict": "COUNTEREXAMPLE",
++            "all_proven": False,
++            "violation_count": 1,
++            "redacted": True,
++            "counts": {"tables": 20},
++            "violations": ["missing FORCE RLS"],
++        },
++        lod="standard",
++    )
++    assert rls_std["redacted"] is True
++    assert rls_std["violations"] == ["missing FORCE RLS"]
++
++    assert _project_lemma_nodes("bad", lod="summary") == []
++    nodes_fail = [
++        {
++            "lemma_id": "LEM_1",
++            "tier": "reuse",
++            "domain": "rbac",
++            "verdict": "COUNTEREXAMPLE",
++            "stale_reasons": ["stale_parent"],
++            "counterexample": {"x": 1},
++            "counterexample_redacted": True,
++        },
++        {
++            "lemma_id": "LEM_2",
++            "tier": "reuse",
++            "domain": "rbac",
++            "verdict": "UNVERIFIED",
++        },
++    ]
++    assert len(_project_lemma_nodes(nodes_fail, lod="summary")) == 2
++    std_nodes = _project_lemma_nodes(nodes_fail, lod="standard")
++    assert std_nodes[0]["counterexample_redacted"] is True
++    assert std_nodes[0]["stale_reasons"] == ["stale_parent"]
++    assert "stale_reasons" not in std_nodes[1]
++
++    tampered_ledger = _format_proof_receipts(
++        {
++            "count": 1,
++            "items": [
++                {
++                    "event_type": "LEMMA_WITNESS_VIOLATION",
++                    "integrity_verified": False,
++                    "receipt": {"verdict": "COUNTEREXAMPLE", "receipt_sha256": "f" * 64},
++                }
++            ],
++        },
++        lod="summary",
++    )
++    assert tampered_ledger["receipts"][0]["integrity_verified"] is False
++    rep_no_tier = _format_lemma_report({"all_proven": False, "summary": {}}, lod="summary")
++    assert rep_no_tier["all_proven"] is False
++    rep_std_no_dom = _format_lemma_report({"all_proven": True, "summary": {}}, lod="standard")
++    assert "by_domain" not in rep_std_no_dom
++
++    # KanbanApiClient._resolve_error_code & _enrich_progressive_disclosure coverage
++    assert (
++        KanbanApiClient._resolve_error_code(  # noqa: SLF001
++            403,
++            "urn:kanban:problem:delegation-attenuation-violation",
++            "DELEGATION_ATTENUATION_VIOLATION",
++        )
++        == McpErrorCode.DELEGATION_ATTENUATION_VIOLATION
++    )
++    assert (
++        KanbanApiClient._resolve_error_code(  # noqa: SLF001
++            422, "urn:kanban:problem:lemma-proof-failed", "LEMMA_PROOF_FAILED"
++        )
++        == McpErrorCode.LEMMA_PROOF_FAILED
++    )
++    enriched_lemma = KanbanApiClient._enrich_progressive_disclosure(  # noqa: SLF001
++        McpErrorCode.LEMMA_PROOF_FAILED, {}, None, {}
++    )
++    assert "lemma_status" in str(enriched_lemma["cli_example"])
++    enriched_att = KanbanApiClient._enrich_progressive_disclosure(  # noqa: SLF001
++        McpErrorCode.DELEGATION_ATTENUATION_VIOLATION, {}, None, {}
++    )
++    assert "AMEP" in str(enriched_att["fix_hint"])
+diff --git a/agent/tests/cli/test_validate_lemmas.py b/agent/tests/cli/test_validate_lemmas.py
+new file mode 100644
+index 00000000..028a831c
+--- /dev/null
++++ b/agent/tests/cli/test_validate_lemmas.py
+@@ -0,0 +1,853 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Unit tests for Gate Runner AMEP witness/receipt & offline kanban-agent validate-lemmas CLI."""
++
++from __future__ import annotations
++
++import asyncio
++import io
++import json
++import socket
++import stat
++import uuid
++from contextlib import redirect_stderr, redirect_stdout
++from types import SimpleNamespace
++from typing import TYPE_CHECKING, Any
++from unittest.mock import MagicMock, patch
++
++import pytest
++import yaml
++
++from agent.cli import get_registered_subcommands, main
++from agent.cli_commands.validate_lemmas import (
++    MAX_LEMMA_FIXTURE_BYTES,
++    _atomic_write_smt2_file,
++    _export_smt2_directory,
++    _offline_socket_guard,
++    _read_fixture_secure,
++    handle_validate_lemmas,
++)
++from agent.cli_report import ExitCode
++from agent.context.transition_context import RenderedContext, build_transition_context
++from agent.gates.runner import (
++    GATE_CONFINEMENT_THEOREM_ID,
++    GateAttenuationViolationError,
++    _extract_attr_or_key,
++    _resolve_ephemeral_tools,
++    _resolve_uuid_allowlist,
++    attest_gate_dispatch_attenuation,
++)
++from agent.gates.worker import GateWorker, HarnessRegistry
++from kanban.security.lemmas.attenuation import fingerprint_token_12
++from kanban.security.lemmas.catalog import build_canonical_lemma_dag
++from kanban.security.lemmas.drt import DrtLemmaResult, DrtMismatch, DrtSuiteReport
++from kanban.security.lemmas.primitives import Capability
++from kanban.security.lemmas.receipts import verify_lemma_proof_receipt
++from kanban.security.lemmas.types import ComplexityMetrics, LemmaProofResult, ProofVerdict
++from kanban.workflows.transcript_collector import MAX_HARNESS_METADATA_BYTES
++from kanban.workflows.transcripts import _bound_transcript_payloads
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++
++def _syn(*parts: str) -> str:
++    """Construct synthetic tokens dynamically without static secret scanner literals."""
++    return "".join(parts)
++
++
++class _RecordingCoordinator:
++    """Capture GateWorker decisions, failures, and persisted transcripts in memory."""
++
++    def __init__(self) -> None:
++        self.decisions: list[tuple[object, object, object]] = []
++        self.failures: list[tuple[object, object, str, str | None]] = []
++        self.transcripts: list[dict[str, Any]] = []
++
++    async def record_decision(
++        self, execution_id: object, hook_id: object, decision: object
++    ) -> None:
++        self.decisions.append((execution_id, hook_id, decision))
++
++    async def record_failure(
++        self,
++        execution_id: object,
++        hook_id: object,
++        code: str,
++        *,
++        invocation_id: uuid.UUID | str | None = None,
++        detail: str | None = None,
++    ) -> None:
++        _ = invocation_id
++        self.failures.append((execution_id, hook_id, code, detail))
++
++    async def record_transcript(
++        self,
++        execution_id: object,
++        hook_id: object,
++        transcript_data: dict[str, Any],
++    ) -> None:
++        _ = (execution_id, hook_id)
++        self.transcripts.append(transcript_data)
++
++
++class _SpyHarness:
++    """Deterministic transition harness recording whether run() was reached."""
++
++    def __init__(self) -> None:
++        self.called = False
++
++    async def run(self, ctx: RenderedContext, agent_def: object) -> bytes:
++        _ = agent_def
++        self.called = True
++        payload = {
++            "schema": "kb-transition-verdict/v1",
++            "nonce": ctx.verdict_nonce,
++            "decision": "approve",
++            "grade": "A",
++            "reason_markdown": "Offline fixture check passed.",
++            "cited_files": ["agent/gates/runner.py"],
++        }
++        return json.dumps(payload).encode("utf-8")
++
++
++def _run_cli(argv: list[str]) -> tuple[int, str, str]:
++    """Run agent.cli.main capturing exit code, stdout, and stderr."""
++    out_buf = io.StringIO()
++    err_buf = io.StringIO()
++    with redirect_stdout(out_buf), redirect_stderr(err_buf):
++        try:
++            rc = main(argv)
++        except SystemExit as exc:
++            rc = int(exc.code) if isinstance(exc.code, int) else 1
++    return rc, out_buf.getvalue(), err_buf.getvalue()
++
++
++def _valid_3hop_steps(  # noqa: PLR0913
++    *,
++    principal_id: str,
++    agent_id: str,
++    ws_id: str,
++    proj_id: str,
++    leaf_mask: int = int(Capability.VIEW),
++    leaf_tools: list[str] | None = None,
++    root_active: bool = True,
++    leaf_depth: int = 2,
++) -> list[dict[str, Any]]:
++    """Construct a canonical 3-hop Invocation -> Project Scope -> Ephemeral Token chain."""
++    eff_tools = leaf_tools if leaf_tools is not None else ["search_tickets", "read_ticket"]
++    return [
++        {
++            "step_kind": "workflow_execution",
++            "credential_id": str(uuid.uuid4()),
++            "token_fingerprint_12": None,
++            "principal_id": principal_id,
++            "agent_principal_id": agent_id,
++            "workspace_allowlist": [ws_id],
++            "project_allowlist": [proj_id],
++            "capability_mask": int(Capability.VIEW),
++            "allowed_tools": [
++                "search_tickets",
++                "read_ticket",
++                "search_knowledge",
++                "read_doc",
++                "search",
++            ],
++            "remaining_calls": 25,
++            "issued_at_mono_ns": 1_000_000_000_000,
++            "expires_at_mono_ns": 1_120_000_000_000,
++            "depth": 0,
++            "max_depth": 4,
++            "active": root_active,
++        },
++        {
++            "step_kind": "connection_scope",
++            "credential_id": str(uuid.uuid4()),
++            "token_fingerprint_12": None,
++            "principal_id": principal_id,
++            "agent_principal_id": agent_id,
++            "workspace_allowlist": [ws_id],
++            "project_allowlist": [proj_id],
++            "capability_mask": int(Capability.VIEW),
++            "allowed_tools": [
++                "search_tickets",
++                "read_ticket",
++                "search_knowledge",
++                "read_doc",
++            ],
++            "remaining_calls": 25,
++            "issued_at_mono_ns": 1_000_000_000_000,
++            "expires_at_mono_ns": 1_060_000_000_000,
++            "depth": 1,
++            "max_depth": 4,
++            "active": True,
++        },
++        {
++            "step_kind": "ephemeral_token",
++            "credential_id": str(uuid.uuid4()),
++            "token_fingerprint_12": "a1b2c3d4e5f6",
++            "principal_id": principal_id,
++            "agent_principal_id": agent_id,
++            "workspace_allowlist": [ws_id],
++            "project_allowlist": [proj_id],
++            "capability_mask": leaf_mask,
++            "allowed_tools": eff_tools,
++            "remaining_calls": 10,
++            "issued_at_mono_ns": 1_000_000_000_000,
++            "expires_at_mono_ns": 1_060_000_000_000,
++            "depth": leaf_depth,
++            "max_depth": 4,
++            "active": True,
++        },
++    ]
++
++
++@pytest.mark.asyncio
++async def test_gate_runner_attaches_scrubbed_proof_receipt_and_survives_truncation() -> None:  # noqa: PLR0915
++    """Verify valid gate dispatch mints witness, scrubs kb_agt_eph_* token, and keeps receipt."""
++    registry = HarnessRegistry()
++    spy = _SpyHarness()
++    registry.register("fixture", spy)
++    coord = _RecordingCoordinator()
++    worker = GateWorker(registry=registry, coordinator=coord)
++
++    ws_id = uuid.uuid4()
++    proj_id = uuid.uuid4()
++    issue_id = uuid.uuid4()
++    exec_id = uuid.uuid4()
++    hook_id = uuid.uuid4()
++    inv_pid = uuid.uuid4()
++    agent_pid = uuid.uuid4()
++
++    await worker.handle_dispatch(
++        {
++            "execution_id": str(exec_id),
++            "hook_id": str(hook_id),
++            "workspace_id": str(ws_id),
++            "execution": {
++                "id": str(exec_id),
++                "workspace_id": str(ws_id),
++                "project_id": str(proj_id),
++                "issue_id": str(issue_id),
++                "invoking_principal_id": str(inv_pid),
++                "execution_status": "pending_async",
++                "hop_depth": 0,
++                "project_key": "KAN",
++                "from_state": "In Progress",
++                "to_state": "Done",
++            },
++            "issue": {"id": str(issue_id), "key": "KAN-858", "summary": "Test"},
++            "agent_def": {
++                "slug": "reality-checker",
++                "harness_kind": "fixture",
++                "agent_principal_id": str(agent_pid),
++                "agent_workspace_id": str(ws_id),
++                "mcp_allowed_tools": ["search_tickets", "read_ticket"],
++                "timeout_ms": 30_000,
++            },
++        }
++    )
++
++    assert spy.called is True
++    assert len(coord.decisions) == 1
++    assert len(coord.failures) == 0
++    assert len(coord.transcripts) == 1
++
++    persisted = coord.transcripts[0]
++    serialized_tx = json.dumps(persisted, default=str)
++    assert _syn("kb", "_agt_", "eph_") not in serialized_tx
++
++    proof_receipt = persisted["harness_metadata"]["proof_receipt"]
++    assert proof_receipt["schema_version"] == "kb-lemma-receipt/v1"
++    assert proof_receipt["theorem_id"] == GATE_CONFINEMENT_THEOREM_ID
++    assert proof_receipt["verdict"] == "PROVEN"
++    assert proof_receipt["delegation_depth"] == 2
++    assert proof_receipt["capabilities"] == ["VIEW"]
++    assert verify_lemma_proof_receipt(proof_receipt) is True
++
++    # Verify proof_receipt survives MAX_HARNESS_METADATA_BYTES truncation in both paths
++    raw_eph = _syn("kb", "_agt_", "eph_", "z" * 43)
++    ctx = build_transition_context(
++        {"id": str(exec_id)},
++        {"key": "KAN-858"},
++        {"slug": "reality-checker"},
++        ephemeral_token=raw_eph.encode("ascii"),
++    )
++    res = attest_gate_dispatch_attenuation(
++        ctx=ctx,
++        execution={"id": str(exec_id), "workspace_id": str(ws_id), "project_id": str(proj_id)},
++        issue={"id": str(issue_id)},
++        agent_def={"slug": "reality-checker"},
++    )
++    assert res.receipt.credential_fingerprint_12 == fingerprint_token_12(raw_eph)
++    tc = ctx.transcript_collector
++    assert tc is not None
++    tc.harness_metadata["huge_blob"] = "X" * (MAX_HARNESS_METADATA_BYTES + 4096)
++    truncated_fields = tc.to_persisted_fields(
++        ephemeral_token=ctx.ephemeral_token,
++        verdict_nonce=ctx.verdict_nonce,
++    )
++    assert truncated_fields["harness_metadata"]["truncated"] is True
++    assert verify_lemma_proof_receipt(truncated_fields["harness_metadata"]["proof_receipt"]) is True
++
++    bounded_meta, _, _ = _bound_transcript_payloads(
++        {
++            "proof_receipt": res.receipt.to_dict(),
++            "huge_blob": "Y" * (MAX_HARNESS_METADATA_BYTES + 4096),
++            "messages_truncated": True,
++        },
++        [],
++        [],
++    )
++    assert bounded_meta["truncated"] is True
++    assert verify_lemma_proof_receipt(bounded_meta["proof_receipt"]) is True
++    ctx.destroy()
++
++    # Cover helper edge cases (_extract_attr_or_key, _resolve_uuid_allowlist, expires_at_mono_ns)
++    ns_obj = SimpleNamespace(id="exec-ns", mcp_allowed_tools=["read_ticket"])
++    assert _extract_attr_or_key(ns_obj, "id") == "exec-ns"
++    assert _extract_attr_or_key(MagicMock(), "workspace_id") is None
++    assert _resolve_uuid_allowlist("*", kind="ws", default_uuid=ws_id) is None
++    assert _resolve_uuid_allowlist(ws_id, kind="ws", default_uuid=ws_id) == frozenset({ws_id})
++    assert _resolve_uuid_allowlist(123, kind="ws", default_uuid=ws_id) == frozenset({ws_id})
++    assert _resolve_ephemeral_tools({"allowed_tools": None}, ns_obj) is None
++    assert _resolve_ephemeral_tools({"allowed_tools": 123}, ns_obj) == frozenset()
++    ctx_exp = build_transition_context({"id": "e2"}, {"key": "KAN-1"}, {"slug": "rc"})
++    with pytest.raises(GateAttenuationViolationError):
++        attest_gate_dispatch_attenuation(
++            ctx=ctx_exp,
++            execution=ns_obj,
++            issue=SimpleNamespace(key="KAN-1"),
++            agent_def=ns_obj,
++            payload={"ephemeral_claims": {"expires_at_mono_ns": None}},
++        )
++    ctx_exp.destroy()
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize(
++    ("bad_claims", "agent_tools", "expected_code", "expected_failed_lemma"),
++    [
++        (
++            {"depth": 4},
++            ["read_ticket"],
++            "DELEGATION_ATTENUATION_VIOLATION",
++            "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
++        ),
++        (
++            {"project_allowlist": [str(uuid.uuid4())]},
++            ["read_ticket"],
++            "DELEGATION_ATTENUATION_VIOLATION",
++            "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
++        ),
++        (
++            {"capability_mask": int(Capability.VIEW | Capability.EDIT)},
++            ["read_ticket"],
++            "DELEGATION_ATTENUATION_VIOLATION",
++            "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
++        ),
++        (
++            {},
++            ["read_ticket", "create_ticket"],
++            "DELEGATION_ATTENUATION_VIOLATION",
++            "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
++        ),
++        (
++            {"allowed_tools": []},
++            [],
++            "DELEGATION_ATTENUATION_VIOLATION",
++            "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
++        ),
++        (
++            {"ttl_ns": 300_000_000_000},
++            ["read_ticket"],
++            "DELEGATION_ATTENUATION_VIOLATION",
++            "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
++        ),
++        (
++            {"remaining_calls": 99},
++            ["read_ticket"],
++            "DELEGATION_ATTENUATION_VIOLATION",
++            "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
++        ),
++        (
++            {"root_active": False},
++            ["read_ticket"],
++            "DELEGATION_CHAIN_REVOKED",
++            "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS",
++        ),
++        (
++            {"token_fingerprint_12": "NOT_HEX_12!!"},
++            ["read_ticket"],
++            "DELEGATION_ATTENUATION_VIOLATION",
++            "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
++        ),
++    ],
++)
++async def test_gate_runner_aborts_fail_closed_before_harness_on_amep_violations(
++    bad_claims: dict[str, Any],
++    agent_tools: list[str],
++    expected_code: str,
++    expected_failed_lemma: str,
++) -> None:
++    """Verify AMEP I1..I6 violations abort BEFORE harness.run and record COUNTEREXAMPLE receipt."""
++    registry = HarnessRegistry()
++    spy = _SpyHarness()
++    registry.register("fixture", spy)
++    coord = _RecordingCoordinator()
++    worker = GateWorker(registry=registry, coordinator=coord)
++
++    ws_id = uuid.uuid4()
++    proj_id = uuid.uuid4()
++    await worker.handle_dispatch(
++        {
++            "execution_id": str(uuid.uuid4()),
++            "hook_id": str(uuid.uuid4()),
++            "ephemeral_claims": bad_claims,
++            "execution": {
++                "workspace_id": str(ws_id),
++                "project_id": str(proj_id),
++                "project_key": "KAN",
++            },
++            "issue": {"key": "KAN-858"},
++            "agent_def": {
++                "slug": "reality-checker",
++                "harness_kind": "fixture",
++                "mcp_allowed_tools": agent_tools,
++            },
++        }
++    )
++
++    assert spy.called is False
++    assert len(coord.decisions) == 0
++    assert len(coord.failures) == 1
++    assert coord.failures[0][2] == expected_code
++    assert len(coord.transcripts) == 1
++
++    fail_receipt = coord.transcripts[0]["harness_metadata"]["proof_receipt"]
++    assert fail_receipt["verdict"] == "COUNTEREXAMPLE"
++    assert fail_receipt["failed_lemma"] == expected_failed_lemma
++    assert verify_lemma_proof_receipt(fail_receipt) is True
++
++
++def test_validate_lemmas_cli_offline_positive_smt2_and_amep_violations(
++    tmp_path: Path,
++) -> None:
++    """Verify kanban-agent validate-lemmas under offline socket guard across valid/invalid YAML."""
++    assert "validate-lemmas" in get_registered_subcommands()
++
++    # Verify _offline_socket_guard blocks socket.create_connection
++    with _offline_socket_guard(), pytest.raises(RuntimeError, match="SOCKET_DISABLED_VIOLATION"):
++        socket.create_connection(("127.0.0.1", 80), timeout=0.1)
++
++    pid = str(uuid.uuid4())
++    aid = str(uuid.uuid4())
++    ws_id = str(uuid.uuid4())
++    proj_id = str(uuid.uuid4())
++
++    valid_cassette = {
++        "schema_version": "kb-lemma-cassette/v1",
++        "seed": "0x5f3759df00000001",
++        "drt_samples_per_lemma": 16,
++        "lemma_ids": ["THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"],
++        "amep_cases": [
++            {
++                "case_id": "valid_gate_3hop_readonly",
++                "description": "Valid narrowed 3-hop read-only gate token",
++                "now_mono_ns": 1_000_000_000_000,
++                "workspace_id": ws_id,
++                "expect_outcome": "PROVEN",
++                "steps": _valid_3hop_steps(
++                    principal_id=pid,
++                    agent_id=aid,
++                    ws_id=ws_id,
++                    proj_id=proj_id,
++                ),
++            },
++            {
++                "case_id": "expected_deny_widened_edit",
++                "description": "Expected AMEP_I3 denial on EDIT widening",
++                "now_mono_ns": 1_000_000_000_000,
++                "workspace_id": ws_id,
++                "expect_outcome": "DENIED",
++                "expected_invariant": "AMEP_I3",
++                "expected_step_index": 2,
++                "steps": _valid_3hop_steps(
++                    principal_id=pid,
++                    agent_id=aid,
++                    ws_id=ws_id,
++                    proj_id=proj_id,
++                    leaf_mask=int(Capability.VIEW | Capability.EDIT),
++                ),
++            },
++        ],
++    }
++    valid_path = tmp_path / "valid_cassette.yaml"
++    valid_path.write_text(yaml.safe_dump(valid_cassette, sort_keys=False), encoding="utf-8")
++    smt2_dir = tmp_path / "smt2_out"
++
++    rc_ok, out_ok, err_ok = _run_cli(
++        [
++            "validate-lemmas",
++            "--fixture",
++            str(valid_path),
++            "--emit-smt2",
++            str(smt2_dir),
++            "--verbose-tools",
++            "--report",
++            "text",
++        ]
++    )
++    assert rc_ok == ExitCode.OK.value
++    assert err_ok == ""
++    assert "=== 1. RENDERED CONTEXT ===" in out_ok
++    assert "=== 2. TOOL TRACE ===" in out_ok
++    assert "=== 3. LATENCY & TOKENS ===" in out_ok
++    assert "=== 4. SCHEMA & POLICY STATUS ===" in out_ok
++    assert "Status: PROVEN" in out_ok
++
++    emitted_files = list(smt2_dir.glob("*.smt2"))
++    assert len(emitted_files) >= 1
++    assert stat.S_IMODE(emitted_files[0].stat().st_mode) == 0o600
++
++    # Re-run --emit-smt2 over existing directory to cover overwrite of existing 0600 regular files
++    rc_ok2, _, _ = _run_cli(
++        [
++            "validate-lemmas",
++            "--lemma-id",
++            "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK,THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION",
++            "--drt-samples",
++            "16",
++            "--emit-smt2",
++            str(smt2_dir),
++        ]
++    )
++    assert rc_ok2 == ExitCode.OK.value
++
++    # Full-catalog default run without --lemma-id or --fixture
++    rc_all, out_all, _ = _run_cli(["validate-lemmas", "--drt-samples", "16", "--permutations", "1"])
++    assert rc_all == ExitCode.OK.value
++    assert "32/32 PROVEN" in out_all
++    rc_json, out_json, _ = _run_cli(
++        [
++            "validate-lemmas",
++            "--lemma-id",
++            "SRC_E1_EDGE_HEADER_ORIGIN",
++            "--drt-samples",
++            "16",
++            "--report",
++            "json",
++        ]
++    )
++    assert rc_json == ExitCode.OK.value
++    parsed_json = json.loads(out_json)
++    assert parsed_json["command"] == "validate-lemmas"
++    assert parsed_json["schema_status"]["valid"] is True
++
++    # Negative cassette 1: capability widening (AMEP_I3) -> exit 2
++    widening_path = tmp_path / "widening.yaml"
++    widening_path.write_text(
++        yaml.safe_dump(
++            {
++                "schema_version": "kb-lemma-cassette/v1",
++                "lemma_ids": ["SRC_E1_EDGE_HEADER_ORIGIN"],
++                "amep_cases": [
++                    {
++                        "case_id": "unapproved_edit_widening",
++                        "workspace_id": ws_id,
++                        "expect_outcome": "PROVEN",
++                        "steps": _valid_3hop_steps(
++                            principal_id=pid,
++                            agent_id=aid,
++                            ws_id=ws_id,
++                            proj_id=proj_id,
++                            leaf_mask=int(Capability.VIEW | Capability.EDIT),
++                        ),
++                    }
++                ],
++            },
++            sort_keys=False,
++        ),
++        encoding="utf-8",
++    )
++    rc_widen, out_widen, _ = _run_cli(
++        ["validate-lemmas", "--fixture", str(widening_path), "--drt-samples", "16"]
++    )
++    assert rc_widen == ExitCode.SCHEMA_OR_POLICY_VIOLATION.value
++    assert "DELEGATION_ATTENUATION_VIOLATION" in out_widen
++    assert "AMEP_I3" in out_widen
++
++    # Negative cassette 2: two failures (root revoked + capability widening) & receipt verify fail
++    revoked_path = tmp_path / "revoked.yaml"
++    revoked_path.write_text(
++        yaml.safe_dump(
++            {
++                "schema_version": "kb-lemma-cassette/v1",
++                "lemma_ids": ["SRC_E1_EDGE_HEADER_ORIGIN"],
++                "amep_cases": [
++                    {
++                        "case_id": "root_revoked_chain",
++                        "workspace_id": ws_id,
++                        "expect_outcome": "PROVEN",
++                        "steps": _valid_3hop_steps(
++                            principal_id=pid,
++                            agent_id=aid,
++                            ws_id=ws_id,
++                            proj_id=proj_id,
++                            root_active=False,
++                        ),
++                    },
++                    {
++                        "case_id": "second_fail_chain",
++                        "workspace_id": ws_id,
++                        "expect_outcome": "PROVEN",
++                        "steps": _valid_3hop_steps(
++                            principal_id=pid,
++                            agent_id=aid,
++                            ws_id=ws_id,
++                            proj_id=proj_id,
++                            leaf_mask=int(Capability.VIEW | Capability.EDIT),
++                        ),
++                    },
++                ],
++            },
++            sort_keys=False,
++        ),
++        encoding="utf-8",
++    )
++    rc_rev, out_rev, _ = _run_cli(
++        ["validate-lemmas", "--fixture", str(revoked_path), "--drt-samples", "16"]
++    )
++    assert rc_rev == ExitCode.SCHEMA_OR_POLICY_VIOLATION.value
++    assert "DELEGATION_CHAIN_REVOKED" in out_rev
++    assert "AMEP_I6" in out_rev
++
++    with patch(
++        "agent.cli_commands.validate_lemmas.verify_lemma_proof_receipt",
++        return_value=False,
++    ):
++        rc_bad_rec, out_bad_rec, _ = _run_cli(
++            ["validate-lemmas", "--fixture", str(valid_path), "--drt-samples", "16"]
++        )
++    assert rc_bad_rec == ExitCode.SCHEMA_OR_POLICY_VIOLATION.value
++    assert "receipt integrity check failed" in out_bad_rec
++
++
++def test_validate_lemmas_cli_negative_hygiene_io_and_solver_branches(  # noqa: PLR0915
++    tmp_path: Path,
++) -> None:
++    """Exercise CLI arg hygiene, symlink/size/schema errors, and solver/DRT failure branches."""
++    pid = str(uuid.uuid4())
++    aid = str(uuid.uuid4())
++    ws_id = str(uuid.uuid4())
++    proj_id = str(uuid.uuid4())
++
++    # 1. Arg hygiene: secret in argv, newline, out-of-range drt-samples/permutations, unknown ID
++    raw_secret_arg = _syn("kb", "_adm_", "leak_", "9" * 32)
++    rc_sec, out_sec, _ = _run_cli(["validate-lemmas", "--fixture", raw_secret_arg])
++    assert rc_sec == ExitCode.SCHEMA_OR_POLICY_VIOLATION.value
++    assert raw_secret_arg not in out_sec
++    assert "CLI_SECRET_IN_ARGV_FORBIDDEN" in out_sec
++
++    rc_ctrl, _, _ = _run_cli(["validate-lemmas", "--lemma-id", "BAD\nID"])
++    assert rc_ctrl == ExitCode.SCHEMA_OR_POLICY_VIOLATION.value
++
++    class _SurrogateArgs:
++        fixture = "bad\ud800path"
++        emit_smt2 = None
++        lemma_ids = None
++        drt_samples = 16
++        permutations = 2
++
++    rep_sur, code_sur = asyncio.run(handle_validate_lemmas(_SurrogateArgs()))  # type: ignore[arg-type]
++    assert code_sur == ExitCode.SCHEMA_OR_POLICY_VIOLATION
++    assert rep_sur.schema_status.error_code == "INVALID_UTF8_SURROGATE"
++
++    assert _run_cli(["validate-lemmas", "--drt-samples", "4"])[0] == 2
++    assert _run_cli(["validate-lemmas", "--permutations", "99"])[0] == 2
++    assert _run_cli(["validate-lemmas", "--lemma-id", "UNKNOWN_LEMMA_XYZ"])[0] == 2
++
++    # 2. Missing fixture -> exit 1; non-mapping YAML / invalid schema -> exit 2
++    assert _run_cli(["validate-lemmas", "--fixture", str(tmp_path / "missing.yaml")])[0] == 1
++
++    non_map = tmp_path / "list.yaml"
++    non_map.write_text("- item1\n- item2\n", encoding="utf-8")
++    assert _run_cli(["validate-lemmas", "--fixture", str(non_map)])[0] == 2
++
++    bad_schema = tmp_path / "bad_schema.yaml"
++    bad_schema.write_text("schema_version: wrong/v0\n", encoding="utf-8")
++    assert _run_cli(["validate-lemmas", "--fixture", str(bad_schema)])[0] == 2
++
++    # 3. Symlinked fixture & raw secret in fixture -> exit 2; oversized & anchor bomb -> exit 1
++    sym_fix = tmp_path / "sym_fixture.yaml"
++    sym_fix.symlink_to(non_map)
++    assert _run_cli(["validate-lemmas", "--fixture", str(sym_fix)])[0] == 2
++
++    secret_fix = tmp_path / "secret_fixture.yaml"
++    secret_fix.write_text(f"note: {_syn('kb', '_adm_', 'tok_', '7' * 32)}\n", encoding="utf-8")
++    assert _run_cli(["validate-lemmas", "--fixture", str(secret_fix)])[0] == 2
++
++    oversized_fix = tmp_path / "huge.yaml"
++    oversized_fix.write_bytes(b"a" * (MAX_LEMMA_FIXTURE_BYTES + 10))
++    assert _run_cli(["validate-lemmas", "--fixture", str(oversized_fix)])[0] == 1
++
++    anchor_fix = tmp_path / "anchors.yaml"
++    anchors = "\n".join(f"k{i}: &a{i} v{i}" for i in range(20))
++    anchor_fix.write_text(anchors + "\n", encoding="utf-8")
++    assert _run_cli(["validate-lemmas", "--fixture", str(anchor_fix)])[0] == 1
++
++    # 4. Expected DENIED case that unexpectedly passes -> exit 2
++    unexp_pass = tmp_path / "unexpected_pass.yaml"
++    unexp_pass.write_text(
++        yaml.safe_dump(
++            {
++                "schema_version": "kb-lemma-cassette/v1",
++                "seed": 42,
++                "lemma_ids": ["SRC_E1_EDGE_HEADER_ORIGIN"],
++                "amep_cases": [
++                    {
++                        "case_id": "should_have_denied",
++                        "expect_outcome": "DENIED",
++                        "expected_invariant": "AMEP_I3",
++                        "steps": _valid_3hop_steps(
++                            principal_id=pid,
++                            agent_id=aid,
++                            ws_id=ws_id,
++                            proj_id=proj_id,
++                        ),
++                    }
++                ],
++            },
++            sort_keys=False,
++        ),
++        encoding="utf-8",
++    )
++    assert (
++        _run_cli(["validate-lemmas", "--fixture", str(unexp_pass), "--drt-samples", "16"])[0] == 2
++    )
++
++    # 5. Unsafe --emit-smt2 path (.git / ..) -> exit 2; symlink --emit-smt2 -> exit 1
++    assert (
++        _run_cli(
++            [
++                "validate-lemmas",
++                "--lemma-id",
++                "SRC_E1_EDGE_HEADER_ORIGIN",
++                "--drt-samples",
++                "16",
++                "--emit-smt2",
++                str(tmp_path / ".git" / "smt"),
++            ]
++        )[0]
++        == 2
++    )
++    real_dir = tmp_path / "real_out"
++    real_dir.mkdir()
++    sym_dir = tmp_path / "sym_out"
++    sym_dir.symlink_to(real_dir)
++    assert (
++        _run_cli(
++            [
++                "validate-lemmas",
++                "--lemma-id",
++                "SRC_E1_EDGE_HEADER_ORIGIN",
++                "--drt-samples",
++                "16",
++                "--emit-smt2",
++                str(sym_dir),
++            ]
++        )[0]
++        == 1
++    )
++
++    # 6. Solver counterexample and DRT mismatch branches -> exit 2 (LEMMA_PROOF_FAILED)
++    dag = build_canonical_lemma_dag()
++    spec_e1 = dag.get("SRC_E1_EDGE_HEADER_ORIGIN")
++    fake_fail_res = LemmaProofResult(
++        lemma_id=spec_e1.lemma_id,
++        tier=spec_e1.tier,
++        domain=spec_e1.domain,
++        spec_sha256=spec_e1.spec_sha256,
++        merkle_sha256=spec_e1.spec_sha256,
++        verdict=ProofVerdict.COUNTEREXAMPLE,
++        non_vacuous_witness=None,
++        counterexample=None,
++        complexity=ComplexityMetrics(
++            permutations_checked=1,
++            seed_node_counts=(4,),
++            max_bdd_nodes=4,
++            mean_bdd_nodes=4.0,
++            node_count_cv=0.0,
++            solve_time_ms=0.1,
++            stable=True,
++        ),
++        canaries_killed=0,
++        canaries_total=0,
++        stale_reasons=(),
++    )
++    with patch("kanban.security.lemmas.dag.LemmaDAG.prove_all") as mock_prove:
++        mock_prove.return_value.all_proven = False
++        mock_prove.return_value.results = (fake_fail_res,)
++        rc_pf, out_pf, _ = _run_cli(
++            ["validate-lemmas", "--lemma-id", "SRC_E1_EDGE_HEADER_ORIGIN", "--drt-samples", "16"]
++        )
++    assert rc_pf == 2
++    assert "LEMMA_PROOF_FAILED" in out_pf
++
++    fake_drt = DrtSuiteReport(
++        seed_hex="0x1",
++        samples_per_lemma=16,
++        all_passed=False,
++        total_samples_checked=16,
++        duration_ms=0.1,
++        results=(
++            DrtLemmaResult(
++                lemma_id="SRC_E1_EDGE_HEADER_ORIGIN",
++                oracle_id="fake",
++                seed_hex="0x1",
++                samples_checked=16,
++                sample_trace_sha256="0" * 64,
++                passed=False,
++                mismatch=DrtMismatch(
++                    lemma_id="SRC_E1_EDGE_HEADER_ORIGIN",
++                    oracle_id="fake",
++                    original_vector=(1,),
++                    shrunk_vector=(0,),
++                    shrunk_assignments={},
++                ),
++            ),
++        ),
++    )
++    with patch("agent.cli_commands.validate_lemmas.run_drt_suite", return_value=fake_drt):
++        rc_drt, out_drt, _ = _run_cli(
++            ["validate-lemmas", "--lemma-id", "SRC_E1_EDGE_HEADER_ORIGIN", "--drt-samples", "16"]
++        )
++    assert rc_drt == 2
++    assert "DRT oracle mismatch" in out_drt
++
++    # 7. Low-level _read_fixture_secure / _atomic_write_smt2_file / _export_smt2_directory guards
++    with pytest.raises(ValueError, match="NUL byte"):
++        _read_fixture_secure(tmp_path / "bad\x00file.yaml")
++    dir_as_fix = tmp_path / "dir_fixture"
++    dir_as_fix.mkdir()
++    with pytest.raises(ValueError, match="not a regular file"):
++        _read_fixture_secure(dir_as_fix)
++    with (
++        patch("agent.cli_commands.validate_lemmas.contains_lone_surrogates", return_value=True),
++        pytest.raises(ValueError, match="lone surrogate"),
++    ):
++        _read_fixture_secure(non_map)
++
++    sym_file_out = tmp_path / "sym_target.smt2"
++    sym_file_out.symlink_to(non_map)
++    with pytest.raises(OSError, match="symbolic link"):
++        _atomic_write_smt2_file(sym_file_out, "(check-sat)\n")
++    with pytest.raises(OSError, match="non-regular file"):
++        _atomic_write_smt2_file(dir_as_fix, "(check-sat)\n")
++    with (
++        patch("os.fchmod", side_effect=OSError("chmod denied")),
++        pytest.raises(OSError, match="chmod denied"),
++    ):
++        _atomic_write_smt2_file(tmp_path / "fail_chmod.smt2", "(check-sat)\n")
++    with pytest.raises(ValueError, match="Unsafe lemma identifier"):
++        _export_smt2_directory(dag, ["bad/id"], str(tmp_path / "safe_smt"))

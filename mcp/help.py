@@ -87,11 +87,19 @@ _TOOL_PARAM_DEFAULTS: dict[str, dict[str, str]] = {
         "principal": "@handle | group | agent | uuid",
     },
     "manage_access_policies": {
-        "action": "inspect | grant | revoke | help",
+        "action": (
+            "inspect | grant | revoke | lemma_status | verify_lemmas | "
+            "inspect_proof_receipts | help"
+        ),
         "object": "KAN-142 | uuid | path",
         "principal": "@handle | group | agent | uuid",
         "effect": "ALLOW | DENY",
         "capabilities": "[VIEW, COMMENT, EDIT, TRANSITION, LINK, SHARE, ADMIN, DELETE]",
+        "lod": "summary | standard | full",
+        "lemma_ids": "[LEMMA_ID, ...] (max 64, for verify_lemmas)",
+        "drt_samples": "16..2000 (for verify_lemmas)",
+        "include_rls": "bool (for verify_lemmas)",
+        "limit": "1..50 (for inspect_proof_receipts)",
     },
     "manage_workflow_interceptors": {
         "action": "help | list | attach | update | reorder | enable | disable | detach | dry_run",

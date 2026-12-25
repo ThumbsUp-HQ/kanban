@@ -21,6 +21,10 @@ from agent.cli_commands.validate_echo import (
     configure_validate_echo_parser,
     handle_validate_echo,
 )
+from agent.cli_commands.validate_lemmas import (
+    configure_validate_lemmas_parser,
+    handle_validate_lemmas,
+)
 from agent.cli_commands.validate_qa_packet import (
     configure_validate_qa_packet_parser,
     handle_validate_qa_packet,
@@ -296,6 +300,19 @@ register_subcommand(
         help="Run or score the 15-scenario GATELAB transition-gate calibration suite",
         configure_parser=configure_benchmark_gatelab_parser,
         handler=handle_benchmark_gatelab,
+    )
+)
+
+# Register validate-lemmas subcommand
+register_subcommand(
+    SubcommandSpec(
+        name="validate-lemmas",
+        help=(
+            "Validate formal QF_BV security lemmas, DRT oracles, and AMEP delegation "
+            "cassettes offline"
+        ),
+        configure_parser=configure_validate_lemmas_parser,
+        handler=handle_validate_lemmas,
     )
 )
 

@@ -1,0 +1,135 @@
+# Raw /mcp/admin manage_access_policies YAML Outputs (KAN-858)
+# sample: lemma_status_summary
+all_proven: true
+verification_mode: cached
+spec_tree_sha256: 94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4
+counts: {total: 32, proven: 32, failed: 0, canaries_killed: 23}
+by_tier: {sources: 9, reuse: 12, invariant: 6, theorem: 5}
+drt: {executed: true, oracles: 8, samples: 512, mismatches: 0}
+rls_equivalence_summary: {executed: true, overall_verdict: PROVEN, all_proven: true, violation_count: 0}
+lemmas:
+- {lemma_id: THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY, tier: theorem, verdict: PROVEN}
+- {lemma_id: THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION, tier: theorem, verdict: PROVEN}
+- {lemma_id: THM_CONCURRENT_GRAPH_AND_LEDGER_INTEGRITY, tier: theorem, verdict: PROVEN}
+- {lemma_id: THM_HOSTILE_CONTENT_AND_SECRET_NON_EXFILTRATION, tier: theorem, verdict: PROVEN}
+- {lemma_id: THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK, tier: theorem, verdict: PROVEN}
+---
+# sample: lemma_status_standard
+all_proven: true
+verification_mode: cached
+spec_tree_sha256: 94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4
+reflected_constants_sha256: 8d70aac4b1b7a94242bbcd33e4d35ecfc3f71bb97cd5709b9f64a94b329161b1
+verified_at: '2026-12-25T21:37:23.678077Z'
+total_duration_ms: 79.118
+caller_can_reverify: true
+by_domain:
+  auth_aal2: 10
+  obo_rbac: 3
+  hostile_content_secrets: 4
+  object_graph_ledger: 3
+  agent_mcp_attenuation: 9
+  postgres_rls: 3
+counts: {total: 32, proven: 32, failed: 0, canaries_killed: 23}
+by_tier: {sources: 9, reuse: 12, invariant: 6, theorem: 5}
+drt: {executed: true, oracles: 8, samples: 512, mismatches: 0}
+rls_equivalence_summary:
+  executed: true
+  overall_verdict: PROVEN
+  all_proven: true
+  violation_count: 0
+  counts:
+    PROVEN: 108
+    LEAK: 0
+    POSSIBLE: 0
+    UNKNOWN: 0
+    EXEMPT: 2
+lemmas:
+- {lemma_id: SRC_E1_EDGE_HEADER_ORIGIN, tier: sources, domain: auth_aal2, verdict: PROVEN}
+- {lemma_id: SRC_E2_CRYPTO_PRINCIPAL_ORIGIN, tier: sources, domain: auth_aal2, verdict: PROVEN}
+- {lemma_id: LEM_ADMIN_ROUTE_AAL2_TOTALITY, tier: reuse, domain: auth_aal2, verdict: PROVEN}
+- {lemma_id: INV_AAL2_FRESHNESS_AND_LOCKOUT_SAFETY, tier: invariant, domain: auth_aal2, verdict: PROVEN}
+- {lemma_id: LEM_RBAC_EXPLICIT_DENY_PRECEDENCE, tier: reuse, domain: obo_rbac, verdict: PROVEN}
+- {lemma_id: SRC_E7_UNTAMPERED_BYTES_AND_UNICODE_ORIGIN, tier: sources, domain: hostile_content_secrets, verdict: PROVEN}
+- {lemma_id: LEM_SECRET_PUSH_AND_EGRESS_SCRUB_TOTALITY, tier: reuse, domain: hostile_content_secrets, verdict: PROVEN}
+- {lemma_id: INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION, tier: invariant, domain: object_graph_ledger, verdict: PROVEN}
+- {lemma_id: SRC_E6_SANDBOX_NAMESPACE_AND_DEPTH_ORIGIN, tier: sources, domain: agent_mcp_attenuation, verdict: PROVEN}
+- {lemma_id: LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT, tier: reuse, domain: agent_mcp_attenuation, verdict: PROVEN}
+- {lemma_id: SRC_E5_MCP_SURFACE_AND_SESSION_ORIGIN, tier: sources, domain: agent_mcp_attenuation, verdict: PROVEN}
+- {lemma_id: LEM_MCP_CONNECTION_SCOPE_NARROWING, tier: reuse, domain: agent_mcp_attenuation, verdict: PROVEN}
+- {lemma_id: LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP, tier: reuse, domain: obo_rbac, verdict: PROVEN}
+- {lemma_id: INV_AMEP_DELEGATION_ATTENUATION_CHAIN, tier: invariant, domain: agent_mcp_attenuation, verdict: PROVEN}
+- {lemma_id: SRC_E3_INTERNAL_HMAC_ORIGIN, tier: sources, domain: auth_aal2, verdict: PROVEN}
+- {lemma_id: INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS, tier: invariant, domain: agent_mcp_attenuation, verdict: PROVEN}
+- {lemma_id: SRC_E8_OPERATOR_CLI_AND_HKDF_DOMAIN_ORIGIN, tier: sources, domain: auth_aal2, verdict: PROVEN}
+- {lemma_id: LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL, tier: reuse, domain: auth_aal2, verdict: PROVEN}
+- {lemma_id: INV_CUSTOM_FIELD_TAMPER_AUTO_REVOCATION, tier: invariant, domain: auth_aal2, verdict: PROVEN}
+- {lemma_id: INV_ISSUE_LEASE_FENCING_MONOTONICITY, tier: invariant, domain: object_graph_ledger, verdict: PROVEN}
+- {lemma_id: LEM_CIDR_FAIL_CLOSED_ON_MISSING_IP, tier: reuse, domain: auth_aal2, verdict: PROVEN}
+- {lemma_id: LEM_MCP_SURFACE_AND_TOOL_CONFINEMENT, tier: reuse, domain: agent_mcp_attenuation, verdict: PROVEN}
+- {lemma_id: SRC_DB_GUC_TRANSACTION_ORIGIN, tier: sources, domain: postgres_rls, verdict: PROVEN}
+- {lemma_id: LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY, tier: reuse, domain: postgres_rls, verdict: PROVEN}
+- {lemma_id: LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE, tier: reuse, domain: obo_rbac, verdict: PROVEN}
+- {lemma_id: LEM_SANITIZATION_ORDER_AND_SVG_DAG_SAFETY, tier: reuse, domain: hostile_content_secrets, verdict: PROVEN}
+- {lemma_id: SRC_E4_REALTIME_AND_RUNNER_POP_ORIGIN, tier: sources, domain: agent_mcp_attenuation, verdict: PROVEN}
+- {lemma_id: THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY, tier: theorem, domain: auth_aal2, verdict: PROVEN}
+- {lemma_id: THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION, tier: theorem, domain: agent_mcp_attenuation, verdict: PROVEN}
+- {lemma_id: THM_CONCURRENT_GRAPH_AND_LEDGER_INTEGRITY, tier: theorem, domain: object_graph_ledger, verdict: PROVEN}
+- {lemma_id: THM_HOSTILE_CONTENT_AND_SECRET_NON_EXFILTRATION, tier: theorem, domain: hostile_content_secrets, verdict: PROVEN}
+- {lemma_id: THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK, tier: theorem, domain: postgres_rls, verdict: PROVEN}
+---
+# sample: verify_lemmas_summary
+all_proven: true
+verification_mode: live
+spec_tree_sha256: 436925737867356c3a79be28f2e60139150058fbf0666786c60117042f14def4
+receipt_sha256: c2e88b10ec081c3bdab1ea6d8103da4b59c3005bdffc1962c0599fcabbc9e010
+receipt: {receipt_id: f5470948-f0aa-46a9-94c4-5937fe5cc555, theorem_id: ADMIN_SECURITY_LEMMA_SUITE, verdict: PROVEN, duration_us: 14835}
+counts: {total: 1, proven: 1, failed: 0, canaries_killed: 1}
+by_tier: {sources: 0, reuse: 0, invariant: 0, theorem: 1}
+drt: {executed: false, oracles: 0, samples: 0, mismatches: 0}
+rls_equivalence_summary: {executed: true, overall_verdict: PROVEN, all_proven: true, violation_count: 0}
+lemmas: [{lemma_id: THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION, tier: theorem, verdict: PROVEN}]
+---
+# sample: inspect_proof_receipts_summary
+count: 1
+receipts: [{event_type: LEMMA_VERIFICATION_EXECUTED, verdict: PROVEN, target: workspace, receipt_sha12: c2e88b10ec08}]
+---
+# sample: inspect_proof_receipts_standard
+count: 1
+receipts:
+- activity_id: ffd640b5-0022-44a3-882b-eb3f7ada0460
+  created_at: '2026-12-25T21:37:23.944976Z'
+  event_type: LEMMA_VERIFICATION_EXECUTED
+  actor: Sample Admin
+  target: workspace
+  integrity_verified: true
+  theorem_id: ADMIN_SECURITY_LEMMA_SUITE
+  verdict: PROVEN
+  delegation_depth: 0
+  spec_tree_sha256: '436925737867'
+  receipt_sha256: c2e88b10ec081c3bdab1ea6d8103da4b59c3005bdffc1962c0599fcabbc9e010
+---
+# sample: inspect_object_summary
+object: KAN-858
+inherited_scope: 'Project: KAN'
+users: [{who: '@admin_sample', caps: ADMIN}]
+proof_receipt: {theorem_id: THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK, verdict: PROVEN, delegation_depth: 0, spec_tree_sha256: 94a0ae0549c7}
+---
+# sample: inspect_object_standard
+object: KAN-858
+inherited_scope: 'Project: KAN'
+pill_label: Project
+caller_capabilities: [VIEW, COMMENT, EDIT, TRANSITION, LINK, SHARE, ADMIN, DELETE]
+users:
+- who: '@admin_sample'
+  grant_source: workspace_admin
+  capabilities: [VIEW, COMMENT, EDIT, TRANSITION, LINK, SHARE, ADMIN, DELETE]
+proof_receipt:
+  receipt_id: 8f6cf6d5-430e-581f-9dca-828c0352a19d
+  receipt_sha256: 470dbb2fe48a6a2411a998c7dfa48cdbea1a1bece1a2617fdc63198768c8bc05
+  theorem_id: THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK
+  verdict: PROVEN
+  delegation_depth: 0
+  spec_tree_sha256: 94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4
+  discharged_lemmas: [THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK, LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY, LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE]
+  complete_sharing_verified: true
+  public_share_active: false

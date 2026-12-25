@@ -1,0 +1,136 @@
+# Raw Console Output of kanban-agent validate-lemmas (KAN-858)
+
+$ uv run kanban-agent validate-lemmas --fixture valid_gate_chain.yaml --emit-smt2 smt2_out --report text
+👍 === 1. RENDERED CONTEXT ===
+👍 Catalog: kb-lemma-report/v1 | spec_tree_sha256: 94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4
+Lemmas Evaluated: 13/13 PROVEN | Canaries Killed: 8/8 | DRT: 320 samples (0 mismatches)
+Fixture: /tmp/tmp.nBdiZBqAQ0/valid_gate_chain.yaml (1 chains, 0 violations)
+Receipt: kb-lemma-receipt/v1 | sha256=50f6cf9c358212eb5393eb2d2108a1790017e90c6d57c8da8dd0df28811f369e | verdict=PROVEN
+SMT-LIB2 Export: 13 file(s)
+Chains:
+  - [PASS] pos_3hop_gate_readonly_token (depth=2, mask=0x01 [VIEW], receipt_sha12=6d7a1ea74aaa)
+👍
+👍 === 2. TOOL TRACE ===
+👍 Calls: 4; Tools: lemma_dag.prove_all, lemma_drt.run_suite, amep.verify_attenuation_chain, lemma_smt2.export
+👍
+👍 === 3. LATENCY & TOKENS ===
+👍 TTFT: N/A | Total: 39.3ms | Tokens: 0 in, 0 out
+👍
+👍 === 4. SCHEMA & POLICY STATUS ===
+👍 Valid: true (valid: true) | Status: PROVEN
+👍 Detail: 13/13 lemmas proven; 8/8 canaries killed; 1 AMEP chains verified
+EXIT_CODE=0
+
+$ uv run kanban-agent validate-lemmas --fixture valid_gate_chain.yaml --report json
+{
+  "schema_version": "kb-cli-validation-report/v1",
+  "command": "validate-lemmas",
+  "rendered_context": "Catalog: kb-lemma-report/v1 | spec_tree_sha256: 94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4\nLemmas Evaluated: 13/13 PROVEN | Canaries Killed: 8/8 | DRT: 320 samples (0 mismatches)\nFixture: /tmp/tmp.nBdiZBqAQ0/valid_gate_chain.yaml (1 chains, 0 violations)\nReceipt: kb-lemma-receipt/v1 | sha256=701700d160b4c8ffd5c751ba8f3d0694641a433f69fed3c59c06abd6acde98d4 | verdict=PROVEN\nSMT-LIB2 Export: (none)\nChains:\n  - [PASS] pos_3hop_gate_readonly_token (depth=2, mask=0x01 [VIEW], receipt_sha12=3d1504b01534)",
+  "tool_trace": [
+    {
+      "tool": "lemma_dag.prove_all",
+      "args": {
+        "lemma_count": 13,
+        "permutations": 2
+      },
+      "result": {
+        "all_proven": true,
+        "proven_count": 13,
+        "total_lemmas": 13,
+        "canaries_killed": 8,
+        "failed_lemma": null
+      }
+    },
+    {
+      "tool": "lemma_drt.run_suite",
+      "args": {
+        "samples_per_lemma": 64,
+        "seed": "0x5f3759df00000001"
+      },
+      "result": {
+        "all_passed": true,
+        "samples_total": 320,
+        "mismatches": 0
+      }
+    },
+    {
+      "tool": "amep.verify_attenuation_chain",
+      "args": {
+        "case_id": "pos_3hop_gate_readonly_token",
+        "steps": 3
+      },
+      "result": {
+        "verdict": "PROVEN",
+        "witness_lemma": "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
+        "receipt_sha256": "3d1504b01534c764990d145837fea66f65c6671727e99ba7808442c56798d327",
+        "matched_expectation": true
+      }
+    }
+  ],
+  "metrics": {
+    "ttft_ms": null,
+    "total_latency_ms": 36.78202399169095,
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "route_trace": [],
+    "iterations": null,
+    "p50_latency_ms": null,
+    "p90_latency_ms": null,
+    "p95_latency_ms": null,
+    "p99_latency_ms": null
+  },
+  "schema_status": {
+    "valid": true,
+    "status": "PROVEN",
+    "error_code": null,
+    "detail": "13/13 lemmas proven; 8/8 canaries killed; 1 AMEP chains verified"
+  },
+  "qa_verdict": null,
+  "sparkle_details": null,
+  "transition_details": null
+}
+EXIT_CODE=0
+
+$ uv run kanban-agent validate-lemmas --fixture amep_widening_violation.yaml --report text
+⛔ === 1. RENDERED CONTEXT ===
+⛔ Catalog: kb-lemma-report/v1 | spec_tree_sha256: 94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4
+Lemmas Evaluated: 13/13 PROVEN | Canaries Killed: 8/8 | DRT: 80 samples (0 mismatches)
+Fixture: /tmp/tmp.nBdiZBqAQ0/amep_widening_violation.yaml (1 chains, 1 violations)
+Receipt: kb-lemma-receipt/v1 | sha256=5a492c5f7fba4072a3ffcdf7750d77a55ff024df63bf2917a6ea553e0d60b0aa | verdict=COUNTEREXAMPLE
+SMT-LIB2 Export: (none)
+Chains:
+  - [FAIL] neg_ephemeral_edit_widening: AMEP_I3 at step 1 - Ephemeral tokens may only carry VIEW capability.
+⛔
+⛔ === 2. TOOL TRACE ===
+⛔ Calls: 3; Tools: lemma_dag.prove_all, lemma_drt.run_suite, amep.verify_attenuation_chain
+⛔
+⛔ === 3. LATENCY & TOKENS ===
+⛔ TTFT: N/A | Total: 30.7ms | Tokens: 0 in, 0 out
+⛔
+⛔ === 4. SCHEMA & POLICY STATUS ===
+⛔ Valid: false (valid: false) | Status: VIOLATION
+⛔ Error Code: DELEGATION_ATTENUATION_VIOLATION
+⛔ Detail: AMEP delegation violation: - [FAIL] neg_ephemeral_edit_widening: AMEP_I3 at step 1 - Ephemeral tokens may only carry VIEW capability.
+EXIT_CODE=2
+
+$ uv run kanban-agent validate-lemmas --fixture amep_root_revoked.yaml --report text
+⛔ === 1. RENDERED CONTEXT ===
+⛔ Catalog: kb-lemma-report/v1 | spec_tree_sha256: 94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4
+Lemmas Evaluated: 13/13 PROVEN | Canaries Killed: 8/8 | DRT: 80 samples (0 mismatches)
+Fixture: /tmp/tmp.nBdiZBqAQ0/amep_root_revoked.yaml (1 chains, 1 violations)
+Receipt: kb-lemma-receipt/v1 | sha256=08afd8f736bc5e9fbe3ff482681d6367f70e6df7fd4cf30762247e50dd468999 | verdict=COUNTEREXAMPLE
+SMT-LIB2 Export: (none)
+Chains:
+  - [FAIL] neg_root_authority_revoked: AMEP_I6 at step 0 - Delegation chain contains an inactive or revoked link.
+⛔
+⛔ === 2. TOOL TRACE ===
+⛔ Calls: 3; Tools: lemma_dag.prove_all, lemma_drt.run_suite, amep.verify_attenuation_chain
+⛔
+⛔ === 3. LATENCY & TOKENS ===
+⛔ TTFT: N/A | Total: 28.7ms | Tokens: 0 in, 0 out
+⛔
+⛔ === 4. SCHEMA & POLICY STATUS ===
+⛔ Valid: false (valid: false) | Status: VIOLATION
+⛔ Error Code: DELEGATION_CHAIN_REVOKED
+⛔ Detail: AMEP delegation violation: - [FAIL] neg_root_authority_revoked: AMEP_I6 at step 0 - Delegation chain contains an inactive or revoked link.
+EXIT_CODE=2
