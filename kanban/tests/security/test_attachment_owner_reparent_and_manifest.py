@@ -17,6 +17,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from PIL import Image
 from sqlalchemy import select, text
+from starlette.requests import Request
 
 from database.models import (
     Attachment,
@@ -35,8 +36,9 @@ from database.models import (
 )
 from kanban.api.deps import PrincipalContext
 from kanban.api.problems import ProblemException
+from kanban.api.v1 import attachments as attachments_api
 from kanban.api.v1.schemas.comments import CommentCreate
-from kanban.api.v1.schemas.docs import DocCreate, DocUpdate, PageCreate
+from kanban.api.v1.schemas.docs import DocCreate, DocUpdate, PageCreate, PageUpdate
 from kanban.api.v1.schemas.issue_copy import IssueCopyRequest
 from kanban.api.v1.schemas.issues import IssueCreate, IssuePatch
 from kanban.api.v1.schemas.public_share import PublicShareCreateRequest
@@ -49,6 +51,7 @@ from kanban.attachments.service import (
     reparent_attachment,
     require_attachment_view,
 )
+from kanban.attachments.sniff import MAX_ATTACHMENT_BYTES
 from kanban.attachments.storage import (
     BlobStorageError,
     LocalFilesystemBlobStore,
@@ -574,6 +577,22 @@ async def test_reference_guard_first_save_binding_reparent_and_promotion(
     assert exc_widen.value.extra is not None
     assert exc_widen.value.extra["widened_principal_count"] >= 1
     assert str(restricted_id) not in str(exc_widen.value.extra)
+
+    # Admin with SHARE but allow_access_widening=False fails 409 ATTACHMENT_REPARENT_WIDENS_ACCESS
+    with pytest.raises(ProblemException) as exc_flag_false:
+        await reparent_attachment(
+            db_session,
+            admin_ctx,
+            d_stk,
+            new_owner_id=iss_id,
+            new_owner_type=ObjectKind.ISSUE,
+            allow_access_widening=False,
+        )
+    assert exc_flag_false.value.status == 409
+    assert exc_flag_false.value.code == "ATTACHMENT_REPARENT_WIDENS_ACCESS"
+    assert exc_flag_false.value.extra is not None
+    assert exc_flag_false.value.extra["widened_principal_count"] >= 1
+    assert str(restricted_id) not in str(exc_flag_false.value.extra)
 
     # Admin with SHARE+allow_access_widening=True succeeds and logs ATTACHMENT_REPARENTED
     reparented = await reparent_attachment(
@@ -1972,8 +1991,8 @@ async def test_real_revoke_project_public_share_and_singular_era_disabled_filter
     assert any(a.principal_id == sp.id for a in man_active.agents)
 
     # Revoke via real service: DISABLED principal, 0 ERA rows, absent from ERA & AccessManifest
+    # without requiring any manual rebuild_era() call.
     await share_svc.revoke_project_public_share(db_session, admin_ctx, "RSH", created.id)
-    await rebuild_era(db_session, ws_id)
     assert (await db_session.get(Principal, sp.id)).status == "DISABLED"  # type: ignore[union-attr]
     era_cnt = int(
         await db_session.scalar(
@@ -2823,3 +2842,512 @@ async def test_unarchive_sticky_copy_guard_and_create_comment_mention_failure_or
     draft_after = await db_session.get(Attachment, draft_id)
     assert draft_after is not None
     assert draft_after.owner_object_id is None
+
+
+@pytest.mark.asyncio
+async def test_reparent_page_attachment_blocked_by_parent_doc_deny_share_admin(
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """DENY SHARE|ADMIN on parent Doc blocks widening a Page-owned attachment."""
+    ws_id = await create_workspace(db_session, name="PageDeny WS")
+    owner_id = await create_user(db_session, ws_id, handle="@pd_owner", display_name="PD Owner")
+    actor_id = await create_user(db_session, ws_id, handle="@pd_actor", display_name="PD Actor")
+    viewer_id = await create_user(db_session, ws_id, handle="@pd_viewer", display_name="PD Viewer")
+    await add_role_binding(
+        db_session, ws_id, owner_id, role="WORKSPACE_ADMIN", scope_type="workspace"
+    )
+    proj_id = await create_project(
+        db_session, ws_id, identifier="PDN", name="Page Deny Proj", created_by_id=owner_id
+    )
+    await add_role_binding(
+        db_session, ws_id, owner_id, role="PROJECT_ADMIN", scope_type="project", project_id=proj_id
+    )
+    await add_role_binding(
+        db_session, ws_id, actor_id, role="MEMBER", scope_type="project", project_id=proj_id
+    )
+    await add_role_binding(
+        db_session, ws_id, viewer_id, role="VIEWER", scope_type="project", project_id=proj_id
+    )
+    await rebuild_era(db_session, ws_id)
+
+    owner_ctx = PrincipalContext(
+        principal_id=owner_id, workspace_id=ws_id, token_scopes=("session",)
+    )
+    actor_ctx = PrincipalContext(
+        principal_id=actor_id, workspace_id=ws_id, token_scopes=("session",)
+    )
+    doc_resp, _ = await doc_svc.create_doc(
+        db_session,
+        owner_ctx,
+        DocCreate(title="Parent Doc", body_markdown="parent", project_id=proj_id),
+    )
+    page_resp, _ = await doc_svc.create_page(
+        db_session, owner_ctx, str(doc_resp.id), PageCreate(title="Child Page", body_markdown="pg")
+    )
+    iss_resp, _ = await issue_svc.create_issue(
+        db_session, owner_ctx, "PDN", IssueCreate(summary="Wider Issue")
+    )
+    iss_id = uuid.UUID(str(iss_resp.id))
+
+    # Block viewer_id on parent Doc so moving attachment to Issue widens access.
+    await add_acl_entry(
+        db_session,
+        ws_id,
+        doc_resp.id,
+        viewer_id,
+        effect="DENY",
+        capability_mask=int(Capability.VIEW),
+    )
+    # Give actor_id EDIT|SHARE on Page, while DENY SHARE|ADMIN on parent Doc.
+    await add_acl_entry(
+        db_session,
+        ws_id,
+        page_resp.id,
+        actor_id,
+        effect="ALLOW",
+        capability_mask=int(Capability.VIEW | Capability.EDIT | Capability.SHARE),
+    )
+    await add_acl_entry(
+        db_session,
+        ws_id,
+        doc_resp.id,
+        actor_id,
+        effect="DENY",
+        capability_mask=int(Capability.SHARE | Capability.ADMIN),
+    )
+    await rebuild_era(db_session, ws_id)
+
+    svc = AttachmentService(LocalFilesystemBlobStore(tmp_path), b"k" * 32)
+    up = await svc.upload_attachment(
+        db_session,
+        owner_ctx,
+        proj_id,
+        ws_id,
+        None,
+        "page.png",
+        _make_png_bytes("teal"),
+        "image/png",
+    )
+    att_id = uuid.UUID(str(up["id"]))
+    await doc_svc.update_page(
+        db_session,
+        owner_ctx,
+        str(page_resp.id),
+        PageUpdate(body_markdown=f"![p](attachment://att_{att_id})"),
+        if_match="*",
+    )
+    await rebuild_era(db_session, ws_id)
+    att = await db_session.get(Attachment, att_id)
+    assert att is not None
+    assert att.owner_object_id == page_resp.id
+    assert att.owner_object_type == ObjectKind.PAGE
+
+    with pytest.raises(ProblemException) as exc_doc_deny:
+        await reparent_attachment(
+            db_session,
+            actor_ctx,
+            att_id,
+            new_owner_id=iss_id,
+            new_owner_type=ObjectKind.ISSUE,
+            allow_access_widening=True,
+        )
+    assert exc_doc_deny.value.status == 409
+    assert exc_doc_deny.value.code == "ATTACHMENT_REPARENT_WIDENS_ACCESS"
+    assert (await db_session.get(Attachment, att_id)).owner_object_id == page_resp.id  # type: ignore[union-attr]
+
+    # Owner with SHARE|ADMIN on both Page and parent Doc succeeds when explicitly allowed.
+    moved = await reparent_attachment(
+        db_session,
+        owner_ctx,
+        att_id,
+        new_owner_id=iss_id,
+        new_owner_type=ObjectKind.ISSUE,
+        allow_access_widening=True,
+    )
+    assert moved.owner_object_id == iss_id
+
+
+@pytest.mark.asyncio
+async def test_manifest_group_view_bit_nested_role_label_and_draft_deny_cross_ws_sa(
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """Verify group VIEW bit, nested custom label mask, draft DENY VIEW, and cross-WS SA."""
+    ws_a = await create_workspace(db_session, name="CrossSA WS A")
+    ws_b = await create_workspace(db_session, name="CrossSA WS B")
+    sa_a_id = await create_user(db_session, ws_a, handle="@sa_ws_a", display_name="SA From A")
+    await add_role_binding(db_session, ws_a, sa_a_id, role="SERVER_ADMIN", scope_type="server")
+
+    admin_b_id = await create_user(db_session, ws_b, handle="@mb_adm", display_name="MB Admin")
+    uploader_b_id = await create_user(db_session, ws_b, handle="@mb_up", display_name="MB Uploader")
+    denied_adm_b = await create_user(db_session, ws_b, handle="@mb_dadm", display_name="Denied Adm")
+    await add_role_binding(
+        db_session, ws_b, admin_b_id, role="WORKSPACE_ADMIN", scope_type="workspace"
+    )
+    proj_id = await create_project(
+        db_session, ws_b, identifier="MNF", name="Manifest Edge Proj", created_by_id=admin_b_id
+    )
+    await add_role_binding(
+        db_session, ws_b, admin_b_id, role="PROJECT_ADMIN", scope_type="project", project_id=proj_id
+    )
+    await add_role_binding(
+        db_session,
+        ws_b,
+        denied_adm_b,
+        role="PROJECT_ADMIN",
+        scope_type="project",
+        project_id=proj_id,
+    )
+    await add_role_binding(
+        db_session, ws_b, uploader_b_id, role="MEMBER", scope_type="project", project_id=proj_id
+    )
+
+    grp_edit_only = await create_group(db_session, ws_b, "EditOnlyNoView")
+    grp_parent = await create_group(db_session, ws_b, "ParentLabelGroup")
+    grp_child = await create_group(db_session, ws_b, "ChildNestedGroup")
+    await add_group_member(db_session, ws_b, grp_parent, grp_child)
+
+    # Custom role label with system_role=None and VIEW|EDIT base capability mask on parent group.
+    await db_session.execute(text("SET LOCAL ROLE kanban_migrator"))
+    try:
+        custom_role = RbacRoleModel(
+            id=uuid.uuid4(),
+            workspace_id=ws_b,
+            slug="custom-nested-editor",
+            name="Custom Nested Editor",
+            color_hex="#0d9488",
+            system_role=None,
+            scope_tier="project",
+            base_capability_mask=int(Capability.VIEW | Capability.EDIT),
+        )
+        db_session.add(custom_role)
+        await db_session.flush()
+        db_session.add(
+            PrincipalRoleLabel(
+                workspace_id=ws_b,
+                project_id=proj_id,
+                principal_id=grp_parent,
+                role_id=custom_role.id,
+            )
+        )
+        await db_session.flush()
+    finally:
+        await db_session.execute(text("RESET ROLE"))
+
+    admin_b_ctx = PrincipalContext(
+        principal_id=admin_b_id, workspace_id=ws_b, token_scopes=("session",)
+    )
+    uploader_b_ctx = PrincipalContext(
+        principal_id=uploader_b_id, workspace_id=ws_b, token_scopes=("session",)
+    )
+    iss_resp, _ = await issue_svc.create_issue(
+        db_session, admin_b_ctx, "MNF", IssueCreate(summary="Group edge issue")
+    )
+    iss_id = uuid.UUID(str(iss_resp.id))
+
+    # Direct ALLOW EDIT (mask=4, no VIEW, no DENY VIEW) on grp_edit_only.
+    await add_acl_entry(
+        db_session,
+        ws_b,
+        iss_id,
+        grp_edit_only,
+        effect="ALLOW",
+        capability_mask=int(Capability.EDIT),
+    )
+    # DENY VIEW on denied_adm_b at project level -> excluded from draft users[], in deny_overrides.
+    await add_acl_entry(
+        db_session,
+        ws_b,
+        proj_id,
+        denied_adm_b,
+        effect="DENY",
+        capability_mask=int(Capability.VIEW),
+    )
+    await rebuild_era(db_session, ws_a)
+    await rebuild_era(db_session, ws_b)
+
+    svc = AttachmentService(LocalFilesystemBlobStore(tmp_path), b"m" * 32)
+    up = await svc.upload_attachment(
+        db_session,
+        uploader_b_ctx,
+        proj_id,
+        ws_b,
+        None,
+        "draft_edge.png",
+        _make_png_bytes("olive"),
+        "image/png",
+    )
+    draft_id = uuid.UUID(str(up["id"]))
+    draft_att = await db_session.get(Attachment, draft_id)
+    assert draft_att is not None
+
+    # Query under SET LOCAL ROLE kanban_app in ws_b so principals_restrictive_ws_rls hides sa_a_id.
+    await db_session.execute(
+        text(
+            "SELECT set_config('app.workspace_id', :ws, true), "
+            "set_config('app.principal_id', :p, true), "
+            "set_config('app.aal_level', '2', true), "
+            "set_config('app.token_scopes', 'session', true)"
+        ),
+        {"ws": str(ws_b), "p": str(uploader_b_id)},
+    )
+    await db_session.execute(text("SET LOCAL ROLE kanban_app"))
+    try:
+        iss_manifest = await build_access_manifest(db_session, uploader_b_ctx, iss_id)
+        group_ids = {g.principal_id for g in iss_manifest.groups}
+        assert grp_edit_only not in group_ids
+        assert grp_parent in group_ids
+        assert grp_child in group_ids
+        child_g = next(g for g in iss_manifest.groups if g.principal_id == grp_child)
+        assert "VIEW" in child_g.capabilities
+        assert "EDIT" in child_g.capabilities
+
+        draft_manifest = await build_attachment_access_manifest(
+            db_session, uploader_b_ctx, draft_att
+        )
+        draft_user_ids = {u.principal_id for u in draft_manifest.users}
+        assert uploader_b_id in draft_user_ids
+        assert admin_b_id in draft_user_ids
+        assert denied_adm_b not in draft_user_ids
+        assert sa_a_id not in draft_user_ids
+        assert draft_manifest.redacted_count >= 1
+        assert any(
+            d.principal_id == denied_adm_b and "VIEW" in d.denied_capabilities
+            for d in draft_manifest.deny_overrides
+        )
+    finally:
+        await db_session.execute(text("RESET ROLE"))
+
+
+def test_attachments_api_helper_branches_for_coverage() -> None:
+    """Exercise pure attachment API parsing and response helper edge branches."""
+    # Non-multipart content-type falls through cleanly.
+    fn, ct, target_id, raw = attachments_api._parse_multipart_body(
+        "application/octet-stream", b"hello"
+    )
+    assert (fn, ct, target_id, raw) == ("attachment", None, None, b"hello")
+
+    # Multipart with blank issue_id, valid issue_id, ignored field, nested multipart, and file part.
+    expected_issue_id = uuid.uuid4()
+    mp_body = (
+        b"--bnd\r\n"
+        b'Content-Disposition: form-data; name="issue_id"\r\n\r\n'
+        b"   \r\n"
+        b"--bnd\r\n"
+        b'Content-Disposition: form-data; name="issue_id"\r\n\r\n'
+        + str(expected_issue_id).encode("ascii")
+        + b"\r\n"
+        b"--bnd\r\n"
+        b'Content-Disposition: form-data; name="ignored"\r\n\r\n'
+        b"skip\r\n"
+        b"--bnd\r\n"
+        b'Content-Disposition: form-data; name="nested"\r\n'
+        b"Content-Type: multipart/mixed; boundary=inner\r\n\r\n"
+        b"--inner\r\n"
+        b"Content-Type: text/plain\r\n\r\n"
+        b"x\r\n"
+        b"--inner--\r\n"
+        b"--bnd\r\n"
+        b'Content-Disposition: form-data; name="file"; filename="a.png"\r\n'
+        b"Content-Type: image/png\r\n\r\n"
+        b"PNGDATA\r\n"
+        b"--bnd--\r\n"
+    )
+    fn2, ct2, tid2, raw2 = attachments_api._parse_multipart_body(
+        'multipart/form-data; boundary="bnd"', mp_body
+    )
+    assert fn2 == "a.png"
+    assert ct2 == "image/png"
+    assert tid2 == expected_issue_id
+    assert raw2 == b"PNGDATA"
+
+    # Oversized raw upload raises 413 PAYLOAD_TOO_LARGE.
+    raw_req = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/v1/projects/P/attachments",
+            "query_string": b"",
+            "headers": [(b"content-type", b"image/png")],
+        }
+    )
+    with pytest.raises(ProblemException) as exc_big:
+        attachments_api._parse_upload_body(raw_req, b"x" * (MAX_ATTACHMENT_BYTES + 1))
+    assert exc_big.value.status == 413
+    assert exc_big.value.code == "PAYLOAD_TOO_LARGE"
+
+    # All raster response helper branches.
+    for media_type in ("image/jpeg", "image/webp", "image/avif", "image/gif"):
+        resp = attachments_api._build_raster_attachment_response(b"img", media_type, {})
+        assert resp.media_type == media_type
+
+    # Unknown media type returns octet-stream attachment disposition.
+    dl_req = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/attachments/test/content",
+            "query_string": b"download=1",
+            "headers": [],
+        }
+    )
+    octet_resp = attachments_api._build_attachment_response(
+        content=b"bin",
+        raw_content_type="application/x-unknown",
+        original_filename="blob.bin",
+        request=dl_req,
+        headers={},
+    )
+    assert octet_resp.media_type == "application/octet-stream"
+    assert "attachment;" in octet_resp.headers["content-disposition"]
+
+    png_dl_resp = attachments_api._build_attachment_response(
+        content=b"png",
+        raw_content_type="image/png",
+        original_filename="pic.png",
+        request=dl_req,
+        headers={},
+    )
+    assert png_dl_resp.media_type == "image/png"
+    assert "attachment;" in png_dl_resp.headers["content-disposition"]
+
+
+@pytest.mark.asyncio
+async def test_draft_manifest_admin_agent_guest_boundary_and_non_issue_comment_reparent_403(
+    db_session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """Verify draft admin-agent conservation, guest redaction, and non-issue COMMENT 403."""
+    ws_id = await create_workspace(db_session, name="R4Fixes WS")
+    admin_id = await create_user(db_session, ws_id, handle="@r4_adm", display_name="R4 Admin")
+    member_id = await create_user(db_session, ws_id, handle="@r4_mem", display_name="R4 Member")
+    guest_id = await create_user(db_session, ws_id, handle="@r4_gst", display_name="R4 Guest")
+    adm_agent_id = await create_agent(db_session, ws_id, display_name="R4 Admin Agent")
+    await add_role_binding(
+        db_session, ws_id, admin_id, role="WORKSPACE_ADMIN", scope_type="workspace"
+    )
+    await add_role_binding(
+        db_session, ws_id, guest_id, role="WORKSPACE_GUEST", scope_type="workspace"
+    )
+    proj_id = await create_project(
+        db_session, ws_id, identifier="RFX", name="R4 Fixes Proj", created_by_id=admin_id
+    )
+    await add_role_binding(
+        db_session, ws_id, admin_id, role="PROJECT_ADMIN", scope_type="project", project_id=proj_id
+    )
+    await add_role_binding(
+        db_session,
+        ws_id,
+        adm_agent_id,
+        role="PROJECT_ADMIN",
+        scope_type="project",
+        project_id=proj_id,
+    )
+    await add_role_binding(
+        db_session, ws_id, member_id, role="MEMBER", scope_type="project", project_id=proj_id
+    )
+    # Give guest_id VIEW|EDIT on project so they can upload a draft attachment.
+    await add_acl_entry(
+        db_session,
+        ws_id,
+        proj_id,
+        guest_id,
+        effect="ALLOW",
+        capability_mask=int(Capability.VIEW | Capability.EDIT),
+    )
+    await rebuild_era(db_session, ws_id)
+
+    admin_ctx = PrincipalContext(
+        principal_id=admin_id, workspace_id=ws_id, token_scopes=("session",)
+    )
+    member_ctx = PrincipalContext(
+        principal_id=member_id, workspace_id=ws_id, token_scopes=("session",)
+    )
+    guest_ctx = PrincipalContext(
+        principal_id=guest_id, workspace_id=ws_id, token_scopes=("session",)
+    )
+
+    svc = AttachmentService(LocalFilesystemBlobStore(tmp_path), b"r" * 32)
+    up_mem = await svc.upload_attachment(
+        db_session,
+        member_ctx,
+        proj_id,
+        ws_id,
+        None,
+        "mem.png",
+        _make_png_bytes("lime"),
+        "image/png",
+    )
+    mem_att = await db_session.get(Attachment, uuid.UUID(str(up_mem["id"])))
+    assert mem_att is not None
+
+    # 1. Non-uploader admin AGENT appears in draft manifest agents[] preserving conservation.
+    mem_man = await build_attachment_access_manifest(db_session, member_ctx, mem_att)
+    ag_entry = next((a for a in mem_man.agents if a.principal_id == adm_agent_id), None)
+    assert ag_entry is not None
+    assert ag_entry.scope_summary == "Workspace Scoped"
+    assert ag_entry.capabilities == ["VIEW", "ADMIN", "DELETE"]
+    assert len(mem_man.users) + len(mem_man.agents) + mem_man.redacted_count >= 3
+
+    # 2. WORKSPACE_GUEST uploader only sees themselves; admins redacted into redacted_count.
+    up_gst = await svc.upload_attachment(
+        db_session,
+        guest_ctx,
+        proj_id,
+        ws_id,
+        None,
+        "gst.png",
+        _make_png_bytes("cyan"),
+        "image/png",
+    )
+    gst_att = await db_session.get(Attachment, uuid.UUID(str(up_gst["id"])))
+    assert gst_att is not None
+    gst_man = await build_attachment_access_manifest(db_session, guest_ctx, gst_att)
+    assert [u.principal_id for u in gst_man.users] == [guest_id]
+    assert gst_man.agents == []
+    assert gst_man.redacted_count >= 2
+    assert "R4 Admin" not in str(gst_man.model_dump())
+
+    # 3. Reparent onto non-ISSUE (Doc) with COMMENT-only target raises 403 INSUFFICIENT_CAPABILITY.
+    src_iss, _ = await issue_svc.create_issue(
+        db_session, admin_ctx, "RFX", IssueCreate(summary="Source Issue")
+    )
+    src_iss_id = uuid.UUID(str(src_iss.id))
+    dst_doc, _ = await doc_svc.create_doc(
+        db_session,
+        admin_ctx,
+        DocCreate(title="CommentOnly Doc", body_markdown="doc body", project_id=proj_id),
+    )
+    # Deny EDIT on dst_doc for member_id while keeping VIEW|COMMENT allowed.
+    await add_acl_entry(
+        db_session,
+        ws_id,
+        dst_doc.id,
+        member_id,
+        effect="DENY",
+        capability_mask=int(Capability.EDIT),
+    )
+    await rebuild_era(db_session, ws_id)
+
+    up_src = await svc.upload_attachment(
+        db_session,
+        member_ctx,
+        proj_id,
+        ws_id,
+        src_iss_id,
+        "src.png",
+        _make_png_bytes("pink"),
+        "image/png",
+    )
+    src_att_id = uuid.UUID(str(up_src["id"]))
+    with pytest.raises(ProblemException) as exc_403:
+        await reparent_attachment(
+            db_session,
+            member_ctx,
+            src_att_id,
+            new_owner_id=dst_doc.id,
+            new_owner_type=ObjectKind.DOC,
+        )
+    assert exc_403.value.status == 403
+    assert exc_403.value.code == "INSUFFICIENT_CAPABILITY"

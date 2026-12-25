@@ -165,12 +165,14 @@ async def _fetch_page_doc_id_if_page(
     ).scalar_one_or_none()
 
 
-async def _verify_reparent_caps(
+async def _verify_reparent_caps(  # noqa: PLR0913
     session: AsyncSession,
     caller: PrincipalContext,
     owner_pair: tuple[uuid.UUID, uuid.UUID],
     doc_ids: tuple[uuid.UUID | None, uuid.UUID | None],
     locked_objs: dict[uuid.UUID, ObjectRecord],
+    *,
+    new_owner_kind: ObjectKind = ObjectKind.ISSUE,
 ) -> None:
     """Verify VIEW on parent docs, EDIT on source, and EDIT/COMMENT on target."""
     current_owner_id, new_owner_id = owner_pair
@@ -197,12 +199,22 @@ async def _verify_reparent_caps(
     new_caps = await evaluate_capabilities(session, caller, new_owner_id)
     if Capability.VIEW not in new_caps:
         not_found()
-    if not (new_caps & (Capability.EDIT | Capability.COMMENT)):
+    required_target_write = (
+        Capability.EDIT | Capability.COMMENT
+        if new_owner_kind == ObjectKind.ISSUE
+        else Capability.EDIT
+    )
+    if not (new_caps & required_target_write):
+        detail = (
+            "Re-parenting requires EDIT or COMMENT capability on the target resource."
+            if new_owner_kind == ObjectKind.ISSUE
+            else "Re-parenting to a non-issue target requires EDIT capability."
+        )
         raise ProblemException(
             code="INSUFFICIENT_CAPABILITY",
             status=403,
             title="Insufficient Capability",
-            detail="Re-parenting requires EDIT or COMMENT capability on the target resource.",
+            detail=detail,
         )
 
 
@@ -276,6 +288,7 @@ async def _validate_reparent_target_locks(
         (current_owner_id, new_owner_id),
         (current_doc_id, new_doc_id),
         locked_objs,
+        new_owner_kind=new_owner_kind,
     )
 
     new_project_id = await _resolve_owner_project_id(session, new_obj)
@@ -352,6 +365,10 @@ async def reparent_attachment(  # noqa: PLR0913
         widened = new_viewers - current_viewers
         if widened:
             cur_caps = await evaluate_capabilities(session, caller, current_owner_id)
+            if current_doc_id is not None:
+                cur_caps = Capability(
+                    cur_caps & await evaluate_capabilities(session, caller, current_doc_id)
+                )
             can_widen = bool(cur_caps & (Capability.SHARE | Capability.ADMIN))
             if not allow_access_widening or not can_widen:
                 widens_public = await _check_widens_public_exposure(session, widened)

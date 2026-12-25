@@ -1,10 +1,10 @@
-=== ruff check . ===
+=== RUFF CHECK ===
 All checks passed!
-=== ruff format --check . ===
-4575 files already formatted
-=== mypy ===
-Success: no issues found in 1864 source files
-=== lint-imports ===
+=== RUFF FORMAT CHECK ===
+4577 files already formatted
+=== MYPY ===
+Success: no issues found in 1866 source files
+=== LINT-IMPORTS ===
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -20,31 +20,31 @@ Success: no issues found in 1864 source files
 Contracts
 ---------
 
-Analyzed 1628 files, 7258 dependencies.
+Analyzed 1630 files, 7262 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
 mcp forbidden from importing database KEPT (84 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-=== scripts.check_no_dashes --all ===
+=== CHECK NO DASHES ===
 Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-=== scripts.check_docs_taxonomy ===
+=== CHECK DOCS TAXONOMY ===
 Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/kanban/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
 OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
-=== kanban-ctl db check-migrations --static-only ===
-OK: All 128 migrations valid. Single head: p6_61_cas_refcount_include_user_avatars
-=== kanban-ctl db audit-rls --equivalence ===
+=== CHECK MIGRATIONS ===
+OK: All 129 migrations valid. Single head: p6_62_attachments_rls_view_bit_symmetry
+=== AUDIT RLS EQUIVALENCE ===
 DROP DATABASE
 NOTICE:  database "kanban_audit_tmp" does not exist, skipping
 CREATE DATABASE
 ✅ pgrls overall_verdict=PROVEN PROVEN=108 LEAK=0 POSSIBLE=0 UNKNOWN=0 EXEMPT=2
 ✅ equivalence_probes: 11/11 passed
 DROP DATABASE
-=== pnpm --dir kanban/web check:api ===
+=== WEB CHECK API ===
 
 > @kanban/web@0.1.0 check:api /home/adamoutler/kanban/kanban/web
 > node scripts/gen-api.mjs && git diff --exit-code src/api/schema.gen.ts openapi.json
 
 ✨ openapi-typescript 7.6.1
-🚀 /home/adamoutler/kanban/kanban/web/openapi.json → /home/adamoutler/kanban/kanban/web/src/api/schema.gen.ts [729.8ms]
+🚀 /home/adamoutler/kanban/kanban/web/openapi.json → /home/adamoutler/kanban/kanban/web/src/api/schema.gen.ts [710.4ms]

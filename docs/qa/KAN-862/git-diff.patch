@@ -1,5 +1,5 @@
 diff --git a/README.md b/README.md
-index 86adfc30..38f20ada 100644
+index 86adfc30..25d50c81 100644
 --- a/README.md
 +++ b/README.md
 @@ -347,8 +347,8 @@ flowchart LR
@@ -8,16 +8,16 @@ index 86adfc30..38f20ada 100644
  | :--- | :--- | :--- |
 -| **`database/`** | 101 SQLAlchemy 2.0 models, 126 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
 -| **`kanban/`** | FastAPI app (`328` paths, `435` operations, `461` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
-+| **`database/`** | 101 SQLAlchemy 2.0 models, 128 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
++| **`database/`** | 101 SQLAlchemy 2.0 models, 129 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
 +| **`kanban/`** | FastAPI app (`329` paths, `436` operations, `461` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
  | **`mcp/`** | 3 isolated Streamable HTTP surfaces (`10` agent + `3` docs + `12` admin = `25` tools), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` detail-tier (LOD) YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
  | **`agent/`** | LLM `ProviderRouter` (`openai`, `gemini`, `ollama`, `fixture`), Inline Editor AI Autocomplete (Sparkle `1.5s` cloud / `3s` Ollama), stdin-pipe CLI & mTLS `remote_runner` | `AirGapGuard` fail-closed egress, direct stdin-pipe `execve`, `kanban-agent validate-*` offline test workbench |
  
 diff --git a/database/AGENTS.md b/database/AGENTS.md
-index bd4585a5..8a85abb3 100644
+index bd4585a5..a315ceb9 100644
 --- a/database/AGENTS.md
 +++ b/database/AGENTS.md
-@@ -18,10 +18,11 @@ None. This is the foundational leaf module in the workspace dependency hierarchy
+@@ -18,15 +18,16 @@ None. This is the foundational leaf module in the workspace dependency hierarchy
  - **Protected Pre-Production Database Boundary (`test kanban` / `inferrence1` / `192.168.1.101` / `k.hackedyour.info`):** Never run destructive database tests, schema resets (`dropdb`, `TRUNCATE`, `downgrade`), or unprompted mutations against the live `👍kanban` instance on `inferrence1` / `192.168.1.101` / `k.hackedyour.info`. That deployment is actively used by the user via human interfaces to validate project progression and will transition into production. Only interact with its database when explicitly asked by the user (e.g., diagnosing catastrophic database problems, login issues, or troubleshooting live examples), or via non-destructive application-level validation (creating an isolated test workspace/project/ticket/list/view/cycle/module/doc/sticky). All automated migration and RLS test suites must run strictly against local ephemeral test containers (`make testdb-up` / `SAVEPOINT` fixtures).
  
  ## Outbound Contracts
@@ -26,10 +26,16 @@ index bd4585a5..8a85abb3 100644
  - database.migrations: Alembic migrations including p6_31_oauth_grant_resource_and_pkce_enforce adding scope_tier/resource to oauth_grants and pkce_enforce to oauth_clients, p6_30_workflow_state_emoji adding custom emoji override column and check constraint to workflow_states, p6_29_editable_custom_fields adding field_kind and issue_custom_field_values with FORCE ROW LEVEL SECURITY, p6_16_oauth_confidential_clients updating oauth_clients with confidential client secret hash/prefix and check constraints, p5_12_custom_field_approvals with FORCE ROW LEVEL SECURITY and custom_field_manifest_tamper_revoke trigger on custom_field_definitions, p5_05a_ai_providers_and_ledgers with envelope-encrypted ai_provider_configs and atomic ai_token_ledgers, and p4_16_oauth_device_codes.
  - database.session: RLSContext, bind_rls_context, RLSSessionFactory, create_rls_engine, and fail-closed security exceptions (RLSContextError, UnboundRLSSessionError, RLSRoleViolationError).
  - database.rls.catalog_inspector: Read-only PostgreSQL RLS governance inspector (`inspect_rls_catalog`, `RlsCatalogSnapshot`, `RlsTableSnapshot`, `RlsPolicyEntry`, `RlsRoleSnapshot`, `SecurityDefinerFuncSnapshot`, `RlsExposedViewSnapshot`, `is_pinned_safe_search_path`, `EXPECTED_RLS_GUCS`, `EXEMPT_RLS_TABLES`) excluding `kb_harness` and maintaining zero `kanban`/`mcp`/`agent` imports, paired with migration `p6_57_restrictive_rls_and_secdef_hardening` enforcing `AS RESTRICTIVE` workspace guards and `SECURITY DEFINER` `PUBLIC` revocation.
-+- Attachment ownership & manifest conservation (`p6_60_attachment_owner_and_manifest_conservation`, `p6_61_cas_refcount_include_user_avatars`, `database/models/attachments.py`): composite FK `(owner_object_id, owner_object_type) REFERENCES objects(id, object_type) ON DELETE RESTRICT`, `attachments.issue_id ON DELETE RESTRICT`, 3-tier historical backfill (`issue_id`, `attachment_references` including soft-deleted objects, and legacy `(project_id, 'project')`), non-recursive `app_attachment_owner_has_capability`, `app_filter_unreferenced_storage_keys` cross-tenant CAS ref-count filter (extended in `p6_61` to also preserve `user_preferences.avatar_storage_key`), `public-share:%` `VIEW`-only clamping in `rebuild_effective_access_for_workspace`, and `ACTIVE`-only filtering in `list_objects_effective_access`.
++- Attachment ownership & manifest conservation (`p6_60_attachment_owner_and_manifest_conservation`, `p6_61_cas_refcount_include_user_avatars`, `p6_62_attachments_rls_view_bit_symmetry`, `database/models/attachments.py`): composite FK `(owner_object_id, owner_object_type) REFERENCES objects(id, object_type) ON DELETE RESTRICT`, `attachments.issue_id ON DELETE RESTRICT`, 3-tier historical backfill (`issue_id`, `attachment_references` including soft-deleted objects, and legacy `(project_id, 'project')`), non-recursive `app_attachment_owner_has_capability`, `VIEW`-bit symmetry (`5`/`3`) across `attachments_insert_rls` and uploader `attachments_delete_rls` (`p6_62`), `app_filter_unreferenced_storage_keys` cross-tenant CAS ref-count filter (extended in `p6_61` to also preserve `user_preferences.avatar_storage_key`), `public-share:%` `VIEW`-only clamping in `rebuild_effective_access_for_workspace`, and `ACTIVE`-only filtering in `list_objects_effective_access`.
  - database.repositories: BaseRepository generic base providing type-safe CRUD operations, bounded pagination (1..500), and mandatory RLS session verification.
  - database.outbox: OutboxEnvelope, enqueue_outbox_event, topic_matches, RealtimeBroker, PgNotifyBroker, ValkeyBroker, and OutboxRelay (run via `python -m database.outbox.relay`).
  - PL/pgSQL audit triggers detecting and recording broken object links.
+ - Postgres LISTEN/NOTIFY event streams for real-time state changes.
+-- Cascading persisted URI, storage-key & crypto-binding invariants (`URI-01`, `URI-02`, `URI-04`, `CRYP-04`): `attachments.storage_key`, `workspaces.icon_storage_key`, and `projects.icon_storage_key` enforce `^sha256/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}$` (`URI-01`); canonical Markdown columns (`issues.description_markdown`, `issue_comments.body_markdown`, `docs.body_markdown`, `pages.body_markdown`, `stickies.body_markdown`) persist `attachment://att_<uuid>` alongside historical `attachment://<uuid>` and `/api/v1/attachments/<uuid>` (`URI-02`); `webauthn_credentials` bind to WebAuthn `rp_id` (`URI-04`); and encrypted secret columns (`auth_provider_cards`, `totp_factors`, `ai_provider_configs`, `project_repo_bindings`, `webhook_subscriptions`, `activity_record_keys`) bind ciphertext to frozen AES-256-GCM AAD formats (`CRYP-04`) under `MASTER_KEK`.
++- Cascading persisted URI, storage-key & crypto-binding invariants (`URI-01`, `URI-02`, `URI-04`, `CRYP-04`): `attachments.storage_key`, `workspaces.icon_storage_key`, `projects.icon_storage_key`, and `user_preferences.avatar_storage_key` enforce `^sha256/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}$` (`URI-01`); canonical Markdown columns (`issues.description_markdown`, `issue_comments.body_markdown`, `docs.body_markdown`, `pages.body_markdown`, `stickies.body_markdown`) persist `attachment://att_<uuid>` alongside historical `attachment://<uuid>` and `/api/v1/attachments/<uuid>` (`URI-02`); `webauthn_credentials` bind to WebAuthn `rp_id` (`URI-04`); and encrypted secret columns (`auth_provider_cards`, `totp_factors`, `ai_provider_configs`, `project_repo_bindings`, `webhook_subscriptions`, `activity_record_keys`) bind ciphertext to frozen AES-256-GCM AAD formats (`CRYP-04`) under `MASTER_KEK`.
+ 
+ ## Performance Budgets
+ - Sub-millisecond SAVEPOINT rollback isolation for clean-database unit tests.
 diff --git a/database/migrations/sql/p6_60_attachment_owner_and_manifest_conservation.down.sql b/database/migrations/sql/p6_60_attachment_owner_and_manifest_conservation.down.sql
 new file mode 100644
 index 00000000..d8eeb34d
@@ -1553,6 +1559,196 @@ index 00000000..563da967
 +REVOKE ALL ON FUNCTION public.app_filter_unreferenced_storage_keys(TEXT[]) FROM PUBLIC;
 +GRANT EXECUTE ON FUNCTION public.app_filter_unreferenced_storage_keys(TEXT[])
 +    TO kanban_app, kanban_migrator;
+diff --git a/database/migrations/sql/p6_62_attachments_rls_view_bit_symmetry.down.sql b/database/migrations/sql/p6_62_attachments_rls_view_bit_symmetry.down.sql
+new file mode 100644
+index 00000000..8ed5f718
+--- /dev/null
++++ b/database/migrations/sql/p6_62_attachments_rls_view_bit_symmetry.down.sql
+@@ -0,0 +1,88 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++-- Revert to exact p6_60 attachments_insert_rls and attachments_delete_rls definitions.
++
++DROP POLICY IF EXISTS attachments_insert_rls ON public.attachments;
++CREATE POLICY attachments_insert_rls ON public.attachments
++    FOR INSERT WITH CHECK (
++        workspace_id = public.app_current_workspace_id()
++        AND uploaded_by_id = public.app_current_principal_id()
++        AND (
++            (
++                owner_object_id IS NOT NULL
++                AND (
++                    public.app_attachment_owner_has_capability(
++                        workspace_id, owner_object_id, owner_object_type, 4, FALSE
++                    )
++                    OR (
++                        owner_object_type = 'issue'
++                        AND public.app_attachment_owner_has_capability(
++                            workspace_id, owner_object_id, owner_object_type, 2, FALSE
++                        )
++                    )
++                )
++            )
++            OR (
++                owner_object_id IS NULL
++                AND (
++                    public.app_attachment_owner_has_capability(
++                        workspace_id, project_id, 'project'::public.object_kind, 4, FALSE
++                    )
++                    OR public.app_attachment_owner_has_capability(
++                        workspace_id, project_id, 'project'::public.object_kind, 2, FALSE
++                    )
++                )
++            )
++        )
++    );
++
++DROP POLICY IF EXISTS attachments_delete_rls ON public.attachments;
++CREATE POLICY attachments_delete_rls ON public.attachments
++    FOR DELETE USING (
++        workspace_id = public.app_current_workspace_id()
++        AND (
++            (
++                owner_object_id IS NOT NULL
++                AND (
++                    public.app_attachment_owner_has_capability(
++                        workspace_id, owner_object_id, owner_object_type, 128, TRUE
++                    )
++                    OR public.app_attachment_owner_has_capability(
++                        workspace_id, owner_object_id, owner_object_type, 64, TRUE
++                    )
++                    OR (
++                        uploaded_by_id = public.app_current_principal_id()
++                        AND (
++                            public.app_attachment_owner_has_capability(
++                                workspace_id, owner_object_id, owner_object_type, 4, FALSE
++                            )
++                            OR (
++                                owner_object_type = 'issue'
++                                AND public.app_attachment_owner_has_capability(
++                                    workspace_id, owner_object_id, owner_object_type, 2, FALSE
++                                )
++                            )
++                        )
++                    )
++                )
++            )
++            OR (
++                owner_object_id IS NULL
++                AND (
++                    public.app_attachment_owner_has_capability(
++                        workspace_id, project_id, 'project'::public.object_kind, 128, TRUE
++                    )
++                    OR public.app_attachment_owner_has_capability(
++                        workspace_id, project_id, 'project'::public.object_kind, 64, TRUE
++                    )
++                    OR (
++                        uploaded_by_id = public.app_current_principal_id()
++                        AND public.app_attachment_owner_has_capability(
++                            workspace_id, project_id, 'project'::public.object_kind, 1, FALSE
++                        )
++                    )
++                )
++            )
++        )
++    );
+diff --git a/database/migrations/sql/p6_62_attachments_rls_view_bit_symmetry.up.sql b/database/migrations/sql/p6_62_attachments_rls_view_bit_symmetry.up.sql
+new file mode 100644
+index 00000000..2cdc2082
+--- /dev/null
++++ b/database/migrations/sql/p6_62_attachments_rls_view_bit_symmetry.up.sql
+@@ -0,0 +1,90 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++-- Require VIEW bit symmetry in attachments_insert_rls and the uploader self-delete branch
++-- of attachments_delete_rls (defense-in-depth parity with attachments_update_rls).
++-- Capability bits: VIEW=1, COMMENT=2, VIEW|COMMENT=3, EDIT=4, VIEW|EDIT=5, ADMIN=64, DELETE=128.
++
++DROP POLICY IF EXISTS attachments_insert_rls ON public.attachments;
++CREATE POLICY attachments_insert_rls ON public.attachments
++    FOR INSERT WITH CHECK (
++        workspace_id = public.app_current_workspace_id()
++        AND uploaded_by_id = public.app_current_principal_id()
++        AND (
++            (
++                owner_object_id IS NOT NULL
++                AND (
++                    public.app_attachment_owner_has_capability(
++                        workspace_id, owner_object_id, owner_object_type, 5, FALSE
++                    )
++                    OR (
++                        owner_object_type = 'issue'
++                        AND public.app_attachment_owner_has_capability(
++                            workspace_id, owner_object_id, owner_object_type, 3, FALSE
++                        )
++                    )
++                )
++            )
++            OR (
++                owner_object_id IS NULL
++                AND (
++                    public.app_attachment_owner_has_capability(
++                        workspace_id, project_id, 'project'::public.object_kind, 5, FALSE
++                    )
++                    OR public.app_attachment_owner_has_capability(
++                        workspace_id, project_id, 'project'::public.object_kind, 3, FALSE
++                    )
++                )
++            )
++        )
++    );
++
++DROP POLICY IF EXISTS attachments_delete_rls ON public.attachments;
++CREATE POLICY attachments_delete_rls ON public.attachments
++    FOR DELETE USING (
++        workspace_id = public.app_current_workspace_id()
++        AND (
++            (
++                owner_object_id IS NOT NULL
++                AND (
++                    public.app_attachment_owner_has_capability(
++                        workspace_id, owner_object_id, owner_object_type, 128, TRUE
++                    )
++                    OR public.app_attachment_owner_has_capability(
++                        workspace_id, owner_object_id, owner_object_type, 64, TRUE
++                    )
++                    OR (
++                        uploaded_by_id = public.app_current_principal_id()
++                        AND (
++                            public.app_attachment_owner_has_capability(
++                                workspace_id, owner_object_id, owner_object_type, 5, FALSE
++                            )
++                            OR (
++                                owner_object_type = 'issue'
++                                AND public.app_attachment_owner_has_capability(
++                                    workspace_id, owner_object_id, owner_object_type, 3, FALSE
++                                )
++                            )
++                        )
++                    )
++                )
++            )
++            OR (
++                owner_object_id IS NULL
++                AND (
++                    public.app_attachment_owner_has_capability(
++                        workspace_id, project_id, 'project'::public.object_kind, 128, TRUE
++                    )
++                    OR public.app_attachment_owner_has_capability(
++                        workspace_id, project_id, 'project'::public.object_kind, 64, TRUE
++                    )
++                    OR (
++                        uploaded_by_id = public.app_current_principal_id()
++                        AND public.app_attachment_owner_has_capability(
++                            workspace_id, project_id, 'project'::public.object_kind, 1, FALSE
++                        )
++                    )
++                )
++            )
++        )
++    );
 diff --git a/database/migrations/versions/p6_60_attachment_owner_and_manifest_conservation.py b/database/migrations/versions/p6_60_attachment_owner_and_manifest_conservation.py
 new file mode 100644
 index 00000000..a786de18
@@ -1621,6 +1817,40 @@ index 00000000..4354c2ec
 +def downgrade() -> None:
 +    """Revert p6_61_cas_refcount_include_user_avatars migration."""
 +    execute_sql_file("p6_61_cas_refcount_include_user_avatars.down.sql")
+diff --git a/database/migrations/versions/p6_62_attachments_rls_view_bit_symmetry.py b/database/migrations/versions/p6_62_attachments_rls_view_bit_symmetry.py
+new file mode 100644
+index 00000000..09925f78
+--- /dev/null
++++ b/database/migrations/versions/p6_62_attachments_rls_view_bit_symmetry.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Require VIEW bit in attachments_insert_rls and uploader attachments_delete_rls.
++
++Revision ID: p6_62_attachments_rls_view_bit_symmetry
++Revises: p6_61_cas_refcount_include_user_avatars
++Create Date: 2026-12-25 02:02:42.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_62_attachments_rls_view_bit_symmetry"
++down_revision: str | None = "p6_61_cas_refcount_include_user_avatars"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_62_attachments_rls_view_bit_symmetry migration."""
++    execute_sql_file("p6_62_attachments_rls_view_bit_symmetry.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_62_attachments_rls_view_bit_symmetry migration."""
++    execute_sql_file("p6_62_attachments_rls_view_bit_symmetry.down.sql")
 diff --git a/database/models/attachments.py b/database/models/attachments.py
 index 13d2353c..2735b592 100644
 --- a/database/models/attachments.py
@@ -2258,6 +2488,271 @@ index 00000000..53789377
 +            [av_key, free_key],
 +        )
 +        assert unref_reup == [free_key]
+diff --git a/database/tests/migrations/test_p6_62_attachments_rls_view_bit_symmetry_migration.py b/database/tests/migrations/test_p6_62_attachments_rls_view_bit_symmetry_migration.py
+new file mode 100644
+index 00000000..53ed6144
+--- /dev/null
++++ b/database/tests/migrations/test_p6_62_attachments_rls_view_bit_symmetry_migration.py
+@@ -0,0 +1,259 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle and RLS VIEW-bit symmetry tests for p6_62."""
++
++from __future__ import annotations
++
++import hashlib
++import uuid
++
++import asyncpg  # type: ignore[import-untyped]
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++async def _seed_symmetry_fixture(
++    harness: MigrationHarness,
++) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, str, bytes]:
++    """Seed workspace, users, project, doc, DENY VIEW ACL, and pre-existing attachment."""
++    ws_id = uuid.uuid4()
++    user_denied_id = uuid.uuid4()
++    user_ok_id = uuid.uuid4()
++    proj_id = uuid.uuid4()
++    doc_id = uuid.uuid4()
++    pre_att_id = uuid.uuid4()
++
++    blob_sha = hashlib.sha256(b"rls-view-bit-symmetry").digest()
++    blob_hex = blob_sha.hex()
++    blob_key = f"sha256/{blob_hex[:2]}/{blob_hex[2:4]}/{blob_hex}"
++
++    await harness.execute(
++        "INSERT INTO public.workspaces (id, slug, name) VALUES ($1, $2, 'Symmetry WS')",
++        ws_id,
++        f"sym-{ws_id.hex[:6]}",
++    )
++    await harness.execute(
++        "INSERT INTO public.principals "
++        "(id, workspace_id, principal_type, status, display_name) VALUES "
++        "($1, $3, 'USER', 'ACTIVE', 'Denied View Editor'), "
++        "($2, $3, 'USER', 'ACTIVE', 'Ok View Editor')",
++        user_denied_id,
++        user_ok_id,
++        ws_id,
++    )
++    proj_key = f"SYM{proj_id.hex[:4].upper()}"
++    await harness.execute(
++        "INSERT INTO public.objects "
++        "(id, workspace_id, object_type, project_id, canonical_key, display_title, created_by_id) "
++        "VALUES ($1, $2, 'project'::public.object_kind, NULL, $3, 'Sym Proj', $4)",
++        proj_id,
++        ws_id,
++        proj_key,
++        user_ok_id,
++    )
++    await harness.execute(
++        "INSERT INTO public.projects (id, workspace_id, identifier, name) "
++        "VALUES ($1, $2, $3, 'Sym Proj')",
++        proj_id,
++        ws_id,
++        proj_key,
++    )
++    await harness.execute(
++        "INSERT INTO public.objects "
++        "(id, workspace_id, object_type, project_id, canonical_key, display_title, created_by_id) "
++        "VALUES ($1, $2, 'doc'::public.object_kind, $3, $4, 'Sym Doc', $5)",
++        doc_id,
++        ws_id,
++        proj_id,
++        f"doc-{doc_id.hex[:6]}",
++        user_ok_id,
++    )
++    await harness.execute(
++        "INSERT INTO public.docs "
++        "(id, workspace_id, project_id, title, body_markdown, hierarchy_path) "
++        "VALUES ($1, $2, $3, 'Sym Doc', 'body', 'sym')",
++        doc_id,
++        ws_id,
++        proj_id,
++    )
++    await harness.execute(
++        "INSERT INTO public.role_bindings "
++        "(workspace_id, principal_id, role, scope_type, project_id) VALUES "
++        "($1, $2, 'MEMBER', 'project', $4), "
++        "($1, $3, 'MEMBER', 'project', $4)",
++        ws_id,
++        user_denied_id,
++        user_ok_id,
++        proj_id,
++    )
++    # DENY VIEW (1) while keeping EDIT (4) allowed on doc_id for user_denied_id.
++    await harness.execute(
++        "INSERT INTO public.resource_acl_entries "
++        "(workspace_id, object_id, principal_id, effect, capability_mask) "
++        "VALUES ($1, $2, $3, 'DENY', 1)",
++        ws_id,
++        doc_id,
++        user_denied_id,
++    )
++    await harness.execute(
++        "SELECT public.rebuild_effective_access_for_workspace($1)",
++        ws_id,
++    )
++    # Seed an attachment uploaded by user_denied_id on doc_id for uploader DELETE verification.
++    await harness.execute(
++        "INSERT INTO public.attachments "
++        "(id, workspace_id, project_id, owner_object_id, owner_object_type, "
++        "uploaded_by_id, storage_key, blob_sha256, byte_size, content_type, "
++        "original_filename) "
++        "VALUES ($1, $2, $3, $4, 'doc', $5, $6, $7, 21, 'image/png', 'pre.png')",
++        pre_att_id,
++        ws_id,
++        proj_id,
++        doc_id,
++        user_denied_id,
++        blob_key,
++        blob_sha,
++    )
++    return ws_id, user_denied_id, user_ok_id, proj_id, doc_id, pre_att_id, blob_key, blob_sha
++
++
++async def _bind_kanban_app(
++    conn: asyncpg.Connection,
++    ws_id: uuid.UUID,
++    principal_id: uuid.UUID,
++) -> None:
++    """Switch session to kanban_app with workspace/principal GUCs on an open connection."""
++    await conn.execute("SET LOCAL ROLE kanban_app")
++    await conn.execute(
++        "SELECT set_config('app.workspace_id', $1, true), "
++        "set_config('app.principal_id', $2, true), "
++        "set_config('app.aal_level', '2', true), "
++        "set_config('app.token_scopes', 'session', true)",
++        str(ws_id),
++        str(principal_id),
++    )
++
++
++async def _verify_rls_view_bit_runtime(
++    harness: MigrationHarness,
++    fixture: tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, str, bytes],
++) -> None:
++    """Verify DENIED-VIEW user is blocked and VIEW|EDIT user succeeds under kanban_app."""
++    (
++        ws_id,
++        user_denied_id,
++        user_ok_id,
++        proj_id,
++        doc_id,
++        pre_att_id,
++        blob_key,
++        blob_sha,
++    ) = fixture
++    ok_att_id = uuid.uuid4()
++    conn = await asyncpg.connect(
++        user=harness.user,
++        database=harness.db_name,
++        host=harness.socket_dir,
++    )
++    try:
++        # user_denied_id (MEMBER + DENY VIEW) CANNOT direct-SQL INSERT or uploader DELETE.
++        async with conn.transaction():
++            await _bind_kanban_app(conn, ws_id, user_denied_id)
++            with pytest.raises(asyncpg.InsufficientPrivilegeError):
++                async with conn.transaction():
++                    await conn.execute(
++                        "INSERT INTO public.attachments "
++                        "(id, workspace_id, project_id, owner_object_id, owner_object_type, "
++                        "uploaded_by_id, storage_key, blob_sha256, byte_size, content_type, "
++                        "original_filename) "
++                        "VALUES ($1, $2, $3, $4, 'doc', $5, $6, $7, 21, 'image/png', "
++                        "'blocked.png')",
++                        uuid.uuid4(),
++                        ws_id,
++                        proj_id,
++                        doc_id,
++                        user_denied_id,
++                        blob_key,
++                        blob_sha,
++                    )
++            del_cnt = await conn.fetchval(
++                "WITH d AS (DELETE FROM public.attachments WHERE id = $1 RETURNING id) "
++                "SELECT count(*) FROM d",
++                pre_att_id,
++            )
++            assert del_cnt == 0
++
++        # user_ok_id (holding VIEW|EDIT) CAN direct-SQL INSERT and uploader DELETE.
++        async with conn.transaction():
++            await _bind_kanban_app(conn, ws_id, user_ok_id)
++            await conn.execute(
++                "INSERT INTO public.attachments "
++                "(id, workspace_id, project_id, owner_object_id, owner_object_type, "
++                "uploaded_by_id, storage_key, blob_sha256, byte_size, content_type, "
++                "original_filename) "
++                "VALUES ($1, $2, $3, $4, 'doc', $5, $6, $7, 21, 'image/png', 'ok.png')",
++                ok_att_id,
++                ws_id,
++                proj_id,
++                doc_id,
++                user_ok_id,
++                blob_key,
++                blob_sha,
++            )
++            ok_del_cnt = await conn.fetchval(
++                "WITH d AS (DELETE FROM public.attachments WHERE id = $1 RETURNING id) "
++                "SELECT count(*) FROM d",
++                ok_att_id,
++            )
++            assert ok_del_cnt == 1
++    finally:
++        await conn.close()
++
++    assert (
++        await harness.fetchval("SELECT count(*) FROM public.attachments WHERE id = $1", pre_att_id)
++        == 1
++    )
++    assert (
++        await harness.fetchval("SELECT count(*) FROM public.attachments WHERE id = $1", ok_att_id)
++        == 0
++    )
++
++
++@pytest.mark.migration
++async def test_p6_62_attachments_rls_view_bit_symmetry_migration_lifecycle() -> None:
++    """Verify p6_62 upgrade -> downgrade -> upgrade and VIEW-bit RLS enforcement."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_62_attachments_rls_view_bit_symmetry")
++        assert prev_rev == "p6_61_cas_refcount_include_user_avatars"
++
++        await harness.upgrade("p6_62_attachments_rls_view_bit_symmetry")
++        fixture = await _seed_symmetry_fixture(harness)
++        await _verify_rls_view_bit_runtime(harness, fixture)
++
++        # Verify downgrade -> upgrade restores p6_60 policy and re-applies p6_62 cleanly.
++        await harness.downgrade(prev_rev)
++        ins_down = await harness.fetchval(
++            "SELECT with_check FROM pg_policies "
++            "WHERE schemaname = 'public' AND tablename = 'attachments' "
++            "AND policyname = 'attachments_insert_rls'"
++        )
++        assert isinstance(ins_down, str)
++        assert "4, false" in ins_down
++        await harness.upgrade("p6_62_attachments_rls_view_bit_symmetry")
++        ins_qual = await harness.fetchval(
++            "SELECT with_check FROM pg_policies "
++            "WHERE schemaname = 'public' AND tablename = 'attachments' "
++            "AND policyname = 'attachments_insert_rls'"
++        )
++        del_qual = await harness.fetchval(
++            "SELECT qual FROM pg_policies "
++            "WHERE schemaname = 'public' AND tablename = 'attachments' "
++            "AND policyname = 'attachments_delete_rls'"
++        )
++        assert isinstance(ins_qual, str)
++        assert isinstance(del_qual, str)
++        assert "5, false" in ins_qual
++        assert "3, false" in ins_qual
++        assert "5, false" in del_qual
++        assert "3, false" in del_qual
 diff --git a/kanban/AGENTS.md b/kanban/AGENTS.md
 index 664e395d..943f8964 100644
 --- a/kanban/AGENTS.md
@@ -2730,7 +3225,7 @@ index 00000000..7485c2eb
 +
 +    return bound_ids
 diff --git a/kanban/attachments/service.py b/kanban/attachments/service.py
-index 015f14eb..8b51c679 100644
+index 015f14eb..9b08c46f 100644
 --- a/kanban/attachments/service.py
 +++ b/kanban/attachments/service.py
 @@ -4,10 +4,10 @@ from __future__ import annotations
@@ -2760,7 +3255,7 @@ index 015f14eb..8b51c679 100644
  from kanban.services.activity import ActivityEventType, record_activity
  
  if TYPE_CHECKING:
-@@ -23,7 +29,379 @@ if TYPE_CHECKING:
+@@ -23,7 +29,396 @@ if TYPE_CHECKING:
      from sqlalchemy.ext.asyncio import AsyncSession
  
      from kanban.api.deps import PrincipalContext
@@ -2901,12 +3396,14 @@ index 015f14eb..8b51c679 100644
 +    ).scalar_one_or_none()
 +
 +
-+async def _verify_reparent_caps(
++async def _verify_reparent_caps(  # noqa: PLR0913
 +    session: AsyncSession,
 +    caller: PrincipalContext,
 +    owner_pair: tuple[uuid.UUID, uuid.UUID],
 +    doc_ids: tuple[uuid.UUID | None, uuid.UUID | None],
 +    locked_objs: dict[uuid.UUID, ObjectRecord],
++    *,
++    new_owner_kind: ObjectKind = ObjectKind.ISSUE,
 +) -> None:
 +    """Verify VIEW on parent docs, EDIT on source, and EDIT/COMMENT on target."""
 +    current_owner_id, new_owner_id = owner_pair
@@ -2933,12 +3430,22 @@ index 015f14eb..8b51c679 100644
 +    new_caps = await evaluate_capabilities(session, caller, new_owner_id)
 +    if Capability.VIEW not in new_caps:
 +        not_found()
-+    if not (new_caps & (Capability.EDIT | Capability.COMMENT)):
++    required_target_write = (
++        Capability.EDIT | Capability.COMMENT
++        if new_owner_kind == ObjectKind.ISSUE
++        else Capability.EDIT
++    )
++    if not (new_caps & required_target_write):
++        detail = (
++            "Re-parenting requires EDIT or COMMENT capability on the target resource."
++            if new_owner_kind == ObjectKind.ISSUE
++            else "Re-parenting to a non-issue target requires EDIT capability."
++        )
 +        raise ProblemException(
 +            code="INSUFFICIENT_CAPABILITY",
 +            status=403,
 +            title="Insufficient Capability",
-+            detail="Re-parenting requires EDIT or COMMENT capability on the target resource.",
++            detail=detail,
 +        )
 +
 +
@@ -3012,6 +3519,7 @@ index 015f14eb..8b51c679 100644
 +        (current_owner_id, new_owner_id),
 +        (current_doc_id, new_doc_id),
 +        locked_objs,
++        new_owner_kind=new_owner_kind,
 +    )
 +
 +    new_project_id = await _resolve_owner_project_id(session, new_obj)
@@ -3088,6 +3596,10 @@ index 015f14eb..8b51c679 100644
 +        widened = new_viewers - current_viewers
 +        if widened:
 +            cur_caps = await evaluate_capabilities(session, caller, current_owner_id)
++            if current_doc_id is not None:
++                cur_caps = Capability(
++                    cur_caps & await evaluate_capabilities(session, caller, current_doc_id)
++                )
 +            can_widen = bool(cur_caps & (Capability.SHARE | Capability.ADMIN))
 +            if not allow_access_widening or not can_widen:
 +                widens_public = await _check_widens_public_exposure(session, widened)
@@ -3141,7 +3653,7 @@ index 015f14eb..8b51c679 100644
  
  
  class AttachmentService:
-@@ -38,6 +416,15 @@ class AttachmentService:
+@@ -38,6 +433,15 @@ class AttachmentService:
          self.blob_store = blob_store
          self.session_hmac_key = session_hmac_key
  
@@ -3157,7 +3669,7 @@ index 015f14eb..8b51c679 100644
      async def upload_attachment(  # noqa: PLR0913, PLR0917
          self,
          session: AsyncSession,
-@@ -75,17 +462,24 @@ class AttachmentService:
+@@ -75,17 +479,24 @@ class AttachmentService:
              pixel_width = processed.pixel_width
              pixel_height = processed.pixel_height
  
@@ -3560,10 +4072,10 @@ index d251cf1b..a84992b0 100644
      workpad = IssueWorkpad(
          id=new_id,
 diff --git a/kanban/security/access_manifest.py b/kanban/security/access_manifest.py
-index ffe39f62..bb3b3bcb 100644
+index ffe39f62..840fc6c2 100644
 --- a/kanban/security/access_manifest.py
 +++ b/kanban/security/access_manifest.py
-@@ -4,26 +4,31 @@ from __future__ import annotations
+@@ -4,26 +4,32 @@ from __future__ import annotations
  
  import re
  import uuid  # noqa: TC003  # Required at runtime for Pydantic field validation
@@ -3575,6 +4087,7 @@ index ffe39f62..bb3b3bcb 100644
  from pydantic import BaseModel, Field
 -from sqlalchemy import distinct, func, select, text
 +from sqlalchemy import Integer, String, cast, distinct, func, literal, select, text, union_all
++from sqlalchemy.orm import aliased
  
  from database.models import (
 +    Attachment,
@@ -3598,7 +4111,7 @@ index ffe39f62..bb3b3bcb 100644
  from kanban.api.problems import not_found
  from kanban.security.permissions import (
      Capability,
-@@ -33,6 +38,8 @@ from kanban.security.permissions import (
+@@ -33,6 +39,8 @@ from kanban.security.permissions import (
  )
  
  if TYPE_CHECKING:
@@ -3607,7 +4120,7 @@ index ffe39f62..bb3b3bcb 100644
      from sqlalchemy.ext.asyncio import AsyncSession
  
      from kanban.api.deps import PrincipalContext
-@@ -41,6 +48,21 @@ GrantSourceType = Literal[
+@@ -41,6 +49,21 @@ GrantSourceType = Literal[
      "project_owner", "project_role", "workspace_role", "workspace_admin", "direct_share"
  ]
  
@@ -3629,7 +4142,7 @@ index ffe39f62..bb3b3bcb 100644
  
  @dataclass(frozen=True, slots=True)
  class _ManifestContext:
-@@ -55,6 +77,31 @@ class _ManifestContext:
+@@ -55,6 +78,31 @@ class _ManifestContext:
      caller_is_guest: bool = False
  
  
@@ -3661,7 +4174,7 @@ index ffe39f62..bb3b3bcb 100644
  class InheritedScope(BaseModel):
      """Inherited access boundary and naming scope for an object."""
  
-@@ -117,6 +164,10 @@ class ManifestDenyOverride(BaseModel):
+@@ -117,6 +165,10 @@ class ManifestDenyOverride(BaseModel):
      display_name: str = Field(description="Principal name or '1 Restricted Principal' if redacted")
      redacted: bool = Field(default=False, description="True if principal was redacted")
      denied_capabilities: list[str] = Field(description="List of denied capability names")
@@ -3672,7 +4185,7 @@ index ffe39f62..bb3b3bcb 100644
  
  
  class ManifestRedactedEntry(BaseModel):
-@@ -127,7 +178,7 @@ class ManifestRedactedEntry(BaseModel):
+@@ -127,7 +179,7 @@ class ManifestRedactedEntry(BaseModel):
  
  
  class AccessManifest(BaseModel):
@@ -3681,7 +4194,7 @@ index ffe39f62..bb3b3bcb 100644
  
      pill_label: str = Field(description="Compact header pill label, e.g. 'Project + 2'")
      explicit_grant_count: int = Field(description="Count of explicit direct shares on this object")
-@@ -146,7 +197,7 @@ class AccessManifest(BaseModel):
+@@ -146,7 +198,7 @@ class AccessManifest(BaseModel):
          default_factory=list, description="Redacted placeholder entries"
      )
      redacted_count: int = Field(
@@ -3690,7 +4203,7 @@ index ffe39f62..bb3b3bcb 100644
      )
      caller_capabilities: list[str] = Field(
          default_factory=list, description="Effective capability names granted to calling principal"
-@@ -155,7 +206,16 @@ class AccessManifest(BaseModel):
+@@ -155,7 +207,16 @@ class AccessManifest(BaseModel):
          default=None, description="Canonical display key (e.g. KAN-142)"
      )
      object_type: str | None = Field(
@@ -3708,7 +4221,7 @@ index ffe39f62..bb3b3bcb 100644
      )
  
  
-@@ -182,6 +242,28 @@ _RBAC_ROLE_CAPABILITY_MAP: dict[str, Capability] = {
+@@ -182,6 +243,28 @@ _RBAC_ROLE_CAPABILITY_MAP: dict[str, Capability] = {
  }
  
  
@@ -3737,50 +4250,13 @@ index ffe39f62..bb3b3bcb 100644
  def _is_out_of_boundary(principal: Principal, ctx: _ManifestContext) -> bool:
      """Determine whether a principal is outside the caller visibility boundary."""
      if principal.workspace_id != ctx.caller_ws_id:
-@@ -192,68 +274,57 @@ def _is_out_of_boundary(principal: Principal, ctx: _ManifestContext) -> bool:
+@@ -192,68 +275,71 @@ def _is_out_of_boundary(principal: Principal, ctx: _ManifestContext) -> bool:
          return False
      if ctx.caller_is_guest:
          return True
 -    ws_role = ctx.workspace_roles.get(principal.id)
 -    pr_role = ctx.project_roles.get(principal.id)
 -    return ws_role == "WORKSPACE_GUEST" or pr_role == "WORKSPACE_GUEST"
--
--
--async def _resolve_inherited_scope(
--    session: AsyncSession,
--    object_rec: ObjectRecord,
--    project_rec: Project | None,
--    workspace_name: str,
--) -> InheritedScope:
--    """Resolve inherited scope metadata for the object."""
--    if object_rec.object_type == ObjectKind.VIEW:
--        view_stmt = select(View.visibility).where(View.id == object_rec.id)
--        view_vis = (await session.execute(view_stmt)).scalar_one_or_none()
--        if view_vis == "private":
--            return InheritedScope(
--                kind="private",
--                scope_label="Private",
--                workspace_id=object_rec.workspace_id,
--                workspace_name=workspace_name,
--            )
--
--    if project_rec and object_rec.object_type != ObjectKind.PROJECT:
--        return InheritedScope(
--            kind="project",
--            scope_label=f"Project: {project_rec.identifier}",
--            workspace_id=object_rec.workspace_id,
--            workspace_name=workspace_name,
--            project_id=project_rec.id,
--            project_key=project_rec.identifier,
--            project_name=project_rec.name,
--        )
--
--    return InheritedScope(
--        kind="workspace",
--        scope_label=f"Workspace: {workspace_name}",
--        workspace_id=object_rec.workspace_id,
--        workspace_name=workspace_name,
--    )
 +    return _highest_role_for_principal(principal.id, ctx) == "WORKSPACE_GUEST"
 +
 +
@@ -3818,6 +4294,55 @@ index ffe39f62..bb3b3bcb 100644
 +        _merge_role(role_map, member_id, role_val)
  
  
+-async def _resolve_inherited_scope(
+-    session: AsyncSession,
+-    object_rec: ObjectRecord,
+-    project_rec: Project | None,
+-    workspace_name: str,
+-) -> InheritedScope:
+-    """Resolve inherited scope metadata for the object."""
+-    if object_rec.object_type == ObjectKind.VIEW:
+-        view_stmt = select(View.visibility).where(View.id == object_rec.id)
+-        view_vis = (await session.execute(view_stmt)).scalar_one_or_none()
+-        if view_vis == "private":
+-            return InheritedScope(
+-                kind="private",
+-                scope_label="Private",
+-                workspace_id=object_rec.workspace_id,
+-                workspace_name=workspace_name,
+-            )
+-
+-    if project_rec and object_rec.object_type != ObjectKind.PROJECT:
+-        return InheritedScope(
+-            kind="project",
+-            scope_label=f"Project: {project_rec.identifier}",
+-            workspace_id=object_rec.workspace_id,
+-            workspace_name=workspace_name,
+-            project_id=project_rec.id,
+-            project_key=project_rec.identifier,
+-            project_name=project_rec.name,
+-        )
+-
+-    return InheritedScope(
+-        kind="workspace",
+-        scope_label=f"Workspace: {workspace_name}",
+-        workspace_id=object_rec.workspace_id,
+-        workspace_name=workspace_name,
+-    )
++def _expand_mask_with_members(
++    mask_map: dict[uuid.UUID, int],
++    principal_id: uuid.UUID,
++    mask_val: int,
++    members_by_ancestor: dict[uuid.UUID, list[uuid.UUID]],
++) -> None:
++    """OR a custom role-label capability mask onto a principal and transitive group members."""
++    if not mask_val:
++        return
++    mask_map[principal_id] = mask_map.get(principal_id, 0) | mask_val
++    for member_id in members_by_ancestor.get(principal_id, ()):
++        mask_map[member_id] = mask_map.get(member_id, 0) | mask_val
+ 
+ 
 -async def _create_manifest_user(
 -    session: AsyncSession,
 +def _create_manifest_user_from_handle(
@@ -3845,7 +4370,7 @@ index ffe39f62..bb3b3bcb 100644
          grant_src = "workspace_admin"
      else:
          grant_src = "workspace_role"
-@@ -267,6 +338,21 @@ async def _create_manifest_user(
+@@ -267,6 +353,21 @@ async def _create_manifest_user(
      )
  
  
@@ -3867,7 +4392,7 @@ index ffe39f62..bb3b3bcb 100644
  def _create_manifest_agent(
      principal: Principal,
      eff_mask: int,
-@@ -293,291 +379,610 @@ def _create_manifest_agent(
+@@ -293,291 +394,624 @@ def _create_manifest_agent(
      )
  
  
@@ -4132,7 +4657,7 @@ index ffe39f62..bb3b3bcb 100644
 +    for gid, allow_mask in allow_by_group.items():
 +        deny_mask = _compute_group_deny_mask(gid, deny_by_principal, batch.ancestors_by_member)
 +        net_mask = allow_mask & (~deny_mask) & all_bits
-+        if net_mask > 0 and (deny_mask & view_bit) != view_bit:
++        if (net_mask & view_bit) == view_bit:
 +            result[gid] = (net_mask, source_by_group[gid])
 +    return result
  
@@ -4235,12 +4760,19 @@ index ffe39f62..bb3b3bcb 100644
 +    direct_allow = {acl.principal_id for acl in direct_acls if acl.effect == "ALLOW"}
 +    proj_obj = batch.objects_by_id.get(project_rec.id) if project_rec is not None else None
 +    project_owner_id = proj_obj.created_by_id if proj_obj is not None else None
-+
+ 
+-    # 2. Fetch object record
+-    object_rec = await session.get(ObjectRecord, object_id)
+-    if object_rec is None:
+-        not_found()
 +    proj_roles = (
 +        batch.project_roles_by_project.get(project_rec.id, {}) if project_rec is not None else {}
 +    )
 +    ws_roles = batch.workspace_roles_by_ws.get(object_rec.workspace_id, {})
-+
+ 
+-    # 3. Fetch workspace and project records
+-    workspace_rec = await session.get(Workspace, object_rec.workspace_id)
+-    workspace_name = workspace_rec.name if workspace_rec else "Workspace"
 +    prelim_ctx = _ManifestContext(
 +        caller_ws_id=batch.caller_ws_id,
 +        project_owner_id=project_owner_id,
@@ -4263,14 +4795,16 @@ index ffe39f62..bb3b3bcb 100644
 +    )
 +    return m_ctx, direct_allow
  
--    # 2. Fetch object record
--    object_rec = await session.get(ObjectRecord, object_id)
--    if object_rec is None:
--        not_found()
+-    project_rec: Project | None = None
+-    if object_rec.project_id is not None:
+-        project_rec = await session.get(Project, object_rec.project_id)
+-    elif object_rec.object_type == ObjectKind.PROJECT:
+-        project_rec = await session.get(Project, object_rec.id)
  
--    # 3. Fetch workspace and project records
--    workspace_rec = await session.get(Workspace, object_rec.workspace_id)
--    workspace_name = workspace_rec.name if workspace_rec else "Workspace"
+-    # 4. Resolve inherited scope
+-    inherited_scope = await _resolve_inherited_scope(
+-        session, object_rec, project_rec, workspace_name
+-    )
 +def _apply_role_binding_tuples_to_batch(
 +    rb_entries: Sequence[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID, str, str]],
 +    batch: HydratedManifestBatch,
@@ -4292,15 +4826,30 @@ index ffe39f62..bb3b3bcb 100644
 +                batch.members_by_ancestor,
 +            )
  
--    project_rec: Project | None = None
--    if object_rec.project_id is not None:
--        project_rec = await session.get(Project, object_rec.project_id)
--    elif object_rec.object_type == ObjectKind.PROJECT:
--        project_rec = await session.get(Project, object_rec.id)
+-    # 5. Project owner identification
+-    project_owner_id: uuid.UUID | None = None
+-    if project_rec:
+-        proj_obj = await session.get(ObjectRecord, project_rec.id)
+-        if proj_obj:
+-            project_owner_id = proj_obj.created_by_id
  
--    # 4. Resolve inherited scope
--    inherited_scope = await _resolve_inherited_scope(
--        session, object_rec, project_rec, workspace_name
+-    # 6. Query direct ACL entries and role bindings
+-    direct_acl_stmt = select(ResourceAclEntry).where(ResourceAclEntry.object_id == object_id)
+-    direct_acls = list((await session.execute(direct_acl_stmt)).scalars().all())
+-    direct_allow = {acl.principal_id for acl in direct_acls if acl.effect == "ALLOW"}
+-    direct_deny_acls = [acl for acl in direct_acls if acl.effect == "DENY"]
+-
+-    guest_pids: set[uuid.UUID] = set()
+-    project_roles: dict[uuid.UUID, str] = {}
+-    if project_rec:
+-        pr_stmt = select(RoleBinding).where(RoleBinding.project_id == project_rec.id)
+-        for rb in (await session.execute(pr_stmt)).scalars().all():
+-            r_val = str(rb.role.value if hasattr(rb.role, "value") else rb.role)
+-            if r_val == "WORKSPACE_GUEST":
+-                guest_pids.add(rb.principal_id)
+-            project_roles[rb.principal_id] = r_val
+-            m_stmt = select(PrincipalGroupClosure.member_id).where(
+-                PrincipalGroupClosure.ancestor_group_id == rb.principal_id
 +def _apply_role_label_tuples_to_batch(
 +    label_entries: Sequence[
 +        tuple[uuid.UUID, uuid.UUID | None, uuid.UUID, str | None, str | None, int]
@@ -4312,8 +4861,30 @@ index ffe39f62..bb3b3bcb 100644
 +        role_tok = _effective_label_role_token_values(system_role, slug)
 +        label_mask = int(base_mask or 0)
 +        if proj_id is not None and proj_id in batch.project_label_masks_by_project:
-+            proj_masks = batch.project_label_masks_by_project[proj_id]
-+            proj_masks[princ_id] = proj_masks.get(princ_id, 0) | label_mask
++            _expand_mask_with_members(
++                batch.project_label_masks_by_project[proj_id],
++                princ_id,
++                label_mask,
++                batch.members_by_ancestor,
+             )
+-            for mid in (await session.execute(m_stmt)).scalars().all():
+-                if r_val == "WORKSPACE_GUEST":
+-                    guest_pids.add(mid)
+-                if mid not in project_roles:
+-                    project_roles[mid] = r_val
+-
+-    workspace_roles: dict[uuid.UUID, str] = {}
+-    ws_stmt = select(RoleBinding).where(
+-        RoleBinding.workspace_id == object_rec.workspace_id,
+-        RoleBinding.scope_type.in_(("workspace", "server")),
+-    )
+-    for rb in (await session.execute(ws_stmt)).scalars().all():
+-        ws_r_val = str(rb.role.value if hasattr(rb.role, "value") else rb.role)
+-        if ws_r_val == "WORKSPACE_GUEST":
+-            guest_pids.add(rb.principal_id)
+-        workspace_roles[rb.principal_id] = ws_r_val
+-        m_stmt = select(PrincipalGroupClosure.member_id).where(
+-            PrincipalGroupClosure.ancestor_group_id == rb.principal_id
 +            if role_tok is not None:
 +                _expand_role_with_members(
 +                    batch.project_roles_by_project[proj_id],
@@ -4322,8 +4893,12 @@ index ffe39f62..bb3b3bcb 100644
 +                    batch.members_by_ancestor,
 +                )
 +        elif ws_id in batch.workspace_label_masks_by_ws:
-+            ws_masks = batch.workspace_label_masks_by_ws[ws_id]
-+            ws_masks[princ_id] = ws_masks.get(princ_id, 0) | label_mask
++            _expand_mask_with_members(
++                batch.workspace_label_masks_by_ws[ws_id],
++                princ_id,
++                label_mask,
++                batch.members_by_ancestor,
++            )
 +            if role_tok is not None:
 +                _expand_role_with_members(
 +                    batch.workspace_roles_by_ws[ws_id],
@@ -4348,7 +4923,7 @@ index ffe39f62..bb3b3bcb 100644
 +    )
 +    rb_filter = (
 +        RoleBinding.project_id.in_(project_ids) | ws_role_filter if project_ids else ws_role_filter
-     )
++    )
 +    label_proj_filter = (
 +        PrincipalRoleLabel.project_id.is_(None) | PrincipalRoleLabel.project_id.in_(project_ids)
 +        if project_ids
@@ -4374,10 +4949,24 @@ index ffe39f62..bb3b3bcb 100644
 +            RbacRoleModel.slug.label("role_or_slug"),
 +            RbacRoleModel.system_role,
 +            RbacRoleModel.base_capability_mask.label("base_mask"),
-+        )
+         )
+-        for mid in (await session.execute(m_stmt)).scalars().all():
+-            if ws_r_val == "WORKSPACE_GUEST":
+-                guest_pids.add(mid)
+-            if mid not in workspace_roles:
+-                workspace_roles[mid] = ws_r_val
+-
+-    ctx = _ManifestContext(
+-        caller_ws_id=caller.workspace_id,
+-        project_owner_id=project_owner_id,
+-        direct_allow=direct_allow,
+-        project_roles=project_roles,
+-        workspace_roles=workspace_roles,
+-        caller_id=caller.principal_id,
+-        caller_is_guest=caller.principal_id in guest_pids,
 +        .join(RbacRoleModel, RbacRoleModel.id == PrincipalRoleLabel.role_id)
 +        .where(PrincipalRoleLabel.workspace_id.in_(workspace_ids), label_proj_filter)
-+    )
+     )
 +    rb_entries: list[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID, str, str]] = []
 +    label_entries: list[
 +        tuple[uuid.UUID, uuid.UUID | None, uuid.UUID, str | None, str | None, int]
@@ -4394,48 +4983,56 @@ index ffe39f62..bb3b3bcb 100644
 +                (ws_id, proj_id, princ_id, role_or_slug, sys_role, int(base_mask or 0))
 +            )
  
--    # 5. Project owner identification
--    project_owner_id: uuid.UUID | None = None
--    if project_rec:
--        proj_obj = await session.get(ObjectRecord, project_rec.id)
--        if proj_obj:
--            project_owner_id = proj_obj.created_by_id
+-    explicit_grant_count = 0
+-    for grant_pid in direct_allow:
+-        grant_princ = await session.get(Principal, grant_pid)
+-        if grant_princ is not None and not _is_out_of_boundary(grant_princ, ctx):
+-            explicit_grant_count += 1
+-
+-    base_label = (
+-        "Project"
+-        if inherited_scope.kind == "project"
+-        else ("Private" if inherited_scope.kind == "private" else "Workspace")
++    member_p = aliased(Principal)
 +    closure_cond = (
 +        PrincipalGroupClosure.member_id.in_(caller_pids)
 +        | PrincipalGroupClosure.ancestor_group_id.in_(list(binding_pids))
 +        if binding_pids
 +        else PrincipalGroupClosure.member_id.in_(caller_pids)
-+    )
-+    for member_id, anc_id in (
+     )
+-    if explicit_grant_count > 0:
+-        pill_label = f"{base_label} + {explicit_grant_count}"
+-    else:
+-        pill_label = base_label
++    for member_id, anc_id, m_type, m_status in (
 +        await session.execute(
 +            select(
 +                PrincipalGroupClosure.member_id,
 +                PrincipalGroupClosure.ancestor_group_id,
++                member_p.principal_type,
++                member_p.status,
 +            )
 +            .join(Principal, Principal.id == PrincipalGroupClosure.ancestor_group_id)
++            .outerjoin(member_p, member_p.id == PrincipalGroupClosure.member_id)
 +            .where(closure_cond, Principal.status == "ACTIVE")
 +        )
 +    ).all():
 +        batch.ancestors_by_member.setdefault(member_id, set()).add(anc_id)
 +        batch.members_by_ancestor.setdefault(anc_id, []).append(member_id)
++        if m_type == "GROUP" and m_status == "ACTIVE":
++            binding_pids.add(member_id)
  
--    # 6. Query direct ACL entries and role bindings
--    direct_acl_stmt = select(ResourceAclEntry).where(ResourceAclEntry.object_id == object_id)
--    direct_acls = list((await session.execute(direct_acl_stmt)).scalars().all())
--    direct_allow = {acl.principal_id for acl in direct_acls if acl.effect == "ALLOW"}
--    direct_deny_acls = [acl for acl in direct_acls if acl.effect == "DENY"]
--
--    guest_pids: set[uuid.UUID] = set()
--    project_roles: dict[uuid.UUID, str] = {}
--    if project_rec:
--        pr_stmt = select(RoleBinding).where(RoleBinding.project_id == project_rec.id)
--        for rb in (await session.execute(pr_stmt)).scalars().all():
--            r_val = str(rb.role.value if hasattr(rb.role, "value") else rb.role)
--            if r_val == "WORKSPACE_GUEST":
--                guest_pids.add(rb.principal_id)
--            project_roles[rb.principal_id] = r_val
--            m_stmt = select(PrincipalGroupClosure.member_id).where(
--                PrincipalGroupClosure.ancestor_group_id == rb.principal_id
+-    # 7. Query effective resource access via capability-gated SECURITY DEFINER RPC
+-    # (keeps direct effective_resource_access table SELECT strictly self-only).
+-    raw_era = list(
+-        (
+-            await session.execute(
+-                text(
+-                    "SELECT object_id, principal_id, workspace_id, "
+-                    "allow_mask, deny_mask, effective_mask "
+-                    "FROM list_object_effective_access(:obj_id)"
+-                ),
+-                {"obj_id": object_id},
 +    for wid in workspace_ids:
 +        batch.workspace_roles_by_ws.setdefault(wid, {})
 +        batch.workspace_label_masks_by_ws.setdefault(wid, {})
@@ -4516,26 +5113,18 @@ index ffe39f62..bb3b3bcb 100644
 +                    select(ObjectRecord).where(ObjectRecord.id.in_(missing_proj_obj_ids))
 +                )
              )
--            for mid in (await session.execute(m_stmt)).scalars().all():
--                if r_val == "WORKSPACE_GUEST":
--                    guest_pids.add(mid)
--                if mid not in project_roles:
--                    project_roles[mid] = r_val
--
--    workspace_roles: dict[uuid.UUID, str] = {}
--    ws_stmt = select(RoleBinding).where(
--        RoleBinding.workspace_id == object_rec.workspace_id,
--        RoleBinding.scope_type.in_(("workspace", "server")),
+-        ).all()
 -    )
--    for rb in (await session.execute(ws_stmt)).scalars().all():
--        ws_r_val = str(rb.role.value if hasattr(rb.role, "value") else rb.role)
--        if ws_r_val == "WORKSPACE_GUEST":
--            guest_pids.add(rb.principal_id)
--        workspace_roles[rb.principal_id] = ws_r_val
--        m_stmt = select(PrincipalGroupClosure.member_id).where(
--            PrincipalGroupClosure.ancestor_group_id == rb.principal_id
-+            .scalars()
-+            .all()
+-    era_pids = list({row[1] for row in raw_era})
+-    era_principals: dict[uuid.UUID, Principal] = {}
+-    if era_pids:
+-        era_principals = {
+-            p.id: p
+-            for p in (await session.execute(select(Principal).where(Principal.id.in_(era_pids))))
+             .scalars()
+             .all()
+-        }
+-    era_rows: list[tuple[EffectiveResourceAccess, Principal]] = [
 +        ):
 +            batch.objects_by_id[p_obj.id] = p_obj
 +
@@ -4589,33 +5178,9 @@ index ffe39f62..bb3b3bcb 100644
 +    for gid in group_pids:
 +        batch.group_member_counts[gid] = edge_counts.get(gid, 0) or len(
 +            set(batch.members_by_ancestor.get(gid, []))
-         )
--        for mid in (await session.execute(m_stmt)).scalars().all():
--            if ws_r_val == "WORKSPACE_GUEST":
--                guest_pids.add(mid)
--            if mid not in workspace_roles:
--                workspace_roles[mid] = ws_r_val
--
--    ctx = _ManifestContext(
--        caller_ws_id=caller.workspace_id,
--        project_owner_id=project_owner_id,
--        direct_allow=direct_allow,
--        project_roles=project_roles,
--        workspace_roles=workspace_roles,
--        caller_id=caller.principal_id,
--        caller_is_guest=caller.principal_id in guest_pids,
--    )
- 
--    explicit_grant_count = 0
--    for grant_pid in direct_allow:
--        grant_princ = await session.get(Principal, grant_pid)
--        if grant_princ is not None and not _is_out_of_boundary(grant_princ, ctx):
--            explicit_grant_count += 1
- 
--    base_label = (
--        "Project"
--        if inherited_scope.kind == "project"
--        else ("Private" if inherited_scope.kind == "private" else "Workspace")
++        )
++
++
 +async def hydrate_access_manifest_batch(
 +    session: AsyncSession,
 +    caller: PrincipalContext,
@@ -4634,40 +5199,14 @@ index ffe39f62..bb3b3bcb 100644
 +    fetch_ids = list(dict.fromkeys([*unique_obj_ids, *extra_scope_ids]))
 +    workspace_ids, project_ids = await _hydrate_objects_and_scopes(
 +        session, fetch_ids, batch, preloaded_projects=preloaded_projects
-     )
--    if explicit_grant_count > 0:
--        pill_label = f"{base_label} + {explicit_grant_count}"
--    else:
--        pill_label = base_label
- 
--    # 7. Query effective resource access via capability-gated SECURITY DEFINER RPC
--    # (keeps direct effective_resource_access table SELECT strictly self-only).
--    raw_era = list(
++    )
++
 +    acl_scope_ids = list(dict.fromkeys([*unique_obj_ids, *project_ids, *extra_scope_ids]))
 +    all_acls = list(
          (
-             await session.execute(
--                text(
--                    "SELECT object_id, principal_id, workspace_id, "
--                    "allow_mask, deny_mask, effective_mask "
--                    "FROM list_object_effective_access(:obj_id)"
--                ),
--                {"obj_id": object_id},
++            await session.execute(
 +                select(ResourceAclEntry).where(ResourceAclEntry.object_id.in_(acl_scope_ids))
-             )
--        ).all()
--    )
--    era_pids = list({row[1] for row in raw_era})
--    era_principals: dict[uuid.UUID, Principal] = {}
--    if era_pids:
--        era_principals = {
--            p.id: p
--            for p in (await session.execute(select(Principal).where(Principal.id.in_(era_pids))))
--            .scalars()
--            .all()
--        }
--    era_rows: list[tuple[EffectiveResourceAccess, Principal]] = [
--        (
++            )
 +        )
 +        .scalars()
 +        .all()
@@ -4703,7 +5242,7 @@ index ffe39f62..bb3b3bcb 100644
              EffectiveResourceAccess(
                  object_id=obj_id,
                  principal_id=pid,
-@@ -585,37 +990,165 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
+@@ -585,37 +1019,165 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
                  allow_mask=allow_mask,
                  deny_mask=deny_mask,
                  effective_mask=effective_mask,
@@ -4791,8 +5330,8 @@ index ffe39f62..bb3b3bcb 100644
 +        if parent_doc_denies is not None:
 +            doc_deny = _compute_group_deny_mask(gid, parent_doc_denies, batch.ancestors_by_member)
 +            eff_mask = raw_net_mask & (~doc_deny)
-+            if eff_mask == 0 or (doc_deny & view_bit) == view_bit:
-+                continue
++        if (eff_mask & view_bit) != view_bit:
++            continue
 +        g_princ = batch.principals_by_id.get(gid)
 +        g_row = batch.groups_by_id.get(gid)
 +        if g_princ is None or g_row is None or _is_out_of_boundary(g_princ, m_ctx):
@@ -4891,7 +5430,7 @@ index ffe39f62..bb3b3bcb 100644
      canonical_key = object_rec.canonical_key or (
          f"{inherited_scope.project_key}" if inherited_scope.project_key else str(object_rec.id)[:8]
      )
-@@ -624,7 +1157,6 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
+@@ -624,7 +1186,6 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
          if hasattr(object_rec.object_type, "value")
          else str(object_rec.object_type)
      )
@@ -4899,7 +5438,7 @@ index ffe39f62..bb3b3bcb 100644
      return AccessManifest(
          pill_label=pill_label,
          explicit_grant_count=explicit_grant_count,
-@@ -634,8 +1166,340 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
+@@ -634,8 +1195,466 @@ async def build_access_manifest(  # noqa: C901, PLR0912, PLR0915
          agents=agents,
          deny_overrides=deny_overrides,
          redacted_entries=redacted_entries,
@@ -5054,12 +5593,43 @@ index ffe39f62..bb3b3bcb 100644
 +    return principals_by_id, user_handles, admin_concrete_pids, admin_group_pids, members_by_anc
 +
 +
-+def _partition_draft_principals(
++def _is_draft_principal_out_of_boundary(
++    p: Principal,
++    caller_ws_id: uuid.UUID,
++    m_ctx: _ManifestContext | None,
++) -> bool:
++    """Apply full guest/workspace boundary checks to a draft manifest principal."""
++    if m_ctx is not None:
++        return _is_out_of_boundary(p, m_ctx)
++    return p.workspace_id != caller_ws_id or p.principal_type == "SCRIPT_EPHEMERAL"
++
++
++def _build_draft_agent_entry(
++    p: Principal,
++    *,
++    is_admin: bool,
++    is_uploader: bool,
++) -> ManifestAgent:
++    """Build a sanitized ManifestAgent entry for an uploader or admin agent on a draft."""
++    return ManifestAgent(
++        principal_id=p.id,
++        display_name=p.display_name,
++        principal_type=p.principal_type,  # type: ignore[arg-type]
++        provider_badge=None,
++        scope_summary="Draft Uploader" if is_uploader else "Workspace Scoped",
++        capabilities=["VIEW", "ADMIN", "DELETE"] if is_admin else ["VIEW", "DELETE"],
++    )
++
++
++def _partition_draft_principals(  # noqa: PLR0913
 +    attachment: Attachment,
 +    caller_ws_id: uuid.UUID,
 +    principals_by_id: dict[uuid.UUID, Principal],
 +    user_handles: dict[uuid.UUID, str],
 +    admin_concrete_pids: set[uuid.UUID],
++    *,
++    project_viewer_ids: set[uuid.UUID] | None = None,
++    m_ctx: _ManifestContext | None = None,
 +) -> tuple[list[ManifestUser], list[ManifestAgent], int]:
 +    """Build in-boundary users, agents, and redacted count for an unbound draft."""
 +    users: list[ManifestUser] = []
@@ -5067,13 +5637,15 @@ index ffe39f62..bb3b3bcb 100644
 +    redacted_count = 0
 +
 +    for pid in sorted(admin_concrete_pids | {attachment.uploaded_by_id}, key=str):
++        if project_viewer_ids is not None and pid not in project_viewer_ids:
++            continue
 +        p = principals_by_id.get(pid)
 +        if p is None:
 +            redacted_count += 1
 +            continue
 +        if p.status != "ACTIVE":
 +            continue
-+        if p.workspace_id != caller_ws_id or p.principal_type == "SCRIPT_EPHEMERAL":
++        if _is_draft_principal_out_of_boundary(p, caller_ws_id, m_ctx):
 +            redacted_count += 1
 +            continue
 +        is_admin = pid in admin_concrete_pids
@@ -5087,20 +5659,89 @@ index ffe39f62..bb3b3bcb 100644
 +                    grant_source="workspace_admin" if is_admin else "direct_share",
 +                )
 +            )
-+        elif (
-+            p.principal_type in ("AGENT", "SERVICE_PRINCIPAL") and pid == attachment.uploaded_by_id
-+        ):
++        elif p.principal_type in ("AGENT", "SERVICE_PRINCIPAL"):
 +            agents.append(
-+                ManifestAgent(
-+                    principal_id=p.id,
-+                    display_name=p.display_name,
-+                    principal_type=p.principal_type,  # type: ignore[arg-type]
-+                    provider_badge=None,
-+                    scope_summary="Draft Uploader",
-+                    capabilities=["VIEW", "DELETE"],
++                _build_draft_agent_entry(
++                    p,
++                    is_admin=is_admin,
++                    is_uploader=(pid == attachment.uploaded_by_id),
 +                )
 +            )
 +    return users, agents, redacted_count
++
++
++def _collect_direct_admin_acl_pids(
++    project_id: uuid.UUID,
++    batch: HydratedManifestBatch,
++) -> set[uuid.UUID]:
++    """Collect principals granted ADMIN strictly via direct ALLOW ACLs on the project."""
++    admin_bit = int(Capability.ADMIN)
++    direct_admin_pids: set[uuid.UUID] = set()
++    for acl in batch.acls_by_object.get(project_id, []):
++        if acl.effect == "ALLOW" and (acl.capability_mask & admin_bit) == admin_bit:
++            direct_admin_pids.add(acl.principal_id)
++            direct_admin_pids.update(batch.members_by_ancestor.get(acl.principal_id, ()))
++    return direct_admin_pids
++
++
++def _augment_draft_admin_pids_from_era(
++    project_id: uuid.UUID,
++    admin_concrete_pids: set[uuid.UUID],
++    batch: HydratedManifestBatch,
++) -> set[uuid.UUID]:
++    """Include active cross-workspace SERVER_ADMIN and RLS-hidden role admins from ERA."""
++    view_bit = int(Capability.VIEW)
++    admin_bit = int(Capability.ADMIN)
++    direct_admin_acl_pids = _collect_direct_admin_acl_pids(project_id, batch)
++    augmented = set(admin_concrete_pids)
++    for era in batch.raw_era_by_object.get(project_id, []):
++        eff_mask = era.effective_mask or 0
++        allow_mask = era.allow_mask or 0
++        if (
++            (eff_mask & view_bit) == view_bit
++            and (allow_mask & admin_bit) == admin_bit
++            and era.principal_id not in direct_admin_acl_pids
++        ):
++            augmented.add(era.principal_id)
++    return augmented
++
++
++async def _collect_draft_manifest_groups(
++    session: AsyncSession,
++    project_id: uuid.UUID,
++    group_ctx: tuple[set[uuid.UUID], dict[uuid.UUID, Principal], dict[uuid.UUID, list[uuid.UUID]]],
++    m_ctx: _ManifestContext,
++    batch: HydratedManifestBatch,
++) -> list[ManifestGroup]:
++    """Build in-boundary, non-VIEW-denied admin groups for an unbound draft attachment."""
++    admin_group_pids, principals_by_id, members_by_anc = group_ctx
++    if not admin_group_pids:
++        return []
++    view_bit = int(Capability.VIEW)
++    proj_deny_map = _collect_deny_map_for_acls(batch.acls_by_object.get(project_id, []))
++    groups: list[ManifestGroup] = []
++    for g in (
++        (await session.execute(select(Group).where(Group.id.in_(list(admin_group_pids)))))
++        .scalars()
++        .all()
++    ):
++        gp = principals_by_id.get(g.id)
++        if gp is None or _is_out_of_boundary(gp, m_ctx):
++            continue
++        deny_mask = _compute_group_deny_mask(g.id, proj_deny_map, batch.ancestors_by_member)
++        if (deny_mask & view_bit) == view_bit:
++            continue
++        groups.append(
++            ManifestGroup(
++                principal_id=g.id,
++                name=g.name,
++                member_count=len(set(members_by_anc.get(g.id, []))),
++                external_source=g.external_source,  # type: ignore[arg-type]
++                capabilities=["VIEW", "ADMIN", "DELETE"],
++                grant_source="workspace_admin",
++            )
++        )
++    return groups
 +
 +
 +async def _build_draft_attachment_access_manifest(
@@ -5114,6 +5755,29 @@ index ffe39f62..bb3b3bcb 100644
 +    proj = await session.get(Project, attachment.project_id)
 +    caller_ws_id = resolve_active_workspace_id(session, caller)
 +
++    batch = await hydrate_access_manifest_batch(session, caller, [attachment.project_id])
++    view_bit = int(Capability.VIEW)
++    project_viewer_ids = {
++        era.principal_id
++        for era in batch.raw_era_by_object.get(attachment.project_id, [])
++        if ((era.effective_mask or 0) & view_bit) == view_bit
++    }
++    proj_obj = batch.objects_by_id.get(attachment.project_id)
++    if proj_obj is not None:
++        m_ctx, _direct_allow = _build_manifest_context_for_object(
++            attachment.project_id, proj_obj, proj, caller, batch
++        )
++    else:
++        m_ctx = _ManifestContext(
++            caller_ws_id=caller_ws_id,
++            project_owner_id=None,
++            direct_allow=set(),
++            project_roles={},
++            workspace_roles={},
++            caller_id=caller.principal_id,
++            caller_is_guest=False,
++        )
++
 +    (
 +        principals_by_id,
 +        user_handles,
@@ -5121,29 +5785,30 @@ index ffe39f62..bb3b3bcb 100644
 +        admin_group_pids,
 +        members_by_anc,
 +    ) = await _load_draft_admin_principals(session, attachment, caller.principal_id)
-+    users, agents, redacted_count = _partition_draft_principals(
-+        attachment, caller_ws_id, principals_by_id, user_handles, admin_concrete_pids
++    merged_principals = {**batch.principals_by_id, **principals_by_id}
++    merged_handles = {**batch.user_handles_by_id, **user_handles}
++    effective_admin_pids = _augment_draft_admin_pids_from_era(
++        attachment.project_id, admin_concrete_pids, batch
 +    )
-+
-+    groups: list[ManifestGroup] = []
-+    if admin_group_pids:
-+        for g in (
-+            (await session.execute(select(Group).where(Group.id.in_(list(admin_group_pids)))))
-+            .scalars()
-+            .all()
-+        ):
-+            gp = principals_by_id.get(g.id)
-+            if gp is not None and gp.workspace_id == caller_ws_id:
-+                groups.append(
-+                    ManifestGroup(
-+                        principal_id=g.id,
-+                        name=g.name,
-+                        member_count=len(set(members_by_anc.get(g.id, []))),
-+                        external_source=g.external_source,  # type: ignore[arg-type]
-+                        capabilities=["VIEW", "ADMIN", "DELETE"],
-+                        grant_source="workspace_admin",
-+                    )
-+                )
++    users, agents, redacted_count = _partition_draft_principals(
++        attachment,
++        caller_ws_id,
++        merged_principals,
++        merged_handles,
++        effective_admin_pids,
++        project_viewer_ids=project_viewer_ids,
++        m_ctx=m_ctx,
++    )
++    groups = await _collect_draft_manifest_groups(
++        session,
++        attachment.project_id,
++        (admin_group_pids, merged_principals, members_by_anc),
++        m_ctx,
++        batch,
++    )
++    deny_overrides = _collect_merged_deny_overrides(
++        attachment.project_id, attachment.project_id, m_ctx, batch
++    )
 +
 +    proj_caps = await evaluate_capabilities(session, caller, attachment.project_id)
 +    draft_caller_caps = [
@@ -5153,7 +5818,7 @@ index ffe39f62..bb3b3bcb 100644
 +        draft_caller_caps.insert(0, "VIEW")
 +    if "DELETE" not in draft_caller_caps and (
 +        attachment.uploaded_by_id == caller.principal_id
-+        or caller.principal_id in admin_concrete_pids
++        or caller.principal_id in effective_admin_pids
 +    ):
 +        draft_caller_caps.append("DELETE")
 +
@@ -5182,7 +5847,7 @@ index ffe39f62..bb3b3bcb 100644
 +        users=users,
 +        groups=groups,
 +        agents=agents,
-+        deny_overrides=[],
++        deny_overrides=deny_overrides,
 +        redacted_entries=redacted_entries,
 +        redacted_count=redacted_count,
 +        caller_capabilities=draft_caller_caps,
@@ -5337,7 +6002,7 @@ index 39c41a8c..7b278e9e 100644
      comment.edited_at = datetime.now(UTC)
      await session.flush()
 diff --git a/kanban/services/destructive_lifecycle.py b/kanban/services/destructive_lifecycle.py
-index 30d0df97..c2729c7b 100644
+index 30d0df97..83e847d4 100644
 --- a/kanban/services/destructive_lifecycle.py
 +++ b/kanban/services/destructive_lifecycle.py
 @@ -6,14 +6,16 @@ from __future__ import annotations
@@ -5702,7 +6367,7 @@ index 30d0df97..c2729c7b 100644
              if doc_page_ids:
                  await session.execute(
                      delete(PageVersion).where(PageVersion.page_id.in_(doc_page_ids))
-@@ -1055,14 +1330,92 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+@@ -1055,14 +1330,96 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
              await session.execute(delete(View).where(View.id == target_obj.id))
  
          elif target_kind == "sticky":
@@ -5773,6 +6438,10 @@ index 30d0df97..c2729c7b 100644
 +                sp_row.status = "DISABLED"
 +            if sp_rows:
 +                await session.flush()
++                await session.execute(
++                    text("SELECT public.rebuild_effective_access_for_workspace(:ws_id)"),
++                    {"ws_id": caller.workspace_id},
++                )
 +
 +            proj_candidate_keys = await _purge_owned_attachments_and_queue_unlinks(
 +                session,
@@ -5796,7 +6465,7 @@ index 30d0df97..c2729c7b 100644
              if proj_issue_ids:
                  await session.execute(
                      delete(IssueComment).where(IssueComment.issue_id.in_(proj_issue_ids))
-@@ -1085,14 +1438,6 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+@@ -1085,14 +1442,6 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                  )
  
              # 2. Project contained pages and docs
@@ -5811,7 +6480,7 @@ index 30d0df97..c2729c7b 100644
              if proj_page_ids:
                  await session.execute(
                      delete(PageVersion).where(PageVersion.page_id.in_(proj_page_ids))
-@@ -1106,10 +1451,6 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+@@ -1106,10 +1455,6 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                  await session.execute(delete(ObjectRecord).where(ObjectRecord.id.in_(proj_doc_ids)))
  
              # 3. Project contained stickies
@@ -5822,7 +6491,7 @@ index 30d0df97..c2729c7b 100644
              if proj_sticky_ids:
                  await session.execute(delete(Sticky).where(Sticky.id.in_(proj_sticky_ids)))
                  await session.execute(
-@@ -1170,6 +1511,10 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+@@ -1170,6 +1515,10 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                  delete(WorkflowState).where(WorkflowState.project_id == target_obj.id)
              )
              await session.execute(delete(Project).where(Project.id == target_obj.id))
@@ -6786,7 +7455,7 @@ index 96bcdae4..d4a00f5e 100644
                  update_stmt = (
                      update(Issue)
 diff --git a/kanban/services/public_share_service.py b/kanban/services/public_share_service.py
-index d6c5e9ea..8530625a 100644
+index d6c5e9ea..21039abd 100644
 --- a/kanban/services/public_share_service.py
 +++ b/kanban/services/public_share_service.py
 @@ -52,6 +52,7 @@ from database.models import (
@@ -6838,7 +7507,7 @@ index d6c5e9ea..8530625a 100644
  
      existing_rb = (
          await session.execute(
-@@ -908,6 +916,51 @@ async def _ensure_project_share_principal(
+@@ -908,6 +916,56 @@ async def _ensure_project_share_principal(
      return sp_id
  
  
@@ -6885,12 +7554,17 @@ index d6c5e9ea..8530625a 100644
 +            changed = True
 +    if changed:
 +        await session.flush()
++    if changed or target_status == "DISABLED":
++        await session.execute(
++            text("SELECT public.rebuild_effective_access_for_workspace(:ws_id)"),
++            {"ws_id": workspace_id},
++        )
 +
 +
  async def _caller_has_verified_fresh_aal2(
      session: AsyncSession,
      caller: PrincipalContext,
-@@ -1414,6 +1467,7 @@ async def revoke_project_public_share(
+@@ -1414,6 +1472,7 @@ async def revoke_project_public_share(
          row.revoked_by_id = caller.principal_id
          row.updated_at = now
          await session.flush()
@@ -6898,7 +7572,7 @@ index d6c5e9ea..8530625a 100644
  
          await record_activity(
              session,
-@@ -1462,6 +1516,7 @@ async def revoke_all_project_public_shares(
+@@ -1462,6 +1521,7 @@ async def revoke_all_project_public_shares(
  
      if rows:
          await session.flush()
@@ -6906,7 +7580,7 @@ index d6c5e9ea..8530625a 100644
          for row in rows:
              await record_activity(
                  session,
-@@ -3265,7 +3320,7 @@ async def _has_live_attachment_source(
+@@ -3265,7 +3325,7 @@ async def _has_live_attachment_source(
      project_id: uuid.UUID,
      refs_by_type: Mapping[str, list[uuid.UUID]],
  ) -> bool:
@@ -6915,7 +7589,7 @@ index d6c5e9ea..8530625a 100644
      surface_queries: dict[str, Any] = {}
      if "issue" in refs_by_type:
          surface_queries["issue"] = (
-@@ -3276,6 +3331,7 @@ async def _has_live_attachment_source(
+@@ -3276,6 +3336,7 @@ async def _has_live_attachment_source(
                  Issue.project_id == project_id,
                  ObjectRecord.deleted_at.is_(None),
                  ObjectRecord.archived_at.is_(None),
@@ -6923,7 +7597,7 @@ index d6c5e9ea..8530625a 100644
              )
              .limit(1)
          )
-@@ -3290,6 +3346,7 @@ async def _has_live_attachment_source(
+@@ -3290,6 +3351,7 @@ async def _has_live_attachment_source(
                  ObjectRecord.deleted_at.is_(None),
                  ObjectRecord.archived_at.is_(None),
                  IssueComment.deleted_at.is_(None),
@@ -6931,7 +7605,7 @@ index d6c5e9ea..8530625a 100644
              )
              .limit(1)
          )
-@@ -3302,6 +3359,7 @@ async def _has_live_attachment_source(
+@@ -3302,6 +3364,7 @@ async def _has_live_attachment_source(
                  Doc.project_id == project_id,
                  ObjectRecord.deleted_at.is_(None),
                  ObjectRecord.archived_at.is_(None),
@@ -6939,7 +7613,7 @@ index d6c5e9ea..8530625a 100644
              )
              .limit(1)
          )
-@@ -3320,6 +3378,8 @@ async def _has_live_attachment_source(
+@@ -3320,6 +3383,8 @@ async def _has_live_attachment_source(
                  doc_obj.archived_at.is_(None),
                  page_obj.deleted_at.is_(None),
                  page_obj.archived_at.is_(None),
@@ -6948,7 +7622,7 @@ index d6c5e9ea..8530625a 100644
              )
              .limit(1)
          )
-@@ -3332,6 +3392,7 @@ async def _has_live_attachment_source(
+@@ -3332,6 +3397,7 @@ async def _has_live_attachment_source(
                  Sticky.project_id == project_id,
                  ObjectRecord.deleted_at.is_(None),
                  ObjectRecord.archived_at.is_(None),
@@ -6956,7 +7630,7 @@ index d6c5e9ea..8530625a 100644
              )
              .limit(1)
          )
-@@ -3342,32 +3403,16 @@ async def _has_live_attachment_source(
+@@ -3342,32 +3408,16 @@ async def _has_live_attachment_source(
      return False
  
  
@@ -6992,7 +7666,7 @@ index d6c5e9ea..8530625a 100644
  
  
  def _any_cf_row_references_attachment(
-@@ -3566,22 +3611,128 @@ def _allowed_unattached_reference_sources(
+@@ -3566,22 +3616,128 @@ def _allowed_unattached_reference_sources(
      return allowed
  
  
@@ -7456,10 +8130,10 @@ index 7bdc66b7..68ec2dee 100644
      # Direct DENY on issue KAN-142:
 diff --git a/kanban/tests/security/test_attachment_owner_reparent_and_manifest.py b/kanban/tests/security/test_attachment_owner_reparent_and_manifest.py
 new file mode 100644
-index 00000000..0f38bcf6
+index 00000000..7d917415
 --- /dev/null
 +++ b/kanban/tests/security/test_attachment_owner_reparent_and_manifest.py
-@@ -0,0 +1,2825 @@
+@@ -0,0 +1,3353 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +# ruff: noqa: PLR0913, PLR0915, SLF001
@@ -7479,6 +8153,7 @@ index 00000000..0f38bcf6
 +from hypothesis import strategies as st
 +from PIL import Image
 +from sqlalchemy import select, text
++from starlette.requests import Request
 +
 +from database.models import (
 +    Attachment,
@@ -7497,8 +8172,9 @@ index 00000000..0f38bcf6
 +)
 +from kanban.api.deps import PrincipalContext
 +from kanban.api.problems import ProblemException
++from kanban.api.v1 import attachments as attachments_api
 +from kanban.api.v1.schemas.comments import CommentCreate
-+from kanban.api.v1.schemas.docs import DocCreate, DocUpdate, PageCreate
++from kanban.api.v1.schemas.docs import DocCreate, DocUpdate, PageCreate, PageUpdate
 +from kanban.api.v1.schemas.issue_copy import IssueCopyRequest
 +from kanban.api.v1.schemas.issues import IssueCreate, IssuePatch
 +from kanban.api.v1.schemas.public_share import PublicShareCreateRequest
@@ -7511,6 +8187,7 @@ index 00000000..0f38bcf6
 +    reparent_attachment,
 +    require_attachment_view,
 +)
++from kanban.attachments.sniff import MAX_ATTACHMENT_BYTES
 +from kanban.attachments.storage import (
 +    BlobStorageError,
 +    LocalFilesystemBlobStore,
@@ -8036,6 +8713,22 @@ index 00000000..0f38bcf6
 +    assert exc_widen.value.extra is not None
 +    assert exc_widen.value.extra["widened_principal_count"] >= 1
 +    assert str(restricted_id) not in str(exc_widen.value.extra)
++
++    # Admin with SHARE but allow_access_widening=False fails 409 ATTACHMENT_REPARENT_WIDENS_ACCESS
++    with pytest.raises(ProblemException) as exc_flag_false:
++        await reparent_attachment(
++            db_session,
++            admin_ctx,
++            d_stk,
++            new_owner_id=iss_id,
++            new_owner_type=ObjectKind.ISSUE,
++            allow_access_widening=False,
++        )
++    assert exc_flag_false.value.status == 409
++    assert exc_flag_false.value.code == "ATTACHMENT_REPARENT_WIDENS_ACCESS"
++    assert exc_flag_false.value.extra is not None
++    assert exc_flag_false.value.extra["widened_principal_count"] >= 1
++    assert str(restricted_id) not in str(exc_flag_false.value.extra)
 +
 +    # Admin with SHARE+allow_access_widening=True succeeds and logs ATTACHMENT_REPARENTED
 +    reparented = await reparent_attachment(
@@ -9434,8 +10127,8 @@ index 00000000..0f38bcf6
 +    assert any(a.principal_id == sp.id for a in man_active.agents)
 +
 +    # Revoke via real service: DISABLED principal, 0 ERA rows, absent from ERA & AccessManifest
++    # without requiring any manual rebuild_era() call.
 +    await share_svc.revoke_project_public_share(db_session, admin_ctx, "RSH", created.id)
-+    await rebuild_era(db_session, ws_id)
 +    assert (await db_session.get(Principal, sp.id)).status == "DISABLED"  # type: ignore[union-attr]
 +    era_cnt = int(
 +        await db_session.scalar(
@@ -10285,8 +10978,517 @@ index 00000000..0f38bcf6
 +    draft_after = await db_session.get(Attachment, draft_id)
 +    assert draft_after is not None
 +    assert draft_after.owner_object_id is None
++
++
++@pytest.mark.asyncio
++async def test_reparent_page_attachment_blocked_by_parent_doc_deny_share_admin(
++    db_session: AsyncSession,
++    tmp_path: Path,
++) -> None:
++    """DENY SHARE|ADMIN on parent Doc blocks widening a Page-owned attachment."""
++    ws_id = await create_workspace(db_session, name="PageDeny WS")
++    owner_id = await create_user(db_session, ws_id, handle="@pd_owner", display_name="PD Owner")
++    actor_id = await create_user(db_session, ws_id, handle="@pd_actor", display_name="PD Actor")
++    viewer_id = await create_user(db_session, ws_id, handle="@pd_viewer", display_name="PD Viewer")
++    await add_role_binding(
++        db_session, ws_id, owner_id, role="WORKSPACE_ADMIN", scope_type="workspace"
++    )
++    proj_id = await create_project(
++        db_session, ws_id, identifier="PDN", name="Page Deny Proj", created_by_id=owner_id
++    )
++    await add_role_binding(
++        db_session, ws_id, owner_id, role="PROJECT_ADMIN", scope_type="project", project_id=proj_id
++    )
++    await add_role_binding(
++        db_session, ws_id, actor_id, role="MEMBER", scope_type="project", project_id=proj_id
++    )
++    await add_role_binding(
++        db_session, ws_id, viewer_id, role="VIEWER", scope_type="project", project_id=proj_id
++    )
++    await rebuild_era(db_session, ws_id)
++
++    owner_ctx = PrincipalContext(
++        principal_id=owner_id, workspace_id=ws_id, token_scopes=("session",)
++    )
++    actor_ctx = PrincipalContext(
++        principal_id=actor_id, workspace_id=ws_id, token_scopes=("session",)
++    )
++    doc_resp, _ = await doc_svc.create_doc(
++        db_session,
++        owner_ctx,
++        DocCreate(title="Parent Doc", body_markdown="parent", project_id=proj_id),
++    )
++    page_resp, _ = await doc_svc.create_page(
++        db_session, owner_ctx, str(doc_resp.id), PageCreate(title="Child Page", body_markdown="pg")
++    )
++    iss_resp, _ = await issue_svc.create_issue(
++        db_session, owner_ctx, "PDN", IssueCreate(summary="Wider Issue")
++    )
++    iss_id = uuid.UUID(str(iss_resp.id))
++
++    # Block viewer_id on parent Doc so moving attachment to Issue widens access.
++    await add_acl_entry(
++        db_session,
++        ws_id,
++        doc_resp.id,
++        viewer_id,
++        effect="DENY",
++        capability_mask=int(Capability.VIEW),
++    )
++    # Give actor_id EDIT|SHARE on Page, while DENY SHARE|ADMIN on parent Doc.
++    await add_acl_entry(
++        db_session,
++        ws_id,
++        page_resp.id,
++        actor_id,
++        effect="ALLOW",
++        capability_mask=int(Capability.VIEW | Capability.EDIT | Capability.SHARE),
++    )
++    await add_acl_entry(
++        db_session,
++        ws_id,
++        doc_resp.id,
++        actor_id,
++        effect="DENY",
++        capability_mask=int(Capability.SHARE | Capability.ADMIN),
++    )
++    await rebuild_era(db_session, ws_id)
++
++    svc = AttachmentService(LocalFilesystemBlobStore(tmp_path), b"k" * 32)
++    up = await svc.upload_attachment(
++        db_session,
++        owner_ctx,
++        proj_id,
++        ws_id,
++        None,
++        "page.png",
++        _make_png_bytes("teal"),
++        "image/png",
++    )
++    att_id = uuid.UUID(str(up["id"]))
++    await doc_svc.update_page(
++        db_session,
++        owner_ctx,
++        str(page_resp.id),
++        PageUpdate(body_markdown=f"![p](attachment://att_{att_id})"),
++        if_match="*",
++    )
++    await rebuild_era(db_session, ws_id)
++    att = await db_session.get(Attachment, att_id)
++    assert att is not None
++    assert att.owner_object_id == page_resp.id
++    assert att.owner_object_type == ObjectKind.PAGE
++
++    with pytest.raises(ProblemException) as exc_doc_deny:
++        await reparent_attachment(
++            db_session,
++            actor_ctx,
++            att_id,
++            new_owner_id=iss_id,
++            new_owner_type=ObjectKind.ISSUE,
++            allow_access_widening=True,
++        )
++    assert exc_doc_deny.value.status == 409
++    assert exc_doc_deny.value.code == "ATTACHMENT_REPARENT_WIDENS_ACCESS"
++    assert (await db_session.get(Attachment, att_id)).owner_object_id == page_resp.id  # type: ignore[union-attr]
++
++    # Owner with SHARE|ADMIN on both Page and parent Doc succeeds when explicitly allowed.
++    moved = await reparent_attachment(
++        db_session,
++        owner_ctx,
++        att_id,
++        new_owner_id=iss_id,
++        new_owner_type=ObjectKind.ISSUE,
++        allow_access_widening=True,
++    )
++    assert moved.owner_object_id == iss_id
++
++
++@pytest.mark.asyncio
++async def test_manifest_group_view_bit_nested_role_label_and_draft_deny_cross_ws_sa(
++    db_session: AsyncSession,
++    tmp_path: Path,
++) -> None:
++    """Verify group VIEW bit, nested custom label mask, draft DENY VIEW, and cross-WS SA."""
++    ws_a = await create_workspace(db_session, name="CrossSA WS A")
++    ws_b = await create_workspace(db_session, name="CrossSA WS B")
++    sa_a_id = await create_user(db_session, ws_a, handle="@sa_ws_a", display_name="SA From A")
++    await add_role_binding(db_session, ws_a, sa_a_id, role="SERVER_ADMIN", scope_type="server")
++
++    admin_b_id = await create_user(db_session, ws_b, handle="@mb_adm", display_name="MB Admin")
++    uploader_b_id = await create_user(db_session, ws_b, handle="@mb_up", display_name="MB Uploader")
++    denied_adm_b = await create_user(db_session, ws_b, handle="@mb_dadm", display_name="Denied Adm")
++    await add_role_binding(
++        db_session, ws_b, admin_b_id, role="WORKSPACE_ADMIN", scope_type="workspace"
++    )
++    proj_id = await create_project(
++        db_session, ws_b, identifier="MNF", name="Manifest Edge Proj", created_by_id=admin_b_id
++    )
++    await add_role_binding(
++        db_session, ws_b, admin_b_id, role="PROJECT_ADMIN", scope_type="project", project_id=proj_id
++    )
++    await add_role_binding(
++        db_session,
++        ws_b,
++        denied_adm_b,
++        role="PROJECT_ADMIN",
++        scope_type="project",
++        project_id=proj_id,
++    )
++    await add_role_binding(
++        db_session, ws_b, uploader_b_id, role="MEMBER", scope_type="project", project_id=proj_id
++    )
++
++    grp_edit_only = await create_group(db_session, ws_b, "EditOnlyNoView")
++    grp_parent = await create_group(db_session, ws_b, "ParentLabelGroup")
++    grp_child = await create_group(db_session, ws_b, "ChildNestedGroup")
++    await add_group_member(db_session, ws_b, grp_parent, grp_child)
++
++    # Custom role label with system_role=None and VIEW|EDIT base capability mask on parent group.
++    await db_session.execute(text("SET LOCAL ROLE kanban_migrator"))
++    try:
++        custom_role = RbacRoleModel(
++            id=uuid.uuid4(),
++            workspace_id=ws_b,
++            slug="custom-nested-editor",
++            name="Custom Nested Editor",
++            color_hex="#0d9488",
++            system_role=None,
++            scope_tier="project",
++            base_capability_mask=int(Capability.VIEW | Capability.EDIT),
++        )
++        db_session.add(custom_role)
++        await db_session.flush()
++        db_session.add(
++            PrincipalRoleLabel(
++                workspace_id=ws_b,
++                project_id=proj_id,
++                principal_id=grp_parent,
++                role_id=custom_role.id,
++            )
++        )
++        await db_session.flush()
++    finally:
++        await db_session.execute(text("RESET ROLE"))
++
++    admin_b_ctx = PrincipalContext(
++        principal_id=admin_b_id, workspace_id=ws_b, token_scopes=("session",)
++    )
++    uploader_b_ctx = PrincipalContext(
++        principal_id=uploader_b_id, workspace_id=ws_b, token_scopes=("session",)
++    )
++    iss_resp, _ = await issue_svc.create_issue(
++        db_session, admin_b_ctx, "MNF", IssueCreate(summary="Group edge issue")
++    )
++    iss_id = uuid.UUID(str(iss_resp.id))
++
++    # Direct ALLOW EDIT (mask=4, no VIEW, no DENY VIEW) on grp_edit_only.
++    await add_acl_entry(
++        db_session,
++        ws_b,
++        iss_id,
++        grp_edit_only,
++        effect="ALLOW",
++        capability_mask=int(Capability.EDIT),
++    )
++    # DENY VIEW on denied_adm_b at project level -> excluded from draft users[], in deny_overrides.
++    await add_acl_entry(
++        db_session,
++        ws_b,
++        proj_id,
++        denied_adm_b,
++        effect="DENY",
++        capability_mask=int(Capability.VIEW),
++    )
++    await rebuild_era(db_session, ws_a)
++    await rebuild_era(db_session, ws_b)
++
++    svc = AttachmentService(LocalFilesystemBlobStore(tmp_path), b"m" * 32)
++    up = await svc.upload_attachment(
++        db_session,
++        uploader_b_ctx,
++        proj_id,
++        ws_b,
++        None,
++        "draft_edge.png",
++        _make_png_bytes("olive"),
++        "image/png",
++    )
++    draft_id = uuid.UUID(str(up["id"]))
++    draft_att = await db_session.get(Attachment, draft_id)
++    assert draft_att is not None
++
++    # Query under SET LOCAL ROLE kanban_app in ws_b so principals_restrictive_ws_rls hides sa_a_id.
++    await db_session.execute(
++        text(
++            "SELECT set_config('app.workspace_id', :ws, true), "
++            "set_config('app.principal_id', :p, true), "
++            "set_config('app.aal_level', '2', true), "
++            "set_config('app.token_scopes', 'session', true)"
++        ),
++        {"ws": str(ws_b), "p": str(uploader_b_id)},
++    )
++    await db_session.execute(text("SET LOCAL ROLE kanban_app"))
++    try:
++        iss_manifest = await build_access_manifest(db_session, uploader_b_ctx, iss_id)
++        group_ids = {g.principal_id for g in iss_manifest.groups}
++        assert grp_edit_only not in group_ids
++        assert grp_parent in group_ids
++        assert grp_child in group_ids
++        child_g = next(g for g in iss_manifest.groups if g.principal_id == grp_child)
++        assert "VIEW" in child_g.capabilities
++        assert "EDIT" in child_g.capabilities
++
++        draft_manifest = await build_attachment_access_manifest(
++            db_session, uploader_b_ctx, draft_att
++        )
++        draft_user_ids = {u.principal_id for u in draft_manifest.users}
++        assert uploader_b_id in draft_user_ids
++        assert admin_b_id in draft_user_ids
++        assert denied_adm_b not in draft_user_ids
++        assert sa_a_id not in draft_user_ids
++        assert draft_manifest.redacted_count >= 1
++        assert any(
++            d.principal_id == denied_adm_b and "VIEW" in d.denied_capabilities
++            for d in draft_manifest.deny_overrides
++        )
++    finally:
++        await db_session.execute(text("RESET ROLE"))
++
++
++def test_attachments_api_helper_branches_for_coverage() -> None:
++    """Exercise pure attachment API parsing and response helper edge branches."""
++    # Non-multipart content-type falls through cleanly.
++    fn, ct, target_id, raw = attachments_api._parse_multipart_body(
++        "application/octet-stream", b"hello"
++    )
++    assert (fn, ct, target_id, raw) == ("attachment", None, None, b"hello")
++
++    # Multipart with blank issue_id, valid issue_id, ignored field, nested multipart, and file part.
++    expected_issue_id = uuid.uuid4()
++    mp_body = (
++        b"--bnd\r\n"
++        b'Content-Disposition: form-data; name="issue_id"\r\n\r\n'
++        b"   \r\n"
++        b"--bnd\r\n"
++        b'Content-Disposition: form-data; name="issue_id"\r\n\r\n'
++        + str(expected_issue_id).encode("ascii")
++        + b"\r\n"
++        b"--bnd\r\n"
++        b'Content-Disposition: form-data; name="ignored"\r\n\r\n'
++        b"skip\r\n"
++        b"--bnd\r\n"
++        b'Content-Disposition: form-data; name="nested"\r\n'
++        b"Content-Type: multipart/mixed; boundary=inner\r\n\r\n"
++        b"--inner\r\n"
++        b"Content-Type: text/plain\r\n\r\n"
++        b"x\r\n"
++        b"--inner--\r\n"
++        b"--bnd\r\n"
++        b'Content-Disposition: form-data; name="file"; filename="a.png"\r\n'
++        b"Content-Type: image/png\r\n\r\n"
++        b"PNGDATA\r\n"
++        b"--bnd--\r\n"
++    )
++    fn2, ct2, tid2, raw2 = attachments_api._parse_multipart_body(
++        'multipart/form-data; boundary="bnd"', mp_body
++    )
++    assert fn2 == "a.png"
++    assert ct2 == "image/png"
++    assert tid2 == expected_issue_id
++    assert raw2 == b"PNGDATA"
++
++    # Oversized raw upload raises 413 PAYLOAD_TOO_LARGE.
++    raw_req = Request(
++        {
++            "type": "http",
++            "method": "POST",
++            "path": "/api/v1/projects/P/attachments",
++            "query_string": b"",
++            "headers": [(b"content-type", b"image/png")],
++        }
++    )
++    with pytest.raises(ProblemException) as exc_big:
++        attachments_api._parse_upload_body(raw_req, b"x" * (MAX_ATTACHMENT_BYTES + 1))
++    assert exc_big.value.status == 413
++    assert exc_big.value.code == "PAYLOAD_TOO_LARGE"
++
++    # All raster response helper branches.
++    for media_type in ("image/jpeg", "image/webp", "image/avif", "image/gif"):
++        resp = attachments_api._build_raster_attachment_response(b"img", media_type, {})
++        assert resp.media_type == media_type
++
++    # Unknown media type returns octet-stream attachment disposition.
++    dl_req = Request(
++        {
++            "type": "http",
++            "method": "GET",
++            "path": "/api/v1/attachments/test/content",
++            "query_string": b"download=1",
++            "headers": [],
++        }
++    )
++    octet_resp = attachments_api._build_attachment_response(
++        content=b"bin",
++        raw_content_type="application/x-unknown",
++        original_filename="blob.bin",
++        request=dl_req,
++        headers={},
++    )
++    assert octet_resp.media_type == "application/octet-stream"
++    assert "attachment;" in octet_resp.headers["content-disposition"]
++
++    png_dl_resp = attachments_api._build_attachment_response(
++        content=b"png",
++        raw_content_type="image/png",
++        original_filename="pic.png",
++        request=dl_req,
++        headers={},
++    )
++    assert png_dl_resp.media_type == "image/png"
++    assert "attachment;" in png_dl_resp.headers["content-disposition"]
++
++
++@pytest.mark.asyncio
++async def test_draft_manifest_admin_agent_guest_boundary_and_non_issue_comment_reparent_403(
++    db_session: AsyncSession,
++    tmp_path: Path,
++) -> None:
++    """Verify draft admin-agent conservation, guest redaction, and non-issue COMMENT 403."""
++    ws_id = await create_workspace(db_session, name="R4Fixes WS")
++    admin_id = await create_user(db_session, ws_id, handle="@r4_adm", display_name="R4 Admin")
++    member_id = await create_user(db_session, ws_id, handle="@r4_mem", display_name="R4 Member")
++    guest_id = await create_user(db_session, ws_id, handle="@r4_gst", display_name="R4 Guest")
++    adm_agent_id = await create_agent(db_session, ws_id, display_name="R4 Admin Agent")
++    await add_role_binding(
++        db_session, ws_id, admin_id, role="WORKSPACE_ADMIN", scope_type="workspace"
++    )
++    await add_role_binding(
++        db_session, ws_id, guest_id, role="WORKSPACE_GUEST", scope_type="workspace"
++    )
++    proj_id = await create_project(
++        db_session, ws_id, identifier="RFX", name="R4 Fixes Proj", created_by_id=admin_id
++    )
++    await add_role_binding(
++        db_session, ws_id, admin_id, role="PROJECT_ADMIN", scope_type="project", project_id=proj_id
++    )
++    await add_role_binding(
++        db_session,
++        ws_id,
++        adm_agent_id,
++        role="PROJECT_ADMIN",
++        scope_type="project",
++        project_id=proj_id,
++    )
++    await add_role_binding(
++        db_session, ws_id, member_id, role="MEMBER", scope_type="project", project_id=proj_id
++    )
++    # Give guest_id VIEW|EDIT on project so they can upload a draft attachment.
++    await add_acl_entry(
++        db_session,
++        ws_id,
++        proj_id,
++        guest_id,
++        effect="ALLOW",
++        capability_mask=int(Capability.VIEW | Capability.EDIT),
++    )
++    await rebuild_era(db_session, ws_id)
++
++    admin_ctx = PrincipalContext(
++        principal_id=admin_id, workspace_id=ws_id, token_scopes=("session",)
++    )
++    member_ctx = PrincipalContext(
++        principal_id=member_id, workspace_id=ws_id, token_scopes=("session",)
++    )
++    guest_ctx = PrincipalContext(
++        principal_id=guest_id, workspace_id=ws_id, token_scopes=("session",)
++    )
++
++    svc = AttachmentService(LocalFilesystemBlobStore(tmp_path), b"r" * 32)
++    up_mem = await svc.upload_attachment(
++        db_session,
++        member_ctx,
++        proj_id,
++        ws_id,
++        None,
++        "mem.png",
++        _make_png_bytes("lime"),
++        "image/png",
++    )
++    mem_att = await db_session.get(Attachment, uuid.UUID(str(up_mem["id"])))
++    assert mem_att is not None
++
++    # 1. Non-uploader admin AGENT appears in draft manifest agents[] preserving conservation.
++    mem_man = await build_attachment_access_manifest(db_session, member_ctx, mem_att)
++    ag_entry = next((a for a in mem_man.agents if a.principal_id == adm_agent_id), None)
++    assert ag_entry is not None
++    assert ag_entry.scope_summary == "Workspace Scoped"
++    assert ag_entry.capabilities == ["VIEW", "ADMIN", "DELETE"]
++    assert len(mem_man.users) + len(mem_man.agents) + mem_man.redacted_count >= 3
++
++    # 2. WORKSPACE_GUEST uploader only sees themselves; admins redacted into redacted_count.
++    up_gst = await svc.upload_attachment(
++        db_session,
++        guest_ctx,
++        proj_id,
++        ws_id,
++        None,
++        "gst.png",
++        _make_png_bytes("cyan"),
++        "image/png",
++    )
++    gst_att = await db_session.get(Attachment, uuid.UUID(str(up_gst["id"])))
++    assert gst_att is not None
++    gst_man = await build_attachment_access_manifest(db_session, guest_ctx, gst_att)
++    assert [u.principal_id for u in gst_man.users] == [guest_id]
++    assert gst_man.agents == []
++    assert gst_man.redacted_count >= 2
++    assert "R4 Admin" not in str(gst_man.model_dump())
++
++    # 3. Reparent onto non-ISSUE (Doc) with COMMENT-only target raises 403 INSUFFICIENT_CAPABILITY.
++    src_iss, _ = await issue_svc.create_issue(
++        db_session, admin_ctx, "RFX", IssueCreate(summary="Source Issue")
++    )
++    src_iss_id = uuid.UUID(str(src_iss.id))
++    dst_doc, _ = await doc_svc.create_doc(
++        db_session,
++        admin_ctx,
++        DocCreate(title="CommentOnly Doc", body_markdown="doc body", project_id=proj_id),
++    )
++    # Deny EDIT on dst_doc for member_id while keeping VIEW|COMMENT allowed.
++    await add_acl_entry(
++        db_session,
++        ws_id,
++        dst_doc.id,
++        member_id,
++        effect="DENY",
++        capability_mask=int(Capability.EDIT),
++    )
++    await rebuild_era(db_session, ws_id)
++
++    up_src = await svc.upload_attachment(
++        db_session,
++        member_ctx,
++        proj_id,
++        ws_id,
++        src_iss_id,
++        "src.png",
++        _make_png_bytes("pink"),
++        "image/png",
++    )
++    src_att_id = uuid.UUID(str(up_src["id"]))
++    with pytest.raises(ProblemException) as exc_403:
++        await reparent_attachment(
++            db_session,
++            member_ctx,
++            src_att_id,
++            new_owner_id=dst_doc.id,
++            new_owner_type=ObjectKind.DOC,
++        )
++    assert exc_403.value.status == 403
++    assert exc_403.value.code == "INSUFFICIENT_CAPABILITY"
 diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
-index 84698282..80e6e6d3 100644
+index 84698282..3e0f67c1 100644
 --- a/kanban/tests/test_feature_comparison_parity.py
 +++ b/kanban/tests/test_feature_comparison_parity.py
 @@ -411,15 +411,15 @@ def test_codebase_metrics_parity() -> None:
@@ -10304,7 +11506,7 @@ index 84698282..80e6e6d3 100644
 -    assert "126 Alembic single-head migrations" in readme_text
 -    assert "328" in readme_text
 -    assert "435" in readme_text
-+    assert "128 Alembic single-head migrations" in readme_text
++    assert "129 Alembic single-head migrations" in readme_text
 +    assert "329" in readme_text
 +    assert "436" in readme_text
      assert "461" in readme_text

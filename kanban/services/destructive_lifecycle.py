@@ -1396,6 +1396,10 @@ async def execute_delete(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                 sp_row.status = "DISABLED"
             if sp_rows:
                 await session.flush()
+                await session.execute(
+                    text("SELECT public.rebuild_effective_access_for_workspace(:ws_id)"),
+                    {"ws_id": caller.workspace_id},
+                )
 
             proj_candidate_keys = await _purge_owned_attachments_and_queue_unlinks(
                 session,

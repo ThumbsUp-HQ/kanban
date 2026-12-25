@@ -959,6 +959,11 @@ async def _sync_project_share_principal_liveness(
             changed = True
     if changed:
         await session.flush()
+    if changed or target_status == "DISABLED":
+        await session.execute(
+            text("SELECT public.rebuild_effective_access_for_workspace(:ws_id)"),
+            {"ws_id": workspace_id},
+        )
 
 
 async def _caller_has_verified_fresh_aal2(

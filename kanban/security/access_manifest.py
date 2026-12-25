@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Final, Literal
 
 from pydantic import BaseModel, Field
 from sqlalchemy import Integer, String, cast, distinct, func, literal, select, text, union_all
+from sqlalchemy.orm import aliased
 
 from database.models import (
     Attachment,
@@ -311,6 +312,20 @@ def _expand_role_with_members(
         _merge_role(role_map, member_id, role_val)
 
 
+def _expand_mask_with_members(
+    mask_map: dict[uuid.UUID, int],
+    principal_id: uuid.UUID,
+    mask_val: int,
+    members_by_ancestor: dict[uuid.UUID, list[uuid.UUID]],
+) -> None:
+    """OR a custom role-label capability mask onto a principal and transitive group members."""
+    if not mask_val:
+        return
+    mask_map[principal_id] = mask_map.get(principal_id, 0) | mask_val
+    for member_id in members_by_ancestor.get(principal_id, ()):
+        mask_map[member_id] = mask_map.get(member_id, 0) | mask_val
+
+
 def _create_manifest_user_from_handle(
     principal: Principal,
     handle: str,
@@ -546,7 +561,7 @@ def _collect_group_masks_for_object(
     for gid, allow_mask in allow_by_group.items():
         deny_mask = _compute_group_deny_mask(gid, deny_by_principal, batch.ancestors_by_member)
         net_mask = allow_mask & (~deny_mask) & all_bits
-        if net_mask > 0 and (deny_mask & view_bit) != view_bit:
+        if (net_mask & view_bit) == view_bit:
             result[gid] = (net_mask, source_by_group[gid])
     return result
 
@@ -686,8 +701,12 @@ def _apply_role_label_tuples_to_batch(
         role_tok = _effective_label_role_token_values(system_role, slug)
         label_mask = int(base_mask or 0)
         if proj_id is not None and proj_id in batch.project_label_masks_by_project:
-            proj_masks = batch.project_label_masks_by_project[proj_id]
-            proj_masks[princ_id] = proj_masks.get(princ_id, 0) | label_mask
+            _expand_mask_with_members(
+                batch.project_label_masks_by_project[proj_id],
+                princ_id,
+                label_mask,
+                batch.members_by_ancestor,
+            )
             if role_tok is not None:
                 _expand_role_with_members(
                     batch.project_roles_by_project[proj_id],
@@ -696,8 +715,12 @@ def _apply_role_label_tuples_to_batch(
                     batch.members_by_ancestor,
                 )
         elif ws_id in batch.workspace_label_masks_by_ws:
-            ws_masks = batch.workspace_label_masks_by_ws[ws_id]
-            ws_masks[princ_id] = ws_masks.get(princ_id, 0) | label_mask
+            _expand_mask_with_members(
+                batch.workspace_label_masks_by_ws[ws_id],
+                princ_id,
+                label_mask,
+                batch.members_by_ancestor,
+            )
             if role_tok is not None:
                 _expand_role_with_members(
                     batch.workspace_roles_by_ws[ws_id],
@@ -768,24 +791,30 @@ async def _hydrate_roles_and_labels(
                 (ws_id, proj_id, princ_id, role_or_slug, sys_role, int(base_mask or 0))
             )
 
+    member_p = aliased(Principal)
     closure_cond = (
         PrincipalGroupClosure.member_id.in_(caller_pids)
         | PrincipalGroupClosure.ancestor_group_id.in_(list(binding_pids))
         if binding_pids
         else PrincipalGroupClosure.member_id.in_(caller_pids)
     )
-    for member_id, anc_id in (
+    for member_id, anc_id, m_type, m_status in (
         await session.execute(
             select(
                 PrincipalGroupClosure.member_id,
                 PrincipalGroupClosure.ancestor_group_id,
+                member_p.principal_type,
+                member_p.status,
             )
             .join(Principal, Principal.id == PrincipalGroupClosure.ancestor_group_id)
+            .outerjoin(member_p, member_p.id == PrincipalGroupClosure.member_id)
             .where(closure_cond, Principal.status == "ACTIVE")
         )
     ).all():
         batch.ancestors_by_member.setdefault(member_id, set()).add(anc_id)
         batch.members_by_ancestor.setdefault(anc_id, []).append(member_id)
+        if m_type == "GROUP" and m_status == "ACTIVE":
+            binding_pids.add(member_id)
 
     for wid in workspace_ids:
         batch.workspace_roles_by_ws.setdefault(wid, {})
@@ -1054,8 +1083,8 @@ def _assemble_manifest_groups(
         if parent_doc_denies is not None:
             doc_deny = _compute_group_deny_mask(gid, parent_doc_denies, batch.ancestors_by_member)
             eff_mask = raw_net_mask & (~doc_deny)
-            if eff_mask == 0 or (doc_deny & view_bit) == view_bit:
-                continue
+        if (eff_mask & view_bit) != view_bit:
+            continue
         g_princ = batch.principals_by_id.get(gid)
         g_row = batch.groups_by_id.get(gid)
         if g_princ is None or g_row is None or _is_out_of_boundary(g_princ, m_ctx):
@@ -1315,12 +1344,43 @@ async def _load_draft_admin_principals(
     return principals_by_id, user_handles, admin_concrete_pids, admin_group_pids, members_by_anc
 
 
-def _partition_draft_principals(
+def _is_draft_principal_out_of_boundary(
+    p: Principal,
+    caller_ws_id: uuid.UUID,
+    m_ctx: _ManifestContext | None,
+) -> bool:
+    """Apply full guest/workspace boundary checks to a draft manifest principal."""
+    if m_ctx is not None:
+        return _is_out_of_boundary(p, m_ctx)
+    return p.workspace_id != caller_ws_id or p.principal_type == "SCRIPT_EPHEMERAL"
+
+
+def _build_draft_agent_entry(
+    p: Principal,
+    *,
+    is_admin: bool,
+    is_uploader: bool,
+) -> ManifestAgent:
+    """Build a sanitized ManifestAgent entry for an uploader or admin agent on a draft."""
+    return ManifestAgent(
+        principal_id=p.id,
+        display_name=p.display_name,
+        principal_type=p.principal_type,  # type: ignore[arg-type]
+        provider_badge=None,
+        scope_summary="Draft Uploader" if is_uploader else "Workspace Scoped",
+        capabilities=["VIEW", "ADMIN", "DELETE"] if is_admin else ["VIEW", "DELETE"],
+    )
+
+
+def _partition_draft_principals(  # noqa: PLR0913
     attachment: Attachment,
     caller_ws_id: uuid.UUID,
     principals_by_id: dict[uuid.UUID, Principal],
     user_handles: dict[uuid.UUID, str],
     admin_concrete_pids: set[uuid.UUID],
+    *,
+    project_viewer_ids: set[uuid.UUID] | None = None,
+    m_ctx: _ManifestContext | None = None,
 ) -> tuple[list[ManifestUser], list[ManifestAgent], int]:
     """Build in-boundary users, agents, and redacted count for an unbound draft."""
     users: list[ManifestUser] = []
@@ -1328,13 +1388,15 @@ def _partition_draft_principals(
     redacted_count = 0
 
     for pid in sorted(admin_concrete_pids | {attachment.uploaded_by_id}, key=str):
+        if project_viewer_ids is not None and pid not in project_viewer_ids:
+            continue
         p = principals_by_id.get(pid)
         if p is None:
             redacted_count += 1
             continue
         if p.status != "ACTIVE":
             continue
-        if p.workspace_id != caller_ws_id or p.principal_type == "SCRIPT_EPHEMERAL":
+        if _is_draft_principal_out_of_boundary(p, caller_ws_id, m_ctx):
             redacted_count += 1
             continue
         is_admin = pid in admin_concrete_pids
@@ -1348,20 +1410,89 @@ def _partition_draft_principals(
                     grant_source="workspace_admin" if is_admin else "direct_share",
                 )
             )
-        elif (
-            p.principal_type in ("AGENT", "SERVICE_PRINCIPAL") and pid == attachment.uploaded_by_id
-        ):
+        elif p.principal_type in ("AGENT", "SERVICE_PRINCIPAL"):
             agents.append(
-                ManifestAgent(
-                    principal_id=p.id,
-                    display_name=p.display_name,
-                    principal_type=p.principal_type,  # type: ignore[arg-type]
-                    provider_badge=None,
-                    scope_summary="Draft Uploader",
-                    capabilities=["VIEW", "DELETE"],
+                _build_draft_agent_entry(
+                    p,
+                    is_admin=is_admin,
+                    is_uploader=(pid == attachment.uploaded_by_id),
                 )
             )
     return users, agents, redacted_count
+
+
+def _collect_direct_admin_acl_pids(
+    project_id: uuid.UUID,
+    batch: HydratedManifestBatch,
+) -> set[uuid.UUID]:
+    """Collect principals granted ADMIN strictly via direct ALLOW ACLs on the project."""
+    admin_bit = int(Capability.ADMIN)
+    direct_admin_pids: set[uuid.UUID] = set()
+    for acl in batch.acls_by_object.get(project_id, []):
+        if acl.effect == "ALLOW" and (acl.capability_mask & admin_bit) == admin_bit:
+            direct_admin_pids.add(acl.principal_id)
+            direct_admin_pids.update(batch.members_by_ancestor.get(acl.principal_id, ()))
+    return direct_admin_pids
+
+
+def _augment_draft_admin_pids_from_era(
+    project_id: uuid.UUID,
+    admin_concrete_pids: set[uuid.UUID],
+    batch: HydratedManifestBatch,
+) -> set[uuid.UUID]:
+    """Include active cross-workspace SERVER_ADMIN and RLS-hidden role admins from ERA."""
+    view_bit = int(Capability.VIEW)
+    admin_bit = int(Capability.ADMIN)
+    direct_admin_acl_pids = _collect_direct_admin_acl_pids(project_id, batch)
+    augmented = set(admin_concrete_pids)
+    for era in batch.raw_era_by_object.get(project_id, []):
+        eff_mask = era.effective_mask or 0
+        allow_mask = era.allow_mask or 0
+        if (
+            (eff_mask & view_bit) == view_bit
+            and (allow_mask & admin_bit) == admin_bit
+            and era.principal_id not in direct_admin_acl_pids
+        ):
+            augmented.add(era.principal_id)
+    return augmented
+
+
+async def _collect_draft_manifest_groups(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    group_ctx: tuple[set[uuid.UUID], dict[uuid.UUID, Principal], dict[uuid.UUID, list[uuid.UUID]]],
+    m_ctx: _ManifestContext,
+    batch: HydratedManifestBatch,
+) -> list[ManifestGroup]:
+    """Build in-boundary, non-VIEW-denied admin groups for an unbound draft attachment."""
+    admin_group_pids, principals_by_id, members_by_anc = group_ctx
+    if not admin_group_pids:
+        return []
+    view_bit = int(Capability.VIEW)
+    proj_deny_map = _collect_deny_map_for_acls(batch.acls_by_object.get(project_id, []))
+    groups: list[ManifestGroup] = []
+    for g in (
+        (await session.execute(select(Group).where(Group.id.in_(list(admin_group_pids)))))
+        .scalars()
+        .all()
+    ):
+        gp = principals_by_id.get(g.id)
+        if gp is None or _is_out_of_boundary(gp, m_ctx):
+            continue
+        deny_mask = _compute_group_deny_mask(g.id, proj_deny_map, batch.ancestors_by_member)
+        if (deny_mask & view_bit) == view_bit:
+            continue
+        groups.append(
+            ManifestGroup(
+                principal_id=g.id,
+                name=g.name,
+                member_count=len(set(members_by_anc.get(g.id, []))),
+                external_source=g.external_source,  # type: ignore[arg-type]
+                capabilities=["VIEW", "ADMIN", "DELETE"],
+                grant_source="workspace_admin",
+            )
+        )
+    return groups
 
 
 async def _build_draft_attachment_access_manifest(
@@ -1375,6 +1506,29 @@ async def _build_draft_attachment_access_manifest(
     proj = await session.get(Project, attachment.project_id)
     caller_ws_id = resolve_active_workspace_id(session, caller)
 
+    batch = await hydrate_access_manifest_batch(session, caller, [attachment.project_id])
+    view_bit = int(Capability.VIEW)
+    project_viewer_ids = {
+        era.principal_id
+        for era in batch.raw_era_by_object.get(attachment.project_id, [])
+        if ((era.effective_mask or 0) & view_bit) == view_bit
+    }
+    proj_obj = batch.objects_by_id.get(attachment.project_id)
+    if proj_obj is not None:
+        m_ctx, _direct_allow = _build_manifest_context_for_object(
+            attachment.project_id, proj_obj, proj, caller, batch
+        )
+    else:
+        m_ctx = _ManifestContext(
+            caller_ws_id=caller_ws_id,
+            project_owner_id=None,
+            direct_allow=set(),
+            project_roles={},
+            workspace_roles={},
+            caller_id=caller.principal_id,
+            caller_is_guest=False,
+        )
+
     (
         principals_by_id,
         user_handles,
@@ -1382,29 +1536,30 @@ async def _build_draft_attachment_access_manifest(
         admin_group_pids,
         members_by_anc,
     ) = await _load_draft_admin_principals(session, attachment, caller.principal_id)
-    users, agents, redacted_count = _partition_draft_principals(
-        attachment, caller_ws_id, principals_by_id, user_handles, admin_concrete_pids
+    merged_principals = {**batch.principals_by_id, **principals_by_id}
+    merged_handles = {**batch.user_handles_by_id, **user_handles}
+    effective_admin_pids = _augment_draft_admin_pids_from_era(
+        attachment.project_id, admin_concrete_pids, batch
     )
-
-    groups: list[ManifestGroup] = []
-    if admin_group_pids:
-        for g in (
-            (await session.execute(select(Group).where(Group.id.in_(list(admin_group_pids)))))
-            .scalars()
-            .all()
-        ):
-            gp = principals_by_id.get(g.id)
-            if gp is not None and gp.workspace_id == caller_ws_id:
-                groups.append(
-                    ManifestGroup(
-                        principal_id=g.id,
-                        name=g.name,
-                        member_count=len(set(members_by_anc.get(g.id, []))),
-                        external_source=g.external_source,  # type: ignore[arg-type]
-                        capabilities=["VIEW", "ADMIN", "DELETE"],
-                        grant_source="workspace_admin",
-                    )
-                )
+    users, agents, redacted_count = _partition_draft_principals(
+        attachment,
+        caller_ws_id,
+        merged_principals,
+        merged_handles,
+        effective_admin_pids,
+        project_viewer_ids=project_viewer_ids,
+        m_ctx=m_ctx,
+    )
+    groups = await _collect_draft_manifest_groups(
+        session,
+        attachment.project_id,
+        (admin_group_pids, merged_principals, members_by_anc),
+        m_ctx,
+        batch,
+    )
+    deny_overrides = _collect_merged_deny_overrides(
+        attachment.project_id, attachment.project_id, m_ctx, batch
+    )
 
     proj_caps = await evaluate_capabilities(session, caller, attachment.project_id)
     draft_caller_caps = [
@@ -1414,7 +1569,7 @@ async def _build_draft_attachment_access_manifest(
         draft_caller_caps.insert(0, "VIEW")
     if "DELETE" not in draft_caller_caps and (
         attachment.uploaded_by_id == caller.principal_id
-        or caller.principal_id in admin_concrete_pids
+        or caller.principal_id in effective_admin_pids
     ):
         draft_caller_caps.append("DELETE")
 
@@ -1443,7 +1598,7 @@ async def _build_draft_attachment_access_manifest(
         users=users,
         groups=groups,
         agents=agents,
-        deny_overrides=[],
+        deny_overrides=deny_overrides,
         redacted_entries=redacted_entries,
         redacted_count=redacted_count,
         caller_capabilities=draft_caller_caps,
