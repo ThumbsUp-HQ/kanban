@@ -1,3 +1,50 @@
+# KAN-857 (`[KB-LEMMA-SEC-04]`) Backend, Security & API Specialist Gate Audit (Round 5 Delta)
+
+## Round 5 Delta Verification (`1894a412c7e160307fc2fbebe4d90d3991ccfeaa`)
+
+Inspected all 7 modified source and test files alongside the regenerated verification logs in `docs/qa/KAN-857/` directly on disk against all 12 Clean-Room `reality-checker` R2 (`cfacad40`) findings:
+
+1. **Write-Side Workspace Binding & Read-Side Inner+Outer Cross-Workspace Actor Redaction (`kanban/services/lemma_receipts.py:134-136,220-243`):**
+   - `record_lemma_receipt` now rejects `receipt.workspace_id != str(resolved_ws_id)` with `ReceiptValidationError("INVALID_PROOF_RECEIPT", ...)` prior to ledger insertion (`test_admin_lemmas.py:1225-1228`).
+   - `list_workspace_lemma_receipts` runs `verify_lemma_proof_receipt(payload_dict, master_kek=master_kek, expected_workspace_id=row["workspace_id"])` first, and then for non-`SERVER_ADMIN` callers when `cross_ws_actor` or `embedded_actor_only` holds, scrubs both the outer metadata (`actor_display_name = "Restricted Principal"`, `actor_principal_id = None`) and the embedded JSON receipt fields (`payload_dict["principal_id"] = None`, `payload_dict["agent_principal_id"] = None`). Verified across both real DB cross-workspace rows and RLS-hidden (`actor_ws is None`) rows (`test_admin_lemmas.py:1230-1288`).
+
+2. **SAVEPOINT Isolation Around Diagnostics RLS Prover (`kanban/api/v1/admin/diagnostics.py:1435-1446`):**
+   - Wrapped `await verify_rls_catalog_equivalence(session, run_equivalence_probes=False)` inside `async with _maybe_savepoint(session):` so PostgreSQL statement errors roll back cleanly to the diagnostic savepoint without poisoning the outer `RLSSessionFactory` exit commit. Verified with a real PostgreSQL division-by-zero (`SELECT 1 / 0`) fault injection returning HTTP `200` with `status == "degraded"` and `rls_equivalence == "UNKNOWN"` (`test_admin_lemmas.py:952-964`).
+
+3. **Event-Loop-Scoped Concurrency Semaphore & Granular RLS Receipt Verdicts (`kanban/api/v1/admin/lemmas.py:215-229,530-579,662-671`):**
+   - `_get_verify_semaphore` now keys `asyncio.Semaphore(2)` per `(app_state, asyncio.get_running_loop())` on `app_state._lemma_verify_semaphores` (matching `diagnostics.py:435-448`).
+   - `_summarize_closure_verdict` distinguishes `rls_verdict_value == "LEAK"` (`"COUNTEREXAMPLE"`) from non-leak unverified states such as `"POSSIBLE"` or `"UNKNOWN"` (`"UNVERIFIED"`), verified at `test_admin_lemmas.py:1121-1136`.
+
+4. **`receipt_key_id` HMAC Binding, Mandatory Envelope Schema & `<0.5ms` p95 Scrub Latency (`kanban/security/lemmas/receipts.py:306-328,422-499,531-623`):**
+   - `_compute_receipt_hmac` now domain-separates and binds `receipt_key_id` (`RECEIPT_HMAC_DOMAIN + ws_bytes + b"\x00" + kid_bytes + b"\x00" + bytes.fromhex(receipt_sha256)`), scrubbing `effective_kid` prior to MAC computation and rejecting non-`str` `receipt_key_id` values in `_verify_receipt_hmac` (`test_admin_lemmas.py:461-480`).
+   - `build_lemma_proof_receipt` validates `spec_tree_sha256` against `_HEX64_RE` (`INVALID_RECEIPT_FIELD`), and `_has_valid_receipt_envelope` enforces `_REQUIRED_RECEIPT_KEYS` presence plus non-empty `str` and `Sequence[str]` field types (`test_admin_lemmas.py:452-460,481-494`).
+   - Eliminating the duplicate pre-scrub surrogate pass and duplicate pre-hash JSON scan yields warm 200-iteration p95 latencies of `0.4392ms` (unkeyed) and `0.4866ms` (keyed), satisfying the `<= 1.0ms (p95)` budget in `kanban/AGENTS.md:63` (`docs/qa/KAN-857/unit-test-results.txt:96-98`, `test_admin_lemmas.py:270-299`).
+
+5. **Descriptor Ownership Safety & Operator Human Summary Clarity (`kanban/cli/lemmas.py:88-105,229-238`):**
+   - `_atomic_write_text_secure` sets `fd_owned = False` strictly after `fh = os.fdopen(fd, "w", encoding="utf-8")` succeeds, preventing descriptor leaks if `os.fchmod` or `os.fdopen` raises (`test_ctl_lemmas.py:466-478`).
+   - `_format_human_summary` explicitly reports `[missing_required_probes=True (privileged role required for --require-equivalence-probes)]` when catalog-only execution fails `--require-equivalence-probes` (`test_ctl_lemmas.py:480-506`).
+
+6. **End-to-End `/access` `X-Request-ID` Correlation, Static Gates & Branch Coverage (`docs/qa/KAN-857/build-check.txt:1-86`, `docs/qa/KAN-857/unit-test-results.txt:1-99`, `docs/qa/KAN-857/ctl-verify-output.txt:1270-1286`):**
+   - `test_admin_lemmas.py:1451-1528` verifies `proof_receipt.request_id == response.headers["x-request-id"]` and `verify_lemma_proof_receipt(pr) is True` across all 5 dedicated access endpoints (`GET /objects/{id}/access`, `POST /objects/{id}/access/entries`, `DELETE /objects/{id}/access/entries`, `POST /objects/{id}/access/agent-kill-switch`, and `GET /attachments/{id}/access`).
+   - `STATIC_EXIT=0` across all 10 static, secret-history, OpenAPI (`check:api`), TypeScript, lint, and Vite checks; `TEST_EXIT=0` across 233 tests (`32 + 188 + 13`) under `-W error`, achieving `99%` combined coverage (`244/250 = 97.60%` pure branch coverage) across the 4 core KAN-857 modules and `95%` combined coverage across all 15 touched production modules.
+
+---
+
+## Residual Observations (Accepted By Design)
+
+1. **Redacted Cross-Workspace Receipt Client Re-Hashing (`kanban/services/lemma_receipts.py:223-243`):**
+   - For `WORKSPACE_ADMIN` callers viewing a receipt authored by a cross-workspace principal, `integrity_verified` is cryptographically verified server-side *before* `receipt["principal_id"]` and `receipt["agent_principal_id"]` are scrubbed to `None`. Consequently, offline client re-hashing of the redacted JSON payload is intentionally inapplicable for cross-workspace rows (while `SERVER_ADMIN` callers receive the unredacted payload matching `receipt_sha256`).
+2. **Worker-Local Proof Cache & Subset Sub-DAG Merkle Root (`kanban/api/v1/admin/lemmas.py:69-70,599,680`):**
+   - `_cached_snapshot` and `_lemma_verify_semaphores` remain scoped per ASGI worker process, and subset verification commits `spec_tree_sha256` to `eval_dag.catalog_merkle_root` for the evaluated dependency closure.
+
+---
+
+## Verdict
+
+`VERDICT: APPROVED`
+
+---
+
 # KAN-857 (`[KB-LEMMA-SEC-04]`) Backend, Security & API Specialist Gate Audit (Round 4 Delta)
 
 ## Round 4 Delta Verification (`95bd3fb338b98fe3cd9aed78c94278aaa3b93bbd`)

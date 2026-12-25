@@ -8,7 +8,7 @@
     "response": {
       "status": 403,
       "headers": {
-        "x-request-id": "e3b66edcfc9a446cab85ebb4e79335ad",
+        "x-request-id": "4cb38d0d53ec43019ad51b4cd4c33e03",
         "content-length": "484",
         "content-type": "application/problem+json"
       },
@@ -18,7 +18,7 @@
         "status": 403,
         "code": "AAL2_REQUIRED",
         "detail": "Administrative routes require multi-factor authentication (AAL2).",
-        "request_id": "e3b66edcfc9a446cab85ebb4e79335ad",
+        "request_id": "4cb38d0d53ec43019ad51b4cd4c33e03",
         "methods": [
           "totp"
         ],
@@ -37,20 +37,20 @@
     "response": {
       "status": 200,
       "headers": {
-        "content-length": "40593",
+        "content-length": "40594",
         "content-type": "application/json",
         "cache-control": "no-store",
-        "x-request-id": "732e6908a24043ca8f26d0153458ceda",
-        "x-kb-aal2-expires-at": "2026-12-25T12:17:58.660147+00:00"
+        "x-request-id": "dc76cf3acc1e4873abf110194e39cdf3",
+        "x-kb-aal2-expires-at": "2026-12-25T13:23:40.918184+00:00"
       },
       "body": {
         "schema_version": "kb-lemma-report/v1",
         "spec_tree_sha256": "94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4",
         "reflected_constants_sha256": "8d70aac4b1b7a94242bbcd33e4d35ecfc3f71bb97cd5709b9f64a94b329161b1",
         "all_proven": true,
-        "verified_at": "2026-12-25T12:02:58.743398Z",
+        "verified_at": "2026-12-25T13:08:41.010184Z",
         "verification_mode": "cached",
-        "total_duration_ms": 76.683,
+        "total_duration_ms": 85.166,
         "caller_can_reverify": false,
         "summary": {
           "total_lemmas": 32,
@@ -137,7 +137,7 @@
               "max_bdd_nodes": 13,
               "mean_bdd_nodes": 12.5,
               "node_count_cv": 0.04,
-              "solve_time_ms": 0.2484,
+              "solve_time_ms": 0.259,
               "stable": true
             },
             "drt": null,
@@ -180,7 +180,7 @@
               "max_bdd_nodes": 16,
               "mean_bdd_nodes": 16.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.3582,
+              "solve_time_ms": 0.3468,
               "stable": true
             },
             "drt": null,
@@ -224,7 +224,7 @@
               "max_bdd_nodes": 47,
               "mean_bdd_nodes": 46.5,
               "node_count_cv": 0.0108,
-              "solve_time_ms": 1.1056,
+              "solve_time_ms": 1.085,
               "stable": true
             },
             "drt": null,
@@ -273,7 +273,7 @@
               "max_bdd_nodes": 61,
               "mean_bdd_nodes": 55.0,
               "node_count_cv": 0.1091,
-              "solve_time_ms": 3.3652,
+              "solve_time_ms": 3.4224,
               "stable": true
             },
             "drt": null,
@@ -318,7 +318,7 @@
               "max_bdd_nodes": 143,
               "mean_bdd_nodes": 138.0,
               "node_count_cv": 0.0362,
-              "solve_time_ms": 2.7347,
+              "solve_time_ms": 3.135,
               "stable": true
             },
             "drt": {
@@ -367,7 +367,7 @@
               "max_bdd_nodes": 7,
               "mean_bdd_nodes": 7.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.1151,
+              "solve_time_ms": 0.1206,
               "stable": true
             },
             "drt": null,
@@ -414,7 +414,7 @@
               "max_bdd_nodes": 68,
               "mean_bdd_nodes": 67.0,
               "node_count_cv": 0.0149,
-              "solve_time_ms": 0.8681,
+              "solve_time_ms": 0.8853,
               "stable": true
             },
             "drt": null,
@@ -464,7 +464,7 @@
               "max_bdd_nodes": 56,
               "mean_bdd_nodes": 53.0,
               "node_count_cv": 0.0422,
-              "solve_time_ms": 3.1732,
+              "solve_time_ms": 3.272,
               "stable": true
             },
             "drt": null,
@@ -506,7 +506,7 @@
               "max_bdd_nodes": 22,
               "mean_bdd_nodes": 22.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.3507,
+              "solve_time_ms": 0.3629,
               "stable": true
             },
             "drt": null,
@@ -550,7 +550,7 @@
               "max_bdd_nodes": 20,
               "mean_bdd_nodes": 19.0,
               "node_count_cv": 0.0526,
-              "solve_time_ms": 0.4193,
+              "solve_time_ms": 0.4308,
               "stable": true
             },
             "drt": {
@@ -600,7 +600,7 @@
               "max_bdd_nodes": 14,
               "mean_bdd_nodes": 14.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.2378,
+              "solve_time_ms": 0.2497,
               "stable": true
             },
             "drt": null,
@@ -642,7 +642,7 @@
               "max_bdd_nodes": 67,
               "mean_bdd_nodes": 64.5,
               "node_count_cv": 0.0388,
-              "solve_time_ms": 0.9855,
+              "solve_time_ms": 1.0532,
               "stable": true
             },
             "drt": {
@@ -696,7 +696,7 @@
               "max_bdd_nodes": 471,
               "mean_bdd_nodes": 426.5,
               "node_count_cv": 0.1043,
-              "solve_time_ms": 5.546,
+              "solve_time_ms": 5.1587,
               "stable": true
             },
             "drt": {
@@ -757,7 +757,7 @@
               "max_bdd_nodes": 247,
               "mean_bdd_nodes": 214.25,
               "node_count_cv": 0.0835,
-              "solve_time_ms": 18.867,
+              "solve_time_ms": 19.9215,
               "stable": true
             },
             "drt": null,
@@ -797,7 +797,7 @@
               "max_bdd_nodes": 24,
               "mean_bdd_nodes": 24.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.3723,
+              "solve_time_ms": 0.4697,
               "stable": true
             },
             "drt": null,
@@ -848,7 +848,7 @@
               "max_bdd_nodes": 15,
               "mean_bdd_nodes": 15.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 1.5225,
+              "solve_time_ms": 1.7089,
               "stable": true
             },
             "drt": null,
@@ -888,7 +888,7 @@
               "max_bdd_nodes": 27,
               "mean_bdd_nodes": 27.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.4006,
+              "solve_time_ms": 0.4192,
               "stable": true
             },
             "drt": null,
@@ -932,7 +932,7 @@
               "max_bdd_nodes": 78,
               "mean_bdd_nodes": 78.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 2.008,
+              "solve_time_ms": 2.2254,
               "stable": true
             },
             "drt": {
@@ -989,7 +989,7 @@
               "max_bdd_nodes": 56,
               "mean_bdd_nodes": 55.25,
               "node_count_cv": 0.0175,
-              "solve_time_ms": 2.6107,
+              "solve_time_ms": 3.0459,
               "stable": true
             },
             "drt": null,
@@ -1038,7 +1038,7 @@
               "max_bdd_nodes": 64,
               "mean_bdd_nodes": 64.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 4.9854,
+              "solve_time_ms": 5.6981,
               "stable": true
             },
             "drt": {
@@ -1090,7 +1090,7 @@
               "max_bdd_nodes": 14,
               "mean_bdd_nodes": 13.0,
               "node_count_cv": 0.0769,
-              "solve_time_ms": 0.2241,
+              "solve_time_ms": 0.2909,
               "stable": true
             },
             "drt": {
@@ -1141,7 +1141,7 @@
               "max_bdd_nodes": 73,
               "mean_bdd_nodes": 72.0,
               "node_count_cv": 0.0139,
-              "solve_time_ms": 1.227,
+              "solve_time_ms": 1.3453,
               "stable": true
             },
             "drt": {
@@ -1191,7 +1191,7 @@
               "max_bdd_nodes": 31,
               "mean_bdd_nodes": 31.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.3988,
+              "solve_time_ms": 0.5065,
               "stable": true
             },
             "drt": null,
@@ -1234,7 +1234,7 @@
               "max_bdd_nodes": 45,
               "mean_bdd_nodes": 45.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.751,
+              "solve_time_ms": 0.7722,
               "stable": true
             },
             "drt": null,
@@ -1275,7 +1275,7 @@
               "max_bdd_nodes": 55,
               "mean_bdd_nodes": 55.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 1.353,
+              "solve_time_ms": 2.394,
               "stable": true
             },
             "drt": null,
@@ -1318,7 +1318,7 @@
               "max_bdd_nodes": 65,
               "mean_bdd_nodes": 64.0,
               "node_count_cv": 0.0156,
-              "solve_time_ms": 1.1285,
+              "solve_time_ms": 1.7963,
               "stable": true
             },
             "drt": null,
@@ -1358,7 +1358,7 @@
               "max_bdd_nodes": 12,
               "mean_bdd_nodes": 12.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.2397,
+              "solve_time_ms": 0.2952,
               "stable": true
             },
             "drt": null,
@@ -1414,7 +1414,7 @@
               "max_bdd_nodes": 15,
               "mean_bdd_nodes": 11.875,
               "node_count_cv": 0.195,
-              "solve_time_ms": 0.5446,
+              "solve_time_ms": 0.6473,
               "stable": true
             },
             "drt": null,
@@ -1470,7 +1470,7 @@
               "max_bdd_nodes": 41,
               "mean_bdd_nodes": 37.0,
               "node_count_cv": 0.1081,
-              "solve_time_ms": 4.5194,
+              "solve_time_ms": 5.0707,
               "stable": true
             },
             "drt": null,
@@ -1519,7 +1519,7 @@
               "max_bdd_nodes": 13,
               "mean_bdd_nodes": 10.5,
               "node_count_cv": 0.165,
-              "solve_time_ms": 0.5215,
+              "solve_time_ms": 0.5439,
               "stable": true
             },
             "drt": null,
@@ -1573,7 +1573,7 @@
               "max_bdd_nodes": 8,
               "mean_bdd_nodes": 8.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.5603,
+              "solve_time_ms": 0.6375,
               "stable": true
             },
             "drt": null,
@@ -1627,7 +1627,7 @@
               "max_bdd_nodes": 38,
               "mean_bdd_nodes": 38.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 2.6903,
+              "solve_time_ms": 3.3441,
               "stable": true
             },
             "drt": null,
@@ -1652,10 +1652,10 @@
     "response": {
       "status": 403,
       "headers": {
-        "x-request-id": "50e3e643db814def80e05c0f32defb07",
+        "x-request-id": "1f0cee3faab9401695d9dff42085938c",
         "content-length": "416",
         "content-type": "application/problem+json",
-        "x-kb-aal2-expires-at": "2026-12-25T12:17:58.813073+00:00"
+        "x-kb-aal2-expires-at": "2026-12-25T13:23:41.079908+00:00"
       },
       "body": {
         "type": "urn:kanban:problem:INSUFFICIENT_CAPABILITY",
@@ -1663,7 +1663,7 @@
         "status": 403,
         "code": "INSUFFICIENT_CAPABILITY",
         "detail": "Operation requires SERVER_ADMIN role.",
-        "request_id": "50e3e643db814def80e05c0f32defb07",
+        "request_id": "1f0cee3faab9401695d9dff42085938c",
         "doc_href": "/docs/role-and-permission-matrix#capability-bitmask-and-deny-precedence",
         "help_summary": "Your effective role or capability bitmask does not include the required capability."
       }
@@ -1678,20 +1678,20 @@
     "response": {
       "status": 200,
       "headers": {
-        "content-length": "40592",
+        "content-length": "40593",
         "content-type": "application/json",
         "cache-control": "no-store",
-        "x-request-id": "9f972e6c81a64dac9d7308ceeee5fd19",
-        "x-kb-aal2-expires-at": "2026-12-25T12:17:58.824016+00:00"
+        "x-request-id": "520bab35b6f34c9da84c0cb74269e966",
+        "x-kb-aal2-expires-at": "2026-12-25T13:23:41.088035+00:00"
       },
       "body": {
         "schema_version": "kb-lemma-report/v1",
         "spec_tree_sha256": "94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4",
         "reflected_constants_sha256": "8d70aac4b1b7a94242bbcd33e4d35ecfc3f71bb97cd5709b9f64a94b329161b1",
         "all_proven": true,
-        "verified_at": "2026-12-25T12:02:58.743398Z",
+        "verified_at": "2026-12-25T13:08:41.010184Z",
         "verification_mode": "cached",
-        "total_duration_ms": 76.683,
+        "total_duration_ms": 85.166,
         "caller_can_reverify": true,
         "summary": {
           "total_lemmas": 32,
@@ -1778,7 +1778,7 @@
               "max_bdd_nodes": 13,
               "mean_bdd_nodes": 12.5,
               "node_count_cv": 0.04,
-              "solve_time_ms": 0.2484,
+              "solve_time_ms": 0.259,
               "stable": true
             },
             "drt": null,
@@ -1821,7 +1821,7 @@
               "max_bdd_nodes": 16,
               "mean_bdd_nodes": 16.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.3582,
+              "solve_time_ms": 0.3468,
               "stable": true
             },
             "drt": null,
@@ -1865,7 +1865,7 @@
               "max_bdd_nodes": 47,
               "mean_bdd_nodes": 46.5,
               "node_count_cv": 0.0108,
-              "solve_time_ms": 1.1056,
+              "solve_time_ms": 1.085,
               "stable": true
             },
             "drt": null,
@@ -1914,7 +1914,7 @@
               "max_bdd_nodes": 61,
               "mean_bdd_nodes": 55.0,
               "node_count_cv": 0.1091,
-              "solve_time_ms": 3.3652,
+              "solve_time_ms": 3.4224,
               "stable": true
             },
             "drt": null,
@@ -1959,7 +1959,7 @@
               "max_bdd_nodes": 143,
               "mean_bdd_nodes": 138.0,
               "node_count_cv": 0.0362,
-              "solve_time_ms": 2.7347,
+              "solve_time_ms": 3.135,
               "stable": true
             },
             "drt": {
@@ -2008,7 +2008,7 @@
               "max_bdd_nodes": 7,
               "mean_bdd_nodes": 7.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.1151,
+              "solve_time_ms": 0.1206,
               "stable": true
             },
             "drt": null,
@@ -2055,7 +2055,7 @@
               "max_bdd_nodes": 68,
               "mean_bdd_nodes": 67.0,
               "node_count_cv": 0.0149,
-              "solve_time_ms": 0.8681,
+              "solve_time_ms": 0.8853,
               "stable": true
             },
             "drt": null,
@@ -2105,7 +2105,7 @@
               "max_bdd_nodes": 56,
               "mean_bdd_nodes": 53.0,
               "node_count_cv": 0.0422,
-              "solve_time_ms": 3.1732,
+              "solve_time_ms": 3.272,
               "stable": true
             },
             "drt": null,
@@ -2147,7 +2147,7 @@
               "max_bdd_nodes": 22,
               "mean_bdd_nodes": 22.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.3507,
+              "solve_time_ms": 0.3629,
               "stable": true
             },
             "drt": null,
@@ -2191,7 +2191,7 @@
               "max_bdd_nodes": 20,
               "mean_bdd_nodes": 19.0,
               "node_count_cv": 0.0526,
-              "solve_time_ms": 0.4193,
+              "solve_time_ms": 0.4308,
               "stable": true
             },
             "drt": {
@@ -2241,7 +2241,7 @@
               "max_bdd_nodes": 14,
               "mean_bdd_nodes": 14.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.2378,
+              "solve_time_ms": 0.2497,
               "stable": true
             },
             "drt": null,
@@ -2283,7 +2283,7 @@
               "max_bdd_nodes": 67,
               "mean_bdd_nodes": 64.5,
               "node_count_cv": 0.0388,
-              "solve_time_ms": 0.9855,
+              "solve_time_ms": 1.0532,
               "stable": true
             },
             "drt": {
@@ -2337,7 +2337,7 @@
               "max_bdd_nodes": 471,
               "mean_bdd_nodes": 426.5,
               "node_count_cv": 0.1043,
-              "solve_time_ms": 5.546,
+              "solve_time_ms": 5.1587,
               "stable": true
             },
             "drt": {
@@ -2398,7 +2398,7 @@
               "max_bdd_nodes": 247,
               "mean_bdd_nodes": 214.25,
               "node_count_cv": 0.0835,
-              "solve_time_ms": 18.867,
+              "solve_time_ms": 19.9215,
               "stable": true
             },
             "drt": null,
@@ -2438,7 +2438,7 @@
               "max_bdd_nodes": 24,
               "mean_bdd_nodes": 24.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.3723,
+              "solve_time_ms": 0.4697,
               "stable": true
             },
             "drt": null,
@@ -2489,7 +2489,7 @@
               "max_bdd_nodes": 15,
               "mean_bdd_nodes": 15.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 1.5225,
+              "solve_time_ms": 1.7089,
               "stable": true
             },
             "drt": null,
@@ -2529,7 +2529,7 @@
               "max_bdd_nodes": 27,
               "mean_bdd_nodes": 27.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.4006,
+              "solve_time_ms": 0.4192,
               "stable": true
             },
             "drt": null,
@@ -2573,7 +2573,7 @@
               "max_bdd_nodes": 78,
               "mean_bdd_nodes": 78.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 2.008,
+              "solve_time_ms": 2.2254,
               "stable": true
             },
             "drt": {
@@ -2630,7 +2630,7 @@
               "max_bdd_nodes": 56,
               "mean_bdd_nodes": 55.25,
               "node_count_cv": 0.0175,
-              "solve_time_ms": 2.6107,
+              "solve_time_ms": 3.0459,
               "stable": true
             },
             "drt": null,
@@ -2679,7 +2679,7 @@
               "max_bdd_nodes": 64,
               "mean_bdd_nodes": 64.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 4.9854,
+              "solve_time_ms": 5.6981,
               "stable": true
             },
             "drt": {
@@ -2731,7 +2731,7 @@
               "max_bdd_nodes": 14,
               "mean_bdd_nodes": 13.0,
               "node_count_cv": 0.0769,
-              "solve_time_ms": 0.2241,
+              "solve_time_ms": 0.2909,
               "stable": true
             },
             "drt": {
@@ -2782,7 +2782,7 @@
               "max_bdd_nodes": 73,
               "mean_bdd_nodes": 72.0,
               "node_count_cv": 0.0139,
-              "solve_time_ms": 1.227,
+              "solve_time_ms": 1.3453,
               "stable": true
             },
             "drt": {
@@ -2832,7 +2832,7 @@
               "max_bdd_nodes": 31,
               "mean_bdd_nodes": 31.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.3988,
+              "solve_time_ms": 0.5065,
               "stable": true
             },
             "drt": null,
@@ -2875,7 +2875,7 @@
               "max_bdd_nodes": 45,
               "mean_bdd_nodes": 45.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.751,
+              "solve_time_ms": 0.7722,
               "stable": true
             },
             "drt": null,
@@ -2916,7 +2916,7 @@
               "max_bdd_nodes": 55,
               "mean_bdd_nodes": 55.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 1.353,
+              "solve_time_ms": 2.394,
               "stable": true
             },
             "drt": null,
@@ -2959,7 +2959,7 @@
               "max_bdd_nodes": 65,
               "mean_bdd_nodes": 64.0,
               "node_count_cv": 0.0156,
-              "solve_time_ms": 1.1285,
+              "solve_time_ms": 1.7963,
               "stable": true
             },
             "drt": null,
@@ -2999,7 +2999,7 @@
               "max_bdd_nodes": 12,
               "mean_bdd_nodes": 12.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.2397,
+              "solve_time_ms": 0.2952,
               "stable": true
             },
             "drt": null,
@@ -3055,7 +3055,7 @@
               "max_bdd_nodes": 15,
               "mean_bdd_nodes": 11.875,
               "node_count_cv": 0.195,
-              "solve_time_ms": 0.5446,
+              "solve_time_ms": 0.6473,
               "stable": true
             },
             "drt": null,
@@ -3111,7 +3111,7 @@
               "max_bdd_nodes": 41,
               "mean_bdd_nodes": 37.0,
               "node_count_cv": 0.1081,
-              "solve_time_ms": 4.5194,
+              "solve_time_ms": 5.0707,
               "stable": true
             },
             "drt": null,
@@ -3160,7 +3160,7 @@
               "max_bdd_nodes": 13,
               "mean_bdd_nodes": 10.5,
               "node_count_cv": 0.165,
-              "solve_time_ms": 0.5215,
+              "solve_time_ms": 0.5439,
               "stable": true
             },
             "drt": null,
@@ -3214,7 +3214,7 @@
               "max_bdd_nodes": 8,
               "mean_bdd_nodes": 8.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.5603,
+              "solve_time_ms": 0.6375,
               "stable": true
             },
             "drt": null,
@@ -3268,7 +3268,7 @@
               "max_bdd_nodes": 38,
               "mean_bdd_nodes": 38.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 2.6903,
+              "solve_time_ms": 3.3441,
               "stable": true
             },
             "drt": null,
@@ -3296,15 +3296,15 @@
         "content-length": "3471",
         "content-type": "application/json",
         "cache-control": "no-store",
-        "x-request-id": "a76715969106431ba9ede45c1d1eb843",
-        "x-kb-aal2-expires-at": "2026-12-25T12:17:58.868247+00:00"
+        "x-request-id": "86b3450c0bc5467f839e77ba2fa3a763",
+        "x-kb-aal2-expires-at": "2026-12-25T13:23:41.129283+00:00"
       },
       "body": {
         "schema_version": "kb-lemma-report/v1",
         "spec_tree_sha256": "d8d02a45e94e2ca8a7004da06e7cd4d29d3d64e40e8fd38eb1e13a8439325f44",
         "reflected_constants_sha256": "8d70aac4b1b7a94242bbcd33e4d35ecfc3f71bb97cd5709b9f64a94b329161b1",
         "all_proven": true,
-        "verified_at": "2026-12-25T12:02:58.885207Z",
+        "verified_at": "2026-12-25T13:08:41.146588Z",
         "verification_mode": "live",
         "total_duration_ms": 14.913,
         "caller_can_reverify": true,
@@ -3395,7 +3395,7 @@
               "max_bdd_nodes": 38,
               "mean_bdd_nodes": 38.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.8492,
+              "solve_time_ms": 0.8694,
               "stable": true
             },
             "drt": null,
@@ -3408,18 +3408,18 @@
         ],
         "receipt": {
           "schema_version": "kb-lemma-receipt/v1",
-          "receipt_id": "7c066957-f0a8-496e-bff3-d1fdb3842946",
-          "receipt_sha256": "7adac9e099be599de1e8bea2a43f60692d644676248533504e6315c3ee936cb5",
-          "request_id": "a76715969106431ba9ede45c1d1eb843",
+          "receipt_id": "bf5a148f-9a70-4384-adb6-53863f7128ae",
+          "receipt_sha256": "10f7690d77a3ff3946111c3b38e0c7796790686f71d0e3791fc38017a2b0f303",
+          "request_id": "86b3450c0bc5467f839e77ba2fa3a763",
           "theorem_id": "ADMIN_SECURITY_LEMMA_SUITE",
           "discharged_lemmas": [
             "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
           ],
           "failed_lemma": null,
           "spec_tree_sha256": "d8d02a45e94e2ca8a7004da06e7cd4d29d3d64e40e8fd38eb1e13a8439325f44",
-          "principal_id": "4d0cbc46-05b9-41b3-b829-e246bcee59ce",
+          "principal_id": "dbe8c25a-db95-4724-9667-aa9167303ca8",
           "agent_principal_id": null,
-          "workspace_id": "9203c700-0209-4abb-944c-3daa1b3dc09b",
+          "workspace_id": "9cf83a96-ac08-480d-8ed3-1e188fe63982",
           "object_id": null,
           "capability_mask": 0,
           "capabilities": [],
@@ -3428,7 +3428,7 @@
           "credential_fingerprint_12": null,
           "verdict": "PROVEN",
           "duration_us": 14913,
-          "receipt_hmac_sha256": "af3f77d0e4565a369aa6b7d30578b8abc860e11840a80975ff22be0f6ad8e873",
+          "receipt_hmac_sha256": "4fede75c922ae95a21222eb81fb54eee5e13d0add12f973724b5f964fdbcd09d",
           "receipt_key_id": "kek-test-v1",
           "complete_sharing_verified": null,
           "public_share_active": null
@@ -3449,38 +3449,38 @@
         "content-length": "1363",
         "content-type": "application/json",
         "cache-control": "no-store",
-        "x-request-id": "e676ee3ba6934daebacd0aae678783b4",
-        "x-kb-aal2-expires-at": "2026-12-25T12:17:58.936690+00:00"
+        "x-request-id": "af25bfff5b4d4e7aaaf876b89ac14560",
+        "x-kb-aal2-expires-at": "2026-12-25T13:23:41.195159+00:00"
       },
       "body": {
         "schema_version": "kb-lemma-receipts/v1",
         "count": 1,
         "items": [
           {
-            "activity_id": "691cfbe0-f7e6-48a3-b4eb-e12e0644a373",
-            "created_at": "2026-12-25T12:02:58.923303Z",
+            "activity_id": "5fbfd4b4-5401-4245-aae0-60993df26033",
+            "created_at": "2026-12-25T13:08:41.182824Z",
             "event_type": "LEMMA_VERIFICATION_EXECUTED",
-            "workspace_id": "9203c700-0209-4abb-944c-3daa1b3dc09b",
+            "workspace_id": "9cf83a96-ac08-480d-8ed3-1e188fe63982",
             "object_id": null,
             "object_type": null,
             "canonical_key": null,
-            "actor_principal_id": "4d0cbc46-05b9-41b3-b829-e246bcee59ce",
+            "actor_principal_id": "dbe8c25a-db95-4724-9667-aa9167303ca8",
             "actor_display_name": "User sa",
             "integrity_verified": true,
             "receipt": {
               "verdict": "PROVEN",
               "object_id": null,
-              "receipt_id": "7c066957-f0a8-496e-bff3-d1fdb3842946",
-              "request_id": "a76715969106431ba9ede45c1d1eb843",
+              "receipt_id": "bf5a148f-9a70-4384-adb6-53863f7128ae",
+              "request_id": "86b3450c0bc5467f839e77ba2fa3a763",
               "theorem_id": "ADMIN_SECURITY_LEMMA_SUITE",
               "duration_us": 14913,
               "capabilities": [],
               "failed_lemma": null,
-              "principal_id": "4d0cbc46-05b9-41b3-b829-e246bcee59ce",
-              "workspace_id": "9203c700-0209-4abb-944c-3daa1b3dc09b",
+              "principal_id": "dbe8c25a-db95-4724-9667-aa9167303ca8",
+              "workspace_id": "9cf83a96-ac08-480d-8ed3-1e188fe63982",
               "fencing_token": null,
               "receipt_key_id": "kek-test-v1",
-              "receipt_sha256": "7adac9e099be599de1e8bea2a43f60692d644676248533504e6315c3ee936cb5",
+              "receipt_sha256": "10f7690d77a3ff3946111c3b38e0c7796790686f71d0e3791fc38017a2b0f303",
               "schema_version": "kb-lemma-receipt/v1",
               "capability_mask": 0,
               "delegation_depth": 0,
@@ -3490,7 +3490,7 @@
               ],
               "agent_principal_id": null,
               "public_share_active": null,
-              "receipt_hmac_sha256": "af3f77d0e4565a369aa6b7d30578b8abc860e11840a80975ff22be0f6ad8e873",
+              "receipt_hmac_sha256": "4fede75c922ae95a21222eb81fb54eee5e13d0add12f973724b5f964fdbcd09d",
               "complete_sharing_verified": null,
               "credential_fingerprint_12": null
             }
@@ -3508,11 +3508,11 @@
     "response": {
       "status": 200,
       "headers": {
-        "content-length": "12007",
+        "content-length": "11970",
         "content-type": "application/json",
         "cache-control": "no-store",
-        "x-request-id": "921b5f6b58c14b838f873fcfd026cad4",
-        "x-kb-aal2-expires-at": "2026-12-25T12:17:58.977071+00:00"
+        "x-request-id": "82e4a5a7722e4e1e993d88fe92ae293b",
+        "x-kb-aal2-expires-at": "2026-12-25T13:23:41.235183+00:00"
       },
       "body_slice": {
         "overall_status": "unhealthy",
@@ -3547,7 +3547,7 @@
   "get_object_access_proof_receipt_200": {
     "request": {
       "method": "GET",
-      "path": "/api/v1/objects/01a2ad15-35e1-7c7a-8361-059b82e067d3/access",
+      "path": "/api/v1/objects/01a2ad51-5d6c-7fd3-8fc3-2f0279b5ef40/access",
       "actor": "SERVER_ADMIN (AAL2)"
     },
     "response": {
@@ -3555,26 +3555,26 @@
       "headers": {
         "content-length": "2632",
         "content-type": "application/json",
-        "x-request-id": "835cf40cd51d405a87687d5ca36d9957",
-        "x-kb-aal2-expires-at": "2026-12-25T12:17:58.816756+00:00"
+        "x-request-id": "7b9fff2ab16940d1bfcca4ca3b4fe0c4",
+        "x-kb-aal2-expires-at": "2026-12-25T13:23:41.082521+00:00"
       },
       "body": {
         "pill_label": "Project",
         "explicit_grant_count": 0,
         "inherited_scope": {
           "kind": "project",
-          "scope_label": "Project: LPD659",
-          "workspace_id": "9203c700-0209-4abb-944c-3daa1b3dc09b",
+          "scope_label": "Project: LP56C0",
+          "workspace_id": "9cf83a96-ac08-480d-8ed3-1e188fe63982",
           "workspace_name": "Lemma Test WS",
-          "project_id": "01a2ad15-35d6-7af5-b58f-d29918f628b7",
-          "project_key": "LPD659",
+          "project_id": "01a2ad51-5d61-7ae5-b8ed-bfcebec4b683",
+          "project_key": "LP56C0",
           "project_name": "Lemma Proj"
         },
         "users": [
           {
-            "principal_id": "05394680-c7a1-46a7-a5c0-b6430f0eb9dd",
-            "handle": "@usr-05394680c7a146a7a5c0b6430f0eb9dd",
-            "display_name": "User wa",
+            "principal_id": "0305fc00-5dc4-49d3-8f72-4739083a8464",
+            "handle": "@usr-0305fc005dc449d38f724739083a8464",
+            "display_name": "User pa",
             "capabilities": [
               "VIEW",
               "COMMENT",
@@ -3585,11 +3585,24 @@
               "ADMIN",
               "DELETE"
             ],
-            "grant_source": "workspace_admin"
+            "grant_source": "project_role"
           },
           {
-            "principal_id": "4d0cbc46-05b9-41b3-b829-e246bcee59ce",
-            "handle": "@usr-4d0cbc4605b941b3b829e246bcee59ce",
+            "principal_id": "13a830d9-f950-4b8e-a7c8-d74f194c0350",
+            "handle": "@usr-13a830d9f9504b8ea7c8d74f194c0350",
+            "display_name": "User member",
+            "capabilities": [
+              "VIEW",
+              "COMMENT",
+              "EDIT",
+              "TRANSITION",
+              "LINK"
+            ],
+            "grant_source": "workspace_role"
+          },
+          {
+            "principal_id": "dbe8c25a-db95-4724-9667-aa9167303ca8",
+            "handle": "@usr-dbe8c25adb9547249667aa9167303ca8",
             "display_name": "User sa",
             "capabilities": [
               "VIEW",
@@ -3604,22 +3617,9 @@
             "grant_source": "project_owner"
           },
           {
-            "principal_id": "53a47220-1b64-4465-bfff-0fe48d954477",
-            "handle": "@usr-53a472201b644465bfff0fe48d954477",
-            "display_name": "User member",
-            "capabilities": [
-              "VIEW",
-              "COMMENT",
-              "EDIT",
-              "TRANSITION",
-              "LINK"
-            ],
-            "grant_source": "workspace_role"
-          },
-          {
-            "principal_id": "c0cb6e0a-635b-4b01-a1c6-b2407bace143",
-            "handle": "@usr-c0cb6e0a635b4b01a1c6b2407bace143",
-            "display_name": "User pa",
+            "principal_id": "f72fea85-dc42-4437-9883-f174a130882e",
+            "handle": "@usr-f72fea85dc4244379883f174a130882e",
+            "display_name": "User wa",
             "capabilities": [
               "VIEW",
               "COMMENT",
@@ -3630,7 +3630,7 @@
               "ADMIN",
               "DELETE"
             ],
-            "grant_source": "project_role"
+            "grant_source": "workspace_admin"
           }
         ],
         "groups": [],
@@ -3648,16 +3648,16 @@
           "ADMIN",
           "DELETE"
         ],
-        "canonical_key": "LPD659-1",
+        "canonical_key": "LP56C0-1",
         "object_type": "issue",
         "owner_object_id": null,
         "owner_object_type": null,
         "owner_canonical_key": null,
         "proof_receipt": {
           "schema_version": "kb-lemma-receipt/v1",
-          "receipt_id": "63287c73-d650-57dd-924d-61493d8a2135",
-          "receipt_sha256": "effc1814ea391d60a083b42883b89c70e0db542a641152e59686a8332d1f9db8",
-          "request_id": "835cf40cd51d405a87687d5ca36d9957",
+          "receipt_id": "bc382ecc-61ba-5403-8a26-f43f8aa9e656",
+          "receipt_sha256": "663e1f6037d078b64e5840c7921c472a8fee9311f5cc8b310149e6a14b9154f8",
+          "request_id": "7b9fff2ab16940d1bfcca4ca3b4fe0c4",
           "theorem_id": "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
           "discharged_lemmas": [
             "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
@@ -3668,8 +3668,8 @@
           "spec_tree_sha256": "94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4",
           "principal_id": null,
           "agent_principal_id": null,
-          "workspace_id": "9203c700-0209-4abb-944c-3daa1b3dc09b",
-          "object_id": "01a2ad15-35e1-7c7a-8361-059b82e067d3",
+          "workspace_id": "9cf83a96-ac08-480d-8ed3-1e188fe63982",
+          "object_id": "01a2ad51-5d6c-7fd3-8fc3-2f0279b5ef40",
           "capability_mask": 255,
           "capabilities": [
             "VIEW",

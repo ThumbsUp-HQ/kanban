@@ -1,3 +1,50 @@
+# UI & UX Specialist Gate Audit (Round 5 Delta Sign-Off) - KAN-857
+
+- **Ticket:** `KAN-857` (`[KB-LEMMA-SEC-04] Implement Scrubbed LemmaProofReceipt Ledger, Admin Security Lemma REST API, Diagnostics Health, AccessManifest Proof & kanban-ctl lemmas verify`)
+- **Specialist Reviewer:** `ux-architect` (ArchitectUX)
+- **Audit Round:** Round 5 Post-Remediation Contract & UX Consumption Audit (`1894a412c7e160307fc2fbebe4d90d3991ccfeaa`)
+- **Browser Screenshots & Layout Scope:** `N/A - Non-UI REST/CLI Backend Ticket` (`0` `.tsx` or `.css` files modified; `kanban/web/openapi.json` and `kanban/web/src/api/schema.gen.ts` unchanged and verified clean by `pnpm --dir kanban/web check:api`; `SecurityLemmaStudio` and `<LemmaProofReceiptChip />` UI surfaces and multi-viewport Playwright screenshots remain scoped to `KAN-859`)
+
+---
+
+## 1. Round 5 Delta Verification (S3.4 Full-Depth Actor Redaction, Verdict Granularity & Diagnostics Isolation)
+
+1. **Full-Depth Cross-Workspace Actor Redaction on `GET /api/v1/admin/security/lemmas/receipts`:**
+   - Verified in [lemma_receipts.py](file:///home/adamoutler/kanban/kanban/services/lemma_receipts.py#L223-L243): `list_workspace_lemma_receipts` first computes `verified = verify_lemma_proof_receipt(payload_dict, master_kek=master_kek, expected_workspace_id=row["workspace_id"])` over the stored ledger row, and then for non-`SERVER_ADMIN` callers (`WORKSPACE_ADMIN`) redacts both the outer envelope (`actor_display_name = "Restricted Principal"`, `actor_principal_id = None`) and the inner receipt UUIDs (`payload_dict["principal_id"] = None`, `payload_dict["agent_principal_id"] = None`) whenever the actor belongs to another workspace, is RLS-hidden (`actor_ws is None`), or appears only in embedded receipt fields (`embedded_actor_only`).
+   - Eliminates any residual cross-workspace principal UUID disclosure inside `item.receipt` while preserving accurate `item.integrity_verified` status for the stored signed ledger entry.
+
+2. **Distinct `"UNVERIFIED"` vs `"COUNTEREXAMPLE"` Receipt Verdicts for RLS Catalog States:**
+   - Verified in [lemmas.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/lemmas.py#L576-L579): when `POST /api/v1/admin/security/lemmas/verify` encounters an RLS catalog failure, `_summarize_closure_verdict` emits `receipt.verdict = "COUNTEREXAMPLE"` strictly when `rls_verdict_value == "LEAK"`, and emits `receipt.verdict = "UNVERIFIED"` (with `failed_lemma = "RLS_CATALOG_EQUIVALENCE"`) when RLS reports `"POSSIBLE"` or `"UNKNOWN"`.
+   - Aligns the live verification receipt verdict semantics directly with `diagnostics.lemma_security.status` (`"unhealthy"` on `"LEAK"` vs `"degraded"` on `"POSSIBLE"` / `"UNKNOWN"`).
+
+3. **`SAVEPOINT`-Isolated Diagnostics Probe & Envelope Hardening:**
+   - Verified in [diagnostics.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/diagnostics.py#L1435-L1480): `verify_rls_catalog_equivalence` now runs inside `async with _maybe_savepoint(session):` so a database catalog exception rolls back cleanly to `lemma_security.status = "degraded"` and `rls_equivalence = "UNKNOWN"` without aborting the outer diagnostics transaction or breaking sibling subsystem cards, while keeping all 7 `details` values strictly flat scalars (`bool | int | str`).
+   - Verified in [receipts.py](file:///home/adamoutler/kanban/kanban/security/lemmas/receipts.py#L531-L605) and [lemmas.py](file:///home/adamoutler/kanban/kanban/cli/lemmas.py#L229-L238): `receipt_key_id` is bound into HMAC verification, `_REQUIRED_RECEIPT_KEYS` and `_HEX64_RE` on `spec_tree_sha256` reject partial/malformed receipt dicts deterministically, sub-millisecond receipt build latency holds (`p95 <= 0.49ms`), and operator CLI output explicitly surfaces `[missing_required_probes=True (privileged role required for --require-equivalence-probes)]`.
+
+4. **Static Gates & Expanded Coverage Proof:**
+   - [build-check.txt](file:///home/adamoutler/kanban/docs/qa/KAN-857/build-check.txt#L1-L86): all 10 static, dash, docs-taxonomy, secret-scan, `check:api`, TypeScript, ESLint, and Vite checks exit `0` (`STATIC_EXIT=0`).
+   - [unit-test-results.txt](file:///home/adamoutler/kanban/docs/qa/KAN-857/unit-test-results.txt#L52-L89): `32 + 188 + 13 = 233` tests pass under `-W error` (`TEST_EXIT=0`) with `99%` combined coverage across the 4 primary modules (`931` statements / `250` branches) and `95%` combined coverage across all `15` touched modules.
+
+---
+
+## 2. Explicit `KAN-859` Frontend Consumption Requirements (`SecurityLemmaStudio` & `<LemmaProofReceiptChip />`)
+
+1. **Nullable `receipt.principal_id` / `receipt.agent_principal_id` & Post-Verification Redaction Semantics:**
+   - In `SecurityLemmaStudio` receipt rows, render actor attribution from `item.actor_display_name ?? 'System'` (which displays `"Restricted Principal"` cleanly when `actor_principal_id === null` for `WORKSPACE_ADMIN`) and treat `receipt.principal_id` and `receipt.agent_principal_id` as nullable (`string | null`).
+   - Always trust `item.integrity_verified` for the ledger row integrity badge rather than recomputing `receipt_sha256` in browser JS over `item.receipt`, because `WORKSPACE_ADMIN` responses intentionally redact cross-workspace `receipt.principal_id` / `receipt.agent_principal_id` after server-side signature verification.
+2. **Distinct Amber `"UNVERIFIED"` vs Red `"COUNTEREXAMPLE"` Badge Styling:**
+   - Style `verdict === "UNVERIFIED"` (and `verdict === "STALE_DEPENDENCY"`) with amber warning tokens (`admin-diag-badge--warn` / fail-closed `"Access Proof Unverified"` chip state), reserving red danger tokens (`admin-diag-badge--danger`) for `COUNTEREXAMPLE`, `VACUOUS_ASSUMPTIONS`, and `COMPLEXITY_BUDGET_EXCEEDED`.
+3. **Synthetic `"RLS_CATALOG_EQUIVALENCE"` `failed_lemma` Target & `duration_us === 0` Copy (from Rounds 3-4):**
+   - Route clicks on `failed_lemma === "RLS_CATALOG_EQUIVALENCE"` to the RLS Equivalence summary section rather than DAG node lookup, and format `duration_us === 0` on manifest chips as `"Pre-verified catalog digest (<1 ms)"`.
+
+---
+
+## VERDICT: APPROVED
+
+`KAN-857` Round 5 (`1894a412c7e160307fc2fbebe4d90d3991ccfeaa`) passes the UI & UX Specialist Gate. Full-depth cross-workspace receipt actor redaction, `"UNVERIFIED"` vs `"COUNTEREXAMPLE"` RLS verdict precision, and `SAVEPOINT`-isolated diagnostics health align cleanly with `KAN-859` progressive-disclosure and anti-enumeration UX contracts.
+
+---
+
 # UI & UX Specialist Gate Audit (Round 4 Delta Sign-Off) - KAN-857
 
 - **Ticket:** `KAN-857` (`[KB-LEMMA-SEC-04] Implement Scrubbed LemmaProofReceipt Ledger, Admin Security Lemma REST API, Diagnostics Health, AccessManifest Proof & kanban-ctl lemmas verify`)
