@@ -95,6 +95,7 @@ jobs:
                 --ignore=mcp/tests/agent \
                 --ignore=mcp/tests/docs/test_docs_tools.py \
                 --ignore=mcp/tests/test_ephemeral_auth.py \
+                --ignore=mcp/tests/surfaces/test_manage_access_policies_lemmas.py \
                 tests/test_workspace_layout.py \
                 tests/unit \
                 tests/integration \
@@ -250,6 +251,7 @@ jobs:
                 mcp/tests/agent \
                 mcp/tests/docs/test_docs_tools.py \
                 mcp/tests/test_ephemeral_auth.py \
+                mcp/tests/surfaces/test_manage_access_policies_lemmas.py \
                 --cov=database --cov=kanban --cov=mcp --cov=agent --cov=scripts \
                 --cov-branch --cov-report= -q
             '

@@ -292,7 +292,10 @@ def attest_gate_dispatch_attenuation(  # noqa: PLR0913, PLR0915
     hook_enabled = bool(raw_hook_enabled) if isinstance(raw_hook_enabled, bool) else True
     scope_active = bool(ephemeral_claims.get("scope_active", agent_active and hook_enabled))
 
-    eph_bytes = bytes(ctx.ephemeral_token)
+    raw_eph = getattr(ctx, "ephemeral_token", None)
+    eph_bytes = bytes(raw_eph) if raw_eph is not None else b""
+    verdict_nonce = getattr(ctx, "verdict_nonce", None)
+    collector = getattr(ctx, "transcript_collector", None)
     eph_str = eph_bytes.decode("utf-8", errors="ignore")
     fp12 = str(ephemeral_claims.get("token_fingerprint_12") or fingerprint_token_12(eph_bytes))
     request_id = f"gate-exec:{eff_exec_seed}:{hook_id or 'default'}"
@@ -450,11 +453,11 @@ def attest_gate_dispatch_attenuation(  # noqa: PLR0913, PLR0915
             delegation_depth=max(0, leaf_depth),
             credential_fingerprint_12=safe_fp12,
             duration_us=elapsed_us,
-            verdict_nonce=ctx.verdict_nonce,
+            verdict_nonce=verdict_nonce,
             extra_secrets=(eph_str,) if eph_str else (),
         )
-        if ctx.transcript_collector is not None:
-            ctx.transcript_collector.harness_metadata["proof_receipt"] = fail_receipt.to_dict()
+        if collector is not None:
+            collector.harness_metadata["proof_receipt"] = fail_receipt.to_dict()
         raise GateAttenuationViolationError(
             code=err_code,
             invariant_id=invariant_id,
@@ -480,11 +483,11 @@ def attest_gate_dispatch_attenuation(  # noqa: PLR0913, PLR0915
         delegation_depth=leaf_depth,
         credential_fingerprint_12=fp12,
         duration_us=elapsed_us,
-        verdict_nonce=ctx.verdict_nonce,
+        verdict_nonce=verdict_nonce,
         extra_secrets=(eph_str,) if eph_str else (),
     )
-    if ctx.transcript_collector is not None:
-        ctx.transcript_collector.harness_metadata["proof_receipt"] = proven_receipt.to_dict()
+    if collector is not None:
+        collector.harness_metadata["proof_receipt"] = proven_receipt.to_dict()
     return GateAttenuationResult(witness=witness, receipt=proven_receipt)
 
 
