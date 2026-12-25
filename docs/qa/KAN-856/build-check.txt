@@ -32,4 +32,6 @@ Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt ex
 === check_docs_taxonomy ===
 Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/kanban/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
 OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
-=== ALL 6 STATIC CHECKS PASSED ===
+=== secret_scan_gate.py --full-history ===
+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+=== ALL 7 STATIC AND SECURITY CHECKS PASSED ===
