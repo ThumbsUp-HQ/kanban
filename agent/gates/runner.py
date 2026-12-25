@@ -91,6 +91,7 @@ GATE_CONFINEMENT_DISCHARGED_LEMMAS: Final[tuple[str, ...]] = (
 DEFAULT_GATE_EPHEMERAL_TOOLS: Final[frozenset[str]] = frozenset(
     {"search_tickets", "read_ticket", "search_knowledge", "read_doc"}
 )
+MAX_TRANSITION_HOP_DEPTH: Final[int] = 3
 _ACTIVE_EXECUTION_STATES: Final[frozenset[str]] = frozenset({"running_sync", "pending_async"})
 _MAX_CAP_MASK: Final[int] = 0xFF
 
@@ -186,6 +187,25 @@ def _resolve_ephemeral_tools(
     return DEFAULT_GATE_EPHEMERAL_TOOLS
 
 
+def _assert_valid_transition_hop_depth(execution: object) -> None:
+    """Validate cascaded workflow transition hop_depth in 0..MAX_TRANSITION_HOP_DEPTH."""
+    raw_hop_depth = _extract_attr_or_key(execution, "hop_depth")
+    if raw_hop_depth is None:
+        return
+    if (
+        isinstance(raw_hop_depth, int)
+        and not isinstance(raw_hop_depth, bool)
+        and 0 <= int(raw_hop_depth) <= MAX_TRANSITION_HOP_DEPTH
+    ):
+        return
+    inv_id = "AMEP_I1"
+    detail = (
+        f"Workflow transition hop_depth {raw_hop_depth!r} violates "
+        f"0 <= hop_depth <= {MAX_TRANSITION_HOP_DEPTH}."
+    )
+    raise DelegationAttenuationError(inv_id, detail, step_index=0)
+
+
 def attest_gate_dispatch_attenuation(  # noqa: PLR0913, PLR0915
     *,
     ctx: RenderedContext,
@@ -264,12 +284,6 @@ def attest_gate_dispatch_attenuation(  # noqa: PLR0913, PLR0915
     exec_status_ok = (
         raw_exec_status in _ACTIVE_EXECUTION_STATES if isinstance(raw_exec_status, str) else True
     )
-    raw_hop_depth = _extract_attr_or_key(execution, "hop_depth")
-    hop_depth = (
-        int(raw_hop_depth)
-        if isinstance(raw_hop_depth, int) and not isinstance(raw_hop_depth, bool)
-        else 0
-    )
     raw_inv_active = _extract_attr_or_key(execution, "invoking_principal_active")
     invoking_active = bool(raw_inv_active) if isinstance(raw_inv_active, bool) else True
     root_active = bool(ephemeral_claims.get("root_active", invoking_active and exec_status_ok))
@@ -339,11 +353,12 @@ def attest_gate_dispatch_attenuation(  # noqa: PLR0913, PLR0915
         leaf_expires_ns = int(raw_exp) if raw_exp is not None else None
     else:
         leaf_expires_ns = now_ns + bounded_timeout_ns
-    leaf_depth = int(ephemeral_claims.get("depth", 2 + hop_depth))
+    leaf_depth = int(ephemeral_claims.get("depth", 2))
     leaf_max_depth = int(ephemeral_claims.get("max_depth", MAX_DELEGATION_DEPTH))
     leaf_active = bool(ephemeral_claims.get("active", True))
 
     try:
+        _assert_valid_transition_hop_depth(execution)
         step0 = DelegationStep(
             step_kind="workflow_execution",
             credential_id=exec_uuid,
@@ -357,7 +372,7 @@ def attest_gate_dispatch_attenuation(  # noqa: PLR0913, PLR0915
             remaining_calls=MAX_EPHEMERAL_CALLS,
             issued_at_mono_ns=now_ns,
             expires_at_mono_ns=now_ns + MAX_EPHEMERAL_TTL_NS,
-            depth=hop_depth,
+            depth=0,
             max_depth=MAX_DELEGATION_DEPTH,
             active=root_active,
         )
@@ -370,11 +385,11 @@ def attest_gate_dispatch_attenuation(  # noqa: PLR0913, PLR0915
             workspace_allowlist=frozenset({agent_ws_uuid}),
             project_allowlist=frozenset({scope_proj_uuid}),
             capability_mask=int(Capability.VIEW),
-            allowed_tools=DEFAULT_GATE_EPHEMERAL_TOOLS,
+            allowed_tools=ALLOWED_EPHEMERAL_TOOLS,
             remaining_calls=MAX_EPHEMERAL_CALLS,
             issued_at_mono_ns=now_ns,
             expires_at_mono_ns=now_ns + bounded_timeout_ns,
-            depth=1 + hop_depth,
+            depth=1,
             max_depth=MAX_DELEGATION_DEPTH,
             active=scope_active,
         )

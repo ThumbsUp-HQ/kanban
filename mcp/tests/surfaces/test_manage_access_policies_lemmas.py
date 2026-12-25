@@ -29,6 +29,7 @@ from kanban.auth.sessions.csrf import (
     PRE_SESSION_ID,
     generate_csrf_token,
 )
+from kanban.security.boundary import CredentialBoundary
 from kanban.security.envelope import StaticKekProvider
 from kanban.security.keys import KeyMaterial
 from kanban.tests.security.helpers import (
@@ -72,6 +73,11 @@ def _syn(*parts: str) -> str:
     return "".join(parts)
 
 
+_KIND_API_KEY = "api_key"
+_KIND_EPHEMERAL = "ephemeral"
+_KIND_OAUTH = "oauth"
+
+
 def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
@@ -91,6 +97,8 @@ class _LemmaMcpEnv:
     token_server_admin_read: str
     token_server_admin_write: str
     token_server_admin_aal1: str
+    token_server_admin_unverified_prov: str
+    token_non_admin_surface: str
     token_workspace_admin: str
     token_member: str
 
@@ -188,6 +196,25 @@ async def lemma_mcp_env(
     tok_aal1 = _syn("kb", "_adm_", "aal1_", "4" * 32)
     tok_ws_adm = _syn("kb", "_adm_", "wsadm_", "5" * 32)
     tok_member = _syn("kb", "_adm_", "member_", "6" * 32)
+    tok_unverified_prov = _syn("kb", "_adm_", "noprov_", "7" * 32)
+    tok_non_admin_surface = _syn("kb", "_agt_", "nonadm_", "8" * 32)
+
+    verified_admin_boundary = CredentialBoundary(
+        surface="admin",
+        scope_tier="global",
+        has_aal2_provenance=True,
+    )
+    unverified_admin_boundary = CredentialBoundary(
+        surface="admin",
+        scope_tier="global",
+        has_aal2_provenance=False,
+    )
+    verified_ws_admin_boundary = CredentialBoundary(
+        surface="admin",
+        scope_tier="workspace",
+        workspace_allowlist=frozenset({ws_id}),
+        has_aal2_provenance=True,
+    )
 
     token_map = {
         tok_full: PrincipalContext(
@@ -195,30 +222,63 @@ async def lemma_mcp_env(
             workspace_id=ws_id,
             token_scopes=("admin:read", "admin:write", "admin:destructive"),
             aal_level=2,
+            is_mcp_credential=True,
+            token_kind=_KIND_API_KEY,
+            credential_boundary=verified_admin_boundary,
         ),
         tok_read: PrincipalContext(
             principal_id=server_admin_id,
             workspace_id=ws_id,
             token_scopes=("admin:read",),
             aal_level=2,
+            is_mcp_credential=True,
+            token_kind=_KIND_API_KEY,
+            credential_boundary=verified_admin_boundary,
         ),
         tok_write: PrincipalContext(
             principal_id=server_admin_id,
             workspace_id=ws_id,
             token_scopes=("admin:read", "admin:write"),
             aal_level=2,
+            is_mcp_credential=True,
+            token_kind=_KIND_API_KEY,
+            credential_boundary=verified_admin_boundary,
         ),
         tok_aal1: PrincipalContext(
             principal_id=server_admin_id,
             workspace_id=ws_id,
             token_scopes=("admin:read", "admin:write", "admin:destructive"),
             aal_level=1,
+            is_mcp_credential=True,
+            token_kind=_KIND_API_KEY,
+            credential_boundary=unverified_admin_boundary,
+        ),
+        tok_unverified_prov: PrincipalContext(
+            principal_id=server_admin_id,
+            workspace_id=ws_id,
+            token_scopes=("admin:read", "admin:write", "admin:destructive"),
+            aal_level=2,
+            is_mcp_credential=True,
+            token_kind=_KIND_API_KEY,
+            credential_boundary=unverified_admin_boundary,
+        ),
+        tok_non_admin_surface: PrincipalContext(
+            principal_id=server_admin_id,
+            workspace_id=ws_id,
+            token_scopes=("admin:read", "admin:write", "admin:destructive"),
+            aal_level=2,
+            is_mcp_credential=True,
+            token_kind=_KIND_EPHEMERAL,
+            credential_boundary=verified_admin_boundary,
         ),
         tok_ws_adm: PrincipalContext(
             principal_id=ws_admin_id,
             workspace_id=ws_id,
             token_scopes=("admin:read", "admin:write"),
             aal_level=2,
+            is_mcp_credential=True,
+            token_kind=_KIND_API_KEY,
+            credential_boundary=verified_ws_admin_boundary,
         ),
         tok_member: PrincipalContext(
             principal_id=member_id,
@@ -272,6 +332,8 @@ async def lemma_mcp_env(
                 token_server_admin_read=tok_read,
                 token_server_admin_write=tok_write,
                 token_server_admin_aal1=tok_aal1,
+                token_server_admin_unverified_prov=tok_unverified_prov,
+                token_non_admin_surface=tok_non_admin_surface,
                 token_workspace_admin=tok_ws_adm,
                 token_member=tok_member,
             )
@@ -633,6 +695,32 @@ async def test_manage_access_policies_negative_surfaces_scopes_and_aal2(
     assert is_err_aal_up
     assert aal_up_data["error"]["code"] == "AAL2_REQUIRED"
 
+    # 3b. Upstream CredentialBoundary without has_aal2_provenance -> AAL2_REQUIRED via policy.py
+    is_err_noprov, _, noprov_data = await _rpc_call_tool(
+        env.mcp_client,
+        "/mcp/admin",
+        "manage_access_policies",
+        {"action": "verify_lemmas"},
+        subject_token=env.token_server_admin_unverified_prov,
+        scopes="admin:write",
+        aal_level=2,
+    )
+    assert is_err_noprov
+    assert noprov_data["error"]["code"] == "AAL2_REQUIRED"
+
+    # 3c. Non-kb_adm_* subject token rejected at MCP boundary before upstream call -> AAL2_REQUIRED
+    is_err_nonadm, _, nonadm_data = await _rpc_call_tool(
+        env.mcp_client,
+        "/mcp/admin",
+        "manage_access_policies",
+        {"action": "verify_lemmas"},
+        subject_token=env.token_non_admin_surface,
+        scopes="admin:write",
+        aal_level=2,
+    )
+    assert is_err_nonadm
+    assert nonadm_data["error"]["code"] == "AAL2_REQUIRED"
+
     # 4. verify_lemmas by WORKSPACE_ADMIN -> INSUFFICIENT_PERMISSION
     is_err_ws, _, ws_data = await _rpc_call_tool(
         env.mcp_client,
@@ -713,10 +801,44 @@ async def test_manage_access_policies_unit_validation_and_projection_branches() 
     finally:
         reset_current_mcp_context(tok_ro)
 
+    unit_adm_tok = _syn("kb", "_adm_", "unit_", "0" * 32)
+    for bad_ctx in (
+        McpRequestContext(
+            surface=Surface.ADMIN,
+            client=fake_client,  # type: ignore[arg-type]
+            subject_token=unit_adm_tok,
+            caller_scopes=frozenset({"admin:write"}),
+            aal_level=2,
+            token_kind=_KIND_OAUTH,
+        ),
+        McpRequestContext(
+            surface=Surface.ADMIN,
+            client=fake_client,  # type: ignore[arg-type]
+            subject_token=None,
+            caller_scopes=frozenset({"admin:write"}),
+            aal_level=2,
+        ),
+        McpRequestContext(
+            surface=Surface.AGENT,
+            client=fake_client,  # type: ignore[arg-type]
+            subject_token=unit_adm_tok,
+            caller_scopes=frozenset({"admin:write"}),
+            aal_level=2,
+        ),
+    ):
+        tok_bad_prov = set_current_mcp_context(bad_ctx)
+        try:
+            with pytest.raises(KbMcpError) as exc_bad_prov:
+                await manage_access_policies_tool({"action": "verify_lemmas"})
+            assert exc_bad_prov.value.code == McpErrorCode.AAL2_REQUIRED
+        finally:
+            reset_current_mcp_context(tok_bad_prov)
+
     tok = set_current_mcp_context(
         McpRequestContext(
             surface=Surface.ADMIN,
             client=fake_client,  # type: ignore[arg-type]
+            subject_token=unit_adm_tok,
             caller_scopes=frozenset({"admin:write"}),
             aal_level=2,
         )

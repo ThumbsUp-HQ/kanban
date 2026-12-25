@@ -2,10 +2,10 @@ $ uv run ruff check .
 All checks passed!
 
 $ uv run ruff format --check .
-4601 files already formatted
+4604 files already formatted
 
 $ uv run mypy
-Success: no issues found in 1884 source files
+Success: no issues found in 1880 source files
 
 $ uv run lint-imports
 
@@ -23,16 +23,15 @@ $ uv run lint-imports
 Contracts
 ---------
 
-Analyzed 1648 files, 7425 dependencies.
+Analyzed 1648 files, 7426 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-mcp forbidden from importing database KEPT (93 ignored imports)
+mcp forbidden from importing database KEPT (94 ignored imports)
 
 Contracts: 2 kept, 0 broken.
 
 $ uv run python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 
 $ uv run python -m scripts.check_docs_taxonomy
 Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/kanban/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...

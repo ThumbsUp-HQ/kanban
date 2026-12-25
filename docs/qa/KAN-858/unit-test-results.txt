@@ -29,16 +29,16 @@ agent/tests/cli/test_validate_lemmas.py::test_gate_runner_aborts_fail_closed_bef
 agent/tests/cli/test_validate_lemmas.py::test_validate_lemmas_cli_offline_positive_smt2_and_amep_violations PASSED [ 93%]
 agent/tests/cli/test_validate_lemmas.py::test_validate_lemmas_cli_negative_hygiene_io_and_solver_branches PASSED [100%]
 
-============================= 16 passed in 10.76s ==============================
+============================= 16 passed in 11.21s ==============================
 
 $ uv run coverage report --include="mcp/surfaces/admin/manage_access_policies.py,agent/cli_commands/validate_lemmas.py,mcp/errors.py" --show-missing
 Name                                           Stmts   Miss Branch BrPart  Cover   Missing
 ------------------------------------------------------------------------------------------
 agent/cli_commands/validate_lemmas.py            370      2    106      4    99%   310-311, 331->333, 333->335, 373->371
 mcp/errors.py                                     91      1      2      1    98%   142
-mcp/surfaces/admin/manage_access_policies.py     302      1    160      1    99%   422
+mcp/surfaces/admin/manage_access_policies.py     304      1    160      1    99%   423
 ------------------------------------------------------------------------------------------
-TOTAL                                            763      4    268      6    99%
+TOTAL                                            765      4    268      6    99%
 
 $ uv run pytest -W error agent/tests/cli/test_validate_lemmas.py -k "validate_lemmas_cli" --disable-socket -v
 ============================= test session starts ==============================
@@ -53,29 +53,29 @@ collecting ... collected 12 items / 10 deselected / 2 selected
 agent/tests/cli/test_validate_lemmas.py::test_validate_lemmas_cli_offline_positive_smt2_and_amep_violations PASSED [ 50%]
 agent/tests/cli/test_validate_lemmas.py::test_validate_lemmas_cli_negative_hygiene_io_and_solver_branches PASSED [100%]
 
-======================= 2 passed, 10 deselected in 3.06s =======================
+======================= 2 passed, 10 deselected in 3.08s =======================
 
 $ uv run pytest -W error mcp/tests/surfaces/test_manage_access_policies_lemmas.py mcp/tests/admin/test_manage_access_policies.py mcp/tests/test_admin_scope_requirements_all_12.py mcp/tests/test_schema_budget.py mcp/tests/test_lod_help.py agent/tests/cli/ agent/tests/gates/ tests/test_workspace_layout.py --cov=mcp --cov=agent --cov-branch --cov-report= -q
 ........................................................................ [ 30%]
 ........................................................................ [ 61%]
 ........................................................................ [ 91%]
 ....................                                                     [100%]
-236 passed in 44.98s
+236 passed in 46.94s
 
 $ uv run coverage report --include="mcp/errors.py,mcp/help.py,mcp/surfaces/admin/manage_access_policies.py,agent/gates/runner.py,agent/cli_commands/validate_lemmas.py,agent/cli.py" --show-missing
 Name                                           Stmts   Miss Branch BrPart  Cover   Missing
 ------------------------------------------------------------------------------------------
 agent/cli.py                                      83      1      8      1    98%   320
 agent/cli_commands/validate_lemmas.py            370      2    106      4    99%   310-311, 331->333, 333->335, 373->371
-agent/gates/runner.py                            580     12    180     26    95%   143->147, 456->458, 486->488, 503, 708->711, 711->721, 716->721, 1009->1020, 1021-1023, 1051->1188, 1054->1056, 1093, 1095, 1110, 1112, 1114, 1150->1174, 1185->1188, 1251->1253, 1253->1282, 1258->1282, 1260->1282, 1274->1282, 1279-1280, 1418->1422, 1449->1435, 1472->1435, 1474-1475
+agent/gates/runner.py                            592     12    184     26    95%   144->148, 474->476, 504->506, 521, 726->729, 729->739, 734->739, 1027->1038, 1039-1041, 1069->1206, 1072->1074, 1111, 1113, 1128, 1130, 1132, 1168->1192, 1203->1206, 1269->1271, 1271->1300, 1276->1300, 1278->1300, 1292->1300, 1297-1298, 1436->1440, 1467->1453, 1490->1453, 1492-1493
 mcp/errors.py                                     91      1      2      1    98%   142
 mcp/help.py                                       61      2     24      2    95%   133, 150
-mcp/surfaces/admin/manage_access_policies.py     302      1    160      1    99%   422
+mcp/surfaces/admin/manage_access_policies.py     304      1    160      1    99%   423
 ------------------------------------------------------------------------------------------
-TOTAL                                           1487     19    480     35    97%
+TOTAL                                           1501     19    484     35    97%
 
-$ uv run pytest -W error kanban/tests/ci/test_secret_scan_gate.py -q
-.............                                                            [100%]
-13 passed in 0.82s
+$ uv run pytest -W error kanban/tests/workflows/test_gate_system_error_semantics.py kanban/tests/ci/test_secret_scan_gate.py -q
+....................                                                     [100%]
+20 passed in 4.47s
 
 TEST_EXIT=0

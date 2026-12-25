@@ -28,6 +28,7 @@ MIN_RECEIPT_LIMIT: Final[int] = 1
 MAX_RECEIPT_LIMIT: Final[int] = 50
 DEFAULT_RECEIPT_LIMIT: Final[int] = 20
 MIN_AAL2_LEVEL: Final[int] = 2
+_ADMIN_API_KEY_KIND: Final[str] = "api_key"
 
 MANAGE_ACCESS_POLICIES_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -675,7 +676,13 @@ async def _handle_lemma_actions(
         return _format_lemma_report(report, lod=lod)
 
     if action == "verify_lemmas":
-        if ctx.aal_level < MIN_AAL2_LEVEL:
+        raw_subject_token = (ctx.subject_token or "").strip()
+        if (
+            ctx.surface != Surface.ADMIN
+            or ctx.aal_level < MIN_AAL2_LEVEL
+            or (ctx.token_kind is not None and ctx.token_kind != _ADMIN_API_KEY_KIND)
+            or not raw_subject_token.startswith("kb_adm_")
+        ):
             raise KbMcpError(
                 code=McpErrorCode.AAL2_REQUIRED,
                 message=(

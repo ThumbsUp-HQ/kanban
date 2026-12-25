@@ -996,7 +996,7 @@ index 6ebf709b..8d6a584b 100644
          token_bytes = bytes(ephemeral_token)
      elif isinstance(ephemeral_token, bytes):
 diff --git a/agent/gates/runner.py b/agent/gates/runner.py
-index 4ad2e5f7..9dfe37c6 100644
+index 4ad2e5f7..75c23d90 100644
 --- a/agent/gates/runner.py
 +++ b/agent/gates/runner.py
 @@ -9,8 +9,10 @@ import contextlib
@@ -1011,7 +1011,7 @@ index 4ad2e5f7..9dfe37c6 100644
  
  from sqlalchemy import or_, select, text
  
-@@ -29,21 +31,465 @@ from database.models.workflow import (
+@@ -29,21 +31,480 @@ from database.models.workflow import (
      WorkflowTransitionHook,
  )
  from database.session import RLSContext, RLSSessionFactory
@@ -1076,6 +1076,7 @@ index 4ad2e5f7..9dfe37c6 100644
 +DEFAULT_GATE_EPHEMERAL_TOOLS: Final[frozenset[str]] = frozenset(
 +    {"search_tickets", "read_ticket", "search_knowledge", "read_doc"}
 +)
++MAX_TRANSITION_HOP_DEPTH: Final[int] = 3
 +_ACTIVE_EXECUTION_STATES: Final[frozenset[str]] = frozenset({"running_sync", "pending_async"})
 +_MAX_CAP_MASK: Final[int] = 0xFF
 +
@@ -1171,6 +1172,25 @@ index 4ad2e5f7..9dfe37c6 100644
 +    return DEFAULT_GATE_EPHEMERAL_TOOLS
 +
 +
++def _assert_valid_transition_hop_depth(execution: object) -> None:
++    """Validate cascaded workflow transition hop_depth in 0..MAX_TRANSITION_HOP_DEPTH."""
++    raw_hop_depth = _extract_attr_or_key(execution, "hop_depth")
++    if raw_hop_depth is None:
++        return
++    if (
++        isinstance(raw_hop_depth, int)
++        and not isinstance(raw_hop_depth, bool)
++        and 0 <= int(raw_hop_depth) <= MAX_TRANSITION_HOP_DEPTH
++    ):
++        return
++    inv_id = "AMEP_I1"
++    detail = (
++        f"Workflow transition hop_depth {raw_hop_depth!r} violates "
++        f"0 <= hop_depth <= {MAX_TRANSITION_HOP_DEPTH}."
++    )
++    raise DelegationAttenuationError(inv_id, detail, step_index=0)
++
++
 +def attest_gate_dispatch_attenuation(  # noqa: PLR0913, PLR0915
 +    *,
 +    ctx: RenderedContext,
@@ -1249,12 +1269,6 @@ index 4ad2e5f7..9dfe37c6 100644
 +    exec_status_ok = (
 +        raw_exec_status in _ACTIVE_EXECUTION_STATES if isinstance(raw_exec_status, str) else True
 +    )
-+    raw_hop_depth = _extract_attr_or_key(execution, "hop_depth")
-+    hop_depth = (
-+        int(raw_hop_depth)
-+        if isinstance(raw_hop_depth, int) and not isinstance(raw_hop_depth, bool)
-+        else 0
-+    )
 +    raw_inv_active = _extract_attr_or_key(execution, "invoking_principal_active")
 +    invoking_active = bool(raw_inv_active) if isinstance(raw_inv_active, bool) else True
 +    root_active = bool(ephemeral_claims.get("root_active", invoking_active and exec_status_ok))
@@ -1324,11 +1338,12 @@ index 4ad2e5f7..9dfe37c6 100644
 +        leaf_expires_ns = int(raw_exp) if raw_exp is not None else None
 +    else:
 +        leaf_expires_ns = now_ns + bounded_timeout_ns
-+    leaf_depth = int(ephemeral_claims.get("depth", 2 + hop_depth))
++    leaf_depth = int(ephemeral_claims.get("depth", 2))
 +    leaf_max_depth = int(ephemeral_claims.get("max_depth", MAX_DELEGATION_DEPTH))
 +    leaf_active = bool(ephemeral_claims.get("active", True))
 +
 +    try:
++        _assert_valid_transition_hop_depth(execution)
 +        step0 = DelegationStep(
 +            step_kind="workflow_execution",
 +            credential_id=exec_uuid,
@@ -1342,7 +1357,7 @@ index 4ad2e5f7..9dfe37c6 100644
 +            remaining_calls=MAX_EPHEMERAL_CALLS,
 +            issued_at_mono_ns=now_ns,
 +            expires_at_mono_ns=now_ns + MAX_EPHEMERAL_TTL_NS,
-+            depth=hop_depth,
++            depth=0,
 +            max_depth=MAX_DELEGATION_DEPTH,
 +            active=root_active,
 +        )
@@ -1355,11 +1370,11 @@ index 4ad2e5f7..9dfe37c6 100644
 +            workspace_allowlist=frozenset({agent_ws_uuid}),
 +            project_allowlist=frozenset({scope_proj_uuid}),
 +            capability_mask=int(Capability.VIEW),
-+            allowed_tools=DEFAULT_GATE_EPHEMERAL_TOOLS,
++            allowed_tools=ALLOWED_EPHEMERAL_TOOLS,
 +            remaining_calls=MAX_EPHEMERAL_CALLS,
 +            issued_at_mono_ns=now_ns,
 +            expires_at_mono_ns=now_ns + bounded_timeout_ns,
-+            depth=1 + hop_depth,
++            depth=1,
 +            max_depth=MAX_DELEGATION_DEPTH,
 +            active=scope_active,
 +        )
@@ -1478,7 +1493,7 @@ index 4ad2e5f7..9dfe37c6 100644
  
  MAX_GATE_COMMENTS = 200
  _MIN_OLLAMA_NUM_CTX = 2048
-@@ -449,6 +895,49 @@ class GateWorkerRunner:
+@@ -449,6 +910,49 @@ class GateWorkerRunner:
              to_state_group = raw_to_group if isinstance(raw_to_group, str) else None
              exec_dict: dict[str, Any] = {
                  "id": str(execution.id) if execution else execution_id_str,
@@ -1528,7 +1543,7 @@ index 4ad2e5f7..9dfe37c6 100644
                  "project_key": project.identifier if project else "KAN",
                  "from_state": from_state.name if from_state else "Unknown",
                  "to_state": to_state_name,
-@@ -481,6 +970,21 @@ class GateWorkerRunner:
+@@ -481,6 +985,21 @@ class GateWorkerRunner:
              )
              agent_dict: dict[str, Any] = {
                  "slug": agent_def.slug if agent_def else "agent",
@@ -1611,10 +1626,10 @@ index 57bbc594..679778b9 100644
                  async with asyncio.timeout(float(timeout_ms) / 1000.0):
 diff --git a/agent/tests/cli/test_validate_lemmas.py b/agent/tests/cli/test_validate_lemmas.py
 new file mode 100644
-index 00000000..028a831c
+index 00000000..f810c234
 --- /dev/null
 +++ b/agent/tests/cli/test_validate_lemmas.py
-@@ -0,0 +1,853 @@
+@@ -0,0 +1,924 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Unit tests for Gate Runner AMEP witness/receipt & offline kanban-agent validate-lemmas CLI."""
@@ -1939,6 +1954,77 @@ index 00000000..028a831c
 +            payload={"ephemeral_claims": {"expires_at_mono_ns": None}},
 +        )
 +    ctx_exp.destroy()
++
++    # Verify cascaded child workflow transitions (hop_depth 0..3) and /mcp/docs 'search' tool pass
++    for valid_hop_depth in (0, 1, 2, 3):
++        registry_hop = HarnessRegistry()
++        spy_hop = _SpyHarness()
++        registry_hop.register("fixture", spy_hop)
++        coord_hop = _RecordingCoordinator()
++        worker_hop = GateWorker(registry=registry_hop, coordinator=coord_hop)
++        await worker_hop.handle_dispatch(
++            {
++                "execution_id": str(uuid.uuid4()),
++                "hook_id": str(uuid.uuid4()),
++                "execution": {
++                    "workspace_id": str(ws_id),
++                    "project_id": str(proj_id),
++                    "project_key": "KAN",
++                    "hop_depth": valid_hop_depth,
++                },
++                "issue": {"id": str(issue_id), "key": "KAN-858"},
++                "agent_def": {
++                    "slug": "reality-checker",
++                    "harness_kind": "fixture",
++                    "mcp_allowed_tools": [
++                        "search_tickets",
++                        "read_ticket",
++                        "search",
++                        "read_doc",
++                    ],
++                },
++            }
++        )
++        assert spy_hop.called is True
++        assert len(coord_hop.decisions) == 1
++        assert len(coord_hop.failures) == 0
++        hop_receipt = coord_hop.transcripts[0]["harness_metadata"]["proof_receipt"]
++        assert hop_receipt["verdict"] == "PROVEN"
++        assert hop_receipt["delegation_depth"] == 2
++        assert verify_lemma_proof_receipt(hop_receipt) is True
++
++    # Verify out-of-range or malformed hop_depth (-1, 4, non-int) fails closed pre-harness (AMEP_I1)
++    for invalid_hop_depth in (-1, 4, "bad", True):
++        registry_bad_hop = HarnessRegistry()
++        spy_bad_hop = _SpyHarness()
++        registry_bad_hop.register("fixture", spy_bad_hop)
++        coord_bad_hop = _RecordingCoordinator()
++        worker_bad_hop = GateWorker(registry=registry_bad_hop, coordinator=coord_bad_hop)
++        await worker_bad_hop.handle_dispatch(
++            {
++                "execution_id": str(uuid.uuid4()),
++                "hook_id": str(uuid.uuid4()),
++                "execution": {
++                    "workspace_id": str(ws_id),
++                    "project_id": str(proj_id),
++                    "project_key": "KAN",
++                    "hop_depth": invalid_hop_depth,
++                },
++                "issue": {"id": str(issue_id), "key": "KAN-858"},
++                "agent_def": {
++                    "slug": "reality-checker",
++                    "harness_kind": "fixture",
++                    "mcp_allowed_tools": ["read_ticket"],
++                },
++            }
++        )
++        assert spy_bad_hop.called is False
++        assert len(coord_bad_hop.failures) == 1
++        assert coord_bad_hop.failures[0][2] == "DELEGATION_ATTENUATION_VIOLATION"
++        bad_hop_receipt = coord_bad_hop.transcripts[0]["harness_metadata"]["proof_receipt"]
++        assert bad_hop_receipt["verdict"] == "COUNTEREXAMPLE"
++        assert bad_hop_receipt["failed_lemma"] == "INV_AMEP_DELEGATION_ATTENUATION_CHAIN"
++        assert verify_lemma_proof_receipt(bad_hop_receipt) is True
 +
 +
 +@pytest.mark.asyncio
@@ -2730,10 +2816,10 @@ index 66b91d07..e623ed55 100644
      # 5. architect_project
      ("architect_project", "get"): "admin:read",
 diff --git a/mcp/surfaces/admin/manage_access_policies.py b/mcp/surfaces/admin/manage_access_policies.py
-index b4cb5077..3a4b23d5 100644
+index b4cb5077..bd915160 100644
 --- a/mcp/surfaces/admin/manage_access_policies.py
 +++ b/mcp/surfaces/admin/manage_access_policies.py
-@@ -1,26 +1,51 @@
+@@ -1,26 +1,52 @@
  # Copyright 2026 Kanban Platform Contributors
  # Apache-2.0 License. See LICENSE for details.
 -"""MCP Tool: manage_access_policies (KB-P4-09b / S11.4, S3.4)."""
@@ -2767,6 +2853,7 @@ index b4cb5077..3a4b23d5 100644
 +MAX_RECEIPT_LIMIT: Final[int] = 50
 +DEFAULT_RECEIPT_LIMIT: Final[int] = 20
 +MIN_AAL2_LEVEL: Final[int] = 2
++_ADMIN_API_KEY_KIND: Final[str] = "api_key"
 +
  MANAGE_ACCESS_POLICIES_SCHEMA: dict[str, Any] = {
      "type": "object",
@@ -2790,7 +2877,7 @@ index b4cb5077..3a4b23d5 100644
          },
          "object": {
              "type": "string",
-@@ -54,6 +79,48 @@ MANAGE_ACCESS_POLICIES_SCHEMA: dict[str, Any] = {
+@@ -54,6 +80,48 @@ MANAGE_ACCESS_POLICIES_SCHEMA: dict[str, Any] = {
              "maxItems": 8,
              "description": "Capability permissions to grant",
          },
@@ -2839,7 +2926,7 @@ index b4cb5077..3a4b23d5 100644
      },
      "required": ["action"],
  }
-@@ -64,7 +131,8 @@ def create_manage_access_policies_tool() -> ToolSpec:
+@@ -64,7 +132,8 @@ def create_manage_access_policies_tool() -> ToolSpec:
      return ToolSpec(
          name="manage_access_policies",
          description=(
@@ -2849,7 +2936,7 @@ index b4cb5077..3a4b23d5 100644
          ),
          input_schema=MANAGE_ACCESS_POLICIES_SCHEMA,
          surface=Surface.ADMIN,
-@@ -72,8 +140,11 @@ def create_manage_access_policies_tool() -> ToolSpec:
+@@ -72,8 +141,11 @@ def create_manage_access_policies_tool() -> ToolSpec:
      )
  
  
@@ -2863,7 +2950,7 @@ index b4cb5077..3a4b23d5 100644
  
  
  def _assert_scope(required_scope: str) -> None:
-@@ -81,13 +152,55 @@ def _assert_scope(required_scope: str) -> None:
+@@ -81,13 +153,55 @@ def _assert_scope(required_scope: str) -> None:
      ctx = get_current_mcp_context()
      if ctx is None or ctx.caller_scopes is None:
          return
@@ -2920,7 +3007,7 @@ index b4cb5077..3a4b23d5 100644
  def _format_caps_summary(caps: list[str]) -> str:
      """Format list of capability names into compact summary."""
      if "ADMIN" in caps:
-@@ -101,67 +214,433 @@ def _format_caps_summary(caps: list[str]) -> str:
+@@ -101,67 +215,433 @@ def _format_caps_summary(caps: list[str]) -> str:
      return ", ".join(caps) if caps else "NONE"
  
  
@@ -3391,7 +3478,7 @@ index b4cb5077..3a4b23d5 100644
  def _encode_inspect_object_ref(object_ref: object) -> str:
      """Encode an ACL inspect target as either hierarchical path or single segment."""
      obj_str = str(object_ref).strip()
-@@ -176,63 +655,112 @@ def _encode_inspect_object_ref(object_ref: object) -> str:
+@@ -176,63 +656,118 @@ def _encode_inspect_object_ref(object_ref: object) -> str:
      return encode_path_segment(obj_str, field_name="object", allow_slash=False)
  
  
@@ -3418,10 +3505,7 @@ index b4cb5077..3a4b23d5 100644
 +            subject_token=ctx.subject_token,
 +            mcp_session_id=ctx.session_id,
          )
-+        if not isinstance(report, dict):
-+            return {"all_proven": False}
-+        return _format_lemma_report(report, lod=lod)
- 
+-
 -    action = str(action).strip()
 -
 -    if action in READ_ACTIONS:
@@ -3433,8 +3517,18 @@ index b4cb5077..3a4b23d5 100644
 -            code=McpErrorCode.VALIDATION_FAILED,
 -            message=f"Unknown action: '{action}'",
 -            hint=f"Supported actions: {sorted(READ_ACTIONS | WRITE_ACTIONS)}",
++        if not isinstance(report, dict):
++            return {"all_proven": False}
++        return _format_lemma_report(report, lod=lod)
++
 +    if action == "verify_lemmas":
-+        if ctx.aal_level < MIN_AAL2_LEVEL:
++        raw_subject_token = (ctx.subject_token or "").strip()
++        if (
++            ctx.surface != Surface.ADMIN
++            or ctx.aal_level < MIN_AAL2_LEVEL
++            or (ctx.token_kind is not None and ctx.token_kind != _ADMIN_API_KEY_KIND)
++            or not raw_subject_token.startswith("kb_adm_")
++        ):
 +            raise KbMcpError(
 +                code=McpErrorCode.AAL2_REQUIRED,
 +                message=(
@@ -3536,7 +3630,7 @@ index b4cb5077..3a4b23d5 100644
          )
      effect = arguments.get("effect", "ALLOW")
  
-@@ -242,44 +770,99 @@ async def manage_access_policies_tool(  # noqa: C901
+@@ -242,44 +777,99 @@ async def manage_access_policies_tool(  # noqa: C901
              raise KbMcpError(
                  code=McpErrorCode.VALIDATION_FAILED,
                  message="capabilities array is required for grant (min 1, max 8 items)",
@@ -3659,10 +3753,10 @@ index b4cb5077..3a4b23d5 100644
 +    return await _handle_lemma_actions(action, arguments, ctx.client, ctx, lod)
 diff --git a/mcp/tests/surfaces/test_manage_access_policies_lemmas.py b/mcp/tests/surfaces/test_manage_access_policies_lemmas.py
 new file mode 100644
-index 00000000..00a96bfe
+index 00000000..2d575739
 --- /dev/null
 +++ b/mcp/tests/surfaces/test_manage_access_policies_lemmas.py
-@@ -0,0 +1,908 @@
+@@ -0,0 +1,1030 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Feature & security unit tests for /mcp/admin manage_access_policies lemma actions (KAN-858)."""
@@ -3694,6 +3788,7 @@ index 00000000..00a96bfe
 +    PRE_SESSION_ID,
 +    generate_csrf_token,
 +)
++from kanban.security.boundary import CredentialBoundary
 +from kanban.security.envelope import StaticKekProvider
 +from kanban.security.keys import KeyMaterial
 +from kanban.tests.security.helpers import (
@@ -3737,6 +3832,11 @@ index 00000000..00a96bfe
 +    return "".join(parts)
 +
 +
++_KIND_API_KEY = "api_key"
++_KIND_EPHEMERAL = "ephemeral"
++_KIND_OAUTH = "oauth"
++
++
 +def _b64(raw: bytes) -> str:
 +    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 +
@@ -3756,6 +3856,8 @@ index 00000000..00a96bfe
 +    token_server_admin_read: str
 +    token_server_admin_write: str
 +    token_server_admin_aal1: str
++    token_server_admin_unverified_prov: str
++    token_non_admin_surface: str
 +    token_workspace_admin: str
 +    token_member: str
 +
@@ -3853,6 +3955,25 @@ index 00000000..00a96bfe
 +    tok_aal1 = _syn("kb", "_adm_", "aal1_", "4" * 32)
 +    tok_ws_adm = _syn("kb", "_adm_", "wsadm_", "5" * 32)
 +    tok_member = _syn("kb", "_adm_", "member_", "6" * 32)
++    tok_unverified_prov = _syn("kb", "_adm_", "noprov_", "7" * 32)
++    tok_non_admin_surface = _syn("kb", "_agt_", "nonadm_", "8" * 32)
++
++    verified_admin_boundary = CredentialBoundary(
++        surface="admin",
++        scope_tier="global",
++        has_aal2_provenance=True,
++    )
++    unverified_admin_boundary = CredentialBoundary(
++        surface="admin",
++        scope_tier="global",
++        has_aal2_provenance=False,
++    )
++    verified_ws_admin_boundary = CredentialBoundary(
++        surface="admin",
++        scope_tier="workspace",
++        workspace_allowlist=frozenset({ws_id}),
++        has_aal2_provenance=True,
++    )
 +
 +    token_map = {
 +        tok_full: PrincipalContext(
@@ -3860,30 +3981,63 @@ index 00000000..00a96bfe
 +            workspace_id=ws_id,
 +            token_scopes=("admin:read", "admin:write", "admin:destructive"),
 +            aal_level=2,
++            is_mcp_credential=True,
++            token_kind=_KIND_API_KEY,
++            credential_boundary=verified_admin_boundary,
 +        ),
 +        tok_read: PrincipalContext(
 +            principal_id=server_admin_id,
 +            workspace_id=ws_id,
 +            token_scopes=("admin:read",),
 +            aal_level=2,
++            is_mcp_credential=True,
++            token_kind=_KIND_API_KEY,
++            credential_boundary=verified_admin_boundary,
 +        ),
 +        tok_write: PrincipalContext(
 +            principal_id=server_admin_id,
 +            workspace_id=ws_id,
 +            token_scopes=("admin:read", "admin:write"),
 +            aal_level=2,
++            is_mcp_credential=True,
++            token_kind=_KIND_API_KEY,
++            credential_boundary=verified_admin_boundary,
 +        ),
 +        tok_aal1: PrincipalContext(
 +            principal_id=server_admin_id,
 +            workspace_id=ws_id,
 +            token_scopes=("admin:read", "admin:write", "admin:destructive"),
 +            aal_level=1,
++            is_mcp_credential=True,
++            token_kind=_KIND_API_KEY,
++            credential_boundary=unverified_admin_boundary,
++        ),
++        tok_unverified_prov: PrincipalContext(
++            principal_id=server_admin_id,
++            workspace_id=ws_id,
++            token_scopes=("admin:read", "admin:write", "admin:destructive"),
++            aal_level=2,
++            is_mcp_credential=True,
++            token_kind=_KIND_API_KEY,
++            credential_boundary=unverified_admin_boundary,
++        ),
++        tok_non_admin_surface: PrincipalContext(
++            principal_id=server_admin_id,
++            workspace_id=ws_id,
++            token_scopes=("admin:read", "admin:write", "admin:destructive"),
++            aal_level=2,
++            is_mcp_credential=True,
++            token_kind=_KIND_EPHEMERAL,
++            credential_boundary=verified_admin_boundary,
 +        ),
 +        tok_ws_adm: PrincipalContext(
 +            principal_id=ws_admin_id,
 +            workspace_id=ws_id,
 +            token_scopes=("admin:read", "admin:write"),
 +            aal_level=2,
++            is_mcp_credential=True,
++            token_kind=_KIND_API_KEY,
++            credential_boundary=verified_ws_admin_boundary,
 +        ),
 +        tok_member: PrincipalContext(
 +            principal_id=member_id,
@@ -3937,6 +4091,8 @@ index 00000000..00a96bfe
 +                token_server_admin_read=tok_read,
 +                token_server_admin_write=tok_write,
 +                token_server_admin_aal1=tok_aal1,
++                token_server_admin_unverified_prov=tok_unverified_prov,
++                token_non_admin_surface=tok_non_admin_surface,
 +                token_workspace_admin=tok_ws_adm,
 +                token_member=tok_member,
 +            )
@@ -4298,6 +4454,32 @@ index 00000000..00a96bfe
 +    assert is_err_aal_up
 +    assert aal_up_data["error"]["code"] == "AAL2_REQUIRED"
 +
++    # 3b. Upstream CredentialBoundary without has_aal2_provenance -> AAL2_REQUIRED via policy.py
++    is_err_noprov, _, noprov_data = await _rpc_call_tool(
++        env.mcp_client,
++        "/mcp/admin",
++        "manage_access_policies",
++        {"action": "verify_lemmas"},
++        subject_token=env.token_server_admin_unverified_prov,
++        scopes="admin:write",
++        aal_level=2,
++    )
++    assert is_err_noprov
++    assert noprov_data["error"]["code"] == "AAL2_REQUIRED"
++
++    # 3c. Non-kb_adm_* subject token rejected at MCP boundary before upstream call -> AAL2_REQUIRED
++    is_err_nonadm, _, nonadm_data = await _rpc_call_tool(
++        env.mcp_client,
++        "/mcp/admin",
++        "manage_access_policies",
++        {"action": "verify_lemmas"},
++        subject_token=env.token_non_admin_surface,
++        scopes="admin:write",
++        aal_level=2,
++    )
++    assert is_err_nonadm
++    assert nonadm_data["error"]["code"] == "AAL2_REQUIRED"
++
 +    # 4. verify_lemmas by WORKSPACE_ADMIN -> INSUFFICIENT_PERMISSION
 +    is_err_ws, _, ws_data = await _rpc_call_tool(
 +        env.mcp_client,
@@ -4378,10 +4560,44 @@ index 00000000..00a96bfe
 +    finally:
 +        reset_current_mcp_context(tok_ro)
 +
++    unit_adm_tok = _syn("kb", "_adm_", "unit_", "0" * 32)
++    for bad_ctx in (
++        McpRequestContext(
++            surface=Surface.ADMIN,
++            client=fake_client,  # type: ignore[arg-type]
++            subject_token=unit_adm_tok,
++            caller_scopes=frozenset({"admin:write"}),
++            aal_level=2,
++            token_kind=_KIND_OAUTH,
++        ),
++        McpRequestContext(
++            surface=Surface.ADMIN,
++            client=fake_client,  # type: ignore[arg-type]
++            subject_token=None,
++            caller_scopes=frozenset({"admin:write"}),
++            aal_level=2,
++        ),
++        McpRequestContext(
++            surface=Surface.AGENT,
++            client=fake_client,  # type: ignore[arg-type]
++            subject_token=unit_adm_tok,
++            caller_scopes=frozenset({"admin:write"}),
++            aal_level=2,
++        ),
++    ):
++        tok_bad_prov = set_current_mcp_context(bad_ctx)
++        try:
++            with pytest.raises(KbMcpError) as exc_bad_prov:
++                await manage_access_policies_tool({"action": "verify_lemmas"})
++            assert exc_bad_prov.value.code == McpErrorCode.AAL2_REQUIRED
++        finally:
++            reset_current_mcp_context(tok_bad_prov)
++
 +    tok = set_current_mcp_context(
 +        McpRequestContext(
 +            surface=Surface.ADMIN,
 +            client=fake_client,  # type: ignore[arg-type]
++            subject_token=unit_adm_tok,
 +            caller_scopes=frozenset({"admin:write"}),
 +            aal_level=2,
 +        )

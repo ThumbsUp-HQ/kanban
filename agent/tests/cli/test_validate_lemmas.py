@@ -323,6 +323,77 @@ async def test_gate_runner_attaches_scrubbed_proof_receipt_and_survives_truncati
         )
     ctx_exp.destroy()
 
+    # Verify cascaded child workflow transitions (hop_depth 0..3) and /mcp/docs 'search' tool pass
+    for valid_hop_depth in (0, 1, 2, 3):
+        registry_hop = HarnessRegistry()
+        spy_hop = _SpyHarness()
+        registry_hop.register("fixture", spy_hop)
+        coord_hop = _RecordingCoordinator()
+        worker_hop = GateWorker(registry=registry_hop, coordinator=coord_hop)
+        await worker_hop.handle_dispatch(
+            {
+                "execution_id": str(uuid.uuid4()),
+                "hook_id": str(uuid.uuid4()),
+                "execution": {
+                    "workspace_id": str(ws_id),
+                    "project_id": str(proj_id),
+                    "project_key": "KAN",
+                    "hop_depth": valid_hop_depth,
+                },
+                "issue": {"id": str(issue_id), "key": "KAN-858"},
+                "agent_def": {
+                    "slug": "reality-checker",
+                    "harness_kind": "fixture",
+                    "mcp_allowed_tools": [
+                        "search_tickets",
+                        "read_ticket",
+                        "search",
+                        "read_doc",
+                    ],
+                },
+            }
+        )
+        assert spy_hop.called is True
+        assert len(coord_hop.decisions) == 1
+        assert len(coord_hop.failures) == 0
+        hop_receipt = coord_hop.transcripts[0]["harness_metadata"]["proof_receipt"]
+        assert hop_receipt["verdict"] == "PROVEN"
+        assert hop_receipt["delegation_depth"] == 2
+        assert verify_lemma_proof_receipt(hop_receipt) is True
+
+    # Verify out-of-range or malformed hop_depth (-1, 4, non-int) fails closed pre-harness (AMEP_I1)
+    for invalid_hop_depth in (-1, 4, "bad", True):
+        registry_bad_hop = HarnessRegistry()
+        spy_bad_hop = _SpyHarness()
+        registry_bad_hop.register("fixture", spy_bad_hop)
+        coord_bad_hop = _RecordingCoordinator()
+        worker_bad_hop = GateWorker(registry=registry_bad_hop, coordinator=coord_bad_hop)
+        await worker_bad_hop.handle_dispatch(
+            {
+                "execution_id": str(uuid.uuid4()),
+                "hook_id": str(uuid.uuid4()),
+                "execution": {
+                    "workspace_id": str(ws_id),
+                    "project_id": str(proj_id),
+                    "project_key": "KAN",
+                    "hop_depth": invalid_hop_depth,
+                },
+                "issue": {"id": str(issue_id), "key": "KAN-858"},
+                "agent_def": {
+                    "slug": "reality-checker",
+                    "harness_kind": "fixture",
+                    "mcp_allowed_tools": ["read_ticket"],
+                },
+            }
+        )
+        assert spy_bad_hop.called is False
+        assert len(coord_bad_hop.failures) == 1
+        assert coord_bad_hop.failures[0][2] == "DELEGATION_ATTENUATION_VIOLATION"
+        bad_hop_receipt = coord_bad_hop.transcripts[0]["harness_metadata"]["proof_receipt"]
+        assert bad_hop_receipt["verdict"] == "COUNTEREXAMPLE"
+        assert bad_hop_receipt["failed_lemma"] == "INV_AMEP_DELEGATION_ATTENUATION_CHAIN"
+        assert verify_lemma_proof_receipt(bad_hop_receipt) is True
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
