@@ -310,6 +310,12 @@ class LemmaWitness[L: ProofTag]:
         if isinstance(raw_epoch, bool):
             msg = "Witness rls_tx_epoch must not be a boolean."
             raise WitnessForgeryError(msg)
+        raw_fencing: object = self.fencing_token
+        if raw_fencing is not None and (
+            isinstance(raw_fencing, bool) or not isinstance(raw_fencing, int)
+        ):
+            msg = "Witness fencing_token must be an integer or None."
+            raise WitnessForgeryError(msg)
         object.__setattr__(self, "principal_id", _normalize_uuid(self.principal_id))
         object.__setattr__(self, "agent_principal_id", _normalize_uuid(self.agent_principal_id))
         object.__setattr__(self, "workspace_id", _normalize_uuid(self.workspace_id))
@@ -450,7 +456,11 @@ class LemmaWitness[L: ProofTag]:
         agent_principal_id: uuid.UUID | None = None,
         require_agent_match: bool = False,
     ) -> None:
-        """Assert witness integrity, freshness, identity, scope, mask, fencing, and epoch."""
+        """Assert witness integrity, freshness, identity, scope, mask, fencing, and epoch.
+
+        Note: agent_principal_id matching is opt-in; pass agent_principal_id=... or
+        require_agent_match=True for strict OBO-agent pinning.
+        """
         self.verify_integrity()
         now = _resolve_now_mono_ns(now_mono_ns)
         if now < self.issued_at_mono_ns:

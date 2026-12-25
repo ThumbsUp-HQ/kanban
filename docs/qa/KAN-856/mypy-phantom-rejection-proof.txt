@@ -1,11 +1,39 @@
-=== NEGATIVE: LemmaWitness[ViewProven] -> LemmaWitness[EditProven] and swapped Conj ===
+=== NEGATIVE COMMAND ===
+uv run --no-sync mypy --config-file /dev/null --strict --ignore-missing-imports --python-version 3.12 -c '
+from kanban.security.lemmas.witness import Conj, EditProven, LemmaWitness, ViewProven
+
+def mutate_issue(w: LemmaWitness[EditProven]) -> None:
+    pass
+
+def admin_mutate(w: LemmaWitness[Conj[EditProven, ViewProven]]) -> None:
+    pass
+
+def bad(w_view: LemmaWitness[ViewProven], w_conj: LemmaWitness[Conj[ViewProven, EditProven]]) -> None:
+    mutate_issue(w_view)
+    admin_mutate(w_conj)
+'
+=== NEGATIVE OUTPUT ===
 /dev/null: No [mypy] section in config file
 <string>:11: error: Argument 1 to "mutate_issue" has incompatible type "LemmaWitness[ViewProven]"; expected "LemmaWitness[EditProven]"  [arg-type]
 <string>:12: error: Argument 1 to "admin_mutate" has incompatible type "LemmaWitness[Conj[ViewProven, EditProven]]"; expected "LemmaWitness[Conj[EditProven, ViewProven]]"  [arg-type]
 Found 2 errors in 1 file (checked 1 source file)
 mypy_negative_exit_code=1
 
-=== POSITIVE: matching LemmaWitness[EditProven] and Conj[EditProven, ViewProven] ===
+=== POSITIVE COMMAND ===
+uv run --no-sync mypy --config-file /dev/null --strict --ignore-missing-imports --python-version 3.12 -c '
+from kanban.security.lemmas.witness import Conj, EditProven, LemmaWitness, ViewProven
+
+def mutate_issue(w: LemmaWitness[EditProven]) -> None:
+    pass
+
+def admin_mutate(w: LemmaWitness[Conj[EditProven, ViewProven]]) -> None:
+    pass
+
+def ok(w_edit: LemmaWitness[EditProven], w_conj: LemmaWitness[Conj[EditProven, ViewProven]]) -> None:
+    mutate_issue(w_edit)
+    admin_mutate(w_conj)
+'
+=== POSITIVE OUTPUT ===
 /dev/null: No [mypy] section in config file
 Success: no issues found in 1 source file
 mypy_positive_exit_code=0

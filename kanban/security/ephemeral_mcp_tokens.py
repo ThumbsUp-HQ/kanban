@@ -618,10 +618,8 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
 
         # Bind workspace/principal GUCs before querying RLS-enforced tables
         await _bind_ephemeral_principal_workspace(session, workspace_id, invoking_principal_id)
-        if not await _is_execution_active(session, execution_id):
-            return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
-
-        if calls_used >= max_calls:
+        exec_active = await _is_execution_active(session, execution_id)
+        if exec_active and calls_used >= max_calls:
             return McpIntrospectionResult(
                 active=False,
                 reason="EPHEMERAL_CALL_BUDGET_EXCEEDED",
@@ -632,13 +630,19 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
                 execution_id=execution_id,
             )
 
-        if not await _are_principals_active(
-            session,
-            invoking_principal_id=invoking_principal_id,
-            agent_principal_id=agent_principal_id,
-        ):
-            return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
-
+        principals_active = (
+            await _are_principals_active(
+                session,
+                invoking_principal_id=invoking_principal_id,
+                agent_principal_id=agent_principal_id,
+            )
+            if exec_active
+            else False
+        )
+        # Note: mcp_ephemeral_tokens has no parent_key_id column in KAN-856 (0 migrations);
+        # parent McpApiKey liveness is enforced at mint time via parent_step (401
+        # DELEGATION_CHAIN_REVOKED) and via parent_active on verify_ephemeral_delegation_chain.
+        # Legacy MCP middleware expects reason="TOKEN_EXPIRED_OR_REVOKED" on introspection.
         surface_key = surface
         surface_tools = _compute_surface_tools(surface_key, allowed_tools)
         try:
@@ -654,6 +658,8 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
                 calls_used=calls_used,
                 expires_at=expires_at,
                 surface=surface_key,
+                parent_active=principals_active,
+                execution_active=exec_active,
                 now_utc=now,
             )
         except (DelegationRevokedError, DelegationAttenuationError):
@@ -725,15 +731,16 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
 
         # Verify active execution & principals (bind workspace/principal GUCs when unbound)
         await _bind_ephemeral_principal_workspace(session, workspace_id, invoking_principal_id)
-        if not await _is_execution_active(session, execution_id):
-            return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
-        if not await _are_principals_active(
-            session,
-            invoking_principal_id=invoking_principal_id,
-            agent_principal_id=agent_principal_id,
-        ):
-            return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
-
+        exec_active = await _is_execution_active(session, execution_id)
+        principals_active = (
+            await _are_principals_active(
+                session,
+                invoking_principal_id=invoking_principal_id,
+                agent_principal_id=agent_principal_id,
+            )
+            if exec_active
+            else False
+        )
         surface_tools = _compute_surface_tools(surface_key, allowed_tools)
         try:
             verify_ephemeral_delegation_chain(
@@ -749,6 +756,8 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
                 expires_at=expires_at,
                 surface=surface_key,
                 tool_name=tool_name,
+                parent_active=principals_active,
+                execution_active=exec_active,
                 now_utc=now,
             )
         except (DelegationRevokedError, DelegationAttenuationError):

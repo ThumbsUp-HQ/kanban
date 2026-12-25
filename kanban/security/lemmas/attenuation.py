@@ -210,10 +210,10 @@ def _validate_single_step(step: DelegationStep, idx: int, now_ns: int) -> None:
     if step.remaining_calls is not None and step.remaining_calls < 0:
         _raise_att("AMEP_I5", "remaining_calls must be non-negative.", step_index=idx)
     if step.step_kind == "ephemeral_token":
-        _validate_ephemeral_step(step, idx)
+        _validate_ephemeral_step(step, idx, now_ns)
 
 
-def _validate_ephemeral_step(step: DelegationStep, idx: int) -> None:
+def _validate_ephemeral_step(step: DelegationStep, idx: int, now_ns: int) -> None:
     """Validate ephemeral read-only caps on tools, mask, call budget, and TTL."""
     if (step.capability_mask & ~int(Capability.VIEW)) != 0:
         _raise_att("AMEP_I3", "Ephemeral tokens may only carry VIEW capability.", step_index=idx)
@@ -227,17 +227,20 @@ def _validate_ephemeral_step(step: DelegationStep, idx: int) -> None:
             "Ephemeral token allowed_tools must contain 1..4 read-only allowed tools.",
             step_index=idx,
         )
-    if step.remaining_calls is not None and step.remaining_calls > MAX_EPHEMERAL_CALLS:
+    if step.remaining_calls is None or step.remaining_calls > MAX_EPHEMERAL_CALLS:
         _raise_att(
             "AMEP_I5",
-            f"Ephemeral token remaining_calls exceeds maximum {MAX_EPHEMERAL_CALLS}.",
+            f"Ephemeral token remaining_calls must be explicit and <= {MAX_EPHEMERAL_CALLS}.",
             step_index=idx,
         )
-    if (
-        step.issued_at_mono_ns is not None
-        and step.expires_at_mono_ns is not None
-        and (step.expires_at_mono_ns - step.issued_at_mono_ns) > MAX_EPHEMERAL_TTL_NS
-    ):
+    if step.expires_at_mono_ns is None:
+        _raise_att(
+            "AMEP_I5",
+            "Ephemeral token expires_at_mono_ns is required.",
+            step_index=idx,
+        )
+    ttl_base = min(now_ns, step.issued_at_mono_ns) if step.issued_at_mono_ns is not None else now_ns
+    if (step.expires_at_mono_ns - ttl_base) > MAX_EPHEMERAL_TTL_NS:
         _raise_att(
             "AMEP_I5",
             "Ephemeral token TTL exceeds maximum 120 seconds.",

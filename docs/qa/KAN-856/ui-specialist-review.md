@@ -86,3 +86,44 @@
 ## VERDICT: APPROVED
 
 `KAN-856` Round 3 passes the UI & UX Specialist Gate. The 1-import boundary remediation resolves the AST layering check cleanly with zero regression to RFC 9457 problem contracts, S3.4 anti-enumeration, AAL2 WebSudo step-up parity, or `N/A - Non-UI Security Runtime Ticket` visual scope.
+
+
+---
+
+# UI & UX Specialist Gate Audit (Round 4 Delta Sign-Off) - KAN-856
+
+- **Ticket:** `KAN-856` (`[KB-LEMMA-SEC-03] Implement GDP LemmaWitness[L] Capabilities, rls_tx_epoch TOCTOU Binding, FastAPI Guards & AMEP I1..I6 Attenuation`)
+- **Specialist Reviewer:** `ux-architect` (ArchitectUX)
+- **Audit Round:** Round 4 Clean-Room R1 Hardening & Secret-Gate Hygiene Delta (`16` files, `3,855` patch lines vs base `a0d08ca869b1492552c0f8e4f0d136aae1d61fd3`)
+- **Browser Screenshots & Layout Scope:** `N/A - Non-UI Security Runtime Ticket` (zero `.tsx`, `.css`, or frontend bundle modifications; Admin Studio proof explorer and receipt chips remain scoped to `KAN-859`)
+
+---
+
+## 1. Round 4 Delta Verification (Client/MCP Error-Code Stability & Runtime Hardening)
+
+1. **Fail-Closed Ephemeral Token Bounds & Deterministic `AMEP_I5` Diagnostics:**
+   - `_validate_ephemeral_step` ([attenuation.py](file:///home/adamoutler/kanban/kanban/security/lemmas/attenuation.py#L216-L249)) now rejects `remaining_calls is None`, `expires_at_mono_ns is None`, and TTL windows exceeding `MAX_EPHEMERAL_TTL_NS` anchored against `ttl_base = min(now_ns, step.issued_at_mono_ns)` with clear, non-leaking `AMEP_I5` violation strings (`403 DELEGATION_ATTENUATION_VIOLATION`).
+
+2. **Live Ephemeral Introspection Liveness & Backward-Compatible MCP Reason Codes:**
+   - `verify_ephemeral_delegation_chain` ([ephemeral_mcp_tokens.py](file:///home/adamoutler/kanban/kanban/security/ephemeral_mcp_tokens.py#L203-L233)) and both non-consuming and consuming paths of `introspect_and_consume_ephemeral_token` ([ephemeral_mcp_tokens.py](file:///home/adamoutler/kanban/kanban/security/ephemeral_mcp_tokens.py#L621-L667) and [ephemeral_mcp_tokens.py](file:///home/adamoutler/kanban/kanban/security/ephemeral_mcp_tokens.py#L734-L764)) now evaluate live `parent_active=principals_active` and `execution_active=exec_active` inside the AMEP `I6` check while mapping `(DelegationRevokedError, DelegationAttenuationError)` to the established `McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")` contract expected by MCP middleware and agent clients, and explicitly documenting the zero-migration `parent_key_id` boundary ([ephemeral_mcp_tokens.py](file:///home/adamoutler/kanban/kanban/security/ephemeral_mcp_tokens.py#L642-L645)).
+
+3. **Witness Type-Safety, Docstring Clarity & Nested `SAVEPOINT` Rollback Hygiene:**
+   - [witness.py](file:///home/adamoutler/kanban/kanban/security/lemmas/witness.py#L313-L318) rejects `bool` and non-`int` `fencing_token` inputs with `WitnessForgeryError`, and `assert_bound` ([witness.py](file:///home/adamoutler/kanban/kanban/security/lemmas/witness.py#L459-L463)) explicitly documents opt-in `agent_principal_id` / `require_agent_match=True` OBO pinning for downstream route authors.
+   - `_after_nested_begin` and `_after_soft_rollback` ([session.py](file:///home/adamoutler/kanban/database/session.py#L77-L81) and [session.py](file:///home/adamoutler/kanban/database/session.py#L102-L116)) snapshot `prev_bound` and clear `rls_bound`, `rls_context`, and `rls_tx_epoch` when a nested `SAVEPOINT` rolls back into an unbound outer session.
+
+4. **Preserved RFC 9457, S3.4 Anti-Enumeration, Docs-Taxonomy & Secret-Gate Proofs:**
+   - Zero changes to [problems.py](file:///home/adamoutler/kanban/kanban/api/problems.py#L148-L162), [errorHelpCatalog.ts](file:///home/adamoutler/kanban/kanban/web/src/components/help/errorHelpCatalog.ts#L252-L344), `25.0ms` S3.4 `404`-before-`403` timing, `X-KB-Scope-Workspace` ambient admin witness resolution, or `Depends(require_admin_aal2)` WebSudo step-up UX.
+   - All `7/7` static and security gates pass in [build-check.txt](file:///home/adamoutler/kanban/docs/qa/KAN-856/build-check.txt#L1-L37) (including `check_no_dashes --all`, `check_docs_taxonomy` `0` violations, and `secret_scan_gate.py --full-history` `0` un-allowlisted secrets), and all 4 test suites pass in [unit-test-results.txt](file:///home/adamoutler/kanban/docs/qa/KAN-856/unit-test-results.txt#L51-L63) (`36 passed` across `kanban/tests/security/lemmas/` with `99%` combined branch coverage across `512` statements / `178` branches, `13 passed` in `test_secret_scan_gate.py`, `654 passed` Part 1B, `603 passed` Part 2).
+
+---
+
+## 2. Non-Blocking Residual Observations (Unchanged from Rounds 2-3)
+
+1. **Static Client Error Catalog Entries (`KAN-859`):** Adding explicit `ERROR_HELP_CATALOG` entries for `DELEGATION_ATTENUATION_VIOLATION` and `DELEGATION_CHAIN_REVOKED` in [errorHelpCatalog.ts](file:///home/adamoutler/kanban/kanban/web/src/components/help/errorHelpCatalog.ts#L238-L261) remains deferred to `KAN-859` when `kanban/web/` is modified (server-supplied RFC 9457 `help_url` and `help_summary` render cleanly today).
+2. **UUID-Only Parameter Parsing in `_extract_target_object_id` (`KAN-857`):** Endpoints accepting human-readable canonical keys (such as `KAN-142`) that adopt `LemmaWitness` in `KAN-857` should resolve `EntityResolver` keys to UUIDs inside `timing_floor(floor_ms=25.0)` rather than binding `_extract_target_object_id` ([guards.py](file:///home/adamoutler/kanban/kanban/security/lemmas/guards.py#L120-L144)) directly to a human-key parameter.
+
+---
+
+## VERDICT: APPROVED
+
+`KAN-856` Round 4 passes the UI & UX Specialist Gate. All Clean-Room R1 runtime hardening and secret-scan hygiene updates preserve RFC 9457 problem contracts, MCP introspection compatibility, S3.4 anti-enumeration, AAL2 WebSudo step-up parity, zero docs-taxonomy or dash violations, and `N/A - Non-UI Security Runtime Ticket` visual scope.

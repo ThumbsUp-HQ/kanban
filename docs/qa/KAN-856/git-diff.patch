@@ -119,7 +119,7 @@ index 58e1ff70..18b84a31 100644
      finally:
          session.info.pop("_binding_in_progress", None)
 diff --git a/database/session.py b/database/session.py
-index 2853e8fc..7962ba5e 100644
+index 2853e8fc..7f8aee44 100644
 --- a/database/session.py
 +++ b/database/session.py
 @@ -20,6 +20,7 @@ from database.rls.context import (
@@ -138,7 +138,7 @@ index 2853e8fc..7962ba5e 100644
  ]
  
  
-@@ -65,13 +67,69 @@ def _do_orm_execute(orm_execute_state: ORMExecuteState) -> None:
+@@ -65,13 +67,75 @@ def _do_orm_execute(orm_execute_state: ORMExecuteState) -> None:
          raise UnboundRLSSessionError(msg)
  
  
@@ -150,6 +150,7 @@ index 2853e8fc..7962ba5e 100644
 +        snapshots = session.info.setdefault("_rls_savepoint_snapshots", {})
 +        if isinstance(snapshots, dict):
 +            snapshots[id(transaction)] = (
++                bool(session.info.get("rls_bound", False)),
 +                session.info.get("rls_context"),
 +                session.info.get("rls_tx_epoch"),
 +            )
@@ -173,15 +174,20 @@ index 2853e8fc..7962ba5e 100644
 +            snap = ended[1]
 +    if snap is None:
 +        return
-+    prev_ctx, prev_epoch = snap
-+    if session.info.get("rls_tx_epoch") != prev_epoch:
++    prev_bound, prev_ctx, prev_epoch = snap
++    cur_bound = bool(session.info.get("rls_bound", False))
++    if session.info.get("rls_tx_epoch") != prev_epoch or cur_bound != prev_bound:
 +        # Rotate epoch on nested rollback so witnesses minted under rolled-back
-+        # elevated GUCs cannot survive in the outer transaction.
-+        if prev_ctx is None:
++        # elevated GUCs cannot survive in the outer transaction; fail closed to
++        # unbound when the outer transaction had no RLS binding.
++        if not prev_bound or prev_ctx is None:
++            session.info.pop("rls_bound", None)
 +            session.info.pop("rls_context", None)
++            session.info.pop("rls_tx_epoch", None)
 +        else:
++            session.info["rls_bound"] = True
 +            session.info["rls_context"] = prev_ctx
-+        session.info["rls_tx_epoch"] = next_rls_tx_epoch()
++            session.info["rls_tx_epoch"] = next_rls_tx_epoch()
 +
 +
  def _after_transaction_end(session: Session, transaction: SessionTransaction) -> None:
@@ -208,7 +214,7 @@ index 2853e8fc..7962ba5e 100644
  event.listen(RLSSyncSession, "after_transaction_end", _after_transaction_end)
  
  
-@@ -188,6 +246,10 @@ class RLSSessionFactory:
+@@ -188,6 +252,10 @@ class RLSSessionFactory:
                  return
              sync_sess.info.pop("rls_bound", None)
              sync_sess.info.pop("rls_context", None)
@@ -219,7 +225,7 @@ index 2853e8fc..7962ba5e 100644
              if conn is None:
                  return
              sync_sess.info["_binding_in_progress"] = True
-@@ -197,6 +259,13 @@ class RLSSessionFactory:
+@@ -197,6 +265,13 @@ class RLSSessionFactory:
                  sync_sess.info.pop("_binding_in_progress", None)
              sync_sess.info["rls_bound"] = True
              sync_sess.info["rls_context"] = ctx
@@ -233,7 +239,7 @@ index 2853e8fc..7962ba5e 100644
  
          event.listen(sess.sync_session, "after_begin", _rebind_on_begin)
          try:
-@@ -219,4 +288,8 @@ class RLSSessionFactory:
+@@ -219,4 +294,8 @@ class RLSSessionFactory:
              sess.info.pop("rls_managed_session", None)
              sess.info.pop("rls_bound", None)
              sess.info.pop("rls_context", None)
@@ -302,7 +308,7 @@ index b580db7b..d30a6445 100644
  
  DEFAULT_PROBLEM_HELP: tuple[str, str] = (
 diff --git a/kanban/security/ephemeral_mcp_tokens.py b/kanban/security/ephemeral_mcp_tokens.py
-index 7857947b..9a8dfc68 100644
+index 7857947b..031c509d 100644
 --- a/kanban/security/ephemeral_mcp_tokens.py
 +++ b/kanban/security/ephemeral_mcp_tokens.py
 @@ -6,6 +6,7 @@ from __future__ import annotations
@@ -518,8 +524,43 @@ index 7857947b..9a8dfc68 100644
      record = McpEphemeralToken(
          workspace_id=workspace_id,
          execution_id=execution_id,
-@@ -470,6 +641,23 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
+@@ -447,10 +618,8 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
  
+         # Bind workspace/principal GUCs before querying RLS-enforced tables
+         await _bind_ephemeral_principal_workspace(session, workspace_id, invoking_principal_id)
+-        if not await _is_execution_active(session, execution_id):
+-            return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
+-
+-        if calls_used >= max_calls:
++        exec_active = await _is_execution_active(session, execution_id)
++        if exec_active and calls_used >= max_calls:
+             return McpIntrospectionResult(
+                 active=False,
+                 reason="EPHEMERAL_CALL_BUDGET_EXCEEDED",
+@@ -461,15 +630,40 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
+                 execution_id=execution_id,
+             )
+ 
+-        if not await _are_principals_active(
+-            session,
+-            invoking_principal_id=invoking_principal_id,
+-            agent_principal_id=agent_principal_id,
+-        ):
+-            return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
+-
++        principals_active = (
++            await _are_principals_active(
++                session,
++                invoking_principal_id=invoking_principal_id,
++                agent_principal_id=agent_principal_id,
++            )
++            if exec_active
++            else False
++        )
++        # Note: mcp_ephemeral_tokens has no parent_key_id column in KAN-856 (0 migrations);
++        # parent McpApiKey liveness is enforced at mint time via parent_step (401
++        # DELEGATION_CHAIN_REVOKED) and via parent_active on verify_ephemeral_delegation_chain.
++        # Legacy MCP middleware expects reason="TOKEN_EXPIRED_OR_REVOKED" on introspection.
          surface_key = surface
          surface_tools = _compute_surface_tools(surface_key, allowed_tools)
 +        try:
@@ -535,6 +576,8 @@ index 7857947b..9a8dfc68 100644
 +                calls_used=calls_used,
 +                expires_at=expires_at,
 +                surface=surface_key,
++                parent_active=principals_active,
++                execution_active=exec_active,
 +                now_utc=now,
 +            )
 +        except (DelegationRevokedError, DelegationAttenuationError):
@@ -542,9 +585,29 @@ index 7857947b..9a8dfc68 100644
  
          return McpIntrospectionResult(
              active=True,
-@@ -547,6 +735,24 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
-             return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
+@@ -537,16 +731,37 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
  
+         # Verify active execution & principals (bind workspace/principal GUCs when unbound)
+         await _bind_ephemeral_principal_workspace(session, workspace_id, invoking_principal_id)
+-        if not await _is_execution_active(session, execution_id):
+-            return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
+-        if not await _are_principals_active(
+-            session,
+-            invoking_principal_id=invoking_principal_id,
+-            agent_principal_id=agent_principal_id,
+-        ):
+-            return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
+-
++        exec_active = await _is_execution_active(session, execution_id)
++        principals_active = (
++            await _are_principals_active(
++                session,
++                invoking_principal_id=invoking_principal_id,
++                agent_principal_id=agent_principal_id,
++            )
++            if exec_active
++            else False
++        )
          surface_tools = _compute_surface_tools(surface_key, allowed_tools)
 +        try:
 +            verify_ephemeral_delegation_chain(
@@ -560,6 +623,8 @@ index 7857947b..9a8dfc68 100644
 +                expires_at=expires_at,
 +                surface=surface_key,
 +                tool_name=tool_name,
++                parent_active=principals_active,
++                execution_active=exec_active,
 +                now_utc=now,
 +            )
 +        except (DelegationRevokedError, DelegationAttenuationError):
@@ -707,10 +772,10 @@ index 3e8ffe11..8fbb8b4e 100644
  ]
 diff --git a/kanban/security/lemmas/attenuation.py b/kanban/security/lemmas/attenuation.py
 new file mode 100644
-index 00000000..6929abc1
+index 00000000..d7a0b71e
 --- /dev/null
 +++ b/kanban/security/lemmas/attenuation.py
-@@ -0,0 +1,372 @@
+@@ -0,0 +1,375 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""AMEP I1..I6 multi-hop delegation attenuation verifier (KB-LEMMA-SEC-03).
@@ -923,10 +988,10 @@ index 00000000..6929abc1
 +    if step.remaining_calls is not None and step.remaining_calls < 0:
 +        _raise_att("AMEP_I5", "remaining_calls must be non-negative.", step_index=idx)
 +    if step.step_kind == "ephemeral_token":
-+        _validate_ephemeral_step(step, idx)
++        _validate_ephemeral_step(step, idx, now_ns)
 +
 +
-+def _validate_ephemeral_step(step: DelegationStep, idx: int) -> None:
++def _validate_ephemeral_step(step: DelegationStep, idx: int, now_ns: int) -> None:
 +    """Validate ephemeral read-only caps on tools, mask, call budget, and TTL."""
 +    if (step.capability_mask & ~int(Capability.VIEW)) != 0:
 +        _raise_att("AMEP_I3", "Ephemeral tokens may only carry VIEW capability.", step_index=idx)
@@ -940,17 +1005,20 @@ index 00000000..6929abc1
 +            "Ephemeral token allowed_tools must contain 1..4 read-only allowed tools.",
 +            step_index=idx,
 +        )
-+    if step.remaining_calls is not None and step.remaining_calls > MAX_EPHEMERAL_CALLS:
++    if step.remaining_calls is None or step.remaining_calls > MAX_EPHEMERAL_CALLS:
 +        _raise_att(
 +            "AMEP_I5",
-+            f"Ephemeral token remaining_calls exceeds maximum {MAX_EPHEMERAL_CALLS}.",
++            f"Ephemeral token remaining_calls must be explicit and <= {MAX_EPHEMERAL_CALLS}.",
 +            step_index=idx,
 +        )
-+    if (
-+        step.issued_at_mono_ns is not None
-+        and step.expires_at_mono_ns is not None
-+        and (step.expires_at_mono_ns - step.issued_at_mono_ns) > MAX_EPHEMERAL_TTL_NS
-+    ):
++    if step.expires_at_mono_ns is None:
++        _raise_att(
++            "AMEP_I5",
++            "Ephemeral token expires_at_mono_ns is required.",
++            step_index=idx,
++        )
++    ttl_base = min(now_ns, step.issued_at_mono_ns) if step.issued_at_mono_ns is not None else now_ns
++    if (step.expires_at_mono_ns - ttl_base) > MAX_EPHEMERAL_TTL_NS:
 +        _raise_att(
 +            "AMEP_I5",
 +            "Ephemeral token TTL exceeds maximum 120 seconds.",
@@ -1415,10 +1483,10 @@ index 00000000..ffa09ea4
 +    return _dependency
 diff --git a/kanban/security/lemmas/witness.py b/kanban/security/lemmas/witness.py
 new file mode 100644
-index 00000000..9b287454
+index 00000000..21d36108
 --- /dev/null
 +++ b/kanban/security/lemmas/witness.py
-@@ -0,0 +1,585 @@
+@@ -0,0 +1,595 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Ghosts-of-Departed-Proofs (GDP) sealed LemmaWitness[L] capabilities (KB-LEMMA-SEC-03).
@@ -1731,6 +1799,12 @@ index 00000000..9b287454
 +        if isinstance(raw_epoch, bool):
 +            msg = "Witness rls_tx_epoch must not be a boolean."
 +            raise WitnessForgeryError(msg)
++        raw_fencing: object = self.fencing_token
++        if raw_fencing is not None and (
++            isinstance(raw_fencing, bool) or not isinstance(raw_fencing, int)
++        ):
++            msg = "Witness fencing_token must be an integer or None."
++            raise WitnessForgeryError(msg)
 +        object.__setattr__(self, "principal_id", _normalize_uuid(self.principal_id))
 +        object.__setattr__(self, "agent_principal_id", _normalize_uuid(self.agent_principal_id))
 +        object.__setattr__(self, "workspace_id", _normalize_uuid(self.workspace_id))
@@ -1871,7 +1945,11 @@ index 00000000..9b287454
 +        agent_principal_id: uuid.UUID | None = None,
 +        require_agent_match: bool = False,
 +    ) -> None:
-+        """Assert witness integrity, freshness, identity, scope, mask, fencing, and epoch."""
++        """Assert witness integrity, freshness, identity, scope, mask, fencing, and epoch.
++
++        Note: agent_principal_id matching is opt-in; pass agent_principal_id=... or
++        require_agent_match=True for strict OBO-agent pinning.
++        """
 +        self.verify_integrity()
 +        now = _resolve_now_mono_ns(now_mono_ns)
 +        if now < self.issued_at_mono_ns:
@@ -2195,10 +2273,10 @@ index 2c5736de..cc7ef661 100644
          key_id=_key_id,
 diff --git a/kanban/tests/security/lemmas/test_amep_attenuation.py b/kanban/tests/security/lemmas/test_amep_attenuation.py
 new file mode 100644
-index 00000000..13f09aed
+index 00000000..ad1f7757
 --- /dev/null
 +++ b/kanban/tests/security/lemmas/test_amep_attenuation.py
-@@ -0,0 +1,535 @@
+@@ -0,0 +1,568 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +# ruff: noqa: PLR0913
@@ -2400,6 +2478,7 @@ index 00000000..13f09aed
 +        capability_mask=int(Capability.VIEW),
 +        allowed_tools=frozenset({"search"}),
 +        remaining_calls=5,
++        expires_at_mono_ns=now_ns + 60_000_000_000,
 +        depth=1,
 +        max_depth=2,
 +        surface="docs",
@@ -2558,6 +2637,32 @@ index 00000000..13f09aed
 +        (s0, s1, s2, _mod(s3, remaining_calls=None)),
 +        (s0, s1, s2, _mod(s3, remaining_calls=26)),
 +        (s0, s1, s2, _mod(s3, expires_at_mono_ns=now_ns + MAX_EPHEMERAL_TTL_NS + 1)),
++        (
++            _mod(s0, expires_at_mono_ns=None, remaining_calls=None),
++            _mod(
++                s3,
++                depth=1,
++                issued_at_mono_ns=None,
++                expires_at_mono_ns=now_ns + MAX_EPHEMERAL_TTL_NS + 1,
++            ),
++        ),
++        (
++            _mod(s0, expires_at_mono_ns=None, remaining_calls=None),
++            _mod(s3, depth=1, expires_at_mono_ns=None),
++        ),
++        (
++            _mod(s0, expires_at_mono_ns=None, remaining_calls=None),
++            _mod(s3, depth=1, remaining_calls=None),
++        ),
++        (
++            _mod(s0, expires_at_mono_ns=None, remaining_calls=None),
++            _mod(
++                s3,
++                depth=1,
++                issued_at_mono_ns=now_ns + 100_000_000_000,
++                expires_at_mono_ns=now_ns + MAX_EPHEMERAL_TTL_NS + 1,
++            ),
++        ),
 +    ]
 +    for bad_chain in i5_cases:
 +        with pytest.raises(DelegationAttenuationError) as exc_i5:
@@ -2693,10 +2798,16 @@ index 00000000..13f09aed
 +            parent_active=False,
 +        )
 +
-+    # Deactivating root user principal immediately fails child consumption.
++    # Deactivating root user principal immediately fails child non-consume and consume
++    # through the live verify_ephemeral_delegation_chain(parent_active=False) AMEP_I6 path.
 +    await db_session.execute(
 +        text("UPDATE principals SET status = 'DISABLED' WHERE id = :id"), {"id": user_id}
 +    )
++    res_dead_nc = await introspect_and_consume_ephemeral_token(
++        db_session, token=eph_tok, surface="agent", consume_call=False
++    )
++    assert res_dead_nc.active is False
++    assert res_dead_nc.reason == "TOKEN_EXPIRED_OR_REVOKED"
 +    res_dead = await introspect_and_consume_ephemeral_token(
 +        db_session, token=eph_tok, surface="agent", consume_call=True, tool_name="read_ticket"
 +    )
@@ -2736,10 +2847,10 @@ index 00000000..13f09aed
 +    )
 diff --git a/kanban/tests/security/lemmas/test_witness_and_guards.py b/kanban/tests/security/lemmas/test_witness_and_guards.py
 new file mode 100644
-index 00000000..f692513a
+index 00000000..1ea47c15
 --- /dev/null
 +++ b/kanban/tests/security/lemmas/test_witness_and_guards.py
-@@ -0,0 +1,968 @@
+@@ -0,0 +1,1002 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +# ruff: noqa: PLR0913, PLR0915
@@ -2760,7 +2871,7 @@ index 00000000..f692513a
 +import httpx
 +import pytest
 +from fastapi import Depends, FastAPI
-+from sqlalchemy import text
++from sqlalchemy import literal, select, text
 +
 +from database.rls.context import (
 +    RLSContext,
@@ -3015,6 +3126,26 @@ index 00000000..f692513a
 +            workspace_id=None,
 +            object_id=None,
 +            capability_mask=1,
++            request_id="r",
++        )
++    with pytest.raises(WitnessForgeryError, match="fencing_token"):
++        _mint_witness(
++            lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
++            principal_id=pid,
++            workspace_id=None,
++            object_id=None,
++            capability_mask=1,
++            fencing_token=True,
++            request_id="r",
++        )
++    with pytest.raises(WitnessForgeryError, match="fencing_token"):
++        _mint_witness(
++            lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
++            principal_id=pid,
++            workspace_id=None,
++            object_id=None,
++            capability_mask=1,
++            fencing_token="1",  # type: ignore[arg-type]  # noqa: S106
 +            request_id="r",
 +        )
 +
@@ -3420,6 +3551,20 @@ index 00000000..f692513a
 +    async with pg_worker_db.begin() as conn:
 +        await conn.run_sync(bind_rls_context_sync, ctx)
 +        assert isinstance(conn.info.get("rls_tx_epoch"), int)
++
++    # Unbound outer RLSAsyncSession: binding inside a SAVEPOINT then rolling back MUST
++    # restore unbound state (pop rls_bound, rls_context, rls_tx_epoch) and block ORM queries.
++    async with factory.sessionmaker() as raw_sess, raw_sess.begin():
++        async with raw_sess.begin_nested() as sp_unbound:
++            await bind_rls_context(raw_sess, ctx)
++            assert raw_sess.info.get("rls_bound") is True
++            assert isinstance(raw_sess.info.get("rls_tx_epoch"), int)
++            await sp_unbound.rollback()
++        assert raw_sess.info.get("rls_bound") is None
++        assert raw_sess.info.get("rls_context") is None
++        assert raw_sess.info.get("rls_tx_epoch") is None
++        with pytest.raises(UnboundRLSSessionError):
++            await raw_sess.execute(select(literal(1)))
 +
 +
 +@pytest.mark.asyncio

@@ -199,6 +199,7 @@ def test_4_hop_single_step_and_fingerprint_hygiene() -> None:
         capability_mask=int(Capability.VIEW),
         allowed_tools=frozenset({"search"}),
         remaining_calls=5,
+        expires_at_mono_ns=now_ns + 60_000_000_000,
         depth=1,
         max_depth=2,
         surface="docs",
@@ -357,6 +358,32 @@ def test_amep_i1_to_i6_negative_invariants() -> None:
         (s0, s1, s2, _mod(s3, remaining_calls=None)),
         (s0, s1, s2, _mod(s3, remaining_calls=26)),
         (s0, s1, s2, _mod(s3, expires_at_mono_ns=now_ns + MAX_EPHEMERAL_TTL_NS + 1)),
+        (
+            _mod(s0, expires_at_mono_ns=None, remaining_calls=None),
+            _mod(
+                s3,
+                depth=1,
+                issued_at_mono_ns=None,
+                expires_at_mono_ns=now_ns + MAX_EPHEMERAL_TTL_NS + 1,
+            ),
+        ),
+        (
+            _mod(s0, expires_at_mono_ns=None, remaining_calls=None),
+            _mod(s3, depth=1, expires_at_mono_ns=None),
+        ),
+        (
+            _mod(s0, expires_at_mono_ns=None, remaining_calls=None),
+            _mod(s3, depth=1, remaining_calls=None),
+        ),
+        (
+            _mod(s0, expires_at_mono_ns=None, remaining_calls=None),
+            _mod(
+                s3,
+                depth=1,
+                issued_at_mono_ns=now_ns + 100_000_000_000,
+                expires_at_mono_ns=now_ns + MAX_EPHEMERAL_TTL_NS + 1,
+            ),
+        ),
     ]
     for bad_chain in i5_cases:
         with pytest.raises(DelegationAttenuationError) as exc_i5:
@@ -492,10 +519,16 @@ async def test_live_ephemeral_and_mcp_key_attenuation_wiring(
             parent_active=False,
         )
 
-    # Deactivating root user principal immediately fails child consumption.
+    # Deactivating root user principal immediately fails child non-consume and consume
+    # through the live verify_ephemeral_delegation_chain(parent_active=False) AMEP_I6 path.
     await db_session.execute(
         text("UPDATE principals SET status = 'DISABLED' WHERE id = :id"), {"id": user_id}
     )
+    res_dead_nc = await introspect_and_consume_ephemeral_token(
+        db_session, token=eph_tok, surface="agent", consume_call=False
+    )
+    assert res_dead_nc.active is False
+    assert res_dead_nc.reason == "TOKEN_EXPIRED_OR_REVOKED"
     res_dead = await introspect_and_consume_ephemeral_token(
         db_session, token=eph_tok, surface="agent", consume_call=True, tool_name="read_ticket"
     )

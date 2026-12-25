@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 import httpx
 import pytest
 from fastapi import Depends, FastAPI
-from sqlalchemy import text
+from sqlalchemy import literal, select, text
 
 from database.rls.context import (
     RLSContext,
@@ -273,6 +273,26 @@ def test_witness_forgery_vectors_and_no_sentinel_leak() -> None:
             workspace_id=None,
             object_id=None,
             capability_mask=1,
+            request_id="r",
+        )
+    with pytest.raises(WitnessForgeryError, match="fencing_token"):
+        _mint_witness(
+            lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+            principal_id=pid,
+            workspace_id=None,
+            object_id=None,
+            capability_mask=1,
+            fencing_token=True,
+            request_id="r",
+        )
+    with pytest.raises(WitnessForgeryError, match="fencing_token"):
+        _mint_witness(
+            lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+            principal_id=pid,
+            workspace_id=None,
+            object_id=None,
+            capability_mask=1,
+            fencing_token="1",  # type: ignore[arg-type]  # noqa: S106
             request_id="r",
         )
 
@@ -678,6 +698,20 @@ async def test_rls_tx_epoch_lifecycle_savepoint_rebind_and_end(
     async with pg_worker_db.begin() as conn:
         await conn.run_sync(bind_rls_context_sync, ctx)
         assert isinstance(conn.info.get("rls_tx_epoch"), int)
+
+    # Unbound outer RLSAsyncSession: binding inside a SAVEPOINT then rolling back MUST
+    # restore unbound state (pop rls_bound, rls_context, rls_tx_epoch) and block ORM queries.
+    async with factory.sessionmaker() as raw_sess, raw_sess.begin():
+        async with raw_sess.begin_nested() as sp_unbound:
+            await bind_rls_context(raw_sess, ctx)
+            assert raw_sess.info.get("rls_bound") is True
+            assert isinstance(raw_sess.info.get("rls_tx_epoch"), int)
+            await sp_unbound.rollback()
+        assert raw_sess.info.get("rls_bound") is None
+        assert raw_sess.info.get("rls_context") is None
+        assert raw_sess.info.get("rls_tx_epoch") is None
+        with pytest.raises(UnboundRLSSessionError):
+            await raw_sess.execute(select(literal(1)))
 
 
 @pytest.mark.asyncio

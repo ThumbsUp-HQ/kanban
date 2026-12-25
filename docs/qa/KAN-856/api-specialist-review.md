@@ -87,3 +87,48 @@
 ## VERDICT: APPROVED
 
 Round 3 delta cleanly resolves the `test_zero_database_and_zero_mcp_imports_in_lemmas_package` AST check without weakening any test or boundary contract. Ready for CI push and final QA gate closure.
+
+
+---
+
+# API & Backend Specialist Gate Audit (Round 4 Delta): KAN-856
+
+- **Ticket:** `KAN-856` (`[KB-LEMMA-SEC-03] Implement GDP LemmaWitness[L] Capabilities, rls_tx_epoch TOCTOU Binding, FastAPI Guards & AMEP I1..I6 Attenuation`)
+- **Auditor:** `backend-architect` (Read-Only Native Subagent)
+- **Reviewed Delta & Artifacts:** 16 changed/added files (`3,855` patch lines, `+3,437 / -21`) against base `a0d08ca869b1492552c0f8e4f0d136aae1d61fd3` (`docs/qa/KAN-856/{git-diff.patch,build-check.txt,mypy-phantom-rejection-proof.txt,unit-test-results.txt}`)
+
+---
+
+## Round 4 Clean-Room R1 Hardening Verification
+
+1. **Ephemeral Step `AMEP_I5` Budget & TTL Pinning (`kanban/security/lemmas/attenuation.py:212-249`, `kanban/tests/security/lemmas/test_amep_attenuation.py:358-392`):**
+   - `_validate_ephemeral_step(step, idx, now_ns)` now rejects `remaining_calls is None`, rejects `expires_at_mono_ns is None`, and bounds `(step.expires_at_mono_ns - ttl_base) <= MAX_EPHEMERAL_TTL_NS` against `ttl_base = min(now_ns, step.issued_at_mono_ns) if step.issued_at_mono_ns is not None else now_ns`.
+   - Closes both omitted-`issued_at_mono_ns` and future-dated-`issued_at_mono_ns` TTL extension vectors while preserving valid elapsed-window checks when `issued_at_mono_ns <= now_ns`.
+2. **Unbound Outer Session Fail-Closed Savepoint Rollback (`database/session.py:70-116`, `kanban/tests/security/lemmas/test_witness_and_guards.py:702-715`):**
+   - `_after_nested_begin` snapshots `(bool(session.info.get("rls_bound", False)), rls_context, rls_tx_epoch)`.
+   - On `_after_soft_rollback`, when `not prev_bound or prev_ctx is None`, `rls_bound`, `rls_context`, and `rls_tx_epoch` are all popped (never minting a live `rls_tx_epoch` on an unbound outer transaction), causing subsequent ORM execution on `raw_sess` to raise `UnboundRLSSessionError`.
+3. **Strict `fencing_token` Type Validation & OBO Agent Docstring Contract (`kanban/security/lemmas/witness.py:313-318, 459-463`, `test_witness_and_guards.py:278-297`):**
+   - `LemmaWitness.__post_init__` rejects `bool` and non-`int` `fencing_token` values with `WitnessForgeryError` before computing `_seal`.
+   - `assert_bound` explicitly documents opt-in OBO `agent_principal_id` / `require_agent_match=True` pinning.
+4. **Live `AMEP_I6` Revocation Evaluation in `introspect_and_consume_ephemeral_token` (`kanban/security/ephemeral_mcp_tokens.py:621-667, 734-765`):**
+   - Both non-consuming and consuming introspection paths evaluate `exec_active` and `principals_active` and pass `parent_active=principals_active, execution_active=exec_active` into `verify_ephemeral_delegation_chain` (preserving `EPHEMERAL_CALL_BUDGET_EXCEEDED` only when `exec_active` is `True`, and translating `DelegationRevokedError` to `TOKEN_EXPIRED_OR_REVOKED` for MCP middleware compatibility while documenting the zero-migration `parent_key_id` boundary).
+5. **Secret-Scan Gate & Verbatim Phantom Proof Reproducibility (`.secret-scan-baseline.json:353-412`, `test_amep_attenuation.py:50-53`, `docs/qa/KAN-856/{build-check.txt,mypy-phantom-rejection-proof.txt,unit-test-results.txt}`):**
+   - All 7 static and security gates exit `0` (`ruff check`, `ruff format --check` across `4,589` files, `mypy` across `1,875` files, `lint-imports` `2 kept / 0 broken`, `check_no_dashes --all`, `check_docs_taxonomy` `0` violations, and `secret_scan_gate.py --full-history` `0` un-allowlisted secrets).
+   - `mypy-phantom-rejection-proof.txt` records the exact standalone `mypy --strict -c` commands and `[arg-type]` rejection / positive acceptance outputs.
+   - All test suites pass under `-W error`: Part 1A (`36 passed`), Part 1A-SEC (`13 passed`), Part 1B (`654 passed`), Part 2 (`603 passed`), with `99%` combined branch coverage (`witness.py` `100%`, `attenuation.py` `99%`, `guards.py` `99%`; `511/512` statements, `176/178` branches).
+
+---
+
+## Non-Blocking Residual Notes
+
+1. **Two Unhit Fail-Closed Partial Branches (`attenuation.py:322`, `guards.py:136->138`):**
+   - In `attenuation.py:319-326`, because `_validate_single_step` now rejects `ephemeral_token` `remaining_calls is None` or `> 25` prior to `_validate_pair_narrowing`, line `322` (`child.remaining_calls > parent.remaining_calls`) is only reached when a valid sub-25 budget still widens relative to a narrower parent (for example `parent.remaining_calls=10 -> child.remaining_calls=15`).
+   - In `guards.py:136->138`, non-`dict` JSON bodies bypass `isinstance(body, dict)` and raise HTTP `404` via `not_found()`. Both modules remain at `99%` branch coverage (`99%` combined).
+2. **In-Process Ephemeral Witness Scope & Pre-Existing Workload Claim Coercion:**
+   - Unchanged from Rounds 2-3 (`_PROCESS_WITNESS_KEY` + `time.monotonic_ns()` 5s in-process lifetime; pre-existing `int(claims.get("capability_mask", 255))` in `mcp_keys.py:1052` bounded by `AMEP_I3`).
+
+---
+
+## VERDICT: APPROVED
+
+All Clean-Room R1 hardening items are soundly implemented, covered by negative regression tests, and verified across all 7 static/security gates and `1,306` passing unit/integration tests (`99%` branch coverage). Ready for CI push and final Dual-Gate closure.

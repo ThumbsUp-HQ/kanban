@@ -75,6 +75,7 @@ def _after_nested_begin(
         snapshots = session.info.setdefault("_rls_savepoint_snapshots", {})
         if isinstance(snapshots, dict):
             snapshots[id(transaction)] = (
+                bool(session.info.get("rls_bound", False)),
                 session.info.get("rls_context"),
                 session.info.get("rls_tx_epoch"),
             )
@@ -98,15 +99,20 @@ def _after_soft_rollback(session: Session, previous_transaction: SessionTransact
             snap = ended[1]
     if snap is None:
         return
-    prev_ctx, prev_epoch = snap
-    if session.info.get("rls_tx_epoch") != prev_epoch:
+    prev_bound, prev_ctx, prev_epoch = snap
+    cur_bound = bool(session.info.get("rls_bound", False))
+    if session.info.get("rls_tx_epoch") != prev_epoch or cur_bound != prev_bound:
         # Rotate epoch on nested rollback so witnesses minted under rolled-back
-        # elevated GUCs cannot survive in the outer transaction.
-        if prev_ctx is None:
+        # elevated GUCs cannot survive in the outer transaction; fail closed to
+        # unbound when the outer transaction had no RLS binding.
+        if not prev_bound or prev_ctx is None:
+            session.info.pop("rls_bound", None)
             session.info.pop("rls_context", None)
+            session.info.pop("rls_tx_epoch", None)
         else:
+            session.info["rls_bound"] = True
             session.info["rls_context"] = prev_ctx
-        session.info["rls_tx_epoch"] = next_rls_tx_epoch()
+            session.info["rls_tx_epoch"] = next_rls_tx_epoch()
 
 
 def _after_transaction_end(session: Session, transaction: SessionTransaction) -> None:

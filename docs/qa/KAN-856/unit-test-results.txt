@@ -50,16 +50,16 @@ _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
 Name                                    Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------------------
-kanban/security/lemmas/attenuation.py     148      0     70      0   100%
+kanban/security/lemmas/attenuation.py     151      1     72      1    99%   324
 kanban/security/lemmas/guards.py          100      0     38      1    99%   136->138
-kanban/security/lemmas/witness.py         257      0     66      0   100%
+kanban/security/lemmas/witness.py         261      0     68      0   100%
 -----------------------------------------------------------------------------------
-TOTAL                                     505      0    174      1    99%
-============================== 36 passed in 6.66s ==============================
+TOTAL                                     512      1    178      2    99%
+============================== 36 passed in 6.86s ==============================
 
 === PART 1A-SEC: test_secret_scan_gate.py (strict -W error, -q avoids parametrized ID secret patterns) ===
 .............                                                            [100%]
-13 passed in 0.83s
+13 passed in 0.87s
 
 === PART 1B: KAN-856 lemma tests + database/tests/ (strict -W error, targeted pytest_socket ignore) ===
 ============================= test session starts ==============================
@@ -731,12 +731,12 @@ _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
 Name                                    Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------------------
-kanban/security/lemmas/attenuation.py     148      0     70      0   100%
+kanban/security/lemmas/attenuation.py     151      1     72      1    99%   322
 kanban/security/lemmas/guards.py          100      0     38      1    99%   136->138
-kanban/security/lemmas/witness.py         257      0     66      0   100%
+kanban/security/lemmas/witness.py         261      0     68      0   100%
 -----------------------------------------------------------------------------------
-TOTAL                                     505      0    174      1    99%
-======================= 654 passed in 150.59s (0:02:30) ========================
+TOTAL                                     512      1    178      2    99%
+======================= 654 passed in 149.53s (0:02:29) ========================
 
 === PART 2: MCP and ephemeral key regressions (strict -W error, zero ignores) ===
 ============================= test session starts ==============================
@@ -1352,6 +1352,6 @@ mcp/tests/test_yaml_out.py::test_dump_custom_class_raises_type_error PASSED [ 99
 mcp/tests/test_yaml_out.py::test_dump_empty_cases PASSED                 [ 99%]
 mcp/tests/test_yaml_out.py::test_free_text_secret_scrubbing_in_yaml_and_dict PASSED [100%]
 
-======================== 603 passed in 89.88s (0:01:29) ========================
+======================== 603 passed in 89.92s (0:01:29) ========================
 
 === ALL TEST PARTS PASSED ===
