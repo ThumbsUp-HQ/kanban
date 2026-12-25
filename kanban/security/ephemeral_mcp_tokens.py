@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import secrets
+import time
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
@@ -16,6 +17,15 @@ from database.models.principals import Principal
 from database.models.projects import Project
 from database.models.workflow import WorkflowTransitionExecution
 from kanban.api.problems import ProblemException
+from kanban.security.lemmas.attenuation import (
+    MAX_DELEGATION_DEPTH,
+    DelegationAttenuationError,
+    DelegationRevokedError,
+    DelegationStep,
+    fingerprint_token_12,
+    verify_attenuation_chain,
+)
+from kanban.security.lemmas.primitives import Capability
 from kanban.security.mcp_keys import McpIntrospectionResult, hash_mcp_api_key
 
 if TYPE_CHECKING:
@@ -34,6 +44,7 @@ __all__ = [
     "introspect_and_consume_ephemeral_token",
     "mint_ephemeral_token",
     "revoke_ephemeral_tokens_by_execution",
+    "verify_ephemeral_delegation_chain",
 ]
 
 EPHEMERAL_TOKEN_PREFIX: Final[str] = "kb_agt_eph_"  # noqa: S105
@@ -166,6 +177,151 @@ async def _verify_active_execution_binding(  # noqa: PLR0913
         )
 
 
+def _expiry_to_mono_ns(expires_at: datetime, now_utc: datetime, now_ns: int) -> int:
+    """Translate a UTC expiration datetime to a monotonic nanosecond timestamp."""
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    delta_ns = int((expires_at - now_utc).total_seconds() * 1_000_000_000)
+    return now_ns + delta_ns
+
+
+def verify_ephemeral_delegation_chain(  # noqa: PLR0913
+    *,
+    token_fingerprint: str,
+    workspace_id: uuid.UUID,
+    execution_id: uuid.UUID | None,
+    invoking_principal_id: uuid.UUID,
+    agent_principal_id: uuid.UUID,
+    project_id: uuid.UUID,
+    allowed_tools: list[str],
+    max_calls: int,
+    calls_used: int,
+    expires_at: datetime,
+    surface: str | None = None,
+    tool_name: str | None = None,
+    active: bool = True,
+    parent_active: bool = True,
+    execution_active: bool = True,
+    parent_step: DelegationStep | None = None,
+    now_utc: datetime | None = None,
+) -> None:
+    """Validate an ephemeral token delegation chain via AMEP I1..I6 (raises on violation)."""
+    eff_now_utc = datetime.now(UTC) if now_utc is None else now_utc
+    now_ns = time.monotonic_ns()
+    exp_ns = _expiry_to_mono_ns(expires_at, eff_now_utc, now_ns)
+    remaining = max_calls - calls_used
+    root_step = (
+        parent_step
+        if parent_step is not None
+        else DelegationStep(
+            step_kind="workflow_execution",
+            credential_id=execution_id,
+            token_fingerprint_12=None,
+            principal_id=invoking_principal_id,
+            agent_principal_id=agent_principal_id,
+            workspace_allowlist=frozenset({workspace_id}),
+            project_allowlist=frozenset({project_id}),
+            capability_mask=int(Capability.VIEW),
+            allowed_tools=ALLOWED_EPHEMERAL_TOOLS,
+            remaining_calls=MAX_EPHEMERAL_CALLS,
+            expires_at_mono_ns=max(exp_ns, now_ns + MAX_EPHEMERAL_TTL_SECONDS * 1_000_000_000),
+            depth=0,
+            max_depth=MAX_DELEGATION_DEPTH,
+            active=parent_active and execution_active,
+            surface=surface,
+        )
+    )
+    eph_step = DelegationStep(
+        step_kind="ephemeral_token",
+        credential_id=execution_id,
+        token_fingerprint_12=token_fingerprint,
+        principal_id=invoking_principal_id,
+        agent_principal_id=agent_principal_id,
+        workspace_allowlist=frozenset({workspace_id}),
+        project_allowlist=frozenset({project_id}),
+        capability_mask=int(Capability.VIEW),
+        allowed_tools=frozenset(allowed_tools),
+        remaining_calls=remaining,
+        issued_at_mono_ns=now_ns,
+        expires_at_mono_ns=exp_ns,
+        depth=root_step.depth + 1,
+        max_depth=root_step.max_depth,
+        active=active and execution_active,
+        surface=surface,
+    )
+    chain: list[DelegationStep] = [root_step, eph_step]
+    if tool_name is not None:
+        chain.append(
+            DelegationStep(
+                step_kind="tool_call",
+                credential_id=execution_id,
+                token_fingerprint_12=token_fingerprint,
+                principal_id=invoking_principal_id,
+                agent_principal_id=agent_principal_id,
+                workspace_allowlist=frozenset({workspace_id}),
+                project_allowlist=frozenset({project_id}),
+                capability_mask=int(Capability.VIEW),
+                allowed_tools=frozenset({tool_name}),
+                remaining_calls=remaining,
+                expires_at_mono_ns=exp_ns,
+                depth=eph_step.depth + 1,
+                max_depth=root_step.max_depth,
+                active=active and execution_active,
+                surface=surface,
+            )
+        )
+    verify_attenuation_chain(chain, now_mono_ns=now_ns, workspace_id=workspace_id)
+
+
+def _enforce_ephemeral_attenuation_or_raise(  # noqa: PLR0913
+    *,
+    token: str,
+    workspace_id: uuid.UUID,
+    execution_id: uuid.UUID,
+    invoking_principal_id: uuid.UUID,
+    agent_principal_id: uuid.UUID,
+    project_id: uuid.UUID,
+    allowed_tools: list[str],
+    max_calls: int,
+    expires_at: datetime,
+    parent_step: DelegationStep | None,
+    now_utc: datetime,
+) -> None:
+    """Validate mint-time AMEP I1..I6 chain and translate failures to RFC 7807 exceptions."""
+    try:
+        verify_ephemeral_delegation_chain(
+            token_fingerprint=fingerprint_token_12(token),
+            workspace_id=workspace_id,
+            execution_id=execution_id,
+            invoking_principal_id=invoking_principal_id,
+            agent_principal_id=agent_principal_id,
+            project_id=project_id,
+            allowed_tools=allowed_tools,
+            max_calls=max_calls,
+            calls_used=0,
+            expires_at=expires_at,
+            parent_step=parent_step,
+            now_utc=now_utc,
+        )
+    except DelegationRevokedError as exc:
+        raise ProblemException(
+            code="DELEGATION_CHAIN_REVOKED",
+            status=401,
+            title="Delegation Chain Revoked",
+            detail="One or more links in the delegated credential chain are no longer active.",
+        ) from exc
+    except DelegationAttenuationError as exc:
+        raise ProblemException(
+            code="DELEGATION_ATTENUATION_VIOLATION",
+            status=403,
+            title="Delegation Attenuation Violation",
+            detail=(
+                "Delegated credential exceeds parent capability, workspace/project boundary, "
+                "delegation depth, or expiration ceiling."
+            ),
+        ) from exc
+
+
 async def mint_ephemeral_token(  # noqa: PLR0913
     session: AsyncSession,
     *,
@@ -177,6 +333,7 @@ async def mint_ephemeral_token(  # noqa: PLR0913
     allowed_tools: list[str] | None = None,
     ttl_seconds: int = 120,
     max_calls: int = 25,
+    parent_step: DelegationStep | None = None,
 ) -> tuple[McpEphemeralToken, str]:
     """Mint a short-lived ephemeral read-only MCP token bound to execution and triple intersection.
 
@@ -294,6 +451,20 @@ async def mint_ephemeral_token(  # noqa: PLR0913
     token, token_sha256 = generate_ephemeral_mcp_token()
     now = datetime.now(UTC)
     expires_at = now + timedelta(seconds=ttl_seconds)
+
+    _enforce_ephemeral_attenuation_or_raise(
+        token=token,
+        workspace_id=workspace_id,
+        execution_id=execution_id,
+        invoking_principal_id=invoking_principal_id,
+        agent_principal_id=agent_principal_id,
+        project_id=project_id,
+        allowed_tools=db_tools,
+        max_calls=max_calls,
+        expires_at=expires_at,
+        parent_step=parent_step,
+        now_utc=now,
+    )
 
     record = McpEphemeralToken(
         workspace_id=workspace_id,
@@ -470,6 +641,23 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
 
         surface_key = surface
         surface_tools = _compute_surface_tools(surface_key, allowed_tools)
+        try:
+            verify_ephemeral_delegation_chain(
+                token_fingerprint=fingerprint_token_12(token),
+                workspace_id=workspace_id,
+                execution_id=execution_id,
+                invoking_principal_id=invoking_principal_id,
+                agent_principal_id=agent_principal_id,
+                project_id=project_id,
+                allowed_tools=allowed_tools,
+                max_calls=max_calls,
+                calls_used=calls_used,
+                expires_at=expires_at,
+                surface=surface_key,
+                now_utc=now,
+            )
+        except (DelegationRevokedError, DelegationAttenuationError):
+            return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
 
         return McpIntrospectionResult(
             active=True,
@@ -547,6 +735,24 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
             return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
 
         surface_tools = _compute_surface_tools(surface_key, allowed_tools)
+        try:
+            verify_ephemeral_delegation_chain(
+                token_fingerprint=fingerprint_token_12(token),
+                workspace_id=workspace_id,
+                execution_id=execution_id,
+                invoking_principal_id=invoking_principal_id,
+                agent_principal_id=agent_principal_id,
+                project_id=project_id,
+                allowed_tools=surface_tools,
+                max_calls=max_calls,
+                calls_used=calls_used,
+                expires_at=expires_at,
+                surface=surface_key,
+                tool_name=tool_name,
+                now_utc=now,
+            )
+        except (DelegationRevokedError, DelegationAttenuationError):
+            return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
         return McpIntrospectionResult(
             active=True,
             principal_id=invoking_principal_id,

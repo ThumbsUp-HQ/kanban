@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -21,9 +22,16 @@ __all__ = [
     "UnboundRLSSessionError",
     "bind_rls_context",
     "bind_rls_context_sync",
+    "next_rls_tx_epoch",
 ]
 
 _SCOPE_REGEX = re.compile(r"^[a-z0-9][a-z0-9:._-]{0,63}$")
+_RLS_TX_EPOCH_COUNTER = itertools.count(1)
+
+
+def next_rls_tx_epoch() -> int:
+    """Return a strictly increasing process-local RLS transaction epoch (>= 1)."""
+    return next(_RLS_TX_EPOCH_COUNTER)
 
 
 class RLSContextError(RuntimeError):
@@ -197,6 +205,9 @@ def bind_rls_context_sync(conn: Any, ctx: RLSContext) -> None:  # noqa: ANN401
         conn.execute(text("SET LOCAL TRANSACTION READ ONLY"))
     stmt, params = _build_rls_bind_stmt_and_params(ctx)
     conn.execute(stmt, params)
+    conn_info = getattr(conn, "info", None)
+    if isinstance(conn_info, dict):
+        conn_info["rls_tx_epoch"] = next_rls_tx_epoch()
 
 
 async def bind_rls_context(session: AsyncSession, ctx: RLSContext) -> None:
@@ -214,5 +225,6 @@ async def bind_rls_context(session: AsyncSession, ctx: RLSContext) -> None:
         await session.execute(stmt, params)
         session.info["rls_bound"] = True
         session.info["rls_context"] = ctx
+        session.info["rls_tx_epoch"] = next_rls_tx_epoch()
     finally:
         session.info.pop("_binding_in_progress", None)

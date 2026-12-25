@@ -1,0 +1,11 @@
+=== NEGATIVE: LemmaWitness[ViewProven] -> LemmaWitness[EditProven] and swapped Conj ===
+/dev/null: No [mypy] section in config file
+<string>:11: error: Argument 1 to "mutate_issue" has incompatible type "LemmaWitness[ViewProven]"; expected "LemmaWitness[EditProven]"  [arg-type]
+<string>:12: error: Argument 1 to "admin_mutate" has incompatible type "LemmaWitness[Conj[ViewProven, EditProven]]"; expected "LemmaWitness[Conj[EditProven, ViewProven]]"  [arg-type]
+Found 2 errors in 1 file (checked 1 source file)
+mypy_negative_exit_code=1
+
+=== POSITIVE: matching LemmaWitness[EditProven] and Conj[EditProven, ViewProven] ===
+/dev/null: No [mypy] section in config file
+Success: no issues found in 1 source file
+mypy_positive_exit_code=0

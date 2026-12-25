@@ -1,0 +1,52 @@
+# UI & UX Specialist Gate Audit (Round 2 Delta Sign-Off) - KAN-856
+
+- **Ticket:** `KAN-856` (`[KB-LEMMA-SEC-03] Implement GDP LemmaWitness[L] Capabilities, rls_tx_epoch TOCTOU Binding, FastAPI Guards & AMEP I1..I6 Attenuation`)
+- **Specialist Reviewer:** `ux-architect` (ArchitectUX)
+- **Audit Round:** Round 2 Post-Remediation Delta Confirmation (`14` files, `3,645` patch lines vs base `a0d08ca869b1492552c0f8e4f0d136aae1d61fd3`)
+- **Browser Screenshots & Layout Scope:** `N/A - Non-UI Security Runtime Ticket` (zero `.tsx`, `.css`, or frontend bundle modifications; Admin Studio proof explorer and receipt chips remain scoped to `KAN-859`)
+
+---
+
+## 1. Round 2 Delta Verification (Operator, Multi-Workspace & Error-Contract Coherence)
+
+### 1.1 Ambient Admin Witness Workspace Switching & Multi-Guard Request Coherence
+- **`X-KB-Scope-Workspace` parity on ambient admin witnesses:** [guards.py](file:///home/adamoutler/kanban/kanban/security/lemmas/guards.py#L85-L99) adds `_resolve_admin_witness_workspace_id(request, principal)` and wires it into `require_admin_aal2_witness` ([guards.py](file:///home/adamoutler/kanban/kanban/security/lemmas/guards.py#L145-L167)). When an Admin Studio operator switches workspaces via `X-KB-Scope-Workspace` (or `request.state.scoped_workspace_id`), ambient `AdminAal2Proven` witnesses now bind to the active scoped workspace rather than falling back to the operator's home `principal.workspace_id`, matching `require_admin_aal2_tx_witness` ([guards.py](file:///home/adamoutler/kanban/kanban/security/lemmas/guards.py#L183)) and `require_capability_witness` ([guards.py](file:///home/adamoutler/kanban/kanban/security/lemmas/guards.py#L311)).
+- **Coherent `request_id` across combined FastAPI witness dependencies:** `_resolve_witness_request_id` ([guards.py](file:///home/adamoutler/kanban/kanban/security/lemmas/guards.py#L61-L83)) caches and reuses `request.state.witness_request_id` across `Request` and `session.info` even when `RequestIdMiddleware` context variables are absent. Routes composing `require_admin_aal2_witness` with `require_capability_witness` on the same HTTP request therefore produce matching `request_id` seals without spurious `WitnessBindingError` rejections during `combine_witnesses`.
+
+### 1.2 Non-Widening `combine_witnesses`, Fail-Closed Minting & Tool-Alias UX
+- **Non-widening capability combination:** [witness.py](file:///home/adamoutler/kanban/kanban/security/lemmas/witness.py#L562-L566) unions capability masks (`(w1.capability_mask | w2.capability_mask) & _MAX_CAPABILITY_MASK`) strictly when both witnesses target the same concrete `object_id` (`w1.object_id is not None and w1.object_id == w2.object_id`), and intersects masks (`&`) whenever either witness is ambient (`object_id=None`). Combining an ambient `AdminAal2Proven` witness (`0xFF`) with a narrower object or boundary witness never inflates effective permissions displayed or enforced downstream.
+- **Fail-closed unknown `lemma_id` & UUID canonicalization:** `_mint_witness` ([witness.py](file:///home/adamoutler/kanban/kanban/security/lemmas/witness.py#L497-L503)) raises `WitnessForgeryError` when an uncataloged `lemma_id` is passed without an explicit `spec_sha256`, and `_normalize_uuid` canonicalizes `uuid.UUID` subclasses prior to BLAKE2b sealing.
+- **Root-to-Docs MCP tool-alias normalization:** `_validate_pair_narrowing` ([attenuation.py](file:///home/adamoutler/kanban/kanban/security/lemmas/attenuation.py#L294-L307)) resolves parent tool names under `parent.surface or child.surface`, preventing false `403 DELEGATION_ATTENUATION_VIOLATION` (`AMEP_I4`) errors when a surface-agnostic parent step (`surface=None`) delegates to `/mcp/docs` using the `"search"` -> `"search_knowledge"` alias.
+- **Single monotonic epoch increment per transaction checkout:** `_rebind_on_begin` ([session.py](file:///home/adamoutler/kanban/database/session.py#L262-L268)) reuses `conn.info["rls_tx_epoch"]` stamped by `bind_rls_context_sync`, keeping `rls_tx_epoch` values sequential and predictable in diagnostics traces.
+
+### 1.3 Module Manifest Self-Description (Round 1 Observation #3 Resolved)
+- Both [kanban/AGENTS.md](file:///home/adamoutler/kanban/kanban/AGENTS.md#L23) and [database/AGENTS.md](file:///home/adamoutler/kanban/database/AGENTS.md#L23) now document the outbound contracts for `LemmaWitness[L]`, `combine_witnesses`, `attenuation.py`, `guards.py`, `DELEGATION_ATTENUATION_VIOLATION` / `DELEGATION_CHAIN_REVOKED`, and `rls_tx_epoch` `SAVEPOINT` rotation, resolving Round 1 non-blocking observation #3.
+
+---
+
+## 2. Preserved Round 1 UX, RFC 9457, Docs-Taxonomy & S3.4 Anti-Enumeration Invariants
+
+1. **RFC 9457 Problem Details & Exact Wiki `#header-anchor` Links:**
+   - [problems.py](file:///home/adamoutler/kanban/kanban/api/problems.py#L148-L162) maps `DELEGATION_ATTENUATION_VIOLATION` (`403`) to `/docs/zero-trust-security-and-access-visibility#monotonic-credentialboundary-enforcement` and `DELEGATION_CHAIN_REVOKED` (`401`) to `/docs/zero-trust-security-and-access-visibility#explicit-credentialboundary-key-scoping-defense` with concise, ASCII-clean, non-leaking operator remediation copy.
+   - Confirmed `0` taxonomy or dash violations in [build-check.txt](file:///home/adamoutler/kanban/docs/qa/KAN-856/build-check.txt#L30-L35).
+2. **Frontend Error Help Catalog & WebSudo Step-Up Compatibility:**
+   - Neither `DELEGATION_ATTENUATION_VIOLATION` nor `DELEGATION_CHAIN_REVOKED` collides with any of the 20 regex fallback rules in [errorHelpCatalog.ts](file:///home/adamoutler/kanban/kanban/web/src/components/help/errorHelpCatalog.ts#L263-L344), and neither triggers false `<WebSudoModalHost />` step-up prompts (`isAal2StepUp: false`), while genuine `403 AAL2_REQUIRED` responses from `Depends(require_admin_aal2)` inside `require_admin_aal2_witness` and `require_admin_aal2_tx_witness` ([guards.py](file:///home/adamoutler/kanban/kanban/security/lemmas/guards.py#L147-L174)) preserve `methods` and `preferred_method` step-up UX and `assert_admin_routes_protected(app) == []`.
+3. **S3.4 `25.0ms` `404`-Before-`403` Anti-Enumeration & Non-Secret Fingerprints:**
+   - `require_capability_witness` ([guards.py](file:///home/adamoutler/kanban/kanban/security/lemmas/guards.py#L290-L306)) executes inside `timing_floor(floor_ms=25.0)`, returning uniform `404 NOT_FOUND` when `Capability.VIEW` is absent and canonical `403 INSUFFICIENT_CAPABILITY` role-hint copy ([guards.py](file:///home/adamoutler/kanban/kanban/security/lemmas/guards.py#L101-L117)) only after `VIEW` is proven.
+   - `token_fingerprint_12` values derive strictly from domain-separated SHA-256 digests (`kb-amep-token-fp/v1`), never raw credential prefixes, keeping future `KAN-859` receipt chips safe to display.
+4. **Static Checks & Test Evidence:**
+   - [build-check.txt](file:///home/adamoutler/kanban/docs/qa/KAN-856/build-check.txt#L1-L35): all 6 static gates pass (`ruff check .`, `ruff format --check .` on 4,587 files, `mypy` on 1,875 files, `lint-imports` 2 kept / 0 broken preserving `mcp -/-> database`, `check_no_dashes --all`, `check_docs_taxonomy` 0 violations).
+   - [unit-test-results.txt](file:///home/adamoutler/kanban/docs/qa/KAN-856/unit-test-results.txt#L25-L33) and [unit-test-results.txt](file:///home/adamoutler/kanban/docs/qa/KAN-856/unit-test-results.txt#L1325-L1327): Part 1A `10 passed in 1.90s` (`99%` combined branch coverage across `506` statements / `174` branches: `attenuation.py` `100%`, `guards.py` `99%`, `witness.py` `100%`), Part 1B `654 passed`, Part 2 `603 passed`.
+
+---
+
+## 3. Non-Blocking Residual Observations (Deferred to Downstream Tickets)
+
+1. **Static Client Catalog Entries for Offline / Pre-Parsed Fallbacks (`KAN-859`):** Because `KAN-856` intentionally leaves `kanban/web/` untouched, static `title` and `remediation` overrides for `DELEGATION_ATTENUATION_VIOLATION` and `DELEGATION_CHAIN_REVOKED` are not yet listed in `ERROR_HELP_CATALOG` ([errorHelpCatalog.ts](file:///home/adamoutler/kanban/kanban/web/src/components/help/errorHelpCatalog.ts#L238-L261)). Server-emitted RFC 9457 `help_url` and `help_summary` fields render cleanly today; adding matching static entries in `KAN-859` will provide identical copy if a client constructs an error view locally without a parsed server body.
+2. **UUID-Only Parameter Parsing in `_extract_target_object_id` (`KAN-857`):** `_extract_target_object_id` ([guards.py](file:///home/adamoutler/kanban/kanban/security/lemmas/guards.py#L119-L143)) parses strict UUIDs (`404` on non-UUID strings). Endpoints accepting human-readable canonical keys (such as `KAN-142` on `/api/v1/objects/{object_ref}/access`) that adopt `LemmaWitness` in `KAN-857` should resolve `EntityResolver` keys to UUIDs inside `timing_floor(floor_ms=25.0)` rather than binding `_extract_target_object_id` directly to a human-key path parameter.
+
+---
+
+## VERDICT: APPROVED
+
+`KAN-856` Round 2 passes the UI & UX Specialist Gate. All Round 2 backend witness/guard/attenuation fixes strengthen multi-workspace operator ergonomics and error-contract accuracy while maintaining strict S3.4 anti-enumeration, AAL2 WebSudo step-up compatibility, zero docs-taxonomy or dash violations, and `N/A - Non-UI Security Runtime Ticket` frontend visual scope.

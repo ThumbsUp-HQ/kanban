@@ -20,6 +20,7 @@ from database.rls.context import (
     UnboundRLSSessionError,
     bind_rls_context,
     bind_rls_context_sync,
+    next_rls_tx_epoch,
 )
 
 __all__ = [
@@ -32,6 +33,7 @@ __all__ = [
     "UnboundRLSSessionError",
     "bind_rls_context",
     "create_rls_engine",
+    "next_rls_tx_epoch",
 ]
 
 
@@ -65,13 +67,69 @@ def _do_orm_execute(orm_execute_state: ORMExecuteState) -> None:
         raise UnboundRLSSessionError(msg)
 
 
+def _after_nested_begin(
+    session: Session,
+    transaction: SessionTransaction,
+) -> None:
+    if transaction.parent is not None:
+        snapshots = session.info.setdefault("_rls_savepoint_snapshots", {})
+        if isinstance(snapshots, dict):
+            snapshots[id(transaction)] = (
+                session.info.get("rls_context"),
+                session.info.get("rls_tx_epoch"),
+            )
+
+
+_ENDED_SP_SNAP_PAIR_LEN = 2
+
+
+def _after_soft_rollback(session: Session, previous_transaction: SessionTransaction) -> None:
+    if previous_transaction.parent is None:
+        return
+    snapshots = session.info.get("_rls_savepoint_snapshots")
+    snap = snapshots.pop(id(previous_transaction), None) if isinstance(snapshots, dict) else None
+    if snap is None:
+        ended = session.info.pop("_rls_ended_sp_snap", None)
+        if (
+            isinstance(ended, tuple)
+            and len(ended) == _ENDED_SP_SNAP_PAIR_LEN
+            and ended[0] == id(previous_transaction)
+        ):
+            snap = ended[1]
+    if snap is None:
+        return
+    prev_ctx, prev_epoch = snap
+    if session.info.get("rls_tx_epoch") != prev_epoch:
+        # Rotate epoch on nested rollback so witnesses minted under rolled-back
+        # elevated GUCs cannot survive in the outer transaction.
+        if prev_ctx is None:
+            session.info.pop("rls_context", None)
+        else:
+            session.info["rls_context"] = prev_ctx
+        session.info["rls_tx_epoch"] = next_rls_tx_epoch()
+
+
 def _after_transaction_end(session: Session, transaction: SessionTransaction) -> None:
     if transaction.parent is None:
         session.info.pop("rls_bound", None)
         session.info.pop("rls_context", None)
+        session.info.pop("rls_tx_epoch", None)
+        session.info.pop("_rls_savepoint_snapshots", None)
+        session.info.pop("_rls_ended_sp_snap", None)
+        session.info.pop("witness_request_id", None)
+    else:
+        snapshots = session.info.get("_rls_savepoint_snapshots")
+        if isinstance(snapshots, dict):
+            snap = snapshots.pop(id(transaction), None)
+            if snap is not None:
+                # SQLAlchemy emits after_transaction_end before after_soft_rollback;
+                # retain only the most recently ended nested snapshot for rollback matching.
+                session.info["_rls_ended_sp_snap"] = (id(transaction), snap)
 
 
 event.listen(RLSSyncSession, "do_orm_execute", _do_orm_execute)
+event.listen(RLSSyncSession, "after_transaction_create", _after_nested_begin)
+event.listen(RLSSyncSession, "after_soft_rollback", _after_soft_rollback)
 event.listen(RLSSyncSession, "after_transaction_end", _after_transaction_end)
 
 
@@ -188,6 +246,10 @@ class RLSSessionFactory:
                 return
             sync_sess.info.pop("rls_bound", None)
             sync_sess.info.pop("rls_context", None)
+            sync_sess.info.pop("rls_tx_epoch", None)
+            sync_sess.info.pop("_rls_savepoint_snapshots", None)
+            sync_sess.info.pop("_rls_ended_sp_snap", None)
+            sync_sess.info.pop("witness_request_id", None)
             if conn is None:
                 return
             sync_sess.info["_binding_in_progress"] = True
@@ -197,6 +259,13 @@ class RLSSessionFactory:
                 sync_sess.info.pop("_binding_in_progress", None)
             sync_sess.info["rls_bound"] = True
             sync_sess.info["rls_context"] = ctx
+            conn_info = getattr(conn, "info", None)
+            conn_epoch = conn_info.get("rls_tx_epoch") if isinstance(conn_info, dict) else None
+            sync_sess.info["rls_tx_epoch"] = (
+                conn_epoch
+                if isinstance(conn_epoch, int) and not isinstance(conn_epoch, bool)
+                else next_rls_tx_epoch()
+            )
 
         event.listen(sess.sync_session, "after_begin", _rebind_on_begin)
         try:
@@ -219,4 +288,8 @@ class RLSSessionFactory:
             sess.info.pop("rls_managed_session", None)
             sess.info.pop("rls_bound", None)
             sess.info.pop("rls_context", None)
+            sess.info.pop("rls_tx_epoch", None)
+            sess.info.pop("_rls_savepoint_snapshots", None)
+            sess.info.pop("_rls_ended_sp_snap", None)
+            sess.info.pop("witness_request_id", None)
             await sess.close()

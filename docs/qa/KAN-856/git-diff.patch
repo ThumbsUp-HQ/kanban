@@ -1,0 +1,3645 @@
+diff --git a/database/AGENTS.md b/database/AGENTS.md
+index d2789d98..292aa0eb 100644
+--- a/database/AGENTS.md
++++ b/database/AGENTS.md
+@@ -20,7 +20,7 @@ None. This is the foundational leaf module in the workspace dependency hierarchy
+ ## Outbound Contracts
+ - database.models: 101 typed SQLAlchemy 2.0 DeclarativeBase models matching the Universal Object Graph (spine, principals, projects, issues, knowledge, activity, outbox, embeddings, auth, ratelimit, sessions, agent_definitions, attachments, local_admin_credentials, oidc_auth_requests, comment_reactions, totp_factors, recovery_codes, mcp_api_keys, ldap_group_mappings, notifications, webauthn_credentials, webauthn_challenges, custom_field_definitions, custom_field_values, issue_custom_field_values, custom_field_approvals, user_identities, identity_link_intents, setup_claim_tokens, oauth_clients, oauth_grants, oauth_authorization_codes, oauth_refresh_tokens, oauth_revoked_jtis, oauth_device_codes, import_entity_mappings, ai_provider_configs, ai_token_ledgers), custom LtreeType, and 5 PostgreSQL StrEnums.
+ - database.migrations: Alembic migrations including p6_31_oauth_grant_resource_and_pkce_enforce adding scope_tier/resource to oauth_grants and pkce_enforce to oauth_clients, p6_30_workflow_state_emoji adding custom emoji override column and check constraint to workflow_states, p6_29_editable_custom_fields adding field_kind and issue_custom_field_values with FORCE ROW LEVEL SECURITY, p6_16_oauth_confidential_clients updating oauth_clients with confidential client secret hash/prefix and check constraints, p5_12_custom_field_approvals with FORCE ROW LEVEL SECURITY and custom_field_manifest_tamper_revoke trigger on custom_field_definitions, p5_05a_ai_providers_and_ledgers with envelope-encrypted ai_provider_configs and atomic ai_token_ledgers, and p4_16_oauth_device_codes.
+-- database.session: RLSContext, bind_rls_context, RLSSessionFactory, create_rls_engine, and fail-closed security exceptions (RLSContextError, UnboundRLSSessionError, RLSRoleViolationError).
++- database.session: RLSContext, bind_rls_context, bind_rls_context_sync, next_rls_tx_epoch, RLSSessionFactory, create_rls_engine, monotonic `rls_tx_epoch` lifecycle tracking across top-level checkout and nested `SAVEPOINT` rollback rotation (`_after_nested_begin`, `_after_soft_rollback`, `_after_transaction_end` with single-slot `_rls_ended_sp_snap` matching SQLAlchemy 2.x event ordering), and fail-closed security exceptions (RLSContextError, UnboundRLSSessionError, RLSRoleViolationError).
+ - database.rls.catalog_inspector: Read-only PostgreSQL RLS governance inspector (`inspect_rls_catalog`, `RlsCatalogSnapshot`, `RlsTableSnapshot`, `RlsPolicyEntry`, `RlsRoleSnapshot`, `SecurityDefinerFuncSnapshot`, `RlsExposedViewSnapshot`, `is_pinned_safe_search_path`, `EXPECTED_RLS_GUCS`, `EXEMPT_RLS_TABLES`) excluding `kb_harness` and maintaining zero `kanban`/`mcp`/`agent` imports, paired with migration `p6_57_restrictive_rls_and_secdef_hardening` enforcing `AS RESTRICTIVE` workspace guards and `SECURITY DEFINER` `PUBLIC` revocation.
+ - Attachment ownership & manifest conservation (`p6_60_attachment_owner_and_manifest_conservation`, `p6_61_cas_refcount_include_user_avatars`, `p6_62_attachments_rls_view_bit_symmetry`, `p6_63_access_manifest_role_bindings_rpc`, `p6_64_harden_manifest_role_bindings_rpc`, `database/models/attachments.py`): composite FK `(owner_object_id, owner_object_type) REFERENCES objects(id, object_type) ON DELETE RESTRICT`, `attachments.issue_id ON DELETE RESTRICT`, 3-tier historical backfill (`issue_id`, `attachment_references` including soft-deleted objects, and legacy `(project_id, 'project')`), non-recursive `app_attachment_owner_has_capability`, `VIEW`-bit symmetry (`5`/`3`) across `attachments_insert_rls` and uploader `attachments_delete_rls` (`p6_62`), capability-gated per-scope guest-safe `list_objects_manifest_role_bindings` RPC (`p6_63`, hardened in `p6_64` with per-workspace/per-project guest arrays and explicit non-guest role-label allowlist), `app_filter_unreferenced_storage_keys` cross-tenant CAS ref-count filter (extended in `p6_61` to also preserve `user_preferences.avatar_storage_key`), `public-share:%` `VIEW`-only clamping in `rebuild_effective_access_for_workspace`, and `ACTIVE`-only filtering in `list_objects_effective_access`.
+ - database.repositories: BaseRepository generic base providing type-safe CRUD operations, bounded pagination (1..500), and mandatory RLS session verification.
+diff --git a/database/rls/__init__.py b/database/rls/__init__.py
+index 6db38d52..5c4059e6 100644
+--- a/database/rls/__init__.py
++++ b/database/rls/__init__.py
+@@ -22,6 +22,7 @@ from database.rls.context import (
+     RLSRoleViolationError,
+     UnboundRLSSessionError,
+     bind_rls_context,
++    next_rls_tx_epoch,
+ )
+ 
+ __all__ = [
+@@ -42,4 +43,5 @@ __all__ = [
+     "bind_rls_context",
+     "inspect_rls_catalog",
+     "is_pinned_safe_search_path",
++    "next_rls_tx_epoch",
+ ]
+diff --git a/database/rls/context.py b/database/rls/context.py
+index 58e1ff70..18b84a31 100644
+--- a/database/rls/context.py
++++ b/database/rls/context.py
+@@ -4,6 +4,7 @@
+ 
+ from __future__ import annotations
+ 
++import itertools
+ import re
+ import uuid
+ from dataclasses import dataclass, field
+@@ -21,9 +22,16 @@ __all__ = [
+     "UnboundRLSSessionError",
+     "bind_rls_context",
+     "bind_rls_context_sync",
++    "next_rls_tx_epoch",
+ ]
+ 
+ _SCOPE_REGEX = re.compile(r"^[a-z0-9][a-z0-9:._-]{0,63}$")
++_RLS_TX_EPOCH_COUNTER = itertools.count(1)
++
++
++def next_rls_tx_epoch() -> int:
++    """Return a strictly increasing process-local RLS transaction epoch (>= 1)."""
++    return next(_RLS_TX_EPOCH_COUNTER)
+ 
+ 
+ class RLSContextError(RuntimeError):
+@@ -197,6 +205,9 @@ def bind_rls_context_sync(conn: Any, ctx: RLSContext) -> None:  # noqa: ANN401
+         conn.execute(text("SET LOCAL TRANSACTION READ ONLY"))
+     stmt, params = _build_rls_bind_stmt_and_params(ctx)
+     conn.execute(stmt, params)
++    conn_info = getattr(conn, "info", None)
++    if isinstance(conn_info, dict):
++        conn_info["rls_tx_epoch"] = next_rls_tx_epoch()
+ 
+ 
+ async def bind_rls_context(session: AsyncSession, ctx: RLSContext) -> None:
+@@ -214,5 +225,6 @@ async def bind_rls_context(session: AsyncSession, ctx: RLSContext) -> None:
+         await session.execute(stmt, params)
+         session.info["rls_bound"] = True
+         session.info["rls_context"] = ctx
++        session.info["rls_tx_epoch"] = next_rls_tx_epoch()
+     finally:
+         session.info.pop("_binding_in_progress", None)
+diff --git a/database/session.py b/database/session.py
+index 2853e8fc..7962ba5e 100644
+--- a/database/session.py
++++ b/database/session.py
+@@ -20,6 +20,7 @@ from database.rls.context import (
+     UnboundRLSSessionError,
+     bind_rls_context,
+     bind_rls_context_sync,
++    next_rls_tx_epoch,
+ )
+ 
+ __all__ = [
+@@ -32,6 +33,7 @@ __all__ = [
+     "UnboundRLSSessionError",
+     "bind_rls_context",
+     "create_rls_engine",
++    "next_rls_tx_epoch",
+ ]
+ 
+ 
+@@ -65,13 +67,69 @@ def _do_orm_execute(orm_execute_state: ORMExecuteState) -> None:
+         raise UnboundRLSSessionError(msg)
+ 
+ 
++def _after_nested_begin(
++    session: Session,
++    transaction: SessionTransaction,
++) -> None:
++    if transaction.parent is not None:
++        snapshots = session.info.setdefault("_rls_savepoint_snapshots", {})
++        if isinstance(snapshots, dict):
++            snapshots[id(transaction)] = (
++                session.info.get("rls_context"),
++                session.info.get("rls_tx_epoch"),
++            )
++
++
++_ENDED_SP_SNAP_PAIR_LEN = 2
++
++
++def _after_soft_rollback(session: Session, previous_transaction: SessionTransaction) -> None:
++    if previous_transaction.parent is None:
++        return
++    snapshots = session.info.get("_rls_savepoint_snapshots")
++    snap = snapshots.pop(id(previous_transaction), None) if isinstance(snapshots, dict) else None
++    if snap is None:
++        ended = session.info.pop("_rls_ended_sp_snap", None)
++        if (
++            isinstance(ended, tuple)
++            and len(ended) == _ENDED_SP_SNAP_PAIR_LEN
++            and ended[0] == id(previous_transaction)
++        ):
++            snap = ended[1]
++    if snap is None:
++        return
++    prev_ctx, prev_epoch = snap
++    if session.info.get("rls_tx_epoch") != prev_epoch:
++        # Rotate epoch on nested rollback so witnesses minted under rolled-back
++        # elevated GUCs cannot survive in the outer transaction.
++        if prev_ctx is None:
++            session.info.pop("rls_context", None)
++        else:
++            session.info["rls_context"] = prev_ctx
++        session.info["rls_tx_epoch"] = next_rls_tx_epoch()
++
++
+ def _after_transaction_end(session: Session, transaction: SessionTransaction) -> None:
+     if transaction.parent is None:
+         session.info.pop("rls_bound", None)
+         session.info.pop("rls_context", None)
++        session.info.pop("rls_tx_epoch", None)
++        session.info.pop("_rls_savepoint_snapshots", None)
++        session.info.pop("_rls_ended_sp_snap", None)
++        session.info.pop("witness_request_id", None)
++    else:
++        snapshots = session.info.get("_rls_savepoint_snapshots")
++        if isinstance(snapshots, dict):
++            snap = snapshots.pop(id(transaction), None)
++            if snap is not None:
++                # SQLAlchemy emits after_transaction_end before after_soft_rollback;
++                # retain only the most recently ended nested snapshot for rollback matching.
++                session.info["_rls_ended_sp_snap"] = (id(transaction), snap)
+ 
+ 
+ event.listen(RLSSyncSession, "do_orm_execute", _do_orm_execute)
++event.listen(RLSSyncSession, "after_transaction_create", _after_nested_begin)
++event.listen(RLSSyncSession, "after_soft_rollback", _after_soft_rollback)
+ event.listen(RLSSyncSession, "after_transaction_end", _after_transaction_end)
+ 
+ 
+@@ -188,6 +246,10 @@ class RLSSessionFactory:
+                 return
+             sync_sess.info.pop("rls_bound", None)
+             sync_sess.info.pop("rls_context", None)
++            sync_sess.info.pop("rls_tx_epoch", None)
++            sync_sess.info.pop("_rls_savepoint_snapshots", None)
++            sync_sess.info.pop("_rls_ended_sp_snap", None)
++            sync_sess.info.pop("witness_request_id", None)
+             if conn is None:
+                 return
+             sync_sess.info["_binding_in_progress"] = True
+@@ -197,6 +259,13 @@ class RLSSessionFactory:
+                 sync_sess.info.pop("_binding_in_progress", None)
+             sync_sess.info["rls_bound"] = True
+             sync_sess.info["rls_context"] = ctx
++            conn_info = getattr(conn, "info", None)
++            conn_epoch = conn_info.get("rls_tx_epoch") if isinstance(conn_info, dict) else None
++            sync_sess.info["rls_tx_epoch"] = (
++                conn_epoch
++                if isinstance(conn_epoch, int) and not isinstance(conn_epoch, bool)
++                else next_rls_tx_epoch()
++            )
+ 
+         event.listen(sess.sync_session, "after_begin", _rebind_on_begin)
+         try:
+@@ -219,4 +288,8 @@ class RLSSessionFactory:
+             sess.info.pop("rls_managed_session", None)
+             sess.info.pop("rls_bound", None)
+             sess.info.pop("rls_context", None)
++            sess.info.pop("rls_tx_epoch", None)
++            sess.info.pop("_rls_savepoint_snapshots", None)
++            sess.info.pop("_rls_ended_sp_snap", None)
++            sess.info.pop("witness_request_id", None)
+             await sess.close()
+diff --git a/kanban/AGENTS.md b/kanban/AGENTS.md
+index 943f8964..908a524a 100644
+--- a/kanban/AGENTS.md
++++ b/kanban/AGENTS.md
+@@ -20,6 +20,7 @@ Core web application, static asset server, and API service layer for the Kanban
+ - Permission evaluator, OBO intersection and anti-enumeration access manifest (`kanban.security.permissions`, `kanban.security.access_manifest`, `GET /api/v1/objects/{id}/access`, `GET /api/v1/attachments/{id}/access`): unified single/batch `hydrate_access_manifest_batch` + `assemble_access_manifest_for_object` enforcing `VIEW`-bit concrete reader conservation (`len(users) + len(agents) + redacted_count == actual_active_era_viewers`), `PrincipalRoleLabel` + multi-role precedence union, group `DENY` subtraction (omitting groups lacking `VIEW`), merged direct+inherited `deny_overrides`, active cross-workspace redaction accounting, and `build_attachment_access_manifest` (intersecting `page` attachments with parent `Doc` and returning `"Private Draft"` without `SHARE`/`ADMIN` for unbound drafts).
+ - Attachment owner confinement, reference guard & authorized re-parenting (`kanban.attachments.reference_guard`, `kanban.attachments.service`, `kanban.attachments.storage`, `kanban.services.destructive_lifecycle`, `kanban.services.public_share_service`): write-time `Refs(new) - Refs(old)` guard failing closed with uniform `422 ATTACHMENT_NOT_ACCESSIBLE` and auto-binding caller drafts; `SAVEPOINT` `ERA`-checked `reparent_attachment` (`409 ATTACHMENT_REPARENT_WIDENS_ACCESS` without `SHARE`/`ADMIN` approval, `ATTACHMENT_REPARENTED` activity record) wired into `promote_sticky_to_doc`; post-commit ref-counted CAS blob unlink queue in `permanent_purge`; and public-share owner confinement with `public-share:<project_id>` `VIEW` clamping and deactivation at zero active shares.
+ - Compositional QF_BV lemma-based security engine, PostgreSQL `pgrls` equivalence prover, and zero-DB credential boundary primitives (`kanban.security.lemmas`, `kanban.security.lemmas.rls_prover`, `kanban.security.rls_bridge`, `kanban.security.boundary`, `kanban-ctl db audit-rls`): zero-dependency pure-Python 4-tier `LemmaDAG` (`[sources] -> [reuse] -> [invariant] -> [theorem]`), component-local interleaved-bit ROBDD prover (`FiniteDomainProver` with `MAX_BDD_NODES_PER_LEMMA = 16_384`, mandatory non-vacuity `SAT(Assumptions)` check, 8-permutation `node_count_cv <= 0.15` stability gate, and mutation-kill canaries), `(set-logic QF_BV)` SMT-LIB v2.6 exporter cross-verified against dev-only `z3-solver` in CI, deterministic seeded Differential Random Testing (`run_drt_suite`), 4-verdict PostgreSQL RLS catalog & `SAVEPOINT` SQL-vs-Python capability equivalence prover (`verify_rls_catalog_equivalence` emitting `kb-pgrls-audit/v1` via `kanban.security.rls_bridge` so `kanban.security.lemmas` retains zero `database` imports), and unified fail-closed `CredentialBoundary` shared across `kanban` and `mcp` within a `<120ms` full-catalog proof budget.
++- GDP proof-carrying witness capabilities, FastAPI witness guards, and AMEP `I1..I6` delegation attenuation (`kanban.security.lemmas.witness`, `kanban.security.lemmas.attenuation`, `kanban.security.lemmas.guards`, `kanban.api.problems`): PEP 695 sealed `LemmaWitness[L]` with BLAKE2b process-keyed `_seal`, non-widening `combine_witnesses` (ambient mask intersection when either witness has `object_id=None`, concrete union only on matching non-`None` `object_id`), `rls_tx_epoch` TOCTOU verification, zero-DB `DelegationStep` / `verify_attenuation_chain` wired into `ephemeral_mcp_tokens` and `mcp_keys` with RFC 7807/9457 codes `DELEGATION_ATTENUATION_VIOLATION` (403) and `DELEGATION_CHAIN_REVOKED` (401), and FastAPI guards (`require_admin_aal2_witness`, `require_admin_aal2_tx_witness`, `require_capability_witness` with 25.0ms S3.4 404-before-403 and coherent `request.state.witness_request_id` / `X-KB-Scope-Workspace` resolution; `guards.py` is intentionally excluded from `kanban.security.lemmas.__init__` to preserve `mcp -/-> database`).
+ - Shared activity helper (`kanban.services.activity`): `record_activity` (16384 byte payload cap, hash-chained `append_activity`, SAVEPOINT-scoped fail-closed listeners), `ActivityEventType` + `EVENT_CATEGORY`, `emit_ephemeral_event`. Payloads carry `sha256` digests, never Markdown bodies.
+ - Project API (`kanban.api.v1.projects`, `kanban.services.projects`, `kanban.api.v1.schemas.projects`): create/list/get/patch projects and `PUT .../module-defaults`, all under the RLS request transaction with jitter-equalized 404s.
+ - Custom field definitions and execution configuration (`kanban.custom_fields`, `kanban.api.v1.custom_fields`, `kanban.api.v1.schemas.custom_fields`): admin-only definition gate across RBAC, API, and Postgres `WITH CHECK` RLS; 7-format output schema (`text`, `number`, `badge`, `markdown_snippet`, `url`, `json_table`, `severity_pill`), zero raw HTML, deterministic `manifest_sha256`, and partitioned `user_access_hash` cache isolation.
+@@ -58,6 +59,7 @@ Core web application, static asset server, and API service layer for the Kanban
+ - Static asset delivery latency <= 5ms for pre-compressed Brotli and Gzip assets.
+ - Scrubber execution latency <= 1.0ms median on 2,000-char text windows.
+ - Standard REST API read endpoint latency < 50ms (p95).
++- `LemmaWitness.assert_bound` verification overhead < 50us median in-process.
+ - Timing floor on object retrieval endpoints = 25.0ms (statistical jitter delta <= 5.0ms).
+ - Realtime WebSocket and SSE broadcast latency < 25ms from trigger event.
+ 
+diff --git a/kanban/api/problems.py b/kanban/api/problems.py
+index b580db7b..d30a6445 100644
+--- a/kanban/api/problems.py
++++ b/kanban/api/problems.py
+@@ -145,6 +145,20 @@ PROBLEM_HELP_CATALOG: dict[str, tuple[str, str]] = {
+             "before binding an attachment to a resource with wider read access."
+         ),
+     ),
++    "DELEGATION_ATTENUATION_VIOLATION": (
++        "/docs/zero-trust-security-and-access-visibility#monotonic-credentialboundary-enforcement",
++        (
++            "Delegated credentials can only narrow parent permissions, projects, "
++            "or lifetimes. Issue a sub-delegated token within the parent boundary."
++        ),
++    ),
++    "DELEGATION_CHAIN_REVOKED": (
++        "/docs/zero-trust-security-and-access-visibility#explicit-credentialboundary-key-scoping-defense",
++        (
++            "A credential or principal in the delegation chain is revoked, disabled, "
++            "or expired. Re-authenticate and mint a fresh token."
++        ),
++    ),
+ }
+ 
+ DEFAULT_PROBLEM_HELP: tuple[str, str] = (
+diff --git a/kanban/security/ephemeral_mcp_tokens.py b/kanban/security/ephemeral_mcp_tokens.py
+index 7857947b..9a8dfc68 100644
+--- a/kanban/security/ephemeral_mcp_tokens.py
++++ b/kanban/security/ephemeral_mcp_tokens.py
+@@ -6,6 +6,7 @@ from __future__ import annotations
+ 
+ import base64
+ import secrets
++import time
+ from datetime import UTC, datetime, timedelta
+ from typing import TYPE_CHECKING, Final
+ 
+@@ -16,6 +17,15 @@ from database.models.principals import Principal
+ from database.models.projects import Project
+ from database.models.workflow import WorkflowTransitionExecution
+ from kanban.api.problems import ProblemException
++from kanban.security.lemmas.attenuation import (
++    MAX_DELEGATION_DEPTH,
++    DelegationAttenuationError,
++    DelegationRevokedError,
++    DelegationStep,
++    fingerprint_token_12,
++    verify_attenuation_chain,
++)
++from kanban.security.lemmas.primitives import Capability
+ from kanban.security.mcp_keys import McpIntrospectionResult, hash_mcp_api_key
+ 
+ if TYPE_CHECKING:
+@@ -34,6 +44,7 @@ __all__ = [
+     "introspect_and_consume_ephemeral_token",
+     "mint_ephemeral_token",
+     "revoke_ephemeral_tokens_by_execution",
++    "verify_ephemeral_delegation_chain",
+ ]
+ 
+ EPHEMERAL_TOKEN_PREFIX: Final[str] = "kb_agt_eph_"  # noqa: S105
+@@ -166,6 +177,151 @@ async def _verify_active_execution_binding(  # noqa: PLR0913
+         )
+ 
+ 
++def _expiry_to_mono_ns(expires_at: datetime, now_utc: datetime, now_ns: int) -> int:
++    """Translate a UTC expiration datetime to a monotonic nanosecond timestamp."""
++    if expires_at.tzinfo is None:
++        expires_at = expires_at.replace(tzinfo=UTC)
++    delta_ns = int((expires_at - now_utc).total_seconds() * 1_000_000_000)
++    return now_ns + delta_ns
++
++
++def verify_ephemeral_delegation_chain(  # noqa: PLR0913
++    *,
++    token_fingerprint: str,
++    workspace_id: uuid.UUID,
++    execution_id: uuid.UUID | None,
++    invoking_principal_id: uuid.UUID,
++    agent_principal_id: uuid.UUID,
++    project_id: uuid.UUID,
++    allowed_tools: list[str],
++    max_calls: int,
++    calls_used: int,
++    expires_at: datetime,
++    surface: str | None = None,
++    tool_name: str | None = None,
++    active: bool = True,
++    parent_active: bool = True,
++    execution_active: bool = True,
++    parent_step: DelegationStep | None = None,
++    now_utc: datetime | None = None,
++) -> None:
++    """Validate an ephemeral token delegation chain via AMEP I1..I6 (raises on violation)."""
++    eff_now_utc = datetime.now(UTC) if now_utc is None else now_utc
++    now_ns = time.monotonic_ns()
++    exp_ns = _expiry_to_mono_ns(expires_at, eff_now_utc, now_ns)
++    remaining = max_calls - calls_used
++    root_step = (
++        parent_step
++        if parent_step is not None
++        else DelegationStep(
++            step_kind="workflow_execution",
++            credential_id=execution_id,
++            token_fingerprint_12=None,
++            principal_id=invoking_principal_id,
++            agent_principal_id=agent_principal_id,
++            workspace_allowlist=frozenset({workspace_id}),
++            project_allowlist=frozenset({project_id}),
++            capability_mask=int(Capability.VIEW),
++            allowed_tools=ALLOWED_EPHEMERAL_TOOLS,
++            remaining_calls=MAX_EPHEMERAL_CALLS,
++            expires_at_mono_ns=max(exp_ns, now_ns + MAX_EPHEMERAL_TTL_SECONDS * 1_000_000_000),
++            depth=0,
++            max_depth=MAX_DELEGATION_DEPTH,
++            active=parent_active and execution_active,
++            surface=surface,
++        )
++    )
++    eph_step = DelegationStep(
++        step_kind="ephemeral_token",
++        credential_id=execution_id,
++        token_fingerprint_12=token_fingerprint,
++        principal_id=invoking_principal_id,
++        agent_principal_id=agent_principal_id,
++        workspace_allowlist=frozenset({workspace_id}),
++        project_allowlist=frozenset({project_id}),
++        capability_mask=int(Capability.VIEW),
++        allowed_tools=frozenset(allowed_tools),
++        remaining_calls=remaining,
++        issued_at_mono_ns=now_ns,
++        expires_at_mono_ns=exp_ns,
++        depth=root_step.depth + 1,
++        max_depth=root_step.max_depth,
++        active=active and execution_active,
++        surface=surface,
++    )
++    chain: list[DelegationStep] = [root_step, eph_step]
++    if tool_name is not None:
++        chain.append(
++            DelegationStep(
++                step_kind="tool_call",
++                credential_id=execution_id,
++                token_fingerprint_12=token_fingerprint,
++                principal_id=invoking_principal_id,
++                agent_principal_id=agent_principal_id,
++                workspace_allowlist=frozenset({workspace_id}),
++                project_allowlist=frozenset({project_id}),
++                capability_mask=int(Capability.VIEW),
++                allowed_tools=frozenset({tool_name}),
++                remaining_calls=remaining,
++                expires_at_mono_ns=exp_ns,
++                depth=eph_step.depth + 1,
++                max_depth=root_step.max_depth,
++                active=active and execution_active,
++                surface=surface,
++            )
++        )
++    verify_attenuation_chain(chain, now_mono_ns=now_ns, workspace_id=workspace_id)
++
++
++def _enforce_ephemeral_attenuation_or_raise(  # noqa: PLR0913
++    *,
++    token: str,
++    workspace_id: uuid.UUID,
++    execution_id: uuid.UUID,
++    invoking_principal_id: uuid.UUID,
++    agent_principal_id: uuid.UUID,
++    project_id: uuid.UUID,
++    allowed_tools: list[str],
++    max_calls: int,
++    expires_at: datetime,
++    parent_step: DelegationStep | None,
++    now_utc: datetime,
++) -> None:
++    """Validate mint-time AMEP I1..I6 chain and translate failures to RFC 7807 exceptions."""
++    try:
++        verify_ephemeral_delegation_chain(
++            token_fingerprint=fingerprint_token_12(token),
++            workspace_id=workspace_id,
++            execution_id=execution_id,
++            invoking_principal_id=invoking_principal_id,
++            agent_principal_id=agent_principal_id,
++            project_id=project_id,
++            allowed_tools=allowed_tools,
++            max_calls=max_calls,
++            calls_used=0,
++            expires_at=expires_at,
++            parent_step=parent_step,
++            now_utc=now_utc,
++        )
++    except DelegationRevokedError as exc:
++        raise ProblemException(
++            code="DELEGATION_CHAIN_REVOKED",
++            status=401,
++            title="Delegation Chain Revoked",
++            detail="One or more links in the delegated credential chain are no longer active.",
++        ) from exc
++    except DelegationAttenuationError as exc:
++        raise ProblemException(
++            code="DELEGATION_ATTENUATION_VIOLATION",
++            status=403,
++            title="Delegation Attenuation Violation",
++            detail=(
++                "Delegated credential exceeds parent capability, workspace/project boundary, "
++                "delegation depth, or expiration ceiling."
++            ),
++        ) from exc
++
++
+ async def mint_ephemeral_token(  # noqa: PLR0913
+     session: AsyncSession,
+     *,
+@@ -177,6 +333,7 @@ async def mint_ephemeral_token(  # noqa: PLR0913
+     allowed_tools: list[str] | None = None,
+     ttl_seconds: int = 120,
+     max_calls: int = 25,
++    parent_step: DelegationStep | None = None,
+ ) -> tuple[McpEphemeralToken, str]:
+     """Mint a short-lived ephemeral read-only MCP token bound to execution and triple intersection.
+ 
+@@ -295,6 +452,20 @@ async def mint_ephemeral_token(  # noqa: PLR0913
+     now = datetime.now(UTC)
+     expires_at = now + timedelta(seconds=ttl_seconds)
+ 
++    _enforce_ephemeral_attenuation_or_raise(
++        token=token,
++        workspace_id=workspace_id,
++        execution_id=execution_id,
++        invoking_principal_id=invoking_principal_id,
++        agent_principal_id=agent_principal_id,
++        project_id=project_id,
++        allowed_tools=db_tools,
++        max_calls=max_calls,
++        expires_at=expires_at,
++        parent_step=parent_step,
++        now_utc=now,
++    )
++
+     record = McpEphemeralToken(
+         workspace_id=workspace_id,
+         execution_id=execution_id,
+@@ -470,6 +641,23 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
+ 
+         surface_key = surface
+         surface_tools = _compute_surface_tools(surface_key, allowed_tools)
++        try:
++            verify_ephemeral_delegation_chain(
++                token_fingerprint=fingerprint_token_12(token),
++                workspace_id=workspace_id,
++                execution_id=execution_id,
++                invoking_principal_id=invoking_principal_id,
++                agent_principal_id=agent_principal_id,
++                project_id=project_id,
++                allowed_tools=allowed_tools,
++                max_calls=max_calls,
++                calls_used=calls_used,
++                expires_at=expires_at,
++                surface=surface_key,
++                now_utc=now,
++            )
++        except (DelegationRevokedError, DelegationAttenuationError):
++            return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
+ 
+         return McpIntrospectionResult(
+             active=True,
+@@ -547,6 +735,24 @@ async def introspect_and_consume_ephemeral_token(  # noqa: C901, PLR0911, PLR091
+             return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
+ 
+         surface_tools = _compute_surface_tools(surface_key, allowed_tools)
++        try:
++            verify_ephemeral_delegation_chain(
++                token_fingerprint=fingerprint_token_12(token),
++                workspace_id=workspace_id,
++                execution_id=execution_id,
++                invoking_principal_id=invoking_principal_id,
++                agent_principal_id=agent_principal_id,
++                project_id=project_id,
++                allowed_tools=surface_tools,
++                max_calls=max_calls,
++                calls_used=calls_used,
++                expires_at=expires_at,
++                surface=surface_key,
++                tool_name=tool_name,
++                now_utc=now,
++            )
++        except (DelegationRevokedError, DelegationAttenuationError):
++            return McpIntrospectionResult(active=False, reason="TOKEN_EXPIRED_OR_REVOKED")
+         return McpIntrospectionResult(
+             active=True,
+             principal_id=invoking_principal_id,
+diff --git a/kanban/security/lemmas/__init__.py b/kanban/security/lemmas/__init__.py
+index 3e8ffe11..8fbb8b4e 100644
+--- a/kanban/security/lemmas/__init__.py
++++ b/kanban/security/lemmas/__init__.py
+@@ -41,6 +41,19 @@ from kanban.security.lemmas.ast import (
+     sym_and,
+     sym_or,
+ )
++from kanban.security.lemmas.attenuation import (
++    ALLOWED_EPHEMERAL_TOOLS,
++    MAX_DELEGATION_DEPTH,
++    MAX_EPHEMERAL_CALLS,
++    MAX_EPHEMERAL_TOOLS,
++    MAX_EPHEMERAL_TTL_NS,
++    DelegationAttenuationError,
++    DelegationRevokedError,
++    DelegationStep,
++    DelegationStepKind,
++    fingerprint_token_12,
++    verify_attenuation_chain,
++)
+ from kanban.security.lemmas.catalog import build_canonical_lemma_dag, get_canonical_lemma_specs
+ from kanban.security.lemmas.dag import (
+     CatalogProofReport,
+@@ -92,28 +105,67 @@ from kanban.security.lemmas.types import (
+     compute_spec_sha256,
+     tier_rank,
+ )
++from kanban.security.lemmas.witness import (
++    DEFAULT_WITNESS_TTL_NS,
++    MAX_WITNESS_TTL_NS,
++    AdminAal2Proven,
++    AdminProven,
++    AttenuatedDelegationProven,
++    CommentProven,
++    Conj,
++    DeleteProven,
++    EditProven,
++    LemmaWitness,
++    LinkProven,
++    ProofTag,
++    ShareProven,
++    SupportsSessionInfo,
++    TransitionProven,
++    ViewProven,
++    WitnessBindingError,
++    WitnessForgeryError,
++    combine_witnesses,
++)
+ 
+ __all__ = [
++    "ALLOWED_EPHEMERAL_TOOLS",
+     "DEFAULT_COMPLEXITY_CV_CEILING",
+     "DEFAULT_DRT_SAMPLES",
+     "DEFAULT_DRT_SEED",
+     "DEFAULT_PERMUTATIONS",
++    "DEFAULT_WITNESS_TTL_NS",
+     "GLOBAL_MAX_BDD_NODES",
+     "MAX_BDD_NODES_PER_LEMMA",
++    "MAX_DELEGATION_DEPTH",
++    "MAX_EPHEMERAL_CALLS",
++    "MAX_EPHEMERAL_TOOLS",
++    "MAX_EPHEMERAL_TTL_NS",
++    "MAX_WITNESS_TTL_NS",
+     "MIN_NODES_FOR_CV_GATE",
++    "AdminAal2Proven",
++    "AdminProven",
++    "AttenuatedDelegationProven",
+     "BitVecConst",
+     "BitVecVar",
+     "BoolConst",
+     "BoolVar",
+     "Capability",
+     "CatalogProofReport",
++    "CommentProven",
+     "ComplexityMetrics",
++    "Conj",
+     "CounterexampleModel",
+     "CredentialBoundary",
++    "DelegationAttenuationError",
++    "DelegationRevokedError",
++    "DelegationStep",
++    "DelegationStepKind",
++    "DeleteProven",
+     "DrtLemmaResult",
+     "DrtMismatch",
+     "DrtOracleSpec",
+     "DrtSuiteReport",
++    "EditProven",
+     "EmptyCapabilitySet",
+     "EntityVar",
+     "EnumVar",
+@@ -126,9 +178,14 @@ __all__ = [
+     "LemmaSpec",
+     "LemmaTier",
+     "LemmaVerificationInternalError",
++    "LemmaWitness",
++    "LinkProven",
+     "MutationCanary",
+     "MutationCanarySurvivedError",
++    "ProofTag",
+     "ProofVerdict",
++    "ShareProven",
++    "SupportsSessionInfo",
+     "SymAnd",
+     "SymBitAnd",
+     "SymBitNot",
+@@ -144,11 +201,16 @@ __all__ = [
+     "SymSubset",
+     "SymUle",
+     "SymUlt",
++    "TransitionProven",
++    "ViewProven",
++    "WitnessBindingError",
++    "WitnessForgeryError",
+     "apply_explicit_deny_mask",
+     "build_canonical_lemma_dag",
+     "canonical_expr_bytes",
+     "capabilities_to_names",
+     "collect_variables",
++    "combine_witnesses",
+     "compute_reflected_constants_sha256",
+     "compute_spec_sha256",
+     "domain_constraints_for_vars",
+@@ -159,6 +221,7 @@ __all__ = [
+     "export_catalog_smt2",
+     "export_lemma_smt2",
+     "expr_to_smt2",
++    "fingerprint_token_12",
+     "finset_const",
+     "get_canonical_lemma_specs",
+     "get_required_tool_capability",
+@@ -170,4 +233,5 @@ __all__ = [
+     "sym_and",
+     "sym_or",
+     "tier_rank",
++    "verify_attenuation_chain",
+ ]
+diff --git a/kanban/security/lemmas/attenuation.py b/kanban/security/lemmas/attenuation.py
+new file mode 100644
+index 00000000..6929abc1
+--- /dev/null
++++ b/kanban/security/lemmas/attenuation.py
+@@ -0,0 +1,372 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""AMEP I1..I6 multi-hop delegation attenuation verifier (KB-LEMMA-SEC-03).
++
++Zero runtime database or sqlalchemy imports so kanban, mcp, and agent share
++identical attenuation enforcement without violating import-linter boundaries.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import re
++import time
++import uuid  # noqa: TC003  # Required at runtime for dataclass field annotations
++from dataclasses import dataclass
++from typing import TYPE_CHECKING, Final, Literal, NoReturn
++
++from kanban.security.lemmas.primitives import Capability
++from kanban.security.lemmas.witness import (
++    DEFAULT_WITNESS_TTL_NS,
++    AttenuatedDelegationProven,
++    LemmaWitness,
++    _mint_witness,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Sequence
++
++__all__ = [
++    "ALLOWED_EPHEMERAL_TOOLS",
++    "MAX_DELEGATION_DEPTH",
++    "MAX_EPHEMERAL_CALLS",
++    "MAX_EPHEMERAL_TOOLS",
++    "MAX_EPHEMERAL_TTL_NS",
++    "DelegationAttenuationError",
++    "DelegationRevokedError",
++    "DelegationStep",
++    "DelegationStepKind",
++    "fingerprint_token_12",
++    "verify_attenuation_chain",
++]
++
++MAX_DELEGATION_DEPTH: Final[int] = 4
++MAX_EPHEMERAL_CALLS: Final[int] = 25
++MAX_EPHEMERAL_TTL_NS: Final[int] = 120_000_000_000
++MAX_EPHEMERAL_TOOLS: Final[int] = 4
++_MAX_CAPABILITY_MASK: Final[int] = 0xFF
++_FINGERPRINT_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{12}$")
++
++ALLOWED_EPHEMERAL_TOOLS: Final[frozenset[str]] = frozenset(
++    {"search_tickets", "read_ticket", "search_knowledge", "read_doc", "search"}
++)
++
++DelegationStepKind = Literal[
++    "session",
++    "oauth_grant",
++    "oauth_token",
++    "workload_policy",
++    "workload_token",
++    "mcp_api_key",
++    "connection_scope",
++    "workflow_execution",
++    "ephemeral_token",
++    "tool_call",
++]
++
++
++class DelegationAttenuationError(RuntimeError):
++    """Raised when a delegation chain violates AMEP_I1..AMEP_I5."""
++
++    def __init__(self, invariant_id: str, detail: str, *, step_index: int | None = None) -> None:
++        """Initialize attenuation violation error with invariant ID and step index."""
++        super().__init__(f"{invariant_id}: {detail}")
++        self.invariant_id = invariant_id
++        self.step_index = step_index
++        self.detail = detail
++
++
++class DelegationRevokedError(RuntimeError):
++    """Raised when any root or intermediate link in a delegation chain is inactive (AMEP_I6)."""
++
++    def __init__(
++        self,
++        detail: str,
++        *,
++        step_index: int,
++        token_fingerprint_12: str | None = None,
++    ) -> None:
++        """Initialize revocation error carrying only non-secret step metadata."""
++        super().__init__(f"AMEP_I6: {detail}")
++        self.invariant_id: Final[str] = "AMEP_I6"
++        self.step_index = step_index
++        self.token_fingerprint_12 = token_fingerprint_12
++        self.detail = detail
++
++
++def fingerprint_token_12(raw: str | bytes) -> str:
++    """Compute a 12-char lowercase hex SHA-256 fingerprint without retaining raw token bytes."""
++    data = raw.encode("utf-8") if isinstance(raw, str) else raw
++    return hashlib.sha256(data).hexdigest()[:12]
++
++
++def _is_subset_optional(
++    parent: frozenset[object] | None,
++    child: frozenset[object] | None,
++) -> bool:
++    """Return True iff child is equal to or narrower than parent (None = universe)."""
++    if parent is None:
++        return True
++    if child is None:
++        return False
++    return child.issubset(parent)
++
++
++def _normalize_tool_set(tools: frozenset[str], surface: str | None) -> frozenset[str]:
++    """Normalize docs 'search' alias onto 'search_knowledge' when comparing docs tool sets."""
++    if surface == "docs" and "search" in tools:
++        return (tools - {"search"}) | {"search_knowledge"}
++    return tools
++
++
++def _raise_att(invariant_id: str, detail: str, *, step_index: int | None = None) -> NoReturn:
++    raise DelegationAttenuationError(invariant_id, detail, step_index=step_index)
++
++
++def _raise_rev(
++    detail: str,
++    *,
++    step_index: int,
++    token_fingerprint_12: str | None = None,
++) -> NoReturn:
++    raise DelegationRevokedError(
++        detail,
++        step_index=step_index,
++        token_fingerprint_12=token_fingerprint_12,
++    )
++
++
++@dataclass(frozen=True, slots=True)
++class DelegationStep:
++    """Secret-free representation of one hop in a delegated credential chain."""
++
++    step_kind: DelegationStepKind
++    credential_id: uuid.UUID | None
++    token_fingerprint_12: str | None
++    principal_id: uuid.UUID
++    agent_principal_id: uuid.UUID | None = None
++    workspace_allowlist: frozenset[uuid.UUID] | None = None
++    project_allowlist: frozenset[uuid.UUID] | None = None
++    capability_mask: int = int(Capability.ALL)
++    allowed_tools: frozenset[str] | None = None
++    remaining_calls: int | None = None
++    expires_at_mono_ns: int | None = None
++    depth: int = 0
++    max_depth: int = MAX_DELEGATION_DEPTH
++    active: bool = True
++    surface: str | None = None
++    issued_at_mono_ns: int | None = None
++
++    def __post_init__(self) -> None:
++        """Reject raw secrets in token_fingerprint_12 and malformed container/numeric inputs."""
++        fp: object = self.token_fingerprint_12
++        if fp is not None and not (isinstance(fp, str) and _FINGERPRINT_RE.fullmatch(fp)):
++            # Never interpolate the rejected value into exception text.
++            msg = "token_fingerprint_12 must be 12 lowercase hex characters."
++            raise ValueError(msg)
++        containers: tuple[tuple[str, object], ...] = (
++            ("workspace_allowlist", self.workspace_allowlist),
++            ("project_allowlist", self.project_allowlist),
++            ("allowed_tools", self.allowed_tools),
++        )
++        for field_name, val in containers:
++            if val is not None and (
++                isinstance(val, (str, bytes)) or not isinstance(val, frozenset)
++            ):
++                msg = f"{field_name} must be a frozenset or None."
++                raise TypeError(msg)
++        nums: tuple[tuple[str, object], ...] = (
++            ("capability_mask", self.capability_mask),
++            ("depth", self.depth),
++            ("max_depth", self.max_depth),
++        )
++        for num_name, num_val in nums:
++            if isinstance(num_val, bool) or not isinstance(num_val, int):
++                msg = f"{num_name} must be an integer."
++                raise TypeError(msg)
++        opts: tuple[tuple[str, object], ...] = (
++            ("remaining_calls", self.remaining_calls),
++            ("expires_at_mono_ns", self.expires_at_mono_ns),
++            ("issued_at_mono_ns", self.issued_at_mono_ns),
++        )
++        for opt_name, opt_val in opts:
++            if opt_val is not None and (isinstance(opt_val, bool) or not isinstance(opt_val, int)):
++                msg = f"{opt_name} must be an integer or None."
++                raise TypeError(msg)
++
++
++def _validate_single_step(step: DelegationStep, idx: int, now_ns: int) -> None:
++    """Validate AMEP_I3..AMEP_I6 invariants for an individual delegation step."""
++    if not step.active:
++        _raise_rev(
++            "Delegation chain contains an inactive or revoked link.",
++            step_index=idx,
++            token_fingerprint_12=step.token_fingerprint_12,
++        )
++    if not (0 <= step.capability_mask <= _MAX_CAPABILITY_MASK):
++        _raise_att("AMEP_I3", "capability_mask must be in [0, 255].", step_index=idx)
++    if step.expires_at_mono_ns is not None and step.expires_at_mono_ns <= now_ns:
++        _raise_att("AMEP_I5", "Delegation step has expired.", step_index=idx)
++    if step.remaining_calls is not None and step.remaining_calls < 0:
++        _raise_att("AMEP_I5", "remaining_calls must be non-negative.", step_index=idx)
++    if step.step_kind == "ephemeral_token":
++        _validate_ephemeral_step(step, idx)
++
++
++def _validate_ephemeral_step(step: DelegationStep, idx: int) -> None:
++    """Validate ephemeral read-only caps on tools, mask, call budget, and TTL."""
++    if (step.capability_mask & ~int(Capability.VIEW)) != 0:
++        _raise_att("AMEP_I3", "Ephemeral tokens may only carry VIEW capability.", step_index=idx)
++    if (
++        step.allowed_tools is None
++        or not (1 <= len(step.allowed_tools) <= MAX_EPHEMERAL_TOOLS)
++        or not step.allowed_tools.issubset(ALLOWED_EPHEMERAL_TOOLS)
++    ):
++        _raise_att(
++            "AMEP_I4",
++            "Ephemeral token allowed_tools must contain 1..4 read-only allowed tools.",
++            step_index=idx,
++        )
++    if step.remaining_calls is not None and step.remaining_calls > MAX_EPHEMERAL_CALLS:
++        _raise_att(
++            "AMEP_I5",
++            f"Ephemeral token remaining_calls exceeds maximum {MAX_EPHEMERAL_CALLS}.",
++            step_index=idx,
++        )
++    if (
++        step.issued_at_mono_ns is not None
++        and step.expires_at_mono_ns is not None
++        and (step.expires_at_mono_ns - step.issued_at_mono_ns) > MAX_EPHEMERAL_TTL_NS
++    ):
++        _raise_att(
++            "AMEP_I5",
++            "Ephemeral token TTL exceeds maximum 120 seconds.",
++            step_index=idx,
++        )
++
++
++def _validate_pair_narrowing(
++    parent: DelegationStep,
++    child: DelegationStep,
++    child_idx: int,
++    root_max_depth: int,
++) -> None:
++    """Validate monotonic narrowing between adjacent (parent, child) steps."""
++    if (
++        child.depth != parent.depth + 1
++        or child.depth > root_max_depth
++        or child.max_depth > parent.max_depth
++    ):
++        _raise_att(
++            "AMEP_I1",
++            "Delegation depth must advance by 1 and remain within root max_depth.",
++            step_index=child_idx,
++        )
++    if child.principal_id != parent.principal_id or (
++        parent.agent_principal_id is not None
++        and child.agent_principal_id != parent.agent_principal_id
++    ):
++        _raise_att(
++            "AMEP_I2",
++            "Delegation principal identity cannot widen or switch mid-chain.",
++            step_index=child_idx,
++        )
++    if parent.surface is not None and child.surface != parent.surface:
++        _raise_att("AMEP_I2", "Delegation surface cannot switch mid-chain.", step_index=child_idx)
++    if not _is_subset_optional(parent.workspace_allowlist, child.workspace_allowlist):
++        _raise_att(
++            "AMEP_I2",
++            "workspace_allowlist cannot widen beyond parent step.",
++            step_index=child_idx,
++        )
++    if not _is_subset_optional(parent.project_allowlist, child.project_allowlist):
++        _raise_att(
++            "AMEP_I2",
++            "project_allowlist cannot widen beyond parent step.",
++            step_index=child_idx,
++        )
++    if (child.capability_mask & ~parent.capability_mask) != 0:
++        _raise_att(
++            "AMEP_I3",
++            "capability_mask cannot widen beyond parent step.",
++            step_index=child_idx,
++        )
++    parent_tools = (
++        _normalize_tool_set(parent.allowed_tools, parent.surface or child.surface)
++        if parent.allowed_tools is not None
++        else None
++    )
++    child_tools = (
++        _normalize_tool_set(child.allowed_tools, child.surface)
++        if child.allowed_tools is not None
++        else None
++    )
++    if not _is_subset_optional(parent_tools, child_tools):
++        _raise_att(
++            "AMEP_I4", "allowed_tools cannot widen beyond parent step.", step_index=child_idx
++        )
++    if parent.expires_at_mono_ns is not None and (
++        child.expires_at_mono_ns is None or child.expires_at_mono_ns > parent.expires_at_mono_ns
++    ):
++        _raise_att(
++            "AMEP_I5",
++            "expires_at_mono_ns cannot extend beyond parent step.",
++            step_index=child_idx,
++        )
++    if parent.remaining_calls is not None and (
++        child.remaining_calls is None or child.remaining_calls > parent.remaining_calls
++    ):
++        _raise_att(
++            "AMEP_I5",
++            "remaining_calls cannot exceed parent step budget.",
++            step_index=child_idx,
++        )
++
++
++def verify_attenuation_chain(
++    steps: Sequence[DelegationStep],
++    *,
++    now_mono_ns: int | None = None,
++    workspace_id: uuid.UUID | None = None,
++    rls_tx_epoch: int | str | None = None,
++    request_id: str = "amep-chain",
++) -> LemmaWitness[AttenuatedDelegationProven]:
++    """Verify AMEP I1..I6 across steps and mint LemmaWitness[AttenuatedDelegationProven]."""
++    if not steps:
++        _raise_att("AMEP_I1", "Delegation chain must contain at least one root step.")
++    now_ns = time.monotonic_ns() if now_mono_ns is None else now_mono_ns
++    if isinstance(now_ns, bool) or not isinstance(now_ns, int):
++        _raise_att("AMEP_I5", "now_mono_ns must be an integer.")
++
++    root = steps[0]
++    if root.depth != 0 or not (0 <= root.max_depth <= MAX_DELEGATION_DEPTH):
++        _raise_att(
++            "AMEP_I1",
++            f"Root step must start at depth 0 with 0 <= max_depth <= {MAX_DELEGATION_DEPTH}.",
++            step_index=0,
++        )
++
++    for idx, step in enumerate(steps):
++        _validate_single_step(step, idx, now_ns)
++        if idx > 0:
++            _validate_pair_narrowing(steps[idx - 1], step, idx, root.max_depth)
++
++    leaf = steps[-1]
++    ttl_ns = DEFAULT_WITNESS_TTL_NS
++    if leaf.expires_at_mono_ns is not None:
++        ttl_ns = min(DEFAULT_WITNESS_TTL_NS, leaf.expires_at_mono_ns - now_ns)
++    resolved_ws = workspace_id
++    if resolved_ws is None and leaf.workspace_allowlist and len(leaf.workspace_allowlist) == 1:
++        resolved_ws = next(iter(leaf.workspace_allowlist))
++    return _mint_witness(
++        lemma_id="INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
++        principal_id=leaf.principal_id,
++        agent_principal_id=leaf.agent_principal_id,
++        workspace_id=resolved_ws,
++        object_id=None,
++        capability_mask=leaf.capability_mask,
++        rls_tx_epoch=rls_tx_epoch,
++        request_id=request_id,
++        issued_at_mono_ns=now_ns,
++        ttl_ns=ttl_ns,
++    )
+diff --git a/kanban/security/lemmas/guards.py b/kanban/security/lemmas/guards.py
+new file mode 100644
+index 00000000..725d6e7f
+--- /dev/null
++++ b/kanban/security/lemmas/guards.py
+@@ -0,0 +1,323 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""FastAPI Depends() witness guards preserving S3.4 25.0ms anti-enumeration (KB-LEMMA-SEC-03).
++
++NOTE: This module transitively imports database via kanban.api.deps and MUST NOT
++be imported or re-exported from kanban.security.lemmas.__init__ (preserving
++import-linter contract: mcp -/-> database).
++"""
++
++from __future__ import annotations
++
++import uuid
++from typing import TYPE_CHECKING, Annotated, Any, Literal, overload
++
++from fastapi import Depends
++from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002  # Required at runtime for FastAPI
++from starlette.requests import Request  # noqa: TC002  # Required at runtime for FastAPI
++
++from database.rls.context import UnboundRLSSessionError
++from kanban.api.deps import (
++    PrincipalContext,
++    get_principal,
++    get_rls_session,
++    resolve_active_workspace_id,
++    resolve_scoped_workspace_id,
++)
++from kanban.api.problems import ProblemException, not_found
++from kanban.api.request_id import _REQUEST_ID_CTX
++from kanban.api.timing import timing_floor
++from kanban.auth.mfa.policy import require_admin_aal2
++from kanban.security.lemmas.primitives import ORDERED_CAPABILITIES, Capability
++from kanban.security.lemmas.witness import (
++    AdminAal2Proven,
++    AdminProven,
++    CommentProven,
++    DeleteProven,
++    EditProven,
++    LemmaWitness,
++    LinkProven,
++    ProofTag,
++    ShareProven,
++    SupportsSessionInfo,
++    TransitionProven,
++    ViewProven,
++    _mint_witness,
++    combine_witnesses,
++)
++from kanban.security.permissions import evaluate_capabilities
++
++if TYPE_CHECKING:
++    from collections.abc import Callable, Coroutine
++
++__all__ = [
++    "combine_witnesses",
++    "require_admin_aal2_tx_witness",
++    "require_admin_aal2_witness",
++    "require_capability_witness",
++]
++
++
++def _resolve_witness_request_id(
++    session: SupportsSessionInfo | None = None,
++    *,
++    request: Request | None = None,
++) -> str:
++    """Resolve active request_id coherently across Request and session without drift."""
++    ctx_req_id = _REQUEST_ID_CTX.get()
++    req_state = getattr(request, "state", None) if request is not None else None
++    if ctx_req_id:
++        if req_state is not None:
++            req_state.witness_request_id = ctx_req_id
++        return ctx_req_id
++    state_req_id = getattr(req_state, "witness_request_id", None) if req_state is not None else None
++    if isinstance(state_req_id, str) and state_req_id:
++        return state_req_id
++    if session is not None and isinstance(session.info, dict):
++        req_id = str(session.info.setdefault("witness_request_id", uuid.uuid4().hex))
++    else:
++        req_id = uuid.uuid4().hex
++    if req_state is not None:
++        req_state.witness_request_id = req_id
++    return req_id
++
++
++async def _resolve_admin_witness_workspace_id(
++    request: Request,
++    principal: PrincipalContext,
++) -> uuid.UUID:
++    """Resolve active workspace_id for ambient admin witnesses, honoring X-KB-Scope-Workspace."""
++    app_state = getattr(getattr(request, "app", None), "state", None)
++    session_factory = getattr(app_state, "session_factory", None)
++    if session_factory is not None:
++        return await resolve_scoped_workspace_id(request, principal, session_factory)
++    req_state = getattr(request, "state", None)
++    scoped_ws = getattr(req_state, "scoped_workspace_id", None)
++    if isinstance(scoped_ws, uuid.UUID):
++        return scoped_ws
++    return principal.workspace_id
++
++
++def _format_missing_capability_detail(missing_mask: Capability) -> str:
++    """Format canonical S3.4 403 detail matching kanban.security.permissions."""
++    missing_caps = [name for cap, name in ORDERED_CAPABILITIES if cap in missing_mask]
++    cap_names = ", ".join(missing_caps) if missing_caps else str(int(missing_mask))
++    if missing_mask & (Capability.ADMIN | Capability.DELETE | Capability.SHARE):
++        role_hint = "requires Project Admin, Workspace Admin, or Server Admin role"
++    elif missing_mask & (
++        Capability.EDIT | Capability.COMMENT | Capability.TRANSITION | Capability.LINK
++    ):
++        role_hint = "requires Project Member, Project Admin, Workspace Admin, or Server Admin role"
++    else:
++        role_hint = (
++            "requires Project Viewer, Project Member, Project Admin, "
++            "Workspace Admin, or Server Admin role"
++        )
++    return f"Missing required capability: {cap_names} ({role_hint})."
++
++
++async def _extract_target_object_id(
++    request: Request,
++    *,
++    object_param: str,
++    body_attr: str | None,
++) -> uuid.UUID:
++    """Extract and parse target object UUID from path, query, or JSON body (404 on miss)."""
++    raw_val: object = request.path_params.get(object_param)
++    if raw_val is None or raw_val == "":
++        raw_val = request.query_params.get(object_param)
++    if (raw_val is None or raw_val == "") and body_attr is not None:
++        try:
++            body = await request.json()
++        except Exception:  # noqa: BLE001
++            raw_val = None
++        else:
++            if isinstance(body, dict):
++                raw_val = body.get(body_attr)
++    if raw_val is None or not str(raw_val).strip():
++        not_found()
++    try:
++        return uuid.UUID(str(raw_val).strip())
++    except ValueError:
++        not_found()
++
++
++async def require_admin_aal2_witness(
++    request: Request,
++    principal: Annotated[PrincipalContext, Depends(require_admin_aal2)],
++) -> LemmaWitness[AdminAal2Proven]:
++    """Mint an ambient LemmaWitness[AdminAal2Proven] after require_admin_aal2 passes.
++
++    Declares Depends(require_admin_aal2) directly so assert_admin_routes_protected(app)
++    recognizes every route guarded by this dependency and WebSudo step-up contracts hold.
++    """
++    active_ws_id = await _resolve_admin_witness_workspace_id(request, principal)
++    cap_mask = int(Capability.ALL)
++    if principal.credential_boundary is not None:
++        cap_mask &= int(principal.credential_boundary.capability_mask)
++    return _mint_witness(
++        lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
++        principal_id=principal.principal_id,
++        agent_principal_id=principal.agent_principal_id,
++        workspace_id=active_ws_id,
++        object_id=None,
++        capability_mask=cap_mask,
++        rls_tx_epoch=None,
++        request_id=_resolve_witness_request_id(None, request=request),
++    )
++
++
++async def require_admin_aal2_tx_witness(
++    request: Request,
++    principal: Annotated[PrincipalContext, Depends(require_admin_aal2)],
++    session: Annotated[AsyncSession, Depends(get_rls_session)],
++) -> LemmaWitness[AdminAal2Proven]:
++    """Mint an rls_tx_epoch-bound LemmaWitness[AdminAal2Proven] after require_admin_aal2 passes."""
++    tx_epoch = session.info.get("rls_tx_epoch")
++    if isinstance(tx_epoch, bool) or tx_epoch is None:
++        msg = "Active RLS transaction is missing rls_tx_epoch binding."
++        raise UnboundRLSSessionError(msg)
++    cap_mask = int(Capability.ALL)
++    if principal.credential_boundary is not None:
++        cap_mask &= int(principal.credential_boundary.capability_mask)
++    active_ws_id = resolve_active_workspace_id(session, principal)
++    return _mint_witness(
++        lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
++        principal_id=principal.principal_id,
++        agent_principal_id=principal.agent_principal_id,
++        workspace_id=active_ws_id,
++        object_id=None,
++        capability_mask=cap_mask,
++        rls_tx_epoch=tx_epoch,
++        request_id=_resolve_witness_request_id(session, request=request),
++    )
++
++
++@overload
++def require_capability_witness(
++    required: Literal[Capability.VIEW],
++    *,
++    object_param: str = "object_id",
++    body_attr: str | None = None,
++) -> Callable[..., Coroutine[Any, Any, LemmaWitness[ViewProven]]]: ...
++
++
++@overload
++def require_capability_witness(
++    required: Literal[Capability.COMMENT],
++    *,
++    object_param: str = "object_id",
++    body_attr: str | None = None,
++) -> Callable[..., Coroutine[Any, Any, LemmaWitness[CommentProven]]]: ...
++
++
++@overload
++def require_capability_witness(
++    required: Literal[Capability.EDIT],
++    *,
++    object_param: str = "object_id",
++    body_attr: str | None = None,
++) -> Callable[..., Coroutine[Any, Any, LemmaWitness[EditProven]]]: ...
++
++
++@overload
++def require_capability_witness(
++    required: Literal[Capability.TRANSITION],
++    *,
++    object_param: str = "object_id",
++    body_attr: str | None = None,
++) -> Callable[..., Coroutine[Any, Any, LemmaWitness[TransitionProven]]]: ...
++
++
++@overload
++def require_capability_witness(
++    required: Literal[Capability.LINK],
++    *,
++    object_param: str = "object_id",
++    body_attr: str | None = None,
++) -> Callable[..., Coroutine[Any, Any, LemmaWitness[LinkProven]]]: ...
++
++
++@overload
++def require_capability_witness(
++    required: Literal[Capability.SHARE],
++    *,
++    object_param: str = "object_id",
++    body_attr: str | None = None,
++) -> Callable[..., Coroutine[Any, Any, LemmaWitness[ShareProven]]]: ...
++
++
++@overload
++def require_capability_witness(
++    required: Literal[Capability.ADMIN],
++    *,
++    object_param: str = "object_id",
++    body_attr: str | None = None,
++) -> Callable[..., Coroutine[Any, Any, LemmaWitness[AdminProven]]]: ...
++
++
++@overload
++def require_capability_witness(
++    required: Literal[Capability.DELETE],
++    *,
++    object_param: str = "object_id",
++    body_attr: str | None = None,
++) -> Callable[..., Coroutine[Any, Any, LemmaWitness[DeleteProven]]]: ...
++
++
++@overload
++def require_capability_witness(
++    required: Capability,
++    *,
++    object_param: str = "object_id",
++    body_attr: str | None = None,
++) -> Callable[..., Coroutine[Any, Any, LemmaWitness[ProofTag]]]: ...
++
++
++def require_capability_witness(
++    required: Capability,
++    *,
++    object_param: str = "object_id",
++    body_attr: str | None = None,
++) -> Callable[..., Coroutine[Any, Any, LemmaWitness[Any]]]:
++    """Return a FastAPI Depends() callable enforcing S3.4 25.0ms 404/403 and minting a witness."""
++
++    async def _dependency(
++        request: Request,
++        principal: Annotated[PrincipalContext, Depends(get_principal)],
++        session: Annotated[AsyncSession, Depends(get_rls_session)],
++    ) -> LemmaWitness[Any]:
++        async with timing_floor(floor_ms=25.0):
++            target_id = await _extract_target_object_id(
++                request,
++                object_param=object_param,
++                body_attr=body_attr,
++            )
++            caps = await evaluate_capabilities(session, principal, target_id)
++            if Capability.VIEW not in caps:
++                not_found()
++            if (caps & required) != required:
++                missing_mask = Capability(required & ~caps)
++                raise ProblemException(
++                    code="INSUFFICIENT_CAPABILITY",
++                    status=403,
++                    title="Insufficient Capability",
++                    detail=_format_missing_capability_detail(missing_mask),
++                )
++            tx_epoch = session.info.get("rls_tx_epoch")
++            if isinstance(tx_epoch, bool) or tx_epoch is None:
++                msg = "Active RLS transaction is missing rls_tx_epoch binding."
++                raise UnboundRLSSessionError(msg)
++            active_ws_id = resolve_active_workspace_id(session, principal)
++            return _mint_witness(
++                lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
++                principal_id=principal.principal_id,
++                agent_principal_id=principal.agent_principal_id,
++                workspace_id=active_ws_id,
++                object_id=target_id,
++                capability_mask=int(caps),
++                rls_tx_epoch=tx_epoch,
++                request_id=_resolve_witness_request_id(session, request=request),
++            )
++
++    return _dependency
+diff --git a/kanban/security/lemmas/witness.py b/kanban/security/lemmas/witness.py
+new file mode 100644
+index 00000000..9b287454
+--- /dev/null
++++ b/kanban/security/lemmas/witness.py
+@@ -0,0 +1,585 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Ghosts-of-Departed-Proofs (GDP) sealed LemmaWitness[L] capabilities (KB-LEMMA-SEC-03).
++
++Zero runtime database or sqlalchemy imports so kanban, mcp, and agent share
++unforgeable, TOCTOU-bound capability witnesses without violating import-linter
++layer boundaries (mcp -/-> database).
++"""
++
++from __future__ import annotations
++
++import hashlib
++import hmac
++import secrets
++import time
++import uuid  # Required at runtime for dataclass field validation
++from dataclasses import InitVar, dataclass, field
++from functools import lru_cache
++from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn, Protocol, final
++
++from kanban.security.lemmas.ast import length_prefixed_bytes, length_prefixed_sha256
++from kanban.security.lemmas.catalog import get_canonical_lemma_specs
++
++if TYPE_CHECKING:
++    from collections.abc import Mapping
++
++__all__ = [
++    "DEFAULT_WITNESS_TTL_NS",
++    "MAX_WITNESS_TTL_NS",
++    "AdminAal2Proven",
++    "AdminProven",
++    "AttenuatedDelegationProven",
++    "CommentProven",
++    "Conj",
++    "DeleteProven",
++    "EditProven",
++    "LemmaWitness",
++    "LinkProven",
++    "ProofTag",
++    "ShareProven",
++    "SupportsSessionInfo",
++    "TransitionProven",
++    "ViewProven",
++    "WitnessBindingError",
++    "WitnessForgeryError",
++    "combine_witnesses",
++]
++
++DEFAULT_WITNESS_TTL_NS: Final[int] = 5_000_000_000
++MAX_WITNESS_TTL_NS: Final[int] = 5_000_000_000
++_MAX_CAPABILITY_MASK: Final[int] = 0xFF
++
++# Module-private forging capability and process integrity key.
++# Neither object is ever stored on or referenced by any LemmaWitness instance.
++_MINT_CAPABILITY: Final[object] = object()
++_UNSET_GUARD: Final[object] = object()
++_PROCESS_WITNESS_KEY: Final[bytes] = secrets.token_bytes(32)
++
++
++class WitnessForgeryError(RuntimeError):
++    """Raised when code attempts to forge, copy, replace, pickle, or subclass LemmaWitness."""
++
++
++class WitnessBindingError(RuntimeError):
++    """Raised when a LemmaWitness fails runtime identity, object, epoch, or TTL verification."""
++
++
++class SupportsSessionInfo(Protocol):
++    """Structural protocol for SQLAlchemy AsyncSession/Session without importing sqlalchemy."""
++
++    @property
++    def info(self) -> Mapping[str, object]:
++        """Return session metadata mapping holding rls_tx_epoch."""
++        ...
++
++
++class ProofTag(Protocol):
++    """Base phantom proof tag protocol carried statically by LemmaWitness[L]."""
++
++    @property
++    def _proof_tag(self) -> str:
++        """Distinct literal discriminator preventing structural equivalence under mypy --strict."""
++        ...
++
++
++class ViewProven(ProofTag, Protocol):
++    """Phantom proof tag certifying Capability.VIEW."""
++
++    @property
++    def _proof_tag(self) -> Literal["VIEW"]:
++        """Literal discriminator for VIEW proofs."""
++        ...
++
++
++class CommentProven(ProofTag, Protocol):
++    """Phantom proof tag certifying Capability.COMMENT."""
++
++    @property
++    def _proof_tag(self) -> Literal["COMMENT"]:
++        """Literal discriminator for COMMENT proofs."""
++        ...
++
++
++class EditProven(ProofTag, Protocol):
++    """Phantom proof tag certifying Capability.EDIT."""
++
++    @property
++    def _proof_tag(self) -> Literal["EDIT"]:
++        """Literal discriminator for EDIT proofs."""
++        ...
++
++
++class TransitionProven(ProofTag, Protocol):
++    """Phantom proof tag certifying Capability.TRANSITION."""
++
++    @property
++    def _proof_tag(self) -> Literal["TRANSITION"]:
++        """Literal discriminator for TRANSITION proofs."""
++        ...
++
++
++class LinkProven(ProofTag, Protocol):
++    """Phantom proof tag certifying Capability.LINK."""
++
++    @property
++    def _proof_tag(self) -> Literal["LINK"]:
++        """Literal discriminator for LINK proofs."""
++        ...
++
++
++class ShareProven(ProofTag, Protocol):
++    """Phantom proof tag certifying Capability.SHARE."""
++
++    @property
++    def _proof_tag(self) -> Literal["SHARE"]:
++        """Literal discriminator for SHARE proofs."""
++        ...
++
++
++class AdminProven(ProofTag, Protocol):
++    """Phantom proof tag certifying Capability.ADMIN."""
++
++    @property
++    def _proof_tag(self) -> Literal["ADMIN"]:
++        """Literal discriminator for ADMIN proofs."""
++        ...
++
++
++class DeleteProven(ProofTag, Protocol):
++    """Phantom proof tag certifying Capability.DELETE."""
++
++    @property
++    def _proof_tag(self) -> Literal["DELETE"]:
++        """Literal discriminator for DELETE proofs."""
++        ...
++
++
++class AdminAal2Proven(ProofTag, Protocol):
++    """Phantom proof tag certifying verified admin role + fresh AAL2 step-up."""
++
++    @property
++    def _proof_tag(self) -> Literal["ADMIN_AAL2"]:
++        """Literal discriminator for ADMIN_AAL2 proofs."""
++        ...
++
++
++class AttenuatedDelegationProven(ProofTag, Protocol):
++    """Phantom proof tag certifying AMEP I1..I6 multi-hop delegation attenuation."""
++
++    @property
++    def _proof_tag(self) -> Literal["ATTENUATED_DELEGATION"]:
++        """Literal discriminator for ATTENUATED_DELEGATION proofs."""
++        ...
++
++
++class Conj[L1: ProofTag, L2: ProofTag](ProofTag, Protocol):
++    """Phantom conjunction proof tag combining two verified proof tags in order."""
++
++    @property
++    def _proof_tag(self) -> Literal["CONJ"]:
++        """Literal discriminator for CONJ proofs."""
++        ...
++
++    @property
++    def _conj_left(self) -> L1:
++        """Left phantom proof tag."""
++        ...
++
++    @property
++    def _conj_right(self) -> L2:
++        """Right phantom proof tag."""
++        ...
++
++
++@lru_cache(maxsize=1)
++def _canonical_spec_hashes() -> Mapping[str, str]:
++    """Load and cache canonical lemma specification SHA-256 digests once per process."""
++    return {spec.lemma_id: spec.spec_sha256 for spec in get_canonical_lemma_specs()}
++
++
++def _encode_optional_uuid(value: uuid.UUID | None) -> bytes:
++    return b"" if value is None else value.bytes
++
++
++def _encode_optional_int(value: int | None) -> bytes:
++    return b"N" if value is None else f"I:{value}".encode("ascii")
++
++
++def _encode_optional_epoch(value: int | str | None) -> bytes:
++    if value is None:
++        return b"N"
++    if isinstance(value, int) and not isinstance(value, bool):
++        return f"I:{value}".encode("ascii")
++    return f"S:{value}".encode()
++
++
++def _normalize_uuid(val: uuid.UUID | None) -> uuid.UUID | None:
++    """Coerce UUID subclasses (e.g. asyncpg pgproto.UUID) to exact stdlib uuid.UUID."""
++    if val is None or type(val) is uuid.UUID:
++        return val
++    return uuid.UUID(bytes=val.bytes)
++
++
++def _compute_witness_seal(  # noqa: PLR0913
++    *,
++    lemma_id: str,
++    spec_sha256: str,
++    principal_id: uuid.UUID,
++    agent_principal_id: uuid.UUID | None,
++    workspace_id: uuid.UUID | None,
++    object_id: uuid.UUID | None,
++    capability_mask: int,
++    fencing_token: int | None,
++    rls_tx_epoch: int | str | None,
++    request_id: str,
++    issued_at_mono_ns: int,
++    ttl_ns: int,
++) -> bytes:
++    """Compute ephemeral process-keyed BLAKE2b seal over all bound witness fields."""
++    payload = length_prefixed_bytes(
++        b"KB_WITNESS_V1",
++        lemma_id.encode(),
++        spec_sha256.encode(),
++        principal_id.bytes,
++        _encode_optional_uuid(agent_principal_id),
++        _encode_optional_uuid(workspace_id),
++        _encode_optional_uuid(object_id),
++        f"{capability_mask}".encode("ascii"),
++        _encode_optional_int(fencing_token),
++        _encode_optional_epoch(rls_tx_epoch),
++        request_id.encode(),
++        f"{issued_at_mono_ns}".encode("ascii"),
++        f"{ttl_ns}".encode("ascii"),
++    )
++    return hashlib.blake2b(payload, key=_PROCESS_WITNESS_KEY, digest_size=32).digest()
++
++
++def _resolve_now_mono_ns(now_mono_ns: int | None) -> int:
++    if now_mono_ns is None:
++        return time.monotonic_ns()
++    if isinstance(now_mono_ns, bool) or not isinstance(now_mono_ns, int):
++        msg = "now_mono_ns must be an integer nanosecond timestamp."
++        raise WitnessBindingError(msg)
++    return now_mono_ns
++
++
++@final
++@dataclass(frozen=True, slots=True)
++class LemmaWitness[L: ProofTag]:
++    """Sealed runtime capability witness carrying a static phantom proof tag L."""
++
++    lemma_id: str
++    spec_sha256: str
++    principal_id: uuid.UUID
++    workspace_id: uuid.UUID | None
++    object_id: uuid.UUID | None
++    capability_mask: int
++    fencing_token: int | None
++    rls_tx_epoch: int | str | None
++    request_id: str
++    issued_at_mono_ns: int
++    ttl_ns: int
++    agent_principal_id: uuid.UUID | None = None
++    mint_guard: InitVar[object] = _UNSET_GUARD
++    _seal: bytes = field(init=False, repr=False, compare=False, hash=False)
++
++    def __init_subclass__(cls, **kwargs: Any) -> NoReturn:  # noqa: ANN401
++        """Forbid subclassing LemmaWitness."""
++        del kwargs
++        msg = "Subclassing LemmaWitness is forbidden."
++        raise WitnessForgeryError(msg)
++
++    def __post_init__(self, mint_guard: object) -> None:
++        """Verify private mint capability sentinel and bounds, then compute integrity seal."""
++        if mint_guard is not _MINT_CAPABILITY:
++            msg = "Direct construction or replacement of LemmaWitness is forbidden."
++            raise WitnessForgeryError(msg)
++        if isinstance(self.ttl_ns, bool) or not (0 < self.ttl_ns <= MAX_WITNESS_TTL_NS):
++            msg = f"Witness ttl_ns must be in (0, {MAX_WITNESS_TTL_NS}]."
++            raise WitnessForgeryError(msg)
++        if isinstance(self.capability_mask, bool) or not (
++            0 <= self.capability_mask <= _MAX_CAPABILITY_MASK
++        ):
++            msg = "Witness capability_mask must be an integer in [0, 255]."
++            raise WitnessForgeryError(msg)
++        if isinstance(self.issued_at_mono_ns, bool) or not isinstance(self.issued_at_mono_ns, int):
++            msg = "Witness issued_at_mono_ns must be an integer."
++            raise WitnessForgeryError(msg)
++        raw_epoch: object = self.rls_tx_epoch
++        if isinstance(raw_epoch, bool):
++            msg = "Witness rls_tx_epoch must not be a boolean."
++            raise WitnessForgeryError(msg)
++        object.__setattr__(self, "principal_id", _normalize_uuid(self.principal_id))
++        object.__setattr__(self, "agent_principal_id", _normalize_uuid(self.agent_principal_id))
++        object.__setattr__(self, "workspace_id", _normalize_uuid(self.workspace_id))
++        object.__setattr__(self, "object_id", _normalize_uuid(self.object_id))
++        seal = _compute_witness_seal(
++            lemma_id=self.lemma_id,
++            spec_sha256=self.spec_sha256,
++            principal_id=self.principal_id,
++            agent_principal_id=self.agent_principal_id,
++            workspace_id=self.workspace_id,
++            object_id=self.object_id,
++            capability_mask=self.capability_mask,
++            fencing_token=self.fencing_token,
++            rls_tx_epoch=self.rls_tx_epoch,
++            request_id=self.request_id,
++            issued_at_mono_ns=self.issued_at_mono_ns,
++            ttl_ns=self.ttl_ns,
++        )
++        object.__setattr__(self, "_seal", seal)
++
++    def __copy__(self) -> NoReturn:
++        """Forbid shallow copying of LemmaWitness."""
++        msg = "Copying LemmaWitness is forbidden."
++        raise WitnessForgeryError(msg)
++
++    def __deepcopy__(self, memo: dict[int, Any]) -> NoReturn:
++        """Forbid deep copying of LemmaWitness."""
++        del memo
++        msg = "Deep copying LemmaWitness is forbidden."
++        raise WitnessForgeryError(msg)
++
++    def __replace__(self, **changes: Any) -> NoReturn:  # noqa: ANN401
++        """Forbid copy.replace / dataclasses.replace mutation of LemmaWitness."""
++        del changes
++        msg = "Replacing fields on LemmaWitness is forbidden."
++        raise WitnessForgeryError(msg)
++
++    def __reduce__(self) -> NoReturn:
++        """Forbid pickling LemmaWitness."""
++        msg = "Pickling LemmaWitness is forbidden."
++        raise WitnessForgeryError(msg)
++
++    def __reduce_ex__(self, protocol: object) -> NoReturn:
++        """Forbid pickling LemmaWitness via protocol-specific reducer."""
++        del protocol
++        msg = "Pickling LemmaWitness is forbidden."
++        raise WitnessForgeryError(msg)
++
++    def __getstate__(self) -> NoReturn:
++        """Forbid state extraction from LemmaWitness."""
++        msg = "Extracting state from LemmaWitness is forbidden."
++        raise WitnessForgeryError(msg)
++
++    def verify_integrity(self) -> None:
++        """Verify process-keyed BLAKE2b integrity seal against object.__new__/slot tampering."""
++        try:
++            expected = _compute_witness_seal(
++                lemma_id=self.lemma_id,
++                spec_sha256=self.spec_sha256,
++                principal_id=self.principal_id,
++                agent_principal_id=self.agent_principal_id,
++                workspace_id=self.workspace_id,
++                object_id=self.object_id,
++                capability_mask=self.capability_mask,
++                fencing_token=self.fencing_token,
++                rls_tx_epoch=self.rls_tx_epoch,
++                request_id=self.request_id,
++                issued_at_mono_ns=self.issued_at_mono_ns,
++                ttl_ns=self.ttl_ns,
++            )
++            seal: object = self._seal
++        except (AttributeError, TypeError) as exc:
++            msg = "Uninitialized or tampered LemmaWitness detected."
++            raise WitnessForgeryError(msg) from exc
++        if not isinstance(seal, bytes) or not hmac.compare_digest(seal, expected):
++            msg = "LemmaWitness integrity seal verification failed."
++            raise WitnessForgeryError(msg)
++
++    def _assert_session_epoch(self, session: SupportsSessionInfo) -> None:
++        """Verify live transaction rls_tx_epoch matches witness binding."""
++        if self.rls_tx_epoch is None:
++            msg = "Witness is not bound to an rls_tx_epoch."
++            raise WitnessBindingError(msg)
++        in_tx_fn = getattr(session, "in_transaction", None)
++        if callable(in_tx_fn) and not in_tx_fn():
++            msg = "Session has no active transaction for witness rls_tx_epoch verification."
++            raise WitnessBindingError(msg)
++        live_epoch = session.info.get("rls_tx_epoch")
++        if isinstance(live_epoch, bool) or live_epoch is None:
++            msg = "Session is missing active rls_tx_epoch binding."
++            raise WitnessBindingError(msg)
++        if type(live_epoch) is not type(self.rls_tx_epoch) or live_epoch != self.rls_tx_epoch:
++            msg = "Witness rls_tx_epoch does not match active transaction epoch."
++            raise WitnessBindingError(msg)
++
++    def _assert_scope_and_mask(
++        self,
++        *,
++        workspace_id: uuid.UUID | None,
++        object_id: uuid.UUID | None,
++        required_mask: int,
++        expected_fencing_token: int | None,
++        request_id: str | None,
++    ) -> None:
++        """Verify workspace, object, capability mask, fencing token, and request bindings."""
++        if workspace_id is not None and self.workspace_id != workspace_id:
++            msg = "Witness workspace_id mismatch."
++            raise WitnessBindingError(msg)
++        if object_id is not None and self.object_id != object_id:
++            msg = "Witness object_id mismatch."
++            raise WitnessBindingError(msg)
++        if isinstance(required_mask, bool) or not (0 <= required_mask <= _MAX_CAPABILITY_MASK):
++            msg = "required_mask must be an integer in [0, 255]."
++            raise WitnessBindingError(msg)
++        if (self.capability_mask & required_mask) != required_mask:
++            msg = "Witness capability_mask lacks required capability bits."
++            raise WitnessBindingError(msg)
++        if expected_fencing_token is not None and (
++            self.fencing_token is None or self.fencing_token != expected_fencing_token
++        ):
++            msg = "Witness fencing_token mismatch."
++            raise WitnessBindingError(msg)
++        if request_id is not None and not hmac.compare_digest(self.request_id, request_id):
++            msg = "Witness request_id mismatch."
++            raise WitnessBindingError(msg)
++
++    def assert_bound(  # noqa: PLR0913
++        self,
++        *,
++        principal_id: uuid.UUID,
++        workspace_id: uuid.UUID | None = None,
++        object_id: uuid.UUID | None = None,
++        required_mask: int = 0,
++        expected_fencing_token: int | None = None,
++        session: SupportsSessionInfo | None = None,
++        request_id: str | None = None,
++        now_mono_ns: int | None = None,
++        agent_principal_id: uuid.UUID | None = None,
++        require_agent_match: bool = False,
++    ) -> None:
++        """Assert witness integrity, freshness, identity, scope, mask, fencing, and epoch."""
++        self.verify_integrity()
++        now = _resolve_now_mono_ns(now_mono_ns)
++        if now < self.issued_at_mono_ns:
++            msg = "Witness monotonic clock regression detected."
++            raise WitnessBindingError(msg)
++        if (now - self.issued_at_mono_ns) > self.ttl_ns:
++            msg = "Witness TTL has expired."
++            raise WitnessBindingError(msg)
++        if self.principal_id != principal_id:
++            msg = "Witness principal_id mismatch."
++            raise WitnessBindingError(msg)
++        if (require_agent_match or agent_principal_id is not None) and (
++            self.agent_principal_id != agent_principal_id
++        ):
++            msg = "Witness agent_principal_id mismatch."
++            raise WitnessBindingError(msg)
++        self._assert_scope_and_mask(
++            workspace_id=workspace_id,
++            object_id=object_id,
++            required_mask=required_mask,
++            expected_fencing_token=expected_fencing_token,
++            request_id=request_id,
++        )
++        if session is not None:
++            self._assert_session_epoch(session)
++
++
++def _mint_witness(  # noqa: PLR0913
++    *,
++    lemma_id: str,
++    principal_id: uuid.UUID,
++    workspace_id: uuid.UUID | None,
++    object_id: uuid.UUID | None,
++    capability_mask: int,
++    request_id: str,
++    fencing_token: int | None = None,
++    rls_tx_epoch: int | str | None = None,
++    ttl_ns: int = DEFAULT_WITNESS_TTL_NS,
++    issued_at_mono_ns: int | None = None,
++    spec_sha256: str | None = None,
++    agent_principal_id: uuid.UUID | None = None,
++) -> LemmaWitness[Any]:
++    """Package-internal witness mint helper passing the unexposed _MINT_CAPABILITY sentinel."""
++    resolved_spec = (
++        spec_sha256 if spec_sha256 is not None else _canonical_spec_hashes().get(lemma_id, "")
++    )
++    if not resolved_spec:
++        msg = f"Cannot mint witness for unknown lemma_id {lemma_id!r} without spec_sha256."
++        raise WitnessForgeryError(msg)
++    issued = time.monotonic_ns() if issued_at_mono_ns is None else issued_at_mono_ns
++    return LemmaWitness(
++        lemma_id=lemma_id,
++        spec_sha256=resolved_spec,
++        principal_id=principal_id,
++        workspace_id=workspace_id,
++        object_id=object_id,
++        capability_mask=int(capability_mask),
++        fencing_token=fencing_token,
++        rls_tx_epoch=rls_tx_epoch,
++        request_id=request_id,
++        issued_at_mono_ns=issued,
++        ttl_ns=ttl_ns,
++        agent_principal_id=agent_principal_id,
++        mint_guard=_MINT_CAPABILITY,
++    )
++
++
++def _resolve_compatible_value(left: Any, right: Any, field_name: str) -> Any:  # noqa: ANN401
++    """Narrow two optional values, rejecting non-None conflicts."""
++    if left is not None and right is not None and (type(left) is not type(right) or left != right):
++        msg = f"Cannot combine witnesses with conflicting {field_name}."
++        raise WitnessBindingError(msg)
++    return left if left is not None else right
++
++
++def combine_witnesses[L1: ProofTag, L2: ProofTag](
++    w1: LemmaWitness[L1],
++    w2: LemmaWitness[L2],
++    *,
++    now_mono_ns: int | None = None,
++) -> LemmaWitness[Conj[L1, L2]]:
++    """Combine two compatible live witnesses into a Conj[L1, L2] witness without widening."""
++    now = _resolve_now_mono_ns(now_mono_ns)
++    w1.assert_bound(principal_id=w1.principal_id, now_mono_ns=now)
++    w2.assert_bound(principal_id=w2.principal_id, now_mono_ns=now)
++
++    if w1.principal_id != w2.principal_id:
++        msg = "Cannot combine witnesses with conflicting principal_id."
++        raise WitnessBindingError(msg)
++    if w1.agent_principal_id != w2.agent_principal_id:
++        msg = "Cannot combine witnesses with conflicting agent_principal_id."
++        raise WitnessBindingError(msg)
++    if not hmac.compare_digest(w1.request_id, w2.request_id):
++        msg = "Cannot combine witnesses with conflicting request_id."
++        raise WitnessBindingError(msg)
++
++    workspace_id = _resolve_compatible_value(w1.workspace_id, w2.workspace_id, "workspace_id")
++    object_id = _resolve_compatible_value(w1.object_id, w2.object_id, "object_id")
++    rls_tx_epoch = _resolve_compatible_value(w1.rls_tx_epoch, w2.rls_tx_epoch, "rls_tx_epoch")
++    fencing_token = _resolve_compatible_value(w1.fencing_token, w2.fencing_token, "fencing_token")
++
++    combined_issued = max(w1.issued_at_mono_ns, w2.issued_at_mono_ns)
++    combined_exp = min(w1.issued_at_mono_ns + w1.ttl_ns, w2.issued_at_mono_ns + w2.ttl_ns)
++    if combined_exp <= combined_issued or now > combined_exp:
++        msg = "Cannot combine witnesses whose overlapping validity window has expired."
++        raise WitnessBindingError(msg)
++    combined_ttl = min(MAX_WITNESS_TTL_NS, combined_exp - combined_issued)
++
++    if w1.object_id is not None and w1.object_id == w2.object_id:
++        capability_mask = (w1.capability_mask | w2.capability_mask) & _MAX_CAPABILITY_MASK
++    else:
++        capability_mask = (w1.capability_mask & w2.capability_mask) & _MAX_CAPABILITY_MASK
++
++    conj_spec = length_prefixed_sha256(
++        b"CONJ",
++        w1.spec_sha256.encode("ascii"),
++        w2.spec_sha256.encode("ascii"),
++    )
++    return _mint_witness(
++        lemma_id=f"CONJ({w1.lemma_id},{w2.lemma_id})",
++        spec_sha256=conj_spec,
++        principal_id=w1.principal_id,
++        agent_principal_id=w1.agent_principal_id,
++        workspace_id=workspace_id,
++        object_id=object_id,
++        capability_mask=capability_mask,
++        fencing_token=fencing_token,
++        rls_tx_epoch=rls_tx_epoch,
++        request_id=w1.request_id,
++        issued_at_mono_ns=combined_issued,
++        ttl_ns=combined_ttl,
++    )
+diff --git a/kanban/security/mcp_keys.py b/kanban/security/mcp_keys.py
+index 2c5736de..cc7ef661 100644
+--- a/kanban/security/mcp_keys.py
++++ b/kanban/security/mcp_keys.py
+@@ -32,6 +32,14 @@ from kanban.api.request_id import (
+     register_mcp_key_revocation_listener,
+ )
+ from kanban.security.keys import derive_subkey, load_key_material
++from kanban.security.lemmas.attenuation import (
++    MAX_DELEGATION_DEPTH,
++    DelegationAttenuationError,
++    DelegationRevokedError,
++    DelegationStep,
++    fingerprint_token_12,
++    verify_attenuation_chain,
++)
+ from kanban.security.lemmas.primitives import (
+     ALLOWED_SURFACES,
+     PREFIX_TO_SURFACE,
+@@ -722,6 +730,69 @@ async def revoke_mcp_api_key(
+     return key
+ 
+ 
++def _verify_introspection_attenuation(  # noqa: PLR0913
++    *,
++    token: str,
++    credential_id: uuid.UUID | None,
++    principal_id: uuid.UUID,
++    step_kind: Literal["workload_token", "oauth_token", "mcp_api_key"],
++    surface: str,
++    workspace_allowlist: frozenset[uuid.UUID] | None,
++    project_allowlist: frozenset[uuid.UUID] | None,
++    capability_mask: int,
++    allowed_tools: frozenset[str] | None = None,
++    expires_at: datetime | None = None,
++    active: bool = True,
++    root_active: bool = True,
++    grant_step: DelegationStep | None = None,
++) -> bool:
++    """Validate an introspected credential via AMEP I1..I6 without storing raw tokens."""
++    now_ns = time.monotonic_ns()
++    exp_ns: int | None = None
++    if expires_at is not None:
++        eff_exp = expires_at if expires_at.tzinfo is not None else expires_at.replace(tzinfo=UTC)
++        exp_ns = now_ns + int((eff_exp - datetime.now(UTC)).total_seconds() * 1_000_000_000)
++    root_step = DelegationStep(
++        step_kind="workload_policy" if step_kind == "workload_token" else "session",
++        credential_id=None,
++        token_fingerprint_12=None,
++        principal_id=principal_id,
++        workspace_allowlist=None,
++        project_allowlist=None,
++        capability_mask=MAX_CAPABILITY_MASK,
++        allowed_tools=None,
++        depth=0,
++        max_depth=MAX_DELEGATION_DEPTH,
++        active=root_active,
++        surface=None,
++    )
++    steps: list[DelegationStep] = [root_step]
++    if grant_step is not None:
++        steps.append(grant_step)
++    steps.append(
++        DelegationStep(
++            step_kind=step_kind,
++            credential_id=credential_id,
++            token_fingerprint_12=fingerprint_token_12(token),
++            principal_id=principal_id,
++            workspace_allowlist=workspace_allowlist,
++            project_allowlist=project_allowlist,
++            capability_mask=capability_mask,
++            allowed_tools=allowed_tools,
++            expires_at_mono_ns=exp_ns,
++            depth=steps[-1].depth + 1,
++            max_depth=MAX_DELEGATION_DEPTH,
++            active=active,
++            surface=surface,
++        )
++    )
++    try:
++        verify_attenuation_chain(steps, now_mono_ns=now_ns)
++    except (DelegationRevokedError, DelegationAttenuationError):
++        return False
++    return True
++
++
+ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PLR0917
+     session: AsyncSession | None,
+     token: str,
+@@ -1012,6 +1083,21 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+                         if pk_str not in workload_proj_keys:
+                             workload_proj_keys.append(pk_str)
+ 
++            if not _verify_introspection_attenuation(
++                token=token,
++                credential_id=jti_uuid,
++                principal_id=workload_pid,
++                step_kind="workload_token",
++                surface=str(token_surface or surface or "agent"),
++                workspace_allowlist=frozenset({ws_uuid}) if ws_uuid is not None else None,
++                project_allowlist=(
++                    frozenset(wl_allowed_projects) if wl_allowed_projects is not None else None
++                ),
++                capability_mask=cap_mask,
++                active=True,
++                root_active=True,
++            ):
++                return McpIntrospectionResult(active=False)
+             workload_res = McpIntrospectionResult(
+                 active=True,
+                 key_id=jti_uuid,
+@@ -1109,6 +1195,7 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+             return McpIntrospectionResult(active=False)
+ 
+         # Enforce authoritative grant scope_tier/workspace/projects when backed by DB AsyncSession
++        oauth_grant_step: DelegationStep | None = None
+         if grant_uuid is not None and isinstance(session, AsyncSession):
+             grant_row = (
+                 await session.execute(
+@@ -1136,6 +1223,46 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+                         str(p) not in g_proj_set for p in allowed_projects
+                     ):
+                         return McpIntrospectionResult(active=False)
++                oauth_grant_step = DelegationStep(
++                    step_kind="oauth_grant",
++                    credential_id=grant_uuid,
++                    token_fingerprint_12=None,
++                    principal_id=principal_uuid,
++                    workspace_allowlist=(
++                        frozenset({uuid.UUID(str(g_ws_id))})
++                        if g_tier_str != "server" and g_ws_id is not None
++                        else None
++                    ),
++                    project_allowlist=(
++                        frozenset(uuid.UUID(str(p)) for p in g_allowed_projects)
++                        if g_allowed_projects
++                        else None
++                    ),
++                    capability_mask=MAX_CAPABILITY_MASK,
++                    depth=1,
++                    max_depth=MAX_DELEGATION_DEPTH,
++                    active=not grant_revoked,
++                    surface=str(g_surface),
++                )
++
++        if not _verify_introspection_attenuation(
++            token=token,
++            credential_id=jti_uuid,
++            principal_id=principal_uuid,
++            step_kind="oauth_token",
++            surface=str(token_surface or surface or "agent"),
++            workspace_allowlist=(
++                frozenset({ws_uuid}) if scope_tier != "server" and ws_uuid is not None else None
++            ),
++            project_allowlist=(
++                frozenset(allowed_projects) if allowed_projects is not None else None
++            ),
++            capability_mask=MAX_CAPABILITY_MASK,
++            active=not jti_revoked,
++            root_active=principal_active,
++            grant_step=oauth_grant_step,
++        ):
++            return McpIntrospectionResult(active=False)
+ 
+         ws_slug: str | None = None
+         if ws_uuid is not None:
+@@ -1324,6 +1451,22 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
+         has_aal2_provenance=(raw_surf == "admin"),
+     )
+ 
++    if not _verify_introspection_attenuation(
++        token=token,
++        credential_id=_key_id,
++        principal_id=principal_id,
++        step_kind="mcp_api_key",
++        surface=raw_surf,
++        workspace_allowlist=(None if raw_tier == "global" and not ws_set else frozenset(ws_set)),
++        project_allowlist=(frozenset(proj_set) if raw_tier == "project" or proj_set else None),
++        capability_mask=boundary.capability_mask,
++        allowed_tools=boundary.allowed_tools,
++        expires_at=expires_at,
++        active=revoked_at is None,
++        root_active=principal_status == "ACTIVE",
++    ):
++        return McpIntrospectionResult(active=False)
++
+     return McpIntrospectionResult(
+         active=True,
+         key_id=_key_id,
+diff --git a/kanban/tests/security/lemmas/test_amep_attenuation.py b/kanban/tests/security/lemmas/test_amep_attenuation.py
+new file mode 100644
+index 00000000..d34a0101
+--- /dev/null
++++ b/kanban/tests/security/lemmas/test_amep_attenuation.py
+@@ -0,0 +1,528 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: PLR0913
++"""Tests for AMEP I1..I6 multi-hop delegation attenuation and live MCP key wiring."""
++
++from __future__ import annotations
++
++import uuid
++from datetime import UTC, datetime, timedelta
++from typing import TYPE_CHECKING
++
++import pytest
++from sqlalchemy import text
++
++from database.rls.context import RLSContext, bind_rls_context
++from kanban.api.problems import ProblemException
++from kanban.security.ephemeral_mcp_tokens import (
++    introspect_and_consume_ephemeral_token,
++    mint_ephemeral_token,
++    verify_ephemeral_delegation_chain,
++)
++from kanban.security.lemmas.attenuation import (
++    ALLOWED_EPHEMERAL_TOOLS,
++    MAX_EPHEMERAL_TTL_NS,
++    DelegationAttenuationError,
++    DelegationRevokedError,
++    DelegationStep,
++    fingerprint_token_12,
++    verify_attenuation_chain,
++)
++from kanban.security.lemmas.primitives import Capability
++from kanban.security.mcp_keys import (
++    _verify_introspection_attenuation,
++    introspect_subject_token,
++    mint_mcp_api_key,
++)
++from kanban.tests.security.helpers import (
++    add_role_binding,
++    create_agent,
++    create_project,
++    create_user,
++    create_workspace,
++)
++from kanban.tests.security.test_internal_route_isolation import seed_bound_execution
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++
++def _build_4_hop_chain(
++    *,
++    now_ns: int = 10_000_000_000,
++    ws_id: uuid.UUID | None = None,
++    proj1: uuid.UUID | None = None,
++    proj2: uuid.UUID | None = None,
++    pid: uuid.UUID | None = None,
++    agent_id: uuid.UUID | None = None,
++) -> tuple[DelegationStep, ...]:
++    ws = ws_id or uuid.uuid4()
++    p1 = proj1 or uuid.uuid4()
++    p2 = proj2 or uuid.uuid4()
++    user = pid or uuid.uuid4()
++    agent = agent_id or uuid.uuid4()
++    fp1 = fingerprint_token_12("kb_agt_example_parent_key_material_1")
++    fp2 = fingerprint_token_12("kb_agt_eph_example_leaf_token_material_2")
++    return (
++        DelegationStep(
++            step_kind="session",
++            credential_id=uuid.uuid4(),
++            token_fingerprint_12=None,
++            principal_id=user,
++            agent_principal_id=None,
++            workspace_allowlist=frozenset({ws}),
++            project_allowlist=None,
++            capability_mask=int(Capability.ALL),
++            allowed_tools=None,
++            remaining_calls=None,
++            expires_at_mono_ns=now_ns + 3_600_000_000_000,
++            depth=0,
++            max_depth=4,
++            active=True,
++            surface=None,
++        ),
++        DelegationStep(
++            step_kind="mcp_api_key",
++            credential_id=uuid.uuid4(),
++            token_fingerprint_12=fp1,
++            principal_id=user,
++            agent_principal_id=agent,
++            workspace_allowlist=frozenset({ws}),
++            project_allowlist=frozenset({p1, p2}),
++            capability_mask=0x1F,
++            allowed_tools=frozenset({"search_tickets", "read_ticket", "create_ticket"}),
++            remaining_calls=None,
++            expires_at_mono_ns=now_ns + 1_800_000_000_000,
++            depth=1,
++            max_depth=4,
++            active=True,
++            surface="agent",
++        ),
++        DelegationStep(
++            step_kind="connection_scope",
++            credential_id=None,
++            token_fingerprint_12=None,
++            principal_id=user,
++            agent_principal_id=agent,
++            workspace_allowlist=frozenset({ws}),
++            project_allowlist=frozenset({p1}),
++            capability_mask=0x1F,
++            allowed_tools=frozenset({"search_tickets", "read_ticket"}),
++            remaining_calls=25,
++            expires_at_mono_ns=now_ns + 600_000_000_000,
++            depth=2,
++            max_depth=4,
++            active=True,
++            surface="agent",
++        ),
++        DelegationStep(
++            step_kind="ephemeral_token",
++            credential_id=uuid.uuid4(),
++            token_fingerprint_12=fp2,
++            principal_id=user,
++            agent_principal_id=agent,
++            workspace_allowlist=frozenset({ws}),
++            project_allowlist=frozenset({p1}),
++            capability_mask=int(Capability.VIEW),
++            allowed_tools=frozenset({"search_tickets", "read_ticket"}),
++            remaining_calls=10,
++            issued_at_mono_ns=now_ns,
++            expires_at_mono_ns=now_ns + 60_000_000_000,
++            depth=3,
++            max_depth=4,
++            active=True,
++            surface="agent",
++        ),
++    )
++
++
++def test_4_hop_single_step_and_fingerprint_hygiene() -> None:
++    """Valid 4-hop, 1-step, and docs-alias chains succeed; raw tokens rejected without echo."""
++    now_ns = 10_000_000_000
++    chain = _build_4_hop_chain(now_ns=now_ns)
++    w = verify_attenuation_chain(chain, now_mono_ns=now_ns)
++    w.assert_bound(
++        principal_id=chain[-1].principal_id,
++        agent_principal_id=chain[-1].agent_principal_id,
++        workspace_id=next(iter(chain[-1].workspace_allowlist or ())),
++        required_mask=int(Capability.VIEW),
++        now_mono_ns=now_ns + 1_000,
++    )
++
++    # Single-step root chain and max depth=4 (5 hops: 0..4).
++    w_root = verify_attenuation_chain((chain[0],), now_mono_ns=now_ns)
++    assert w_root.principal_id == chain[0].principal_id
++    hop4 = DelegationStep(
++        step_kind="tool_call",
++        credential_id=None,
++        token_fingerprint_12=chain[-1].token_fingerprint_12,
++        principal_id=chain[-1].principal_id,
++        agent_principal_id=chain[-1].agent_principal_id,
++        workspace_allowlist=chain[-1].workspace_allowlist,
++        project_allowlist=chain[-1].project_allowlist,
++        capability_mask=int(Capability.VIEW),
++        allowed_tools=frozenset({"read_ticket"}),
++        remaining_calls=9,
++        expires_at_mono_ns=chain[-1].expires_at_mono_ns,
++        depth=4,
++        max_depth=4,
++        active=True,
++        surface="agent",
++    )
++    verify_attenuation_chain((*chain, hop4), now_mono_ns=now_ns)
++
++    # Docs surface 'search' alias normalizes onto 'search_knowledge'.
++    pid = uuid.uuid4()
++    docs_parent = DelegationStep(
++        step_kind="oauth_grant",
++        credential_id=None,
++        token_fingerprint_12=None,
++        principal_id=pid,
++        capability_mask=int(Capability.VIEW),
++        allowed_tools=frozenset({"search_knowledge", "read_doc"}),
++        depth=0,
++        max_depth=2,
++        surface="docs",
++    )
++    docs_child = DelegationStep(
++        step_kind="ephemeral_token",
++        credential_id=None,
++        token_fingerprint_12=fingerprint_token_12(b"docs-bytes-tok"),
++        principal_id=pid,
++        capability_mask=int(Capability.VIEW),
++        allowed_tools=frozenset({"search"}),
++        remaining_calls=5,
++        depth=1,
++        max_depth=2,
++        surface="docs",
++    )
++    verify_attenuation_chain((docs_parent, docs_child), now_mono_ns=now_ns)
++
++    # Root step with surface=None normalizes alias tools symmetrically against child surface.
++    unsurfaced_parent = DelegationStep(
++        step_kind="oauth_grant",
++        credential_id=None,
++        token_fingerprint_12=None,
++        principal_id=pid,
++        capability_mask=int(Capability.VIEW),
++        allowed_tools=frozenset({"search"}),
++        depth=0,
++        max_depth=2,
++        surface=None,
++    )
++    docs_alias_child = DelegationStep(
++        step_kind="mcp_api_key",
++        credential_id=None,
++        token_fingerprint_12=fingerprint_token_12(b"docs-alias-child"),
++        principal_id=pid,
++        capability_mask=int(Capability.VIEW),
++        allowed_tools=frozenset({"search_knowledge"}),
++        depth=1,
++        max_depth=2,
++        surface="docs",
++    )
++    verify_attenuation_chain((unsurfaced_parent, docs_alias_child), now_mono_ns=now_ns)
++
++    # Reject raw bearer tokens without echoing them in error message.
++    raw_secret = "kb_agt_SECRETTOKEN_NEVER_ECHO_1234567890"
++    with pytest.raises(ValueError, match="12 lowercase hex") as exc_fp:
++        DelegationStep(
++            step_kind="mcp_api_key",
++            credential_id=None,
++            token_fingerprint_12=raw_secret,
++            principal_id=pid,
++        )
++    assert raw_secret not in str(exc_fp.value)
++
++    # Reject str/bytes containers and boolean numeric fields.
++    with pytest.raises(TypeError, match="frozenset"):
++        DelegationStep(
++            step_kind="session",
++            credential_id=None,
++            token_fingerprint_12=None,
++            principal_id=pid,
++            allowed_tools="read_ticket",  # type: ignore[arg-type]
++        )
++    with pytest.raises(TypeError, match="capability_mask"):
++        DelegationStep(
++            step_kind="session",
++            credential_id=None,
++            token_fingerprint_12=None,
++            principal_id=pid,
++            capability_mask=True,
++        )
++    with pytest.raises(TypeError, match="remaining_calls"):
++        DelegationStep(
++            step_kind="session",
++            credential_id=None,
++            token_fingerprint_12=None,
++            principal_id=pid,
++            remaining_calls=False,
++        )
++
++
++def test_amep_i1_to_i6_negative_invariants() -> None:
++    """Every AMEP invariant I1..I6 rejects widening, malformed inputs, or revocation."""
++    now_ns = 10_000_000_000
++    s0, s1, s2, s3 = _build_4_hop_chain(now_ns=now_ns)
++    ws_other = uuid.uuid4()
++    proj_other = uuid.uuid4()
++
++    # Empty chain & invalid now_mono_ns.
++    with pytest.raises(DelegationAttenuationError) as exc_empty:
++        verify_attenuation_chain((), now_mono_ns=now_ns)
++    assert exc_empty.value.invariant_id == "AMEP_I1"
++
++    with pytest.raises(DelegationAttenuationError) as exc_now:
++        verify_attenuation_chain((s0,), now_mono_ns=True)
++    assert exc_now.value.invariant_id == "AMEP_I5"
++
++    def _mod(step: DelegationStep, **updates: object) -> DelegationStep:
++        return DelegationStep(**{**{k: getattr(step, k) for k in step.__slots__}, **updates})
++
++    # AMEP_I1: root depth != 0, max_depth > 4, jump depth, child max_depth widening.
++    i1_cases: list[tuple[DelegationStep, ...]] = [
++        (_mod(s0, depth=1),),
++        (_mod(s0, max_depth=5),),
++        (s0, _mod(s1, depth=2)),
++        (_mod(s0, max_depth=1), s1, s2),
++    ]
++    for bad_chain in i1_cases:
++        with pytest.raises(DelegationAttenuationError) as exc_i1:
++            verify_attenuation_chain(bad_chain, now_mono_ns=now_ns)
++        assert exc_i1.value.invariant_id == "AMEP_I1"
++
++    # AMEP_I2: principal switch, surface switch, workspace/project None/empty/superset widening.
++    i2_cases: list[tuple[DelegationStep, ...]] = [
++        (s0, _mod(s1, principal_id=uuid.uuid4())),
++        (s0, s1, _mod(s2, agent_principal_id=uuid.uuid4())),
++        (s0, s1, _mod(s2, surface="docs")),
++        (s0, _mod(s1, workspace_allowlist=None)),
++        (s0, _mod(s1, workspace_allowlist=frozenset({ws_other}))),
++        (s0, s1, _mod(s2, project_allowlist=None)),
++        (s0, s1, _mod(s2, project_allowlist=frozenset({proj_other}))),
++        (
++            s0,
++            _mod(s1, project_allowlist=frozenset()),
++            _mod(s2, project_allowlist=frozenset({proj_other})),
++        ),
++    ]
++    for bad_chain in i2_cases:
++        with pytest.raises(DelegationAttenuationError) as exc_i2:
++            verify_attenuation_chain(bad_chain, now_mono_ns=now_ns)
++        assert exc_i2.value.invariant_id == "AMEP_I2"
++
++    # AMEP_I3: out-of-range mask, mask widening, non-VIEW ephemeral token.
++    i3_cases: list[tuple[DelegationStep, ...]] = [
++        (_mod(s0, capability_mask=256),),
++        (s0, s1, _mod(s2, capability_mask=0xFF)),
++        (s0, s1, s2, _mod(s3, capability_mask=int(Capability.VIEW | Capability.COMMENT))),
++    ]
++    for bad_chain in i3_cases:
++        with pytest.raises(DelegationAttenuationError) as exc_i3:
++            verify_attenuation_chain(bad_chain, now_mono_ns=now_ns)
++        assert exc_i3.value.invariant_id == "AMEP_I3"
++
++    # AMEP_I4: tool universe widening, superset, ephemeral forbidden tool / empty / >4.
++    i4_cases: list[tuple[DelegationStep, ...]] = [
++        (s0, s1, _mod(s2, allowed_tools=None)),
++        (s0, s1, _mod(s2, allowed_tools=frozenset({"delete_ticket"}))),
++        (
++            s0,
++            _mod(s1, allowed_tools=frozenset({"create_ticket"})),
++            _mod(s2, allowed_tools=frozenset({"create_ticket"})),
++            _mod(s3, allowed_tools=frozenset({"create_ticket"})),
++        ),
++        (s0, s1, s2, _mod(s3, allowed_tools=frozenset())),
++    ]
++    for bad_chain in i4_cases:
++        with pytest.raises(DelegationAttenuationError) as exc_i4:
++            verify_attenuation_chain(bad_chain, now_mono_ns=now_ns)
++        assert exc_i4.value.invariant_id == "AMEP_I4"
++
++    # AMEP_I5: expired step, negative calls, TTL/call widening, ephemeral >25 calls / >120s.
++    assert s1.expires_at_mono_ns is not None
++    i5_cases: list[tuple[DelegationStep, ...]] = [
++        (_mod(s0, expires_at_mono_ns=now_ns),),
++        (s0, s1, _mod(s2, remaining_calls=-1)),
++        (s0, s1, _mod(s2, expires_at_mono_ns=None)),
++        (s0, s1, _mod(s2, expires_at_mono_ns=s1.expires_at_mono_ns + 1)),
++        (s0, s1, s2, _mod(s3, remaining_calls=None)),
++        (s0, s1, s2, _mod(s3, remaining_calls=26)),
++        (s0, s1, s2, _mod(s3, expires_at_mono_ns=now_ns + MAX_EPHEMERAL_TTL_NS + 1)),
++    ]
++    for bad_chain in i5_cases:
++        with pytest.raises(DelegationAttenuationError) as exc_i5:
++            verify_attenuation_chain(bad_chain, now_mono_ns=now_ns)
++        assert exc_i5.value.invariant_id == "AMEP_I5"
++
++    # AMEP_I6: root or intermediate revocation immediately fails closed.
++    for inactive_idx in range(4):
++        mutated = [s0, s1, s2, s3]
++        mutated[inactive_idx] = _mod(mutated[inactive_idx], active=False)
++        with pytest.raises(DelegationRevokedError) as exc_i6:
++            verify_attenuation_chain(mutated, now_mono_ns=now_ns)
++        assert exc_i6.value.invariant_id == "AMEP_I6"
++        assert exc_i6.value.step_index == inactive_idx
++
++
++@pytest.mark.asyncio
++async def test_live_ephemeral_and_mcp_key_attenuation_wiring(
++    db_session: AsyncSession,
++) -> None:
++    """Exercise mint/introspect/consume ephemeral tokens and mcp_keys AMEP wiring."""
++    ws_id = await create_workspace(db_session, name="AMEP Live WS")
++    user_id = await create_user(db_session, ws_id, handle="@amep_u", display_name="AMEP User")
++    agent_id = await create_agent(db_session, ws_id, display_name="AMEP Agent")
++    proj_id = await create_project(db_session, ws_id, identifier="AMEP", created_by_id=user_id)
++    await add_role_binding(
++        db_session, ws_id, user_id, role="WORKSPACE_ADMIN", scope_type="workspace"
++    )
++    await add_role_binding(
++        db_session, ws_id, user_id, role="PROJECT_ADMIN", scope_type="project", project_id=proj_id
++    )
++    exec_id = await seed_bound_execution(
++        db_session,
++        ws_id=ws_id,
++        proj_id=proj_id,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++        status="running_sync",
++    )
++
++    # Negative parent_step tests on mint_ephemeral_token (401 revoked, 403 widening).
++    revoked_parent = DelegationStep(
++        step_kind="mcp_api_key",
++        credential_id=uuid.uuid4(),
++        token_fingerprint_12=fingerprint_token_12("revoked-parent"),
++        principal_id=user_id,
++        agent_principal_id=agent_id,
++        workspace_allowlist=frozenset({ws_id}),
++        project_allowlist=frozenset({proj_id}),
++        capability_mask=int(Capability.VIEW),
++        allowed_tools=ALLOWED_EPHEMERAL_TOOLS,
++        remaining_calls=25,
++        depth=0,
++        active=False,
++    )
++    with pytest.raises(ProblemException) as exc_401:
++        await mint_ephemeral_token(
++            db_session,
++            workspace_id=ws_id,
++            execution_id=exec_id,
++            invoking_principal_id=user_id,
++            agent_principal_id=agent_id,
++            project_id=proj_id,
++            allowed_tools=["read_ticket"],
++            parent_step=revoked_parent,
++        )
++    assert exc_401.value.status == 401
++    assert exc_401.value.code == "DELEGATION_CHAIN_REVOKED"
++
++    narrow_parent = DelegationStep(
++        step_kind="mcp_api_key",
++        credential_id=uuid.uuid4(),
++        token_fingerprint_12=fingerprint_token_12("narrow-parent"),
++        principal_id=user_id,
++        agent_principal_id=agent_id,
++        workspace_allowlist=frozenset({ws_id}),
++        project_allowlist=frozenset({proj_id}),
++        capability_mask=int(Capability.VIEW),
++        allowed_tools=frozenset({"read_ticket"}),
++        remaining_calls=5,
++        depth=0,
++        active=True,
++    )
++    with pytest.raises(ProblemException) as exc_403:
++        await mint_ephemeral_token(
++            db_session,
++            workspace_id=ws_id,
++            execution_id=exec_id,
++            invoking_principal_id=user_id,
++            agent_principal_id=agent_id,
++            project_id=proj_id,
++            allowed_tools=["read_ticket", "search_tickets"],
++            max_calls=5,
++            parent_step=narrow_parent,
++        )
++    assert exc_403.value.status == 403
++    assert exc_403.value.code == "DELEGATION_ATTENUATION_VIOLATION"
++
++    # Positive mint, non-consume introspect, and consume call.
++    _rec, eph_tok = await mint_ephemeral_token(
++        db_session,
++        workspace_id=ws_id,
++        execution_id=exec_id,
++        invoking_principal_id=user_id,
++        agent_principal_id=agent_id,
++        project_id=proj_id,
++        allowed_tools=["read_ticket", "search_tickets"],
++        max_calls=5,
++        ttl_seconds=60,
++    )
++    res_nc = await introspect_and_consume_ephemeral_token(
++        db_session, token=eph_tok, surface="agent", consume_call=False
++    )
++    assert res_nc.active is True
++    res_c = await introspect_and_consume_ephemeral_token(
++        db_session, token=eph_tok, surface="agent", consume_call=True, tool_name="read_ticket"
++    )
++    assert res_c.active is True
++
++    # Parent revocation helper raises DelegationRevokedError (AMEP_I6).
++    with pytest.raises(DelegationRevokedError):
++        verify_ephemeral_delegation_chain(
++            token_fingerprint=fingerprint_token_12(eph_tok),
++            workspace_id=ws_id,
++            execution_id=exec_id,
++            invoking_principal_id=user_id,
++            agent_principal_id=agent_id,
++            project_id=proj_id,
++            allowed_tools=["read_ticket"],
++            max_calls=5,
++            calls_used=1,
++            expires_at=datetime.now(UTC) + timedelta(seconds=60),
++            parent_active=False,
++        )
++
++    # Deactivating root user principal immediately fails child consumption.
++    await db_session.execute(
++        text("UPDATE principals SET status = 'DISABLED' WHERE id = :id"), {"id": user_id}
++    )
++    res_dead = await introspect_and_consume_ephemeral_token(
++        db_session, token=eph_tok, surface="agent", consume_call=True, tool_name="read_ticket"
++    )
++    assert res_dead.active is False
++    assert res_dead.reason == "TOKEN_EXPIRED_OR_REVOKED"
++
++    # Re-enable user and verify mcp_keys introspect_subject_token + invalid mask guard.
++    await db_session.execute(
++        text("UPDATE principals SET status = 'ACTIVE' WHERE id = :id"), {"id": user_id}
++    )
++    await bind_rls_context(
++        db_session,
++        RLSContext(principal_id=user_id, workspace_id=ws_id, aal_level=2),
++    )
++    _key, raw_key = await mint_mcp_api_key(
++        db_session,
++        workspace_id=ws_id,
++        principal_id=user_id,
++        surface="agent",
++        scopes=["agent:write"],
++        created_by_id=user_id,
++        capability_mask=159,
++        caller_aal_level=2,
++    )
++    key_res = await introspect_subject_token(db_session, raw_key, surface="agent")
++    assert key_res.active is True
++    assert key_res.capability_mask == 159
++    assert not _verify_introspection_attenuation(
++        token=raw_key,
++        credential_id=key_res.key_id,
++        principal_id=user_id,
++        step_kind="mcp_api_key",
++        surface="agent",
++        workspace_allowlist=frozenset({ws_id}),
++        project_allowlist=None,
++        capability_mask=999,
++    )
+diff --git a/kanban/tests/security/lemmas/test_witness_and_guards.py b/kanban/tests/security/lemmas/test_witness_and_guards.py
+new file mode 100644
+index 00000000..f692513a
+--- /dev/null
++++ b/kanban/tests/security/lemmas/test_witness_and_guards.py
+@@ -0,0 +1,968 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: PLR0913, PLR0915
++"""Tests for GDP LemmaWitness[L], rls_tx_epoch TOCTOU guard, and FastAPI witness guards."""
++
++from __future__ import annotations
++
++import copy
++import dataclasses
++import gc
++import pickle
++import statistics
++import time
++import uuid
++from contextlib import asynccontextmanager
++from typing import TYPE_CHECKING, Annotated, Any
++
++import httpx
++import pytest
++from fastapi import Depends, FastAPI
++from sqlalchemy import text
++
++from database.rls.context import (
++    RLSContext,
++    UnboundRLSSessionError,
++    bind_rls_context,
++    bind_rls_context_sync,
++    next_rls_tx_epoch,
++)
++from database.session import RLSSessionFactory
++from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
++from kanban.api.problems import (
++    DEFAULT_PROBLEM_HELP,
++    ProblemException,
++    problem_exception_handler,
++    resolve_problem_help,
++)
++from kanban.api.request_id import _REQUEST_ID_CTX
++from kanban.auth.mfa.policy import assert_admin_routes_protected, require_admin_aal2
++from kanban.security.boundary import CredentialBoundary
++from kanban.security.lemmas.guards import (
++    _extract_target_object_id,
++    _format_missing_capability_detail,
++    _resolve_witness_request_id,
++    combine_witnesses,
++    require_admin_aal2_tx_witness,
++    require_admin_aal2_witness,
++    require_capability_witness,
++)
++from kanban.security.lemmas.primitives import Capability
++from kanban.security.lemmas.witness import (
++    _MINT_CAPABILITY,
++    MAX_WITNESS_TTL_NS,
++    AdminAal2Proven,
++    AttenuatedDelegationProven,
++    EditProven,
++    LemmaWitness,
++    ViewProven,
++    WitnessBindingError,
++    WitnessForgeryError,
++    _mint_witness,
++)
++from kanban.tests.security.helpers import (
++    add_acl_entry,
++    add_role_binding,
++    create_project,
++    create_registered_object,
++    create_user,
++    create_workspace,
++    rebuild_era,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import AsyncIterator
++
++    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
++
++
++class _FakeSession:
++    """Minimal SupportsSessionInfo test double with optional in_transaction()."""
++
++    def __init__(self, info: dict[str, object], *, in_tx: bool = True) -> None:
++        self._info = info
++        self._in_tx = in_tx
++
++    @property
++    def info(self) -> dict[str, object]:
++        return self._info
++
++    def in_transaction(self) -> bool:
++        return self._in_tx
++
++
++class _InfoOnlySession:
++    """Minimal SupportsSessionInfo exposing only .info."""
++
++    def __init__(self, info: dict[str, object]) -> None:
++        self._info = info
++
++    @property
++    def info(self) -> dict[str, object]:
++        return self._info
++
++
++def _make_edit_witness(
++    *,
++    principal_id: uuid.UUID | None = None,
++    workspace_id: uuid.UUID | None = None,
++    object_id: uuid.UUID | None = None,
++    capability_mask: int = int(Capability.VIEW | Capability.EDIT),
++    fencing_token: int | None = 7,
++    rls_tx_epoch: int | str | None = 42,
++    request_id: str = "req-12345678",
++    issued_at_mono_ns: int = 1_000_000_000,
++    ttl_ns: int = MAX_WITNESS_TTL_NS,
++    agent_principal_id: uuid.UUID | None = None,
++) -> LemmaWitness[EditProven]:
++    return _mint_witness(
++        lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
++        principal_id=principal_id or uuid.uuid4(),
++        workspace_id=workspace_id or uuid.uuid4(),
++        object_id=object_id or uuid.uuid4(),
++        capability_mask=capability_mask,
++        fencing_token=fencing_token,
++        rls_tx_epoch=rls_tx_epoch,
++        request_id=request_id,
++        issued_at_mono_ns=issued_at_mono_ns,
++        ttl_ns=ttl_ns,
++        agent_principal_id=agent_principal_id,
++    )
++
++
++def test_mint_assert_bound_and_all_fields() -> None:
++    """Valid witness passes assert_bound across all bound fields at the exact TTL edge."""
++    pid = uuid.uuid4()
++    aid = uuid.uuid4()
++    ws_id = uuid.uuid4()
++    oid = uuid.uuid4()
++    sess = _FakeSession({"rls_tx_epoch": 99})
++    w = _make_edit_witness(
++        principal_id=pid,
++        agent_principal_id=aid,
++        workspace_id=ws_id,
++        object_id=oid,
++        rls_tx_epoch=99,
++        issued_at_mono_ns=10_000,
++        ttl_ns=5_000,
++    )
++    w.assert_bound(
++        principal_id=pid,
++        agent_principal_id=aid,
++        require_agent_match=True,
++        workspace_id=ws_id,
++        object_id=oid,
++        required_mask=int(Capability.VIEW | Capability.EDIT),
++        expected_fencing_token=7,
++        session=sess,
++        request_id="req-12345678",
++        now_mono_ns=15_000,
++    )
++    # Minimal info-only session stub works structurally.
++    w.assert_bound(
++        principal_id=pid,
++        session=_InfoOnlySession({"rls_tx_epoch": 99}),
++        now_mono_ns=10_000,
++    )
++    # String rls_tx_epoch seals and verifies symmetrically.
++    w_str = _make_edit_witness(
++        principal_id=pid,
++        rls_tx_epoch="epoch-str-1",
++        issued_at_mono_ns=10_000,
++        ttl_ns=5_000,
++    )
++    w_str.assert_bound(
++        principal_id=pid,
++        session=_FakeSession({"rls_tx_epoch": "epoch-str-1"}),
++        now_mono_ns=10_000,
++    )
++    # Optional fencing_token=None encodes cleanly.
++    w_nf = _make_edit_witness(principal_id=pid, fencing_token=None, issued_at_mono_ns=10_000)
++    w_nf.assert_bound(principal_id=pid, now_mono_ns=10_000)
++    # Optional object_id=None and workspace_id=None seal cleanly.
++    w_amb: LemmaWitness[AdminAal2Proven] = _mint_witness(
++        lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
++        principal_id=pid,
++        workspace_id=None,
++        object_id=None,
++        capability_mask=int(Capability.ALL),
++        rls_tx_epoch=None,
++        request_id="req-amb",
++        issued_at_mono_ns=10_000,
++    )
++    w_amb.assert_bound(principal_id=pid, now_mono_ns=10_000)
++
++
++def test_witness_forgery_vectors_and_no_sentinel_leak() -> None:
++    """Block every construction, copy, replace, pickle, subclass, and slot-tamper vector."""
++    pid = uuid.uuid4()
++    w = _make_edit_witness(principal_id=pid)
++
++    with pytest.raises(WitnessForgeryError):
++        LemmaWitness(
++            lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
++            spec_sha256="0" * 64,
++            principal_id=pid,
++            workspace_id=None,
++            object_id=None,
++            capability_mask=1,
++            fencing_token=None,
++            rls_tx_epoch=None,
++            request_id="r",
++            issued_at_mono_ns=1,
++            ttl_ns=10,
++        )
++    with pytest.raises(WitnessForgeryError):
++        LemmaWitness(
++            lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
++            spec_sha256="0" * 64,
++            principal_id=pid,
++            workspace_id=None,
++            object_id=None,
++            capability_mask=1,
++            fencing_token=None,
++            rls_tx_epoch=None,
++            request_id="r",
++            issued_at_mono_ns=1,
++            ttl_ns=10,
++            mint_guard=object(),
++        )
++    with pytest.raises(WitnessForgeryError):
++        _mint_witness(
++            lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
++            principal_id=pid,
++            workspace_id=None,
++            object_id=None,
++            capability_mask=1,
++            request_id="r",
++            ttl_ns=0,
++        )
++    with pytest.raises(WitnessForgeryError):
++        _mint_witness(
++            lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
++            principal_id=pid,
++            workspace_id=None,
++            object_id=None,
++            capability_mask=256,
++            request_id="r",
++        )
++    with pytest.raises(WitnessForgeryError):
++        _mint_witness(
++            lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
++            principal_id=pid,
++            workspace_id=None,
++            object_id=None,
++            capability_mask=1,
++            request_id="r",
++            issued_at_mono_ns=True,
++        )
++    with pytest.raises(WitnessForgeryError):
++        _mint_witness(
++            lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
++            principal_id=pid,
++            workspace_id=None,
++            object_id=None,
++            capability_mask=1,
++            request_id="r",
++            rls_tx_epoch=True,
++        )
++    with pytest.raises(WitnessForgeryError, match="unknown lemma_id"):
++        _mint_witness(
++            lemma_id="UNKNOWN_LEMMA_ID",
++            principal_id=pid,
++            workspace_id=None,
++            object_id=None,
++            capability_mask=1,
++            request_id="r",
++        )
++
++    # Copy, deepcopy, replace, pickle, reduce, getstate, subclassing all fail closed.
++    with pytest.raises(WitnessForgeryError):
++        copy.copy(w)
++    with pytest.raises(WitnessForgeryError):
++        copy.deepcopy(w)
++    with pytest.raises(WitnessForgeryError):
++        dataclasses.replace(w, capability_mask=0xFF)
++    with pytest.raises(WitnessForgeryError):
++        w.__replace__(capability_mask=0xFF)
++    with pytest.raises(WitnessForgeryError):
++        pickle.dumps(w)
++    with pytest.raises(WitnessForgeryError):
++        w.__reduce__()
++    with pytest.raises(WitnessForgeryError):
++        w.__reduce_ex__(4)
++    with pytest.raises(WitnessForgeryError):
++        w.__getstate__()
++    with pytest.raises(WitnessForgeryError):
++        type("EvilWitness", (LemmaWitness,), {})
++
++    # Uninitialized object.__new__ and slot-descriptor tampering defeated by BLAKE2b seal.
++    uninit = object.__new__(LemmaWitness)
++    with pytest.raises(WitnessForgeryError):
++        uninit.assert_bound(principal_id=pid)
++
++    tampered = _make_edit_witness(principal_id=pid, capability_mask=int(Capability.VIEW))
++    object.__setattr__(tampered, "capability_mask", int(Capability.ALL))
++    with pytest.raises(WitnessForgeryError):
++        tampered.assert_bound(principal_id=pid)
++
++    # Sentinel never lives on any slot or referent.
++    assert not hasattr(w, "__dict__")
++    for slot in w.__slots__:
++        assert getattr(w, slot) is not _MINT_CAPABILITY
++    assert all(ref is not _MINT_CAPABILITY for ref in gc.get_referents(w))
++    assert "mint_guard" not in repr(w)
++
++
++def test_witness_binding_mismatches_and_combine() -> None:
++    """Cover every assert_bound failure branch and combine_witnesses rules."""
++    pid = uuid.uuid4()
++    other = uuid.uuid4()
++    ws_id = uuid.uuid4()
++    oid = uuid.uuid4()
++    w = _make_edit_witness(
++        principal_id=pid,
++        workspace_id=ws_id,
++        object_id=oid,
++        capability_mask=int(Capability.VIEW | Capability.EDIT),
++        fencing_token=7,
++        rls_tx_epoch=12,
++        request_id="req-aaaa",
++        issued_at_mono_ns=1_000,
++        ttl_ns=500,
++    )
++
++    # Bad now_mono_ns, clock regression, expired TTL.
++    with pytest.raises(WitnessBindingError, match="now_mono_ns"):
++        w.assert_bound(principal_id=pid, now_mono_ns=True)
++    with pytest.raises(WitnessBindingError, match="regression"):
++        w.assert_bound(principal_id=pid, now_mono_ns=999)
++    with pytest.raises(WitnessBindingError, match="expired"):
++        w.assert_bound(principal_id=pid, now_mono_ns=1_501)
++
++    # Identity, agent, workspace, object, mask, fencing, request mismatches.
++    with pytest.raises(WitnessBindingError, match="principal_id"):
++        w.assert_bound(principal_id=other, now_mono_ns=1_100)
++    with pytest.raises(WitnessBindingError, match="agent_principal_id"):
++        w.assert_bound(principal_id=pid, agent_principal_id=other, now_mono_ns=1_100)
++    with pytest.raises(WitnessBindingError, match="workspace_id"):
++        w.assert_bound(principal_id=pid, workspace_id=other, now_mono_ns=1_100)
++    with pytest.raises(WitnessBindingError, match="object_id"):
++        w.assert_bound(principal_id=pid, object_id=other, now_mono_ns=1_100)
++    with pytest.raises(WitnessBindingError, match="required_mask"):
++        w.assert_bound(principal_id=pid, required_mask=True, now_mono_ns=1_100)
++    with pytest.raises(WitnessBindingError, match="capability_mask"):
++        w.assert_bound(principal_id=pid, required_mask=int(Capability.DELETE), now_mono_ns=1_100)
++    with pytest.raises(WitnessBindingError, match="fencing_token"):
++        w.assert_bound(principal_id=pid, expected_fencing_token=8, now_mono_ns=1_100)
++    with pytest.raises(WitnessBindingError, match="request_id"):
++        w.assert_bound(principal_id=pid, request_id="req-bbbb", now_mono_ns=1_100)
++
++    # Session epoch checks.
++    w_no_epoch = _make_edit_witness(principal_id=pid, rls_tx_epoch=None, issued_at_mono_ns=1_000)
++    with pytest.raises(WitnessBindingError, match="not bound"):
++        w_no_epoch.assert_bound(
++            principal_id=pid, session=_FakeSession({"rls_tx_epoch": 12}), now_mono_ns=1_100
++        )
++    with pytest.raises(WitnessBindingError, match="no active transaction"):
++        w.assert_bound(
++            principal_id=pid,
++            session=_FakeSession({"rls_tx_epoch": 12}, in_tx=False),
++            now_mono_ns=1_100,
++        )
++    with pytest.raises(WitnessBindingError, match="missing active"):
++        w.assert_bound(principal_id=pid, session=_FakeSession({}), now_mono_ns=1_100)
++    with pytest.raises(WitnessBindingError, match="does not match"):
++        w.assert_bound(
++            principal_id=pid, session=_FakeSession({"rls_tx_epoch": 13}), now_mono_ns=1_100
++        )
++    with pytest.raises(WitnessBindingError, match="does not match"):
++        w.assert_bound(
++            principal_id=pid, session=_FakeSession({"rls_tx_epoch": "12"}), now_mono_ns=1_100
++        )
++
++    # Combine same-object witnesses (OR mask + min expiry) and ambient+object (keeps object mask).
++    w_view: LemmaWitness[ViewProven] = _mint_witness(
++        lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
++        principal_id=pid,
++        workspace_id=ws_id,
++        object_id=oid,
++        capability_mask=int(Capability.VIEW),
++        fencing_token=7,
++        rls_tx_epoch=12,
++        request_id="req-aaaa",
++        issued_at_mono_ns=1_100,
++        ttl_ns=200,
++    )
++    conj = combine_witnesses(w, w_view, now_mono_ns=1_150)
++    assert conj.issued_at_mono_ns == 1_100
++    assert conj.ttl_ns == 200
++    assert conj.capability_mask == int(Capability.VIEW | Capability.EDIT)
++    conj.assert_bound(principal_id=pid, object_id=oid, now_mono_ns=1_200)
++
++    w_adm: LemmaWitness[AdminAal2Proven] = _mint_witness(
++        lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
++        principal_id=pid,
++        workspace_id=ws_id,
++        object_id=None,
++        capability_mask=int(Capability.ALL),
++        fencing_token=None,
++        rls_tx_epoch=None,
++        request_id="req-aaaa",
++        issued_at_mono_ns=1_050,
++        ttl_ns=400,
++    )
++    conj_amb = combine_witnesses(w_adm, w, now_mono_ns=1_150)
++    assert conj_amb.object_id == oid
++    assert conj_amb.capability_mask == int(Capability.VIEW | Capability.EDIT)
++    assert conj_amb.rls_tx_epoch == 12
++    assert conj_amb.fencing_token == 7
++
++    conj_amb2 = combine_witnesses(w, w_adm, now_mono_ns=1_150)
++    assert conj_amb2.capability_mask == int(Capability.VIEW | Capability.EDIT)
++
++    # Ambient attenuation ceiling MUST intersect (never union-widen) on ambient+ambient
++    # and ambient+object compositions (BLOCKING-1 regression).
++    w_del: LemmaWitness[AttenuatedDelegationProven] = _mint_witness(
++        lemma_id="INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
++        principal_id=pid,
++        workspace_id=ws_id,
++        object_id=None,
++        capability_mask=int(Capability.VIEW),
++        fencing_token=None,
++        rls_tx_epoch=None,
++        request_id="req-aaaa",
++        issued_at_mono_ns=1_050,
++        ttl_ns=400,
++    )
++    conj_amb_amb = combine_witnesses(w_adm, w_del, now_mono_ns=1_150)
++    assert conj_amb_amb.object_id is None
++    assert conj_amb_amb.capability_mask == int(Capability.VIEW)
++
++    conj_amb_obj = combine_witnesses(w_del, w, now_mono_ns=1_150)
++    assert conj_amb_obj.object_id == oid
++    assert conj_amb_obj.capability_mask == int(Capability.VIEW)
++    with pytest.raises(WitnessBindingError, match="capability"):
++        conj_amb_obj.assert_bound(
++            principal_id=pid,
++            object_id=oid,
++            required_mask=int(Capability.EDIT),
++            now_mono_ns=1_150,
++        )
++
++    # Combine rejections.
++    with pytest.raises(WitnessBindingError, match="principal_id"):
++        combine_witnesses(
++            w,
++            _make_edit_witness(principal_id=other, issued_at_mono_ns=1_000),
++            now_mono_ns=1_100,
++        )
++    with pytest.raises(WitnessBindingError, match="agent_principal_id"):
++        combine_witnesses(
++            w,
++            _make_edit_witness(
++                principal_id=pid,
++                agent_principal_id=other,
++                request_id="req-aaaa",
++                issued_at_mono_ns=1_000,
++            ),
++            now_mono_ns=1_100,
++        )
++    with pytest.raises(WitnessBindingError, match="request_id"):
++        combine_witnesses(
++            w,
++            _make_edit_witness(principal_id=pid, request_id="req-diff", issued_at_mono_ns=1_000),
++            now_mono_ns=1_100,
++        )
++    with pytest.raises(WitnessBindingError, match="conflicting object_id"):
++        combine_witnesses(
++            w,
++            _make_edit_witness(
++                principal_id=pid,
++                workspace_id=ws_id,
++                object_id=other,
++                request_id="req-aaaa",
++                issued_at_mono_ns=1_000,
++            ),
++            now_mono_ns=1_100,
++        )
++    w_disjoint = _make_edit_witness(
++        principal_id=pid,
++        workspace_id=ws_id,
++        object_id=oid,
++        fencing_token=7,
++        rls_tx_epoch=12,
++        request_id="req-aaaa",
++        issued_at_mono_ns=1_400,
++        ttl_ns=200,
++    )
++    w_short = _make_edit_witness(
++        principal_id=pid,
++        workspace_id=ws_id,
++        object_id=oid,
++        fencing_token=7,
++        rls_tx_epoch=12,
++        request_id="req-aaaa",
++        issued_at_mono_ns=1_000,
++        ttl_ns=200,
++    )
++    with pytest.raises(WitnessBindingError, match="expired"):
++        combine_witnesses(w_short, w_disjoint, now_mono_ns=1_450)
++    w_late_only = _make_edit_witness(
++        principal_id=pid,
++        workspace_id=ws_id,
++        object_id=oid,
++        fencing_token=7,
++        rls_tx_epoch=12,
++        request_id="req-aaaa",
++        issued_at_mono_ns=1_200,
++        ttl_ns=100,
++    )
++    with pytest.raises(WitnessBindingError, match="overlapping"):
++        combine_witnesses(w_short, w_late_only, now_mono_ns=1_200)
++
++
++def test_assert_bound_latency_budget_flake_free() -> None:
++    """Assert median assert_bound latency stays well below 50 us under tracing."""
++    pid = uuid.uuid4()
++    ws_id = uuid.uuid4()
++    oid = uuid.uuid4()
++    sess = _FakeSession({"rls_tx_epoch": next_rls_tx_epoch()})
++    w = _make_edit_witness(
++        principal_id=pid,
++        workspace_id=ws_id,
++        object_id=oid,
++        rls_tx_epoch=sess.info["rls_tx_epoch"],  # type: ignore[arg-type]
++        issued_at_mono_ns=time.monotonic_ns(),
++        ttl_ns=MAX_WITNESS_TTL_NS,
++    )
++    for _ in range(200):
++        w.assert_bound(
++            principal_id=pid,
++            workspace_id=ws_id,
++            object_id=oid,
++            required_mask=int(Capability.EDIT),
++            expected_fencing_token=7,
++            session=sess,
++            request_id="req-12345678",
++        )
++    was_enabled = gc.isenabled()
++    gc.disable()
++    try:
++        batch_means_ns: list[float] = []
++        for _ in range(50):
++            t0 = time.perf_counter_ns()
++            for _ in range(40):
++                w.assert_bound(
++                    principal_id=pid,
++                    workspace_id=ws_id,
++                    object_id=oid,
++                    required_mask=int(Capability.EDIT),
++                    expected_fencing_token=7,
++                    session=sess,
++                    request_id="req-12345678",
++                )
++            batch_means_ns.append((time.perf_counter_ns() - t0) / 40.0)
++    finally:
++        if was_enabled:
++            gc.enable()
++    median_us = statistics.median(batch_means_ns) / 1_000.0
++    assert median_us < 50.0, f"Median assert_bound latency {median_us:.2f} us exceeded 50 us"
++
++
++def test_problem_help_catalog_new_codes_and_guard_helpers() -> None:
++    """Verify PROBLEM_HELP_CATALOG entries and internal guard formatting helpers."""
++    att_href, att_sum = resolve_problem_help("DELEGATION_ATTENUATION_VIOLATION")
++    rev_href, rev_sum = resolve_problem_help("DELEGATION_CHAIN_REVOKED")
++    assert (att_href, att_sum) != DEFAULT_PROBLEM_HELP
++    assert (rev_href, rev_sum) != DEFAULT_PROBLEM_HELP
++    assert att_href.startswith("/docs/zero-trust-security-and-access-visibility#")
++    assert rev_href.startswith("/docs/zero-trust-security-and-access-visibility#")
++
++    assert "ADMIN" in _format_missing_capability_detail(Capability.ADMIN)
++    assert "EDIT" in _format_missing_capability_detail(Capability.EDIT)
++    assert "VIEW" in _format_missing_capability_detail(Capability.VIEW)
++
++    tok = _REQUEST_ID_CTX.set("ctx-req-42")
++    try:
++        assert _resolve_witness_request_id(None) == "ctx-req-42"
++        req_ctx = type("_ReqCtx", (), {"state": type("_St", (), {})()})()
++        assert _resolve_witness_request_id(None, request=req_ctx) == "ctx-req-42"
++        assert req_ctx.state.witness_request_id == "ctx-req-42"
++    finally:
++        _REQUEST_ID_CTX.reset(tok)
++    tok_empty = _REQUEST_ID_CTX.set("")
++    try:
++        s = _FakeSession({})
++        r1 = _resolve_witness_request_id(s)
++        r2 = _resolve_witness_request_id(s)
++        assert r1 == r2
++        assert _resolve_witness_request_id(None) != r1
++        req_st = type("_ReqSt", (), {"state": type("_St", (), {})()})()
++        r_req1 = _resolve_witness_request_id(None, request=req_st)
++        r_req2 = _resolve_witness_request_id(_FakeSession({}), request=req_st)
++        assert r_req1 == r_req2
++    finally:
++        _REQUEST_ID_CTX.reset(tok_empty)
++
++
++@pytest.mark.asyncio
++async def test_rls_tx_epoch_lifecycle_savepoint_rebind_and_end(
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Verify rls_tx_epoch across commit, rollback, nested savepoint, and mid-tx rebind."""
++    factory = RLSSessionFactory(pg_worker_db)
++    ws_id = uuid.uuid4()
++    pid = uuid.uuid4()
++    other_pid = uuid.uuid4()
++    ctx = RLSContext(principal_id=pid, workspace_id=ws_id, token_scopes=("session",), aal_level=2)
++    ctx_other = RLSContext(
++        principal_id=other_pid, workspace_id=ws_id, token_scopes=("session",), aal_level=1
++    )
++
++    async with factory.session(ctx) as sess:
++        epoch1 = sess.info.get("rls_tx_epoch")
++        assert isinstance(epoch1, int)
++        w1 = _make_edit_witness(
++            principal_id=pid,
++            workspace_id=ws_id,
++            rls_tx_epoch=epoch1,
++            issued_at_mono_ns=time.monotonic_ns(),
++        )
++        # Nested savepoint without rebind preserves outer epoch.
++        async with sess.begin_nested():
++            assert sess.info.get("rls_tx_epoch") == epoch1
++            w1.assert_bound(principal_id=pid, session=sess)
++        assert sess.info.get("rls_tx_epoch") == epoch1
++
++        # Nested savepoint WITH rebind + rollback rotates epoch (defeats privilege splicing).
++        async with sess.begin_nested() as sp:
++            await bind_rls_context(sess, ctx_other)
++            epoch_sp = sess.info.get("rls_tx_epoch")
++            assert isinstance(epoch_sp, int)
++            assert epoch_sp > epoch1
++            w_sp = _make_edit_witness(
++                principal_id=other_pid,
++                workspace_id=ws_id,
++                rls_tx_epoch=epoch_sp,
++                issued_at_mono_ns=time.monotonic_ns(),
++            )
++            await sp.rollback()
++        epoch_after_sp = sess.info.get("rls_tx_epoch")
++        assert isinstance(epoch_after_sp, int)
++        assert epoch_after_sp > epoch_sp
++        assert sess.info.get("rls_context") == ctx
++        with pytest.raises(WitnessBindingError):
++            w_sp.assert_bound(principal_id=other_pid, session=sess)
++
++        # Mid-tx explicit rebind rotates epoch.
++        await bind_rls_context(sess, ctx_other)
++        epoch2 = sess.info.get("rls_tx_epoch")
++        assert isinstance(epoch2, int)
++        assert epoch2 > epoch_after_sp
++        with pytest.raises(WitnessBindingError):
++            w1.assert_bound(principal_id=pid, session=sess)
++
++        # Commit clears epoch; next query starts a fresh epoch.
++        await sess.commit()
++        assert sess.info.get("rls_tx_epoch") is None
++        with pytest.raises(WitnessBindingError):
++            w1.assert_bound(principal_id=pid, session=sess)
++        await sess.scalar(text("SELECT 1"))
++        epoch3 = sess.info.get("rls_tx_epoch")
++        assert isinstance(epoch3, int)
++        assert epoch3 > epoch2
++    assert sess.info.get("rls_tx_epoch") is None
++
++    # Direct connection bind_rls_context_sync stamps conn.info epoch too.
++    async with pg_worker_db.begin() as conn:
++        await conn.run_sync(bind_rls_context_sync, ctx)
++        assert isinstance(conn.info.get("rls_tx_epoch"), int)
++
++
++@pytest.mark.asyncio
++async def test_fastapi_guards_s34_anti_enum_and_admin_audit(
++    db_session: AsyncSession,
++) -> None:
++    """Verify Depends(require_capability_witness), require_admin_aal2_witness, and S3.4 404/403."""
++    ws_a = await create_workspace(db_session, name="Guard A")
++    ws_b = await create_workspace(db_session, name="Guard B")
++    admin_a = await create_user(db_session, ws_a, handle="@gw_adm", display_name="GW Admin")
++    viewer_a = await create_user(db_session, ws_a, handle="@gw_vwr", display_name="GW Viewer")
++    denied_a = await create_user(db_session, ws_a, handle="@gw_den", display_name="GW Denied")
++    proj_a1 = await create_project(db_session, ws_a, identifier="GWA1", created_by_id=admin_a)
++    proj_a2 = await create_project(db_session, ws_a, identifier="GWA2", created_by_id=admin_a)
++    proj_b1 = await create_project(db_session, ws_b, identifier="GWB1", created_by_id=admin_a)
++    await add_role_binding(
++        db_session, ws_a, admin_a, role="WORKSPACE_ADMIN", scope_type="workspace"
++    )
++    await add_role_binding(
++        db_session, ws_a, admin_a, role="PROJECT_ADMIN", scope_type="project", project_id=proj_a1
++    )
++    await add_role_binding(
++        db_session, ws_a, viewer_a, role="VIEWER", scope_type="project", project_id=proj_a1
++    )
++    await add_role_binding(
++        db_session, ws_a, denied_a, role="MEMBER", scope_type="project", project_id=proj_a1
++    )
++    iss_a1 = await create_registered_object(
++        db_session, ws_a, kind="issue", key="GWA1-1", project_id=proj_a1, created_by_id=admin_a
++    )
++    iss_a2 = await create_registered_object(
++        db_session, ws_a, kind="issue", key="GWA2-1", project_id=proj_a2, created_by_id=admin_a
++    )
++    iss_b1 = await create_registered_object(
++        db_session, ws_b, kind="issue", key="GWB1-1", project_id=proj_b1, created_by_id=admin_a
++    )
++    await add_acl_entry(
++        db_session, ws_a, iss_a1, denied_a, effect="DENY", capability_mask=int(Capability.VIEW)
++    )
++    await rebuild_era(db_session, ws_a)
++    await rebuild_era(db_session, ws_b)
++    db_session.info["rls_tx_epoch"] = next_rls_tx_epoch()
++    db_session.info["workspace_id"] = ws_a
++
++    active_principal: dict[str, PrincipalContext] = {
++        "p": PrincipalContext(
++            principal_id=admin_a, workspace_id=ws_a, token_scopes=("session",), aal_level=2
++        )
++    }
++
++    app = FastAPI()
++    app.add_exception_handler(ProblemException, problem_exception_handler)  # type: ignore[arg-type]
++
++    async def _override_principal() -> PrincipalContext:
++        return active_principal["p"]
++
++    async def _override_session() -> AsyncSession:
++        return db_session
++
++    app.dependency_overrides[get_principal] = _override_principal
++    app.dependency_overrides[require_admin_aal2] = _override_principal
++    app.dependency_overrides[get_rls_session] = _override_session
++
++    @app.get("/items/{object_id}")
++    async def _get_item(
++        object_id: uuid.UUID,
++        w: Annotated[
++            LemmaWitness[EditProven],
++            Depends(require_capability_witness(Capability.EDIT)),
++        ],
++    ) -> dict[str, Any]:
++        w.assert_bound(
++            principal_id=active_principal["p"].principal_id,
++            workspace_id=ws_a,
++            object_id=object_id,
++            required_mask=int(Capability.EDIT),
++            session=db_session,
++        )
++        return {"ok": True, "mask": w.capability_mask}
++
++    @app.post("/items-body")
++    async def _post_item_body(
++        w: Annotated[
++            LemmaWitness[EditProven],
++            Depends(require_capability_witness(Capability.EDIT, body_attr="target_id")),
++        ],
++    ) -> dict[str, Any]:
++        return {"ok": True, "oid": str(w.object_id)}
++
++    @app.get("/api/v1/admin/probe")
++    async def _admin_probe(
++        w: Annotated[LemmaWitness[AdminAal2Proven], Depends(require_admin_aal2_witness)],
++    ) -> dict[str, Any]:
++        w.assert_bound(principal_id=active_principal["p"].principal_id, workspace_id=ws_a)
++        return {"ok": True, "mask": w.capability_mask}
++
++    @app.get("/api/v1/admin/probe-tx")
++    async def _admin_probe_tx(
++        w: Annotated[LemmaWitness[AdminAal2Proven], Depends(require_admin_aal2_tx_witness)],
++    ) -> dict[str, Any]:
++        w.assert_bound(
++            principal_id=active_principal["p"].principal_id,
++            workspace_id=ws_a,
++            session=db_session,
++        )
++        return {"ok": True, "epoch": w.rls_tx_epoch}
++
++    @app.get("/api/v1/admin/items/{object_id}")
++    async def _admin_item_combined(
++        object_id: uuid.UUID,
++        w_admin: Annotated[LemmaWitness[AdminAal2Proven], Depends(require_admin_aal2_witness)],
++        w_edit: Annotated[
++            LemmaWitness[EditProven],
++            Depends(require_capability_witness(Capability.EDIT)),
++        ],
++    ) -> dict[str, Any]:
++        conj = combine_witnesses(w_admin, w_edit)
++        conj.assert_bound(
++            principal_id=active_principal["p"].principal_id,
++            object_id=object_id,
++            required_mask=int(Capability.EDIT),
++            session=db_session,
++        )
++        return {
++            "ok": True,
++            "workspace_id": str(conj.workspace_id),
++            "request_id": conj.request_id,
++            "mask": conj.capability_mask,
++        }
++
++    assert assert_admin_routes_protected(app) == []
++
++    transport = httpx.ASGITransport(app=app)
++    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
++        # 1. Positive admin EDIT + admin AAL2 + tx witness.
++        t0 = time.monotonic()
++        r_ok = await client.get(f"/items/{iss_a1}")
++        assert r_ok.status_code == 200
++        assert (time.monotonic() - t0) * 1000.0 >= 24.0
++
++        r_body = await client.post("/items-body", json={"target_id": str(iss_a1)})
++        assert r_body.status_code == 200
++        assert r_body.json()["oid"] == str(iss_a1)
++
++        r_adm = await client.get("/api/v1/admin/probe")
++        assert r_adm.status_code == 200
++        assert r_adm.json()["mask"] == int(Capability.ALL)
++        r_adm_tx = await client.get("/api/v1/admin/probe-tx")
++        assert r_adm_tx.status_code == 200
++
++        # Combined ambient admin + object EDIT witness succeeds without RequestIdMiddleware.
++        r_comb = await client.get(f"/api/v1/admin/items/{iss_a1}")
++        assert r_comb.status_code == 200
++        assert r_comb.json()["workspace_id"] == str(ws_a)
++        assert r_comb.json()["mask"] == int(Capability.ALL)
++
++        # Cross-workspace scoping via request.state.scoped_workspace_id (no session_factory).
++        fake_req_scoped = type(
++            "_ScopedReq",
++            (),
++            {
++                "app": type("_App", (), {"state": type("_AppSt", (), {})()})(),
++                "state": type("_St", (), {"scoped_workspace_id": ws_b})(),
++                "headers": {},
++            },
++        )()
++        w_scoped_state = await require_admin_aal2_witness(
++            fake_req_scoped,
++            active_principal["p"],
++        )
++        assert w_scoped_state.workspace_id == ws_b
++
++        # Cross-workspace scoping via app.state.session_factory + X-KB-Scope-Workspace header.
++        class _SavepointSessionFactory:
++            @asynccontextmanager
++            async def session(self, _ctx: RLSContext) -> AsyncIterator[AsyncSession]:
++                yield db_session
++
++        await add_role_binding(db_session, ws_a, admin_a, role="SERVER_ADMIN", scope_type="server")
++        await rebuild_era(db_session, ws_b)
++        db_session.info["workspace_id"] = ws_b
++        app.state.session_factory = _SavepointSessionFactory()
++        try:
++            r_comb_b = await client.get(
++                f"/api/v1/admin/items/{iss_b1}",
++                headers={"X-KB-Scope-Workspace": str(ws_b)},
++            )
++            assert r_comb_b.status_code == 200
++            assert r_comb_b.json()["workspace_id"] == str(ws_b)
++        finally:
++            delattr(app.state, "session_factory")
++            db_session.info["workspace_id"] = ws_a
++
++        # CredentialBoundary clamps ambient admin witness capability mask.
++        active_principal["p"] = PrincipalContext(
++            principal_id=admin_a,
++            workspace_id=ws_a,
++            token_scopes=("session",),
++            aal_level=2,
++            credential_boundary=CredentialBoundary(
++                scope_tier="workspace",
++                surface="admin",
++                workspace_allowlist=frozenset({ws_a}),
++                project_allowlist=frozenset(),
++                capability_mask=int(Capability.VIEW),
++                allowed_tools=None,
++                allowed_cidrs=(),
++                has_aal2_provenance=True,
++            ),
++        )
++        r_adm_clamped = await client.get("/api/v1/admin/probe")
++        assert r_adm_clamped.status_code == 200
++        assert r_adm_clamped.json()["mask"] == 1
++        r_adm_tx_clamped = await client.get("/api/v1/admin/probe-tx")
++        assert r_adm_tx_clamped.status_code == 200
++
++        # 2. Missing VIEW, nonexistent UUID, cross-WS UUID, malformed UUID, bad JSON -> 404.
++        active_principal["p"] = PrincipalContext(
++            principal_id=denied_a, workspace_id=ws_a, token_scopes=("session",)
++        )
++        t_miss = time.monotonic()
++        r_miss = await client.get(f"/items/{uuid.uuid4()}")
++        assert r_miss.status_code == 404
++        assert (time.monotonic() - t_miss) * 1000.0 >= 24.0
++        r_den = await client.get(f"/items/{iss_a1}")
++        assert r_den.status_code == 404
++        assert r_den.json()["code"] == r_miss.json()["code"]
++        assert (await client.get(f"/items/{iss_b1}")).status_code == 404
++        assert (await client.get("/items/not-a-uuid")).status_code == 404
++        assert (
++            await client.post(
++                "/items-body", content=b"{bad", headers={"content-type": "application/json"}
++            )
++        ).status_code == 404
++        assert (await client.post("/items-body", json={})).status_code == 404
++
++        # 3. Ephemeral project confinement returns 404 for out-of-project object.
++        active_principal["p"] = PrincipalContext(
++            principal_id=admin_a,
++            workspace_id=ws_a,
++            token_scopes=("session",),
++            ephemeral_project_id=proj_a1,
++        )
++        assert (await client.get(f"/items/{iss_a2}")).status_code == 404
++
++        # 4. VIEW held without EDIT returns 403 INSUFFICIENT_CAPABILITY.
++        active_principal["p"] = PrincipalContext(
++            principal_id=viewer_a, workspace_id=ws_a, token_scopes=("session",)
++        )
++        r_403 = await client.get(f"/items/{iss_a1}")
++        assert r_403.status_code == 403
++        assert r_403.json()["code"] == "INSUFFICIENT_CAPABILITY"
++
++        # 5. Missing rls_tx_epoch fails closed with UnboundRLSSessionError.
++        saved_epoch = db_session.info.pop("rls_tx_epoch")
++        try:
++            active_principal["p"] = PrincipalContext(
++                principal_id=admin_a, workspace_id=ws_a, token_scopes=("session",), aal_level=2
++            )
++            with pytest.raises(UnboundRLSSessionError):
++                await _admin_probe_tx(
++                    await require_admin_aal2_tx_witness(None, active_principal["p"], db_session)  # type: ignore[arg-type]
++                )
++            with pytest.raises(UnboundRLSSessionError):
++                await require_capability_witness(Capability.EDIT)(
++                    type(
++                        "_Req",
++                        (),
++                        {"path_params": {"object_id": str(iss_a1)}, "query_params": {}},
++                    )(),
++                    active_principal["p"],
++                    db_session,
++                )
++        finally:
++            db_session.info["rls_tx_epoch"] = saved_epoch
++
++    # Direct query-param extraction helper check.
++    q_req = type("_QReq", (), {"path_params": {}, "query_params": {"object_id": str(iss_a1)}})()
++    assert (
++        await _extract_target_object_id(q_req, object_param="object_id", body_attr=None) == iss_a1
++    )
++    with pytest.raises(ProblemException) as exc_nf:
++        await _extract_target_object_id(
++            type("_EReq", (), {"path_params": {}, "query_params": {}})(),
++            object_param="object_id",
++            body_attr=None,
++        )
++    assert exc_nf.value.status == 404

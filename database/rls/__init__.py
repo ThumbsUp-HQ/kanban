@@ -22,6 +22,7 @@ from database.rls.context import (
     RLSRoleViolationError,
     UnboundRLSSessionError,
     bind_rls_context,
+    next_rls_tx_epoch,
 )
 
 __all__ = [
@@ -42,4 +43,5 @@ __all__ = [
     "bind_rls_context",
     "inspect_rls_catalog",
     "is_pinned_safe_search_path",
+    "next_rls_tx_epoch",
 ]

@@ -32,6 +32,14 @@ from kanban.api.request_id import (
     register_mcp_key_revocation_listener,
 )
 from kanban.security.keys import derive_subkey, load_key_material
+from kanban.security.lemmas.attenuation import (
+    MAX_DELEGATION_DEPTH,
+    DelegationAttenuationError,
+    DelegationRevokedError,
+    DelegationStep,
+    fingerprint_token_12,
+    verify_attenuation_chain,
+)
 from kanban.security.lemmas.primitives import (
     ALLOWED_SURFACES,
     PREFIX_TO_SURFACE,
@@ -722,6 +730,69 @@ async def revoke_mcp_api_key(
     return key
 
 
+def _verify_introspection_attenuation(  # noqa: PLR0913
+    *,
+    token: str,
+    credential_id: uuid.UUID | None,
+    principal_id: uuid.UUID,
+    step_kind: Literal["workload_token", "oauth_token", "mcp_api_key"],
+    surface: str,
+    workspace_allowlist: frozenset[uuid.UUID] | None,
+    project_allowlist: frozenset[uuid.UUID] | None,
+    capability_mask: int,
+    allowed_tools: frozenset[str] | None = None,
+    expires_at: datetime | None = None,
+    active: bool = True,
+    root_active: bool = True,
+    grant_step: DelegationStep | None = None,
+) -> bool:
+    """Validate an introspected credential via AMEP I1..I6 without storing raw tokens."""
+    now_ns = time.monotonic_ns()
+    exp_ns: int | None = None
+    if expires_at is not None:
+        eff_exp = expires_at if expires_at.tzinfo is not None else expires_at.replace(tzinfo=UTC)
+        exp_ns = now_ns + int((eff_exp - datetime.now(UTC)).total_seconds() * 1_000_000_000)
+    root_step = DelegationStep(
+        step_kind="workload_policy" if step_kind == "workload_token" else "session",
+        credential_id=None,
+        token_fingerprint_12=None,
+        principal_id=principal_id,
+        workspace_allowlist=None,
+        project_allowlist=None,
+        capability_mask=MAX_CAPABILITY_MASK,
+        allowed_tools=None,
+        depth=0,
+        max_depth=MAX_DELEGATION_DEPTH,
+        active=root_active,
+        surface=None,
+    )
+    steps: list[DelegationStep] = [root_step]
+    if grant_step is not None:
+        steps.append(grant_step)
+    steps.append(
+        DelegationStep(
+            step_kind=step_kind,
+            credential_id=credential_id,
+            token_fingerprint_12=fingerprint_token_12(token),
+            principal_id=principal_id,
+            workspace_allowlist=workspace_allowlist,
+            project_allowlist=project_allowlist,
+            capability_mask=capability_mask,
+            allowed_tools=allowed_tools,
+            expires_at_mono_ns=exp_ns,
+            depth=steps[-1].depth + 1,
+            max_depth=MAX_DELEGATION_DEPTH,
+            active=active,
+            surface=surface,
+        )
+    )
+    try:
+        verify_attenuation_chain(steps, now_mono_ns=now_ns)
+    except (DelegationRevokedError, DelegationAttenuationError):
+        return False
+    return True
+
+
 async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PLR0917
     session: AsyncSession | None,
     token: str,
@@ -1012,6 +1083,21 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
                         if pk_str not in workload_proj_keys:
                             workload_proj_keys.append(pk_str)
 
+            if not _verify_introspection_attenuation(
+                token=token,
+                credential_id=jti_uuid,
+                principal_id=workload_pid,
+                step_kind="workload_token",
+                surface=str(token_surface or surface or "agent"),
+                workspace_allowlist=frozenset({ws_uuid}) if ws_uuid is not None else None,
+                project_allowlist=(
+                    frozenset(wl_allowed_projects) if wl_allowed_projects is not None else None
+                ),
+                capability_mask=cap_mask,
+                active=True,
+                root_active=True,
+            ):
+                return McpIntrospectionResult(active=False)
             workload_res = McpIntrospectionResult(
                 active=True,
                 key_id=jti_uuid,
@@ -1109,6 +1195,7 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
             return McpIntrospectionResult(active=False)
 
         # Enforce authoritative grant scope_tier/workspace/projects when backed by DB AsyncSession
+        oauth_grant_step: DelegationStep | None = None
         if grant_uuid is not None and isinstance(session, AsyncSession):
             grant_row = (
                 await session.execute(
@@ -1136,6 +1223,46 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
                         str(p) not in g_proj_set for p in allowed_projects
                     ):
                         return McpIntrospectionResult(active=False)
+                oauth_grant_step = DelegationStep(
+                    step_kind="oauth_grant",
+                    credential_id=grant_uuid,
+                    token_fingerprint_12=None,
+                    principal_id=principal_uuid,
+                    workspace_allowlist=(
+                        frozenset({uuid.UUID(str(g_ws_id))})
+                        if g_tier_str != "server" and g_ws_id is not None
+                        else None
+                    ),
+                    project_allowlist=(
+                        frozenset(uuid.UUID(str(p)) for p in g_allowed_projects)
+                        if g_allowed_projects
+                        else None
+                    ),
+                    capability_mask=MAX_CAPABILITY_MASK,
+                    depth=1,
+                    max_depth=MAX_DELEGATION_DEPTH,
+                    active=not grant_revoked,
+                    surface=str(g_surface),
+                )
+
+        if not _verify_introspection_attenuation(
+            token=token,
+            credential_id=jti_uuid,
+            principal_id=principal_uuid,
+            step_kind="oauth_token",
+            surface=str(token_surface or surface or "agent"),
+            workspace_allowlist=(
+                frozenset({ws_uuid}) if scope_tier != "server" and ws_uuid is not None else None
+            ),
+            project_allowlist=(
+                frozenset(allowed_projects) if allowed_projects is not None else None
+            ),
+            capability_mask=MAX_CAPABILITY_MASK,
+            active=not jti_revoked,
+            root_active=principal_active,
+            grant_step=oauth_grant_step,
+        ):
+            return McpIntrospectionResult(active=False)
 
         ws_slug: str | None = None
         if ws_uuid is not None:
@@ -1323,6 +1450,22 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
         allowed_cidrs=tuple(str(c) for c in (allowed_cidrs or ())),
         has_aal2_provenance=(raw_surf == "admin"),
     )
+
+    if not _verify_introspection_attenuation(
+        token=token,
+        credential_id=_key_id,
+        principal_id=principal_id,
+        step_kind="mcp_api_key",
+        surface=raw_surf,
+        workspace_allowlist=(None if raw_tier == "global" and not ws_set else frozenset(ws_set)),
+        project_allowlist=(frozenset(proj_set) if raw_tier == "project" or proj_set else None),
+        capability_mask=boundary.capability_mask,
+        allowed_tools=boundary.allowed_tools,
+        expires_at=expires_at,
+        active=revoked_at is None,
+        root_active=principal_status == "ACTIVE",
+    ):
+        return McpIntrospectionResult(active=False)
 
     return McpIntrospectionResult(
         active=True,

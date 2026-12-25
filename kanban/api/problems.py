@@ -145,6 +145,20 @@ PROBLEM_HELP_CATALOG: dict[str, tuple[str, str]] = {
             "before binding an attachment to a resource with wider read access."
         ),
     ),
+    "DELEGATION_ATTENUATION_VIOLATION": (
+        "/docs/zero-trust-security-and-access-visibility#monotonic-credentialboundary-enforcement",
+        (
+            "Delegated credentials can only narrow parent permissions, projects, "
+            "or lifetimes. Issue a sub-delegated token within the parent boundary."
+        ),
+    ),
+    "DELEGATION_CHAIN_REVOKED": (
+        "/docs/zero-trust-security-and-access-visibility#explicit-credentialboundary-key-scoping-defense",
+        (
+            "A credential or principal in the delegation chain is revoked, disabled, "
+            "or expired. Re-authenticate and mint a fresh token."
+        ),
+    ),
 }
 
 DEFAULT_PROBLEM_HELP: tuple[str, str] = (
