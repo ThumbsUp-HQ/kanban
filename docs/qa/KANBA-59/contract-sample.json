@@ -8,20 +8,20 @@
           "status_code": 200,
           "description": "Full AccessManifest serialization including users, groups, agents, deny_overrides, and redacted_entries",
           "payload": {
-            "pill_label": "Project + 2",
-            "explicit_grant_count": 2,
+            "pill_label": "Project + 3",
+            "explicit_grant_count": 3,
             "inherited_scope": {
               "kind": "project",
               "scope_label": "Project: KAN",
-              "workspace_id": "01a2ab33-c7a8-7192-a340-52774673a101",
+              "workspace_id": "01a20840-6c62-7b77-a73b-3ac0b57d6d25",
               "workspace_name": "Platform Engineering",
-              "project_id": "01a2ab33-c7c1-79eb-bdce-9a8870a48b0e",
+              "project_id": "01a20840-6c7c-7fcb-abae-ff7bef26cb72",
               "project_key": "KAN",
               "project_name": "Kanban"
             },
             "users": [
               {
-                "principal_id": "01a2ab33-c7aa-7e1e-865c-1a2913596dc5",
+                "principal_id": "01a20840-6c65-71b0-8ac8-64115a55c4b5",
                 "handle": "@admin_user",
                 "display_name": "Admin User",
                 "capabilities": [
@@ -37,7 +37,7 @@
                 "grant_source": "project_owner"
               },
               {
-                "principal_id": "01a2ab33-c7af-70d9-a42a-e17b15203ac5",
+                "principal_id": "01a20840-6c6d-7eb6-9de6-03376f9ab086",
                 "handle": "@viewer_user",
                 "display_name": "Viewer User",
                 "capabilities": [
@@ -50,7 +50,7 @@
                 "grant_source": "project_role"
               },
               {
-                "principal_id": "01a2ab33-c7b5-753f-9e56-19cb8d18f7b1",
+                "principal_id": "01a20840-6c71-72dd-b500-9d3dcebffe48",
                 "handle": "@guest_ext",
                 "display_name": "Guest Partner",
                 "capabilities": [
@@ -59,7 +59,7 @@
                 "grant_source": "direct_share"
               },
               {
-                "principal_id": "01a2ab33-c7ba-70be-914f-97c9627057f9",
+                "principal_id": "01a20840-6c76-7f55-a12a-5a18aedeb510",
                 "handle": "@core_member",
                 "display_name": "Core Member",
                 "capabilities": [
@@ -74,7 +74,7 @@
             ],
             "groups": [
               {
-                "principal_id": "01a2ab33-c7b9-72a8-a620-3ab947ef6cf7",
+                "principal_id": "01a20840-6c73-77fd-bef4-894c0420aa02",
                 "name": "Core Platform Team",
                 "member_count": 1,
                 "external_source": "LDAP",
@@ -87,7 +87,7 @@
             ],
             "agents": [
               {
-                "principal_id": "01a2ab33-c7b8-7c06-8abe-e51088023cc4",
+                "principal_id": "01a20840-6c73-7dea-b7d9-d627166736fd",
                 "display_name": "Codebot (openai/gpt-4o)",
                 "principal_type": "AGENT",
                 "provider_badge": "openai/gpt-4o",
@@ -100,14 +100,13 @@
             ],
             "deny_overrides": [
               {
-                "principal_id": "01a2ab33-c7ba-77c6-879a-b94eb251be8b",
+                "principal_id": "01a20840-6c75-74b0-acd0-a6ed1fa9a3bf",
                 "principal_type": "GROUP",
                 "display_name": "Third-Party Contractors",
                 "redacted": false,
                 "denied_capabilities": [
                   "EDIT"
-                ],
-                "inherited": false
+                ]
               }
             ],
             "redacted_entries": [
@@ -125,10 +124,7 @@
               "LINK"
             ],
             "canonical_key": "KAN-1",
-            "object_type": "issue",
-            "owner_object_id": null,
-            "owner_object_type": null,
-            "owner_canonical_key": null
+            "object_type": "issue"
           }
         },
         "404_NOT_FOUND": {
@@ -139,9 +135,7 @@
             "title": "Not Found",
             "status": 404,
             "code": "NOT_FOUND",
-            "request_id": "c1a49f892f5148fb92459b1a0cbf02c8",
-            "doc_href": "/docs/zero-trust-security-and-access-visibility#anti-enumeration-and-timing-defense",
-            "help_summary": "The requested resource was not found or you do not have access to view it."
+            "request_id": "9921e167fa9845ed83ac469224e4bc4b"
           }
         }
       }
@@ -157,9 +151,7 @@
             "title": "Insufficient Capability",
             "status": 403,
             "code": "INSUFFICIENT_CAPABILITY",
-            "request_id": "403c025a26234760b8ca4467fa2f1433",
-            "doc_href": "/docs/role-and-permission-matrix#capability-bitmask-and-deny-precedence",
-            "help_summary": "Your effective role or capability bitmask does not include the required capability."
+            "request_id": "79e6b4e20f6245b88abb1a7fe59afd34"
           }
         }
       }

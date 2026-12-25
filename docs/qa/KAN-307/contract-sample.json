@@ -4,18 +4,18 @@
   "probe_endpoint": "POST /api/v1/admin/diagnostics/probes/realtime",
   "ws_endpoint": "WS /ws (ping/pong)",
   "server_admin_diagnostics_sample": {
-    "status": "unhealthy",
+    "status": "healthy",
     "runtime_and_container": {
       "deployment_mode": "production",
       "in_container": false,
       "container_runtime": "bare_metal",
       "container_id_short": null,
-      "os_platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+      "os_platform": "Linux-7.0.0-43-generic-x86_64-with-glibc2.43",
       "python_version": "3.12.7",
       "process_uid": 1000,
       "process_gid": 126,
       "is_non_root": true,
-      "uptime_seconds": 34.9,
+      "uptime_seconds": 46.3,
       "cgroup_version": "v2",
       "memory_limit_bytes": null,
       "memory_current_bytes": null,
@@ -48,7 +48,7 @@
         },
         {
           "name": "git_mirrors",
-          "path": "/var/lib/kanban/data/git-mirrors",
+          "path": "/var/lib/kanban/data/git_mirrors",
           "exists": false,
           "writable": false,
           "free_bytes": 0,
@@ -74,28 +74,28 @@
     },
     "database": {
       "connected": true,
-      "latency_ms": 0.28,
+      "latency_ms": 0.32,
       "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
       "active_role_non_bypass": false,
       "force_rls_verified": true,
       "alembic_head_current": true,
       "code_heads": [
-        "p6_62_attachments_rls_view_bit_symmetry"
+        "p6_15_hardened_workspace_switch_and_module_issues"
       ],
       "db_heads": [
-        "p6_62_attachments_rls_view_bit_symmetry"
+        "p6_15_hardened_workspace_switch_and_module_issues"
       ],
       "pool": {
         "size": 2,
-        "checked_in": 0,
+        "checked_in": 1,
         "checked_out": 1,
-        "overflow": -1
+        "overflow": 0
       },
       "sanitized_dsn_target": {
         "dialect": "postgresql+asyncpg",
         "host": null,
         "port": null,
-        "database": "kanban_test_gw2",
+        "database": "kanban_test_gw3",
         "is_unix_socket": false
       }
     },
@@ -115,8 +115,6 @@
       "outbox_relay_running": false,
       "outbox_pending_count": 0,
       "outbox_dead_letter_count": 0,
-      "oldest_pending_age_seconds": null,
-      "last_error": null,
       "active_connections_total": 0,
       "workspace_connections": {},
       "ws_connections": 0,
@@ -137,34 +135,12 @@
       "forwarded_proto_present": false,
       "forwarded_host": null,
       "origin_header": null,
-      "origin_allowed_for_ws": false,
+      "origin_allowed_for_ws": true,
       "trusted_proxies_configured": false,
       "csp_connect_src_allows_wss": true,
       "warnings": [
-        "Origin header 'None' is not permitted by WebSocket security policy",
         "Connection is not using HTTPS; WebSocket upgrades will use insecure ws://"
       ]
-    },
-    "origin_policy": {
-      "policy": "deny",
-      "primary_origin": "https://kanban.hackedyour.info",
-      "primary_rp_id": "kanban.hackedyour.info",
-      "env_extra_origins": [],
-      "db_extra_origins": [],
-      "active_extra_origins": [],
-      "derived_origins": [
-        {
-          "origin": "https://kanban.hackedyour.info",
-          "rp_id": "kanban.hackedyour.info",
-          "source": "primary",
-          "active": true
-        }
-      ],
-      "detected_origin": "http://test",
-      "derived_rp_id": "kanban.hackedyour.info",
-      "whitelist_match": true,
-      "rejection_reason": null,
-      "persisted": false
     },
     "sandbox": {
       "tier_a_wasm": {
@@ -355,12 +331,12 @@
       }
     ],
     "build": {
-      "version": "0.2.3331",
-      "git_commit": "6099747b2f40",
+      "version": "0.2.1322",
+      "git_commit": "e65b511f9a1e",
       "build_timestamp": null,
-      "openapi_version": "0.2.3331",
-      "openapi_bundle_hash": "9cc1f3b071aa20b3bea3e78ea91e4e7a15bbb8cb3fe71cd436d0dc5584cd8690",
-      "frontend_bundle_hash": "0008eb79ddaa9292e04a3cebf6af8c38fcf9fdb5f6f0adab359b3a5c4d7393f6"
+      "openapi_version": "0.2.1322",
+      "openapi_bundle_hash": "747dc162122598c20859659dd46359f583438d2daf7cbd7de9427561f38b4652",
+      "frontend_bundle_hash": "f9d9536ccfe4eb2f3802c8a697901fdb268b1f60ab9fba0ee287f180a446453d"
     },
     "subsystems": {
       "postgresql_rls": {
@@ -369,7 +345,7 @@
         "status": "healthy",
         "description": "Row-Level Security isolation, migration consistency, and connection pool status",
         "details": {
-          "latency_ms": 0.28,
+          "latency_ms": 0.32,
           "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
           "active_role_non_bypass": false,
           "force_rls_verified": true,
@@ -379,16 +355,13 @@
       "realtime_hub_outbox": {
         "subsystem": "realtime_hub_outbox",
         "name": "Realtime Hub & Outbox Relay",
-        "status": "unhealthy",
+        "status": "healthy",
         "description": "WebSocket/SSE fanout hub, transactional outbox worker, and pub/sub broker",
         "details": {
           "hub_running": true,
-          "outbox_relay_running": false,
           "broker_kind": "pg_notify",
           "active_connections": 0,
-          "outbox_pending": 0,
-          "oldest_pending_age_seconds": null,
-          "last_error": null
+          "outbox_pending": 0
         }
       },
       "job_worker_pool": {
@@ -449,7 +422,7 @@
       "status": "healthy",
       "description": "Row-Level Security isolation, migration consistency, and connection pool status",
       "details": {
-        "latency_ms": 0.28,
+        "latency_ms": 0.32,
         "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
         "active_role_non_bypass": false,
         "force_rls_verified": true,
@@ -459,16 +432,13 @@
     "realtime_hub_outbox": {
       "subsystem": "realtime_hub_outbox",
       "name": "Realtime Hub & Outbox Relay",
-      "status": "unhealthy",
+      "status": "healthy",
       "description": "WebSocket/SSE fanout hub, transactional outbox worker, and pub/sub broker",
       "details": {
         "hub_running": true,
-        "outbox_relay_running": false,
         "broker_kind": "pg_notify",
         "active_connections": 0,
-        "outbox_pending": 0,
-        "oldest_pending_age_seconds": null,
-        "last_error": null
+        "outbox_pending": 0
       }
     },
     "job_worker_pool": {
@@ -524,18 +494,18 @@
     }
   },
   "workspace_admin_diagnostics_sample": {
-    "status": "unhealthy",
+    "status": "healthy",
     "runtime_and_container": {
       "deployment_mode": "production",
       "in_container": false,
       "container_runtime": "bare_metal",
       "container_id_short": null,
-      "os_platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+      "os_platform": "Linux-7.0.0-43-generic-x86_64-with-glibc2.43",
       "python_version": "3.12.7",
       "process_uid": 1000,
       "process_gid": 126,
       "is_non_root": true,
-      "uptime_seconds": 36.6,
+      "uptime_seconds": 47.8,
       "cgroup_version": "v2",
       "memory_limit_bytes": null,
       "memory_current_bytes": null,
@@ -594,22 +564,22 @@
     },
     "database": {
       "connected": true,
-      "latency_ms": 0.21,
+      "latency_ms": 0.26,
       "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
       "active_role_non_bypass": false,
       "force_rls_verified": true,
       "alembic_head_current": true,
       "code_heads": [
-        "p6_62_attachments_rls_view_bit_symmetry"
+        "p6_15_hardened_workspace_switch_and_module_issues"
       ],
       "db_heads": [
-        "p6_62_attachments_rls_view_bit_symmetry"
+        "p6_15_hardened_workspace_switch_and_module_issues"
       ],
       "pool": {
         "size": 2,
-        "checked_in": 0,
+        "checked_in": 1,
         "checked_out": 1,
-        "overflow": -1
+        "overflow": 0
       },
       "sanitized_dsn_target": null
     },
@@ -629,8 +599,6 @@
       "outbox_relay_running": false,
       "outbox_pending_count": 0,
       "outbox_dead_letter_count": 0,
-      "oldest_pending_age_seconds": null,
-      "last_error": null,
       "active_connections_total": 0,
       "workspace_connections": {},
       "ws_connections": 0,
@@ -651,34 +619,12 @@
       "forwarded_proto_present": false,
       "forwarded_host": null,
       "origin_header": null,
-      "origin_allowed_for_ws": false,
+      "origin_allowed_for_ws": true,
       "trusted_proxies_configured": false,
       "csp_connect_src_allows_wss": true,
       "warnings": [
-        "Origin header 'None' is not permitted by WebSocket security policy",
         "Connection is not using HTTPS; WebSocket upgrades will use insecure ws://"
       ]
-    },
-    "origin_policy": {
-      "policy": "deny",
-      "primary_origin": "https://kanban.hackedyour.info",
-      "primary_rp_id": "kanban.hackedyour.info",
-      "env_extra_origins": [],
-      "db_extra_origins": [],
-      "active_extra_origins": [],
-      "derived_origins": [
-        {
-          "origin": "https://kanban.hackedyour.info",
-          "rp_id": "kanban.hackedyour.info",
-          "source": "primary",
-          "active": true
-        }
-      ],
-      "detected_origin": "http://test",
-      "derived_rp_id": "kanban.hackedyour.info",
-      "whitelist_match": true,
-      "rejection_reason": null,
-      "persisted": false
     },
     "sandbox": {
       "tier_a_wasm": {
@@ -869,12 +815,12 @@
       }
     ],
     "build": {
-      "version": "0.2.3331",
-      "git_commit": "6099747b2f40",
+      "version": "0.2.1322",
+      "git_commit": "e65b511f9a1e",
       "build_timestamp": null,
-      "openapi_version": "0.2.3331",
-      "openapi_bundle_hash": "9cc1f3b071aa20b3bea3e78ea91e4e7a15bbb8cb3fe71cd436d0dc5584cd8690",
-      "frontend_bundle_hash": "0008eb79ddaa9292e04a3cebf6af8c38fcf9fdb5f6f0adab359b3a5c4d7393f6"
+      "openapi_version": "0.2.1322",
+      "openapi_bundle_hash": "747dc162122598c20859659dd46359f583438d2daf7cbd7de9427561f38b4652",
+      "frontend_bundle_hash": "f9d9536ccfe4eb2f3802c8a697901fdb268b1f60ab9fba0ee287f180a446453d"
     },
     "subsystems": {
       "postgresql_rls": {
@@ -883,7 +829,7 @@
         "status": "healthy",
         "description": "Row-Level Security isolation, migration consistency, and connection pool status",
         "details": {
-          "latency_ms": 0.21,
+          "latency_ms": 0.26,
           "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
           "active_role_non_bypass": false,
           "force_rls_verified": true,
@@ -893,16 +839,13 @@
       "realtime_hub_outbox": {
         "subsystem": "realtime_hub_outbox",
         "name": "Realtime Hub & Outbox Relay",
-        "status": "unhealthy",
+        "status": "healthy",
         "description": "WebSocket/SSE fanout hub, transactional outbox worker, and pub/sub broker",
         "details": {
           "hub_running": true,
-          "outbox_relay_running": false,
           "broker_kind": "pg_notify",
           "active_connections": 0,
-          "outbox_pending": 0,
-          "oldest_pending_age_seconds": null,
-          "last_error": null
+          "outbox_pending": 0
         }
       },
       "job_worker_pool": {
@@ -963,7 +906,7 @@
       "status": "healthy",
       "description": "Row-Level Security isolation, migration consistency, and connection pool status",
       "details": {
-        "latency_ms": 0.21,
+        "latency_ms": 0.26,
         "server_version": "PostgreSQL 16.15 (Debian 16.15-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
         "active_role_non_bypass": false,
         "force_rls_verified": true,
@@ -973,16 +916,13 @@
     "realtime_hub_outbox": {
       "subsystem": "realtime_hub_outbox",
       "name": "Realtime Hub & Outbox Relay",
-      "status": "unhealthy",
+      "status": "healthy",
       "description": "WebSocket/SSE fanout hub, transactional outbox worker, and pub/sub broker",
       "details": {
         "hub_running": true,
-        "outbox_relay_running": false,
         "broker_kind": "pg_notify",
         "active_connections": 0,
-        "outbox_pending": 0,
-        "oldest_pending_age_seconds": null,
-        "last_error": null
+        "outbox_pending": 0
       }
     },
     "job_worker_pool": {
@@ -1039,10 +979,10 @@
   },
   "realtime_probe_sample": {
     "success": true,
-    "db_latency_ms": 0.18,
+    "db_latency_ms": 0.23,
     "notify_rtt_ms": 0.85,
-    "channel": "kb_diag_be0a0f5b5d1f",
-    "message": "LISTEN/NOTIFY roundtrip successful on kb_diag_be0a0f5b5d1f (RTT: 0.85ms)"
+    "channel": "kb_diag_a72aed7a7dd6",
+    "message": "LISTEN/NOTIFY roundtrip successful on kb_diag_a72aed7a7dd6 (RTT: 0.85ms)"
   },
   "ws_ping_pong_frame_sample": {
     "inbound_client_frame": {

@@ -2,7 +2,7 @@
   "resolve_200_success": {
     "status": 200,
     "body": {
-      "id": "890a8fb2-1c63-4d82-b59b-2ab1fc28caa2",
+      "id": "ddf392c0-8082-4270-b73c-cdf523af6096",
       "kind": "project",
       "key": "KAN",
       "title": "Kanban Core"
@@ -15,9 +15,7 @@
       "title": "Not Found",
       "status": 404,
       "code": "NOT_FOUND",
-      "request_id": "146ddaed60ce4a249f57cc0bff9bf703",
-      "doc_href": "/docs/zero-trust-security-and-access-visibility#anti-enumeration-and-timing-defense",
-      "help_summary": "The requested resource was not found or you do not have access to view it."
+      "request_id": "91b48f0f19af4b51bea762b16ebfccdd"
     }
   },
   "resolve_409_ambiguous_identifier": {
@@ -28,7 +26,7 @@
       "status": 409,
       "code": "AMBIGUOUS_IDENTIFIER",
       "detail": "Reference 'bug' matched multiple candidates for kind 'label'",
-      "request_id": "9640f98a3fd245c69a417a5e02408b8c",
+      "request_id": "9293e54867bb440eb6ab2b5d4abc00de",
       "candidates": [
         {
           "key": "Bug",
@@ -38,9 +36,7 @@
           "key": "bug",
           "title": "bug"
         }
-      ],
-      "doc_href": "/docs/admin-diagnostics-and-link-inspector-studio#operational-runbooks-inspections-and-remediation",
-      "help_summary": "Review the error details and open the platform documentation for troubleshooting steps."
+      ]
     }
   }
 }
