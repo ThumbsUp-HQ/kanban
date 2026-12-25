@@ -2,6 +2,7 @@
 
 - **Ticket:** `KAN-857` (`[KB-LEMMA-SEC-04] Implement Scrubbed Hash-Chained LemmaProofReceipt Ledger, Admin Lemma REST API, AccessManifest Receipt & kanban-ctl lemmas verify`)
 - **Base Commit:** `c4992f408cb29014e4218330858cb6ddf2655b3f` (`KAN-856`)
+- **Code Commit Chain:** `92630e1c` (initial) -> `b0558ecb` (deterministic `AccessManifest.proof_receipt` parity fix, Forgejo CI Run `368` 14/14 green) -> `95bd3fb338b98fe3cd9aed78c94278aaa3b93bbd` (Clean-Room `reality-checker` `949c4208` remediation pass for findings 1-6).
 - **Scope:** 25 changed/added files (19 modified including auto-generated `kanban/web/openapi.json` and `kanban/web/src/api/schema.gen.ts`, 6 added) + 9 artifacts in `docs/qa/KAN-857/`. **0 Alembic migrations.**
 - **Visual Browser Screenshots:** `N/A - Non-UI REST/CLI Backend Ticket` (`0` `.tsx`/`.css` files modified; `kanban/web/openapi.json` and `kanban/web/src/api/schema.gen.ts` are auto-generated schema artifacts required by CI `pnpm --dir kanban/web check:api`. Frontend Studio and annotated desktop/tablet/mobile Playwright screenshots are scoped to `KAN-859` `[KB-LEMMA-SEC-06]`).
 
@@ -30,25 +31,33 @@
    - `kanban/api/v1/attachments.py`: passes explicit `request_id=get_request_id()` on `GET /attachments/{attachment_id}/access`.
 
 6. **Operator CLI, `verify-install`, Docs & OpenAPI Parity:**
-   - `kanban/cli/lemmas.py` (wired in `kanban/cli/ctl.py`): implements `kanban-ctl lemmas verify` with repeatable/comma `--lemma`, `--drt-samples`, `--permutations`, role-aware `--include-rls` (auto-enabling probes on `kanban_migrator`/superuser, catalog-only on runtime roles, `--require-equivalence-probes` exit `2`), symlink-safe atomic `O_NOFOLLOW | O_EXCL` `0o600` writes for `--emit-smt2` and `--json-out`, `SECRET_IN_ARGV_FORBIDDEN` exit `2`, and exit codes `0`/`2`/`1`.
+   - `kanban/cli/lemmas.py` (wired in `kanban/cli/ctl.py`): implements `kanban-ctl lemmas verify` with repeatable/comma `--lemma`, `--drt-samples`, `--permutations`, role-aware `--include-rls` (auto-enabling probes on `kanban_migrator`/superuser, catalog-only on runtime roles, `--require-equivalence-probes` exit `2`), symlink-safe atomic `mkstemp` + `os.fchmod(fd, 0o600)` + `os.fdopen(fd)` writes for `--emit-smt2` and `--json-out`, `SECRET_IN_ARGV_FORBIDDEN` exit `2`, and exit codes `0`/`2`/`1`.
    - `kanban/ops/verify_install.py`: adds 6th check `LEMMA-DAG-PROVEN` verifying canonical `LemmaDAG` proofs (`permutations=4`, `verify_canaries=True`) and 64 DRT samples per oracle (`DEFAULT_DRT_SEED`).
    - `kanban/AGENTS.md` and `database/AGENTS.md`: updated contracts, budgets, and failure modes.
    - `README.md:351` and `kanban/tests/test_feature_comparison_parity.py:414-423`: synchronized OpenAPI metrics (`329->332` paths, `436->439` operations, `461->469` schemas).
    - `kanban/web/openapi.json` and `kanban/web/src/api/schema.gen.ts`: regenerated to keep CI `pnpm --dir kanban/web check:api` green.
 
+- **Clean-Room `reality-checker` (`949c4208`) Remediation Pass (`95bd3fb338b9`):**
+  1. `kanban/api/v1/admin/diagnostics.py`: offloaded `get_cached_lemma_proof_snapshot()` to `asyncio.to_thread`, invoked `verify_rls_catalog_equivalence(session, run_equivalence_probes=False)` failing closed to `"UNKNOWN"` on exception (no longer treating `count(relforcerowsecurity=true) > 0` as `"PROVEN"`), and incorporated `drt_report.all_passed` and `rls_all_proven` into `sub8_status` and flat-scalar `details` (`drt_passed`, `drt_mismatches`, `rls_equivalence`, `all_proven`).
+  2. `kanban/services/lemma_receipts.py`: passed `master_kek` unconditionally to `verify_lemma_proof_receipt(...)` so HMAC-stripped DB rows fail closed (`integrity_verified=False`) whenever `master_kek` is configured.
+  3. `kanban/api/v1/admin/lemmas.py`: offloaded `get_cached_lemma_proof_snapshot`, `prove_all`, and `run_drt_suite` via `asyncio.to_thread`; extracted `_resolve_eval_dag` and `_summarize_closure_verdict` propagating proof/DRT/RLS taint transitively to exclude affected downstream theorems from `discharged_lemmas` and preserving exact failing `ProofVerdict` values (`STALE_DEPENDENCY`, etc.).
+  4. `kanban/api/v1/admin/lemmas.py` & `kanban/cli/lemmas.py`: set `drt_executed = len(selected_drt) > 0` so subset summaries never report `drt_executed: true` with `0` oracles/samples.
+  5. `kanban/cli/lemmas.py`: eliminated `mkstemp` unlink-reopen window by calling `os.fchmod(fd, 0o600)` and writing directly through `os.fdopen(fd, "w", encoding="utf-8")`.
+  6. `kanban/tests/api/admin/test_admin_lemmas.py` & `kanban/tests/cli/test_ctl_lemmas.py`: added explicit `None` assertions for `agent_principal_id`/`credential_fingerprint_12`/`receipt_key_id`, negative diagnostics tests (DRT mismatch, RLS `LEAK`/`POSSIBLE`/exception), HMAC-stripping downgrade test, subset `STALE_DEPENDENCY`/DRT/RLS failure tests, `WORKSPACE_ADMIN` DRT mismatch redaction (`drt["mismatch"] == {"redacted": True}`), `SERVER_ADMIN` counterexample serialization, `_clean_plain_text` truncation, `POSSIBLE`/`UNKNOWN` RLS verdict summaries, empty `lemma_ids=[]`, and full catalog SMT2 export.
+
 ## Proof Artifacts & Notes for Auditors
 
-- **`docs/qa/KAN-857/unit-test-results.txt` (`TEST_EXIT=0`, `PARITY_EXIT=0`):**
+- **`docs/qa/KAN-857/unit-test-results.txt` (`TEST_EXIT=0`):**
   - Coverage command note: passing dotted `--cov=kanban.api.v1.admin.lemmas` triggers `coverage.py` `find_spec` pre-import of `kanban.api.v1` before pytest initializes `conftest.py`, hitting a Python 3.12.7 / `numpy 2.5.4` `ImportError: cannot load module more than once per process`. Using `--cov=kanban --cov-branch --cov-report=` (matching `.forgejo/workflows/ci.yml:108`) followed by `uv run coverage report --include=... --show-missing` measures exact branch coverage cleanly under `-W error`:
-    - `kanban/api/v1/admin/lemmas.py`: 95% (307 stmts, 8 miss, 52 branches, 7 partial)
-    - `kanban/cli/lemmas.py`: 97% (243 stmts, 3 miss, 74 branches, 5 partial)
-    - `kanban/security/lemmas/receipts.py`: 98% (247 stmts, 4 miss, 68 branches, 3 partial)
-    - `kanban/services/lemma_receipts.py`: 100% (83 stmts, 0 miss, 26 branches, 0 partial)
-    - Combined: 97% (880 stmts, 15 miss, 220 branches, 15 partial)
-  - Regression suites: 31 + 188 + 13 = 232 tests passed with `-W error` and 0 warnings (including `kanban/tests/api/test_issues.py` batch/single/multi-GET parity and `kanban/tests/attachments/test_attachments_api.py`; `kanban/tests/ci/test_secret_scan_gate.py` run with `-q`). Prior full web Vitest (`task-4986`, before `diagnostics.py:353` docstring-only OpenAPI regeneration): 343/343 files (5,237 tests) passed.
-- **`docs/qa/KAN-857/ctl-verify-output.txt`:** `kanban-ctl lemmas verify --json-out -` exited `0` (32/32 `PROVEN`, 23/23 canaries killed, 2,048 DRT samples, 0 mismatches, `110.481ms`). `kanban-ctl verify-install --json-out -` ran on the non-container dev workstation (UID 1000, no keyring/DSN), so `PROC-UID-65532`, `KEYRING-0600`, and `PG-FORCE-RLS` reflect host state while `BUNDLE-SRI-STOR` (225 assets) and `LEMMA-DAG-PROVEN` (32/32, 512 DRT samples, 0 mismatches) both report `PASS`.
-- **`docs/qa/KAN-857/contract-sample.json`:** 8 live ASGI transcripts captured against a temporary template-cloned PostgreSQL database (dropped in `finally:`), with cookies/auth/CSRF headers redacted.
-- **`docs/qa/KAN-857/build-check.txt`:** full exit-`0` output across 10 static, security, docs taxonomy, secret history, web typecheck, web lint, and Vite build checks.
-- **`docs/qa/KAN-857/git-diff.patch`:** full diff across all 25 `KAN-857` files vs `c4992f408cb29014e4218330858cb6ddf2655b3f`.
-- **`docs/qa/KAN-857/api-specialist-review.md`** and **`docs/qa/KAN-857/ui-specialist-review.md`:** verbatim Round 3 `APPROVED` specialist delta confirmations (with Round 2 + Round 1 appendices) from `backend-architect` and `ux-architect`.
+    - `kanban/api/v1/admin/lemmas.py`: 99% combined (328 stmts, 1 miss, 66 branches, 1 partial; pure branch 65/66 = 98.48%; only line 484 missed)
+    - `kanban/cli/lemmas.py`: 97% combined (244 stmts, 4 miss, 76 branches, 6 partial; pure branch 70/76 = 92.11%)
+    - `kanban/security/lemmas/receipts.py`: 98% combined (247 stmts, 4 miss, 68 branches, 3 partial; pure branch 65/68 = 95.59%)
+    - `kanban/services/lemma_receipts.py`: 100% combined (82 stmts, 0 miss, 26 branches, 0 partial; pure branch 26/26 = 100%)
+    - Combined: 98% (901 stmts, 9 miss, 236 branches, 10 partial; pure branch 226/236 = 95.76%)
+  - Regression suites: 31 + 188 + 13 = 232 tests passed with `-W error` and 0 warnings (including `kanban/tests/api/test_issues.py` batch/single/multi-GET parity, `kanban/tests/attachments/test_attachments_api.py`, and `kanban/tests/api/test_admin_diagnostics.py`; `kanban/tests/ci/test_secret_scan_gate.py` run with `-q`). Prior full web Vitest (`task-4986`, before `diagnostics.py:353` docstring-only OpenAPI regeneration): 343/343 files (5,237 tests) passed.
+- **`docs/qa/KAN-857/ctl-verify-output.txt`:** `kanban-ctl lemmas verify --json-out -` exited `0` (32/32 `PROVEN`, 23/23 canaries killed, 2,048 DRT samples, 0 mismatches, `105.941ms`). `kanban-ctl verify-install --json-out -` ran on commit `95bd3fb338b9` on the non-container dev workstation (UID 1000, no keyring/DSN), so `PROC-UID-65532`, `KEYRING-0600`, and `PG-FORCE-RLS` reflect host state while `BUNDLE-SRI-STOR` (225 assets) and `LEMMA-DAG-PROVEN` (32/32, 512 DRT samples, 0 mismatches) both report `PASS`.
+- **`docs/qa/KAN-857/contract-sample.json`:** 8 live redacted ASGI transcripts captured against a temporary `kanban_template`-cloned PostgreSQL database (dropped in `finally:`), reflecting `drt_passed`/`drt_mismatches` and live `rls_equivalence` in `diagnostics`, `drt_executed: false` on subset `POST /verify`, and deterministic `receipt_id` + `duration_us: 0` + matching `request_id` on `GET /objects/{id}/access`.
+- **`docs/qa/KAN-857/build-check.txt`:** full exit-`0` output across 11 static, security, docs taxonomy, secret history, OpenAPI `check:api`, web typecheck, web lint, and Vite build checks.
+- **`docs/qa/KAN-857/git-diff.patch`:** full diff (`6,961` lines) across all 25 `KAN-857` files vs `c4992f408cb29014e4218330858cb6ddf2655b3f`.
+- **`docs/qa/KAN-857/api-specialist-review.md`** and **`docs/qa/KAN-857/ui-specialist-review.md`:** verbatim Round 4 `APPROVED` specialist delta audits (with Round 3, Round 2, and Round 1 appendices) from `backend-architect` and `ux-architect`.
 - **`docs/qa/KAN-857/changed-files-manifest.txt`:** `sha256sum` manifest verified with `sha256sum -c --quiet`.

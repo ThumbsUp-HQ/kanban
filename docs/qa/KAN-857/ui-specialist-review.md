@@ -1,3 +1,45 @@
+# UI & UX Specialist Gate Audit (Round 4 Delta Sign-Off) - KAN-857
+
+- **Ticket:** `KAN-857` (`[KB-LEMMA-SEC-04] Implement Scrubbed LemmaProofReceipt Ledger, Admin Security Lemma REST API, Diagnostics Health, AccessManifest Proof & kanban-ctl lemmas verify`)
+- **Specialist Reviewer:** `ux-architect` (ArchitectUX)
+- **Audit Round:** Round 4 Post-Clean-Room R1 Remediation Verification (`95bd3fb338b9`)
+- **Browser Screenshots & Layout Scope:** `N/A - Non-UI REST/CLI Backend Ticket` (`0` `.tsx`, `.css`, or OpenAPI schema changes in Round 4; `pnpm --dir kanban/web check:api` exits `0`; `SecurityLemmaStudio` and `<LemmaProofReceiptChip />` UI surfaces and multi-viewport Playwright screenshots remain scoped to `KAN-859`)
+
+---
+
+## 1. Round 4 Delta Verification (UX / Operator Payload Accuracy & Diagnostics Honesty)
+
+1. **Flat-Scalar `diagnostics.lemma_security.details` & Fail-Closed Live Health Status:**
+   - Verified in [diagnostics.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/diagnostics.py#L1426-L1477) and [contract-sample.json](file:///home/adamoutler/kanban/docs/qa/KAN-857/contract-sample.json#L3529-L3544): `lemma_security` offloads cached snapshot retrieval via `asyncio.to_thread`, runs live catalog-only `verify_rls_catalog_equivalence(session, run_equivalence_probes=False)` (failing closed to `"UNKNOWN"` / `"degraded"` on error), and factors `drt_all_passed` and `rls_verdict` directly into `status` (`"healthy" | "degraded" | "unhealthy"`).
+   - All 7 entries in `lemma_security.details` (`all_proven: bool`, `proven_lemmas: str`, `canaries_killed: str`, `drt_passed: bool`, `drt_mismatches: int`, `rls_equivalence: str`, `spec_tree_sha256: str`) remain flat scalar primitives (`bool | int | str`, zero nested objects/arrays or `None`), rendering cleanly through `{String(v)}` in [AdminDiagnosticsStudio.tsx](file:///home/adamoutler/kanban/kanban/web/src/features/admin/AdminDiagnosticsStudio.tsx#L695-L700).
+
+2. **Accurate `summary.drt_executed` & Transitive Closure Failure Attribution on `POST .../verify`:**
+   - Verified in [lemmas.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/lemmas.py#L447-L458), [lemmas.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/lemmas.py#L523-L570), and [contract-sample.json](file:///home/adamoutler/kanban/docs/qa/KAN-857/contract-sample.json#L3329-L3332): `summary.drt_executed` is now `len(selected_drt) > 0` (`false` when a filtered subset has `0` direct DRT oracles), preventing misleading `"DRT Executed (0 samples)"` indicators in `KAN-859`.
+   - `_summarize_closure_verdict` transitively taints downstream theorems when any upstream proof, DRT oracle, or `POSTGRES_RLS` catalog check fails (excluding tainted theorems from `receipt.discharged_lemmas`) and preserves specific non-counterexample `ProofVerdict` strings (`VACUOUS_ASSUMPTIONS`, `COMPLEXITY_BUDGET_EXCEEDED`, `STALE_DEPENDENCY`) on `receipt.verdict`.
+
+3. **Unconditional `master_kek` Downgrade Detection on `GET .../receipts`:**
+   - Verified in [lemma_receipts.py](file:///home/adamoutler/kanban/kanban/services/lemma_receipts.py#L218-L224): passing `master_kek=master_kek` unconditionally to `verify_lemma_proof_receipt` guarantees that ledger rows with stripped `receipt_hmac_sha256` fields surface `integrity_verified: false` to `SecurityLemmaStudio` tamper badges.
+
+4. **Static Gates, `check:api`, & Coverage Proof:**
+   - [build-check.txt](file:///home/adamoutler/kanban/docs/qa/KAN-857/build-check.txt#L1-L86): all 10 checks (`ruff check`, `ruff format`, `mypy`, `lint-imports`, `check_no_dashes --all`, `check_docs_taxonomy`, `secret_scan_gate.py --full-history`, `pnpm check:api`, `typecheck`, `lint`, `build`) pass with `STATIC_EXIT=0`.
+   - [unit-test-results.txt](file:///home/adamoutler/kanban/docs/qa/KAN-857/unit-test-results.txt#L51-L73): `31 + 188 + 13 = 232` tests pass under `-W error` (`TEST_EXIT=0`) with `98%` combined coverage (`admin/lemmas.py` `99%`, `cli/lemmas.py` `97%`, `receipts.py` `98%`, `lemma_receipts.py` `100%`).
+
+---
+
+## 2. Non-Blocking UX Handoff Note for `KAN-859` (In Addition to Rounds 2-3 Notes)
+
+- **Synthetic `"RLS_CATALOG_EQUIVALENCE"` `failed_lemma` Target in `SecurityLemmaStudio` (`KAN-859`):** When `POST /api/v1/admin/security/lemmas/verify` fails solely due to a PostgreSQL RLS catalog anomaly, `_summarize_closure_verdict` ([lemmas.py](file:///home/adamoutler/kanban/kanban/api/v1/admin/lemmas.py#L568-L569)) sets `receipt.failed_lemma = "RLS_CATALOG_EQUIVALENCE"`, which is a synthetic sentinel rather than an entry in `report.lemmas[]`. In `KAN-859`, clicking a `failed_lemma` chip should focus the RLS Equivalence summary panel when `failed_lemma === "RLS_CATALOG_EQUIVALENCE"` instead of assuming every `failed_lemma` resolves to a DAG node ID.
+
+---
+
+## VERDICT: APPROVED
+
+`KAN-857` Round 4 passes the UI & UX Specialist Gate. All 6 Clean-Room R1 remediations improve operator telemetry accuracy, tamper-badge reliability, and non-blocking event-loop responsiveness while preserving flat-scalar diagnostics rendering, `check:api` OpenAPI parity, S3.4 anti-enumeration, and `N/A - Non-UI REST/CLI Backend Ticket` visual scope.
+
+---
+
+## Appendix: Verbatim Round 3 Delta Sign-Off
+
 # UI & UX Specialist Gate Audit (Round 3 Delta Sign-Off) - KAN-857
 
 - **Ticket:** `KAN-857` (`[KB-LEMMA-SEC-04] Implement Scrubbed LemmaProofReceipt Ledger, Admin Security Lemma REST API, Diagnostics Health, AccessManifest Proof & kanban-ctl lemmas verify`)

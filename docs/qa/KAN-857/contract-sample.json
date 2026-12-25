@@ -8,7 +8,7 @@
     "response": {
       "status": 403,
       "headers": {
-        "x-request-id": "dc6527102f6a468cb1812c87d54057ff",
+        "x-request-id": "e3b66edcfc9a446cab85ebb4e79335ad",
         "content-length": "484",
         "content-type": "application/problem+json"
       },
@@ -18,7 +18,7 @@
         "status": 403,
         "code": "AAL2_REQUIRED",
         "detail": "Administrative routes require multi-factor authentication (AAL2).",
-        "request_id": "dc6527102f6a468cb1812c87d54057ff",
+        "request_id": "e3b66edcfc9a446cab85ebb4e79335ad",
         "methods": [
           "totp"
         ],
@@ -37,20 +37,20 @@
     "response": {
       "status": 200,
       "headers": {
-        "content-length": "40598",
+        "content-length": "40593",
         "content-type": "application/json",
         "cache-control": "no-store",
-        "x-request-id": "d0e485eed66f44928280899b754e16e9",
-        "x-kb-aal2-expires-at": "2026-12-25T10:47:26.663751+00:00"
+        "x-request-id": "732e6908a24043ca8f26d0153458ceda",
+        "x-kb-aal2-expires-at": "2026-12-25T12:17:58.660147+00:00"
       },
       "body": {
         "schema_version": "kb-lemma-report/v1",
         "spec_tree_sha256": "94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4",
         "reflected_constants_sha256": "8d70aac4b1b7a94242bbcd33e4d35ecfc3f71bb97cd5709b9f64a94b329161b1",
         "all_proven": true,
-        "verified_at": "2026-12-25T10:32:26.746361Z",
+        "verified_at": "2026-12-25T12:02:58.743398Z",
         "verification_mode": "cached",
-        "total_duration_ms": 76.768,
+        "total_duration_ms": 76.683,
         "caller_can_reverify": false,
         "summary": {
           "total_lemmas": 32,
@@ -137,7 +137,7 @@
               "max_bdd_nodes": 13,
               "mean_bdd_nodes": 12.5,
               "node_count_cv": 0.04,
-              "solve_time_ms": 0.2361,
+              "solve_time_ms": 0.2484,
               "stable": true
             },
             "drt": null,
@@ -180,7 +180,7 @@
               "max_bdd_nodes": 16,
               "mean_bdd_nodes": 16.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.3252,
+              "solve_time_ms": 0.3582,
               "stable": true
             },
             "drt": null,
@@ -189,11 +189,1457 @@
             "stale_reasons": [],
             "counterexample": null,
             "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_ADMIN_ROUTE_AAL2_TOTALITY",
+            "tier": "reuse",
+            "domain": "auth_aal2",
+            "title": "100% Admin Route AAL2 Freshness (<=900s) and Admin Surface Provenance",
+            "description": "Every /api/v1/admin/* request requires require_admin_aal2, aal_level==2 within 900s, admin role, and admin-surface AAL2 provenance for MCP keys.",
+            "predicate_summary": "assumptions=2 -> obligation[auth_aal2] (100% Admin Route AAL2 Freshness (<=900s) and Admin Surface Provenance)",
+            "depends_on": [
+              "SRC_E1_EDGE_HEADER_ORIGIN",
+              "SRC_E2_CRYPTO_PRINCIPAL_ORIGIN"
+            ],
+            "depended_on_by": [
+              "INV_AAL2_FRESHNESS_AND_LOCKOUT_SAFETY",
+              "THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E2"
+            ],
+            "assets": [
+              "A1",
+              "A3"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "d3bb3fa7b01ddb185bdb28a5b8ab92bdf6cb72a5557110782321bca124281fb2",
+            "merkle_sha256": "de2c5fa36da134ddbd40aaca0ef8366b11adb49b56febe8b0a88c7c059362734",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                46,
+                47
+              ],
+              "max_bdd_nodes": 47,
+              "mean_bdd_nodes": 46.5,
+              "node_count_cv": 0.0108,
+              "solve_time_ms": 1.1056,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "INV_AAL2_FRESHNESS_AND_LOCKOUT_SAFETY",
+            "tier": "invariant",
+            "domain": "auth_aal2",
+            "title": "AAL2 Sliding/Absolute Window Expiry and Admin Auth-Card Lockout Prevention",
+            "description": "AAL2 never survives idle > 900s or absolute > 14400s, and auth-card mutations preserve >= 1 active admin login card (LOCKOUT_PREVENTED).",
+            "predicate_summary": "assumptions=3 -> obligation[auth_aal2] (AAL2 Sliding/Absolute Window Expiry and Admin Auth-Card Lockout Prevention)",
+            "depends_on": [
+              "SRC_E2_CRYPTO_PRINCIPAL_ORIGIN",
+              "LEM_ADMIN_ROUTE_AAL2_TOTALITY"
+            ],
+            "depended_on_by": [
+              "THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E2"
+            ],
+            "assets": [
+              "A1",
+              "A3"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "fb31b0eab961d63be550078a9a7fa6e5c6c87df337c32d2c24d128aa418822e0",
+            "merkle_sha256": "031f576258ccc940789cc580ccd86f7e47ae1123cc00129b3088781baeb18fea",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                61,
+                61,
+                49,
+                49,
+                49,
+                61,
+                61,
+                49
+              ],
+              "max_bdd_nodes": 61,
+              "mean_bdd_nodes": 55.0,
+              "node_count_cv": 0.1091,
+              "solve_time_ms": 3.3652,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE",
+            "tier": "reuse",
+            "domain": "obo_rbac",
+            "title": "Explicit-Deny Bitmask Precedence Across Direct and Ancestor Group ACLs",
+            "description": "Any DENY bit on the principal or any ancestor group clears the capability bit unconditionally: effective_mask == (direct_allow | group_allow) & ~deny.",
+            "predicate_summary": "assumptions=1 -> obligation[obo_rbac] (Explicit-Deny Bitmask Precedence Across Direct and Ancestor Group ACLs)",
+            "depends_on": [
+              "SRC_E2_CRYPTO_PRINCIPAL_ORIGIN"
+            ],
+            "depended_on_by": [
+              "INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION",
+              "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+              "THM_CONCURRENT_GRAPH_AND_LEDGER_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A5",
+              "A6"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "90e73f96ca1e596b86d586b9f3d0336b0821684295f6b4eeb167981c5527b8f8",
+            "merkle_sha256": "65ce95fbb5fd41711730026522c806d4afc6f53f313d4bb82bdd28724b0798f3",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                143,
+                133
+              ],
+              "max_bdd_nodes": 143,
+              "mean_bdd_nodes": 138.0,
+              "node_count_cv": 0.0362,
+              "solve_time_ms": 2.7347,
+              "stable": true
+            },
+            "drt": {
+              "lemma_id": "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE",
+              "oracle_id": "explicit_deny",
+              "seed_hex": "0x539c1151482362e2",
+              "samples_checked": 64,
+              "sample_trace_sha256": "21778f61f6ed29d304254fdea7d84536aea8e2692317858f12e6e7c5dd4f68ff",
+              "passed": true,
+              "mismatch": null
+            },
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "SRC_E7_UNTAMPERED_BYTES_AND_UNICODE_ORIGIN",
+            "tier": "sources",
+            "domain": "hostile_content_secrets",
+            "title": "E7 Pre-Encode UTF-16 Surrogate Rejection and Byte-Size Gate",
+            "description": "Inbound text, Markdown, HTML, and SVG payloads reject UTF-16 lone surrogates (0xD800..0xDFFF) and oversize bodies prior to UTF-8 encoding.",
+            "predicate_summary": "assumptions=1 -> obligation[hostile_content_secrets] (E7 Pre-Encode UTF-16 Surrogate Rejection and Byte-Size Gate)",
+            "depends_on": [],
+            "depended_on_by": [
+              "LEM_SANITIZATION_ORDER_AND_SVG_DAG_SAFETY",
+              "LEM_SECRET_PUSH_AND_EGRESS_SCRUB_TOTALITY",
+              "THM_HOSTILE_CONTENT_AND_SECRET_NON_EXFILTRATION"
+            ],
+            "entrypoints": [
+              "E7"
+            ],
+            "assets": [
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "f37f6e4bc3ba63c08e9795ee6ccee93a6dc5b7e79c920e4a6a26debd1aa64846",
+            "merkle_sha256": "69230fc07c2c0e114ccafb6e91aae08234f43ecd08207f74a4f343e07bc7f0e9",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                7,
+                7
+              ],
+              "max_bdd_nodes": 7,
+              "mean_bdd_nodes": 7.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.1151,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_SECRET_PUSH_AND_EGRESS_SCRUB_TOTALITY",
+            "tier": "reuse",
+            "domain": "hostile_content_secrets",
+            "title": "Inbound Push-Protection Rejection and Outbound Secret Scrubber Totality",
+            "description": "Pre-persistence push protection blocks detected secret classes, and outbound egress scrubbing strips both static patterns and ephemeral nonces.",
+            "predicate_summary": "assumptions=3 -> obligation[hostile_content_secrets] (Inbound Push-Protection Rejection and Outbound Secret Scrubber Totality)",
+            "depends_on": [
+              "SRC_E7_UNTAMPERED_BYTES_AND_UNICODE_ORIGIN"
+            ],
+            "depended_on_by": [
+              "INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION",
+              "THM_HOSTILE_CONTENT_AND_SECRET_NON_EXFILTRATION"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5",
+              "E6",
+              "E8"
+            ],
+            "assets": [
+              "A1",
+              "A2",
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "e2f78c5c2cd3e897bb73f9a7b2205ae888a1f8c143a13023c66c4d795964a79e",
+            "merkle_sha256": "7a79528429696e62828223b6d7484947bf0180167d94c36b9e78480e34e5da79",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                68,
+                66
+              ],
+              "max_bdd_nodes": 68,
+              "mean_bdd_nodes": 67.0,
+              "node_count_cv": 0.0149,
+              "solve_time_ms": 0.8681,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION",
+            "tier": "invariant",
+            "domain": "object_graph_ledger",
+            "title": "Activity SHA-256 Chain Continuity Under Crypto-Shred and UOG Link Conservation",
+            "description": "Activity chain sequences advance without gaps (<= 16 KiB payload), DEK crypto-shredding preserves outer row hashes, and broken links never drop silently.",
+            "predicate_summary": "assumptions=3 -> obligation[object_graph_ledger] (Activity SHA-256 Chain Continuity Under Crypto-Shred and UOG Link Conservation)",
+            "depends_on": [
+              "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE",
+              "LEM_SECRET_PUSH_AND_EGRESS_SCRUB_TOTALITY"
+            ],
+            "depended_on_by": [
+              "THM_CONCURRENT_GRAPH_AND_LEDGER_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A5",
+              "A6"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "546c0aff793e35c646bd982263e49c245cc9029f27b1ac938731f8aacd2c0332",
+            "merkle_sha256": "39ff8002f5a4b876c48ebb2daafa7ebd1c398e4ec91e018ecdd8644d269b79cc",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                56,
+                50,
+                54,
+                52,
+                54,
+                50,
+                52,
+                56
+              ],
+              "max_bdd_nodes": 56,
+              "mean_bdd_nodes": 53.0,
+              "node_count_cv": 0.0422,
+              "solve_time_ms": 3.1732,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "SRC_E6_SANDBOX_NAMESPACE_AND_DEPTH_ORIGIN",
+            "tier": "sources",
+            "domain": "agent_mcp_attenuation",
+            "title": "E6 Zero-Token Sandbox Isolation and Depth-1 GET Egress Stamping",
+            "description": "Sandboxed scripts hold zero raw token bytes in isolated network namespaces, and host EgressProxy forwards at most 10 GET requests stamped depth=1.",
+            "predicate_summary": "assumptions=1 -> obligation[agent_mcp_attenuation] (E6 Zero-Token Sandbox Isolation and Depth-1 GET Egress Stamping)",
+            "depends_on": [],
+            "depended_on_by": [
+              "LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT",
+              "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+            ],
+            "entrypoints": [
+              "E6"
+            ],
+            "assets": [
+              "A1",
+              "A4",
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "095059c51a627f672bbe9c46f8e38f743104c9c5002ea87f931caa048415bcd0",
+            "merkle_sha256": "495d56cfa9998d750fb9d0b1ae80b3e4cab3a9b26236cf08b1119441bd894a3a",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                22,
+                22
+              ],
+              "max_bdd_nodes": 22,
+              "mean_bdd_nodes": 22.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.3507,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT",
+            "tier": "reuse",
+            "domain": "agent_mcp_attenuation",
+            "title": "ScriptDepthGuard Recursion Block (409) at Depth >= 1 or Malformed Headers",
+            "description": "Duplicate, non-digit, or >= 1 X-Kanban-Script-Depth headers are blocked on script execution, workflow transitions, and MCP endpoints.",
+            "predicate_summary": "assumptions=1 -> obligation[agent_mcp_attenuation] (ScriptDepthGuard Recursion Block (409) at Depth >= 1 or Malformed Headers)",
+            "depends_on": [
+              "SRC_E6_SANDBOX_NAMESPACE_AND_DEPTH_ORIGIN"
+            ],
+            "depended_on_by": [
+              "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
+              "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5",
+              "E6"
+            ],
+            "assets": [
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "b6437b8e863fc73385806205b160ee7afdcdaece67952980ff265be986866cea",
+            "merkle_sha256": "e62bef4687371a46de6168be7ecc6449f4ea940f12deff1f5812b6dd514bde79",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                18,
+                20
+              ],
+              "max_bdd_nodes": 20,
+              "mean_bdd_nodes": 19.0,
+              "node_count_cv": 0.0526,
+              "solve_time_ms": 0.4193,
+              "stable": true
+            },
+            "drt": {
+              "lemma_id": "LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT",
+              "oracle_id": "script_depth_guard",
+              "seed_hex": "0x40efa7cc675b1c57",
+              "samples_checked": 64,
+              "sample_trace_sha256": "70c58fad560085af2149bfce7cf0ad30f0f9580491bda902390737b080e67cce",
+              "passed": true,
+              "mismatch": null
+            },
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "SRC_E5_MCP_SURFACE_AND_SESSION_ORIGIN",
+            "tier": "sources",
+            "domain": "agent_mcp_attenuation",
+            "title": "E5 MCP Surface Isolation, Non-Batch JSON-RPC, and Session Binding",
+            "description": "MCP requests target an isolated surface registry (agent, docs, admin), reject JSON-RPC batches and >1 MiB bodies, and verify session fingerprints.",
+            "predicate_summary": "assumptions=1 -> obligation[agent_mcp_attenuation] (E5 MCP Surface Isolation, Non-Batch JSON-RPC, and Session Binding)",
+            "depends_on": [],
+            "depended_on_by": [
+              "LEM_CIDR_FAIL_CLOSED_ON_MISSING_IP",
+              "LEM_MCP_CONNECTION_SCOPE_NARROWING",
+              "LEM_MCP_SURFACE_AND_TOOL_CONFINEMENT",
+              "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+            ],
+            "entrypoints": [
+              "E5"
+            ],
+            "assets": [
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "8da1eaf32d42e0fe3e041b7e8a2c523a3ae34ec12f12dfde22f2c15ac55e78fe",
+            "merkle_sha256": "e2c2ea2fbfd714ec19efc7f151859f09c7e6526cc32341ccef64a21ba1982a8b",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                14,
+                14
+              ],
+              "max_bdd_nodes": 14,
+              "mean_bdd_nodes": 14.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.2378,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_MCP_CONNECTION_SCOPE_NARROWING",
+            "tier": "reuse",
+            "domain": "agent_mcp_attenuation",
+            "title": "Monotonic MCP Connection Scope Narrowing and Multi-Project Global Block",
+            "description": "intersect_key_and_connection_scope strictly narrows allowed projects and workspaces and rejects multi-project keys on global /mcp/{surface}.",
+            "predicate_summary": "assumptions=2 -> obligation[agent_mcp_attenuation] (Monotonic MCP Connection Scope Narrowing and Multi-Project Global Block)",
+            "depends_on": [
+              "SRC_E5_MCP_SURFACE_AND_SESSION_ORIGIN"
+            ],
+            "depended_on_by": [
+              "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
+              "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+            ],
+            "entrypoints": [
+              "E5"
+            ],
+            "assets": [
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "fa83a934ee5c369dcc6778e13ee5c8fcfcc8610bcff61c52f594bbb3eaf5dded",
+            "merkle_sha256": "7251f37273c33674fa33d20a5bca0d8f6ca2ec3de382bc43f53077a32bf35fd4",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                67,
+                62
+              ],
+              "max_bdd_nodes": 67,
+              "mean_bdd_nodes": 64.5,
+              "node_count_cv": 0.0388,
+              "solve_time_ms": 0.9855,
+              "stable": true
+            },
+            "drt": {
+              "lemma_id": "LEM_MCP_CONNECTION_SCOPE_NARROWING",
+              "oracle_id": "mcp_connection_scope",
+              "seed_hex": "0x56a23596d058632a",
+              "samples_checked": 64,
+              "sample_trace_sha256": "b39fe2eb7b64c6ff690c3f1b9ed1cadaab36bd9e436784edb2de3bf952ec3fdb",
+              "passed": true,
+              "mismatch": null
+            },
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+            "tier": "reuse",
+            "domain": "obo_rbac",
+            "title": "Quadruple OBO Intersection and CredentialBoundary Project Clamp",
+            "description": "Effective capabilities never exceed human_mask & agent_mask & token_mask & boundary_mask, collapsing to NONE on inactive principals or foreign projects.",
+            "predicate_summary": "assumptions=4 -> obligation[obo_rbac] (Quadruple OBO Intersection and CredentialBoundary Project Clamp)",
+            "depends_on": [
+              "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE"
+            ],
+            "depended_on_by": [
+              "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
+              "INV_ISSUE_LEASE_FENCING_MONOTONICITY",
+              "LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE",
+              "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A4",
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "e2708e694298b5580bfc443d8a118ee58a01bce7535917008242daeba40486dc",
+            "merkle_sha256": "fbf84dcb030e52b257cb348b15348f024496cc89c2302d64ee5ee40d6fd57237",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                471,
+                382
+              ],
+              "max_bdd_nodes": 471,
+              "mean_bdd_nodes": 426.5,
+              "node_count_cv": 0.1043,
+              "solve_time_ms": 5.546,
+              "stable": true
+            },
+            "drt": {
+              "lemma_id": "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+              "oracle_id": "obo_effective_caps",
+              "seed_hex": "0x5ca7c8baee6cb2b8",
+              "samples_checked": 64,
+              "sample_trace_sha256": "751e1dbafc562ebc90dd56d382ecd75dc139b7ba9ce239ae3dde336eee288872",
+              "passed": true,
+              "mismatch": null
+            },
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
+            "tier": "invariant",
+            "domain": "agent_mcp_attenuation",
+            "title": "AMEP I1..I5 Transitive Multi-Hop Delegation Subset Attenuation",
+            "description": "Every delegation hop strictly narrows workspaces, projects, capability bits, and expiry while bounding ephemeral calls <= 25 and depth <= 4.",
+            "predicate_summary": "assumptions=1 -> obligation[agent_mcp_attenuation] (AMEP I1..I5 Transitive Multi-Hop Delegation Subset Attenuation)",
+            "depends_on": [
+              "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+              "LEM_MCP_CONNECTION_SCOPE_NARROWING",
+              "LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT"
+            ],
+            "depended_on_by": [
+              "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS",
+              "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+            ],
+            "entrypoints": [
+              "E3",
+              "E5",
+              "E6"
+            ],
+            "assets": [
+              "A4",
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "911abeaf31d8c272f0bc873be222aad65fa32337a696daf0aea7c8078bb1e692",
+            "merkle_sha256": "36b9aaae1135979bb9ddaeea3509d48bd4e3999782e0164ecd0c8fc21bdb808d",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                222,
+                214,
+                231,
+                206,
+                247,
+                210,
+                198,
+                186
+              ],
+              "max_bdd_nodes": 247,
+              "mean_bdd_nodes": 214.25,
+              "node_count_cv": 0.0835,
+              "solve_time_ms": 18.867,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "SRC_E3_INTERNAL_HMAC_ORIGIN",
+            "tier": "sources",
+            "domain": "auth_aal2",
+            "title": "E3 Internal Service HKDF-HMAC and 300s Replay Window",
+            "description": "Dedicated /internal/* routes accept requests only with verified CRYP-01 HKDF-HMAC and clock drift <= 300 seconds.",
+            "predicate_summary": "assumptions=1 -> obligation[auth_aal2] (E3 Internal Service HKDF-HMAC and 300s Replay Window)",
+            "depends_on": [],
+            "depended_on_by": [
+              "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS"
+            ],
+            "entrypoints": [
+              "E3"
+            ],
+            "assets": [
+              "A1",
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "d9a1b2b4d10142757f8d1c502436a9600cae2687220580cf2ec0fab3eb412752",
+            "merkle_sha256": "de83741ad9ba85f5b7148488df77fab25e6c98f165ec38f355fff76f2573e890",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                24,
+                24
+              ],
+              "max_bdd_nodes": 24,
+              "mean_bdd_nodes": 24.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.3723,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS",
+            "tier": "invariant",
+            "domain": "agent_mcp_attenuation",
+            "title": "AMEP I6 Immediate Root-Authority Revocation Cascade Across Delegated Hops",
+            "description": "Attenuation never outlives root authority: revoking or deactivating any ancestor principal, API key, or workflow execution kills child authority.",
+            "predicate_summary": "assumptions=2 -> obligation[agent_mcp_attenuation] (AMEP I6 Immediate Root-Authority Revocation Cascade Across Delegated Hops)",
+            "depends_on": [
+              "SRC_E3_INTERNAL_HMAC_ORIGIN",
+              "INV_AMEP_DELEGATION_ATTENUATION_CHAIN"
+            ],
+            "depended_on_by": [
+              "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+            ],
+            "entrypoints": [
+              "E3",
+              "E4",
+              "E5",
+              "E6"
+            ],
+            "assets": [
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "37f92c3f97c579d93c0abb098ee6d03627da6b94c5a71fb633e3fbccc2dd0479",
+            "merkle_sha256": "966c9384190e118919c60a16e12efec5db85da402f0c0a5b2165bb32b4475dff",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                15,
+                15,
+                15,
+                15,
+                15,
+                15,
+                15,
+                15
+              ],
+              "max_bdd_nodes": 15,
+              "mean_bdd_nodes": 15.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 1.5225,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "SRC_E8_OPERATOR_CLI_AND_HKDF_DOMAIN_ORIGIN",
+            "tier": "sources",
+            "domain": "auth_aal2",
+            "title": "E8 Keyring 0600 Hygiene, Secret-Free argv, and HKDF Domain Separation",
+            "description": "CLI and startup key providers reject secrets on argv, enforce 0600 non-symlink keyrings, and separate MASTER_KEK, PEPPER, and SESSION domains.",
+            "predicate_summary": "assumptions=1 -> obligation[auth_aal2] (E8 Keyring 0600 Hygiene, Secret-Free argv, and HKDF Domain Separation)",
+            "depends_on": [],
+            "depended_on_by": [
+              "LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL",
+              "THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E8"
+            ],
+            "assets": [
+              "A1"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "bf879fe7d523926808b14ba494209db8b2a0543eacc78c5de4080506574c7916",
+            "merkle_sha256": "0a4cd4caf17a44870f4832ef11d12553f1ed37e102252c9ceb2c0f6eb4aa59a1",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                27,
+                27
+              ],
+              "max_bdd_nodes": 27,
+              "mean_bdd_nodes": 27.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.4006,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL",
+            "tier": "reuse",
+            "domain": "auth_aal2",
+            "title": "S13.2 Custom-Field Escalation Matrix and 3-Principal SERVER Dual Control",
+            "description": "Custom field script escalation enforces REQUIRED_APPROVER_TIERS, HMAC manifest binding, 3 distinct principals on SERVER tier, and zero SERVER cache.",
+            "predicate_summary": "assumptions=2 -> obligation[auth_aal2] (S13.2 Custom-Field Escalation Matrix and 3-Principal SERVER Dual Control)",
+            "depends_on": [
+              "SRC_E8_OPERATOR_CLI_AND_HKDF_DOMAIN_ORIGIN"
+            ],
+            "depended_on_by": [
+              "INV_CUSTOM_FIELD_TAMPER_AUTO_REVOCATION",
+              "THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E2",
+              "E6"
+            ],
+            "assets": [
+              "A1",
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "2f6c1cc66c0c906be34cebcc2dabf489d21ac47a9fec780a2870f74aca147756",
+            "merkle_sha256": "19236b29ef71ea92ba4feb70a547b89479581eec7545ae42cbee407c35f789ae",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                78,
+                78
+              ],
+              "max_bdd_nodes": 78,
+              "mean_bdd_nodes": 78.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 2.008,
+              "stable": true
+            },
+            "drt": {
+              "lemma_id": "LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL",
+              "oracle_id": "s132_escalation",
+              "seed_hex": "0x2ba1c68497b2d1c8",
+              "samples_checked": 64,
+              "sample_trace_sha256": "7b83c17c6009fd2d5428863bea446e41b91a792d4265710b5ea09543823e39b3",
+              "passed": true,
+              "mismatch": null
+            },
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "INV_CUSTOM_FIELD_TAMPER_AUTO_REVOCATION",
+            "tier": "invariant",
+            "domain": "auth_aal2",
+            "title": "Single-Byte Custom Field Manifest Drift Auto-Revocation Invariant",
+            "description": "Any mutation altering a custom field script or metadata digest revokes its cryptographic approval and blocks execution fail-closed.",
+            "predicate_summary": "assumptions=2 -> obligation[auth_aal2] (Single-Byte Custom Field Manifest Drift Auto-Revocation Invariant)",
+            "depends_on": [
+              "LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL"
+            ],
+            "depended_on_by": [
+              "THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E2",
+              "E6"
+            ],
+            "assets": [
+              "A1",
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "1fcaf797d4dac0ac819e5965ada367b108cf2faca73da45b656b712119189ae1",
+            "merkle_sha256": "13a7552cdc015650e470d4e30162c01a4bf7953a1af35b69df942908c306e1df",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                56,
+                56,
+                54,
+                54,
+                56,
+                54,
+                56,
+                56
+              ],
+              "max_bdd_nodes": 56,
+              "mean_bdd_nodes": 55.25,
+              "node_count_cv": 0.0175,
+              "solve_time_ms": 2.6107,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "INV_ISSUE_LEASE_FENCING_MONOTONICITY",
+            "tier": "invariant",
+            "domain": "object_graph_ledger",
+            "title": "Monotonic Issue Lease Fencing and Foreign Active-Lease Exclusion",
+            "description": "Issue mutations reject stale fencing tokens (< current) and foreign unexpired leases with HTTP 409 conflict.",
+            "predicate_summary": "assumptions=1 -> obligation[object_graph_ledger] (Monotonic Issue Lease Fencing and Foreign Active-Lease Exclusion)",
+            "depends_on": [
+              "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP"
+            ],
+            "depended_on_by": [
+              "THM_CONCURRENT_GRAPH_AND_LEDGER_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A5",
+              "A6"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "f274eea186c9569189e9494077a9ef61a8a57ed4d770dbb92f02d372cedd42be",
+            "merkle_sha256": "7df7e8ffde55c74923523777585fb8117a4303bee76a964e7dafbd7f07f5c689",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                64,
+                64,
+                64,
+                64,
+                64,
+                64,
+                64,
+                64
+              ],
+              "max_bdd_nodes": 64,
+              "mean_bdd_nodes": 64.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 4.9854,
+              "stable": true
+            },
+            "drt": {
+              "lemma_id": "INV_ISSUE_LEASE_FENCING_MONOTONICITY",
+              "oracle_id": "lease_fencing",
+              "seed_hex": "0xf91b3b070a3fc67e",
+              "samples_checked": 64,
+              "sample_trace_sha256": "cdb477af6ae5d7370bdc48ff0ec0d3f84f805a1b9d68990bd9f583114f2836b4",
+              "passed": true,
+              "mismatch": null
+            },
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_CIDR_FAIL_CLOSED_ON_MISSING_IP",
+            "tier": "reuse",
+            "domain": "auth_aal2",
+            "title": "CredentialBoundary CIDR Fail-Closed on Missing or Invalid Client IP",
+            "description": "Unified CredentialBoundary.allows_ip returns False whenever allowed_cidrs is non-empty and client_ip is None, empty, malformed, or outside CIDRs.",
+            "predicate_summary": "assumptions=1 -> obligation[auth_aal2] (CredentialBoundary CIDR Fail-Closed on Missing or Invalid Client IP)",
+            "depends_on": [
+              "SRC_E2_CRYPTO_PRINCIPAL_ORIGIN",
+              "SRC_E5_MCP_SURFACE_AND_SESSION_ORIGIN"
+            ],
+            "depended_on_by": [
+              "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A3",
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "68f8fa7062b0ac97d22a0cf6e7ae85e0d51a9b539f1be6a5624a6c7524db217a",
+            "merkle_sha256": "3c62d666227cad923004d5fe77120273f1f3cb3764693e75794ca27e44bad32c",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                12,
+                14
+              ],
+              "max_bdd_nodes": 14,
+              "mean_bdd_nodes": 13.0,
+              "node_count_cv": 0.0769,
+              "solve_time_ms": 0.2241,
+              "stable": true
+            },
+            "drt": {
+              "lemma_id": "LEM_CIDR_FAIL_CLOSED_ON_MISSING_IP",
+              "oracle_id": "cidr_allows_ip",
+              "seed_hex": "0xb3a8175b27be8313",
+              "samples_checked": 64,
+              "sample_trace_sha256": "50013768629b7e2355cf7c64529a62f4b5c7d5439330e7570ed0690bc40c3bfa",
+              "passed": true,
+              "mismatch": null
+            },
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_MCP_SURFACE_AND_TOOL_CONFINEMENT",
+            "tier": "reuse",
+            "domain": "agent_mcp_attenuation",
+            "title": "MCP Surface Path Confinement and Tool Capability Bitmask Enforcement",
+            "description": "Non-admin surfaces cannot touch /api/v1/admin/*, docs credentials mutate only docs/pages/stickies, and every tool call satisfies boundary_mask.",
+            "predicate_summary": "assumptions=2 -> obligation[agent_mcp_attenuation] (MCP Surface Path Confinement and Tool Capability Bitmask Enforcement)",
+            "depends_on": [
+              "SRC_E5_MCP_SURFACE_AND_SESSION_ORIGIN"
+            ],
+            "depended_on_by": [
+              "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A4",
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "dfa6a945f64304b9a3f9943d111b132c5b9dbe93b7132dd9d670edeca4636052",
+            "merkle_sha256": "e341eebc5eb171c28da69cc298ec63d343c71a52df4cd970146a162d9084c3fc",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                73,
+                71
+              ],
+              "max_bdd_nodes": 73,
+              "mean_bdd_nodes": 72.0,
+              "node_count_cv": 0.0139,
+              "solve_time_ms": 1.227,
+              "stable": true
+            },
+            "drt": {
+              "lemma_id": "LEM_MCP_SURFACE_AND_TOOL_CONFINEMENT",
+              "oracle_id": "mcp_surface_confinement",
+              "seed_hex": "0x33a45314e0fabcd5",
+              "samples_checked": 64,
+              "sample_trace_sha256": "cef8abfd64a9f17416b674045927dca3d68c256807b774e05eb0f87a53cb77da",
+              "passed": true,
+              "mismatch": null
+            },
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "SRC_DB_GUC_TRANSACTION_ORIGIN",
+            "tier": "sources",
+            "domain": "postgres_rls",
+            "title": "Database Transaction-Local 10-GUC Binding and Non-Bypass Role Guard",
+            "description": "RLSSessionFactory blocks ORM execution unless all 10 app.* GUCs are bound via SET LOCAL inside an active transaction on a NOBYPASSRLS role.",
+            "predicate_summary": "assumptions=1 -> obligation[postgres_rls] (Database Transaction-Local 10-GUC Binding and Non-Bypass Role Guard)",
+            "depends_on": [],
+            "depended_on_by": [
+              "LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY",
+              "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A5",
+              "A6"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "e18b669e323a4a43f632b555d5efd2b44742af641c5c10964e3b7d00c73afdfb",
+            "merkle_sha256": "8ddf25c56dc9406203184457d544afab122d68821ec37d5fbf0a5b2a20403a90",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                31,
+                31
+              ],
+              "max_bdd_nodes": 31,
+              "mean_bdd_nodes": 31.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.3988,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY",
+            "tier": "reuse",
+            "domain": "postgres_rls",
+            "title": "PostgreSQL AS RESTRICTIVE Workspace Isolation and WITH CHECK Symmetry",
+            "description": "AS RESTRICTIVE workspace policies combine via AND, neutralizing extra PERMISSIVE policies and preventing cross-workspace UPDATE moves.",
+            "predicate_summary": "assumptions=3 -> obligation[postgres_rls] (PostgreSQL AS RESTRICTIVE Workspace Isolation and WITH CHECK Symmetry)",
+            "depends_on": [
+              "SRC_DB_GUC_TRANSACTION_ORIGIN"
+            ],
+            "depended_on_by": [
+              "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A5",
+              "A6"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "4fa7546f1f42eafae319b73c2c9c557a3f54da0a9f9d9c0fff168e6d1ddf85d4",
+            "merkle_sha256": "a7dfa3621d04560ef1a063a3d16ca66cac731c1f977353c5e9ac51b356db6500",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                45,
+                45
+              ],
+              "max_bdd_nodes": 45,
+              "mean_bdd_nodes": 45.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.751,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE",
+            "tier": "reuse",
+            "domain": "obo_rbac",
+            "title": "S3.4 Uniform 404 Anti-Enumeration and 25.0ms Timing Floor",
+            "description": "Missing, RLS-hidden, and VIEW-denied objects all return HTTP 404 padded to >= 25ms; HTTP 403 is emitted exclusively when VIEW is held.",
+            "predicate_summary": "assumptions=4 -> obligation[obo_rbac] (S3.4 Uniform 404 Anti-Enumeration and 25.0ms Timing Floor)",
+            "depends_on": [
+              "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP"
+            ],
+            "depended_on_by": [
+              "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
+            ],
+            "entrypoints": [
+              "E2"
+            ],
+            "assets": [
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "b779ddfce2fc5efe27febef1ba4c375d92508e5cdc421d799e74ce7af6f2251e",
+            "merkle_sha256": "715ebad4320fee08edee9fb6997acd1bd6d994cb7cbf64f7fd25fc950cd515b3",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                55,
+                55
+              ],
+              "max_bdd_nodes": 55,
+              "mean_bdd_nodes": 55.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 1.353,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_SANITIZATION_ORDER_AND_SVG_DAG_SAFETY",
+            "tier": "reuse",
+            "domain": "hostile_content_secrets",
+            "title": "Hidden-DOM Pre-nh3 Pruning Order and Acyclic SVG <use> Depth Bound",
+            "description": "Hidden-DOM paste-jacking pruning executes strictly before nh3 strips style attributes, and SVG sanitizer blocks DTDs, external hrefs, and <use> depth > 5.",
+            "predicate_summary": "assumptions=1 -> obligation[hostile_content_secrets] (Hidden-DOM Pre-nh3 Pruning Order and Acyclic SVG <use> Depth Bound)",
+            "depends_on": [
+              "SRC_E7_UNTAMPERED_BYTES_AND_UNICODE_ORIGIN"
+            ],
+            "depended_on_by": [
+              "THM_HOSTILE_CONTENT_AND_SECRET_NON_EXFILTRATION"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5",
+              "E7"
+            ],
+            "assets": [
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "7be7b811bf7d65cda797be5fe232e4518e1f92b21184cf479bf9866b8a9e8b8f",
+            "merkle_sha256": "a7b85fbbd0a69e84e3e91761d1439ec7e2ee50f56c540ec65fe27daf8abfc057",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                65,
+                63
+              ],
+              "max_bdd_nodes": 65,
+              "mean_bdd_nodes": 64.0,
+              "node_count_cv": 0.0156,
+              "solve_time_ms": 1.1285,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "SRC_E4_REALTIME_AND_RUNNER_POP_ORIGIN",
+            "tier": "sources",
+            "domain": "agent_mcp_attenuation",
+            "title": "E4 WebSocket Origin, Session Pre-Auth, and 16-Connection Cap",
+            "description": "Realtime channels validate Origin and session cookies prior to accept and cap concurrent connections per principal at <= 16.",
+            "predicate_summary": "assumptions=1 -> obligation[agent_mcp_attenuation] (E4 WebSocket Origin, Session Pre-Auth, and 16-Connection Cap)",
+            "depends_on": [],
+            "depended_on_by": [
+              "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+            ],
+            "entrypoints": [
+              "E4"
+            ],
+            "assets": [
+              "A2",
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "87b476e7ecceca182166c5c1370ae5bb5603f4d8421dce163b1d3fa9098b31a2",
+            "merkle_sha256": "1759920e06155531944688bc4c9dba813b840ec69401d586910ca33f20b3e466",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                12,
+                12
+              ],
+              "max_bdd_nodes": 12,
+              "mean_bdd_nodes": 12.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.2397,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY",
+            "tier": "theorem",
+            "domain": "auth_aal2",
+            "title": "Theorem 2: Admin Studio and Script Escalation AAL2 & Dual-Control Integrity",
+            "description": "No /api/v1/admin/* mutation or escalated custom-field script executes without fresh AAL2, untampered manifest HMAC, and SERVER 3-party dual control.",
+            "predicate_summary": "assumptions=1 -> obligation[auth_aal2] (Theorem 2: Admin Studio and Script Escalation AAL2 & Dual-Control Integrity)",
+            "depends_on": [
+              "SRC_E1_EDGE_HEADER_ORIGIN",
+              "SRC_E8_OPERATOR_CLI_AND_HKDF_DOMAIN_ORIGIN",
+              "LEM_ADMIN_ROUTE_AAL2_TOTALITY",
+              "LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL",
+              "INV_AAL2_FRESHNESS_AND_LOCKOUT_SAFETY",
+              "INV_CUSTOM_FIELD_TAMPER_AUTO_REVOCATION"
+            ],
+            "depended_on_by": [],
+            "entrypoints": [
+              "E1",
+              "E2",
+              "E3",
+              "E5",
+              "E8"
+            ],
+            "assets": [
+              "A1",
+              "A2",
+              "A3"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "932a336ac5326342f96c610d1c1a44b1890c0d03024aabaecc1d6def7607d17c",
+            "merkle_sha256": "d258cae198373786be76da170183cceab34672d1e98209671c0b8b4ed5beb6f1",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                15,
+                10,
+                11,
+                9,
+                13,
+                15,
+                9,
+                13
+              ],
+              "max_bdd_nodes": 15,
+              "mean_bdd_nodes": 11.875,
+              "node_count_cv": 0.195,
+              "solve_time_ms": 0.5446,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION",
+            "tier": "theorem",
+            "domain": "agent_mcp_attenuation",
+            "title": "Theorem 3: Sub-Agent & Sandbox Monotonic Attenuation and Revocation Liveness",
+            "description": "No MCP client, sub-agent, or sandboxed script can amplify capabilities, recurse past depth 1, or execute after ancestor credential revocation.",
+            "predicate_summary": "assumptions=1 -> obligation[agent_mcp_attenuation] (Theorem 3: Sub-Agent & Sandbox Monotonic Attenuation and Revocation Liveness)",
+            "depends_on": [
+              "SRC_E4_REALTIME_AND_RUNNER_POP_ORIGIN",
+              "SRC_E5_MCP_SURFACE_AND_SESSION_ORIGIN",
+              "SRC_E6_SANDBOX_NAMESPACE_AND_DEPTH_ORIGIN",
+              "LEM_MCP_CONNECTION_SCOPE_NARROWING",
+              "LEM_MCP_SURFACE_AND_TOOL_CONFINEMENT",
+              "LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT",
+              "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
+              "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS"
+            ],
+            "depended_on_by": [],
+            "entrypoints": [
+              "E3",
+              "E4",
+              "E5",
+              "E6"
+            ],
+            "assets": [
+              "A4",
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "920f6b4c9f45d87a88466165a99578953300fae38165d4279087ec26e1e1764b",
+            "merkle_sha256": "ba8c127f71b13889a083334c01aed16c9fafc25c55b073ca02c09a070f573d67",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                41,
+                41,
+                41,
+                33,
+                41,
+                33,
+                33,
+                33
+              ],
+              "max_bdd_nodes": 41,
+              "mean_bdd_nodes": 37.0,
+              "node_count_cv": 0.1081,
+              "solve_time_ms": 4.5194,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "THM_CONCURRENT_GRAPH_AND_LEDGER_INTEGRITY",
+            "tier": "theorem",
+            "domain": "object_graph_ledger",
+            "title": "Theorem 4: Serializable Lease Fencing, UOG Conservation, and Ledger Integrity",
+            "description": "Concurrent mutations enforce fencing safety, explicit-deny precedence, zero silent broken-link loss, and unbroken per-workspace SHA-256 chains.",
+            "predicate_summary": "assumptions=1 -> obligation[object_graph_ledger] (Theorem 4: Serializable Lease Fencing, UOG Conservation, and Ledger Integrity)",
+            "depends_on": [
+              "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE",
+              "INV_ISSUE_LEASE_FENCING_MONOTONICITY",
+              "INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION"
+            ],
+            "depended_on_by": [],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A5",
+              "A6"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "6b76d0e8c5b46c97e1de9dc9758fb4ce0cdf25467a44c4ef290f81035ec533d3",
+            "merkle_sha256": "7a64cea754d94ac0913a04ff6fdde623962e19543c9c192accd1c0d5b291fbbf",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                9,
+                10,
+                13,
+                12,
+                13,
+                9,
+                9,
+                9
+              ],
+              "max_bdd_nodes": 13,
+              "mean_bdd_nodes": 10.5,
+              "node_count_cv": 0.165,
+              "solve_time_ms": 0.5215,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "THM_HOSTILE_CONTENT_AND_SECRET_NON_EXFILTRATION",
+            "tier": "theorem",
+            "domain": "hostile_content_secrets",
+            "title": "Theorem 5: Hostile Input Disarmament and Zero Secret Exfiltration",
+            "description": "No persisted or outbound LLM/CLI/receipt payload carries UTF-16 surrogates, hidden-DOM prompt injections, SVG bombs, or unscrubbed platform secrets.",
+            "predicate_summary": "assumptions=1 -> obligation[hostile_content_secrets] (Theorem 5: Hostile Input Disarmament and Zero Secret Exfiltration)",
+            "depends_on": [
+              "SRC_E7_UNTAMPERED_BYTES_AND_UNICODE_ORIGIN",
+              "LEM_SANITIZATION_ORDER_AND_SVG_DAG_SAFETY",
+              "LEM_SECRET_PUSH_AND_EGRESS_SCRUB_TOTALITY"
+            ],
+            "depended_on_by": [],
+            "entrypoints": [
+              "E2",
+              "E5",
+              "E6",
+              "E7",
+              "E8"
+            ],
+            "assets": [
+              "A1",
+              "A2",
+              "A4",
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "d23f637894b51cede0c9e987c420f6acb83453391b51a759a858f7e0ae107610",
+            "merkle_sha256": "dd322ada510ba20c277de19c0f0025e5dbe85389a223d3c73ffbb2dc46f28240",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8
+              ],
+              "max_bdd_nodes": 8,
+              "mean_bdd_nodes": 8.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.5603,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
+            "tier": "theorem",
+            "domain": "postgres_rls",
+            "title": "Theorem 1: Zero Cross-Tenant Data Disclosure or Status/Timing Enumeration",
+            "description": "No request or DB session can read, mutate, or 403-enumerate any object outside the caller's workspace, allowed project set, and VIEW capability.",
+            "predicate_summary": "assumptions=2 -> obligation[postgres_rls] (Theorem 1: Zero Cross-Tenant Data Disclosure or Status/Timing Enumeration)",
+            "depends_on": [
+              "SRC_E2_CRYPTO_PRINCIPAL_ORIGIN",
+              "SRC_DB_GUC_TRANSACTION_ORIGIN",
+              "LEM_CIDR_FAIL_CLOSED_ON_MISSING_IP",
+              "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+              "LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE",
+              "LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY"
+            ],
+            "depended_on_by": [],
+            "entrypoints": [
+              "E2",
+              "E4",
+              "E5",
+              "E7"
+            ],
+            "assets": [
+              "A5",
+              "A6"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "fc06016fd54992ae56dc16b81d7a40a62d4c1bb392dba39ad106959fa3b20f59",
+            "merkle_sha256": "f05d406d7789ade42af137195331894f7c313373283574631542807b5937e0ee",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                38,
+                38,
+                38,
+                38,
+                38,
+                38,
+                38,
+                38
+              ],
+              "max_bdd_nodes": 38,
+              "mean_bdd_nodes": 38.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 2.6903,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
           }
         ],
         "receipt": null,
-        "smt2_bundle": null,
-        "_lemmas_note": "Truncated to 2 of 32 entries for contract sample"
+        "smt2_bundle": null
       }
     }
   },
@@ -201,19 +1647,15 @@
     "request": {
       "method": "POST",
       "path": "/api/v1/admin/security/lemmas/verify",
-      "actor": "WORKSPACE_ADMIN (AAL2)",
-      "body": {
-        "drt_samples_per_lemma": 32,
-        "complexity_permutations": 2
-      }
+      "actor": "WORKSPACE_ADMIN (AAL2)"
     },
     "response": {
       "status": 403,
       "headers": {
-        "x-request-id": "e1d5ce5cb95b45f8b059e5744b9e5160",
+        "x-request-id": "50e3e643db814def80e05c0f32defb07",
         "content-length": "416",
         "content-type": "application/problem+json",
-        "x-kb-aal2-expires-at": "2026-12-25T10:47:26.814604+00:00"
+        "x-kb-aal2-expires-at": "2026-12-25T12:17:58.813073+00:00"
       },
       "body": {
         "type": "urn:kanban:problem:INSUFFICIENT_CAPABILITY",
@@ -221,7 +1663,7 @@
         "status": 403,
         "code": "INSUFFICIENT_CAPABILITY",
         "detail": "Operation requires SERVER_ADMIN role.",
-        "request_id": "e1d5ce5cb95b45f8b059e5744b9e5160",
+        "request_id": "50e3e643db814def80e05c0f32defb07",
         "doc_href": "/docs/role-and-permission-matrix#capability-bitmask-and-deny-precedence",
         "help_summary": "Your effective role or capability bitmask does not include the required capability."
       }
@@ -236,20 +1678,20 @@
     "response": {
       "status": 200,
       "headers": {
-        "content-length": "40597",
+        "content-length": "40592",
         "content-type": "application/json",
         "cache-control": "no-store",
-        "x-request-id": "373bc5e772dc44ef95421afbab0708b3",
-        "x-kb-aal2-expires-at": "2026-12-25T10:47:26.823048+00:00"
+        "x-request-id": "9f972e6c81a64dac9d7308ceeee5fd19",
+        "x-kb-aal2-expires-at": "2026-12-25T12:17:58.824016+00:00"
       },
       "body": {
         "schema_version": "kb-lemma-report/v1",
         "spec_tree_sha256": "94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4",
         "reflected_constants_sha256": "8d70aac4b1b7a94242bbcd33e4d35ecfc3f71bb97cd5709b9f64a94b329161b1",
         "all_proven": true,
-        "verified_at": "2026-12-25T10:32:26.746361Z",
+        "verified_at": "2026-12-25T12:02:58.743398Z",
         "verification_mode": "cached",
-        "total_duration_ms": 76.768,
+        "total_duration_ms": 76.683,
         "caller_can_reverify": true,
         "summary": {
           "total_lemmas": 32,
@@ -336,7 +1778,7 @@
               "max_bdd_nodes": 13,
               "mean_bdd_nodes": 12.5,
               "node_count_cv": 0.04,
-              "solve_time_ms": 0.2361,
+              "solve_time_ms": 0.2484,
               "stable": true
             },
             "drt": null,
@@ -379,7 +1821,7 @@
               "max_bdd_nodes": 16,
               "mean_bdd_nodes": 16.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.3252,
+              "solve_time_ms": 0.3582,
               "stable": true
             },
             "drt": null,
@@ -388,11 +1830,1457 @@
             "stale_reasons": [],
             "counterexample": null,
             "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_ADMIN_ROUTE_AAL2_TOTALITY",
+            "tier": "reuse",
+            "domain": "auth_aal2",
+            "title": "100% Admin Route AAL2 Freshness (<=900s) and Admin Surface Provenance",
+            "description": "Every /api/v1/admin/* request requires require_admin_aal2, aal_level==2 within 900s, admin role, and admin-surface AAL2 provenance for MCP keys.",
+            "predicate_summary": "assumptions=2 -> obligation[auth_aal2] (100% Admin Route AAL2 Freshness (<=900s) and Admin Surface Provenance)",
+            "depends_on": [
+              "SRC_E1_EDGE_HEADER_ORIGIN",
+              "SRC_E2_CRYPTO_PRINCIPAL_ORIGIN"
+            ],
+            "depended_on_by": [
+              "INV_AAL2_FRESHNESS_AND_LOCKOUT_SAFETY",
+              "THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E2"
+            ],
+            "assets": [
+              "A1",
+              "A3"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "d3bb3fa7b01ddb185bdb28a5b8ab92bdf6cb72a5557110782321bca124281fb2",
+            "merkle_sha256": "de2c5fa36da134ddbd40aaca0ef8366b11adb49b56febe8b0a88c7c059362734",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                46,
+                47
+              ],
+              "max_bdd_nodes": 47,
+              "mean_bdd_nodes": 46.5,
+              "node_count_cv": 0.0108,
+              "solve_time_ms": 1.1056,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "INV_AAL2_FRESHNESS_AND_LOCKOUT_SAFETY",
+            "tier": "invariant",
+            "domain": "auth_aal2",
+            "title": "AAL2 Sliding/Absolute Window Expiry and Admin Auth-Card Lockout Prevention",
+            "description": "AAL2 never survives idle > 900s or absolute > 14400s, and auth-card mutations preserve >= 1 active admin login card (LOCKOUT_PREVENTED).",
+            "predicate_summary": "assumptions=3 -> obligation[auth_aal2] (AAL2 Sliding/Absolute Window Expiry and Admin Auth-Card Lockout Prevention)",
+            "depends_on": [
+              "SRC_E2_CRYPTO_PRINCIPAL_ORIGIN",
+              "LEM_ADMIN_ROUTE_AAL2_TOTALITY"
+            ],
+            "depended_on_by": [
+              "THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E2"
+            ],
+            "assets": [
+              "A1",
+              "A3"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "fb31b0eab961d63be550078a9a7fa6e5c6c87df337c32d2c24d128aa418822e0",
+            "merkle_sha256": "031f576258ccc940789cc580ccd86f7e47ae1123cc00129b3088781baeb18fea",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                61,
+                61,
+                49,
+                49,
+                49,
+                61,
+                61,
+                49
+              ],
+              "max_bdd_nodes": 61,
+              "mean_bdd_nodes": 55.0,
+              "node_count_cv": 0.1091,
+              "solve_time_ms": 3.3652,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE",
+            "tier": "reuse",
+            "domain": "obo_rbac",
+            "title": "Explicit-Deny Bitmask Precedence Across Direct and Ancestor Group ACLs",
+            "description": "Any DENY bit on the principal or any ancestor group clears the capability bit unconditionally: effective_mask == (direct_allow | group_allow) & ~deny.",
+            "predicate_summary": "assumptions=1 -> obligation[obo_rbac] (Explicit-Deny Bitmask Precedence Across Direct and Ancestor Group ACLs)",
+            "depends_on": [
+              "SRC_E2_CRYPTO_PRINCIPAL_ORIGIN"
+            ],
+            "depended_on_by": [
+              "INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION",
+              "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+              "THM_CONCURRENT_GRAPH_AND_LEDGER_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A5",
+              "A6"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "90e73f96ca1e596b86d586b9f3d0336b0821684295f6b4eeb167981c5527b8f8",
+            "merkle_sha256": "65ce95fbb5fd41711730026522c806d4afc6f53f313d4bb82bdd28724b0798f3",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                143,
+                133
+              ],
+              "max_bdd_nodes": 143,
+              "mean_bdd_nodes": 138.0,
+              "node_count_cv": 0.0362,
+              "solve_time_ms": 2.7347,
+              "stable": true
+            },
+            "drt": {
+              "lemma_id": "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE",
+              "oracle_id": "explicit_deny",
+              "seed_hex": "0x539c1151482362e2",
+              "samples_checked": 64,
+              "sample_trace_sha256": "21778f61f6ed29d304254fdea7d84536aea8e2692317858f12e6e7c5dd4f68ff",
+              "passed": true,
+              "mismatch": null
+            },
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "SRC_E7_UNTAMPERED_BYTES_AND_UNICODE_ORIGIN",
+            "tier": "sources",
+            "domain": "hostile_content_secrets",
+            "title": "E7 Pre-Encode UTF-16 Surrogate Rejection and Byte-Size Gate",
+            "description": "Inbound text, Markdown, HTML, and SVG payloads reject UTF-16 lone surrogates (0xD800..0xDFFF) and oversize bodies prior to UTF-8 encoding.",
+            "predicate_summary": "assumptions=1 -> obligation[hostile_content_secrets] (E7 Pre-Encode UTF-16 Surrogate Rejection and Byte-Size Gate)",
+            "depends_on": [],
+            "depended_on_by": [
+              "LEM_SANITIZATION_ORDER_AND_SVG_DAG_SAFETY",
+              "LEM_SECRET_PUSH_AND_EGRESS_SCRUB_TOTALITY",
+              "THM_HOSTILE_CONTENT_AND_SECRET_NON_EXFILTRATION"
+            ],
+            "entrypoints": [
+              "E7"
+            ],
+            "assets": [
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "f37f6e4bc3ba63c08e9795ee6ccee93a6dc5b7e79c920e4a6a26debd1aa64846",
+            "merkle_sha256": "69230fc07c2c0e114ccafb6e91aae08234f43ecd08207f74a4f343e07bc7f0e9",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                7,
+                7
+              ],
+              "max_bdd_nodes": 7,
+              "mean_bdd_nodes": 7.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.1151,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_SECRET_PUSH_AND_EGRESS_SCRUB_TOTALITY",
+            "tier": "reuse",
+            "domain": "hostile_content_secrets",
+            "title": "Inbound Push-Protection Rejection and Outbound Secret Scrubber Totality",
+            "description": "Pre-persistence push protection blocks detected secret classes, and outbound egress scrubbing strips both static patterns and ephemeral nonces.",
+            "predicate_summary": "assumptions=3 -> obligation[hostile_content_secrets] (Inbound Push-Protection Rejection and Outbound Secret Scrubber Totality)",
+            "depends_on": [
+              "SRC_E7_UNTAMPERED_BYTES_AND_UNICODE_ORIGIN"
+            ],
+            "depended_on_by": [
+              "INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION",
+              "THM_HOSTILE_CONTENT_AND_SECRET_NON_EXFILTRATION"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5",
+              "E6",
+              "E8"
+            ],
+            "assets": [
+              "A1",
+              "A2",
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "e2f78c5c2cd3e897bb73f9a7b2205ae888a1f8c143a13023c66c4d795964a79e",
+            "merkle_sha256": "7a79528429696e62828223b6d7484947bf0180167d94c36b9e78480e34e5da79",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                68,
+                66
+              ],
+              "max_bdd_nodes": 68,
+              "mean_bdd_nodes": 67.0,
+              "node_count_cv": 0.0149,
+              "solve_time_ms": 0.8681,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION",
+            "tier": "invariant",
+            "domain": "object_graph_ledger",
+            "title": "Activity SHA-256 Chain Continuity Under Crypto-Shred and UOG Link Conservation",
+            "description": "Activity chain sequences advance without gaps (<= 16 KiB payload), DEK crypto-shredding preserves outer row hashes, and broken links never drop silently.",
+            "predicate_summary": "assumptions=3 -> obligation[object_graph_ledger] (Activity SHA-256 Chain Continuity Under Crypto-Shred and UOG Link Conservation)",
+            "depends_on": [
+              "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE",
+              "LEM_SECRET_PUSH_AND_EGRESS_SCRUB_TOTALITY"
+            ],
+            "depended_on_by": [
+              "THM_CONCURRENT_GRAPH_AND_LEDGER_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A5",
+              "A6"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "546c0aff793e35c646bd982263e49c245cc9029f27b1ac938731f8aacd2c0332",
+            "merkle_sha256": "39ff8002f5a4b876c48ebb2daafa7ebd1c398e4ec91e018ecdd8644d269b79cc",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                56,
+                50,
+                54,
+                52,
+                54,
+                50,
+                52,
+                56
+              ],
+              "max_bdd_nodes": 56,
+              "mean_bdd_nodes": 53.0,
+              "node_count_cv": 0.0422,
+              "solve_time_ms": 3.1732,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "SRC_E6_SANDBOX_NAMESPACE_AND_DEPTH_ORIGIN",
+            "tier": "sources",
+            "domain": "agent_mcp_attenuation",
+            "title": "E6 Zero-Token Sandbox Isolation and Depth-1 GET Egress Stamping",
+            "description": "Sandboxed scripts hold zero raw token bytes in isolated network namespaces, and host EgressProxy forwards at most 10 GET requests stamped depth=1.",
+            "predicate_summary": "assumptions=1 -> obligation[agent_mcp_attenuation] (E6 Zero-Token Sandbox Isolation and Depth-1 GET Egress Stamping)",
+            "depends_on": [],
+            "depended_on_by": [
+              "LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT",
+              "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+            ],
+            "entrypoints": [
+              "E6"
+            ],
+            "assets": [
+              "A1",
+              "A4",
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "095059c51a627f672bbe9c46f8e38f743104c9c5002ea87f931caa048415bcd0",
+            "merkle_sha256": "495d56cfa9998d750fb9d0b1ae80b3e4cab3a9b26236cf08b1119441bd894a3a",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                22,
+                22
+              ],
+              "max_bdd_nodes": 22,
+              "mean_bdd_nodes": 22.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.3507,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT",
+            "tier": "reuse",
+            "domain": "agent_mcp_attenuation",
+            "title": "ScriptDepthGuard Recursion Block (409) at Depth >= 1 or Malformed Headers",
+            "description": "Duplicate, non-digit, or >= 1 X-Kanban-Script-Depth headers are blocked on script execution, workflow transitions, and MCP endpoints.",
+            "predicate_summary": "assumptions=1 -> obligation[agent_mcp_attenuation] (ScriptDepthGuard Recursion Block (409) at Depth >= 1 or Malformed Headers)",
+            "depends_on": [
+              "SRC_E6_SANDBOX_NAMESPACE_AND_DEPTH_ORIGIN"
+            ],
+            "depended_on_by": [
+              "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
+              "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5",
+              "E6"
+            ],
+            "assets": [
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "b6437b8e863fc73385806205b160ee7afdcdaece67952980ff265be986866cea",
+            "merkle_sha256": "e62bef4687371a46de6168be7ecc6449f4ea940f12deff1f5812b6dd514bde79",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                18,
+                20
+              ],
+              "max_bdd_nodes": 20,
+              "mean_bdd_nodes": 19.0,
+              "node_count_cv": 0.0526,
+              "solve_time_ms": 0.4193,
+              "stable": true
+            },
+            "drt": {
+              "lemma_id": "LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT",
+              "oracle_id": "script_depth_guard",
+              "seed_hex": "0x40efa7cc675b1c57",
+              "samples_checked": 64,
+              "sample_trace_sha256": "70c58fad560085af2149bfce7cf0ad30f0f9580491bda902390737b080e67cce",
+              "passed": true,
+              "mismatch": null
+            },
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "SRC_E5_MCP_SURFACE_AND_SESSION_ORIGIN",
+            "tier": "sources",
+            "domain": "agent_mcp_attenuation",
+            "title": "E5 MCP Surface Isolation, Non-Batch JSON-RPC, and Session Binding",
+            "description": "MCP requests target an isolated surface registry (agent, docs, admin), reject JSON-RPC batches and >1 MiB bodies, and verify session fingerprints.",
+            "predicate_summary": "assumptions=1 -> obligation[agent_mcp_attenuation] (E5 MCP Surface Isolation, Non-Batch JSON-RPC, and Session Binding)",
+            "depends_on": [],
+            "depended_on_by": [
+              "LEM_CIDR_FAIL_CLOSED_ON_MISSING_IP",
+              "LEM_MCP_CONNECTION_SCOPE_NARROWING",
+              "LEM_MCP_SURFACE_AND_TOOL_CONFINEMENT",
+              "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+            ],
+            "entrypoints": [
+              "E5"
+            ],
+            "assets": [
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "8da1eaf32d42e0fe3e041b7e8a2c523a3ae34ec12f12dfde22f2c15ac55e78fe",
+            "merkle_sha256": "e2c2ea2fbfd714ec19efc7f151859f09c7e6526cc32341ccef64a21ba1982a8b",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                14,
+                14
+              ],
+              "max_bdd_nodes": 14,
+              "mean_bdd_nodes": 14.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.2378,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_MCP_CONNECTION_SCOPE_NARROWING",
+            "tier": "reuse",
+            "domain": "agent_mcp_attenuation",
+            "title": "Monotonic MCP Connection Scope Narrowing and Multi-Project Global Block",
+            "description": "intersect_key_and_connection_scope strictly narrows allowed projects and workspaces and rejects multi-project keys on global /mcp/{surface}.",
+            "predicate_summary": "assumptions=2 -> obligation[agent_mcp_attenuation] (Monotonic MCP Connection Scope Narrowing and Multi-Project Global Block)",
+            "depends_on": [
+              "SRC_E5_MCP_SURFACE_AND_SESSION_ORIGIN"
+            ],
+            "depended_on_by": [
+              "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
+              "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+            ],
+            "entrypoints": [
+              "E5"
+            ],
+            "assets": [
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "fa83a934ee5c369dcc6778e13ee5c8fcfcc8610bcff61c52f594bbb3eaf5dded",
+            "merkle_sha256": "7251f37273c33674fa33d20a5bca0d8f6ca2ec3de382bc43f53077a32bf35fd4",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                67,
+                62
+              ],
+              "max_bdd_nodes": 67,
+              "mean_bdd_nodes": 64.5,
+              "node_count_cv": 0.0388,
+              "solve_time_ms": 0.9855,
+              "stable": true
+            },
+            "drt": {
+              "lemma_id": "LEM_MCP_CONNECTION_SCOPE_NARROWING",
+              "oracle_id": "mcp_connection_scope",
+              "seed_hex": "0x56a23596d058632a",
+              "samples_checked": 64,
+              "sample_trace_sha256": "b39fe2eb7b64c6ff690c3f1b9ed1cadaab36bd9e436784edb2de3bf952ec3fdb",
+              "passed": true,
+              "mismatch": null
+            },
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+            "tier": "reuse",
+            "domain": "obo_rbac",
+            "title": "Quadruple OBO Intersection and CredentialBoundary Project Clamp",
+            "description": "Effective capabilities never exceed human_mask & agent_mask & token_mask & boundary_mask, collapsing to NONE on inactive principals or foreign projects.",
+            "predicate_summary": "assumptions=4 -> obligation[obo_rbac] (Quadruple OBO Intersection and CredentialBoundary Project Clamp)",
+            "depends_on": [
+              "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE"
+            ],
+            "depended_on_by": [
+              "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
+              "INV_ISSUE_LEASE_FENCING_MONOTONICITY",
+              "LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE",
+              "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A4",
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "e2708e694298b5580bfc443d8a118ee58a01bce7535917008242daeba40486dc",
+            "merkle_sha256": "fbf84dcb030e52b257cb348b15348f024496cc89c2302d64ee5ee40d6fd57237",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                471,
+                382
+              ],
+              "max_bdd_nodes": 471,
+              "mean_bdd_nodes": 426.5,
+              "node_count_cv": 0.1043,
+              "solve_time_ms": 5.546,
+              "stable": true
+            },
+            "drt": {
+              "lemma_id": "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+              "oracle_id": "obo_effective_caps",
+              "seed_hex": "0x5ca7c8baee6cb2b8",
+              "samples_checked": 64,
+              "sample_trace_sha256": "751e1dbafc562ebc90dd56d382ecd75dc139b7ba9ce239ae3dde336eee288872",
+              "passed": true,
+              "mismatch": null
+            },
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
+            "tier": "invariant",
+            "domain": "agent_mcp_attenuation",
+            "title": "AMEP I1..I5 Transitive Multi-Hop Delegation Subset Attenuation",
+            "description": "Every delegation hop strictly narrows workspaces, projects, capability bits, and expiry while bounding ephemeral calls <= 25 and depth <= 4.",
+            "predicate_summary": "assumptions=1 -> obligation[agent_mcp_attenuation] (AMEP I1..I5 Transitive Multi-Hop Delegation Subset Attenuation)",
+            "depends_on": [
+              "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+              "LEM_MCP_CONNECTION_SCOPE_NARROWING",
+              "LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT"
+            ],
+            "depended_on_by": [
+              "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS",
+              "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+            ],
+            "entrypoints": [
+              "E3",
+              "E5",
+              "E6"
+            ],
+            "assets": [
+              "A4",
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "911abeaf31d8c272f0bc873be222aad65fa32337a696daf0aea7c8078bb1e692",
+            "merkle_sha256": "36b9aaae1135979bb9ddaeea3509d48bd4e3999782e0164ecd0c8fc21bdb808d",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                222,
+                214,
+                231,
+                206,
+                247,
+                210,
+                198,
+                186
+              ],
+              "max_bdd_nodes": 247,
+              "mean_bdd_nodes": 214.25,
+              "node_count_cv": 0.0835,
+              "solve_time_ms": 18.867,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "SRC_E3_INTERNAL_HMAC_ORIGIN",
+            "tier": "sources",
+            "domain": "auth_aal2",
+            "title": "E3 Internal Service HKDF-HMAC and 300s Replay Window",
+            "description": "Dedicated /internal/* routes accept requests only with verified CRYP-01 HKDF-HMAC and clock drift <= 300 seconds.",
+            "predicate_summary": "assumptions=1 -> obligation[auth_aal2] (E3 Internal Service HKDF-HMAC and 300s Replay Window)",
+            "depends_on": [],
+            "depended_on_by": [
+              "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS"
+            ],
+            "entrypoints": [
+              "E3"
+            ],
+            "assets": [
+              "A1",
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "d9a1b2b4d10142757f8d1c502436a9600cae2687220580cf2ec0fab3eb412752",
+            "merkle_sha256": "de83741ad9ba85f5b7148488df77fab25e6c98f165ec38f355fff76f2573e890",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                24,
+                24
+              ],
+              "max_bdd_nodes": 24,
+              "mean_bdd_nodes": 24.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.3723,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS",
+            "tier": "invariant",
+            "domain": "agent_mcp_attenuation",
+            "title": "AMEP I6 Immediate Root-Authority Revocation Cascade Across Delegated Hops",
+            "description": "Attenuation never outlives root authority: revoking or deactivating any ancestor principal, API key, or workflow execution kills child authority.",
+            "predicate_summary": "assumptions=2 -> obligation[agent_mcp_attenuation] (AMEP I6 Immediate Root-Authority Revocation Cascade Across Delegated Hops)",
+            "depends_on": [
+              "SRC_E3_INTERNAL_HMAC_ORIGIN",
+              "INV_AMEP_DELEGATION_ATTENUATION_CHAIN"
+            ],
+            "depended_on_by": [
+              "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+            ],
+            "entrypoints": [
+              "E3",
+              "E4",
+              "E5",
+              "E6"
+            ],
+            "assets": [
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "37f92c3f97c579d93c0abb098ee6d03627da6b94c5a71fb633e3fbccc2dd0479",
+            "merkle_sha256": "966c9384190e118919c60a16e12efec5db85da402f0c0a5b2165bb32b4475dff",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                15,
+                15,
+                15,
+                15,
+                15,
+                15,
+                15,
+                15
+              ],
+              "max_bdd_nodes": 15,
+              "mean_bdd_nodes": 15.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 1.5225,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "SRC_E8_OPERATOR_CLI_AND_HKDF_DOMAIN_ORIGIN",
+            "tier": "sources",
+            "domain": "auth_aal2",
+            "title": "E8 Keyring 0600 Hygiene, Secret-Free argv, and HKDF Domain Separation",
+            "description": "CLI and startup key providers reject secrets on argv, enforce 0600 non-symlink keyrings, and separate MASTER_KEK, PEPPER, and SESSION domains.",
+            "predicate_summary": "assumptions=1 -> obligation[auth_aal2] (E8 Keyring 0600 Hygiene, Secret-Free argv, and HKDF Domain Separation)",
+            "depends_on": [],
+            "depended_on_by": [
+              "LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL",
+              "THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E8"
+            ],
+            "assets": [
+              "A1"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "bf879fe7d523926808b14ba494209db8b2a0543eacc78c5de4080506574c7916",
+            "merkle_sha256": "0a4cd4caf17a44870f4832ef11d12553f1ed37e102252c9ceb2c0f6eb4aa59a1",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                27,
+                27
+              ],
+              "max_bdd_nodes": 27,
+              "mean_bdd_nodes": 27.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.4006,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL",
+            "tier": "reuse",
+            "domain": "auth_aal2",
+            "title": "S13.2 Custom-Field Escalation Matrix and 3-Principal SERVER Dual Control",
+            "description": "Custom field script escalation enforces REQUIRED_APPROVER_TIERS, HMAC manifest binding, 3 distinct principals on SERVER tier, and zero SERVER cache.",
+            "predicate_summary": "assumptions=2 -> obligation[auth_aal2] (S13.2 Custom-Field Escalation Matrix and 3-Principal SERVER Dual Control)",
+            "depends_on": [
+              "SRC_E8_OPERATOR_CLI_AND_HKDF_DOMAIN_ORIGIN"
+            ],
+            "depended_on_by": [
+              "INV_CUSTOM_FIELD_TAMPER_AUTO_REVOCATION",
+              "THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E2",
+              "E6"
+            ],
+            "assets": [
+              "A1",
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "2f6c1cc66c0c906be34cebcc2dabf489d21ac47a9fec780a2870f74aca147756",
+            "merkle_sha256": "19236b29ef71ea92ba4feb70a547b89479581eec7545ae42cbee407c35f789ae",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                78,
+                78
+              ],
+              "max_bdd_nodes": 78,
+              "mean_bdd_nodes": 78.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 2.008,
+              "stable": true
+            },
+            "drt": {
+              "lemma_id": "LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL",
+              "oracle_id": "s132_escalation",
+              "seed_hex": "0x2ba1c68497b2d1c8",
+              "samples_checked": 64,
+              "sample_trace_sha256": "7b83c17c6009fd2d5428863bea446e41b91a792d4265710b5ea09543823e39b3",
+              "passed": true,
+              "mismatch": null
+            },
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "INV_CUSTOM_FIELD_TAMPER_AUTO_REVOCATION",
+            "tier": "invariant",
+            "domain": "auth_aal2",
+            "title": "Single-Byte Custom Field Manifest Drift Auto-Revocation Invariant",
+            "description": "Any mutation altering a custom field script or metadata digest revokes its cryptographic approval and blocks execution fail-closed.",
+            "predicate_summary": "assumptions=2 -> obligation[auth_aal2] (Single-Byte Custom Field Manifest Drift Auto-Revocation Invariant)",
+            "depends_on": [
+              "LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL"
+            ],
+            "depended_on_by": [
+              "THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E2",
+              "E6"
+            ],
+            "assets": [
+              "A1",
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "1fcaf797d4dac0ac819e5965ada367b108cf2faca73da45b656b712119189ae1",
+            "merkle_sha256": "13a7552cdc015650e470d4e30162c01a4bf7953a1af35b69df942908c306e1df",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                56,
+                56,
+                54,
+                54,
+                56,
+                54,
+                56,
+                56
+              ],
+              "max_bdd_nodes": 56,
+              "mean_bdd_nodes": 55.25,
+              "node_count_cv": 0.0175,
+              "solve_time_ms": 2.6107,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "INV_ISSUE_LEASE_FENCING_MONOTONICITY",
+            "tier": "invariant",
+            "domain": "object_graph_ledger",
+            "title": "Monotonic Issue Lease Fencing and Foreign Active-Lease Exclusion",
+            "description": "Issue mutations reject stale fencing tokens (< current) and foreign unexpired leases with HTTP 409 conflict.",
+            "predicate_summary": "assumptions=1 -> obligation[object_graph_ledger] (Monotonic Issue Lease Fencing and Foreign Active-Lease Exclusion)",
+            "depends_on": [
+              "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP"
+            ],
+            "depended_on_by": [
+              "THM_CONCURRENT_GRAPH_AND_LEDGER_INTEGRITY"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A5",
+              "A6"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "f274eea186c9569189e9494077a9ef61a8a57ed4d770dbb92f02d372cedd42be",
+            "merkle_sha256": "7df7e8ffde55c74923523777585fb8117a4303bee76a964e7dafbd7f07f5c689",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                64,
+                64,
+                64,
+                64,
+                64,
+                64,
+                64,
+                64
+              ],
+              "max_bdd_nodes": 64,
+              "mean_bdd_nodes": 64.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 4.9854,
+              "stable": true
+            },
+            "drt": {
+              "lemma_id": "INV_ISSUE_LEASE_FENCING_MONOTONICITY",
+              "oracle_id": "lease_fencing",
+              "seed_hex": "0xf91b3b070a3fc67e",
+              "samples_checked": 64,
+              "sample_trace_sha256": "cdb477af6ae5d7370bdc48ff0ec0d3f84f805a1b9d68990bd9f583114f2836b4",
+              "passed": true,
+              "mismatch": null
+            },
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_CIDR_FAIL_CLOSED_ON_MISSING_IP",
+            "tier": "reuse",
+            "domain": "auth_aal2",
+            "title": "CredentialBoundary CIDR Fail-Closed on Missing or Invalid Client IP",
+            "description": "Unified CredentialBoundary.allows_ip returns False whenever allowed_cidrs is non-empty and client_ip is None, empty, malformed, or outside CIDRs.",
+            "predicate_summary": "assumptions=1 -> obligation[auth_aal2] (CredentialBoundary CIDR Fail-Closed on Missing or Invalid Client IP)",
+            "depends_on": [
+              "SRC_E2_CRYPTO_PRINCIPAL_ORIGIN",
+              "SRC_E5_MCP_SURFACE_AND_SESSION_ORIGIN"
+            ],
+            "depended_on_by": [
+              "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A3",
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "68f8fa7062b0ac97d22a0cf6e7ae85e0d51a9b539f1be6a5624a6c7524db217a",
+            "merkle_sha256": "3c62d666227cad923004d5fe77120273f1f3cb3764693e75794ca27e44bad32c",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                12,
+                14
+              ],
+              "max_bdd_nodes": 14,
+              "mean_bdd_nodes": 13.0,
+              "node_count_cv": 0.0769,
+              "solve_time_ms": 0.2241,
+              "stable": true
+            },
+            "drt": {
+              "lemma_id": "LEM_CIDR_FAIL_CLOSED_ON_MISSING_IP",
+              "oracle_id": "cidr_allows_ip",
+              "seed_hex": "0xb3a8175b27be8313",
+              "samples_checked": 64,
+              "sample_trace_sha256": "50013768629b7e2355cf7c64529a62f4b5c7d5439330e7570ed0690bc40c3bfa",
+              "passed": true,
+              "mismatch": null
+            },
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_MCP_SURFACE_AND_TOOL_CONFINEMENT",
+            "tier": "reuse",
+            "domain": "agent_mcp_attenuation",
+            "title": "MCP Surface Path Confinement and Tool Capability Bitmask Enforcement",
+            "description": "Non-admin surfaces cannot touch /api/v1/admin/*, docs credentials mutate only docs/pages/stickies, and every tool call satisfies boundary_mask.",
+            "predicate_summary": "assumptions=2 -> obligation[agent_mcp_attenuation] (MCP Surface Path Confinement and Tool Capability Bitmask Enforcement)",
+            "depends_on": [
+              "SRC_E5_MCP_SURFACE_AND_SESSION_ORIGIN"
+            ],
+            "depended_on_by": [
+              "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A4",
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "dfa6a945f64304b9a3f9943d111b132c5b9dbe93b7132dd9d670edeca4636052",
+            "merkle_sha256": "e341eebc5eb171c28da69cc298ec63d343c71a52df4cd970146a162d9084c3fc",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                73,
+                71
+              ],
+              "max_bdd_nodes": 73,
+              "mean_bdd_nodes": 72.0,
+              "node_count_cv": 0.0139,
+              "solve_time_ms": 1.227,
+              "stable": true
+            },
+            "drt": {
+              "lemma_id": "LEM_MCP_SURFACE_AND_TOOL_CONFINEMENT",
+              "oracle_id": "mcp_surface_confinement",
+              "seed_hex": "0x33a45314e0fabcd5",
+              "samples_checked": 64,
+              "sample_trace_sha256": "cef8abfd64a9f17416b674045927dca3d68c256807b774e05eb0f87a53cb77da",
+              "passed": true,
+              "mismatch": null
+            },
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "SRC_DB_GUC_TRANSACTION_ORIGIN",
+            "tier": "sources",
+            "domain": "postgres_rls",
+            "title": "Database Transaction-Local 10-GUC Binding and Non-Bypass Role Guard",
+            "description": "RLSSessionFactory blocks ORM execution unless all 10 app.* GUCs are bound via SET LOCAL inside an active transaction on a NOBYPASSRLS role.",
+            "predicate_summary": "assumptions=1 -> obligation[postgres_rls] (Database Transaction-Local 10-GUC Binding and Non-Bypass Role Guard)",
+            "depends_on": [],
+            "depended_on_by": [
+              "LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY",
+              "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A5",
+              "A6"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "e18b669e323a4a43f632b555d5efd2b44742af641c5c10964e3b7d00c73afdfb",
+            "merkle_sha256": "8ddf25c56dc9406203184457d544afab122d68821ec37d5fbf0a5b2a20403a90",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                31,
+                31
+              ],
+              "max_bdd_nodes": 31,
+              "mean_bdd_nodes": 31.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.3988,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY",
+            "tier": "reuse",
+            "domain": "postgres_rls",
+            "title": "PostgreSQL AS RESTRICTIVE Workspace Isolation and WITH CHECK Symmetry",
+            "description": "AS RESTRICTIVE workspace policies combine via AND, neutralizing extra PERMISSIVE policies and preventing cross-workspace UPDATE moves.",
+            "predicate_summary": "assumptions=3 -> obligation[postgres_rls] (PostgreSQL AS RESTRICTIVE Workspace Isolation and WITH CHECK Symmetry)",
+            "depends_on": [
+              "SRC_DB_GUC_TRANSACTION_ORIGIN"
+            ],
+            "depended_on_by": [
+              "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A5",
+              "A6"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "4fa7546f1f42eafae319b73c2c9c557a3f54da0a9f9d9c0fff168e6d1ddf85d4",
+            "merkle_sha256": "a7dfa3621d04560ef1a063a3d16ca66cac731c1f977353c5e9ac51b356db6500",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                45,
+                45
+              ],
+              "max_bdd_nodes": 45,
+              "mean_bdd_nodes": 45.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.751,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE",
+            "tier": "reuse",
+            "domain": "obo_rbac",
+            "title": "S3.4 Uniform 404 Anti-Enumeration and 25.0ms Timing Floor",
+            "description": "Missing, RLS-hidden, and VIEW-denied objects all return HTTP 404 padded to >= 25ms; HTTP 403 is emitted exclusively when VIEW is held.",
+            "predicate_summary": "assumptions=4 -> obligation[obo_rbac] (S3.4 Uniform 404 Anti-Enumeration and 25.0ms Timing Floor)",
+            "depends_on": [
+              "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP"
+            ],
+            "depended_on_by": [
+              "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
+            ],
+            "entrypoints": [
+              "E2"
+            ],
+            "assets": [
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "b779ddfce2fc5efe27febef1ba4c375d92508e5cdc421d799e74ce7af6f2251e",
+            "merkle_sha256": "715ebad4320fee08edee9fb6997acd1bd6d994cb7cbf64f7fd25fc950cd515b3",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                55,
+                55
+              ],
+              "max_bdd_nodes": 55,
+              "mean_bdd_nodes": 55.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 1.353,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "LEM_SANITIZATION_ORDER_AND_SVG_DAG_SAFETY",
+            "tier": "reuse",
+            "domain": "hostile_content_secrets",
+            "title": "Hidden-DOM Pre-nh3 Pruning Order and Acyclic SVG <use> Depth Bound",
+            "description": "Hidden-DOM paste-jacking pruning executes strictly before nh3 strips style attributes, and SVG sanitizer blocks DTDs, external hrefs, and <use> depth > 5.",
+            "predicate_summary": "assumptions=1 -> obligation[hostile_content_secrets] (Hidden-DOM Pre-nh3 Pruning Order and Acyclic SVG <use> Depth Bound)",
+            "depends_on": [
+              "SRC_E7_UNTAMPERED_BYTES_AND_UNICODE_ORIGIN"
+            ],
+            "depended_on_by": [
+              "THM_HOSTILE_CONTENT_AND_SECRET_NON_EXFILTRATION"
+            ],
+            "entrypoints": [
+              "E2",
+              "E5",
+              "E7"
+            ],
+            "assets": [
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "7be7b811bf7d65cda797be5fe232e4518e1f92b21184cf479bf9866b8a9e8b8f",
+            "merkle_sha256": "a7b85fbbd0a69e84e3e91761d1439ec7e2ee50f56c540ec65fe27daf8abfc057",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                65,
+                63
+              ],
+              "max_bdd_nodes": 65,
+              "mean_bdd_nodes": 64.0,
+              "node_count_cv": 0.0156,
+              "solve_time_ms": 1.1285,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "SRC_E4_REALTIME_AND_RUNNER_POP_ORIGIN",
+            "tier": "sources",
+            "domain": "agent_mcp_attenuation",
+            "title": "E4 WebSocket Origin, Session Pre-Auth, and 16-Connection Cap",
+            "description": "Realtime channels validate Origin and session cookies prior to accept and cap concurrent connections per principal at <= 16.",
+            "predicate_summary": "assumptions=1 -> obligation[agent_mcp_attenuation] (E4 WebSocket Origin, Session Pre-Auth, and 16-Connection Cap)",
+            "depends_on": [],
+            "depended_on_by": [
+              "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION"
+            ],
+            "entrypoints": [
+              "E4"
+            ],
+            "assets": [
+              "A2",
+              "A4"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "87b476e7ecceca182166c5c1370ae5bb5603f4d8421dce163b1d3fa9098b31a2",
+            "merkle_sha256": "1759920e06155531944688bc4c9dba813b840ec69401d586910ca33f20b3e466",
+            "complexity": {
+              "permutations_checked": 2,
+              "seed_node_counts": [
+                12,
+                12
+              ],
+              "max_bdd_nodes": 12,
+              "mean_bdd_nodes": 12.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.2397,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 0,
+            "canaries_total": 0,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY",
+            "tier": "theorem",
+            "domain": "auth_aal2",
+            "title": "Theorem 2: Admin Studio and Script Escalation AAL2 & Dual-Control Integrity",
+            "description": "No /api/v1/admin/* mutation or escalated custom-field script executes without fresh AAL2, untampered manifest HMAC, and SERVER 3-party dual control.",
+            "predicate_summary": "assumptions=1 -> obligation[auth_aal2] (Theorem 2: Admin Studio and Script Escalation AAL2 & Dual-Control Integrity)",
+            "depends_on": [
+              "SRC_E1_EDGE_HEADER_ORIGIN",
+              "SRC_E8_OPERATOR_CLI_AND_HKDF_DOMAIN_ORIGIN",
+              "LEM_ADMIN_ROUTE_AAL2_TOTALITY",
+              "LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL",
+              "INV_AAL2_FRESHNESS_AND_LOCKOUT_SAFETY",
+              "INV_CUSTOM_FIELD_TAMPER_AUTO_REVOCATION"
+            ],
+            "depended_on_by": [],
+            "entrypoints": [
+              "E1",
+              "E2",
+              "E3",
+              "E5",
+              "E8"
+            ],
+            "assets": [
+              "A1",
+              "A2",
+              "A3"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "932a336ac5326342f96c610d1c1a44b1890c0d03024aabaecc1d6def7607d17c",
+            "merkle_sha256": "d258cae198373786be76da170183cceab34672d1e98209671c0b8b4ed5beb6f1",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                15,
+                10,
+                11,
+                9,
+                13,
+                15,
+                9,
+                13
+              ],
+              "max_bdd_nodes": 15,
+              "mean_bdd_nodes": 11.875,
+              "node_count_cv": 0.195,
+              "solve_time_ms": 0.5446,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION",
+            "tier": "theorem",
+            "domain": "agent_mcp_attenuation",
+            "title": "Theorem 3: Sub-Agent & Sandbox Monotonic Attenuation and Revocation Liveness",
+            "description": "No MCP client, sub-agent, or sandboxed script can amplify capabilities, recurse past depth 1, or execute after ancestor credential revocation.",
+            "predicate_summary": "assumptions=1 -> obligation[agent_mcp_attenuation] (Theorem 3: Sub-Agent & Sandbox Monotonic Attenuation and Revocation Liveness)",
+            "depends_on": [
+              "SRC_E4_REALTIME_AND_RUNNER_POP_ORIGIN",
+              "SRC_E5_MCP_SURFACE_AND_SESSION_ORIGIN",
+              "SRC_E6_SANDBOX_NAMESPACE_AND_DEPTH_ORIGIN",
+              "LEM_MCP_CONNECTION_SCOPE_NARROWING",
+              "LEM_MCP_SURFACE_AND_TOOL_CONFINEMENT",
+              "LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT",
+              "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
+              "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS"
+            ],
+            "depended_on_by": [],
+            "entrypoints": [
+              "E3",
+              "E4",
+              "E5",
+              "E6"
+            ],
+            "assets": [
+              "A4",
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "920f6b4c9f45d87a88466165a99578953300fae38165d4279087ec26e1e1764b",
+            "merkle_sha256": "ba8c127f71b13889a083334c01aed16c9fafc25c55b073ca02c09a070f573d67",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                41,
+                41,
+                41,
+                33,
+                41,
+                33,
+                33,
+                33
+              ],
+              "max_bdd_nodes": 41,
+              "mean_bdd_nodes": 37.0,
+              "node_count_cv": 0.1081,
+              "solve_time_ms": 4.5194,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "THM_CONCURRENT_GRAPH_AND_LEDGER_INTEGRITY",
+            "tier": "theorem",
+            "domain": "object_graph_ledger",
+            "title": "Theorem 4: Serializable Lease Fencing, UOG Conservation, and Ledger Integrity",
+            "description": "Concurrent mutations enforce fencing safety, explicit-deny precedence, zero silent broken-link loss, and unbroken per-workspace SHA-256 chains.",
+            "predicate_summary": "assumptions=1 -> obligation[object_graph_ledger] (Theorem 4: Serializable Lease Fencing, UOG Conservation, and Ledger Integrity)",
+            "depends_on": [
+              "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE",
+              "INV_ISSUE_LEASE_FENCING_MONOTONICITY",
+              "INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION"
+            ],
+            "depended_on_by": [],
+            "entrypoints": [
+              "E2",
+              "E5"
+            ],
+            "assets": [
+              "A5",
+              "A6"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "6b76d0e8c5b46c97e1de9dc9758fb4ce0cdf25467a44c4ef290f81035ec533d3",
+            "merkle_sha256": "7a64cea754d94ac0913a04ff6fdde623962e19543c9c192accd1c0d5b291fbbf",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                9,
+                10,
+                13,
+                12,
+                13,
+                9,
+                9,
+                9
+              ],
+              "max_bdd_nodes": 13,
+              "mean_bdd_nodes": 10.5,
+              "node_count_cv": 0.165,
+              "solve_time_ms": 0.5215,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "THM_HOSTILE_CONTENT_AND_SECRET_NON_EXFILTRATION",
+            "tier": "theorem",
+            "domain": "hostile_content_secrets",
+            "title": "Theorem 5: Hostile Input Disarmament and Zero Secret Exfiltration",
+            "description": "No persisted or outbound LLM/CLI/receipt payload carries UTF-16 surrogates, hidden-DOM prompt injections, SVG bombs, or unscrubbed platform secrets.",
+            "predicate_summary": "assumptions=1 -> obligation[hostile_content_secrets] (Theorem 5: Hostile Input Disarmament and Zero Secret Exfiltration)",
+            "depends_on": [
+              "SRC_E7_UNTAMPERED_BYTES_AND_UNICODE_ORIGIN",
+              "LEM_SANITIZATION_ORDER_AND_SVG_DAG_SAFETY",
+              "LEM_SECRET_PUSH_AND_EGRESS_SCRUB_TOTALITY"
+            ],
+            "depended_on_by": [],
+            "entrypoints": [
+              "E2",
+              "E5",
+              "E6",
+              "E7",
+              "E8"
+            ],
+            "assets": [
+              "A1",
+              "A2",
+              "A4",
+              "A5"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "d23f637894b51cede0c9e987c420f6acb83453391b51a759a858f7e0ae107610",
+            "merkle_sha256": "dd322ada510ba20c277de19c0f0025e5dbe85389a223d3c73ffbb2dc46f28240",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8
+              ],
+              "max_bdd_nodes": 8,
+              "mean_bdd_nodes": 8.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 0.5603,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
+          },
+          {
+            "lemma_id": "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
+            "tier": "theorem",
+            "domain": "postgres_rls",
+            "title": "Theorem 1: Zero Cross-Tenant Data Disclosure or Status/Timing Enumeration",
+            "description": "No request or DB session can read, mutate, or 403-enumerate any object outside the caller's workspace, allowed project set, and VIEW capability.",
+            "predicate_summary": "assumptions=2 -> obligation[postgres_rls] (Theorem 1: Zero Cross-Tenant Data Disclosure or Status/Timing Enumeration)",
+            "depends_on": [
+              "SRC_E2_CRYPTO_PRINCIPAL_ORIGIN",
+              "SRC_DB_GUC_TRANSACTION_ORIGIN",
+              "LEM_CIDR_FAIL_CLOSED_ON_MISSING_IP",
+              "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
+              "LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE",
+              "LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY"
+            ],
+            "depended_on_by": [],
+            "entrypoints": [
+              "E2",
+              "E4",
+              "E5",
+              "E7"
+            ],
+            "assets": [
+              "A5",
+              "A6"
+            ],
+            "verdict": "PROVEN",
+            "spec_sha256": "fc06016fd54992ae56dc16b81d7a40a62d4c1bb392dba39ad106959fa3b20f59",
+            "merkle_sha256": "f05d406d7789ade42af137195331894f7c313373283574631542807b5937e0ee",
+            "complexity": {
+              "permutations_checked": 8,
+              "seed_node_counts": [
+                38,
+                38,
+                38,
+                38,
+                38,
+                38,
+                38,
+                38
+              ],
+              "max_bdd_nodes": 38,
+              "mean_bdd_nodes": 38.0,
+              "node_count_cv": 0.0,
+              "solve_time_ms": 2.6903,
+              "stable": true
+            },
+            "drt": null,
+            "canaries_killed": 1,
+            "canaries_total": 1,
+            "stale_reasons": [],
+            "counterexample": null,
+            "counterexample_redacted": false
           }
         ],
         "receipt": null,
-        "smt2_bundle": null,
-        "_lemmas_note": "Truncated to 2 of 32 entries for contract sample"
+        "smt2_bundle": null
       }
     }
   },
@@ -400,34 +3288,25 @@
     "request": {
       "method": "POST",
       "path": "/api/v1/admin/security/lemmas/verify",
-      "actor": "SERVER_ADMIN (AAL2)",
-      "body": {
-        "lemma_ids": [
-          "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
-        ],
-        "drt_samples_per_lemma": 32,
-        "complexity_permutations": 2,
-        "include_rls": true,
-        "include_smt2": false
-      }
+      "actor": "SERVER_ADMIN (AAL2)"
     },
     "response": {
       "status": 200,
       "headers": {
-        "content-length": "3472",
+        "content-length": "3471",
         "content-type": "application/json",
         "cache-control": "no-store",
-        "x-request-id": "8c249fd7a1c247eebfb2979ad26d52b5",
-        "x-kb-aal2-expires-at": "2026-12-25T10:47:26.864186+00:00"
+        "x-request-id": "a76715969106431ba9ede45c1d1eb843",
+        "x-kb-aal2-expires-at": "2026-12-25T12:17:58.868247+00:00"
       },
       "body": {
         "schema_version": "kb-lemma-report/v1",
         "spec_tree_sha256": "d8d02a45e94e2ca8a7004da06e7cd4d29d3d64e40e8fd38eb1e13a8439325f44",
         "reflected_constants_sha256": "8d70aac4b1b7a94242bbcd33e4d35ecfc3f71bb97cd5709b9f64a94b329161b1",
         "all_proven": true,
-        "verified_at": "2026-12-25T10:32:26.880547Z",
+        "verified_at": "2026-12-25T12:02:58.885207Z",
         "verification_mode": "live",
-        "total_duration_ms": 14.527,
+        "total_duration_ms": 14.913,
         "caller_can_reverify": true,
         "summary": {
           "total_lemmas": 1,
@@ -447,7 +3326,7 @@
           },
           "canaries_killed": 1,
           "canaries_total": 1,
-          "drt_executed": true,
+          "drt_executed": false,
           "drt_oracles_checked": 0,
           "drt_samples_total": 0,
           "drt_mismatches_count": 0
@@ -516,7 +3395,7 @@
               "max_bdd_nodes": 38,
               "mean_bdd_nodes": 38.0,
               "node_count_cv": 0.0,
-              "solve_time_ms": 0.8399,
+              "solve_time_ms": 0.8492,
               "stable": true
             },
             "drt": null,
@@ -529,18 +3408,18 @@
         ],
         "receipt": {
           "schema_version": "kb-lemma-receipt/v1",
-          "receipt_id": "73e46666-2a17-459f-824c-22e09fea09eb",
-          "receipt_sha256": "3bc77b56bd564f80a44585ecc62342f6ffc00b5cde26c197e511eba219444cf5",
-          "request_id": "8c249fd7a1c247eebfb2979ad26d52b5",
+          "receipt_id": "7c066957-f0a8-496e-bff3-d1fdb3842946",
+          "receipt_sha256": "7adac9e099be599de1e8bea2a43f60692d644676248533504e6315c3ee936cb5",
+          "request_id": "a76715969106431ba9ede45c1d1eb843",
           "theorem_id": "ADMIN_SECURITY_LEMMA_SUITE",
           "discharged_lemmas": [
             "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK"
           ],
           "failed_lemma": null,
           "spec_tree_sha256": "d8d02a45e94e2ca8a7004da06e7cd4d29d3d64e40e8fd38eb1e13a8439325f44",
-          "principal_id": "e9c5c188-1317-4b55-b829-3c1002e749e2",
+          "principal_id": "4d0cbc46-05b9-41b3-b829-e246bcee59ce",
           "agent_principal_id": null,
-          "workspace_id": "65b6dcd7-588a-4ac3-8026-3213766d404f",
+          "workspace_id": "9203c700-0209-4abb-944c-3daa1b3dc09b",
           "object_id": null,
           "capability_mask": 0,
           "capabilities": [],
@@ -548,9 +3427,9 @@
           "delegation_depth": 0,
           "credential_fingerprint_12": null,
           "verdict": "PROVEN",
-          "duration_us": 14527,
-          "receipt_hmac_sha256": "c3980e5a2e380c30079c64537d3c58daaba160676f68ef6f67bc47404cc634c0",
-          "receipt_key_id": "kek-sample-v1",
+          "duration_us": 14913,
+          "receipt_hmac_sha256": "af3f77d0e4565a369aa6b7d30578b8abc860e11840a80975ff22be0f6ad8e873",
+          "receipt_key_id": "kek-test-v1",
           "complete_sharing_verified": null,
           "public_share_active": null
         },
@@ -561,47 +3440,47 @@
   "get_receipts_200": {
     "request": {
       "method": "GET",
-      "path": "/api/v1/admin/security/lemmas/receipts?limit=5",
+      "path": "/api/v1/admin/security/lemmas/receipts?limit=10&verdict=PROVEN",
       "actor": "SERVER_ADMIN (AAL2)"
     },
     "response": {
       "status": 200,
       "headers": {
-        "content-length": "1365",
+        "content-length": "1363",
         "content-type": "application/json",
         "cache-control": "no-store",
-        "x-request-id": "b9372656f7c9404ca91f0c279fe6a870",
-        "x-kb-aal2-expires-at": "2026-12-25T10:47:26.924151+00:00"
+        "x-request-id": "e676ee3ba6934daebacd0aae678783b4",
+        "x-kb-aal2-expires-at": "2026-12-25T12:17:58.936690+00:00"
       },
       "body": {
         "schema_version": "kb-lemma-receipts/v1",
         "count": 1,
         "items": [
           {
-            "activity_id": "b3e1df7f-deb7-4cd2-86f7-4afd36ac31fe",
-            "created_at": "2026-12-25T10:32:26.911705Z",
+            "activity_id": "691cfbe0-f7e6-48a3-b4eb-e12e0644a373",
+            "created_at": "2026-12-25T12:02:58.923303Z",
             "event_type": "LEMMA_VERIFICATION_EXECUTED",
-            "workspace_id": "65b6dcd7-588a-4ac3-8026-3213766d404f",
+            "workspace_id": "9203c700-0209-4abb-944c-3daa1b3dc09b",
             "object_id": null,
             "object_type": null,
             "canonical_key": null,
-            "actor_principal_id": "e9c5c188-1317-4b55-b829-3c1002e749e2",
+            "actor_principal_id": "4d0cbc46-05b9-41b3-b829-e246bcee59ce",
             "actor_display_name": "User sa",
             "integrity_verified": true,
             "receipt": {
               "verdict": "PROVEN",
               "object_id": null,
-              "receipt_id": "73e46666-2a17-459f-824c-22e09fea09eb",
-              "request_id": "8c249fd7a1c247eebfb2979ad26d52b5",
+              "receipt_id": "7c066957-f0a8-496e-bff3-d1fdb3842946",
+              "request_id": "a76715969106431ba9ede45c1d1eb843",
               "theorem_id": "ADMIN_SECURITY_LEMMA_SUITE",
-              "duration_us": 14527,
+              "duration_us": 14913,
               "capabilities": [],
               "failed_lemma": null,
-              "principal_id": "e9c5c188-1317-4b55-b829-3c1002e749e2",
-              "workspace_id": "65b6dcd7-588a-4ac3-8026-3213766d404f",
+              "principal_id": "4d0cbc46-05b9-41b3-b829-e246bcee59ce",
+              "workspace_id": "9203c700-0209-4abb-944c-3daa1b3dc09b",
               "fencing_token": null,
-              "receipt_key_id": "kek-sample-v1",
-              "receipt_sha256": "3bc77b56bd564f80a44585ecc62342f6ffc00b5cde26c197e511eba219444cf5",
+              "receipt_key_id": "kek-test-v1",
+              "receipt_sha256": "7adac9e099be599de1e8bea2a43f60692d644676248533504e6315c3ee936cb5",
               "schema_version": "kb-lemma-receipt/v1",
               "capability_mask": 0,
               "delegation_depth": 0,
@@ -611,7 +3490,7 @@
               ],
               "agent_principal_id": null,
               "public_share_active": null,
-              "receipt_hmac_sha256": "c3980e5a2e380c30079c64537d3c58daaba160676f68ef6f67bc47404cc634c0",
+              "receipt_hmac_sha256": "af3f77d0e4565a369aa6b7d30578b8abc860e11840a80975ff22be0f6ad8e873",
               "complete_sharing_verified": null,
               "credential_fingerprint_12": null
             }
@@ -629,11 +3508,11 @@
     "response": {
       "status": 200,
       "headers": {
-        "content-length": "11941",
+        "content-length": "12007",
         "content-type": "application/json",
         "cache-control": "no-store",
-        "x-request-id": "f2eb77fdc1ea42ad8014775859ead986",
-        "x-kb-aal2-expires-at": "2026-12-25T10:47:26.961497+00:00"
+        "x-request-id": "921b5f6b58c14b838f873fcfd026cad4",
+        "x-kb-aal2-expires-at": "2026-12-25T12:17:58.977071+00:00"
       },
       "body_slice": {
         "overall_status": "unhealthy",
@@ -656,6 +3535,8 @@
             "all_proven": true,
             "proven_lemmas": "32/32",
             "canaries_killed": "23/23",
+            "drt_passed": true,
+            "drt_mismatches": 0,
             "rls_equivalence": "PROVEN",
             "spec_tree_sha256": "94a0ae0549c7"
           }
@@ -666,62 +3547,33 @@
   "get_object_access_proof_receipt_200": {
     "request": {
       "method": "GET",
-      "path": "/api/v1/objects/01a2acc2-534f-79bd-8192-9530f1610a41/access",
+      "path": "/api/v1/objects/01a2ad15-35e1-7c7a-8361-059b82e067d3/access",
       "actor": "SERVER_ADMIN (AAL2)"
     },
     "response": {
       "status": 200,
       "headers": {
-        "content-length": "2634",
+        "content-length": "2632",
         "content-type": "application/json",
-        "x-request-id": "e1c745fbaf9b46d7820dad3d2375a5b8",
-        "x-kb-aal2-expires-at": "2026-12-25T10:47:26.817433+00:00"
+        "x-request-id": "835cf40cd51d405a87687d5ca36d9957",
+        "x-kb-aal2-expires-at": "2026-12-25T12:17:58.816756+00:00"
       },
       "body": {
         "pill_label": "Project",
         "explicit_grant_count": 0,
         "inherited_scope": {
           "kind": "project",
-          "scope_label": "Project: LPBB6A",
-          "workspace_id": "65b6dcd7-588a-4ac3-8026-3213766d404f",
+          "scope_label": "Project: LPD659",
+          "workspace_id": "9203c700-0209-4abb-944c-3daa1b3dc09b",
           "workspace_name": "Lemma Test WS",
-          "project_id": "01a2acc2-5343-7321-b55b-0a831cc08b21",
-          "project_key": "LPBB6A",
+          "project_id": "01a2ad15-35d6-7af5-b58f-d29918f628b7",
+          "project_key": "LPD659",
           "project_name": "Lemma Proj"
         },
         "users": [
           {
-            "principal_id": "4df09a48-e3de-430e-a6a1-36cea29a63f1",
-            "handle": "@usr-4df09a48e3de430ea6a136cea29a63f1",
-            "display_name": "User pa",
-            "capabilities": [
-              "VIEW",
-              "COMMENT",
-              "EDIT",
-              "TRANSITION",
-              "LINK",
-              "SHARE",
-              "ADMIN",
-              "DELETE"
-            ],
-            "grant_source": "project_role"
-          },
-          {
-            "principal_id": "cd50597b-8ec1-4da7-9696-303bd7e97ba5",
-            "handle": "@usr-cd50597b8ec14da79696303bd7e97ba5",
-            "display_name": "User member",
-            "capabilities": [
-              "VIEW",
-              "COMMENT",
-              "EDIT",
-              "TRANSITION",
-              "LINK"
-            ],
-            "grant_source": "workspace_role"
-          },
-          {
-            "principal_id": "d67079ec-a115-4aff-8d3d-1df2ae3c9a51",
-            "handle": "@usr-d67079eca1154aff8d3d1df2ae3c9a51",
+            "principal_id": "05394680-c7a1-46a7-a5c0-b6430f0eb9dd",
+            "handle": "@usr-05394680c7a146a7a5c0b6430f0eb9dd",
             "display_name": "User wa",
             "capabilities": [
               "VIEW",
@@ -736,8 +3588,8 @@
             "grant_source": "workspace_admin"
           },
           {
-            "principal_id": "e9c5c188-1317-4b55-b829-3c1002e749e2",
-            "handle": "@usr-e9c5c18813174b55b8293c1002e749e2",
+            "principal_id": "4d0cbc46-05b9-41b3-b829-e246bcee59ce",
+            "handle": "@usr-4d0cbc4605b941b3b829e246bcee59ce",
             "display_name": "User sa",
             "capabilities": [
               "VIEW",
@@ -750,6 +3602,35 @@
               "DELETE"
             ],
             "grant_source": "project_owner"
+          },
+          {
+            "principal_id": "53a47220-1b64-4465-bfff-0fe48d954477",
+            "handle": "@usr-53a472201b644465bfff0fe48d954477",
+            "display_name": "User member",
+            "capabilities": [
+              "VIEW",
+              "COMMENT",
+              "EDIT",
+              "TRANSITION",
+              "LINK"
+            ],
+            "grant_source": "workspace_role"
+          },
+          {
+            "principal_id": "c0cb6e0a-635b-4b01-a1c6-b2407bace143",
+            "handle": "@usr-c0cb6e0a635b4b01a1c6b2407bace143",
+            "display_name": "User pa",
+            "capabilities": [
+              "VIEW",
+              "COMMENT",
+              "EDIT",
+              "TRANSITION",
+              "LINK",
+              "SHARE",
+              "ADMIN",
+              "DELETE"
+            ],
+            "grant_source": "project_role"
           }
         ],
         "groups": [],
@@ -767,16 +3648,16 @@
           "ADMIN",
           "DELETE"
         ],
-        "canonical_key": "LPBB6A-1",
+        "canonical_key": "LPD659-1",
         "object_type": "issue",
         "owner_object_id": null,
         "owner_object_type": null,
         "owner_canonical_key": null,
         "proof_receipt": {
           "schema_version": "kb-lemma-receipt/v1",
-          "receipt_id": "d38757fc-9163-578b-97ef-1e1c2b5f16d7",
-          "receipt_sha256": "9c7a6ec49fba80a85265517bf0105aa41caa68efb14d03354b2b726dfd01c7a2",
-          "request_id": "e1c745fbaf9b46d7820dad3d2375a5b8",
+          "receipt_id": "63287c73-d650-57dd-924d-61493d8a2135",
+          "receipt_sha256": "effc1814ea391d60a083b42883b89c70e0db542a641152e59686a8332d1f9db8",
+          "request_id": "835cf40cd51d405a87687d5ca36d9957",
           "theorem_id": "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
           "discharged_lemmas": [
             "THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
@@ -787,8 +3668,8 @@
           "spec_tree_sha256": "94a0ae0549c74775b3a5b310fe4c408eac9986a13306bde03eab80fce72e39a4",
           "principal_id": null,
           "agent_principal_id": null,
-          "workspace_id": "65b6dcd7-588a-4ac3-8026-3213766d404f",
-          "object_id": "01a2acc2-534f-79bd-8192-9530f1610a41",
+          "workspace_id": "9203c700-0209-4abb-944c-3daa1b3dc09b",
+          "object_id": "01a2ad15-35e1-7c7a-8361-059b82e067d3",
           "capability_mask": 255,
           "capabilities": [
             "VIEW",

@@ -1,3 +1,53 @@
+# KAN-857 (`[KB-LEMMA-SEC-04]`) Backend, Security & API Specialist Gate Audit (Round 4 Delta)
+
+## Round 4 Delta Verification (`95bd3fb338b98fe3cd9aed78c94278aaa3b93bbd`)
+
+Inspected all 6 modified source and test files alongside the regenerated proof artifacts in `docs/qa/KAN-857/` directly on disk against the 6 Clean-Room `reality-checker` (`949c4208`) findings:
+
+1. **Diagnostics `lemma_security` Live RLS Prover, DRT Health & Thread Offload (`kanban/api/v1/admin/diagnostics.py:1426-1478`):**
+   - `get_cached_lemma_proof_snapshot` is now offloaded via `await asyncio.to_thread(...)` (protected by `_cache_lock` in `admin/lemmas.py:70,243`), preventing cold-cache ROBDD + DRT CPU work from blocking the asyncio event loop.
+   - Invokes `await verify_rls_catalog_equivalence(session, run_equivalence_probes=False)` directly instead of inferring `"PROVEN"` from `force_rls_verified`, failing closed to `rls_verdict = "UNKNOWN"` and `rls_all_proven = False` on exception (`diagnostics.py:1435-1443`).
+   - Incorporates `drt_report.all_passed` and `rls_all_proven` into `all_proven` and `sub8_status` (`"unhealthy"` on counterexample, vacuous assumptions, DRT failure, or RLS `"LEAK"`; `"degraded"` on stale/complexity failure or RLS `"POSSIBLE"`/`"UNKNOWN"`), while keeping `details` strictly flat scalars (`all_proven`, `proven_lemmas`, `canaries_killed`, `drt_passed`, `drt_mismatches`, `rls_equivalence`, `spec_tree_sha256`). Verified by negative DRT, `LEAK`, `POSSIBLE`, and exception tests (`test_admin_lemmas.py:816-886`) and live ASGI transcript (`docs/qa/KAN-857/contract-sample.json:3529-3543`).
+
+2. **Unconditional Keyed HMAC Verification Against Stripping Downgrades (`kanban/services/lemma_receipts.py:217-224`):**
+   - Removed the conditional `if payload_dict.get("receipt_hmac_sha256") is not None` bypass; `list_workspace_lemma_receipts` now passes `master_kek=master_kek` unconditionally into `verify_lemma_proof_receipt(...)`, so a tampered `activity_records` row with `receipt_hmac_sha256` stripped and `receipt_sha256` recomputed fails closed with `integrity_verified=False` (`test_admin_lemmas.py:1270-1320`).
+
+3. **Async Thread Offloading & Transitive Closure Taint Attribution on Admin Lemma Endpoints (`kanban/api/v1/admin/lemmas.py:508-510,523-591,622-659`):**
+   - Offloaded `get_cached_lemma_proof_snapshot`, `eval_dag.prove_all`, and `run_drt_suite` via `asyncio.to_thread`.
+   - Extracted `_resolve_eval_dag` (handling `None`, empty `[]`, valid subsets, and `422 UNKNOWN_SECURITY_LEMMA`) and `_summarize_closure_verdict` (`admin/lemmas.py:523-570`), which seeds `tainted_ids` from non-`PROVEN` proof nodes, failed DRT oracles, and `LemmaDomain.POSTGRES_RLS` specs when `rls_failed=True`, propagates taint transitively along `reverse_edges` to exclude affected downstream theorems from `discharged_lemmas`, and preserves exact non-counterexample `ProofVerdict` values (`STALE_DEPENDENCY`, etc.) as well as `failed_lemma="RLS_CATALOG_EQUIVALENCE"`. Verified in `test_admin_lemmas.py:887-1056`.
+
+4. **Accurate `drt_executed` Reporting on Oracle-Free Subsets (`kanban/api/v1/admin/lemmas.py:447`, `kanban/cli/lemmas.py:387`):**
+   - Updated `drt_executed` from hardcoded `True` to `len(selected_drt) > 0` across both REST and CLI `kb-lemma-report/v1` summaries (verified at `test_admin_lemmas.py:913-914`, `test_ctl_lemmas.py:99-100`, and `docs/qa/KAN-857/contract-sample.json:3329-3330`).
+
+5. **Race-Free `mkstemp` Descriptor Handling in `_atomic_write_text_secure` (`kanban/cli/lemmas.py:88-105`):**
+   - Eliminated the `tmp_path.unlink()` + `os.open()` gap in favor of `os.fchmod(fd, 0o600)` + `os.fdopen(fd, "w", encoding="utf-8")` + `os.fsync(fh.fileno())` + `tmp_path.replace(target)` with `fd_owned` cleanup tracking on pre-`fdopen` exceptions.
+
+6. **Expanded Test & Branch Coverage Evidence (`docs/qa/KAN-857/build-check.txt:1-86`, `docs/qa/KAN-857/unit-test-results.txt:1-73`, `docs/qa/KAN-857/ctl-verify-output.txt:1270-1285`):**
+   - `test_admin_lemmas.py:619-624` explicitly asserts `fencing_token`, `receipt_hmac_sha256`, `principal_id`, `agent_principal_id`, `credential_fingerprint_12`, and `receipt_key_id` are all `None` on `AccessManifest.proof_receipt`.
+   - `unit-test-results.txt` records 232 passed tests (`31 + 188 + 13`) under `-W error` with `98%` combined coverage (`95.76%` pure branch coverage; `kanban/api/v1/admin/lemmas.py` at `99%` total / `98.48%` pure branch coverage, `lemma_receipts.py` `100%`, `receipts.py` `98%`, `cli/lemmas.py` `97%`).
+   - `build-check.txt` confirms `STATIC_EXIT=0` across all 10 static, secret-scan, OpenAPI (`pnpm --dir kanban/web check:api`), TypeScript, lint, and Vite bundle checks, and `ctl-verify-output.txt` matches commit `95bd3fb338b9`.
+
+---
+
+## Residual Observations (Non-Blocking)
+
+1. **`diagnostics.py` RLS Catalog Inspection Transaction Scope (`kanban/api/v1/admin/diagnostics.py:1435-1443`):**
+   - `verify_rls_catalog_equivalence(session, run_equivalence_probes=False)` queries `PUBLIC`-readable `pg_catalog` relations directly on `session` without `_maybe_savepoint(session)`. While `pg_catalog` reads cannot hit tenant/isolated-table permission errors on a healthy PostgreSQL 16 session, wrapping in `_maybe_savepoint(session)` in a future touch would also isolate mid-query SQL aborts prior to `RLSSessionFactory`'s exit commit.
+2. **Strict Keyed Receipt Ledger Policy (`kanban/services/lemma_receipts.py:218-224`):**
+   - Because `master_kek` is passed unconditionally when configured on `app.state.key_material`, any out-of-band or unit-test `activity_records` receipt row persisted without `master_kek` will intentionally evaluate `integrity_verified=False` when read through a keyed server.
+3. **Worker-Local Snapshot Cache & Subset Sub-DAG Merkle Root (`kanban/api/v1/admin/lemmas.py:69-71,590,667`):**
+   - `_cached_snapshot` and `_verify_sems` remain scoped per ASGI worker process, and subset verifications commit `spec_tree_sha256` to `eval_dag.catalog_merkle_root` for the evaluated dependency closure.
+
+---
+
+## Verdict
+
+`VERDICT: APPROVED`
+
+---
+
+## Appendix: Verbatim Round 3 Delta Audit
+
 # KAN-857 (`[KB-LEMMA-SEC-04]`) Backend, Security & API Specialist Gate Audit (Round 3 Delta)
 
 ## Round 3 Delta Verification (CI Run 367 `py-kanban-api` Parity Fix)

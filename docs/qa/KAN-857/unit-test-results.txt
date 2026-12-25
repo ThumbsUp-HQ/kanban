@@ -46,29 +46,28 @@ kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_an
 kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 96%]
 kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [100%]
 
-============================= 31 passed in 30.98s ==============================
+============================= 31 passed in 32.42s ==============================
 
 $ uv run coverage report --include="kanban/security/lemmas/receipts.py,kanban/api/v1/admin/lemmas.py,kanban/cli/lemmas.py,kanban/services/lemma_receipts.py" --show-missing
 Name                                 Stmts   Miss Branch BrPart  Cover   Missing
 --------------------------------------------------------------------------------
-kanban/api/v1/admin/lemmas.py          307      8     52      7    95%   228, 307-310, 387, 397, 484, 566->571, 589
-kanban/cli/lemmas.py                   243      3     74      5    97%   84->88, 101->103, 193->200, 262-263, 420
+kanban/api/v1/admin/lemmas.py          328      1     66      1    99%   484
+kanban/cli/lemmas.py                   244      4     76      6    97%   84->88, 101, 102->104, 194->201, 263-264, 421
 kanban/security/lemmas/receipts.py     247      4     68      3    98%   334, 455-456, 539
-kanban/services/lemma_receipts.py       83      0     26      0   100%
+kanban/services/lemma_receipts.py       82      0     26      0   100%
 --------------------------------------------------------------------------------
-TOTAL                                  880     15    220     15    97%
+TOTAL                                  901      9    236     10    98%
 PART1_EXIT=0
-
 
 $ uv run pytest -W error kanban/tests/api/test_issues.py kanban/tests/attachments/test_attachments_api.py kanban/tests/security/lemmas/ kanban/tests/util/test_verify_install.py kanban/tests/api/test_admin_diagnostics.py kanban/tests/security/test_access_manifest.py kanban/tests/security/test_attachment_owner_reparent_and_manifest.py kanban/tests/api/test_objects_access_endpoint.py kanban/tests/api/test_sec_rbac_013.py kanban/tests/test_export_openapi.py kanban/tests/docs/test_check_docs_taxonomy.py kanban/tests/test_feature_comparison_parity.py kanban/tests/test_wiki_bundle_sync.py -q
 ........................................................................ [ 38%]
 ........................................................................ [ 76%]
 ............................................                             [100%]
-188 passed in 76.56s (0:01:16)
+188 passed in 72.75s (0:01:12)
 PART2_EXIT=0
 
 $ uv run pytest -W error kanban/tests/ci/test_secret_scan_gate.py -q
 .............                                                            [100%]
-13 passed in 0.88s
+13 passed in 0.81s
 PART3_EXIT=0
 TEST_EXIT=0

@@ -7,7 +7,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
   "reflected_constants_sha256": "8d70aac4b1b7a94242bbcd33e4d35ecfc3f71bb97cd5709b9f64a94b329161b1",
   "all_proven": true,
   "exit_code": 0,
-  "total_duration_ms": 110.481,
+  "total_duration_ms": 105.941,
   "summary": {
     "total_lemmas": 32,
     "proven_count": 32,
@@ -51,7 +51,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 13,
         "mean_bdd_nodes": 12.5,
         "node_count_cv": 0.04,
-        "solve_time_ms": 0.2498,
+        "solve_time_ms": 0.2325,
         "stable": true
       },
       "canaries_killed": 0,
@@ -83,7 +83,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 16,
         "mean_bdd_nodes": 16.0,
         "node_count_cv": 0.0,
-        "solve_time_ms": 0.3428,
+        "solve_time_ms": 0.3331,
         "stable": true
       },
       "canaries_killed": 0,
@@ -119,7 +119,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 47,
         "mean_bdd_nodes": 46.5,
         "node_count_cv": 0.0108,
-        "solve_time_ms": 1.0641,
+        "solve_time_ms": 1.0343,
         "stable": true
       },
       "canaries_killed": 1,
@@ -158,7 +158,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 61,
         "mean_bdd_nodes": 55.0,
         "node_count_cv": 0.1091,
-        "solve_time_ms": 3.3429,
+        "solve_time_ms": 3.2015,
         "stable": true
       },
       "canaries_killed": 1,
@@ -190,7 +190,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 143,
         "mean_bdd_nodes": 138.0,
         "node_count_cv": 0.0362,
-        "solve_time_ms": 2.2942,
+        "solve_time_ms": 2.2962,
         "stable": true
       },
       "canaries_killed": 1,
@@ -228,7 +228,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 7,
         "mean_bdd_nodes": 7.0,
         "node_count_cv": 0.0,
-        "solve_time_ms": 0.1193,
+        "solve_time_ms": 0.114,
         "stable": true
       },
       "canaries_killed": 0,
@@ -262,7 +262,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 68,
         "mean_bdd_nodes": 67.0,
         "node_count_cv": 0.0149,
-        "solve_time_ms": 0.898,
+        "solve_time_ms": 0.8713,
         "stable": true
       },
       "canaries_killed": 1,
@@ -304,7 +304,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 56,
         "mean_bdd_nodes": 53.0,
         "node_count_cv": 0.0422,
-        "solve_time_ms": 3.2911,
+        "solve_time_ms": 3.1937,
         "stable": true
       },
       "canaries_killed": 1,
@@ -337,7 +337,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 22,
         "mean_bdd_nodes": 22.0,
         "node_count_cv": 0.0,
-        "solve_time_ms": 0.3728,
+        "solve_time_ms": 0.3624,
         "stable": true
       },
       "canaries_killed": 0,
@@ -369,7 +369,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 20,
         "mean_bdd_nodes": 19.0,
         "node_count_cv": 0.0526,
-        "solve_time_ms": 0.4329,
+        "solve_time_ms": 0.4239,
         "stable": true
       },
       "canaries_killed": 1,
@@ -409,7 +409,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 14,
         "mean_bdd_nodes": 14.0,
         "node_count_cv": 0.0,
-        "solve_time_ms": 0.2575,
+        "solve_time_ms": 0.2394,
         "stable": true
       },
       "canaries_killed": 0,
@@ -444,7 +444,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 67,
         "mean_bdd_nodes": 64.5,
         "node_count_cv": 0.0388,
-        "solve_time_ms": 1.0048,
+        "solve_time_ms": 0.9774,
         "stable": true
       },
       "canaries_killed": 1,
@@ -488,7 +488,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 471,
         "mean_bdd_nodes": 426.5,
         "node_count_cv": 0.1043,
-        "solve_time_ms": 5.1258,
+        "solve_time_ms": 4.9915,
         "stable": true
       },
       "canaries_killed": 1,
@@ -544,7 +544,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 247,
         "mean_bdd_nodes": 214.25,
         "node_count_cv": 0.0835,
-        "solve_time_ms": 18.6948,
+        "solve_time_ms": 18.0768,
         "stable": true
       },
       "canaries_killed": 1,
@@ -574,7 +574,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 24,
         "mean_bdd_nodes": 24.0,
         "node_count_cv": 0.0,
-        "solve_time_ms": 0.3976,
+        "solve_time_ms": 0.3758,
         "stable": true
       },
       "canaries_killed": 0,
@@ -613,7 +613,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 15,
         "mean_bdd_nodes": 15.0,
         "node_count_cv": 0.0,
-        "solve_time_ms": 1.5808,
+        "solve_time_ms": 1.5407,
         "stable": true
       },
       "canaries_killed": 1,
@@ -646,7 +646,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 27,
         "mean_bdd_nodes": 27.0,
         "node_count_cv": 0.0,
-        "solve_time_ms": 0.4196,
+        "solve_time_ms": 0.408,
         "stable": true
       },
       "canaries_killed": 0,
@@ -684,7 +684,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 78,
         "mean_bdd_nodes": 78.0,
         "node_count_cv": 0.0,
-        "solve_time_ms": 2.0999,
+        "solve_time_ms": 2.0262,
         "stable": true
       },
       "canaries_killed": 1,
@@ -730,7 +730,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 56,
         "mean_bdd_nodes": 55.25,
         "node_count_cv": 0.0175,
-        "solve_time_ms": 2.7272,
+        "solve_time_ms": 2.6339,
         "stable": true
       },
       "canaries_killed": 1,
@@ -769,7 +769,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 64,
         "mean_bdd_nodes": 64.0,
         "node_count_cv": 0.0,
-        "solve_time_ms": 5.2144,
+        "solve_time_ms": 5.053,
         "stable": true
       },
       "canaries_killed": 1,
@@ -809,7 +809,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 14,
         "mean_bdd_nodes": 13.0,
         "node_count_cv": 0.0769,
-        "solve_time_ms": 0.2355,
+        "solve_time_ms": 0.2261,
         "stable": true
       },
       "canaries_killed": 1,
@@ -851,7 +851,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 73,
         "mean_bdd_nodes": 72.0,
         "node_count_cv": 0.0139,
-        "solve_time_ms": 1.273,
+        "solve_time_ms": 1.2408,
         "stable": true
       },
       "canaries_killed": 1,
@@ -892,7 +892,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 31,
         "mean_bdd_nodes": 31.0,
         "node_count_cv": 0.0,
-        "solve_time_ms": 0.4162,
+        "solve_time_ms": 0.405,
         "stable": true
       },
       "canaries_killed": 0,
@@ -927,7 +927,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 45,
         "mean_bdd_nodes": 45.0,
         "node_count_cv": 0.0,
-        "solve_time_ms": 0.7718,
+        "solve_time_ms": 0.7562,
         "stable": true
       },
       "canaries_killed": 1,
@@ -960,7 +960,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 55,
         "mean_bdd_nodes": 55.0,
         "node_count_cv": 0.0,
-        "solve_time_ms": 1.4089,
+        "solve_time_ms": 1.371,
         "stable": true
       },
       "canaries_killed": 1,
@@ -995,7 +995,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 65,
         "mean_bdd_nodes": 64.0,
         "node_count_cv": 0.0156,
-        "solve_time_ms": 1.1789,
+        "solve_time_ms": 1.1447,
         "stable": true
       },
       "canaries_killed": 1,
@@ -1026,7 +1026,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 12,
         "mean_bdd_nodes": 12.0,
         "node_count_cv": 0.0,
-        "solve_time_ms": 0.2439,
+        "solve_time_ms": 0.2399,
         "stable": true
       },
       "canaries_killed": 0,
@@ -1065,7 +1065,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 15,
         "mean_bdd_nodes": 11.875,
         "node_count_cv": 0.195,
-        "solve_time_ms": 0.5389,
+        "solve_time_ms": 0.5508,
         "stable": true
       },
       "canaries_killed": 1,
@@ -1104,7 +1104,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 41,
         "mean_bdd_nodes": 37.0,
         "node_count_cv": 0.1081,
-        "solve_time_ms": 4.8698,
+        "solve_time_ms": 4.5982,
         "stable": true
       },
       "canaries_killed": 1,
@@ -1143,7 +1143,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 13,
         "mean_bdd_nodes": 10.5,
         "node_count_cv": 0.165,
-        "solve_time_ms": 0.5423,
+        "solve_time_ms": 0.5161,
         "stable": true
       },
       "canaries_killed": 1,
@@ -1182,7 +1182,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 8,
         "mean_bdd_nodes": 8.0,
         "node_count_cv": 0.0,
-        "solve_time_ms": 0.5815,
+        "solve_time_ms": 0.5525,
         "stable": true
       },
       "canaries_killed": 1,
@@ -1224,7 +1224,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
         "max_bdd_nodes": 38,
         "mean_bdd_nodes": 38.0,
         "node_count_cv": 0.0,
-        "solve_time_ms": 2.7474,
+        "solve_time_ms": 2.624,
         "stable": true
       },
       "canaries_killed": 1,
@@ -1234,9 +1234,7 @@ $ uv run kanban-ctl lemmas verify --json-out -
     }
   ]
 }
-LEMMAS_VERIFY_EXIT=0
 
-# Note: verify-install below ran on the non-container dev workstation (not UID 65532 container); host UID/keyring/PG checks reflect workstation environment while LEMMA-DAG-PROVEN verifies canonical QF_BV proofs and DRT offline.
 $ uv run kanban-ctl verify-install --json-out -
 {
   "mode": "slim",
@@ -1276,14 +1274,13 @@ $ uv run kanban-ctl verify-install --json-out -
     }
   ],
   "build_info": {
-    "git_commit": "c4992f408cb2",
+    "git_commit": "95bd3fb338b9",
     "build_timestamp": null,
-    "openapi_version": "0.2.3340",
-    "version": "0.2.3340",
-    "git_commit_count": 3340,
+    "openapi_version": "0.2.3343",
+    "version": "0.2.3343",
+    "git_commit_count": 3343,
     "openapi_bundle_hash": null,
     "frontend_bundle_hash": "8f48efbf665445db04b8ba34129d110a5873398452572b3b787d04ab96ec8302"
   },
   "storage_findings": []
 }
-VERIFY_INSTALL_EXIT=1

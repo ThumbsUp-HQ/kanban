@@ -23,7 +23,7 @@ $ uv run lint-imports
 Contracts
 ---------
 
-Analyzed 1645 files, 7372 dependencies.
+Analyzed 1645 files, 7375 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
@@ -40,6 +40,14 @@ OK: All documentation taxonomy, title labels, exact #header-anchor code links, b
 
 $ python3 scripts/ci/secret_scan_gate.py --full-history
 SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+
+$ pnpm --dir kanban/web check:api
+
+> @kanban/web@0.1.0 check:api /home/adamoutler/kanban/kanban/web
+> node scripts/gen-api.mjs && git diff --exit-code src/api/schema.gen.ts openapi.json
+
+✨ openapi-typescript 7.6.1
+🚀 /home/adamoutler/kanban/kanban/web/openapi.json → /home/adamoutler/kanban/kanban/web/src/api/schema.gen.ts [731.5ms]
 
 $ pnpm --dir kanban/web typecheck
 
@@ -73,6 +81,6 @@ dist/assets/index-DKwur--H.js           3,729.93 kB │ gzip: 1,030.82 kB
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.37s
+✓ built in 1.34s
 
 STATIC_EXIT=0
