@@ -191,10 +191,10 @@ index ac09d861..29f7a442 100644
  
 diff --git a/kanban/api/v1/admin/lemmas.py b/kanban/api/v1/admin/lemmas.py
 new file mode 100644
-index 00000000..7ea3b057
+index 00000000..f3f8811a
 --- /dev/null
 +++ b/kanban/api/v1/admin/lemmas.py
-@@ -0,0 +1,773 @@
+@@ -0,0 +1,776 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""AAL2-protected Admin Security Lemma REST endpoints (KAN-857).
@@ -850,11 +850,13 @@ index 00000000..7ea3b057
 +            smt2_bundle: dict[str, str] | None = None
 +            if body.include_smt2:
 +                if filter_ids is None:
-+                    smt2_bundle = export_catalog_smt2(eval_dag)
++                    smt2_bundle = await asyncio.to_thread(export_catalog_smt2, eval_dag)
 +                else:
-+                    smt2_bundle = {
-+                        lid: export_lemma_smt2(eval_dag.get(lid)) for lid in sorted(filter_ids)
-+                    }
++                    smt2_bundle = await asyncio.to_thread(
++                        lambda: {
++                            lid: export_lemma_smt2(eval_dag.get(lid)) for lid in sorted(filter_ids)
++                        }
++                    )
 +
 +            discharged, failed, receipt_verdict = _summarize_closure_verdict(
 +                eval_dag,
@@ -871,7 +873,7 @@ index 00000000..7ea3b057
 +            req_id = getattr(request.state, "request_id", None)
 +            receipt = build_lemma_proof_receipt(
 +                theorem_id="ADMIN_SECURITY_LEMMA_SUITE",
-+                discharged_lemmas=discharged[:48],
++                discharged_lemmas=discharged,
 +                failed_lemma=failed,
 +                spec_tree_sha256=proof_report.catalog_merkle_root,
 +                verdict=receipt_verdict,
@@ -882,7 +884,7 @@ index 00000000..7ea3b057
 +                object_id=None,
 +                capability_mask=0,
 +                capabilities=(),
-+                delegation_depth=0,
++                delegation_depth=1 if caller.agent_principal_id is not None else 0,
 +                duration_us=round(
 +                    (proof_report.total_duration_ms + drt_report.duration_ms) * 1000.0
 +                ),
@@ -896,6 +898,7 @@ index 00000000..7ea3b057
 +                workspace_id=ws_id,
 +                object_id=None,
 +                actor_principal_id=caller.principal_id,
++                master_kek=master_kek,
 +            )
 +
 +            receipt_out = LemmaProofReceiptOut.from_receipt(receipt)
@@ -1067,10 +1070,10 @@ index 6f36a312..76ff7c33 100644
      try:
 diff --git a/kanban/cli/lemmas.py b/kanban/cli/lemmas.py
 new file mode 100644
-index 00000000..ec65bfe1
+index 00000000..a2394226
 --- /dev/null
 +++ b/kanban/cli/lemmas.py
-@@ -0,0 +1,508 @@
+@@ -0,0 +1,510 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Operator CLI subcommands for formal security lemma verification (KAN-857).
@@ -1326,6 +1329,7 @@ index 00000000..ec65bfe1
 +    equivalence_override: bool | None = None,
 +    require_equivalence_probes: bool = False,
 +    db_url: str | None = None,
++    check_db_url_password: bool = True,
 +    emit_smt2: str | None = None,
 +    json_out: str | None = None,
 +    stdout: Any = None,  # noqa: ANN401
@@ -1339,7 +1343,7 @@ index 00000000..ec65bfe1
 +        err_stream.write("Error: --emit-smt2 - and --json-out - cannot both write to stdout.\n")
 +        return EXIT_FINDING
 +
-+    if db_url and has_database_url_password(db_url):
++    if check_db_url_password and db_url and has_database_url_password(db_url):
 +        err_stream.write(FORBIDDEN_ARGV_MSG + "\n")
 +        return EXIT_FINDING
 +
@@ -1508,6 +1512,7 @@ index 00000000..ec65bfe1
 +        equivalence_override=args.equivalence,
 +        require_equivalence_probes=bool(args.require_equivalence_probes),
 +        db_url=db_url,
++        check_db_url_password=bool(getattr(args, "db_url", None)),
 +        emit_smt2=args.emit_smt2,
 +        json_out=args.json_out,
 +    )
@@ -2011,10 +2016,10 @@ index 8fbb8b4e..2dc061e3 100644
  ]
 diff --git a/kanban/security/lemmas/receipts.py b/kanban/security/lemmas/receipts.py
 new file mode 100644
-index 00000000..092961c4
+index 00000000..09331eec
 --- /dev/null
 +++ b/kanban/security/lemmas/receipts.py
-@@ -0,0 +1,661 @@
+@@ -0,0 +1,712 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +r"""Scrubbed, size-bounded cryptographic LemmaProofReceipt builder and verifier (KAN-857).
@@ -2051,7 +2056,11 @@ index 00000000..092961c4
 +from pydantic import BaseModel, ConfigDict, Field
 +
 +from kanban.security.keys import derive_subkey
-+from kanban.security.scrubber import contains_lone_surrogates, scrub_transcript_payload
++from kanban.security.scrubber import (
++    contains_lone_surrogates,
++    outbound_secret_scrubber,
++    scrub_transcript_payload,
++)
 +from kanban.storage_contracts import LEMMA_RECEIPT_HKDF_INFO, LEMMA_RECEIPT_HKDF_PURPOSE
 +
 +__all__ = [
@@ -2108,6 +2117,7 @@ index 00000000..092961c4
 +        "cookie_header",
 +        re.compile(r"(?i)\b(?:Cookie|Set-Cookie)\s*:\s*(?!\[REDACTED:)"),
 +    ),
++    ("basic_auth", re.compile(r"(?i)\bBasic\s+[A-Za-z0-9+/=]{12,}")),
 +)
 +
 +_HEX64_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
@@ -2282,6 +2292,9 @@ index 00000000..092961c4
 +        if pattern.search(serialized_json) is not None:
 +            msg = f"Receipt payload rejected due to residual secret pattern ({label})"
 +            raise ReceiptValidationError(_CODE_SECRET, msg)
++    if outbound_secret_scrubber(serialized_json).redacted:
++        msg = "Receipt payload rejected due to residual outbound secret pattern"
++        raise ReceiptValidationError(_CODE_SECRET, msg)
 +    for raw in (*extra_secrets, verdict_nonce or ""):
 +        if raw and raw in serialized_json:
 +            msg = "Receipt payload rejected due to residual caller secret substring"
@@ -2310,9 +2323,9 @@ index 00000000..092961c4
 +    """Encode receipt payload deterministically excluding derived hash/MAC fields."""
 +    excluded = {"receipt_sha256", "receipt_hmac_sha256", "receipt_key_id"}
 +    body = {k: v for k, v in receipt_dict.items() if k not in excluded}
-+    return json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
-+        "utf-8"
-+    )
++    return json.dumps(
++        body, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
++    ).encode("utf-8")
 +
 +
 +def _compute_receipt_sha256(receipt_dict: Mapping[str, Any]) -> str:
@@ -2507,7 +2520,9 @@ index 00000000..092961c4
 +    scrubbed["receipt_hmac_sha256"] = receipt_hmac
 +    scrubbed["receipt_key_id"] = effective_kid
 +
-+    serialized = json.dumps(scrubbed, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
++    serialized = json.dumps(
++        scrubbed, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
++    )
 +    _assert_no_residual_secrets(
 +        serialized,
 +        extra_secrets=extra_secrets,
@@ -2579,6 +2594,32 @@ index 00000000..092961c4
 +    "duration_us",
 +    "verdict",
 +)
++_OPTIONAL_STR_KEYS: Final[tuple[str, ...]] = (
++    "request_id",
++    "failed_lemma",
++    "principal_id",
++    "agent_principal_id",
++    "workspace_id",
++    "object_id",
++    "receipt_hmac_sha256",
++    "receipt_key_id",
++)
++_OPTIONAL_BOOL_KEYS: Final[tuple[str, ...]] = (
++    "complete_sharing_verified",
++    "public_share_active",
++)
++_ALLOWED_RECEIPT_KEYS: Final[frozenset[str]] = frozenset(
++    {
++        "schema_version",
++        "receipt_sha256",
++        "spec_tree_sha256",
++        "fencing_token",
++        "credential_fingerprint_12",
++        *_REQUIRED_RECEIPT_KEYS,
++        *_OPTIONAL_STR_KEYS,
++        *_OPTIONAL_BOOL_KEYS,
++    }
++)
 +
 +
 +def _has_valid_receipt_envelope(
@@ -2587,7 +2628,10 @@ index 00000000..092961c4
 +) -> tuple[Mapping[str, Any], str] | None:
 +    if not isinstance(receipt_data, Mapping):
 +        return None
-+    if any(k not in receipt_data for k in _REQUIRED_RECEIPT_KEYS):
++    keys = set(receipt_data.keys())
++    if not keys.issubset(_ALLOWED_RECEIPT_KEYS) or any(
++        k not in receipt_data for k in _REQUIRED_RECEIPT_KEYS
++    ):
 +        return None
 +    raw_sha = receipt_data.get("receipt_sha256")
 +    spec_sha = receipt_data.get("spec_tree_sha256")
@@ -2601,6 +2645,13 @@ index 00000000..092961c4
 +    )
 +    ws_ok = expected_workspace_id is None or receipt_data.get("workspace_id") == str(
 +        expected_workspace_id
++    )
++    opt_types_ok = all(
++        receipt_data.get(k) is None or isinstance(receipt_data.get(k), str)
++        for k in _OPTIONAL_STR_KEYS
++    ) and all(
++        receipt_data.get(k) is None or isinstance(receipt_data.get(k), bool)
++        for k in _OPTIONAL_BOOL_KEYS
 +    )
 +    strings_ok = (
 +        isinstance(receipt_id, str)
@@ -2621,6 +2672,7 @@ index 00000000..092961c4
 +        and _HEX64_RE.fullmatch(spec_sha) is not None
 +        and fp_ok
 +        and ws_ok
++        and opt_types_ok
 +        and strings_ok
 +    )
 +    if not valid_meta or not isinstance(raw_sha, str):
@@ -2653,7 +2705,11 @@ index 00000000..092961c4
 +
 +    try:
 +        serialized = json.dumps(
-+            dict(mapping_data), sort_keys=True, separators=(",", ":"), ensure_ascii=False
++            dict(mapping_data),
++            sort_keys=True,
++            separators=(",", ":"),
++            ensure_ascii=False,
++            allow_nan=False,
 +        )
 +        if len(serialized.encode("utf-8")) > MAX_RECEIPT_BYTES:
 +            return False
@@ -2744,10 +2800,10 @@ index a1aab3f9..603dd8d1 100644
 +    )
 diff --git a/kanban/services/lemma_receipts.py b/kanban/services/lemma_receipts.py
 new file mode 100644
-index 00000000..00761de7
+index 00000000..af2af7ae
 --- /dev/null
 +++ b/kanban/services/lemma_receipts.py
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,308 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Persistence and RLS-scoped query helpers for scrubbed LemmaProofReceipt ledger rows (KAN-857).
@@ -2855,6 +2911,7 @@ index 00000000..00761de7
 +    workspace_id: uuid.UUID | None = None,
 +    object_id: uuid.UUID | None = None,
 +    actor_principal_id: uuid.UUID | None = None,
++    master_kek: bytes | None = None,
 +) -> uuid.UUID:
 +    """Append a scrubbed, hash-verified LemmaProofReceipt into hash-chained activity_records."""
 +    if event_type not in LEMMA_ACTIVITY_EVENT_TYPES:
@@ -2863,7 +2920,7 @@ index 00000000..00761de7
 +
 +    receipt_dict = receipt.to_dict()
 +    serialized_bytes = json.dumps(
-+        receipt_dict, sort_keys=True, separators=(",", ":"), ensure_ascii=False
++        receipt_dict, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
 +    ).encode("utf-8")
 +    if len(serialized_bytes) > MAX_RECEIPT_BYTES:
 +        msg = (
@@ -2871,7 +2928,7 @@ index 00000000..00761de7
 +            f"{MAX_RECEIPT_BYTES} bytes"
 +        )
 +        raise ReceiptValidationError(_CODE_TOO_LARGE, msg)
-+    if not verify_lemma_proof_receipt(receipt_dict):
++    if not verify_lemma_proof_receipt(receipt_dict, master_kek=master_kek):
 +        msg = "Refusing to persist LemmaProofReceipt that fails integrity or secret checks"
 +        raise ReceiptValidationError(_CODE_INVALID_RECEIPT, msg)
 +
@@ -2912,6 +2969,38 @@ index 00000000..00761de7
 +    )
 +
 +
++def _redact_row_actor_fields(  # noqa: PLR0913
++    *,
++    actor_id: uuid.UUID | None,
++    actor_name: str | None,
++    actor_ws: uuid.UUID | None,
++    payload_pid_ws: uuid.UUID | None,
++    payload_aid_ws: uuid.UUID | None,
++    payload_dict: dict[str, Any],
++    workspace_id: uuid.UUID,
++    is_server_admin: bool,
++) -> tuple[uuid.UUID | None, str | None]:
++    """Redact cross-workspace or RLS-hidden actor and embedded receipt principal UUIDs."""
++    if is_server_admin:
++        return actor_id, actor_name
++    cross_ws_actor = actor_id is not None and (actor_ws is None or actor_ws != workspace_id)
++    embedded_actor_only = actor_id is None and (
++        payload_dict.get("principal_id") is not None
++        or payload_dict.get("agent_principal_id") is not None
++    )
++    if cross_ws_actor or embedded_actor_only:
++        if payload_dict:
++            payload_dict["principal_id"] = None
++            payload_dict["agent_principal_id"] = None
++        return None, "Restricted Principal"
++    if payload_dict:
++        if payload_dict.get("principal_id") is not None and payload_pid_ws != workspace_id:
++            payload_dict["principal_id"] = None
++        if payload_dict.get("agent_principal_id") is not None and payload_aid_ws != workspace_id:
++            payload_dict["agent_principal_id"] = None
++    return actor_id, actor_name
++
++
 +async def list_workspace_lemma_receipts(  # noqa: PLR0913
 +    session: AsyncSession,
 +    *,
@@ -2936,11 +3025,31 @@ index 00000000..00761de7
 +        "  a.actor_id AS actor_principal_id,",
 +        "  p.display_name AS actor_display_name,",
 +        "  p.workspace_id AS actor_workspace_id,",
++        "  pp.workspace_id AS payload_principal_workspace_id,",
++        "  pa.workspace_id AS payload_agent_workspace_id,",
 +        "  a.payload,",
 +        "  a.encryption_ver",
 +        "FROM activity_records a",
 +        "LEFT JOIN objects o ON o.id = a.object_id",
 +        "LEFT JOIN principals p ON p.id = a.actor_id",
++        "LEFT JOIN principals pp ON pp.id = CASE",
++        "  WHEN a.encryption_ver = 0",
++        (
++            "    AND (a.payload->>'principal_id') ~ "
++            "'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'"
++        ),
++        "  THEN (a.payload->>'principal_id')::uuid",
++        "  ELSE NULL",
++        "END",
++        "LEFT JOIN principals pa ON pa.id = CASE",
++        "  WHEN a.encryption_ver = 0",
++        (
++            "    AND (a.payload->>'agent_principal_id') ~ "
++            "'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'"
++        ),
++        "  THEN (a.payload->>'agent_principal_id')::uuid",
++        "  ELSE NULL",
++        "END",
 +        "WHERE a.workspace_id = :ws_id",
 +        "  AND a.event_type = ANY(:event_types)",
 +    ]
@@ -2976,20 +3085,16 @@ index 00000000..00761de7
 +                expected_workspace_id=row["workspace_id"],
 +            )
 +
-+        actor_id: uuid.UUID | None = row["actor_principal_id"]
-+        actor_name = row["actor_display_name"]
-+        actor_ws = row["actor_workspace_id"]
-+        cross_ws_actor = actor_id is not None and (actor_ws is None or actor_ws != workspace_id)
-+        embedded_actor_only = actor_id is None and (
-+            payload_dict.get("principal_id") is not None
-+            or payload_dict.get("agent_principal_id") is not None
++        actor_id, actor_name = _redact_row_actor_fields(
++            actor_id=row["actor_principal_id"],
++            actor_name=row["actor_display_name"],
++            actor_ws=row["actor_workspace_id"],
++            payload_pid_ws=row.get("payload_principal_workspace_id"),
++            payload_aid_ws=row.get("payload_agent_workspace_id"),
++            payload_dict=payload_dict,
++            workspace_id=workspace_id,
++            is_server_admin=is_server_admin,
 +        )
-+        if not is_server_admin and (cross_ws_actor or embedded_actor_only):
-+            actor_name = "Restricted Principal"
-+            actor_id = None
-+            if payload_dict:
-+                payload_dict["principal_id"] = None
-+                payload_dict["agent_principal_id"] = None
 +
 +        results.append(
 +            StoredLemmaReceiptRow(
@@ -3039,10 +3144,10 @@ index bcfd6bba..a247152d 100644
  
 diff --git a/kanban/tests/api/admin/test_admin_lemmas.py b/kanban/tests/api/admin/test_admin_lemmas.py
 new file mode 100644
-index 00000000..862a3968
+index 00000000..e0dacb85
 --- /dev/null
 +++ b/kanban/tests/api/admin/test_admin_lemmas.py
-@@ -0,0 +1,1548 @@
+@@ -0,0 +1,1617 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Tests for LemmaProofReceipt, Admin Security Lemma REST API, Diagnostics & AccessManifest."""
@@ -3551,6 +3656,33 @@ index 00000000..862a3968
 +        verify_lemma_proof_receipt({**r_dict, "theorem_id": _syn("kb_", "val_", "1234567890")})
 +        is False
 +    )
++    # Extra unknown keys rejected (matching LemmaProofReceiptOut extra="forbid")
++    extra_key_dict = {**r_dict, "injected": "x"}
++    extra_key_dict["receipt_sha256"] = _compute_receipt_sha256(extra_key_dict)
++    assert verify_lemma_proof_receipt(extra_key_dict) is False
++    # Invalid optional field types rejected
++    for bad_opt in (
++        {"complete_sharing_verified": "yes"},
++        {"request_id": 123},
++        {"receipt_key_id": 999},
++    ):
++        bad_opt_dict = {**r_dict, **bad_opt}
++        bad_opt_dict["receipt_sha256"] = _compute_receipt_sha256(bad_opt_dict)
++        assert verify_lemma_proof_receipt(bad_opt_dict) is False
++    # Non-RFC-8259 NaN / Infinity values rejected
++    assert verify_lemma_proof_receipt({**r_dict, "duration_us": float("nan")}) is False
++    assert verify_lemma_proof_receipt({**r_dict, "capability_mask": float("inf")}) is False
++    # Outbound scrubber secret classes and Basic Auth rejected in recomputed forged dicts
++    for raw_val in (
++        _syn("Bearer ", "AbCdEfGhIjKlMnOpQrStUvWx0123"),
++        _syn("Basic ", "dXNlcjpzZWNyZXQ="),
++        _syn("AKIA", "0123456789ABCDEF"),
++        _syn("ghp_", "a" * 36),
++        _syn("postgresql://user:", "pw123", "@127.0.0.1:5432/db"),
++    ):
++        forged_sec = {**r_dict, "theorem_id": raw_val}
++        forged_sec["receipt_sha256"] = _compute_receipt_sha256(forged_sec)
++        assert verify_lemma_proof_receipt(forged_sec) is False
 +    assert LemmaProofReceiptOut.from_receipt(receipt).receipt_sha256 == receipt.receipt_sha256
 +
 +
@@ -4331,6 +4463,38 @@ index 00000000..862a3968
 +            assert hidden_rows[0].receipt["principal_id"] is None
 +            assert hidden_rows[0].receipt["agent_principal_id"] is None
 +
++            # Same-workspace actor_id with mismatched cross-workspace embedded principal_id and
++            # agent_principal_id must redact embedded UUIDs for WORKSPACE_ADMIN only.
++            mixed_rec = build_lemma_proof_receipt(
++                theorem_id="THM_MIXED_EMBEDDED",
++                discharged_lemmas=("LEM_A",),
++                spec_tree_sha256=root_sha,
++                verdict="PROVEN",
++                workspace_id=ws_id,
++                principal_id=ids["outsider"],
++                agent_principal_id=ids["outsider"],
++            )
++            mixed_act_id = await svc_record_receipt(
++                sess,
++                receipt=mixed_rec,
++                event_type=ActivityEventType.LEMMA_VERIFICATION_EXECUTED,
++                workspace_id=ws_id,
++                actor_principal_id=ids["sa"],
++            )
++            mixed_wa_rows = await list_workspace_lemma_receipts(
++                sess, workspace_id=ws_id, limit=50, is_server_admin=False
++            )
++            mixed_wa = next(r for r in mixed_wa_rows if r.activity_id == mixed_act_id)
++            assert mixed_wa.actor_principal_id == ids["sa"]
++            assert mixed_wa.receipt["principal_id"] is None
++            assert mixed_wa.receipt["agent_principal_id"] is None
++            mixed_sa_rows = await list_workspace_lemma_receipts(
++                sess, workspace_id=ws_id, limit=50, is_server_admin=True
++            )
++            mixed_sa = next(r for r in mixed_sa_rows if r.activity_id == mixed_act_id)
++            assert mixed_sa.receipt["principal_id"] == str(ids["outsider"])
++            assert mixed_sa.receipt["agent_principal_id"] == str(ids["outsider"])
++
 +            # Verify subset _serialize_report honors upstream DRT failure (BLOCKING-3)
 +            from kanban.security.lemmas.drt import DrtSuiteReport  # noqa: PLC0415
 +
@@ -4469,6 +4633,16 @@ index 00000000..862a3968
 +            assert signed_match.integrity_verified is True
 +            assert stripped_match.integrity_verified is False
 +
++            # Write-time master_kek check rejects unsigned receipt when key is provided
++            with pytest.raises(ReceiptValidationError) as exc_unsigned:
++                await svc_record_receipt(
++                    sess,
++                    receipt=rec_obj,
++                    workspace_id=ws_id,
++                    master_kek=kek_check,
++                )
++            assert exc_unsigned.value.code == "INVALID_PROOF_RECEIPT"
++
 +            enc_id = uuid.uuid4()
 +            await sess.execute(
 +                text(
@@ -4593,10 +4767,10 @@ index 00000000..862a3968
 +            await asyncio.sleep(0)
 diff --git a/kanban/tests/cli/test_ctl_lemmas.py b/kanban/tests/cli/test_ctl_lemmas.py
 new file mode 100644
-index 00000000..3ded62ba
+index 00000000..8870d619
 --- /dev/null
 +++ b/kanban/tests/cli/test_ctl_lemmas.py
-@@ -0,0 +1,557 @@
+@@ -0,0 +1,621 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""CLI and verify-install tests for `kanban-ctl lemmas verify` and `LEMMA-DAG-PROVEN`."""
@@ -5154,6 +5328,70 @@ index 00000000..3ded62ba
 +    assert rep_no_eq.all_proven is True
 +    assert mode_no_eq == "catalog_only"
 +    assert missing_no_eq is True
++
++
++def _syn(*parts: str) -> str:
++    """Dynamically construct synthetic test strings so secret scanners see no literals."""
++    return "".join(parts)
++
++
++def test_ctl_lemmas_verify_accepts_env_db_password_rejects_argv(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Env-var DB URLs with passwords succeed while --db-url argv passwords exit 2."""
++    env_url = _syn("postgresql://kanban_migrator:", "env_pw_123", "@127.0.0.1:5432/kanban")
++    argv_url = _syn("postgresql://user:", "argv_pw_456", "@127.0.0.1:5432/kanban")
++    captured_urls: list[str] = []
++    fake_report = RlsEquivalenceReport(
++        overall_verdict=RlsVerdict.PROVEN,
++        all_proven=True,
++        counts={"PROVEN": 1},
++        role_violations=(),
++        secdef_violations=(),
++        exposed_view_violations=(),
++        tables=(),
++        equivalence_probes_executed=True,
++        equivalence_probes=(),
++    )
++
++    async def _capture_rls_audit(url: str, **_kw: Any) -> tuple[RlsEquivalenceReport, str, bool]:  # noqa: ANN401
++        captured_urls.append(url)
++        return fake_report, "catalog_and_equivalence_probes", False
++
++    monkeypatch.setenv("KANBAN_MIGRATOR_DATABASE_URL", env_url)
++    with patch("kanban.cli.lemmas._execute_role_aware_rls_audit", side_effect=_capture_rls_audit):
++        rc_env = ctl_main(
++            [
++                "lemmas",
++                "verify",
++                "--include-rls",
++                "--lemma",
++                "SRC_E1_EDGE_HEADER_ORIGIN",
++                "--drt-samples",
++                "16",
++                "--permutations",
++                "1",
++            ]
++        )
++    assert rc_env == EXIT_OK
++    assert captured_urls == [env_url]
++
++    rc_argv = ctl_main(
++        [
++            "lemmas",
++            "verify",
++            "--include-rls",
++            "--db-url",
++            argv_url,
++            "--lemma",
++            "SRC_E1_EDGE_HEADER_ORIGIN",
++            "--drt-samples",
++            "16",
++            "--permutations",
++            "1",
++        ]
++    )
++    assert rc_argv == EXIT_FINDING
 diff --git a/kanban/tests/contracts/test_storage_and_url_contracts.py b/kanban/tests/contracts/test_storage_and_url_contracts.py
 index 9b9a5257..d626e6a8 100644
 --- a/kanban/tests/contracts/test_storage_and_url_contracts.py

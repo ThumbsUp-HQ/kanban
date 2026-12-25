@@ -12,7 +12,7 @@ rootdir: /home/adamoutler/kanban
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 32 items
+collecting ... collected 33 items
 
 kanban/tests/api/admin/test_admin_lemmas.py::test_lemma_receipt_scrubbing_surrogates_hmac_size_and_perf PASSED [  3%]
 kanban/tests/api/admin/test_admin_lemmas.py::test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest PASSED [  6%]
@@ -21,22 +21,23 @@ kanban/tests/cli/test_ctl_lemmas.py::test_ctl_lemmas_verify_subset_smt2_stdout_a
 kanban/tests/cli/test_ctl_lemmas.py::test_ctl_lemmas_verify_counterexample_unknown_and_secret_argv PASSED [ 15%]
 kanban/tests/cli/test_ctl_lemmas.py::test_ctl_lemmas_verify_symlink_safety_and_rls_modes PASSED [ 18%]
 kanban/tests/cli/test_ctl_lemmas.py::test_execute_role_aware_rls_audit_rejects_probes_on_runtime_role PASSED [ 21%]
-kanban/tests/cli/test_ctl_lemmas.py::test_verify_install_lemma_dag_proven_pass_and_fail PASSED [ 25%]
-kanban/tests/cli/test_ctl_lemmas.py::test_ctl_lemmas_edge_branches_for_coverage PASSED [ 28%]
-kanban/tests/cli/test_ctl_lemmas.py::test_ctl_lemmas_overwrite_fchmod_and_summary PASSED [ 31%]
-kanban/tests/cli/test_ctl_lemmas.py::test_execute_role_aware_rls_audit_privileged_and_catalog_paths PASSED [ 34%]
-kanban/tests/security/test_security_model_contract.py::test_create_app_routes_100_percent_classified PASSED [ 37%]
-kanban/tests/security/test_security_model_contract.py::test_create_internal_app_routes_100_percent_classified PASSED [ 40%]
-kanban/tests/security/test_security_model_contract.py::test_create_mcp_app_routes_100_percent_classified PASSED [ 43%]
-kanban/tests/security/test_security_model_contract.py::test_create_agent_app_routes_100_percent_classified PASSED [ 46%]
-kanban/tests/security/test_security_model_contract.py::test_all_admin_routes_enforce_require_admin_aal2 PASSED [ 50%]
-kanban/tests/security/test_security_model_contract.py::test_all_internal_routes_enforce_verify_internal_service_auth PASSED [ 53%]
-kanban/tests/security/test_security_model_contract.py::test_docs_and_wiki_contain_all_asset_and_entrypoint_tiers PASSED [ 56%]
-kanban/tests/security/test_security_model_contract.py::test_negative_unclassified_route_fails_closed PASSED [ 59%]
-kanban/tests/security/test_security_model_contract.py::test_negative_admin_route_without_aal2_fails_closed PASSED [ 62%]
-kanban/tests/security/test_security_model_contract.py::test_boundary_empty_or_mount_route_handling PASSED [ 65%]
-kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults PASSED [ 68%]
-kanban/tests/contracts/test_storage_and_url_contracts.py::test_kb_data_dir_derivation_and_legacy_alias_precedence PASSED [ 71%]
+kanban/tests/cli/test_ctl_lemmas.py::test_verify_install_lemma_dag_proven_pass_and_fail PASSED [ 24%]
+kanban/tests/cli/test_ctl_lemmas.py::test_ctl_lemmas_edge_branches_for_coverage PASSED [ 27%]
+kanban/tests/cli/test_ctl_lemmas.py::test_ctl_lemmas_overwrite_fchmod_and_summary PASSED [ 30%]
+kanban/tests/cli/test_ctl_lemmas.py::test_execute_role_aware_rls_audit_privileged_and_catalog_paths PASSED [ 33%]
+kanban/tests/cli/test_ctl_lemmas.py::test_ctl_lemmas_verify_accepts_env_db_password_rejects_argv PASSED [ 36%]
+kanban/tests/security/test_security_model_contract.py::test_create_app_routes_100_percent_classified PASSED [ 39%]
+kanban/tests/security/test_security_model_contract.py::test_create_internal_app_routes_100_percent_classified PASSED [ 42%]
+kanban/tests/security/test_security_model_contract.py::test_create_mcp_app_routes_100_percent_classified PASSED [ 45%]
+kanban/tests/security/test_security_model_contract.py::test_create_agent_app_routes_100_percent_classified PASSED [ 48%]
+kanban/tests/security/test_security_model_contract.py::test_all_admin_routes_enforce_require_admin_aal2 PASSED [ 51%]
+kanban/tests/security/test_security_model_contract.py::test_all_internal_routes_enforce_verify_internal_service_auth PASSED [ 54%]
+kanban/tests/security/test_security_model_contract.py::test_docs_and_wiki_contain_all_asset_and_entrypoint_tiers PASSED [ 57%]
+kanban/tests/security/test_security_model_contract.py::test_negative_unclassified_route_fails_closed PASSED [ 60%]
+kanban/tests/security/test_security_model_contract.py::test_negative_admin_route_without_aal2_fails_closed PASSED [ 63%]
+kanban/tests/security/test_security_model_contract.py::test_boundary_empty_or_mount_route_handling PASSED [ 66%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults PASSED [ 69%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_kb_data_dir_derivation_and_legacy_alias_precedence PASSED [ 72%]
 kanban/tests/contracts/test_storage_and_url_contracts.py::test_compose_exporter_dockerfile_and_cutover_runbook_parity PASSED [ 75%]
 kanban/tests/contracts/test_storage_and_url_contracts.py::test_cascading_contract_annotations_and_docs_invariants PASSED [ 78%]
 kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors PASSED [ 81%]
@@ -47,24 +48,24 @@ kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_an
 kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 96%]
 kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [100%]
 
-============================= 32 passed in 33.82s ==============================
+============================= 33 passed in 34.92s ==============================
 
 $ uv run coverage report --include="kanban/security/lemmas/receipts.py,kanban/api/v1/admin/lemmas.py,kanban/cli/lemmas.py,kanban/services/lemma_receipts.py" --show-missing
 Name                                 Stmts   Miss Branch BrPart  Cover   Missing
 --------------------------------------------------------------------------------
 kanban/api/v1/admin/lemmas.py          333      1     68      1    99%   491
 kanban/cli/lemmas.py                   248      0     78      1    99%   103->105
-kanban/security/lemmas/receipts.py     260      5     74      3    98%   343, 456-457, 465-466
-kanban/services/lemma_receipts.py       90      0     30      1    99%   240->244
+kanban/security/lemmas/receipts.py     268      5     76      3    98%   351, 464-465, 473-474
+kanban/services/lemma_receipts.py       96      0     38      1    99%   186->189
 --------------------------------------------------------------------------------
-TOTAL                                  931      6    250      6    99%
+TOTAL                                  945      6    260      6    99%
 PART1_EXIT=0
 
 $ uv run pytest -W error kanban/tests/api/test_issues.py kanban/tests/attachments/test_attachments_api.py kanban/tests/security/lemmas/ kanban/tests/util/test_verify_install.py kanban/tests/api/test_admin_diagnostics.py kanban/tests/security/test_access_manifest.py kanban/tests/security/test_attachment_owner_reparent_and_manifest.py kanban/tests/api/test_objects_access_endpoint.py kanban/tests/api/test_sec_rbac_013.py kanban/tests/test_export_openapi.py kanban/tests/docs/test_check_docs_taxonomy.py kanban/tests/test_feature_comparison_parity.py kanban/tests/test_wiki_bundle_sync.py --cov=kanban --cov-branch --cov-append --cov-report= -q
 ........................................................................ [ 38%]
 ........................................................................ [ 76%]
 ............................................                             [100%]
-188 passed in 245.11s (0:04:05)
+188 passed in 250.55s (0:04:10)
 
 $ uv run coverage report --include="kanban/api/problems.py,kanban/api/v1/__init__.py,kanban/api/v1/admin/diagnostics.py,kanban/api/v1/admin/lemmas.py,kanban/api/v1/attachments.py,kanban/api/v1/objects_access.py,kanban/cli/ctl.py,kanban/cli/lemmas.py,kanban/ops/verify_install.py,kanban/security/access_manifest.py,kanban/security/lemmas/__init__.py,kanban/security/lemmas/receipts.py,kanban/services/activity.py,kanban/services/lemma_receipts.py,kanban/storage_contracts.py" --show-missing
 Name                                 Stmts   Miss Branch BrPart  Cover   Missing
@@ -80,20 +81,73 @@ kanban/cli/lemmas.py                   248      0     78      1    99%   103->10
 kanban/ops/verify_install.py           420     15    134      8    96%   82, 229->226, 233->226, 260-261, 380, 458-459, 472->474, 502->507, 680-681, 727, 754, 762-763, 882-883, 939
 kanban/security/access_manifest.py     679     14    298     19    96%   419, 813->796, 945->944, 1162, 1170->1147, 1193, 1230, 1390-1391, 1465->1458, 1620, 1635->1612, 1655-1656, 1700, 1707, 1710, 1751, 1798, 1818->1816, 1880->1883
 kanban/security/lemmas/__init__.py      13      0      0      0   100%
-kanban/security/lemmas/receipts.py     260      5     74      3    98%   343, 456-457, 465-466
+kanban/security/lemmas/receipts.py     268      5     76      3    98%   351, 464-465, 473-474
 kanban/services/activity.py            277     16     22      4    93%   460, 505-506, 541-542, 556-557, 561-593, 658
-kanban/services/lemma_receipts.py       90      0     30      1    99%   240->244
+kanban/services/lemma_receipts.py       96      0     38      1    99%   186->189
 kanban/storage_contracts.py            162      0     64      2    99%   466->468, 486->488
 --------------------------------------------------------------------------------
-TOTAL                                 3957    163   1044     79    95%
+TOTAL                                 3971    163   1054     79    95%
 PART2_EXIT=0
 
 $ uv run pytest -W error kanban/tests/ci/test_secret_scan_gate.py -q
 .............                                                            [100%]
-13 passed in 0.92s
+13 passed in 0.89s
 PART3_EXIT=0
 
-$ uv run python - <<PYEOF (uninstrumented 200-iter warm build_lemma_proof_receipt latency benchmark)
-build_lemma_proof_receipt warm 200-iter (without_kek): p50=0.4252ms p95=0.4392ms max=0.7626ms last_bytes=930
-build_lemma_proof_receipt warm 200-iter (with_kek): p50=0.4493ms p95=0.4866ms max=0.7688ms last_bytes=996
+$ uv run python - <<'PYEOF'
+import json, time, uuid
+from kanban.security.lemmas.receipts import build_lemma_proof_receipt, get_cached_catalog_digest_meta
+root_sha, _const_sha, _spec_hashes = get_cached_catalog_digest_meta()
+ws_id = uuid.uuid4()
+kek = bytes(range(32))
+for label, use_kek in [("without_kek", False), ("with_kek", True)]:
+    for _ in range(20):
+        rec = build_lemma_proof_receipt(
+            theorem_id="THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
+            discharged_lemmas=("LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY",),
+            spec_tree_sha256=root_sha,
+            verdict="PROVEN",
+            request_id="req-12345678",
+            principal_id=uuid.uuid4(),
+            workspace_id=ws_id,
+            object_id=uuid.uuid4(),
+            capability_mask=31,
+            capabilities=("VIEW", "COMMENT", "EDIT", "TRANSITION", "LINK"),
+            fencing_token=7,
+            delegation_depth=1,
+            credential_fingerprint_12="abcdef012345",
+            master_kek=kek if use_kek else None,
+            master_kek_kid="kek-v1" if use_kek else None,
+        )
+    samples_ms = []
+    for _ in range(200):
+        t0 = time.perf_counter_ns()
+        rec = build_lemma_proof_receipt(
+            theorem_id="THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
+            discharged_lemmas=("LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY",),
+            spec_tree_sha256=root_sha,
+            verdict="PROVEN",
+            request_id="req-12345678",
+            principal_id=uuid.uuid4(),
+            workspace_id=ws_id,
+            object_id=uuid.uuid4(),
+            capability_mask=31,
+            capabilities=("VIEW", "COMMENT", "EDIT", "TRANSITION", "LINK"),
+            fencing_token=7,
+            delegation_depth=1,
+            credential_fingerprint_12="abcdef012345",
+            master_kek=kek if use_kek else None,
+            master_kek_kid="kek-v1" if use_kek else None,
+        )
+        samples_ms.append((time.perf_counter_ns() - t0) / 1_000_000.0)
+    samples_ms.sort()
+    p50 = samples_ms[len(samples_ms) // 2]
+    p95 = samples_ms[int(len(samples_ms) * 0.95) - 1]
+    mx = samples_ms[-1]
+    last_bytes = len(json.dumps(rec.to_dict(), separators=(",", ":"), sort_keys=True).encode("utf-8"))
+    print(f"build_lemma_proof_receipt warm 200-iter ({label}): p50={p50:.4f}ms p95={p95:.4f}ms max={mx:.4f}ms last_bytes={last_bytes}")
+    assert p95 <= 1.0, f"{label} p95 exceeded 1.0ms budget: {p95:.4f}ms"
+PYEOF
+build_lemma_proof_receipt warm 200-iter (without_kek): p50=0.4607ms p95=0.7924ms max=0.9322ms last_bytes=930
+build_lemma_proof_receipt warm 200-iter (with_kek): p50=0.4777ms p95=0.6732ms max=1.0985ms last_bytes=996
 TEST_EXIT=0
