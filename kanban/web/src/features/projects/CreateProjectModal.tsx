@@ -138,6 +138,7 @@ export function CreateProjectModal({
     setSkipLoadedSeq(false);
     setSkipLoadedSeqTouched(false);
     setIconValue(DEFAULT_ICON_VALUE);
+    createdProjectRef.current = null;
     setCreatedProject(null);
     setIconUploadError(null);
     setErrorMessage(null);
@@ -355,6 +356,7 @@ export function CreateProjectModal({
 
       const created = (await res.json()) as CreatedProject;
       if (iconValue.iconType === 'image' && iconValue.imageBlob) {
+        createdProjectRef.current = created;
         setCreatedProject(created);
         await uploadProjectIcon(created, iconValue.imageBlob, iconValue.imageFilename);
         return;
