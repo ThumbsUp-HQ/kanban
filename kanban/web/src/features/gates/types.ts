@@ -178,6 +178,8 @@ export interface GateVerdictSnapshot {
   [key: string]: unknown;
 }
 
+import type { LemmaProofReceipt } from '../security-lemmas/types';
+
 export interface GateHarnessBudgetMetadata {
   llm_turn_count?: number | undefined;
   llm_turns?: number | undefined;
@@ -187,6 +189,7 @@ export interface GateHarnessBudgetMetadata {
   pre_final_verdict?: GateVerdictSnapshot | undefined;
   final_verdict?: GateVerdictSnapshot | undefined;
   legacy_turn_cap_stripped?: boolean | undefined;
+  proof_receipt?: LemmaProofReceipt | null | undefined;
   [key: string]: unknown;
 }
 

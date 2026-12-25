@@ -102,7 +102,11 @@ export function computeCurrentSection(pathname: string, fallback = 'Work Items')
   if (pathname.includes('/admin/agents')) {
     return 'Autonomous Agents';
   }
-  if (pathname.includes('/admin/diagnostics') || pathname.includes('/admin/link-auditor')) {
+  if (
+    pathname.includes('/admin/diagnostics') ||
+    pathname.includes('/admin/link-auditor') ||
+    pathname.includes('/admin/lemmas')
+  ) {
     return 'Diagnostics';
   }
   if (pathname.includes('/workspaces/settings/ai') || pathname.includes('/settings/workspace/ai')) {

@@ -1254,5 +1254,138 @@ describe('AdminDiagnosticsStudio Component', () => {
       });
       expect(screen.getByTestId('origin-security-policy-panel')).toBeDefined();
     });
+
+    it('lazy-loads SecurityLemmaStudio on /admin/lemmas and tab-lemmas, preserves 4 header actions, and blocks non-admins with S3.4 404 (KAN-859)', async () => {
+      const requestedPaths: string[] = [];
+      vi.mocked(apiFetch).mockImplementation((_method, path) => {
+        requestedPaths.push(path);
+        if (path.includes('/api/v1/auth/me')) return Promise.resolve(mockAdminUser);
+        if (path.includes('/api/v1/admin/diagnostics')) {
+          return Promise.resolve({
+            ...mockDiagnosticsData,
+            subsystems: {
+              ...mockDiagnosticsData.subsystems,
+              lemma_security: {
+                subsystem: 'lemma_security',
+                name: 'Compositional Security Lemmas & RLS Equivalence',
+                status: 'healthy',
+                description: '32 QF_BV lemmas proven',
+                details: { total_lemmas: 32, proven_count: 32 },
+              },
+            },
+          });
+        }
+        if (path === '/api/v1/admin/security/lemmas') {
+          return Promise.resolve({
+            schema_version: 'kb-lemma-report/v1',
+            spec_tree_sha256: '1'.repeat(64),
+            reflected_constants_sha256: '2'.repeat(64),
+            verified_at: '2026-12-25T21:00:00Z',
+            verification_mode: 'cached',
+            total_duration_ms: 15.0,
+            all_proven: true,
+            caller_can_reverify: true,
+            summary: {
+              total_lemmas: 1,
+              proven_count: 1,
+              counterexample_count: 0,
+              stale_dependency_count: 0,
+              vacuous_assumptions_count: 0,
+              complexity_exceeded_count: 0,
+              canaries_killed: 1,
+              canaries_total: 1,
+              drt_executed: true,
+              drt_oracles_checked: 1,
+              drt_samples_total: 256,
+              drt_mismatches_count: 0,
+              by_tier: { theorem: 1 },
+              by_domain: { auth_aal2: 1 },
+            },
+            rls_equivalence_summary: {
+              executed: true,
+              all_proven: true,
+              overall_verdict: 'PROVEN',
+              redacted: false,
+              role_violation_count: 0,
+              exposed_view_violation_count: 0,
+              equivalence_probes_executed: true,
+              equivalence_probes_passed: 16,
+              equivalence_probes_total: 16,
+            },
+            lemmas: [
+              {
+                lemma_id: 'THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK',
+                tier: 'theorem',
+                domain: 'auth_aal2',
+                title: 'Zero Cross-Tenant Enumeration Leak',
+                description: 'Uniform 404 anti-enumeration.',
+                predicate_summary: 'unauth => uniform_404',
+                verdict: 'PROVEN',
+                spec_sha256: '3'.repeat(64),
+                merkle_sha256: '4'.repeat(64),
+                canaries_killed: 1,
+                canaries_total: 1,
+                counterexample_redacted: false,
+              },
+            ],
+          });
+        }
+        if (path.startsWith('/api/v1/admin/security/lemmas/receipts')) {
+          return Promise.resolve({ schema_version: 'kb-lemma-receipts/v1', count: 0, items: [] });
+        }
+        return Promise.resolve({});
+      });
+
+      // 1. Default health tab does NOT fetch /api/v1/admin/security/lemmas (strict lazy-load)
+      const { container, unmount } = renderStudio('/admin/diagnostics', 'health');
+      await waitFor(() => {
+        expect(screen.getByTestId('tab-health').textContent).toContain('8 Subsystems');
+      });
+      expect(screen.getByTestId('subsystem-card-lemma_security')).toBeDefined();
+      expect(requestedPaths.includes('/api/v1/admin/security/lemmas')).toBe(false);
+      const headerActions = container.querySelector('.admin-diag-header-actions');
+      expect(headerActions?.children.length).toBe(4);
+
+      // 2. Clicking tab-lemmas lazy-fetches and mounts panel-lemmas
+      fireEvent.click(screen.getByTestId('tab-lemmas'));
+      await waitFor(() => {
+        expect(screen.getByTestId('panel-lemmas')).toBeDefined();
+      });
+      expect(requestedPaths.includes('/api/v1/admin/security/lemmas')).toBe(true);
+      unmount();
+
+      // 3. Direct /admin/lemmas route activates tab-lemmas automatically
+      const qcRoute = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const routeRender = render(
+        <QueryClientProvider client={qcRoute}>
+          <MemoryRouter initialEntries={['/admin/lemmas']}>
+            <AdminDiagnosticsStudio />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId('tab-lemmas').getAttribute('aria-selected')).toBe('true');
+      });
+      routeRender.unmount();
+
+      // 4. Non-admin hitting /admin/lemmas receives uniform S3.4 NotFoundView 404
+      vi.mocked(apiFetch).mockImplementation((_method, path) => {
+        if (path.includes('/api/v1/auth/me')) {
+          return Promise.resolve({ is_server_admin: false, is_workspace_admin: false });
+        }
+        return Promise.resolve({});
+      });
+      const qcNonAdmin = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qcNonAdmin}>
+          <MemoryRouter initialEntries={['/admin/lemmas']}>
+            <AdminDiagnosticsStudio defaultTab="lemmas" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => {
+        expect(screen.queryByTestId('panel-lemmas')).toBeNull();
+      });
+    });
   });
 });

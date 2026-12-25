@@ -20,6 +20,8 @@ import { StudioDocLink } from '../../components/help/StudioDocLink';
 import { useOptionalShellPanels } from '../../app/shellPanels';
 import { AgentKillSwitchControl } from './AgentKillSwitchControl';
 import { ManageAccessModal } from './ManageAccessModal';
+import { LemmaProofReceiptChip } from '../security-lemmas/LemmaProofReceiptChip';
+import { extractSafeProofReceipt } from '../security-lemmas/types';
 import { useFocusTrap } from '../drawer/useFocusTrap';
 import {
   isTopLevelOverlayOpen,
@@ -500,6 +502,18 @@ export function AccessInspectorPopover({
                 </section>
               )}
             </div>
+
+            {extractSafeProofReceipt(manifest.proof_receipt) && (
+              <footer
+                className="access-inspector__proof-footer"
+                data-testid="access-inspector-proof-footer"
+              >
+                <LemmaProofReceiptChip
+                  receipt={manifest.proof_receipt}
+                  surface="access-inspector"
+                />
+              </footer>
+            )}
           </>
         )}
       </div>

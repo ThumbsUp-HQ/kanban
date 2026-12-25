@@ -7,6 +7,7 @@ import { useQuery, useMutation } from '@tanstack/react-query';
 import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
 import { NotFoundView } from '../../app/routes';
 import { LinkAuditorStudio } from './LinkAuditorStudio';
+import { SecurityLemmaStudio } from './SecurityLemmaStudio';
 import { AdminStudioSubnav } from './AdminStudioSubnav';
 import { AdvancedSection } from '../../ui/AdvancedSection';
 import { ErrorHelpHint } from '../../components/help/ErrorHelpHint';
@@ -191,10 +192,19 @@ export interface AdminDiagnosticsData {
   agent_runtime_providers: SubsystemHealth;
   remote_runner_fleet: SubsystemHealth;
   rate_limiter: SubsystemHealth;
+  lemma_security?: SubsystemHealth;
   origin_policy?: OriginPolicySnapshotPayload | null;
 }
 
-export type SectionTab = 'all' | 'health' | 'realtime' | 'security' | 'runtime' | 'config' | 'links';
+export type SectionTab =
+  | 'all'
+  | 'health'
+  | 'realtime'
+  | 'security'
+  | 'runtime'
+  | 'config'
+  | 'links'
+  | 'lemmas';
 
 export interface AdminDiagnosticsStudioProps {
   defaultTab?: SectionTab | undefined;
@@ -234,13 +244,16 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
           urlTabParam === 'runtime' ||
           urlTabParam === 'config' ||
           urlTabParam === 'links' ||
+          urlTabParam === 'lemmas' ||
           urlTabParam === 'all' ||
           urlTabParam === 'health'
         ? urlTabParam
         : null;
   const routeTab: SectionTab = location.pathname.includes('/admin/link-auditor')
     ? 'links'
-    : 'health';
+    : location.pathname.includes('/admin/lemmas')
+      ? 'lemmas'
+      : 'health';
   const effectiveDefaultTab: SectionTab = queryTab ?? defaultTab ?? routeTab;
   const [selectedTab, setSelectedTab] = useState<SectionTab | null>(null);
   const activeTab: SectionTab = selectedTab ?? effectiveDefaultTab;
@@ -583,7 +596,7 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
           data-testid="tab-health"
           onClick={() => { setSelectedTab('health'); }}
         >
-          System Health (7 Subsystems)
+          System Health (8 Subsystems)
         </button>
         <button
           type="button"
@@ -635,6 +648,16 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
         >
           Link Inspector &amp; Purger
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'lemmas'}
+          className={`admin-diag-tab ${activeTab === 'lemmas' ? 'admin-diag-tab--active' : ''}`}
+          data-testid="tab-lemmas"
+          onClick={() => { setSelectedTab('lemmas'); }}
+        >
+          <span aria-hidden="true">📐</span> Security Lemmas
+        </button>
       </div>
 
       {probeAlert && (
@@ -650,15 +673,15 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
         </div>
       )}
 
-      {/* Panel 1: System Health (7 Subsystems Grid) */}
+      {/* Panel 1: System Health (8 Subsystems Grid) */}
       {(activeTab === 'all' || activeTab === 'health') && (
         <section aria-labelledby="health-heading">
           <h2 id="health-heading" className="admin-diag-panel-title">
             <span aria-hidden="true">🏥</span>
-            Subsystem Operational Health (7 Subsystems)
+            Subsystem Operational Health (8 Subsystems)
             <FieldHelpHint
               title="Subsystem Operational Health"
-              summary="Real-time operational health telemetry across core subsystems (Database, Realtime Hub, Job Worker, Sandbox, Agents, Runners, Rate Limiter) with automated failover and RLS enforcement."
+              summary="Real-time operational health telemetry across core subsystems (Database, Realtime Hub, Job Worker, Sandbox, Agents, Runners, Rate Limiter, Security Lemmas) with automated failover and RLS enforcement."
               validValues={[
                 { label: 'OK (<100ms)', description: 'Healthy connection across DB, Redis, and worker pool' },
                 { label: 'DEGRADED', description: 'Elevated latency, replica lag, or fallback channel active' },
@@ -1004,6 +1027,11 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
         <section aria-label="Universal Object Graph Link Inspector & Purger" data-testid="panel-links">
           <LinkAuditorStudio />
         </section>
+      )}
+
+      {/* Panel 6: Compositional Security Lemma & RLS Equivalence Studio (strictly lazy-loaded) */}
+      {activeTab === 'lemmas' && (
+        <SecurityLemmaStudio isServerAdmin={Boolean(user?.is_server_admin)} />
       )}
     </div>
   );

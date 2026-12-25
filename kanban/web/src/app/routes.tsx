@@ -2886,6 +2886,10 @@ export function buildAppRoutes(
                 element: <AdminDiagnosticsStudio defaultTab="health" />,
               },
               {
+                path: 'lemmas',
+                element: <AdminDiagnosticsStudio defaultTab="lemmas" />,
+              },
+              {
                 path: 'mcp',
                 element: <McpAccessStudio tier="global" />,
               },

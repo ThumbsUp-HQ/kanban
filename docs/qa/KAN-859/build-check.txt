@@ -1,0 +1,40 @@
+$ pnpm --dir kanban/web typecheck
+
+> @kanban/web@0.1.0 typecheck /home/adamoutler/kanban/kanban/web
+> tsc -b --noEmit
+
+
+$ pnpm --dir kanban/web lint
+
+> @kanban/web@0.1.0 lint /home/adamoutler/kanban/kanban/web
+> eslint . --max-warnings 0
+
+
+$ pnpm --dir kanban/web check:api
+
+> @kanban/web@0.1.0 check:api /home/adamoutler/kanban/kanban/web
+> node scripts/gen-api.mjs && git diff --exit-code src/api/schema.gen.ts openapi.json
+
+✨ openapi-typescript 7.6.1
+🚀 /home/adamoutler/kanban/kanban/web/openapi.json → /home/adamoutler/kanban/kanban/web/src/api/schema.gen.ts [752.1ms]
+
+$ pnpm --dir kanban/web build
+
+> @kanban/web@0.1.0 build /home/adamoutler/kanban/kanban/web
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 832 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             0.52 kB │ gzip:     0.32 kB
+dist/assets/mermaid.worker-BtIlYVv6.js  1,530.88 kB
+dist/assets/index-C8WDibfA.css            915.13 kB │ gzip:   128.36 kB
+dist/assets/index-INMWC-UR.js           3,770.51 kB │ gzip: 1,041.36 kB
+
+✓ built in 1.36s
+
+$ uv run python -m scripts.check_no_dashes --all
+
+BUILD_EXIT=0

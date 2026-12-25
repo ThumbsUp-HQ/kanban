@@ -33,8 +33,25 @@ export type MermaidWorkerResponse =
   | MermaidWorkerSuccessResponse
   | MermaidWorkerFailureResponse;
 
+export function isDarkSurface(bgSurface: string): boolean {
+  const hex = bgSurface.trim().toLowerCase();
+  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(hex);
+  const raw = match?.[1];
+  if (!raw) {
+    return false;
+  }
+  const full =
+    raw.length === 3
+      ? `${raw.charAt(0)}${raw.charAt(0)}${raw.charAt(1)}${raw.charAt(1)}${raw.charAt(2)}${raw.charAt(2)}`
+      : raw;
+  const r = Number.parseInt(full.slice(0, 2), 16);
+  const g = Number.parseInt(full.slice(2, 4), 16);
+  const b = Number.parseInt(full.slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b < 128;
+}
+
 export function inlineThemeColors(rawSvg: string, theme: MermaidThemeTokens): string {
-  const isDark = theme.bgSurface.toLowerCase() === '#16181d';
+  const isDark = isDarkSurface(theme.bgSurface);
   const nodeFill = isDark ? '#1f242d' : '#f8fafc';
   const nodeStroke = theme.borderStrong;
   const line = theme.borderStrong;

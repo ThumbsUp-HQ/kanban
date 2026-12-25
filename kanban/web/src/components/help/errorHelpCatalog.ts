@@ -196,6 +196,46 @@ export const ERROR_HELP_CATALOG: Record<string, ErrorHelpEntry> = {
     docHref: '/docs/admin-custom-scripted-fields-and-sandbox#cryptographic-signature-integrity-requirements',
     isAal2StepUp: false,
   },
+  UNKNOWN_SECURITY_LEMMA: {
+    code: 'UNKNOWN_SECURITY_LEMMA',
+    title: 'Unknown Security Lemma Identifier',
+    summary:
+      'The requested lemma_id is not registered in the active 4-tier QF_BV security lemma catalog.',
+    remediation:
+      'Select a valid lemma identifier from Admin Diagnostics -> Security Lemmas or GET /api/v1/admin/security/lemmas and retry.',
+    docHref: '/docs/admin-diagnostics-and-link-inspector-studio#operational-runbooks-inspections-and-remediation',
+    isAal2StepUp: false,
+  },
+  INVALID_PROOF_RECEIPT: {
+    code: 'INVALID_PROOF_RECEIPT',
+    title: 'Invalid Security Lemma Proof Receipt',
+    summary:
+      'The supplied proof receipt filter or kb-lemma-receipt/v1 payload failed schema, digest, or catalog validation.',
+    remediation:
+      'Use a valid proof verdict filter (PROVEN, COUNTEREXAMPLE, STALE_DEPENDENCY, VACUOUS_ASSUMPTIONS, COMPLEXITY_BUDGET_EXCEEDED, UNVERIFIED) and an untampered receipt.',
+    docHref: '/docs/zero-trust-security-and-access-visibility#effective-resource-access-era-evaluation',
+    isAal2StepUp: false,
+  },
+  LEMMA_PROOF_FAILED: {
+    code: 'LEMMA_PROOF_FAILED',
+    title: 'Formal Security Lemma Verification Failed',
+    summary:
+      'One or more QF_BV security lemmas, DRT runtime oracles, or PostgreSQL RLS catalog probes reported a counterexample or stale dependency.',
+    remediation:
+      'Open Admin Diagnostics -> Security Lemmas to inspect the failing lemma witness or RLS catalog mismatch before proceeding.',
+    docHref: '/docs/zero-trust-security-and-access-visibility#effective-resource-access-era-evaluation',
+    isAal2StepUp: false,
+  },
+  DELEGATION_ATTENUATION_VIOLATION: {
+    code: 'DELEGATION_ATTENUATION_VIOLATION',
+    title: 'Agent Delegation Attenuation Violation',
+    summary:
+      'An agent delegation hop attempted to widen capabilities, scope, tool allowlists, or TTL beyond its parent credential.',
+    remediation:
+      'Ensure child ephemeral tokens strictly narrow parent capabilities, project allowlists, tool scopes, and remaining invocation budgets.',
+    docHref: '/docs/zero-trust-security-and-access-visibility#effective-resource-access-era-evaluation',
+    isAal2StepUp: false,
+  },
   VALIDATION_FAILED: {
     code: 'VALIDATION_FAILED',
     title: 'Request Validation Error',
@@ -295,6 +335,10 @@ const PATTERN_RULES: readonly [RegExp, string][] = [
   [/aal2 verification is stale|aal2.*stale|900s\b/i, 'AAL2_STALE'],
   [/aal2.*required|multi-factor.*required|second-factor.*required|admin.*2fa/i, 'AAL2_REQUIRED'],
   [/mfa.*enroll|passkey.*enroll|totp.*enroll/i, 'MFA_ENROLLMENT_REQUIRED'],
+  [/unknown_security_lemma|unknown security lemma/i, 'UNKNOWN_SECURITY_LEMMA'],
+  [/invalid_proof_receipt|invalid proof receipt/i, 'INVALID_PROOF_RECEIPT'],
+  [/lemma_proof_failed|lemma proof failed/i, 'LEMMA_PROOF_FAILED'],
+  [/delegation_attenuation_violation|attenuation violation/i, 'DELEGATION_ATTENUATION_VIOLATION'],
   [/authentication.*required|session.*missing|unauthorized|\b401\b/i, 'AUTHENTICATION_REQUIRED'],
   [/forbidden|permission.*denied|lacks.*permission|access.*denied|\b403\b/i, 'FORBIDDEN'],
   [/not.*found|\b404\b/i, 'NOT_FOUND'],

@@ -4,12 +4,16 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { DEFAULT_LIGHT_THEME_TOKENS, DEFAULT_DARK_THEME_TOKENS } from './mermaidTheme';
-import type { inlineThemeColors as InlineThemeColorsFn } from './mermaid.worker';
+import type {
+  inlineThemeColors as InlineThemeColorsFn,
+  isDarkSurface as IsDarkSurfaceFn,
+} from './mermaid.worker';
 
 describe('mermaid.worker', () => {
   let postedMessages: unknown[] = [];
   let workerHandler: ((e: MessageEvent) => void) | null = null;
   let inlineThemeColors: typeof InlineThemeColorsFn;
+  let isDarkSurface: typeof IsDarkSurfaceFn;
 
   beforeEach(async () => {
     postedMessages = [];
@@ -23,6 +27,7 @@ describe('mermaid.worker', () => {
 
       const mod = await import('./mermaid.worker');
       inlineThemeColors = mod.inlineThemeColors;
+      isDarkSurface = mod.isDarkSurface;
       workerHandler = (self as unknown as { onmessage: (e: MessageEvent) => void }).onmessage;
     } else {
       (self as unknown as { postMessage: (msg: unknown) => void }).postMessage = vi.fn((msg: unknown) => {
@@ -114,6 +119,10 @@ describe('mermaid.worker', () => {
     expect(response.requestId).toBe('req_4');
     expect(response.ok).toBe(true);
     expect(response.svg).toContain('fill="#16181d"');
+    expect(isDarkSurface('#171a21')).toBe(true);
+    expect(isDarkSurface('#111')).toBe(true);
+    expect(isDarkSurface('#ffffff')).toBe(false);
+    expect(isDarkSurface('rgb(0,0,0)')).toBe(false);
   });
 
   it('covers inlineThemeColors presentation conversion branches and edge cases', () => {

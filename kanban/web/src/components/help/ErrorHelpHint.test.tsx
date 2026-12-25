@@ -181,6 +181,35 @@ describe('ErrorHelpHint Component (KAN-393)', () => {
     fireEvent.click(docLink);
     // Drawer panel opened in shell panels state
   });
+
+  it('resolves static security lemma error codes UNKNOWN_SECURITY_LEMMA and INVALID_PROOF_RECEIPT (KAN-859)', () => {
+    const unknownEntry = resolveErrorHelp('UNKNOWN_SECURITY_LEMMA: lemma_id not found');
+    expect(unknownEntry.code).toBe('UNKNOWN_SECURITY_LEMMA');
+    expect(unknownEntry.title).toBe('Unknown Security Lemma Identifier');
+    expect(unknownEntry.docHref).toBe(
+      '/docs/admin-diagnostics-and-link-inspector-studio#operational-runbooks-inspections-and-remediation',
+    );
+
+    const invalidEntry = resolveErrorHelp('INVALID_PROOF_RECEIPT: digest mismatch');
+    expect(invalidEntry.code).toBe('INVALID_PROOF_RECEIPT');
+    expect(invalidEntry.title).toBe('Invalid Security Lemma Proof Receipt');
+
+    const failedEntry = resolveErrorHelp('LEMMA_PROOF_FAILED: counterexample detected');
+    expect(failedEntry.code).toBe('LEMMA_PROOF_FAILED');
+    expect(failedEntry.title).toBe('Formal Security Lemma Verification Failed');
+
+    const amepEntry = resolveErrorHelp('DELEGATION_ATTENUATION_VIOLATION: AMEP_I3');
+    expect(amepEntry.code).toBe('DELEGATION_ATTENUATION_VIOLATION');
+    expect(amepEntry.title).toBe('Agent Delegation Attenuation Violation');
+
+    render(
+      <ErrorHelpHint
+        error="UNKNOWN_SECURITY_LEMMA: lemma_id not found"
+        testId="err-unknown-lemma"
+      />,
+    );
+    expect(screen.getByTestId('err-unknown-lemma-doc-link')).toBeDefined();
+  });
 });
 
 describe('GlobalErrorAlertEnhancer (KAN-393)', () => {

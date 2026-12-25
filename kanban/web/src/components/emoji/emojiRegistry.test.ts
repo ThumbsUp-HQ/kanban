@@ -93,4 +93,18 @@ describe('emojiRegistry', () => {
     // Strict invariant: EMOJI_REGISTRY remains exactly 21 keys
     expect(Object.keys(EMOJI_REGISTRY)).toHaveLength(21);
   });
+
+  it('provides frozen securityLemma entry in EXTENDED_EMOJI_REGISTRY preserving 21-key EMOJI_REGISTRY', () => {
+    const entry = EXTENDED_EMOJI_REGISTRY.securityLemma;
+    expect(entry).toBeDefined();
+    if (!entry) {
+      throw new Error('securityLemma entry missing');
+    }
+    expect(entry.glyph).toBe('📐');
+    expect(entry.domain).toBe('Compositional Security Lemma');
+    expect(entry.ariaLabel).toBe('Security lemma proof receipt');
+    expect(entry.defaultHint).toContain('QF_BV security lemmas');
+    expect(Object.isFrozen(entry)).toBe(true);
+    expect(Object.keys(EMOJI_REGISTRY)).toHaveLength(21);
+  });
 });

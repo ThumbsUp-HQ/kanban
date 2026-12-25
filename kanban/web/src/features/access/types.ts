@@ -54,6 +54,8 @@ export interface InheritedScopeData {
   project_name?: string | null;
 }
 
+import type { LemmaProofReceipt } from '../security-lemmas/types';
+
 export interface AccessManifest {
   object_id?: string;
   object_type?: string;
@@ -68,4 +70,5 @@ export interface AccessManifest {
   redacted_entries?: ManifestRedactedEntry[];
   redacted_count?: number;
   caller_capabilities?: string[];
+  proof_receipt?: LemmaProofReceipt | null | undefined;
 }

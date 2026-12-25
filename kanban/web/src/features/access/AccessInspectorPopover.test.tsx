@@ -811,5 +811,37 @@ describe('AccessInspectorPopover', () => {
 
       drawer.remove();
     });
+
+    it('docks progressive LemmaProofReceiptChip footer when manifest.proof_receipt is present (KAN-859)', () => {
+      const withReceipt = {
+        ...kan142Data,
+        proof_receipt: {
+          schema_version: 'kb-lemma-receipt/v1',
+          receipt_id: '01950000-0000-7000-8000-000000000099',
+          receipt_sha256: 'a'.repeat(64),
+          theorem_id: 'THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK',
+          discharged_lemmas: ['SRC_E1_EDGE_HEADER_ORIGIN', 'INV_TENANT_CONFINEMENT'],
+          failed_lemma: null,
+          spec_tree_sha256: 'b'.repeat(64),
+          capability_mask: 1,
+          capabilities: ['VIEW'],
+          delegation_depth: 0,
+          verdict: 'PROVEN',
+          duration_us: 0,
+        },
+      };
+
+      const { container } = renderWithClient(
+        <AccessInspectorPopover objectId={TEST_OBJECT_ID} onClose={vi.fn()} />,
+        withReceipt,
+      );
+
+      const footer = screen.getByTestId('access-inspector-proof-footer');
+      expect(footer).toBeDefined();
+      expect(footer.querySelectorAll('[style]')).toHaveLength(0);
+      fireEvent.click(screen.getByTestId('access-lemma-receipt-toggle'));
+      expect(screen.getByTestId('access-lemma-receipt-drawer')).toBeDefined();
+      expect(container.textContent).toContain('THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK');
+    });
   });
 });

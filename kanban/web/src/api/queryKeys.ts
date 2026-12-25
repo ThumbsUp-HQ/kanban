@@ -28,4 +28,7 @@ export const qk = {
   deletePreview: (key: string) => ['deletePreview', key] as const,
   systemAbout: () => ['system', 'about'] as const,
   publicShares: (projectKey: string) => ['publicShares', projectKey] as const,
+  adminSecurityLemmas: () => ['admin', 'security-lemmas'] as const,
+  adminSecurityLemmaReceipts: (verdict?: string) =>
+    ['admin', 'security-lemmas', 'receipts', verdict ?? 'ALL'] as const,
 };

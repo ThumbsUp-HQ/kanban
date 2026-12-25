@@ -195,6 +195,13 @@ export const EXTENDED_EMOJI_REGISTRY: Readonly<Record<string, EmojiEntry>> = Obj
     defaultHint:
       'Skips culturally loaded and superstitious sequence numbers (13, 69, 88, 404, 420, 666, 1337, 1488) to prevent autonomous LLM context drift, safety-filter refusals, and associative hallucination.',
   }),
+  securityLemma: Object.freeze({
+    glyph: '📐',
+    domain: 'Compositional Security Lemma',
+    ariaLabel: 'Security lemma proof receipt',
+    defaultHint:
+      'Displays discharged QF_BV security lemmas, theorem verdict, delegation depth, and cryptographic spec-tree SHA-256 digest.',
+  }),
 });
 
-export type ExtendedEmojiKey = EmojiKey | 'externalMedia' | 'agentSafeNumbering';
+export type ExtendedEmojiKey = EmojiKey | 'externalMedia' | 'agentSafeNumbering' | 'securityLemma';

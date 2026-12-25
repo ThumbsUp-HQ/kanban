@@ -938,4 +938,41 @@ describe('KAN-626 GateTranscriptModal forensics, diagnostics, budget strip, tabs
     fireEvent.click(screen.getByTestId('transcript-tab-errors'));
     expect(screen.getByText('No errors or truncated tool outputs recorded.')).toBeTruthy();
   });
+
+  it('renders progressive LemmaProofReceiptChip and role=note Callout when harness_metadata.proof_receipt is present (KAN-859)', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      ...SAMPLE_TRANSCRIPT,
+      execution_id: 'exec-lemma-859',
+      harness_metadata: {
+        llm_turns: 2,
+        proof_receipt: {
+          schema_version: 'kb-lemma-receipt/v1',
+          receipt_id: '01950000-0000-7000-8000-000000000088',
+          receipt_sha256: 'c'.repeat(64),
+          theorem_id: 'THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION',
+          discharged_lemmas: ['SRC_E4_REALTIME_AND_RUNNER_POP_ORIGIN', 'INV_AMEP_MONOTONIC'],
+          failed_lemma: null,
+          spec_tree_sha256: 'd'.repeat(64),
+          capability_mask: 1,
+          capabilities: ['VIEW'],
+          delegation_depth: 2,
+          credential_fingerprint_12: 'deadbeef0123',
+          verdict: 'PROVEN',
+          duration_us: 1420,
+        },
+      },
+    });
+
+    render(<GateTranscriptModal executionId="exec-lemma-859" issueKey="KAN-859" onClose={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('gate-lemma-receipt-toggle')).toBeTruthy();
+    });
+    expect(screen.queryByTestId('gate-transcript-lemma-callout')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('gate-lemma-receipt-toggle'));
+    const callout = screen.getByTestId('gate-transcript-lemma-callout');
+    expect(callout.getAttribute('role')).toBe('note');
+    expect(callout.textContent).toContain('THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION');
+  });
 });

@@ -14,6 +14,11 @@ import type {
   GateTranscriptMessage,
   GateTranscriptToolCall,
 } from './types';
+import {
+  GateTranscriptLemmaCallout,
+  LemmaProofReceiptChip,
+} from '../security-lemmas/LemmaProofReceiptChip';
+import { extractSafeProofReceipt } from '../security-lemmas/types';
 import './gates.css';
 
 export interface GateTranscriptModalProps {
@@ -51,6 +56,10 @@ const ERROR_CODE_EXPLANATIONS: Record<string, string> = {
     'The verdict attempted to mutate an issue field outside allowed_mutable_fields.',
   VERDICT_AMBIGUOUS:
     'Multiple conflicting verdict decisions were emitted in the same gate output.',
+  DELEGATION_ATTENUATION_VIOLATION:
+    'Pre-launch AMEP I1..I6 delegation attenuation check blocked execution because child ephemeral claims exceeded parent scope, capabilities, tools, or TTL.',
+  DELEGATION_CHAIN_REVOKED:
+    'Pre-launch AMEP I6 check blocked execution because the root or parent delegation principal/grant is no longer active.',
   TOOL_DELIVERY_MISMATCH:
     'Re-executed tool output SHA-256 did not match the recorded transcript delivery hash.',
 };
@@ -198,6 +207,41 @@ export function formatTranscriptMarkdown(data: GateTranscriptData): string {
     lines.push(`- **SHA-256:** \`${data.transcript_sha256}\``);
   }
   lines.push('');
+
+  const safeReceipt = extractSafeProofReceipt(data.harness_metadata.proof_receipt);
+  if (safeReceipt) {
+    lines.push(
+      '## Security Lemma Proof Receipt',
+      '',
+      `- **Schema:** \`${safeReceipt.schema_version}\``,
+      `- **Theorem:** \`${safeReceipt.theorem_id}\``,
+      `- **Verdict:** \`${safeReceipt.verdict}\``,
+    );
+    if (safeReceipt.failed_lemma) {
+      lines.push(`- **Failed Lemma:** \`${safeReceipt.failed_lemma}\``);
+    }
+    lines.push(
+      `- **Discharged Lemmas (${String(safeReceipt.discharged_lemmas.length)}):** ${
+        safeReceipt.discharged_lemmas.length > 0
+          ? safeReceipt.discharged_lemmas.map((id) => `\`${id}\``).join(', ')
+          : 'none'
+      }`,
+      `- **Delegation Depth:** ${String(safeReceipt.delegation_depth)}`,
+    );
+    if (safeReceipt.capabilities.length > 0) {
+      lines.push(
+        `- **Capabilities:** ${safeReceipt.capabilities.map((c) => `\`${c}\``).join(', ')} (mask \`0x${safeReceipt.capability_mask.toString(16).padStart(2, '0')}\`)`,
+      );
+    }
+    if (safeReceipt.credential_fingerprint_12) {
+      lines.push(`- **Credential Fingerprint:** \`${safeReceipt.credential_fingerprint_12}\``);
+    }
+    lines.push(
+      `- **Spec Tree SHA-256:** \`${safeReceipt.spec_tree_sha256}\``,
+      `- **Receipt SHA-256:** \`${safeReceipt.receipt_sha256}\``,
+      '',
+    );
+  }
 
   if (data.tool_calls.length > 0) {
     lines.push('## Tool Calls', '');
@@ -417,6 +461,7 @@ export function GateTranscriptModal({
     errorMsg: string | null;
   } | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<'json' | 'md' | null>(null);
+  const [lemmaCalloutOpen, setLemmaCalloutOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<TranscriptViewTab>('all');
   const [expandedByKey, setExpandedByKey] = useState<Record<string, boolean>>({});
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -621,6 +666,9 @@ export function GateTranscriptModal({
   const effOut = budget?.effective_max_output_tokens;
   const watermark = budget?.watermark_tokens;
   const compression = data ? summarizeCompression(data) : null;
+  const safeProofReceipt = data
+    ? extractSafeProofReceipt(data.harness_metadata.proof_receipt)
+    : null;
 
   const modalNode = (
     <div
@@ -794,7 +842,20 @@ export function GateTranscriptModal({
               {data.harness_metadata.legacy_turn_cap_stripped && (
                 <span className="gate-transcript-budget-pill">Legacy turn cap stripped</span>
               )}
+              {safeProofReceipt && (
+                <LemmaProofReceiptChip
+                  receipt={safeProofReceipt}
+                  surface="gate-transcript"
+                  expanded={lemmaCalloutOpen}
+                  onExpandedChange={setLemmaCalloutOpen}
+                  renderTriggerOnly={true}
+                />
+              )}
             </div>
+
+            {safeProofReceipt && lemmaCalloutOpen && (
+              <GateTranscriptLemmaCallout receipt={safeProofReceipt} />
+            )}
 
             <div className="gate-transcript-toolbar">
               <div className="gate-transcript-tabs" role="tablist" aria-label="Transcript views">
