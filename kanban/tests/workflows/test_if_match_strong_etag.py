@@ -121,3 +121,45 @@ async def test_execute_transition_accepts_strong_etag_and_omitted_if_match(
         json={"to_state": "In Progress"},
     )
     assert ok_omitted.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "invalid_header",
+    [
+        '""',
+        '"   "',
+        "",
+        "*",
+        '"{etag}", W/"{etag}"',
+    ],
+)
+async def test_execute_transition_rejects_empty_wildcard_and_mixed_if_match(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., httpx.AsyncClient],
+    invalid_header: str,
+) -> None:
+    """Empty, wildcard, and comma-separated mixed weak If-Match headers must fail with 412."""
+    del api_env
+    admin = await make_user("empty_etag_admin", workspace_role="WORKSPACE_ADMIN")
+    await make_project("EETAG", created_by=admin, roles={admin: "PROJECT_ADMIN"})
+    client = as_principal(admin)
+
+    create_resp = await client.post(
+        "/api/v1/projects/EETAG/issues",
+        json={"summary": "Empty and Mixed ETag Guard"},
+    )
+    assert create_resp.status_code == 201
+    issue_key = create_resp.json()["key"]
+    strong_hex = create_resp.headers["ETag"].strip('"')
+
+    resp = await client.post(
+        f"/api/v1/issues/{issue_key}/transitions",
+        json={"to_state": "In Progress"},
+        headers={"If-Match": invalid_header.format(etag=strong_hex)},
+    )
+    assert resp.status_code == 412
+    body = resp.json()
+    assert body["code"] == "PRECONDITION_FAILED"
+    assert body["current_etag"] == create_resp.headers["ETag"]

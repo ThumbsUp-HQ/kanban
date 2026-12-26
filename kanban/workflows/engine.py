@@ -394,7 +394,10 @@ class TransitionEngine:
                     current_etag=current_etag,
                 )
             client_hex = raw_etag.strip('"')
-            if client_hex.lower() not in (current_etag_hex.lower(), current_sha256_hex.lower()):
+            if not client_hex or client_hex.lower() not in (
+                current_etag_hex.lower(),
+                current_sha256_hex.lower(),
+            ):
                 raise ProblemException(
                     code="PRECONDITION_FAILED",
                     status=412,

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import uuid
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
@@ -12,19 +13,23 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 from starlette.requests import Request
 
 from database.session import RLSContext, RLSSessionFactory
-from kanban.api.deps import PrincipalContext
-from kanban.api.problems import ProblemException
+from database.testing.pg_harness import build_dsn
 from kanban.api.v1 import auth_mfa, auth_webauthn
 from kanban.auth.setup import SETUP_TOKEN_REGEX, generate_setup_token
-from kanban.security.envelope import StaticKekProvider
 from kanban.security.keys import KeyMaterial, KeyMaterialError
-from kanban.settings import Settings
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+    from pathlib import Path
+
+    import httpx
     from sqlalchemy.ext.asyncio import AsyncEngine
+
+    from kanban.tests.api.conftest import ApiEnv, SeededUser
 
 
 def _b64(raw: bytes) -> str:
@@ -107,6 +112,14 @@ def test_auth_pepper_resolution_and_fail_closed(monkeypatch: pytest.MonkeyPatch)
     with pytest.raises(KeyMaterialError, match="auth pepper is not configured"):
         auth_mfa._get_auth_pepper(req)  # noqa: SLF001
 
+    # 1b. Non-KeyMaterialError load failure checks env and fails closed if absent
+    monkeypatch.setattr(
+        "kanban.security.keys.load_key_material",
+        MagicMock(side_effect=OSError("disk offline")),
+    )
+    with pytest.raises(KeyMaterialError, match="auth pepper is not configured"):
+        auth_mfa._get_auth_pepper(req)  # noqa: SLF001
+
     # 2. Invalid base64url env var -> KeyMaterialError
     monkeypatch.setenv("KANBAN_AUTH_PEPPER", "!!!not-base64!!!")
     with pytest.raises(KeyMaterialError, match="valid base64url"):
@@ -162,6 +175,14 @@ def test_session_hmac_key_fail_closed_across_mfa_and_webauthn(
     with pytest.raises(KeyMaterialError, match="session HMAC key is not configured"):
         resolver(req)  # type: ignore[operator]
 
+    # 1b. Non-KeyMaterialError load failure checks env and fails closed if absent
+    monkeypatch.setattr(
+        "kanban.security.keys.load_key_material",
+        MagicMock(side_effect=OSError("disk offline")),
+    )
+    with pytest.raises(KeyMaterialError, match="session HMAC key is not configured"):
+        resolver(req)  # type: ignore[operator]
+
     # 2. Invalid base64url env var -> KeyMaterialError
     monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", "%%%bad%%%")
     with pytest.raises(KeyMaterialError, match="valid base64url"):
@@ -199,6 +220,36 @@ def test_session_hmac_key_fail_closed_across_mfa_and_webauthn(
     assert resolver(req) == b"w" * 32  # type: ignore[operator]
 
 
+@pytest.mark.parametrize("keyring_env", ["KANBAN_KEYRING_FILE", "KB_KEYRING_PATH"])
+def test_explicit_corrupt_keyring_reraises_instead_of_env_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    keyring_env: str,
+) -> None:
+    """Explicit corrupt/insecure keyring files must raise KeyMaterialError, never use env vars."""
+    _clear_key_env(monkeypatch)
+    bad_keyring = tmp_path / "keyring.json"
+    bad_keyring.write_text("{not valid json", encoding="utf-8")
+    bad_keyring.chmod(0o600)
+
+    monkeypatch.setenv(keyring_env, str(bad_keyring))
+    monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
+    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
+
+    _, req = _bare_request()
+    with pytest.raises(KeyMaterialError, match="Failed to read or parse keyring JSON"):
+        auth_mfa._get_auth_pepper(req)  # noqa: SLF001
+    with pytest.raises(KeyMaterialError, match="Failed to read or parse keyring JSON"):
+        auth_mfa._get_session_hmac_key(req)  # noqa: SLF001
+
+    bad_keyring.write_text("{}", encoding="utf-8")
+    bad_keyring.chmod(0o644)
+    with pytest.raises(KeyMaterialError, match="too permissive"):
+        auth_mfa._get_auth_pepper(req)  # noqa: SLF001
+    with pytest.raises(KeyMaterialError, match="too permissive"):
+        auth_webauthn._get_session_hmac_key(req)  # noqa: SLF001
+
+
 def test_setup_token_regex_rejects_trailing_and_embedded_newlines() -> None:
     """SETUP_TOKEN_REGEX must enforce start/end anchors so trailing newlines never match."""
     valid_token = generate_setup_token()
@@ -216,128 +267,214 @@ def test_setup_token_regex_rejects_trailing_and_embedded_newlines() -> None:
         assert SETUP_TOKEN_REGEX.match(invalid_token) is None
 
 
-@pytest.mark.asyncio
-async def test_group_granted_admin_enforces_last_factor_on_totp_and_webauthn_delete(
+async def _assert_non_bypass_kanban_app_rls(
     pg_worker_db: AsyncEngine,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    expected_group_ids: tuple[uuid.UUID, ...],
 ) -> None:
-    """Group-granted admins must hit 409 LAST_FACTOR on delete_totp and delete_credential."""
-    factory = RLSSessionFactory(pg_worker_db)
-    app = FastAPI()
-    app.state.session_factory = factory
-    app.state.kek_provider = StaticKekProvider({"kek-v1": b"a" * 32}, current="kek-v1")
-    app.state.settings = Settings(
-        deployment_mode="standalone",
-        public_origin="http://localhost:8080",
-        webauthn_rp_id="localhost",
-        webauthn_rp_name="👍kanban",
+    """Verify tests execute as non-bypass kanban_app with FORCE RLS active on role_bindings."""
+    db_name = pg_worker_db.url.database or "kanban_test"
+    socket_dir = os.environ.get("KB_TEST_PGHOST", "/tmp/kb-pgsock")
+    app_engine = create_async_engine(
+        build_dsn(database=db_name, host=socket_dir, user="kanban_app"),
+        pool_size=2,
+        max_overflow=0,
     )
-    req = Request({"type": "http", "app": app})
+    try:
+        app_factory = RLSSessionFactory(app_engine)
+        ctx = RLSContext(principal_id=user_id, workspace_id=workspace_id, aal_level=2)
+        async with app_factory.session(ctx) as s:
+            role_row = (
+                (
+                    await s.execute(
+                        text(
+                            "SELECT current_user AS cur_user, r.rolsuper, r.rolbypassrls "
+                            "FROM pg_roles r WHERE r.rolname = current_user"
+                        )
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            assert role_row["cur_user"] == "kanban_app"
+            assert role_row["rolsuper"] is False
+            assert role_row["rolbypassrls"] is False
 
-    ws_id = uuid.uuid4()
-    user_id = uuid.uuid4()
-    group_id = uuid.uuid4()
+            force_rls = (
+                await s.execute(
+                    text(
+                        "SELECT relforcerowsecurity FROM pg_class "
+                        "WHERE relname = 'role_bindings' AND relnamespace = 'public'::regnamespace"
+                    )
+                )
+            ).scalar_one()
+            assert force_rls is True
+
+            eff_set = set(
+                (await s.execute(text("SELECT app_effective_principal_set()"))).scalar_one()
+            )
+            assert user_id in eff_set
+            for gid in expected_group_ids:
+                assert gid in eff_set
+    finally:
+        await app_engine.dispose()
+
+
+@pytest.mark.committed_db
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("WORKSPACE_ADMIN", "workspace", "WORKSPACE_MEMBER", False),
+        ("PROJECT_ADMIN", "project", "MEMBER", True),
+    ],
+)
+async def test_group_granted_admin_enforces_last_factor_on_totp_and_webauthn_delete(  # noqa: PLR0913, PLR0917
+    api_env: ApiEnv,
+    pg_worker_db: AsyncEngine,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., httpx.AsyncClient],
+    monkeypatch: pytest.MonkeyPatch,
+    case: tuple[str, str, str, bool],
+) -> None:
+    """Group-granted admins hit 409 LAST_FACTOR over HTTP under kanban_app FORCE RLS."""
+    admin_role, scope_type, downgraded_role, nested_group = case
+    _clear_key_env(monkeypatch)
+    monkeypatch.setenv("KANBAN_MASTER_KEK", _b64(b"k" * 32))
+    monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"p" * 32))
+    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"s" * 32))
+    monkeypatch.setenv("KANBAN_MASTER_KEK_KID", "test-kid-1")
+
+    # Seed bootstrap workspace/user/group/MFA rows under migrator/superuser session
+    user = await make_user(f"grp_{admin_role.lower()}_{'nested' if nested_group else 'direct'}")
+    ws_id = user.workspace_id
+    project_id = (
+        await make_project("GRPMFA", created_by=user) if scope_type == "project" else None
+    )
+    parent_group_id = uuid.uuid4()
+    child_group_id = uuid.uuid4() if nested_group else None
     cred_pk_id = uuid.uuid4()
 
-    ctx = RLSContext(principal_id=user_id, workspace_id=ws_id, aal_level=2)
-    async with factory.session(ctx) as s:
-        await s.execute(
-            text("INSERT INTO workspaces (id, slug, name) VALUES (:id, :slug, :name)"),
-            {"id": ws_id, "slug": f"ws-{ws_id.hex[:8]}", "name": "Group Admin MFA WS"},
-        )
-        await s.execute(
+    group_specs = [(parent_group_id, "Parent Admin Group")]
+    if child_group_id is not None:
+        group_specs.append((child_group_id, "Child Member Group"))
+    for gid, gname in group_specs:
+        await api_env.seed.execute(
             text(
                 "INSERT INTO principals (id, workspace_id, principal_type, display_name, status) "
-                "VALUES (:id, :ws_id, 'USER', 'Group Admin User', 'ACTIVE')"
+                "VALUES (:id, :ws_id, 'GROUP', :name, 'ACTIVE')"
             ),
-            {"id": user_id, "ws_id": ws_id},
+            {"id": gid, "ws_id": ws_id, "name": gname},
         )
-        await s.execute(
-            text(
-                "INSERT INTO principals (id, workspace_id, principal_type, display_name, status) "
-                "VALUES (:id, :ws_id, 'GROUP', 'Workspace Admins', 'ACTIVE')"
-            ),
-            {"id": group_id, "ws_id": ws_id},
-        )
-        await s.execute(
+        await api_env.seed.execute(
             text(
                 "INSERT INTO groups (id, principal_type, workspace_id, name) "
-                "VALUES (:id, 'GROUP', :ws_id, 'Workspace Admins')"
+                "VALUES (:id, 'GROUP', :ws_id, :name)"
             ),
-            {"id": group_id, "ws_id": ws_id},
+            {"id": gid, "ws_id": ws_id, "name": gname},
         )
-        await s.execute(
+
+    if child_group_id is not None:
+        await api_env.seed.execute(
             text(
                 "INSERT INTO principal_group_edges (member_id, group_id, workspace_id) "
-                "VALUES (:uid, :gid, :ws_id)"
-            ),
-            {"uid": user_id, "gid": group_id, "ws_id": ws_id},
-        )
-        # Admin role granted ONLY to the group, not directly to user_id
-        await s.execute(
-            text(
-                "INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type) "
-                "VALUES (:ws_id, :gid, 'WORKSPACE_ADMIN', 'workspace')"
-            ),
-            {"ws_id": ws_id, "gid": group_id},
-        )
-        # Enroll and confirm 1 TOTP factor
-        await s.execute(
-            text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'kek-v1')"),
-            {"p_id": user_id, "blob": b"\x01" + b"\x00" * 28, "dek": b"\x01" + b"\x00" * 44},
-        )
-        pending = (
-            await s.execute(
-                text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"), {"p_id": user_id}
-            )
-        ).mappings().first()
-        assert pending is not None
-        await s.execute(text("SELECT kb_auth.totp_confirm(:fid, 100)"), {"fid": pending["id"]})
-
-    principal = PrincipalContext(
-        principal_id=user_id,
-        workspace_id=ws_id,
-        aal_level=2,
-        session_id=uuid.uuid4(),
-        is_server_admin=False,
-    )
-
-    # 1. Sole factor (TOTP) cannot be deleted by group-granted WORKSPACE_ADMIN -> 409 LAST_FACTOR
-    with pytest.raises(ProblemException) as totp_exc:
-        await auth_mfa.delete_totp(req, principal)
-    assert totp_exc.value.status == 409
-    assert totp_exc.value.code == "LAST_FACTOR"
-
-    # 2. Add a WebAuthn credential; now delete_totp succeeds, leaving 1 WebAuthn credential
-    async with factory.session(ctx) as s:
-        await s.execute(
-            text(
-                "INSERT INTO webauthn_credentials "
-                "(id, principal_id, credential_id, public_key, sign_count) "
-                "VALUES (:id, :p_id, :cred_id, :pub_key, 0)"
+                "VALUES (:uid, :child_gid, :ws_id), (:child_gid, :parent_gid, :ws_id)"
             ),
             {
-                "id": cred_pk_id,
-                "p_id": user_id,
-                "cred_id": uuid.uuid4().bytes,
-                "pub_key": b"\xa5\x01\x02",
+                "uid": user.id,
+                "child_gid": child_group_id,
+                "parent_gid": parent_group_id,
+                "ws_id": ws_id,
             },
         )
-
-    del_totp_res = await auth_mfa.delete_totp(req, principal)
-    assert del_totp_res.status_code == 200
-
-    # 3. Sole remaining factor (WebAuthn) cannot be deleted by group-granted admin -> 409
-    with pytest.raises(ProblemException) as cred_exc:
-        await auth_webauthn.delete_credential(cred_pk_id, req, principal)
-    assert cred_exc.value.status == 409
-    assert cred_exc.value.code == "LAST_FACTOR"
-
-    # 4. Downgrade group role to WORKSPACE_MEMBER -> delete_credential now succeeds
-    async with factory.session(ctx) as s:
-        await s.execute(
-            text("UPDATE role_bindings SET role = 'WORKSPACE_MEMBER' WHERE principal_id = :gid"),
-            {"gid": group_id},
+    else:
+        await api_env.seed.execute(
+            text(
+                "INSERT INTO principal_group_edges (member_id, group_id, workspace_id) "
+                "VALUES (:uid, :parent_gid, :ws_id)"
+            ),
+            {"uid": user.id, "parent_gid": parent_group_id, "ws_id": ws_id},
         )
 
-    del_cred_res = await auth_webauthn.delete_credential(cred_pk_id, req, principal)
+    # Admin role granted ONLY to parent_group_id (never directly to user.id)
+    await api_env.seed.execute(
+        text(
+            "INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type, project_id) "
+            "VALUES (:ws_id, :gid, :role, :scope_type, :proj_id)"
+        ),
+        {
+            "ws_id": ws_id,
+            "gid": parent_group_id,
+            "role": admin_role,
+            "scope_type": scope_type,
+            "proj_id": project_id,
+        },
+    )
+    # Enroll and confirm 1 TOTP factor
+    await api_env.seed.execute(
+        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'test-kid-1')"),
+        {"p_id": user.id, "blob": b"\x01" + b"\x00" * 28, "dek": b"\x01" + b"\x00" * 44},
+    )
+    pending = (
+        (
+            await api_env.seed.execute(
+                text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"), {"p_id": user.id}
+            )
+        )
+        .mappings()
+        .first()
+    )
+    assert pending is not None
+    await api_env.seed.execute(
+        text("SELECT kb_auth.totp_confirm(:fid, 100)"), {"fid": pending["id"]}
+    )
+    await api_env.seed.commit()
+
+    expected_groups = (
+        (parent_group_id, child_group_id) if child_group_id is not None else (parent_group_id,)
+    )
+    await _assert_non_bypass_kanban_app_rls(pg_worker_db, ws_id, user.id, expected_groups)
+
+    client = as_principal(user, aal_level=2)
+
+    # 1. Sole factor (TOTP) cannot be deleted by group-granted admin -> 409 LAST_FACTOR
+    totp_res = await client.delete("/api/v1/auth/mfa/totp")
+    assert totp_res.status_code == 409
+    assert totp_res.json()["code"] == "LAST_FACTOR"
+
+    # 2. Add a WebAuthn credential; now deleting TOTP succeeds, leaving 1 WebAuthn credential
+    await api_env.seed.execute(
+        text(
+            "INSERT INTO webauthn_credentials "
+            "(id, principal_id, credential_id, public_key, sign_count) "
+            "VALUES (:id, :p_id, :cred_id, :pub_key, 0)"
+        ),
+        {
+            "id": cred_pk_id,
+            "p_id": user.id,
+            "cred_id": uuid.uuid4().bytes,
+            "pub_key": b"\xa5\x01\x02",
+        },
+    )
+    await api_env.seed.commit()
+
+    del_totp_res = await client.delete("/api/v1/auth/mfa/totp")
+    assert del_totp_res.status_code == 200
+    assert del_totp_res.json() == {"revoked": True}
+
+    # 3. Sole remaining factor (WebAuthn) cannot be deleted by group-granted admin -> 409
+    cred_res = await client.delete(f"/api/v1/auth/webauthn/credentials/{cred_pk_id}")
+    assert cred_res.status_code == 409
+    assert cred_res.json()["code"] == "LAST_FACTOR"
+
+    # 4. Downgrade group role to non-admin -> deleting credential now succeeds
+    await api_env.seed.execute(
+        text("UPDATE role_bindings SET role = :role WHERE principal_id = :gid"),
+        {"role": downgraded_role, "gid": parent_group_id},
+    )
+    await api_env.seed.commit()
+
+    del_cred_res = await client.delete(f"/api/v1/auth/webauthn/credentials/{cred_pk_id}")
     assert del_cred_res.status_code == 200
+    assert del_cred_res.json() == {"deleted": True}
