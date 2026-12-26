@@ -10,6 +10,8 @@ from typing import Any, cast
 
 import pytest
 
+from scripts import sync_wiki_bundle
+
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_WIKI_DIR = Path("/home/adamoutler/kanban/thumbs-up-kanban.wiki")
 WIKI_MANIFEST_PATH = (
@@ -185,23 +187,26 @@ class TestWikiMediaAndLinkAudit:
         self.wiki_dir = get_wiki_dir()
 
     def test_renamed_scripted_workflows_doc_exists_and_old_is_purged(self) -> None:
-        """Assert Scripted-Workflows-and-Transition-Helpers exists and old doc is purged."""
+        """Assert Automating-Workflows-and-QA-Gates exists and old docs are purged."""
         if self.wiki_dir is not None:
-            canonical_file = self.wiki_dir / "Scripted-Workflows-and-Transition-Helpers.md"
-            obsolete_file = self.wiki_dir / "ScriptRunner-Workflows-and-Transition-Interceptors.md"
+            canonical_file = self.wiki_dir / "Automating-Workflows-and-QA-Gates.md"
+            obsolete_files = (
+                self.wiki_dir / "ScriptRunner-Workflows-and-Transition-Interceptors.md",
+                self.wiki_dir / "Scripted-Workflows-and-Transition-Helpers.md",
+            )
 
             assert canonical_file.is_file(), (
                 f"Expected canonical wiki doc to exist: {canonical_file}"
             )
-            assert not obsolete_file.exists(), (
-                f"Obsolete wiki doc must not exist after rename: {obsolete_file}"
-            )
+            for obsolete_file in obsolete_files:
+                assert not obsolete_file.exists(), (
+                    f"Obsolete wiki doc must not exist after rename: {obsolete_file}"
+                )
         else:
             chapters = load_bundled_chapters()
             slugs = {ch["slug"] for ch in chapters}
-            assert "scripted-workflows-and-transition-helpers" in slugs, (
-                "Expected bundled chapter 'scripted-workflows-and-transition-helpers' "
-                "in wikiManifest.ts"
+            assert "automating-workflows-and-qa-gates" in slugs, (
+                "Expected bundled chapter 'automating-workflows-and-qa-gates' in wikiManifest.ts"
             )
             for slug in slugs:
                 assert "scriptrunner" not in slug.lower(), f"Obsolete slug found: {slug}"
@@ -220,6 +225,12 @@ class TestWikiMediaAndLinkAudit:
                 doc_text = md_file.read_text(encoding="utf-8")
                 headings_map[doc_name] = extract_heading_slugs(doc_text)
                 pages.append((doc_name, doc_text))
+
+            if "configuration-value-reference" not in headings_map:
+                cfg_ch = sync_wiki_bundle.build_config_chapter(len(headings_map) + 1)
+                headings_map["configuration-value-reference"] = extract_heading_slugs(
+                    str(cfg_ch.get("content", ""))
+                )
 
             broken_links = validate_markdown_links(pages, headings_map, is_manifest=False)
         else:
@@ -263,23 +274,22 @@ class TestWikiMediaAndLinkAudit:
     def test_wiki_mermaid_and_headings_use_canonical_branding(self) -> None:
         """Assert canonical file contains HelperEngine and no old interceptor headings."""
         if self.wiki_dir is not None:
-            canonical_file = self.wiki_dir / "Scripted-Workflows-and-Transition-Helpers.md"
+            canonical_file = self.wiki_dir / "Automating-Workflows-and-QA-Gates.md"
             content = canonical_file.read_text(encoding="utf-8")
         else:
             chapters = load_bundled_chapters()
             target_ch = next(
-                (
-                    ch
-                    for ch in chapters
-                    if ch["slug"] == "scripted-workflows-and-transition-helpers"
-                ),
+                (ch for ch in chapters if ch["slug"] == "automating-workflows-and-qa-gates"),
                 None,
             )
-            assert target_ch is not None, "Scripted workflows chapter missing from wikiManifest.ts"
+            assert target_ch is not None, (
+                "Workflows and QA gates chapter missing from wikiManifest.ts"
+            )
             content = target_ch.get("content", "")
 
         assert re.search(
-            r"^#\s+(?:\[(?:Guide|Informational|Architectural)\]\s+)?Scripted Workflows",
+            r"^#\s+(?:\[(?:Guide|Informational|Architectural)\]\s+)?"
+            r"Automating Workflows and QA Gates",
             content,
             re.MULTILINE,
         ), "Title check failed"
@@ -308,7 +318,12 @@ class TestWikiMediaAndLinkAudit:
 
         # Check media pipeline doc specifically
         media_doc = next(
-            (c for name, c in pages if "media" in name.lower() and "pipeline" in name.lower()),
+            (
+                c
+                for name, c in pages
+                if "media" in name.lower()
+                and ("pipeline" in name.lower() or "sanitization" in name.lower())
+            ),
             "",
         )
         assert "/api/v1/media-proxy" in media_doc, (
@@ -369,10 +384,14 @@ class TestWikiMediaAndLinkAudit:
             )
 
         mcp_doc = next(
-            (c for name, c in pages if "three-surface" in name.lower()),
+            (
+                c
+                for name, c in pages
+                if "connecting-coding-agents" in name.lower() or "three-surface" in name.lower()
+            ),
             "",
         )
-        assert mcp_doc, "Could not find Three-Surface MCP architecture doc"
+        assert mcp_doc, "Could not find Connecting Coding Agents via MCP doc"
         assert bool(
             re.search(r"25\s+(?:cohesive\s+)?tools", mcp_doc, re.IGNORECASE) or "25-tool" in mcp_doc
         )
@@ -391,7 +410,11 @@ class TestWikiMediaAndLinkAudit:
             pages = [(ch["slug"], ch.get("content", "")) for ch in chapters]
 
         sec_doc = next(
-            (c for name, c in pages if "zero-trust" in name.lower()),
+            (
+                c
+                for name, c in pages
+                if "database-row-level-security" in name.lower() or "zero-trust" in name.lower()
+            ),
             "",
         )
         assert sec_doc, "Could not find Zero-Trust security doc"

@@ -16,9 +16,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_PATH = (
     REPO_ROOT / "kanban" / "web" / "src" / "features" / "docs-center" / "wikiManifest.ts"
 )
-WIKI_DIR = Path(os.environ.get("KANBAN_WIKI_PATH", "/home/adamoutler/kanban/thumbs-up-kanban.wiki"))
-CHAPTER_SLUG = "agent-lease-fencing-workpads-and-push-protection"
-MARKDOWN_FILENAME = "Agent-Lease-Fencing-Workpads-and-Push-Protection.md"
+_LOCAL_WIKI = REPO_ROOT / "thumbs-up-kanban.wiki"
+_DEFAULT_WIKI = (
+    str(_LOCAL_WIKI) if _LOCAL_WIKI.is_dir() else "/home/adamoutler/kanban/thumbs-up-kanban.wiki"
+)
+WIKI_DIR = Path(os.environ.get("KANBAN_WIKI_PATH", _DEFAULT_WIKI))
+CHAPTER_SLUG = "how-agent-leases-and-secret-scanning-work"
+MARKDOWN_FILENAME = "How-Agent-Leases-and-Secret-Scanning-Work.md"
 
 
 def load_chapter() -> tuple[str, dict[str, Any]]:
@@ -48,9 +52,9 @@ def test_agent_safety_guide_taxonomy() -> None:
     assert CHAPTER_SLUG in CHAPTER_TAXONOMY
     tax = CHAPTER_TAXONOMY[CHAPTER_SLUG]
     assert tax["category"] == "architectural"
-    assert tax["track"] == "Engineering & Security Architecture"
-    assert tax["subtrack"] == "Agent Systems Architecture"
-    assert tax["audience"] == "AI Platform Architects & Autonomous Agent Developers"
+    assert tax["track"] == "Security, API & Architecture"
+    assert tax["subtrack"] == "Agent Leases & Secret Push-Protection"
+    assert tax["audience"] == "AI Platform & Security Architects"
 
 
 def test_agent_safety_guide_markdown_content() -> None:
@@ -58,10 +62,7 @@ def test_agent_safety_guide_markdown_content() -> None:
     content, meta = load_chapter()
 
     # Title verification
-    expected_title = (
-        "[Architectural] Autonomous Agent Lease Fencing, "
-        "Workpad Rework Breaker, and Secret Push-Protection Guide"
-    )
+    expected_title = "How Agent Leases, Workpads, and Secret Scanning Work"
     assert content.startswith(f"# {expected_title}")
     assert meta["title"] == expected_title
     assert meta["category"] == "architectural"
