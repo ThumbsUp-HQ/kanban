@@ -1072,7 +1072,7 @@ async def test_dry_run_reuses_cached_wasm_module_by_sha256(
         resp_n = await client.post("/api/v1/projects/DRPROJ/workflow-hooks/dry-run", json=payload)
         assert resp_n.status_code == 200
         body = resp_n.json()
-        assert body["would_commit"] is True
+        assert body["would_commit"] is True, body
         assert body["steps"][0]["result"] == "allowed"
         assert body["steps"][1]["result"] == "mutated"
 

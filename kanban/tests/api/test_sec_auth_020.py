@@ -30,6 +30,7 @@ audit ledger records instead of discarding them via transaction rollback when
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import dataclasses
 import time
@@ -146,6 +147,9 @@ async def _enroll_totp_and_recovery(
 ) -> tuple[str, list[str]]:
     """Enroll and confirm TOTP (at step s-1 to allow s verify) plus 10 recovery codes."""
     app = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
+    rem = 30.0 - (time.time() % 30.0)
+    if rem < 4.0:
+        await asyncio.sleep(rem + 0.1)
     confirm_ts = int(time.time()) - 30
     if direct_db:
         kek = StaticKekProvider({"test-kid-1": b"k" * 32}, current="test-kid-1")

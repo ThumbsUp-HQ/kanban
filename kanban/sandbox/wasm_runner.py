@@ -347,7 +347,9 @@ class TierAWasmRunner:
                 raise WasmRunError(msg, code="SCRIPT_TRAP")
             memory.write(store, input_bytes, alloc_ptr)
 
-            # Invoke guest run entrypoint
+            # Refresh epoch deadline before kb_run so pre-run GC pauses cannot starve it
+            store.set_epoch_deadline(ticks)
+            start_time = time.perf_counter()
             ret = kb_run(store, alloc_ptr, len(input_bytes))
         except wasmtime.Trap as trap:
             elapsed_ms = (time.perf_counter() - start_time) * 1000.0
