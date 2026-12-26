@@ -81,11 +81,9 @@ async def test_case_1_positive_add_comment(agent_test_env: AgentTestEnv) -> None
     )
     assert res["isError"] is False
     parsed = yaml.safe_load(res["content"][0]["text"])
-    assert parsed["status"] == "commented"
-    assert parsed["key"] == "KAN-142"
-    assert "comment" in parsed
+    assert list(parsed.keys()) == ["comment"]
     comment_ref = parsed["comment"]
-    assert "#c-" in comment_ref
+    assert comment_ref.startswith("KAN-142#c-")
 
     # Verify comment in database
     await env.seed_session.rollback()
@@ -144,12 +142,12 @@ def test_case_3_argument_validation() -> None:
     # Missing body
     with pytest.raises(Exception) as exc_info:
         _validate_add_comment_arguments({"identifier": "KAN-142"})
-    assert "body_markdown is required" in str(exc_info.value)
+    assert "body is required" in str(exc_info.value)
 
     # Empty body
     with pytest.raises(Exception) as exc_info:
         _validate_add_comment_arguments({"identifier": "KAN-142", "body_markdown": "   "})
-    assert "cannot be empty" in str(exc_info.value)
+    assert "non-empty string" in str(exc_info.value)
 
     # Body exceeding 65,536 bytes
     with pytest.raises(Exception) as exc_info:
@@ -232,8 +230,7 @@ async def test_case_6_mention_access_warning_and_ack(agent_test_env: AgentTestEn
     )
     assert res_ack["isError"] is False
     parsed_ack = yaml.safe_load(res_ack["content"][0]["text"])
-    assert parsed_ack["status"] == "commented"
-    assert parsed_ack["key"] == "KAN-142"
+    assert parsed_ack["comment"].startswith("KAN-142#c-")
 
 
 @pytest.mark.asyncio
@@ -317,7 +314,7 @@ async def test_case_7_add_comment_reply_and_help_action(agent_test_env: AgentTes
             return_value={"id": str(cid), "permalink": "custom-link#c-123"}
         )
         res_custom = await add_comment({"identifier": "KAN-142", "body_markdown": "test comment"})
-        assert res_custom["key"] == "KAN-142"
+        assert res_custom["comment"].startswith("KAN-142#c-")
     finally:
         reset_current_mcp_context(token)
 
@@ -402,8 +399,7 @@ async def test_case_8_mcp_transcript_and_canary_exfiltration(
     leak_data = leak_resp.json()
     assert leak_data["result"]["isError"] is False
     parsed_leak = yaml.safe_load(leak_data["result"]["content"][0]["text"])
-    assert parsed_leak["status"] == "commented"
-    assert parsed_leak["key"] == "PUB-1"
+    assert parsed_leak["comment"].startswith("PUB-1#c-")
 
     # 4. Clean principal: Initialize session 3 with token_adam and add_comment on PUB-1
     init_resp3 = await env.mcp_client.post(
@@ -446,8 +442,7 @@ async def test_case_8_mcp_transcript_and_canary_exfiltration(
     clean_data = clean_resp.json()
     assert clean_data["result"]["isError"] is False
     clean_parsed = yaml.safe_load(clean_data["result"]["content"][0]["text"])
-    assert clean_parsed["status"] == "commented"
-    assert clean_parsed["key"] == "PUB-1"
+    assert clean_parsed["comment"].startswith("PUB-1#c-")
 
     # 5. Forensic database verifications
     await env.seed_session.rollback()

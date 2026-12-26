@@ -47,17 +47,76 @@ _PROSE_FIELD_NAMES: Final[frozenset[str]] = frozenset(
     {
         "description",
         "description_markdown",
+        "plan",
         "plan_markdown",
+        "comment",
         "comment_markdown",
         "summary_markdown",
+        "original_text",
+        "replacement_text",
+        "append",
+        "append_after_snippet",
         "content",
         "body",
         "body_markdown",
         "workpad",
+        "workpad_markdown",
         "script_source",
         "system_instructions_md",
     }
 )
+
+_LEGACY_CLI_ALIASES: Final[dict[str, dict[str, str]]] = {
+    "create_ticket": {
+        "description_markdown": "string",
+        "title": "string",
+        "state_name": "string",
+        "modules": "array",
+        "start_date": "string",
+        "due_date": "string",
+    },
+    "update_ticket": {
+        "if_match": "string",
+        "description_markdown": "string",
+        "description_mode": "string",
+        "workpad_markdown": "string",
+        "start_date": "string",
+        "due_date": "string",
+        "modules_add": "array",
+        "modules_remove": "array",
+        "fencing_token": "integer",
+        "lease_action": "string",
+    },
+    "begin_work": {
+        "identifiers": "array",
+        "plan_markdown": "string",
+        "ttl_seconds": "integer",
+        "fencing_token": "integer",
+        "lease_action": "string",
+        "use_workpad": "boolean",
+    },
+    "transition_ticket": {
+        "state_name": "string",
+        "state": "string",
+        "comment_markdown": "string",
+        "verification_proof": "object",
+        "fencing_token": "integer",
+        "lease_action": "string",
+    },
+    "complete_work": {
+        "identifiers": "array",
+        "summary_markdown": "string",
+        "resolution": "string",
+        "comment": "string",
+        "fencing_token": "integer",
+        "lease_action": "string",
+    },
+    "add_comment": {
+        "body_markdown": "string",
+        "reply_to": "string",
+        "ack_mentions": "boolean",
+    },
+}
 
 _AT_FILE_ARRAY_FIELD_NAMES: Final[frozenset[str]] = frozenset(
     {
@@ -199,8 +258,10 @@ def _add_tool_arguments_to_parser(parser: argparse.ArgumentParser, spec: ToolSpe
                 )
             continue
 
-        # 3. Array flags (repeatable action="append")
-        if prop_type == "array":
+        # 3. Array flags (repeatable action="append") or string|array dual flags
+        if prop_type == "array" or (
+            isinstance(prop_type, list) and "array" in prop_type and "string" in prop_type
+        ):
             parser.add_argument(
                 f"--{kebab_name}",
                 dest=snake_name,
@@ -270,27 +331,57 @@ def _add_tool_arguments_to_parser(parser: argparse.ArgumentParser, spec: ToolSpe
                 default=None,
                 help=f"Path to file containing {prop_name} (or - for stdin)",
             )
-            if prop_name == "description_markdown":
-                parser.add_argument(
-                    "--description-file",
-                    dest="description_markdown_file",
-                    default=None,
-                    help="Alias for --description-markdown-file",
+            if prop_name in ("description", "description_markdown"):
+                legacy_flag = (
+                    "--description-markdown-file"
+                    if prop_name == "description"
+                    else "--description-file"
                 )
-            elif prop_name == "comment_markdown":
                 parser.add_argument(
-                    "--comment-file",
-                    dest="comment_markdown_file",
+                    legacy_flag,
+                    dest=f"{snake_name}_file",
                     default=None,
-                    help="Alias for --comment-markdown-file",
+                    help=argparse.SUPPRESS,
                 )
-            elif prop_name == "body_markdown":
+            elif prop_name in ("comment", "comment_markdown"):
+                legacy_flag = (
+                    "--comment-markdown-file" if prop_name == "comment" else "--comment-file"
+                )
                 parser.add_argument(
-                    "--body-file",
-                    dest="body_markdown_file",
+                    legacy_flag,
+                    dest=f"{snake_name}_file",
                     default=None,
-                    help="Alias for --body-markdown-file",
+                    help=argparse.SUPPRESS,
                 )
+            elif prop_name in ("body", "body_markdown"):
+                legacy_flag = "--body-markdown-file" if prop_name == "body" else "--body-file"
+                parser.add_argument(
+                    legacy_flag,
+                    dest=f"{snake_name}_file",
+                    default=None,
+                    help=argparse.SUPPRESS,
+                )
+            elif prop_name == "plan":
+                parser.add_argument(
+                    "--plan-markdown-file",
+                    dest=f"{snake_name}_file",
+                    default=None,
+                    help=argparse.SUPPRESS,
+                )
+
+        if prop_name == "summary" and spec.name == "complete_work":
+            parser.add_argument(
+                "--summary-file",
+                dest="summary_file",
+                default=None,
+                help="Path to file containing summary (or - for stdin)",
+            )
+            parser.add_argument(
+                "--summary-markdown-file",
+                dest="summary_file",
+                default=None,
+                help=argparse.SUPPRESS,
+            )
 
         # Clear flag for nullable fields
         parser.add_argument(
@@ -300,6 +391,54 @@ def _add_tool_arguments_to_parser(parser: argparse.ArgumentParser, spec: ToolSpe
             default=False,
             help=f"Explicitly set {prop_name} to null",
         )
+
+    # Register suppressed legacy flags forwarded through pre_validate
+    existing_opts = {opt for action in parser._actions for opt in action.option_strings}
+    for legacy_name, legacy_type in _LEGACY_CLI_ALIASES.get(spec.name, {}).items():
+        if legacy_name in properties:
+            continue
+        kebab_l = _to_kebab(legacy_name)
+        snake_l = _to_snake(legacy_name)
+        if f"--{kebab_l}" in existing_opts:
+            continue
+        if legacy_type == "boolean":
+            parser.add_argument(
+                f"--{kebab_l}",
+                dest=snake_l,
+                action=argparse.BooleanOptionalAction,
+                default=None,
+                help=argparse.SUPPRESS,
+            )
+        elif legacy_type == "integer":
+            parser.add_argument(
+                f"--{kebab_l}",
+                dest=snake_l,
+                type=int,
+                default=None,
+                help=argparse.SUPPRESS,
+            )
+        elif legacy_type == "array":
+            parser.add_argument(
+                f"--{kebab_l}",
+                dest=snake_l,
+                action="append",
+                default=None,
+                help=argparse.SUPPRESS,
+            )
+        else:
+            parser.add_argument(
+                f"--{kebab_l}",
+                dest=snake_l,
+                default=None,
+                help=argparse.SUPPRESS,
+            )
+            if legacy_name in _PROSE_FIELD_NAMES and f"--{kebab_l}-file" not in existing_opts:
+                parser.add_argument(
+                    f"--{kebab_l}-file",
+                    dest=f"{snake_l}_file",
+                    default=None,
+                    help=argparse.SUPPRESS,
+                )
 
     # Attach global options to tool subparser so they are valid after subcommands
     _add_global_flags(parser, is_subparser=True)
@@ -465,7 +604,14 @@ def _normalize_parsed_arguments(
     schema = spec.input_schema or {}
     properties: dict[str, Any] = schema.get("properties") or {}
 
-    for prop_name, prop_schema in properties.items():
+    for prop_name, prop_schema in {
+        **properties,
+        **{
+            k: {"type": v}
+            for k, v in _LEGACY_CLI_ALIASES.get(spec.name, {}).items()
+            if k not in properties
+        },
+    }.items():
         snake_name = _to_snake(prop_name)
         prop_type = prop_schema.get("type") if isinstance(prop_schema, dict) else None
 
@@ -497,17 +643,23 @@ def _normalize_parsed_arguments(
             arguments[prop_name] = None
             continue
 
-        # Handle array parsing
-        if prop_type == "array":
+        # Handle string|array dual identifier flags (e.g. begin_work, complete_work)
+        is_str_or_array = (
+            isinstance(prop_type, list) and "array" in prop_type and "string" in prop_type
+        )
+        if prop_type == "array" or is_str_or_array:
             allow_at_file = (
                 prop_name in _STRUCTURED_FIELD_NAMES or prop_name in _AT_FILE_ARRAY_FIELD_NAMES
             )
             items: list[Any] = []
+            explicit_json_array = False
             if isinstance(val, list):
                 for item in val:
                     if isinstance(item, str) and (
                         item.startswith("[") or (allow_at_file and item.startswith("@"))
                     ):
+                        if item.startswith("["):
+                            explicit_json_array = True
                         parsed_item = _parse_structured_value(item, allow_at_file=allow_at_file)
                         if isinstance(parsed_item, list):
                             items.extend(parsed_item)
@@ -518,6 +670,8 @@ def _normalize_parsed_arguments(
                     else:
                         items.append(item)
             elif isinstance(val, str):
+                if val.startswith("["):
+                    explicit_json_array = True
                 parsed_val = _parse_structured_value(val, allow_at_file=allow_at_file)
                 if isinstance(parsed_val, list):
                     items.extend(parsed_val)
@@ -526,7 +680,10 @@ def _normalize_parsed_arguments(
             for itm in items:
                 if isinstance(itm, str):
                     assert_no_surrogates(itm)
-            arguments[prop_name] = items
+            if is_str_or_array and len(items) == 1 and not explicit_json_array:
+                arguments[prop_name] = items[0]
+            else:
+                arguments[prop_name] = items
             continue
 
         # Handle structured object parsing
@@ -609,6 +766,31 @@ def _build_registry_subparsers(
     return tool_map
 
 
+def _get_update_workpad_shim_spec() -> ToolSpec:
+    """Construct hidden CLI shim ToolSpec for deprecated update-workpad command."""
+    from mcp.surfaces.agent.workpad import UPDATE_WORKPAD_SCHEMA, update_workpad
+
+    return ToolSpec(
+        name="update_workpad",
+        description="Deprecated CLI shim; use update-ticket --workpad.",
+        input_schema=UPDATE_WORKPAD_SCHEMA,
+        surface=Surface.AGENT,
+        handler=update_workpad,
+    )
+
+
+def _register_hidden_workpad_shim(
+    subparsers: Any,
+    tool_dispatch: dict[str, tuple[Surface, ToolSpec]],
+) -> None:
+    """Register hidden update-workpad / update_workpad subcommand shims (omitting help=)."""
+    shim_spec = _get_update_workpad_shim_spec()
+    for cmd in ("update-workpad", "update_workpad"):
+        p_shim = subparsers.add_parser(cmd)
+        _add_tool_arguments_to_parser(p_shim, shim_spec)
+        tool_dispatch[cmd] = (Surface.AGENT, shim_spec)
+
+
 def build_unified_cli_parser() -> tuple[
     argparse.ArgumentParser, dict[str, tuple[Surface, ToolSpec]]
 ]:
@@ -660,6 +842,8 @@ def build_unified_cli_parser() -> tuple[
         p_issue_list = subparsers.add_parser("issue list", help="Alias for search-tickets")
         _add_tool_arguments_to_parser(p_issue_list, search_spec)
         tool_dispatch["issue list"] = (Surface.AGENT, search_spec)
+
+    _register_hidden_workpad_shim(subparsers, tool_dispatch)
 
     # 2. Docs surface commands
     docs_reg = build_docs_registry()
@@ -723,7 +907,9 @@ def build_agent_cli_parser() -> tuple[argparse.ArgumentParser, dict[str, tuple[S
     subparsers = parser.add_subparsers(dest="subcommand")
     agent_reg = create_agent_registry()
     dispatch = _build_registry_subparsers(subparsers, agent_reg)
-    return parser, {k: (Surface.AGENT, v) for k, v in dispatch.items()}
+    tool_dispatch = {k: (Surface.AGENT, v) for k, v in dispatch.items()}
+    _register_hidden_workpad_shim(subparsers, tool_dispatch)
+    return parser, tool_dispatch
 
 
 def build_docs_cli_parser() -> tuple[argparse.ArgumentParser, dict[str, tuple[Surface, ToolSpec]]]:

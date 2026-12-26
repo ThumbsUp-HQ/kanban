@@ -63,17 +63,17 @@ def test_begin_work_argument_validation() -> None:
     # Identifier == "help" -> early exit
     _validate_begin_work_arguments({"identifier": "help"})
 
-    # Missing plan_markdown
-    with pytest.raises(KbMcpError):
-        _validate_begin_work_arguments({"identifier": "KAN-142"})
+    # Missing plan is valid (preserves workpad untouched)
+    assert _validate_begin_work_arguments({"identifier": "KAN-142"}) == "KAN-142"
 
     # Non-string plan_markdown
     with pytest.raises(KbMcpError):
         _validate_begin_work_arguments({"identifier": "KAN-142", "plan_markdown": 123})
 
-    # Empty plan_markdown
-    with pytest.raises(KbMcpError):
-        _validate_begin_work_arguments({"identifier": "KAN-142", "plan_markdown": ""})
+    # Empty plan_markdown is allowed (preserves existing workpad)
+    assert (
+        _validate_begin_work_arguments({"identifier": "KAN-142", "plan_markdown": ""}) == "KAN-142"
+    )
 
     # Oversized plan_markdown
     with pytest.raises(KbMcpError):
@@ -180,10 +180,10 @@ def test_complete_work_argument_validation() -> None:
     with pytest.raises(KbMcpError):
         _validate_complete_work_arguments({"identifier": "a" * 201})
 
-    # Identifier == "help" -> returns None
-    assert _validate_complete_work_arguments({"identifier": "help"}) is None
+    # Identifier == "help" -> returns (None, None)
+    assert _validate_complete_work_arguments({"identifier": "help"}) == (None, None)
 
-    assert _validate_complete_work_arguments({"identifier": "KAN-142"}) is None
+    assert _validate_complete_work_arguments({"identifier": "KAN-142"}) == (None, None)
 
     # Non-string summary_markdown
     with pytest.raises(KbMcpError):
@@ -202,9 +202,11 @@ def test_complete_work_argument_validation() -> None:
             }
         )
 
-    assert (
-        _validate_complete_work_arguments({"identifier": "KAN-142", "summary_markdown": "S"})
-        is None
+    assert _validate_complete_work_arguments(
+        {"identifier": "KAN-142", "summary_markdown": "S"}
+    ) == (
+        None,
+        None,
     )
 
     # Non-dict verification_proof
@@ -319,10 +321,10 @@ async def test_mocked_upstream_responses() -> None:
         {"identifier": "KAN-142", "plan_markdown": "plan"},
         client=mock_client,
     )
-    assert gate_res["status"] == "pending_agent_gate"
-    assert gate_res["active_agent"] == "reality-checker"
+    assert gate_res["status"] == "pending_gate"
+    assert gate_res["key"] == "KAN-142"
 
-    # Comment in complete_work
+    # Completion receipt
     mock_client.request.return_value = {
         "key": "KAN-142",
         "state": {"name": "Done"},
@@ -332,9 +334,7 @@ async def test_mocked_upstream_responses() -> None:
         {"identifier": "KAN-142", "summary_markdown": "done", "verification_proof": proof},
         client=mock_client,
     )
-    assert cw_res["status"] == "completed"
-    assert cw_res["comment"] == "KAN-142#c-123"
-    assert cw_res["proof"]["verdict"] == "READY"
+    assert cw_res == {"key": "KAN-142", "state": "Done"}
 
     # Cycle as string in begin_work
     mock_client.request.return_value = {
@@ -351,9 +351,9 @@ async def test_mocked_upstream_responses() -> None:
 
 
 def test_schema_contracts_and_proof_definitions() -> None:
-    """Verify COMPLETE_WORK_SCHEMA, TRANSITION_TICKET_SCHEMA, and UPDATE_TICKET_SCHEMA contracts."""
-    expected_proof_keys = {"qa_dir", "artifacts", "reality_checker", "ci_run_url"}
-    expected_required_proof_keys = {"qa_dir", "artifacts", "ci_run_url"}
+    """Verify slim COMPLETE_WORK_SCHEMA, TRANSITION_TICKET_SCHEMA, and UPDATE_TICKET_SCHEMA."""
+    expected_proof_keys = {"artifacts", "reality_checker", "ci_run_url"}
+    expected_required_proof_keys = {"ci_run_url", "artifacts"}
 
     # 1. Complete work schema
     assert COMPLETE_WORK_SCHEMA["properties"]["verification_proof"] == VERIFICATION_PROOF_SCHEMA
@@ -361,17 +361,20 @@ def test_schema_contracts_and_proof_definitions() -> None:
     assert set(cw_vp["properties"].keys()) == expected_proof_keys
     assert set(cw_vp["required"]) == expected_required_proof_keys
     rc = cw_vp["properties"]["reality_checker"]
-    assert set(rc["properties"].keys()) == {"verdict", "grade", "report_path"}
-    assert set(rc["required"]) == {"verdict", "grade", "report_path"}
+    assert set(rc["properties"].keys()) == {"verdict", "grade"}
+    assert set(rc["required"]) == {"verdict", "grade"}
 
-    # 2. Transition ticket schema
-    assert TRANSITION_TICKET_SCHEMA["properties"]["verification_proof"] == VERIFICATION_PROOF_SCHEMA
-    tt_vp = TRANSITION_TICKET_SCHEMA["properties"]["verification_proof"]
-    assert set(tt_vp["properties"].keys()) == expected_proof_keys
-    assert set(tt_vp["required"]) == expected_required_proof_keys
+    # 2. Transition ticket schema is slim (verification_proof forwarded in pre_validate)
+    assert "verification_proof" not in TRANSITION_TICKET_SCHEMA["properties"]
+    assert set(TRANSITION_TICKET_SCHEMA["properties"].keys()) == {
+        "identifier",
+        "to_state",
+        "comment",
+    }
 
-    # 3. Update ticket schema documents if_match requirement with description_markdown
-    if_match_desc = UPDATE_TICKET_SCHEMA["properties"]["if_match"]["description"]
-    desc_desc = UPDATE_TICKET_SCHEMA["properties"]["description_markdown"]["description"]
-    assert "description_markdown" in if_match_desc
-    assert "if_match" in desc_desc
+    # 3. Update ticket schema uses etag + canonical description + surgical patch & workpad
+    assert "etag" in UPDATE_TICKET_SCHEMA["properties"]
+    assert "description" in UPDATE_TICKET_SCHEMA["properties"]
+    assert "original_text" in UPDATE_TICKET_SCHEMA["properties"]
+    assert "replacement_text" in UPDATE_TICKET_SCHEMA["properties"]
+    assert "workpad" in UPDATE_TICKET_SCHEMA["properties"]

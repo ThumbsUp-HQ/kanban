@@ -376,10 +376,10 @@ def test_mcp_tool_counts_and_architecture_delta_parity() -> None:
     admin_count = len(admin_reg.list_specs())
     total_tools = agent_count + docs_count + admin_count
 
-    assert agent_count == 10  # 9 core + update_workpad (KAN-71)
+    assert agent_count == 9  # 9 core tools (workpad folded into update_ticket in KAN-881)
     assert docs_count == 3  # search, create, update
     assert admin_count == 12  # 12 admin governance tools
-    assert total_tools == 25  # 24 standard + 1 workpad
+    assert total_tools == 24  # 9 agent + 3 docs + 12 admin
 
     for delta_path in [p for p in (DOCS_DELTA_PATH, WIKI_DELTA_PATH) if p.exists()]:
         text = delta_path.read_text(encoding="utf-8")

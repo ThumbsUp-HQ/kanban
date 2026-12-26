@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Verification proof model and path invariants for MCP agent workflows (KB-P4-06, KAN-45)."""
+"""Verification proof model and slim MCP schema for agent workflows (KB-P4-06, KAN-881)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from kanban.issues.proof import (
     REPORT_PATH_REGEX,
     RealityCheckerProof,
     VerificationProof,
+    hydrate_verification_proof,
     validate_ci_run_url,
     validate_proof_ticket_key,
     validate_reality_checker_report,
@@ -26,6 +27,7 @@ __all__ = [
     "VERIFICATION_PROOF_SCHEMA",
     "RealityCheckerProof",
     "VerificationProof",
+    "hydrate_verification_proof",
     "validate_ci_run_url",
     "validate_proof_ticket_key",
     "validate_reality_checker_report",
@@ -34,18 +36,15 @@ __all__ = [
 VERIFICATION_PROOF_SCHEMA: Final[dict[str, Any]] = {
     "type": "object",
     "properties": {
-        "qa_dir": {
+        "ci_run_url": {
             "type": "string",
-            "pattern": r"^docs/qa/[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}/?$",
+            "maxLength": 2048,
         },
         "artifacts": {
             "type": "array",
             "minItems": 1,
             "maxItems": 50,
-            "items": {
-                "type": "string",
-                "pattern": r"^docs/qa/[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}/[A-Za-z0-9._/-]{1,200}$",
-            },
+            "items": {"type": "string"},
         },
         "reality_checker": {
             "type": ["object", "null"],
@@ -58,21 +57,11 @@ VERIFICATION_PROOF_SCHEMA: Final[dict[str, Any]] = {
                     "type": "string",
                     "pattern": r"^[A-F][+-]?$",
                 },
-                "report_path": {
-                    "type": "string",
-                    "pattern": (
-                        r"^docs/qa/[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}/reality-checker-report\.md$"
-                    ),
-                },
             },
-            "required": ["verdict", "grade", "report_path"],
+            "required": ["verdict", "grade"],
             "additionalProperties": False,
         },
-        "ci_run_url": {
-            "type": "string",
-            "maxLength": 2048,
-        },
     },
-    "required": ["qa_dir", "artifacts", "ci_run_url"],
+    "required": ["ci_run_url", "artifacts"],
     "additionalProperties": False,
 }

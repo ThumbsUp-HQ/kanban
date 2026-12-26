@@ -156,7 +156,7 @@ async def test_llms_txt_positive_get_and_head(app: FastAPI) -> None:  # noqa: PL
         assert "[2A] Quota-Sipping" in body_text
         assert "Gemini 4 Hydrogen" in body_text
         assert "Flash 3.8" not in body_text
-        assert 'search_tickets(project, lod="low")' in body_text
+        assert 'search_tickets(query="project:KEY")' in body_text
         assert "[2B] Balanced Hybrid" in body_text
         assert "[2C] Unconstrained" in body_text
         assert "Sol MAX" in body_text
@@ -179,7 +179,7 @@ async def test_llms_txt_positive_get_and_head(app: FastAPI) -> None:  # noqa: PL
 
         # Verify KAN-563 gate wiring map and error vs veto semantics
         assert "/docs/automating-workflows-and-qa-gates" in body_text
-        assert "25 low-token MCP tools" in body_text
+        assert "24 low-token MCP tools" in body_text
         assert "600000" in body_text
         assert "num_ctx" in body_text
         assert "GATE_REJECTED" in body_text

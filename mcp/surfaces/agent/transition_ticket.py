@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Implementation of the transition_ticket MCP tool (S11.2, KB-P4-06)."""
+"""Implementation of the transition_ticket MCP tool (S11.2, KB-P4-06, KB-MCP-AX-05)."""
 
 from __future__ import annotations
 
@@ -12,10 +12,15 @@ from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
 from mcp.internal_client import encode_path_segment
-from mcp.lod import extract_issue_sequence
+from mcp.surfaces.agent._common import (
+    ForwardedArgsDict,
+    apply_alias,
+    merge_forwarded_args,
+    validate_text_field,
+)
 from mcp.surfaces.agent.proof import (
-    VERIFICATION_PROOF_SCHEMA,
     VerificationProof,
+    hydrate_verification_proof,
     validate_proof_ticket_key,
 )
 
@@ -24,37 +29,53 @@ if TYPE_CHECKING:
 
 __all__ = [
     "TRANSITION_TICKET_SCHEMA",
+    "_validate_transition_arguments",
+    "pre_validate_transition_ticket",
     "transition_ticket",
 ]
 
 _MAX_IDENTIFIER_LEN: Final[int] = 200
 _MAX_STATE_LEN: Final[int] = 100
 _MAX_COMMENT_BYTES: Final[int] = 65536
+_GATE_WAIT_TIMEOUT_MS: Final[int] = 45000
+_GATE_HTTP_TIMEOUT_S: Final[float] = 52.0
+
+_FORWARDED_LEGACY_KEYS: Final[tuple[str, ...]] = (
+    "verification_proof",
+    "fencing_token",
+    "lease_action",
+)
 
 TRANSITION_TICKET_SCHEMA: Final[dict[str, Any]] = {
     "type": "object",
     "properties": {
-        "identifier": {
-            "type": "string",
-        },
-        "to_state": {
-            "type": "string",
-        },
-        "comment_markdown": {
-            "type": "string",
-        },
-        "verification_proof": VERIFICATION_PROOF_SCHEMA,
-        "fencing_token": {
-            "type": "integer",
-        },
-        "lease_action": {
-            "type": "string",
-            "enum": ["renew", "release", "keep"],
-        },
+        "identifier": {"type": "string"},
+        "to_state": {"type": "string"},
+        "comment": {"type": "string"},
     },
     "required": ["identifier", "to_state"],
     "additionalProperties": False,
 }
+
+
+def pre_validate_transition_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Normalize state/comment aliases and forward proof/lease legacy keys."""
+    if isinstance(arguments, ForwardedArgsDict):
+        return arguments
+
+    data = dict(arguments)
+    forwarded: dict[str, Any] = {}
+    for key in _FORWARDED_LEGACY_KEYS:
+        if key in data:
+            forwarded[key] = data.pop(key)
+
+    apply_alias(data, "state_name", "to_state", strip_compare=True)
+    apply_alias(data, "state", "to_state", strip_compare=True)
+    apply_alias(data, "comment_markdown", "comment")
+
+    if forwarded:
+        return ForwardedArgsDict(data, forwarded)
+    return data
 
 
 def _validate_transition_arguments(arguments: dict[str, Any]) -> None:  # noqa: C901, PLR0912
@@ -88,14 +109,17 @@ def _validate_transition_arguments(arguments: dict[str, Any]) -> None:  # noqa: 
         msg = f"Argument 'to_state' exceeds maximum length of {_MAX_STATE_LEN}"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
-    if "comment_markdown" in arguments and arguments["comment_markdown"] is not None:
-        c = arguments["comment_markdown"]
-        if not isinstance(c, str):
-            msg = "Argument 'comment_markdown' must be a string"
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-        if len(c.encode("utf-8")) > _MAX_COMMENT_BYTES:
-            msg = f"Argument 'comment_markdown' exceeds {_MAX_COMMENT_BYTES} bytes"
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+    comment_val = arguments.get("comment")
+    if comment_val is None and "comment_markdown" in arguments:
+        comment_val = arguments["comment_markdown"]
+    if comment_val is not None:
+        validate_text_field(
+            comment_val,
+            field_name="comment",
+            max_bytes=_MAX_COMMENT_BYTES,
+            allow_empty=True,
+            check_secrets=True,
+        )
 
     if "verification_proof" in arguments and arguments["verification_proof"] is not None:
         raw_proof = arguments["verification_proof"]
@@ -103,9 +127,10 @@ def _validate_transition_arguments(arguments: dict[str, Any]) -> None:  # noqa: 
             msg = "Argument 'verification_proof' must be a dictionary"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
         try:
-            proof = VerificationProof.model_validate(raw_proof)
+            hydrated = hydrate_verification_proof(raw_proof, identifier.strip())
+            proof = VerificationProof.model_validate(hydrated)
             validate_proof_ticket_key(proof, identifier.strip())
-        except (ValidationError, ValueError) as err:
+        except (ValidationError, ValueError, TypeError) as err:
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, str(err)) from err
 
     if "fencing_token" in arguments and arguments["fencing_token"] is not None:
@@ -136,25 +161,79 @@ async def _route_to_complete_work(
     from mcp.surfaces.agent.complete_work import complete_work  # noqa: PLC0415
 
     cw: dict[str, Any] = {"identifier": identifier, "to_state": arguments["to_state"].strip()}
-    if arguments.get("comment_markdown"):
-        cw["summary"] = arguments["comment_markdown"]
+    comment_val = arguments.get("comment") or arguments.get("comment_markdown")
+    if comment_val:
+        cw["summary"] = comment_val
     for k in ("verification_proof", "fencing_token", "lease_action"):
         if arguments.get(k) is not None:
             cw[k] = arguments[k]
-    res = await complete_work(cw, client=client)
-    if res.get("status") == "completed":
-        res = {**res, "status": "transitioned"}
-    return res
+    return await complete_work(cw, client=client)
 
 
-async def transition_ticket(  # noqa: C901
+def _build_transition_payload(
+    args: dict[str, Any], to_state: str, identifier: str
+) -> dict[str, Any]:
+    """Build upstream POST /transition JSON payload from normalized arguments."""
+    payload: dict[str, Any] = {"to_state": to_state}
+    comment_val = args.get("comment")
+    if comment_val is None and "comment_markdown" in args:
+        comment_val = args["comment_markdown"]
+    if comment_val is not None:
+        payload["comment_markdown"] = comment_val
+    if args.get("verification_proof") is not None:
+        payload["verification_proof"] = hydrate_verification_proof(
+            args["verification_proof"], identifier
+        )
+    for key in ("fencing_token", "lease_action"):
+        if args.get(key) is not None:
+            payload[key] = args[key]
+    return payload
+
+
+def _format_transition_response(
+    resp_data: dict[str, Any], identifier: str, to_state: str
+) -> dict[str, Any]:
+    """Format transition response into slim {key, state}, pending_gate, or gate rejection."""
+    key = str(resp_data.get("key", identifier))
+    state_val = resp_data.get("state")
+    state_str = (
+        str(state_val.get("name", "")) if isinstance(state_val, dict) else str(state_val or "")
+    )
+    resolved_state = str(resp_data.get("target_state") or state_str or to_state)
+
+    gate_result = resp_data.get("gate")
+    if isinstance(gate_result, dict) and gate_result.get("error_code") != "GATE_TIMEOUT":
+        if bool(gate_result.get("passed")):
+            return {"key": key, "state": resolved_state}
+        return {
+            "key": key,
+            "state": resolved_state,
+            "verdict": gate_result.get("verdict"),
+            "grade": gate_result.get("grade"),
+            "comment": str(gate_result.get("comment", "")),
+            "findings": list(gate_result.get("findings") or []),
+        }
+
+    if "execution_id" in resp_data and "active_agent" in resp_data:
+        return {
+            "key": key,
+            "status": "pending_gate",
+            "execution_id": str(resp_data.get("execution_id", "")),
+        }
+
+    return {"key": key, "state": resolved_state}
+
+
+async def transition_ticket(
     arguments: dict[str, Any],
     *,
     client: KanbanApiClient | None = None,
 ) -> dict[str, Any]:
-    """Execute intermediate state transition on an issue."""
-    _validate_transition_arguments(arguments)
-    identifier = arguments["identifier"].strip()
+    """Execute intermediate state transition on an issue with slim write receipt."""
+    normalized = pre_validate_transition_ticket(arguments)
+    args = merge_forwarded_args(normalized)
+    _validate_transition_arguments(args)
+    identifier = args["identifier"].strip()
 
     ctx = get_current_mcp_context()
     active_client = client or (ctx.client if ctx else None)
@@ -173,31 +252,22 @@ async def transition_ticket(  # noqa: C901
             mcp_session_id=session_id,
         )
 
-    to_state = arguments["to_state"].strip()
-    payload: dict[str, Any] = {"to_state": to_state}
-    if arguments.get("comment_markdown") is not None:
-        payload["comment_markdown"] = arguments["comment_markdown"]
-    if arguments.get("verification_proof") is not None:
-        payload["verification_proof"] = arguments["verification_proof"]
-    if arguments.get("fencing_token") is not None:
-        payload["fencing_token"] = arguments["fencing_token"]
-    if arguments.get("lease_action") is not None:
-        payload["lease_action"] = arguments["lease_action"]
-
+    to_state = args["to_state"].strip()
+    payload = _build_transition_payload(args, to_state, identifier)
     encoded_identifier = encode_path_segment(identifier, field_name="identifier")
     try:
         resp_data = await active_client.request(
             "POST",
             f"/api/v1/issues/{encoded_identifier}/transition",
             json_data=payload,
-            params={"wait": "true", "wait_timeout_ms": 75000},
-            timeout_s=85.0,
+            params={"wait": "true", "wait_timeout_ms": _GATE_WAIT_TIMEOUT_MS},
+            timeout_s=_GATE_HTTP_TIMEOUT_S,
             subject_token=subject_token,
             mcp_session_id=session_id,
         )
     except KbMcpError as exc:
         if _is_use_complete_work(exc):
-            return await _route_to_complete_work(arguments, identifier, active_client)
+            return await _route_to_complete_work(args, identifier, active_client)
         if exc.code == McpErrorCode.INVALID_TRANSITION and exc.valid_options:
             first_state = exc.valid_options[0]
             opts_str = ", ".join(str(s) for s in exc.valid_options)
@@ -221,57 +291,4 @@ async def transition_ticket(  # noqa: C901
         msg = "Invalid response from upstream transition endpoint"
         raise KbMcpError(McpErrorCode.UPSTREAM_ERROR, msg)
 
-    key = str(resp_data.get("key", identifier))
-    seq_num = extract_issue_sequence(resp_data, key)
-
-    # KAN-537/538 seam: server waited for the gate verdict (wait=true)
-    gate_result = resp_data.get("gate")
-    if isinstance(gate_result, dict) and gate_result.get("error_code") != "GATE_TIMEOUT":
-        return {
-            "key": key,
-            "issue_key": key,
-            "sequence_number": seq_num,
-            "execution_id": str(gate_result.get("execution_id", "")),
-            "passed": bool(gate_result.get("passed")),
-            "status": str(gate_result.get("status", "")),
-            "verdict": gate_result.get("verdict"),
-            "comment": str(gate_result.get("comment", "")),
-            "findings": list(gate_result.get("findings") or []),
-            **({"grade": gate_result["grade"]} if gate_result.get("grade") else {}),
-        }
-
-    # Check for 202 Accepted pending_agent_gate hold
-    if "execution_id" in resp_data and "active_agent" in resp_data:
-        from_val = resp_data.get("from_state")
-        from_str = from_val.get("name", "") if isinstance(from_val, dict) else str(from_val or "")
-        to_val = resp_data.get("to_state")
-        to_str = to_val.get("name", "") if isinstance(to_val, dict) else str(to_val or "")
-        return {
-            "status": "pending_agent_gate",
-            "key": key,
-            "issue_key": key,
-            "sequence_number": seq_num,
-            "from_state": from_str,
-            "to_state": to_str,
-            "execution_id": str(resp_data.get("execution_id", "")),
-            "active_agent": str(resp_data.get("active_agent", "")),
-            "hint": "transition is held; poll read_ticket for the gate verdict",
-        }
-
-    state_val = resp_data.get("state")
-    state_str = (
-        str(state_val.get("name", "")) if isinstance(state_val, dict) else str(state_val or "")
-    )
-    from_val = resp_data.get("from_state")
-    from_state = (
-        str(from_val.get("name", "")) if isinstance(from_val, dict) else str(from_val or "")
-    )
-
-    return {
-        "status": "transitioned",
-        "key": key,
-        "issue_key": key,
-        "sequence_number": seq_num,
-        "from_state": from_state or "In Progress",
-        "to_state": resp_data.get("target_state") or state_str or to_state,
-    }
+    return _format_transition_response(resp_data, identifier, to_state)

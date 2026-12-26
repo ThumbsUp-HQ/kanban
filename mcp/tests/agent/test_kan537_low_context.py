@@ -63,8 +63,7 @@ def test_grade_plus_minus_and_render() -> None:
 async def test_single_without_summary_or_proof() -> None:
     c = _Client()
     res = await complete_work({"identifier": "KAN-1"}, client=cast("Any", c))
-    assert res["status"] == "completed"
-    assert "proof" not in res
+    assert res == {"key": "KAN-1", "state": "Done"}
     assert c.calls[0][2] == {"summary_markdown": "Completed via MCP"}
     await complete_work({"identifier": "KAN-1", "summary": "ok"}, client=cast("Any", c))
     assert c.calls[1][2]["summary_markdown"] == "ok"
@@ -80,11 +79,10 @@ async def test_batch_isolated_failures() -> None:
     res = await complete_work(
         {"identifiers": ["KAN-1", "KAN-2", "KAN-1", "KAN-3"]}, client=cast("Any", c)
     )
-    assert res["status"] == "batch"
     assert (res["completed"], res["failed"]) == (1, 2)
     assert res["results"][1]["error"]["fix_hint"] == "fix"
     assert res["results"][2]["error"]["code"] == "INTERNAL"
-    assert res["results"][0]["state"] == "Done"
+    assert res["results"][0] == {"key": "KAN-1", "state": "Done"}
 
 
 @pytest.mark.parametrize(
@@ -110,7 +108,7 @@ async def test_transition_done_routes_to_complete_work() -> None:
         {"identifier": "KAN-5", "to_state": "Done", "comment_markdown": "fin"},
         client=cast("Any", c),
     )
-    assert res["status"] == "transitioned"
+    assert res == {"key": "KAN-5", "state": "Done"}
     assert c.calls[-1][1].endswith("/complete-work")
     assert c.calls[-1][2]["summary_markdown"] == "fin"
     other = _Client({"/transition": KbMcpError(McpErrorCode.NOT_FOUND, "nf")})
@@ -145,7 +143,7 @@ async def test_single_optional_passthrough() -> None:
         {"identifier": "KAN-1", "to_state": "Done", "fencing_token": 3, "lease_action": "keep"},
         client=cast("Any", c),
     )
-    assert res["status"] == "pending_agent_gate"
+    assert res["status"] == "pending_gate"
     assert c.calls[0][2]["fencing_token"] == 3
 
 
@@ -183,12 +181,11 @@ async def test_transition_plain_and_gate_hold() -> None:
         },
         client=cast("Any", c),
     )
-    assert res["status"] == "transitioned"
-    assert res["from_state"] == "Todo"
+    assert res == {"key": "K-1", "state": "Review"}
     assert c.calls[0][2]["fencing_token"] == 1
     held = _Client({"/transition": {"key": "K-1", "execution_id": "e", "active_agent": "a"}})
     res = await transition_ticket({"identifier": "K-1", "to_state": "R"}, client=cast("Any", held))
-    assert res["status"] == "pending_agent_gate"
+    assert res["status"] == "pending_gate"
     bad = _Client({"/transition": ["x"]})
     with pytest.raises(KbMcpError):
         await transition_ticket({"identifier": "K-1", "to_state": "R"}, client=cast("Any", bad))

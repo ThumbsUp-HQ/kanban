@@ -96,28 +96,11 @@ async def test_case_1_positive_create_tree(agent_test_env: AgentTestEnv) -> None
     content_raw = res["content"][0]["text"]
     parsed = yaml.safe_load(content_raw)
 
-    assert parsed["created"] == 3
-    root = parsed["root"]
-    assert root["key"].startswith("KAN-")
-    assert root["issue_key"] == root["key"]
-    assert isinstance(root["sequence_number"], int)
-    assert root["sequence_number"] > 0
-    assert root["summary"] == "Root Feature Tree"
-    assert root["priority"] == "high"
-
+    assert parsed["key"].startswith("KAN-")
     children = parsed["children"]
     assert len(children) == 2
-    assert children[0]["key"].startswith("KAN-")
-    assert children[0]["issue_key"] == children[0]["key"]
-    assert isinstance(children[0]["sequence_number"], int)
-    assert children[0]["sequence_number"] > 0
-    assert children[0]["parent"] == root["key"]
-
-    assert children[1]["key"].startswith("KAN-")
-    assert children[1]["issue_key"] == children[1]["key"]
-    assert isinstance(children[1]["sequence_number"], int)
-    assert children[1]["sequence_number"] > 0
-    assert children[1]["parent"] == root["key"]
+    assert all(isinstance(c, str) and c.startswith("KAN-") for c in children)
+    assert f"children: [{children[0]}, {children[1]}]" in content_raw
 
 
 @pytest.mark.asyncio
@@ -263,7 +246,8 @@ async def test_case_4_boundary_conditions(agent_test_env: AgentTestEnv) -> None:
     )
     assert res_50["isError"] is False
     parsed_50 = yaml.safe_load(res_50["content"][0]["text"])
-    assert parsed_50["created"] == 50
+    assert parsed_50["key"].startswith("KAN-")
+    assert len(parsed_50["children"]) == 49
 
     # 2. 51 nodes fail
     flat_50: list[dict[str, Any]] = [{"summary": f"Sub {i}"} for i in range(1, 50)]
@@ -305,7 +289,9 @@ async def test_case_4_boundary_conditions(agent_test_env: AgentTestEnv) -> None:
     }
     res_d6 = await _call_create_ticket(env, d6_tree, subject_token=env.token_adam)
     assert res_d6["isError"] is False
-    assert yaml.safe_load(res_d6["content"][0]["text"])["created"] == 6
+    parsed_d6 = yaml.safe_load(res_d6["content"][0]["text"])
+    assert parsed_d6["key"].startswith("KAN-")
+    assert len(parsed_d6["children"]) == 5
 
     # 4. Depth 7 fails
     d7_tree = {
@@ -386,7 +372,7 @@ async def test_case_6_hostile_input_sanitization(agent_test_env: AgentTestEnv) -
         subject_token=env.token_adam,
     )
     assert res["isError"] is False
-    created_key = yaml.safe_load(res["content"][0]["text"])["root"]["key"]
+    created_key = yaml.safe_load(res["content"][0]["text"])["key"]
 
     # Verify via database that stored description has no hidden tags
     seq = int(created_key.split("-")[1])
@@ -546,23 +532,23 @@ async def test_create_ticket_schema_defs_and_descriptions() -> None:
 
     expected_child_keys = {
         "summary",
-        "description_markdown",
+        "description",
         "state",
         "priority",
         "assignees",
         "labels",
         "cycle",
-        "modules",
-        "start_date",
-        "due_date",
         "children",
     }
     assert set(child_def["properties"].keys()) == expected_child_keys
     assert "project" not in child_def["properties"]
     assert "parent" not in child_def["properties"]
-    assert "description" not in child_def["properties"]
+    assert "description_markdown" not in child_def["properties"]
 
-    assert frozenset(expected_child_keys) == _ALLOWED_CHILD_KEYS
+    assert (
+        frozenset(expected_child_keys | {"modules", "start_date", "due_date"})
+        == _ALLOWED_CHILD_KEYS
+    )
     assert "project" in _ALLOWED_ROOT_KEYS
     assert "parent" in _ALLOWED_ROOT_KEYS
 
@@ -572,19 +558,15 @@ async def test_create_ticket_schema_defs_and_descriptions() -> None:
     assert child_children["items"] == {"$ref": "#/$defs/child"}
 
     props = CREATE_TICKET_SCHEMA["properties"]
-    assert props["project"]["description"] == "Project ref (root only; inherited by children)"
-    assert props["parent"]["description"] == "Parent issue ref (root only; omit in children)"
-    assert props["children"]["description"] == (
-        "Child sub-issues (inherit root project and enclosing parent; omit project and parent)"
-    )
+    assert "description" in props
+    assert "modules" not in props
+    assert "start_date" not in props
+    assert "due_date" not in props
 
     registry = create_agent_registry()
     spec = registry.get("create_ticket")
     assert spec is not None
-    assert spec.description == (
-        "Create ticket or atomic child tree "
-        "(max 50 nodes, depth <=6; omit project and parent inside children)."
-    )
+    assert spec.description == "Create ticket or child tree."
 
 
 @pytest.mark.asyncio
@@ -721,3 +703,36 @@ async def test_create_ticket_help_params_and_project_arg() -> None:
         assert "params" in help_res
     finally:
         reset_current_mcp_context(token)
+
+
+@pytest.mark.asyncio
+async def test_kan881_create_ticket_legacy_alias_forwarding_and_slim_receipt(
+    agent_test_env: AgentTestEnv,
+) -> None:
+    """Verify legacy description_markdown/title/state_name/modules/dates forward cleanly."""
+    env = agent_test_env
+    res = await _call_create_ticket(
+        env,
+        {
+            "project": "KAN",
+            "title": "Legacy Alias Root",
+            "description_markdown": "Root legacy body",
+            "start_date": "2026-12-01",
+            "due_date": "2026-12-10",
+            "children": [
+                {
+                    "title": "Legacy Alias Child",
+                    "description_markdown": "Child legacy body",
+                    "due_date": "2026-12-05",
+                }
+            ],
+        },
+        subject_token=env.token_adam,
+    )
+    assert res["isError"] is False
+    text_out = res["content"][0]["text"]
+    parsed = yaml.safe_load(text_out)
+    assert set(parsed.keys()) == {"key", "children"}
+    assert parsed["key"].startswith("KAN-")
+    assert len(parsed["children"]) == 1
+    assert isinstance(parsed["children"][0], str)

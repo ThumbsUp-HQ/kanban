@@ -23,6 +23,7 @@ __all__ = [
     "CommittedProofVerificationResult",
     "RealityCheckerProof",
     "VerificationProof",
+    "hydrate_verification_proof",
     "validate_ci_run_url",
     "validate_ci_run_url_live",
     "validate_proof_ticket_key",
@@ -216,6 +217,97 @@ class VerificationProof(BaseModel):
     @classmethod
     def _validate_ci_run_url(cls, v: str) -> str:
         return validate_ci_run_url(v)
+
+
+_ASCII_CTRL_MAX: Final[int] = 0x20
+_ASCII_DEL: Final[int] = 0x7F
+_FORBIDDEN_ENCODED_TOKENS: Final[tuple[str, ...]] = ("%2e", "%2f", "%5c")
+
+
+def _validate_raw_artifact_chars(item: str) -> None:
+    """Reject control characters and UTF-16 lone surrogates in an artifact string."""
+    for idx, ch in enumerate(item):
+        cp = ord(ch)
+        if cp < _ASCII_CTRL_MAX or cp == _ASCII_DEL:
+            msg = f"Artifact path '{item}' contains forbidden control character"
+            raise ValueError(msg)
+        if _SURROGATE_MIN <= cp <= _SURROGATE_MAX:
+            msg = f"Artifact path '{item}' contains invalid UTF-16 lone surrogate at offset {idx}"
+            raise ValueError(msg)
+
+
+def _validate_raw_artifact_entry(item: object) -> str:
+    """Validate a raw artifact path before docs/qa/<KEY>/ hydration."""
+    if not isinstance(item, str):
+        msg = "Artifact path must be a string"
+        raise TypeError(msg)
+    if not item or not item.strip():
+        msg = "Artifact path cannot be empty"
+        raise ValueError(msg)
+    _validate_raw_artifact_chars(item)
+    lowered = item.lower()
+    if any(tok in lowered for tok in _FORBIDDEN_ENCODED_TOKENS):
+        msg = f"Artifact path '{item}' contains forbidden percent-encoded traversal sequence"
+        raise ValueError(msg)
+    for bad_seq, label in (
+        ("\\", "forbidden backslash"),
+        ("//", "forbidden double slash '//'"),
+        (":", "forbidden colon ':'"),
+    ):
+        if bad_seq in item:
+            msg = f"Artifact path '{item}' contains {label}"
+            raise ValueError(msg)
+    if item.startswith("/") or item.endswith("/"):
+        msg = f"Artifact path '{item}' cannot start or end with '/'"
+        raise ValueError(msg)
+    if any(seg in (".", "..") for seg in item.split("/")):
+        msg = f"Artifact path '{item}' contains forbidden dot segments"
+        raise ValueError(msg)
+    return item
+
+
+def hydrate_verification_proof(
+    raw_proof: object,
+    canonical_ticket_key: str,
+) -> dict[str, Any]:
+    """Hydrate slim verification_proof fields (qa_dir, artifacts, report_path) safely.
+
+    Rejects empty strings, control/surrogate chars, backslashes, encoded traversal
+    (%2e/%2f/%5c), double slashes, leading slashes, colons, trailing slashes, and dot
+    segments BEFORE prepending ``docs/qa/<KEY>/``. Existing ``docs/qa/...`` prefixes
+    are preserved as-is so foreign ticket keys fail closed in ``validate_proof_ticket_key``.
+    """
+    if not isinstance(raw_proof, dict):
+        msg = "Argument 'verification_proof' must be a dictionary"
+        raise TypeError(msg)
+    clean_key = str(canonical_ticket_key).strip()
+    if not clean_key:
+        msg = "canonical_ticket_key must be non-empty"
+        raise ValueError(msg)
+
+    hydrated: dict[str, Any] = dict(raw_proof)
+    if "qa_dir" not in hydrated or hydrated["qa_dir"] is None:
+        hydrated["qa_dir"] = f"docs/qa/{clean_key}/"
+
+    raw_artifacts = hydrated.get("artifacts")
+    if isinstance(raw_artifacts, list):
+        hydrated_artifacts: list[str] = []
+        for raw_item in raw_artifacts:
+            clean_item = _validate_raw_artifact_entry(raw_item)
+            if clean_item.startswith("docs/qa/"):
+                hydrated_artifacts.append(clean_item)
+            else:
+                hydrated_artifacts.append(f"docs/qa/{clean_key}/{clean_item}")
+        hydrated["artifacts"] = hydrated_artifacts
+
+    raw_rc = hydrated.get("reality_checker")
+    if isinstance(raw_rc, dict):
+        rc_copy = dict(raw_rc)
+        if "report_path" not in rc_copy or rc_copy["report_path"] is None:
+            rc_copy["report_path"] = f"docs/qa/{clean_key}/reality-checker-report.md"
+        hydrated["reality_checker"] = rc_copy
+
+    return hydrated
 
 
 def validate_proof_ticket_key(proof: VerificationProof, expected_ticket_key: str) -> None:

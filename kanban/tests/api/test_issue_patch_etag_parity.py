@@ -204,10 +204,10 @@ async def test_workflow_and_provenance_and_mcp_etag_parity(
     init_etag = create_resp.headers["ETag"]
 
     # 2. Begin work: moves state to In Progress, assigns caller
-    # Validation error on empty plan_markdown
+    # Validation error on oversized plan_markdown (>65536 chars)
     bad_bw = await client.post(
         f"/api/v1/issues/{issue_key}/begin-work",
-        json={"plan_markdown": ""},
+        json={"plan_markdown": "x" * 65537},
         headers={"If-Match": init_etag},
     )
     assert bad_bw.status_code == 422

@@ -1,0 +1,173 @@
+ticket: KAN-881
+agent_tool_count: 9
+tool_names:
+- search_tickets
+- read_ticket
+- create_ticket
+- update_ticket
+- begin_work
+- transition_ticket
+- complete_work
+- add_comment
+- link_objects
+tools_list_compact_bytes: 4711
+tools_list_compact_budget_bytes: 4800
+tools_list_default_bytes: 5141
+tools_list_approx_tokens: 1285
+tools_list_token_budget: 1350
+per_tool_schema_sizes:
+  search_tickets:
+    compact_bytes: 492
+    default_bytes: 522
+    approx_tokens_default: 130
+  read_ticket:
+    compact_bytes: 317
+    default_bytes: 344
+    approx_tokens_default: 86
+  create_ticket:
+    compact_bytes: 1042
+    default_bytes: 1147
+    approx_tokens_default: 286
+  update_ticket:
+    compact_bytes: 896
+    default_bytes: 983
+    approx_tokens_default: 245
+  begin_work:
+    compact_bytes: 275
+    default_bytes: 300
+    approx_tokens_default: 75
+  transition_ticket:
+    compact_bytes: 264
+    default_bytes: 285
+    approx_tokens_default: 71
+  complete_work:
+    compact_bytes: 775
+    default_bytes: 846
+    approx_tokens_default: 211
+  add_comment:
+    compact_bytes: 216
+    default_bytes: 234
+    approx_tokens_default: 58
+  link_objects:
+    compact_bytes: 414
+    default_bytes: 451
+    approx_tokens_default: 112
+write_receipt_comparison:
+  update_ticket:
+    before_keys:
+    - key
+    - issue_key
+    - sequence_number
+    - summary
+    - state
+    - priority
+    - assignees
+    - etag
+    - changed
+    after:
+      key: KAN-881
+      changed:
+      - description
+      etag: a1b2c3d4e5f6
+  begin_work:
+    before_keys:
+    - status
+    - key
+    - issue_key
+    - sequence_number
+    - state
+    - assignees
+    - lease_id
+    - fencing_token
+    - lease_expires_at
+    - cycle
+    - comment
+    after_single:
+      key: KAN-881
+      state: In Progress
+      assignees:
+      - '@adam'
+      cycle: Sprint 4
+      etag: a1b2c3d4e5f6
+    after_batch:
+      started:
+      - KAN-881
+      - KAN-882
+      state: In Progress
+      cycle: Sprint 4
+  transition_ticket:
+    before_keys:
+    - status
+    - key
+    - issue_key
+    - sequence_number
+    - from_state
+    - to_state
+    after:
+      key: KAN-881
+      state: In Review
+  complete_work:
+    before_keys:
+    - status
+    - key
+    - issue_key
+    - sequence_number
+    - state
+    - proof
+    - comment
+    after_pass:
+      key: KAN-881
+      state: Done
+      verdict: READY
+      grade: A
+    after_pending_gate:
+      key: KAN-881
+      status: pending_gate
+      execution_id: 0196ed40-7b2a-7000-8000-112233445566
+    after_reject:
+      key: KAN-881
+      state: In Review
+      verdict: NEEDS_WORK
+      grade: C
+      comment: '...'
+      findings:
+      - '...'
+  create_ticket:
+    before_keys:
+    - created
+    - root
+    - children
+    after_single:
+      key: KAN-881
+    after_tree:
+      key: KAN-881
+      children:
+      - KAN-882
+      - KAN-883
+  add_comment:
+    before_keys:
+    - status
+    - key
+    - comment
+    after:
+      comment: KAN-881#c-1234abcd
+  link_objects:
+    before_keys:
+    - status
+    - link
+    after_add:
+      linked: KAN-881 blocks KAN-882
+    after_remove:
+      unlinked: KAN-881 blocks KAN-882
+  update_workpad_cli_shim:
+    before_keys:
+    - id
+    - issue_key
+    - body_markdown
+    - revision
+    - updated_by
+    - updated_at
+    after:
+      key: KAN-881
+      revision: 2
+

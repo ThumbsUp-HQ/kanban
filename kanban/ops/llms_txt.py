@@ -1004,7 +1004,7 @@ Report to the user in one concise message:
 
 _LLMS_TXT_TEMPLATE: Final[str] = """# 👍kanban - Agent-First, Security-First Kanban Platform
 
-> Open-source (Apache-2.0), Security-First (Priority #0), Agent-First (Priority #1) Kanban, Ticketing, and Knowledge Platform. Embedded PostgreSQL 16 with FORCE RLS, 25 low-token MCP tools across 3 isolated surfaces, canonical Markdown only, and zero SaaS AI paywalls.
+> Open-source (Apache-2.0), Security-First (Priority #0), Agent-First (Priority #1) Kanban, Ticketing, and Knowledge Platform. Embedded PostgreSQL 16 with FORCE RLS, 24 low-token MCP tools across 3 isolated surfaces, canonical Markdown only, and zero SaaS AI paywalls.
 
 ## Humans
 
@@ -1026,7 +1026,7 @@ Check instance initialization immediately via `GET /api/v1/setup/status`:
 ### 1. Platform & 3-Surface MCP Quick-Map
 
 Access 👍kanban programmatically via Model Context Protocol (MCP) or REST APIs:
-- Agent Surface (/mcp/agent): 10 tools for ticket workflow (search_tickets, read_ticket, create_ticket, update_ticket, begin_work, transition_ticket, complete_work, add_comment, link_objects, update_workpad).
+- Agent Surface (/mcp/agent): 9 tools for ticket workflow (search_tickets, read_ticket, create_ticket, update_ticket, begin_work, transition_ticket, complete_work, add_comment, link_objects).
 - Docs Surface (/mcp/docs): 3 knowledge tools (search, create, update).
 - Admin Surface (/mcp/admin): 12 governance tools with 2-stage destructive confirmation.
 - Authentication: OAuth 2.1 with PKCE (S256) or scoped MCP API tokens (kb_agt_* / kb_doc_* / kb_adm_*).
@@ -1034,9 +1034,9 @@ Access 👍kanban programmatically via Model Context Protocol (MCP) or REST APIs
 
 ### 1b. Low-Context Agent Workflow
 
-search_tickets(project, lod="low") [started -> unstarted -> backlog] -> read_ticket(KEY) -> begin_work -> transition_ticket(KEY, "Done") or complete_work(identifier | identifiers)
+search_tickets(query="project:KEY") [started -> unstarted -> backlog] -> read_ticket(KEY) -> begin_work -> transition_ticket(KEY, "Done") or complete_work(identifier)
 
-- Triage boards in 2 steps: scan open items with search_tickets(project="KEY", lod="low") (defaults to open stages ordered started -> unstarted -> backlog), then inspect one ticket at a time via read_ticket(identifier="KEY-N"); avoid bulk standard searches.
+- Triage boards in 2 steps: scan open items with search_tickets(query="project:KEY") (defaults to open stages ordered started -> unstarted -> backlog), then inspect one ticket at a time via read_ticket(identifier="KEY-N"); avoid bulk standard searches.
 
 - Transition -> Clean-Room Agent Gate -> Done. When a transition agent is attached, the server runs it in a clean room and returns {passed, comment} synchronously.
 - The gate records its review comment on the ticket. Do not write self-attestation boilerplate.
@@ -1638,11 +1638,11 @@ def _build_llms_txt_level_1(cfg: OnboardingCastConfig, qs: str) -> str:
             "",
             "### 1. 3-Surface MCP Quick-Map",
             "",
-            "- Agent (`/mcp/agent`): 10 ticket tools (`search_tickets`, `read_ticket`, `create_ticket`, `update_ticket`, `begin_work`, `transition_ticket`, `complete_work`, `add_comment`, `link_objects`, `update_workpad`).",
+            "- Agent (`/mcp/agent`): 9 ticket tools (`search_tickets`, `read_ticket`, `create_ticket`, `update_ticket`, `begin_work`, `transition_ticket`, `complete_work`, `add_comment`, `link_objects`).",
             "- Docs (`/mcp/docs`): 3 knowledge tools (`search`, `create`, `update`).",
             "- Admin (`/mcp/admin`): 12 governance tools (2-stage destructive confirmation).",
             "- Auth: OAuth 2.1 PKCE (`S256`) or scoped tokens (`kb_agt_*` / `kb_doc_*` / `kb_adm_*`); `summary` LOD (1,000-token cap).",
-            '- Flow: `search_tickets(project, lod="low")` -> `read_ticket(KEY)` -> `begin_work` -> `transition_ticket(KEY, "Done")` / `complete_work`.',
+            '- Flow: `search_tickets(query="project:KEY")` -> `read_ticket(KEY)` -> `begin_work` -> `transition_ticket(KEY, "Done")` / `complete_work`.',
             "",
             guardrail.rstrip(),
             "",
@@ -1769,7 +1769,7 @@ def _build_llms_txt_level_2_or_3(cfg: OnboardingCastConfig, qs: str) -> str:
             "### 1. Platform & 3-Surface MCP Quick-Map",
             "",
             "Access 👍kanban programmatically via Model Context Protocol (MCP) or REST APIs:",
-            "- Agent Surface (/mcp/agent): 10 tools for ticket workflow (search_tickets, read_ticket, create_ticket, update_ticket, begin_work, transition_ticket, complete_work, add_comment, link_objects, update_workpad).",
+            "- Agent Surface (/mcp/agent): 9 tools for ticket workflow (search_tickets, read_ticket, create_ticket, update_ticket, begin_work, transition_ticket, complete_work, add_comment, link_objects).",
             "- Docs Surface (/mcp/docs): 3 knowledge tools (search, create, update).",
             "- Admin Surface (/mcp/admin): 12 governance tools with 2-stage destructive confirmation.",
             "- Authentication: OAuth 2.1 with PKCE (S256) or scoped MCP API tokens (kb_agt_* / kb_doc_* / kb_adm_*).",
@@ -1777,7 +1777,7 @@ def _build_llms_txt_level_2_or_3(cfg: OnboardingCastConfig, qs: str) -> str:
             "",
             "### 1b. Low-Context Agent Workflow",
             "",
-            'search_tickets(project, lod="low") [started -> unstarted -> backlog] -> read_ticket(KEY) -> begin_work -> transition_ticket(KEY, "Done") or complete_work(identifier | identifiers)',
+            'search_tickets(query="project:KEY") [started -> unstarted -> backlog] -> read_ticket(KEY) -> begin_work -> transition_ticket(KEY, "Done") or complete_work(identifier)',
             "",
             workflow_gate_block,
             "",
@@ -1855,7 +1855,7 @@ def _build_llms_txt_level_4(cfg: OnboardingCastConfig, qs: str) -> str:
             "### 1. Platform & 3-Surface MCP Quick-Map",
             "",
             "Access 👍kanban programmatically via Model Context Protocol (MCP) or REST APIs:",
-            "- Agent Surface (/mcp/agent): 10 tools for ticket workflow (search_tickets, read_ticket, create_ticket, update_ticket, begin_work, transition_ticket, complete_work, add_comment, link_objects, update_workpad).",
+            "- Agent Surface (/mcp/agent): 9 tools for ticket workflow (search_tickets, read_ticket, create_ticket, update_ticket, begin_work, transition_ticket, complete_work, add_comment, link_objects).",
             "- Docs Surface (/mcp/docs): 3 knowledge tools (search, create, update).",
             "- Admin Surface (/mcp/admin): 12 governance tools with 2-stage destructive confirmation.",
             "- Authentication: OAuth 2.1 with PKCE (S256) or scoped MCP API tokens (kb_agt_* / kb_doc_* / kb_adm_*).",
@@ -1863,7 +1863,7 @@ def _build_llms_txt_level_4(cfg: OnboardingCastConfig, qs: str) -> str:
             "",
             "### 1b. Low-Context Agent Workflow",
             "",
-            'search_tickets(project, lod="low") [started -> unstarted -> backlog] -> read_ticket(KEY) -> begin_work -> transition_ticket(KEY, "Done") or complete_work(identifier | identifiers)',
+            'search_tickets(query="project:KEY") [started -> unstarted -> backlog] -> read_ticket(KEY) -> begin_work -> transition_ticket(KEY, "Done") or complete_work(identifier)',
             "",
             gate_line,
             "",

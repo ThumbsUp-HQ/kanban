@@ -124,7 +124,7 @@ class BeginWorkRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    plan_markdown: Annotated[str, Field(min_length=1, max_length=65536)]
+    plan_markdown: Annotated[str | None, Field(max_length=65536)] = None
     ttl_seconds: Annotated[int | None, Field(ge=60, le=7200)] = None
     fencing_token: int | None = None
     use_workpad: bool = True

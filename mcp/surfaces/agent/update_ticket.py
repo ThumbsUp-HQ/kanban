@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Implementation of the update_ticket MCP tool (KB-P4-05)."""
+"""Implementation of the update_ticket MCP tool (KB-P4-05, KB-MCP-AX-05)."""
 
 from __future__ import annotations
 
@@ -8,105 +8,72 @@ import contextlib
 import re
 from typing import TYPE_CHECKING, Any, Final
 
-from kanban.security.push_protection import scan_text_for_secrets
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
 from mcp.internal_client import encode_path_segment
-from mcp.lod import extract_issue_sequence
+from mcp.lod import short_etag, verify_short_or_full_etag
+from mcp.resolver import EntityResolver
+from mcp.surfaces.agent._common import (
+    ForwardedArgsDict,
+    apply_alias,
+    assert_no_surrogates,
+    merge_forwarded_args,
+    validate_text_field,
+)
+from mcp.surfaces.agent.read_ticket import _extract_principal_name, _format_assignees
+from mcp.surfaces.docs.update import _find_closest_matches, _find_line_hints
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from mcp.context import McpRequestContext
 
 __all__ = [
     "UPDATE_TICKET_SCHEMA",
+    "_extract_principal_name",
+    "_format_assignees",
+    "pre_validate_update_ticket",
     "update_ticket",
 ]
 
 _MAX_SUMMARY_LEN: Final[int] = 500
 _MAX_DESCRIPTION_BYTES: Final[int] = 1048576
-_FULL_SHA256_LEN: Final[int] = 64
+_MAX_WORKPAD_BYTES: Final[int] = 65536
 _ETAG_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{12,64}$")
+_UUID_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+_FORWARDED_LEGACY_KEYS: Final[tuple[str, ...]] = (
+    "start_date",
+    "due_date",
+    "modules_add",
+    "modules_remove",
+    "fencing_token",
+    "lease_action",
+)
+_FORWARDED_ALL_KEYS: Final[frozenset[str]] = frozenset(
+    (*_FORWARDED_LEGACY_KEYS, "description_mode")
+)
 
 UPDATE_TICKET_SCHEMA: Final[dict[str, Any]] = {
     "type": "object",
     "properties": {
-        "identifier": {
-            "type": "string",
-        },
-        "if_match": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{12,64}$",
-            "description": "ETag for description_markdown",
-        },
-        "summary": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 500,
-        },
-        "description_markdown": {
-            "type": "string",
-            "description": "Markdown (if_match)",
-        },
-        "description_mode": {
-            "type": "string",
-            "enum": ["append", "replace"],
-            "default": "append",
-        },
-        "assignees_add": {
-            "type": "array",
-            "items": {"type": "string"},
-            "maxItems": 20,
-        },
-        "assignees_remove": {
-            "type": "array",
-            "items": {"type": "string"},
-            "maxItems": 20,
-        },
-        "priority": {
-            "type": "string",
-        },
-        "start_date": {
-            "type": ["string", "null"],
-            "format": "date",
-        },
-        "due_date": {
-            "type": ["string", "null"],
-            "format": "date",
-        },
-        "cycle": {
-            "type": ["string", "null"],
-        },
-        "modules_add": {
-            "type": "array",
-            "items": {"type": "string"},
-            "maxItems": 20,
-        },
-        "modules_remove": {
-            "type": "array",
-            "items": {"type": "string"},
-            "maxItems": 20,
-        },
-        "labels_add": {
-            "type": "array",
-            "items": {"type": "string"},
-            "maxItems": 20,
-        },
-        "labels_remove": {
-            "type": "array",
-            "items": {"type": "string"},
-            "maxItems": 20,
-        },
-        "parent": {
-            "type": ["string", "null"],
-        },
-        "fencing_token": {
-            "type": "integer",
-        },
-        "lease_action": {
-            "type": "string",
-            "enum": ["renew", "release", "keep"],
-        },
+        "identifier": {"type": "string"},
+        "summary": {"type": "string", "minLength": 1, "maxLength": 500},
+        "description": {"type": "string"},
+        "etag": {"type": "string", "pattern": "^[0-9a-f]{12,64}$"},
+        "original_text": {"type": "string", "minLength": 1},
+        "replacement_text": {"type": "string"},
+        "append": {"type": "string", "minLength": 1},
+        "append_after_snippet": {"type": "string", "minLength": 1},
+        "workpad": {"type": "string", "maxLength": 65536},
+        "assignees_add": {"type": "array", "items": {"type": "string"}},
+        "assignees_remove": {"type": "array", "items": {"type": "string"}},
+        "priority": {"type": "string"},
+        "cycle": {"type": ["string", "null"]},
+        "labels_add": {"type": "array", "items": {"type": "string"}},
+        "labels_remove": {"type": "array", "items": {"type": "string"}},
+        "parent": {"type": ["string", "null"]},
     },
     "required": ["identifier"],
     "additionalProperties": False,
@@ -115,48 +82,625 @@ UPDATE_TICKET_SCHEMA: Final[dict[str, Any]] = {
 _ALLOWED_KEYS: Final[frozenset[str]] = frozenset(UPDATE_TICKET_SCHEMA["properties"].keys())
 
 
-def _extract_principal_name(principal: dict[str, Any]) -> str | None:
-    """Extract display name from a principal dictionary."""
-    h = principal.get("handle")
-    if h:
-        return str(h) if str(h).startswith("@") else f"@{h}"
-    if principal.get("display_name"):
-        return f"@{principal['display_name'].lower().replace(' ', '')}"
-    if principal.get("id"):
-        return str(principal["id"])
+def pre_validate_update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Normalize aliases and forward pruned legacy parameters before schema checks."""
+    if isinstance(arguments, ForwardedArgsDict):
+        return arguments
+
+    data = dict(arguments)
+    forwarded: dict[str, Any] = {}
+    for key in _FORWARDED_LEGACY_KEYS:
+        if key in data:
+            forwarded[key] = data.pop(key)
+
+    apply_alias(data, "if_match", "etag", strip_compare=True)
+    apply_alias(data, "workpad_markdown", "workpad")
+
+    raw_mode = data.pop("description_mode", None)
+    if "description_markdown" in data:
+        if raw_mode == "append" and not data.get("etag"):
+            apply_alias(data, "description_markdown", "append")
+        else:
+            apply_alias(data, "description_markdown", "description")
+            if raw_mode is not None:
+                forwarded["description_mode"] = raw_mode
+    elif raw_mode is not None:
+        forwarded["description_mode"] = raw_mode
+
+    if forwarded:
+        return ForwardedArgsDict(data, forwarded)
+    return data
+
+
+def _validate_full_replace_op(args: dict[str, Any]) -> None:
+    """Validate full description replacement + mandatory ETag."""
+    etag_val = args.get("etag")
+    if (
+        not etag_val
+        or not isinstance(etag_val, str)
+        or not _ETAG_PATTERN.fullmatch(etag_val.strip().lower())
+    ):
+        raise KbMcpError(
+            McpErrorCode.VALIDATION_FAILED,
+            "etag header is required when description is present",
+            hint="provide 12- to 64-character hex ETag from read_ticket",
+            field="etag",
+        )
+    mode = args.get("description_mode", "replace")
+    if mode not in ("append", "replace"):
+        raise KbMcpError(
+            McpErrorCode.VALIDATION_FAILED,
+            "description_mode must be 'append' or 'replace'",
+            field="description_mode",
+        )
+    validate_text_field(
+        args["description"],
+        field_name="description",
+        max_bytes=_MAX_DESCRIPTION_BYTES,
+        allow_empty=True,
+        check_secrets=True,
+    )
+
+
+def _validate_patch_op(args: dict[str, Any]) -> None:
+    """Validate surgical original_text + replacement_text inputs."""
+    if "original_text" not in args or "replacement_text" not in args:
+        raise KbMcpError(
+            McpErrorCode.VALIDATION_FAILED,
+            "Both 'original_text' and 'replacement_text' are required for surgical patching",
+            field="original_text",
+        )
+    orig = args["original_text"]
+    if not isinstance(orig, str) or not orig:
+        raise KbMcpError(
+            McpErrorCode.VALIDATION_FAILED,
+            "original_text must be a non-empty string",
+            field="original_text",
+        )
+    assert_no_surrogates(orig, field="original_text")
+    validate_text_field(
+        args["replacement_text"],
+        field_name="replacement_text",
+        max_bytes=_MAX_DESCRIPTION_BYTES,
+        allow_empty=True,
+        check_secrets=True,
+    )
+
+
+def _validate_append_op(args: dict[str, Any]) -> None:
+    """Validate ETag-free append and optional append_after_snippet."""
+    if "append" not in args:
+        raise KbMcpError(
+            McpErrorCode.VALIDATION_FAILED,
+            "'append_after_snippet' requires 'append'",
+            field="append",
+        )
+    app = args["append"]
+    if not isinstance(app, str) or not app:
+        raise KbMcpError(
+            McpErrorCode.VALIDATION_FAILED,
+            "append must be a non-empty string",
+            field="append",
+        )
+    validate_text_field(
+        app,
+        field_name="append",
+        max_bytes=_MAX_DESCRIPTION_BYTES,
+        allow_empty=True,
+        check_secrets=True,
+    )
+    anchor = args.get("append_after_snippet")
+    if "append_after_snippet" in args and anchor is not None:
+        if not isinstance(anchor, str) or not anchor:
+            raise KbMcpError(
+                McpErrorCode.VALIDATION_FAILED,
+                "append_after_snippet must be a non-empty string",
+                field="append_after_snippet",
+            )
+        assert_no_surrogates(anchor, field="append_after_snippet")
+
+
+def _validate_description_ops(args: dict[str, Any]) -> tuple[bool, bool, bool]:
+    """Validate upfront constraints for description, surgical patch, and append inputs."""
+    has_desc = "description" in args
+    has_patch = "original_text" in args or "replacement_text" in args
+    has_append = "append" in args or "append_after_snippet" in args
+
+    if sum((has_desc, has_patch, has_append)) > 1:
+        raise KbMcpError(
+            McpErrorCode.VALIDATION_FAILED,
+            "Specify only one description operation: "
+            "'description', 'original_text'+'replacement_text', or 'append'",
+            field="description",
+        )
+
+    if has_desc:
+        _validate_full_replace_op(args)
+    elif has_patch:
+        _validate_patch_op(args)
+    elif has_append:
+        _validate_append_op(args)
+
+    return has_desc, has_patch, has_append
+
+
+def _validate_summary_and_workpad(args: dict[str, Any]) -> None:
+    """Validate optional summary and workpad text fields."""
+    if "summary" in args:
+        new_summary = args["summary"]
+        if not isinstance(new_summary, str) or not new_summary.strip():
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, "summary must be a non-empty string")
+        if len(new_summary.strip()) > _MAX_SUMMARY_LEN:
+            msg = (
+                f"summary length ({len(new_summary.strip())}) exceeds maximum of {_MAX_SUMMARY_LEN}"
+            )
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="summary")
+        validate_text_field(
+            new_summary,
+            field_name="summary",
+            max_bytes=_MAX_SUMMARY_LEN * 4,
+            allow_empty=False,
+            check_secrets=True,
+        )
+
+    if "workpad" in args and args["workpad"] is not None:
+        validate_text_field(
+            args["workpad"],
+            field_name="workpad",
+            max_bytes=_MAX_WORKPAD_BYTES,
+            allow_empty=True,
+            check_secrets=True,
+        )
+
+
+def _validate_inputs(args: dict[str, Any]) -> tuple[str, bool, bool, bool]:
+    """Validate all update_ticket arguments before executing upstream requests."""
+    if "custom_fields" in args:
+        raise KbMcpError(
+            McpErrorCode.VALIDATION_FAILED,
+            "custom fields not supported",
+            hint="custom fields arrive in Phase 5",
+        )
+    if "state" in args:
+        raise KbMcpError(
+            McpErrorCode.VALIDATION_FAILED,
+            "state changes not permitted in update_ticket",
+            hint="use transition_ticket",
+        )
+
+    allowed = _ALLOWED_KEYS | _FORWARDED_ALL_KEYS
+    for key in args:
+        if key not in allowed:
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, f"Unknown parameter '{key}'")
+
+    identifier_arg = args.get("identifier")
+    if not identifier_arg or not isinstance(identifier_arg, str) or not identifier_arg.strip():
+        raise KbMcpError(
+            McpErrorCode.VALIDATION_FAILED,
+            "identifier must be a non-empty string",
+            field="identifier",
+        )
+
+    ft = args.get("fencing_token")
+    if ft is not None and (not isinstance(ft, int) or isinstance(ft, bool)):
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, "fencing_token must be an integer")
+
+    la = args.get("lease_action")
+    if la is not None and la not in ("renew", "release", "keep"):
+        raise KbMcpError(
+            McpErrorCode.VALIDATION_FAILED,
+            "lease_action must be 'renew', 'release', or 'keep'",
+        )
+
+    _validate_summary_and_workpad(args)
+    has_desc, has_patch, has_append = _validate_description_ops(args)
+    return identifier_arg.strip(), has_desc, has_patch, has_append
+
+
+def _extract_project_ref(curr_issue: dict[str, Any], issue_key: str) -> str | None:
+    """Extract project key/UUID context for EntityResolver scoped lookups."""
+    proj = curr_issue.get("project")
+    if isinstance(proj, dict):
+        val = proj.get("key") or proj.get("id")
+        if val:
+            return str(val)
+    elif isinstance(proj, str) and proj.strip():
+        return proj.strip()
+    if curr_issue.get("project_id"):
+        return str(curr_issue["project_id"])
+    if "-" in issue_key:
+        return issue_key.rsplit("-", 1)[0]
     return None
 
 
-def _format_assignees(raw_assignees: Sequence[object]) -> list[str]:
-    """Format assignee models into human handles or names."""
-    results: list[str] = []
-    for item in raw_assignees:
-        if isinstance(item, str):
-            results.append(item)
-        elif isinstance(item, dict):
-            if item.get("kind") == "free_text" and item.get("free_text"):
-                results.append(str(item["free_text"]))
-            else:
-                p = item.get("principal")
-                if isinstance(p, dict):
-                    name = _extract_principal_name(p)
-                    if name:
-                        results.append(name)
-                elif item.get("handle"):
-                    h = item["handle"]
-                    results.append(str(h) if str(h).startswith("@") else f"@{h}")
-    return results
+def _raise_patch_target_error(
+    current_desc: str,
+    target: str,
+    *,
+    field: str,
+    count: int,
+) -> None:
+    """Raise structured PATCH_TARGET_NOT_FOUND or PATCH_TARGET_AMBIGUOUS error."""
+    if count == 0:
+        closest = _find_closest_matches(current_desc, target, top_n=2)
+        raise KbMcpError(
+            McpErrorCode.PATCH_TARGET_NOT_FOUND,
+            f"Target text not found in ticket description for '{field}'",
+            extra={"closest_match": closest},
+            closest_match=closest,
+            field=field,
+            hint="Verify exact whitespace and indentation, or inspect closest_match suggestions.",
+            fix_hint=(
+                "Target text not found in ticket description. "
+                "Inspect closest_match suggestions for exact whitespace/indentation."
+            ),
+        )
+    line_hints = _find_line_hints(current_desc, target)
+    raise KbMcpError(
+        McpErrorCode.PATCH_TARGET_AMBIGUOUS,
+        f"Target text appears {count} times in ticket description; include more context",
+        extra={"line_hints": line_hints, "count": count},
+        field=field,
+        hint="Include unique surrounding lines to disambiguate the target region.",
+        fix_hint=(
+            f"Target text appears {count} times at lines {line_hints}. "
+            "Include unique surrounding lines to disambiguate."
+        ),
+    )
+
+
+def _apply_append_operation(current_desc: str, append_text: str, anchor: str | None) -> str | None:
+    """Apply ETag-free append (with optional anchor and trailing-suffix deduplication)."""
+    stripped_append = append_text.strip()
+    if anchor is None:
+        if stripped_append and current_desc.rstrip().endswith(stripped_append):
+            return None
+        return f"{current_desc}\n\n{append_text}" if current_desc else append_text
+
+    count = current_desc.count(anchor)
+    if count != 1:
+        _raise_patch_target_error(current_desc, anchor, field="append_after_snippet", count=count)
+
+    idx = current_desc.index(anchor) + len(anchor)
+    prefix = current_desc[:idx]
+    suffix = current_desc[idx:]
+    if stripped_append and suffix.lstrip("\r\n").startswith(stripped_append):
+        return None
+
+    joined = (
+        prefix + append_text
+        if (prefix.endswith("\n") or append_text.startswith("\n"))
+        else f"{prefix}\n{append_text}"
+    )
+    if suffix and not joined.endswith("\n") and not suffix.startswith("\n"):
+        return f"{joined}\n{suffix}"
+    return f"{joined}{suffix}"
+
+
+def _clean_etag_str(raw: object) -> str:
+    """Strip quotes and weak ETag prefix from a candidate ETag string."""
+    if not raw:
+        return ""
+    val = str(raw).strip().strip('"')
+    if val.startswith("W/"):
+        val = val[2:].strip().strip('"')
+    return val
+
+
+def _raise_etag_conflict(issue_key: str, fresh_etag: str) -> None:
+    """Raise standardized CONFLICT_ETAG with short fresh ETag hint."""
+    raise KbMcpError(
+        McpErrorCode.CONFLICT_ETAG,
+        "concurrency conflict: ticket description was modified concurrently",
+        hint=f"current etag: {fresh_etag}",
+        extra={"current_etag": fresh_etag},
+        fix_hint=f"Ticket description was modified concurrently. Retry with ETag: {fresh_etag}",
+        cli_example=(
+            f'kanban-cli-agent update_ticket --identifier="{issue_key}" --etag="{fresh_etag}"'
+        ),
+    )
+
+
+def _compute_description_patch(
+    args: dict[str, Any],
+    curr_issue: dict[str, Any],
+    issue_key: str,
+    ops: tuple[bool, bool, bool],
+) -> tuple[str | None, str]:
+    """Compute merged description and matched If-Match header value."""
+    has_desc, has_patch, has_append = ops
+    curr_desc = str(curr_issue.get("description_markdown") or "")
+    curr_etag = _clean_etag_str(curr_issue.get("etag"))
+    curr_sha = _clean_etag_str(curr_issue.get("description_sha256"))
+    preferred_etag = curr_etag or curr_sha
+
+    if has_desc:
+        provided = str(args["etag"]).strip()
+        if curr_etag and verify_short_or_full_etag(provided, curr_etag):
+            if_match_val = curr_etag
+        elif curr_sha and verify_short_or_full_etag(provided, curr_sha):
+            if_match_val = curr_sha
+        elif (curr_etag and _ETAG_PATTERN.fullmatch(curr_etag.lower())) or (
+            curr_sha and _ETAG_PATTERN.fullmatch(curr_sha.lower())
+        ):
+            _raise_etag_conflict(issue_key, preferred_etag)
+        else:
+            if_match_val = provided
+
+        mode = args.get("description_mode", "replace")
+        raw_desc = str(args["description"])
+        combined = (
+            (f"{curr_desc}\n\n{raw_desc}" if curr_desc else raw_desc)
+            if mode == "append"
+            else raw_desc
+        )
+        validate_text_field(
+            combined,
+            field_name="description",
+            max_bytes=_MAX_DESCRIPTION_BYTES,
+            allow_empty=True,
+            check_secrets=True,
+        )
+        return combined, if_match_val
+
+    if has_patch:
+        orig = str(args["original_text"])
+        repl = str(args["replacement_text"])
+        count = curr_desc.count(orig)
+        if count != 1:
+            _raise_patch_target_error(curr_desc, orig, field="original_text", count=count)
+        combined = curr_desc.replace(orig, repl, 1)
+        validate_text_field(
+            combined,
+            field_name="description",
+            max_bytes=_MAX_DESCRIPTION_BYTES,
+            allow_empty=True,
+            check_secrets=True,
+        )
+        return combined, preferred_etag
+
+    if has_append:
+        combined_opt = _apply_append_operation(
+            curr_desc,
+            str(args["append"]),
+            args.get("append_after_snippet"),
+        )
+        if combined_opt is None:
+            return None, preferred_etag
+        validate_text_field(
+            combined_opt,
+            field_name="description",
+            max_bytes=_MAX_DESCRIPTION_BYTES,
+            allow_empty=True,
+            check_secrets=True,
+        )
+        return combined_opt, preferred_etag
+
+    return None, preferred_etag
+
+
+def _index_current_labels(raw_labels: list[Any]) -> tuple[set[str], dict[str, str]]:
+    """Index existing ticket labels into (label_id_set, lowercase_name_to_id)."""
+    lbls_set: set[str] = set()
+    name_to_id: dict[str, str] = {}
+    for lbl in raw_labels:
+        if isinstance(lbl, dict) and lbl.get("id"):
+            lid = str(lbl["id"])
+            lbls_set.add(lid)
+            if lbl.get("name"):
+                name_to_id[str(lbl["name"]).strip().lower()] = lid
+        elif isinstance(lbl, str) and lbl:
+            lbls_set.add(lbl)
+            name_to_id[lbl.strip().lower()] = lbl
+    return lbls_set, name_to_id
+
+
+async def _apply_labels_add(
+    lbl_add: object,
+    lbls_set: set[str],
+    name_to_id: dict[str, str],
+    resolver: EntityResolver,
+    project_ref: str | None,
+) -> None:
+    """Resolve and merge labels_add into lbls_set."""
+    if not isinstance(lbl_add, list):
+        return
+    for lbl_item in lbl_add:
+        ref = str(lbl_item).strip()
+        if not ref:
+            continue
+        if _UUID_RE.fullmatch(ref) or ref in lbls_set:
+            lbls_set.add(ref)
+        elif ref.lower() in name_to_id:
+            lbls_set.add(name_to_id[ref.lower()])
+        else:
+            resolved_lbl = await resolver.resolve("label", ref, project=project_ref)
+            lbls_set.add(resolved_lbl.id)
+
+
+async def _apply_labels_remove(
+    lbl_rem: object,
+    lbls_set: set[str],
+    name_to_id: dict[str, str],
+    resolver: EntityResolver,
+    project_ref: str | None,
+) -> None:
+    """Resolve and discard labels_remove from lbls_set."""
+    if not isinstance(lbl_rem, list):
+        return
+    for lbl_item in lbl_rem:
+        ref = str(lbl_item).strip()
+        if not ref:
+            continue
+        if ref in lbls_set:
+            lbls_set.discard(ref)
+        elif ref.lower() in name_to_id:
+            lbls_set.discard(name_to_id[ref.lower()])
+        elif not _UUID_RE.fullmatch(ref):
+            with contextlib.suppress(KbMcpError):
+                resolved_lbl = await resolver.resolve("label", ref, project=project_ref)
+                lbls_set.discard(resolved_lbl.id)
+
+
+async def _resolve_cycle_and_labels(
+    args: dict[str, Any],
+    curr_issue: dict[str, Any],
+    resolver: EntityResolver,
+    patch_body: dict[str, Any],
+    changed_fields: list[str],
+) -> None:
+    """Resolve cycle and label IDs/names and populate patch_body deltas."""
+    issue_key = str(curr_issue.get("key", ""))
+    project_ref = _extract_project_ref(curr_issue, issue_key)
+    if "cycle" in args:
+        raw_cycle = args["cycle"]
+        if raw_cycle is None:
+            patch_body["cycle_id"] = None
+        else:
+            cycle_str = str(raw_cycle).strip()
+            patch_body["cycle_id"] = (
+                cycle_str
+                if _UUID_RE.fullmatch(cycle_str)
+                else (await resolver.resolve("cycle", cycle_str, project=project_ref)).id
+            )
+        changed_fields.append("cycle")
+
+    if "labels_add" not in args and "labels_remove" not in args:
+        return
+
+    lbls_set, name_to_id = _index_current_labels(curr_issue.get("labels") or [])
+    orig_lbls = set(lbls_set)
+    await _apply_labels_add(args.get("labels_add"), lbls_set, name_to_id, resolver, project_ref)
+    await _apply_labels_remove(
+        args.get("labels_remove"), lbls_set, name_to_id, resolver, project_ref
+    )
+    if lbls_set != orig_lbls:
+        patch_body["label_ids"] = list(lbls_set)
+        changed_fields.append("labels")
+
+
+def _is_already_assigned(a_str: str, current_raw_assignees: list[Any]) -> bool:
+    """Return True if a_str matches an existing free-text or principal assignee."""
+    clean_target = a_str.lower().lstrip("@")
+    for ex_a in current_raw_assignees:
+        if not isinstance(ex_a, dict):
+            continue
+        if ex_a.get("kind") == "free_text":
+            if str(ex_a.get("free_text", "")).lower() == a_str.lower():
+                return True
+        else:
+            p = ex_a.get("principal", {})
+            if isinstance(p, dict):
+                h = str(p.get("handle", "")).lower().lstrip("@")
+                dn = str(p.get("display_name", "")).lower()
+                pid = str(p.get("id", "")).lower()
+                if clean_target in (h, dn, pid) or a_str.lower() == pid:
+                    return True
+    return False
+
+
+def _matching_assignee_id(a_obj: object, rem_str: str) -> str | None:
+    """Return assignee record ID if a_obj matches rem_str."""
+    if not isinstance(a_obj, dict) or not a_obj.get("id"):
+        return None
+    a_id = str(a_obj["id"])
+    clean_rem = rem_str.lstrip("@")
+    if a_obj.get("kind") == "free_text":
+        if str(a_obj.get("free_text", "")).lower() == rem_str:
+            return a_id
+        return None
+    p = a_obj.get("principal", {})
+    if isinstance(p, dict):
+        h = str(p.get("handle", "")).lower().lstrip("@")
+        dn = str(p.get("display_name", "")).lower()
+        pid = str(p.get("id", "")).lower()
+        if clean_rem in (h, dn, pid) or rem_str == a_id.lower():
+            return a_id
+    return None
+
+
+async def _resolve_assignee_payload(a_str: str, ctx: McpRequestContext) -> dict[str, Any]:
+    """Build principal or free_text assignee payload for POST /assignees."""
+    if a_str.startswith("@") or ctx.client is None:
+        return {"principal": a_str}
+    try:
+        resolved = await ctx.client.request(
+            "GET",
+            "/api/v1/resolve",
+            params={"kind": "user", "ref": a_str},
+            subject_token=ctx.subject_token,
+            mcp_session_id=ctx.session_id,
+        )
+        if isinstance(resolved, dict) and "id" in resolved:
+            return {"principal": a_str}
+    except KbMcpError:
+        pass
+    return {"free_text": a_str}
+
+
+async def _sync_assignees(
+    args: dict[str, Any],
+    curr_issue: dict[str, Any],
+    *,
+    encoded_issue_key: str,
+    ctx: McpRequestContext,
+) -> bool:
+    """Apply assignees_add and assignees_remove deltas, returning True if modified."""
+    if ctx.client is None:
+        return False
+    assignees_modified = False
+    add_list = args.get("assignees_add")
+    if isinstance(add_list, list):
+        current_raw_assignees = curr_issue.get("assignees", [])
+        for a_item in add_list:
+            a_str = str(a_item).strip()
+            if not a_str or _is_already_assigned(a_str, current_raw_assignees):
+                continue
+            payload = await _resolve_assignee_payload(a_str, ctx)
+            await ctx.client.request(
+                "POST",
+                f"/api/v1/issues/{encoded_issue_key}/assignees",
+                json_data=payload,
+                subject_token=ctx.subject_token,
+                mcp_session_id=ctx.session_id,
+            )
+            assignees_modified = True
+
+    rem_list = args.get("assignees_remove")
+    if isinstance(rem_list, list):
+        latest_issue = await ctx.client.request(
+            "GET",
+            f"/api/v1/issues/{encoded_issue_key}",
+            subject_token=ctx.subject_token,
+            mcp_session_id=ctx.session_id,
+        )
+        raw_assignees = latest_issue.get("assignees", []) if isinstance(latest_issue, dict) else []
+        for rem_item in rem_list:
+            rem_str = str(rem_item).strip().lower()
+            for a_obj in raw_assignees:
+                a_id = _matching_assignee_id(a_obj, rem_str)
+                if a_id:
+                    encoded_aid = encode_path_segment(
+                        a_id, field_name="assignee_id", allow_slash=False
+                    )
+                    await ctx.client.request(
+                        "DELETE",
+                        f"/api/v1/issues/{encoded_issue_key}/assignees/{encoded_aid}",
+                        subject_token=ctx.subject_token,
+                        mcp_session_id=ctx.session_id,
+                    )
+                    assignees_modified = True
+
+    return assignees_modified
 
 
 async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C901, PLR0912, PLR0915
-    """Execute update_ticket MCP tool applying atomic patch under description ETag concurrency."""
+    """Execute update_ticket MCP tool with surgical snippet patching and slim receipts."""
     ctx = get_current_mcp_context()
     if ctx is None or ctx.client is None:
-        msg = "MCP request context unavailable"
-        raise KbMcpError(McpErrorCode.INTERNAL, msg)
+        raise KbMcpError(McpErrorCode.INTERNAL, "MCP request context unavailable")
 
-    identifier_arg = arguments.get("identifier")
-    if identifier_arg == "help":
+    if arguments.get("identifier") == "help":
         return await build_help(
             "update_ticket",
             client=ctx.client,
@@ -164,57 +708,10 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
             mcp_session_id=ctx.session_id,
         )
 
-    # 1. Check for specific forbidden / restricted properties with designated hints
-    if "custom_fields" in arguments:
-        raise KbMcpError(
-            McpErrorCode.VALIDATION_FAILED,
-            "custom fields not supported",
-            hint="custom fields arrive in Phase 5",
-        )
-    if "state" in arguments:
-        raise KbMcpError(
-            McpErrorCode.VALIDATION_FAILED,
-            "state changes not permitted in update_ticket",
-            hint="use transition_ticket",
-        )
+    normalized = pre_validate_update_ticket(arguments)
+    args = merge_forwarded_args(normalized)
+    identifier, has_desc, has_patch, has_append = _validate_inputs(args)
 
-    for k in arguments:
-        if k not in _ALLOWED_KEYS:
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, f"Unknown parameter '{k}'")
-
-    if not identifier_arg or not isinstance(identifier_arg, str) or not identifier_arg.strip():
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, "identifier must be a non-empty string")
-
-    identifier = identifier_arg.strip()
-
-    # 2. Validate description and mandatory if_match
-    has_description = "description_markdown" in arguments
-    if_match = arguments.get("if_match")
-    if has_description and (
-        not if_match
-        or not isinstance(if_match, str)
-        or not _ETAG_PATTERN.fullmatch(if_match.strip())
-    ):
-        raise KbMcpError(
-            McpErrorCode.VALIDATION_FAILED,
-            "if_match header is required when description_markdown is present",
-            hint="provide 12- to 64-character hex ETag from read_ticket",
-        )
-
-    if "fencing_token" in arguments and arguments["fencing_token"] is not None:
-        ft = arguments["fencing_token"]
-        if not isinstance(ft, int) or isinstance(ft, bool):
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, "fencing_token must be an integer")
-
-    if "lease_action" in arguments and arguments["lease_action"] is not None:
-        la = arguments["lease_action"]
-        if la not in ("renew", "release", "keep"):
-            raise KbMcpError(
-                McpErrorCode.VALIDATION_FAILED,
-                "lease_action must be 'renew', 'release', or 'keep'",
-            )
-
-    # 3. Fetch existing ticket
     encoded_identifier = encode_path_segment(identifier, field_name="identifier", allow_slash=False)
     safe_identifier = identifier.replace('"', '\\"')
     try:
@@ -266,186 +763,94 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
 
     issue_key = str(curr_issue.get("key", identifier))
     encoded_issue_key = encode_path_segment(issue_key, field_name="identifier", allow_slash=False)
-    current_desc = str(curr_issue.get("description_markdown") or "")
-    current_sha = str(curr_issue.get("etag") or curr_issue.get("description_sha256") or "").strip(
-        '"'
-    )
-
     changed_fields: list[str] = []
     patch_body: dict[str, Any] = {}
 
-    # 4. Handle summary update
-    if "summary" in arguments:
-        new_summary = arguments["summary"]
-        if not isinstance(new_summary, str) or not new_summary.strip():
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, "summary must be a non-empty string")
-        if len(new_summary.strip()) > _MAX_SUMMARY_LEN:
-            msg = (
-                f"summary length ({len(new_summary.strip())}) exceeds maximum of {_MAX_SUMMARY_LEN}"
-            )
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-        summary_findings = scan_text_for_secrets(new_summary)
-        if summary_findings:
-            f = summary_findings[0]
-            raise KbMcpError(
-                McpErrorCode.SECRET_DETECTED_IN_PAYLOAD,
-                f"Secret material detected in field 'summary' at line {f.line}",
-                hint="Remove sensitive credentials, tokens, or private keys before submission.",
-                field="summary",
-                extra={
-                    "rule_id": f.rule_id,
-                    "secret_kind": f.kind.value,
-                    "line": f.line,
-                    "fingerprint": f.fingerprint,
-                },
-            )
-        patch_body["summary"] = new_summary
+    if "summary" in args:
+        patch_body["summary"] = args["summary"]
         changed_fields.append("summary")
 
-    # 5. Handle description update (append or replace)
-    if has_description:
-        mode = arguments.get("description_mode", "append")
-        if mode not in ("append", "replace"):
-            raise KbMcpError(
-                McpErrorCode.VALIDATION_FAILED,
-                "description_mode must be 'append' or 'replace'",
-            )
-
-        raw_desc = str(arguments["description_markdown"])
-        if mode == "append":
-            combined_desc = f"{current_desc}\n\n{raw_desc}" if current_desc else raw_desc
-        else:
-            combined_desc = raw_desc
-
-        if len(combined_desc.encode("utf-8")) > _MAX_DESCRIPTION_BYTES:
-            raise KbMcpError(
-                McpErrorCode.VALIDATION_FAILED,
-                f"resulting description exceeds maximum of {_MAX_DESCRIPTION_BYTES} bytes",
-            )
-        desc_findings = scan_text_for_secrets(combined_desc)
-        if desc_findings:
-            f = desc_findings[0]
-            raise KbMcpError(
-                McpErrorCode.SECRET_DETECTED_IN_PAYLOAD,
-                f"Secret material detected in field 'description_markdown' at line {f.line}",
-                hint="Remove sensitive credentials, tokens, or private keys before submission.",
-                field="description_markdown",
-                extra={
-                    "rule_id": f.rule_id,
-                    "secret_kind": f.kind.value,
-                    "line": f.line,
-                    "fingerprint": f.fingerprint,
-                },
-            )
-
-        patch_body["description_markdown"] = combined_desc
-        changed_fields.append("description_markdown")
-
-    # 6. Handle dates
-    if "start_date" in arguments:
-        patch_body["start_date"] = arguments["start_date"]
+    if "start_date" in args:
+        patch_body["start_date"] = args["start_date"]
         changed_fields.append("start_date")
-
-    if "due_date" in arguments:
-        patch_body["due_date"] = arguments["due_date"]
+    if "due_date" in args:
+        patch_body["due_date"] = args["due_date"]
         changed_fields.append("due_date")
-
     eff_start = patch_body.get("start_date", curr_issue.get("start_date"))
     eff_due = patch_body.get("due_date", curr_issue.get("due_date"))
     if eff_start is not None and eff_due is not None and str(eff_due) < str(eff_start):
         raise KbMcpError(
-            McpErrorCode.VALIDATION_FAILED,
-            "due_date cannot be earlier than start_date",
+            McpErrorCode.VALIDATION_FAILED, "due_date cannot be earlier than start_date"
         )
 
-    # 7. Handle priority
-    if "priority" in arguments:
-        patch_body["priority"] = arguments["priority"]
+    if "priority" in args:
+        patch_body["priority"] = args["priority"]
         changed_fields.append("priority")
-
-    # 8. Handle cycle
-    if "cycle" in arguments:
-        patch_body["cycle_id"] = arguments["cycle"]
-        changed_fields.append("cycle")
-
-    # 9. Handle parent
-    if "parent" in arguments:
-        patch_body["parent"] = arguments["parent"]
+    if "parent" in args:
+        patch_body["parent"] = args["parent"]
         changed_fields.append("parent")
 
-    # 10. Handle modules
-    has_mod_add = "modules_add" in arguments
-    has_mod_rem = "modules_remove" in arguments
-    if has_mod_add or has_mod_rem:
+    if "modules_add" in args or "modules_remove" in args:
         current_mods = list(curr_issue.get("module_ids") or [])
         mods_set = {str(m) for m in current_mods}
-        if has_mod_add:
-            mods_add = arguments["modules_add"]
-            if isinstance(mods_add, list):
-                for m in mods_add:
-                    mods_set.add(str(m))
-        if has_mod_rem:
-            mods_rem = arguments["modules_remove"]
-            if isinstance(mods_rem, list):
-                for m in mods_rem:
-                    mods_set.discard(str(m))
+        if isinstance(args.get("modules_add"), list):
+            for m in args["modules_add"]:
+                mods_set.add(str(m))
+        if isinstance(args.get("modules_remove"), list):
+            for m in args["modules_remove"]:
+                mods_set.discard(str(m))
         new_mods = list(mods_set)
         if sorted(new_mods) != sorted(str(m) for m in current_mods):
             patch_body["module_ids"] = new_mods
             changed_fields.append("modules")
 
-    # 11. Handle labels
-    has_lbl_add = "labels_add" in arguments
-    has_lbl_rem = "labels_remove" in arguments
-    if has_lbl_add or has_lbl_rem:
-        current_labels = curr_issue.get("labels") or []
-        lbls_set = {lbl["id"] if isinstance(lbl, dict) else lbl for lbl in current_labels}
-        orig_lbls = set(lbls_set)
-        if has_lbl_add:
-            lbl_add = arguments["labels_add"]
-            if isinstance(lbl_add, list):
-                for lbl_item in lbl_add:
-                    lbls_set.add(lbl_item)
-        if has_lbl_rem:
-            lbl_rem = arguments["labels_remove"]
-            if isinstance(lbl_rem, list):
-                for lbl_item in lbl_rem:
-                    lbls_set.discard(lbl_item)
-        if lbls_set != orig_lbls:
-            patch_body["label_ids"] = list(lbls_set)
-            changed_fields.append("labels")
+    resolver = EntityResolver(
+        ctx.client, subject_token=ctx.subject_token, mcp_session_id=ctx.session_id
+    )
+    await _resolve_cycle_and_labels(
+        args,
+        curr_issue,
+        resolver=resolver,
+        patch_body=patch_body,
+        changed_fields=changed_fields,
+    )
 
-    # 12. Send PATCH request if there are issue field changes
-    patch_headers: dict[str, str] = {}
-    if if_match is not None:
-        clean_if_match = if_match.strip()
-        if (
-            current_sha
-            and len(clean_if_match) < _FULL_SHA256_LEN
-            and current_sha.lower().startswith(clean_if_match.lower())
-        ):
-            patch_headers["If-Match"] = f'"{current_sha}"'
-        else:
-            patch_headers["If-Match"] = f'"{clean_if_match}"'
-    if "fencing_token" in arguments and arguments["fencing_token"] is not None:
-        patch_headers["X-Fencing-Token"] = str(arguments["fencing_token"])
+    desc_ops = (has_desc, has_patch, has_append)
+    combined_desc, if_match_val = _compute_description_patch(
+        args,
+        curr_issue,
+        issue_key,
+        desc_ops,
+    )
+    if combined_desc is not None:
+        patch_body["description_markdown"] = combined_desc
+        changed_fields.append("description")
 
     patched_issue: dict[str, Any] = curr_issue
+    max_attempts = 2 if (has_patch or has_append) and combined_desc is not None else 1
     if patch_body:
-        try:
-            res_patch = await ctx.client.request(
-                "PATCH",
-                f"/api/v1/issues/{encoded_issue_key}",
-                json_data=patch_body,
-                headers=patch_headers,
-                subject_token=ctx.subject_token,
-                mcp_session_id=ctx.session_id,
-            )
-            if isinstance(res_patch, dict):
-                patched_issue = res_patch
-        except KbMcpError as exc:
-            if exc.code == McpErrorCode.CONFLICT_ETAG:
-                fresh_sha = current_sha
+        for attempt in range(max_attempts):
+            patch_headers: dict[str, str] = {}
+            if if_match_val and (has_desc or combined_desc is not None):
+                patch_headers["If-Match"] = f'"{if_match_val}"'
+            if args.get("fencing_token") is not None:
+                patch_headers["X-Fencing-Token"] = str(args["fencing_token"])
+            try:
+                res_patch = await ctx.client.request(
+                    "PATCH",
+                    f"/api/v1/issues/{encoded_issue_key}",
+                    json_data=patch_body,
+                    headers=patch_headers,
+                    subject_token=ctx.subject_token,
+                    mcp_session_id=ctx.session_id,
+                )
+                if isinstance(res_patch, dict):
+                    patched_issue = res_patch
+                break
+            except KbMcpError as exc:
+                if exc.code != McpErrorCode.CONFLICT_ETAG:
+                    raise
+                fresh_issue = None
                 with contextlib.suppress(Exception):
                     fresh_issue = await ctx.client.request(
                         "GET",
@@ -453,156 +858,52 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
                         subject_token=ctx.subject_token,
                         mcp_session_id=ctx.session_id,
                     )
-                    if isinstance(fresh_issue, dict):
-                        fresh_sha = str(
-                            fresh_issue.get("etag")
-                            or fresh_issue.get("description_sha256")
-                            or current_sha
-                        )
-                raise KbMcpError(
-                    McpErrorCode.CONFLICT_ETAG,
-                    "concurrency conflict: ticket description was modified concurrently",
-                    hint=f"current etag: {fresh_sha}",
-                    extra={"current_etag": fresh_sha},
-                    fix_hint=(
-                        "Ticket description was modified concurrently. "
-                        f"Retry with fresh ETag: {fresh_sha}"
-                    ),
-                    cli_example=(
-                        f'kanban-cli-agent update_ticket --identifier="{issue_key}" '
-                        f'--if-match="{fresh_sha}"'
-                    ),
-                ) from None
-            raise
-
-    # 13. Handle assignees_add / assignees_remove
-    assignees_modified = False
-    if "assignees_add" in arguments:
-        add_list = arguments["assignees_add"]
-        if isinstance(add_list, list):
-            current_raw_assignees = curr_issue.get("assignees", [])
-            for a_item in add_list:
-                a_str = str(a_item).strip()
-                if not a_str:
-                    continue
-                # Skip if already assigned
-                already_assigned = False
-                clean_target = a_str.lower().lstrip("@")
-                for ex_a in current_raw_assignees:
-                    if not isinstance(ex_a, dict):
-                        continue
-                    if ex_a.get("kind") == "free_text":
-                        if str(ex_a.get("free_text", "")).lower() == a_str.lower():
-                            already_assigned = True
+                if isinstance(fresh_issue, dict) and attempt + 1 < max_attempts:
+                    curr_issue = fresh_issue
+                    combined_desc, if_match_val = _compute_description_patch(
+                        args,
+                        curr_issue,
+                        issue_key,
+                        desc_ops,
+                    )
+                    if combined_desc is None:
+                        patch_body.pop("description_markdown", None)
+                        if "description" in changed_fields:
+                            changed_fields.remove("description")
+                        if not patch_body:
                             break
                     else:
-                        p = ex_a.get("principal", {})
-                        if isinstance(p, dict):
-                            h = str(p.get("handle", "")).lower().lstrip("@")
-                            dn = str(p.get("display_name", "")).lower()
-                            pid = str(p.get("id", "")).lower()
-                            if clean_target in (h, dn, pid) or a_str.lower() == pid:
-                                already_assigned = True
-                                break
-                if already_assigned:
+                        patch_body["description_markdown"] = combined_desc
                     continue
-
-                # Determine principal vs free-text
-                payload: dict[str, Any]
-                if a_str.startswith("@"):
-                    payload = {"principal": a_str}
-                else:
-                    # Check if resolves to a user
-                    try:
-                        resolved = await ctx.client.request(
-                            "GET",
-                            "/api/v1/resolve",
-                            params={"kind": "user", "ref": a_str},
-                            subject_token=ctx.subject_token,
-                            mcp_session_id=ctx.session_id,
-                        )
-                        if isinstance(resolved, dict) and "id" in resolved:
-                            payload = {"principal": a_str}
-                        else:
-                            payload = {"free_text": a_str}
-                    except KbMcpError:
-                        payload = {"free_text": a_str}
-
-                await ctx.client.request(
-                    "POST",
-                    f"/api/v1/issues/{encoded_issue_key}/assignees",
-                    json_data=payload,
-                    subject_token=ctx.subject_token,
-                    mcp_session_id=ctx.session_id,
+                fresh_sha = (
+                    _clean_etag_str(
+                        fresh_issue.get("etag") or fresh_issue.get("description_sha256")
+                    )
+                    if isinstance(fresh_issue, dict)
+                    else _clean_etag_str(
+                        curr_issue.get("etag") or curr_issue.get("description_sha256")
+                    )
                 )
-                assignees_modified = True
+                _raise_etag_conflict(issue_key, fresh_sha)
 
-    if "assignees_remove" in arguments:
-        rem_list = arguments["assignees_remove"]
-        if isinstance(rem_list, list):
-            # Fetch latest assignees to find IDs
-            latest_issue = await ctx.client.request(
-                "GET",
-                f"/api/v1/issues/{encoded_issue_key}",
-                subject_token=ctx.subject_token,
-                mcp_session_id=ctx.session_id,
-            )
-            raw_assignees = (
-                latest_issue.get("assignees", []) if isinstance(latest_issue, dict) else []
-            )
-            for rem_item in rem_list:
-                rem_str = str(rem_item).strip().lower()
-                clean_rem = rem_str.lstrip("@")
-                for a_obj in raw_assignees:
-                    if not isinstance(a_obj, dict):
-                        continue
-                    a_id = a_obj.get("id")
-                    match = False
-                    if a_obj.get("kind") == "free_text":
-                        ft = str(a_obj.get("free_text", "")).lower()
-                        if ft == rem_str:
-                            match = True
-                    else:
-                        p = a_obj.get("principal", {})
-                        if isinstance(p, dict):
-                            h = str(p.get("handle", "")).lower().lstrip("@")
-                            dn = str(p.get("display_name", "")).lower()
-                            pid = str(p.get("id", "")).lower()
-                            if clean_rem in (h, dn, pid) or rem_str == str(a_id).lower():
-                                match = True
-
-                    if match and a_id:
-                        encoded_assignee_id = encode_path_segment(
-                            a_id, field_name="assignee_id", allow_slash=False
-                        )
-                        await ctx.client.request(
-                            "DELETE",
-                            f"/api/v1/issues/{encoded_issue_key}/assignees/{encoded_assignee_id}",
-                            subject_token=ctx.subject_token,
-                            mcp_session_id=ctx.session_id,
-                        )
-                        assignees_modified = True
-
-    if assignees_modified and "assignees" not in changed_fields:
-        changed_fields.append("assignees")
-
-    # 14. If assignees changed, re-fetch to get final state
-    if assignees_modified:
-        final_issue = await ctx.client.request(
-            "GET",
-            f"/api/v1/issues/{encoded_issue_key}",
+    if "workpad" in args and args["workpad"] is not None:
+        await ctx.client.request(
+            "PUT",
+            f"/api/v1/issues/{encoded_issue_key}/workpad",
+            json_data={"body_markdown": str(args["workpad"])},
             subject_token=ctx.subject_token,
             mcp_session_id=ctx.session_id,
         )
-        if isinstance(final_issue, dict):
-            patched_issue = final_issue
+        changed_fields.append("workpad")
 
-    # Handle lease_action
-    lease_action = arguments.get("lease_action")
+    if await _sync_assignees(args, curr_issue, encoded_issue_key=encoded_issue_key, ctx=ctx):
+        changed_fields.append("assignees")
+
+    lease_action = args.get("lease_action")
     if lease_action == "renew":
         hb_body: dict[str, Any] = {}
-        if "fencing_token" in arguments and arguments["fencing_token"] is not None:
-            hb_body["fencing_token"] = arguments["fencing_token"]
+        if args.get("fencing_token") is not None:
+            hb_body["fencing_token"] = args["fencing_token"]
         await ctx.client.request(
             "POST",
             f"/api/v1/issues/{encoded_issue_key}/lease/heartbeat",
@@ -612,8 +913,8 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
         )
     elif lease_action == "release":
         del_params: dict[str, Any] = {}
-        if "fencing_token" in arguments and arguments["fencing_token"] is not None:
-            del_params["fencing_token"] = arguments["fencing_token"]
+        if args.get("fencing_token") is not None:
+            del_params["fencing_token"] = args["fencing_token"]
         await ctx.client.request(
             "DELETE",
             f"/api/v1/issues/{encoded_issue_key}/lease",
@@ -622,25 +923,16 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
             mcp_session_id=ctx.session_id,
         )
 
-    # 15. Format return summary LOD
-    state_val = patched_issue.get("state")
-    state_str = (
-        str(state_val.get("name", "")) if isinstance(state_val, dict) else str(state_val or "")
-    )
-    pri_val = patched_issue.get("priority")
-    pri_str = str(pri_val.get("slug", "")) if isinstance(pri_val, dict) else str(pri_val or "")
-    etag_val = patched_issue.get("etag") or patched_issue.get("description_sha256") or ""
-
-    seq_num = extract_issue_sequence(patched_issue, issue_key)
-
-    return {
+    receipt: dict[str, Any] = {
         "key": issue_key,
-        "issue_key": issue_key,
-        "sequence_number": seq_num,
-        "summary": patched_issue.get("summary", ""),
-        "state": state_str,
-        "priority": pri_str,
-        "assignees": _format_assignees(patched_issue.get("assignees", [])),
-        "etag": str(etag_val).strip('"'),
         "changed": changed_fields,
     }
+    if "description" in changed_fields:
+        raw_etag = _clean_etag_str(
+            patched_issue.get("etag") or patched_issue.get("description_sha256")
+        )
+        short = short_etag(raw_etag)
+        if short:
+            receipt["etag"] = short
+
+    return receipt

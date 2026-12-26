@@ -147,13 +147,10 @@ async def test_case_1_positive_append(agent_test_env: AgentTestEnv) -> None:
     parsed_update = yaml.safe_load(update_res["content"][0]["text"])
 
     assert parsed_update["key"] == "KAN-142"
-    assert parsed_update["issue_key"] == "KAN-142"
-    assert parsed_update["sequence_number"] == 142
-    assert isinstance(parsed_update["sequence_number"], int)
-    assert "description_markdown" in parsed_update["changed"]
+    assert "description" in parsed_update["changed"]
     new_etag = parsed_update["etag"]
     assert new_etag != old_etag
-    assert len(new_etag) == 64
+    assert len(new_etag) == 12
 
     # 3. Verify description in DB via read_ticket
     ticket_after = await _call_read_ticket(
@@ -163,7 +160,7 @@ async def test_case_1_positive_append(agent_test_env: AgentTestEnv) -> None:
     )
     expected_desc = f"{old_desc}\n\n{append_text}"
     assert ticket_after["description_markdown"] == expected_desc
-    assert new_etag.startswith(ticket_after["etag"])
+    assert new_etag == ticket_after["etag"]
     assert len(ticket_after["etag"]) == 12
 
 
@@ -334,9 +331,13 @@ async def test_case_4_assignees_add_and_remove(agent_test_env: AgentTestEnv) -> 
     )
     assert res_add["isError"] is False
     parsed_add = yaml.safe_load(res_add["content"][0]["text"])
-    assert "assignees" in parsed_add["changed"]
-    assignees_list = parsed_add["assignees"]
-    assert any("Vendor QA" in str(a) for a in assignees_list)
+    assert parsed_add == {"key": "KAN-142", "changed": ["assignees"]}
+
+    # Verify via read_ticket that assignees landed
+    t_after_add = await _call_read_ticket(
+        env, {"identifier": "KAN-142", "lod": "full"}, subject_token=env.token_adam
+    )
+    assert any("Vendor QA" in str(a) for a in t_after_add["assignees"])
 
     # 2. Remove free-text assignee
     res_rem = await _call_update_ticket(
@@ -349,9 +350,12 @@ async def test_case_4_assignees_add_and_remove(agent_test_env: AgentTestEnv) -> 
     )
     assert res_rem["isError"] is False
     parsed_rem = yaml.safe_load(res_rem["content"][0]["text"])
-    assert "assignees" in parsed_rem["changed"]
-    assignees_after = parsed_rem["assignees"]
-    assert not any("Vendor QA" in str(a) for a in assignees_after)
+    assert parsed_rem == {"key": "KAN-142", "changed": ["assignees"]}
+
+    t_after_rem = await _call_read_ticket(
+        env, {"identifier": "KAN-142", "lod": "full"}, subject_token=env.token_adam
+    )
+    assert not any("Vendor QA" in str(a) for a in t_after_rem["assignees"])
 
 
 @pytest.mark.asyncio
@@ -365,7 +369,8 @@ async def test_case_5_update_ticket_help(agent_test_env: AgentTestEnv) -> None:
     assert parsed_help["tool"] == "update_ticket"
     assert "params" in parsed_help
     assert "identifier" in parsed_help["params"]
-    assert "description_mode" in parsed_help["params"]
+    assert "original_text" in parsed_help["params"]
+    assert "workpad" in parsed_help["params"]
 
 
 @pytest.mark.asyncio
@@ -604,9 +609,7 @@ async def test_update_ticket_assignees_and_summary_length(agent_test_env: AgentT
     )
     assert res_add["isError"] is False
     parsed_add = yaml.safe_load(res_add["content"][0]["text"])
-    assert "assignees" in parsed_add["changed"]
-    assert "@adam" in parsed_add["assignees"]
-    assert "Vendor Beta" in parsed_add["assignees"]
+    assert parsed_add == {"key": "KAN-142", "changed": ["assignees"]}
 
     # 5. Add same assignees again (already assigned branch)
     res_readd = await _call_update_ticket(
@@ -644,7 +647,8 @@ async def test_update_ticket_assignees_and_summary_length(agent_test_env: AgentT
     )
     assert res_rep["isError"] is False
     parsed_rep = yaml.safe_load(res_rep["content"][0]["text"])
-    assert "description_markdown" in parsed_rep["changed"]
+    assert "description" in parsed_rep["changed"]
+    assert len(parsed_rep["etag"]) == 12
 
     # 7. Test assignee without leading @ (resolves via /api/v1/resolve or free text)
     res_no_at = await _call_update_ticket(
@@ -711,6 +715,14 @@ async def test_update_ticket_modules_labels_unit_branches() -> None:
     async def _mock_request(method: str, path: str, **kwargs: Any) -> Any:
         if method == "GET" and path == "/api/v1/issues/KAN-1":
             return curr_issue
+        if method == "GET" and path == "/api/v1/resolve":
+            params = kwargs.get("params", {})
+            return {
+                "id": "00000000-0000-7000-8000-000000000002",
+                "kind": params.get("kind", "label"),
+                "key": params.get("ref", "lbl-2"),
+                "title": params.get("ref", "lbl-2"),
+            }
         if method == "PATCH" and path == "/api/v1/issues/KAN-1":
             body = kwargs.get("json_data", {})
             return {**curr_issue, **body}
@@ -922,3 +934,400 @@ async def test_update_ticket_comprehensive_branch_coverage() -> None:  # noqa: C
 
     finally:
         reset_current_mcp_context(token)
+
+
+@pytest.mark.asyncio
+async def test_kan881_surgical_patch_append_workpad(
+    agent_test_env: AgentTestEnv,
+) -> None:
+    """Case 1a (Positive): ETag-free surgical patching, append, legacy alias, and workpad."""
+    env = agent_test_env
+
+    # 1. Seed base description using read_ticket + full replace
+    t0 = await _call_read_ticket(
+        env, {"identifier": "KAN-142", "lod": "full"}, subject_token=env.token_adam
+    )
+    base_desc = "## Overview\nFirst line.\n\n## Checklist\n- item 1\n\n## Notes\nInitial note."
+    r0 = await _call_update_ticket(
+        env,
+        {"identifier": "KAN-142", "description": base_desc, "etag": t0["etag"]},
+        subject_token=env.token_adam,
+    )
+    assert r0["isError"] is False
+
+    # 2. ETag-free surgical replacement (no etag provided)
+    r1 = await _call_update_ticket(
+        env,
+        {
+            "identifier": "KAN-142",
+            "original_text": "## Overview\nFirst line.",
+            "replacement_text": "## Overview\nPatched line.",
+        },
+        subject_token=env.token_adam,
+    )
+    assert r1["isError"] is False
+    p1 = yaml.safe_load(r1["content"][0]["text"])
+    assert p1["key"] == "KAN-142"
+    assert p1["changed"] == ["description"]
+    assert len(p1["etag"]) == 12
+
+    # 3. ETag-free append_after_snippet + trailing-suffix dedup
+    r2 = await _call_update_ticket(
+        env,
+        {
+            "identifier": "KAN-142",
+            "append_after_snippet": "- item 1",
+            "append": "- item 2",
+        },
+        subject_token=env.token_adam,
+    )
+    assert r2["isError"] is False
+
+    r3 = await _call_update_ticket(
+        env,
+        {"identifier": "KAN-142", "append": "## Footer\nDone."},
+        subject_token=env.token_adam,
+    )
+    assert r3["isError"] is False
+
+    # Duplicate EOF append is deduplicated (description not mutated again; empty changed omitted)
+    r4 = await _call_update_ticket(
+        env,
+        {"identifier": "KAN-142", "append": "## Footer\nDone."},
+        subject_token=env.token_adam,
+    )
+    assert r4["isError"] is False
+    assert yaml.safe_load(r4["content"][0]["text"]) == {"key": "KAN-142"}
+
+    # 4. Legacy description_markdown + description_mode="append" without etag -> ETag-free append
+    r_leg = await _call_update_ticket(
+        env,
+        {
+            "identifier": "KAN-142",
+            "description_markdown": "Legacy tail line.",
+            "description_mode": "append",
+        },
+        subject_token=env.token_adam,
+    )
+    assert r_leg["isError"] is False
+
+    # 5. Inline workpad update and empty clear ("") without etag emitted
+    r_wp = await _call_update_ticket(
+        env,
+        {"identifier": "KAN-142", "workpad": "Active step 1"},
+        subject_token=env.token_adam,
+    )
+    assert r_wp["isError"] is False
+    assert yaml.safe_load(r_wp["content"][0]["text"]) == {"key": "KAN-142", "changed": ["workpad"]}
+
+    t_wp = await _call_read_ticket(
+        env, {"identifier": "KAN-142", "lod": "full"}, subject_token=env.token_adam
+    )
+    assert "Active step 1" in (t_wp.get("workpad") or "")
+    assert "Patched line." in t_wp["description_markdown"]
+    assert "- item 1\n- item 2" in t_wp["description_markdown"]
+
+    r_wp_clr = await _call_update_ticket(
+        env,
+        {"identifier": "KAN-142", "workpad_markdown": ""},
+        subject_token=env.token_adam,
+    )
+    assert r_wp_clr["isError"] is False
+
+
+@pytest.mark.asyncio
+async def test_kan881_cas_retry_and_entity_resolver_unit() -> None:
+    """Case 1b (Positive): CAS single-retry over If-Match and cycle/label resolution."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from mcp.context import McpRequestContext, reset_current_mcp_context, set_current_mcp_context
+    from mcp.registry import Surface
+
+    calls: list[tuple[str, str, dict[str, Any]]] = []
+    attempt_state = {"patch_count": 0}
+    cycle_uuid = "0196ed40-7b2a-7000-8000-00000000c001"
+    label_add_uuid = "0196ed40-7b2a-7000-8000-000000001002"
+    label_old_uuid = "0196ed40-7b2a-7000-8000-000000001001"
+
+    async def _cas_mock(method: str, path: str, **kwargs: Any) -> Any:
+        calls.append((method, path, kwargs))
+        if method == "GET" and path == "/api/v1/issues/KAN-77":
+            if attempt_state["patch_count"] == 0:
+                return {
+                    "key": "KAN-77",
+                    "description_markdown": "alpha\nbeta",
+                    "etag": "1" * 64,
+                    "labels": [{"id": label_old_uuid, "name": "stale"}],
+                    "assignees": [],
+                }
+            return {
+                "key": "KAN-77",
+                "description_markdown": "alpha\nbeta\nconcurrent-edit",
+                "etag": "2" * 64,
+                "labels": [{"id": label_old_uuid, "name": "stale"}],
+                "assignees": [],
+            }
+        if method == "GET" and path == "/api/v1/resolve":
+            p = kwargs.get("params", {})
+            if p.get("kind") == "cycle":
+                return {"id": cycle_uuid, "kind": "cycle", "key": "Sprint 4", "title": "Sprint 4"}
+            return {"id": label_add_uuid, "kind": "label", "key": "bug", "title": "bug"}
+        if method == "PATCH" and path == "/api/v1/issues/KAN-77":
+            attempt_state["patch_count"] += 1
+            if attempt_state["patch_count"] == 1:
+                raise KbMcpError(McpErrorCode.CONFLICT_ETAG, "stale etag")
+            return {
+                "key": "KAN-77",
+                "description_markdown": kwargs["json_data"]["description_markdown"],
+                "etag": "3" * 64,
+            }
+        return {}
+
+    mock_client = MagicMock()
+    mock_client.request = AsyncMock(side_effect=_cas_mock)
+    tok = set_current_mcp_context(
+        McpRequestContext(
+            surface=Surface.AGENT, client=mock_client, subject_token="tok", session_id="sid"
+        )
+    )
+    try:
+        cas_res = await update_ticket(
+            {
+                "identifier": "KAN-77",
+                "original_text": "beta",
+                "replacement_text": "BETA",
+                "cycle": "Sprint 4",
+                "labels_add": ["bug"],
+                "labels_remove": ["stale"],
+            }
+        )
+        assert cas_res == {
+            "key": "KAN-77",
+            "changed": ["cycle", "labels", "description"],
+            "etag": "3" * 12,
+        }
+        patch_calls = [c for c in calls if c[0] == "PATCH"]
+        assert len(patch_calls) == 2
+        assert patch_calls[0][2]["headers"]["If-Match"] == f'"{"1" * 64}"'
+        assert patch_calls[1][2]["headers"]["If-Match"] == f'"{"2" * 64}"'
+        assert patch_calls[1][2]["json_data"]["cycle_id"] == cycle_uuid
+        assert patch_calls[1][2]["json_data"]["label_ids"] == [label_add_uuid]
+        assert "concurrent-edit" in patch_calls[1][2]["json_data"]["description_markdown"]
+    finally:
+        reset_current_mcp_context(tok)
+
+
+@pytest.mark.asyncio
+async def test_kan881_surgical_patch_negative_and_security_guards() -> None:
+    """Case 2 (Negative): Missing/ambiguous targets, mixed modes, surrogates, and split secrets."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from mcp.context import McpRequestContext, reset_current_mcp_context, set_current_mcp_context
+    from mcp.registry import Surface
+
+    curr = {
+        "key": "KAN-88",
+        "description_markdown": "dup line\ndup line\ntoken prefix ghp_",
+        "description_sha256": "a" * 64,
+        "etag": "a" * 64,
+        "assignees": [],
+        "labels": [],
+    }
+    mock_client = MagicMock()
+    mock_client.request = AsyncMock(return_value=curr)
+    tok = set_current_mcp_context(
+        McpRequestContext(
+            surface=Surface.AGENT, client=mock_client, subject_token="tok", session_id="sid"
+        )
+    )
+    try:
+        # 1. Mixed description operations rejected
+        with pytest.raises(KbMcpError) as exc_mix:
+            await update_ticket(
+                {
+                    "identifier": "KAN-88",
+                    "description": "full",
+                    "etag": "a" * 12,
+                    "append": "tail",
+                }
+            )
+        assert exc_mix.value.code == McpErrorCode.VALIDATION_FAILED
+
+        # 2. Half of original_text/replacement_text rejected
+        with pytest.raises(KbMcpError) as exc_half:
+            await update_ticket({"identifier": "KAN-88", "original_text": "dup line"})
+        assert exc_half.value.code == McpErrorCode.VALIDATION_FAILED
+
+        # 3. append_after_snippet without append rejected
+        with pytest.raises(KbMcpError) as exc_anc:
+            await update_ticket({"identifier": "KAN-88", "append_after_snippet": "dup line"})
+        assert exc_anc.value.code == McpErrorCode.VALIDATION_FAILED
+
+        # 4. 0 matches -> PATCH_TARGET_NOT_FOUND with SequenceMatcher closest_match
+        with pytest.raises(KbMcpError) as exc_nf:
+            await update_ticket(
+                {
+                    "identifier": "KAN-88",
+                    "original_text": "dup linexyz",
+                    "replacement_text": "fixed",
+                }
+            )
+        assert exc_nf.value.code == McpErrorCode.PATCH_TARGET_NOT_FOUND
+        assert exc_nf.value.closest_match
+        assert exc_nf.value.closest_match[0]["line_start"] >= 1
+
+        # 5. >1 matches -> PATCH_TARGET_AMBIGUOUS with line_hints
+        with pytest.raises(KbMcpError) as exc_amb:
+            await update_ticket(
+                {
+                    "identifier": "KAN-88",
+                    "original_text": "dup line",
+                    "replacement_text": "fixed",
+                }
+            )
+        assert exc_amb.value.code == McpErrorCode.PATCH_TARGET_AMBIGUOUS
+        assert exc_amb.value.extra is not None
+        assert exc_amb.value.extra["count"] == 2
+
+        # 6. Post-patch merged description secret scan (split token boundary)
+        split_suffix = "1234567890abcdef" + "1234567890abcdef1234"
+        with pytest.raises(KbMcpError) as exc_sec:
+            await update_ticket(
+                {
+                    "identifier": "KAN-88",
+                    "original_text": "token prefix ghp_",
+                    "replacement_text": "token prefix ghp_" + split_suffix,
+                }
+            )
+        assert exc_sec.value.code == McpErrorCode.SECRET_DETECTED_IN_PAYLOAD
+
+        # 7. Lone UTF-16 surrogate rejected
+        with pytest.raises(KbMcpError) as exc_sur:
+            await update_ticket({"identifier": "KAN-88", "workpad": "bad-\ud800-pad"})
+        assert exc_sur.value.code == McpErrorCode.VALIDATION_FAILED
+
+        # 8. Stale 12-char ETag rejected via verify_short_or_full_etag before PATCH
+        with pytest.raises(KbMcpError) as exc_etag:
+            await update_ticket(
+                {"identifier": "KAN-88", "description": "replace", "etag": "b" * 12}
+            )
+        assert exc_etag.value.code == McpErrorCode.CONFLICT_ETAG
+    finally:
+        reset_current_mcp_context(tok)
+
+
+@pytest.mark.asyncio
+async def test_kan881_update_ticket_edge_branches() -> None:
+    """Cover remaining validation, anchor dedup, CAS-to-noop, and resolver branches."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from mcp.context import McpRequestContext, reset_current_mcp_context, set_current_mcp_context
+    from mcp.registry import Surface
+    from mcp.surfaces.agent.update_ticket import pre_validate_update_ticket
+
+    # 1. pre_validate idempotency + description_mode forwarding
+    forwarded_obj = pre_validate_update_ticket(
+        {"identifier": "KAN-1", "description": "x", "etag": "a" * 12, "description_mode": "append"}
+    )
+    assert pre_validate_update_ticket(forwarded_obj) is forwarded_obj
+
+    curr: dict[str, Any] = {
+        "key": "NOKEYDASH",
+        "project": "KAN",
+        "description_markdown": "anchor\n- done\nend",
+        "description_sha256": "d" * 64,
+        "etag": 'W/"' + "e" * 64 + '"',
+        "labels": ["str-lbl", {"id": "0196ed40-7b2a-7000-8000-000000001001", "name": "Existing"}],
+        "assignees": [],
+    }
+    mock_client = MagicMock()
+    mock_client.request = AsyncMock(return_value=curr)
+    tok = set_current_mcp_context(
+        McpRequestContext(
+            surface=Surface.AGENT, client=mock_client, subject_token="tok", session_id="sid"
+        )
+    )
+    try:
+        # 2. Invalid patch / append scalar edge rejections
+        for bad in (
+            {"identifier": "NOKEYDASH", "original_text": "", "replacement_text": "x"},
+            {"identifier": "NOKEYDASH", "append": ""},
+            {"identifier": "NOKEYDASH", "append": "x", "append_after_snippet": ""},
+            {"identifier": "NOKEYDASH", "append": "- x", "append_after_snippet": "missing"},
+        ):
+            with pytest.raises(KbMcpError):
+                await update_ticket(bad)
+
+        # 3. Anchor dedup returns no-op without PATCH
+        noop_res = await update_ticket(
+            {
+                "identifier": "NOKEYDASH",
+                "append": "- done",
+                "append_after_snippet": "anchor",
+            }
+        )
+        assert noop_res == {"key": "NOKEYDASH", "changed": []}
+
+        # 4. CAS retry where concurrent writer already appended target -> exits cleanly
+        cas_state = {"step": 0}
+
+        async def _cas_to_noop(method: str, path: str, **_kwargs: Any) -> Any:
+            if method == "GET" and path == "/api/v1/issues/NOKEYDASH":
+                if cas_state["step"] == 0:
+                    return {
+                        "key": "NOKEYDASH",
+                        "project_id": "proj-uuid",
+                        "description_markdown": "base",
+                        "etag": "a" * 64,
+                        "labels": ["str-lbl"],
+                        "assignees": [],
+                    }
+                return {
+                    "key": "NOKEYDASH",
+                    "description_markdown": "base\n\ntail",
+                    "etag": "b" * 64,
+                    "labels": ["str-lbl"],
+                    "assignees": [],
+                }
+            if method == "PATCH":
+                cas_state["step"] += 1
+                raise KbMcpError(McpErrorCode.CONFLICT_ETAG, "conflict")
+            return {}
+
+        mock_client.request = AsyncMock(side_effect=_cas_to_noop)
+        res_noop_cas = await update_ticket(
+            {"identifier": "NOKEYDASH", "append": "tail", "labels_add": ["", "str-lbl"]}
+        )
+        assert res_noop_cas == {"key": "NOKEYDASH", "changed": []}
+
+        # 5. String labels matching + ETag weak W/"..." sha256 fallback + labels_remove by name
+        async def _full_mock(method: str, path: str, **_kwargs: Any) -> Any:
+            if method == "GET" and path == "/api/v1/issues/KAN-5":
+                return {
+                    "key": "KAN-5",
+                    "description_markdown": "old",
+                    "description_sha256": "f" * 64,
+                    "etag": 'W/"other"',
+                    "labels": ["str-lbl", {"id": "lbl-uuid-1", "name": "OldLbl"}],
+                    "assignees": [],
+                }
+            if method == "GET" and path == "/api/v1/resolve":
+                return {"id": "lbl-uuid-2", "kind": "label", "key": "NewLbl", "title": "NewLbl"}
+            if method == "PATCH":
+                return {"key": "KAN-5", "description_sha256": "9" * 64}
+            return {}
+
+        mock_client.request = AsyncMock(side_effect=_full_mock)
+        res_lbl = await update_ticket(
+            {
+                "identifier": "KAN-5",
+                "description": "replaced",
+                "etag": "f" * 12,
+                "labels_add": ["NewLbl"],
+                "labels_remove": ["OldLbl", "nonexistent-name", ""],
+            }
+        )
+        assert res_lbl["key"] == "KAN-5"
+        assert res_lbl["etag"] == "9" * 12
+    finally:
+        reset_current_mcp_context(tok)

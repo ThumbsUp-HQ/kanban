@@ -55,14 +55,14 @@ async def test_complete_work_returns_sync_verdict_and_requests_wait() -> None:
         return httpx.Response(200, json=_hold(gate))
 
     out = await complete_work({"identifier": "KAN-1"}, client=_client(handler))
-    assert out["passed"] is True
-    assert out["status"] == "approved"
-    assert out["findings"] == ["a.py"]
-    assert seen == ["wait=true&wait_timeout_ms=75000"]
+    assert out["key"] == "KAN-1"
+    assert out["state"] == "Done"
+    assert out["verdict"] == "approve"
+    assert seen == ["wait=true&wait_timeout_ms=45000"]
 
 
 async def test_transition_sync_verdict_and_timeout_stays_pending() -> None:
-    """Rejected verdict surfaces; a gate timeout remains pending_agent_gate."""
+    """Rejected verdict surfaces; a gate timeout remains pending_gate."""
     gate = {
         "passed": False,
         "status": "rejected",
@@ -75,8 +75,9 @@ async def test_transition_sync_verdict_and_timeout_stays_pending() -> None:
         {"identifier": "KAN-1", "to_state": "Done"},
         client=_client(lambda _r: httpx.Response(200, json=_hold(gate))),
     )
-    assert out["passed"] is False
-    assert out["status"] == "rejected"
+    assert out["verdict"] == "reject"
+    assert out["comment"] == "no"
+    assert out["findings"] == []
 
     timeout = {
         "passed": False,
@@ -89,4 +90,4 @@ async def test_transition_sync_verdict_and_timeout_stays_pending() -> None:
         {"identifier": "KAN-1", "to_state": "Done"},
         client=_client(lambda _r: httpx.Response(202, json=body)),
     )
-    assert pend["status"] == "pending_agent_gate"
+    assert pend == {"key": "KAN-1", "status": "pending_gate", "execution_id": "e1"}

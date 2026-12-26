@@ -902,9 +902,11 @@ async def test_agent_tools_coverage_branches() -> None:
         bw_gate = await begin_work(
             {"identifier": "KAN-1", "plan_markdown": "p", "use_workpad": False}
         )
-        assert bw_gate["status"] == "pending_agent_gate"
-        assert bw_gate["lease_id"] == "lease-1"
-        assert bw_gate["fencing_token"] == 7
+        assert bw_gate == {
+            "key": "KAN-1",
+            "status": "pending_gate",
+            "execution_id": "exec-1",
+        }
 
         bw_cycle = await begin_work({"identifier": "KAN-2", "plan_markdown": "p"})
         assert bw_cycle["cycle"] == "Cycle 1"
@@ -951,7 +953,7 @@ async def test_agent_tools_coverage_branches() -> None:
         lo_rem = await link_objects(
             {"source": "KAN-1", "target": "KAN-2", "link_type": "blocks", "action": "remove"}
         )
-        assert lo_rem["status"] == "unlinked"
+        assert lo_rem == {"unlinked": "KAN-1 blocks KAN-2"}
     finally:
         reset_current_mcp_context(ctx_tok)
         await client.aclose()

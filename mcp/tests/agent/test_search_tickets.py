@@ -366,7 +366,6 @@ async def test_tools_list_agent_surface_and_3_param_schema(
         "complete_work",
         "add_comment",
         "link_objects",
-        "update_workpad",
     ]
     search_tool = next(t for t in tools if t["name"] == "search_tickets")
     assert set(search_tool["inputSchema"]["properties"].keys()) == {"query", "limit", "cursor"}

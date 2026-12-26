@@ -1,68 +1,86 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Implementation of the add_comment MCP tool (S11.2, KB-P4-07)."""
+"""Implementation of the add_comment MCP tool (S11.2, KB-P4-07, KB-MCP-AX-05)."""
 
 from __future__ import annotations
 
 from typing import Any, Final
 
-from kanban.security.push_protection import scan_text_for_secrets
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
 from mcp.internal_client import encode_path_segment
+from mcp.surfaces.agent._common import (
+    ForwardedArgsDict,
+    apply_alias,
+    merge_forwarded_args,
+    validate_text_field,
+)
 
 __all__ = [
     "ADD_COMMENT_SCHEMA",
+    "_validate_add_comment_arguments",
     "add_comment",
+    "pre_validate_add_comment",
 ]
 
 _MAX_IDENTIFIER_LEN: Final[int] = 200
 _MAX_BODY_BYTES: Final[int] = 65536
 
+_FORWARDED_LEGACY_KEYS: Final[tuple[str, ...]] = (
+    "reply_to",
+    "ack_mentions",
+)
+
 ADD_COMMENT_SCHEMA: Final[dict[str, Any]] = {
     "type": "object",
     "properties": {
-        "identifier": {
-            "type": "string",
-            "description": "Issue ref",
-        },
-        "body_markdown": {
-            "type": "string",
-            "description": "Body markdown",
-        },
-        "reply_to": {
-            "type": "string",
-            "description": "Reply to ID",
-        },
-        "ack_mentions": {
-            "type": "boolean",
-            "default": False,
-            "description": "Ack mentions",
-        },
+        "identifier": {"type": "string"},
+        "body": {"type": "string"},
     },
-    "required": ["identifier", "body_markdown"],
+    "required": ["identifier", "body"],
     "additionalProperties": False,
 }
 
-_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(ADD_COMMENT_SCHEMA["properties"].keys())
+_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(
+    set(ADD_COMMENT_SCHEMA["properties"].keys()) | set(_FORWARDED_LEGACY_KEYS)
+)
 
 
-def _validate_add_comment_arguments(arguments: dict[str, Any]) -> None:  # noqa: C901
+def pre_validate_add_comment(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Normalize body_markdown -> body and forward reply_to/ack_mentions."""
+    if isinstance(arguments, ForwardedArgsDict):
+        return arguments
+
+    data = dict(arguments)
+    forwarded: dict[str, Any] = {}
+    for key in _FORWARDED_LEGACY_KEYS:
+        if key in data:
+            forwarded[key] = data.pop(key)
+
+    apply_alias(data, "body_markdown", "body")
+
+    if forwarded:
+        return ForwardedArgsDict(data, forwarded)
+    return data
+
+
+def _validate_add_comment_arguments(arguments: dict[str, Any]) -> None:
     """Strictly validate add_comment arguments against schema constraints."""
     if arguments.get("identifier") == "help" or arguments.get("action") == "help":
         return
 
-    for key in arguments:
+    norm = merge_forwarded_args(pre_validate_add_comment(arguments))
+    for key in norm:
         if key not in _ALLOWED_KEYS:
             msg = f"Unknown parameter '{key}'"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
-    if "identifier" not in arguments:
+    if "identifier" not in norm:
         msg = "identifier is required"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
-    identifier = arguments["identifier"]
+    identifier = norm["identifier"]
     if not isinstance(identifier, str) or not identifier.strip():
         msg = "identifier must be a non-empty string"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
@@ -70,57 +88,36 @@ def _validate_add_comment_arguments(arguments: dict[str, Any]) -> None:  # noqa:
         msg = f"identifier length ({len(identifier)}) exceeds maximum of {_MAX_IDENTIFIER_LEN}"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
-    if "body_markdown" not in arguments:
-        msg = "body_markdown is required"
+    if "body" not in norm:
+        msg = "body is required"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
-    body = arguments["body_markdown"]
-    if not isinstance(body, str) or not body.strip():
-        msg = "body_markdown cannot be empty"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+    validate_text_field(
+        norm["body"],
+        field_name="body",
+        max_bytes=_MAX_BODY_BYTES,
+        allow_empty=False,
+        check_secrets=True,
+    )
 
-    body_bytes = len(body.encode("utf-8"))
-    if body_bytes > _MAX_BODY_BYTES:
-        msg = (
-            f"body_markdown length ({body_bytes} bytes) exceeds maximum of {_MAX_BODY_BYTES} bytes"
-        )
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-    findings = scan_text_for_secrets(body)
-    if findings:
-        f = findings[0]
-        raise KbMcpError(
-            McpErrorCode.SECRET_DETECTED_IN_PAYLOAD,
-            f"Secret material detected in field 'body_markdown' at line {f.line}",
-            hint="Remove sensitive credentials, tokens, or private keys before submission.",
-            field="body_markdown",
-            extra={
-                "rule_id": f.rule_id,
-                "secret_kind": f.kind.value,
-                "line": f.line,
-                "fingerprint": f.fingerprint,
-            },
-        )
-
-    reply_to = arguments.get("reply_to")
+    reply_to = norm.get("reply_to")
     if reply_to is not None and (not isinstance(reply_to, str) or not reply_to.strip()):
         msg = "reply_to must be a non-empty string"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
-    ack_mentions = arguments.get("ack_mentions")
+    ack_mentions = norm.get("ack_mentions")
     if ack_mentions is not None and not isinstance(ack_mentions, bool):
         msg = "ack_mentions must be a boolean"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
 
 async def add_comment(arguments: dict[str, Any]) -> dict[str, Any]:
-    """Execute add_comment MCP tool to post Markdown comment to an issue."""
+    """Execute add_comment MCP tool to post Markdown comment with slim receipt."""
     ctx = get_current_mcp_context()
     if ctx is None or ctx.client is None:
         msg = "MCP request context or API client is unavailable"
         raise KbMcpError(McpErrorCode.INTERNAL, msg)
 
-    # JIT help progressive disclosure
     if arguments.get("identifier") == "help" or arguments.get("action") == "help":
         return await build_help(
             "add_comment",
@@ -129,12 +126,13 @@ async def add_comment(arguments: dict[str, Any]) -> dict[str, Any]:
             mcp_session_id=ctx.session_id,
         )
 
-    _validate_add_comment_arguments(arguments)
+    args = merge_forwarded_args(pre_validate_add_comment(arguments))
+    _validate_add_comment_arguments(args)
 
-    identifier = encode_path_segment(arguments["identifier"], field_name="identifier")
-    body_markdown = str(arguments["body_markdown"])
-    reply_to = arguments.get("reply_to")
-    ack_mentions = bool(arguments.get("ack_mentions", False))
+    identifier = encode_path_segment(args["identifier"], field_name="identifier")
+    body_markdown = str(args["body"])
+    reply_to = args.get("reply_to")
+    ack_mentions = bool(args.get("ack_mentions", False))
 
     payload: dict[str, Any] = {
         "body_markdown": body_markdown,
@@ -196,9 +194,6 @@ async def add_comment(arguments: dict[str, Any]) -> dict[str, Any]:
     else:
         issue_key = identifier
 
-    comment_ref = f"{issue_key}#c-{short_id}"
     return {
-        "status": "commented",
-        "key": issue_key,
-        "comment": comment_ref,
+        "comment": f"{issue_key}#c-{short_id}",
     }

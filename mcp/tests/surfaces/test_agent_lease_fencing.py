@@ -212,11 +212,7 @@ async def test_begin_work_tool_lease_unpacking() -> None:
         client=mock_client,
     )
 
-    assert result["status"] == "started"
-    assert result["key"] == "KAN-69"
-    assert result["lease_id"] == "01935678-0000-7000-8000-000000000001"
-    assert result["fencing_token"] == 1
-    assert result["lease_expires_at"] == "2026-11-22T20:00:00Z"
+    assert result == {"key": "KAN-69", "state": "In Progress", "etag": ""}
 
     # Verify upstream payload
     mock_client.request.assert_called_once()
@@ -246,8 +242,7 @@ async def test_transition_ticket_tool_lease_dispatch() -> None:
         client=mock_client,
     )
 
-    assert result["status"] == "transitioned"
-    assert result["key"] == "KAN-69"
+    assert result == {"key": "KAN-69", "state": "In Progress"}
 
     mock_client.request.assert_called_once()
     _, kwargs = mock_client.request.call_args
@@ -280,8 +275,7 @@ async def test_complete_work_tool_lease_dispatch() -> None:
         client=mock_client,
     )
 
-    assert result["status"] == "completed"
-    assert result["key"] == "KAN-69"
+    assert result == {"key": "KAN-69", "state": "Done"}
 
     mock_client.request.assert_called_once()
     _, kwargs = mock_client.request.call_args
@@ -340,7 +334,7 @@ async def test_update_ticket_tool_lease_and_fencing() -> None:
         }
     )
 
-    assert res["summary"] == "Updated Summary"
+    assert res == {"key": "KAN-69", "changed": ["summary"]}
     assert mock_client.request.call_count == 3
 
     # Check PATCH headers

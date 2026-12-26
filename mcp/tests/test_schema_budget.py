@@ -21,15 +21,15 @@ EXPECTED_AGENT_TOOL_NAMES: frozenset[str] = frozenset(
         "complete_work",
         "add_comment",
         "link_objects",
-        "update_workpad",
     }
 )
-MAX_AGENT_SCHEMA_BUDGET_TOKENS: int = 2450
+MAX_AGENT_SCHEMA_BUDGET_TOKENS: int = 1350
+MAX_AGENT_COMPACT_WIRE_BYTES: int = 4800
 MAX_DOCS_SCHEMA_BUDGET_TOKENS: int = 1350
 
 
 def test_schema_budget_agent_tools() -> None:
-    """Assert /mcp/agent tools/list JSON conforms to <= 2,450 token budget."""
+    """Assert /mcp/agent tools/list JSON conforms to <= 1,350 token and < 4,800 byte budgets."""
     registry = create_agent_registry()
     specs = registry.list_specs()
     tool_names = {s.name for s in specs}
@@ -49,6 +49,11 @@ def test_schema_budget_agent_tools() -> None:
 
     assert approx_tokens <= MAX_AGENT_SCHEMA_BUDGET_TOKENS, (
         f"Token budget exceeded: {approx_tokens} > {MAX_AGENT_SCHEMA_BUDGET_TOKENS}"
+    )
+
+    compact_wire = json.dumps({"tools": tools_list}, separators=(",", ":")).encode("utf-8")
+    assert len(compact_wire) < MAX_AGENT_COMPACT_WIRE_BYTES, (
+        f"Compact wire byte budget exceeded: {len(compact_wire)} >= {MAX_AGENT_COMPACT_WIRE_BYTES}"
     )
 
 

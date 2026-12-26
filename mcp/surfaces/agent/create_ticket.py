@@ -1,23 +1,30 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Implementation of the create_ticket MCP tool (KB-P4-05)."""
+"""Implementation of the create_ticket MCP tool (KB-P4-05, KB-MCP-AX-05)."""
 
 from __future__ import annotations
 
 from typing import Any, Final
 
-from kanban.security.push_protection import scan_text_for_secrets
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
 from mcp.internal_client import encode_path_segment
-from mcp.lod import extract_issue_sequence
 from mcp.protocol import format_cli_example
 from mcp.registry import Surface
+from mcp.surfaces.agent._common import (
+    ForwardedArgsDict,
+    apply_alias,
+    merge_forwarded_args,
+    validate_text_field,
+)
 
 __all__ = [
     "CREATE_TICKET_SCHEMA",
+    "_validate_node_scalars",
+    "_validate_tree_node",
     "create_ticket",
+    "pre_validate_create_ticket",
 ]
 
 _MAX_NODES_PER_CALL: Final[int] = 50
@@ -25,8 +32,12 @@ _MAX_CHILDREN_PER_NODE: Final[int] = 49
 _MAX_DEPTH: Final[int] = 6
 _MAX_SUMMARY_LEN: Final[int] = 500
 _MAX_DESCRIPTION_BYTES: Final[int] = 1048576
-_SURROGATE_MIN: Final[int] = 0xD800
-_SURROGATE_MAX: Final[int] = 0xDFFF
+
+_FORWARDED_NODE_KEYS: Final[tuple[str, ...]] = (
+    "modules",
+    "start_date",
+    "due_date",
+)
 
 _CREATE_TICKET_CLI_EXAMPLE: Final[str] = format_cli_example(
     Surface.AGENT, "create_ticket", {"project": "KAN", "summary": "<summary>"}
@@ -41,46 +52,17 @@ CREATE_TICKET_SCHEMA: Final[dict[str, Any]] = {
                 "summary": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 500,
+                    "maxLength": _MAX_SUMMARY_LEN,
                 },
-                "description_markdown": {
-                    "type": "string",
-                },
-                "state": {
-                    "type": "string",
-                },
-                "priority": {
-                    "type": "string",
-                },
-                "assignees": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "maxItems": 20,
-                },
-                "labels": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "maxItems": 20,
-                },
-                "cycle": {
-                    "type": "string",
-                },
-                "modules": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "maxItems": 20,
-                },
-                "start_date": {
-                    "type": "string",
-                    "format": "date",
-                },
-                "due_date": {
-                    "type": "string",
-                    "format": "date",
-                },
+                "description": {"type": "string"},
+                "state": {"type": "string"},
+                "priority": {"type": "string"},
+                "assignees": {"type": "array", "items": {"type": "string"}},
+                "labels": {"type": "array", "items": {"type": "string"}},
+                "cycle": {"type": "string"},
                 "children": {
                     "type": "array",
-                    "maxItems": 49,
+                    "maxItems": _MAX_CHILDREN_PER_NODE,
                     "items": {"$ref": "#/$defs/child"},
                 },
             },
@@ -89,82 +71,89 @@ CREATE_TICKET_SCHEMA: Final[dict[str, Any]] = {
         },
     },
     "properties": {
-        "project": {
-            "type": "string",
-            "description": "Project ref (root only; inherited by children)",
-        },
-        "summary": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 500,
-            "description": "Summary",
-        },
-        "description_markdown": {
-            "type": "string",
-            "description": "Description",
-        },
-        "state": {
-            "type": "string",
-            "description": "State name or UUID",
-        },
-        "priority": {
-            "type": "string",
-            "description": "Priority slug",
-        },
-        "assignees": {
-            "type": "array",
-            "items": {"type": "string"},
-            "maxItems": 20,
-            "description": "Assignees",
-        },
-        "labels": {
-            "type": "array",
-            "items": {"type": "string"},
-            "maxItems": 20,
-            "description": "Labels",
-        },
-        "cycle": {
-            "type": "string",
-            "description": "Cycle",
-        },
-        "modules": {
-            "type": "array",
-            "items": {"type": "string"},
-            "maxItems": 20,
-            "description": "Modules",
-        },
-        "parent": {
-            "type": "string",
-            "description": "Parent issue ref (root only; omit in children)",
-        },
-        "start_date": {
-            "type": "string",
-            "format": "date",
-            "description": "Start date",
-        },
-        "due_date": {
-            "type": "string",
-            "format": "date",
-            "description": "Due date",
-        },
+        "project": {"type": "string"},
+        "summary": {"type": "string", "minLength": 1, "maxLength": _MAX_SUMMARY_LEN},
+        "description": {"type": "string"},
+        "state": {"type": "string"},
+        "priority": {"type": "string"},
+        "assignees": {"type": "array", "items": {"type": "string"}},
+        "labels": {"type": "array", "items": {"type": "string"}},
+        "cycle": {"type": "string"},
+        "parent": {"type": "string"},
         "children": {
             "type": "array",
-            "maxItems": 49,
+            "maxItems": _MAX_CHILDREN_PER_NODE,
             "items": {"$ref": "#/$defs/child"},
-            "description": (
-                "Child sub-issues (inherit root project and enclosing parent; "
-                "omit project and parent)"
-            ),
         },
     },
     "required": ["project", "summary"],
     "additionalProperties": False,
 }
 
-_ALLOWED_ROOT_KEYS: Final[frozenset[str]] = frozenset(CREATE_TICKET_SCHEMA["properties"].keys())
-_ALLOWED_CHILD_KEYS: Final[frozenset[str]] = frozenset(
-    CREATE_TICKET_SCHEMA["$defs"]["child"]["properties"].keys()
+_ALLOWED_ROOT_KEYS: Final[frozenset[str]] = frozenset(
+    set(CREATE_TICKET_SCHEMA["properties"].keys()) | set(_FORWARDED_NODE_KEYS)
 )
+_ALLOWED_CHILD_KEYS: Final[frozenset[str]] = frozenset(
+    set(CREATE_TICKET_SCHEMA["$defs"]["child"]["properties"].keys()) | set(_FORWARDED_NODE_KEYS)
+)
+
+
+def _normalize_node_tree(node: dict[str, Any], *, depth: int = 1) -> dict[str, Any]:
+    """Recursively normalize legacy node aliases and forward pruned fields."""
+    if isinstance(node, ForwardedArgsDict):
+        return node
+    if depth > _MAX_DEPTH + 2:
+        return node
+
+    data = dict(node)
+    forwarded: dict[str, Any] = {}
+    for key in _FORWARDED_NODE_KEYS:
+        if key in data:
+            forwarded[key] = data.pop(key)
+
+    apply_alias(data, "description_markdown", "description")
+    apply_alias(data, "title", "summary")
+    apply_alias(data, "state_name", "state", strip_compare=True)
+
+    raw_children = data.get("children")
+    if isinstance(raw_children, list):
+        data["children"] = [
+            _normalize_node_tree(c, depth=depth + 1) if isinstance(c, dict) else c
+            for c in raw_children
+        ]
+
+    if forwarded:
+        return ForwardedArgsDict(data, forwarded)
+    return data
+
+
+def pre_validate_create_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Normalize root and nested child aliases and hide pruned schema keys."""
+    return _normalize_node_tree(arguments, depth=1)
+
+
+def _merge_tree_node(node: dict[str, Any]) -> dict[str, Any]:
+    """Recursively merge ForwardedArgsDict nodes for validation and serialization."""
+    merged = merge_forwarded_args(node)
+    raw_children = merged.get("children")
+    if isinstance(raw_children, list):
+        merged["children"] = [
+            _merge_tree_node(c) if isinstance(c, dict) else c for c in raw_children
+        ]
+    return merged
+
+
+def _to_upstream_node(node: dict[str, Any]) -> dict[str, Any]:
+    """Convert canonical MCP tree node into upstream IssueTreeNode JSON payload."""
+    out = dict(node)
+    if "description" in out:
+        desc_val = out.pop("description")
+        if desc_val is not None:
+            out["description_markdown"] = desc_val
+    raw_children = out.get("children")
+    if isinstance(raw_children, list):
+        out["children"] = [_to_upstream_node(c) if isinstance(c, dict) else c for c in raw_children]
+    return out
 
 
 def _count_tree_nodes(node: dict[str, Any]) -> int:
@@ -184,7 +173,7 @@ def _compute_tree_height(node: dict[str, Any]) -> int:
     return 1 + max(child_heights) if child_heights else 1
 
 
-def _validate_node_scalars(node: dict[str, Any]) -> None:  # noqa: C901
+def _validate_node_scalars(node: dict[str, Any]) -> None:
     """Validate summary, description, and date scalar properties."""
     if "summary" not in node:
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, "Missing required parameter 'summary'")
@@ -192,56 +181,28 @@ def _validate_node_scalars(node: dict[str, Any]) -> None:  # noqa: C901
     summary = node["summary"]
     if not isinstance(summary, str) or not summary.strip():
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, "summary must be a non-empty string")
-    if any(_SURROGATE_MIN <= ord(c) <= _SURROGATE_MAX for c in summary):
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, "INVALID_UTF8_SURROGATE")
     if len(summary.strip()) > _MAX_SUMMARY_LEN:
         msg = f"summary length ({len(summary.strip())}) exceeds maximum of {_MAX_SUMMARY_LEN}"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+    validate_text_field(
+        summary,
+        field_name="summary",
+        max_bytes=_MAX_SUMMARY_LEN * 4,
+        allow_empty=False,
+        check_secrets=True,
+    )
 
-    summary_findings = scan_text_for_secrets(summary)
-    if summary_findings:
-        f = summary_findings[0]
-        raise KbMcpError(
-            McpErrorCode.SECRET_DETECTED_IN_PAYLOAD,
-            f"Secret material detected in field 'summary' at line {f.line}",
-            hint="Remove sensitive credentials, tokens, or private keys before submission.",
-            field="summary",
-            extra={
-                "rule_id": f.rule_id,
-                "secret_kind": f.kind.value,
-                "line": f.line,
-                "fingerprint": f.fingerprint,
-            },
-        )
-
-    desc = node.get("description_markdown")
+    desc = node.get("description")
+    if desc is None and "description_markdown" in node:
+        desc = node["description_markdown"]
     if desc is not None:
-        if not isinstance(desc, str):
-            raise KbMcpError(
-                McpErrorCode.VALIDATION_FAILED, "description_markdown must be a string"
-            )
-        if any(_SURROGATE_MIN <= ord(c) <= _SURROGATE_MAX for c in desc):
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, "INVALID_UTF8_SURROGATE")
-        if len(desc.encode("utf-8")) > _MAX_DESCRIPTION_BYTES:
-            raise KbMcpError(
-                McpErrorCode.VALIDATION_FAILED,
-                f"description_markdown exceeds maximum of {_MAX_DESCRIPTION_BYTES} bytes",
-            )
-        desc_findings = scan_text_for_secrets(desc)
-        if desc_findings:
-            f = desc_findings[0]
-            raise KbMcpError(
-                McpErrorCode.SECRET_DETECTED_IN_PAYLOAD,
-                f"Secret material detected in field 'description_markdown' at line {f.line}",
-                hint="Remove sensitive credentials, tokens, or private keys before submission.",
-                field="description_markdown",
-                extra={
-                    "rule_id": f.rule_id,
-                    "secret_kind": f.kind.value,
-                    "line": f.line,
-                    "fingerprint": f.fingerprint,
-                },
-            )
+        validate_text_field(
+            desc,
+            field_name="description",
+            max_bytes=_MAX_DESCRIPTION_BYTES,
+            allow_empty=True,
+            check_secrets=True,
+        )
 
     start_date = node.get("start_date")
     due_date = node.get("due_date")
@@ -302,8 +263,9 @@ def _validate_tree_node(node: dict[str, Any], *, is_root: bool, depth: int = 1) 
         msg = f"Tree depth ({depth}) exceeds maximum hierarchy depth of {_MAX_DEPTH}"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
+    norm = _merge_tree_node(_normalize_node_tree(node, depth=depth))
     allowed_keys = _ALLOWED_ROOT_KEYS if is_root else _ALLOWED_CHILD_KEYS
-    for k in node:
+    for k in norm:
         if k not in allowed_keys:
             if not is_root:
                 _validate_child_key(k, allowed_keys)
@@ -313,22 +275,23 @@ def _validate_tree_node(node: dict[str, Any], *, is_root: bool, depth: int = 1) 
                 hint=f"Allowed parameters: {', '.join(sorted(allowed_keys))}",
             )
 
-    _validate_node_scalars(node)
+    _validate_node_scalars(norm)
 
-    children = node.get("children")
+    children = norm.get("children")
     if children is not None:
         _validate_children(children, depth)
 
 
 async def create_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
-    """Execute create_ticket MCP tool to atomically create a ticket or parent-child tree."""
+    """Execute create_ticket MCP tool to create a ticket or parent-child tree."""
     ctx = get_current_mcp_context()
     if ctx is None or ctx.client is None:
         msg = "MCP request context unavailable"
         raise KbMcpError(McpErrorCode.INTERNAL, msg)
 
-    project_arg = arguments.get("project")
-    summary_arg = arguments.get("summary")
+    args = _merge_tree_node(pre_validate_create_ticket(arguments))
+    project_arg = args.get("project")
+    summary_arg = args.get("summary")
     if project_arg == "help" or summary_arg == "help":
         target_project: str | None = None
         if (
@@ -346,27 +309,27 @@ async def create_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
             mcp_session_id=ctx.session_id,
         )
 
-    if "project" not in arguments:
+    if "project" not in args:
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, "Missing required parameter 'project'")
 
     if not isinstance(project_arg, str) or not project_arg.strip():
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, "project must be a non-empty string")
 
-    _validate_tree_node(arguments, is_root=True)
+    _validate_tree_node(args, is_root=True)
 
-    total_nodes = _count_tree_nodes(arguments)
+    total_nodes = _count_tree_nodes(args)
     if total_nodes > _MAX_NODES_PER_CALL:
         msg = f"Total nodes per call ({total_nodes}) exceeds maximum of {_MAX_NODES_PER_CALL}"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
-    tree_height = _compute_tree_height(arguments)
+    tree_height = _compute_tree_height(args)
     if tree_height > _MAX_DEPTH:
         msg = f"Tree depth ({tree_height}) exceeds maximum hierarchy depth of {_MAX_DEPTH}"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
     project = project_arg.strip()
     encoded_project = encode_path_segment(project, field_name="project")
-    payload = dict(arguments)
+    payload = _to_upstream_node(args)
     payload.pop("project", None)
 
     res = await ctx.client.request(
@@ -384,28 +347,15 @@ async def create_ticket(arguments: dict[str, Any]) -> dict[str, Any]:
     root_raw = res.get("root", {})
     children_raw = res.get("children", [])
     root_key = str(root_raw.get("key", ""))
-    root_seq = extract_issue_sequence(root_raw, root_key)
+    child_keys = [
+        str(c["key"])
+        for c in (children_raw if isinstance(children_raw, list) else [])
+        if isinstance(c, dict) and c.get("key")
+    ]
 
-    return {
-        "created": res.get("created", 1),
-        "root": {
+    if child_keys:
+        return {
             "key": root_key,
-            "issue_key": root_key,
-            "sequence_number": root_seq,
-            "summary": str(root_raw.get("summary", "")),
-            "state": str(root_raw.get("state", "")),
-            "priority": str(root_raw.get("priority", "")),
-        },
-        "children": [
-            {
-                "key": c_key,
-                "issue_key": c_key,
-                "sequence_number": extract_issue_sequence(c, c_key),
-                "summary": str(c.get("summary", "")),
-                "parent": str(c.get("parent", "")),
-            }
-            for c in (children_raw if isinstance(children_raw, list) else [])
-            if isinstance(c, dict)
-            for c_key in [str(c.get("key", ""))]
-        ],
-    }
+            "children": child_keys,
+        }
+    return {"key": root_key}

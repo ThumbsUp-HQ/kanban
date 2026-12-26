@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Implementation of the update_workpad MCP tool (KB-AGENT-WORKPAD-01, KAN-71)."""
+"""Implementation of the update_workpad MCP tool / legacy CLI shim (KB-AGENT-WORKPAD-01)."""
 
 from __future__ import annotations
 
@@ -10,12 +10,14 @@ from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
 from mcp.internal_client import encode_path_segment
+from mcp.surfaces.agent._common import validate_text_field
 
 if TYPE_CHECKING:
     from mcp.internal_client import KanbanApiClient
 
 __all__ = [
     "UPDATE_WORKPAD_SCHEMA",
+    "_validate_update_workpad_arguments",
     "update_workpad",
 ]
 
@@ -68,20 +70,20 @@ def _validate_update_workpad_arguments(arguments: dict[str, Any]) -> None:
         msg = "Missing required parameter 'body_markdown'"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
-    body = arguments["body_markdown"]
-    if not isinstance(body, str):
-        msg = "body_markdown must be a string"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-    if len(body.encode("utf-8")) > _MAX_BODY_BYTES:
-        msg = f"body_markdown exceeds maximum allowed size of {_MAX_BODY_BYTES} bytes"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+    validate_text_field(
+        arguments["body_markdown"],
+        field_name="body_markdown",
+        max_bytes=_MAX_BODY_BYTES,
+        allow_empty=True,
+        check_secrets=True,
+    )
 
 
 async def update_workpad(
     arguments: dict[str, Any],
     client: KanbanApiClient | None = None,
 ) -> dict[str, Any]:
-    """Execute update_workpad tool updating the silent per-issue agent workpad slot."""
+    """Execute update_workpad tool updating the per-issue workpad slot (slim receipt)."""
     _validate_update_workpad_arguments(arguments)
     identifier = arguments["identifier"].strip()
 
@@ -126,4 +128,8 @@ async def update_workpad(
         msg = "Invalid response from upstream update-workpad endpoint"
         raise KbMcpError(McpErrorCode.UPSTREAM_ERROR, msg)
 
-    return resp_data
+    key = str(resp_data.get("issue_key") or resp_data.get("key") or identifier)
+    return {
+        "key": key,
+        "revision": resp_data.get("revision"),
+    }

@@ -406,7 +406,12 @@ async def test_case_4_resource_concurrency_and_boundary_limits() -> None:
             )
             payload = yaml.safe_load(resp.json()["result"]["content"][0]["text"])
             err_code = payload.get("error", {}).get("code") if isinstance(payload, dict) else None
-            return resp.status_code, str(err_code or payload.get("status"))
+            batch_status = (
+                "batch"
+                if isinstance(payload, dict) and "completed" in payload
+                else payload.get("status")
+            )
+            return resp.status_code, str(err_code or batch_status)
 
         ok_tasks = [_call_batch([f"ALLOWED-{i}"], 200 + i) for i in range(1, 6)]
         bad_tasks = [_call_batch([f"ALLOWED-{i}", f"FOREIGN-{i}"], 300 + i) for i in range(1, 6)]

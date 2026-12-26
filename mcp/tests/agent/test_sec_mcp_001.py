@@ -186,8 +186,7 @@ async def test_case_1_positive_authorized_workflows_non_regression() -> None:
     )
     try:
         created = await create_ticket({"project": "KAN", "summary": "Legit ticket"})
-        assert created["created"] == 1
-        assert created["root"]["key"] == "KAN-42"
+        assert created == {"key": "KAN-42"}
 
         read_res = await read_ticket({"identifier": "KAN-42", "lod": "full"})
         assert read_res["key"] == "KAN-42"
@@ -376,7 +375,7 @@ async def test_case_2b_tool_handlers_encode_and_reject_traversal() -> None:
         assert recorded == []
 
         ct_enc = await create_ticket({"project": "KAN?admin=1#frag", "summary": "Encoded test"})
-        assert ct_enc["created"] == 1
+        assert "key" in ct_enc
         await read_ticket({"identifier": "KAN-1?secret=1#frag", "lod": "summary"})
         await manage_access_policies_tool({"action": "inspect", "object": "docs/arch/auth"})
         await manage_access_policies_tool({"action": "inspect", "object": "KAN-1?x=1#y"})

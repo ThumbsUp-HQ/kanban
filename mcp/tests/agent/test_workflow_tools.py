@@ -13,9 +13,18 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 import yaml
 
+from kanban.issues.proof import hydrate_verification_proof
+from mcp.errors import KbMcpError, McpErrorCode
+from mcp.internal_client import KanbanApiClient
+from mcp.lod import verify_short_or_full_etag
+from mcp.scoping import ConnectionScope, ScopeMode, enforce_connection_scope_on_tool_call
+from mcp.settings import McpSettings
+from mcp.surfaces.agent.begin_work import begin_work, pre_validate_begin_work
+from mcp.surfaces.agent.complete_work import complete_work
 from mcp.surfaces.agent.transition_ticket import transition_ticket
 
 if TYPE_CHECKING:
@@ -129,45 +138,45 @@ async def test_begin_work_help(agent_test_env: AgentTestEnv) -> None:
 
 
 async def test_begin_work_validation_errors(agent_test_env: AgentTestEnv) -> None:
-    """begin_work enforces required fields and size constraints."""
+    """begin_work allows omitted/empty plan (preserving workpad) and enforces size bounds."""
     env = agent_test_env
 
-    # Missing plan_markdown
-    res1 = await _call_tool(env, "begin_work", {"identifier": "KAN-142"})
-    assert res1["isError"] is True
+    # Omitted plan succeeds (zero-ceremony)
+    res1 = await _call_tool(
+        env,
+        "begin_work",
+        {"identifier": "KAN-142"},
+        subject_token=env.token_adam,
+    )
+    assert res1["isError"] is False
 
-    # Empty plan_markdown
-    res2 = await _call_tool(env, "begin_work", {"identifier": "KAN-142", "plan_markdown": ""})
-    assert res2["isError"] is True
-
-    # Oversized plan_markdown (> 65536 bytes)
+    # Oversized plan (> 65536 bytes) rejected
     res3 = await _call_tool(
         env,
         "begin_work",
-        {"identifier": "KAN-142", "plan_markdown": "x" * 65537},
+        {"identifier": "KAN-142", "plan": "x" * 65537},
+        subject_token=env.token_adam,
     )
     assert res3["isError"] is True
 
 
 async def test_begin_work_positive_execution(agent_test_env: AgentTestEnv) -> None:
-    """begin_work moves issue to started state, attaches plan comment and caller."""
+    """begin_work moves issue to started state and returns slim {key, state, assignees?, etag}."""
     env = agent_test_env
     res = await _call_tool(
         env,
         "begin_work",
-        {"identifier": "KAN-150", "plan_markdown": "### Implementation Plan\n1. Run tests"},
+        {"identifier": "KAN-150", "plan": "### Implementation Plan\n1. Run tests"},
         subject_token=env.token_adam,
     )
     assert res["isError"] is False
     parsed = yaml.safe_load(res["content"][0]["text"])
-    assert parsed["status"] == "started"
     assert parsed["key"] == "KAN-150"
-    assert parsed["issue_key"] == "KAN-150"
-    assert parsed["sequence_number"] == 150
-    assert isinstance(parsed["sequence_number"], int)
     assert parsed["state"] == "In Progress"
     assert "@adam" in parsed["assignees"]
-    assert "comment" in parsed
+    assert "etag" in parsed
+    assert "status" not in parsed
+    assert "comment" not in parsed
 
 
 async def test_transition_ticket_help_and_guards(agent_test_env: AgentTestEnv) -> None:
@@ -206,17 +215,11 @@ async def test_transition_ticket_positive_execution(agent_test_env: AgentTestEnv
     )
     assert res["isError"] is False
     parsed = yaml.safe_load(res["content"][0]["text"])
-    assert parsed["status"] == "transitioned"
-    assert parsed["key"] == "KAN-142"
-    assert parsed["issue_key"] == "KAN-142"
-    assert parsed["sequence_number"] == 142
-    assert isinstance(parsed["sequence_number"], int)
-    assert parsed["to_state"] == "Todo"
-    assert parsed["from_state"] == "In Progress"
+    assert parsed == {"key": "KAN-142", "state": "Todo"}
 
 
 async def test_transition_ticket_dict_from_state_extraction() -> None:
-    """transition_ticket extracts scalar from_state string when upstream returns dict."""
+    """transition_ticket extracts target state cleanly into slim {key, state} receipt."""
     mock_client = AsyncMock()
     mock_client.request.return_value = {
         "key": "KAN-142",
@@ -232,13 +235,7 @@ async def test_transition_ticket_dict_from_state_extraction() -> None:
         {"identifier": "KAN-142", "to_state": "Todo"},
         client=mock_client,
     )
-    assert res["status"] == "transitioned"
-    assert res["key"] == "KAN-142"
-    assert res["issue_key"] == "KAN-142"
-    assert res["sequence_number"] == 142
-    assert isinstance(res["sequence_number"], int)
-    assert res["from_state"] == "In Progress"
-    assert isinstance(res["from_state"], str)
+    assert res == {"key": "KAN-142", "state": "Todo"}
 
 
 async def test_transition_ticket_unknown_state_hints(agent_test_env: AgentTestEnv) -> None:
@@ -316,10 +313,226 @@ async def test_complete_work_positive_execution(agent_test_env: AgentTestEnv) ->
     )
     assert res["isError"] is False
     parsed = yaml.safe_load(res["content"][0]["text"])
-    assert parsed["status"] == "completed"
-    assert parsed["key"] == "KAN-150"
-    assert parsed["issue_key"] == "KAN-150"
-    assert parsed["sequence_number"] == 150
-    assert isinstance(parsed["sequence_number"], int)
-    assert parsed["state"] == "Done"
-    assert "comment" in parsed
+    assert parsed == {"key": "KAN-150", "state": "Done"}
+
+
+@pytest.mark.asyncio
+async def test_kan881_zero_ceremony_begin_work_batch_and_scoping(
+    agent_test_env: AgentTestEnv,
+) -> None:
+    """Case 1 & 2: Omitting plan preserves existing workpad; batch begin_work + scoping guard."""
+    env = agent_test_env
+
+    # Seed existing workpad on KAN-142 via inline update_ticket(workpad=...)
+    r_pad = await _call_tool(
+        env,
+        "update_ticket",
+        {"identifier": "KAN-142", "workpad": "Preserved workpad instructions"},
+        subject_token=env.token_adam,
+    )
+    assert r_pad["isError"] is False
+
+    # Call begin_work with NO plan -> preserves existing workpad untouched
+    r_bw = await _call_tool(
+        env,
+        "begin_work",
+        {"identifier": "KAN-142"},
+        subject_token=env.token_adam,
+    )
+    assert r_bw["isError"] is False
+    parsed_bw = yaml.safe_load(r_bw["content"][0]["text"])
+    assert parsed_bw["key"] == "KAN-142"
+    assert parsed_bw["state"] == "In Progress"
+    assert "etag" in parsed_bw
+
+    r_read = await _call_tool(
+        env,
+        "read_ticket",
+        {"identifier": "KAN-142", "lod": "full"},
+        subject_token=env.token_adam,
+    )
+    read_parsed = yaml.safe_load(r_read["content"][0]["text"])
+    assert read_parsed.get("workpad") == "Preserved workpad instructions"
+
+    # Batch begin_work over multiple keys
+    r_batch = await _call_tool(
+        env,
+        "begin_work",
+        {"identifier": ["KAN-142", "KAN-150"]},
+        subject_token=env.token_adam,
+    )
+    assert r_batch["isError"] is False
+    parsed_batch = yaml.safe_load(r_batch["content"][0]["text"])
+    assert parsed_batch["started"] == ["KAN-142", "KAN-150"]
+    assert parsed_batch["state"] == "In Progress"
+
+    # Scoping guard: foreign key inside identifiers / identifier list blocked
+    scope = ConnectionScope(mode=ScopeMode.PROJECT, workspace_slug="kanban", project_key="KAN")
+    with pytest.raises(KbMcpError) as exc_sc:
+        enforce_connection_scope_on_tool_call(
+            "complete_work",
+            {"identifiers": ["KAN-1", "OTHER-2"]},
+            scope,
+        )
+    assert exc_sc.value.code == McpErrorCode.CONNECTION_SCOPE_VIOLATION
+
+
+@pytest.mark.asyncio
+async def test_kan881_complete_work_45s_pending_gate_and_hydrated_proofs() -> None:
+    """Case 2 & 3: 45s pending_gate receipt, hydrated proofs, and traversal rejections."""
+    seen_queries: list[str] = []
+    seen_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/auth/session":
+            return httpx.Response(200, json={"csrf_token": "csrf"})
+        seen_queries.append(request.url.query.decode())
+        body = yaml.safe_load(request.content.decode()) if request.content else {}
+        seen_bodies.append(body)
+        if "HOLD-1" in request.url.path:
+            return httpx.Response(
+                202,
+                json={"key": "HOLD-1", "execution_id": "exec-45", "active_agent": "rc"},
+            )
+        if "FAIL-1" in request.url.path:
+            return httpx.Response(
+                200,
+                json={
+                    "key": "FAIL-1",
+                    "state": "In Review",
+                    "gate": {
+                        "passed": False,
+                        "verdict": "NEEDS_WORK",
+                        "grade": "C",
+                        "comment": "Missing tests",
+                        "findings": ["Add negative test"],
+                        "execution_id": "exec-99",
+                    },
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "key": "KAN-150",
+                "state": "Done",
+                "gate": {"passed": True, "verdict": "READY", "grade": "A"},
+            },
+        )
+
+    client = KanbanApiClient(settings=McpSettings(), transport=httpx.MockTransport(handler))
+
+    # 1. Hydrated short proof + H2 summary allowed without client-side policing
+    pass_res = await complete_work(
+        {
+            "identifier": "KAN-150",
+            "summary": "## Integration Testing Results\nAll tests passed cleanly.",
+            "verification_proof": {
+                "ci_run_url": "https://dash.hackedyour.info/runs/881",
+                "artifacts": ["unit-test-results.txt"],
+                "reality_checker": {"verdict": "READY", "grade": "A"},
+            },
+        },
+        client=client,
+    )
+    assert pass_res == {"key": "KAN-150", "state": "Done", "verdict": "READY", "grade": "A"}
+    assert seen_queries[0] == "wait=true&wait_timeout_ms=45000"
+    sent_proof = seen_bodies[0]["verification_proof"]
+    assert sent_proof["qa_dir"] == "docs/qa/KAN-150/"
+    assert sent_proof["artifacts"] == ["docs/qa/KAN-150/unit-test-results.txt"]
+    assert (
+        sent_proof["reality_checker"]["report_path"] == "docs/qa/KAN-150/reality-checker-report.md"
+    )
+
+    # 2. >45s hold -> slim pending_gate receipt
+    hold_res = await complete_work({"identifier": "HOLD-1"}, client=client)
+    assert hold_res == {"key": "HOLD-1", "status": "pending_gate", "execution_id": "exec-45"}
+
+    # 3. Gate rejection -> full verdict/grade/comment/findings receipt
+    rej_res = await complete_work({"identifier": "FAIL-1"}, client=client)
+    assert rej_res == {
+        "key": "FAIL-1",
+        "state": "In Review",
+        "verdict": "NEEDS_WORK",
+        "grade": "C",
+        "comment": "Missing tests",
+        "findings": ["Add negative test"],
+    }
+
+    # 4. Negative traversal / percent-encoding / foreign key proof rejections
+    for bad_art in (
+        "",
+        "../secret.txt",
+        "%2e%2e/secret.txt",
+        "sub\\%2e%2e/secret.txt",
+        "/etc/passwd",
+        "sub//file.txt",
+        "C:file.txt",
+        "bad\x01file.txt",
+        "docs/qa/FOREIGN-1/file.txt",
+    ):
+        with pytest.raises(KbMcpError) as exc_bad:
+            await complete_work(
+                {
+                    "identifier": "KAN-150",
+                    "verification_proof": {
+                        "ci_run_url": "https://dash.hackedyour.info/runs/1",
+                        "artifacts": [bad_art],
+                    },
+                },
+                client=client,
+            )
+        assert exc_bad.value.code == McpErrorCode.VALIDATION_FAILED
+
+    with pytest.raises(ValueError, match="lone surrogate"):
+        hydrate_verification_proof(
+            {"ci_run_url": "https://x", "artifacts": ["bad-\ud800.txt"]},
+            "KAN-150",
+        )
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_kan881_begin_work_and_proof_edge_branches() -> None:
+    """Cover batch begin_work cycle/error isolation, verify_short_or_full_etag, and proof edges."""
+    # 1. pre_validate_begin_work idempotency on ForwardedArgsDict
+    fwd = pre_validate_begin_work({"identifier": "KAN-1", "ttl_seconds": 120})
+    assert pre_validate_begin_work(fwd) is fwd
+
+    # 2. Batch begin_work with cycle + isolated KbMcpError and generic Exception
+    def _batch_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/auth/session":
+            return httpx.Response(200, json={"csrf_token": "csrf"})
+        if "KAN-1/" in request.url.path:
+            return httpx.Response(
+                200,
+                json={"key": "KAN-1", "state": "In Progress", "cycle": {"name": "Sprint 4"}},
+            )
+        if "KAN-2/" in request.url.path:
+            return httpx.Response(404, json={"code": "NOT_FOUND", "detail": "missing"})
+        msg = "boom"
+        raise RuntimeError(msg)
+
+    client = KanbanApiClient(settings=McpSettings(), transport=httpx.MockTransport(_batch_handler))
+    res_batch = await begin_work(
+        {"identifier": ["KAN-1", "KAN-2", "KAN-3"]},
+        client=client,
+    )
+    assert res_batch["started"] == ["KAN-1"]
+    assert res_batch["cycle"] == "Sprint 4"
+    assert len(res_batch["failed"]) == 2
+    assert res_batch["failed"][1]["code"] == "INTERNAL"
+    await client.aclose()
+
+    # 3. verify_short_or_full_etag edge branches
+    assert verify_short_or_full_etag("", "a" * 64) is False
+    assert verify_short_or_full_etag("badhex", "a" * 64) is False
+    assert verify_short_or_full_etag('W/"' + "a" * 12 + '"', 'W/"' + "a" * 64 + '"') is True
+    assert verify_short_or_full_etag("a" * 20, "a" * 12) is False
+
+    # 4. hydrate_verification_proof TypeError / ValueError guards
+    with pytest.raises(TypeError, match="dictionary"):
+        hydrate_verification_proof(["not-a-dict"], "KAN-1")
+    with pytest.raises(ValueError, match="canonical_ticket_key"):
+        hydrate_verification_proof({"ci_run_url": "https://x", "artifacts": []}, "  ")
+    with pytest.raises(TypeError, match="string"):
+        hydrate_verification_proof({"ci_run_url": "https://x", "artifacts": [123]}, "KAN-1")

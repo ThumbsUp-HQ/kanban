@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Implementation of the begin_work MCP tool (S11.2, KB-P4-06)."""
+"""Implementation of the begin_work MCP tool (S11.2, KB-P4-06, KB-MCP-AX-05)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,14 @@ from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.help import build_help
 from mcp.internal_client import encode_path_segment
-from mcp.lod import extract_issue_sequence
+from mcp.lod import short_etag
+from mcp.surfaces.agent._common import (
+    ForwardedArgsDict,
+    apply_alias,
+    merge_forwarded_args,
+    parse_batch_identifiers,
+    validate_text_field,
+)
 from mcp.surfaces.agent.read_ticket import _format_assignees
 
 if TYPE_CHECKING:
@@ -18,147 +25,142 @@ if TYPE_CHECKING:
 
 __all__ = [
     "BEGIN_WORK_SCHEMA",
+    "_validate_begin_work_arguments",
     "begin_work",
+    "pre_validate_begin_work",
 ]
 
 _MAX_IDENTIFIER_LEN: Final[int] = 200
 _MAX_PLAN_BYTES: Final[int] = 65536
 _MIN_TTL_SECONDS: Final[int] = 60
 _MAX_TTL_SECONDS: Final[int] = 7200
+_MAX_BATCH: Final[int] = 25
+
+_FORWARDED_LEGACY_KEYS: Final[tuple[str, ...]] = (
+    "ttl_seconds",
+    "fencing_token",
+    "lease_action",
+    "use_workpad",
+)
 
 BEGIN_WORK_SCHEMA: Final[dict[str, Any]] = {
     "type": "object",
     "properties": {
         "identifier": {
+            "type": ["string", "array"],
+            "items": {"type": "string"},
+            "maxItems": _MAX_BATCH,
+        },
+        "plan": {
             "type": "string",
-        },
-        "plan_markdown": {
-            "type": "string",
-        },
-        "ttl_seconds": {
-            "type": "integer",
-            "minimum": 60,
-            "maximum": 7200,
-        },
-        "fencing_token": {
-            "type": "integer",
-        },
-        "lease_action": {
-            "type": "string",
-            "enum": ["acquire", "renew"],
-        },
-        "use_workpad": {
-            "type": "boolean",
-            "default": True,
+            "maxLength": _MAX_PLAN_BYTES,
         },
     },
-    "required": ["identifier", "plan_markdown"],
+    "required": ["identifier"],
     "additionalProperties": False,
 }
 
 
-def _validate_begin_work_arguments(arguments: dict[str, Any]) -> None:  # noqa: C901, PLR0912
-    """Validate begin_work arguments against schema constraints."""
+def pre_validate_begin_work(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Normalize legacy identifiers/plan_markdown and forward lease/workpad knobs."""
+    if isinstance(arguments, ForwardedArgsDict):
+        return arguments
+
+    data = dict(arguments)
+    forwarded: dict[str, Any] = {}
+    for key in _FORWARDED_LEGACY_KEYS:
+        if key in data:
+            forwarded[key] = data.pop(key)
+
+    apply_alias(data, "identifiers", "identifier")
+    apply_alias(data, "plan_markdown", "plan")
+
+    if forwarded:
+        return ForwardedArgsDict(data, forwarded)
+    return data
+
+
+def _validate_lease_and_ttl(arguments: dict[str, Any]) -> None:
+    """Validate optional ttl_seconds, fencing_token, and lease_action arguments."""
+    ttl = arguments.get("ttl_seconds")
+    if ttl is not None and (
+        not isinstance(ttl, int)
+        or isinstance(ttl, bool)
+        or ttl < _MIN_TTL_SECONDS
+        or ttl > _MAX_TTL_SECONDS
+    ):
+        msg = f"Argument 'ttl_seconds' must be between {_MIN_TTL_SECONDS} and {_MAX_TTL_SECONDS}"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+
+    ft = arguments.get("fencing_token")
+    if ft is not None and (not isinstance(ft, int) or isinstance(ft, bool)):
+        msg = "Argument 'fencing_token' must be an integer"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+
+    la = arguments.get("lease_action")
+    if la is not None and la not in ("acquire", "renew"):
+        msg = "Argument 'lease_action' must be 'acquire' or 'renew'"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+
+
+def _validate_begin_work_arguments(arguments: dict[str, Any]) -> str | list[str]:
+    """Validate begin_work arguments against schema constraints and return parsed identifiers."""
     if "identifier" not in arguments:
         msg = "Missing required argument 'identifier'"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
-    identifier = arguments["identifier"]
-    if not isinstance(identifier, str) or not identifier.strip():
-        msg = "Argument 'identifier' must be a non-empty string"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+    raw_id = arguments["identifier"]
+    if isinstance(raw_id, str) and raw_id.strip() == "help":
+        return "help"
 
-    if len(identifier.strip()) > _MAX_IDENTIFIER_LEN:
-        msg = f"Argument 'identifier' exceeds maximum length of {_MAX_IDENTIFIER_LEN}"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+    parsed = parse_batch_identifiers(
+        raw_id,
+        max_batch=_MAX_BATCH,
+        max_len=_MAX_IDENTIFIER_LEN,
+    )
 
-    if identifier.strip() == "help":
-        return
-
-    if "plan_markdown" not in arguments:
-        msg = "Missing required argument 'plan_markdown'"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-    plan = arguments["plan_markdown"]
-    if not isinstance(plan, str):
-        msg = "Argument 'plan_markdown' must be a string"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-    plan_bytes = len(plan.encode("utf-8"))
-    if plan_bytes < 1 or plan_bytes > _MAX_PLAN_BYTES:
-        msg = f"Argument 'plan_markdown' must be 1..{_MAX_PLAN_BYTES} bytes"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-    if "ttl_seconds" in arguments and arguments["ttl_seconds"] is not None:
-        ttl = arguments["ttl_seconds"]
-        if (
-            not isinstance(ttl, int)
-            or isinstance(ttl, bool)
-            or ttl < _MIN_TTL_SECONDS
-            or ttl > _MAX_TTL_SECONDS
-        ):
-            msg = (
-                f"Argument 'ttl_seconds' must be between {_MIN_TTL_SECONDS} and {_MAX_TTL_SECONDS}"
-            )
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-    if "fencing_token" in arguments and arguments["fencing_token"] is not None:
-        ft = arguments["fencing_token"]
-        if not isinstance(ft, int) or isinstance(ft, bool):
-            msg = "Argument 'fencing_token' must be an integer"
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-    if "lease_action" in arguments and arguments["lease_action"] is not None:
-        la = arguments["lease_action"]
-        if la not in ("acquire", "renew"):
-            msg = "Argument 'lease_action' must be 'acquire' or 'renew'"
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-
-async def begin_work(  # noqa: C901, PLR0912, PLR0915
-    arguments: dict[str, Any],
-    *,
-    client: KanbanApiClient | None = None,
-) -> dict[str, Any]:
-    """Execute begin_work workflow: assign caller, move state, attach cycle, post plan."""
-    _validate_begin_work_arguments(arguments)
-    identifier = arguments["identifier"].strip()
-
-    ctx = get_current_mcp_context()
-    active_client = client or (ctx.client if ctx else None)
-    if active_client is None:
-        msg = "MCP request context or client unavailable"
-        raise KbMcpError(McpErrorCode.INTERNAL, msg)
-
-    subject_token = ctx.subject_token if ctx else None
-    session_id = ctx.session_id if ctx else None
-
-    if identifier == "help":
-        return await build_help(
-            "begin_work",
-            client=active_client,
-            subject_token=subject_token,
-            mcp_session_id=session_id,
+    raw_plan = arguments.get("plan")
+    if raw_plan is None and "plan_markdown" in arguments:
+        raw_plan = arguments["plan_markdown"]
+    if raw_plan is not None:
+        validate_text_field(
+            raw_plan,
+            field_name="plan",
+            max_bytes=_MAX_PLAN_BYTES,
+            allow_empty=True,
+            check_secrets=True,
         )
 
-    plan_markdown = arguments["plan_markdown"]
-    payload: dict[str, Any] = {"plan_markdown": plan_markdown}
-    if arguments.get("ttl_seconds") is not None:
-        payload["ttl_seconds"] = arguments["ttl_seconds"]
-    if arguments.get("fencing_token") is not None:
-        payload["fencing_token"] = arguments["fencing_token"]
-    if arguments.get("lease_action") is not None:
-        payload["lease_action"] = arguments["lease_action"]
-    if arguments.get("use_workpad") is not None:
-        payload["use_workpad"] = arguments["use_workpad"]
-    else:
-        payload["use_workpad"] = True
+    _validate_lease_and_ttl(arguments)
+    return parsed
 
+
+def _build_begin_work_payload(args: dict[str, Any]) -> dict[str, Any]:
+    """Build upstream POST /begin-work JSON body preserving empty workpad omission."""
+    plan_val = args.get("plan") if args.get("plan") is not None else args.get("plan_markdown")
+    payload: dict[str, Any] = {}
+    if isinstance(plan_val, str) and plan_val.strip():
+        payload["plan_markdown"] = plan_val
+    for key in _FORWARDED_LEGACY_KEYS:
+        if args.get(key) is not None:
+            payload[key] = args[key]
+    return payload
+
+
+async def _begin_single(
+    identifier: str,
+    args: dict[str, Any],
+    *,
+    active_client: KanbanApiClient,
+    subject_token: str | None,
+    session_id: str | None,
+) -> dict[str, Any]:
+    """Execute upstream begin-work call for a single issue identifier."""
     encoded_identifier = encode_path_segment(identifier, field_name="identifier", allow_slash=False)
     resp_data = await active_client.request(
         "POST",
         f"/api/v1/issues/{encoded_identifier}/begin-work",
-        json_data=payload,
+        json_data=_build_begin_work_payload(args),
         subject_token=subject_token,
         mcp_session_id=session_id,
     )
@@ -168,55 +170,21 @@ async def begin_work(  # noqa: C901, PLR0912, PLR0915
         raise KbMcpError(McpErrorCode.UPSTREAM_ERROR, msg)
 
     key = str(resp_data.get("key", identifier))
-    seq_num = extract_issue_sequence(resp_data, key)
-
-    # Check for 202 Accepted pending_agent_gate hold
     if "execution_id" in resp_data and "active_agent" in resp_data:
-        from_val = resp_data.get("from_state")
-        from_str = from_val.get("name", "") if isinstance(from_val, dict) else str(from_val or "")
-        to_val = resp_data.get("to_state")
-        to_str = to_val.get("name", "") if isinstance(to_val, dict) else str(to_val or "")
-        pending_res: dict[str, Any] = {
-            "status": "pending_agent_gate",
+        return {
             "key": key,
-            "issue_key": key,
-            "sequence_number": seq_num,
-            "from_state": from_str,
-            "to_state": to_str,
+            "status": "pending_gate",
             "execution_id": str(resp_data.get("execution_id", "")),
-            "active_agent": str(resp_data.get("active_agent", "")),
-            "hint": "transition is held; poll read_ticket for the gate verdict",
         }
-        if resp_data.get("lease_id"):
-            pending_res["lease_id"] = str(resp_data["lease_id"])
-        if resp_data.get("fencing_token") is not None:
-            pending_res["fencing_token"] = resp_data["fencing_token"]
-        if resp_data.get("lease_expires_at"):
-            pending_res["lease_expires_at"] = str(resp_data["lease_expires_at"])
-        return pending_res
 
     state_val = resp_data.get("state")
     state_str = (
         str(state_val.get("name", "")) if isinstance(state_val, dict) else str(state_val or "")
     )
-
+    result: dict[str, Any] = {"key": key, "state": state_str}
     assignees = _format_assignees(resp_data.get("assignees", []))
-
-    result: dict[str, Any] = {
-        "status": "started",
-        "key": key,
-        "issue_key": key,
-        "sequence_number": seq_num,
-        "state": state_str,
-        "assignees": assignees,
-    }
-
-    if resp_data.get("lease_id"):
-        result["lease_id"] = str(resp_data["lease_id"])
-    if resp_data.get("fencing_token") is not None:
-        result["fencing_token"] = resp_data["fencing_token"]
-    if resp_data.get("lease_expires_at"):
-        result["lease_expires_at"] = str(resp_data["lease_expires_at"])
+    if assignees:
+        result["assignees"] = assignees
 
     cycle_val = resp_data.get("cycle")
     if isinstance(cycle_val, dict) and cycle_val.get("name"):
@@ -224,7 +192,112 @@ async def begin_work(  # noqa: C901, PLR0912, PLR0915
     elif isinstance(cycle_val, str) and cycle_val:
         result["cycle"] = cycle_val
 
-    if resp_data.get("comment_ref"):
-        result["comment"] = str(resp_data["comment_ref"])
-
+    raw_etag = resp_data.get("etag") or resp_data.get("description_sha256") or ""
+    result["etag"] = short_etag(str(raw_etag)) if raw_etag else ""
     return result
+
+
+async def _run_batch_begin_work(
+    identifiers: list[str],
+    args: dict[str, Any],
+    *,
+    active_client: KanbanApiClient,
+    subject_token: str | None,
+    session_id: str | None,
+) -> dict[str, Any]:
+    """Execute batch begin_work sequentially over identifiers with error isolation."""
+    sub_args = (
+        {k: v for k, v in args.items() if k != "fencing_token"} if len(identifiers) > 1 else args
+    )
+    started: list[str] = []
+    states: list[str] = []
+    cycles: list[str] = []
+    failures: list[dict[str, Any]] = []
+
+    for ident in identifiers:
+        try:
+            res = await _begin_single(
+                ident,
+                sub_args,
+                active_client=active_client,
+                subject_token=subject_token,
+                session_id=session_id,
+            )
+            started.append(str(res.get("key", ident)))
+            if res.get("state"):
+                states.append(str(res["state"]))
+            if res.get("cycle"):
+                cycles.append(str(res["cycle"]))
+        except KbMcpError as exc:
+            failures.append(
+                {
+                    "key": ident,
+                    "code": str(getattr(exc.code, "value", exc.code)),
+                    "message": exc.message,
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 - isolate individual batch item failures
+            failures.append(
+                {
+                    "key": ident,
+                    "code": "INTERNAL",
+                    "message": type(exc).__name__,
+                }
+            )
+
+    batch_out: dict[str, Any] = {"started": started, "state": states[0] if states else ""}
+    if cycles:
+        batch_out["cycle"] = cycles[0]
+    if failures:
+        batch_out["failed"] = failures
+    return batch_out
+
+
+async def begin_work(
+    arguments: dict[str, Any],
+    *,
+    client: KanbanApiClient | None = None,
+) -> dict[str, Any]:
+    """Execute zero-ceremony begin_work workflow for single or batch ticket keys."""
+    normalized = pre_validate_begin_work(arguments)
+    args = merge_forwarded_args(normalized)
+    parsed_id = _validate_begin_work_arguments(args)
+
+    ctx = get_current_mcp_context()
+    if ctx is not None and ctx.connection_scope is not None:
+        from mcp.scoping import enforce_connection_scope_on_tool_call  # noqa: PLC0415
+
+        enforce_connection_scope_on_tool_call("begin_work", args, ctx.connection_scope)
+
+    active_client = client or (ctx.client if ctx else None)
+    if active_client is None:
+        msg = "MCP request context or client unavailable"
+        raise KbMcpError(McpErrorCode.INTERNAL, msg)
+
+    subject_token = ctx.subject_token if ctx else None
+    session_id = ctx.session_id if ctx else None
+
+    if parsed_id == "help":
+        return await build_help(
+            "begin_work",
+            client=active_client,
+            subject_token=subject_token,
+            mcp_session_id=session_id,
+        )
+
+    if isinstance(parsed_id, str):
+        return await _begin_single(
+            parsed_id,
+            args,
+            active_client=active_client,
+            subject_token=subject_token,
+            session_id=session_id,
+        )
+
+    return await _run_batch_begin_work(
+        parsed_id,
+        args,
+        active_client=active_client,
+        subject_token=subject_token,
+        session_id=session_id,
+    )

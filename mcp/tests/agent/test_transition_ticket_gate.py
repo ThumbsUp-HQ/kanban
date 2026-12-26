@@ -69,11 +69,11 @@ async def test_transition_ticket_pending_agent_gate_202() -> None:
         client=client,
     )
 
-    assert res["status"] == "pending_agent_gate"
-    assert res["key"] == "KAN-142"
-    assert res["execution_id"] == execution_id
-    assert res["active_agent"] == "reality-checker"
-    assert res["hint"] == "transition is held; poll read_ticket for the gate verdict"
+    assert res == {
+        "key": "KAN-142",
+        "status": "pending_gate",
+        "execution_id": execution_id,
+    }
 
 
 @pytest.mark.asyncio

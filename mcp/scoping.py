@@ -533,10 +533,12 @@ def _enforce_nested_targets(
 ) -> None:
     """Validate all target-bearing fields, batch lists, children, and link targets."""
     for field in _TARGET_SCALAR_FIELDS:
-        if field in skip_fields:
+        if field in skip_fields or field not in arguments:
             continue
-        if field in arguments:
-            _validate_pinned_issue_ref(arguments.get(field), scope)
+        val = arguments.get(field)
+        items = val if isinstance(val, (list, tuple)) else (val,)
+        for item in items:
+            _validate_pinned_issue_ref(item, scope)
 
     identifiers = arguments.get("identifiers")
     if isinstance(identifiers, (list, tuple)):
@@ -704,6 +706,14 @@ def _check_boundary_capability_mask(
         )
 
 
+def _append_issue_project_prefix(raw_ref: object, targets: list[str]) -> None:
+    """Append matched project prefix if raw_ref matches an issue key."""
+    if isinstance(raw_ref, str) and raw_ref:
+        match = _ISSUE_KEY_REGEX.match(raw_ref.strip().upper())
+        if match:
+            targets.append(match.group(1).upper())
+
+
 def _extract_project_targets(
     arguments: dict[str, Any], *, tool_name: str | None = None
 ) -> list[str]:
@@ -713,20 +723,17 @@ def _extract_project_targets(
         val = arguments.get(field_key)
         if val is not None and str(val).strip() != "":
             targets.append(str(val).strip())
-    for ident_key in ("identifier", "parent", "ticket", "id"):
+    for ident_key in ("identifier", "identifiers", "parent", "ticket", "id"):
         ident = arguments.get(ident_key)
-        if ident and isinstance(ident, str):
-            match = _ISSUE_KEY_REGEX.match(ident.strip().upper())
-            if match:
-                targets.append(match.group(1).upper())
+        items = ident if isinstance(ident, (list, tuple)) else (ident,)
+        for item in items:
+            _append_issue_project_prefix(item, targets)
     if tool_name == "search_tickets":
         _dsl_ws, dsl_proj, dsl_parent = _extract_search_tickets_dsl_targets(arguments)
         if dsl_proj:
             targets.append(dsl_proj.strip())
         if dsl_parent and dsl_parent.strip().lower() != "none":
-            match = _ISSUE_KEY_REGEX.match(dsl_parent.strip().upper())
-            if match:
-                targets.append(match.group(1).upper())
+            _append_issue_project_prefix(dsl_parent, targets)
     return targets
 
 

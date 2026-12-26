@@ -161,7 +161,7 @@ async def test_agy_bearer_e2e_routing_capabilities_and_workpad(
     assert notif_resp.status_code == 202, notif_resp.text
     trace_lines.append("[3] POST /mcp/ notifications/initialized -> 202 Accepted")
 
-    # tools/list on trailing-slash /mcp/agent/ -> includes update_workpad & begin_work, excludes admin
+    # tools/list on trailing-slash /mcp/agent/ -> includes update_ticket & begin_work, excludes update_workpad & admin
     list_resp = await api_env.client.post(
         "/mcp/agent/",
         headers={**bearer_headers, "Mcp-Session-Id": sid},
@@ -171,12 +171,13 @@ async def test_agy_bearer_e2e_routing_capabilities_and_workpad(
     assert list_resp.status_code == 200, list_resp.text
     tool_names = [t["name"] for t in list_resp.json()["result"]["tools"]]
     assert "search_tickets" in tool_names
-    assert "update_workpad" in tool_names
+    assert "update_ticket" in tool_names
+    assert "update_workpad" not in tool_names
     assert "begin_work" in tool_names
     assert "link_objects" in tool_names
     trace_lines.append(f"[4] POST /mcp/agent/ tools/list -> 200 tools={tool_names}")
 
-    # Create a ticket via REST as user, then call search_tickets & update_workpad via MCP
+    # Create a ticket via REST as user, then call search_tickets & update_ticket(workpad) via MCP
     api_env.resolver.principal = PrincipalContext(
         principal_id=seeded_user.id,
         workspace_id=seeded_user.workspace_id,
@@ -215,8 +216,8 @@ async def test_agy_bearer_e2e_routing_capabilities_and_workpad(
             "id": 4,
             "method": "tools/call",
             "params": {
-                "name": "update_workpad",
-                "arguments": {"identifier": issue_key, "body_markdown": "Verified by agy E2E"},
+                "name": "update_ticket",
+                "arguments": {"identifier": issue_key, "workpad": "Verified by agy E2E"},
             },
         },
         follow_redirects=False,
@@ -224,7 +225,7 @@ async def test_agy_bearer_e2e_routing_capabilities_and_workpad(
     assert workpad_resp.status_code == 200, workpad_resp.text
     wp_result = workpad_resp.json()["result"]
     assert not wp_result.get("isError", False), wp_result
-    trace_lines.append("[6] POST /mcp/agent tools/call update_workpad -> 200 ok")
+    trace_lines.append("[6] POST /mcp/agent tools/call update_ticket(workpad) -> 200 ok")
 
     QA_DIR.mkdir(parents=True, exist_ok=True)
     (QA_DIR / "agy-bearer-e2e.txt").write_text("\n".join(trace_lines) + "\n", encoding="utf-8")

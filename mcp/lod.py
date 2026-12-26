@@ -21,7 +21,10 @@ __all__ = [
     "project_project",
     "project_sticky",
     "short_etag",
+    "verify_short_or_full_etag",
 ]
+
+_ETAG_HEX_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{12,64}$")
 
 SHORT_ETAG_LEN: Final[int] = 12
 _LINK_SUMMARY_THRESHOLD: Final[int] = 4
@@ -39,6 +42,25 @@ def short_etag(raw_etag_or_sha: str | None) -> str:
     if not cleaned:
         return ""
     return cleaned[:SHORT_ETAG_LEN]
+
+
+def verify_short_or_full_etag(provided_etag: str, current_sha: str) -> bool:
+    """Return True if provided 12..64 hex ETag matches a prefix of current_sha."""
+    if not provided_etag or not current_sha:
+        return False
+    clean_provided = str(provided_etag).strip().strip('"')
+    if clean_provided.startswith("W/"):
+        clean_provided = clean_provided[2:].strip().strip('"')
+    clean_provided = clean_provided.lower()
+    if not _ETAG_HEX_RE.fullmatch(clean_provided):
+        return False
+    clean_current = str(current_sha).strip().strip('"')
+    if clean_current.startswith("W/"):
+        clean_current = clean_current[2:].strip().strip('"')
+    clean_current = clean_current.lower()
+    if not clean_current:
+        return False
+    return clean_current.startswith(clean_provided)
 
 
 class Lod(StrEnum):

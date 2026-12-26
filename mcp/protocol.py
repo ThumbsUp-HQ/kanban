@@ -1592,11 +1592,11 @@ class McpProtocolHandler:
                 "for options. Omit project/parent in children[].\n"
                 "Tools: search_tickets(query?,project?,lod?), read_ticket(identifier,lod?), "
                 "create_ticket(project,summary,parent?,children?), "
-                "update_ticket(identifier,if_match?,summary?,description_markdown?), "
-                "begin_work(identifier,plan_markdown), transition_ticket(identifier,to_state), "
-                "complete_work(identifier|identifiers,summary_markdown?), "
-                "add_comment(identifier,body_markdown), link_objects(source,target,link_type), "
-                "update_workpad(identifier,body_markdown)."
+                "update_ticket(identifier,summary?,original_text?,replacement_text?,"
+                "append?,workpad?,etag?), "
+                "begin_work(identifier,plan?), transition_ticket(identifier,to_state,comment?), "
+                "complete_work(identifier,summary?,verification_proof?), "
+                "add_comment(identifier,body), link_objects(source,target,link_type)."
             )
         elif self.surface == Surface.DOCS:
             result["instructions"] = (

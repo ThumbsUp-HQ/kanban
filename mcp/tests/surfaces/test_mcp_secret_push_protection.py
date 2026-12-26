@@ -49,7 +49,7 @@ def test_mcp_create_ticket_rejects_secrets_in_description() -> None:
 
     err = exc_info.value
     assert err.code == McpErrorCode.SECRET_DETECTED_IN_PAYLOAD
-    assert err.field == "description_markdown"
+    assert err.field == "description"
     assert err.extra is not None
     assert err.extra["rule_id"] == "AWS_ACCESS_KEY"
     assert key not in err.message
@@ -67,7 +67,7 @@ def test_mcp_add_comment_rejects_secrets() -> None:
 
     err = exc_info.value
     assert err.code == McpErrorCode.SECRET_DETECTED_IN_PAYLOAD
-    assert err.field == "body_markdown"
+    assert err.field == "body"
     assert err.extra is not None
     assert err.extra["rule_id"] == "GITLAB_TOKEN"
     assert secret not in err.message
@@ -89,7 +89,7 @@ def test_mcp_complete_work_rejects_secrets_in_summary() -> None:
 
     err = exc_info.value
     assert err.code == McpErrorCode.SECRET_DETECTED_IN_PAYLOAD
-    assert err.field == "summary_markdown"
+    assert err.field == "summary"
     assert err.extra is not None
     assert err.extra["rule_id"] == "SLACK_TOKEN"
     assert secret not in err.message

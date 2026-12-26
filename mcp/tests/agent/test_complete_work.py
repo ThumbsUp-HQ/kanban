@@ -40,8 +40,8 @@ def _canonical_rc_report() -> str:
 
 
 def test_mcp_verification_proof_schema_makes_reality_checker_optional() -> None:
-    """KAN-616: VERIFICATION_PROOF_SCHEMA omits reality_checker from required fields."""
-    assert VERIFICATION_PROOF_SCHEMA["required"] == ["qa_dir", "artifacts", "ci_run_url"]
+    """KAN-616 / KAN-881: slim proof schema omits reality_checker from required fields."""
+    assert VERIFICATION_PROOF_SCHEMA["required"] == ["ci_run_url", "artifacts"]
     assert VERIFICATION_PROOF_SCHEMA["additionalProperties"] is False
     assert "reality_checker" in VERIFICATION_PROOF_SCHEMA["properties"]
     assert VERIFICATION_PROOF_SCHEMA["properties"]["reality_checker"]["type"] == [
@@ -52,7 +52,7 @@ def test_mcp_verification_proof_schema_makes_reality_checker_optional() -> None:
 
 
 async def test_mcp_complete_work_standalone_omitted_reality_checker_pending_gate() -> None:
-    """KAN-616: /mcp/agent complete_work accepts omitted rc and returns pending_agent_gate."""
+    """KAN-616: /mcp/agent complete_work accepts omitted rc and returns pending_gate."""
     mock_client = AsyncMock()
     mock_client.request = AsyncMock(
         return_value={
@@ -77,13 +77,15 @@ async def test_mcp_complete_work_standalone_omitted_reality_checker_pending_gate
         },
         client=mock_client,
     )
-    assert res["status"] == "pending_agent_gate"
-    assert res["key"] == "KAN-616"
-    assert res["active_agent"] == "reality-checker"
+    assert res == {
+        "key": "KAN-616",
+        "status": "pending_gate",
+        "execution_id": "0196ed40-7b2a-7000-8000-112233445566",
+    }
 
 
 async def test_mcp_complete_work_standalone_completed_without_gate_block() -> None:
-    """KAN-616: _complete_single handles proof_obj.reality_checker is None cleanly."""
+    """KAN-616: _complete_single handles omitted reality_checker cleanly."""
     mock_client = AsyncMock()
     mock_client.request = AsyncMock(
         return_value={
@@ -105,8 +107,7 @@ async def test_mcp_complete_work_standalone_completed_without_gate_block() -> No
         },
         client=mock_client,
     )
-    assert res["status"] == "completed"
-    assert res["proof"]["verdict"] == "Pending Gate"
+    assert res == {"key": "KAN-616", "state": "Done"}
 
 
 async def test_mcp_complete_work_rejects_smuggled_reality_checker_report() -> None:
@@ -167,8 +168,7 @@ async def test_mcp_complete_work_dual_gate_backward_compatible() -> None:
         },
         client=mock_client,
     )
-    assert res["status"] == "completed"
-    assert res["proof"]["verdict"] == "READY"
+    assert res == {"key": "KAN-616", "state": "Done"}
 
 
 async def test_mcp_complete_work_allows_failed_and_needs_work_substrings_and_null_rc() -> None:
@@ -186,8 +186,7 @@ async def test_mcp_complete_work_allows_failed_and_needs_work_substrings_and_nul
     )
 
     proof_with_null_rc: dict[str, Any] = {
-        "qa_dir": "docs/qa/KAN-616/",
-        "artifacts": ["docs/qa/KAN-616/unit-test-results.txt"],
+        "artifacts": ["unit-test-results.txt"],
         "reality_checker": None,
         "ci_run_url": "https://dash.hackedyour.info/runs/616",
     }
@@ -196,10 +195,10 @@ async def test_mcp_complete_work_allows_failed_and_needs_work_substrings_and_nul
     res = await complete_work(
         {
             "identifier": "KAN-616",
-            "summary_markdown": "Resolved VALIDATION_FAILED and NEEDS_WORK regressions; 47 passed.",
+            "summary": "Resolved VALIDATION_FAILED and NEEDS_WORK regressions; 47 passed.",
             "verification_proof": proof_with_null_rc,
         },
         client=mock_client,
     )
-    assert res["status"] == "pending_agent_gate"
+    assert res["status"] == "pending_gate"
     assert res["key"] == "KAN-616"

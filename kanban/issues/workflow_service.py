@@ -26,6 +26,7 @@ from kanban.issues.lease_service import (
 )
 from kanban.issues.proof import (
     VerificationProof,
+    hydrate_verification_proof,
     validate_proof_ticket_key,
     validate_reality_checker_report,
 )
@@ -372,7 +373,7 @@ async def begin_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     session: AsyncSession,
     caller: PrincipalContext,
     issue_ref: str,
-    plan_markdown: str,
+    plan_markdown: str | None = None,
     if_match: str | None = None,
     ttl_seconds: int = DEFAULT_LEASE_TTL_SECONDS,
     fencing_token: int | None = None,
@@ -424,17 +425,30 @@ async def begin_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             detail="Issue rework circuit breaker is tripped. Human intervention required.",
         )
 
-    # Validate plan markdown byte length
-    encoded_plan = plan_markdown.encode("utf-8")
-    if len(encoded_plan) < 1 or len(encoded_plan) > MAX_BODY_BYTES:
-        raise ProblemException(
-            code="VALIDATION_FAILED",
-            status=422,
-            title="Validation Failed",
-            detail="plan_markdown length must be between 1 and 65536 bytes",
-        )
-
-    normalized_plan = normalize_to_markdown(plan_markdown)
+    # Validate optional plan_markdown (lone surrogates and byte bounds)
+    has_plan = False
+    normalized_plan = ""
+    if plan_markdown is not None:
+        for idx, ch in enumerate(plan_markdown):
+            cp = ord(ch)
+            if _SURROGATE_MIN <= cp <= _SURROGATE_MAX:
+                raise ProblemException(
+                    code="VALIDATION_FAILED",
+                    status=422,
+                    title="Validation Failed",
+                    detail=f"plan_markdown contains invalid UTF-16 lone surrogate at offset {idx}",
+                )
+        encoded_plan = plan_markdown.encode("utf-8")
+        if len(encoded_plan) > MAX_BODY_BYTES:
+            raise ProblemException(
+                code="VALIDATION_FAILED",
+                status=422,
+                title="Validation Failed",
+                detail="plan_markdown length must be <= 65536 bytes",
+            )
+        if plan_markdown.strip():
+            has_plan = True
+            normalized_plan = normalize_to_markdown(plan_markdown)
 
     # 1. Assign caller principal if not already assigned
     assigned_row = (
@@ -537,10 +551,10 @@ async def begin_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     proj = await session.get(Project, issue.project_id)
     p_ident = proj.identifier if proj else "ISSUE"
 
-    if use_workpad:
+    if has_plan and use_workpad:
         await put_issue_workpad(session, caller, issue_ref, normalized_plan)
         comment_ref = f"{p_ident}-{issue.sequence_id}#workpad"
-    else:
+    elif has_plan:
         # 4. Post plan_markdown as an issue comment
         comment = IssueComment(
             workspace_id=caller.workspace_id,
@@ -565,6 +579,8 @@ async def begin_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             },
         )
         comment_ref = f"{p_ident}-{issue.sequence_id}#c-{str(comment.id)[:8]}"
+    else:
+        comment_ref = ""
 
     await session.flush()
     await session.refresh(issue)
@@ -945,6 +961,7 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         proj = await session.get(Project, issue.project_id)
         issue_key = f"{proj.identifier}-{issue.sequence_id}" if proj else str(issue.id)
         try:
+            verification_proof = hydrate_verification_proof(verification_proof, issue_key)
             parsed_proof = VerificationProof.model_validate(verification_proof)
             validate_proof_ticket_key(parsed_proof, issue_key)
         except (ValueError, ValidationError) as exc:

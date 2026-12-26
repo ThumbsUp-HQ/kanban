@@ -85,12 +85,7 @@ async def test_case_1_positive_link_and_remove(agent_test_env: AgentTestEnv) -> 
     )
     assert res_link["isError"] is False
     parsed_link = yaml.safe_load(res_link["content"][0]["text"])
-    assert parsed_link["status"] == "linked"
-    link_info = parsed_link["link"]
-    assert link_info["source"] == "KAN-142"
-    assert link_info["target"] == "KAN-150"
-    assert link_info["link_type"] == "blocks"
-    assert "type" not in link_info
+    assert parsed_link == {"linked": "KAN-142 blocks KAN-150"}
 
     # 2. Remove link
     res_remove = await _call_link_objects(
@@ -105,11 +100,7 @@ async def test_case_1_positive_link_and_remove(agent_test_env: AgentTestEnv) -> 
     )
     assert res_remove["isError"] is False
     parsed_remove = yaml.safe_load(res_remove["content"][0]["text"])
-    assert parsed_remove["status"] == "unlinked"
-    assert parsed_remove["link"]["source"] == "KAN-142"
-    assert parsed_remove["link"]["target"] == "KAN-150"
-    assert parsed_remove["link"]["link_type"] == "blocks"
-    assert "type" not in parsed_remove["link"]
+    assert parsed_remove == {"unlinked": "KAN-142 blocks KAN-150"}
 
 
 @pytest.mark.asyncio
@@ -362,7 +353,7 @@ async def test_case_7_link_objects_remove_not_found_and_help(agent_test_env: Age
     )
     assert res_rem_inbound["isError"] is False
     parsed_inbound = yaml.safe_load(res_rem_inbound["content"][0]["text"])
-    assert parsed_inbound["status"] == "unlinked"
+    assert parsed_inbound == {"unlinked": "KAN-142 blocks KAN-150"}
 
 
 @pytest.mark.asyncio
@@ -452,6 +443,6 @@ async def test_case_8_direct_handler_coverage(agent_test_env: AgentTestEnv) -> N
                 "action": "add",
             }
         )
-        assert res["status"] == "linked"
+        assert res == {"linked": "KAN-142 blocks KAN-150"}
     finally:
         reset_current_mcp_context(token)

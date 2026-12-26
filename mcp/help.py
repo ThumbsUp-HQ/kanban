@@ -31,7 +31,14 @@ _DEFAULT_PRIORITIES: Final[list[str]] = ["urgent", "high", "medium", "low", "non
 _MAX_DETAIL_PROJECTS: Final[int] = 8
 
 _TOOL_PARAM_DEFAULTS: dict[str, dict[str, str]] = {
-    "update_ticket": {"identifier": "KAN-142 | uuid", "description_mode": "append | replace"},
+    "update_ticket": {
+        "identifier": "KAN-142 | uuid",
+        "original_text": "str (snippet replace, no etag)",
+        "replacement_text": "str",
+        "append": "str (append, no etag)",
+        "workpad": "str ('' clears)",
+        "etag": "12..64 hex (for full description replace)",
+    },
     "read_ticket": {"identifier": "KAN-142 | uuid", "lod": "summary | standard | full"},
     "create_ticket": {
         "project": "KAN",
@@ -44,18 +51,24 @@ _TOOL_PARAM_DEFAULTS: dict[str, dict[str, str]] = {
         ),
     },
     "search_tickets": {"query": "str", "project": "KAN", "lod": "summary | standard | full"},
-    "begin_work": {"identifier": "KAN-142 | uuid"},
-    "transition_ticket": {"identifier": "KAN-142 | uuid", "to_state": "str"},
-    "complete_work": {
+    "begin_work": {"identifier": "KAN-142 | ['KAN-1', 'KAN-2']", "plan": "str (optional)"},
+    "transition_ticket": {
         "identifier": "KAN-142 | uuid",
-        "summary_markdown": "str",
-        "verification_proof": "object",
+        "to_state": "str",
+        "comment": "str (optional)",
     },
-    "add_comment": {"identifier": "KAN-142 | uuid", "body_markdown": "str", "ack_mentions": "bool"},
+    "complete_work": {
+        "identifier": "KAN-142 | ['KAN-1', 'KAN-2']",
+        "summary": "str (optional)",
+        "verification_proof": "object (optional)",
+    },
+    "add_comment": {"identifier": "KAN-142 | uuid", "body": "str"},
     "link_objects": {
         "source": "KAN-142 | uuid",
         "target": "KAN-150 | uuid",
-        "link_type": "blocks | blocked_by | relates_to | duplicates | duplicated_by",
+        "link_type": (
+            "blocks | blocked_by | relates_to | duplicates | duplicated_by | verified_by_doc"
+        ),
         "action": "add | remove",
     },
     "ping_agent": {"action": "ping | help | echo", "message": "str"},

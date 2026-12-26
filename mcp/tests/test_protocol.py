@@ -54,7 +54,6 @@ async def test_case_1_positive_initialize_and_tools_list(
                 "complete_work",
                 "add_comment",
                 "link_objects",
-                "update_workpad",
             ],
             "search_tickets",
             {"gate_status": "approved"},
@@ -1422,7 +1421,7 @@ async def test_pre_scope_semantic_aliases_and_pre_validate_security_ordering() -
     assert json.loads(bytes(res_cw.body))["result"]["isError"] is False
     assert seen_calls[-1] == (
         "complete_work",
-        {"identifier": "KAN-10", "summary_markdown": "Shipped fix"},
+        {"identifier": "KAN-10", "summary": "Shipped fix"},
     )
 
     # 2. Security ordering: pinned scope blocks ticket_id="FOREIGN-1" & project_slug="FOREIGN"

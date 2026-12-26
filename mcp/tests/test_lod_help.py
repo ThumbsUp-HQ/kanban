@@ -638,9 +638,9 @@ async def test_build_help_workflow_tools() -> None:
     assert "state" not in tt_help["params"]
 
     cw_help = await build_help("complete_work")
-    assert cw_help["params"]["identifier"] == "KAN-142 | uuid"
-    assert cw_help["params"]["summary_markdown"] == "str"
-    assert cw_help["params"]["verification_proof"] == "object"
+    assert cw_help["params"]["identifier"] == "KAN-142 | ['KAN-1', 'KAN-2']"
+    assert cw_help["params"]["summary"] == "str (optional)"
+    assert cw_help["params"]["verification_proof"] == "object (optional)"
 
 
 @pytest.mark.asyncio

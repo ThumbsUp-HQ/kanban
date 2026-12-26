@@ -13,6 +13,7 @@ from typing import Any
 
 import httpx
 import pytest
+import yaml
 
 from mcp.cli.main import main_admin, main_agent, main_docs
 from mcp.cli.schema_cli import parse_and_execute_cli
@@ -405,7 +406,7 @@ async def test_negative_self_correcting_error_parity(monkeypatch: pytest.MonkeyP
 
 
 def test_100_percent_tool_coverage_inventory() -> None:
-    """Verify 100% of the 25 tools across agent (10), docs (3), and admin (12) are wired to kanban-cli."""
+    """Verify 100% of the 24 tools across agent (9), docs (3), and admin (12) are wired to kanban-cli."""
     from mcp.cli.schema_cli import build_unified_cli_parser
 
     _parser, dispatch = build_unified_cli_parser()
@@ -414,13 +415,15 @@ def test_100_percent_tool_coverage_inventory() -> None:
     docs_reg = build_docs_registry()
     admin_reg = build_admin_registry()
 
-    assert len(agent_reg.list_specs()) == 10
+    assert len(agent_reg.list_specs()) == 9
     assert len(docs_reg.list_specs()) == 3
     assert len(admin_reg.list_specs()) == 12
     total_mcp_tools = (
         len(agent_reg.list_specs()) + len(docs_reg.list_specs()) + len(admin_reg.list_specs())
     )
-    assert total_mcp_tools == 25
+    assert total_mcp_tools == 24
+    # Hidden update-workpad shim remains wired in CLI dispatch
+    assert "update-workpad" in dispatch
 
     # Verify all agent tools are mapped
     for spec in agent_reg.list_specs():
@@ -754,3 +757,64 @@ async def test_search_tickets_cli_flag_forwarding_and_project_help(
     assert req_body["workspace"] == "default"
     assert req_body["filters"]["state_names"] == ["Todo"]
     assert "KAN-1" in cap_out.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_kan881_cli_update_workpad_shim_and_batch_identifier_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Boundary: hidden kanban-cli-agent update-workpad shim + dual string|array identifier."""
+    captured_reqs: list[tuple[str, str, dict[str, Any]]] = []
+
+    def _mock_transport(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/auth/session":
+            return httpx.Response(200, json={"csrf_token": "csrf"})
+        body = json.loads(request.content.decode()) if request.content else {}
+        captured_reqs.append((request.method, request.url.path, body))
+        if request.url.path.endswith("/workpad"):
+            return httpx.Response(200, json={"issue_key": "KAN-1", "revision": 4})
+        if request.url.path.endswith("/begin-work"):
+            key = request.url.path.split("/")[4]
+            return httpx.Response(
+                200,
+                json={"key": key, "state": {"name": "In Progress"}, "etag": "a" * 64},
+            )
+        return httpx.Response(200, json={})
+
+    client = KanbanApiClient(
+        mode="cli_remote",
+        base_url="http://localhost:8080",
+        transport=httpx.MockTransport(_mock_transport),
+        api_token="kb_parity_shim_token",
+    )
+
+    from mcp.cli.schema_cli import build_agent_cli_parser
+
+    agent_parser, agent_dispatch = build_agent_cli_parser()
+    assert "update-workpad" in agent_dispatch
+    assert "update_workpad" not in {s.name for s in create_agent_registry().list_specs()}
+    help_text = agent_parser.format_help()
+    assert "Deprecated CLI shim" not in help_text
+    assert "update-workpad " not in help_text
+    assert "==SUPPRESS==" not in help_text.split("update-workpad")[-1].splitlines()[0]
+
+    cap_out = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", cap_out)
+    ret_wp = await parse_and_execute_cli(
+        ["update-workpad", "--identifier", "KAN-1", "--body-markdown", "CLI shim pad"],
+        client=client,
+    )
+    assert ret_wp == 0
+    out_wp = yaml.safe_load(cap_out.getvalue())
+    assert out_wp == {"key": "KAN-1", "revision": 4}
+
+    cap_bw = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", cap_bw)
+    ret_bw = await parse_and_execute_cli(
+        ["begin-work", "--identifier", "KAN-1", "--identifier", "KAN-2"],
+        client=client,
+    )
+    assert ret_bw == 0
+    out_bw = yaml.safe_load(cap_bw.getvalue())
+    assert out_bw == {"started": ["KAN-1", "KAN-2"], "state": "In Progress"}
+    await client.aclose()
