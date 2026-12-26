@@ -279,7 +279,7 @@ async def _apply_or_revoke_ephemeral_acl(  # noqa: PLR0913
 
 
 @contextlib.asynccontextmanager
-async def _ephemeral_agent_write_scope(
+async def _ephemeral_agent_write_scope(  # noqa: C901, PLR0912
     session: AsyncSession,
     *,
     workspace_id: uuid.UUID,
@@ -300,40 +300,60 @@ async def _ephemeral_agent_write_scope(
             session, workspace_id, issue_id, actor_id
         )
 
-    if not needs_ephemeral_acl:
-        if switch_needed:
-            await _set_app_principal(session, str(actor_id))
-        try:
-            yield
-        finally:
-            if switch_needed:
-                await _set_app_principal(session, saved_p or "")
-        return
+    prev_in_scope = session.info.get("_in_ephemeral_agent_scope")
+    if switch_needed:
+        session.info["_in_ephemeral_agent_scope"] = True
 
-    async with session.begin_nested():
-        await _apply_or_revoke_ephemeral_acl(
-            session,
-            workspace_id=workspace_id,
-            issue_id=issue_id,
-            author_id=actor_id,
-            prev_acl_id=prev_acl_id,
-            prev_acl_mask=prev_acl_mask,
-            revoke=False,
-        )
+    completed_ok = False
+    try:
+        if not needs_ephemeral_acl:
+            if switch_needed:
+                await _set_app_principal(session, str(actor_id))
+            try:
+                yield
+                completed_ok = True
+            finally:
+                if switch_needed:
+                    await _set_app_principal(session, saved_p or "")
+        else:
+            async with session.begin_nested():
+                await _apply_or_revoke_ephemeral_acl(
+                    session,
+                    workspace_id=workspace_id,
+                    issue_id=issue_id,
+                    author_id=actor_id,
+                    prev_acl_id=prev_acl_id,
+                    prev_acl_mask=prev_acl_mask,
+                    revoke=False,
+                )
+                if switch_needed:
+                    await _set_app_principal(session, str(actor_id))
+                try:
+                    yield
+                    completed_ok = True
+                finally:
+                    if switch_needed:
+                        await _set_app_principal(session, saved_p or "")
+                await _apply_or_revoke_ephemeral_acl(
+                    session,
+                    workspace_id=workspace_id,
+                    issue_id=issue_id,
+                    author_id=actor_id,
+                    prev_acl_id=prev_acl_id,
+                    prev_acl_mask=prev_acl_mask,
+                    revoke=True,
+                )
+    finally:
         if switch_needed:
-            await _set_app_principal(session, str(actor_id))
-        yield
-        if switch_needed:
-            await _set_app_principal(session, saved_p or "")
-        await _apply_or_revoke_ephemeral_acl(
-            session,
-            workspace_id=workspace_id,
-            issue_id=issue_id,
-            author_id=actor_id,
-            prev_acl_id=prev_acl_id,
-            prev_acl_mask=prev_acl_mask,
-            revoke=True,
-        )
+            if prev_in_scope is None:
+                session.info.pop("_in_ephemeral_agent_scope", None)
+            else:
+                session.info["_in_ephemeral_agent_scope"] = prev_in_scope
+        deferred = session.info.pop("_deferred_gate_envelopes", [])
+
+    if completed_ok and deferred:
+        for fn, env in deferred:
+            await fn(session, env)
 
 
 async def _post_agent_gate_comment(  # noqa: PLR0913
@@ -463,13 +483,14 @@ async def _find_next_agent_hooks(
     return [h for h in all_agent_hooks if (h.sort_rank, str(h.id)) > current_key]
 
 
-async def _open_next_agent_invocation(
+async def _open_next_agent_invocation(  # noqa: PLR0913
     session: AsyncSession,
     *,
     execution: WorkflowTransitionExecution,
     issue: Issue,
     next_hook: WorkflowTransitionHook,
     now: dt.datetime,
+    actor_channel: str | None = None,
 ) -> WorkflowTransitionExecution:
     """Verify next agent hook manifest and dispatch its running invocation."""
     if not _is_valid_hook_manifest(next_hook):
@@ -494,6 +515,10 @@ async def _open_next_agent_invocation(
     )
     next_deadline = now + dt.timedelta(milliseconds=next_timeout)
 
+    out_payload: dict[str, Any] = {"deadline_at": next_deadline.isoformat()}
+    if actor_channel in ("human", "agent_delegated"):
+        out_payload["actor_channel"] = actor_channel
+
     next_inv = WorkflowHookInvocation(
         id=uuid.uuid7() if hasattr(uuid, "uuid7") else uuid.uuid4(),
         workspace_id=execution.workspace_id,
@@ -503,7 +528,7 @@ async def _open_next_agent_invocation(
         status="running",
         started_at=now,
         deadline_at=next_deadline,
-        output_json={"deadline_at": next_deadline.isoformat()},
+        output_json=out_payload,
     )
     session.add(next_inv)
     await session.flush()
@@ -535,7 +560,7 @@ class AgentGateDispatcher:
         caller: PrincipalContext,
     ) -> TransitionOutcome:
         """Dispatch async agent gate hold, returning HTTP 202 TransitionOutcome."""
-        del caller
+        caller_channel = caller.actor_channel
         now = dt.datetime.now(dt.UTC)
 
         # 1. Lock issue
@@ -600,7 +625,10 @@ class AgentGateDispatcher:
             status="running",
             started_at=now,
             deadline_at=deadline_at,
-            output_json={"deadline_at": deadline_at.isoformat()},
+            output_json={
+                "deadline_at": deadline_at.isoformat(),
+                "actor_channel": caller_channel,
+            },
         )
         session.add(inv)
         await session.flush()
@@ -663,6 +691,7 @@ class AgentGateDispatcher:
                 "harness_label": harness_label,
                 "agent_slug": agent_slug,
                 "execution_id": str(execution.id),
+                "actor_channel": caller_channel,
                 "tool_call_count": 0,
                 "has_transcript": False,
                 "transcript_url": build_transcript_api_url(issue.id, execution.id),
@@ -765,6 +794,40 @@ class GateCoordinator:
             error_code=error_code,
             detail=detail,
         )
+
+    @classmethod
+    async def _resolve_execution_actor_channel(
+        cls,
+        session: AsyncSession,
+        execution_id: uuid.UUID,
+        invocation: WorkflowHookInvocation | None = None,
+        inv_rows: Sequence[WorkflowHookInvocation] = (),
+    ) -> str:
+        """Resolve the original invoking actor_channel ('human' or 'agent_delegated')."""
+        candidates: list[object] = []
+        if invocation is not None:
+            candidates.append(invocation.output_json)
+        candidates.extend(row.output_json for row in inv_rows)
+        if not candidates:
+            rows = (
+                await session.execute(
+                    select(WorkflowHookInvocation.output_json)
+                    .where(WorkflowHookInvocation.execution_id == execution_id)
+                    .order_by(WorkflowHookInvocation.started_at.asc())
+                )
+            ).scalars()
+            candidates.extend(rows)
+
+        for out in candidates:
+            if isinstance(out, dict):
+                ch = out.get("actor_channel")
+                if ch in ("human", "agent_delegated"):
+                    return str(ch)
+
+        raw_sess_ch = session.info.get("actor_channel")
+        if raw_sess_ch in ("human", "agent_delegated"):
+            return str(raw_sess_ch)
+        return "human"
 
     @classmethod
     async def record_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
@@ -871,11 +934,13 @@ class GateCoordinator:
         harness_label = compute_harness_label(agent_def)
 
         # 3. Validate decision.field_updates against hook.allowed_mutable_fields
+        fail_open_warn_code: str | None = None
         if decision.field_updates:
             try:
                 validate_field_updates(hook.allowed_mutable_fields, dict(decision.field_updates))
             except ProblemException:
                 if hook.failure_policy == "fail_open_warn":
+                    fail_open_warn_code = "HOOK_MUTATION_NOT_ALLOWED"
                     inv_actor = (
                         agent_def.principal_id if agent_def else execution.invoking_principal_id
                     )
@@ -892,7 +957,13 @@ class GateCoordinator:
                             object_id=issue.id,
                             actor_principal_id=inv_actor,
                             event_type=ActivityEventType.HOOK_FAIL_OPEN_WARN,
-                            payload={"hook_name": hook.name, "error": "HOOK_MUTATION_NOT_ALLOWED"},
+                            payload={
+                                "hook_name": hook.name,
+                                "error": "HOOK_MUTATION_NOT_ALLOWED",
+                                "execution_id": str(execution.id),
+                                "gate_evaluated": False,
+                                "fail_open_warn": True,
+                            },
                         )
                     decision = GateDecision(
                         decision=decision.decision,
@@ -902,11 +973,17 @@ class GateCoordinator:
                         add_links=decision.add_links,
                         verdict_sha256=decision.verdict_sha256,
                         latency_ms=decision.latency_ms,
+                        cited_files=decision.cited_files,
+                        grade=decision.grade,
                     )
                 else:
                     return await cls.record_failure(
                         session, execution.id, hook.id, "HOOK_MUTATION_NOT_ALLOWED"
                     )
+
+        invoker_channel = await cls._resolve_execution_actor_channel(
+            session, execution.id, invocation=invocation
+        )
 
         # 4. Handle REJECT verdict
         if decision.decision == "reject":
@@ -997,6 +1074,7 @@ class GateCoordinator:
                         "latency_ms": decision.latency_ms,
                         "reason_preview": reason_preview,
                         "execution_id": str(execution.id),
+                        "actor_channel": invoker_channel,
                         "tool_call_count": tool_call_count,
                         "has_transcript": has_transcript,
                         "transcript_url": build_transcript_api_url(issue.id, execution.id),
@@ -1047,6 +1125,8 @@ class GateCoordinator:
                 "decision": "approve",
                 "field_updates": dict(decision.field_updates),
                 "verdict_sha256": verdict_hex,
+                "actor_channel": invoker_channel,
+                **({"fail_open_warn": fail_open_warn_code} if fail_open_warn_code else {}),
             }
             await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
 
@@ -1056,6 +1136,7 @@ class GateCoordinator:
                 issue=issue,
                 next_hook=next_hooks[0],
                 now=now,
+                actor_channel=invoker_channel,
             )
 
         # 6. Last agent hook approved: check composite TOCTOU invariants
@@ -1107,6 +1188,7 @@ class GateCoordinator:
                         "hook_name": hook.name,
                         "reason": "STALE_SNAPSHOT",
                         "execution_id": str(execution.id),
+                        "actor_channel": invoker_channel,
                         "tool_call_count": tool_call_count,
                         "has_transcript": has_transcript,
                         "transcript_url": build_transcript_api_url(issue.id, execution.id),
@@ -1153,6 +1235,8 @@ class GateCoordinator:
             "reason": bounded_reason,
             "reason_preview": reason_preview,
             "grade": decision.grade,
+            "actor_channel": invoker_channel,
+            **({"fail_open_warn": fail_open_warn_code} if fail_open_warn_code else {}),
         }
 
         # Apply accumulated field updates across all hook invocations
@@ -1162,6 +1246,14 @@ class GateCoordinator:
             .order_by(WorkflowHookInvocation.started_at)
         )
         inv_rows = (await session.execute(inv_list_stmt)).scalars().all()
+        has_prior_fail_open_warn = any(
+            bool((r.output_json or {}).get("fail_open_warn")) for r in inv_rows
+        )
+        has_fail_open_warn = fail_open_warn_code is not None or has_prior_fail_open_warn
+        has_degraded_hook = any(
+            r.status in ("error", "timed_out", "rejected", "skipped") for r in inv_rows
+        )
+        is_clean_gate_pass = not has_fail_open_warn and not has_degraded_hook
         accumulated_updates: dict[str, Any] = {}
         for r in inv_rows:
             if r.output_json and isinstance(r.output_json.get("field_updates"), dict):
@@ -1235,6 +1327,9 @@ class GateCoordinator:
             "reason": bounded_reason,
             "reason_preview": reason_preview,
             "grade": decision.grade,
+            "gate_evaluated": is_clean_gate_pass,
+            "fail_open_warn": fail_open_warn_code or has_prior_fail_open_warn,
+            "gate_bypassed": False,
         }
         execution.completed_at = now
 
@@ -1299,6 +1394,10 @@ class GateCoordinator:
                     "verdict_sha256": verdict_hex,
                     "latency_ms": decision.latency_ms,
                     "execution_id": str(execution.id),
+                    "actor_channel": invoker_channel,
+                    "gate_evaluated": is_clean_gate_pass,
+                    "fail_open_warn": has_fail_open_warn,
+                    "gate_bypassed": False,
                     "tool_call_count": tool_call_count,
                     "has_transcript": has_transcript,
                     "transcript_url": build_transcript_api_url(issue.id, execution.id),
@@ -1466,6 +1565,9 @@ class GateCoordinator:
         harness_label = compute_harness_label(agent_def)
 
         is_timeout = effective_code in {"TIMED_OUT", "GATE_TIMEOUT"}
+        invoker_channel = await cls._resolve_execution_actor_channel(
+            session, execution.id, invocation=invocation
+        )
 
         # Check failure_policy: fail_open_warn vs fail_closed (completed state MUST fail closed)
         is_completed_target = to_state is not None and to_state.state_group == "completed"
@@ -1477,6 +1579,12 @@ class GateCoordinator:
             inv_status = "timed_out" if is_timeout else "error"
             invocation.status = inv_status
             invocation.error_code = effective_code
+            invocation.output_json = {
+                **(invocation.output_json or {}),
+                "fail_open_warn": effective_code,
+                "gate_evaluated": False,
+                "actor_channel": invoker_channel,
+            }
             invocation.completed_at = now
 
             tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
@@ -1502,6 +1610,9 @@ class GateCoordinator:
                         "hook_name": hook.name,
                         "error": effective_code,
                         "execution_id": str(execution.id),
+                        "actor_channel": invoker_channel,
+                        "gate_evaluated": False,
+                        "fail_open_warn": True,
                         "tool_call_count": tool_call_count,
                         "has_transcript": has_transcript,
                         "transcript_url": build_transcript_api_url(issue.id, execution.id),
@@ -1519,6 +1630,7 @@ class GateCoordinator:
                     issue=issue,
                     next_hook=next_hooks[0],
                     now=now,
+                    actor_channel=invoker_channel,
                 )
 
             # Last hook with fail_open_warn -> check composite TOCTOU and commit
@@ -1544,7 +1656,12 @@ class GateCoordinator:
             issue.state_id = execution.to_state_id
             issue.pending_transition_exec_id = None
             execution.status = "approved"
-            execution.verdict_json = {"decision": "approve", "fail_open_warn": effective_code}
+            execution.verdict_json = {
+                "decision": "approve",
+                "fail_open_warn": effective_code,
+                "gate_evaluated": False,
+                "gate_bypassed": False,
+            }
             execution.completed_at = now
             await session.flush()
             await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
@@ -1640,6 +1757,7 @@ class GateCoordinator:
                     "harness_label": harness_label,
                     "error": effective_code,
                     "execution_id": str(execution.id),
+                    "actor_channel": invoker_channel,
                     "tool_call_count": tool_call_count,
                     "has_transcript": has_transcript,
                     "transcript_url": build_transcript_api_url(issue.id, execution.id),

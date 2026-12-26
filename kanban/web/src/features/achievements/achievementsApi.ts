@@ -53,6 +53,7 @@ export interface AchievementsSummary {
   treat_score: number;
   human_actions_total: number;
   agent_delegated_total: number;
+  current_zero_defect_streak?: number;
   best_zero_defect_streak: number;
   achievement_toast_mode: AchievementToastMode;
   pinned_achievement_ids: string[];

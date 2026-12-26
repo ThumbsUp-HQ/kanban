@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
@@ -14,7 +15,6 @@ from kanban.achievements.schemas import ActorChannel, DefinitionChannel, MetricS
 from kanban.services.activity import ActivityEventType
 
 if TYPE_CHECKING:
-    import uuid
     from collections.abc import Mapping, Sequence
 
 EDIT_COALESCE_SECONDS: Final[int] = 120
@@ -425,6 +425,20 @@ def is_bulk_import_activity(event_type: str, payload: Mapping[str, Any]) -> bool
     return action in _BULK_IMPORT_MARKER_VALUES or source in _BULK_IMPORT_MARKER_VALUES
 
 
+def is_valid_gate_approved_payload(payload: Mapping[str, Any]) -> bool:
+    """Return True only when a GATE_APPROVED payload represents a real, non-warned gate pass."""
+    exec_id_raw = payload.get("execution_id")
+    if not exec_id_raw or isinstance(exec_id_raw, bool):
+        return False
+    try:
+        uuid.UUID(str(exec_id_raw))
+    except (ValueError, TypeError, AttributeError):
+        return False
+    if payload.get("fail_open_warn") or payload.get("gate_bypassed"):
+        return False
+    return payload.get("gate_evaluated") is not False
+
+
 def evaluate_boop_sliding_window(
     timestamps: Sequence[datetime],
     now: datetime,
@@ -597,19 +611,22 @@ def derive_simple_signals_for_activity(  # noqa: C901, PLR0912, PLR0913
         )
 
     if event_type == ActivityEventType.GATE_APPROVED.value:
-        signals.append(
-            MetricSignalSpec(
-                metric_key="quality.zero_defect_streak",
-                actor_channel=actor_channel,
-                delta=1,
-                streak_mode="increment",
-                transaction_ref=tx_ref,
-                metadata={"event_type": event_type},
+        if is_valid_gate_approved_payload(payload):
+            signals.append(
+                MetricSignalSpec(
+                    metric_key="quality.zero_defect_streak",
+                    actor_channel=actor_channel,
+                    delta=1,
+                    streak_mode="increment",
+                    transaction_ref=tx_ref,
+                    metadata={"event_type": event_type},
+                )
             )
-        )
     elif event_type in (
         ActivityEventType.GATE_REJECTED.value,
         ActivityEventType.GATE_ABORTED_STALE.value,
+        ActivityEventType.GATE_TIMED_OUT.value,
+        ActivityEventType.SYNC_HOOK_REJECTED.value,
     ):
         signals.append(
             MetricSignalSpec(

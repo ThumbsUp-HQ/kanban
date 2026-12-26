@@ -31,6 +31,7 @@ from database.models import (
     Principal,
     ProjectRepoBinding,
     UserPreference,
+    WorkflowHookInvocation,
     WorkflowState,
     WorkflowTransitionExecution,
     WorkflowTransitionHook,
@@ -46,6 +47,7 @@ from kanban.achievements.rules import (
     evaluate_boop_sliding_window,
     is_crazy_ideas_state,
     is_dash_or_external_url,
+    is_valid_gate_approved_payload,
     make_dedup_key,
     should_silence_toast,
 )
@@ -334,18 +336,125 @@ def _resolve_actor_channel(session: AsyncSession) -> ActorChannel:
     return "human"
 
 
+_GATE_ATTRIBUTION_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        ActivityEventType.GATE_APPROVED.value,
+        ActivityEventType.GATE_REJECTED.value,
+        ActivityEventType.GATE_ABORTED_STALE.value,
+        ActivityEventType.GATE_TIMED_OUT.value,
+        ActivityEventType.SYNC_HOOK_REJECTED.value,
+    }
+)
+_DEGRADED_HOOK_INVOCATION_STATUSES: frozenset[str] = frozenset(
+    {"error", "timed_out", "rejected", "skipped"}
+)
+_PASSED_HOOK_INVOCATION_STATUSES: frozenset[str] = frozenset({"allowed", "mutated"})
+
+
+async def _resolve_gate_execution_actor_channel(
+    session: AsyncSession,
+    *,
+    exec_uuid: uuid.UUID,
+    workspace_id: uuid.UUID,
+    payload: Mapping[str, Any],
+) -> ActorChannel:
+    """Resolve consistent actor_channel for gate approvals, rejections, and timeouts."""
+    payload_ch = payload.get("actor_channel")
+    if payload_ch in ("human", "agent_delegated"):
+        return cast("ActorChannel", payload_ch)
+
+    inv_outputs = (
+        (
+            await session.execute(
+                select(WorkflowHookInvocation.output_json)
+                .where(
+                    WorkflowHookInvocation.execution_id == exec_uuid,
+                    WorkflowHookInvocation.workspace_id == workspace_id,
+                )
+                .order_by(WorkflowHookInvocation.started_at.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for out in inv_outputs:
+        if isinstance(out, dict):
+            ch = out.get("actor_channel")
+            if ch in ("human", "agent_delegated"):
+                return cast("ActorChannel", ch)
+
+    pending_payloads = (
+        (
+            await session.execute(
+                select(ActivityRecord.payload)
+                .where(
+                    ActivityRecord.workspace_id == workspace_id,
+                    ActivityRecord.event_type == ActivityEventType.GATE_PENDING.value,
+                )
+                .order_by(ActivityRecord.recorded_at.desc())
+                .limit(20)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    exec_str = str(exec_uuid)
+    for p in pending_payloads:
+        if isinstance(p, dict) and str(p.get("execution_id") or "") == exec_str:
+            ch = p.get("actor_channel")
+            if ch in ("human", "agent_delegated"):
+                return cast("ActorChannel", ch)
+
+    return _resolve_actor_channel(session)
+
+
 async def _resolve_target_principal_and_channel(
     session: AsyncSession,
     *,
     event_type: str,
+    workspace_id: uuid.UUID,
     actor_principal_id: uuid.UUID | None,
     payload: Mapping[str, Any],
 ) -> tuple[uuid.UUID, ActorChannel] | None:
+    if event_type in _GATE_ATTRIBUTION_EVENT_TYPES:
+        exec_id_raw = payload.get("execution_id")
+        if exec_id_raw and not isinstance(exec_id_raw, bool):
+            with contextlib.suppress(ValueError, TypeError):
+                exec_uuid = uuid.UUID(str(exec_id_raw))
+                invoker_id = (
+                    await session.execute(
+                        select(WorkflowTransitionExecution.invoking_principal_id).where(
+                            WorkflowTransitionExecution.id == exec_uuid,
+                            WorkflowTransitionExecution.workspace_id == workspace_id,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if invoker_id is not None:
+                    inv_type = (
+                        await session.execute(
+                            select(Principal.principal_type).where(Principal.id == invoker_id)
+                        )
+                    ).scalar_one_or_none()
+                    if inv_type == "USER":
+                        gate_channel = await _resolve_gate_execution_actor_channel(
+                            session,
+                            exec_uuid=exec_uuid,
+                            workspace_id=workspace_id,
+                            payload=payload,
+                        )
+                        return invoker_id, gate_channel
+
     principal_ctx = session.info.get("principal_context")
     if _is_non_attributable_principal_ctx(principal_ctx):
         return None
 
-    actor_channel = _resolve_actor_channel(session)
+    payload_ch = payload.get("actor_channel")
+    is_gate_event = event_type in _GATE_ATTRIBUTION_EVENT_TYPES
+    actor_channel: ActorChannel = (
+        cast("ActorChannel", payload_ch)
+        if (is_gate_event and payload_ch in ("human", "agent_delegated"))
+        else _resolve_actor_channel(session)
+    )
     if actor_principal_id is None or actor_principal_id == uuid.UUID(int=0):
         return None
 
@@ -358,33 +467,71 @@ async def _resolve_target_principal_and_channel(
     if p_type == "USER":
         return actor_principal_id, actor_channel
 
-    if event_type in (
-        ActivityEventType.GATE_APPROVED.value,
-        ActivityEventType.GATE_REJECTED.value,
-        ActivityEventType.GATE_ABORTED_STALE.value,
-        ActivityEventType.GATE_TIMED_OUT.value,
-    ):
-        exec_id_raw = payload.get("execution_id")
-        if exec_id_raw:
-            with contextlib.suppress(ValueError, TypeError):
-                exec_uuid = uuid.UUID(str(exec_id_raw))
-                invoker_id = (
-                    await session.execute(
-                        select(WorkflowTransitionExecution.invoking_principal_id).where(
-                            WorkflowTransitionExecution.id == exec_uuid
-                        )
-                    )
-                ).scalar_one_or_none()
-                if invoker_id is not None:
-                    inv_type = (
-                        await session.execute(
-                            select(Principal.principal_type).where(Principal.id == invoker_id)
-                        )
-                    ).scalar_one_or_none()
-                    if inv_type == "USER":
-                        return invoker_id, actor_channel
-
     return None
+
+
+async def _verify_real_gate_execution_pass(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    payload: Mapping[str, Any],
+) -> bool:
+    """Verify execution and >=1 enabled non-degraded hook invocation in workspace_id."""
+    if not is_valid_gate_approved_payload(payload):
+        return False
+
+    try:
+        exec_uuid = uuid.UUID(str(payload["execution_id"]))
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+    exec_row = (
+        await session.execute(
+            select(
+                WorkflowTransitionExecution.status,
+                WorkflowTransitionExecution.verdict_json,
+            ).where(
+                WorkflowTransitionExecution.id == exec_uuid,
+                WorkflowTransitionExecution.workspace_id == workspace_id,
+            )
+        )
+    ).first()
+    if exec_row is None or exec_row[0] != "approved":
+        return False
+
+    verdict = exec_row[1] if isinstance(exec_row[1], dict) else {}
+    if (
+        verdict.get("fail_open_warn")
+        or verdict.get("gate_bypassed")
+        or verdict.get("gate_evaluated") is False
+    ):
+        return False
+
+    inv_rows = (
+        await session.execute(
+            select(
+                WorkflowHookInvocation.status,
+                WorkflowTransitionHook.is_enabled,
+            )
+            .outerjoin(
+                WorkflowTransitionHook,
+                WorkflowTransitionHook.id == WorkflowHookInvocation.hook_id,
+            )
+            .where(
+                WorkflowHookInvocation.execution_id == exec_uuid,
+                WorkflowHookInvocation.workspace_id == workspace_id,
+            )
+        )
+    ).all()
+    if not inv_rows or any(
+        str(status) in _DEGRADED_HOOK_INVOCATION_STATUSES for status, _ in inv_rows
+    ):
+        return False
+
+    return any(
+        is_enabled is True and str(status) in _PASSED_HOOK_INVOCATION_STATUSES
+        for status, is_enabled in inv_rows
+    )
 
 
 async def _evaluate_issue_created_extras(
@@ -776,6 +923,15 @@ async def handle_activity_event(
     activity_id = getattr(envelope, "activity_id", None)
     tx_ref = str(activity_id) if activity_id is not None else None
 
+    if (
+        session.info.get("_in_ephemeral_agent_scope")
+        and ev_type == ActivityEventType.GATE_APPROVED.value
+    ):
+        deferred = session.info.setdefault("_deferred_gate_envelopes", [])
+        if isinstance(deferred, list):
+            deferred.append((handle_activity_event, envelope))
+        return
+
     async with session.begin_nested():
         if activity_id is not None:
             eval_key = make_dedup_key("activity_eval", str(activity_id))
@@ -792,6 +948,7 @@ async def handle_activity_event(
         resolved = await _resolve_target_principal_and_channel(
             session,
             event_type=ev_type,
+            workspace_id=envelope.workspace_id,
             actor_principal_id=envelope.actor_principal_id,
             payload=payload,
         )
@@ -818,6 +975,24 @@ async def handle_activity_event(
             activity_id=activity_id,
             payload=payload,
         )
+        if any(
+            s.metric_key == "quality.zero_defect_streak" and s.streak_mode == "increment"
+            for s in signals
+        ):
+            verified_gate = await _verify_real_gate_execution_pass(
+                session,
+                workspace_id=ctx.workspace_id,
+                payload=payload,
+            )
+            if not verified_gate:
+                signals = [
+                    s
+                    for s in signals
+                    if not (
+                        s.metric_key == "quality.zero_defect_streak"
+                        and s.streak_mode == "increment"
+                    )
+                ]
         signals.extend(await _collect_conditional_signals(session, ctx, signals))
 
         if signals:

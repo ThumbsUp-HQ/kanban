@@ -106,6 +106,7 @@ class AchievementsSummary(BaseModel):
     treat_score: int
     human_actions_total: int
     agent_delegated_total: int
+    current_zero_defect_streak: int = 0
     best_zero_defect_streak: int
     achievement_toast_mode: AchievementToastMode
     pinned_achievement_ids: list[str] = Field(default_factory=list)
@@ -209,9 +210,9 @@ def _compute_series_counter(
         cur_streak = max(h_cur, a_cur)
         best_streak = max(h_best, a_best)
 
-    current_value = (
-        max(raw_val, best_streak) if metric_key == "quality.zero_defect_streak" else raw_val
-    )
+    # Streak series: use best_streak because apply_metric_signal increments value monotonically
+    # and never resets value on streak_mode='reset'.
+    current_value = best_streak if metric_key == "quality.zero_defect_streak" else raw_val
     return current_value, cur_streak, best_streak
 
 
@@ -315,7 +316,7 @@ async def _load_counter_stats(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     principal_id: uuid.UUID,
-) -> tuple[dict[tuple[str, str], tuple[int, int, int]], int, int, int]:
+) -> tuple[dict[tuple[str, str], tuple[int, int, int]], int, int, int, int]:
     """Load per-metric counters and aggregate human, agent, and streak totals."""
     counters_res = await session.execute(
         text(
@@ -328,6 +329,7 @@ async def _load_counter_stats(
     counter_map: dict[tuple[str, str], tuple[int, int, int]] = {}
     human_actions_total = 0
     agent_delegated_total = 0
+    current_zero_defect_streak = 0
     best_zero_defect_streak = 0
 
     for row in counters_res.mappings().all():
@@ -342,9 +344,16 @@ async def _load_counter_stats(
         elif channel == "agent_delegated":
             agent_delegated_total += val
         if m_key == "quality.zero_defect_streak":
+            current_zero_defect_streak = max(current_zero_defect_streak, cur_streak)
             best_zero_defect_streak = max(best_zero_defect_streak, best_streak)
 
-    return counter_map, human_actions_total, agent_delegated_total, best_zero_defect_streak
+    return (
+        counter_map,
+        human_actions_total,
+        agent_delegated_total,
+        current_zero_defect_streak,
+        best_zero_defect_streak,
+    )
 
 
 @router.get(
@@ -386,7 +395,7 @@ async def get_my_achievements(
         for row in unlocked_res.mappings().all()
     }
 
-    counter_map, human_total, agent_total, best_streak = await _load_counter_stats(
+    counter_map, human_total, agent_total, current_streak, best_streak = await _load_counter_stats(
         session, principal.workspace_id, principal.principal_id
     )
 
@@ -453,6 +462,7 @@ async def get_my_achievements(
             treat_score=treat_score,
             human_actions_total=human_total,
             agent_delegated_total=agent_total,
+            current_zero_defect_streak=current_streak,
             best_zero_defect_streak=best_streak,
             achievement_toast_mode=toast_mode,
             pinned_achievement_ids=pinned_ids,
