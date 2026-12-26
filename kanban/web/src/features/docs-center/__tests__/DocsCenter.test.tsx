@@ -92,7 +92,7 @@ describe('DocsCenter & Help System (KAN-16)', () => {
     it('parses diverse doc hrefs into chapter slugs and anchors', () => {
       expect(parseDocHref('')).toEqual({ slug: 'home' });
       expect(parseDocHref('#custom-fields')).toEqual({
-        slug: 'guide-custom-fields',
+        slug: 'custom-fields-and-calculated-metrics',
         anchor: 'custom-fields',
       });
       expect(parseDocHref('/docs/role-and-permission-matrix')).toEqual({
@@ -146,6 +146,18 @@ describe('DocsCenter & Help System (KAN-16)', () => {
       );
       expect(resolveChapterSlug('ai')).toBe('using-ai-agents-and-runners');
       expect(resolveChapterSlug('standalone')).toBe('self-hosting-docker-and-backups');
+      expect(resolveChapterSlug('migration-and-cutover-runbook')).toBe(
+        'importing-from-jira-linear-github-and-plane',
+      );
+      expect(resolveChapterSlug('multi-source-migration-and-key-alias-redirects')).toBe(
+        'importing-from-jira-linear-github-and-plane',
+      );
+      expect(resolveChapterSlug('migration')).toBe('importing-from-jira-linear-github-and-plane');
+      expect(resolveChapterSlug('migrations')).toBe('importing-from-jira-linear-github-and-plane');
+      expect(resolveChapterSlug('importers')).toBe('importing-from-jira-linear-github-and-plane');
+      expect(resolveChapterSlug('import')).toBe('importing-from-jira-linear-github-and-plane');
+      expect(resolveChapterSlug('cutover')).toBe('importing-from-jira-linear-github-and-plane');
+      expect(resolveChapterSlug('quickstart')).toBe('getting-started');
       expect(resolveChapterSlug('non-existent-slug')).toBe('non-existent-slug');
     });
 
@@ -1961,7 +1973,7 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
       expect(nullHref.slug).toBe('home');
 
       const hashHref = parseDocHref('#some-anchor');
-      expect(hashHref.slug).toBe('guide-custom-fields');
+      expect(hashHref.slug).toBe('custom-fields-and-calculated-metrics');
       expect(hashHref.anchor).toBe('some-anchor');
     });
 

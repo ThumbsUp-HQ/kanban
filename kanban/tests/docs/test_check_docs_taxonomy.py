@@ -653,6 +653,7 @@ class TestAuditIntegrationAndCLI:
         spec_file = repo_root / "docs" / "FEATURE_COMPARISON.md"
         assert spec_file.is_file()
         spec_lines = spec_file.read_text(encoding="utf-8").splitlines()
+        assert spec_lines[0] == "# Comparing 👍kanban against the others"
 
         expected_header = (
             "| Feature | 👍kanban | Jira | Plane | GitHub | "
@@ -809,6 +810,29 @@ class TestAuditIntegrationAndCLI:
 
         by_slug = {str(ch["slug"]): ch for ch in chapters}
         superseded_and_pruned = (
+            # Stage 1 superseded slugs (KAN-900)
+            "migration-and-cutover-runbook",
+            "multi-source-migration-and-key-alias-redirects",
+            # Stage 2 superseded slugs (KAN-901)
+            "enterprise-whitespace-and-kanban-board",
+            "ticket-screen-and-work-item-features",
+            "hierarchical-docs-and-stickies-with-smart-promotion",
+            "blinking-cursor-sparkle-completion-engine",
+            "guide-custom-fields",
+            "statistical-flow-telemetry-and-lean-analytics",
+            # Stage 3 superseded slugs (KAN-902)
+            "three-surface-mcp-server-architecture",
+            "multi-provider-ai-engine-and-runners",
+            "scripted-workflows-and-transition-helpers",
+            "mcp-tools-reference",
+            "agent-lease-fencing-workpads-and-push-protection",
+            # Stage 4 superseded slugs (KAN-903)
+            "production-promotion-and-backup-runbook",
+            "multi-card-authentication-studio",
+            "role-and-permission-matrix",
+            "studio-configuration-reference",
+            "admin-diagnostics-and-link-inspector-studio",
+            # Stage 5 superseded & pruned internal audit slugs (KAN-904)
             "architecture-delta-and-missing-features",
             "user-tasks-and-qa-matrix",
             "clean-db-testing-and-governance-gates",
@@ -827,6 +851,43 @@ class TestAuditIntegrationAndCLI:
             assert old_slug not in by_slug, f"Superseded/pruned slug still bundled: {old_slug}"
             resolved = resolve_alias_slug(old_slug, slug_aliases, by_slug)
             assert resolved in by_slug, f"Alias '{old_slug}' failed to resolve"
+
+        manifest_anchors = build_manifest_chapter_anchors_map(manifest_path)
+        stage2_human_aliases = {
+            "boards": "boards-views-and-swimlanes",
+            "views": "boards-views-and-swimlanes",
+            "tickets": "tickets-subtasks-and-activity",
+            "issues": "tickets-subtasks-and-activity",
+            "cycles": "cycles-sprints-and-modules",
+            "sprints": "cycles-sprints-and-modules",
+            "modules": "cycles-sprints-and-modules",
+            "docs-and-stickies": "sticky-notes-and-project-docs",
+            "stickies": "sticky-notes-and-project-docs",
+            "sparkle": "markdown-editor-diagrams-and-ai-autocomplete",
+            "editor": "markdown-editor-diagrams-and-ai-autocomplete",
+            "custom-fields": "custom-fields-and-calculated-metrics",
+            "analytics": "delivery-analytics-and-forecasting",
+            "flow": "delivery-analytics-and-forecasting",
+            "shortcuts": "keyboard-shortcuts-and-command-palette",
+        }
+        for alias, target in stage2_human_aliases.items():
+            assert resolve_alias_slug(alias, slug_aliases, by_slug) == target
+            assert target in manifest_anchors
+            assert alias in manifest_anchors
+
+        stage3_short_aliases = {
+            "mcp": "mcp-tools-and-commands",
+            "mcp-server": "connecting-coding-agents-via-mcp",
+            "mcp-tools": "mcp-tools-and-commands",
+            "agents": "using-ai-agents-and-runners",
+            "ai": "using-ai-agents-and-runners",
+            "runners": "using-ai-agents-and-runners",
+            "workflows": "automating-workflows-and-qa-gates",
+            "qa-gates": "automating-workflows-and-qa-gates",
+            "leases": "how-agent-leases-and-secret-scanning-work",
+        }
+        for alias, target in stage3_short_aliases.items():
+            assert resolve_alias_slug(alias, slug_aliases, by_slug) == target
 
         assert not by_slug["sticky-notes-and-project-docs"]["content"].count("ltree")
         assert not by_slug["markdown-editor-diagrams-and-ai-autocomplete"]["content"].count("FIM")

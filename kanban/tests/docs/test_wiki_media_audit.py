@@ -500,6 +500,7 @@ class TestWikiMediaAndLinkAudit:
         monkeypatch.setenv("KANBAN_WIKI_PATH", "/nonexistent")
         self.wiki_dir = None
         self.test_renamed_scripted_workflows_doc_exists_and_old_is_purged()
+        self.test_kan_902_stage3_guides_purges_and_aliases()
         self.test_all_internal_wiki_links_resolve_cleanly()
         self.test_all_wiki_image_references_exist_on_disk()
         self.test_wiki_mermaid_and_headings_use_canonical_branding()

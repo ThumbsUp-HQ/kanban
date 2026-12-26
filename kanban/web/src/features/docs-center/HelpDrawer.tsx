@@ -45,7 +45,7 @@ export function HelpDrawer({ arg, onClose }: HelpDrawerProps): JSX.Element {
   const { slug: resolvedSlug, anchor: resolvedAnchor } = parsedArg.href
     ? parseDocHref(parsedArg.href)
     : {
-        slug: parsedArg.slug ?? 'guide-custom-fields',
+        slug: parsedArg.slug ?? 'custom-fields-and-calculated-metrics',
         anchor: parsedArg.anchor,
       };
 

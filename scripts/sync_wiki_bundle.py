@@ -122,6 +122,7 @@ _WIKI_SLUG_ALIAS_PAIRS: Final[tuple[tuple[str, str], ...]] = (
     ("command-palette", "keyboard-shortcuts-and-command-palette"),
     ("mcp-setup", "connecting-coding-agents-via-mcp"),
     ("coding-agents", "connecting-coding-agents-via-mcp"),
+    ("agents", "using-ai-agents-and-runners"),
     ("ai-agents", "using-ai-agents-and-runners"),
     ("runners", "using-ai-agents-and-runners"),
     ("mcp-tools", "mcp-tools-and-commands"),

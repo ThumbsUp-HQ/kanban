@@ -267,7 +267,7 @@ export function parseDocHref(href: string): { slug: string; anchor?: string } {
 
   // Handle #anchor directly
   if (href.startsWith('#')) {
-    return { slug: 'guide-custom-fields', anchor: href.slice(1) };
+    return { slug: 'custom-fields-and-calculated-metrics', anchor: href.slice(1) };
   }
 
   // Strip leading /docs or /help path prefixes

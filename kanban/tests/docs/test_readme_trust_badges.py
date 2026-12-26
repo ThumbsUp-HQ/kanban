@@ -50,18 +50,31 @@ EXPECTED_RELATIVE_BADGE_TARGETS: Final[tuple[str, ...]] = (
 
 
 def extract_badge_matrix_rows(readme_text: str) -> list[list[tuple[str, str, str]]]:
-    """Extract consecutive linked-badge rows separated by ``<br/>`` in ``README.md``."""
-    lines = readme_text.splitlines()
-    start_idx = next(idx for idx, line in enumerate(lines) if line.startswith("[!["))
-    matrix_lines: list[str] = []
-    for line in lines[start_idx:]:
-        stripped = line.strip()
-        if not stripped:
-            break
-        matrix_lines.append(stripped)
+    """Extract consecutive linked-badge rows across README blocks separated by ``<br/>``."""
+    rows: list[list[tuple[str, str, str]]] = []
+    current_block: list[str] = []
+    in_fence = False
 
-    raw_rows = "\n".join(matrix_lines).split("<br/>")
-    return [LINKED_BADGE_RE.findall(chunk) for chunk in raw_rows if chunk.strip()]
+    for line in readme_text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if stripped.startswith("[![") or (current_block and stripped == "<br/>"):
+            current_block.append(stripped)
+            continue
+        if current_block:
+            raw_rows = "\n".join(current_block).split("<br/>")
+            rows.extend(LINKED_BADGE_RE.findall(chunk) for chunk in raw_rows if chunk.strip())
+            current_block = []
+
+    if current_block:
+        raw_rows = "\n".join(current_block).split("<br/>")
+        rows.extend(LINKED_BADGE_RE.findall(chunk) for chunk in raw_rows if chunk.strip())
+
+    return rows
 
 
 def find_security_hygiene_violations(text: str) -> list[str]:
@@ -115,10 +128,15 @@ def _assert_badge_accessibility(badges: list[tuple[str, str, str]]) -> None:
 
 
 def test_readme_four_row_certification_badge_matrix() -> None:
-    """Verify README.md renders 4 uniform badge rows (>=20 badges) with Sonar, CI, and Hub."""
+    """Verify README renders 5 core badges above the fold and 3 detail rows under engineering."""
     text = ROOT_README.read_text(encoding="utf-8")
+    above_fold_rows = extract_badge_matrix_rows(text.split("---", 1)[0])
+    assert len(above_fold_rows) == 1 and len(above_fold_rows[0]) == 5, (
+        f"Expected strictly 5 core badges above the fold, got {above_fold_rows}"
+    )
+
     rows = extract_badge_matrix_rows(text)
-    assert len(rows) == 4, f"Expected 4 badge rows separated by <br/>, got {len(rows)}"
+    assert len(rows) == 4, f"Expected 4 total badge rows across README, got {len(rows)}"
 
     for row_idx, row in enumerate(rows, start=1):
         assert 4 <= len(row) <= 6, (
