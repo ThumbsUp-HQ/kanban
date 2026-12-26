@@ -286,7 +286,13 @@ SEMANTIC_ALIASES: Final[dict[str, list[str]]] = {
     "identifier": ["id", "identifier"],
     "kind": ["type", "target_kind", "provider_kind", "hook_kind"],
     "ticket_id": ["identifier", "id"],
+    "ticket_key": ["identifier", "id"],
+    "key": ["identifier", "id"],
     "ticket": ["identifier", "id"],
+    "project_slug": ["project"],
+    "state_name": ["to_state", "state"],
+    "resolution": ["summary_markdown", "summary"],
+    "comment": ["comment_markdown", "body_markdown", "summary_markdown", "summary"],
     "title": ["summary", "title"],
     "summary": ["title", "summary"],
     "content": ["body_markdown", "description_markdown", "content"],
@@ -1569,14 +1575,28 @@ class McpProtocolHandler:
         }
         if self.surface == Surface.AGENT:
             result["instructions"] = (
-                "Use human keys (e.g. KAN, KAN-142, @handle). Pass identifier='help' "
-                "(or project='help' on create_ticket) for live project options. "
-                "On create_ticket, set 'project' and optional 'parent' on the root object only; "
-                "omit 'project' and 'parent' inside children[]. "
-                "Triage boards with search_tickets(project='KEY') "
-                "(returns compact open items ordered started -> unstarted -> backlog), "
-                "then inspect individual tickets with read_ticket(identifier='KEY-N'); "
-                "avoid bulk standard searches."
+                "Keys: KAN, KAN-1, @user. Pass 'help' (e.g. identifier='help', project='help') "
+                "for options. Omit project/parent in children[].\n"
+                "Tools: search_tickets(query?,project?,lod?), read_ticket(identifier,lod?), "
+                "create_ticket(project,summary,parent?,children?), "
+                "update_ticket(identifier,if_match?,summary?,description_markdown?), "
+                "begin_work(identifier,plan_markdown), transition_ticket(identifier,to_state), "
+                "complete_work(identifier|identifiers,summary_markdown?), "
+                "add_comment(identifier,body_markdown), link_objects(source,target,link_type), "
+                "update_workpad(identifier,body_markdown)."
+            )
+        elif self.surface == Surface.DOCS:
+            result["instructions"] = (
+                "Docs/Pages/Stickies. Pass id='help' for options.\n"
+                "Tools: search(id?|query?,type?,project?,lod?), "
+                "create(type,title,content?,project?,parent?,color?,links?), "
+                "update(id,type?,title?,content?,original_text?,replacement_text?,if_match?,links?)."
+            )
+        elif self.surface == Surface.ADMIN:
+            result["instructions"] = (
+                "Admin surface (AAL2 required for /api/v1/admin/*). Pass action='help' on any "
+                "tool for schema/options. Destructive ops use 2-stage confirmation via "
+                "destructive_lifecycle(action='request_delete'|'execute_delete'|'restore')."
             )
         return result
 
@@ -1999,6 +2019,25 @@ class McpProtocolHandler:
             )
 
         spec = self.registry.get(tool_name)
+
+        # Pre-scope semantic alias normalization (AGENT and DOCS only, never ADMIN).
+        # Runs BEFORE connection scope, credential boundary, JIT help, and schema checks.
+        if spec is not None and self.surface in (Surface.AGENT, Surface.DOCS):
+            if spec.pre_validate is not None:
+                try:
+                    arguments = spec.pre_validate(arguments)
+                except KbMcpError as pre_err:
+                    return JSONResponse(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "content": [{"type": "text", "text": pre_err.to_yaml()}],
+                                "isError": True,
+                            },
+                        }
+                    )
+            arguments = self._normalize_semantic_aliases(spec, arguments)
 
         # Enforce connection scope boundary constraints & auto-population
         if connection_scope is not None:
@@ -2430,6 +2469,46 @@ class McpProtocolHandler:
     def _format_cli_example(self, tool_name: str, args: dict[str, Any]) -> str:
         """Format an intuitive CLI command example for self-correcting error UX."""
         return format_cli_example(self.surface, tool_name, args)
+
+    @staticmethod
+    def _normalize_semantic_aliases(
+        spec: ToolSpec,
+        arguments: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Rewrite unambiguous 1:1 semantic aliases before scope and schema validation.
+
+        Non-clobbering and fail-closed on multi-alias conflicts: if the canonical
+        property is already present in ``arguments`` (even as None or empty string)
+        or if two aliases in ``arguments`` target the same canonical property,
+        leave the unknown keys untouched so schema validation fails closed.
+        """
+        schema = spec.input_schema
+        properties = schema.get("properties") if schema else None
+        if not isinstance(properties, dict) or not properties:
+            return arguments
+
+        known_props = set(properties.keys())
+        alias_sources: dict[str, list[str]] = {}
+        for key in arguments:
+            if key in known_props:
+                continue
+            alias_targets = SEMANTIC_ALIASES.get(key)
+            if not alias_targets:
+                continue
+            matches = list(dict.fromkeys(a for a in alias_targets if a in known_props))
+            if len(matches) == 1:
+                alias_sources.setdefault(matches[0], []).append(key)
+
+        if not alias_sources:
+            return arguments
+
+        normalized = dict(arguments)
+        for canonical, sources in alias_sources.items():
+            if canonical in arguments or len(sources) != 1:
+                continue
+            src_key = sources[0]
+            normalized[canonical] = normalized.pop(src_key)
+        return normalized
 
     def _validate_tool_arguments_schema(  # noqa: C901, PLR0912, PLR0915
         self,

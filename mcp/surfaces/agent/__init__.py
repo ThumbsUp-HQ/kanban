@@ -7,7 +7,11 @@ from __future__ import annotations
 from mcp.registry import Surface, ToolRegistry, ToolSpec
 from mcp.surfaces.agent.add_comment import ADD_COMMENT_SCHEMA, add_comment
 from mcp.surfaces.agent.begin_work import BEGIN_WORK_SCHEMA, begin_work
-from mcp.surfaces.agent.complete_work import COMPLETE_WORK_SCHEMA, complete_work
+from mcp.surfaces.agent.complete_work import (
+    COMPLETE_WORK_SCHEMA,
+    complete_work,
+    pre_validate_complete_work,
+)
 from mcp.surfaces.agent.create_ticket import CREATE_TICKET_SCHEMA, create_ticket
 from mcp.surfaces.agent.link_objects import LINK_OBJECTS_SCHEMA, link_objects
 from mcp.surfaces.agent.read_ticket import READ_TICKET_SCHEMA, read_ticket
@@ -111,6 +115,7 @@ def create_agent_registry() -> ToolRegistry:
             input_schema=COMPLETE_WORK_SCHEMA,
             surface=Surface.AGENT,
             handler=complete_work,
+            pre_validate=pre_validate_complete_work,
         )
     )
     registry.register(

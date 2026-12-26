@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 __all__ = [
     "COMPLETE_WORK_SCHEMA",
     "complete_work",
+    "pre_validate_complete_work",
 ]
 
 _MAX_IDENTIFIER_LEN: Final[int] = 200
@@ -68,6 +69,19 @@ COMPLETE_WORK_SCHEMA: Final[dict[str, Any]] = {
     "required": [],
     "additionalProperties": False,
 }
+
+
+def pre_validate_complete_work(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Map resolution -> summary_markdown when neither summary nor summary_markdown is set."""
+    if (
+        "resolution" in arguments
+        and "summary" not in arguments
+        and "summary_markdown" not in arguments
+    ):
+        updated = dict(arguments)
+        updated["summary_markdown"] = updated.pop("resolution")
+        return updated
+    return arguments
 
 
 def _summary_of(arguments: dict[str, Any]) -> object:

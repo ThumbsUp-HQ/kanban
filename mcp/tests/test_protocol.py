@@ -29,6 +29,7 @@ from mcp.surfaces.agent.create_ticket import _validate_tree_node
 from mcp.tests.conftest import record_http_exchange
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 
@@ -107,19 +108,23 @@ async def test_case_1_positive_initialize_and_tools_list(
         assert result["protocolVersion"] == "2025-06-18"
         assert result["serverInfo"]["name"] == expected_server_name
         assert result["capabilities"]["tools"]["listChanged"] is False
+        instructions = result["instructions"]
+        assert isinstance(instructions, str)
         if mount == "/mcp/agent":
-            assert result["instructions"] == (
-                "Use human keys (e.g. KAN, KAN-142, @handle). Pass identifier='help' "
-                "(or project='help' on create_ticket) for live project options. "
-                "On create_ticket, set 'project' and optional 'parent' on the root object only; "
-                "omit 'project' and 'parent' inside children[]. "
-                "Triage boards with search_tickets(project='KEY') "
-                "(returns compact open items ordered started -> unstarted -> backlog), "
-                "then inspect individual tickets with read_ticket(identifier='KEY-N'); "
-                "avoid bulk standard searches."
-            )
-        else:
-            assert "instructions" not in result
+            assert len(instructions.encode("utf-8")) <= 600
+            for expected_agent_tool in expected_tools:
+                assert expected_agent_tool in instructions
+            assert "help" in instructions
+        elif mount == "/mcp/docs":
+            assert len(instructions.encode("utf-8")) <= 280
+            for doc_tool in ("search", "create", "update"):
+                assert doc_tool in instructions
+            assert "id='help'" in instructions
+        elif mount == "/mcp/admin":
+            assert len(instructions.encode("utf-8")) <= 280
+            assert "action='help'" in instructions
+            assert "AAL2" in instructions
+            assert "destructive_lifecycle" in instructions
 
         headers = {"mcp-session-id": session_id}
 
@@ -1248,3 +1253,383 @@ async def test_mcp_protocol_version_negotiation_and_http_methods(
     )
     assert fallback_resp.status_code == 200
     assert fallback_resp.json()["result"]["protocolVersion"] == PROTOCOL_VERSION
+
+
+@pytest.mark.asyncio
+async def test_pre_scope_semantic_aliases_and_pre_validate_security_ordering() -> None:
+    """Verify 1:1 SEMANTIC_ALIASES, pre_validate, fail-closed conflicts, and security order."""
+    import yaml
+
+    from mcp.auth import McpAuthContext
+    from mcp.scoping import ConnectionScope, CredentialBoundary, ScopeMode
+    from mcp.surfaces.agent.complete_work import COMPLETE_WORK_SCHEMA, pre_validate_complete_work
+
+    seen_calls: list[tuple[str, dict[str, Any]]] = []
+
+    def _make_handler(name: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
+        def _handler(args: dict[str, Any]) -> dict[str, Any]:
+            seen_calls.append((name, dict(args)))
+            return {"tool": name, "args": args}
+
+        return _handler
+
+    agent_reg = ToolRegistry(Surface.AGENT)
+    agent_reg.register(
+        ToolSpec(
+            name="update_ticket",
+            description="Update ticket",
+            surface=Surface.AGENT,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "identifier": {"type": "string"},
+                    "summary": {"type": "string"},
+                    "description_markdown": {"type": "string"},
+                    "if_match": {"type": "string"},
+                },
+                "required": ["identifier"],
+                "additionalProperties": False,
+            },
+            handler=_make_handler("update_ticket"),
+        )
+    )
+    agent_reg.register(
+        ToolSpec(
+            name="create_ticket",
+            description="Create ticket",
+            surface=Surface.AGENT,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string"},
+                    "summary": {"type": "string"},
+                },
+                "required": ["project", "summary"],
+                "additionalProperties": False,
+            },
+            handler=_make_handler("create_ticket"),
+        )
+    )
+    agent_reg.register(
+        ToolSpec(
+            name="transition_ticket",
+            description="Transition ticket",
+            surface=Surface.AGENT,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "identifier": {"type": "string"},
+                    "to_state": {"type": "string"},
+                    "comment_markdown": {"type": "string"},
+                },
+                "required": ["identifier", "to_state"],
+                "additionalProperties": False,
+            },
+            handler=_make_handler("transition_ticket"),
+        )
+    )
+    agent_reg.register(
+        ToolSpec(
+            name="complete_work",
+            description="Complete work",
+            surface=Surface.AGENT,
+            input_schema=COMPLETE_WORK_SCHEMA,
+            handler=_make_handler("complete_work"),
+            pre_validate=pre_validate_complete_work,
+        )
+    )
+    agent_reg.register(
+        ToolSpec(
+            name="read_ticket",
+            description="Read ticket",
+            surface=Surface.AGENT,
+            input_schema={
+                "type": "object",
+                "properties": {"identifier": {"type": "string"}},
+                "required": ["identifier"],
+                "additionalProperties": False,
+            },
+            handler=_make_handler("read_ticket"),
+        )
+    )
+    agent_reg.register(
+        ToolSpec(
+            name="search_tickets",
+            description="Search tickets",
+            surface=Surface.AGENT,
+            input_schema={
+                "type": "object",
+                "properties": {"query": {"type": "string"}, "project": {"type": "string"}},
+                "additionalProperties": False,
+            },
+            handler=_make_handler("search_tickets"),
+        )
+    )
+    agent_reg.freeze()
+
+    store = InMemorySessionStore()
+    agent_handler = McpProtocolHandler(Surface.AGENT, agent_reg, store, McpSettings())
+
+    # 1. Positive 1:1 alias normalization across update_ticket, transition_ticket, complete_work
+    res_up = await agent_handler._dispatch_method(
+        "tools/call",
+        1,
+        {
+            "name": "update_ticket",
+            "arguments": {
+                "ticket_key": "KAN-10",
+                "title": "New title",
+                "description": "Body",
+                "etag": "a" * 64,
+            },
+        },
+    )
+    assert json.loads(bytes(res_up.body))["result"]["isError"] is False
+    assert seen_calls[-1] == (
+        "update_ticket",
+        {
+            "identifier": "KAN-10",
+            "summary": "New title",
+            "description_markdown": "Body",
+            "if_match": "a" * 64,
+        },
+    )
+
+    res_tr = await agent_handler._dispatch_method(
+        "tools/call",
+        2,
+        {
+            "name": "transition_ticket",
+            "arguments": {"key": "KAN-10", "state_name": "In Progress", "comment": "Started"},
+        },
+    )
+    assert json.loads(bytes(res_tr.body))["result"]["isError"] is False
+    assert seen_calls[-1] == (
+        "transition_ticket",
+        {"identifier": "KAN-10", "to_state": "In Progress", "comment_markdown": "Started"},
+    )
+
+    res_cw = await agent_handler._dispatch_method(
+        "tools/call",
+        3,
+        {
+            "name": "complete_work",
+            "arguments": {"ticket_id": "KAN-10", "resolution": "Shipped fix"},
+        },
+    )
+    assert json.loads(bytes(res_cw.body))["result"]["isError"] is False
+    assert seen_calls[-1] == (
+        "complete_work",
+        {"identifier": "KAN-10", "summary_markdown": "Shipped fix"},
+    )
+
+    # 2. Security ordering: pinned scope blocks ticket_id="FOREIGN-1" & project_slug="FOREIGN"
+    pinned_scope = ConnectionScope(
+        mode=ScopeMode.PROJECT,
+        workspace_slug="kanban",
+        project_key="KAN",
+    )
+    res_foreign_id = await agent_handler._dispatch_method(
+        "tools/call",
+        4,
+        {"name": "update_ticket", "arguments": {"ticket_id": "FOREIGN-1", "title": "Leak"}},
+        connection_scope=pinned_scope,
+    )
+    err_foreign_id = json.loads(bytes(res_foreign_id.body))["result"]
+    assert err_foreign_id["isError"] is True
+    assert "CONNECTION_SCOPE_VIOLATION" in err_foreign_id["content"][0]["text"]
+    assert "/mcp/agent/w/kanban/p/FOREIGN" in err_foreign_id["content"][0]["text"]
+
+    res_foreign_proj = await agent_handler._dispatch_method(
+        "tools/call",
+        5,
+        {"name": "create_ticket", "arguments": {"project_slug": "FOREIGN", "title": "Leak"}},
+        connection_scope=pinned_scope,
+    )
+    err_foreign_proj = json.loads(bytes(res_foreign_proj.body))["result"]
+    assert err_foreign_proj["isError"] is True
+    assert "CONNECTION_SCOPE_VIOLATION" in err_foreign_proj["content"][0]["text"]
+
+    # CredentialBoundary sees normalized identifier too
+    proj_boundary = CredentialBoundary(
+        scope_tier="project",
+        surface="agent",
+        project_key_allowlist=frozenset({"KAN"}),
+    )
+    proj_auth = McpAuthContext(
+        token="kb_agt_" + "test_" + "0" * 24,
+        token_sha256=b"h",
+        surface=Surface.AGENT,
+        scopes=frozenset({"agent:read", "agent:write"}),
+        aal_level=1,
+        credential_boundary=proj_boundary,
+    )
+    res_bound = await agent_handler._dispatch_method(
+        "tools/call",
+        6,
+        {"name": "update_ticket", "arguments": {"ticket_key": "FOREIGN-9", "title": "Blocked"}},
+        auth_context=proj_auth,
+    )
+    err_bound = json.loads(bytes(res_bound.body))["result"]
+    assert err_bound["isError"] is True
+    assert "KEY_SCOPE_VIOLATION" in err_bound["content"][0]["text"]
+
+    # 3. Read-only tools (read_ticket, search_tickets, search) are NEVER taint-blocked
+    res_ro = await agent_handler._dispatch_method(
+        "tools/call",
+        7,
+        {"name": "read_ticket", "arguments": {"ticket_key": "FOREIGN-1"}},
+        connection_scope=pinned_scope,
+    )
+    assert json.loads(bytes(res_ro.body))["result"]["isError"] is False
+    assert seen_calls[-1] == ("read_ticket", {"identifier": "FOREIGN-1"})
+
+    res_st = await agent_handler._dispatch_method(
+        "tools/call",
+        70,
+        {"name": "search_tickets", "arguments": {"query": "FOREIGN-1"}},
+        connection_scope=pinned_scope,
+    )
+    assert json.loads(bytes(res_st.body))["result"]["isError"] is False
+    assert seen_calls[-1] == ("search_tickets", {"query": "FOREIGN-1", "project": "KAN"})
+
+    # Also test JIT help detection after 1:1 alias normalization
+    res_help_alias = await agent_handler._dispatch_method(
+        "tools/call",
+        71,
+        {"name": "read_ticket", "arguments": {"ticket_key": "help"}},
+    )
+    assert json.loads(bytes(res_help_alias.body))["result"]["isError"] is False
+    assert "read_ticket" in json.loads(bytes(res_help_alias.body))["result"]["content"][0]["text"]
+
+    # 4. Non-clobbering & multi-alias conflicts fail closed with VALIDATION_FAILED
+    res_clobber_empty = await agent_handler._dispatch_method(
+        "tools/call",
+        8,
+        {"name": "update_ticket", "arguments": {"identifier": "", "ticket_id": "KAN-10"}},
+    )
+    err_clobber_empty = yaml.safe_load(
+        json.loads(bytes(res_clobber_empty.body))["result"]["content"][0]["text"]
+    )["error"]
+    assert err_clobber_empty["code"] == "VALIDATION_FAILED"
+    assert err_clobber_empty["field"] == "ticket_id"
+
+    res_clobber_none = await agent_handler._dispatch_method(
+        "tools/call",
+        9,
+        {
+            "name": "complete_work",
+            "arguments": {"identifier": "KAN-1", "summary": None, "resolution": "Done"},
+        },
+    )
+    err_clobber_none = yaml.safe_load(
+        json.loads(bytes(res_clobber_none.body))["result"]["content"][0]["text"]
+    )["error"]
+    assert err_clobber_none["code"] == "VALIDATION_FAILED"
+    assert err_clobber_none["field"] == "resolution"
+
+    res_conflict = await agent_handler._dispatch_method(
+        "tools/call",
+        10,
+        {"name": "update_ticket", "arguments": {"ticket_id": "KAN-1", "ticket_key": "KAN-2"}},
+    )
+    err_conflict = yaml.safe_load(
+        json.loads(bytes(res_conflict.body))["result"]["content"][0]["text"]
+    )["error"]
+    assert err_conflict["code"] == "VALIDATION_FAILED"
+
+    # 5. Surface.ADMIN NEVER runs SEMANTIC_ALIASES normalization
+    admin_reg = ToolRegistry(Surface.ADMIN)
+    admin_reg.register(
+        ToolSpec(
+            name="configure_workspace",
+            description="Admin tool",
+            surface=Surface.ADMIN,
+            input_schema={
+                "type": "object",
+                "properties": {"action": {"type": "string"}, "identifier": {"type": "string"}},
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+            handler=_make_handler("configure_workspace"),
+        )
+    )
+    admin_reg.freeze()
+    admin_handler = McpProtocolHandler(Surface.ADMIN, admin_reg, store, McpSettings())
+    res_admin = await admin_handler._dispatch_method(
+        "tools/call",
+        11,
+        {"name": "configure_workspace", "arguments": {"action": "get", "ticket_id": "KAN-1"}},
+    )
+    err_admin = yaml.safe_load(json.loads(bytes(res_admin.body))["result"]["content"][0]["text"])[
+        "error"
+    ]
+    assert err_admin["code"] == "VALIDATION_FAILED"
+    assert err_admin["field"] == "ticket_id"
+
+    # 6. Surface.DOCS normalizes 1:1 aliases too
+    docs_reg = ToolRegistry(Surface.DOCS)
+    docs_reg.register(
+        ToolSpec(
+            name="create",
+            description="Create doc",
+            surface=Surface.DOCS,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "type": {"type": "string"},
+                    "title": {"type": "string"},
+                    "content": {"type": "string"},
+                    "project": {"type": "string"},
+                },
+                "required": ["type", "title"],
+                "additionalProperties": False,
+            },
+            handler=_make_handler("create"),
+        )
+    )
+    docs_reg.register(
+        ToolSpec(
+            name="search",
+            description="Search docs",
+            surface=Surface.DOCS,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "query": {"type": "string"},
+                    "project": {"type": "string"},
+                },
+                "additionalProperties": False,
+            },
+            handler=_make_handler("search"),
+        )
+    )
+    docs_reg.freeze()
+    docs_handler = McpProtocolHandler(Surface.DOCS, docs_reg, store, McpSettings())
+    res_docs_ro = await docs_handler._dispatch_method(
+        "tools/call",
+        119,
+        {"name": "search", "arguments": {"identifier": "FOREIGN-DOC-1"}},
+        connection_scope=pinned_scope,
+    )
+    assert json.loads(bytes(res_docs_ro.body))["result"]["isError"] is False
+    assert seen_calls[-1] == ("search", {"id": "FOREIGN-DOC-1", "project": "KAN"})
+    res_docs = await docs_handler._dispatch_method(
+        "tools/call",
+        12,
+        {
+            "name": "create",
+            "arguments": {
+                "kind": "DOC",
+                "summary": "Spec",
+                "body": "Text",
+                "project_slug": "KAN",
+            },
+        },
+    )
+    assert json.loads(bytes(res_docs.body))["result"]["isError"] is False
+    assert seen_calls[-1] == (
+        "create",
+        {"type": "DOC", "title": "Spec", "content": "Text", "project": "KAN"},
+    )

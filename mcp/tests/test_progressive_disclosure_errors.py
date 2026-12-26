@@ -90,8 +90,9 @@ def test_kb_mcp_error_to_yaml_and_fields() -> None:
     assert error_obj["field"] == "body"
     assert error_obj["valid_options"] == ["content", "description_markdown"]
     assert error_obj["did_you_mean"] == ["content"]
-    assert error_obj["fix_hint"] == "Did you mean 'content'?"
-    assert error_obj["cli_example"] == 'kanban-cli-docs create --content="text"'
+    assert error_obj["hint"] == "Use semantic parameter"
+    assert "fix_hint" not in error_obj
+    assert "cli_example" not in error_obj
     assert error_obj["closest_match"] == [{"line": 10, "text": "sample"}]
 
     # Test minimal error has no None keys serialized
@@ -410,7 +411,8 @@ async def test_protocol_tool_not_found_progressive_disclosure() -> None:
     assert "NOT_FOUND" in data
     assert "did_you_mean:" in data
     assert "did_you_mean: [search]" in data
-    assert "cli_example: kanban-cli-docs search" in data
+    assert "fix_hint:" not in data
+    assert "cli_example:" not in data
 
 
 def test_enrich_progressive_disclosure_domain_errors() -> None:
@@ -805,9 +807,8 @@ async def test_not_found_regression_progressive_disclosure() -> None:
         yaml_ticket = err_ticket.to_yaml()
         assert "code: NOT_FOUND" in yaml_ticket
         assert "hint:" in yaml_ticket
-        assert "fix_hint:" in yaml_ticket
-        assert "cli_example:" in yaml_ticket
-        assert 'kanban-cli-agent search_tickets --query="KAN-99999"' in yaml_ticket
+        assert "fix_hint:" not in yaml_ticket
+        assert "cli_example:" not in yaml_ticket
 
         # 2. docs update NOT_FOUND regression
         with pytest.raises(KbMcpError) as exc_doc:
@@ -825,8 +826,58 @@ async def test_not_found_regression_progressive_disclosure() -> None:
         yaml_doc = err_doc.to_yaml()
         assert "code: NOT_FOUND" in yaml_doc
         assert "hint:" in yaml_doc
-        assert "fix_hint:" in yaml_doc
-        assert "cli_example:" in yaml_doc
-        assert 'kanban-cli-docs search --query="DOC-99999"' in yaml_doc
+        assert "fix_hint:" not in yaml_doc
+        assert "cli_example:" not in yaml_doc
     finally:
         reset_current_mcp_context(token)
+
+
+def test_kb_mcp_error_to_yaml_omits_redundant_hints() -> None:
+    """Verify to_yaml() omits hint when it equals message or repeats valid_options."""
+    # 1. hint == message -> omitted on wire
+    same_err = KbMcpError(
+        McpErrorCode.NOT_FOUND,
+        "Ticket missing",
+        hint="Ticket missing",
+    )
+    assert same_err.hint == "Ticket missing"
+    parsed_same = yaml.safe_load(same_err.to_yaml())["error"]
+    assert "hint" not in parsed_same
+
+    # 2. hint repeats valid_options -> omitted on wire
+    opts_err = KbMcpError(
+        McpErrorCode.VALIDATION_FAILED,
+        "Unknown parameter 'foo'",
+        field="foo",
+        valid_options=["identifier", "summary"],
+        fix_hint="Unknown parameter 'foo'. Valid options: identifier, summary",
+    )
+    assert opts_err.fix_hint is not None
+    parsed_opts = yaml.safe_load(opts_err.to_yaml())["error"]
+    assert parsed_opts["valid_options"] == ["identifier", "summary"]
+    assert "hint" not in parsed_opts
+    assert "fix_hint" not in parsed_opts
+
+    # 3. hint repeats valid_options with Allowed target states -> omitted on wire
+    states_err = KbMcpError(
+        McpErrorCode.INVALID_TRANSITION,
+        "Invalid state",
+        valid_options=["Todo", "Done"],
+        fix_hint="Allowed target states: Todo, Done",
+    )
+    parsed_states = yaml.safe_load(states_err.to_yaml())["error"]
+    assert "hint" not in parsed_states
+
+    # 4. hint adds domain guidance beyond valid_options -> preserved on wire
+    novel_err = KbMcpError(
+        McpErrorCode.INVALID_TRANSITION,
+        "Invalid jump",
+        valid_options=["upcoming", "started", "completed"],
+        fix_hint=(
+            "Cycle state transition must follow monotonicity: upcoming -> started -> completed"
+        ),
+    )
+    parsed_novel = yaml.safe_load(novel_err.to_yaml())["error"]
+    assert parsed_novel["hint"] == (
+        "Cycle state transition must follow monotonicity: upcoming -> started -> completed"
+    )
