@@ -222,6 +222,7 @@ const SECTION_ANCHOR_ALIASES: Readonly<Record<string, string>> = {
   'the-960px-ticket-peek-drawer-peek': 'the-960px-ticket-peek-drawer-peek',
   'duplication-and-copying': 'postgresql-issue-copy-and-deep-subtree-duplication-procedure',
   'activity-stream-and-audit-ledger': '4-tab-activity-feed-and-audit-history',
+  'the-13-typed-object-relationships': 'the-16-typed-object-relationships',
 };
 
 function findElementByIdInRoot(root: ParentNode, id: string): Element | null {

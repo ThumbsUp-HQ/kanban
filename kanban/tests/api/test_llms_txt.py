@@ -178,7 +178,8 @@ async def test_llms_txt_positive_get_and_head(app: FastAPI) -> None:  # noqa: PL
         assert "/llms-full.txt" in body_text
 
         # Verify KAN-563 gate wiring map and error vs veto semantics
-        assert "/docs/scripted-workflows-and-transition-helpers" in body_text
+        assert "/docs/automating-workflows-and-qa-gates" in body_text
+        assert "25 low-token MCP tools" in body_text
         assert "600000" in body_text
         assert "num_ctx" in body_text
         assert "GATE_REJECTED" in body_text

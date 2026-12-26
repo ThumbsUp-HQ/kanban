@@ -2,6 +2,8 @@
 // Apache-2.0 License. See LICENSE for details.
 
 import React from 'react';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router';
@@ -13,7 +15,7 @@ vi.mock('../../../editor/mermaid/MermaidBlockView', () => ({
   ),
 }));
 
-import { WIKI_CHAPTERS } from '../docsService';
+import { WIKI_CHAPTERS, CHAPTER_BY_SLUG, resolveChapterSlug } from '../docsService';
 import {
   DocMarkdownViewer,
   resolveSafeDocImageUrl,
@@ -338,6 +340,96 @@ And the access visibility inspector:
       expect(allManifestContent).not.toContain('images/18-standard-user-negative-rbac.png');
       expect(allManifestContent).not.toContain('images/19-mcp-scoping-and-rework-loop.png');
       expect(allManifestContent).not.toContain('images/62-plane-migration-dry-run.png');
+    });
+  });
+
+  describe('KAN-901: Stage 2 Prefix-Free Titles, Images, Plain-English Copy & Aliases', () => {
+    it('verifies all 8 Stage 2 chapters, prefix-free titles, disk images, and jargon removal', () => {
+      const expectedStage2: Record<string, { title: string; category: string }> = {
+        'boards-views-and-swimlanes': {
+          title: 'Kanban Boards, 5 Project Views, and Swimlanes',
+          category: 'informational',
+        },
+        'tickets-subtasks-and-activity': {
+          title: 'Tickets, Sub-Tasks, Collaborators, and Activity History',
+          category: 'informational',
+        },
+        'cycles-sprints-and-modules': {
+          title: 'Sprints (Cycles), Milestones (Modules), and Roadmaps',
+          category: 'guide',
+        },
+        'sticky-notes-and-project-docs': {
+          title: 'Sticky Notes, Project Docs, and One-Click AI Spec Promotion',
+          category: 'informational',
+        },
+        'markdown-editor-diagrams-and-ai-autocomplete': {
+          title: 'Rich Markdown Editor, Live Diagrams, and Inline AI Autocomplete',
+          category: 'informational',
+        },
+        'custom-fields-and-calculated-metrics': {
+          title: 'Custom Fields, Formulas, and Computed Badges',
+          category: 'guide',
+        },
+        'delivery-analytics-and-forecasting': {
+          title: 'Delivery Analytics, Bottlenecks, and Release Forecasting',
+          category: 'informational',
+        },
+        'keyboard-shortcuts-and-command-palette': {
+          title: 'Keyboard Shortcuts and Command Palette',
+          category: 'informational',
+        },
+      };
+
+      for (const [slug, meta] of Object.entries(expectedStage2)) {
+        const chapter = CHAPTER_BY_SLUG[slug];
+        expect(chapter, `Missing Stage 2 chapter ${slug}`).toBeDefined();
+        expect(chapter?.title).toBe(meta.title);
+        expect(chapter?.category).toBe(meta.category);
+        expect(chapter?.content.startsWith(`# ${meta.title}`)).toBe(true);
+
+        const imgMatches = Array.from(chapter?.content.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g) ?? []);
+        for (const m of imgMatches) {
+          const safeUrl = resolveSafeDocImageUrl(m[1] ?? '');
+          expect(safeUrl).not.toBeNull();
+          if (safeUrl) {
+            const diskPath = path.resolve(process.cwd(), 'public', safeUrl.slice(1));
+            expect(fs.existsSync(diskPath), `Missing disk asset ${diskPath}`).toBe(true);
+          }
+        }
+      }
+
+      expect(CHAPTER_BY_SLUG['sticky-notes-and-project-docs']?.content).not.toContain('ltree');
+      expect(CHAPTER_BY_SLUG['markdown-editor-diagrams-and-ai-autocomplete']?.content).not.toContain('FIM');
+    });
+
+    it('resolves all 6 legacy Stage 2 slugs and all 15 human aliases', () => {
+      const expectedAliases: [string, string][] = [
+        ['enterprise-whitespace-and-kanban-board', 'boards-views-and-swimlanes'],
+        ['ticket-screen-and-work-item-features', 'tickets-subtasks-and-activity'],
+        ['hierarchical-docs-and-stickies-with-smart-promotion', 'sticky-notes-and-project-docs'],
+        ['blinking-cursor-sparkle-completion-engine', 'markdown-editor-diagrams-and-ai-autocomplete'],
+        ['guide-custom-fields', 'custom-fields-and-calculated-metrics'],
+        ['statistical-flow-telemetry-and-lean-analytics', 'delivery-analytics-and-forecasting'],
+        ['boards', 'boards-views-and-swimlanes'],
+        ['views', 'boards-views-and-swimlanes'],
+        ['tickets', 'tickets-subtasks-and-activity'],
+        ['issues', 'tickets-subtasks-and-activity'],
+        ['cycles', 'cycles-sprints-and-modules'],
+        ['sprints', 'cycles-sprints-and-modules'],
+        ['modules', 'cycles-sprints-and-modules'],
+        ['docs-and-stickies', 'sticky-notes-and-project-docs'],
+        ['stickies', 'sticky-notes-and-project-docs'],
+        ['sparkle', 'markdown-editor-diagrams-and-ai-autocomplete'],
+        ['editor', 'markdown-editor-diagrams-and-ai-autocomplete'],
+        ['custom-fields', 'custom-fields-and-calculated-metrics'],
+        ['analytics', 'delivery-analytics-and-forecasting'],
+        ['flow', 'delivery-analytics-and-forecasting'],
+        ['shortcuts', 'keyboard-shortcuts-and-command-palette'],
+      ];
+
+      for (const [alias, target] of expectedAliases) {
+        expect(resolveChapterSlug(alias)).toBe(target);
+      }
     });
   });
 });

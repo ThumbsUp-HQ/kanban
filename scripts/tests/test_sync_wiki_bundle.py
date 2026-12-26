@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
+import json
+import re
 import sys
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
 from scripts import sync_wiki_bundle
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from scripts.check_docs_taxonomy import load_manifest_data
 
 
 def test_slugify_and_sanitize_dashes() -> None:
@@ -92,7 +92,26 @@ def test_build_config_chapter_structure() -> None:
 
     chapter = sync_wiki_bundle.build_config_chapter(35)
     assert chapter["slug"] == "configuration-value-reference"
+    assert chapter["title"] == "Environment Variables, Docker Volumes, and Ports Reference"
     assert chapter["order"] == 35
+    assert chapter["content"].startswith(
+        "# Environment Variables, Docker Volumes, and Ports Reference"
+    )
+    assert "KB_DOMAIN=kanban.example.com" in chapter["content"]
+    assert "KB_PUBLIC_ORIGIN=https://kanban.example.com" in chapter["content"]
+    for stor_id in (
+        "STOR-01",
+        "STOR-02",
+        "STOR-03",
+        "STOR-04",
+        "STOR-05",
+        "STOR-06",
+        "STOR-07",
+        "STOR-08",
+    ):
+        assert stor_id in chapter["content"]
+    assert "8080/tcp" in chapter["content"]
+    assert "8444/tcp" in chapter["content"]
     assert "DATABASE_URL" in chapter["content"]
     assert "KANBAN_REPO_MIRROR_DIR" in chapter["content"]
     assert "KANBAN_GIT_MIRRORS_DIR" in chapter["content"]
@@ -100,6 +119,72 @@ def test_build_config_chapter_structure() -> None:
     assert "KANBAN_OLLAMA_NUM_CTX" in chapter["content"]
     assert "nsjail" in chapter["content"]
     assert "SERVER_ADMIN" in chapter["content"]
+
+
+def test_kan_903_stage4_chapters_and_aliases() -> None:
+    """Assert all 6 Stage 4 chapters exist prefix-free and all 23 Stage 4/env aliases resolve."""
+    repo_root = Path(__file__).resolve().parents[2]
+    manifest_path = (
+        repo_root / "kanban" / "web" / "src" / "features" / "docs-center" / "wikiManifest.ts"
+    )
+    manifest_text = manifest_path.read_text(encoding="utf-8")
+
+    m = re.search(
+        r"export const WIKI_CHAPTERS: WikiChapter\[\] = (\[.*?\]);", manifest_text, re.DOTALL
+    )
+    assert m is not None
+    chapters = {ch["slug"]: ch for ch in json.loads(m.group(1))}
+
+    expected_stage4 = {
+        "self-hosting-docker-and-backups": (
+            "Self-Hosting with Docker, HTTPS Reverse Proxy, and Encrypted Backups"
+        ),
+        "sso-ldap-passkeys-and-2fa": (
+            "Single Sign-On (SSO), Active Directory / LDAP, Passkeys, and 2FA"
+        ),
+        "roles-permissions-and-guest-access": "Roles, Team Permissions, and Guest Access",
+        "workspace-project-and-admin-settings": "Workspace, Project, and Admin Settings Guide",
+        "system-health-and-troubleshooting": (
+            "System Health Checks, Troubleshooting, and Database Integrity"
+        ),
+        "configuration-value-reference": (
+            "Environment Variables, Docker Volumes, and Ports Reference"
+        ),
+    }
+    for slug, expected_title in expected_stage4.items():
+        assert slug in chapters, f"Missing Stage 4 slug '{slug}'"
+        assert chapters[slug]["title"] == expected_title
+        assert str(chapters[slug]["content"]).startswith(f"# {expected_title}")
+
+    _, alias_map, parse_errors = load_manifest_data(manifest_path)
+    assert not parse_errors
+    stage4_aliases = {
+        "production-promotion-and-backup-runbook": "self-hosting-docker-and-backups",
+        "multi-card-authentication-studio": "sso-ldap-passkeys-and-2fa",
+        "role-and-permission-matrix": "roles-permissions-and-guest-access",
+        "studio-configuration-reference": "workspace-project-and-admin-settings",
+        "admin-diagnostics-and-link-inspector-studio": "system-health-and-troubleshooting",
+        "self-hosting": "self-hosting-docker-and-backups",
+        "backups": "self-hosting-docker-and-backups",
+        "docker": "self-hosting-docker-and-backups",
+        "sso": "sso-ldap-passkeys-and-2fa",
+        "oidc": "sso-ldap-passkeys-and-2fa",
+        "ldap": "sso-ldap-passkeys-and-2fa",
+        "passkeys": "sso-ldap-passkeys-and-2fa",
+        "2fa": "sso-ldap-passkeys-and-2fa",
+        "roles": "roles-permissions-and-guest-access",
+        "permissions": "roles-permissions-and-guest-access",
+        "guests": "roles-permissions-and-guest-access",
+        "settings": "workspace-project-and-admin-settings",
+        "health": "system-health-and-troubleshooting",
+        "troubleshooting": "system-health-and-troubleshooting",
+        "environment-variables-and-docker-reference": "configuration-value-reference",
+        "env-vars": "configuration-value-reference",
+        "volumes": "configuration-value-reference",
+        "ports": "configuration-value-reference",
+    }
+    for alias, target in stage4_aliases.items():
+        assert sync_wiki_bundle.resolve_slug_alias(alias, alias_map, chapters) == target
 
 
 def test_sync_wiki_images_and_load_chapters(tmp_path: Path) -> None:

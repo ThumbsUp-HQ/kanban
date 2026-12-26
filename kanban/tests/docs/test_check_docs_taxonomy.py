@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -24,6 +26,7 @@ from scripts.check_docs_taxonomy import (
     check_wiki_manifest_sync,
     extract_renderer_anchors,
     extract_wiki_anchors,
+    load_manifest_data,
     main,
     resolve_alias_slug,
     run_taxonomy_audit,
@@ -741,3 +744,91 @@ class TestAuditIntegrationAndCLI:
 
         ai_anchors = manifest_anchors["multi-provider-ai-engine-and-runners"]
         assert "agent-onboarding-prompt-axes" in ai_anchors
+
+    def test_kan_904_five_stage_sidebar_sequence_and_pruned_audit_removal(self) -> None:
+        """Assert WIKI_CATEGORIES/WIKI_CHAPTERS match 5-Stage _Sidebar.md and prune audit docs."""
+        repo_root = Path(__file__).resolve().parents[3]
+        manifest_path = repo_root / DEFAULT_MANIFEST_PATH
+        manifest_text = manifest_path.read_text(encoding="utf-8")
+
+        chapters, slug_aliases, errors = load_manifest_data(manifest_path)
+        assert not errors
+        cat_match = re.search(
+            r"export const WIKI_CATEGORIES: WikiCategory\[\] = (\[.*?\]);",
+            manifest_text,
+            re.DOTALL,
+        )
+        assert cat_match is not None
+        categories = json.loads(cat_match.group(1))
+
+        assert [cat["name"] for cat in categories] == [
+            "Overview",
+            "Getting Started & Switching",
+            "Boards, Sprints & Docs",
+            "AI & Coding Agents",
+            "Self-Hosting, SSO & Administration",
+            "Security, API & Architecture",
+        ]
+
+        expected_order = [
+            "home",
+            "getting-started",
+            "importing-from-jira-linear-github-and-plane",
+            "feature-comparison",
+            "boards-views-and-swimlanes",
+            "tickets-subtasks-and-activity",
+            "cycles-sprints-and-modules",
+            "sticky-notes-and-project-docs",
+            "markdown-editor-diagrams-and-ai-autocomplete",
+            "custom-fields-and-calculated-metrics",
+            "delivery-analytics-and-forecasting",
+            "keyboard-shortcuts-and-command-palette",
+            "connecting-coding-agents-via-mcp",
+            "using-ai-agents-and-runners",
+            "automating-workflows-and-qa-gates",
+            "mcp-tools-and-commands",
+            "self-hosting-docker-and-backups",
+            "sso-ldap-passkeys-and-2fa",
+            "roles-permissions-and-guest-access",
+            "workspace-project-and-admin-settings",
+            "system-health-and-troubleshooting",
+            "configuration-value-reference",
+            "rest-api-and-openapi-guide",
+            "database-row-level-security-and-access-model",
+            "security-architecture-and-threat-model",
+            "workload-oidc-and-service-authentication",
+            "how-agent-leases-and-secret-scanning-work",
+            "multi-container-and-5-network-architecture",
+            "object-graph-and-link-auditing-architecture",
+            "real-time-updates-and-websockets",
+            "markdown-sanitization-and-media-security",
+            "sandboxed-custom-scripts-and-json-limits",
+        ]
+        assert [ch["slug"] for ch in chapters] == expected_order
+        assert [ch["order"] for ch in chapters] == list(range(1, 33))
+
+        by_slug = {str(ch["slug"]): ch for ch in chapters}
+        superseded_and_pruned = (
+            "architecture-delta-and-missing-features",
+            "user-tasks-and-qa-matrix",
+            "clean-db-testing-and-governance-gates",
+            "rest-api-architecture-and-openapi-guide",
+            "zero-trust-security-and-access-visibility",
+            "security-and-stride-threat-matrix",
+            "zero-trust-service-auth-and-workload-oidc",
+            "system-topology-and-multi-container-architecture",
+            "universal-object-graph-and-link-auditor",
+            "real-time-web-and-websocket-architecture",
+            "canonical-markdown-and-safe-media-pipeline",
+            "admin-custom-scripted-fields-and-sandbox",
+            "custom-scripts-and-json-security-architecture",
+        )
+        for old_slug in superseded_and_pruned:
+            assert old_slug not in by_slug, f"Superseded/pruned slug still bundled: {old_slug}"
+            resolved = resolve_alias_slug(old_slug, slug_aliases, by_slug)
+            assert resolved in by_slug, f"Alias '{old_slug}' failed to resolve"
+
+        assert not by_slug["sticky-notes-and-project-docs"]["content"].count("ltree")
+        assert not by_slug["markdown-editor-diagrams-and-ai-autocomplete"]["content"].count("FIM")
+        assert "automated 7-class link auditing" in by_slug["home"]["content"]
+        assert "16 typed" in by_slug["object-graph-and-link-auditing-architecture"]["content"]

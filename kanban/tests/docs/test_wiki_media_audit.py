@@ -11,6 +11,7 @@ from typing import Any, cast
 import pytest
 
 from scripts import sync_wiki_bundle
+from scripts.check_docs_taxonomy import load_manifest_data, resolve_alias_slug
 
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_WIKI_DIR = Path("/home/adamoutler/kanban/thumbs-up-kanban.wiki")
@@ -300,6 +301,76 @@ class TestWikiMediaAndLinkAudit:
         )
         assert "ScriptRunner" not in content
         assert "Transition Interceptor Engine" not in content
+
+    def test_kan_902_stage3_guides_purges_and_aliases(self) -> None:
+        """Assert all 5 Stage 3 guides exist prefix-free, legacy files purged, aliases resolve."""
+        expected_stage3 = {
+            "connecting-coding-agents-via-mcp": (
+                "Connecting-Coding-Agents-via-MCP.md",
+                "Connecting Coding Agents via MCP",
+            ),
+            "using-ai-agents-and-runners": (
+                "Using-AI-Agents-and-Runners.md",
+                "Using AI Agents and Runners",
+            ),
+            "automating-workflows-and-qa-gates": (
+                "Automating-Workflows-and-QA-Gates.md",
+                "Automating Workflows and QA Gates",
+            ),
+            "mcp-tools-and-commands": (
+                "MCP-Tools-and-Commands.md",
+                "MCP Tools and Commands",
+            ),
+            "how-agent-leases-and-secret-scanning-work": (
+                "How-Agent-Leases-and-Secret-Scanning-Work.md",
+                "How Agent Leases, Workpads, and Secret Scanning Work",
+            ),
+        }
+        obsolete_stage3_files = (
+            "Three-Surface-MCP-Server-Architecture.md",
+            "Multi-Provider-AI-Engine-and-Runners.md",
+            "Scripted-Workflows-and-Transition-Helpers.md",
+            "MCP-Tools-Reference.md",
+            "Agent-Lease-Fencing-Workpads-and-Push-Protection.md",
+        )
+
+        chapters, slug_aliases, parse_errors = load_manifest_data(WIKI_MANIFEST_PATH)
+        assert not parse_errors
+        by_slug = {str(ch["slug"]): ch for ch in chapters}
+
+        for slug, (filename, expected_title) in expected_stage3.items():
+            assert slug in by_slug, f"Missing Stage 3 slug '{slug}' in wikiManifest.ts"
+            assert by_slug[slug]["title"] == expected_title
+            assert str(by_slug[slug]["content"]).startswith(f"# {expected_title}")
+            if self.wiki_dir is not None:
+                wiki_file = self.wiki_dir / filename
+                assert wiki_file.is_file(), f"Missing Stage 3 wiki file: {wiki_file}"
+                assert wiki_file.read_text(encoding="utf-8").startswith(f"# {expected_title}")
+
+        if self.wiki_dir is not None:
+            for old_name in obsolete_stage3_files:
+                assert not (self.wiki_dir / old_name).exists(), (
+                    f"Obsolete Stage 3 wiki file still present: {old_name}"
+                )
+
+        stage3_alias_expectations = {
+            "three-surface-mcp-server-architecture": "connecting-coding-agents-via-mcp",
+            "multi-provider-ai-engine-and-runners": "using-ai-agents-and-runners",
+            "scripted-workflows-and-transition-helpers": "automating-workflows-and-qa-gates",
+            "mcp-tools-reference": "mcp-tools-and-commands",
+            "agent-lease-fencing-workpads-and-push-protection": (
+                "how-agent-leases-and-secret-scanning-work"
+            ),
+            "mcp-setup": "connecting-coding-agents-via-mcp",
+            "coding-agents": "connecting-coding-agents-via-mcp",
+            "ai-agents": "using-ai-agents-and-runners",
+            "runners": "using-ai-agents-and-runners",
+            "qa-gates": "automating-workflows-and-qa-gates",
+            "workflow-gates": "automating-workflows-and-qa-gates",
+            "mcp-commands": "mcp-tools-and-commands",
+        }
+        for alias, target in stage3_alias_expectations.items():
+            assert resolve_alias_slug(alias, slug_aliases, by_slug) == target
 
     def test_wiki_media_proxy_urls_canonical(self) -> None:
         """Assert wiki docs use canonical media-proxy endpoint and zero stale /api/v1/media."""

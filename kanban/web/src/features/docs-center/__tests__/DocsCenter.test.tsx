@@ -32,6 +32,7 @@ import {
   getAllChapters,
   getChapterCategories,
   getConfigReference,
+  WIKI_CATEGORIES,
   WIKI_CHAPTERS,
   CHAPTER_BY_SLUG,
   SLUG_ALIASES,
@@ -1194,6 +1195,76 @@ Here is **bold text**, *italic text*, \`inline code\`, and a [TOC Anchor](#my-an
       expect(WIKI_CHAPTERS[0]?.category).toBe('informational');
       expect(WIKI_CHAPTERS[0]?.track).toBe('Overview');
       expect(WIKI_CHAPTERS.length).toBe(32);
+    });
+
+    it('KAN-904: enforces 5-stage sidebar order, prunes internal audit docs, and preserves legacy Stage 5 aliases', () => {
+      expect(WIKI_CATEGORIES.map((c) => c.name)).toEqual([
+        'Overview',
+        'Getting Started & Switching',
+        'Boards, Sprints & Docs',
+        'AI & Coding Agents',
+        'Self-Hosting, SSO & Administration',
+        'Security, API & Architecture',
+      ]);
+
+      const expectedSlugs = [
+        'home',
+        'getting-started',
+        'importing-from-jira-linear-github-and-plane',
+        'feature-comparison',
+        'boards-views-and-swimlanes',
+        'tickets-subtasks-and-activity',
+        'cycles-sprints-and-modules',
+        'sticky-notes-and-project-docs',
+        'markdown-editor-diagrams-and-ai-autocomplete',
+        'custom-fields-and-calculated-metrics',
+        'delivery-analytics-and-forecasting',
+        'keyboard-shortcuts-and-command-palette',
+        'connecting-coding-agents-via-mcp',
+        'using-ai-agents-and-runners',
+        'automating-workflows-and-qa-gates',
+        'mcp-tools-and-commands',
+        'self-hosting-docker-and-backups',
+        'sso-ldap-passkeys-and-2fa',
+        'roles-permissions-and-guest-access',
+        'workspace-project-and-admin-settings',
+        'system-health-and-troubleshooting',
+        'configuration-value-reference',
+        'rest-api-and-openapi-guide',
+        'database-row-level-security-and-access-model',
+        'security-architecture-and-threat-model',
+        'workload-oidc-and-service-authentication',
+        'how-agent-leases-and-secret-scanning-work',
+        'multi-container-and-5-network-architecture',
+        'object-graph-and-link-auditing-architecture',
+        'real-time-updates-and-websockets',
+        'markdown-sanitization-and-media-security',
+        'sandboxed-custom-scripts-and-json-limits',
+      ];
+      expect(WIKI_CHAPTERS.map((c) => c.slug)).toEqual(expectedSlugs);
+
+      const prunedAndSuperseded = [
+        'architecture-delta-and-missing-features',
+        'user-tasks-and-qa-matrix',
+        'clean-db-testing-and-governance-gates',
+        'rest-api-architecture-and-openapi-guide',
+        'zero-trust-security-and-access-visibility',
+        'security-and-stride-threat-matrix',
+        'zero-trust-service-auth-and-workload-oidc',
+        'system-topology-and-multi-container-architecture',
+        'universal-object-graph-and-link-auditor',
+        'real-time-web-and-websocket-architecture',
+        'canonical-markdown-and-safe-media-pipeline',
+        'admin-custom-scripted-fields-and-sandbox',
+        'custom-scripts-and-json-security-architecture',
+      ];
+      for (const oldSlug of prunedAndSuperseded) {
+        expect(CHAPTER_BY_SLUG[oldSlug]).toBeUndefined();
+        const resolved = resolveChapterSlug(oldSlug);
+        expect(CHAPTER_BY_SLUG[resolved]).toBeDefined();
+      }
+      expect(resolveChapterSlug('oidc')).toBe('sso-ldap-passkeys-and-2fa');
+      expect(resolveChapterSlug('workload-oidc')).toBe('workload-oidc-and-service-authentication');
     });
 
     it('exercises resolveSafeDocImageUrl branches directly', () => {

@@ -1,6 +1,6 @@
 # 👍kanban - Agent-First, Security-First Kanban Platform
 
-> Open-source (Apache-2.0), Security-First (Priority #0), Agent-First (Priority #1) Kanban, Ticketing, and Knowledge Platform. Embedded PostgreSQL 16 with FORCE RLS, 24 low-token MCP tools across 3 isolated surfaces, canonical Markdown only, and zero SaaS AI paywalls.
+> Open-source (Apache-2.0), Security-First (Priority #0), Agent-First (Priority #1) Kanban, Ticketing, and Knowledge Platform. Embedded PostgreSQL 16 with FORCE RLS, 25 low-token MCP tools across 3 isolated surfaces, canonical Markdown only, and zero SaaS AI paywalls.
 
 ## Humans
 
@@ -37,7 +37,7 @@ search_tickets(project, lod="low") [started -> unstarted -> backlog] -> read_tic
 - Transition -> Clean-Room Agent Gate -> Done. When a transition agent is attached, the server runs it in a clean room and returns {passed, comment} synchronously.
 - The gate records its review comment on the ticket. Do not write self-attestation boilerplate.
 - complete_work accepts one identifier or a batch list; each ticket gets its own {passed, comment}.
-- Gate Wiring Map (4 Steps -> /docs/scripted-workflows-and-transition-helpers):
+- Gate Wiring Map (4 Steps -> /docs/automating-workflows-and-qa-gates):
   1. AI Provider (/admin/ai): probe models, timeout_ms up to 600000 ms, Ollama num_ctx 2048..262144 (default 65536).
   2. Git Binding (/projects/<KEY>/settings/workflows): bind :ro bare mirror under STOR-03 (git_mirrors_data) + refresh.
   3. Agent Definition (/admin/agents): select repo_access_mode + read tools (including repo_view_image for raster screenshots), run :validate.
