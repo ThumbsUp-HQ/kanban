@@ -1191,3 +1191,17 @@ def test_additional_verifier_coverage_branches(tmp_path: Path) -> None:
         )
         == EXIT_USAGE_OR_CONTAINMENT
     )
+
+
+def test_is_frontend_ui_path_excludes_non_ui_manifests() -> None:
+    """Documentation manifests under kanban/web/ do not trigger UI screenshot gate."""
+    from kanban.ops.qa_packet_verifier import _is_frontend_ui_path  # noqa: PLC0415
+
+    assert _is_frontend_ui_path("kanban/web/AGENTS.md") is False
+    assert _is_frontend_ui_path("kanban/web/CLAUDE.md") is False
+    assert _is_frontend_ui_path("kanban/web/README.md") is False
+    assert _is_frontend_ui_path("./kanban/web/AGENTS.md") is False
+
+    assert _is_frontend_ui_path("kanban/web/src/App.tsx") is True
+    assert _is_frontend_ui_path("kanban/web/index.html") is True
+    assert _is_frontend_ui_path("kanban/web/src/styles/base.css") is True

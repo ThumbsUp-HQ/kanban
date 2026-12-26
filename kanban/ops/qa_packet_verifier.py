@@ -20,7 +20,7 @@ import struct
 import subprocess
 import tempfile
 from dataclasses import asdict, dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Final
 
 from kanban.security.scrubber import outbound_secret_scrubber
@@ -1175,8 +1175,15 @@ def _parse_manifest_entries(manifest_text: str) -> tuple[dict[str, str] | None, 
     return parsed, None
 
 
+_NON_UI_MANIFEST_BASENAMES: Final[frozenset[str]] = frozenset(
+    {"AGENTS.md", "CLAUDE.md", "README.md"}
+)
+
+
 def _is_frontend_ui_path(rel_path: str) -> bool:
     norm = _strip_dot_slash_prefix(rel_path)
+    if PurePosixPath(norm).name in _NON_UI_MANIFEST_BASENAMES:
+        return False
     return norm.startswith("kanban/web/") or norm.endswith((".tsx", ".css"))
 
 
