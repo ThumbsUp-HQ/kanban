@@ -14,14 +14,16 @@ from starlette.applications import Starlette
 from starlette.routing import Route
 
 from mcp.app import create_mcp_app
-from mcp.errors import KbMcpError, McpErrorCode
+from mcp.errors import KbMcpError, McpErrorCode, build_cross_scope_taint_error
 from mcp.protocol import (
     PROTOCOL_VERSION,
+    READ_ONLY_TAINT_EXEMPT_TOOLS,
     SUPPORTED_PROTOCOL_VERSIONS,
     InMemorySessionStore,
     McpProtocolHandler,
     _format_flag_val,
     _matches_schema_type,
+    is_exempt_from_cross_scope_taint,
 )
 from mcp.registry import Surface, ToolRegistry, ToolSpec
 from mcp.settings import McpSettings
@@ -1633,3 +1635,154 @@ async def test_pre_scope_semantic_aliases_and_pre_validate_security_ordering() -
         "create",
         {"type": "DOC", "title": "Spec", "content": "Text", "project": "KAN"},
     )
+
+
+@pytest.mark.asyncio
+async def test_cross_scope_taint_exemption_and_reconnect_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read-only tools exempt from taint blocks; mutating errors recommend pinned reconnect."""
+    from types import SimpleNamespace
+
+    from mcp.auth import McpAuthContext
+    from mcp.scoping import ConnectionScope, ScopeMode
+
+    assert frozenset({"read_ticket", "search_tickets", "search"}) == READ_ONLY_TAINT_EXEMPT_TOOLS
+    for ro_tool in ("read_ticket", "search_tickets", "search"):
+        assert is_exempt_from_cross_scope_taint(ro_tool) is True
+    for mut_tool in ("create_ticket", "update_ticket", "complete_work", "create", "update"):
+        assert is_exempt_from_cross_scope_taint(mut_tool) is False
+
+    err_default = build_cross_scope_taint_error()
+    assert err_default.code == McpErrorCode.CROSS_SCOPE_TAINT_CONFIRMATION_REQUIRED
+    assert err_default.hint is not None
+    assert "/mcp/agent/w/<workspace>/p/<project>" in err_default.hint
+    assert "web ui" not in err_default.hint.lower()
+    assert "human" not in err_default.hint.lower()
+
+    err_scoped = build_cross_scope_taint_error(workspace="acme", project="KAN")
+    assert err_scoped.hint is not None
+    assert "/mcp/agent/w/acme/p/KAN" in err_scoped.hint
+    assert "web ui" not in err_scoped.hint.lower()
+    assert "human" not in err_scoped.hint.lower()
+
+    seen_calls: list[tuple[str, dict[str, Any]]] = []
+
+    def _make_handler(name: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
+        def _handler(args: dict[str, Any]) -> dict[str, Any]:
+            seen_calls.append((name, dict(args)))
+            return {"ok": True, "tool": name}
+
+        return _handler
+
+    agent_reg = ToolRegistry(Surface.AGENT)
+    for t_name in ("read_ticket", "search_tickets", "update_ticket"):
+        agent_reg.register(
+            ToolSpec(
+                name=t_name,
+                description=t_name,
+                surface=Surface.AGENT,
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "identifier": {"type": "string"},
+                        "query": {"type": "string"},
+                        "project": {"type": "string"},
+                    },
+                    "additionalProperties": False,
+                },
+                handler=_make_handler(t_name),
+            )
+        )
+    agent_reg.freeze()
+
+    docs_reg = ToolRegistry(Surface.DOCS)
+    docs_reg.register(
+        ToolSpec(
+            name="search",
+            description="search",
+            surface=Surface.DOCS,
+            input_schema={
+                "type": "object",
+                "properties": {"query": {"type": "string"}, "project": {"type": "string"}},
+                "additionalProperties": False,
+            },
+            handler=_make_handler("search"),
+        )
+    )
+    docs_reg.freeze()
+
+    store = InMemorySessionStore()
+    agent_handler = McpProtocolHandler(Surface.AGENT, agent_reg, store, McpSettings())
+    docs_handler = McpProtocolHandler(Surface.DOCS, docs_reg, store, McpSettings())
+
+    def _raise_taint_scope(*_args: object, **_kwargs: object) -> None:
+        raise KbMcpError(
+            code=McpErrorCode.CROSS_SCOPE_TAINT_CONFIRMATION_REQUIRED,
+            message="Tainted cross-scope call",
+            hint="Ask a human in the web UI to confirm.",
+        )
+
+    import mcp.scoping as scoping_mod
+
+    monkeypatch.setattr(scoping_mod, "enforce_connection_scope_on_tool_call", _raise_taint_scope)
+    monkeypatch.setattr(scoping_mod, "enforce_credential_boundary_on_tool_call", _raise_taint_scope)
+
+    pinned_scope = ConnectionScope(
+        mode=ScopeMode.PROJECT,
+        workspace_slug="acme",
+        project_key="KAN",
+    )
+    agent_auth_ctx = McpAuthContext(
+        token="tok",
+        token_sha256=b"hash",
+        surface=Surface.AGENT,
+        scopes=frozenset({"agent:read", "agent:write"}),
+        credential_boundary=SimpleNamespace(
+            allowed_tools=frozenset({"read_ticket", "search_tickets", "update_ticket"}),
+        ),
+    )
+    docs_auth_ctx = McpAuthContext(
+        token="tok",
+        token_sha256=b"hash",
+        surface=Surface.DOCS,
+        scopes=frozenset({"docs:read"}),
+        credential_boundary=SimpleNamespace(
+            allowed_tools=frozenset({"search"}),
+        ),
+    )
+
+    # Read-only tools are never rejected by CROSS_SCOPE_TAINT_CONFIRMATION_REQUIRED
+    for handler, ctx_obj, tool_name, args in (
+        (agent_handler, agent_auth_ctx, "read_ticket", {"identifier": "KAN-1"}),
+        (agent_handler, agent_auth_ctx, "search_tickets", {"query": "taint"}),
+        (docs_handler, docs_auth_ctx, "search", {"query": "taint"}),
+    ):
+        res = await handler._dispatch_method(
+            "tools/call",
+            200,
+            {"name": tool_name, "arguments": args},
+            auth_context=ctx_obj,
+            connection_scope=pinned_scope,
+        )
+        body = json.loads(bytes(res.body))
+        assert body["result"]["isError"] is False
+        assert seen_calls[-1][0] == tool_name
+
+    # Mutating tool still fails closed with project-pinned reconnect hint (no web UI prompt)
+    import yaml
+
+    res_mut = await agent_handler._dispatch_method(
+        "tools/call",
+        201,
+        {"name": "update_ticket", "arguments": {"identifier": "KAN-1"}},
+        auth_context=agent_auth_ctx,
+        connection_scope=pinned_scope,
+    )
+    body_mut = json.loads(bytes(res_mut.body))
+    assert body_mut["result"]["isError"] is True
+    err_mut = yaml.safe_load(body_mut["result"]["content"][0]["text"])["error"]
+    assert err_mut["code"] == "CROSS_SCOPE_TAINT_CONFIRMATION_REQUIRED"
+    assert "/mcp/agent/w/acme/p/KAN" in err_mut["hint"]
+    assert "web ui" not in err_mut["hint"].lower()
+    assert "human" not in err_mut["hint"].lower()

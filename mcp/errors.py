@@ -11,6 +11,7 @@ from mcp.yaml_out import dump_yaml
 __all__ = [
     "KbMcpError",
     "McpErrorCode",
+    "build_cross_scope_taint_error",
 ]
 
 
@@ -75,6 +76,7 @@ class McpErrorCode(StrEnum):
     SECRET_DETECTED_PUSH_PROTECTION = "SECRET_DETECTED_PUSH_PROTECTION"  # noqa: S105
     DELEGATION_ATTENUATION_VIOLATION = "DELEGATION_ATTENUATION_VIOLATION"
     LEMMA_PROOF_FAILED = "LEMMA_PROOF_FAILED"
+    CROSS_SCOPE_TAINT_CONFIRMATION_REQUIRED = "CROSS_SCOPE_TAINT_CONFIRMATION_REQUIRED"
 
 
 class KbMcpError(Exception):
@@ -183,3 +185,20 @@ class KbMcpError(Exception):
         if self.extra:
             payload.update(self.extra)
         return dump_yaml({"error": payload}, strip_nulls=True)
+
+
+def build_cross_scope_taint_error(
+    workspace: str = "<workspace>",
+    project: str = "<project>",
+) -> KbMcpError:
+    """Build a cross-scope taint error recommending project-pinned MCP reconnect."""
+    ws = workspace or "<workspace>"
+    proj = project or "<project>"
+    return KbMcpError(
+        code=McpErrorCode.CROSS_SCOPE_TAINT_CONFIRMATION_REQUIRED,
+        message="Mutating tool call blocked due to cross-scope taint in the current session.",
+        hint=(
+            f"Reconnect using a project-pinned MCP endpoint on "
+            f"/mcp/agent/w/{ws}/p/{proj} to isolate scope and retry."
+        ),
+    )

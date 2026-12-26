@@ -37,7 +37,7 @@ from mcp.context import (
     reset_current_mcp_context,
     set_current_mcp_context,
 )
-from mcp.errors import KbMcpError, McpErrorCode
+from mcp.errors import KbMcpError, McpErrorCode, build_cross_scope_taint_error
 from mcp.help import build_help
 from mcp.registry import Surface, ToolSpec
 from mcp.yaml_out import dump_yaml
@@ -59,6 +59,7 @@ __all__ = [
     "KANBAN_VALIDATION_PING_SPEC",
     "MCP_INITIALIZE_RATE_LIMIT",
     "PROTOCOL_VERSION",
+    "READ_ONLY_TAINT_EXEMPT_TOOLS",
     "SUPPORTED_PROTOCOL_VERSIONS",
     "VALIDATION_CANARY_TOOL_NAME",
     "InMemorySessionStore",
@@ -67,6 +68,7 @@ __all__ = [
     "SessionQuotaExceededError",
     "SessionStore",
     "format_cli_example",
+    "is_exempt_from_cross_scope_taint",
     "validate_tool_arguments_schema",
 ]
 
@@ -281,6 +283,16 @@ EPHEMERAL_SURFACE_READ_ONLY_TOOLS: Final[dict[Surface, frozenset[str]]] = {
     Surface.AGENT: frozenset({"search_tickets", "read_ticket"}),
     Surface.DOCS: frozenset({"search"}),
 }
+
+READ_ONLY_TAINT_EXEMPT_TOOLS: Final[frozenset[str]] = frozenset(
+    {"read_ticket", "search_tickets", "search"}
+)
+
+
+def is_exempt_from_cross_scope_taint(tool_name: str) -> bool:
+    """Return True when tool_name is a read-only tool exempt from cross-scope taint blocks."""
+    return tool_name in READ_ONLY_TAINT_EXEMPT_TOOLS
+
 
 SEMANTIC_ALIASES: Final[dict[str, list[str]]] = {
     "body": ["content", "description_markdown", "body_markdown"],
@@ -2052,16 +2064,23 @@ class McpProtocolHandler:
                     tool_spec=spec,
                 )
             except KbMcpError as scope_violation_err:
-                return JSONResponse(
-                    {
-                        "jsonrpc": "2.0",
-                        "id": req_id,
-                        "result": {
-                            "content": [{"type": "text", "text": scope_violation_err.to_yaml()}],
-                            "isError": True,
-                        },
-                    }
+                resolved_scope_err = self._resolve_cross_scope_taint_error(
+                    tool_name,
+                    scope_violation_err,
+                    connection_scope,
+                    arguments,
                 )
+                if resolved_scope_err is not None:
+                    return JSONResponse(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "content": [{"type": "text", "text": resolved_scope_err.to_yaml()}],
+                                "isError": True,
+                            },
+                        }
+                    )
 
         # Enforce caller's CredentialBoundary (capability_mask, allowed_tools, allowlists)
         if auth_context is not None:
@@ -2078,16 +2097,25 @@ class McpProtocolHandler:
                         boundary,
                     )
                 except KbMcpError as boundary_err:
-                    return JSONResponse(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": req_id,
-                            "result": {
-                                "content": [{"type": "text", "text": boundary_err.to_yaml()}],
-                                "isError": True,
-                            },
-                        }
+                    resolved_boundary_err = self._resolve_cross_scope_taint_error(
+                        tool_name,
+                        boundary_err,
+                        connection_scope,
+                        arguments,
                     )
+                    if resolved_boundary_err is not None:
+                        return JSONResponse(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": req_id,
+                                "result": {
+                                    "content": [
+                                        {"type": "text", "text": resolved_boundary_err.to_yaml()}
+                                    ],
+                                    "isError": True,
+                                },
+                            }
+                        )
 
         if spec is None:
             avail_tools = [t.name for t in self.registry.list_specs()]
@@ -2399,12 +2427,19 @@ class McpProtocolHandler:
                 }
             )
         except KbMcpError as err:
+            resolved_err = self._resolve_cross_scope_taint_error(
+                tool_name,
+                err,
+                connection_scope,
+                arguments,
+            )
+            final_err = resolved_err if resolved_err is not None else err
             return JSONResponse(
                 {
                     "jsonrpc": "2.0",
                     "id": req_id,
                     "result": {
-                        "content": [{"type": "text", "text": err.to_yaml()}],
+                        "content": [{"type": "text", "text": final_err.to_yaml()}],
                         "isError": True,
                     },
                 }
@@ -2470,6 +2505,32 @@ class McpProtocolHandler:
     def _format_cli_example(self, tool_name: str, args: dict[str, Any]) -> str:
         """Format an intuitive CLI command example for self-correcting error UX."""
         return format_cli_example(self.surface, tool_name, args)
+
+    @staticmethod
+    def _resolve_cross_scope_taint_error(
+        tool_name: str,
+        err: KbMcpError,
+        connection_scope: ConnectionScope | None,
+        arguments: dict[str, Any],
+    ) -> KbMcpError | None:
+        """Exempt read-only tools from taint blocks; enforce reconnect hint on mutating tools."""
+        if err.code != McpErrorCode.CROSS_SCOPE_TAINT_CONFIRMATION_REQUIRED:
+            return err
+        if is_exempt_from_cross_scope_taint(tool_name):
+            return None
+        ws = (
+            (connection_scope.workspace_slug if connection_scope is not None else None)
+            or (arguments.get("workspace") if isinstance(arguments.get("workspace"), str) else None)
+            or "<workspace>"
+        )
+        proj = (
+            (connection_scope.project_key if connection_scope is not None else None)
+            or (arguments.get("project") if isinstance(arguments.get("project"), str) else None)
+            or "<project>"
+        )
+        if err.hint and "/mcp/agent/w/" in err.hint:
+            return err
+        return build_cross_scope_taint_error(workspace=ws, project=proj)
 
     @staticmethod
     def _normalize_semantic_aliases(
