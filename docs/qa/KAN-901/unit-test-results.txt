@@ -1,5 +1,5 @@
 === KAN-901 Python Tests ===
-$ uv run pytest --noconftest -W error -v kanban/tests/test_docs_custom_fields_guide.py kanban/tests/test_docs_flow_telemetry_guide.py
+$ uv run pytest --noconftest -W error -v kanban/tests/test_docs_custom_fields_guide.py kanban/tests/test_docs_flow_telemetry_guide.py kanban/tests/docs/test_check_docs_taxonomy.py kanban/tests/test_wiki_bundle_sync.py
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/.venv/bin/python
 hypothesis profile 'default'
@@ -7,32 +7,105 @@ rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 8 items
+collecting ... collected 45 items
 
-kanban/tests/test_docs_custom_fields_guide.py::test_custom_fields_guide_taxonomy PASSED [ 12%]
-kanban/tests/test_docs_custom_fields_guide.py::test_custom_fields_guide_markdown_content PASSED [ 25%]
-kanban/tests/test_docs_custom_fields_guide.py::test_custom_fields_guide_no_forbidden_dashes PASSED [ 37%]
-kanban/tests/test_docs_custom_fields_guide.py::test_custom_fields_guide_sections_and_anchors PASSED [ 50%]
-kanban/tests/test_docs_flow_telemetry_guide.py::test_flow_telemetry_guide_taxonomy PASSED [ 62%]
-kanban/tests/test_docs_flow_telemetry_guide.py::test_flow_telemetry_guide_markdown_content PASSED [ 75%]
-kanban/tests/test_docs_flow_telemetry_guide.py::test_flow_telemetry_guide_no_forbidden_dashes PASSED [ 87%]
-kanban/tests/test_docs_flow_telemetry_guide.py::test_flow_telemetry_guide_sections_and_anchors PASSED [100%]
+kanban/tests/test_docs_custom_fields_guide.py::test_custom_fields_guide_taxonomy PASSED [  2%]
+kanban/tests/test_docs_custom_fields_guide.py::test_custom_fields_guide_markdown_content PASSED [  4%]
+kanban/tests/test_docs_custom_fields_guide.py::test_custom_fields_guide_no_forbidden_dashes PASSED [  6%]
+kanban/tests/test_docs_custom_fields_guide.py::test_custom_fields_guide_sections_and_anchors PASSED [  8%]
+kanban/tests/test_docs_flow_telemetry_guide.py::test_flow_telemetry_guide_taxonomy PASSED [ 11%]
+kanban/tests/test_docs_flow_telemetry_guide.py::test_flow_telemetry_guide_markdown_content PASSED [ 13%]
+kanban/tests/test_docs_flow_telemetry_guide.py::test_flow_telemetry_guide_no_forbidden_dashes PASSED [ 15%]
+kanban/tests/test_docs_flow_telemetry_guide.py::test_flow_telemetry_guide_sections_and_anchors PASSED [ 17%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestSlugifyAnchor::test_slugify_clean_text PASSED [ 20%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestSlugifyAnchor::test_slugify_gfm_anchor PASSED [ 22%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestExtractWikiAnchors::test_extract_headings_and_anchor_tags PASSED [ 24%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestExtractWikiAnchors::test_extract_renderer_anchors_deduplicates_and_ignores_code_fences PASSED [ 26%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_valid_wiki_directory_accepts_unprefixed_and_legacy PASSED [ 28%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_empty_directory_reports_violation PASSED [ 31%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_missing_or_empty_h1_reports_violation PASSED [ 33%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_forbid_title_prefixes_rejects_bracketed_h1_headings PASSED [ 35%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_missing_manifest_file PASSED [ 37%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_missing_array_pattern PASSED [ 40%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_invalid_json PASSED [ 42%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_valid_and_invalid_entries PASSED [ 44%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_invalid_home_metadata PASSED [ 46%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_internal_wiki_links PASSED [ 48%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_web_src_doc_links PASSED [ 51%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_problems_py_doc_links_positive_and_negative PASSED [ 53%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_wiki_manifest_sync_detects_drift PASSED [ 55%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_transitive_slug_aliases_bounded_and_cycle_safe PASSED [ 57%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_web_src_nonexistent_directory PASSED [ 60%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_clean_files_pass PASSED [ 62%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_forbidden_dashes_detected PASSED [ 64%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_invalid_utf8_file PASSED [ 66%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_live_repository_taxonomy_passes_hermetically_and_with_wiki PASSED [ 68%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_success_hermetic_and_full PASSED [ 71%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_missing_wiki_dir_or_manifest PASSED [ 73%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_failure_reports_nonzero PASSED [ 75%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_feature_comparison_matrix_sync_and_gfm_columns PASSED [ 77%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_project_settings_14_tab_help_anchors_synced PASSED [ 80%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_kan_904_five_stage_sidebar_sequence_and_pruned_audit_removal PASSED [ 82%]
+kanban/tests/test_wiki_bundle_sync.py::test_wiki_and_public_images_sha256_parity PASSED [ 84%]
+kanban/tests/test_wiki_bundle_sync.py::test_zero_duplicate_numeric_prefix_collisions PASSED [ 86%]
+kanban/tests/test_wiki_bundle_sync.py::test_every_markdown_image_reference_resolves PASSED [ 88%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_external_image_links_in_wiki PASSED [ 91%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_unreferenced_orphan_images PASSED [ 93%]
+kanban/tests/test_wiki_bundle_sync.py::test_sync_wiki_bundle_execution PASSED [ 95%]
+kanban/tests/test_wiki_bundle_sync.py::test_feature_comparison_day2_clean_and_synced PASSED [ 97%]
+kanban/tests/test_wiki_bundle_sync.py::test_kan_563_config_env_vars_and_manifest_sync PASSED [100%]
 
-============================== 8 passed in 0.20s ===============================
+============================== 45 passed in 1.62s ==============================
 
 [exit_code=0]
 
-=== KAN-901 Web Docs & Navigation Tests ===
-$ pnpm --dir kanban/web test:unit src/app/routes.test.tsx src/features/your-work/YourWorkView.test.tsx src/features/docs-center/__tests__/DocsCenterImages.test.tsx src/features/docs-center/__tests__/DocsCenter.test.tsx
+=== KAN-901 Web DocsCenter Suite ===
+$ pnpm --dir kanban/web test:unit src/features/docs-center
 
 > @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
-> vitest run src/app/routes.test.tsx src/features/your-work/YourWorkView.test.tsx src/features/docs-center/__tests__/DocsCenterImages.test.tsx src/features/docs-center/__tests__/DocsCenter.test.tsx
+> vitest run src/features/docs-center
 
 
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
 
- ✓ src/features/docs-center/__tests__/DocsCenterImages.test.tsx (24 tests) 309ms
- ✓ src/features/your-work/YourWorkView.test.tsx (20 tests) 538ms
+ ✓ src/features/docs-center/__tests__/DocsCenterImages.test.tsx (24 tests) 214ms
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (67 tests) 7298ms
+   ✓ DocsCenter & Help System (KAN-16) (67)
+     ✓ DocsCenterPage Component (13)
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 408ms
+     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (30)
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 927ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 962ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1775ms
+ ✓ src/features/docs-center/DocsCenter.test.tsx (67 tests) 7603ms
+   ✓ DocsCenter & Help System (KAN-16) (67)
+     ✓ DocsCenterPage Component (13)
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 416ms
+     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (30)
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 951ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 992ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1853ms
+
+ Test Files  3 passed (3)
+      Tests  158 passed (158)
+   Start at  01:27:13
+   Duration  8.69s (tests 85%, environment 11%, import 3%, transform 1%)
+
+
+[exit_code=0]
+
+=== KAN-901 Web Routes & YourWork Navigation Suite ===
+$ pnpm --dir kanban/web test:unit src/app/routes.test.tsx src/features/your-work/YourWorkView.test.tsx
+
+> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
+> vitest run src/app/routes.test.tsx src/features/your-work/YourWorkView.test.tsx
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
+
+ ✓ src/features/your-work/YourWorkView.test.tsx (20 tests) 368ms
 stderr | src/app/routes.test.tsx > routes and AppShell integration > renders AppShell with sidebar items, breadcrumb, and layout=board selection
 An update to FilterDisplayBar inside a test was not wrapped in act(...).
 
@@ -103,7 +176,6 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
-Not implemented: navigation to another Document
 stderr | src/app/routes.test.tsx > routes and AppShell integration > renders various project routes, auth routes, and dev story routes
 Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -301,26 +373,18 @@ Attempted to synchronously unmount a root while React was already rendering. Rea
 stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
 Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
 
- ✓ src/app/routes.test.tsx (42 tests) 4779ms
+ ✓ src/app/routes.test.tsx (42 tests) 4356ms
    ✓ routes and AppShell integration (15)
-     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 515ms
-     ✓ renders various project routes, auth routes, and dev story routes 704ms
+     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 557ms
+     ✓ renders various project routes, auth routes, and dev story routes 634ms
    ✓ IssuesWorkspaceRoute (27)
      ✓ KAN-11: Drafts empty-state CTA link and Mcp redirects (4)
-       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 845ms
- ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (67 tests) 8363ms
-   ✓ DocsCenter & Help System (KAN-16) (67)
-     ✓ DocsCenterPage Component (13)
-       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 471ms
-     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (30)
-       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 1024ms
-       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1114ms
-       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1943ms
+       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 701ms
 
- Test Files  4 passed (4)
-      Tests  153 passed (153)
-   Start at  01:05:18
-   Duration  9.76s (tests 71%, environment 16%, import 9%, transform 4%)
+ Test Files  2 passed (2)
+      Tests  62 passed (62)
+   Start at  01:27:23
+   Duration  6.39s (tests 64%, environment 18%, import 12%, transform 7%)
 
 
 [exit_code=0]

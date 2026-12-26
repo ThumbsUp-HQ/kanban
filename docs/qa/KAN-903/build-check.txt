@@ -1,6 +1,12 @@
 === sync_wiki_bundle.py ===
 $ uv run python scripts/sync_wiki_bundle.py
-Successfully synchronized 32 wiki chapters into kanban/web/src/features/docs-center/wikiManifest.ts (654478 bytes, 184 images copied to kanban/web/public/docs-images).
+Successfully synchronized 32 wiki chapters into kanban/web/src/features/docs-center/wikiManifest.ts (654521 bytes, 184 images copied to kanban/web/public/docs-images).
+
+[exit_code=0]
+
+=== sync_dockerhub_readme.py --dry-run ===
+$ uv run python scripts/ci/sync_dockerhub_readme.py --dry-run
+[dry-run] Validated deploy/dockerhub/README.md (19007/24000 UTF-8 bytes) and short description (93/100 chars) for <unset>/thumbs-up-kanban.
 
 [exit_code=0]
 

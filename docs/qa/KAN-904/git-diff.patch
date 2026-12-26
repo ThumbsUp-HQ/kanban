@@ -3,7 +3,7 @@
 # Wiki repo diff (thumbs-up-kanban.wiki/): HEAD..working-tree
 
 diff --git a/kanban/tests/docs/test_check_docs_taxonomy.py b/kanban/tests/docs/test_check_docs_taxonomy.py
-index bd6a82a6..4974244f 100644
+index bd6a82a6..31db1fec 100644
 --- a/kanban/tests/docs/test_check_docs_taxonomy.py
 +++ b/kanban/tests/docs/test_check_docs_taxonomy.py
 @@ -2,6 +2,8 @@
@@ -93,7 +93,15 @@ index bd6a82a6..4974244f 100644
                  ]
              )
              == 1
-@@ -710,7 +713,7 @@ class TestAuditIntegrationAndCLI:
+@@ -650,6 +653,7 @@ class TestAuditIntegrationAndCLI:
+         spec_file = repo_root / "docs" / "FEATURE_COMPARISON.md"
+         assert spec_file.is_file()
+         spec_lines = spec_file.read_text(encoding="utf-8").splitlines()
++        assert spec_lines[0] == "# Comparing 👍kanban against the others"
+ 
+         expected_header = (
+             "| Feature | 👍kanban | Jira | Plane | GitHub | "
+@@ -710,7 +714,7 @@ class TestAuditIntegrationAndCLI:
          if wiki_dir.is_dir():
              wiki_file = wiki_dir / "Feature-Comparison.md"
              wiki_lines = wiki_file.read_text(encoding="utf-8").splitlines()
@@ -102,7 +110,7 @@ index bd6a82a6..4974244f 100644
              assert wiki_lines[1:] == spec_lines[1:]
  
      def test_project_settings_14_tab_help_anchors_synced(self) -> None:
-@@ -741,3 +744,91 @@ class TestAuditIntegrationAndCLI:
+@@ -741,3 +745,151 @@ class TestAuditIntegrationAndCLI:
  
          ai_anchors = manifest_anchors["multi-provider-ai-engine-and-runners"]
          assert "agent-onboarding-prompt-axes" in ai_anchors
@@ -171,6 +179,29 @@ index bd6a82a6..4974244f 100644
 +
 +        by_slug = {str(ch["slug"]): ch for ch in chapters}
 +        superseded_and_pruned = (
++            # Stage 1 superseded slugs (KAN-900)
++            "migration-and-cutover-runbook",
++            "multi-source-migration-and-key-alias-redirects",
++            # Stage 2 superseded slugs (KAN-901)
++            "enterprise-whitespace-and-kanban-board",
++            "ticket-screen-and-work-item-features",
++            "hierarchical-docs-and-stickies-with-smart-promotion",
++            "blinking-cursor-sparkle-completion-engine",
++            "guide-custom-fields",
++            "statistical-flow-telemetry-and-lean-analytics",
++            # Stage 3 superseded slugs (KAN-902)
++            "three-surface-mcp-server-architecture",
++            "multi-provider-ai-engine-and-runners",
++            "scripted-workflows-and-transition-helpers",
++            "mcp-tools-reference",
++            "agent-lease-fencing-workpads-and-push-protection",
++            # Stage 4 superseded slugs (KAN-903)
++            "production-promotion-and-backup-runbook",
++            "multi-card-authentication-studio",
++            "role-and-permission-matrix",
++            "studio-configuration-reference",
++            "admin-diagnostics-and-link-inspector-studio",
++            # Stage 5 superseded & pruned internal audit slugs (KAN-904)
 +            "architecture-delta-and-missing-features",
 +            "user-tasks-and-qa-matrix",
 +            "clean-db-testing-and-governance-gates",
@@ -189,6 +220,43 @@ index bd6a82a6..4974244f 100644
 +            assert old_slug not in by_slug, f"Superseded/pruned slug still bundled: {old_slug}"
 +            resolved = resolve_alias_slug(old_slug, slug_aliases, by_slug)
 +            assert resolved in by_slug, f"Alias '{old_slug}' failed to resolve"
++
++        manifest_anchors = build_manifest_chapter_anchors_map(manifest_path)
++        stage2_human_aliases = {
++            "boards": "boards-views-and-swimlanes",
++            "views": "boards-views-and-swimlanes",
++            "tickets": "tickets-subtasks-and-activity",
++            "issues": "tickets-subtasks-and-activity",
++            "cycles": "cycles-sprints-and-modules",
++            "sprints": "cycles-sprints-and-modules",
++            "modules": "cycles-sprints-and-modules",
++            "docs-and-stickies": "sticky-notes-and-project-docs",
++            "stickies": "sticky-notes-and-project-docs",
++            "sparkle": "markdown-editor-diagrams-and-ai-autocomplete",
++            "editor": "markdown-editor-diagrams-and-ai-autocomplete",
++            "custom-fields": "custom-fields-and-calculated-metrics",
++            "analytics": "delivery-analytics-and-forecasting",
++            "flow": "delivery-analytics-and-forecasting",
++            "shortcuts": "keyboard-shortcuts-and-command-palette",
++        }
++        for alias, target in stage2_human_aliases.items():
++            assert resolve_alias_slug(alias, slug_aliases, by_slug) == target
++            assert target in manifest_anchors
++            assert alias in manifest_anchors
++
++        stage3_short_aliases = {
++            "mcp": "mcp-tools-and-commands",
++            "mcp-server": "connecting-coding-agents-via-mcp",
++            "mcp-tools": "mcp-tools-and-commands",
++            "agents": "using-ai-agents-and-runners",
++            "ai": "using-ai-agents-and-runners",
++            "runners": "using-ai-agents-and-runners",
++            "workflows": "automating-workflows-and-qa-gates",
++            "qa-gates": "automating-workflows-and-qa-gates",
++            "leases": "how-agent-leases-and-secret-scanning-work",
++        }
++        for alias, target in stage3_short_aliases.items():
++            assert resolve_alias_slug(alias, slug_aliases, by_slug) == target
 +
 +        assert not by_slug["sticky-notes-and-project-docs"]["content"].count("ltree")
 +        assert not by_slug["markdown-editor-diagrams-and-ai-autocomplete"]["content"].count("FIM")
@@ -273,8 +341,21 @@ diff --git a/kanban/web/public/docs-images/21-mcp-lod-tiers-studio.png b/kanban/
 deleted file mode 100644
 index 98ddb25d..00000000
 Binary files a/kanban/web/public/docs-images/21-mcp-lod-tiers-studio.png and /dev/null differ
+diff --git a/kanban/web/src/features/docs-center/HelpDrawer.tsx b/kanban/web/src/features/docs-center/HelpDrawer.tsx
+index 4ba20fe3..457e7896 100644
+--- a/kanban/web/src/features/docs-center/HelpDrawer.tsx
++++ b/kanban/web/src/features/docs-center/HelpDrawer.tsx
+@@ -45,7 +45,7 @@ export function HelpDrawer({ arg, onClose }: HelpDrawerProps): JSX.Element {
+   const { slug: resolvedSlug, anchor: resolvedAnchor } = parsedArg.href
+     ? parseDocHref(parsedArg.href)
+     : {
+-        slug: parsedArg.slug ?? 'guide-custom-fields',
++        slug: parsedArg.slug ?? 'custom-fields-and-calculated-metrics',
+         anchor: parsedArg.anchor,
+       };
+ 
 diff --git a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
-index 2c18b5f7..9c97c86b 100644
+index 2c18b5f7..827101c3 100644
 --- a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
 +++ b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
 @@ -32,6 +32,7 @@ import {
@@ -285,7 +366,12 @@ index 2c18b5f7..9c97c86b 100644
    WIKI_CHAPTERS,
    CHAPTER_BY_SLUG,
    SLUG_ALIASES,
-@@ -95,15 +96,15 @@ describe('DocsCenter & Help System (KAN-16)', () => {
+@@ -91,19 +92,19 @@ describe('DocsCenter & Help System (KAN-16)', () => {
+     it('parses diverse doc hrefs into chapter slugs and anchors', () => {
+       expect(parseDocHref('')).toEqual({ slug: 'home' });
+       expect(parseDocHref('#custom-fields')).toEqual({
+-        slug: 'guide-custom-fields',
++        slug: 'custom-fields-and-calculated-metrics',
          anchor: 'custom-fields',
        });
        expect(parseDocHref('/docs/role-and-permission-matrix')).toEqual({
@@ -313,7 +399,7 @@ index 2c18b5f7..9c97c86b 100644
          anchor: undefined,
        });
        expect(parseDocHref('/docs/unknown-nonexistent-chapter')).toEqual({
-@@ -134,17 +135,17 @@ describe('DocsCenter & Help System (KAN-16)', () => {
+@@ -134,17 +135,29 @@ describe('DocsCenter & Help System (KAN-16)', () => {
  
      it('resolves valid, alias, and fallback chapter slugs', () => {
        expect(resolveChapterSlug('home')).toBe('home');
@@ -331,16 +417,29 @@ index 2c18b5f7..9c97c86b 100644
 +      expect(resolveChapterSlug('api')).toBe('rest-api-and-openapi-guide');
        expect(resolveChapterSlug('workflows')).toBe(
 -        'scripted-workflows-and-transition-helpers',
-+        'automating-workflows-and-qa-gates',
-       );
+-      );
 -      expect(resolveChapterSlug('ai')).toBe('multi-provider-ai-engine-and-runners');
 -      expect(resolveChapterSlug('standalone')).toBe('production-promotion-and-backup-runbook');
++        'automating-workflows-and-qa-gates',
++      );
 +      expect(resolveChapterSlug('ai')).toBe('using-ai-agents-and-runners');
 +      expect(resolveChapterSlug('standalone')).toBe('self-hosting-docker-and-backups');
++      expect(resolveChapterSlug('migration-and-cutover-runbook')).toBe(
++        'importing-from-jira-linear-github-and-plane',
++      );
++      expect(resolveChapterSlug('multi-source-migration-and-key-alias-redirects')).toBe(
++        'importing-from-jira-linear-github-and-plane',
++      );
++      expect(resolveChapterSlug('migration')).toBe('importing-from-jira-linear-github-and-plane');
++      expect(resolveChapterSlug('migrations')).toBe('importing-from-jira-linear-github-and-plane');
++      expect(resolveChapterSlug('importers')).toBe('importing-from-jira-linear-github-and-plane');
++      expect(resolveChapterSlug('import')).toBe('importing-from-jira-linear-github-and-plane');
++      expect(resolveChapterSlug('cutover')).toBe('importing-from-jira-linear-github-and-plane');
++      expect(resolveChapterSlug('quickstart')).toBe('getting-started');
        expect(resolveChapterSlug('non-existent-slug')).toBe('non-existent-slug');
      });
  
-@@ -918,35 +919,38 @@ Here is **bold text**, *italic text*, \`inline code\`, and a [TOC Anchor](#my-an
+@@ -918,35 +931,38 @@ Here is **bold text**, *italic text*, \`inline code\`, and a [TOC Anchor](#my-an
  
        // Sidebar should display Guide chapters
        const sidebar = screen.getByTestId('docs-categories-sidebar');
@@ -390,7 +489,7 @@ index 2c18b5f7..9c97c86b 100644
      });
  
      it('displays category badge pills in chapter meta bar, sidebar, and search results', async () => {
-@@ -1185,12 +1189,82 @@ Here is **bold text**, *italic text*, \`inline code\`, and a [TOC Anchor](#my-an
+@@ -1185,12 +1201,82 @@ Here is **bold text**, *italic text*, \`inline code\`, and a [TOC Anchor](#my-an
    });
  
    describe('Release Candidate Polish & Accessibility (KAN-16 RC1)', () => {
@@ -475,7 +574,7 @@ index 2c18b5f7..9c97c86b 100644
      });
  
      it('exercises resolveSafeDocImageUrl branches directly', () => {
-@@ -1394,7 +1468,12 @@ Paragraph with inline ![Inline Icon](./images/01-first-boot-setup.png) media, ![
+@@ -1394,7 +1480,12 @@ Paragraph with inline ![Inline Icon](./images/01-first-boot-setup.png) media, ![
        );
  
        await waitFor(() => {
@@ -489,7 +588,7 @@ index 2c18b5f7..9c97c86b 100644
        });
  
        // Unmount / close restores focus to invoking trigger
-@@ -1464,11 +1543,11 @@ Paragraph with inline ![Inline Icon](./images/01-first-boot-setup.png) media, ![
+@@ -1464,11 +1555,11 @@ Paragraph with inline ![Inline Icon](./images/01-first-boot-setup.png) media, ![
        expect(homeLink).not.toBeNull();
        expect(homeLink?.textContent).toContain('[Informational]');
  
@@ -504,7 +603,7 @@ index 2c18b5f7..9c97c86b 100644
        expect(guideText?.textContent).not.toContain('[Guide]');
        expect(guideLink?.textContent).toContain('[Guide]');
      });
-@@ -1704,13 +1783,9 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
+@@ -1704,13 +1795,9 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
        expect(window.HTMLElement.prototype.scrollIntoView).toHaveBeenCalled();
      });
  
@@ -521,7 +620,7 @@ index 2c18b5f7..9c97c86b 100644
        expect(resolveSafeDocLinkHref('Feature-Comparison#security-identity-audit-deployment')).toBe(
          '/docs/feature-comparison#security-identity-audit-deployment',
        );
-@@ -1723,15 +1798,13 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
+@@ -1723,15 +1810,13 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
        const { unmount } = render(
          <DocMarkdownViewer
            content={
@@ -540,7 +639,7 @@ index 2c18b5f7..9c97c86b 100644
        unmount();
  
        render(
-@@ -1743,24 +1816,19 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
+@@ -1743,24 +1828,19 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
        );
  
        const viewer = screen.getByTestId('docs-markdown-viewer');
@@ -574,7 +673,7 @@ index 2c18b5f7..9c97c86b 100644
          }),
        ).toBeDefined();
  
-@@ -1771,13 +1839,15 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
+@@ -1771,13 +1851,15 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
          </MemoryRouter>,
        );
        const drawerMarkdown = screen.getByTestId('help-drawer-markdown');
@@ -595,7 +694,7 @@ index 2c18b5f7..9c97c86b 100644
          }),
        ).toBeDefined();
      });
-@@ -1838,8 +1908,9 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
+@@ -1838,8 +1920,9 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
      });
  
      it('covers DocsCenterPage mobile chapters drawer, last chapter, search click outside and selection', () => {
@@ -606,7 +705,16 @@ index 2c18b5f7..9c97c86b 100644
            <Routes>
              <Route path="/docs/:slug" element={<DocsCenterPage />} />
            </Routes>
-@@ -2020,7 +2091,7 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
+@@ -1890,7 +1973,7 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
+       expect(nullHref.slug).toBe('home');
+ 
+       const hashHref = parseDocHref('#some-anchor');
+-      expect(hashHref.slug).toBe('guide-custom-fields');
++      expect(hashHref.slug).toBe('custom-fields-and-calculated-metrics');
+       expect(hashHref.anchor).toBe('some-anchor');
+     });
+ 
+@@ -2020,7 +2103,7 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
  
        for (const href of slice3Hrefs) {
          const parsed = parseDocHref(href);
@@ -615,7 +723,7 @@ index 2c18b5f7..9c97c86b 100644
          expect(parsed.anchor).toBeDefined();
          const el = resolveSectionElement(container, parsed.anchor ?? '');
          expect(el).not.toBeNull();
-@@ -2095,7 +2166,7 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
+@@ -2095,7 +2178,7 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
  
      it('resolves /docs/universal-object-graph-and-link-auditor#state-deletion to state-deletion-and-dependency-remapping heading (KAN-506)', () => {
        const parsed = parseDocHref('/docs/universal-object-graph-and-link-auditor#state-deletion');
@@ -624,7 +732,7 @@ index 2c18b5f7..9c97c86b 100644
        expect(parsed.anchor).toBe('state-deletion');
  
        const chapter = WIKI_CHAPTERS.find((c) => c.slug === parsed.slug);
-@@ -2117,61 +2188,61 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
+@@ -2117,61 +2200,61 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
        const waveB4bTargets = [
          {
            href: '/docs/enterprise-whitespace-and-kanban-board#saved-views',
@@ -824,7 +932,7 @@ index f02d0eb8..c02f0269 100644
 +  });
  });
 diff --git a/kanban/web/src/features/docs-center/docsService.ts b/kanban/web/src/features/docs-center/docsService.ts
-index 732ecfd1..457c4adb 100644
+index 732ecfd1..671bcf83 100644
 --- a/kanban/web/src/features/docs-center/docsService.ts
 +++ b/kanban/web/src/features/docs-center/docsService.ts
 @@ -222,6 +222,7 @@ const SECTION_ANCHOR_ALIASES: Readonly<Record<string, string>> = {
@@ -835,8 +943,17 @@ index 732ecfd1..457c4adb 100644
  };
  
  function findElementByIdInRoot(root: ParentNode, id: string): Element | null {
+@@ -266,7 +267,7 @@ export function parseDocHref(href: string): { slug: string; anchor?: string } {
+ 
+   // Handle #anchor directly
+   if (href.startsWith('#')) {
+-    return { slug: 'guide-custom-fields', anchor: href.slice(1) };
++    return { slug: 'custom-fields-and-calculated-metrics', anchor: href.slice(1) };
+   }
+ 
+   // Strip leading /docs or /help path prefixes
 diff --git a/kanban/web/src/features/docs-center/wikiManifest.ts b/kanban/web/src/features/docs-center/wikiManifest.ts
-index 2e9bded7..f325ab0f 100644
+index 2e9bded7..4fc1698d 100644
 --- a/kanban/web/src/features/docs-center/wikiManifest.ts
 +++ b/kanban/web/src/features/docs-center/wikiManifest.ts
 @@ -33,2275 +33,2362 @@ export type ConfigReferenceItem = Record<string, string>;
@@ -1851,11 +1968,14 @@ index 2e9bded7..f325ab0f 100644
        {
 -        "id": "studio-capabilities",
 -        "title": "Studio Capabilities",
+-        "level": 3
 +        "id": "automatic-secret-redaction-and-100-offline-ollama-support",
 +        "title": "Automatic Secret Redaction and 100% Offline Ollama Support",
 +        "level": 2
-+      },
-+      {
+       },
+       {
+-        "id": "step-by-step-guide-attaching-workflow-transition-hooks-with-dry-run",
+-        "title": "Step-by-Step Guide: Attaching Workflow Transition Hooks with Dry-Run",
 +        "id": "under-the-hood-architecture-and-editor-limits",
 +        "title": "Under the Hood: Architecture and Editor Limits",
 +        "level": 2
@@ -1889,17 +2009,10 @@ index 2e9bded7..f325ab0f 100644
          "level": 3
        },
        {
--        "id": "step-by-step-guide-attaching-workflow-transition-hooks-with-dry-run",
--        "title": "Step-by-Step Guide: Attaching Workflow Transition Hooks with Dry-Run",
-+        "id": "editable-types",
-+        "title": "Editable Types",
-         "level": 3
-       },
-       {
 -        "id": "the-non-persistent-dry-run-drawer",
 -        "title": "The Non-Persistent Dry-Run Drawer",
-+        "id": "choosing-between-execution-tiers",
-+        "title": "Choosing Between Execution Tiers",
++        "id": "editable-types",
++        "title": "Editable Types",
          "level": 3
        },
        {
@@ -1934,12 +2047,15 @@ index 2e9bded7..f325ab0f 100644
 -        "id": "asynchronous-agent-gate-lifecycle-on-the-board",
 -        "title": "Asynchronous Agent Gate Lifecycle on the Board",
 -        "level": 2
--      },
--      {
--        "id": "the-board-interaction-states",
--        "title": "The Board Interaction States",
 +        "id": "safe-formula-variables-and-built-in-functions",
 +        "title": "Safe Formula Variables and Built-In Functions",
++        "level": 3
+       },
+       {
+-        "id": "the-board-interaction-states",
+-        "title": "The Board Interaction States",
++        "id": "choosing-between-execution-tiers",
++        "title": "Choosing Between Execution Tiers",
          "level": 3
        },
        {
@@ -2132,7 +2248,7 @@ index 2e9bded7..f325ab0f 100644
 +        "level": 3
 +      }
 +    ],
-+    "content": "# Custom Fields, Formulas, and Computed Badges\n\nExtend any project with manual attributes (dropdowns, dates, URLs, numbers) or self-updating calculated metrics (SLA countdowns, sub-task completion percentages, blocker flags, and CVSS severity pills) rendered directly on Kanban cards, ticket sidebars, and editable spreadsheet tables without third-party plugins.\n\n---\n\n## What Custom Fields Do and Where Values Appear\n\nCustom Fields attach structured team metadata and live calculated badges to every ticket in a project. Once configured under **Project Settings -> Advanced -> Custom Fields**, values update automatically and appear everywhere your team works:\n\n![Custom Fields on Ticket Properties Rail](images/36-rail-custom-fields.png)\n\n- **Ticket Properties Rail:** Editable fields (`Release Train`, `Story Points`, dates, dropdowns) appear in the main right-hand sidebar, while admin-defined calculated badges appear under **Advanced Properties -> Custom Fields** with a one-click recalculate (`\u21bb`) trigger.\n- **Spreadsheet Table View:** Add custom fields as sortable columns in **Table** view to compare SLA statuses, story points, or risk levels across dozens of tickets at once, or edit values inline.\n- **Kanban Board Cards:** Display compact badges, severity pills, or monospace tags directly on board cards for fast standup triage.\n- **Search and Saved Filters:** Filter boards and tables by custom field values to isolate overdue SLAs or `CRITICAL` items in one click.\n\n![Inline Editing Across Spreadsheet Table Columns](images/37-table-inline-editing.png)\n\n---\n\n## Manual Fields vs Auto-Calculated Formulas\n\nOpen **Project Settings -> Advanced -> Custom Fields** and click **+ New Field** (or pick one of the **1-Click Starter Presets**) to choose between manual data entry and live computation.\n\n![Custom Fields Studio with Starter Presets and Flavor Selector](images/14-custom-fields-studio.png)\n\n### Field Modes\n\nCustom fields support two modes:\n- **Editable Value:** Interactive per-ticket fields edited directly by project members on the ticket sidebar, spreadsheet table, and API.\n- **Scripted / Computed:** Read-only calculated values computed automatically from a static scalar, a safe single-ticket formula, a compiled WebAssembly module, or an isolated container script.\n\n### Editable Types\n\nWhen you choose **Editable Value**, you can select from seven validated field types:\n- `text`: Single-line strings with optional length caps, prefix, or monospace display.\n- `url`: Validated hyperlinks restricted to allowed schemes (`https`) and optional host allowlists.\n- `number`: Integers or decimals with precision controls and unit suffixes (such as `hrs`, `pts`, or `%`).\n- `select` (`single_select`): Dropdown menu with color-coded option pills.\n- `multi_select`: Tag-style multi-value selector with maximum selection limits.\n- `date`: Standardized ISO calendar date picker.\n- `boolean`: Toggle or checkbox with customizable true/false labels (such as `Yes` / `No`).\n\n### Choosing Between Execution Tiers\n\nFor **Scripted / Computed** fields, click **Compare Flavors** to pick the lightest execution model that fits your metric:\n\n| Tier / Flavor | Latency Budget | Single-Container Standalone | Multi-Container Compose | Best Used For |\n| :--- | :--- | :--- | :--- | :--- |\n| **Scalar (`scalar`)** | `<1ms` | Supported | Supported | Static environment pins, constant labels, default release tags |\n| **Formula (`formula`)** | `<5ms` | Supported | Supported | Math, SLA countdowns, conditionals, blocker flags, sub-task completion % |\n| **WebAssembly (`wasm`)** | `<25ms` | Supported | Supported | Deterministic compiled C, Rust, or AssemblyScript scoring (such as CVSS 3.1/4.0) |\n| **Isolated Sandbox (`nsjail`)** | `<=3,000ms` | **Gated (Unavailable)** | Supported | Cross-issue project rollups or external Git/PR lookups requiring allowlisted network egress |\n\n**Standalone vs Multi-Container Gating:** In Single-Container Standalone mode, `scalar`, `formula`, and `wasm` run natively out of the box. Attempting to create or run an `nsjail` field in Standalone mode fails closed with HTTP `422 SANDBOX_UNAVAILABLE_IN_STANDALONE`, and the UI badges `nsjail` options with **Multi-Container Compose Required**. Imported backups keep pre-existing `nsjail` definitions inspectable until you promote to Multi-Container Compose.\n\n---\n\n## Three Ready-to-Copy Formula Recipes\n\nClick **+ New Field**, pick **Scripted / Computed**, set **Field Flavor** to **Formula**, and paste any of these verified expressions directly into **Script Source Code** (with or without a leading `formula:` prefix).\n\n![Custom Field Editor Basic Configuration](images/slice5-custom-fields-editor-tier-a-desktop-1440x900-light.png)\n\n### Recipe 1: Priority SLA Turnaround Days\n\nCompute target SLA days directly from ticket priority:\n\n- **Field Name:** `Priority SLA Days`\n- **Identifier Slug:** `priority-sla-days`\n- **Field Flavor:** `formula`\n- **Output Format:** `number` (`{\"maximum_fraction_digits\": 0, \"unit_suffix\": \"d\", \"min_value\": 1, \"max_value\": 30}`)\n- **Script Source:**\n  ```python\n  1 if priority == 'URGENT' else 3 if priority == 'HIGH' else 7 if priority == 'MEDIUM' else 14\n  ```\n\n### Recipe 2: Sub-Issue Progress Percentage\n\nShow live child-task completion percentage on parent tickets and board cards:\n\n- **Field Name:** `Sub-Issue Completion %`\n- **Identifier Slug:** `sub-issue-completion`\n- **Field Flavor:** `formula`\n- **Output Format:** `number` (`{\"maximum_fraction_digits\": 1, \"unit_suffix\": \"%\", \"min_value\": 0.0, \"max_value\": 100.0}`)\n- **Script Source:**\n  ```python\n  round((completed_sub_issue_count * 100.0) / sub_issue_count, 1) if sub_issue_count > 0 else (100.0 if state in ('DONE', 'Done') else 0.0)\n  ```\n\n### Recipe 3: SLA Breach and Risk Severity Pill\n\nHighlight overdue or urgent tickets with a standardized color-coded risk pill:\n\n- **Field Name:** `SLA Risk Pill`\n- **Identifier Slug:** `sla-risk-pill`\n- **Field Flavor:** `formula`\n- **Output Format:** `severity_pill` (`{}`)\n- **Script Source:**\n  ```python\n  {\"level\": \"critical\", \"score\": 9.5, \"label\": \"SLA Breached\"} if ((days_until_due is not None and days_until_due < 0) or priority == \"URGENT\") else ({\"level\": \"high\", \"score\": 7.5, \"label\": \"Due Soon\"} if ((days_until_due is not None and days_until_due <= 2) or priority == \"HIGH\") else {\"level\": \"low\", \"score\": 2.0, \"label\": \"Within SLA\"})\n  ```\n\n### Safe Formula Variables and Built-In Functions\n\nFormulas accept both Python expressions (`a if cond else b`) and JavaScript ternaries (`cond ? a : b`, `===`, `!==`), and can reference ticket properties as either `issue.<field>` or `<field>` directly:\n\n| Variable | Type | Description |\n| :--- | :--- | :--- |\n| `id` | `str` | Ticket UUID |\n| `key` | `str` | Human-readable key (for example `KAN-32`) |\n| `summary` | `str` | Ticket title |\n| `description_markdown` | `str` | Raw Markdown body |\n| `state` | `str` | Current workflow column name (for example `In Progress`) |\n| `state_group` | `str` | Workflow stage category (`backlog`, `unstarted`, `started`, `completed`, `cancelled`) |\n| `priority` | `str` | Uppercase priority (`URGENT`, `HIGH`, `MEDIUM`, `LOW`, `NONE`) |\n| `priority_slug` | `str` | Lowercase priority slug (`urgent`, `high`, `medium`, `low`, `none`) |\n| `priority_label` | `str` | Display priority label (`Urgent`, `High`, etc.) |\n| `start_date` | `str` or `None` | ISO start date |\n| `due_date` | `str` or `None` | ISO due date |\n| `days_until_due` | `int` or `None` | Days remaining until due date (negative when overdue) |\n| `blocker_count` | `int` | Count of active `BLOCKED_BY` links on the ticket |\n| `sub_issue_count` | `int` | Total child sub-issues |\n| `completed_sub_issue_count` | `int` | Child sub-issues in `completed` stage |\n| `labels` | `list[str]` | Assigned label names |\n\n**Allowed Functions:** `round`, `int`, `float`, `min`, `max`, `len`, `abs`, `str`. Imports, filesystem access, dunder attribute lookups, and network calls are blocked at the AST layer (`<= 64` AST nodes, depth `<= 8`).\n\n---\n\n## All Seven Supported Output Formats and Schemas\n\nEvery computed custom field validates and renders its result through one of seven built-in display styles:\n\n![Custom Fields Structured Format Configuration](images/slice5-custom-fields-structured-format-desktop-1440x900-light.png)\n\n### 1. `text`\nSingle-line string with optional prefix, max length, and monospace typography.\n```json\n{\n  \"format\": \"text\",\n  \"max_length\": 128,\n  \"prefix\": \"REF-\",\n  \"monospace\": true\n}\n```\n\n### 2. `number`\nInteger or floating-point metric with decimal precision, unit suffix, and min/max bounds.\n```json\n{\n  \"format\": \"number\",\n  \"maximum_fraction_digits\": 2,\n  \"unit_suffix\": \" hrs\",\n  \"min_value\": 0.0,\n  \"max_value\": 1000.0\n}\n```\n\n### 3. `badge`\nStatus pill with semantic color token (`neutral`, `info`, `success`, `warning`, `danger`, `accent`) and an explicit allowlist of valid labels.\n```json\n{\n  \"format\": \"badge\",\n  \"color_token\": \"warning\",\n  \"allowed_labels\": [\"LOW\", \"ELEVATED\", \"CRITICAL\"]\n}\n```\n\n### 4. `severity_pill`\nRisk and vulnerability pill expecting `\"level\"` (`\"low\"`, `\"medium\"`, `\"high\"`, `\"critical\"`), optional numeric `\"score\"` (`0.0` to `10.0`), and optional plain-text `\"label\"` (up to `32` characters, zero HTML).\n```json\n{\n  \"format\": \"severity_pill\"\n}\n```\n\n### 5. `url`\nSanitized external link validated against allowed URI schemes and host suffixes.\n```json\n{\n  \"format\": \"url\",\n  \"allowed_schemes\": [\"https\"],\n  \"allowed_host_suffixes\": [\"github.com\", \"gitlab.com\"]\n}\n```\n\n### 6. `markdown_snippet`\nSanitized inline Markdown snippet rendered safely up to `2,000` characters.\n```json\n{\n  \"format\": \"markdown_snippet\",\n  \"max_chars\": 2000\n}\n```\n\n### 7. `json_table`\nStructured multi-row table rendered directly on the ticket view.\n```json\n{\n  \"format\": \"json_table\",\n  \"columns\": [\n    {\"key\": \"metric\", \"label\": \"Metric\"},\n    {\"key\": \"value\", \"label\": \"Score\"}\n  ],\n  \"max_rows\": 25\n}\n```\n\n---\n\n## Safe Dry-Run Testing with Test Execute\n\nNever save an untested formula onto live boards. Enter any existing ticket key (such as `KAN-1`) in **Test With Issue Key** and click **Test Execute** to run your draft in memory, inspect execution latency, preview the rendered output pill, and read execution logs without writing to the database or audit ledger.\n\n![Custom Fields Dry-Run Test Execute Results](images/53-custom-fields-test-execute.png)\n\nYou can also run dry-runs programmatically via REST:\n```http\nPOST /api/v1/projects/{project_ref}/custom-fields/test-execute\n```\n\n---\n\n## Advanced Scripts and Two-Admin MFA Sign-Off\n\nWhen simple formulas are not enough, administrators in Multi-Container Compose deployments can compile deterministic **WebAssembly (`wasm`)** modules or run **Linux container (`nsjail`)** scripts for cross-project rollups or external API metadata.\n\n```python\n# Tier B nsjail container Python script (isolated Linux namespaces)\nimport json\nimport sys\n\ndef main():\n    try:\n        data = json.loads(sys.stdin.read())\n        issue = data.get(\"issue\", {})\n        print(json.dumps(len(issue.get(\"summary\", \"\"))))\n    except Exception as e:\n        print(json.dumps({\"error\": str(e)}))\n\nif __name__ == \"__main__\":\n    main()\n```\n\n### Dual-Control Escalation Approval\n\nBy default, custom fields stay strictly inside a single **PROJECT** using the **INVOKING_USER** permissions. If a field needs to read across a **WORKSPACE** or **SERVER**, or execute with elevated service-principal authority (**PROJECT_ADMIN_SP** or **SERVER_ADMIN_SP**), \ud83d\udc4dkanban enforces two-person cryptographic sign-off:\n\n![Custom Fields Escalation and Security Approvals Panel](images/52-custom-fields-dual-control.png)\n\n1. Configure your field in **Custom Fields Studio** (`/projects/<PROJECT_KEY>/settings/custom-fields`) and switch **Target Scope** to `WORKSPACE` or `SERVER` (or **Credential Mode** to `PROJECT_ADMIN_SP` / `SERVER_ADMIN_SP`).\n2. Test your script with **Test Execute**, then save to submit an escalation approval request (`Pending approval`).\n3. A second administrator at the required target tier (`WORKSPACE_ADMIN` or `SERVER_ADMIN`) inspects the script hash (`SHA256`), scope, and amber blast-radius warning, checks the acknowledgment box, clicks **Approve Escalation**, and completes fresh multi-factor verification (**AAL2** Passkey or TOTP) before the field activates.\n\n---\n\n## Custom Field Editor Controls Reference\n\n### Display Name\nHuman-readable label shown on ticket sidebars, Kanban cards, and Table View column headers.\n\n### Slug\nUnique ASCII identifier (`a-z`, `0-9`, `-`) used in API payloads, query filters, and URL references.\n\n### Flavors\nCalculation engine for scripted fields: `scalar` (`<1ms`), `formula` (`<5ms`), `wasm` (`<25ms`), or `nsjail` (`<=3,000ms`, Multi-Container Compose only).\n\n### Output Formats\nValidated display schema applied to calculated output: `text`, `number`, `badge`, `severity_pill`, `url`, `markdown_snippet`, or `json_table`.\n\n### Format Metadata\nJSON configuration controlling precision, unit suffixes, badge color tokens, allowed labels, URL host allowlists, and table columns.\n\n### Script Source\nFormula expression, Base64/built-in WebAssembly reference, or sandboxed Python script evaluated on the server (never executed in the browser).\n\n### Sandbox Tier\nSelects between in-process WebAssembly (`wasm` / Tier A) and isolated Linux container namespaces (`nsjail` / Tier B).\n\n### Target Scope\nTenant boundary accessible during computation: `PROJECT`, `WORKSPACE`, or `SERVER`.\n\n### Credential Mode\nExecution identity used during evaluation: `INVOKING_USER` (default least privilege), `PROJECT_ADMIN_SP`, or `SERVER_ADMIN_SP`.\n\n### Egress Allowlist\nExplicit allowlist of outbound hosts permitted for `nsjail` Tier B scripts. Network access is disabled by default.\n\n### AAL2 Stepup\nAdministrative field edits, scope escalations, and approvals require fresh multi-factor authentication (Passkey or TOTP verified within `900` seconds).\n\n### Approvals\nCryptographic dual-control sign-off workflow tracking pending, approved, and tamper-revoked escalations across `WORKSPACE` and `SERVER` boundaries.\n"
++    "content": "# Custom Fields, Formulas, and Computed Badges\n\nExtend any project with manual attributes (dropdowns, dates, URLs, numbers) or self-updating calculated metrics (SLA countdowns, sub-task completion percentages, blocker flags, and CVSS severity pills) rendered directly on Kanban cards, ticket sidebars, and editable spreadsheet tables without third-party plugins.\n\n---\n\n## What Custom Fields Do and Where Values Appear\n\nCustom Fields attach structured team metadata and live calculated badges to every ticket in a project. Once configured under **Project Settings -> Advanced -> Custom Fields**, values update automatically and appear everywhere your team works:\n\n![Custom Fields on Ticket Properties Rail](images/36-rail-custom-fields.png)\n\n- **Ticket Properties Rail:** Editable fields (`Release Train`, `Story Points`, dates, dropdowns) appear in the main right-hand sidebar, while admin-defined calculated badges appear under **Advanced Properties -> Custom Fields** with a one-click recalculate (`\u21bb`) trigger.\n- **Spreadsheet Table View:** Add custom fields as sortable columns in **Table** view to compare SLA statuses, story points, or risk levels across dozens of tickets at once, or edit values inline.\n- **Kanban Board Cards:** Display compact badges, severity pills, or monospace tags directly on board cards for fast standup triage.\n- **Search and Saved Filters:** Filter boards and tables by custom field values to isolate overdue SLAs or `CRITICAL` items in one click.\n\n![Inline Editing Across Spreadsheet Table Columns](images/37-table-inline-editing.png)\n\n---\n\n## Manual Fields vs Auto-Calculated Formulas\n\nOpen **Project Settings -> Advanced -> Custom Fields** and click **+ New Field** (or pick one of the **1-Click Starter Presets**) to choose between manual data entry and live computation.\n\n![Custom Fields Studio with Starter Presets and Flavor Selector](images/14-custom-fields-studio.png)\n\n### Field Modes\n\nCustom fields support two modes:\n- **Editable Value:** Interactive per-ticket fields edited directly by project members on the ticket sidebar, spreadsheet table, and API.\n- **Scripted / Computed:** Read-only calculated values computed automatically from a static scalar, a safe single-ticket formula, a compiled WebAssembly module, or an isolated container script.\n\n### Editable Types\n\nWhen you choose **Editable Value**, you can select from seven validated field types:\n- `text`: Single-line strings with optional length caps, prefix, or monospace display.\n- `url`: Validated hyperlinks restricted to allowed schemes (`https`) and optional host allowlists.\n- `number`: Integers or decimals with precision controls and unit suffixes (such as `hrs`, `pts`, or `%`).\n- `select` (`single_select`): Dropdown menu with color-coded option pills.\n- `multi_select`: Tag-style multi-value selector with maximum selection limits.\n- `date`: Standardized ISO calendar date picker.\n- `boolean`: Toggle or checkbox with customizable true/false labels (such as `Yes` / `No`).\n\n---\n\n## Three Ready-to-Copy Formula Recipes\n\nClick **+ New Field**, pick **Scripted / Computed**, set **Field Flavor** to **Formula**, and paste any of these verified expressions directly into **Script Source Code** (with or without a leading `formula:` prefix).\n\n![Custom Field Editor Basic Configuration](images/slice5-custom-fields-editor-tier-a-desktop-1440x900-light.png)\n\n### Recipe 1: Priority SLA Turnaround Days\n\nCompute target SLA days directly from ticket priority:\n\n- **Field Name:** `Priority SLA Days`\n- **Identifier Slug:** `priority-sla-days`\n- **Field Flavor:** `formula`\n- **Output Format:** `number` (`{\"maximum_fraction_digits\": 0, \"unit_suffix\": \"d\", \"min_value\": 1, \"max_value\": 30}`)\n- **Script Source:**\n  ```python\n  1 if priority == 'URGENT' else 3 if priority == 'HIGH' else 7 if priority == 'MEDIUM' else 14\n  ```\n\n### Recipe 2: Sub-Issue Progress Percentage\n\nShow live child-task completion percentage on parent tickets and board cards:\n\n- **Field Name:** `Sub-Issue Completion %`\n- **Identifier Slug:** `sub-issue-completion`\n- **Field Flavor:** `formula`\n- **Output Format:** `number` (`{\"maximum_fraction_digits\": 1, \"unit_suffix\": \"%\", \"min_value\": 0.0, \"max_value\": 100.0}`)\n- **Script Source:**\n  ```python\n  round((completed_sub_issue_count * 100.0) / sub_issue_count, 1) if sub_issue_count > 0 else (100.0 if state in ('DONE', 'Done') else 0.0)\n  ```\n\n### Recipe 3: SLA Breach and Risk Severity Pill\n\nHighlight overdue or urgent tickets with a standardized color-coded risk pill:\n\n- **Field Name:** `SLA Risk Pill`\n- **Identifier Slug:** `sla-risk-pill`\n- **Field Flavor:** `formula`\n- **Output Format:** `severity_pill` (`{}`)\n- **Script Source:**\n  ```python\n  {\"level\": \"critical\", \"score\": 9.5, \"label\": \"SLA Breached\"} if ((days_until_due is not None and days_until_due < 0) or priority == \"URGENT\") else ({\"level\": \"high\", \"score\": 7.5, \"label\": \"Due Soon\"} if ((days_until_due is not None and days_until_due <= 2) or priority == \"HIGH\") else {\"level\": \"low\", \"score\": 2.0, \"label\": \"Within SLA\"})\n  ```\n\n### Safe Formula Variables and Built-In Functions\n\nFormulas accept both Python expressions (`a if cond else b`) and JavaScript ternaries (`cond ? a : b`, `===`, `!==`), and can reference ticket properties as either `issue.<field>` or `<field>` directly:\n\n| Variable | Type | Description |\n| :--- | :--- | :--- |\n| `id` | `str` | Ticket UUID |\n| `key` | `str` | Human-readable key (for example `KAN-32`) |\n| `summary` | `str` | Ticket title |\n| `description_markdown` | `str` | Raw Markdown body |\n| `state` | `str` | Current workflow column name (for example `In Progress`) |\n| `state_group` | `str` | Workflow stage category (`backlog`, `unstarted`, `started`, `completed`, `cancelled`) |\n| `priority` | `str` | Uppercase priority (`URGENT`, `HIGH`, `MEDIUM`, `LOW`, `NONE`) |\n| `priority_slug` | `str` | Lowercase priority slug (`urgent`, `high`, `medium`, `low`, `none`) |\n| `priority_label` | `str` | Display priority label (`Urgent`, `High`, etc.) |\n| `start_date` | `str` or `None` | ISO start date |\n| `due_date` | `str` or `None` | ISO due date |\n| `days_until_due` | `int` or `None` | Days remaining until due date (negative when overdue) |\n| `blocker_count` | `int` | Count of active `BLOCKED_BY` links on the ticket |\n| `sub_issue_count` | `int` | Total child sub-issues |\n| `completed_sub_issue_count` | `int` | Child sub-issues in `completed` stage |\n| `labels` | `list[str]` | Assigned label names |\n\n**Allowed Functions:** `round`, `int`, `float`, `min`, `max`, `len`, `abs`, `str`. Imports, filesystem access, dunder attribute lookups, and network calls are blocked at the AST layer (`<= 64` AST nodes, depth `<= 8`).\n\n### Choosing Between Execution Tiers\n\nFor **Scripted / Computed** fields, click **Compare Flavors** to pick the lightest execution model that fits your metric:\n\n| Tier / Flavor | Latency Budget | Single-Container Standalone | Multi-Container Compose | Best Used For |\n| :--- | :--- | :--- | :--- | :--- |\n| **Scalar (`scalar`)** | `<1ms` | Supported | Supported | Static environment pins, constant labels, default release tags |\n| **Formula (`formula`)** | `<5ms` | Supported | Supported | Math, SLA countdowns, conditionals, blocker flags, sub-task completion % |\n| **WebAssembly (`wasm`)** | `<25ms` | Supported | Supported | Deterministic compiled C, Rust, or AssemblyScript scoring (such as CVSS 3.1/4.0) |\n| **Isolated Sandbox (`nsjail`)** | `<=3,000ms` | **Gated (Unavailable)** | Supported | Cross-issue project rollups or external Git/PR lookups requiring allowlisted network egress |\n\n**Standalone vs Multi-Container Gating:** In Single-Container Standalone mode, `scalar`, `formula`, and `wasm` run natively out of the box. Attempting to create or run an `nsjail` field in Standalone mode fails closed with HTTP `422 SANDBOX_UNAVAILABLE_IN_STANDALONE`, and the UI badges `nsjail` options with **Multi-Container Compose Required**. Imported backups keep pre-existing `nsjail` definitions inspectable until you promote to Multi-Container Compose.\n\n---\n\n## All Seven Supported Output Formats and Schemas\n\nEvery computed custom field validates and renders its result through one of seven built-in display styles:\n\n![Custom Fields Structured Format Configuration](images/slice5-custom-fields-structured-format-desktop-1440x900-light.png)\n\n### 1. `text`\nSingle-line string with optional prefix, max length, and monospace typography.\n```json\n{\n  \"format\": \"text\",\n  \"max_length\": 128,\n  \"prefix\": \"REF-\",\n  \"monospace\": true\n}\n```\n\n### 2. `number`\nInteger or floating-point metric with decimal precision, unit suffix, and min/max bounds.\n```json\n{\n  \"format\": \"number\",\n  \"maximum_fraction_digits\": 2,\n  \"unit_suffix\": \" hrs\",\n  \"min_value\": 0.0,\n  \"max_value\": 1000.0\n}\n```\n\n### 3. `badge`\nStatus pill with semantic color token (`neutral`, `info`, `success`, `warning`, `danger`, `accent`) and an explicit allowlist of valid labels.\n```json\n{\n  \"format\": \"badge\",\n  \"color_token\": \"warning\",\n  \"allowed_labels\": [\"LOW\", \"ELEVATED\", \"CRITICAL\"]\n}\n```\n\n### 4. `severity_pill`\nRisk and vulnerability pill expecting `\"level\"` (`\"low\"`, `\"medium\"`, `\"high\"`, `\"critical\"`), optional numeric `\"score\"` (`0.0` to `10.0`), and optional plain-text `\"label\"` (up to `32` characters, zero HTML).\n```json\n{\n  \"format\": \"severity_pill\"\n}\n```\n\n### 5. `url`\nSanitized external link validated against allowed URI schemes and host suffixes.\n```json\n{\n  \"format\": \"url\",\n  \"allowed_schemes\": [\"https\"],\n  \"allowed_host_suffixes\": [\"github.com\", \"gitlab.com\"]\n}\n```\n\n### 6. `markdown_snippet`\nSanitized inline Markdown snippet rendered safely up to `2,000` characters.\n```json\n{\n  \"format\": \"markdown_snippet\",\n  \"max_chars\": 2000\n}\n```\n\n### 7. `json_table`\nStructured multi-row table rendered directly on the ticket view.\n```json\n{\n  \"format\": \"json_table\",\n  \"columns\": [\n    {\"key\": \"metric\", \"label\": \"Metric\"},\n    {\"key\": \"value\", \"label\": \"Score\"}\n  ],\n  \"max_rows\": 25\n}\n```\n\n---\n\n## Safe Dry-Run Testing with Test Execute\n\nNever save an untested formula onto live boards. Enter any existing ticket key (such as `KAN-1`) in **Test With Issue Key** and click **Test Execute** to run your draft in memory, inspect execution latency, preview the rendered output pill, and read execution logs without writing to the database or audit ledger.\n\n![Custom Fields Dry-Run Test Execute Results](images/53-custom-fields-test-execute.png)\n\nYou can also run dry-runs programmatically via REST:\n```http\nPOST /api/v1/projects/{project_ref}/custom-fields/test-execute\n```\n\n---\n\n## Advanced Scripts and Two-Admin MFA Sign-Off\n\nWhen simple formulas are not enough, administrators in Multi-Container Compose deployments can compile deterministic **WebAssembly (`wasm`)** modules or run **Linux container (`nsjail`)** scripts for cross-project rollups or external API metadata.\n\n```python\n# Tier B nsjail container Python script (isolated Linux namespaces)\nimport json\nimport sys\n\ndef main():\n    try:\n        data = json.loads(sys.stdin.read())\n        issue = data.get(\"issue\", {})\n        print(json.dumps(len(issue.get(\"summary\", \"\"))))\n    except Exception as e:\n        print(json.dumps({\"error\": str(e)}))\n\nif __name__ == \"__main__\":\n    main()\n```\n\n### Dual-Control Escalation Approval\n\nBy default, custom fields stay strictly inside a single **PROJECT** using the **INVOKING_USER** permissions. If a field needs to read across a **WORKSPACE** or **SERVER**, or execute with elevated service-principal authority (**PROJECT_ADMIN_SP** or **SERVER_ADMIN_SP**), \ud83d\udc4dkanban enforces two-person cryptographic sign-off:\n\n![Custom Fields Escalation and Security Approvals Panel](images/52-custom-fields-dual-control.png)\n\n1. Configure your field in **Custom Fields Studio** (`/projects/<PROJECT_KEY>/settings/custom-fields`) and switch **Target Scope** to `WORKSPACE` or `SERVER` (or **Credential Mode** to `PROJECT_ADMIN_SP` / `SERVER_ADMIN_SP`).\n2. Test your script with **Test Execute**, then save to submit an escalation approval request (`Pending approval`).\n3. A second administrator at the required target tier (`WORKSPACE_ADMIN` or `SERVER_ADMIN`) inspects the script hash (`SHA256`), scope, and amber blast-radius warning, checks the acknowledgment box, clicks **Approve Escalation**, and completes fresh multi-factor verification (**AAL2** Passkey or TOTP) before the field activates.\n\n---\n\n## Custom Field Editor Controls Reference\n\n### Display Name\nHuman-readable label shown on ticket sidebars, Kanban cards, and Table View column headers.\n\n### Slug\nUnique ASCII identifier (`a-z`, `0-9`, `-`) used in API payloads, query filters, and URL references.\n\n### Flavors\nCalculation engine for scripted fields: `scalar` (`<1ms`), `formula` (`<5ms`), `wasm` (`<25ms`), or `nsjail` (`<=3,000ms`, Multi-Container Compose only).\n\n### Output Formats\nValidated display schema applied to calculated output: `text`, `number`, `badge`, `severity_pill`, `url`, `markdown_snippet`, or `json_table`.\n\n### Format Metadata\nJSON configuration controlling precision, unit suffixes, badge color tokens, allowed labels, URL host allowlists, and table columns.\n\n### Script Source\nFormula expression, Base64/built-in WebAssembly reference, or sandboxed Python script evaluated on the server (never executed in the browser).\n\n### Sandbox Tier\nSelects between in-process WebAssembly (`wasm` / Tier A) and isolated Linux container namespaces (`nsjail` / Tier B).\n\n### Target Scope\nTenant boundary accessible during computation: `PROJECT`, `WORKSPACE`, or `SERVER`.\n\n### Credential Mode\nExecution identity used during evaluation: `INVOKING_USER` (default least privilege), `PROJECT_ADMIN_SP`, or `SERVER_ADMIN_SP`.\n\n### Egress Allowlist\nExplicit allowlist of outbound hosts permitted for `nsjail` Tier B scripts. Network access is disabled by default.\n\n### AAL2 Stepup\nAdministrative field edits, scope escalations, and approvals require fresh multi-factor authentication (Passkey or TOTP verified within `900` seconds).\n\n### Approvals\nCryptographic dual-control sign-off workflow tracking pending, approved, and tamper-revoked escalations across `WORKSPACE` and `SERVER` boundaries.\n"
 +  },
 +  {
 +    "slug": "delivery-analytics-and-forecasting",
@@ -2308,15 +2424,16 @@ index 2e9bded7..f325ab0f 100644
 -        "id": "budget-caps",
 -        "title": "Budget Caps",
 -        "level": 2
--      },
--      {
--        "id": "token-cap-policies",
--        "title": "Token Cap Policies:",
 +        "id": "card-reordering-schedule-shifting-and-ticket-drawer",
 +        "title": "Card Reordering, Schedule Shifting, and Ticket Drawer",
-         "level": 3
++        "level": 3
        },
        {
+-        "id": "token-cap-policies",
+-        "title": "Token Cap Policies:",
+-        "level": 3
+-      },
+-      {
 -        "id": "sampling-parameters",
 -        "title": "Sampling Parameters",
 +        "id": "markdown-editor-comments-and-inline-ai-autocomplete",
@@ -5991,7 +6108,7 @@ index 2e9bded7..f325ab0f 100644
      }
    ],
    "custom_field_tiers": [
-@@ -3839,7 +3635,89 @@ export const SLUG_ALIASES: Record<string, string> = {
+@@ -3839,7 +3635,90 @@ export const SLUG_ALIASES: Record<string, string> = {
    "workpad": "agent-lease-fencing-workpads-and-push-protection",
    "push-protection": "agent-lease-fencing-workpads-and-push-protection",
    "rbac": "role-and-permission-matrix",
@@ -6049,6 +6166,7 @@ index 2e9bded7..f325ab0f 100644
 +  "command-palette": "keyboard-shortcuts-and-command-palette",
 +  "mcp-setup": "connecting-coding-agents-via-mcp",
 +  "coding-agents": "connecting-coding-agents-via-mcp",
++  "agents": "using-ai-agents-and-runners",
 +  "ai-agents": "using-ai-agents-and-runners",
 +  "runners": "using-ai-agents-and-runners",
 +  "mcp-tools": "mcp-tools-and-commands",
@@ -6227,7 +6345,7 @@ index 50f2a21a..179997db 100644
  
      if count == 0:
 diff --git a/scripts/sync_wiki_bundle.py b/scripts/sync_wiki_bundle.py
-index 22a74153..deb82918 100644
+index 22a74153..b0c6a2f9 100644
 --- a/scripts/sync_wiki_bundle.py
 +++ b/scripts/sync_wiki_bundle.py
 @@ -19,6 +19,7 @@ DEFAULT_WIKI_DIR = (
@@ -6238,7 +6356,7 @@ index 22a74153..deb82918 100644
      ("custom-fields", "guide-custom-fields"),
      ("roles", "role-and-permission-matrix"),
      ("permissions", "role-and-permission-matrix"),
-@@ -54,6 +55,103 @@ _WIKI_SLUG_ALIAS_PAIRS: Final[tuple[tuple[str, str], ...]] = (
+@@ -54,6 +55,104 @@ _WIKI_SLUG_ALIAS_PAIRS: Final[tuple[tuple[str, str], ...]] = (
      ("push-protection", "agent-lease-fencing-workpads-and-push-protection"),
      ("rbac", "role-and-permission-matrix"),
      ("auth-studio", "multi-card-authentication-studio"),
@@ -6309,6 +6427,7 @@ index 22a74153..deb82918 100644
 +    ("command-palette", "keyboard-shortcuts-and-command-palette"),
 +    ("mcp-setup", "connecting-coding-agents-via-mcp"),
 +    ("coding-agents", "connecting-coding-agents-via-mcp"),
++    ("agents", "using-ai-agents-and-runners"),
 +    ("ai-agents", "using-ai-agents-and-runners"),
 +    ("runners", "using-ai-agents-and-runners"),
 +    ("mcp-tools", "mcp-tools-and-commands"),
@@ -6342,7 +6461,7 @@ index 22a74153..deb82918 100644
  )
  DEFAULT_OUT_FILE = "kanban/web/src/features/docs-center/wikiManifest.ts"
  DEFAULT_PUBLIC_DIR = "kanban/web/public"
-@@ -66,207 +164,196 @@ CHAPTER_TAXONOMY: dict[str, dict[str, str]] = {
+@@ -66,207 +165,196 @@ CHAPTER_TAXONOMY: dict[str, dict[str, str]] = {
          "subtrack": "Overview",
          "audience": "All Roles & Stakeholders",
      },
@@ -6690,7 +6809,7 @@ index 22a74153..deb82918 100644
      },
  }
  
-@@ -406,9 +493,56 @@ def extract_sections_and_summary(content: str) -> tuple[list[dict[str, Any]], st
+@@ -406,9 +494,56 @@ def extract_sections_and_summary(content: str) -> tuple[list[dict[str, Any]], st
  
  
  def build_configuration_reference() -> dict[str, list[dict[str, str]]]:
@@ -6748,7 +6867,7 @@ index 22a74153..deb82918 100644
              {
                  "key": "DATABASE_URL",
                  "type": "string (URL)",
-@@ -468,6 +602,126 @@ def build_configuration_reference() -> dict[str, list[dict[str, str]]]:
+@@ -468,6 +603,126 @@ def build_configuration_reference() -> dict[str, list[dict[str, str]]]:
                      "Default Ollama context window (num_ctx) when omitted from provider settings."
                  ),
              },
@@ -6875,7 +6994,7 @@ index 22a74153..deb82918 100644
          ],
          "custom_field_tiers": [
              {
-@@ -530,10 +784,21 @@ def build_configuration_reference() -> dict[str, list[dict[str, str]]]:
+@@ -530,10 +785,21 @@ def build_configuration_reference() -> dict[str, list[dict[str, str]]]:
  
  
  def build_config_chapter(order_idx: int) -> dict[str, Any]:
@@ -6898,7 +7017,7 @@ index 22a74153..deb82918 100644
          {
              "id": "custom-field-execution-tiers",
              "title": "Custom Field Execution Tiers",
-@@ -547,9 +812,27 @@ def build_config_chapter(order_idx: int) -> dict[str, Any]:
+@@ -547,9 +813,27 @@ def build_config_chapter(order_idx: int) -> dict[str, Any]:
      ]
  
      lines = [
@@ -6928,7 +7047,7 @@ index 22a74153..deb82918 100644
          "",
          "## Environment Variables",
          "",
-@@ -560,6 +843,33 @@ def build_config_chapter(order_idx: int) -> dict[str, Any]:
+@@ -560,6 +844,33 @@ def build_config_chapter(order_idx: int) -> dict[str, Any]:
          f"| `{item['key']}` | {item['type']} | `{item['default']}` | {item['description']} |"
          for item in config_refs["environment_variables"]
      )
@@ -6962,7 +7081,7 @@ index 22a74153..deb82918 100644
      lines.extend(
          [
              "",
-@@ -592,13 +902,16 @@ def build_config_chapter(order_idx: int) -> dict[str, Any]:
+@@ -592,13 +903,16 @@ def build_config_chapter(order_idx: int) -> dict[str, Any]:
      meta = CHAPTER_TAXONOMY["configuration-value-reference"]
      return {
          "slug": "configuration-value-reference",

@@ -1,5 +1,5 @@
 === KAN-903 Python Tests ===
-$ uv run pytest --noconftest -W error -v scripts/tests/test_sync_wiki_bundle.py kanban/tests/test_docs_diagnostics_guide.py
+$ uv run pytest --noconftest -W error -v kanban/tests/test_docs_diagnostics_guide.py scripts/tests/test_sync_wiki_bundle.py kanban/tests/docs/test_check_docs_taxonomy.py kanban/tests/test_wiki_bundle_sync.py
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/.venv/bin/python
 hypothesis profile 'default'
@@ -7,29 +7,66 @@ rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 15 items
+collecting ... collected 52 items
 
-scripts/tests/test_sync_wiki_bundle.py::test_slugify_and_sanitize_dashes PASSED [  6%]
-scripts/tests/test_sync_wiki_bundle.py::test_parse_sidebar_hierarchy_and_orphans PASSED [ 13%]
-scripts/tests/test_sync_wiki_bundle.py::test_extract_sections_and_summary_branches PASSED [ 20%]
-scripts/tests/test_sync_wiki_bundle.py::test_build_config_chapter_structure PASSED [ 26%]
-scripts/tests/test_sync_wiki_bundle.py::test_kan_903_stage4_chapters_and_aliases PASSED [ 33%]
-scripts/tests/test_sync_wiki_bundle.py::test_sync_wiki_images_and_load_chapters PASSED [ 40%]
-scripts/tests/test_sync_wiki_bundle.py::test_sidebar_ordering_and_config_slot PASSED [ 46%]
-scripts/tests/test_sync_wiki_bundle.py::test_taxonomy_alias_resolution_and_bounded_cycles PASSED [ 53%]
-scripts/tests/test_sync_wiki_bundle.py::test_path_safety_and_missing_images_branches PASSED [ 60%]
-scripts/tests/test_sync_wiki_bundle.py::test_generate_manifest_ts_category_merging PASSED [ 66%]
-scripts/tests/test_sync_wiki_bundle.py::test_sync_wiki_end_to_end_and_cli_main PASSED [ 73%]
-kanban/tests/test_docs_diagnostics_guide.py::test_diagnostics_guide_taxonomy PASSED [ 80%]
-kanban/tests/test_docs_diagnostics_guide.py::test_diagnostics_guide_markdown_content PASSED [ 86%]
-kanban/tests/test_docs_diagnostics_guide.py::test_diagnostics_guide_no_forbidden_dashes PASSED [ 93%]
-kanban/tests/test_docs_diagnostics_guide.py::test_diagnostics_guide_sections_and_anchors PASSED [100%]
+kanban/tests/test_docs_diagnostics_guide.py::test_diagnostics_guide_taxonomy PASSED [  1%]
+kanban/tests/test_docs_diagnostics_guide.py::test_diagnostics_guide_markdown_content PASSED [  3%]
+kanban/tests/test_docs_diagnostics_guide.py::test_diagnostics_guide_no_forbidden_dashes PASSED [  5%]
+kanban/tests/test_docs_diagnostics_guide.py::test_diagnostics_guide_sections_and_anchors PASSED [  7%]
+scripts/tests/test_sync_wiki_bundle.py::test_slugify_and_sanitize_dashes PASSED [  9%]
+scripts/tests/test_sync_wiki_bundle.py::test_parse_sidebar_hierarchy_and_orphans PASSED [ 11%]
+scripts/tests/test_sync_wiki_bundle.py::test_extract_sections_and_summary_branches PASSED [ 13%]
+scripts/tests/test_sync_wiki_bundle.py::test_build_config_chapter_structure PASSED [ 15%]
+scripts/tests/test_sync_wiki_bundle.py::test_kan_903_stage4_chapters_and_aliases PASSED [ 17%]
+scripts/tests/test_sync_wiki_bundle.py::test_sync_wiki_images_and_load_chapters PASSED [ 19%]
+scripts/tests/test_sync_wiki_bundle.py::test_sidebar_ordering_and_config_slot PASSED [ 21%]
+scripts/tests/test_sync_wiki_bundle.py::test_taxonomy_alias_resolution_and_bounded_cycles PASSED [ 23%]
+scripts/tests/test_sync_wiki_bundle.py::test_path_safety_and_missing_images_branches PASSED [ 25%]
+scripts/tests/test_sync_wiki_bundle.py::test_generate_manifest_ts_category_merging PASSED [ 26%]
+scripts/tests/test_sync_wiki_bundle.py::test_sync_wiki_end_to_end_and_cli_main PASSED [ 28%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestSlugifyAnchor::test_slugify_clean_text PASSED [ 30%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestSlugifyAnchor::test_slugify_gfm_anchor PASSED [ 32%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestExtractWikiAnchors::test_extract_headings_and_anchor_tags PASSED [ 34%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestExtractWikiAnchors::test_extract_renderer_anchors_deduplicates_and_ignores_code_fences PASSED [ 36%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_valid_wiki_directory_accepts_unprefixed_and_legacy PASSED [ 38%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_empty_directory_reports_violation PASSED [ 40%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_missing_or_empty_h1_reports_violation PASSED [ 42%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_forbid_title_prefixes_rejects_bracketed_h1_headings PASSED [ 44%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_missing_manifest_file PASSED [ 46%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_missing_array_pattern PASSED [ 48%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_invalid_json PASSED [ 50%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_valid_and_invalid_entries PASSED [ 51%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_invalid_home_metadata PASSED [ 53%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_internal_wiki_links PASSED [ 55%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_web_src_doc_links PASSED [ 57%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_problems_py_doc_links_positive_and_negative PASSED [ 59%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_wiki_manifest_sync_detects_drift PASSED [ 61%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_transitive_slug_aliases_bounded_and_cycle_safe PASSED [ 63%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_web_src_nonexistent_directory PASSED [ 65%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_clean_files_pass PASSED [ 67%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_forbidden_dashes_detected PASSED [ 69%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_invalid_utf8_file PASSED [ 71%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_live_repository_taxonomy_passes_hermetically_and_with_wiki PASSED [ 73%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_success_hermetic_and_full PASSED [ 75%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_missing_wiki_dir_or_manifest PASSED [ 76%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_failure_reports_nonzero PASSED [ 78%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_feature_comparison_matrix_sync_and_gfm_columns PASSED [ 80%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_project_settings_14_tab_help_anchors_synced PASSED [ 82%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_kan_904_five_stage_sidebar_sequence_and_pruned_audit_removal PASSED [ 84%]
+kanban/tests/test_wiki_bundle_sync.py::test_wiki_and_public_images_sha256_parity PASSED [ 86%]
+kanban/tests/test_wiki_bundle_sync.py::test_zero_duplicate_numeric_prefix_collisions PASSED [ 88%]
+kanban/tests/test_wiki_bundle_sync.py::test_every_markdown_image_reference_resolves PASSED [ 90%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_external_image_links_in_wiki PASSED [ 92%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_unreferenced_orphan_images PASSED [ 94%]
+kanban/tests/test_wiki_bundle_sync.py::test_sync_wiki_bundle_execution PASSED [ 96%]
+kanban/tests/test_wiki_bundle_sync.py::test_feature_comparison_day2_clean_and_synced PASSED [ 98%]
+kanban/tests/test_wiki_bundle_sync.py::test_kan_563_config_env_vars_and_manifest_sync PASSED [100%]
 
-============================== 15 passed in 0.29s ==============================
+============================== 52 passed in 1.64s ==============================
 
 [exit_code=0]
 
-=== KAN-903 Web DocsCenter & HelpDrawer Tests ===
+=== KAN-903 Web DocsCenter & HelpDrawer Suite ===
 $ pnpm --dir kanban/web test:unit src/features/docs-center src/components/help
 
 > @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
@@ -39,37 +76,36 @@ $ pnpm --dir kanban/web test:unit src/features/docs-center src/components/help
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
 
 Not implemented: navigation to another Document
- ✓ src/components/help/WebSudoModalHost.test.tsx (8 tests) 174ms
+ ✓ src/components/help/WebSudoModalHost.test.tsx (8 tests) 131ms
 Not implemented: navigation to another Document
- ✓ src/components/help/ErrorHelpHint.test.tsx (15 tests) 232ms
- ✓ src/features/docs-center/__tests__/DocsCenterImages.test.tsx (24 tests) 324ms
-Not implemented: navigation to another Document
-Not implemented: navigation to another Document
- ✓ src/components/help/FieldHelpHint.test.tsx (37 tests) 490ms
+ ✓ src/components/help/ErrorHelpHint.test.tsx (15 tests) 164ms
+ ✓ src/features/docs-center/__tests__/DocsCenterImages.test.tsx (24 tests) 269ms
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
- ✓ src/features/docs-center/DocsCenter.test.tsx (67 tests) 9083ms
+ ✓ src/components/help/FieldHelpHint.test.tsx (37 tests) 349ms
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (67 tests) 7480ms
    ✓ DocsCenter & Help System (KAN-16) (67)
      ✓ DocsCenterPage Component (13)
-       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 519ms
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 400ms
      ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (30)
-       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 1127ms
-       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1190ms
-       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 2234ms
- ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (67 tests) 9115ms
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 973ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1043ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1797ms
+ ✓ src/features/docs-center/DocsCenter.test.tsx (67 tests) 7824ms
    ✓ DocsCenter & Help System (KAN-16) (67)
      ✓ DocsCenterPage Component (13)
-       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 483ms
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 470ms
      ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (30)
-       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 1142ms
-       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1152ms
-       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 2232ms
-       ✓ asserts resolveSectionElement and parseDocHref resolve all Wave B4b docHref targets to real rendered heading IDs (KAN-494) 316ms
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 995ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1049ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1816ms
 
  Test Files  6 passed (6)
       Tests  218 passed (218)
-   Start at  01:05:50
-   Duration  10.50s (tests 75%, environment 19%, import 5%, transform 1%)
+   Start at  01:27:54
+   Duration  9.12s (tests 72%, environment 21%, import 6%, transform 1%)
 
 
 [exit_code=0]

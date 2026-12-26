@@ -33,14 +33,14 @@ _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 Name                             Stmts   Miss Branch BrPart  Cover   Missing
 ----------------------------------------------------------------------------
 scripts/check_docs_taxonomy.py     474     19    222     17    95%   124->130, 150->149, 192->200, 197-198, 232, 246, 304->303, 378, 414->420, 460, 482->499, 515-516, 540-544, 562, 616, 639-641, 660, 702-703, 874
-scripts/sync_wiki_bundle.py        279      4    104      5    98%   406->408, 926, 983, 1251, 1322
+scripts/sync_wiki_bundle.py        279      4    104      5    98%   407->409, 927, 984, 1252, 1323
 ----------------------------------------------------------------------------
 TOTAL                              753     23    326     22    96%
-============================= 151 passed in 52.91s =============================
+============================= 151 passed in 47.74s =============================
 
 [exit_code=0]
 
-=== KAN-904 Web DocsCenter, HelpDrawer, LinkGraph & Navigation Tests ===
+=== KAN-904 Web DocsCenter, HelpDrawer, LinkGraph & Navigation Suite ===
 $ pnpm --dir kanban/web test:unit src/features/docs-center src/components/help src/features/drawer-actions/LinkGraphAction.test.tsx src/app/routes.test.tsx src/features/your-work/YourWorkView.test.tsx
 
 > @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
@@ -49,16 +49,16 @@ $ pnpm --dir kanban/web test:unit src/features/docs-center src/components/help s
 
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
 
- ✓ src/components/help/WebSudoModalHost.test.tsx (8 tests) 174ms
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
- ✓ src/components/help/ErrorHelpHint.test.tsx (15 tests) 217ms
- ✓ src/features/docs-center/__tests__/DocsCenterImages.test.tsx (24 tests) 321ms
+ ✓ src/components/help/ErrorHelpHint.test.tsx (15 tests) 196ms
+ ✓ src/components/help/WebSudoModalHost.test.tsx (8 tests) 184ms
+ ✓ src/features/docs-center/__tests__/DocsCenterImages.test.tsx (24 tests) 312ms
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
- ✓ src/components/help/FieldHelpHint.test.tsx (37 tests) 469ms
+ ✓ src/components/help/FieldHelpHint.test.tsx (37 tests) 434ms
+ ✓ src/features/your-work/YourWorkView.test.tsx (20 tests) 508ms
  ✓ src/features/drawer-actions/LinkGraphAction.test.tsx (20 tests) 627ms
- ✓ src/features/your-work/YourWorkView.test.tsx (20 tests) 636ms
 stderr | src/app/routes.test.tsx > routes and AppShell integration > renders AppShell with sidebar items, breadcrumb, and layout=board selection
 An update to FilterDisplayBar inside a test was not wrapped in act(...).
 
@@ -328,36 +328,34 @@ Attempted to synchronously unmount a root while React was already rendering. Rea
 stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
 Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
 
- ✓ src/app/routes.test.tsx (42 tests) 6153ms
+ ✓ src/app/routes.test.tsx (42 tests) 5158ms
    ✓ routes and AppShell integration (15)
-     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 556ms
-     ✓ renders various project routes, auth routes, and dev story routes 905ms
-     ✓ fetches project metadata and applies modules_enabled 346ms
+     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 508ms
+     ✓ renders various project routes, auth routes, and dev story routes 786ms
    ✓ IssuesWorkspaceRoute (27)
      ✓ KAN-11: Drafts empty-state CTA link and Mcp redirects (4)
-       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 1029ms
- ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (67 tests) 9447ms
+       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 841ms
+ ✓ src/features/docs-center/DocsCenter.test.tsx (67 tests) 8536ms
    ✓ DocsCenter & Help System (KAN-16) (67)
      ✓ DocsCenterPage Component (13)
-       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 488ms
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 474ms
      ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (30)
-       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 1246ms
-       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1314ms
-       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 2064ms
- ✓ src/features/docs-center/DocsCenter.test.tsx (67 tests) 9608ms
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 1058ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1119ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1997ms
+ ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (67 tests) 8622ms
    ✓ DocsCenter & Help System (KAN-16) (67)
      ✓ DocsCenterPage Component (13)
-       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 528ms
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 440ms
      ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (30)
-       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 1264ms
-       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1370ms
-       ✓ asserts resolveSectionElement resolves Studio-Configuration-Reference Slice-2 section anchors 308ms
-       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 2212ms
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 1058ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1105ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 2053ms
 
  Test Files  9 passed (9)
       Tests  300 passed (300)
-   Start at  01:06:56
-   Duration  11.34s (tests 66%, environment 23%, import 8%, transform 2%)
+   Start at  01:28:53
+   Duration  10.29s (tests 64%, environment 25%, import 8%, transform 2%)
 
 
 [exit_code=0]

@@ -1,7 +1,8 @@
-94f6344b3ac543c083099920ffc7cad809905ef44cf799e70a9c3aeb40804cef  scripts/sync_wiki_bundle.py
+a24a35885f34f89b859d9f714dd1341eea44d90bc85f746c3e5223f5da68ffcb  scripts/sync_wiki_bundle.py
 4581a4e6fcaa1731bed497e0d2be832220a7389be4531ce0f06fb3abe6ce8984  scripts/tests/test_sync_wiki_bundle.py
 2cf477fff0144d9338ba07e717e6edd7e3b0da2371884a6742e134942d6e3046  kanban/tests/test_docs_diagnostics_guide.py
-f86e8dcb689963ab69e92a59b61de6b91e3c41b07b7e4794ec8b2a7791e46268  kanban/web/src/features/docs-center/wikiManifest.ts
+13c1efc35600e9e692b9c599782cf4f1ed46472906e24fda935470b5b7bc7cdc  kanban/tests/docs/test_check_docs_taxonomy.py
+dcc1c6c14bd97f25809ea036a7e435b0d1d4425064cd075ce7b7f49ce6dab1a6  kanban/web/src/features/docs-center/wikiManifest.ts
 32a1c97a4931e62f1f0177847803bc3b87a1c9dc5c1e92dfef0ed33f9a4270d8  thumbs-up-kanban.wiki/_Sidebar.md
 5e166a37c205ba8b59b416ff2874859d8fc070dd0abebb4df48c295c5aa49c77  thumbs-up-kanban.wiki/Self-Hosting-Docker-and-Backups.md
 328e471d7c3005492eb8e09c13da0e19f8446c0a60ccc7d7176f021af06b7097  thumbs-up-kanban.wiki/SSO-LDAP-Passkeys-and-2FA.md
@@ -9,8 +10,8 @@ a1cbf41165a974c75d5c95f94e5ce4a032ac6d7935062976ee28361c3401b691  thumbs-up-kanb
 33634af48b3b1133c36720d822ff0792490755bd68e4c3f02a1e450860fd055a  thumbs-up-kanban.wiki/Workspace-Project-and-Admin-Settings.md
 cfb45fbcd457f6cdf8475c17ab8709104153fc126d806a58631c1bcf92477ae0  thumbs-up-kanban.wiki/System-Health-and-Troubleshooting.md
 36ddd4e3663fb6da363f2e72bda64c860fbab721275cb0ab7d0d4ce6986c2fd4  docs/qa/KAN-903/api-specialist-review.md
-076ecca6d67fc8c6f517b3d9163305d2178b4059576481c77d806f27b74dc8e1  docs/qa/KAN-903/build-check.txt
-3851a163a920bc80b3b7c8eea340393018aebb1b56afe440aee2f11f83903a73  docs/qa/KAN-903/git-diff.patch
-72a42f895cd2cf23d468c73066d9e1d8d6cf1d7d1d4f1d1ae2238fdd05c66529  docs/qa/KAN-903/message-to-reality-checker.md
+a352e7c6fea5289207ef8502641b109942ed91b63364628dad2a696db2c39647  docs/qa/KAN-903/build-check.txt
+ec610a0bb5a89ef0c53936249b323bcc95dc68fd335b15362652020e04a965c6  docs/qa/KAN-903/git-diff.patch
+b5ca457a8980a96474f50ba2c014c0deadb202dd7c2a5889c758a5b2d3d789d9  docs/qa/KAN-903/message-to-reality-checker.md
 aa2c1624aee0a7cb94391562f28019addf540aa203e43de63df4cf85f8874088  docs/qa/KAN-903/ui-specialist-review.md
-7d681eca2c00eef291fac8baabe9c3a6f746c6e81971fc27a839d50f4e909139  docs/qa/KAN-903/unit-test-results.txt
+b28652821cd1e894cee5b218d05a64b6a98fa6085f952118255483b57ccfc798  docs/qa/KAN-903/unit-test-results.txt

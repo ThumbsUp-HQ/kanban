@@ -1,5 +1,5 @@
 === KAN-900 Python Tests ===
-$ uv run pytest --noconftest -W error -v kanban/tests/test_docs_migration_guide.py kanban/tests/test_feature_comparison_parity.py kanban/tests/docs/test_check_docs_taxonomy.py
+$ uv run pytest --noconftest -W error -v kanban/tests/test_docs_migration_guide.py kanban/tests/docs/test_engineering_process_docs.py kanban/tests/test_wiki_bundle_sync.py scripts/tests/test_sync_dockerhub_readme.py kanban/tests/docs/test_check_docs_taxonomy.py kanban/tests/test_feature_comparison_parity.py kanban/tests/docs/test_readme_trust_badges.py
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/.venv/bin/python
 hypothesis profile 'default'
@@ -7,81 +7,120 @@ rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 45 items
+collecting ... collected 74 items
 
-kanban/tests/test_docs_migration_guide.py::test_migration_guide_taxonomy PASSED [  2%]
-kanban/tests/test_docs_migration_guide.py::test_stage1_migration_aliases_and_home_jargon_removal PASSED [  4%]
-kanban/tests/test_docs_migration_guide.py::test_migration_guide_markdown_content PASSED [  6%]
-kanban/tests/test_docs_migration_guide.py::test_getting_started_markdown_content PASSED [  8%]
-kanban/tests/test_docs_migration_guide.py::test_migration_guide_no_forbidden_dashes PASSED [ 11%]
-kanban/tests/test_docs_migration_guide.py::test_migration_guide_sections_and_anchors PASSED [ 13%]
-kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_markdown_parity PASSED [ 15%]
-kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_tables_and_shipped_status PASSED [ 17%]
-kanban/tests/test_feature_comparison_parity.py::test_shipped_tickets_documented PASSED [ 20%]
-kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_citation_leak_and_symbol_hygiene PASSED [ 22%]
-kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_hygiene_negative_cases PASSED [ 24%]
-kanban/tests/test_feature_comparison_parity.py::test_mcp_tool_counts_and_architecture_delta_parity PASSED [ 26%]
-kanban/tests/test_feature_comparison_parity.py::test_codebase_metrics_parity PASSED [ 28%]
-kanban/tests/test_feature_comparison_parity.py::test_wiki_manifest_synchronization PASSED [ 31%]
-kanban/tests/test_feature_comparison_parity.py::test_privacy_pledge_callout_present PASSED [ 33%]
-kanban/tests/test_feature_comparison_parity.py::test_no_unicode_dashes PASSED [ 35%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestSlugifyAnchor::test_slugify_clean_text PASSED [ 37%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestSlugifyAnchor::test_slugify_gfm_anchor PASSED [ 40%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestExtractWikiAnchors::test_extract_headings_and_anchor_tags PASSED [ 42%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestExtractWikiAnchors::test_extract_renderer_anchors_deduplicates_and_ignores_code_fences PASSED [ 44%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_valid_wiki_directory_accepts_unprefixed_and_legacy PASSED [ 46%]
+kanban/tests/test_docs_migration_guide.py::test_migration_guide_taxonomy PASSED [  1%]
+kanban/tests/test_docs_migration_guide.py::test_stage1_migration_aliases_and_home_jargon_removal PASSED [  2%]
+kanban/tests/test_docs_migration_guide.py::test_migration_guide_markdown_content PASSED [  4%]
+kanban/tests/test_docs_migration_guide.py::test_getting_started_markdown_content PASSED [  5%]
+kanban/tests/test_docs_migration_guide.py::test_migration_guide_no_forbidden_dashes PASSED [  6%]
+kanban/tests/test_docs_migration_guide.py::test_migration_guide_sections_and_anchors PASSED [  8%]
+kanban/tests/docs/test_engineering_process_docs.py::test_readme_engineering_section_mermaid_and_trust_links PASSED [  9%]
+kanban/tests/docs/test_engineering_process_docs.py::test_engineering_and_release_process_doc_headings_and_content PASSED [ 10%]
+kanban/tests/docs/test_engineering_process_docs.py::test_engineering_docs_zero_internal_leaks_or_unicode_dashes PASSED [ 12%]
+kanban/tests/docs/test_engineering_process_docs.py::test_engineering_docs_gfm_anchors_and_relative_links_boundary PASSED [ 13%]
+kanban/tests/test_wiki_bundle_sync.py::test_wiki_and_public_images_sha256_parity PASSED [ 14%]
+kanban/tests/test_wiki_bundle_sync.py::test_zero_duplicate_numeric_prefix_collisions PASSED [ 16%]
+kanban/tests/test_wiki_bundle_sync.py::test_every_markdown_image_reference_resolves PASSED [ 17%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_external_image_links_in_wiki PASSED [ 18%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_unreferenced_orphan_images PASSED [ 20%]
+kanban/tests/test_wiki_bundle_sync.py::test_sync_wiki_bundle_execution PASSED [ 21%]
+kanban/tests/test_wiki_bundle_sync.py::test_feature_comparison_day2_clean_and_synced PASSED [ 22%]
+kanban/tests/test_wiki_bundle_sync.py::test_kan_563_config_env_vars_and_manifest_sync PASSED [ 24%]
+scripts/tests/test_sync_dockerhub_readme.py::test_dockerhub_readme_size_and_links_contract PASSED [ 25%]
+scripts/tests/test_sync_dockerhub_readme.py::test_dockerhub_readme_embedded_compose_is_valid_yaml PASSED [ 27%]
+scripts/tests/test_sync_dockerhub_readme.py::test_root_readme_has_no_stale_dash_dev_image PASSED [ 28%]
+scripts/tests/test_sync_dockerhub_readme.py::test_ci_workflows_wire_sync_dockerhub_readme_safely PASSED [ 29%]
+scripts/tests/test_sync_dockerhub_readme.py::test_validate_payload_boundaries PASSED [ 31%]
+scripts/tests/test_sync_dockerhub_readme.py::test_scrub_secrets_redacts_tokens_and_bearer PASSED [ 32%]
+scripts/tests/test_sync_dockerhub_readme.py::test_dry_run_mode_skips_network PASSED [ 33%]
+scripts/tests/test_sync_dockerhub_readme.py::test_main_live_sync_success PASSED [ 35%]
+scripts/tests/test_sync_dockerhub_readme.py::test_http_error_and_url_error_scrub_secrets PASSED [ 36%]
+scripts/tests/test_sync_dockerhub_readme.py::test_cli_validation_and_edge_errors PASSED [ 37%]
+scripts/tests/test_sync_dockerhub_readme.py::test_allow_insufficient_scope_warns_only_on_403_scope_error PASSED [ 39%]
+scripts/tests/test_sync_dockerhub_readme.py::test_both_readmes_getting_started_and_llms_txt_onboarding PASSED [ 40%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestSlugifyAnchor::test_slugify_clean_text PASSED [ 41%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestSlugifyAnchor::test_slugify_gfm_anchor PASSED [ 43%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestExtractWikiAnchors::test_extract_headings_and_anchor_tags PASSED [ 44%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestExtractWikiAnchors::test_extract_renderer_anchors_deduplicates_and_ignores_code_fences PASSED [ 45%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_valid_wiki_directory_accepts_unprefixed_and_legacy PASSED [ 47%]
 kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_empty_directory_reports_violation PASSED [ 48%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_missing_or_empty_h1_reports_violation PASSED [ 51%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_forbid_title_prefixes_rejects_bracketed_h1_headings PASSED [ 53%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_missing_manifest_file PASSED [ 55%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_missing_array_pattern PASSED [ 57%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_invalid_json PASSED [ 60%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_valid_and_invalid_entries PASSED [ 62%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_invalid_home_metadata PASSED [ 64%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_internal_wiki_links PASSED [ 66%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_web_src_doc_links PASSED [ 68%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_problems_py_doc_links_positive_and_negative PASSED [ 71%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_wiki_manifest_sync_detects_drift PASSED [ 73%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_transitive_slug_aliases_bounded_and_cycle_safe PASSED [ 75%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_web_src_nonexistent_directory PASSED [ 77%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_clean_files_pass PASSED [ 80%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_forbidden_dashes_detected PASSED [ 82%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_invalid_utf8_file PASSED [ 84%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_live_repository_taxonomy_passes_hermetically_and_with_wiki PASSED [ 86%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_success_hermetic_and_full PASSED [ 88%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_missing_wiki_dir_or_manifest PASSED [ 91%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_failure_reports_nonzero PASSED [ 93%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_feature_comparison_matrix_sync_and_gfm_columns PASSED [ 95%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_project_settings_14_tab_help_anchors_synced PASSED [ 97%]
-kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_kan_904_five_stage_sidebar_sequence_and_pruned_audit_removal PASSED [100%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_missing_or_empty_h1_reports_violation PASSED [ 50%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_forbid_title_prefixes_rejects_bracketed_h1_headings PASSED [ 51%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_missing_manifest_file PASSED [ 52%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_missing_array_pattern PASSED [ 54%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_invalid_json PASSED [ 55%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_valid_and_invalid_entries PASSED [ 56%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_invalid_home_metadata PASSED [ 58%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_internal_wiki_links PASSED [ 59%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_web_src_doc_links PASSED [ 60%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_problems_py_doc_links_positive_and_negative PASSED [ 62%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_wiki_manifest_sync_detects_drift PASSED [ 63%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_transitive_slug_aliases_bounded_and_cycle_safe PASSED [ 64%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_web_src_nonexistent_directory PASSED [ 66%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_clean_files_pass PASSED [ 67%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_forbidden_dashes_detected PASSED [ 68%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_invalid_utf8_file PASSED [ 70%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_live_repository_taxonomy_passes_hermetically_and_with_wiki PASSED [ 71%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_success_hermetic_and_full PASSED [ 72%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_missing_wiki_dir_or_manifest PASSED [ 74%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_failure_reports_nonzero PASSED [ 75%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_feature_comparison_matrix_sync_and_gfm_columns PASSED [ 77%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_project_settings_14_tab_help_anchors_synced PASSED [ 78%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_kan_904_five_stage_sidebar_sequence_and_pruned_audit_removal PASSED [ 79%]
+kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_markdown_parity PASSED [ 81%]
+kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_tables_and_shipped_status PASSED [ 82%]
+kanban/tests/test_feature_comparison_parity.py::test_shipped_tickets_documented PASSED [ 83%]
+kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_citation_leak_and_symbol_hygiene PASSED [ 85%]
+kanban/tests/test_feature_comparison_parity.py::test_feature_comparison_hygiene_negative_cases PASSED [ 86%]
+kanban/tests/test_feature_comparison_parity.py::test_mcp_tool_counts_and_architecture_delta_parity PASSED [ 87%]
+kanban/tests/test_feature_comparison_parity.py::test_codebase_metrics_parity PASSED [ 89%]
+kanban/tests/test_feature_comparison_parity.py::test_wiki_manifest_synchronization PASSED [ 90%]
+kanban/tests/test_feature_comparison_parity.py::test_privacy_pledge_callout_present PASSED [ 91%]
+kanban/tests/test_feature_comparison_parity.py::test_no_unicode_dashes PASSED [ 93%]
+kanban/tests/docs/test_readme_trust_badges.py::test_readme_four_row_certification_badge_matrix PASSED [ 94%]
+kanban/tests/docs/test_readme_trust_badges.py::test_readme_quickstart_dockerhub_image_and_relative_badge_targets PASSED [ 95%]
+kanban/tests/docs/test_readme_trust_badges.py::test_readmes_zero_internal_leaks_dead_badges_or_dashes PASSED [ 97%]
+kanban/tests/docs/test_readme_trust_badges.py::test_dockerhub_readme_payload_budget_and_absolute_links_boundary PASSED [ 98%]
+kanban/tests/docs/test_readme_trust_badges.py::test_validate_sonar_badge_url_rejects_legacy_proxy_and_invalid_metric PASSED [100%]
 
-============================== 45 passed in 7.02s ==============================
+============================== 74 passed in 5.88s ==============================
 
 [exit_code=0]
 
-=== KAN-900 Web DocsCenter Tests ===
-$ pnpm --dir kanban/web test:unit src/features/docs-center/__tests__/DocsCenter.test.tsx
+=== KAN-900 Web DocsCenter Suite ===
+$ pnpm --dir kanban/web test:unit src/features/docs-center
 
 > @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
-> vitest run src/features/docs-center/__tests__/DocsCenter.test.tsx
+> vitest run src/features/docs-center
 
 
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
 
+ ✓ src/features/docs-center/__tests__/DocsCenterImages.test.tsx (24 tests) 227ms
 Not implemented: navigation to another Document
- ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (67 tests) 8048ms
+Not implemented: navigation to another Document
+ ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (67 tests) 7675ms
    ✓ DocsCenter & Help System (KAN-16) (67)
      ✓ DocsCenterPage Component (13)
-       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 474ms
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 427ms
      ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (30)
-       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 985ms
-       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1037ms
-       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1922ms
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 926ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 997ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1864ms
+ ✓ src/features/docs-center/DocsCenter.test.tsx (67 tests) 7729ms
+   ✓ DocsCenter & Help System (KAN-16) (67)
+     ✓ DocsCenterPage Component (13)
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 455ms
+     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (30)
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 950ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 971ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1839ms
 
- Test Files  1 passed (1)
-      Tests  67 passed (67)
-   Start at  01:05:07
-   Duration  9.26s (tests 89%, environment 8%, import 2%, transform 1%)
+ Test Files  3 passed (3)
+      Tests  158 passed (158)
+   Start at  01:27:02
+   Duration  8.86s (tests 85%, environment 11%, import 3%, transform 1%)
 
 
 [exit_code=0]

@@ -1,5 +1,5 @@
-=== KAN-902 Python Tests (including test_llms_txt.py) ===
-$ uv run pytest --noconftest -W error -v kanban/tests/api/test_llms_txt.py kanban/tests/docs/test_wiki_media_audit.py kanban/tests/test_docs_agent_safety_guide.py
+=== KAN-902 Python Tests ===
+$ uv run pytest --noconftest -W error -v kanban/tests/docs/test_wiki_media_audit.py kanban/tests/test_docs_agent_safety_guide.py kanban/tests/api/test_llms_txt.py kanban/tests/docs/test_check_docs_taxonomy.py kanban/tests/test_wiki_bundle_sync.py
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/.venv/bin/python
 hypothesis profile 'default'
@@ -7,70 +7,116 @@ rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 33 items
+collecting ... collected 70 items
 
-kanban/tests/api/test_llms_txt.py::test_llms_txt_positive_get_and_head PASSED [  3%]
-kanban/tests/api/test_llms_txt.py::test_llms_full_txt_positive_get_and_head PASSED [  6%]
-kanban/tests/api/test_llms_txt.py::test_llms_skills_endpoints_positive PASSED [  9%]
-kanban/tests/api/test_llms_txt.py::test_system_skills_catalog_endpoint PASSED [ 12%]
-kanban/tests/api/test_llms_txt.py::test_negative_and_security_cases PASSED [ 15%]
-kanban/tests/api/test_llms_txt.py::test_content_invariants_and_byte_budgets PASSED [ 18%]
-kanban/tests/api/test_llms_txt.py::test_byte_limit_exceeded_guards PASSED [ 21%]
-kanban/tests/api/test_llms_txt.py::test_llms_txt_docs_surface_tools_parity PASSED [ 24%]
-kanban/tests/api/test_llms_txt.py::test_llms_skills_index_and_ed25519_verification PASSED [ 27%]
-kanban/tests/api/test_llms_txt.py::test_production_missing_kek_fails_closed PASSED [ 30%]
-kanban/tests/api/test_llms_txt.py::test_kek_rotation_keyring_resolution_and_cache_hygiene PASSED [ 33%]
-kanban/tests/api/test_llms_txt.py::test_openapi_schema_count_parity_preserved PASSED [ 36%]
-kanban/tests/api/test_llms_txt.py::test_llms_setup_progressive_stages_and_sync PASSED [ 39%]
-kanban/tests/api/test_llms_txt.py::test_llms_setup_repo_sync_limits_and_dockerfile PASSED [ 42%]
-kanban/tests/api/test_llms_txt.py::test_llms_txt_stage_unknown_env_kek_and_keyring_descriptor_guards PASSED [ 45%]
-kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_renamed_scripted_workflows_doc_exists_and_old_is_purged PASSED [ 48%]
-kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_all_internal_wiki_links_resolve_cleanly PASSED [ 51%]
-kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_all_wiki_image_references_exist_on_disk PASSED [ 54%]
-kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_wiki_mermaid_and_headings_use_canonical_branding PASSED [ 57%]
-kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_kan_902_stage3_guides_purges_and_aliases PASSED [ 60%]
-kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_wiki_media_proxy_urls_canonical PASSED [ 63%]
-kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_realtime_protocol_and_events_canonical PASSED [ 66%]
-kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_mcp_surface_tool_counts_canonical PASSED [ 69%]
-kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_capability_bitmasks_canonical PASSED [ 72%]
-kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_bundled_manifest_fallback_all_checks PASSED [ 75%]
-kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_github_heading_slug_and_extract_slugs_unit PASSED [ 78%]
-kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_wiki_dir_resolution_and_fallbacks PASSED [ 81%]
-kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_internal_link_and_anchor_validation_unit PASSED [ 84%]
-kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_image_reference_validation_unit PASSED [ 87%]
-kanban/tests/test_docs_agent_safety_guide.py::test_agent_safety_guide_taxonomy PASSED [ 90%]
-kanban/tests/test_docs_agent_safety_guide.py::test_agent_safety_guide_markdown_content PASSED [ 93%]
-kanban/tests/test_docs_agent_safety_guide.py::test_agent_safety_guide_no_forbidden_dashes PASSED [ 96%]
-kanban/tests/test_docs_agent_safety_guide.py::test_agent_safety_guide_sections_and_anchors PASSED [100%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_renamed_scripted_workflows_doc_exists_and_old_is_purged PASSED [  1%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_all_internal_wiki_links_resolve_cleanly PASSED [  2%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_all_wiki_image_references_exist_on_disk PASSED [  4%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_wiki_mermaid_and_headings_use_canonical_branding PASSED [  5%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_kan_902_stage3_guides_purges_and_aliases PASSED [  7%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_wiki_media_proxy_urls_canonical PASSED [  8%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_realtime_protocol_and_events_canonical PASSED [ 10%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_mcp_surface_tool_counts_canonical PASSED [ 11%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_capability_bitmasks_canonical PASSED [ 12%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_bundled_manifest_fallback_all_checks PASSED [ 14%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_github_heading_slug_and_extract_slugs_unit PASSED [ 15%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_wiki_dir_resolution_and_fallbacks PASSED [ 17%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_internal_link_and_anchor_validation_unit PASSED [ 18%]
+kanban/tests/docs/test_wiki_media_audit.py::TestWikiMediaAndLinkAudit::test_image_reference_validation_unit PASSED [ 20%]
+kanban/tests/test_docs_agent_safety_guide.py::test_agent_safety_guide_taxonomy PASSED [ 21%]
+kanban/tests/test_docs_agent_safety_guide.py::test_agent_safety_guide_markdown_content PASSED [ 22%]
+kanban/tests/test_docs_agent_safety_guide.py::test_agent_safety_guide_no_forbidden_dashes PASSED [ 24%]
+kanban/tests/test_docs_agent_safety_guide.py::test_agent_safety_guide_sections_and_anchors PASSED [ 25%]
+kanban/tests/api/test_llms_txt.py::test_llms_txt_positive_get_and_head PASSED [ 27%]
+kanban/tests/api/test_llms_txt.py::test_llms_full_txt_positive_get_and_head PASSED [ 28%]
+kanban/tests/api/test_llms_txt.py::test_llms_skills_endpoints_positive PASSED [ 30%]
+kanban/tests/api/test_llms_txt.py::test_system_skills_catalog_endpoint PASSED [ 31%]
+kanban/tests/api/test_llms_txt.py::test_negative_and_security_cases PASSED [ 32%]
+kanban/tests/api/test_llms_txt.py::test_content_invariants_and_byte_budgets PASSED [ 34%]
+kanban/tests/api/test_llms_txt.py::test_byte_limit_exceeded_guards PASSED [ 35%]
+kanban/tests/api/test_llms_txt.py::test_llms_txt_docs_surface_tools_parity PASSED [ 37%]
+kanban/tests/api/test_llms_txt.py::test_llms_skills_index_and_ed25519_verification PASSED [ 38%]
+kanban/tests/api/test_llms_txt.py::test_production_missing_kek_fails_closed PASSED [ 40%]
+kanban/tests/api/test_llms_txt.py::test_kek_rotation_keyring_resolution_and_cache_hygiene PASSED [ 41%]
+kanban/tests/api/test_llms_txt.py::test_openapi_schema_count_parity_preserved PASSED [ 42%]
+kanban/tests/api/test_llms_txt.py::test_llms_setup_progressive_stages_and_sync PASSED [ 44%]
+kanban/tests/api/test_llms_txt.py::test_llms_setup_repo_sync_limits_and_dockerfile PASSED [ 45%]
+kanban/tests/api/test_llms_txt.py::test_llms_txt_stage_unknown_env_kek_and_keyring_descriptor_guards PASSED [ 47%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestSlugifyAnchor::test_slugify_clean_text PASSED [ 48%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestSlugifyAnchor::test_slugify_gfm_anchor PASSED [ 50%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestExtractWikiAnchors::test_extract_headings_and_anchor_tags PASSED [ 51%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestExtractWikiAnchors::test_extract_renderer_anchors_deduplicates_and_ignores_code_fences PASSED [ 52%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_valid_wiki_directory_accepts_unprefixed_and_legacy PASSED [ 54%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_empty_directory_reports_violation PASSED [ 55%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_missing_or_empty_h1_reports_violation PASSED [ 57%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckWikiChaptersTaxonomy::test_forbid_title_prefixes_rejects_bracketed_h1_headings PASSED [ 58%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_missing_manifest_file PASSED [ 60%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_missing_array_pattern PASSED [ 61%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_invalid_json PASSED [ 62%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_valid_and_invalid_entries PASSED [ 64%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckManifestTaxonomy::test_manifest_invalid_home_metadata PASSED [ 65%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_internal_wiki_links PASSED [ 67%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_web_src_doc_links PASSED [ 68%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_problems_py_doc_links_positive_and_negative PASSED [ 70%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_wiki_manifest_sync_detects_drift PASSED [ 71%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_transitive_slug_aliases_bounded_and_cycle_safe PASSED [ 72%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestInternalAndCodeLinks::test_web_src_nonexistent_directory PASSED [ 74%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_clean_files_pass PASSED [ 75%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_forbidden_dashes_detected PASSED [ 77%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestCheckNoEmEnDashes::test_invalid_utf8_file PASSED [ 78%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_live_repository_taxonomy_passes_hermetically_and_with_wiki PASSED [ 80%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_success_hermetic_and_full PASSED [ 81%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_missing_wiki_dir_or_manifest PASSED [ 82%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_main_cli_failure_reports_nonzero PASSED [ 84%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_feature_comparison_matrix_sync_and_gfm_columns PASSED [ 85%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_project_settings_14_tab_help_anchors_synced PASSED [ 87%]
+kanban/tests/docs/test_check_docs_taxonomy.py::TestAuditIntegrationAndCLI::test_kan_904_five_stage_sidebar_sequence_and_pruned_audit_removal PASSED [ 88%]
+kanban/tests/test_wiki_bundle_sync.py::test_wiki_and_public_images_sha256_parity PASSED [ 90%]
+kanban/tests/test_wiki_bundle_sync.py::test_zero_duplicate_numeric_prefix_collisions PASSED [ 91%]
+kanban/tests/test_wiki_bundle_sync.py::test_every_markdown_image_reference_resolves PASSED [ 92%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_external_image_links_in_wiki PASSED [ 94%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_unreferenced_orphan_images PASSED [ 95%]
+kanban/tests/test_wiki_bundle_sync.py::test_sync_wiki_bundle_execution PASSED [ 97%]
+kanban/tests/test_wiki_bundle_sync.py::test_feature_comparison_day2_clean_and_synced PASSED [ 98%]
+kanban/tests/test_wiki_bundle_sync.py::test_kan_563_config_env_vars_and_manifest_sync PASSED [100%]
 
-============================= 33 passed in 10.34s ==============================
+============================= 70 passed in 11.41s ==============================
 
 [exit_code=0]
 
-=== KAN-902 Web Docs Tests ===
-$ pnpm --dir kanban/web test:unit src/features/docs-center/__tests__/DocsCenter.test.tsx src/features/docs-center/__tests__/DocsCenterImages.test.tsx
+=== KAN-902 Web DocsCenter Suite ===
+$ pnpm --dir kanban/web test:unit src/features/docs-center
 
 > @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
-> vitest run src/features/docs-center/__tests__/DocsCenter.test.tsx src/features/docs-center/__tests__/DocsCenterImages.test.tsx
+> vitest run src/features/docs-center
 
 
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
 
- ✓ src/features/docs-center/__tests__/DocsCenterImages.test.tsx (24 tests) 235ms
+ ✓ src/features/docs-center/__tests__/DocsCenterImages.test.tsx (24 tests) 216ms
 Not implemented: navigation to another Document
- ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (67 tests) 7692ms
+Not implemented: navigation to another Document
+ ✓ src/features/docs-center/DocsCenter.test.tsx (67 tests) 7399ms
    ✓ DocsCenter & Help System (KAN-16) (67)
      ✓ DocsCenterPage Component (13)
-       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 420ms
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 409ms
      ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (30)
-       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 1008ms
-       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1068ms
-       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1850ms
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 946ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 996ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1822ms
+ ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (67 tests) 7675ms
+   ✓ DocsCenter & Help System (KAN-16) (67)
+     ✓ DocsCenterPage Component (13)
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 418ms
+     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (30)
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 922ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1033ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1933ms
 
- Test Files  2 passed (2)
-      Tests  91 passed (91)
-   Start at  01:05:40
-   Duration  8.85s (tests 81%, environment 14%, import 4%, transform 1%)
+ Test Files  3 passed (3)
+      Tests  158 passed (158)
+   Start at  01:27:43
+   Duration  8.77s (tests 85%, environment 11%, import 3%, transform 1%)
 
 
 [exit_code=0]
