@@ -4,16 +4,16 @@ rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collected 14 items
+collected 17 items
 
-scripts/tests/test_drain_cancelled_gate_queue.py ..............          [100%]
+scripts/tests/test_drain_cancelled_gate_queue.py .................       [100%]
 
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
 Name                                    Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------------------
-scripts/drain_cancelled_gate_queue.py     634     21    208     22    95%   306-307, 325-326, 340, 367-368, 371->373, 376->381, 407, 410, 411->413, 474-476, 515->501, 517->501, 520, 574, 682-683, 741, 744, 747, 802->804, 822, 835->843, 840->842, 877->883, 1088
+scripts/drain_cancelled_gate_queue.py     912     48    350     41    93%   329-330, 348-349, 363, 446, 449->451, 454->464, 491, 495->497, 560-562, 595, 597, 599, 619, 621, 708, 729, 749, 750->753, 773, 843-845, 846->832, 848->832, 851, 870, 903, 962-963, 1006-1007, 1061-1062, 1067->1074, 1090, 1098->1096, 1100, 1128, 1131, 1134, 1178-1179, 1189-1191, 1211, 1235->1243, 1278->1284, 1303-1306, 1312-1313, 1489
 -----------------------------------------------------------------------------------
-TOTAL                                     634     21    208     22    95%
-============================== 14 passed in 0.37s ==============================
+TOTAL                                     912     48    350     41    93%
+============================== 17 passed in 0.77s ==============================

@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 __all__ = [
+    "CANONICAL_RC_H2_HEADERS",
     "DEFAULT_BASE_URL",
     "DEFAULT_MAX_RETRIES",
     "DEFAULT_POLL_SECONDS",
@@ -37,6 +38,7 @@ __all__ = [
     "DEFAULT_QA_ROOT",
     "DEFAULT_STATE_FILE",
     "DEFAULT_TOKEN_ENV",
+    "MCP_PROTOCOL_VERSION",
     "DrainConfig",
     "DrainPlanItem",
     "DrainSummary",
@@ -48,8 +50,10 @@ __all__ = [
     "discover_qa_artifacts",
     "drain_queue",
     "extract_sequence_number",
+    "is_valid_rc_report_body",
     "load_state_file",
     "main",
+    "parse_inline_safe_yaml",
     "redact_secrets",
     "save_state_file_atomic",
     "strip_leading_prefix",
@@ -67,11 +71,16 @@ DEFAULT_STATE_FILE: Final[str] = ".local/gate-queue-state.json"
 DEFAULT_TOKEN_ENV: Final[str] = "KANBAN_MCP_TOKEN"  # noqa: S105 - env var name, not a secret
 DEFAULT_POLL_SECONDS: Final[int] = 30
 DEFAULT_QA_ROOT: Final[str] = "docs/qa"
+MCP_PROTOCOL_VERSION: Final[str] = "2025-06-18"
+CLIENT_NAME: Final[str] = "drain-cancelled-gate-queue"
+CLIENT_VERSION: Final[str] = "1.0"
 
 MIN_POLL_SECONDS: Final[int] = 5
 MAX_POLL_SECONDS: Final[int] = 300
 HTTP_TIMEOUT_SECONDS: Final[float] = 60.0
 MAX_RESPONSE_BYTES: Final[int] = 4 * 1024 * 1024
+MAX_PROOF_READ_BYTES: Final[int] = 512 * 1024
+MAX_RC_REPORT_BYTES: Final[int] = 65536
 MAX_HTTP_RETRIES: Final[int] = 5
 BACKOFF_BASE_SECONDS: Final[float] = 1.0
 BACKOFF_CAP_SECONDS: Final[float] = 30.0
@@ -80,8 +89,19 @@ MAX_ARTIFACTS: Final[int] = 50
 SEARCH_PAGE_LIMIT: Final[int] = 50
 STATE_FILE_MODE: Final[int] = 0o600
 STATE_DIR_MODE: Final[int] = 0o700
+HTTP_NOT_FOUND: Final[int] = 404
 RETRYABLE_HTTP_CODES: Final[frozenset[int]] = frozenset({429, 503})
 LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset({"127.0.0.1", "localhost", "::1"})
+PASSING_RC_GRADES: Final[frozenset[str]] = frozenset({"A", "A+", "A-"})
+CANONICAL_RC_H1: Final[str] = "# Integration Agent Reality-Based Report"
+CANONICAL_RC_H2_HEADERS: Final[tuple[str, ...]] = (
+    "Reality Check Validation",
+    "Complete System Evidence",
+    "Integration Testing Results",
+    "Comprehensive Issue Assessment",
+    "Realistic Quality Certification",
+    "Deployment Readiness Assessment",
+)
 
 _ASCII_SPACE: Final[int] = 32
 _ASCII_DEL: Final[int] = 127
@@ -101,6 +121,8 @@ _RC_VERDICT_RE: Final[re.Pattern[str]] = re.compile(
 _RC_GRADE_RE: Final[re.Pattern[str]] = re.compile(
     r"\bgrade\b\s*[:=]\s*([A-F][+-]?)\b", re.IGNORECASE
 )
+_INT_RE: Final[re.Pattern[str]] = re.compile(r"^-?(?:0|[1-9][0-9]*)$")
+_FLOAT_RE: Final[re.Pattern[str]] = re.compile(r"^-?(?:0|[1-9][0-9]*)\.[0-9]+$")
 _PROOF_SCAN_FILES: Final[frozenset[str]] = frozenset(
     {
         "build-check.txt",
@@ -111,6 +133,7 @@ _PROOF_SCAN_FILES: Final[frozenset[str]] = frozenset(
 )
 _DEFAULT_CI_RUN_URL: Final[str] = "https://dash.hackedyour.info/"
 _MAX_PENDING_POLLS: Final[int] = 2880
+_MAX_YAML_DEPTH: Final[int] = 32
 _SYS_RANDOM: Final[secrets.SystemRandom] = secrets.SystemRandom()
 
 
@@ -354,18 +377,73 @@ def has_reality_checker_report(qa_root: Path, ticket_key: str) -> bool:
     return real_report.parent == real_dir
 
 
+def _has_surrogates(text: str) -> bool:
+    """Return True if text contains any UTF-16 lone surrogate code point."""
+    return any(_SURROGATE_MIN <= ord(ch) <= _SURROGATE_MAX for ch in text)
+
+
+def is_valid_rc_report_body(markdown: str) -> bool:
+    """Verify RC report has canonical H1, 6 ordered H2 sections, <=65536 bytes, no surrogates."""
+    if not markdown or not markdown.strip() or _has_surrogates(markdown):
+        return False
+    if len(markdown.encode("utf-8")) > MAX_RC_REPORT_BYTES:
+        return False
+
+    has_h1 = False
+    seen_h2: list[str] = []
+    section_bodies: dict[str, list[str]] = {name: [] for name in CANONICAL_RC_H2_HEADERS}
+    current_section: str | None = None
+    in_fence = False
+
+    for line in markdown.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(("```", "~~~")):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if stripped == CANONICAL_RC_H1:
+            has_h1 = True
+            current_section = None
+        elif stripped.startswith("## "):
+            heading = stripped[3:].strip()
+            current_section = heading if heading in section_bodies else None
+            if current_section is not None:
+                seen_h2.append(heading)
+        elif current_section is not None and stripped:
+            section_bodies[current_section].append(stripped)
+
+    return (
+        has_h1
+        and seen_h2 == list(CANONICAL_RC_H2_HEADERS)
+        and all(bool(section_bodies[name]) for name in CANONICAL_RC_H2_HEADERS)
+    )
+
+
+def _read_bounded_text(file_path: Path, max_bytes: int) -> str | None:
+    """Read at most max_bytes from file_path as UTF-8, returning None on OSError."""
+    try:
+        with file_path.open("rb") as handle:
+            raw = handle.read(max_bytes + 1)
+    except OSError:
+        return None
+    if len(raw) > max_bytes:
+        raw = raw[:max_bytes]
+    return raw.decode("utf-8", errors="replace")
+
+
 def _scan_proof_metadata(
     file_path: Path,
     ci_url: str | None,
     rc_info: dict[str, str] | None,
-) -> tuple[str | None, dict[str, str] | None]:
-    """Extract CI run URL and Reality Checker verdict/grade from QA proof files."""
+    rc_body: str | None,
+) -> tuple[str | None, dict[str, str] | None, str | None]:
+    """Extract CI run URL and validated RC metadata/body from bounded proof files."""
     if file_path.name not in _PROOF_SCAN_FILES:
-        return (ci_url, rc_info)
-    try:
-        content = file_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return (ci_url, rc_info)
+        return (ci_url, rc_info, rc_body)
+    content = _read_bounded_text(file_path, MAX_PROOF_READ_BYTES)
+    if content is None:
+        return (ci_url, rc_info, rc_body)
     if ci_url is None:
         url_match = _CI_URL_RE.search(content)
         if url_match is not None:
@@ -374,26 +452,32 @@ def _scan_proof_metadata(
         v_match = _RC_VERDICT_RE.search(content)
         g_match = _RC_GRADE_RE.search(content)
         if v_match and g_match:
-            rc_info = {
-                "verdict": v_match.group(1).upper(),
-                "grade": g_match.group(1).upper(),
-            }
-    return (ci_url, rc_info)
+            verdict = v_match.group(1).upper()
+            grade = g_match.group(1).upper()
+            if (
+                verdict == "READY"
+                and grade in PASSING_RC_GRADES
+                and is_valid_rc_report_body(content)
+            ):
+                rc_info = {"verdict": verdict, "grade": grade}
+                rc_body = content
+    return (ci_url, rc_info, rc_body)
 
 
 def discover_qa_artifacts(
     qa_root: Path,
     ticket_key: str,
-) -> tuple[list[str], str | None, dict[str, str] | None]:
-    """Discover safe QA artifact paths, optional CI run URL, and RC verdict/grade."""
+) -> tuple[list[str], str | None, dict[str, str] | None, str | None]:
+    """Discover safe QA artifacts, CI URL, validated RC info, and validated RC body."""
     ticket_dir = _resolve_ticket_qa_dir(qa_root, ticket_key)
     if ticket_dir is None:
-        return ([], None, None)
+        return ([], None, None, None)
 
     real_dir = Path(os.path.realpath(ticket_dir))
     artifacts: list[str] = []
     ci_url: str | None = None
     rc_info: dict[str, str] | None = None
+    rc_body: str | None = None
 
     for root, dirs, files in os.walk(ticket_dir, followlinks=False):
         root_path = Path(root)
@@ -410,9 +494,11 @@ def discover_qa_artifacts(
                 continue
             if len(artifacts) < MAX_ARTIFACTS:
                 artifacts.append(f"docs/qa/{ticket_key}/{rel}")
-            ci_url, rc_info = _scan_proof_metadata(file_path, ci_url, rc_info)
+            ci_url, rc_info, rc_body = _scan_proof_metadata(
+                file_path, ci_url, rc_info, rc_body
+            )
 
-    return (artifacts, ci_url, rc_info)
+    return (artifacts, ci_url, rc_info, rc_body)
 
 
 def extract_sequence_number(ticket_key: str) -> int:
@@ -476,6 +562,251 @@ def save_state_file_atomic(state_path: Path, state: dict[str, Any]) -> None:
         raise
 
 
+def _strip_yaml_comment(line: str) -> str:
+    """Strip unquoted trailing YAML comments from a single line."""
+    in_single = False
+    in_double = False
+    escaped = False
+    for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and in_double:
+            escaped = True
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double and (idx == 0 or line[idx - 1] == " "):
+            return line[:idx].rstrip()
+    return line
+
+
+def _advance_quote_state(
+    ch: str,
+    *,
+    in_single: bool,
+    in_double: bool,
+    escaped: bool,
+) -> tuple[bool, bool, bool, bool]:
+    """Update quote/escape state for a single character; return (handled, s, d, esc)."""
+    if escaped:
+        return (True, in_single, in_double, False)
+    if ch == "\\" and in_double:
+        return (True, in_single, in_double, True)
+    if ch == "'" and not in_double:
+        return (True, not in_single, in_double, False)
+    if ch == '"' and not in_single:
+        return (True, in_single, not in_double, False)
+    return (False, in_single, in_double, False)
+
+
+def _split_flow_items(inner: str) -> list[str]:
+    """Split comma-separated flow sequence/mapping items respecting nesting and quotes."""
+    items: list[str] = []
+    current: list[str] = []
+    depth = 0
+    in_single = False
+    in_double = False
+    escaped = False
+    for ch in inner:
+        handled, in_single, in_double, escaped = _advance_quote_state(
+            ch, in_single=in_single, in_double=in_double, escaped=escaped
+        )
+        if not handled and not in_single and not in_double:
+            if ch in {"[", "{"}:
+                depth += 1
+            elif ch in {"]", "}"}:
+                depth -= 1
+            elif ch == "," and depth == 0:
+                items.append("".join(current).strip())
+                current = []
+                continue
+        current.append(ch)
+    tail = "".join(current).strip()
+    if tail:
+        items.append(tail)
+    return items
+
+
+def _find_unquoted_colon(text: str) -> int:
+    """Return index of first unquoted ':' followed by space or end, or -1."""
+    in_single = False
+    in_double = False
+    escaped = False
+    for idx, ch in enumerate(text):
+        handled, in_single, in_double, escaped = _advance_quote_state(
+            ch, in_single=in_single, in_double=in_double, escaped=escaped
+        )
+        if (
+            not handled
+            and ch == ":"
+            and not in_single
+            and not in_double
+            and (idx + 1 == len(text) or text[idx + 1] in {" ", "\t"})
+        ):
+            return idx
+    return -1
+
+
+_MIN_QUOTED_LEN: Final[int] = 2
+
+
+def _parse_yaml_scalar(raw: str, *, depth: int) -> Any:  # noqa: ANN401, C901, PLR0911, PLR0912
+    """Parse a YAML scalar, flow list, or flow mapping."""
+    if depth > _MAX_YAML_DEPTH:
+        msg = "YAML nesting exceeded maximum depth"
+        raise McpTransportError(msg)
+    val = raw.strip()
+    if not val or val in {"null", "Null", "NULL", "~"}:
+        return None
+    if val in {"true", "True", "TRUE"}:
+        return True
+    if val in {"false", "False", "FALSE"}:
+        return False
+    if val.startswith("'") and val.endswith("'") and len(val) >= _MIN_QUOTED_LEN:
+        return val[1:-1].replace("''", "'")
+    if val.startswith('"') and val.endswith('"') and len(val) >= _MIN_QUOTED_LEN:
+        try:
+            return json.loads(val)
+        except json.JSONDecodeError:
+            return val[1:-1]
+    if val.startswith("[") and val.endswith("]"):
+        inner = val[1:-1].strip()
+        return [_parse_yaml_scalar(part, depth=depth + 1) for part in _split_flow_items(inner)]
+    if val.startswith("{") and val.endswith("}"):
+        inner = val[1:-1].strip()
+        out: dict[str, Any] = {}
+        for part in _split_flow_items(inner):
+            c_idx = _find_unquoted_colon(part)
+            if c_idx == -1:
+                msg = f"Invalid flow mapping entry in YAML: {part!r}"
+                raise McpTransportError(msg)
+            k = str(_parse_yaml_scalar(part[:c_idx], depth=depth + 1) or "")
+            out[k] = _parse_yaml_scalar(part[c_idx + 1 :], depth=depth + 1)
+        return out
+    if _INT_RE.match(val):
+        return int(val)
+    if _FLOAT_RE.match(val):
+        return float(val)
+    return val
+
+
+def _parse_yaml_block(
+    lines: list[tuple[int, str]],
+    idx: int,
+    indent: int,
+    *,
+    depth: int,
+) -> tuple[Any, int]:
+    """Parse an indented YAML block mapping or sequence."""
+    if depth > _MAX_YAML_DEPTH:
+        msg = "YAML block nesting exceeded maximum depth"
+        raise McpTransportError(msg)
+    if idx >= len(lines):
+        return ({}, idx)
+    _, first_text = lines[idx]
+    if first_text.startswith("- ") or first_text == "-":
+        return _parse_yaml_seq(lines, idx, indent, depth=depth)
+    return _parse_yaml_map(lines, idx, indent, depth=depth)
+
+
+def _parse_yaml_seq(
+    lines: list[tuple[int, str]],
+    idx: int,
+    indent: int,
+    *,
+    depth: int,
+) -> tuple[list[Any], int]:
+    """Parse a YAML block sequence starting at (idx, indent)."""
+    items: list[Any] = []
+    while idx < len(lines):
+        line_indent, text = lines[idx]
+        if line_indent < indent or not (text.startswith("- ") or text == "-"):
+            break
+        if line_indent > indent:
+            break
+        rest = text[1:].lstrip()
+        idx += 1
+        if not rest:
+            if idx < len(lines) and lines[idx][0] > line_indent:
+                child, idx = _parse_yaml_block(lines, idx, lines[idx][0], depth=depth + 1)
+                items.append(child)
+            else:
+                items.append(None)
+            continue
+        c_idx = _find_unquoted_colon(rest)
+        if c_idx != -1:
+            key = str(_parse_yaml_scalar(rest[:c_idx], depth=depth + 1) or "")
+            val_part = rest[c_idx + 1 :].strip()
+            entry: dict[str, Any] = {}
+            if val_part:
+                entry[key] = _parse_yaml_scalar(val_part, depth=depth + 1)
+            elif idx < len(lines) and lines[idx][0] > line_indent + 1:
+                entry[key], idx = _parse_yaml_block(lines, idx, lines[idx][0], depth=depth + 1)
+            else:
+                entry[key] = None
+            if idx < len(lines) and lines[idx][0] > line_indent:
+                extra, idx = _parse_yaml_map(lines, idx, lines[idx][0], depth=depth + 1)
+                entry.update(extra)
+            items.append(entry)
+        else:
+            items.append(_parse_yaml_scalar(rest, depth=depth + 1))
+    return (items, idx)
+
+
+def _parse_yaml_map(
+    lines: list[tuple[int, str]],
+    idx: int,
+    indent: int,
+    *,
+    depth: int,
+) -> tuple[dict[str, Any], int]:
+    """Parse a YAML block mapping starting at (idx, indent)."""
+    mapping: dict[str, Any] = {}
+    while idx < len(lines):
+        line_indent, text = lines[idx]
+        if line_indent < indent or line_indent > indent:
+            break
+        if text.startswith("- ") or text == "-":
+            break
+        c_idx = _find_unquoted_colon(text)
+        if c_idx == -1:
+            msg = f"Expected YAML mapping entry, got: {text!r}"
+            raise McpTransportError(msg)
+        key = str(_parse_yaml_scalar(text[:c_idx], depth=depth + 1) or "")
+        val_part = text[c_idx + 1 :].strip()
+        idx += 1
+        if val_part:
+            mapping[key] = _parse_yaml_scalar(val_part, depth=depth + 1)
+        elif idx < len(lines) and lines[idx][0] > line_indent:
+            mapping[key], idx = _parse_yaml_block(lines, idx, lines[idx][0], depth=depth + 1)
+        elif idx < len(lines) and lines[idx][0] == line_indent and (
+            lines[idx][1].startswith("- ") or lines[idx][1] == "-"
+        ):
+            mapping[key], idx = _parse_yaml_seq(lines, idx, line_indent, depth=depth + 1)
+        else:
+            mapping[key] = None
+    return (mapping, idx)
+
+
+def parse_inline_safe_yaml(text: str) -> Any:  # noqa: ANN401 - mirrors json.loads return
+    """Parse bounded InlineSafeDumper YAML subset into Python dicts/lists/scalars."""
+    cleaned: list[tuple[int, str]] = []
+    for raw_line in text.splitlines():
+        no_comment = _strip_yaml_comment(raw_line)
+        stripped = no_comment.strip()
+        if not stripped or stripped in {"---", "..."}:
+            continue
+        indent = len(no_comment) - len(no_comment.lstrip(" "))
+        cleaned.append((indent, stripped))
+    if not cleaned:
+        return {}
+    parsed, _ = _parse_yaml_block(cleaned, 0, cleaned[0][0], depth=0)
+    return parsed
+
+
 class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Redirect handler that refuses all HTTP redirects to prevent header leaks."""
 
@@ -528,7 +859,7 @@ def _extract_content_text_result(
     is_error: bool,
     token: str | None,
 ) -> dict[str, Any]:
-    """Parse MCP content[].text items into a result dictionary."""
+    """Parse MCP content[].text items (JSON or InlineSafeDumper YAML) into a dict."""
     texts = [
         str(item["text"])
         for item in content
@@ -542,6 +873,12 @@ def _extract_content_text_result(
     try:
         decoded = json.loads(joined)
     except json.JSONDecodeError:
+        try:
+            yaml_decoded = parse_inline_safe_yaml(joined)
+        except McpTransportError:
+            return {"raw_text": joined}
+        if isinstance(yaml_decoded, dict):
+            return yaml_decoded
         return {"raw_text": joined}
     return decoded if isinstance(decoded, dict) else {"data": decoded}
 
@@ -596,90 +933,132 @@ class McpHttpClient:
         self.session_id: str | None = None
         self.opener = urllib.request.build_opener(NoRedirectHandler())
 
+    def redact(self, text: str) -> str:
+        """Redact this client's bearer token from arbitrary text."""
+        return redact_secrets(text, self._token)
+
     def _decode_response(
         self,
         raw_bytes: bytes,
         content_type: str,
-        tool_name: str,
-        req_id: int,
+        label: str,
+        req_id: int | None,
     ) -> dict[str, Any]:
-        """Decode bounded HTTP response body (JSON or SSE) into tool result."""
+        """Decode bounded HTTP response body (JSON or SSE) into JSON-RPC envelope."""
         if len(raw_bytes) > self.max_response_bytes:
-            msg = f"MCP response exceeded {self.max_response_bytes} bytes for {tool_name}"
+            msg = f"MCP response exceeded {self.max_response_bytes} bytes for {label}"
             raise McpTransportError(msg)
         raw_text = raw_bytes.decode("utf-8", errors="replace")
+        if not raw_text.strip() and req_id is None:
+            return {}
         if "text/event-stream" in content_type or raw_text.lstrip().startswith(("event:", "data:")):
-            rpc_payload = _parse_sse_jsonrpc(raw_text, req_id)
-        else:
-            try:
-                parsed = json.loads(raw_text)
-            except json.JSONDecodeError as exc:
-                msg = f"Invalid JSON from MCP server: {exc}"
-                raise McpTransportError(msg) from exc
-            if not isinstance(parsed, dict):
-                msg = "MCP JSON-RPC response must be a JSON object"
-                raise McpTransportError(msg)
-            rpc_payload = parsed
-        return _extract_mcp_tool_result(rpc_payload, self._token)
+            return _parse_sse_jsonrpc(raw_text, req_id or 0)
+        try:
+            parsed = json.loads(raw_text)
+        except json.JSONDecodeError as exc:
+            msg = f"Invalid JSON from MCP server: {exc}"
+            raise McpTransportError(msg) from exc
+        if not isinstance(parsed, dict):
+            msg = "MCP JSON-RPC response must be a JSON object"
+            raise McpTransportError(msg)
+        return parsed
 
-    def _send_once(self, body: bytes, tool_name: str, req_id: int) -> dict[str, Any]:
-        """Execute a single HTTP POST request to the MCP endpoint."""
-        headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-            "Authorization": f"Bearer {self._token}",
-        }
-        if self.session_id is not None:
-            headers["Mcp-Session-Id"] = self.session_id
-
-        req = urllib.request.Request(  # noqa: S310 - scheme validated in validate_base_url
-            self.base_url,
-            data=body,
-            headers=headers,
-            method="POST",
-        )
-        with self.opener.open(req, timeout=self.timeout) as resp:
-            sid = resp.headers.get("Mcp-Session-Id")
-            if sid:
-                self.session_id = sid
-            content_type = str(resp.headers.get("Content-Type", "")).lower()
-            raw_bytes = resp.read(self.max_response_bytes + 1)
-            return self._decode_response(raw_bytes, content_type, tool_name, req_id)
-
-    def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Invoke an MCP tool with bounded 429/503 exponential backoff and jitter."""
-        self._request_id += 1
-        req_id = self._request_id
-        body = json.dumps(
-            {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "method": "tools/call",
-                "params": {"name": tool_name, "arguments": arguments},
-            }
-        ).encode("utf-8")
+    def _send_rpc(self, payload: dict[str, Any], label: str) -> dict[str, Any]:
+        """Send a JSON-RPC request or notification with 429/503 retries."""
+        body = json.dumps(payload).encode("utf-8")
+        req_id_raw = payload.get("id")
+        req_id = int(req_id_raw) if isinstance(req_id_raw, int) else None
 
         for attempt in range(MAX_HTTP_RETRIES + 1):
+            headers = {
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+                "Authorization": f"Bearer {self._token}",
+                "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
+            }
+            if self.session_id is not None:
+                headers["Mcp-Session-Id"] = self.session_id
+
+            req = urllib.request.Request(  # noqa: S310 - scheme validated in validate_base_url
+                self.base_url,
+                data=body,
+                headers=headers,
+                method="POST",
+            )
             try:
-                return self._send_once(body, tool_name, req_id)
+                with self.opener.open(req, timeout=self.timeout) as resp:
+                    sid = resp.headers.get("Mcp-Session-Id")
+                    if sid:
+                        self.session_id = sid
+                    content_type = str(resp.headers.get("Content-Type", "")).lower()
+                    raw_bytes = resp.read(self.max_response_bytes + 1)
+                    return self._decode_response(raw_bytes, content_type, label, req_id)
             except urllib.error.HTTPError as exc:
                 if exc.code in RETRYABLE_HTTP_CODES and attempt < MAX_HTTP_RETRIES:
                     delay = self._compute_backoff(attempt, exc.headers.get("Retry-After"))
                     self._sleep_fn(delay)
                     continue
-                err_msg = redact_secrets(
-                    f"HTTP {exc.code} calling {tool_name}: {exc.reason}",
-                    self._token,
-                )
-                raise McpTransportError(err_msg) from exc
+                raise
             except urllib.error.URLError as exc:
-                err_msg = redact_secrets(
-                    f"Network error calling {tool_name}: {exc.reason}",
-                    self._token,
-                )
+                err_msg = self.redact(f"Network error calling {label}: {exc.reason}")
                 raise McpTransportError(err_msg) from exc
 
-        msg = f"Exhausted {MAX_HTTP_RETRIES} retries calling {tool_name}"
+        msg = f"Exhausted {MAX_HTTP_RETRIES} retries calling {label}"
+        raise McpTransportError(msg)
+
+    def _initialize_session(self) -> None:
+        """Perform MCP initialize handshake and notifications/initialized."""
+        self._request_id += 1
+        init_payload: dict[str, Any] = {
+            "jsonrpc": "2.0",
+            "id": self._request_id,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": CLIENT_NAME, "version": CLIENT_VERSION},
+            },
+        }
+        try:
+            rpc_resp = self._send_rpc(init_payload, "initialize")
+            if "error" in rpc_resp and rpc_resp["error"] is not None:
+                err_msg = self.redact(
+                    f"MCP initialize error: {json.dumps(rpc_resp['error'])}"
+                )
+                raise McpToolError(err_msg)
+            self._send_rpc(
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                "notifications/initialized",
+            )
+        except urllib.error.HTTPError as exc:
+            err_msg = self.redact(f"HTTP {exc.code} during MCP initialize: {exc.reason}")
+            raise McpTransportError(err_msg) from exc
+
+    def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Invoke an MCP tool with auto-initialize, 404 re-init, and 429/503 retries."""
+        if self.session_id is None:
+            self._initialize_session()
+
+        for reinit_attempt in range(2):
+            self._request_id += 1
+            payload: dict[str, Any] = {
+                "jsonrpc": "2.0",
+                "id": self._request_id,
+                "method": "tools/call",
+                "params": {"name": tool_name, "arguments": arguments},
+            }
+            try:
+                rpc_payload = self._send_rpc(payload, tool_name)
+                return _extract_mcp_tool_result(rpc_payload, self._token)
+            except urllib.error.HTTPError as exc:
+                if exc.code == HTTP_NOT_FOUND and reinit_attempt == 0 and self.session_id:
+                    self.session_id = None
+                    self._initialize_session()
+                    continue
+                err_msg = self.redact(f"HTTP {exc.code} calling {tool_name}: {exc.reason}")
+                raise McpTransportError(err_msg) from exc
+
+        msg = f"Failed to call {tool_name} after session re-initialization"
         raise McpTransportError(msg)
 
     @staticmethod
@@ -695,6 +1074,13 @@ class McpHttpClient:
         base_delay = min(BACKOFF_CAP_SECONDS, BACKOFF_BASE_SECONDS * (2**attempt))
         jitter = _SYS_RANDOM.uniform(0.0, 0.5 * base_delay)
         return float(min(BACKOFF_CAP_SECONDS, base_delay + jitter))
+
+
+def _assert_structured_response(res: dict[str, Any], tool_name: str) -> None:
+    """Fail closed if an MCP tool response could not be parsed as structured data."""
+    if "raw_text" in res and len(res) == 1:
+        msg = f"Unparseable non-structured response from {tool_name}"
+        raise McpTransportError(msg)
 
 
 def _extract_state_name(issue: dict[str, Any]) -> str:
@@ -736,6 +1122,7 @@ def _fetch_cancelled_candidates(
         if cursor is not None:
             args["cursor"] = cursor
         res = client.call_tool("search_tickets", args)
+        _assert_structured_response(res, "search_tickets")
         items = res.get("items", [])
         if not isinstance(items, list):
             break
@@ -781,6 +1168,7 @@ def _wait_for_no_pending_gates(
                 "limit": 10,
             },
         )
+        _assert_structured_response(res, "search_tickets")
         total = int(res.get("total", 0) or 0)
         items = res.get("items", [])
         has_items = isinstance(items, list) and len(items) > 0
@@ -815,6 +1203,7 @@ def _poll_until_gate_settles(
     for _ in range(_MAX_PENDING_POLLS):
         sleep_fn(float(poll_seconds))
         ticket = client.call_tool("read_ticket", {"identifier": ticket_key, "lod": "low"})
+        _assert_structured_response(ticket, "read_ticket")
         if _is_gate_pending_ticket(ticket):
             continue
         state_name = _extract_state_name(ticket)
@@ -823,21 +1212,32 @@ def _poll_until_gate_settles(
 
 
 def _build_complete_work_args(*, ticket_key: str, qa_root: Path) -> dict[str, Any]:
-    """Build complete_work payload with hydrated verification_proof if artifacts exist."""
-    artifacts, ci_url, rc_info = discover_qa_artifacts(qa_root, ticket_key)
+    """Build complete_work payload avoiding 422 traps on RC report smuggling."""
+    artifacts, ci_url, rc_info, rc_body = discover_qa_artifacts(qa_root, ticket_key)
+    has_valid_rc = rc_info is not None and rc_body is not None
+    filtered_artifacts = (
+        artifacts
+        if has_valid_rc
+        else [item for item in artifacts if not item.endswith("/reality-checker-report.md")]
+    )
+    summary_text = (
+        rc_body
+        if has_valid_rc and rc_body is not None
+        else (
+            f"Overnight gate-queue drain for {ticket_key} "
+            f"(artifacts: {len(filtered_artifacts)} under docs/qa/{ticket_key}/)."
+        )
+    )
     args: dict[str, Any] = {
         "identifier": ticket_key,
-        "summary": (
-            f"Overnight gate-queue drain for {ticket_key} "
-            f"(artifacts: {len(artifacts)} under docs/qa/{ticket_key}/)."
-        ),
+        "summary": summary_text,
     }
-    if artifacts:
+    if filtered_artifacts:
         proof: dict[str, Any] = {
             "ci_run_url": ci_url or _DEFAULT_CI_RUN_URL,
-            "artifacts": artifacts,
+            "artifacts": filtered_artifacts,
         }
-        if rc_info is not None:
+        if has_valid_rc:
             proof["reality_checker"] = rc_info
         args["verification_proof"] = proof
     return args
@@ -872,6 +1272,7 @@ def _process_single_ticket(
     save_state_file_atomic(config.state_path, state)
 
     fresh = client.call_tool("read_ticket", {"identifier": ticket_key, "lod": "low"})
+    _assert_structured_response(fresh, "read_ticket")
     current_summary = _extract_summary(fresh)
     new_summary = strip_leading_prefix(current_summary, config.prefixes)
     if new_summary and new_summary != current_summary:
@@ -886,7 +1287,7 @@ def _process_single_ticket(
     except McpToolError as exc:
         entry["status"] = "bounced"
         entry["retries"] = retries + 1
-        entry["last_error"] = str(exc)
+        entry["last_error"] = client.redact(str(exc))
         tickets_state[ticket_key] = entry
         save_state_file_atomic(config.state_path, state)
         return "bounced"
@@ -1077,7 +1478,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         summary = drain_queue(client, config)
     except DrainQueueError as exc:
-        sys.stderr.write(f"Error: {redact_secrets(str(exc), token)}\n")
+        sys.stderr.write(f"Error: {client.redact(str(exc))}\n")
         return 1
 
     sys.stdout.write(_summary_to_json(summary))
