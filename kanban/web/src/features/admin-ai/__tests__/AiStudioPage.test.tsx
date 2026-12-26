@@ -1175,7 +1175,7 @@ describe('AiStudioPage & Components (KAN-22 / KANBA-219)', () => {
             provider_kind: 'openai',
             base_url: 'http://localhost:8000/v1',
             api_key: null,
-            settings_json: { timeout_ms: 30000 },
+            settings_json: { timeout_ms: 1800000 },
           },
           undefined,
         );
@@ -1234,7 +1234,7 @@ describe('AiStudioPage & Components (KAN-22 / KANBA-219)', () => {
             provider_kind: 'openai',
             base_url: 'http://localhost:8000/v1',
             api_key: null,
-            settings_json: { timeout_ms: 30000 },
+            settings_json: { timeout_ms: 1800000 },
           },
           undefined,
         );
@@ -1271,7 +1271,7 @@ describe('AiStudioPage & Components (KAN-22 / KANBA-219)', () => {
           priority: 40,
           api_key: 'test-secret',
           is_enabled: true,
-          settings: { timeout_ms: 30000 },
+          settings: { timeout_ms: 1800000 },
         });
         expect(onSaved).toHaveBeenCalled();
         expect(onClose).toHaveBeenCalled();
@@ -1422,24 +1422,24 @@ describe('AiStudioPage & Components (KAN-22 / KANBA-219)', () => {
         />,
       );
 
-      // Probe without key input (calls with { settings_json: { timeout_ms: 30000 } })
+      // Probe without key input (calls with { settings_json: { timeout_ms: 1800000 } })
       fireEvent.click(screen.getByTestId('probe-models-btn'));
       await waitFor(() => {
-        expect(probeSpy).toHaveBeenCalledWith({ settings_json: { timeout_ms: 30000 } }, 'prov-openai-1');
+        expect(probeSpy).toHaveBeenCalledWith({ settings_json: { timeout_ms: 1800000 } }, 'prov-openai-1');
       });
 
-      // Test connection without key input (calls with { settings_json: { timeout_ms: 30000 } })
+      // Test connection without key input (calls with { settings_json: { timeout_ms: 1800000 } })
       fireEvent.click(screen.getByTestId('drawer-test-connection-btn'));
       await waitFor(() => {
-        expect(testSpy).toHaveBeenCalledWith({ settings_json: { timeout_ms: 30000 } }, 'prov-openai-1');
+        expect(testSpy).toHaveBeenCalledWith({ settings_json: { timeout_ms: 1800000 } }, 'prov-openai-1');
       });
 
-      // Type key and probe again (calls with { api_key: ..., settings_json: { timeout_ms: 30000 } })
+      // Type key and probe again (calls with { api_key: ..., settings_json: { timeout_ms: 1800000 } })
       fireEvent.change(screen.getByTestId('provider-key-input'), { target: { value: 'temp-override-key' } });
       fireEvent.click(screen.getByTestId('probe-models-btn'));
       await waitFor(() => {
         expect(probeSpy).toHaveBeenCalledWith(
-          { api_key: 'temp-override-key', settings_json: { timeout_ms: 30000 } },
+          { api_key: 'temp-override-key', settings_json: { timeout_ms: 1800000 } },
           'prov-openai-1',
         );
       });
@@ -1448,7 +1448,7 @@ describe('AiStudioPage & Components (KAN-22 / KANBA-219)', () => {
       fireEvent.click(screen.getByTestId('drawer-test-connection-btn'));
       await waitFor(() => {
         expect(testSpy).toHaveBeenCalledWith(
-          { api_key: 'temp-override-key', settings_json: { timeout_ms: 30000 } },
+          { api_key: 'temp-override-key', settings_json: { timeout_ms: 1800000 } },
           'prov-openai-1',
         );
       });
@@ -1536,7 +1536,7 @@ describe('AiStudioPage & Components (KAN-22 / KANBA-219)', () => {
           base_url: 'https://api.openai.com/v1',
           priority: 10,
           api_key: null,
-          settings: { timeout_ms: 30000 },
+          settings: { timeout_ms: 1800000 },
         });
         expect(onSaved).toHaveBeenCalled();
         expect(onClose).toHaveBeenCalled();
@@ -1573,7 +1573,7 @@ describe('AiStudioPage & Components (KAN-22 / KANBA-219)', () => {
           base_url: 'https://api.openai.com/v1',
           priority: 10,
           api_key: 'new-secret-key-999',
-          settings: { timeout_ms: 30000 },
+          settings: { timeout_ms: 1800000 },
         });
         expect(onSaved).toHaveBeenCalled();
         expect(onClose).toHaveBeenCalled();
@@ -1804,7 +1804,7 @@ describe('AiStudioPage & Components (KAN-22 / KANBA-219)', () => {
             provider_kind: 'openai',
             base_url: 'https://custom-gateway.corp.com/v1',
             api_key: 'sk-new-key-123',
-            settings_json: { timeout_ms: 30000 },
+            settings_json: { timeout_ms: 1800000 },
           },
           undefined,
         );
@@ -1818,7 +1818,7 @@ describe('AiStudioPage & Components (KAN-22 / KANBA-219)', () => {
             provider_kind: 'openai',
             base_url: 'https://custom-gateway.corp.com/v1',
             api_key: 'sk-new-key-123',
-            settings_json: { timeout_ms: 30000 },
+            settings_json: { timeout_ms: 1800000 },
           },
           undefined,
         );
@@ -1861,7 +1861,7 @@ describe('AiStudioPage & Components (KAN-22 / KANBA-219)', () => {
             provider_kind: 'ollama',
             base_url: 'http://192.168.1.99:11434',
             api_key: null,
-            settings_json: { timeout_ms: 30000 },
+            settings_json: { timeout_ms: 1800000 },
           },
           undefined,
         );
@@ -1874,7 +1874,7 @@ describe('AiStudioPage & Components (KAN-22 / KANBA-219)', () => {
             provider_kind: 'ollama',
             base_url: 'http://192.168.1.99:11434',
             api_key: null,
-            settings_json: { timeout_ms: 30000 },
+            settings_json: { timeout_ms: 1800000 },
           },
           undefined,
         );

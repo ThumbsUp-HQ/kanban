@@ -1769,7 +1769,7 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
       expect(symphonyHeaders).toHaveLength(6);
       expect(screen.getAllByRole('table')).toHaveLength(7);
       expect(screen.queryAllByRole('cell', { name: '🎯✅' })).toHaveLength(0);
-      expect(screen.getAllByRole('cell', { name: '🔗 Companion' })).toHaveLength(4);
+      expect(screen.getAllByRole('cell', { name: '🔗 Companion' })).toHaveLength(5);
       expect(screen.getAllByRole('cell', { name: '🧭 Dedicated' })).toHaveLength(2);
       const nonGoalsHeading = screen.getByRole('heading', {
         level: 2,
@@ -2334,7 +2334,7 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
 
       const fc = getChapter('feature-comparison');
       expect(fc?.content).toMatch(/\*\*Edition & Verification Date:\*\*\s*\d{4}-\d{2}-\d{2}\b/);
-      expect(fc?.content).toContain('**Edition & Verification Date:** 2026-12-20');
+      expect(fc?.content).toContain('**Edition & Verification Date:** 2026-12-26');
       expect(fc?.content).toContain('⚠️');
       expect(fc?.content).toContain('Partial / Limited Scope');
       expect(fc?.content).toContain('Paywall-Capped');
