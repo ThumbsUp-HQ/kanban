@@ -13,6 +13,8 @@ import {
   type SingleMilestoneItem,
   type UserAchievementsResponse,
 } from './achievementsApi';
+import { UserAvatar } from '../../components/user/UserAvatar';
+import { fetchMyProfile, type UserProfileResponse } from '../settings/personalSettingsApi';
 import { TrophyCard } from './TrophyCard';
 import './TrophyYard.css';
 
@@ -113,11 +115,26 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
   const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [boopCount, setBoopCount] = useState<number>(0);
   const boopTimestampsRef = useRef<number[]>([]);
-  const [boopFeedback, setBoopFeedback] = useState<string | null>(null);
+  const [wiggleParity, setWiggleParity] = useState<'idle' | 'a' | 'b'>('idle');
+  const wiggleToggleRef = useRef<boolean>(false);
+  const wiggleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [prefError, setPrefError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    return () => {
+      if (wiggleTimerRef.current !== null) {
+        clearTimeout(wiggleTimerRef.current);
+        wiggleTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const { data: profile } = useQuery<UserProfileResponse>({
+    queryKey: ['myProfile'],
+    queryFn: fetchMyProfile,
+  });
 
   const {
     data,
@@ -209,6 +226,16 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
   }, [unlockedMilestones, statusFilter, categoryFilter]);
 
   const handleBoop = async (): Promise<void> => {
+    if (wiggleTimerRef.current !== null) {
+      clearTimeout(wiggleTimerRef.current);
+    }
+    wiggleToggleRef.current = !wiggleToggleRef.current;
+    setWiggleParity(wiggleToggleRef.current ? 'a' : 'b');
+    wiggleTimerRef.current = setTimeout(() => {
+      setWiggleParity('idle');
+      wiggleTimerRef.current = null;
+    }, 380);
+
     const now = Date.now();
     const within60s = [
       ...boopTimestampsRef.current.filter((ts) => now - ts <= BOOP_LONG_WINDOW_MS),
@@ -220,20 +247,10 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
     const longCount = within60s.length;
     const isTriggered = shortCount >= BOOP_SHORT_TARGET || longCount >= BOOP_LONG_TARGET;
 
-    setBoopCount(shortCount);
-    if (isTriggered) {
-      setBoopFeedback('Meatloaf loved that! Refreshing badges...');
-    } else {
-      setBoopFeedback(
-        `Boop ${String(shortCount)}/${String(BOOP_SHORT_TARGET)} in 10s (${String(longCount)}/${String(BOOP_LONG_TARGET)} in 60s)!`,
-      );
-    }
-
     try {
       await sendMascotBoop();
       if (isTriggered) {
         await queryClient.refetchQueries({ queryKey: ['myAchievements'] });
-        setBoopFeedback('Meatloaf loved that! Check your badges below.');
       }
     } catch {
       // Telemetry failures never interrupt UI interaction
@@ -284,6 +301,16 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
   const isFocusMuted = focusMuteUntilMs > nowMs;
   const maxPinsReached = summary.pinned_achievement_ids.length >= MAX_PINNED_SLOTS;
   const slots = [0, 1, 2] as const;
+  const mascotBtnClasses = [
+    'kb-mascot-portrait-btn',
+    wiggleParity === 'a'
+      ? 'kb-mascot-portrait-btn--wiggle-a'
+      : wiggleParity === 'b'
+        ? 'kb-mascot-portrait-btn--wiggle-b'
+        : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <section className="kb-trophy-yard" data-testid="trophy-yard-panel">
@@ -310,25 +337,19 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
       <div className="kb-trainer-card" data-testid="meatloaf-trainer-card">
         <div className="kb-trainer-hero-top">
           <div className="kb-trainer-identity">
-            <button
-              type="button"
-              data-testid="meatloaf-boop-btn"
-              className="kb-meatloaf-boop-btn"
-              aria-label="Boop Meatloaf portrait"
-              onClick={() => {
-                void handleBoop();
-              }}
-            >
-              <img
-                src="/assets/meatloaf/28-meatloaf-nose-boop.webp"
-                alt="Meatloaf the American Bulldog"
-                className="kb-meatloaf-boop-img"
-                draggable={false}
+            <div className="kb-trainer-avatar-frame" data-testid="trophy-summary-avatar">
+              <UserAvatar
+                size="2xl"
+                decorative={false}
+                avatarUrl={profile?.avatar_url}
+                displayName={profile?.display_name}
+                handle={profile?.handle}
+                username={profile?.username}
+                email={profile?.email}
+                principalId={profile?.principal_id ?? profile?.id}
+                testId="trophy-summary-user-avatar"
               />
-              <span className="kb-meatloaf-boop-badge">
-                {boopCount > 0 ? `${String(boopCount)}/${String(BOOP_SHORT_TARGET)}` : 'Boop!'}
-              </span>
-            </button>
+            </div>
 
             <div className="kb-trainer-meta">
               <span className="kb-trainer-eyebrow">Achievement Summary</span>
@@ -336,8 +357,8 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
                 {String(summary.total_unlocked)} / {String(summary.total_available)} Badges Unlocked
               </h2>
               <p className="kb-trainer-subcopy">
-                {boopFeedback ??
-                  'Unlock progressive achievement badges and rare milestones across human and agent workflows.'}
+                Unlock progressive achievement badges and rare milestones across human and agent
+                workflows.
               </p>
             </div>
           </div>
@@ -614,10 +635,40 @@ export function TrophyYardPanel({ highlightedSlug }: TrophyYardPanelProps): JSX.
           <h3 className="kb-trophy-empty-title">No badges unlocked yet</h3>
           <p className="kb-trophy-empty-copy">
             Earned badges appear here automatically as you use 👍kanban: move cards, ship
-            issues, pass quality gates, or boop Meatloaf above to unlock your first badge.
+            issues, and pass quality gates to unlock your first badge.
           </p>
         </div>
       )}
+
+      <aside
+        className="kb-mascot-card"
+        data-testid="meatloaf-mascot-card"
+        aria-label="👍kanban Official Mascot"
+      >
+        <button
+          type="button"
+          data-testid="meatloaf-boop-btn"
+          className={mascotBtnClasses}
+          aria-label="Meatloaf, official mascot of 👍kanban"
+          onClick={() => {
+            void handleBoop();
+          }}
+        >
+          <img
+            src="/assets/meatloaf/28-meatloaf-nose-boop.webp"
+            alt="Meatloaf the American Bulldog"
+            className="kb-mascot-portrait-img"
+            draggable={false}
+          />
+        </button>
+        <div className="kb-mascot-card-body">
+          <h3 className="kb-mascot-card-title">Meatloaf, Official Mascot of 👍kanban</h3>
+          <p className="kb-mascot-card-copy">
+            Meatloaf is an American Bulldog and the official mascot of 👍kanban, keeping watch
+            over your workspace milestones.
+          </p>
+        </div>
+      </aside>
     </section>
   );
 }

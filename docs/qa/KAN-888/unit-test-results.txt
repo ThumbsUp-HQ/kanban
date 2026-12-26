@@ -1,0 +1,58 @@
+
+> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-888-2af4513d/kanban/web
+> vitest run TrophyYardPanel
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-888-2af4513d/kanban/web
+
+ ✓ src/features/achievements/__tests__/TrophyYardPanel.test.tsx (15 tests) 1642ms
+   ✓ TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590) (14)
+     ✓ renders understated bottom Meatloaf mascot card, triggers 5-click and 20-click boop without counters/spoilers, and toggles CSS wiggle (KAN-888) 447ms
+
+ Test Files  1 passed (1)
+      Tests  15 passed (15)
+   Start at  01:31:02
+   Duration  2.85s (tests 62%, environment 25%, import 8%, transform 6%)
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-888-2af4513d/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/achievements/__tests__/TrophyYardPanel.test.tsx (15 tests) 1942ms
+   ✓ TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590) (14)
+     ✓ renders understated bottom Meatloaf mascot card, triggers 5-click and 20-click boop without counters/spoilers, and toggles CSS wiggle (KAN-888) 490ms
+
+ Test Files  1 passed (1)
+      Tests  15 passed (15)
+   Start at  01:31:05
+   Duration  3.24s (tests 66%, environment 22%, import 8%, transform 3%, worker 1%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   99.03 |    95.28 |   98.57 |   99.47 |                   
+ TrophyCard.tsx    |   97.82 |    95.23 |     100 |     100 | ...23,230,256,318 
+ ...yYardPanel.tsx |   99.37 |    95.32 |   98.11 |    99.3 | 182               
+ ...evementsApi.ts |     100 |      100 |     100 |     100 |                   
+-------------------|---------|----------|---------|---------|-------------------
+
+=== Playwright Multi-Viewport & Interactive Boop Verification (exit=0) ===
+- 1440x900 light & dark (plus 1440x1800 full-panel light & dark):
+  - inlineStyles: 0, overflowX: false (scrollWidth=1440, clientWidth=1440)
+  - trophy-summary-user-avatar renders "AR" monogram; heroHasSpoiler: false; mascotHasSpoiler: false
+  - meatloaf-boop-btn size: 72x72px
+- 1024x768 light & dark:
+  - inlineStyles: 0, overflowX: false (scrollWidth=1024, clientWidth=1024)
+  - mascotBtnWidth: 72, mascotBtnHeight: 72, heroHasSpoiler: false, mascotHasSpoiler: false
+- 390x844 light & dark:
+  - inlineStyles: 0, overflowX: false (scrollWidth=390, clientWidth=390)
+  - mascotBtnWidth: 64, mascotBtnHeight: 64, heroHasSpoiler: false, mascotHasSpoiler: false
+- 5-click rapid Meatloaf portrait test (normal motion):
+  - POST /api/v1/telemetry/metrics called 5 times with {"events":[{"event_kind":"mascot_boop"}]}
+  - GET /api/v1/users/me/achievements refetched (achievementFetchesCount: 2)
+  - classAfterClick1: kb-mascot-portrait-btn kb-mascot-portrait-btn--wiggle-a (animAfterClick1: kb-mascot-wiggle-a)
+  - classAfterClick2: kb-mascot-portrait-btn kb-mascot-portrait-btn--wiggle-b
+  - hasAnySpoilerOrCounterText: false
+- Reduced motion test (reducedMotion: "reduce"):
+  - animationName: "none", transitionProperty: "none", transform: "none"

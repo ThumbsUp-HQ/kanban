@@ -387,24 +387,122 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
     expect(wranglerCard.textContent).toContain('10,000 / 10,000');
   });
 
-  it('triggers 5-click Meatloaf boop within 10s and refreshes myAchievements', async () => {
-    const fetchSpy = vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
-    const boopSpy = vi.spyOn(achApi, 'sendMascotBoop').mockResolvedValue(undefined);
-    let fakeNow = 1_000_000;
-    vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
+  it('renders user avatar monogram and image at top of Achievement Summary with zero hero spoilers (KAN-888)', async () => {
+    vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
 
-    render(
+    const { container } = render(
       <QueryClientProvider client={queryClient}>
         <TrophyYardPanel />
       </QueryClientProvider>,
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId('meatloaf-boop-btn')).toBeDefined();
+      expect(screen.getByTestId('trophy-summary-avatar')).toBeDefined();
     });
 
+    const avatarFrame = screen.getByTestId('trophy-summary-avatar');
+    expect(avatarFrame.tagName).toBe('DIV');
+    expect(avatarFrame.querySelector('button')).toBeNull();
+
+    const userAvatar = screen.getByTestId('trophy-summary-user-avatar');
+    expect(userAvatar.getAttribute('role')).toBe('img');
+    expect(userAvatar.getAttribute('aria-label')).toBe('Alice');
+    await waitFor(() => {
+      expect(userAvatar.textContent).toBe('A');
+    });
+    expect(userAvatar.querySelector('img')).toBeNull();
+
+    const heroCard = screen.getByTestId('meatloaf-trainer-card');
+    expect(heroCard.querySelector('[data-testid="meatloaf-boop-btn"]')).toBeNull();
+    expect(heroCard.textContent.toLowerCase()).not.toContain('boop');
+    expect(heroCard.textContent).not.toContain('0/5');
+    expect(heroCard.textContent).not.toContain('Meatloaf');
+    expect(container.querySelectorAll('[style]').length).toBe(0);
+
+    // With safe same-origin avatar_url, renders <img> inside trophy-summary-user-avatar
+    const qcWithAvatar = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.mocked(personalApi.fetchMyProfile).mockResolvedValueOnce({
+      id: 'u-2',
+      principal_id: 'u-2',
+      display_name: 'Bob Builder',
+      username: 'bob',
+      handle: 'bobby',
+      email: 'bob@example.com',
+      timezone: 'UTC',
+      avatar_url: '/api/v1/avatars/u-2.png',
+      is_server_admin: false,
+    });
+
+    render(
+      <QueryClientProvider client={qcWithAvatar}>
+        <TrophyYardPanel />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      const avatars = screen.getAllByTestId('trophy-summary-user-avatar');
+      const secondAvatar = avatars[1];
+      expect(secondAvatar).toBeDefined();
+      const img = secondAvatar?.querySelector('img');
+      expect(img).not.toBeNull();
+      expect(img?.getAttribute('src')).toBe('/api/v1/avatars/u-2.png');
+    });
+  });
+
+  it('renders understated bottom Meatloaf mascot card, triggers 5-click and 20-click boop without counters/spoilers, and toggles CSS wiggle (KAN-888)', async () => {
+    const fetchSpy = vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
+    const boopSpy = vi.spyOn(achApi, 'sendMascotBoop').mockResolvedValue(undefined);
+    let fakeNow = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
+
+    const assertNoSpoilersOrCounters = (panel: HTMLElement): void => {
+      const text = panel.textContent;
+      expect(text.toLowerCase()).not.toContain('boop');
+      expect(text).not.toContain('0/5');
+      expect(text).not.toContain('4/5');
+      expect(text).not.toContain('in 10s');
+      expect(text).not.toContain('in 60s');
+      expect(text).not.toContain('Meatloaf loved that');
+      const btn = screen.getByTestId('meatloaf-boop-btn');
+      expect(btn.getAttribute('title')).toBeNull();
+      expect((btn.getAttribute('aria-label') ?? '').toLowerCase()).not.toContain('boop');
+      expect(btn.getAttribute('aria-label')).toBe('Meatloaf, official mascot of 👍kanban');
+    };
+
+    const { container, unmount } = render(
+      <QueryClientProvider client={queryClient}>
+        <TrophyYardPanel />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('meatloaf-mascot-card')).toBeDefined();
+    });
+
+    const panel = screen.getByTestId('trophy-yard-panel');
+    const mascotCard = screen.getByTestId('meatloaf-mascot-card');
+    expect(mascotCard.tagName).toBe('ASIDE');
+    expect(mascotCard.getAttribute('aria-label')).toBe('👍kanban Official Mascot');
+    expect(mascotCard.textContent).toContain('Meatloaf, Official Mascot of 👍kanban');
+    expect(mascotCard.textContent).toContain('American Bulldog');
+    expect(panel.lastElementChild).toBe(mascotCard);
+    assertNoSpoilersOrCounters(panel);
+
     const boopBtn = screen.getByTestId('meatloaf-boop-btn');
-    for (let i = 0; i < 5; i += 1) {
+    expect(boopBtn.className).toBe('kb-mascot-portrait-btn');
+
+    // 5 fast clicks within 10s toggle wiggle-a / wiggle-b classes and trigger myAchievements refetch
+    fakeNow += 1000;
+    fireEvent.click(boopBtn);
+    expect(boopBtn.className).toContain('kb-mascot-portrait-btn--wiggle-a');
+    assertNoSpoilersOrCounters(panel);
+
+    fakeNow += 1000;
+    fireEvent.click(boopBtn);
+    expect(boopBtn.className).toContain('kb-mascot-portrait-btn--wiggle-b');
+    assertNoSpoilersOrCounters(panel);
+
+    for (let i = 2; i < 5; i += 1) {
       fakeNow += 1000;
       fireEvent.click(boopBtn);
     }
@@ -413,12 +511,21 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
       expect(boopSpy).toHaveBeenCalledTimes(5);
       expect(fetchSpy).toHaveBeenCalledTimes(2);
     });
-    expect(screen.getByTestId('meatloaf-trainer-card').textContent).toContain(
-      'Meatloaf loved that!',
-    );
+    assertNoSpoilersOrCounters(panel);
+    expect(container.querySelectorAll('[style]').length).toBe(0);
+
+    // Timer resets wiggle class back to idle after 380ms
+    await waitFor(() => {
+      expect(boopBtn.className).toBe('kb-mascot-portrait-btn');
+    });
+
+    // Click once more right before unmount to exercise unmount timer cleanup
+    fakeNow += 20_000;
+    fireEvent.click(boopBtn);
+    unmount();
   });
 
-  it('triggers Meatloaf boop when 20 clicks occur within 60s even if <= 4 per 10s window', async () => {
+  it('triggers Meatloaf boop when 20 clicks occur within 60s even if <= 4 per 10s window without spoilers (KAN-888)', async () => {
     const fetchSpy = vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
     const boopSpy = vi.spyOn(achApi, 'sendMascotBoop').mockResolvedValue(undefined);
     let fakeNow = 2_000_000;
@@ -434,33 +541,32 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
       expect(screen.getByTestId('meatloaf-boop-btn')).toBeDefined();
     });
 
-    const boopBtn = screen.getByTestId('meatloaf-boop-btn');
-    // 19 clicks spaced 2.6s apart (49.4s total): max 4 clicks in any 10s window -> no unlock yet
+    const boopBtn20 = screen.getByTestId('meatloaf-boop-btn');
     for (let i = 0; i < 19; i += 1) {
       fakeNow += 2600;
-      fireEvent.click(boopBtn);
+      fireEvent.click(boopBtn20);
     }
-    expect(screen.getByTestId('meatloaf-trainer-card').textContent).not.toContain(
-      'Meatloaf loved that!',
-    );
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
-    // 20th click at 52.0s (<= 60s window) -> unlocks!
     fakeNow += 2600;
-    fireEvent.click(boopBtn);
+    fireEvent.click(boopBtn20);
 
     await waitFor(() => {
       expect(boopSpy).toHaveBeenCalledTimes(20);
       expect(fetchSpy).toHaveBeenCalledTimes(2);
     });
-    expect(screen.getByTestId('meatloaf-trainer-card').textContent).toContain(
-      'Meatloaf loved that!',
-    );
+    const text = screen.getByTestId('trophy-yard-panel').textContent;
+    expect(text.toLowerCase()).not.toContain('boop');
+    expect(text).not.toContain('in 60s');
+    expect(text).not.toContain('Meatloaf loved that');
   });
 
-  it('does NOT unlock Meatloaf boop for 5 slow clicks spaced 3s apart (12s span)', async () => {
+  it('does NOT unlock Meatloaf boop for 5 slow clicks spaced 3s apart and ignores telemetry failures (KAN-888)', async () => {
     const fetchSpy = vi.spyOn(achApi, 'fetchMyAchievements').mockResolvedValue(makeResponse());
-    const boopSpy = vi.spyOn(achApi, 'sendMascotBoop').mockResolvedValue(undefined);
+    const boopSpy = vi
+      .spyOn(achApi, 'sendMascotBoop')
+      .mockRejectedValueOnce(new Error('network blip'))
+      .mockResolvedValue(undefined);
     let fakeNow = 3_000_000;
     vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
 
@@ -484,10 +590,11 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
       expect(boopSpy).toHaveBeenCalledTimes(5);
     });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('meatloaf-trainer-card').textContent).not.toContain(
-      'Meatloaf loved that!',
-    );
-    expect(screen.getByTestId('meatloaf-trainer-card').textContent).toContain('4/5 in 10s');
+    const panelText = screen.getByTestId('trophy-yard-panel').textContent;
+    expect(panelText.toLowerCase()).not.toContain('boop');
+    expect(panelText).not.toContain('4/5');
+    expect(panelText).not.toContain('in 10s');
+    expect(panelText).not.toContain('Meatloaf loved that');
   });
 
   it('updates toast mode and pins/unpins badges with 3-slot limit enforcement', async () => {
@@ -681,14 +788,15 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
     await waitFor(() => {
       expect(screen.getByTestId('trophy-empty-unlocked')).toBeDefined();
     });
-    expect(screen.getByTestId('trophy-empty-unlocked').textContent).toContain(
-      'No badges unlocked yet',
-    );
-    expect(screen.getByTestId('trophy-empty-unlocked').textContent).toContain('👍kanban');
+    const emptyState = screen.getByTestId('trophy-empty-unlocked');
+    expect(emptyState.textContent).toContain('No badges unlocked yet');
+    expect(emptyState.textContent).toContain('👍kanban');
+    expect(emptyState.textContent.toLowerCase()).not.toContain('boop');
+    expect(screen.getByTestId('meatloaf-mascot-card')).toBeDefined();
     expect(screen.queryByTestId('trophy-filters')).toBeNull();
   });
 
-  it('renders standalone locked TrophyCard variants cleanly and keeps hover tooltip positioned above', () => {
+  it('renders standalone locked TrophyCard variants cleanly and enforces CSS tap target & reduced-motion contracts', () => {
     const onTogglePin = vi.fn();
     render(
       <>
@@ -725,13 +833,27 @@ describe('TrophyYardPanel & PersonalSettingsPage Tabs (KAN-590)', () => {
     const css = fs.readFileSync(cssPath, 'utf-8');
     expect(css).not.toContain('.kb-tier-pips');
     expect(css).not.toContain('.kb-tier-pip');
+    expect(css).not.toContain('.kb-meatloaf-boop-btn');
+    expect(css).not.toContain('.kb-meatloaf-boop-img');
+    expect(css).not.toContain('.kb-meatloaf-boop-badge');
+    expect(css).toContain('.kb-mascot-card');
+    expect(css).toContain('.kb-mascot-portrait-btn');
+    expect(css).toContain('min-width: var(--tap-min, 44px);');
+    expect(css).toContain('min-height: var(--tap-min, 44px);');
+    expect(css).toContain('.kb-mascot-portrait-btn:focus-visible');
+    expect(css).toContain('outline: 2px solid var(--focus-ring);');
+    expect(css).toContain('.kb-mascot-portrait-btn--wiggle-a');
+    expect(css).toContain('.kb-mascot-portrait-btn--wiggle-b');
+    expect(css).toContain('@media (prefers-reduced-motion: reduce)');
+    expect(css).toContain('animation: none;');
+    expect(css).toContain('transition: none;');
+    expect(css).toContain('transform: none;');
     expect(css).toContain('bottom: calc(100% + 8px);');
     expect(css).toContain('top: auto;');
     expect(css).toContain('background-color: var(--surface-overlay, #ffffff);');
     expect(css).toContain("[data-theme='dark'] .kb-trophy-hover-tooltip");
     expect(css).toContain(":root:not([data-theme='light']) .kb-trophy-hover-tooltip");
     expect(css).toContain('@media (max-width: 767px), (pointer: coarse)');
-    expect(css).toContain('min-height: var(--tap-min, 44px);');
     expect(css).toContain('.kb-trophy-hover-zone:hover .kb-trophy-hover-tooltip');
     expect(css).toContain('.kb-trophy-hover-zone:focus-visible .kb-trophy-hover-tooltip');
     expect(css).not.toContain('.kb-trophy-card:hover .kb-trophy-hover-tooltip');

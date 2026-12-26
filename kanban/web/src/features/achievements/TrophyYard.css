@@ -85,52 +85,12 @@
   box-shadow: 0 0 0 2px var(--bg-surface, #ffffff);
 }
 
-.kb-meatloaf-boop-btn {
-  position: relative;
-  width: 96px;
-  height: 96px;
-  flex-shrink: 0;
-  padding: 4px;
-  border-radius: 18px;
-  border: 2px solid #e09f3e;
-  background: linear-gradient(145deg, rgba(224, 159, 62, 0.14), rgba(242, 183, 5, 0.08));
-  cursor: pointer;
-  display: flex;
+.kb-trainer-avatar-frame {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: transform 0.14s ease, box-shadow 0.14s ease;
-}
-
-.kb-meatloaf-boop-btn:hover {
-  transform: translateY(-2px) scale(1.03);
-  box-shadow: 0 8px 20px rgba(224, 159, 62, 0.22);
-}
-
-.kb-meatloaf-boop-btn:active {
-  transform: scale(0.95);
-}
-
-.kb-meatloaf-boop-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  border-radius: 12px;
-  display: block;
-}
-
-.kb-meatloaf-boop-badge {
-  position: absolute;
-  bottom: -8px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 2px 8px;
-  border-radius: 999px;
-  background-color: var(--fg-primary);
-  color: var(--bg-surface);
-  font-size: 0.7rem;
-  font-weight: 700;
-  white-space: nowrap;
-  letter-spacing: 0.02em;
+  flex-shrink: 0;
+  border-radius: var(--radius-full, 9999px);
 }
 
 .kb-trainer-meta {
@@ -886,6 +846,122 @@
   color: var(--fg-secondary);
 }
 
+/* Understated Official Mascot Card */
+.kb-mascot-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg, 12px);
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.kb-mascot-portrait-btn {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  min-width: var(--tap-min, 44px);
+  min-height: var(--tap-min, 44px);
+  flex-shrink: 0;
+  padding: 3px;
+  border-radius: 16px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-canvas);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.16s ease, border-color 0.16s ease;
+}
+
+.kb-mascot-portrait-btn:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.kb-mascot-portrait-btn:active {
+  transform: scale(0.97);
+}
+
+.kb-mascot-portrait-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.kb-mascot-portrait-btn--wiggle-a {
+  animation: kb-mascot-wiggle-a 0.36s ease-in-out;
+}
+
+.kb-mascot-portrait-btn--wiggle-b {
+  animation: kb-mascot-wiggle-b 0.36s ease-in-out;
+}
+
+@keyframes kb-mascot-wiggle-a {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  25% {
+    transform: rotate(-6deg) scale(1.04);
+  }
+  50% {
+    transform: rotate(6deg) scale(1.05);
+  }
+  75% {
+    transform: rotate(-3deg) scale(1.02);
+  }
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+@keyframes kb-mascot-wiggle-b {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  25% {
+    transform: rotate(-6deg) scale(1.04);
+  }
+  50% {
+    transform: rotate(6deg) scale(1.05);
+  }
+  75% {
+    transform: rotate(-3deg) scale(1.02);
+  }
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+.kb-mascot-portrait-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 12px;
+  display: block;
+}
+
+.kb-mascot-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.kb-mascot-card-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--fg-primary);
+}
+
+.kb-mascot-card-copy {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--fg-secondary);
+}
+
 @media (max-width: 767px), (pointer: coarse) {
   .kb-filter-chip,
   .kb-toast-mode-btn,
@@ -912,19 +988,33 @@
     font-size: 0.88rem;
     white-space: nowrap;
   }
+
+  .kb-mascot-card {
+    padding: 14px 16px;
+    gap: 14px;
+  }
+
+  .kb-mascot-portrait-btn {
+    width: 64px;
+    height: 64px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .kb-meatloaf-boop-btn,
+  .kb-mascot-portrait-btn,
+  .kb-mascot-portrait-btn--wiggle-a,
+  .kb-mascot-portrait-btn--wiggle-b,
   .kb-trophy-card,
   .kb-trophy-hover-tooltip,
   .kb-filter-chip,
   .kb-personal-tab {
+    animation: none;
     transition: none;
+    transform: none;
   }
 
-  .kb-meatloaf-boop-btn:hover,
-  .kb-meatloaf-boop-btn:active,
+  .kb-mascot-portrait-btn:hover,
+  .kb-mascot-portrait-btn:active,
   .kb-trophy-hover-zone:hover .kb-trophy-hover-tooltip,
   .kb-trophy-hover-zone:focus-visible .kb-trophy-hover-tooltip {
     transform: none;
