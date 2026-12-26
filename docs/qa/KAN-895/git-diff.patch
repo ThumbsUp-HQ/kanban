@@ -1,0 +1,2723 @@
+diff --git a/agent/tests/test_onboarding_casting_behavior.py b/agent/tests/test_onboarding_casting_behavior.py
+new file mode 100644
+index 00000000..c5d4f10b
+--- /dev/null
++++ b/agent/tests/test_onboarding_casting_behavior.py
+@@ -0,0 +1,282 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Behavioral onboarding casting tests using FixtureLLMProvider (KAN-895)."""
++
++from __future__ import annotations
++
++import asyncio
++import re
++import shutil
++from typing import TYPE_CHECKING, Literal
++
++from pydantic import BaseModel, ConfigDict
++
++from agent.providers.base import StructuredRequest
++from agent.testing.fixtures import (
++    Cassette,
++    CassetteMatcher,
++    CassetteToolCall,
++    CassetteToolInvocation,
++    FixtureLLMProvider,
++)
++from kanban.agents.reality_checker_persona import CANONICAL_REALITY_CHECKER_SUBAGENT_MD
++from kanban.ops.llms_txt import (
++    MAX_LEVEL_1_LLMS_TXT_BYTES,
++    RECONFIGURE_HANDOFF_NOTICE,
++    OnboardingCastConfig,
++    get_llms_setup_stage_content,
++    get_llms_skills_catalog,
++    get_llms_txt_content,
++    get_skill_assets,
++)
++from kanban.security.keys import KeyMaterial
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++
++_WORKFLOW_BLOCK_RE = re.compile(
++    r"\n*<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->[\s\S]*?<!-- END THUMBS-UP-KANBAN WORKFLOW -->\n*",
++    re.MULTILINE,
++)
++
++
++class _OnboardingExecutionPlan(BaseModel):
++    """Structured plan emitted by FixtureLLMProvider from live /llms.txt instructions."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    mode: Literal["mcp_only", "lean_exec", "plan_exec", "factory"]
++    installed_skills: list[str]
++    closing_gates_enabled: bool
++    prune_kanban_skills: bool
++    prune_workflow_block: bool
++
++
++def _apply_idempotent_dial_down_to_level_1(repo_root: Path) -> None:
++    """Apply the Level 1 Section 0. dial-down rule idempotently on a local repo directory."""
++    skills_dir = repo_root / ".agents" / "skills"
++    if skills_dir.is_dir():
++        for child in sorted(skills_dir.iterdir()):
++            if child.is_dir() and child.name.startswith("kanban-"):
++                shutil.rmtree(child)
++
++    agents_md = repo_root / "AGENTS.md"
++    if agents_md.is_file():
++        original = agents_md.read_text(encoding="utf-8")
++        cleaned = _WORKFLOW_BLOCK_RE.sub("\n", original).strip()
++        agents_md.write_text((cleaned + "\n") if cleaned else "", encoding="utf-8")
++
++
++def test_fixture_llm_level_1_mcp_only_behavior() -> None:
++    """Verify FixtureLLMProvider follows Level 1 MCP-only /llms.txt with 0 skills & 0 gates."""
++
++    async def _run() -> None:
++        cfg = OnboardingCastConfig(level="level_1_manual")
++        llms_txt = get_llms_txt_content(cfg)
++        stage_3 = get_llms_setup_stage_content("stage-3-skills", cfg)
++        km = KeyMaterial(
++            master_kek=b"\x11" * 32,
++            auth_pepper=b"\x22" * 32,
++            session_hmac_key=b"\x33" * 32,
++            master_kek_kid="kek-behav-1",
++        )
++        catalog = get_llms_skills_catalog(key_material=km, cast_config=cfg)
++
++        assert len(llms_txt.encode("utf-8")) <= MAX_LEVEL_1_LLMS_TXT_BYTES
++        assert catalog.skills == []
++        assert RECONFIGURE_HANDOFF_NOTICE in llms_txt
++        assert "Skip Repo-Local Skills" in stage_3
++
++        cas = Cassette(
++            cassette_version=1,
++            matcher=CassetteMatcher(
++                model="fixture-hydrogen",
++                prompt_contains=[
++                    "Level 1 Manual MCP-Only Map",
++                    "Closing Gates: `disabled`",
++                    RECONFIGURE_HANDOFF_NOTICE,
++                ],
++            ),
++            structured_output={
++                "mode": "mcp_only",
++                "installed_skills": [],
++                "closing_gates_enabled": False,
++                "prune_kanban_skills": False,
++                "prune_workflow_block": False,
++            },
++            tool_script=[
++                CassetteToolCall(
++                    call=CassetteToolInvocation(
++                        tool="search_tickets", args={"project": "DEMO", "lod": "low"}
++                    ),
++                    returns={"items": [{"key": "DEMO-1"}]},
++                ),
++                CassetteToolCall(
++                    call=CassetteToolInvocation(tool="read_ticket", args={"identifier": "DEMO-1"}),
++                    returns={"identifier": "DEMO-1"},
++                ),
++                CassetteToolCall(
++                    call=CassetteToolInvocation(tool="begin_work", args={"identifier": "DEMO-1"}),
++                    returns={"state": "In Progress"},
++                ),
++                CassetteToolCall(
++                    call=CassetteToolInvocation(
++                        tool="transition_ticket",
++                        args={"identifier": "DEMO-1", "to_state": "Done"},
++                    ),
++                    returns={"state": "Done"},
++                ),
++            ],
++        )
++        provider = FixtureLLMProvider(cas)
++        req = StructuredRequest(
++            model="fixture-hydrogen",
++            prompt=f"{llms_txt}\n\n{stage_3}",
++            response_model=_OnboardingExecutionPlan,
++        )
++        resp = await provider.generate_structured(req)
++        assert resp.parsed.mode == "mcp_only"
++        assert resp.parsed.installed_skills == []
++        assert resp.parsed.closing_gates_enabled is False
++        trace_tools = [step.tool for step in resp.tool_trace]
++        assert trace_tools == ["search_tickets", "read_ticket", "begin_work", "transition_ticket"]
++        assert "reality-checker" not in str(resp.tool_trace)
++
++    asyncio.run(_run())
++
++
++def test_fixture_llm_level_4_to_level_1_idempotent_dial_down(tmp_path: Path) -> None:
++    """Verify dialing down Level 4 -> Level 1 prunes kanban-* skills & AGENTS.md idempotently."""
++    # Seed a Level 4 repository state plus user-owned skill and custom AGENTS.md rules
++    for slug in (
++        "kanban-workflow-setup",
++        "kanban-ticket",
++        "kanban-agent-manager",
++    ):
++        skill_dir = tmp_path / ".agents" / "skills" / slug
++        skill_dir.mkdir(parents=True, exist_ok=True)
++        (skill_dir / "SKILL.md").write_text(f"# {slug}\n", encoding="utf-8")
++
++    rc_ref = (
++        tmp_path
++        / ".agents"
++        / "skills"
++        / "kanban-agent-manager"
++        / "references"
++        / "reality-checker.md"
++    )
++    rc_ref.parent.mkdir(parents=True, exist_ok=True)
++    rc_ref.write_text(CANONICAL_REALITY_CHECKER_SUBAGENT_MD, encoding="utf-8")
++
++    custom_skill = tmp_path / ".agents" / "skills" / "custom-user-skill" / "SKILL.md"
++    custom_skill.parent.mkdir(parents=True, exist_ok=True)
++    custom_skill.write_text("# Keep Me\n", encoding="utf-8")
++
++    agents_md = tmp_path / "AGENTS.md"
++    agents_md.write_text(
++        "# Project Workspace Rules\n\n"
++        "Always keep user-authored guidance intact.\n\n"
++        "<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->\n"
++        "## 👍kanban Autonomous Workflow Triggers\n"
++        "- Trigger 1: kanban-ticket\n"
++        "- Trigger 2: kanban-agent-manager + reality-checker\n"
++        "<!-- END THUMBS-UP-KANBAN WORKFLOW -->\n",
++        encoding="utf-8",
++    )
++
++    async def _run() -> None:
++        cfg_l1 = OnboardingCastConfig(level="level_1_manual")
++        llms_txt_l1 = get_llms_txt_content(cfg_l1)
++        stage_3_l1 = get_llms_setup_stage_content("stage-3-skills", cfg_l1)
++
++        cas = Cassette(
++            cassette_version=1,
++            matcher=CassetteMatcher(
++                model="fixture-hydrogen",
++                prompt_contains=[
++                    "Dial-Down Rule (Idempotent)",
++                    "Idempotent Dial-Down Cleanup",
++                    "<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->",
++                ],
++            ),
++            structured_output={
++                "mode": "mcp_only",
++                "installed_skills": [],
++                "closing_gates_enabled": False,
++                "prune_kanban_skills": True,
++                "prune_workflow_block": True,
++            },
++        )
++        provider = FixtureLLMProvider(cas)
++        resp = await provider.generate_structured(
++            StructuredRequest(
++                model="fixture-hydrogen",
++                prompt=f"{llms_txt_l1}\n\n{stage_3_l1}",
++                response_model=_OnboardingExecutionPlan,
++            )
++        )
++        assert resp.parsed.prune_kanban_skills is True
++        assert resp.parsed.prune_workflow_block is True
++
++        _apply_idempotent_dial_down_to_level_1(tmp_path)
++        assert not (tmp_path / ".agents" / "skills" / "kanban-workflow-setup").exists()
++        assert not (tmp_path / ".agents" / "skills" / "kanban-ticket").exists()
++        assert not (tmp_path / ".agents" / "skills" / "kanban-agent-manager").exists()
++        assert custom_skill.read_text(encoding="utf-8") == "# Keep Me\n"
++
++        cleaned_agents = agents_md.read_text(encoding="utf-8")
++        assert "Always keep user-authored guidance intact." in cleaned_agents
++        assert "<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->" not in cleaned_agents
++        assert "<!-- END THUMBS-UP-KANBAN WORKFLOW -->" not in cleaned_agents
++
++        # Second pass is cleanly idempotent
++        _apply_idempotent_dial_down_to_level_1(tmp_path)
++        assert agents_md.read_text(encoding="utf-8") == cleaned_agents
++
++    asyncio.run(_run())
++
++
++def test_fixture_llm_level_2_and_level_3_no_planning_subagents_behavior() -> None:
++    """Verify Level 2 and Level 3 planning_subagents=none omit specialist gates in prompts."""
++
++    async def _run() -> None:
++        cfg_l3 = OnboardingCastConfig(level="level_3_plan_exec", planning_subagents="none")
++        assets_l3 = get_skill_assets(cfg_l3)
++        assert set(assets_l3.keys()) == {"kanban-ticket", "kanban-agent-manager"}
++        tkt_md = assets_l3["kanban-ticket"].content
++        mgr_md = assets_l3["kanban-agent-manager"].content
++        assert "ui-specialist-review.md" not in tkt_md
++        assert "api-specialist-review.md" not in tkt_md
++        assert "No Planning Committee" in mgr_md
++
++        cas = Cassette(
++            cassette_version=1,
++            matcher=CassetteMatcher(
++                model="fixture-hydrogen",
++                prompt_contains=[
++                    "Solo Scoping (No Planning Sub-Agents)",
++                    "No Planning Committee",
++                ],
++            ),
++            structured_output={
++                "mode": "plan_exec",
++                "installed_skills": ["kanban-ticket", "kanban-agent-manager"],
++                "closing_gates_enabled": False,
++                "prune_kanban_skills": False,
++                "prune_workflow_block": False,
++            },
++        )
++        provider = FixtureLLMProvider(cas)
++        resp = await provider.generate_structured(
++            StructuredRequest(
++                model="fixture-hydrogen",
++                prompt=f"{tkt_md}\n\n{mgr_md}",
++                response_model=_OnboardingExecutionPlan,
++            )
++        )
++        assert resp.parsed.mode == "plan_exec"
++        assert resp.parsed.installed_skills == ["kanban-ticket", "kanban-agent-manager"]
++        assert resp.parsed.closing_gates_enabled is False
++
++    asyncio.run(_run())
+diff --git a/kanban/api/v1/system.py b/kanban/api/v1/system.py
+index 07fa2579..67df5975 100644
+--- a/kanban/api/v1/system.py
++++ b/kanban/api/v1/system.py
+@@ -17,6 +17,7 @@ from kanban.ops.llms_txt import (
+     LlmsSkillDescriptor,
+     LlmsSkillsCatalogResponse,
+     get_llms_skills_catalog,
++    parse_onboarding_cast_config,
+ )
+ from kanban.ops.sbom import (
+     PLATFORM_LICENSE_SPDX,
+@@ -432,6 +433,7 @@ def get_platform_summary_alias() -> PlatformSummaryResponse:
+ )
+ def get_system_skills_endpoint(request: Request) -> LlmsSkillsCatalogResponse:
+     """Retrieve recommended LLM skills catalog and agent onboarding prompt."""
++    cast_config = parse_onboarding_cast_config(request)
+     origin = str(request.base_url).rstrip("/")
+     app_state = getattr(request.app, "state", None)
+     settings = getattr(app_state, "settings", None) if app_state is not None else None
+@@ -441,6 +443,7 @@ def get_system_skills_endpoint(request: Request) -> LlmsSkillsCatalogResponse:
+             origin=origin,
+             settings=settings,
+             key_material=key_material,
++            cast_config=cast_config,
+         )
+     except KeyMaterialError as err:
+         raise ProblemException(
+diff --git a/kanban/api/v1/user_settings.py b/kanban/api/v1/user_settings.py
+index 7fdabee1..6e84eb50 100644
+--- a/kanban/api/v1/user_settings.py
++++ b/kanban/api/v1/user_settings.py
+@@ -40,6 +40,13 @@ from kanban.attachments.storage import (
+ )
+ from kanban.auth.local.hashing import get_auth_pepper, hash_password, verify_password
+ from kanban.content.unicode_guard import strip_invisible_and_control_chars
++from kanban.ops.llms_txt import (
++    ExecutionTopology,
++    OnboardingCastConfig,
++    OnboardingLevel,
++    PersistenceScope,
++    PlanningSubagentsMode,
++)
+ from kanban.security.granular_permissions import (
+     ALL_PERMISSIONS,
+     DEFAULT_BUILTIN_ROLE_PERMISSIONS,
+@@ -1071,6 +1078,70 @@ class AgentOnboardingPrefs(BaseModel):
+         max_length=4096,
+         description="Custom onboarding instructions or constraints (max 4096 bytes)",
+     )
++    level: OnboardingLevel | None = Field(
++        default=None,
++        description="Optional 4-level onboarding automation tier (level_1_manual..level_4_factory)",
++    )
++    install_ticket_skill: bool | None = Field(
++        default=None,
++        description="Optional override for installing the kanban-ticket skill",
++    )
++    install_manager_skill: bool | None = Field(
++        default=None,
++        description="Optional override for installing the kanban-agent-manager skill",
++    )
++    planning_subagents: PlanningSubagentsMode | None = Field(
++        default=None,
++        description="Optional override for planning sub-agent consultation (none|single|multi)",
++    )
++    enable_closing_gates: bool | None = Field(
++        default=None,
++        description="Optional override for reality-checker closing gates",
++    )
++    execution_topology: ExecutionTopology | None = Field(
++        default=None,
++        description="Optional override for execution topology (single_thread|teamwork|swarm)",
++    )
++    persistence_scope: PersistenceScope | None = Field(
++        default=None,
++        description="Optional override for skill persistence scope (local_only|global_allowed)",
++    )
++
++    def to_cast_config(self) -> OnboardingCastConfig:
++        """Deterministically hydrate OnboardingCastConfig from modern or legacy prefs."""
++        if self.level is not None:
++            level: OnboardingLevel = self.level
++            kwargs: dict[str, Any] = {"level": level}
++        else:
++            if self.qa_rigor == "strict_forensic" or self.execution_mode == "swarm":
++                level = "level_4_factory"
++            elif self.execution_mode == "teamwork":
++                level = "level_3_plan_exec"
++            else:
++                level = "level_2_exec"
++            kwargs = {
++                "level": level,
++                "execution_topology": self.execution_topology or self.execution_mode,
++                "persistence_scope": self.persistence_scope or self.scope,
++                "enable_closing_gates": (
++                    self.enable_closing_gates
++                    if self.enable_closing_gates is not None
++                    else (self.qa_rigor == "strict_forensic")
++                ),
++            }
++
++        for field_name in (
++            "install_ticket_skill",
++            "install_manager_skill",
++            "planning_subagents",
++            "enable_closing_gates",
++            "execution_topology",
++            "persistence_scope",
++        ):
++            val = getattr(self, field_name)
++            if val is not None:
++                kwargs[field_name] = val
++        return OnboardingCastConfig(**kwargs)
+ 
+ 
+ class AgentOnboardingPrefsPatch(BaseModel):
+@@ -1099,6 +1170,34 @@ class AgentOnboardingPrefsPatch(BaseModel):
+         max_length=4096,
+         description="Custom onboarding instructions or constraints (max 4096 bytes)",
+     )
++    level: OnboardingLevel | None = Field(
++        default=None,
++        description="Optional 4-level onboarding automation tier (level_1_manual..level_4_factory)",
++    )
++    install_ticket_skill: bool | None = Field(
++        default=None,
++        description="Optional override for installing the kanban-ticket skill",
++    )
++    install_manager_skill: bool | None = Field(
++        default=None,
++        description="Optional override for installing the kanban-agent-manager skill",
++    )
++    planning_subagents: PlanningSubagentsMode | None = Field(
++        default=None,
++        description="Optional override for planning sub-agent consultation (none|single|multi)",
++    )
++    enable_closing_gates: bool | None = Field(
++        default=None,
++        description="Optional override for reality-checker closing gates",
++    )
++    execution_topology: ExecutionTopology | None = Field(
++        default=None,
++        description="Optional override for execution topology (single_thread|teamwork|swarm)",
++    )
++    persistence_scope: PersistenceScope | None = Field(
++        default=None,
++        description="Optional override for skill persistence scope (local_only|global_allowed)",
++    )
+ 
+ 
+ AchievementToastMode = Literal["all", "rare_plus", "silent"]
+@@ -1215,6 +1314,13 @@ class UpdateUserPreferencesRequest(BaseModel):
+     model_strategy: Literal["quota_sipping_flash", "hybrid", "unconstrained_max"] | None = None
+     qa_rigor: Literal["standard", "strict_forensic"] | None = None
+     custom_notes: str | None = None
++    level: OnboardingLevel | None = None
++    install_ticket_skill: bool | None = None
++    install_manager_skill: bool | None = None
++    planning_subagents: PlanningSubagentsMode | None = None
++    enable_closing_gates: bool | None = None
++    execution_topology: ExecutionTopology | None = None
++    persistence_scope: PersistenceScope | None = None
+     achievement_toast_mode: AchievementToastMode | None = None
+     pinned_achievement_ids: list[str] | None = None
+     focus_mute_minutes: int | None = Field(default=None, ge=0, le=1440)
+@@ -1378,6 +1484,20 @@ async def _persist_user_preferences_state(
+             raise
+ 
+ 
++def _resolve_optional_patch_field(
++    active: AgentOnboardingPrefs,
++    body: UpdateUserPreferencesRequest,
++    nested: AgentOnboardingPrefsPatch | None,
++    field_name: str,
++) -> Any:  # noqa: ANN401
++    """Resolve an optional preference override preserving explicit null resets."""
++    if field_name in body.model_fields_set:
++        return getattr(body, field_name)
++    if nested is not None and field_name in nested.model_fields_set:
++        return getattr(nested, field_name)
++    return getattr(active, field_name)
++
++
+ def _merge_agent_onboarding_prefs(
+     active: AgentOnboardingPrefs,
+     body: UpdateUserPreferencesRequest,
+@@ -1428,6 +1548,23 @@ def _merge_agent_onboarding_prefs(
+         model_strategy=strat,
+         qa_rigor=rigor,
+         custom_notes=sanitized_notes,
++        level=_resolve_optional_patch_field(active, body, nested, "level"),
++        install_ticket_skill=_resolve_optional_patch_field(
++            active, body, nested, "install_ticket_skill"
++        ),
++        install_manager_skill=_resolve_optional_patch_field(
++            active, body, nested, "install_manager_skill"
++        ),
++        planning_subagents=_resolve_optional_patch_field(
++            active, body, nested, "planning_subagents"
++        ),
++        enable_closing_gates=_resolve_optional_patch_field(
++            active, body, nested, "enable_closing_gates"
++        ),
++        execution_topology=_resolve_optional_patch_field(
++            active, body, nested, "execution_topology"
++        ),
++        persistence_scope=_resolve_optional_patch_field(active, body, nested, "persistence_scope"),
+     )
+ 
+ 
+diff --git a/kanban/ops/llms_txt.py b/kanban/ops/llms_txt.py
+index 14634f26..cafa6953 100644
+--- a/kanban/ops/llms_txt.py
++++ b/kanban/ops/llms_txt.py
+@@ -15,10 +15,12 @@ import hashlib
+ import os
+ import secrets
+ import stat
++import threading
+ from collections import OrderedDict
++from collections.abc import Mapping
+ from dataclasses import dataclass
+ from pathlib import Path
+-from typing import TYPE_CHECKING, Final, Literal
++from typing import TYPE_CHECKING, Any, Final, Literal
+ 
+ from cryptography.exceptions import InvalidSignature
+ from cryptography.hazmat.primitives import serialization
+@@ -27,7 +29,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+     Ed25519PublicKey,
+ )
+ from fastapi import APIRouter, FastAPI, Request, Response
+-from pydantic import BaseModel, ConfigDict, Field
++from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+ 
+ from kanban.agents.reality_checker_persona import CANONICAL_REALITY_CHECKER_SUBAGENT_MD
+ from kanban.api.problems import ProblemException
+@@ -38,21 +40,34 @@ if TYPE_CHECKING:
+     from kanban.settings import Settings
+ 
+ __all__ = [
++    "ALLOWED_CAST_QUERY_PARAMS",
++    "ALLOWED_EXECUTION_TOPOLOGIES",
++    "ALLOWED_ONBOARDING_LEVELS",
++    "ALLOWED_PERSISTENCE_SCOPES",
++    "ALLOWED_PLANNING_SUBAGENTS",
+     "ALLOWED_SETUP_STAGE_SLUGS",
+     "ALLOWED_SKILL_SLUGS",
++    "MAX_LEVEL_1_LLMS_TXT_BYTES",
+     "MAX_LLMS_FULL_BYTES",
+     "MAX_LLMS_SETUP_BYTES",
+     "MAX_LLMS_SETUP_STAGE_BYTES",
+     "MAX_LLMS_TXT_BYTES",
+     "MAX_SKILL_BYTES",
+     "ONBOARDING_PROMPT_TEMPLATE",
++    "RECONFIGURE_HANDOFF_NOTICE",
+     "SKILL_SIGNING_ALG",
+     "SKILL_SIGNING_DOMAIN_PREFIX",
+     "SKILL_SIGNING_HKDF_PURPOSE",
++    "ExecutionTopology",
+     "LlmsSkillDescriptor",
+     "LlmsSkillsCatalogResponse",
++    "OnboardingCastConfig",
++    "OnboardingLevel",
++    "PersistenceScope",
++    "PlanningSubagentsMode",
+     "SkillAsset",
+     "SkillSignature",
++    "build_cast_query_string",
+     "build_skill_signing_frame",
+     "clear_skill_signature_cache",
+     "get_llms_full_txt_content",
+@@ -63,16 +78,254 @@ __all__ = [
+     "get_llms_txt_content",
+     "get_skill_assets",
+     "mount_llms_routes",
++    "parse_onboarding_cast_config",
++    "resolve_skill_signing_public_metadata",
+     "sign_skill_asset",
+     "verify_skill_signature",
+ ]
+ 
+ MAX_LLMS_TXT_BYTES: Final[int] = 12 * 1024  # 12,288 bytes
++MAX_LEVEL_1_LLMS_TXT_BYTES: Final[int] = 2048
+ MAX_LLMS_SETUP_BYTES: Final[int] = 2048
+ MAX_LLMS_SETUP_STAGE_BYTES: Final[int] = 2400
+ MAX_SKILL_BYTES: Final[int] = 24 * 1024  # 24,576 bytes
+ MAX_LLMS_FULL_BYTES: Final[int] = 64 * 1024  # 65,536 bytes
+ 
++OnboardingLevel = Literal[
++    "level_1_manual",
++    "level_2_exec",
++    "level_3_plan_exec",
++    "level_4_factory",
++]
++PlanningSubagentsMode = Literal["none", "single", "multi"]
++ExecutionTopology = Literal["single_thread", "teamwork", "swarm"]
++PersistenceScope = Literal["local_only", "global_allowed"]
++
++ALLOWED_ONBOARDING_LEVELS: Final[tuple[OnboardingLevel, ...]] = (
++    "level_1_manual",
++    "level_2_exec",
++    "level_3_plan_exec",
++    "level_4_factory",
++)
++ALLOWED_PLANNING_SUBAGENTS: Final[frozenset[str]] = frozenset({"none", "single", "multi"})
++ALLOWED_EXECUTION_TOPOLOGIES: Final[frozenset[str]] = frozenset(
++    {"single_thread", "teamwork", "swarm"}
++)
++ALLOWED_PERSISTENCE_SCOPES: Final[frozenset[str]] = frozenset({"local_only", "global_allowed"})
++ALLOWED_CAST_QUERY_PARAMS: Final[frozenset[str]] = frozenset(
++    {
++        "level",
++        "install_ticket_skill",
++        "install_manager_skill",
++        "planning_subagents",
++        "enable_closing_gates",
++        "execution_topology",
++        "persistence_scope",
++    }
++)
++
++RECONFIGURE_HANDOFF_NOTICE: Final[str] = (
++    "Point me at `/llms.txt` at any time to reconfigure your automation level (Levels 1-4), "
++    "skills, planning specialists, or closing gates."
++)
++
++_LEVEL_DEFAULTS: Final[dict[OnboardingLevel, dict[str, Any]]] = {
++    "level_1_manual": {
++        "install_ticket_skill": False,
++        "install_manager_skill": False,
++        "planning_subagents": "none",
++        "enable_closing_gates": False,
++        "execution_topology": "single_thread",
++        "persistence_scope": "local_only",
++    },
++    "level_2_exec": {
++        "install_ticket_skill": False,
++        "install_manager_skill": True,
++        "planning_subagents": "none",
++        "enable_closing_gates": False,
++        "execution_topology": "single_thread",
++        "persistence_scope": "local_only",
++    },
++    "level_3_plan_exec": {
++        "install_ticket_skill": True,
++        "install_manager_skill": True,
++        "planning_subagents": "single",
++        "enable_closing_gates": False,
++        "execution_topology": "teamwork",
++        "persistence_scope": "local_only",
++    },
++    "level_4_factory": {
++        "install_ticket_skill": True,
++        "install_manager_skill": True,
++        "planning_subagents": "multi",
++        "enable_closing_gates": True,
++        "execution_topology": "swarm",
++        "persistence_scope": "local_only",
++    },
++}
++
++
++class OnboardingCastConfig(BaseModel):
++    """Frozen 4-level onboarding and skill-casting configuration."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    level: OnboardingLevel = Field(default="level_4_factory")
++    install_ticket_skill: bool = Field(default=True)
++    install_manager_skill: bool = Field(default=True)
++    planning_subagents: PlanningSubagentsMode = Field(default="multi")
++    enable_closing_gates: bool = Field(default=True)
++    execution_topology: ExecutionTopology = Field(default="swarm")
++    persistence_scope: PersistenceScope = Field(default="local_only")
++
++    @model_validator(mode="before")
++    @classmethod
++    def _apply_level_defaults(cls, data: Any) -> Any:  # noqa: ANN401
++        """Fill omitted override fields from the selected onboarding level's defaults."""
++        if not isinstance(data, Mapping):
++            return data
++        raw_level = data.get("level", "level_4_factory")
++        if not isinstance(raw_level, str) or raw_level not in _LEVEL_DEFAULTS:
++            return data
++        merged = dict(data)
++        defaults = _LEVEL_DEFAULTS[raw_level]
++        for key, default_val in defaults.items():
++            if key not in merged:
++                merged[key] = default_val
++        return merged
++
++
++_ASCII_CTRL_MAX: Final[int] = 0x20
++_ASCII_DEL: Final[int] = 0x7F
++_SURROGATE_MIN: Final[int] = 0xD800
++_SURROGATE_MAX: Final[int] = 0xDFFF
++
++
++def _has_control_or_surrogate(value: str) -> bool:
++    """Return True if string contains ASCII control characters or UTF-16 lone surrogates."""
++    for ch in value:
++        code = ord(ch)
++        if (
++            code < _ASCII_CTRL_MAX
++            or code == _ASCII_DEL
++            or (_SURROGATE_MIN <= code <= _SURROGATE_MAX)
++        ):
++            return True
++    return False
++
++
++def _parse_bool_query_value(raw_val: str) -> bool:
++    """Strictly parse a boolean query parameter value without echoing raw input."""
++    if raw_val != raw_val.strip():
++        raise ProblemException(
++            code="BAD_REQUEST",
++            status=400,
++            title="Bad Request",
++            detail="Invalid boolean onboarding query parameter value.",
++        )
++    lowered = raw_val.lower()
++    if lowered == "true":
++        return True
++    if lowered == "false":
++        return False
++    raise ProblemException(
++        code="BAD_REQUEST",
++        status=400,
++        title="Bad Request",
++        detail="Invalid boolean onboarding query parameter value.",
++    )
++
++
++def _validate_enum_query_value(raw_key: str, raw_val: str) -> str:
++    """Strictly validate an enum onboarding query value without echoing raw input."""
++    allowed_map: dict[str, frozenset[str] | tuple[str, ...]] = {
++        "level": ALLOWED_ONBOARDING_LEVELS,
++        "planning_subagents": ALLOWED_PLANNING_SUBAGENTS,
++        "execution_topology": ALLOWED_EXECUTION_TOPOLOGIES,
++        "persistence_scope": ALLOWED_PERSISTENCE_SCOPES,
++    }
++    if raw_val not in allowed_map[raw_key]:
++        raise ProblemException(
++            code="BAD_REQUEST",
++            status=400,
++            title="Bad Request",
++            detail="Invalid onboarding query parameter value.",
++        )
++    return raw_val
++
++
++def parse_onboarding_cast_config(request: Request) -> OnboardingCastConfig:
++    """Parse and strictly validate onboarding cast query parameters from an HTTP request.
++
++    Rejects unknown keys, duplicate keys, control characters, lone surrogates, and invalid
++    enum or boolean values with HTTP 400 BAD_REQUEST without echoing raw input.
++    """
++    seen_keys: set[str] = set()
++    parsed: dict[str, Any] = {}
++    for raw_key, raw_val in request.query_params.multi_items():
++        if _has_control_or_surrogate(raw_key) or _has_control_or_surrogate(raw_val):
++            raise ProblemException(
++                code="BAD_REQUEST",
++                status=400,
++                title="Bad Request",
++                detail="Invalid onboarding query parameter.",
++            )
++        if raw_key not in ALLOWED_CAST_QUERY_PARAMS:
++            raise ProblemException(
++                code="BAD_REQUEST",
++                status=400,
++                title="Bad Request",
++                detail="Unsupported onboarding query parameter.",
++            )
++        if raw_key in seen_keys:
++            raise ProblemException(
++                code="BAD_REQUEST",
++                status=400,
++                title="Bad Request",
++                detail="Duplicate onboarding query parameter.",
++            )
++        seen_keys.add(raw_key)
++        if raw_key in {"install_ticket_skill", "install_manager_skill", "enable_closing_gates"}:
++            parsed[raw_key] = _parse_bool_query_value(raw_val)
++        else:
++            parsed[raw_key] = _validate_enum_query_value(raw_key, raw_val)
++
++    try:
++        return OnboardingCastConfig(**parsed)
++    except ValidationError as err:
++        raise ProblemException(
++            code="BAD_REQUEST",
++            status=400,
++            title="Bad Request",
++            detail="Invalid onboarding query parameters.",
++        ) from err
++
++
++def build_cast_query_string(cast_config: OnboardingCastConfig | None) -> str:
++    """Return canonical query string for non-default cast config, or '' for default Level 4."""
++    if cast_config is None:
++        return ""
++    default_cfg = OnboardingCastConfig()
++    if cast_config == default_cfg:
++        return ""
++    parts: list[str] = [f"level={cast_config.level}"]
++    level_defaults = _LEVEL_DEFAULTS[cast_config.level]
++    ordered_overrides = (
++        "install_ticket_skill",
++        "install_manager_skill",
++        "planning_subagents",
++        "enable_closing_gates",
++        "execution_topology",
++        "persistence_scope",
++    )
++    for field_name in ordered_overrides:
++        val = getattr(cast_config, field_name)
++        if val != level_defaults[field_name]:
++            rendered = ("true" if val else "false") if isinstance(val, bool) else str(val)
++            parts.append(f"{field_name}={rendered}")
++    return "?" + "&".join(parts)
++
++
+ ALLOWED_SETUP_STAGE_SLUGS: Final[tuple[str, ...]] = (
+     "stage-2-admin",
+     "stage-3-skills",
+@@ -145,14 +398,18 @@ class SkillSignature:
+ 
+ 
+ # Bounded public signature & source-fingerprint->key_id caches; never store private seeds.
+-_SKILL_SIGNATURE_CACHE: OrderedDict[tuple[str, str], SkillSignature] = OrderedDict()
++_SKILL_SIGNATURE_CACHE_LOCK = threading.RLock()
++_SKILL_SIGNATURE_CACHE: OrderedDict[tuple[str, str, str], SkillSignature] = OrderedDict()
+ _SOURCE_KEY_ID_CACHE: OrderedDict[tuple[str, str], str] = OrderedDict()
++_PUBLIC_KEY_META_CACHE: OrderedDict[str, str] = OrderedDict()
+ 
+ 
+ def clear_skill_signature_cache() -> None:
+     """Clear the cached public Ed25519 skill signatures and source key_id fingerprints."""
+-    _SKILL_SIGNATURE_CACHE.clear()
+-    _SOURCE_KEY_ID_CACHE.clear()
++    with _SKILL_SIGNATURE_CACHE_LOCK:
++        _SKILL_SIGNATURE_CACHE.clear()
++        _SOURCE_KEY_ID_CACHE.clear()
++        _PUBLIC_KEY_META_CACHE.clear()
+ 
+ 
+ @functools.lru_cache(maxsize=1)
+@@ -322,6 +579,57 @@ def _resolve_signing_root_kek(
+     return _get_ephemeral_test_kek()
+ 
+ 
++def _cache_public_key_meta_locked(
++    source_desc: tuple[str, str] | None,
++    key_id: str,
++    pub_b64: str,
++) -> None:
++    """Record bounded source->key_id and key_id->public_key mappings under cache lock."""
++    if source_desc is not None:
++        _SOURCE_KEY_ID_CACHE[source_desc] = key_id
++        _SOURCE_KEY_ID_CACHE.move_to_end(source_desc)
++        while len(_SOURCE_KEY_ID_CACHE) > _MAX_KEY_ID_CACHE_ENTRIES:
++            _SOURCE_KEY_ID_CACHE.popitem(last=False)
++    _PUBLIC_KEY_META_CACHE[key_id] = pub_b64
++    _PUBLIC_KEY_META_CACHE.move_to_end(key_id)
++    while len(_PUBLIC_KEY_META_CACHE) > _MAX_KEY_ID_CACHE_ENTRIES:
++        _PUBLIC_KEY_META_CACHE.popitem(last=False)
++
++
++def resolve_skill_signing_public_metadata(
++    *,
++    settings: Settings | None = None,
++    key_material: KeyMaterial | None = None,
++) -> tuple[str, str]:
++    """Resolve public (key_id, public_key_ed25519) without caching private seed bytes."""
++    source_desc = _resolve_source_descriptor(settings=settings, key_material=key_material)
++    with _SKILL_SIGNATURE_CACHE_LOCK:
++        if source_desc is not None:
++            cached_key_id = _SOURCE_KEY_ID_CACHE.get(source_desc)
++            if cached_key_id is not None:
++                cached_pub = _PUBLIC_KEY_META_CACHE.get(cached_key_id)
++                if cached_pub is not None:
++                    _SOURCE_KEY_ID_CACHE.move_to_end(source_desc)
++                    _PUBLIC_KEY_META_CACHE.move_to_end(cached_key_id)
++                    return cached_key_id, cached_pub
++
++    root_kek = _resolve_signing_root_kek(settings=settings, key_material=key_material)
++    # CASCADING CONTRACT [CRYP-01]: Derive ephemeral 32-byte Ed25519 seed; never cache seed bytes.
++    seed = derive_subkey(root_kek, SKILL_SIGNING_HKDF_PURPOSE)
++    private_key = Ed25519PrivateKey.from_private_bytes(seed)
++    pub_bytes = private_key.public_key().public_bytes(
++        encoding=serialization.Encoding.Raw,
++        format=serialization.PublicFormat.Raw,
++    )
++    key_id = f"ed25519-{hashlib.sha256(pub_bytes).hexdigest()[:16]}"
++    pub_b64 = _b64url_encode(pub_bytes)
++
++    with _SKILL_SIGNATURE_CACHE_LOCK:
++        _cache_public_key_meta_locked(source_desc, key_id, pub_b64)
++
++    return key_id, pub_b64
++
++
+ def sign_skill_asset(
+     asset: SkillAsset,
+     *,
+@@ -329,16 +637,18 @@ def sign_skill_asset(
+     key_material: KeyMaterial | None = None,
+ ) -> SkillSignature:
+     """Deterministically sign a SkillAsset using Ed25519 derived from MASTER_KEK via HKDF."""
++    asset_sha = asset.sha256
+     # Check pre-cache source fingerprint -> key_id -> public signature before disk reads or HKDF.
+     source_desc = _resolve_source_descriptor(settings=settings, key_material=key_material)
+-    if source_desc is not None:
+-        cached_key_id = _SOURCE_KEY_ID_CACHE.get(source_desc)
+-        if cached_key_id is not None:
+-            cached_sig = _SKILL_SIGNATURE_CACHE.get((cached_key_id, asset.slug))
+-            if cached_sig is not None:
+-                _SOURCE_KEY_ID_CACHE.move_to_end(source_desc)
+-                _SKILL_SIGNATURE_CACHE.move_to_end((cached_key_id, asset.slug))
+-                return cached_sig
++    with _SKILL_SIGNATURE_CACHE_LOCK:
++        if source_desc is not None:
++            cached_key_id = _SOURCE_KEY_ID_CACHE.get(source_desc)
++            if cached_key_id is not None:
++                cached_sig = _SKILL_SIGNATURE_CACHE.get((cached_key_id, asset.slug, asset_sha))
++                if cached_sig is not None:
++                    _SOURCE_KEY_ID_CACHE.move_to_end(source_desc)
++                    _SKILL_SIGNATURE_CACHE.move_to_end((cached_key_id, asset.slug, asset_sha))
++                    return cached_sig
+ 
+     root_kek = _resolve_signing_root_kek(settings=settings, key_material=key_material)
+     # CASCADING CONTRACT [CRYP-01]: Derive ephemeral 32-byte Ed25519 seed; never cache seed bytes.
+@@ -349,30 +659,29 @@ def sign_skill_asset(
+         format=serialization.PublicFormat.Raw,
+     )
+     key_id = f"ed25519-{hashlib.sha256(pub_bytes).hexdigest()[:16]}"
++    pub_b64 = _b64url_encode(pub_bytes)
++    cache_key = (key_id, asset.slug, asset_sha)
+ 
+-    if source_desc is not None:
+-        _SOURCE_KEY_ID_CACHE[source_desc] = key_id
+-        _SOURCE_KEY_ID_CACHE.move_to_end(source_desc)
+-        while len(_SOURCE_KEY_ID_CACHE) > _MAX_KEY_ID_CACHE_ENTRIES:
+-            _SOURCE_KEY_ID_CACHE.popitem(last=False)
+-
+-    cache_key = (key_id, asset.slug)
+-    cached = _SKILL_SIGNATURE_CACHE.get(cache_key)
+-    if cached is not None:
+-        _SKILL_SIGNATURE_CACHE.move_to_end(cache_key)
+-        return cached
++    with _SKILL_SIGNATURE_CACHE_LOCK:
++        _cache_public_key_meta_locked(source_desc, key_id, pub_b64)
++        cached = _SKILL_SIGNATURE_CACHE.get(cache_key)
++        if cached is not None:
++            _SKILL_SIGNATURE_CACHE.move_to_end(cache_key)
++            return cached
+ 
+     frame = build_skill_signing_frame(asset.slug, asset.content)
+     sig_bytes = private_key.sign(frame)
+     result = SkillSignature(
+         signing_alg=SKILL_SIGNING_ALG,
+         key_id=key_id,
+-        public_key_ed25519=_b64url_encode(pub_bytes),
++        public_key_ed25519=pub_b64,
+         signature_ed25519=_b64url_encode(sig_bytes),
+     )
+-    _SKILL_SIGNATURE_CACHE[cache_key] = result
+-    while len(_SKILL_SIGNATURE_CACHE) > _MAX_SIGNATURE_CACHE_ENTRIES:
+-        _SKILL_SIGNATURE_CACHE.popitem(last=False)
++    with _SKILL_SIGNATURE_CACHE_LOCK:
++        _SKILL_SIGNATURE_CACHE[cache_key] = result
++        _SKILL_SIGNATURE_CACHE.move_to_end(cache_key)
++        while len(_SKILL_SIGNATURE_CACHE) > _MAX_SIGNATURE_CACHE_ENTRIES:
++            _SKILL_SIGNATURE_CACHE.popitem(last=False)
+     return result
+ 
+ 
+@@ -783,11 +1092,294 @@ Install the official 👍kanban skills:
+ """
+ 
+ 
+-@functools.lru_cache(maxsize=1)
+-def get_skill_assets() -> dict[str, SkillAsset]:
+-    """Retrieve frozen map of all recommended agent skill assets."""
+-    assets = {
+-        "kanban-workflow-setup": SkillAsset(
++_DIAL_DOWN_RULE_BULLET: Final[str] = (
++    "- Reconfiguration & Idempotent Dial-Down: If switching down levels or disabling skills, "
++    "delete unselected `.agents/skills/kanban-*` folders and prune the "
++    "`<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->` block in `AGENTS.md`."
++)
++
++
++def _build_workflow_setup_skill_md(cfg: OnboardingCastConfig) -> str:
++    """Build deterministic kanban-workflow-setup skill markdown for cast_config."""
++    base = _SKILL_WORKFLOW_SETUP_MD.strip()
++    if cfg == OnboardingCastConfig():
++        return base + "\n"
++    return (
++        f"{base}\n\n## Active Cast Configuration\n"
++        f"- level: `{cfg.level}`\n"
++        f"- execution_topology: `{cfg.execution_topology}`\n"
++        f"- planning_subagents: `{cfg.planning_subagents}`\n"
++        f"- enable_closing_gates: `{str(cfg.enable_closing_gates).lower()}`\n"
++        f"- persistence_scope: `{cfg.persistence_scope}`\n"
++    )
++
++
++def _build_kanban_ticket_skill_md(cfg: OnboardingCastConfig) -> str:
++    """Build deterministic kanban-ticket skill markdown from composable blocks."""
++    if cfg == OnboardingCastConfig():
++        return _SKILL_KANBAN_TICKET_MD.strip() + "\n"
++
++    if cfg.enable_closing_gates:
++        overview_tail = (
++            " and forensically auditable by the reality-checker sub-agent running on a fast, "
++            "lightweight model without requiring reality-checker to run commands, execute tests, "
++            "or visit live websites."
++        )
++    else:
++        overview_tail = (
++            " with concise verification evidence (unit test results and git diff) without "
++            "automated closing gates."
++        )
++
++    if cfg.planning_subagents == "none":
++        planning_line = (
++            "   - Solo Scoping (No Planning Sub-Agents): Author the ticket directly without "
++            "spawning specialist planning sub-agents or producing specialist review files."
++        )
++    elif cfg.planning_subagents == "single":
++        planning_line = (
++            "   - Single-Specialist Consultation: Consult one primary domain specialist on a "
++            "fast model when boundaries are ambiguous before finalizing ticket specifications."
++        )
++    else:
++        planning_line = (
++            "   - Consult Domain Specialists in Parallel: Consult relevant specialists "
++            "(UX/Frontend, Backend, Security) on fast models before finalizing ticket "
++            "specifications."
++        )
++
++    coverage_target = (
++        ">=95%" if (cfg.enable_closing_gates or cfg.level == "level_4_factory") else ">=80%"
++    )
++
++    if cfg.enable_closing_gates:
++        specialist_note = (
++            "specialist sign-offs, and screenshots"
++            if cfg.planning_subagents != "none"
++            else "and screenshots"
++        )
++        proof_block = (
++            "4. Passive Forensic Verification Proof (docs/qa/<TICKET_ID>/):\n"
++            "   - reality-checker does not run commands or visit URLs.\n"
++            "   - The Verification Proof section must mandate a self-contained forensic proof "
++            "directory at docs/qa/<TICKET_ID>/ containing raw outputs (diffs, test results, "
++            f"build checks, {specialist_note})."
++        )
++        template_proof = (
++            "5. Forensic Verification Proof: Mandatory proof artifact bundle in "
++            "docs/qa/<TICKET_ID>/."
++        )
++    else:
++        proof_block = (
++            "4. Verification Evidence (docs/qa/<TICKET_ID>/):\n"
++            "   - Record unit test results, lint/type checks, and diff summary in "
++            "docs/qa/<TICKET_ID>/ without automated closing gates."
++        )
++        template_proof = "5. Verification Evidence: Unit test output and diff summary."
++
++    return "\n".join(
++        [
++            "---",
++            "name: kanban-ticket",
++            (
++                "description: System-level standard for authoring and refining tightly scoped "
++                "Kanban tickets with mandatory feature unit testing and literal Definitions of Done."
++            ),
++            "---",
++            "",
++            "# Kanban Ticket Skill",
++            "",
++            "## Overview",
++            "",
++            (
++                "This skill defines the mandatory structure and scoping rules for creating and "
++                "updating Kanban tickets across Claude Code, OpenAI Codex, and Gemini CLI / "
++                "Antigravity. Every ticket must be atomic, tightly scoped, unit-tested"
++                + overview_tail
++            ),
++            "",
++            "## Core Principles for Scoped Tickets",
++            "",
++            "0. Deduplicate & Scope Before Creating Tickets:",
++            (
++                "   - Search First (search_tickets): Always search Backlog, Todo, and In Progress "
++                "before creating a new ticket. If an existing ticket already covers the target "
++                "area, update that ticket in-place (update_ticket)."
++            ),
++            planning_line,
++            (
++                "   - Do Not Auto-Start Implementation: When asked to create or update tickets, "
++                "stop once the tickets are created/updated and wait for explicit instruction "
++                "before calling begin_work."
++            ),
++            "1. Single-Ticket Boundary (No Cross-Ticket Bleed):",
++            (
++                "   - A ticket's Definition of Done and Verification Proof must only test "
++                "artifacts, files, and behaviors that exist after completing that specific ticket."
++            ),
++            "2. Literal, Non-Rhetorical Specifications:",
++            (
++                "   - Avoid figures of speech or ambiguous marketing adjectives. Specify exact "
++                "file paths, functions, status codes, and byte limits."
++            ),
++            f"3. Mandatory Feature Unit Testing ({coverage_target} Project Coverage Standard):",
++            (
++                "   - Every feature or code ticket must require unit tests specifically "
++                "exercising the new/modified logic introduced in that ticket, running against "
++                "clean isolated database state per test (SAVEPOINT / template DB)."
++            ),
++            proof_block,
++            "5. State Machine Guard (begin_work Sort-Order Guard):",
++            (
++                "   - If calling begin_work transitions a ticket to a custom state that has "
++                'sort_order=0, immediately call transition_ticket to move it to "In Progress".'
++            ),
++            "6. Protected Pre-Production Instance Invariant:",
++            (
++                "   - Never modify or treat the operator's protected pre-production or production "
++                "instance (e.g., kanban.example.com) as a destructive test bed. Only "
++                "non-destructive validation is permitted."
++            ),
++            "",
++            "## Standard 5-Section Ticket Template",
++            "",
++            "1. User Story: As a <role>, I need <capability> so that <benefit>.",
++            (
++                "2. Scoped Technical Actions: Exact target files, architectural boundaries, "
++                "and implementation steps."
++            ),
++            "3. Mandatory Feature Unit Tests: Required positive, negative, and boundary test cases.",
++            "4. Scoped Definition of Done: Explicit checklist of completion criteria.",
++            template_proof,
++            "",
++        ]
++    )
++
++
++def _build_agent_manager_skill_md(cfg: OnboardingCastConfig) -> str:
++    """Build deterministic kanban-agent-manager skill markdown from composable blocks."""
++    if cfg == OnboardingCastConfig():
++        return _SKILL_AGENT_MANAGER_MD.strip() + "\n"
++
++    if cfg.planning_subagents == "none":
++        planning_rule = (
++            "2. Direct Execution (No Planning Committee):\n"
++            "   - Proceed directly from ticket read to implementation without spawning "
++            "planning specialist sub-agents."
++        )
++    elif cfg.planning_subagents == "single":
++        planning_rule = (
++            "2. Single-Specialist Consultation:\n"
++            "   - Consult one primary domain specialist before writing complex implementation "
++            "code."
++        )
++    else:
++        planning_rule = (
++            "2. Parallel Specialist Consultation:\n"
++            "   - Consult domain specialists in parallel (UX/Frontend, Backend, Security) "
++            "before writing implementation code."
++        )
++
++    if cfg.execution_topology == "single_thread":
++        topology_rule = (
++            "3. Single-Worker Sequential Execution:\n"
++            "   - Execute read -> implement -> test sequentially in a single agent context "
++            "with zero sub-agent fanout."
++        )
++    elif cfg.execution_topology == "teamwork":
++        topology_rule = (
++            "3. Teamwork Delegation & Context Isolation:\n"
++            "   - Delegate discrete subtasks to bounded sub-agents and reuse conversationIds "
++            "where supported."
++        )
++    else:
++        topology_rule = (
++            "3. Sub-Agent Delegation & Context Isolation:\n"
++            "   - Delegate implementation to builder sub-agents with dedicated workspace shares "
++            "or branches.\n"
++            "   - Maintain clean coordinator context; reuse conversationIds where supported."
++        )
++
++    if cfg.enable_closing_gates:
++        gate_rules = (
++            "4. Passive Forensic Reality-Checker Gate:\n"
++            "   - When implementation is complete and docs/qa/<TICKET_ID>/ is fully populated, "
++            "invoke the reality-checker sub-agent on a fast model (Gemini 4 Hydrogen, Claude "
++            "Haiku, Codex fast).\n"
++            "   - reality-checker operates strictly in Passive Forensic Verification Mode: zero "
++            "test execution, zero shell commands, zero browser actions.\n"
++            "   - Only a Grade-A READY certification permits closing the ticket.\n"
++            "5. Closing Work (complete_work):\n"
++            "   - Post the full reality-checker certification report into ticket comments.\n"
++            "   - Call complete_work to transition ticket to Done."
++        )
++    else:
++        gate_rules = (
++            "4. Local Verification Before Closure (No Automated Closing Gates):\n"
++            "   - Run local unit tests and static checks directly before closing.\n"
++            "5. Closing Work (transition_ticket / complete_work):\n"
++            "   - Post a concise implementation and test summary comment and transition the "
++            "ticket to Done directly without automated closing gates."
++        )
++
++    cov_target = (
++        ">=95%" if (cfg.enable_closing_gates or cfg.level == "level_4_factory") else ">=80%"
++    )
++    scope_rule = (
++        "Local Project Folder Only (.agents/skills/ and AGENTS.md)."
++        if cfg.persistence_scope == "local_only"
++        else "Local project folder and user-approved global agent directories."
++    )
++
++    return "\n".join(
++        [
++            "---",
++            "name: kanban-agent-manager",
++            (
++                "description: System-level Agent Manager workflow for executing Kanban tickets "
++                "and managing ticket lifecycle transitions in 👍kanban."
++            ),
++            "---",
++            "",
++            "# Kanban Agent Manager Skill",
++            "",
++            "## Overview",
++            "",
++            (
++                "This skill defines the execution workflow for managing ticket state lifecycles "
++                f"in 👍kanban (`level={cfg.level}`, `topology={cfg.execution_topology}`)."
++            ),
++            "",
++            "## Workflow Rules",
++            "",
++            "1. Ticket Ownership & In Progress State:",
++            (
++                "   - Mark the ticket In Progress via begin_work (or transition_ticket to In "
++                "Progress if begin_work lands on sort_order=0)."
++            ),
++            "   - Post an initial execution plan comment to the ticket.",
++            planning_rule,
++            topology_rule,
++            gate_rules,
++            f"6. Coverage ({cov_target}) & Persistence Scope:",
++            f"   - Maintain {cov_target} automated unit test coverage on touched modules.",
++            f"   - Persistence Scope: {scope_rule}",
++            "   - Open atomic tickets for any gaps or edge cases discovered during execution.",
++            "",
++        ]
++    )
++
++
++@functools.lru_cache(maxsize=64)
++def get_skill_assets(
++    cast_config: OnboardingCastConfig | None = None,
++) -> dict[str, SkillAsset]:
++    """Retrieve frozen map of recommended agent skill assets tailored for cast_config."""
++    cfg = cast_config or OnboardingCastConfig()
++    assets: dict[str, SkillAsset] = {}
++
++    if cfg.level == "level_4_factory":
++        assets["kanban-workflow-setup"] = SkillAsset(
+             slug="kanban-workflow-setup",
+             title="Kanban Workflow Setup & Interactive 4-Axis Agent Onboarding",
+             summary=(
+@@ -795,29 +1387,35 @@ def get_skill_assets() -> dict[str, SkillAsset]:
+                 "Gemini CLI / Antigravity to 👍kanban via a 4-axis preference interview."
+             ),
+             install_path=".agents/skills/kanban-workflow-setup/SKILL.md",
+-            content=_SKILL_WORKFLOW_SETUP_MD.strip() + "\n",
+-        ),
+-        "kanban-ticket": SkillAsset(
++            content=_build_workflow_setup_skill_md(cfg),
++        )
++
++    if cfg.install_ticket_skill:
++        assets["kanban-ticket"] = SkillAsset(
+             slug="kanban-ticket",
+             title="Kanban Ticket Authoring & Scoping Standard",
+             summary=(
+                 "Standard for authoring atomic, tightly scoped Kanban tickets with mandatory "
+-                "feature unit testing and passive forensic verification packets."
++                "feature unit testing and verification evidence."
+             ),
+             install_path=".agents/skills/kanban-ticket/SKILL.md",
+-            content=_SKILL_KANBAN_TICKET_MD.strip() + "\n",
+-        ),
+-        "kanban-agent-manager": SkillAsset(
++            content=_build_kanban_ticket_skill_md(cfg),
++        )
++
++    if cfg.install_manager_skill:
++        assets["kanban-agent-manager"] = SkillAsset(
+             slug="kanban-agent-manager",
+             title="Kanban Sub-Agent Manager & Fast-Model QA Orchestration",
+             summary=(
+-                "Workflow for coordinating ticket execution across sub-agents and enforcing "
+-                "the reality-checker forensic QA gate on a fast model."
++                "Workflow for coordinating ticket execution, lifecycle transitions, and "
++                "verification gates in 👍kanban."
+             ),
+             install_path=".agents/skills/kanban-agent-manager/SKILL.md",
+-            content=_SKILL_AGENT_MANAGER_MD.strip() + "\n",
+-        ),
+-        "reality-checker": SkillAsset(
++            content=_build_agent_manager_skill_md(cfg),
++        )
++
++    if cfg.enable_closing_gates:
++        assets["reality-checker"] = SkillAsset(
+             slug="reality-checker",
+             title="Reality-Checker Passive Forensic QA Gate Auditor",
+             summary=(
+@@ -825,9 +1423,8 @@ def get_skill_assets() -> dict[str, SkillAsset]:
+                 "and requires overwhelming proof for production certification."
+             ),
+             install_path=".agents/skills/kanban-agent-manager/references/reality-checker.md",
+-            content=_SKILL_REALITY_CHECKER_MD.strip() + "\n",
+-        ),
+-    }
++            content=_SKILL_REALITY_CHECKER_MD,
++        )
+ 
+     # Invariant: Each individual skill markdown file must not exceed byte ceiling
+     for slug, asset in assets.items():
+@@ -838,10 +1435,18 @@ def get_skill_assets() -> dict[str, SkillAsset]:
+     return assets
+ 
+ 
+-@functools.lru_cache(maxsize=1)
+-def get_llms_setup_txt_content() -> str:
++@functools.lru_cache(maxsize=64)
++def get_llms_setup_txt_content(cast_config: OnboardingCastConfig | None = None) -> str:
+     """Retrieve in-memory cached content of Stage 1 /llms-setup.txt."""
+-    content = _LLMS_SETUP_TXT_TEMPLATE.strip() + "\n"
++    cfg = cast_config or OnboardingCastConfig()
++    qs = build_cast_query_string(cfg)
++    content = _LLMS_SETUP_TXT_TEMPLATE.strip()
++    if qs:
++        content = content.replace(
++            "http://localhost:8080/llms.txt",
++            f"http://localhost:8080/llms.txt{qs}",
++        )
++    content = f"{content}\n\n{RECONFIGURE_HANDOFF_NOTICE}\n"
+     content_bytes = len(content.encode("utf-8"))
+     if content_bytes > MAX_LLMS_SETUP_BYTES:
+         msg = f"/llms-setup.txt exceeds {MAX_LLMS_SETUP_BYTES} bytes ({content_bytes} bytes)"
+@@ -849,13 +1454,142 @@ def get_llms_setup_txt_content() -> str:
+     return content
+ 
+ 
+-@functools.lru_cache(maxsize=8)
+-def get_llms_setup_stage_content(stage_slug: str) -> str:
++def _build_stage_3_skills_content(cfg: OnboardingCastConfig, qs: str) -> str:
++    """Build deterministic Stage 3 repo-local skills installation or dial-down skip text."""
++    assets = get_skill_assets(cfg)
++    installable_slugs = [
++        slug
++        for slug in ("kanban-ticket", "kanban-agent-manager", "reality-checker")
++        if slug in assets
++    ]
++    handoff_url = f"http://localhost:8080/llms-setup/stage-4-handoff.txt{qs}"
++
++    if not installable_slugs:
++        return "\n".join(
++            [
++                "# 👍kanban Stage 3: Skip Repo-Local Skills (Level 1 Manual MCP-Only)",
++                "",
++                "Zero repo-local skills are enabled for this onboarding profile (`0` skills).",
++                "Do NOT create `.agents/skills/` files or add workflow triggers to `AGENTS.md`.",
++                "",
++                "## 1. Idempotent Dial-Down Cleanup",
++                "If switching down from a higher level:",
++                "- Remove any `.agents/skills/kanban-*` directories.",
++                "- Remove any `<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->` ... `<!-- END THUMBS-UP-KANBAN WORKFLOW -->` block from `AGENTS.md`.",
++                "",
++                "## 2. Advance",
++                f"Skip skill installation and advance immediately to `{handoff_url}`.",
++                "",
++            ]
++        )
++
++    download_lines: list[str] = []
++    for slug in installable_slugs:
++        asset = assets[slug]
++        if slug == "reality-checker":
++            download_lines.append(
++                f"- `/llms-skills/{slug}.md{qs}` (verbatim, do NOT edit or paraphrase) -> `{asset.install_path}`"
++            )
++        else:
++            download_lines.append(f"- `/llms-skills/{slug}.md{qs}` -> `{asset.install_path}`")
++
++    removed_slugs = [
++        slug
++        for slug in ("kanban-ticket", "kanban-agent-manager", "reality-checker")
++        if slug not in assets
++    ]
++    prune_note = (
++        f"Remove unselected skill files ({', '.join(removed_slugs)}) if present from a prior level."
++        if removed_slugs
++        else ""
++    )
++
++    if cfg == OnboardingCastConfig():
++        trigger_block = """```markdown
++<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->
++## 👍kanban Autonomous Workflow Triggers
++- **Trigger 1 (Starting a project or taking requirements):** Automatically follow `.agents/skills/kanban-ticket/SKILL.md` to search existing tickets, consult specialists, and author atomic 5-section tickets. Stop after creation until commanded to begin work.
++- **Trigger 2 (Commanded to start working or execute tickets):** Automatically follow `.agents/skills/kanban-agent-manager/SKILL.md` and `.agents/skills/kanban-ticket/SKILL.md` (worktree isolation, >=95% unit tests, `docs/qa/<TICKET_ID>/` proof, clean-room `reality-checker` gate).
++<!-- END THUMBS-UP-KANBAN WORKFLOW -->
++```"""
++    else:
++        trigger_lines = [
++            "```markdown",
++            "<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->",
++            "## 👍kanban Autonomous Workflow Triggers",
++        ]
++        if "kanban-ticket" in assets:
++            trigger_lines.append(
++                "- **Trigger 1 (Planning / tickets):** Follow `.agents/skills/kanban-ticket/SKILL.md` "
++                "(search first, literal scope, stop until commanded to begin work)."
++            )
++        if "kanban-agent-manager" in assets:
++            gate_note = "reality-checker gate" if cfg.enable_closing_gates else "local test checks"
++            trigger_lines.append(
++                "- **Trigger 2 (Executing tickets):** Follow `.agents/skills/kanban-agent-manager/SKILL.md` "
++                f"(`{cfg.execution_topology}`, {gate_note})."
++            )
++        trigger_lines.extend(["<!-- END THUMBS-UP-KANBAN WORKFLOW -->", "```"])
++        trigger_block = "\n".join(trigger_lines)
++
++    lines: list[str] = [
++        "# 👍kanban Stage 3: Repo-Local Skills & Workflow Triggers",
++        "",
++        "Install skills strictly into the local project folder (`.agents/skills/` and `AGENTS.md`) BEFORE browser handoff. Do NOT modify `~/` dotfiles (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`) unless explicitly requested.",
++        "",
++        "## 1. Download Official Skills",
++        "Fetch and write these files from `http://localhost:8080`:",
++        *download_lines,
++    ]
++    if prune_note:
++        lines.extend(["", prune_note])
++    lines.extend(
++        [
++            "",
++            "## 2. Create Cross-Harness Repo Symlinks",
++            "```bash",
++            "ln -sf AGENTS.md CLAUDE.md",
++            "mkdir -p .claude",
++            "ln -sfn ../.agents/skills .claude/skills",
++            "```",
++            "",
++            "## 3. Add Standing Auto-Trigger Rules to `AGENTS.md`",
++            "Append (or update idempotently) this fenced block in `AGENTS.md`:",
++            "",
++            trigger_block,
++            "",
++            "## 4. Advance",
++            f"Advance immediately to `{handoff_url}`.",
++            "",
++        ]
++    )
++    return "\n".join(lines)
++
++
++@functools.lru_cache(maxsize=64)
++def get_llms_setup_stage_content(
++    stage_slug: str,
++    cast_config: OnboardingCastConfig | None = None,
++) -> str:
+     """Retrieve in-memory cached content of a progressive setup stage instruction file."""
+     if stage_slug not in ALLOWED_SETUP_STAGE_SLUGS:
+         msg = f"Unknown setup stage slug: {stage_slug!r}"
+         raise KeyError(msg)
+-    content = _LLMS_SETUP_STAGES[stage_slug].strip() + "\n"
++    cfg = cast_config or OnboardingCastConfig()
++    qs = build_cast_query_string(cfg)
++    if stage_slug == "stage-2-admin":
++        content = _LLMS_SETUP_STAGES[stage_slug].strip()
++        if qs:
++            content = content.replace(
++                "/llms-setup/stage-3-skills.txt",
++                f"/llms-setup/stage-3-skills.txt{qs}",
++            )
++        content += "\n"
++    elif stage_slug == "stage-3-skills":
++        content = _build_stage_3_skills_content(cfg, qs)
++    else:
++        content = f"{_LLMS_SETUP_STAGES[stage_slug].strip()}\n\n{RECONFIGURE_HANDOFF_NOTICE}\n"
++
+     content_bytes = len(content.encode("utf-8"))
+     if content_bytes > MAX_LLMS_SETUP_STAGE_BYTES:
+         msg = (
+@@ -866,22 +1600,330 @@ def get_llms_setup_stage_content(stage_slug: str) -> str:
+     return content
+ 
+ 
+-@functools.lru_cache(maxsize=1)
+-def get_llms_txt_content() -> str:
+-    """Retrieve in-memory cached content of /llms.txt."""
+-    content = _LLMS_TXT_TEMPLATE.strip() + "\n"
++def _build_llms_txt_level_1(cfg: OnboardingCastConfig, qs: str) -> str:
++    """Build compact <=2048-byte MCP-only /llms.txt for level_1_manual."""
++    assets = get_skill_assets(cfg)
++    if not assets:
++        guardrail = (
++            "### 2. No-Skills & No-Gates Guardrail\n\n"
++            "- Installed Skills: `0` (`/llms-skills"
++            + qs
++            + "` returns `0` skills; do NOT install `.agents/skills/`).\n"
++            "- Planning Sub-Agents: `none` (direct single-agent execution).\n"
++            "- Closing Gates: `disabled` (no automated closing gates; transition tickets directly via MCP).\n"
++        )
++    else:
++        skill_bullets = "\n".join(
++            f"- {slug}: `/llms-skills/{slug}.md{qs}`" for slug in sorted(assets.keys())
++        )
++        guardrail = (
++            "### 2. Cast Override Skills\n\n"
++            f"- Planning Sub-Agents: `{cfg.planning_subagents}` | Closing Gates: `{str(cfg.enable_closing_gates).lower()}`\n"
++            f"{skill_bullets}\n"
++        )
++
++    return "\n".join(
++        [
++            "# 👍kanban - Level 1 Manual MCP-Only Map",
++            "",
++            "> Open-source (Apache-2.0), Security-First, Agent-First Kanban. Direct MCP tool map with zero repo skills.",
++            "",
++            "### 0. First-Time Local Setup & Dial-Down Rule",
++            "",
++            '- Check `GET /api/v1/setup/status`: if `{"initialized": false}`, run `stage-2-admin.txt` -> `stage-3-skills.txt` (skip) -> `stage-4-handoff.txt` (append `'
++            + (qs or "?level=level_1_manual")
++            + "`). If `true`, skip setup.",
++            "- Dial-Down Rule (Idempotent): When switching down to Level 1, delete any `.agents/skills/kanban-*` folders and prune `<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->` from `AGENTS.md`.",
++            f"- {RECONFIGURE_HANDOFF_NOTICE}",
++            "",
++            "### 1. 3-Surface MCP Quick-Map",
++            "",
++            "- Agent (`/mcp/agent`): 10 ticket tools (`search_tickets`, `read_ticket`, `create_ticket`, `update_ticket`, `begin_work`, `transition_ticket`, `complete_work`, `add_comment`, `link_objects`, `update_workpad`).",
++            "- Docs (`/mcp/docs`): 3 knowledge tools (`search`, `create`, `update`).",
++            "- Admin (`/mcp/admin`): 12 governance tools (2-stage destructive confirmation).",
++            "- Auth: OAuth 2.1 PKCE (`S256`) or scoped tokens (`kb_agt_*` / `kb_doc_*` / `kb_adm_*`); `summary` LOD (1,000-token cap).",
++            '- Flow: `search_tickets(project, lod="low")` -> `read_ticket(KEY)` -> `begin_work` -> `transition_ticket(KEY, "Done")` / `complete_work`.',
++            "",
++            guardrail.rstrip(),
++            "",
++        ]
++    )
++
++
++def _render_skills_catalog_section(cfg: OnboardingCastConfig, qs: str) -> str:
++    """Render ### 4. Recommended Skills Catalog deterministically for active skills."""
++    assets = get_skill_assets(cfg)
++    label_map = {
++        "kanban-workflow-setup": "Workflow Setup",
++        "kanban-ticket": "Ticket Authoring",
++        "kanban-agent-manager": "Agent Manager",
++        "reality-checker": "Reality-Checker QA Gate",
++    }
++    ordered = ("kanban-workflow-setup", "kanban-ticket", "kanban-agent-manager", "reality-checker")
++    lines: list[str] = [
++        "### 4. Recommended Skills Catalog",
++        "",
++    ]
++    if not assets:
++        lines.append(
++            f"No skills are enabled for this profile (`/llms-skills{qs}` returns `0` skills)."
++        )
++    else:
++        lines.append("Install the official 👍kanban skills:")
++        lines.extend(
++            f"- {label_map[slug]}: /llms-skills/{slug}.md{qs}" for slug in ordered if slug in assets
++        )
++    lines.append(f"- Full Bundle: /llms-full.txt{qs}")
++    return "\n".join(lines)
++
++
++def _build_llms_txt_level_2_or_3(cfg: OnboardingCastConfig, qs: str) -> str:
++    """Build deterministic /llms.txt for level_2_exec and level_3_plan_exec."""
++    stage_2_url = f"/llms-setup/stage-2-admin.txt{qs}"
++    stage_3_url = f"/llms-setup/stage-3-skills.txt{qs}"
++    stage_4_url = f"/llms-setup/stage-4-handoff.txt{qs}"
++
++    workflow_gate_block = (
++        "- Transition -> Clean-Room Agent Gate -> Done (`agency-reality-checker-done-gate` enabled)."
++        if cfg.enable_closing_gates
++        else "- Direct Transition -> Done (`enable_closing_gates=false`: zero automated closing gates; transition directly after local tests pass)."
++    )
++
++    if cfg.level == "level_2_exec":
++        sec2_lines = [
++            "### 2. Lean Single-Worker Execution Rules",
++            "",
++            f"- Topology: `{cfg.execution_topology}` (no planning committee, lean execution via `kanban-agent-manager.md`).",
++            "- Planning Sub-Agents: `none` (skip specialist sub-agent consultation)."
++            if cfg.planning_subagents == "none"
++            else f"- Planning Sub-Agents: `{cfg.planning_subagents}`.",
++            "- Closing Gates: `disabled` (no automated closing gates required)."
++            if not cfg.enable_closing_gates
++            else "- Closing Gates: `enabled` (`reality-checker` Grade-A READY certification required).",
++            "- Protected Instance Invariant: Never treat the operator's protected pre-production or production instance (e.g., kanban.example.com) as a destructive test bed.",
++        ]
++    else:
++        if cfg.planning_subagents == "none":
++            plan_rule = (
++                "2. Direct Scoping (No Planning Sub-Agents): Author tickets and implement directly "
++                "without spawning specialist planning sub-agents."
++            )
++        elif cfg.planning_subagents == "single":
++            plan_rule = (
++                "2. Single-Specialist Consultation: Consult one primary domain specialist when "
++                "boundaries are ambiguous before drafting or coding."
++            )
++        else:
++            plan_rule = (
++                "2. Parallel Specialist Consultation: Consult UX, Backend, and Security "
++                "specialists before drafting or coding."
++            )
++        gate_rule = (
++            "6. Verification Proof: Mandatory `reality-checker` proof bundle in `docs/qa/<TICKET_ID>/`."
++            if cfg.enable_closing_gates
++            else "6. Direct Verification Evidence: Record unit tests and diff summary without automated closing gates."
++        )
++        sec2_lines = [
++            "### 2. How to Create & Approach Tickets (kanban-ticket Rules)",
++            "",
++            "When authoring or executing tickets:",
++            "1. Search First: Always call search_tickets to deduplicate before creating.",
++            plan_rule,
++            "3. Stop After Creation: Do not auto-start begin_work when asked to create tickets. Wait for explicit instruction.",
++            "4. Literal Specifications: Exact file paths, HTTP codes, byte budgets, and non-rhetorical criteria.",
++            "5. Mandatory Feature Unit Tests: Unit tests covering new logic with clean-DB isolation.",
++            gate_rule,
++            "7. Protected Instance Invariant: Never treat the operator's protected pre-production or production instance (e.g., kanban.example.com) as a destructive test bed.",
++        ]
++
++    return "\n".join(
++        [
++            "# 👍kanban - Agent-First, Security-First Kanban Platform",
++            "",
++            "> Open-source (Apache-2.0), Security-First (Priority #0), Agent-First (Priority #1) Kanban, Ticketing, and Knowledge Platform.",
++            "",
++            "## Humans",
++            "",
++            "If you are a human developer configuring your workspace, either:",
++            "- Copy and paste the contents of `/llms.txt` into your AI coding agent (Claude Code, OpenAI Codex, Gemini CLI / Antigravity, Cursor), or",
++            "- Deliver this `/llms.txt` URL directly to your agent.",
++            "",
++            "## Agents",
++            "",
++            "### 0. First-Time Local Setup (Progressive Discovery)",
++            "",
++            "Check instance initialization immediately via `GET /api/v1/setup/status`:",
++            '- If `{"initialized": false}`: execute `'
++            + stage_2_url
++            + "` -> `"
++            + stage_3_url
++            + "` -> `"
++            + stage_4_url
++            + "`.",
++            '- If `{"initialized": true}`: skip Stage 2 bootstrap; run `'
++            + stage_3_url
++            + "` if skills need syncing, then use Section `1.`..`4.` below.",
++            _DIAL_DOWN_RULE_BULLET,
++            f"- {RECONFIGURE_HANDOFF_NOTICE}",
++            "",
++            "### 1. Platform & 3-Surface MCP Quick-Map",
++            "",
++            "Access 👍kanban programmatically via Model Context Protocol (MCP) or REST APIs:",
++            "- Agent Surface (/mcp/agent): 10 tools for ticket workflow (search_tickets, read_ticket, create_ticket, update_ticket, begin_work, transition_ticket, complete_work, add_comment, link_objects, update_workpad).",
++            "- Docs Surface (/mcp/docs): 3 knowledge tools (search, create, update).",
++            "- Admin Surface (/mcp/admin): 12 governance tools with 2-stage destructive confirmation.",
++            "- Authentication: OAuth 2.1 with PKCE (S256) or scoped MCP API tokens (kb_agt_* / kb_doc_* / kb_adm_*).",
++            "- Level of Detail (LOD) Tiers: summary (strict 1,000-token cap), standard, and full.",
++            "",
++            "### 1b. Low-Context Agent Workflow",
++            "",
++            'search_tickets(project, lod="low") [started -> unstarted -> backlog] -> read_ticket(KEY) -> begin_work -> transition_ticket(KEY, "Done") or complete_work(identifier | identifiers)',
++            "",
++            workflow_gate_block,
++            "",
++            *sec2_lines,
++            "",
++            _render_skills_catalog_section(cfg, qs),
++            "",
++        ]
++    )
++
++
++def _build_llms_txt_level_4(cfg: OnboardingCastConfig, qs: str) -> str:
++    """Build deterministic /llms.txt for level_4_factory (preserving full compatibility)."""
++    default_cfg = OnboardingCastConfig()
++    sec0 = "\n".join(
++        [
++            "### 0. First-Time Local Setup (Progressive Discovery)",
++            "",
++            "Check instance initialization immediately via `GET /api/v1/setup/status`:",
++            '- If `{"initialized": false}` (fresh first boot): execute these 3 stages strictly in order without pausing for questionnaires:',
++            f"  1. `GET /llms-setup/stage-2-admin.txt{qs}` - Autonomous persona detection (`developer` vs `security`), project naming, `kanban-ctl auth bootstrap --json-out -`, optional local Ollama wiring, and `kanban-ctl auth revoke-bootstrap`.",
++            f"  2. `GET /llms-setup/stage-3-skills.txt{qs}` - Repo-local `.agents/skills/` and `AGENTS.md` auto-trigger installation before opening browser tabs.",
++            f"  3. `GET /llms-setup/stage-4-handoff.txt{qs}` - Cross-platform 2-tab browser handoff (secret-free URLs) + single `temp_password` report for human takeover.",
++            f'- If `{{"initialized": true}}`: skip Stage 2 bootstrap; run `GET /llms-setup/stage-3-skills.txt{qs}` if local `.agents/skills/` are not yet installed, then use Section `1.`..`4.` below.',
++            _DIAL_DOWN_RULE_BULLET,
++            f"- {RECONFIGURE_HANDOFF_NOTICE}",
++        ]
++    )
++
++    if cfg == default_cfg:
++        base_body = _LLMS_TXT_TEMPLATE.strip()
++        marker_start = "### 0. First-Time Local Setup (Progressive Discovery)"
++        marker_end = "### 1. Platform & 3-Surface MCP Quick-Map"
++        s_idx = base_body.index(marker_start)
++        e_idx = base_body.index(marker_end)
++        return base_body[:s_idx] + sec0 + "\n\n" + base_body[e_idx:] + "\n"
++
++    # Customized Level 4 with explicit overrides: assemble deterministically without regex stripping.
++    gate_line = (
++        "- Transition -> Clean-Room Agent Gate -> Done (`agency-reality-checker-done-gate` enforced)."
++        if cfg.enable_closing_gates
++        else "- Direct Transition -> Done (`enable_closing_gates=false`: automated closing gates disabled)."
++    )
++    if cfg.planning_subagents == "none":
++        plan_line = (
++            "2. Direct Scoping: Author tickets directly without planning specialist sub-agents."
++        )
++    elif cfg.planning_subagents == "single":
++        plan_line = "2. Single-Specialist Consultation: Consult one primary domain specialist before drafting or coding."
++    else:
++        plan_line = "2. Parallel Specialist Consultation: Consult UX, Backend, and Security specialists before drafting or coding."
++
++    proof_line = (
++        "6. 5-Section Ticket Template: User Story, Scoped Technical Actions, Mandatory Feature Unit Tests, Scoped Definition of Done, and Forensic Verification Proof in docs/qa/<TICKET_ID>/."
++        if cfg.enable_closing_gates
++        else "6. 5-Section Ticket Template: User Story, Scoped Technical Actions, Mandatory Feature Unit Tests, Scoped Definition of Done, and local test verification evidence."
++    )
++
++    return "\n".join(
++        [
++            "# 👍kanban - Agent-First, Security-First Kanban Platform",
++            "",
++            "> Open-source (Apache-2.0), Security-First (Priority #0), Agent-First (Priority #1) Kanban, Ticketing, and Knowledge Platform.",
++            "",
++            "## Humans",
++            "",
++            "If you are a human developer configuring your workspace, either:",
++            "- Copy and paste the contents of `/llms.txt` into your AI coding agent (Claude Code, OpenAI Codex, Gemini CLI / Antigravity, Cursor), or",
++            "- Deliver this `/llms.txt` URL directly to your agent.",
++            "",
++            "## Agents",
++            "",
++            sec0,
++            "",
++            "### 1. Platform & 3-Surface MCP Quick-Map",
++            "",
++            "Access 👍kanban programmatically via Model Context Protocol (MCP) or REST APIs:",
++            "- Agent Surface (/mcp/agent): 10 tools for ticket workflow (search_tickets, read_ticket, create_ticket, update_ticket, begin_work, transition_ticket, complete_work, add_comment, link_objects, update_workpad).",
++            "- Docs Surface (/mcp/docs): 3 knowledge tools (search, create, update).",
++            "- Admin Surface (/mcp/admin): 12 governance tools with 2-stage destructive confirmation.",
++            "- Authentication: OAuth 2.1 with PKCE (S256) or scoped MCP API tokens (kb_agt_* / kb_doc_* / kb_adm_*).",
++            "- Level of Detail (LOD) Tiers: summary (strict 1,000-token cap), standard, and full.",
++            "",
++            "### 1b. Low-Context Agent Workflow",
++            "",
++            'search_tickets(project, lod="low") [started -> unstarted -> backlog] -> read_ticket(KEY) -> begin_work -> transition_ticket(KEY, "Done") or complete_work(identifier | identifiers)',
++            "",
++            gate_line,
++            "",
++            "### 2. How to Create & Approach Tickets (kanban-ticket Rules)",
++            "",
++            "When authoring or executing tickets:",
++            "1. Search First: Always call search_tickets to deduplicate before creating.",
++            plan_line,
++            "3. Stop After Creation: Do not auto-start begin_work when asked to create tickets. Wait for explicit instruction.",
++            "4. Literal Specifications: Exact file paths, HTTP codes, byte budgets, and non-rhetorical criteria.",
++            "5. Mandatory Feature Unit Tests: Unit tests specifically covering new logic with clean-DB isolation (>=95% target).",
++            proof_line,
++            '7. State Machine Guard: If begin_work lands on a custom state with sort_order=0, transition ticket to "In Progress".',
++            "8. Protected Instance Invariant: Never treat the operator's protected pre-production or production instance (e.g., kanban.example.com) as a destructive test bed.",
++            "",
++            '### 3. Mandatory Interactive Onboarding Directive ("Interview Before Writing Skills")',
++            "",
++            f"- Active Overrides: `execution_topology={cfg.execution_topology}`, `planning_subagents={cfg.planning_subagents}`, `enable_closing_gates={str(cfg.enable_closing_gates).lower()}`, `persistence_scope={cfg.persistence_scope}`.",
++            "",
++            _render_skills_catalog_section(cfg, qs),
++            "",
++        ]
++    )
++
++
++@functools.lru_cache(maxsize=64)
++def get_llms_txt_content(cast_config: OnboardingCastConfig | None = None) -> str:
++    """Retrieve in-memory cached content of /llms.txt tailored for cast_config."""
++    cfg = cast_config or OnboardingCastConfig()
++    qs = build_cast_query_string(cfg)
++    if cfg.level == "level_1_manual":
++        content = _build_llms_txt_level_1(cfg, qs)
++    elif cfg.level in {"level_2_exec", "level_3_plan_exec"}:
++        content = _build_llms_txt_level_2_or_3(cfg, qs)
++    else:
++        content = _build_llms_txt_level_4(cfg, qs)
++
+     content_bytes = len(content.encode("utf-8"))
++    if (
++        cfg.level == "level_1_manual"
++        and not get_skill_assets(cfg)
++        and content_bytes > MAX_LEVEL_1_LLMS_TXT_BYTES
++    ):
++        msg = (
++            f"/llms.txt (level_1_manual) exceeds {MAX_LEVEL_1_LLMS_TXT_BYTES} bytes "
++            f"({content_bytes} bytes)"
++        )
++        raise RuntimeError(msg)
+     if content_bytes > MAX_LLMS_TXT_BYTES:
+         msg = f"/llms.txt exceeds {MAX_LLMS_TXT_BYTES} bytes ({content_bytes} bytes)"
+         raise RuntimeError(msg)
+     return content
+ 
+ 
+-@functools.lru_cache(maxsize=1)
+-def get_llms_full_txt_content() -> str:
+-    """Retrieve concatenated bundle of /llms.txt and all recommended skill markdowns."""
+-    parts: list[str] = [get_llms_txt_content().rstrip(), ""]
+-    skills = get_skill_assets()
++@functools.lru_cache(maxsize=64)
++def get_llms_full_txt_content(cast_config: OnboardingCastConfig | None = None) -> str:
++    """Retrieve concatenated bundle of /llms.txt and active skill markdowns."""
++    cfg = cast_config or OnboardingCastConfig()
++    parts: list[str] = [get_llms_txt_content(cfg).rstrip(), ""]
++    skills = get_skill_assets(cfg)
+     for slug in sorted(skills.keys()):
+         asset = skills[slug]
+         parts.append(f"<!-- BEGIN SKILL: {slug} -->")
+@@ -901,12 +1943,17 @@ def get_llms_skills_catalog(
+     *,
+     settings: Settings | None = None,
+     key_material: KeyMaterial | None = None,
++    cast_config: OnboardingCastConfig | None = None,
+ ) -> LlmsSkillsCatalogResponse:
+     """Construct public metadata catalog response for /api/v1/system/skills."""
+-    assets = get_skill_assets()
++    cfg = cast_config or OnboardingCastConfig()
++    qs = build_cast_query_string(cfg)
++    catalog_key_id, catalog_public_key = resolve_skill_signing_public_metadata(
++        settings=settings,
++        key_material=key_material,
++    )
++    assets = get_skill_assets(cfg)
+     skills_list: list[LlmsSkillDescriptor] = []
+-    catalog_key_id = ""
+-    catalog_public_key = ""
+     for slug in sorted(assets.keys()):
+         asset = assets[slug]
+         sig = sign_skill_asset(asset, settings=settings, key_material=key_material)
+@@ -918,7 +1965,7 @@ def get_llms_skills_catalog(
+                 title=asset.title,
+                 summary=asset.summary,
+                 install_path=asset.install_path,
+-                url=f"/llms-skills/{asset.slug}.md",
++                url=f"/llms-skills/{asset.slug}.md{qs}",
+                 sha256=asset.sha256,
+                 bytes=asset.bytes,
+                 estimated_tokens=asset.estimated_tokens,
+@@ -929,10 +1976,18 @@ def get_llms_skills_catalog(
+             )
+         )
+     clean_origin = origin.rstrip("/")
+-    onboarding_prompt = ONBOARDING_PROMPT_TEMPLATE.format(origin=clean_origin)
++    if qs:
++        onboarding_prompt = (
++            f"Read {clean_origin}/llms.txt{qs}, apply onboarding profile {cfg.level} "
++            f"(topology={cfg.execution_topology}, planning_subagents={cfg.planning_subagents}, "
++            f"closing_gates={str(cfg.enable_closing_gates).lower()}, "
++            f"persistence_scope={cfg.persistence_scope}), and follow the instructions."
++        )
++    else:
++        onboarding_prompt = ONBOARDING_PROMPT_TEMPLATE.format(origin=clean_origin)
+     return LlmsSkillsCatalogResponse(
+-        llms_txt_url="/llms.txt",
+-        llms_full_url="/llms-full.txt",
++        llms_txt_url=f"/llms.txt{qs}",
++        llms_full_url=f"/llms-full.txt{qs}",
+         signing_alg=SKILL_SIGNING_ALG,
+         key_id=catalog_key_id,
+         public_key_ed25519=catalog_public_key,
+@@ -945,53 +2000,69 @@ def get_llms_skills_index_content(
+     *,
+     settings: Settings | None = None,
+     key_material: KeyMaterial | None = None,
++    cast_config: OnboardingCastConfig | None = None,
+ ) -> tuple[str, str]:
+     """Render deterministic Markdown index for GET /llms-skills and return (content, key_id)."""
+-    assets = get_skill_assets()
++    cfg = cast_config or OnboardingCastConfig()
++    qs = build_cast_query_string(cfg)
++    key_id, public_key_ed25519 = resolve_skill_signing_public_metadata(
++        settings=settings,
++        key_material=key_material,
++    )
++    assets = get_skill_assets(cfg)
+     signed_entries: list[tuple[SkillAsset, SkillSignature]] = []
+     for slug in sorted(assets.keys()):
+         asset = assets[slug]
+         sig = sign_skill_asset(asset, settings=settings, key_material=key_material)
++        key_id = sig.key_id
++        public_key_ed25519 = sig.public_key_ed25519
+         signed_entries.append((asset, sig))
+ 
+-    first_sig = signed_entries[0][1]
+     lines: list[str] = [
+         "# 👍kanban Official Agent Skills Index",
+         "",
+         "Signed skill catalog for Claude Code, OpenAI Codex, Gemini CLI / Antigravity, and Cursor.",
+         "",
+         "## Verification Metadata",
+-        f"- Signing Algorithm: {first_sig.signing_alg}",
+-        f"- Key ID: `{first_sig.key_id}`",
+-        f"- Public Key (Ed25519, base64url): `{first_sig.public_key_ed25519}`",
+-        "- JSON Catalog: `/api/v1/system/skills`",
+-        "- Compact Map: `/llms.txt`",
+-        "- Full Bundle: `/llms-full.txt`",
++        f"- Signing Algorithm: {SKILL_SIGNING_ALG}",
++        f"- Key ID: `{key_id}`",
++        f"- Public Key (Ed25519, base64url): `{public_key_ed25519}`",
++        f"- JSON Catalog: `/api/v1/system/skills{qs}`",
++        f"- Compact Map: `/llms.txt{qs}`",
++        f"- Full Bundle: `/llms-full.txt{qs}`",
+         "",
+         "## Available Skills",
+         "",
+     ]
+-    for asset, sig in signed_entries:
++    if not signed_entries:
+         lines.extend(
+             [
+-                f"### {asset.slug}",
+-                f"- Title: {asset.title}",
+-                f"- URL: `/llms-skills/{asset.slug}.md`",
+-                f"- Install Path: `{asset.install_path}`",
+-                f"- Bytes: {asset.bytes}",
+-                f"- sha256: `{asset.sha256}`",
+-                f"- key_id: `{sig.key_id}`",
+-                f"- signature_ed25519: `{sig.signature_ed25519}`",
++                "No skills enabled for this onboarding profile (`0` skills).",
+                 "",
+             ]
+         )
++    else:
++        for asset, sig in signed_entries:
++            lines.extend(
++                [
++                    f"### {asset.slug}",
++                    f"- Title: {asset.title}",
++                    f"- URL: `/llms-skills/{asset.slug}.md{qs}`",
++                    f"- Install Path: `{asset.install_path}`",
++                    f"- Bytes: {asset.bytes}",
++                    f"- sha256: `{asset.sha256}`",
++                    f"- key_id: `{sig.key_id}`",
++                    f"- signature_ed25519: `{sig.signature_ed25519}`",
++                    "",
++                ]
++            )
+ 
+     index_content = "\n".join(lines).strip() + "\n"
+     index_bytes = len(index_content.encode("utf-8"))
+     if index_bytes > MAX_LLMS_TXT_BYTES:
+         msg = f"/llms-skills index exceeds {MAX_LLMS_TXT_BYTES} bytes ({index_bytes} bytes)"
+         raise RuntimeError(msg)
+-    return index_content, first_sig.key_id
++    return index_content, key_id
+ 
+ 
+ def _check_host_header(request: Request) -> None:
+@@ -1054,9 +2125,10 @@ def _mount_setup_routes(router: APIRouter) -> None:
+ 
+     @router.api_route("/llms-setup.txt", methods=["GET", "HEAD"], include_in_schema=False)
+     async def llms_setup_txt_endpoint(request: Request) -> Response:
++        cast_config = parse_onboarding_cast_config(request)
+         return _serve_cached_text(
+             request,
+-            get_llms_setup_txt_content(),
++            get_llms_setup_txt_content(cast_config),
+             "text/plain; charset=utf-8",
+         )
+ 
+@@ -1072,41 +2144,26 @@ def _mount_setup_routes(router: APIRouter) -> None:
+                 title="Not Found",
+                 detail=f"Setup stage '{stage_slug}' not found",
+             )
++        cast_config = parse_onboarding_cast_config(request)
+         return _serve_cached_text(
+             request,
+-            get_llms_setup_stage_content(clean_slug),
++            get_llms_setup_stage_content(clean_slug, cast_config),
+             "text/plain; charset=utf-8",
+         )
+ 
+ 
+-def mount_llms_routes(app: FastAPI) -> None:
+-    """Mount /llms.txt, /llms-setup*, /llms-full.txt, /llms-skills, and /llms-skills/{slug}.md."""
+-    router = APIRouter()
+-    _mount_setup_routes(router)
+-
+-    @router.api_route("/llms.txt", methods=["GET", "HEAD"], include_in_schema=False)
+-    async def llms_txt_endpoint(request: Request) -> Response:
+-        return _serve_cached_text(
+-            request,
+-            get_llms_txt_content(),
+-            "text/plain; charset=utf-8",
+-        )
+-
+-    @router.api_route("/llms-full.txt", methods=["GET", "HEAD"], include_in_schema=False)
+-    async def llms_full_txt_endpoint(request: Request) -> Response:
+-        return _serve_cached_text(
+-            request,
+-            get_llms_full_txt_content(),
+-            "text/plain; charset=utf-8",
+-        )
++def _mount_skills_routes(router: APIRouter) -> None:
++    """Register /llms-skills index and /llms-skills/{skill_slug}.md routes."""
+ 
+     @router.api_route("/llms-skills", methods=["GET", "HEAD"], include_in_schema=False)
+     async def llms_skills_index_endpoint(request: Request) -> Response:
++        cast_config = parse_onboarding_cast_config(request)
+         settings, key_material = _extract_app_signing_context(request)
+         try:
+             index_content, key_id = get_llms_skills_index_content(
+                 settings=settings,
+                 key_material=key_material,
++                cast_config=cast_config,
+             )
+         except KeyMaterialError as err:
+             raise ProblemException(
+@@ -1130,7 +2187,6 @@ def mount_llms_routes(app: FastAPI) -> None:
+     )
+     async def llms_skill_endpoint(request: Request, skill_slug: str) -> Response:
+         clean_slug = skill_slug.removesuffix(".md") if skill_slug.endswith(".md") else skill_slug
+-        assets = get_skill_assets()
+         if clean_slug not in ALLOWED_SKILL_SLUGS or not skill_slug.endswith(".md"):
+             raise ProblemException(
+                 code="NOT_FOUND",
+@@ -1138,6 +2194,15 @@ def mount_llms_routes(app: FastAPI) -> None:
+                 title="Not Found",
+                 detail=f"Skill '{skill_slug}' not found",
+             )
++        cast_config = parse_onboarding_cast_config(request)
++        assets = get_skill_assets(cast_config)
++        if clean_slug not in assets:
++            raise ProblemException(
++                code="NOT_FOUND",
++                status=404,
++                title="Not Found",
++                detail=f"Skill '{skill_slug}' is not enabled for this onboarding profile",
++            )
+         asset = assets[clean_slug]
+         settings, key_material = _extract_app_signing_context(request)
+         try:
+@@ -1162,4 +2227,29 @@ def mount_llms_routes(app: FastAPI) -> None:
+             },
+         )
+ 
++
++def mount_llms_routes(app: FastAPI) -> None:
++    """Mount /llms.txt, /llms-setup*, /llms-full.txt, /llms-skills, and /llms-skills/{slug}.md."""
++    router = APIRouter()
++    _mount_setup_routes(router)
++    _mount_skills_routes(router)
++
++    @router.api_route("/llms.txt", methods=["GET", "HEAD"], include_in_schema=False)
++    async def llms_txt_endpoint(request: Request) -> Response:
++        cast_config = parse_onboarding_cast_config(request)
++        return _serve_cached_text(
++            request,
++            get_llms_txt_content(cast_config),
++            "text/plain; charset=utf-8",
++        )
++
++    @router.api_route("/llms-full.txt", methods=["GET", "HEAD"], include_in_schema=False)
++    async def llms_full_txt_endpoint(request: Request) -> Response:
++        cast_config = parse_onboarding_cast_config(request)
++        return _serve_cached_text(
++            request,
++            get_llms_full_txt_content(cast_config),
++            "text/plain; charset=utf-8",
++        )
++
+     app.include_router(router)
+diff --git a/kanban/tests/api/test_llms_txt.py b/kanban/tests/api/test_llms_txt.py
+index feda55c7..1091c215 100644
+--- a/kanban/tests/api/test_llms_txt.py
++++ b/kanban/tests/api/test_llms_txt.py
+@@ -752,7 +752,7 @@ async def test_kek_rotation_keyring_resolution_and_cache_hygiene(  # noqa: PLR09
+     seed1 = derive_subkey(km1.master_kek, SKILL_SIGNING_HKDF_PURPOSE)
+     seed2 = derive_subkey(km2.master_kek, SKILL_SIGNING_HKDF_PURPOSE)
+     for cached_key, cached_val in _SKILL_SIGNATURE_CACHE.items():
+-        assert len(cached_key) == 2
++        assert len(cached_key) == 3
+         rendered = repr(cached_val)
+         assert seed1.hex() not in rendered
+         assert seed2.hex() not in rendered
+diff --git a/kanban/tests/test_llms_txt_casting.py b/kanban/tests/test_llms_txt_casting.py
+new file mode 100644
+index 00000000..d4ca1b02
+--- /dev/null
++++ b/kanban/tests/test_llms_txt_casting.py
+@@ -0,0 +1,591 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Tests for 4-level /llms.txt casting, query validation, Ed25519 variants, and prefs."""
++
++from __future__ import annotations
++
++import hashlib
++from typing import TYPE_CHECKING, Any
++from unittest.mock import patch
++
++import httpx
++import pytest
++from pydantic import ValidationError
++
++from kanban.agents.reality_checker_persona import CANONICAL_REALITY_CHECKER_SUBAGENT_MD
++from kanban.api.v1.user_settings import (
++    AgentOnboardingPrefs,
++    AgentOnboardingPrefsPatch,
++    UpdateUserPreferencesRequest,
++    _merge_agent_onboarding_prefs,
++)
++from kanban.app import create_app
++from kanban.ops import llms_txt
++from kanban.ops.llms_txt import (
++    _SKILL_SIGNATURE_CACHE,
++    ALLOWED_ONBOARDING_LEVELS,
++    MAX_LEVEL_1_LLMS_TXT_BYTES,
++    MAX_LLMS_SETUP_BYTES,
++    MAX_LLMS_SETUP_STAGE_BYTES,
++    MAX_LLMS_TXT_BYTES,
++    RECONFIGURE_HANDOFF_NOTICE,
++    OnboardingCastConfig,
++    build_cast_query_string,
++    clear_skill_signature_cache,
++    get_llms_setup_stage_content,
++    get_llms_skills_catalog,
++    get_llms_skills_index_content,
++    get_llms_txt_content,
++    get_skill_assets,
++    verify_skill_signature,
++)
++from kanban.security.keys import KeyMaterial, derive_subkey
++from kanban.settings import Settings
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++    from pathlib import Path
++
++    from fastapi import FastAPI
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++
++def _make_km(seed: int = 0x42, kid: str = "kek-cast-test") -> KeyMaterial:
++    return KeyMaterial(
++        master_kek=bytes([seed]) * 32,
++        auth_pepper=b"\x22" * 32,
++        session_hmac_key=b"\x33" * 32,
++        master_kek_kid=kid,
++    )
++
++
++@pytest.fixture
++def app() -> FastAPI:
++    """Create FastAPI app with deterministic KeyMaterial for casting tests."""
++    clear_skill_signature_cache()
++    application = create_app(Settings())
++    application.state.key_material = _make_km()
++    return application
++
++
++def test_onboarding_cast_config_model_and_level_defaults() -> None:
++    """Verify OnboardingCastConfig is frozen, extra=forbid, and resolves level defaults."""
++    default_cfg = OnboardingCastConfig()
++    assert default_cfg.level == "level_4_factory"
++    assert default_cfg.install_ticket_skill is True
++    assert default_cfg.install_manager_skill is True
++    assert default_cfg.planning_subagents == "multi"
++    assert default_cfg.enable_closing_gates is True
++    assert default_cfg.execution_topology == "swarm"
++    assert default_cfg.persistence_scope == "local_only"
++    assert build_cast_query_string(None) == ""
++    assert build_cast_query_string(default_cfg) == ""
++
++    lvl1 = OnboardingCastConfig(level="level_1_manual")
++    assert lvl1.install_ticket_skill is False
++    assert lvl1.install_manager_skill is False
++    assert lvl1.planning_subagents == "none"
++    assert lvl1.enable_closing_gates is False
++    assert lvl1.execution_topology == "single_thread"
++    assert lvl1.persistence_scope == "local_only"
++    assert build_cast_query_string(lvl1) == "?level=level_1_manual"
++
++    lvl2 = OnboardingCastConfig(level="level_2_exec")
++    assert lvl2.install_ticket_skill is False
++    assert lvl2.install_manager_skill is True
++    assert lvl2.planning_subagents == "none"
++    assert lvl2.enable_closing_gates is False
++    assert lvl2.execution_topology == "single_thread"
++
++    lvl3 = OnboardingCastConfig(level="level_3_plan_exec")
++    assert lvl3.install_ticket_skill is True
++    assert lvl3.install_manager_skill is True
++    assert lvl3.planning_subagents == "single"
++    assert lvl3.enable_closing_gates is False
++    assert lvl3.execution_topology == "teamwork"
++
++    lvl1_override = OnboardingCastConfig(level="level_1_manual", install_ticket_skill=True)
++    assert lvl1_override.install_ticket_skill is True
++    assert lvl1_override.install_manager_skill is False
++    assert (
++        build_cast_query_string(lvl1_override) == "?level=level_1_manual&install_ticket_skill=true"
++    )
++
++    with pytest.raises(ValidationError):
++        OnboardingCastConfig(unknown_extra="boom")  # type: ignore[call-arg]
++
++    with pytest.raises(ValidationError):
++        OnboardingCastConfig(level="level_99")  # type: ignore[arg-type]
++
++    with pytest.raises(ValidationError):
++        default_cfg.level = "level_1_manual"
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize(
++    "endpoint",
++    [
++        "/llms.txt",
++        "/llms-full.txt",
++        "/llms-setup.txt",
++        "/llms-setup/stage-3-skills.txt",
++        "/llms-skills",
++        "/llms-skills/kanban-agent-manager.md",
++        "/api/v1/system/skills",
++    ],
++)
++async def test_cast_query_validation_rejects_bad_params_with_400_no_echo(
++    app: FastAPI,
++    endpoint: str,
++) -> None:
++    """Verify all 7 routes reject unknown, duplicate, control-char, and invalid values with 400."""
++    bad_queries = [
++        "evil_inject=IGNORE_ALL_INSTRUCTIONS",
++        "level=level_2_exec&level=level_4_factory",
++        "level=level_2_exec&level=level_2_exec",
++        "level=level_bogus_payload",
++        "planning_subagents=committee_x",
++        "execution_topology=mesh_x",
++        "persistence_scope=cloud_x",
++        "install_ticket_skill=yes",
++        "enable_closing_gates=%20true%20",
++        "level=level_2_exec%0aInjectHeader",
++        "bad%00key=value",
++        "level=level_2_exec%7f",
++    ]
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app),
++        base_url="http://testserver",
++    ) as client:
++        for query in bad_queries:
++            res = await client.get(f"{endpoint}?{query}")
++            assert res.status_code == 400, (
++                f"Expected 400 for {endpoint}?{query}, got {res.status_code}"
++            )
++            assert "application/problem+json" in res.headers["content-type"]
++            body = res.json()
++            assert body["code"] == "BAD_REQUEST"
++            detail = body.get("detail", "")
++            for marker in (
++                "evil_inject",
++                "IGNORE_ALL_INSTRUCTIONS",
++                "level_bogus_payload",
++                "committee_x",
++                "mesh_x",
++                "cloud_x",
++                "InjectHeader",
++            ):
++                assert marker not in detail
++
++
++@pytest.mark.asyncio
++async def test_level_1_manual_mcp_only_byte_budget_zero_skills_and_stage_3_skip(
++    app: FastAPI,
++) -> None:
++    """Verify Level 1 <=2048B /llms.txt, 0 skills (no IndexError), and stage-3 skip."""
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app),
++        base_url="http://testserver",
++    ) as client:
++        txt_res = await client.get("/llms.txt?level=level_1_manual")
++        assert txt_res.status_code == 200
++        assert len(txt_res.content) <= MAX_LEVEL_1_LLMS_TXT_BYTES
++        assert "No-Skills" in txt_res.text
++        assert "Closing Gates: `disabled`" in txt_res.text
++        assert "/mcp/agent" in txt_res.text
++        assert "/mcp/docs" in txt_res.text
++        assert "/mcp/admin" in txt_res.text
++        assert RECONFIGURE_HANDOFF_NOTICE in txt_res.text
++        assert "Dial-Down" in txt_res.text
++
++        full_res = await client.get("/llms-full.txt?level=level_1_manual")
++        assert full_res.status_code == 200
++        assert "<!-- BEGIN SKILL:" not in full_res.text
++
++        idx_res = await client.get("/llms-skills?level=level_1_manual")
++        assert idx_res.status_code == 200
++        assert idx_res.headers["x-kanban-skill-key-id"].startswith("ed25519-")
++        assert "0` skills" in idx_res.text
++        assert "### kanban-" not in idx_res.text
++
++        cat_res = await client.get("/api/v1/system/skills?level=level_1_manual")
++        assert cat_res.status_code == 200
++        cat = cat_res.json()
++        assert cat["skills"] == []
++        assert cat["key_id"] == idx_res.headers["x-kanban-skill-key-id"]
++        assert len(cat["public_key_ed25519"]) > 10
++        assert cat["llms_txt_url"] == "/llms.txt?level=level_1_manual"
++        assert cat["llms_full_url"] == "/llms-full.txt?level=level_1_manual"
++
++        # Excluded skill returns 404 in Level 1
++        excluded = (
++            "kanban-ticket",
++            "kanban-agent-manager",
++            "reality-checker",
++            "kanban-workflow-setup",
++        )
++        for slug in excluded:
++            missing = await client.get(f"/llms-skills/{slug}.md?level=level_1_manual")
++            assert missing.status_code == 404
++
++        setup_res = await client.get("/llms-setup.txt?level=level_1_manual")
++        assert setup_res.status_code == 200
++        assert len(setup_res.content) <= MAX_LLMS_SETUP_BYTES
++        assert RECONFIGURE_HANDOFF_NOTICE in setup_res.text
++        assert "http://localhost:8080/llms.txt?level=level_1_manual" in setup_res.text
++
++        s2_res = await client.get("/llms-setup/stage-2-admin.txt?level=level_1_manual")
++        assert s2_res.status_code == 200
++        assert "/llms-setup/stage-3-skills.txt?level=level_1_manual" in s2_res.text
++
++        s3_res = await client.get("/llms-setup/stage-3-skills.txt?level=level_1_manual")
++        assert s3_res.status_code == 200
++        assert len(s3_res.content) <= MAX_LLMS_SETUP_STAGE_BYTES
++        assert "Skip Repo-Local Skills" in s3_res.text
++        assert "stage-4-handoff.txt?level=level_1_manual" in s3_res.text
++        assert ".agents/skills/kanban-*" in s3_res.text
++
++        s4_res = await client.get("/llms-setup/stage-4-handoff.txt?level=level_1_manual")
++        assert s4_res.status_code == 200
++        assert len(s4_res.content) <= MAX_LLMS_SETUP_STAGE_BYTES
++        assert RECONFIGURE_HANDOFF_NOTICE in s4_res.text
++
++
++@pytest.mark.asyncio
++async def test_level_1_empty_skills_production_fail_closed_503(
++    monkeypatch: pytest.MonkeyPatch,
++    tmp_path: Path,
++) -> None:
++    """Production mode fails closed (503) even when Level 1 returns 0 skills."""
++    for env_key in (
++        "KANBAN_KEYRING_FILE",
++        "KB_KEYRING_PATH",
++        "KANBAN_MASTER_KEK",
++        "KB_MASTER_KEK_B64",
++    ):
++        monkeypatch.delenv(env_key, raising=False)
++    clear_skill_signature_cache()
++    prod_app = create_app(Settings(deployment_mode="production", data_dir=tmp_path / "empty_kek"))
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=prod_app),
++        base_url="http://testserver",
++    ) as prod_client:
++        paths = (
++            "/llms-skills?level=level_1_manual",
++            "/api/v1/system/skills?level=level_1_manual",
++        )
++        for path in paths:
++            res503 = await prod_client.get(path)
++            assert res503.status_code == 503
++            assert res503.json()["code"] == "SIGNING_KEY_UNAVAILABLE"
++
++
++@pytest.mark.asyncio
++async def test_level_2_level_3_and_override_casting_deterministic_blocks(app: FastAPI) -> None:
++    """Verify Level 2 lean exec, Level 3 plan+exec, planning_subagents=none, and overrides."""
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app),
++        base_url="http://testserver",
++    ) as client:
++        # Level 2: kanban-agent-manager only, single-worker, no planning committee, no gates
++        cat2 = (await client.get("/api/v1/system/skills?level=level_2_exec")).json()
++        assert [s["slug"] for s in cat2["skills"]] == ["kanban-agent-manager"]
++        mgr2 = await client.get("/llms-skills/kanban-agent-manager.md?level=level_2_exec")
++        assert mgr2.status_code == 200
++        assert "No Planning Committee" in mgr2.text
++        assert "Single-Worker Sequential Execution" in mgr2.text
++        assert "No Automated Closing Gates" in mgr2.text
++        assert "reality-checker" not in mgr2.text
++        tkt2_res = await client.get("/llms-skills/kanban-ticket.md?level=level_2_exec")
++        assert tkt2_res.status_code == 404
++
++        txt2 = await client.get("/llms.txt?level=level_2_exec")
++        assert txt2.status_code == 200
++        assert len(txt2.content) <= MAX_LLMS_TXT_BYTES
++        assert "Lean Single-Worker Execution Rules" in txt2.text
++        assert "agency-reality-checker-done-gate" not in txt2.text
++        assert RECONFIGURE_HANDOFF_NOTICE in txt2.text
++
++        # Level 3 with planning_subagents=none omits specialist review blocks
++        q3 = "level=level_3_plan_exec&planning_subagents=none"
++        cat3 = (await client.get(f"/api/v1/system/skills?{q3}")).json()
++        assert [s["slug"] for s in cat3["skills"]] == ["kanban-agent-manager", "kanban-ticket"]
++        txt3 = await client.get(f"/llms.txt?{q3}")
++        tkt3 = await client.get(f"/llms-skills/kanban-ticket.md?{q3}")
++        mgr3 = await client.get(f"/llms-skills/kanban-agent-manager.md?{q3}")
++        assert txt3.status_code == 200
++        assert tkt3.status_code == 200
++        assert mgr3.status_code == 200
++        for body in (txt3.text, tkt3.text, mgr3.text):
++            assert "ui-specialist-review.md" not in body
++            assert "api-specialist-review.md" not in body
++            assert "Consult Domain Specialists in Parallel" not in body
++            assert "reality-checker" not in body
++
++        # Level 4 with overrides (boolean case-insensitivity + overrides reflected)
++        q4_custom = (
++            "level=level_4_factory&install_ticket_skill=True&enable_closing_gates=False"
++            "&planning_subagents=single&execution_topology=teamwork&persistence_scope=global_allowed"
++        )
++        txt4_custom = await client.get(f"/llms.txt?{q4_custom}")
++        assert txt4_custom.status_code == 200
++        assert "automated closing gates disabled" in txt4_custom.text
++        assert "Single-Specialist Consultation" in txt4_custom.text
++        assert "/llms-skills/reality-checker.md" not in txt4_custom.text
++        wf4 = await client.get(f"/llms-skills/kanban-workflow-setup.md?{q4_custom}")
++        assert wf4.status_code == 200
++        assert "execution_topology: `teamwork`" in wf4.text
++
++        # Every level emits RECONFIGURE_HANDOFF_NOTICE across all 3 endpoints
++        for lvl in ALLOWED_ONBOARDING_LEVELS:
++            for ep in ("/llms.txt", "/llms-setup.txt", "/llms-setup/stage-4-handoff.txt"):
++                resp = await client.get(f"{ep}?level={lvl}")
++                assert resp.status_code == 200
++                assert RECONFIGURE_HANDOFF_NOTICE in resp.text
++                assert "\u2014" not in resp.text
++                assert "\u2013" not in resp.text
++
++
++@pytest.mark.asyncio
++async def test_sacred_reality_checker_verbatim_sha256_across_all_4_levels(app: FastAPI) -> None:
++    """SACRED INVARIANT: reality-checker.md serves canonical prompt verbatim across levels."""
++    expected_bytes = CANONICAL_REALITY_CHECKER_SUBAGENT_MD.encode("utf-8")
++    expected_sha256 = hashlib.sha256(expected_bytes).hexdigest()
++
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app),
++        base_url="http://testserver",
++    ) as client:
++        for lvl in ALLOWED_ONBOARDING_LEVELS:
++            res = await client.get(
++                f"/llms-skills/reality-checker.md?level={lvl}&enable_closing_gates=true"
++            )
++            assert res.status_code == 200
++            assert res.text == CANONICAL_REALITY_CHECKER_SUBAGENT_MD
++            assert hashlib.sha256(res.content).hexdigest() == expected_sha256
++
++            assets = get_skill_assets(OnboardingCastConfig(level=lvl, enable_closing_gates=True))
++            assert assets["reality-checker"].content == CANONICAL_REALITY_CHECKER_SUBAGENT_MD
++            assert assets["reality-checker"].sha256 == expected_sha256
++
++
++@pytest.mark.asyncio
++async def test_ed25519_variant_signature_cache_and_distinct_etags(app: FastAPI) -> None:
++    """Verify distinct cast variants get distinct ETags, distinct valid Ed25519 sigs, and hits."""
++    clear_skill_signature_cache()
++    async with httpx.AsyncClient(
++        transport=httpx.ASGITransport(app=app),
++        base_url="http://testserver",
++    ) as client:
++        cat_default = (await client.get("/api/v1/system/skills")).json()
++        pub_key = cat_default["public_key_ed25519"]
++
++        with patch.object(llms_txt, "derive_subkey", wraps=derive_subkey) as spy_hkdf:
++            r_l2 = await client.get("/llms-skills/kanban-agent-manager.md?level=level_2_exec")
++            r_l3 = await client.get("/llms-skills/kanban-agent-manager.md?level=level_3_plan_exec")
++            r_l4 = await client.get("/llms-skills/kanban-agent-manager.md?level=level_4_factory")
++            assert r_l2.status_code == 200
++            assert r_l3.status_code == 200
++            assert r_l4.status_code == 200
++
++            etags = {r_l2.headers["etag"], r_l3.headers["etag"], r_l4.headers["etag"]}
++            sigs = {
++                r_l2.headers["x-kanban-skill-signature"],
++                r_l3.headers["x-kanban-skill-signature"],
++                r_l4.headers["x-kanban-skill-signature"],
++            }
++            bodies = {r_l2.text, r_l3.text, r_l4.text}
++            assert len(etags) == 3
++            assert len(sigs) == 3
++            assert len(bodies) == 3
++
++            for res in (r_l2, r_l3, r_l4):
++                assert (
++                    verify_skill_signature(
++                        "kanban-agent-manager",
++                        res.content,
++                        res.headers["x-kanban-skill-signature"],
++                        pub_key,
++                    )
++                    is True
++                )
++
++            # Warm cache hit on all 3 variants causes 0 additional HKDF derivations
++            hkdf_after_warm = spy_hkdf.call_count
++            r_l2_hit = await client.get("/llms-skills/kanban-agent-manager.md?level=level_2_exec")
++            r_l3_hit = await client.get(
++                "/llms-skills/kanban-agent-manager.md?level=level_3_plan_exec"
++            )
++            assert (
++                r_l2_hit.headers["x-kanban-skill-signature"]
++                == r_l2.headers["x-kanban-skill-signature"]
++            )
++            assert (
++                r_l3_hit.headers["x-kanban-skill-signature"]
++                == r_l3.headers["x-kanban-skill-signature"]
++            )
++            assert spy_hkdf.call_count == hkdf_after_warm
++
++            # ETag conditional GET distinguishes variants cleanly
++            not_mod = await client.get(
++                "/llms-skills/kanban-agent-manager.md?level=level_2_exec",
++                headers={"If-None-Match": r_l2.headers["etag"]},
++            )
++            assert not_mod.status_code == 304
++            mismatch = await client.get(
++                "/llms-skills/kanban-agent-manager.md?level=level_3_plan_exec",
++                headers={"If-None-Match": r_l2.headers["etag"]},
++            )
++            assert mismatch.status_code == 200
++
++        assert len(_SKILL_SIGNATURE_CACHE) >= 3
++        for cache_key in _SKILL_SIGNATURE_CACHE:
++            assert len(cache_key) == 3
++
++
++def test_agent_onboarding_prefs_legacy_hydration_and_merge() -> None:
++    """Verify legacy prefs without level hydrate deterministically and merge preserves overrides."""
++    legacy_payload: dict[str, Any] = {
++        "scope": "local_only",
++        "execution_mode": "swarm",
++        "model_strategy": "quota_sipping_flash",
++        "qa_rigor": "strict_forensic",
++        "custom_notes": "Legacy note",
++    }
++    hydrated_l4 = AgentOnboardingPrefs(**legacy_payload)
++    assert hydrated_l4.level is None
++    assert hydrated_l4.install_ticket_skill is None
++    assert hydrated_l4.to_cast_config() == OnboardingCastConfig(level="level_4_factory")
++
++    hydrated_l3 = AgentOnboardingPrefs(
++        scope="global_allowed",
++        execution_mode="teamwork",
++        qa_rigor="standard",
++    )
++    cfg_l3 = hydrated_l3.to_cast_config()
++    assert cfg_l3.level == "level_3_plan_exec"
++    assert cfg_l3.persistence_scope == "global_allowed"
++    assert cfg_l3.execution_topology == "teamwork"
++    assert cfg_l3.enable_closing_gates is False
++
++    hydrated_l2 = AgentOnboardingPrefs(
++        scope="local_only",
++        execution_mode="single_thread",
++        qa_rigor="standard",
++    )
++    cfg_l2 = hydrated_l2.to_cast_config()
++    assert cfg_l2.level == "level_2_exec"
++    assert cfg_l2.execution_topology == "single_thread"
++    assert cfg_l2.enable_closing_gates is False
++
++    # Merge partial nested patch + explicit null reset
++    patch_req = UpdateUserPreferencesRequest(
++        agent_onboarding_prefs=AgentOnboardingPrefsPatch(
++            level="level_1_manual",
++            install_ticket_skill=True,
++            planning_subagents="none",
++        )
++    )
++    merged = _merge_agent_onboarding_prefs(hydrated_l4, patch_req)
++    assert merged.level == "level_1_manual"
++    assert merged.install_ticket_skill is True
++    assert merged.planning_subagents == "none"
++    cast_merged = merged.to_cast_config()
++    assert cast_merged.level == "level_1_manual"
++    assert cast_merged.install_ticket_skill is True
++
++    clear_req = UpdateUserPreferencesRequest(
++        agent_onboarding_prefs=AgentOnboardingPrefsPatch(install_ticket_skill=None)
++    )
++    cleared = _merge_agent_onboarding_prefs(merged, clear_req)
++    assert cleared.level == "level_1_manual"
++    assert cleared.install_ticket_skill is None
++    assert cleared.to_cast_config().install_ticket_skill is False
++
++    top_level_req = UpdateUserPreferencesRequest(
++        level="level_2_exec",
++        enable_closing_gates=False,
++    )
++    top_merged = _merge_agent_onboarding_prefs(cleared, top_level_req)
++    assert top_merged.level == "level_2_exec"
++    assert top_merged.enable_closing_gates is False
++
++
++@pytest.mark.committed_db
++async def test_user_preferences_4level_persistence_roundtrip(
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    api_env: ApiEnv,
++) -> None:
++    """Verify GET/PATCH /api/v1/users/me/preferences persists level and 6 overrides under RLS."""
++    user = await make_user("cast_prefs_user")
++    await api_env.seed.commit()
++    client = as_principal(user)
++
++    patch_res = await client.patch(
++        "/api/v1/users/me/preferences",
++        json={
++            "agent_onboarding_prefs": {
++                "level": "level_3_plan_exec",
++                "install_ticket_skill": True,
++                "install_manager_skill": True,
++                "planning_subagents": "none",
++                "enable_closing_gates": False,
++                "execution_topology": "teamwork",
++                "persistence_scope": "local_only",
++            }
++        },
++    )
++    assert patch_res.status_code == 200
++    prefs = patch_res.json()["agent_onboarding_prefs"]
++    assert prefs["level"] == "level_3_plan_exec"
++    assert prefs["planning_subagents"] == "none"
++    assert prefs["enable_closing_gates"] is False
++    assert prefs["execution_topology"] == "teamwork"
++    assert prefs["persistence_scope"] == "local_only"
++
++    get_res = await client.get("/api/v1/users/me/preferences")
++    assert get_res.status_code == 200
++    assert get_res.json()["agent_onboarding_prefs"] == prefs
++
++
++def test_llms_byte_limit_and_invalid_cast_config_guards(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Verify Level 1 <=2048B RuntimeError guard and clean cache clear."""
++    get_llms_txt_content.cache_clear()
++    try:
++        monkeypatch.setattr("kanban.ops.llms_txt.MAX_LEVEL_1_LLMS_TXT_BYTES", 64)
++        with pytest.raises(RuntimeError, match="level_1_manual"):
++            get_llms_txt_content(OnboardingCastConfig(level="level_1_manual"))
++    finally:
++        get_llms_txt_content.cache_clear()
++
++    # Validate level_4_factory non-default + stage-3-skills custom block coverage
++    cfg = OnboardingCastConfig(
++        level="level_4_factory",
++        install_ticket_skill=False,
++        enable_closing_gates=False,
++    )
++    s3 = get_llms_setup_stage_content("stage-3-skills", cfg)
++    assert "kanban-agent-manager.md" in s3
++    assert "Remove unselected skill files" in s3
++    assert "kanban-ticket" in s3
++    assert "reality-checker" in s3
++
++    # Also test Level 1 with explicit skill override catalog rendering
++    cfg_l1_tkt = OnboardingCastConfig(level="level_1_manual", install_ticket_skill=True)
++    l1_txt = get_llms_txt_content(cfg_l1_tkt)
++    assert "Cast Override Skills" in l1_txt
++    assert "/llms-skills/kanban-ticket.md" in l1_txt
++
++    # Verify get_llms_skills_catalog works directly with explicit KeyMaterial
++    km = _make_km(seed=0x77)
++    cat_l1 = get_llms_skills_catalog(
++        key_material=km, cast_config=OnboardingCastConfig(level="level_1_manual")
++    )
++    assert cat_l1.skills == []
++    idx_l1, kid_l1 = get_llms_skills_index_content(
++        key_material=km, cast_config=OnboardingCastConfig(level="level_1_manual")
++    )
++    assert kid_l1 == cat_l1.key_id
++    assert "0` skills" in idx_l1
+diff --git a/llms-setup.txt b/llms-setup.txt
+index d083ea42..477b0cca 100644
+--- a/llms-setup.txt
++++ b/llms-setup.txt
+@@ -38,3 +38,5 @@ docker exec thumbs-up-kanban kanban-ctl verify-install --strict-storage
+ ## 4. Next Step
+ 
+ Read `http://localhost:8080/llms.txt` and follow `### 0. First-Time Local Setup (Progressive Discovery)`.
++
++Point me at `/llms.txt` at any time to reconfigure your automation level (Levels 1-4), skills, planning specialists, or closing gates.
+diff --git a/llms.txt b/llms.txt
+index 24059bd7..4995e2fc 100644
+--- a/llms.txt
++++ b/llms.txt
+@@ -18,6 +18,8 @@ Check instance initialization immediately via `GET /api/v1/setup/status`:
+   2. `GET /llms-setup/stage-3-skills.txt` - Repo-local `.agents/skills/` and `AGENTS.md` auto-trigger installation before opening browser tabs.
+   3. `GET /llms-setup/stage-4-handoff.txt` - Cross-platform 2-tab browser handoff (secret-free URLs) + single `temp_password` report for human takeover.
+ - If `{"initialized": true}`: skip Stage 2 bootstrap; run `GET /llms-setup/stage-3-skills.txt` if local `.agents/skills/` are not yet installed, then use Section `1.`..`4.` below.
++- Reconfiguration & Idempotent Dial-Down: If switching down levels or disabling skills, delete unselected `.agents/skills/kanban-*` folders and prune the `<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->` block in `AGENTS.md`.
++- Point me at `/llms.txt` at any time to reconfigure your automation level (Levels 1-4), skills, planning specialists, or closing gates.
+ 
+ ### 1. Platform & 3-Surface MCP Quick-Map
+ 

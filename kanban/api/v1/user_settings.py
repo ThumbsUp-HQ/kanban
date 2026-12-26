@@ -40,6 +40,13 @@ from kanban.attachments.storage import (
 )
 from kanban.auth.local.hashing import get_auth_pepper, hash_password, verify_password
 from kanban.content.unicode_guard import strip_invisible_and_control_chars
+from kanban.ops.llms_txt import (
+    ExecutionTopology,
+    OnboardingCastConfig,
+    OnboardingLevel,
+    PersistenceScope,
+    PlanningSubagentsMode,
+)
 from kanban.security.granular_permissions import (
     ALL_PERMISSIONS,
     DEFAULT_BUILTIN_ROLE_PERMISSIONS,
@@ -1071,6 +1078,70 @@ class AgentOnboardingPrefs(BaseModel):
         max_length=4096,
         description="Custom onboarding instructions or constraints (max 4096 bytes)",
     )
+    level: OnboardingLevel | None = Field(
+        default=None,
+        description="Optional 4-level onboarding automation tier (level_1_manual..level_4_factory)",
+    )
+    install_ticket_skill: bool | None = Field(
+        default=None,
+        description="Optional override for installing the kanban-ticket skill",
+    )
+    install_manager_skill: bool | None = Field(
+        default=None,
+        description="Optional override for installing the kanban-agent-manager skill",
+    )
+    planning_subagents: PlanningSubagentsMode | None = Field(
+        default=None,
+        description="Optional override for planning sub-agent consultation (none|single|multi)",
+    )
+    enable_closing_gates: bool | None = Field(
+        default=None,
+        description="Optional override for reality-checker closing gates",
+    )
+    execution_topology: ExecutionTopology | None = Field(
+        default=None,
+        description="Optional override for execution topology (single_thread|teamwork|swarm)",
+    )
+    persistence_scope: PersistenceScope | None = Field(
+        default=None,
+        description="Optional override for skill persistence scope (local_only|global_allowed)",
+    )
+
+    def to_cast_config(self) -> OnboardingCastConfig:
+        """Deterministically hydrate OnboardingCastConfig from modern or legacy prefs."""
+        if self.level is not None:
+            level: OnboardingLevel = self.level
+            kwargs: dict[str, Any] = {"level": level}
+        else:
+            if self.qa_rigor == "strict_forensic" or self.execution_mode == "swarm":
+                level = "level_4_factory"
+            elif self.execution_mode == "teamwork":
+                level = "level_3_plan_exec"
+            else:
+                level = "level_2_exec"
+            kwargs = {
+                "level": level,
+                "execution_topology": self.execution_topology or self.execution_mode,
+                "persistence_scope": self.persistence_scope or self.scope,
+                "enable_closing_gates": (
+                    self.enable_closing_gates
+                    if self.enable_closing_gates is not None
+                    else (self.qa_rigor == "strict_forensic")
+                ),
+            }
+
+        for field_name in (
+            "install_ticket_skill",
+            "install_manager_skill",
+            "planning_subagents",
+            "enable_closing_gates",
+            "execution_topology",
+            "persistence_scope",
+        ):
+            val = getattr(self, field_name)
+            if val is not None:
+                kwargs[field_name] = val
+        return OnboardingCastConfig(**kwargs)
 
 
 class AgentOnboardingPrefsPatch(BaseModel):
@@ -1098,6 +1169,34 @@ class AgentOnboardingPrefsPatch(BaseModel):
         default=None,
         max_length=4096,
         description="Custom onboarding instructions or constraints (max 4096 bytes)",
+    )
+    level: OnboardingLevel | None = Field(
+        default=None,
+        description="Optional 4-level onboarding automation tier (level_1_manual..level_4_factory)",
+    )
+    install_ticket_skill: bool | None = Field(
+        default=None,
+        description="Optional override for installing the kanban-ticket skill",
+    )
+    install_manager_skill: bool | None = Field(
+        default=None,
+        description="Optional override for installing the kanban-agent-manager skill",
+    )
+    planning_subagents: PlanningSubagentsMode | None = Field(
+        default=None,
+        description="Optional override for planning sub-agent consultation (none|single|multi)",
+    )
+    enable_closing_gates: bool | None = Field(
+        default=None,
+        description="Optional override for reality-checker closing gates",
+    )
+    execution_topology: ExecutionTopology | None = Field(
+        default=None,
+        description="Optional override for execution topology (single_thread|teamwork|swarm)",
+    )
+    persistence_scope: PersistenceScope | None = Field(
+        default=None,
+        description="Optional override for skill persistence scope (local_only|global_allowed)",
     )
 
 
@@ -1215,6 +1314,13 @@ class UpdateUserPreferencesRequest(BaseModel):
     model_strategy: Literal["quota_sipping_flash", "hybrid", "unconstrained_max"] | None = None
     qa_rigor: Literal["standard", "strict_forensic"] | None = None
     custom_notes: str | None = None
+    level: OnboardingLevel | None = None
+    install_ticket_skill: bool | None = None
+    install_manager_skill: bool | None = None
+    planning_subagents: PlanningSubagentsMode | None = None
+    enable_closing_gates: bool | None = None
+    execution_topology: ExecutionTopology | None = None
+    persistence_scope: PersistenceScope | None = None
     achievement_toast_mode: AchievementToastMode | None = None
     pinned_achievement_ids: list[str] | None = None
     focus_mute_minutes: int | None = Field(default=None, ge=0, le=1440)
@@ -1378,6 +1484,20 @@ async def _persist_user_preferences_state(
             raise
 
 
+def _resolve_optional_patch_field(
+    active: AgentOnboardingPrefs,
+    body: UpdateUserPreferencesRequest,
+    nested: AgentOnboardingPrefsPatch | None,
+    field_name: str,
+) -> Any:  # noqa: ANN401
+    """Resolve an optional preference override preserving explicit null resets."""
+    if field_name in body.model_fields_set:
+        return getattr(body, field_name)
+    if nested is not None and field_name in nested.model_fields_set:
+        return getattr(nested, field_name)
+    return getattr(active, field_name)
+
+
 def _merge_agent_onboarding_prefs(
     active: AgentOnboardingPrefs,
     body: UpdateUserPreferencesRequest,
@@ -1428,6 +1548,23 @@ def _merge_agent_onboarding_prefs(
         model_strategy=strat,
         qa_rigor=rigor,
         custom_notes=sanitized_notes,
+        level=_resolve_optional_patch_field(active, body, nested, "level"),
+        install_ticket_skill=_resolve_optional_patch_field(
+            active, body, nested, "install_ticket_skill"
+        ),
+        install_manager_skill=_resolve_optional_patch_field(
+            active, body, nested, "install_manager_skill"
+        ),
+        planning_subagents=_resolve_optional_patch_field(
+            active, body, nested, "planning_subagents"
+        ),
+        enable_closing_gates=_resolve_optional_patch_field(
+            active, body, nested, "enable_closing_gates"
+        ),
+        execution_topology=_resolve_optional_patch_field(
+            active, body, nested, "execution_topology"
+        ),
+        persistence_scope=_resolve_optional_patch_field(active, body, nested, "persistence_scope"),
     )
 
 
