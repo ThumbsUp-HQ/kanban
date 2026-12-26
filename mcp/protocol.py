@@ -1590,7 +1590,7 @@ class McpProtocolHandler:
             result["instructions"] = (
                 "Keys: KAN, KAN-1, @user. Pass 'help' (e.g. identifier='help', project='help') "
                 "for options. Omit project/parent in children[].\n"
-                "Tools: search_tickets(query?,project?,lod?), read_ticket(identifier,lod?), "
+                "Tools: search_tickets(query?,limit?,cursor?), read_ticket(identifier,lod?), "
                 "create_ticket(project,summary,parent?,children?), "
                 "update_ticket(identifier,summary?,original_text?,replacement_text?,"
                 "append?,workpad?,etag?), "

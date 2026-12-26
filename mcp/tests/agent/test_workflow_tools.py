@@ -21,7 +21,13 @@ from kanban.issues.proof import hydrate_verification_proof
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.internal_client import KanbanApiClient
 from mcp.lod import verify_short_or_full_etag
-from mcp.scoping import ConnectionScope, ScopeMode, enforce_connection_scope_on_tool_call
+from mcp.scoping import (
+    ConnectionScope,
+    CredentialBoundary,
+    ScopeMode,
+    enforce_connection_scope_on_tool_call,
+    enforce_credential_boundary_on_tool_call,
+)
 from mcp.settings import McpSettings
 from mcp.surfaces.agent.begin_work import begin_work, pre_validate_begin_work
 from mcp.surfaces.agent.complete_work import complete_work
@@ -366,7 +372,7 @@ async def test_kan881_zero_ceremony_begin_work_batch_and_scoping(
     assert parsed_batch["started"] == ["KAN-142", "KAN-150"]
     assert parsed_batch["state"] == "In Progress"
 
-    # Scoping guard: foreign key inside identifiers / identifier list blocked
+    # Scoping & CredentialBoundary guard: foreign key inside identifier / identifiers blocked
     scope = ConnectionScope(mode=ScopeMode.PROJECT, workspace_slug="kanban", project_key="KAN")
     with pytest.raises(KbMcpError) as exc_sc:
         enforce_connection_scope_on_tool_call(
@@ -375,6 +381,19 @@ async def test_kan881_zero_ceremony_begin_work_batch_and_scoping(
             scope,
         )
     assert exc_sc.value.code == McpErrorCode.CONNECTION_SCOPE_VIOLATION
+
+    boundary = CredentialBoundary(
+        scope_tier="project",
+        surface="agent",
+        project_key_allowlist=frozenset({"KAN"}),
+    )
+    for bad_batch in ({"identifier": ["KAN-1", "OTHER-2"]}, {"identifiers": ["KAN-1", "OTHER-2"]}):
+        with pytest.raises(KbMcpError) as exc_kb:
+            enforce_credential_boundary_on_tool_call("begin_work", bad_batch, boundary)
+        assert exc_kb.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
+    enforce_credential_boundary_on_tool_call(
+        "begin_work", {"identifier": ["KAN-1", "KAN-2"]}, boundary
+    )
 
 
 @pytest.mark.asyncio

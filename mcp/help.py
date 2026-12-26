@@ -50,7 +50,11 @@ _TOOL_PARAM_DEFAULTS: dict[str, dict[str, str]] = {
             "(require summary; omit project and parent; max 49/node, <=50 total, depth <=6)"
         ),
     },
-    "search_tickets": {"query": "str", "project": "KAN", "lod": "summary | standard | full"},
+    "search_tickets": {
+        "query": "DSL str (e.g. project:KAN state:Todo)",
+        "limit": "1..50",
+        "cursor": "str",
+    },
     "begin_work": {"identifier": "KAN-142 | ['KAN-1', 'KAN-2']", "plan": "str (optional)"},
     "transition_ticket": {
         "identifier": "KAN-142 | uuid",

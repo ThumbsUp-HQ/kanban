@@ -964,7 +964,7 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             verification_proof = hydrate_verification_proof(verification_proof, issue_key)
             parsed_proof = VerificationProof.model_validate(verification_proof)
             validate_proof_ticket_key(parsed_proof, issue_key)
-        except (ValueError, ValidationError) as exc:
+        except (ValueError, TypeError, ValidationError) as exc:
             raise ProblemException(
                 code="VALIDATION_FAILED",
                 status=422,

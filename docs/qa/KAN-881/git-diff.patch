@@ -122,7 +122,7 @@ index e8131592..93de6208 100644
      """Assert all paths in verification proof target the exact issue key."""
      m_dir = _QA_DIR_PAT.match(proof.qa_dir)
 diff --git a/kanban/issues/workflow_service.py b/kanban/issues/workflow_service.py
-index 125b8f74..d722543b 100644
+index 125b8f74..2fc47c18 100644
 --- a/kanban/issues/workflow_service.py
 +++ b/kanban/issues/workflow_service.py
 @@ -26,6 +26,7 @@ from kanban.issues.lease_service import (
@@ -206,14 +206,18 @@ index 125b8f74..d722543b 100644
  
      await session.flush()
      await session.refresh(issue)
-@@ -945,6 +961,7 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+@@ -945,9 +961,10 @@ async def complete_work(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
          proj = await session.get(Project, issue.project_id)
          issue_key = f"{proj.identifier}-{issue.sequence_id}" if proj else str(issue.id)
          try:
 +            verification_proof = hydrate_verification_proof(verification_proof, issue_key)
              parsed_proof = VerificationProof.model_validate(verification_proof)
              validate_proof_ticket_key(parsed_proof, issue_key)
-         except (ValueError, ValidationError) as exc:
+-        except (ValueError, ValidationError) as exc:
++        except (ValueError, TypeError, ValidationError) as exc:
+             raise ProblemException(
+                 code="VALIDATION_FAILED",
+                 status=422,
 diff --git a/kanban/ops/llms_txt.py b/kanban/ops/llms_txt.py
 index 9db4ef99..c9e69a1d 100644
 --- a/kanban/ops/llms_txt.py
@@ -773,7 +777,7 @@ index c46a28bc..54bf9910 100644
  
  def build_docs_cli_parser() -> tuple[argparse.ArgumentParser, dict[str, tuple[Surface, ToolSpec]]]:
 diff --git a/mcp/help.py b/mcp/help.py
-index ad7cfb98..9762cb67 100644
+index ad7cfb98..3a350673 100644
 --- a/mcp/help.py
 +++ b/mcp/help.py
 @@ -31,7 +31,14 @@ _DEFAULT_PRIORITIES: Final[list[str]] = ["urgent", "high", "medium", "low", "non
@@ -792,13 +796,19 @@ index ad7cfb98..9762cb67 100644
      "read_ticket": {"identifier": "KAN-142 | uuid", "lod": "summary | standard | full"},
      "create_ticket": {
          "project": "KAN",
-@@ -44,18 +51,24 @@ _TOOL_PARAM_DEFAULTS: dict[str, dict[str, str]] = {
+@@ -43,19 +50,29 @@ _TOOL_PARAM_DEFAULTS: dict[str, dict[str, str]] = {
+             "(require summary; omit project and parent; max 49/node, <=50 total, depth <=6)"
          ),
      },
-     "search_tickets": {"query": "str", "project": "KAN", "lod": "summary | standard | full"},
+-    "search_tickets": {"query": "str", "project": "KAN", "lod": "summary | standard | full"},
 -    "begin_work": {"identifier": "KAN-142 | uuid"},
 -    "transition_ticket": {"identifier": "KAN-142 | uuid", "to_state": "str"},
 -    "complete_work": {
++    "search_tickets": {
++        "query": "DSL str (e.g. project:KAN state:Todo)",
++        "limit": "1..50",
++        "cursor": "str",
++    },
 +    "begin_work": {"identifier": "KAN-142 | ['KAN-1', 'KAN-2']", "plan": "str (optional)"},
 +    "transition_ticket": {
          "identifier": "KAN-142 | uuid",
@@ -867,12 +877,15 @@ index 77aa22cb..33bbef39 100644
      """Level of detail for projected MCP entity responses."""
  
 diff --git a/mcp/protocol.py b/mcp/protocol.py
-index 395a2f03..29f70148 100644
+index 395a2f03..0a706212 100644
 --- a/mcp/protocol.py
 +++ b/mcp/protocol.py
-@@ -1592,11 +1592,11 @@ class McpProtocolHandler:
+@@ -1590,13 +1590,13 @@ class McpProtocolHandler:
+             result["instructions"] = (
+                 "Keys: KAN, KAN-1, @user. Pass 'help' (e.g. identifier='help', project='help') "
                  "for options. Omit project/parent in children[].\n"
-                 "Tools: search_tickets(query?,project?,lod?), read_ticket(identifier,lod?), "
+-                "Tools: search_tickets(query?,project?,lod?), read_ticket(identifier,lod?), "
++                "Tools: search_tickets(query?,limit?,cursor?), read_ticket(identifier,lod?), "
                  "create_ticket(project,summary,parent?,children?), "
 -                "update_ticket(identifier,if_match?,summary?,description_markdown?), "
 -                "begin_work(identifier,plan_markdown), transition_ticket(identifier,to_state), "
@@ -1097,6 +1110,177 @@ index ba64fb43..775ada1d 100644
          )
      )
      return registry
+diff --git a/mcp/surfaces/agent/_common.py b/mcp/surfaces/agent/_common.py
+new file mode 100644
+index 00000000..cfaef67f
+--- /dev/null
++++ b/mcp/surfaces/agent/_common.py
+@@ -0,0 +1,165 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Shared validation, alias-forwarding, and batch helpers for /mcp/agent tools."""
++
++from __future__ import annotations
++
++from typing import Any, Final
++
++from kanban.security.push_protection import scan_text_for_secrets
++from mcp.errors import KbMcpError, McpErrorCode
++
++__all__ = [
++    "ForwardedArgsDict",
++    "apply_alias",
++    "assert_no_surrogates",
++    "merge_forwarded_args",
++    "parse_batch_identifiers",
++    "validate_text_field",
++]
++
++_SURROGATE_MIN: Final[int] = 0xD800
++_SURROGATE_MAX: Final[int] = 0xDFFF
++
++
++class ForwardedArgsDict(dict[str, Any]):
++    """Dictionary carrying pruned legacy arguments through schema validation."""
++
++    def __init__(self, canonical: dict[str, Any], forwarded: dict[str, Any]) -> None:
++        """Initialize canonical dictionary alongside hidden forwarded legacy args."""
++        super().__init__(canonical)
++        self.forwarded_legacy: dict[str, Any] = forwarded
++
++
++def merge_forwarded_args(arguments: dict[str, Any]) -> dict[str, Any]:
++    """Merge any pre_validate-forwarded legacy keys back into a working dict."""
++    if isinstance(arguments, ForwardedArgsDict) and arguments.forwarded_legacy:
++        return {**arguments.forwarded_legacy, **arguments}
++    return dict(arguments)
++
++
++def assert_no_surrogates(text: str, *, field: str = "input") -> None:
++    """Reject UTF-16 lone surrogates fail-closed before UTF-8 encoding."""
++    for ch in text:
++        cp = ord(ch)
++        if _SURROGATE_MIN <= cp <= _SURROGATE_MAX:
++            raise KbMcpError(
++                McpErrorCode.VALIDATION_FAILED,
++                "INVALID_UTF8_SURROGATE",
++                field=field,
++            )
++
++
++def validate_text_field(
++    value: object,
++    *,
++    field_name: str,
++    max_bytes: int,
++    allow_empty: bool = True,
++    check_secrets: bool = True,
++) -> str:
++    """Validate string type, UTF-16 surrogates, byte bounds, and secrets."""
++    if not isinstance(value, str):
++        msg = f"{field_name} must be a string"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
++    assert_no_surrogates(value, field=field_name)
++    if not allow_empty and not value.strip():
++        msg = f"{field_name} must be a non-empty string"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
++    encoded_len = len(value.encode("utf-8"))
++    if encoded_len > max_bytes:
++        msg = f"{field_name} length ({encoded_len} bytes) exceeds maximum of {max_bytes} bytes"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
++    if check_secrets and value:
++        findings = scan_text_for_secrets(value)
++        if findings:
++            f = findings[0]
++            raise KbMcpError(
++                McpErrorCode.SECRET_DETECTED_IN_PAYLOAD,
++                f"Secret material detected in field '{field_name}' at line {f.line}",
++                hint="Remove sensitive credentials, tokens, or private keys before submission.",
++                field=field_name,
++                extra={
++                    "rule_id": f.rule_id,
++                    "secret_kind": f.kind.value,
++                    "line": f.line,
++                    "fingerprint": f.fingerprint,
++                },
++            )
++    return value
++
++
++def apply_alias(
++    data: dict[str, Any],
++    alias_key: str,
++    canonical_key: str,
++    *,
++    strip_compare: bool = False,
++) -> None:
++    """Normalize alias_key -> canonical_key, failing closed on conflicting existing keys."""
++    if alias_key not in data:
++        return
++    alias_val = data.pop(alias_key)
++    if canonical_key in data:
++        canon_val = data[canonical_key]
++        left = canon_val.strip() if strip_compare and isinstance(canon_val, str) else canon_val
++        right = alias_val.strip() if strip_compare and isinstance(alias_val, str) else alias_val
++        if canon_val is None or alias_val is None or left != right:
++            msg = f"Conflicting values provided for '{canonical_key}' and '{alias_key}'"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=alias_key)
++    else:
++        data[canonical_key] = alias_val
++
++
++def _validate_single_identifier(item: object, *, max_len: int, message: str) -> str:
++    """Validate and trim a single non-empty identifier string within max_len."""
++    if not isinstance(item, str) or not item.strip():
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, message, field="identifier")
++    cleaned = item.strip()
++    if len(cleaned) > max_len:
++        msg = f"Argument 'identifier' exceeds maximum length of {max_len}"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="identifier")
++    return cleaned
++
++
++def parse_batch_identifiers(
++    raw_identifier: object,
++    *,
++    max_batch: int = 25,
++    max_len: int = 200,
++) -> str | list[str]:
++    """Validate identifier (single string or non-empty list of <= max_batch unique strings)."""
++    if isinstance(raw_identifier, str):
++        return _validate_single_identifier(
++            raw_identifier,
++            max_len=max_len,
++            message="Argument 'identifier' must be a non-empty string",
++        )
++
++    if isinstance(raw_identifier, list):
++        if not raw_identifier:
++            raise KbMcpError(
++                McpErrorCode.VALIDATION_FAILED,
++                "Argument 'identifier' list must be non-empty",
++                field="identifier",
++                fix_hint="Pass 'identifier': 'KEY-1' or 'identifier': ['KEY-1', 'KEY-2'].",
++            )
++        out: list[str] = []
++        for item in raw_identifier:
++            cleaned_item = _validate_single_identifier(
++                item,
++                max_len=max_len,
++                message="Each entry of 'identifier' list must be a non-empty string",
++            )
++            if cleaned_item not in out:
++                out.append(cleaned_item)
++        if len(out) > max_batch:
++            msg = f"Batch 'identifier' accepts at most {max_batch} entries"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="identifier")
++        return out
++
++    raise KbMcpError(
++        McpErrorCode.VALIDATION_FAILED,
++        "Argument 'identifier' must be a non-empty string or list of strings",
++        field="identifier",
++    )
 diff --git a/mcp/surfaces/agent/add_comment.py b/mcp/surfaces/agent/add_comment.py
 index 5133d0c8..b705d167 100644
 --- a/mcp/surfaces/agent/add_comment.py
@@ -6056,10 +6240,10 @@ index b27bec71..6770a488 100644
 +    assert "replacement_text" in UPDATE_TICKET_SCHEMA["properties"]
 +    assert "workpad" in UPDATE_TICKET_SCHEMA["properties"]
 diff --git a/mcp/tests/agent/test_workflow_tools.py b/mcp/tests/agent/test_workflow_tools.py
-index 110fe9cc..09db23cd 100644
+index 110fe9cc..2d49bb6a 100644
 --- a/mcp/tests/agent/test_workflow_tools.py
 +++ b/mcp/tests/agent/test_workflow_tools.py
-@@ -13,9 +13,18 @@ from __future__ import annotations
+@@ -13,9 +13,24 @@ from __future__ import annotations
  from typing import TYPE_CHECKING, Any, cast
  from unittest.mock import AsyncMock
  
@@ -6071,14 +6255,20 @@ index 110fe9cc..09db23cd 100644
 +from mcp.errors import KbMcpError, McpErrorCode
 +from mcp.internal_client import KanbanApiClient
 +from mcp.lod import verify_short_or_full_etag
-+from mcp.scoping import ConnectionScope, ScopeMode, enforce_connection_scope_on_tool_call
++from mcp.scoping import (
++    ConnectionScope,
++    CredentialBoundary,
++    ScopeMode,
++    enforce_connection_scope_on_tool_call,
++    enforce_credential_boundary_on_tool_call,
++)
 +from mcp.settings import McpSettings
 +from mcp.surfaces.agent.begin_work import begin_work, pre_validate_begin_work
 +from mcp.surfaces.agent.complete_work import complete_work
  from mcp.surfaces.agent.transition_ticket import transition_ticket
  
  if TYPE_CHECKING:
-@@ -129,45 +138,45 @@ async def test_begin_work_help(agent_test_env: AgentTestEnv) -> None:
+@@ -129,45 +144,45 @@ async def test_begin_work_help(agent_test_env: AgentTestEnv) -> None:
  
  
  async def test_begin_work_validation_errors(agent_test_env: AgentTestEnv) -> None:
@@ -6141,7 +6331,7 @@ index 110fe9cc..09db23cd 100644
  
  
  async def test_transition_ticket_help_and_guards(agent_test_env: AgentTestEnv) -> None:
-@@ -206,17 +215,11 @@ async def test_transition_ticket_positive_execution(agent_test_env: AgentTestEnv
+@@ -206,17 +221,11 @@ async def test_transition_ticket_positive_execution(agent_test_env: AgentTestEnv
      )
      assert res["isError"] is False
      parsed = yaml.safe_load(res["content"][0]["text"])
@@ -6161,7 +6351,7 @@ index 110fe9cc..09db23cd 100644
      mock_client = AsyncMock()
      mock_client.request.return_value = {
          "key": "KAN-142",
-@@ -232,13 +235,7 @@ async def test_transition_ticket_dict_from_state_extraction() -> None:
+@@ -232,13 +241,7 @@ async def test_transition_ticket_dict_from_state_extraction() -> None:
          {"identifier": "KAN-142", "to_state": "Todo"},
          client=mock_client,
      )
@@ -6176,7 +6366,7 @@ index 110fe9cc..09db23cd 100644
  
  
  async def test_transition_ticket_unknown_state_hints(agent_test_env: AgentTestEnv) -> None:
-@@ -316,10 +313,226 @@ async def test_complete_work_positive_execution(agent_test_env: AgentTestEnv) ->
+@@ -316,10 +319,239 @@ async def test_complete_work_positive_execution(agent_test_env: AgentTestEnv) ->
      )
      assert res["isError"] is False
      parsed = yaml.safe_load(res["content"][0]["text"])
@@ -6240,7 +6430,7 @@ index 110fe9cc..09db23cd 100644
 +    assert parsed_batch["started"] == ["KAN-142", "KAN-150"]
 +    assert parsed_batch["state"] == "In Progress"
 +
-+    # Scoping guard: foreign key inside identifiers / identifier list blocked
++    # Scoping & CredentialBoundary guard: foreign key inside identifier / identifiers blocked
 +    scope = ConnectionScope(mode=ScopeMode.PROJECT, workspace_slug="kanban", project_key="KAN")
 +    with pytest.raises(KbMcpError) as exc_sc:
 +        enforce_connection_scope_on_tool_call(
@@ -6249,6 +6439,19 @@ index 110fe9cc..09db23cd 100644
 +            scope,
 +        )
 +    assert exc_sc.value.code == McpErrorCode.CONNECTION_SCOPE_VIOLATION
++
++    boundary = CredentialBoundary(
++        scope_tier="project",
++        surface="agent",
++        project_key_allowlist=frozenset({"KAN"}),
++    )
++    for bad_batch in ({"identifier": ["KAN-1", "OTHER-2"]}, {"identifiers": ["KAN-1", "OTHER-2"]}):
++        with pytest.raises(KbMcpError) as exc_kb:
++            enforce_credential_boundary_on_tool_call("begin_work", bad_batch, boundary)
++        assert exc_kb.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
++    enforce_credential_boundary_on_tool_call(
++        "begin_work", {"identifier": ["KAN-1", "KAN-2"]}, boundary
++    )
 +
 +
 +@pytest.mark.asyncio
