@@ -149,7 +149,7 @@ def _write_secret_atomic(target: Path, secret: str) -> None:
 
 
 def generate_setup_token() -> str:
-    """Generate a single-use 256-bit setup claim token matching ^kb_setup_[A-Za-z0-9_-]{43}$."""
+    r"""Generate a single-use 256-bit setup claim token matching \Akb_setup_[A-Za-z0-9_-]{43}\Z."""
     raw = secrets.token_bytes(32)
     b64 = base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
     return f"{SETUP_TOKEN_PREFIX}{b64}"

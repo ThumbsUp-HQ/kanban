@@ -123,6 +123,11 @@ def _decode_env_key_b64(raw_val: str, label: str) -> bytes:
     return raw
 
 
+def _explicit_keyring_configured() -> bool:
+    """Return True when an explicit keyring file path is configured via environment."""
+    return bool(os.environ.get("KANBAN_KEYRING_FILE") or os.environ.get("KB_KEYRING_PATH"))
+
+
 def _get_auth_pepper(request: Request) -> bytes:
     """Resolve auth pepper bytes for key derivation, failing closed when unconfigured."""
     key_material: KeyMaterial | None = getattr(request.app.state, "key_material", None)
@@ -133,7 +138,11 @@ def _get_auth_pepper(request: Request) -> bytes:
         from kanban.security.keys import load_key_material  # noqa: PLC0415
 
         return load_key_material().auth_pepper
-    except (KeyMaterialError, OSError, ValueError, KeyError) as exc:
+    except KeyMaterialError as exc:
+        if _explicit_keyring_configured():
+            raise
+        logger.debug("Key material not available for pepper (%s); checking env", exc)
+    except (OSError, ValueError, KeyError) as exc:
         logger.debug("Key material not available for pepper (%s); checking env", exc)
 
     env_pepper = (
@@ -160,7 +169,11 @@ def _get_session_hmac_key(request: Request) -> bytes:
         from kanban.security.keys import load_key_material  # noqa: PLC0415
 
         return load_key_material().session_hmac_key
-    except (KeyMaterialError, OSError, ValueError, KeyError) as exc:
+    except KeyMaterialError as exc:
+        if _explicit_keyring_configured():
+            raise
+        logger.debug("Key material not available for session HMAC (%s); checking env", exc)
+    except (OSError, ValueError, KeyError) as exc:
         logger.debug("Key material not available for session HMAC (%s); checking env", exc)
 
     env_hmac = (
