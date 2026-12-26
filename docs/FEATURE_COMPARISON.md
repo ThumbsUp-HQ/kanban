@@ -2,7 +2,7 @@
 
 A kanban is just a kanban until you start digging deeper. On the surface, every issue tracker presents identical columns, draggable cards, and basic workflow states. The real architectural divergence begins the moment you inspect paywalled enterprise controls, database-level security invariants, canonical Markdown integrity, multi-agent concurrency primitives, and native agent/MCP execution gates. While commercial SaaS, copyleft boards, and external agent runners lock custom properties, audit logs, Single Sign-On, and AI integrations behind per-seat subscription tiers, 1:1 REST-wrapper MCP schemas, or headless external-tracker daemons, `👍kanban` ships a unified, security-first, agent-first platform under a pure Apache-2.0 license. Below is the full 50-feature technical capability matrix comparing `👍kanban` directly against legacy trackers, modern boards, and autonomous agent orchestrators, followed by an honest non-goal compatibility and routing guide.
 
-**Edition & Verification Date:** 2026-12-20
+**Edition & Verification Date:** 2026-12-26
 
 **Legend**
 
@@ -127,7 +127,7 @@ OpenAI Symphony tracks single-daemon claims in volatile memory (`⚠️`) and re
 
 ### Why does 👍kanban show green checkmarks across Sections 1 through 5?
 - Sections 1-5 specifically measure the five architectural requirements `👍kanban` was engineered to unify: database-enforced tenant isolation (`FORCE RLS`), low-token isolated MCP surfaces, multi-view Kanban + Issue tracking, canonical Markdown knowledge with paste-injection hygiene, and Day-2 agent orchestration. Note on deployment topology: standalone PG16 (`docker run`) runs all services (`kanban-api`, `/mcp/*`, `OutboxRelay`, `GateWorkerRunner`, and Wasmtime) turnkey in-process (`✅`), and the 5-network multi-container Docker Compose stack also scores `✅`: `mcp-server` runs out-of-process on `app_net` only, authenticating to `kanban-api` with a role-bound internal HMAC and verifying OAuth access tokens against the public JWKS without ever holding `MASTER_KEK`; `script-sandbox` is reached over a dedicated `internal: true` network with fail-closed `503` semantics; database, keyring, and Valkey credentials are loaded from Docker secret files; and the Caddy edge blocks `/api/v1/internal/*` with `404`.
-- To avoid one-sided marketing claims, **Section 6** immediately below documents six entire product domains where `👍kanban` intentionally scores `❌` and recommends pairing or choosing dedicated alternatives instead.
+- To avoid one-sided marketing claims, **Section 6** immediately below documents seven entire product domains where `👍kanban` intentionally scores `❌` and recommends pairing or choosing dedicated alternatives instead.
 
 ### Can Inline Editor AI Autocomplete really respond in under 150ms?
 - **No real remote or local LLM guarantees <150ms end-to-end generation on every hardware setup.** The `<20ms` number applies strictly to `👍kanban`'s server-side permission-filtered context retrieval (`app_rls_reader` with an `18ms` `statement_timeout`) and secret scrubbing before calling your model.
@@ -141,7 +141,7 @@ OpenAI Symphony tracks single-daemon claims in volatile memory (`⚠️`) and re
 
 ## 6. When 👍kanban Is Not the Right Fit (Intentional Non-Goals)
 
-Because `👍kanban` makes deliberate, opinionated trade-offs around **zero-trust security (Priority #0)**, **agent-first MCP ergonomics (Priority #1)**, and **100% canonical Markdown persistence** ([`docs/ARCHITECTURE_AND_PRODUCT_SPEC.md`](https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/ARCHITECTURE_AND_PRODUCT_SPEC.md)), there are specific use cases it is **not** designed to fit. First is how the 8 compared platforms handle these 6 non-goal domains, followed by a routing guide showing whether to pair a companion tool alongside `👍kanban` (`🔗 Companion`) or adopt a dedicated system of record instead (`🧭 Dedicated`):
+Because `👍kanban` makes deliberate, opinionated trade-offs around **zero-trust security (Priority #0)**, **agent-first MCP ergonomics (Priority #1)**, and **100% canonical Markdown persistence** ([`docs/ARCHITECTURE_AND_PRODUCT_SPEC.md`](https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/ARCHITECTURE_AND_PRODUCT_SPEC.md)), there are specific use cases it is **not** designed to fit. First is how the 8 compared platforms handle these 7 non-goal domains, followed by a routing guide showing whether to pair a companion tool alongside `👍kanban` (`🔗 Companion`) or adopt a dedicated system of record instead (`🧭 Dedicated`):
 
 | Non-Goal Use Case | 👍kanban | Jira | Plane | GitHub | Vibe Kanban | OpenAI Symphony | Businessmap | Codebeamer |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -151,6 +151,7 @@ Because `👍kanban` makes deliberate, opinionated trade-offs around **zero-trus
 | Regulated Safety-Critical ALM | ❌ | 💸 | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Customer Helpdesk / ITSM | ❌ | 💸 | 💰 | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Unreviewed Host Plugins / Iframes | ❌ | 🆓🔌 | ❌ | 🆓🔌 | ✅ | ✅ | ❌ | ⚠️ |
+| Telemetry & Usage Data Collection | ❌ | ✅ | ✅ | ✅ | ⚠️ | ⚠️ | ✅ | ✅ |
 
 * `🔗` **Companion:** Keep `👍kanban` as your hardened engineering and agentic hub, and bridge the specialized workload via links, safe SVG/PNG exports, REST, webhooks, or `/mcp/agent`.
 * `🧭` **Dedicated:** Use a purpose-built platform as your primary system of record when this domain governs your daily workflow or regulatory boundary.
@@ -163,3 +164,4 @@ Because `👍kanban` makes deliberate, opinionated trade-offs around **zero-trus
 | **4. Safety-Critical ALM** | 🧭 Dedicated | **FOSS:** StrictDoc (`Apache-2.0`), Doorstop, Tuleap. **Commercial:** PTC Codebeamer, Siemens Polarion ALM, Jama Connect | If auditors mandate single-tool DO-178C, ISO 26262, or FDA 21 CFR Part 11 qualification with ReqIF, FMEA, and e-signatures, choose Codebeamer/Polarion directly (or pair Git-backed `StrictDoc` for hybrid software delivery). |
 | **5. Customer Helpdesk / ITSM** | 🔗 Companion | **FOSS:** Zammad (`AGPLv3`), Chatwoot (`MIT` CE), FreeScout, GLPI. **Commercial:** Jira Service Management, Zendesk, Freshdesk, ServiceNow | Keep public email intake, live chat, telephony/IVR, and SLA portals in Zammad/Chatwoot/JSM; escalate verified engineering bugs into `👍kanban` via REST or `/mcp/agent` `create_ticket` with `🏷️` external tags. |
 | **6. Unreviewed Host Plugins** | 🧭 Dedicated | **FOSS:** Mattermost Plugins (`Apache-2.0` / `AGPLv3`), Discourse, Jenkins. **Commercial:** Jira Marketplace apps, GitHub Apps, Chrome Extensions | If arbitrary third-party JavaScript or host-level iframe execution inside your project management UI is an architectural prerequisite, choose commercial marketplaces directly; `👍kanban` intentionally restricts custom logic to sandboxed Wasmtime / `nsjail` engines with explicit cryptographic approvals. |
+| **7. Telemetry & Usage Data Collection** | 🔗 Companion | **FOSS:** OpenTelemetry Collector (`Apache-2.0`), Prometheus + Grafana (`Apache-2.0` / `AGPLv3`), Umami (`MIT`), Plausible CE (`AGPLv3`). **Commercial:** Datadog, PostHog Cloud, Sentry SaaS | Keep `👍kanban` zero-telemetry (`connect-src 'self' wss:` and `KB_AIR_GAP_MODE=true`); collect infrastructure metrics at your reverse proxy or container host via OpenTelemetry/Prometheus, or self-host Umami/Plausible behind your own domain if web analytics are required. |

@@ -1,0 +1,7 @@
+=== pytest: feature comparison, taxonomy, readme trust badges ===
+............................................                             [100%]
+44 passed in 2.98s
+
+=== pytest: wiki bundle sync ===
+........                                                                 [100%]
+8 passed in 0.28s

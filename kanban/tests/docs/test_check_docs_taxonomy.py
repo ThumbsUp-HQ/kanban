@@ -695,8 +695,8 @@ class TestAuditIntegrationAndCLI:
         assert "Core Kanban & Issues" not in feature_names
 
         sec6_table_lines = [line for line in spec_lines[sec6_idx:] if line.startswith("|")]
-        sec6_9col = sec6_table_lines[:8]
-        sec6_4col = sec6_table_lines[8:]
+        sec6_9col = sec6_table_lines[:9]
+        sec6_4col = sec6_table_lines[9:]
         assert sec6_9col[0].startswith("| Non-Goal Use Case | 👍kanban |")
         assert sec6_9col[1] == expected_separator
         for row in sec6_9col:
@@ -706,7 +706,7 @@ class TestAuditIntegrationAndCLI:
             "How to Pair Alongside 👍kanban (or When to Replace) |"
         )
         assert sec6_4col[1] == "| --- | --- | --- | --- |"
-        assert len(sec6_4col) == 8
+        assert len(sec6_4col) == 9
         for row in sec6_4col:
             assert len(row.strip("|").split("|")) == 4
 

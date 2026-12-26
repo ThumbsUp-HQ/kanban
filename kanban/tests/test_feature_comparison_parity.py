@@ -254,7 +254,9 @@ def test_feature_comparison_tables_and_shipped_status() -> None:
         assert f"* `{token}`" in content, f"Missing Legend bullet for token '{token}'"
 
     section6_rows = extract_section6_non_goal_rows(content)
-    assert len(section6_rows) == 6, f"Expected 6 Section 6 non-goal rows, got {len(section6_rows)}"
+    assert len(section6_rows) == 7, f"Expected 7 Section 6 non-goal rows, got {len(section6_rows)}"
+    sec6_names = [name for name, _ in section6_rows]
+    assert "Telemetry & Usage Data Collection" in sec6_names
 
     table_violations = validate_feature_comparison_tables(content)
     assert not table_violations, f"Table validation failed: {table_violations}"

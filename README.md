@@ -383,7 +383,7 @@ For the 15-scenario transition-gate calibration suite, Dual-Gate A/B comparison 
 
 ## Honest Scope and Intentional Non-Goals
 
-👍kanban stays focused on engineering delivery, agent orchestration, and canonical Markdown knowledge. It intentionally avoids becoming an arbitrary large binary DAM, a freeform infinite whiteboard, an ERP/billing suite, a DO-178C/ISO 26262 regulatory ALM platform, an omnichannel customer helpdesk, or an unreviewed host plugin runtime. See [`docs/FEATURE_COMPARISON.md`](./docs/FEATURE_COMPARISON.md) for the full routing guide and methodology notes.
+👍kanban stays focused on engineering delivery, agent orchestration, and canonical Markdown knowledge. It intentionally avoids becoming an arbitrary large binary DAM, a freeform infinite whiteboard, an ERP/billing suite, a DO-178C/ISO 26262 regulatory ALM platform, an omnichannel customer helpdesk, an unreviewed host plugin runtime, or a telemetry-collecting product analytics suite. See [`docs/FEATURE_COMPARISON.md`](./docs/FEATURE_COMPARISON.md) for the full routing guide and methodology notes.
 
 ---
 

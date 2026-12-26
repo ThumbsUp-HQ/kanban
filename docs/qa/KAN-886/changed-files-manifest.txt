@@ -1,0 +1,12 @@
+docs/FEATURE_COMPARISON.md
+README.md
+kanban/tests/test_feature_comparison_parity.py
+kanban/tests/docs/test_check_docs_taxonomy.py
+kanban/web/src/features/docs-center/wikiManifest.ts
+/home/adamoutler/kanban/thumbs-up-kanban.wiki/Feature-Comparison.md
+docs/qa/KAN-886/telemetry-research-citations.md
+docs/qa/KAN-886/git-diff.patch
+docs/qa/KAN-886/unit-test-results.txt
+docs/qa/KAN-886/build-check.txt
+docs/qa/KAN-886/message-to-reality-checker.md
+docs/qa/KAN-886/changed-files-manifest.txt
