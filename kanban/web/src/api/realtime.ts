@@ -96,6 +96,14 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+/**
+ * Strips CR/LF line breaks and non-printable ASCII control characters before logging
+ * untrusted network fields to prevent log injection.
+ */
+export function sanitizeLogField(value: string): string {
+  return value.replace(/[\r\n]/g, ' ').replace(/[^\x20-\x7e]/g, '');
+}
+
 export interface RealtimeSessionState {
   authenticated?: boolean;
   mfa_pending?: boolean;
@@ -784,11 +792,15 @@ export class RealtimeClient {
         const channel = typeof obj.channel === 'string' ? obj.channel : '';
         const code = typeof obj.code === 'string' ? obj.code : 'UNKNOWN_ERROR';
         const reqId = typeof obj.req_id === 'string' ? obj.req_id : '';
+        const safeCode = sanitizeLogField(code);
+        const safeChannel = sanitizeLogField(channel);
         console.warn(
-          `[RealtimeClient] Subscription error (${code}) for channel ${channel || '(unknown)'}`,
+          '[RealtimeClient] Subscription error (%s) for channel %s',
+          safeCode,
+          safeChannel || '(unknown)',
         );
         this.setDiagnostic(
-          `Realtime subscription failed (${code}): ${channel || 'unknown channel'}`,
+          `Realtime subscription failed (${safeCode}): ${safeChannel || 'unknown channel'}`,
         );
         this.emit(
           {

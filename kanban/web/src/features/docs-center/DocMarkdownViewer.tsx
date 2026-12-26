@@ -11,6 +11,10 @@ import {
   resolveChapterSlug,
   slugifyAnchor,
 } from './docsService';
+import {
+  stripEmptyNamedAnchorsLinear,
+  stripHtmlCommentsLinear,
+} from '../../utils/htmlText';
 import './DocMarkdownViewer.css';
 
 export interface DocMarkdownViewerProps {
@@ -50,20 +54,17 @@ export function resolveSafeDocLinkHref(url: string): string | null {
 
 export function resolveSafeDocImageUrl(url: string): string | null {
   const trimmed = url.trim();
-  if (trimmed.includes('..') || trimmed.includes('\\')) {
-    return null;
-  }
-  const lower = trimmed.toLowerCase();
-  // 0 external URLs allowed!
+  // Strict offline allowlist: reject empty, traversal, backslashes, any URL scheme (:), or protocol-relative (//)
   if (
-    lower.startsWith('http://') ||
-    lower.startsWith('https://') ||
-    lower.startsWith('//') ||
-    lower.startsWith('data:') ||
-    lower.startsWith('javascript:')
+    trimmed === '' ||
+    trimmed.includes('..') ||
+    trimmed.includes('\\') ||
+    trimmed.includes(':') ||
+    trimmed.startsWith('//')
   ) {
     return null;
   }
+  const lower = trimmed.toLowerCase();
   if (lower.startsWith('images/')) {
     return `/docs-images/${trimmed.slice('images/'.length)}`;
   }
@@ -85,7 +86,7 @@ export function renderInlineMarkdown(
   onNavigateSection?: (anchor: string) => void,
   onNavigateDoc?: (href: string) => void,
 ): ReactNode[] {
-  const cleanText = text.replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '');
+  const cleanText = stripEmptyNamedAnchorsLinear(text);
   const nodes: ReactNode[] = [];
   const pattern =
     /(!\[([^\]]*)\]\(((?:[^()]|\([^()]*\))*)\))|(`[^`]+`)|(\[((?:[^[\]]|\[[^[\]]*\])+)\]\(((?:[^()]|\([^()]*\))*)\))|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)/g;
@@ -416,10 +417,9 @@ export function DocMarkdownViewer({
   onNavigateDoc,
 }: DocMarkdownViewerProps): JSX.Element {
   const blocks: ReactNode[] = [];
-  const normalized = content
-    .replace(/\r\n/g, '\n')
-    .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '')
-    .replace(/<!--[\s\S]*?-->/g, '');
+  const normalized = stripEmptyNamedAnchorsLinear(
+    stripHtmlCommentsLinear(content.replace(/\r\n/g, '\n')),
+  );
   const lines = normalized.split('\n');
   const seenHeadingSlugs = new Map<string, number>();
   const normalizedActiveAnchor = activeAnchor ? slugifyAnchor(activeAnchor) : null;
@@ -777,8 +777,7 @@ export function DocMarkdownViewer({
     if (headingMatch?.[1] !== undefined && headingMatch[2] !== undefined) {
       flushAll();
       const level = headingMatch[1].length as 1 | 2 | 3 | 4 | 5 | 6;
-      const rawTitle = headingMatch[2]
-        .replace(/<a\s+(?:id|name)=["'][^"']*["']\s*>\s*<\/a>/gi, '')
+      const rawTitle = stripEmptyNamedAnchorsLinear(headingMatch[2])
         .replace(/\s*\(`#[^`]+`\)$/, '')
         .trim();
       const headingId = allocateHeadingSlug(seenHeadingSlugs, rawTitle);

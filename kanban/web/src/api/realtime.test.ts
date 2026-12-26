@@ -8,6 +8,7 @@ import {
   backoffDelay,
   bindQueryInvalidation,
   getRealtimeClient,
+  sanitizeLogField,
   setRealtimeClient,
   sseUrl,
   useRealtime,
@@ -895,6 +896,47 @@ describe('bindQueryInvalidation', () => {
         });
         c.close();
       } finally {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('sanitizes CRLF and non-printable control characters in subscribe_error logs and diagnostics', () => {
+      expect(sanitizeLogField('ERR\r\nFORGED\x1b[31m\x00')).toBe('ERR  FORGED[31m');
+
+      vi.useFakeTimers();
+      FakeWebSocket.instances = [];
+      FakeEventSource.instances = [];
+      vi.stubGlobal('WebSocket', FakeWebSocket);
+      vi.stubGlobal('EventSource', FakeEventSource);
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const c = new RealtimeClient({
+          random: () => 0.5,
+          session: { authenticated: true, mfa_pending: false },
+        });
+        c.connect();
+        ws().open();
+
+        ws().push({
+          type: 'subscribe_error',
+          req_id: 'c9',
+          channel: 'proj:1\r\n[INFO] spoofed\x1b[0m',
+          code: 'BAD\nCODE\x07',
+        });
+
+        expect(warnSpy).toHaveBeenCalledWith(
+          '[RealtimeClient] Subscription error (%s) for channel %s',
+          'BAD CODE',
+          'proj:1  [INFO] spoofed[0m',
+        );
+        expect(c.lastDiagnostic).toBe(
+          'Realtime subscription failed (BAD CODE): proj:1  [INFO] spoofed[0m',
+        );
+        expect(c.lastDiagnostic).not.toMatch(/[\r\n]/);
+        c.close();
+      } finally {
+        warnSpy.mockRestore();
         vi.useRealTimers();
         vi.unstubAllGlobals();
       }

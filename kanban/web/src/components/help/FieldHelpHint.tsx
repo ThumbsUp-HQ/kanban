@@ -14,17 +14,8 @@ import { HintPortal } from '../emoji/HintPortal';
 import { positionHint } from '../emoji/positionHint';
 import { useOptionalShellPanels } from '../../app/shellPanels';
 import { ExampleSnippet } from '../ui/ExampleSnippet';
-import type { DocSectionHref } from '../../features/docs-center/docsService';
+import { sanitizeSafeDocHref, type DocSectionHref } from '../../features/docs-center/docsService';
 import './FieldHelpHint.css';
-
-function isSafeDocHref(href: string | undefined): href is string {
-  if (!href) return false;
-  const trimmed = href.trim();
-  if (trimmed.startsWith('/')) {
-    return !trimmed.startsWith('//') && !trimmed.startsWith('/\\');
-  }
-  return trimmed.startsWith('https://');
-}
 
 export interface FieldHelpValueItem {
   label: string;
@@ -402,7 +393,7 @@ export function FieldHelpHint({
   const isStringList =
     Array.isArray(validValues) && validValues.every((v) => typeof v === 'string');
 
-  const safeDocHref = isSafeDocHref(docHref) ? docHref.trim() : undefined;
+  const safeDocHref = sanitizeSafeDocHref(docHref);
 
   // Normalize validValues into array
   const normalizedValues: FieldHelpValueItem[] = React.useMemo(() => {

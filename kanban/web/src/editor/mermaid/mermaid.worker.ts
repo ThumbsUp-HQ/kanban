@@ -50,6 +50,96 @@ export function isDarkSurface(bgSurface: string): boolean {
   return 0.299 * r + 0.587 * g + 0.114 * b < 128;
 }
 
+function isAsciiWhitespace(ch: string | undefined): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
+}
+
+/**
+ * Strips all `<style>...</style>` blocks (including `</style >`, self-closing `<style/>`,
+ * nested reconstruction payloads, and fail-closed unclosed blocks) in linear fixpoint passes.
+ */
+export function stripStyleBlocks(svg: string): string {
+  let current = svg;
+  for (let pass = 0; pass < 16; pass += 1) {
+    const lower = current.toLowerCase();
+    let out = '';
+    let pos = 0;
+
+    while (pos < current.length) {
+      const openIdx = lower.indexOf('<style', pos);
+      if (openIdx === -1) {
+        out += current.slice(pos);
+        break;
+      }
+
+      const afterTagIdx = openIdx + 6;
+      const boundary = current[afterTagIdx];
+      if (
+        boundary !== undefined &&
+        !isAsciiWhitespace(boundary) &&
+        boundary !== '>' &&
+        boundary !== '/'
+      ) {
+        out += current.slice(pos, afterTagIdx);
+        pos = afterTagIdx;
+        continue;
+      }
+
+      out += current.slice(pos, openIdx);
+      const openEnd = current.indexOf('>', afterTagIdx);
+      if (openEnd === -1) {
+        pos = current.length;
+        break;
+      }
+
+      let back = openEnd - 1;
+      while (back >= afterTagIdx && isAsciiWhitespace(current[back])) {
+        back -= 1;
+      }
+      if (current[back] === '/') {
+        pos = openEnd + 1;
+        continue;
+      }
+
+      let searchFrom = openEnd + 1;
+      let closeEnd = -1;
+      while (searchFrom < current.length) {
+        const closeIdx = lower.indexOf('</style', searchFrom);
+        if (closeIdx === -1) {
+          break;
+        }
+        let scan = closeIdx + 7;
+        while (scan < current.length && isAsciiWhitespace(current[scan])) {
+          scan += 1;
+        }
+        if (current[scan] === '>') {
+          closeEnd = scan + 1;
+          break;
+        }
+        searchFrom = closeIdx + 7;
+      }
+
+      if (closeEnd === -1) {
+        pos = current.length;
+        break;
+      }
+      pos = closeEnd;
+    }
+
+    if (out === current) {
+      return out;
+    }
+    current = out;
+  }
+
+  // Fail closed if nested <style> reconstruction did not converge within 16 passes
+  const remainingStyleIdx = current.toLowerCase().indexOf('<style');
+  if (remainingStyleIdx !== -1) {
+    return current.slice(0, remainingStyleIdx);
+  }
+  return current;
+}
+
 export function inlineThemeColors(rawSvg: string, theme: MermaidThemeTokens): string {
   const isDark = isDarkSurface(theme.bgSurface);
   const nodeFill = isDark ? '#1f242d' : '#f8fafc';
@@ -120,7 +210,8 @@ export function inlineThemeColors(rawSvg: string, theme: MermaidThemeTokens): st
       if (presentationProps.includes(prop)) {
         const attrRegex = new RegExp(`(?:^|\\s)${prop}=`, 'i');
         if (!attrRegex.test(attrs)) {
-          newAttrs.push(`${prop}="${val}"`);
+          const escapedVal = val.replace(/"/g, '&quot;');
+          newAttrs.push(`${prop}="${escapedVal}"`);
         }
       }
     }
@@ -131,8 +222,14 @@ export function inlineThemeColors(rawSvg: string, theme: MermaidThemeTokens): st
 
   // 2. Strip all <style> blocks and any remaining inline style="..." attributes
   // to eliminate Chromium CSP style-src 'self' console violation errors on main thread.
-  inlined = inlined.replace(/<style[\s\S]*?<\/style>/gi, '');
-  inlined = inlined.replace(/(?:^|\s)style=(?:"[^"]*"|'[^']*')\s*/g, ' ').replace(/\s{2,}/g, ' ');
+  inlined = stripStyleBlocks(inlined);
+  let prevInlined: string;
+  do {
+    prevInlined = inlined;
+    inlined = inlined
+      .replace(/(?:^|\s)style=(?:"[^"]*"|'[^']*')\s*/gi, ' ')
+      .replace(/\s{2,}/g, ' ');
+  } while (inlined !== prevInlined);
 
   // 3. Ensure crisp Inter/system-ui font-family on root <svg> and on <text> elements
   if (!/(?:^|\s)font-family=/i.test(inlined)) {
@@ -147,6 +244,12 @@ export function inlineThemeColors(rawSvg: string, theme: MermaidThemeTokens): st
 }
 
 self.onmessage = (event: MessageEvent<MermaidWorkerRequest>): void => {
+  const workerSelf = self as unknown as { location?: { origin?: unknown } } | undefined;
+  const expectedOrigin =
+    typeof workerSelf?.location?.origin === 'string' ? workerSelf.location.origin : '';
+  if (event.origin && event.origin !== expectedOrigin) {
+    return;
+  }
   const { requestId, source, theme } = event.data;
 
   // 1. Defense-in-depth firewall validation in worker thread

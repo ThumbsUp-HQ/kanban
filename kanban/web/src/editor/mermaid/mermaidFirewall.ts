@@ -78,18 +78,393 @@ const RESERVED_TOKENS = new Set([
   'par',
 ]);
 
-const EDGE_REGEX =
-  /(-->|---|-.->|-\.-|==>|===|<--|<-->|<==>|->>|-->>|->|--x|-x|--\)|-\)|<\|--|--\|>|<\|\.\.|\.\.\|>|\*--|--\*|o--|--o|\.\.>|\.\.|[|o}{]{1,2}[-.]{2}[|o}{]{1,2})/g;
+const ER_EDGE_END_CHARS = new Set(['|', 'o', '}', '{']);
 
-function stripDangerousHtml(input: string): string {
-  // Strip dangerous block tags and their content
-  let cleaned = input.replace(
-    /<(?:script|style|foreignObject|iframe|object)[\s\S]*?<\/(?:script|style|foreignObject|iframe|object)>/gi,
-    '',
+// Sorted longest-first so compound arrows match before shorter prefixes.
+const MERMAID_EDGE_TOKENS: readonly string[] = Object.freeze([
+  '<-->',
+  '<==>',
+  '-.->',
+  '-->>',
+  '<|--',
+  '--|>',
+  '<|..',
+  '..|>',
+  '-->',
+  '---',
+  '-.-',
+  '==>',
+  '===',
+  '<--',
+  '->>',
+  '--x',
+  '--)',
+  '*--',
+  '--*',
+  'o--',
+  '--o',
+  '..>',
+  '->',
+  '-x',
+  '-)',
+  '..',
+]);
+
+const BOUNDARY_SENSITIVE_EDGE_TOKENS = new Set([
+  '..',
+  '-x',
+  '-)',
+  'o--',
+  '--o',
+  '*--',
+  '--*',
+]);
+
+const BLOCK_HTML_TAGS = new Set(['script', 'style', 'foreignobject', 'iframe', 'object']);
+
+function isAsciiAlpha(ch: string | undefined): boolean {
+  if (ch === undefined) {
+    return false;
+  }
+  const code = ch.charCodeAt(0);
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function isAsciiAlnum(ch: string | undefined): boolean {
+  if (ch === undefined) {
+    return false;
+  }
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122)
   );
-  // Strip any remaining or self-closing HTML tags (<tag ...> or </tag>)
-  cleaned = cleaned.replace(/<\/?([a-zA-Z][a-zA-Z0-9:-]*)(?:\s+[^>]*)?\/?>/gi, '');
-  return cleaned;
+}
+
+function isWordOrPathChar(ch: string | undefined): boolean {
+  return isAsciiAlnum(ch) || ch === '_' || ch === '/' || ch === '\\' || ch === '.';
+}
+
+function isTagNameChar(ch: string | undefined): boolean {
+  if (ch === undefined) {
+    return false;
+  }
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    (code >= 48 && code <= 57) ||
+    ch === ':' ||
+    ch === '-'
+  );
+}
+
+function isHtmlWhitespace(ch: string | undefined): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
+}
+
+function matchErCrowsFootLength(line: string, start: number): number {
+  const c0 = line[start];
+  if (c0 === undefined || !ER_EDGE_END_CHARS.has(c0)) {
+    return 0;
+  }
+  for (const leftLen of [2, 1] as const) {
+    if (leftLen === 2) {
+      const c1 = line[start + 1];
+      if (c1 === undefined || !ER_EDGE_END_CHARS.has(c1)) {
+        continue;
+      }
+    }
+    const mid = start + leftLen;
+    const m0 = line[mid];
+    const m1 = line[mid + 1];
+    if ((m0 !== '-' && m0 !== '.') || (m1 !== '-' && m1 !== '.')) {
+      continue;
+    }
+    const rightStart = mid + 2;
+    const r0 = line[rightStart];
+    if (r0 === undefined || !ER_EDGE_END_CHARS.has(r0)) {
+      continue;
+    }
+    const r1 = line[rightStart + 1];
+    const rightLen = r1 !== undefined && ER_EDGE_END_CHARS.has(r1) ? 2 : 1;
+    const totalLen = leftLen + 2 + rightLen;
+    if (c0 === 'o' && isAsciiAlnum(line[start - 1])) {
+      continue;
+    }
+    const lastChar = line[start + totalLen - 1];
+    if (lastChar === 'o' && isAsciiAlnum(line[start + totalLen])) {
+      continue;
+    }
+    return totalLen;
+  }
+  return 0;
+}
+
+function matchExtendedArrowLength(line: string, start: number): number {
+  const ch = line[start];
+  if (ch === '<') {
+    if (line[start + 1] === '-' && line[start + 2] === '-') {
+      let dashEnd = start + 3;
+      while (dashEnd < line.length && line[dashEnd] === '-') {
+        dashEnd += 1;
+      }
+      if (line[dashEnd] === '>') {
+        return dashEnd + 1 - start;
+      }
+      return dashEnd - start;
+    }
+    if (line[start + 1] === '=' && line[start + 2] === '=') {
+      let eqEnd = start + 3;
+      while (eqEnd < line.length && line[eqEnd] === '=') {
+        eqEnd += 1;
+      }
+      if (line[eqEnd] === '>') {
+        return eqEnd + 1 - start;
+      }
+    }
+    return 0;
+  }
+
+  if (ch === '-') {
+    let dashEnd = start + 1;
+    while (dashEnd < line.length && line[dashEnd] === '-') {
+      dashEnd += 1;
+    }
+    const dashLen = dashEnd - start;
+    if (dashLen >= 2) {
+      if (line[dashEnd] === '>') {
+        const end = line[dashEnd + 1] === '>' ? dashEnd + 2 : dashEnd + 1;
+        return end - start;
+      }
+      if (dashLen >= 3) {
+        if (line[dashEnd] === '|' && line[dashEnd + 1] === '>') {
+          return dashEnd + 2 - start;
+        }
+        return dashLen;
+      }
+    }
+    return 0;
+  }
+
+  if (ch === '=') {
+    let eqEnd = start + 1;
+    while (eqEnd < line.length && line[eqEnd] === '=') {
+      eqEnd += 1;
+    }
+    const eqLen = eqEnd - start;
+    if (eqLen >= 2 && line[eqEnd] === '>') {
+      return eqEnd + 1 - start;
+    }
+    if (eqLen >= 3) {
+      return eqLen;
+    }
+  }
+
+  return 0;
+}
+
+/**
+ * Counts Mermaid edge tokens on a single line in O(N) time without regexes.
+ * Ignores comments, Note prose lines, and double-quoted label strings, greedily
+ * consumes extended arrow runs as single edges, and enforces word/path boundaries
+ * on short ambiguous tokens.
+ */
+export function countEdgesInLine(line: string): number {
+  const trimmed = line.trim();
+  if (trimmed === '' || trimmed.startsWith('%%') || /^note\s+/i.test(trimmed)) {
+    return 0;
+  }
+
+  let count = 0;
+  let i = 0;
+  while (i < line.length) {
+    // Skip double-quoted label literals ("...", handling \")
+    if (line[i] === '"') {
+      i += 1;
+      while (i < line.length) {
+        if (line[i] === '\\' && i + 1 < line.length) {
+          i += 2;
+          continue;
+        }
+        if (line[i] === '"') {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    const erLen = matchErCrowsFootLength(line, i);
+    if (erLen > 0) {
+      count += 1;
+      i += erLen;
+      continue;
+    }
+
+    const extLen = matchExtendedArrowLength(line, i);
+    if (extLen > 0) {
+      count += 1;
+      i += extLen;
+      continue;
+    }
+
+    let matchedTokenLen = 0;
+    for (const token of MERMAID_EDGE_TOKENS) {
+      if (!line.startsWith(token, i)) {
+        continue;
+      }
+      if (BOUNDARY_SENSITIVE_EDGE_TOKENS.has(token)) {
+        const prevCh = i > 0 ? line[i - 1] : undefined;
+        const nextCh = line[i + token.length];
+        if (isWordOrPathChar(prevCh) || isWordOrPathChar(nextCh)) {
+          continue;
+        }
+      }
+      matchedTokenLen = token.length;
+      break;
+    }
+    if (matchedTokenLen > 0) {
+      count += 1;
+      i += matchedTokenLen;
+      continue;
+    }
+
+    i += 1;
+  }
+  return count;
+}
+
+function stripDangerousHtmlOnce(input: string): string {
+  const lower = input.toLowerCase();
+  let out = '';
+  let i = 0;
+
+  while (i < input.length) {
+    const lt = input.indexOf('<', i);
+    if (lt === -1) {
+      out += input.slice(i);
+      break;
+    }
+
+    out += input.slice(i, lt);
+    let cursor = lt + 1;
+    let isClosing = false;
+    if (input[cursor] === '/') {
+      isClosing = true;
+      cursor += 1;
+    }
+
+    // Preserve Mermaid arrows (<-->, <--, <--, <|--) and comparisons (x < 5)
+    if (!isAsciiAlpha(input[cursor])) {
+      out += '<';
+      i = lt + 1;
+      continue;
+    }
+
+    const nameStart = cursor;
+    while (cursor < input.length && isTagNameChar(input[cursor])) {
+      cursor += 1;
+    }
+    const tagName = lower.slice(nameStart, cursor);
+    const boundary = input[cursor];
+    if (
+      boundary !== undefined &&
+      !isHtmlWhitespace(boundary) &&
+      boundary !== '>' &&
+      boundary !== '/'
+    ) {
+      out += '<';
+      i = lt + 1;
+      continue;
+    }
+
+    if (!isClosing && BLOCK_HTML_TAGS.has(tagName)) {
+      const openEnd = input.indexOf('>', cursor);
+      if (openEnd === -1) {
+        i = input.length;
+        break;
+      }
+
+      let back = openEnd - 1;
+      while (back >= cursor && isHtmlWhitespace(input[back])) {
+        back -= 1;
+      }
+      if (input[back] === '/') {
+        i = openEnd + 1;
+        continue;
+      }
+
+      const closeNeedle = `</${tagName}`;
+      let searchFrom = openEnd + 1;
+      let closeEnd = -1;
+      while (searchFrom < input.length) {
+        const closeIdx = lower.indexOf(closeNeedle, searchFrom);
+        if (closeIdx === -1) {
+          break;
+        }
+        let scan = closeIdx + closeNeedle.length;
+        while (scan < input.length && isHtmlWhitespace(input[scan])) {
+          scan += 1;
+        }
+        if (input[scan] === '>') {
+          closeEnd = scan + 1;
+          break;
+        }
+        searchFrom = closeIdx + closeNeedle.length;
+      }
+
+      if (closeEnd === -1) {
+        i = input.length;
+        break;
+      }
+      i = closeEnd;
+      continue;
+    }
+
+    const closeAngle = input.indexOf('>', cursor);
+    if (closeAngle === -1) {
+      if (BLOCK_HTML_TAGS.has(tagName)) {
+        i = input.length;
+        break;
+      }
+      out += '<';
+      i = lt + 1;
+      continue;
+    }
+
+    const nestedLt = input.indexOf('<', cursor);
+    if (nestedLt !== -1 && nestedLt < closeAngle) {
+      out += '<';
+      i = lt + 1;
+      continue;
+    }
+
+    i = closeAngle + 1;
+  }
+
+  return out;
+}
+
+/**
+ * Strips raw HTML tags and dangerous block elements (script, style, foreignObject,
+ * iframe, object) using a fixpoint linear scanner that preserves Mermaid arrows
+ * and fails closed if nested reconstruction does not converge within 32 passes.
+ */
+export function stripDangerousHtml(input: string): string {
+  let current = input;
+  for (let pass = 0; pass < 32; pass += 1) {
+    const next = stripDangerousHtmlOnce(current);
+    if (next === current) {
+      return next;
+    }
+    current = next;
+  }
+  return stripDangerousHtmlOnce(current) === current
+    ? current
+    : current.replace(/[<>]/g, '');
 }
 
 function detectDiagramType(source: string): { type: string | null; firstToken: string } {
@@ -131,10 +506,7 @@ function countNodesAndEdges(
       continue;
     }
 
-    const edgeMatches = trimmed.match(EDGE_REGEX);
-    if (edgeMatches) {
-      edgeCount += edgeMatches.length;
-    }
+    edgeCount += countEdgesInLine(trimmed);
 
     switch (diagramType) {
       case 'flowchart':

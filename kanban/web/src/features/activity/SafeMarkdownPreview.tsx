@@ -16,6 +16,7 @@ import { PdfAttachmentCard } from '../../components/attachments/PdfAttachmentCar
 import { Callout } from '../../components/ui/Callout';
 import { parseGfmAlertMarker } from '../../components/ui/gfmAlerts';
 import { useCachedAirGapMode } from '../../app/useSystemStatus';
+import { stripHtmlTagsLinear } from '../../utils/htmlText';
 import './SafeMarkdownPreview.css';
 
 export type CommentBodyRenderer = (markdown: string) => ReactNode;
@@ -120,14 +121,18 @@ function extractPlainText(nodes: MdastNode[] | undefined): string {
     .join('');
 }
 
-function stripTagsToText(raw: string): string {
-  return raw
-    .replace(/<[^>]*>/g, '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+const HTML_ENTITY_DECODE_MAP: Readonly<Record<string, string>> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+};
+
+export function stripTagsToText(raw: string): string {
+  const withoutTags = stripHtmlTagsLinear(raw, { stripEmptyAngles: true });
+  return withoutTags
+    .replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => HTML_ENTITY_DECODE_MAP[entity] ?? entity)
     .trim();
 }
 

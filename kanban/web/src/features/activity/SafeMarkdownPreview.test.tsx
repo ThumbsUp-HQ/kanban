@@ -9,6 +9,7 @@ import {
   renderInlineNodes,
   renderBlockNodes,
   isSafeUrl,
+  stripTagsToText,
   type MdastNode,
   type RenderContext,
 } from './SafeMarkdownPreview';
@@ -636,6 +637,14 @@ describe('SafeMarkdownPreview', () => {
       ];
       const renderedSparse = renderBlockNodes(sparseBlocks, ctx);
       expect(renderedSparse.length).toBeGreaterThan(0);
+    });
+
+    it('prevents double-unescaping of &amp;lt; and strips nested tags in stripTagsToText', () => {
+      expect(stripTagsToText('&amp;lt;script&amp;gt;')).toBe('&lt;script&gt;');
+      expect(
+        stripTagsToText('<scr<script>ipt>Hello &amp; &lt;b&gt; &quot;ok&quot; &#39;x&#39;'),
+      ).toBe('Hello & <b> "ok" \'x\'');
+      expect(stripTagsToText('Empty <> angles')).toBe('Empty  angles');
     });
   });
 });

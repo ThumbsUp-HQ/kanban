@@ -20,6 +20,7 @@ import {
   type PageResponse,
 } from './docsApi';
 import { SafeMarkdownPreview } from '../activity/SafeMarkdownPreview';
+import { stripHtmlTagsLinear } from '../../utils/htmlText';
 import './DocsWorkspaceView.css';
 
 export interface OutlineAndVersionsRailProps {
@@ -51,7 +52,7 @@ const SPACES_RE = /[\s-]+/g;
 
 /** Clean inline markdown from heading */
 export function stripInlineMarkdown(raw: string): string {
-  let cleaned = raw.replace(/<[^>]+>/g, '');
+  let cleaned = stripHtmlTagsLinear(raw, { stripEmptyAngles: false });
   cleaned = cleaned.replace(LINK_IMAGE_RE, (_, alt?: string, text?: string) => alt ?? text ?? '');
   cleaned = cleaned.replace(INLINE_CODE_RE, '$1');
   cleaned = cleaned.replace(BOLD_ITALIC_RE, '$2');

@@ -262,5 +262,17 @@ describe('ideWrapperBypass', () => {
     const resInvisible = detectIdeCodePaste(dtInvisible);
     expect(resInvisible.isIdeCode).toBe(true);
     expect(resInvisible.codeText).toBe('ok');
+
+    // Benign Chrome/Electron/VS Code leading <meta charset="utf-8"> must not set prunedHiddenNodes > 0
+    const dtChromeMeta = createMockDataTransfer({
+      'vscode-editor-data': JSON.stringify({ mode: 'typescript' }),
+      'text/html': "<meta charset='utf-8'><div style='color:#d4d4d4'><span>const a = 1;</span></div>",
+      'text/plain': 'const a = 1;',
+    });
+    const resChromeMeta = detectIdeCodePaste(dtChromeMeta);
+    expect(resChromeMeta.isIdeCode).toBe(true);
+    expect(resChromeMeta.language).toBe('ts');
+    expect(resChromeMeta.codeText).toBe('const a = 1;');
+    expect(resChromeMeta.prunedHiddenNodes).toBe(0);
   });
 });

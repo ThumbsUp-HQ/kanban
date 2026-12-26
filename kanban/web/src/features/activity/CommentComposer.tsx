@@ -28,6 +28,7 @@ import {
   convertHtmlToMarkdown,
 } from '../../editor/clipboard/autoConvertPaste';
 import { pruneHiddenDom } from '../../editor/clipboard/hiddenDomPruner';
+import { escapeMarkdownAlt, isStandaloneSvgXml } from '../../editor/clipboard/markdownPasteUtils';
 import { SanitizedPastePill } from '../../editor/clipboard/SanitizedPastePill';
 import { SafeMarkdownPreview } from './SafeMarkdownPreview';
 
@@ -45,20 +46,6 @@ export interface CommentComposerProps {
   readonly onSuccess?: ((comment: CommentResponse) => void) | undefined;
   readonly onCancel?: (() => void) | undefined;
   readonly placeholder?: string | undefined;
-}
-
-function escapeMarkdownAlt(name: string): string {
-  return name.replace(/[[\]]/g, '\\$&');
-}
-
-function isStandaloneSvgXml(text: string): boolean {
-  const trimmed = text.trim();
-  if (!trimmed.toLowerCase().endsWith('</svg>')) {
-    return false;
-  }
-  return /^(?:<\?xml[\s\S]*?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s+svg[\s\S]*?>\s*)?<svg[\s>]/i.test(
-    trimmed,
-  );
 }
 
 export function getUtf8ByteLength(str: string): number {

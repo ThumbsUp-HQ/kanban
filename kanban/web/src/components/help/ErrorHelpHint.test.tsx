@@ -6,7 +6,12 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiProblem } from '../../api/problem';
-import { resolveErrorHelp } from './errorHelpCatalog';
+import {
+  isDocSectionHref,
+  sanitizeDocSectionHref,
+  sanitizeSafeDocHref,
+} from '../../features/docs-center/docsService';
+import { DEFAULT_ERROR_HELP, resolveErrorHelp } from './errorHelpCatalog';
 import { ErrorHelpHint, GlobalErrorAlertEnhancer } from './ErrorHelpHint';
 import { WebSudoModalHost } from './WebSudoModalHost';
 import { registerShellPanel, ShellPanelsProvider } from '../../app/shellPanels';
@@ -121,6 +126,54 @@ describe('errorHelpCatalog: resolveErrorHelp (KAN-393)', () => {
     expect(resolveErrorHelp({ title: '404 Not Found' }).code).toBe('NOT_FOUND');
     expect(resolveErrorHelp({ message: '401 Unauthorized' }).code).toBe('AUTHENTICATION_REQUIRED');
     expect(resolveErrorHelp({ foo: 123 }).code).toBe('UNKNOWN_ERROR');
+  });
+
+  it('sanitizes doc section and general doc hrefs strictly and falls back on unsafe ApiProblem docHref', () => {
+    expect(sanitizeDocSectionHref('/docs/my-guide#sec_1.0')).toBe('/docs/my-guide#sec_1.0');
+    expect(sanitizeDocSectionHref('  /docs/guide#anchor  ')).toBe('/docs/guide#anchor');
+    expect(sanitizeDocSectionHref('/docs/.#anchor')).toBeUndefined();
+    expect(sanitizeDocSectionHref('/docs/..#anchor')).toBeUndefined();
+    expect(sanitizeDocSectionHref('javascript:alert(1)')).toBeUndefined();
+    expect(sanitizeDocSectionHref('/docs/a?x=1#b')).toBeUndefined();
+    expect(sanitizeDocSectionHref(undefined)).toBeUndefined();
+    expect(isDocSectionHref('/docs/guide#sec')).toBe(true);
+    expect(isDocSectionHref('/docs/..#sec')).toBe(false);
+
+    expect(sanitizeSafeDocHref('/docs/guide-custom-fields#sec-1')).toBe(
+      '/docs/guide-custom-fields#sec-1',
+    );
+    expect(sanitizeSafeDocHref('/')).toBe('/');
+    expect(sanitizeSafeDocHref('https://docs.example.com/guide/intro#top')).toBe(
+      'https://docs.example.com/guide/intro#top',
+    );
+    expect(sanitizeSafeDocHref('https://docs.example.com:8443/guide')).toBe(
+      'https://docs.example.com:8443/guide',
+    );
+    expect(sanitizeSafeDocHref('https://docs.example.com')).toBe('https://docs.example.com');
+    expect(sanitizeSafeDocHref(undefined)).toBeUndefined();
+    expect(sanitizeSafeDocHref('')).toBeUndefined();
+    expect(sanitizeSafeDocHref('//evil.com/docs')).toBeUndefined();
+    expect(sanitizeSafeDocHref('/\\evil.com/docs')).toBeUndefined();
+    expect(sanitizeSafeDocHref('/docs/a\\b')).toBeUndefined();
+    expect(sanitizeSafeDocHref('/docs/../secret#x')).toBeUndefined();
+    expect(sanitizeSafeDocHref('/docs/guide?q=1')).toBeUndefined();
+    expect(sanitizeSafeDocHref('/docs/guide#')).toBeUndefined();
+    expect(sanitizeSafeDocHref('/docs/guide#<script>')).toBeUndefined();
+    expect(sanitizeSafeDocHref('http://insecure.example.com/docs')).toBeUndefined();
+    expect(sanitizeSafeDocHref('javascript:alert(1)')).toBeUndefined();
+    expect(sanitizeSafeDocHref('vbscript:msgbox(1)')).toBeUndefined();
+    expect(sanitizeSafeDocHref('https://user:pass@docs.example.com/a')).toBeUndefined();
+    expect(sanitizeSafeDocHref('https://docs.example.com/a?x=1')).toBeUndefined();
+    expect(sanitizeSafeDocHref('https://docs.example.com/../secret')).toBeUndefined();
+    expect(sanitizeSafeDocHref('https://bad..host.example/a')).toBeUndefined();
+    expect(sanitizeSafeDocHref('https://docs.example.com/a#bad<tag>')).toBeUndefined();
+    expect(sanitizeSafeDocHref('https://[invalid')).toBeUndefined();
+
+    const hostileProb = new ApiProblem(400, {
+      code: 'UNKNOWN_ERROR',
+      doc_href: 'javascript:alert(1)',
+    });
+    expect(resolveErrorHelp(hostileProb).docHref).toBe(DEFAULT_ERROR_HELP.docHref);
   });
 });
 

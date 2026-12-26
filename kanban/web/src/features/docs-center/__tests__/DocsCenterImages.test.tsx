@@ -64,10 +64,17 @@ describe('DocsCenterImages & Visual Media Tests (KAN-323 / KAN-311)', () => {
       expect(resolveSafeDocImageUrl('//cdn.example.com/image.png')).toBeNull();
     });
 
-    it('rejects dangerous javascript:, data:, and blob: schemes', () => {
+    it('rejects dangerous javascript:, vbscript:, data:, and blob: schemes', () => {
       expect(resolveSafeDocImageUrl('javascript:alert(1)')).toBeNull();
+      expect(resolveSafeDocImageUrl('vbscript:msgbox(1)')).toBeNull();
+      expect(resolveSafeDocImageUrl('VBSCRIPT:evil()')).toBeNull();
       expect(resolveSafeDocImageUrl('data:image/svg+xml;base64,PHN2Zz4=')).toBeNull();
       expect(resolveSafeDocImageUrl('blob:http://localhost/uuid')).toBeNull();
+      expect(resolveSafeDocImageUrl('')).toBeNull();
+      expect(resolveSafeDocImageUrl('images/evil:colon.png')).toBeNull();
+      expect(resolveSafeDocImageUrl('docs-images/01-first-boot-setup.png')).toBe(
+        '/docs-images/01-first-boot-setup.png',
+      );
     });
 
     it('rejects directory traversal and non-image paths', () => {
@@ -109,6 +116,19 @@ And the access visibility inspector:
       const images = container.querySelectorAll('img');
       expect(images.length).toBe(1);
       expect(images[0]?.getAttribute('src')).toBe('/docs-images/01-first-boot-setup.png');
+    });
+
+    it('strips HTML5 --!> comments, nested comments, and nested empty anchors in DocMarkdownViewer', () => {
+      const md = [
+        '# <a id="outer"><a name="inner"></a></a>Clean Heading',
+        '',
+        '<!-- hidden --!>',
+        '<!<!--x-->-- nested hidden -->Visible paragraph',
+      ].join('\n');
+      const { container } = render(<DocMarkdownViewer content={md} />);
+      expect(container.textContent).toContain('Clean Heading');
+      expect(container.textContent).toContain('Visible paragraph');
+      expect(container.textContent).not.toContain('hidden');
     });
   });
 

@@ -2,7 +2,7 @@
 // Apache-2.0 License. See LICENSE for details.
 
 import { ApiProblem } from '../../api/problem';
-import { isDocSectionHref, type DocSectionHref } from '../../features/docs-center/docsService';
+import { sanitizeDocSectionHref, type DocSectionHref } from '../../features/docs-center/docsService';
 
 export interface ErrorHelpEntry {
   code: string;
@@ -290,13 +290,19 @@ function catalogEntry(key: string): ErrorHelpEntry {
 }
 
 function applyOverrides(base: ErrorHelpEntry, errorOrMessage: unknown, codeOverride?: string): ErrorHelpEntry {
+  if (typeof errorOrMessage === 'string') {
+    return {
+      ...base,
+      code: codeOverride ?? base.code,
+    };
+  }
   const isProb = errorOrMessage instanceof ApiProblem;
   const probHref = isProb ? errorOrMessage.docHref : undefined;
   return {
     ...base,
     code: codeOverride ?? base.code,
     summary: isProb && errorOrMessage.helpSummary ? errorOrMessage.helpSummary : base.summary,
-    docHref: isDocSectionHref(probHref) ? probHref : base.docHref,
+    docHref: sanitizeDocSectionHref(probHref) ?? base.docHref,
   };
 }
 

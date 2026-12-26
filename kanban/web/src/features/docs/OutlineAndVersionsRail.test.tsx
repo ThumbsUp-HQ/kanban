@@ -128,6 +128,8 @@ def foo(): pass
     expect(stripInlineMarkdown('**Bold** [link](url) and `code` _ital_ <span>tag</span>')).toBe(
       'Bold link and code ital tag',
     );
+    expect(stripInlineMarkdown('<scr<script>ipt>Hardened Heading')).toBe('Hardened Heading');
+    expect(stripInlineMarkdown('Latency < 5ms and <> kept')).toBe('Latency < 5ms and <> kept');
   });
 
   it('renders outline headings and linked work items', () => {

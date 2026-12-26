@@ -3,7 +3,7 @@
  * Executes Step A client-side sanitization BEFORE stripping inline style attributes.
  */
 
-import { ensureTrustedTypesPolicies } from './trustedTypes';
+import { ensureTrustedTypesPolicies, getDomPurify } from './trustedTypes';
 
 export const MAX_PASTE_HTML_BYTES = 2_097_152; // 2 MiB
 export const MAX_DOM_NODES = 50_000;
@@ -169,6 +169,75 @@ const NON_CONTENT_TAGS = new Set([
   'HEAD',
   'TITLE',
 ]);
+
+const NON_CONTENT_TAG_LIST = [
+  'script',
+  'style',
+  'template',
+  'noscript',
+  'iframe',
+  'frame',
+  'object',
+  'embed',
+  'applet',
+  'svg',
+  'math',
+  'meta',
+  'link',
+  'head',
+  'title',
+];
+
+const PRUNE_PURIFY_CONFIG = {
+  RETURN_DOM: true as const,
+  FORBID_TAGS: NON_CONTENT_TAG_LIST,
+  ADD_FORBID_CONTENTS: NON_CONTENT_TAG_LIST,
+  ADD_ATTR: ['hidden', 'aria-hidden'],
+  ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|attachment):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
+};
+
+function isBenignCharsetMeta(el: Element): boolean {
+  if (el.tagName.toUpperCase() !== 'META') {
+    return false;
+  }
+  return (
+    el.hasAttribute('charset') &&
+    !el.hasAttribute('http-equiv') &&
+    !el.hasAttribute('name') &&
+    !el.hasAttribute('content')
+  );
+}
+
+function countRemovedNonContentElements(
+  removedEntries: readonly ({ element: Node } | { attribute: Attr | null; from: Node })[],
+): number {
+  const removedElements = new Set<Element>();
+  for (const entry of removedEntries) {
+    if ('element' in entry && entry.element.nodeType === Node.ELEMENT_NODE) {
+      const el = entry.element as Element;
+      if (NON_CONTENT_TAGS.has(el.tagName.toUpperCase()) && !isBenignCharsetMeta(el)) {
+        removedElements.add(el);
+      }
+    }
+  }
+
+  let count = 0;
+  for (const el of removedElements) {
+    let ancestor = el.parentElement;
+    let coveredByAncestor = false;
+    while (ancestor !== null) {
+      if (removedElements.has(ancestor)) {
+        coveredByAncestor = true;
+        break;
+      }
+      ancestor = ancestor.parentElement;
+    }
+    if (!coveredByAncestor) {
+      count += 1;
+    }
+  }
+  return count;
+}
 
 const IMPORTANT_RE = /\s*!\s*important\s*$/i;
 const SCALE_FN_RE = /\bscale(?:x|y|3d)?\(([^)]*)\)/gi;
@@ -447,14 +516,15 @@ export function pruneHiddenDom(rawHtml: string, options?: PruneOptions): PruneRe
     safeHtml = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
   }
 
-  const { sanitizerPolicy } = ensureTrustedTypesPolicies();
-  /* v8 ignore next */
-  const policyInput = sanitizerPolicy ? sanitizerPolicy.createHTML(safeHtml) : safeHtml;
+  ensureTrustedTypesPolicies();
+  const purify = getDomPurify();
+  const sanitizedBody = purify.sanitize(safeHtml, PRUNE_PURIFY_CONFIG);
 
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(policyInput, 'text/html');
-
-  let prunedHiddenNodes = 0;
+  let prunedHiddenNodes = countRemovedNonContentElements(purify.removed);
+  /* v8 ignore next 3 */
+  if (!sanitizedBody) {
+    return { prunedHtml: '', prunedHiddenNodes };
+  }
   let visitedNodes = 0;
 
   function traverse(node: Node, currentBg: RgbColor | null, depth: number): void {
@@ -499,10 +569,10 @@ export function pruneHiddenDom(rawHtml: string, options?: PruneOptions): PruneRe
     }
   }
 
-  traverse(doc.body, null, 0);
+  traverse(sanitizedBody, null, 0);
 
   // Strip invisible Unicode from the resulting HTML
-  const serialized = doc.body.innerHTML;
+  const serialized = sanitizedBody.innerHTML;
   const prunedHtml = stripInvisibleUnicode(serialized);
 
   return {

@@ -225,4 +225,48 @@ describe('hiddenDomPruner', () => {
     expect(hasZeroScaleTransform(adversarial)).toBe(false);
     expect(performance.now() - start).toBeLessThan(50);
   });
+
+  it('uses DOMPurify cleanly: preserves attachment URIs, checkboxes, class/style while stripping handlers and avoiding nested double-count', () => {
+    const html = `
+      <div class="wrapper" style="color: #111">
+        <a href="attachment://att_0196ed42">Spec</a>
+        <input type="checkbox" checked>
+        <img src="attachment://att_0196ed42" onerror="alert(1)">
+        <noscript><script>alert(2)</script></noscript>
+        <applet>HIDDEN_APPLET_PAYLOAD</applet>
+        <object data="x">HIDDEN_OBJECT_PAYLOAD</object>
+      </div>
+    `;
+    const result = pruneHiddenDom(html);
+    expect(result.prunedHiddenNodes).toBe(3);
+    expect(result.prunedHtml).toContain('attachment://att_0196ed42');
+    expect(result.prunedHtml).toContain('type="checkbox"');
+    expect(result.prunedHtml).toContain('class="wrapper"');
+    expect(result.prunedHtml).not.toContain('onerror');
+    expect(result.prunedHtml).not.toContain('alert(2)');
+    expect(result.prunedHtml).not.toContain('HIDDEN_APPLET_PAYLOAD');
+    expect(result.prunedHtml).not.toContain('HIDDEN_OBJECT_PAYLOAD');
+  });
+
+  it('does not count benign Chrome/Electron/VS Code head metadata as pruned hidden nodes while still stripping leading scripts', () => {
+    const chromePaste = pruneHiddenDom("<meta charset='utf-8'><p>Hello</p>");
+    expect(chromePaste.prunedHiddenNodes).toBe(0);
+    expect(chromePaste.prunedHtml).toBe('<p>Hello</p>');
+
+    const fullDocPaste = pruneHiddenDom(
+      '<html><head><meta charset="utf-8"><title>Doc</title></head><body><p>Hello</p></body></html>',
+    );
+    expect(fullDocPaste.prunedHiddenNodes).toBe(0);
+    expect(fullDocPaste.prunedHtml).toBe('<p>Hello</p>');
+
+    const inBodyCharsetMeta = pruneHiddenDom('<div><meta charset="utf-8"><p>Hello</p></div>');
+    expect(inBodyCharsetMeta.prunedHiddenNodes).toBe(0);
+    expect(inBodyCharsetMeta.prunedHtml).toContain('<p>Hello</p>');
+    expect(inBodyCharsetMeta.prunedHtml).not.toContain('<meta');
+
+    const leadingScript = pruneHiddenDom('<script>alert(1)</script><p>Hello</p>');
+    expect(leadingScript.prunedHtml).toBe('<p>Hello</p>');
+    expect(leadingScript.prunedHtml).not.toContain('<script');
+    expect(leadingScript.prunedHtml).not.toContain('alert(1)');
+  });
 });

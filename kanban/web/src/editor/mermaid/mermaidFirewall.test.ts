@@ -5,6 +5,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   sanitizeAndValidateMermaid,
+  countEdgesInLine,
+  stripDangerousHtml,
   MAX_MERMAID_BYTES,
   SUPPORTED_DIAGRAM_TYPES,
 } from './mermaidFirewall';
@@ -258,6 +260,85 @@ xychart-beta
       if (!nonAlphaResult.ok) {
         expect(nonAlphaResult.code).toBe('EMPTY_SOURCE');
       }
+    });
+  });
+
+  describe('HTML sanitizer hardening and linear edge counting', () => {
+    it('strips nested <scr<script>ipt>, </script > with whitespace, self-closing and unclosed dangerous tags while preserving Mermaid arrows', () => {
+      expect(stripDangerousHtml('<scr<script>x</script>ipt>alert(1)</script>')).not.toContain(
+        '<script',
+      );
+      expect(stripDangerousHtml('<scr<script>x</script>ipt>alert(1)</script>')).not.toContain(
+        'alert(1)',
+      );
+      expect(stripDangerousHtml('A["<script>alert(1)</script >Safe"] --> B')).toBe(
+        'A["Safe"] --> B',
+      );
+      expect(stripDangerousHtml('A["<iframe src=x />Ok"] <--> B["x < 5"]')).toBe(
+        'A["Ok"] <--> B["x < 5"]',
+      );
+      expect(stripDangerousHtml('Animal <|-- Duck\nA <|.. B\nC <-- D')).toBe(
+        'Animal <|-- Duck\nA <|.. B\nC <-- D',
+      );
+      expect(stripDangerousHtml('Keep <script unclosed')).toBe('Keep ');
+      expect(stripDangerousHtml('Keep <script>unclosed body')).toBe('Keep ');
+      expect(stripDangerousHtml('Keep <script>a</script-fake></script >Ok')).toBe('Keep Ok');
+      expect(stripDangerousHtml('Keep </script')).toBe('Keep ');
+      expect(stripDangerousHtml('Keep <b')).toBe('Keep <b');
+      expect(stripDangerousHtml('Keep <img/onerror=alert(1)>Safe')).toBe('Keep Safe');
+      expect(stripDangerousHtml('Keep <div class="a" <span/> >Safe')).toBe('Keep Safe');
+
+      // 33-layer nested <script> and 33-layer self-closing tag chains fail closed past 32 passes
+      const nested33 =
+        '<scr'.repeat(33) + '<script>x</script>' + 'ipt>'.repeat(33) + 'alert(1)</script>';
+      const stripped33 = stripDangerousHtml(nested33);
+      expect(stripped33.toLowerCase()).not.toContain('<script');
+      expect(stripped33).not.toContain('alert(1)');
+      expect(stripped33).not.toContain('>');
+
+      const nestedSelfClosing33 = '<scr'.repeat(33) + '<b/>' + 'ipt/>'.repeat(33);
+      const strippedSelfClosing33 = stripDangerousHtml(nestedSelfClosing33);
+      expect(strippedSelfClosing33.toLowerCase()).not.toContain('<script');
+      expect(strippedSelfClosing33).not.toContain('<');
+      expect(strippedSelfClosing33).not.toContain('>');
+
+      const diagram33 = `flowchart TD\n  A["${nested33}"] --> B`;
+      const res33 = sanitizeAndValidateMermaid(diagram33);
+      expect(res33.ok).toBe(true);
+      if (res33.ok) {
+        expect(res33.sanitizedSource.toLowerCase()).not.toContain('<script');
+        expect(res33.sanitizedSource).not.toContain('alert(1)');
+      }
+    });
+
+    it('counts compound Mermaid arrows, extended runs, quoted labels, notes, and ER edges accurately without regexes', () => {
+      expect(countEdgesInLine('A <--> B')).toBe(1);
+      expect(countEdgesInLine('A ----> B')).toBe(1);
+      expect(countEdgesInLine('A =======> B')).toBe(1);
+      expect(countEdgesInLine('A <----> B')).toBe(1);
+      expect(countEdgesInLine('A <====> B')).toBe(1);
+      expect(countEdgesInLine('A <---- B')).toBe(1);
+      expect(countEdgesInLine('A ----- B')).toBe(1);
+      expect(countEdgesInLine('A ===== B')).toBe(1);
+      expect(countEdgesInLine('A ---|> B')).toBe(1);
+      expect(countEdgesInLine('A["Loading..."] --> B')).toBe(1);
+      expect(countEdgesInLine('A["../docs/api"] --> B')).toBe(1);
+      expect(countEdgesInLine('A["utf-x"] --> B')).toBe(1);
+      expect(countEdgesInLine('A["escaped \\"-->\\" quote"] --> B')).toBe(1);
+      expect(countEdgesInLine('A[Step (1-)] --> B')).toBe(1);
+      expect(countEdgesInLine('A[../docs/api] --> B')).toBe(1);
+      expect(countEdgesInLine('A[utf-x] --> B')).toBe(1);
+      expect(countEdgesInLine('A[Loading...] --> B')).toBe(1);
+      expect(countEdgesInLine('Note over A,B: Loading...')).toBe(0);
+      expect(countEdgesInLine('%% comment A --> B')).toBe(0);
+      expect(countEdgesInLine('foo--oo bar')).toBe(0);
+      expect(countEdgesInLine('A <==> B -.-> C -->> D')).toBe(3);
+      expect(countEdgesInLine('A <|-- B --|> C <|.. D ..|> E')).toBe(4);
+      expect(countEdgesInLine('CUSTOMER ||--o{ ORDER : places')).toBe(1);
+      expect(countEdgesInLine('A |--o{ B ||..| C }o..|{ D')).toBe(3);
+      expect(countEdgesInLine('A o-- B --o C *-- D --* E')).toBe(4);
+      expect(countEdgesInLine('A ..> B .. C -> D -x E --x F -) G --) H')).toBe(7);
+      expect(countEdgesInLine('plain text without edges')).toBe(0);
     });
   });
 });

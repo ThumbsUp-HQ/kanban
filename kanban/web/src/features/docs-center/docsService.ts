@@ -18,11 +18,152 @@ import {
 
 export type DocSectionHref = `/docs/${string}#${string}`;
 
-export function isDocSectionHref(href: string | undefined): href is DocSectionHref {
-  if (typeof href !== 'string') {
-    return false;
+const DOC_SECTION_HREF_RE = /^\/docs\/([A-Za-z0-9._-]+)#([A-Za-z0-9._-]+)$/;
+const SAFE_PATH_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
+const SAFE_HOSTNAME_RE = /^[A-Za-z0-9.-]+$/;
+const SAFE_PORT_RE = /^\d{1,5}$/;
+
+function validateUrlSegments(pathname: string): string[] | null {
+  const rawSegments = pathname.split('/').filter((segment) => segment.length > 0);
+  const safeSegments: string[] = [];
+  for (const segment of rawSegments) {
+    if (segment === '.' || segment === '..' || !SAFE_PATH_SEGMENT_RE.test(segment)) {
+      return null;
+    }
+    safeSegments.push(segment);
   }
-  return /^\/docs\/[^#\s]+#[^#\s]+$/.test(href.trim());
+  return safeSegments;
+}
+
+function validateOptionalHash(rawHashWithOctothorpe: string): string | null {
+  if (rawHashWithOctothorpe === '') {
+    return '';
+  }
+  const rawHash = rawHashWithOctothorpe.slice(1);
+  if (!SAFE_PATH_SEGMENT_RE.test(rawHash)) {
+    return null;
+  }
+  return `#${encodeURIComponent(rawHash)}`;
+}
+
+/**
+ * Validates and reconstructs a canonical `/docs/<slug>#<anchor>` href from constant
+ * prefixes and `encodeURIComponent`-encoded segments.
+ */
+export function sanitizeDocSectionHref(href: string | undefined): DocSectionHref | undefined {
+  if (typeof href !== 'string') {
+    return undefined;
+  }
+  const trimmed = href.trim();
+  const match = DOC_SECTION_HREF_RE.exec(trimmed);
+  const slug = match?.[1];
+  const anchor = match?.[2];
+  if (!slug || !anchor || slug === '.' || slug === '..') {
+    return undefined;
+  }
+  return `/docs/${encodeURIComponent(slug)}#${encodeURIComponent(anchor)}`;
+}
+
+/**
+ * Validates and reconstructs either a same-origin relative path (`/...`) or an
+ * `https://` documentation URL from constant prefixes and `encodeURIComponent`-encoded
+ * components.
+ */
+export function sanitizeSafeDocHref(href: string | undefined): string | undefined {
+  if (typeof href !== 'string') {
+    return undefined;
+  }
+  const trimmed = href.trim();
+  if (
+    trimmed === '' ||
+    trimmed.startsWith('//') ||
+    trimmed.startsWith('/\\') ||
+    trimmed.includes('\\')
+  ) {
+    return undefined;
+  }
+
+  if (trimmed.startsWith('/')) {
+    const hashIdx = trimmed.indexOf('#');
+    const rawPathPart = hashIdx === -1 ? trimmed : trimmed.slice(0, hashIdx);
+    const rawHashPart = hashIdx === -1 ? '' : trimmed.slice(hashIdx);
+    if (validateUrlSegments(rawPathPart) === null) {
+      return undefined;
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed, 'https://kanban.local');
+    } catch {
+      return undefined;
+    }
+    if (parsed.origin !== 'https://kanban.local' || parsed.search !== '') {
+      return undefined;
+    }
+    const segments = validateUrlSegments(parsed.pathname);
+    if (segments === null) {
+      return undefined;
+    }
+    const hashPart = validateOptionalHash(rawHashPart);
+    if (hashPart === null) {
+      return undefined;
+    }
+    return `/${segments.map((s) => encodeURIComponent(s)).join('/')}${hashPart}`;
+  }
+
+  if (trimmed.startsWith('https://')) {
+    const hashIdx = trimmed.indexOf('#');
+    const rawHashPart = hashIdx === -1 ? '' : trimmed.slice(hashIdx);
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return undefined;
+    }
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.username !== '' ||
+      parsed.password !== '' ||
+      parsed.search !== ''
+    ) {
+      return undefined;
+    }
+    if (
+      !SAFE_HOSTNAME_RE.test(parsed.hostname) ||
+      parsed.hostname.startsWith('.') ||
+      parsed.hostname.endsWith('.') ||
+      parsed.hostname.includes('..')
+    ) {
+      return undefined;
+    }
+    if (parsed.port !== '' && !SAFE_PORT_RE.test(parsed.port)) {
+      return undefined;
+    }
+    const beforeHash = hashIdx === -1 ? trimmed : trimmed.slice(0, hashIdx);
+    const firstSlashAfterHost = beforeHash.indexOf('/', 'https://'.length);
+    if (firstSlashAfterHost !== -1) {
+      if (validateUrlSegments(beforeHash.slice(firstSlashAfterHost)) === null) {
+        return undefined;
+      }
+    }
+    const segments = validateUrlSegments(parsed.pathname);
+    if (segments === null) {
+      return undefined;
+    }
+    const hashPart = validateOptionalHash(rawHashPart);
+    if (hashPart === null) {
+      return undefined;
+    }
+    const portPart = parsed.port !== '' ? `:${encodeURIComponent(parsed.port)}` : '';
+    const pathPart =
+      segments.length > 0 ? `/${segments.map((s) => encodeURIComponent(s)).join('/')}` : '';
+    return `https://${encodeURIComponent(parsed.hostname)}${portPart}${pathPart}${hashPart}`;
+  }
+
+  return undefined;
+}
+
+export function isDocSectionHref(href: string | undefined): href is DocSectionHref {
+  return sanitizeDocSectionHref(href) !== undefined;
 }
 
 export interface SearchResult {

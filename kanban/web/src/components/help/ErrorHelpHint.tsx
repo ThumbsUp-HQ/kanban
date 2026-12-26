@@ -9,7 +9,8 @@ import React, {
 import { createRoot, type Root } from 'react-dom/client';
 import { useOptionalShellPanels } from '../../app/shellPanels';
 import { FieldHelpHint } from './FieldHelpHint';
-import { resolveErrorHelp, type ErrorHelpEntry } from './errorHelpCatalog';
+import { DEFAULT_ERROR_HELP, resolveErrorHelp, type ErrorHelpEntry } from './errorHelpCatalog';
+import { sanitizeDocSectionHref } from '../../features/docs-center/docsService';
 import './ErrorHelpHint.css';
 
 export interface ErrorHelpHintProps {
@@ -34,13 +35,14 @@ export function ErrorHelpHint({
 }: ErrorHelpHintProps): JSX.Element {
   const shellPanels = useOptionalShellPanels();
   const entry: ErrorHelpEntry = resolveErrorHelp(error, code);
+  const safeDocHref = sanitizeDocSectionHref(entry.docHref) ?? DEFAULT_ERROR_HELP.docHref;
 
   const handleDocClick = (e: React.MouseEvent): void => {
     e.preventDefault();
     if (shellPanels) {
-      shellPanels.openPanel('help', { href: entry.docHref, title: entry.title });
+      shellPanels.openPanel('help', { href: safeDocHref, title: entry.title });
     } else {
-      window.location.assign(entry.docHref);
+      window.location.assign(safeDocHref);
     }
   };
 
@@ -71,7 +73,7 @@ export function ErrorHelpHint({
       <FieldHelpHint
         title={entry.title}
         summary={`${entry.summary} ${entry.remediation}`}
-        docHref={entry.docHref}
+        docHref={safeDocHref}
         testId={questionTestId}
         tabbable={false}
       />

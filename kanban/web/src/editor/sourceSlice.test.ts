@@ -213,9 +213,13 @@ Ending paragraph.`;
       }
       for (const mark of node.marks) {
         if (mark.type.name === 'link') {
-          const href = (mark.attrs.href as string).toLowerCase();
-          if (href.startsWith('javascript:')) {
-            throw new Error(`Dangerous javascript: link found: ${href}`);
+          const href = (mark.attrs.href as string).trim().toLowerCase();
+          if (
+            href.startsWith('javascript:') ||
+            href.startsWith('data:') ||
+            href.startsWith('vbscript:')
+          ) {
+            throw new Error(`Dangerous URI scheme link found: ${href}`);
           }
         }
       }

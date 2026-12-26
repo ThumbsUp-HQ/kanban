@@ -50,6 +50,7 @@ import {
   convertHtmlToMarkdown,
 } from '../../editor/clipboard/autoConvertPaste';
 import { pruneHiddenDom } from '../../editor/clipboard/hiddenDomPruner';
+import { escapeMarkdownAlt, isStandaloneSvgXml } from '../../editor/clipboard/markdownPasteUtils';
 import { SanitizedPastePill } from '../../editor/clipboard/SanitizedPastePill';
 import { SafeMarkdownPreview } from '../activity/SafeMarkdownPreview';
 import { MediaViewport } from '../../editor/media/MediaViewport';
@@ -961,7 +962,7 @@ function IssueSurfaceContent({
       try {
         const result = await defaultUploadAttachment(file, proj, targetIssueId);
         const targetUri = result.markdownUri !== '' ? result.markdownUri : `attachment://${result.id}`;
-        const safeAlt = file.name.replace(/[[\]]/g, '\\$&');
+        const safeAlt = escapeMarkdownAlt(file.name);
         if (isPdf) {
           insertTextInDesc(`[${safeAlt}](${targetUri})`, '', '');
         } else {
@@ -1024,13 +1025,7 @@ function IssueSurfaceContent({
 
       // Check standalone SVG XML text paste
       const plainText = clipboardData.getData('text/plain');
-      if (
-        plainText &&
-        plainText.trim().toLowerCase().endsWith('</svg>') &&
-        /^(?:<\?xml[\s\S]*?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s+svg[\s\S]*?>\s*)?<svg[\s>]/i.test(
-          plainText.trim(),
-        )
-      ) {
+      if (plainText && isStandaloneSvgXml(plainText)) {
         e.preventDefault();
         const svgFile = new File([plainText.trim()], 'pasted-diagram.svg', {
           type: 'image/svg+xml',
