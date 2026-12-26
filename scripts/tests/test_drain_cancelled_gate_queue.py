@@ -884,3 +884,93 @@ def test_remaining_branches_for_high_coverage(
     with pytest.raises(mod.McpTransportError, match="HTTP 429"):
         client.call_tool("search_tickets", {})
     assert len(sleeps) == mod.MAX_HTTP_RETRIES
+
+    # YAML block scalars (|-, >) do not terminate mapping before subsequent keys
+    rejection_yaml = (
+        "key: KAN-12\n"
+        "state: In Progress\n"
+        "verdict: NEEDS_WORK\n"
+        "comment: |-\n"
+        "  Line one of rejection\n"
+        "  Line two of rejection\n"
+        "findings:\n"
+        "- code: MISSING_PROOF\n"
+        "  detail: >\n"
+        "    wrapped line 1\n"
+        "    wrapped line 2\n"
+    )
+    parsed_rej = mod.parse_inline_safe_yaml(rejection_yaml)
+    assert parsed_rej["comment"] == "Line one of rejection\nLine two of rejection"
+    assert parsed_rej["findings"] == [
+        {"code": "MISSING_PROOF", "detail": "wrapped line 1 wrapped line 2"}
+    ]
+
+    # Immediate done & non-exception bounced in live drain_queue
+    live_qa_root = tmp_path / "docs" / "qa"
+    _make_qa_ticket(live_qa_root, "KAN-31", with_rc_report=True, canonical_rc=True)
+    _make_qa_ticket(live_qa_root, "KAN-32", with_rc_report=True, canonical_rc=True)
+    live_cfg = _make_config(tmp_path, poll_seconds=5)
+
+    def live_handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
+        if tool == "search_tickets" and args.get("gate_status") == "pending":
+            return {"total": 0, "items": []}
+        if tool == "search_tickets":
+            return {
+                "total": 2,
+                "items": [
+                    {"key": "KAN-31", "summary": "[DONE] Immediate pass"},
+                    {"key": "KAN-32", "summary": "[DONE] Immediate bounce"},
+                ],
+            }
+        if tool == "read_ticket":
+            ident = args["identifier"]
+            return {"key": ident, "summary": f"[DONE] {ident}"}
+        if tool == "complete_work":
+            if args["identifier"] == "KAN-31":
+                return {"key": "KAN-31", "state": "Done"}
+            return {"key": "KAN-32", "state": "In Progress", "verdict": "NEEDS_WORK"}
+        return {"key": args.get("identifier", "")}
+
+    live_summary = mod.drain_queue(_FakeMcpClient(live_handler), live_cfg, sleep_fn=lambda _s: None)
+    assert live_summary.done == 1
+    assert live_summary.bounced == 1
+
+
+def test_atomic_state_cleanup_and_sse_yaml_edge_branches(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover atomic write failure cleanup, SSE fallback, and YAML quote/comment branches."""
+    err_state_path = tmp_path / "atomic_fail" / "state.json"
+
+    def fail_replace(_self: Path, _target: Path) -> Path:
+        err_msg = "disk full"
+        raise OSError(err_msg)
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    with pytest.raises(OSError, match="disk full"):
+        mod.save_state_file_atomic(err_state_path, {"version": 1, "tickets": {}})
+    assert not list((tmp_path / "atomic_fail").glob(".gate-queue-state-*.tmp"))
+
+    sse_fallback = 'data: {"jsonrpc": "2.0", "method": "ping"}\n\n'
+    assert mod._parse_sse_jsonrpc(sse_fallback, 99) == {  # noqa: SLF001
+        "jsonrpc": "2.0",
+        "method": "ping",
+    }
+    assert mod.parse_inline_safe_yaml('k: "a \\" # b" # tail\nn: [1, [2, 3]]\n') == {
+        "k": 'a " # b',
+        "n": [1, [2, 3]],
+    }
+    assert mod._strip_yaml_comment("s: 'a # b' # tail") == "s: 'a # b'"  # noqa: SLF001
+    assert mod._is_gate_pending_ticket({"gate": {"status": "approved"}}) is False  # noqa: SLF001
+
+    monkeypatch.setattr(mod, "_MAX_PENDING_POLLS", 1)
+    assert (
+        mod._poll_until_gate_settles(  # noqa: SLF001
+            _FakeMcpClient(lambda _t, _a, _c: {"key": "KAN-1", "gate_status": "pending"}),
+            ticket_key="KAN-1",
+            poll_seconds=5,
+            sleep_fn=lambda _s: None,
+        )
+        == "bounced"
+    )

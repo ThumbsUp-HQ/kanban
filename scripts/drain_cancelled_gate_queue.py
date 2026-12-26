@@ -712,6 +712,33 @@ def _parse_yaml_block(
     return _parse_yaml_map(lines, idx, indent, depth=depth)
 
 
+def _parse_yaml_seq_mapping_item(
+    lines: list[tuple[int, str]],
+    idx: int,
+    line_indent: int,
+    rest: str,
+    *,
+    depth: int,
+) -> tuple[dict[str, Any], int]:
+    """Parse a '- key: val' mapping item inside a YAML block sequence."""
+    c_idx = _find_unquoted_colon(rest)
+    key = str(_parse_yaml_scalar(rest[:c_idx], depth=depth + 1) or "")
+    val_part = rest[c_idx + 1 :].strip()
+    entry: dict[str, Any] = {}
+    if val_part in _BLOCK_SCALAR_INDICATORS:
+        entry[key], idx = _consume_yaml_block_scalar(lines, idx, line_indent, val_part)
+    elif val_part:
+        entry[key] = _parse_yaml_scalar(val_part, depth=depth + 1)
+    elif idx < len(lines) and lines[idx][0] > line_indent + 1:
+        entry[key], idx = _parse_yaml_block(lines, idx, lines[idx][0], depth=depth + 1)
+    else:
+        entry[key] = None
+    if idx < len(lines) and lines[idx][0] > line_indent:
+        extra, idx = _parse_yaml_map(lines, idx, lines[idx][0], depth=depth + 1)
+        entry.update(extra)
+    return (entry, idx)
+
+
 def _parse_yaml_seq(
     lines: list[tuple[int, str]],
     idx: int,
@@ -723,9 +750,7 @@ def _parse_yaml_seq(
     items: list[Any] = []
     while idx < len(lines):
         line_indent, text = lines[idx]
-        if line_indent < indent or not (text.startswith("- ") or text == "-"):
-            break
-        if line_indent > indent:
+        if line_indent != indent or not (text.startswith("- ") or text == "-"):
             break
         rest = text[1:].lstrip()
         idx += 1
@@ -738,22 +763,33 @@ def _parse_yaml_seq(
             continue
         c_idx = _find_unquoted_colon(rest)
         if c_idx != -1:
-            key = str(_parse_yaml_scalar(rest[:c_idx], depth=depth + 1) or "")
-            val_part = rest[c_idx + 1 :].strip()
-            entry: dict[str, Any] = {}
-            if val_part:
-                entry[key] = _parse_yaml_scalar(val_part, depth=depth + 1)
-            elif idx < len(lines) and lines[idx][0] > line_indent + 1:
-                entry[key], idx = _parse_yaml_block(lines, idx, lines[idx][0], depth=depth + 1)
-            else:
-                entry[key] = None
-            if idx < len(lines) and lines[idx][0] > line_indent:
-                extra, idx = _parse_yaml_map(lines, idx, lines[idx][0], depth=depth + 1)
-                entry.update(extra)
+            entry, idx = _parse_yaml_seq_mapping_item(
+                lines, idx, line_indent, rest, depth=depth
+            )
             items.append(entry)
         else:
             items.append(_parse_yaml_scalar(rest, depth=depth + 1))
     return (items, idx)
+
+
+_BLOCK_SCALAR_INDICATORS: Final[frozenset[str]] = frozenset(
+    {"|", "|-", "|+", ">", ">-", ">+"}
+)
+
+
+def _consume_yaml_block_scalar(
+    lines: list[tuple[int, str]],
+    idx: int,
+    parent_indent: int,
+    indicator: str,
+) -> tuple[str, int]:
+    """Consume indented lines under a YAML block scalar indicator (| / >)."""
+    collected: list[str] = []
+    while idx < len(lines) and lines[idx][0] > parent_indent:
+        collected.append(lines[idx][1])
+        idx += 1
+    joiner = "\n" if indicator.startswith("|") else " "
+    return (joiner.join(collected), idx)
 
 
 def _parse_yaml_map(
@@ -767,9 +803,7 @@ def _parse_yaml_map(
     mapping: dict[str, Any] = {}
     while idx < len(lines):
         line_indent, text = lines[idx]
-        if line_indent < indent or line_indent > indent:
-            break
-        if text.startswith("- ") or text == "-":
+        if line_indent != indent or text.startswith("- ") or text == "-":
             break
         c_idx = _find_unquoted_colon(text)
         if c_idx == -1:
@@ -778,7 +812,9 @@ def _parse_yaml_map(
         key = str(_parse_yaml_scalar(text[:c_idx], depth=depth + 1) or "")
         val_part = text[c_idx + 1 :].strip()
         idx += 1
-        if val_part:
+        if val_part in _BLOCK_SCALAR_INDICATORS:
+            mapping[key], idx = _consume_yaml_block_scalar(lines, idx, line_indent, val_part)
+        elif val_part:
             mapping[key] = _parse_yaml_scalar(val_part, depth=depth + 1)
         elif idx < len(lines) and lines[idx][0] > line_indent:
             mapping[key], idx = _parse_yaml_block(lines, idx, lines[idx][0], depth=depth + 1)
