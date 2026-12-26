@@ -1,51 +1,38 @@
-=== Phase 2 Python Docs & Contract Test Suite (16 test modules) ===
+=== KAN-901 Python Tests ===
+$ uv run pytest --noconftest -W error -v kanban/tests/test_docs_custom_fields_guide.py kanban/tests/test_docs_flow_telemetry_guide.py
 ============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/.venv/bin/python
+hypothesis profile 'default'
 rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collected 132 items
+collecting ... collected 8 items
 
-scripts/tests/test_sync_wiki_bundle.py ..........                        [  7%]
-scripts/tests/test_sync_dockerhub_readme.py ............                 [ 16%]
-kanban/tests/docs/test_check_docs_taxonomy.py .......................... [ 36%]
-..                                                                       [ 37%]
-kanban/tests/docs/test_wiki_media_audit.py .............                 [ 47%]
-kanban/tests/docs/test_readme_trust_badges.py .....                      [ 51%]
-kanban/tests/docs/test_first_run_onboarding.py .......                   [ 56%]
-kanban/tests/docs/test_engineering_process_docs.py ....                  [ 59%]
-kanban/tests/test_wiki_bundle_sync.py ........                           [ 65%]
-kanban/tests/test_feature_comparison_parity.py ..........                [ 73%]
-kanban/tests/test_docs_migration_guide.py .....                          [ 77%]
-kanban/tests/test_docs_custom_fields_guide.py ....                       [ 80%]
-kanban/tests/test_docs_flow_telemetry_guide.py ....                      [ 83%]
-kanban/tests/test_docs_agent_safety_guide.py ....                        [ 86%]
-kanban/tests/test_docs_diagnostics_guide.py ....                         [ 89%]
-kanban/tests/test_docs_service_auth_guide.py ....                        [ 92%]
-kanban/tests/security/test_security_model_contract.py ..........         [100%]
+kanban/tests/test_docs_custom_fields_guide.py::test_custom_fields_guide_taxonomy PASSED [ 12%]
+kanban/tests/test_docs_custom_fields_guide.py::test_custom_fields_guide_markdown_content PASSED [ 25%]
+kanban/tests/test_docs_custom_fields_guide.py::test_custom_fields_guide_no_forbidden_dashes PASSED [ 37%]
+kanban/tests/test_docs_custom_fields_guide.py::test_custom_fields_guide_sections_and_anchors PASSED [ 50%]
+kanban/tests/test_docs_flow_telemetry_guide.py::test_flow_telemetry_guide_taxonomy PASSED [ 62%]
+kanban/tests/test_docs_flow_telemetry_guide.py::test_flow_telemetry_guide_markdown_content PASSED [ 75%]
+kanban/tests/test_docs_flow_telemetry_guide.py::test_flow_telemetry_guide_no_forbidden_dashes PASSED [ 87%]
+kanban/tests/test_docs_flow_telemetry_guide.py::test_flow_telemetry_guide_sections_and_anchors PASSED [100%]
 
-================================ tests coverage ================================
-_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+============================== 8 passed in 0.20s ===============================
 
-Name                             Stmts   Miss Branch BrPart  Cover   Missing
-----------------------------------------------------------------------------
-scripts/check_docs_taxonomy.py     474     19    222     17    95%   124->130, 150->149, 192->200, 197-198, 232, 246, 304->303, 378, 414->420, 460, 482->499, 515-516, 540-544, 562, 616, 639-641, 660, 702-703, 874
-scripts/sync_wiki_bundle.py        279      4    104      5    98%   389->391, 909, 966, 1234, 1305
-----------------------------------------------------------------------------
-TOTAL                              753     23    326     22    96%
-============================= 132 passed in 25.26s =============================
+[exit_code=0]
 
-=== Phase 2 Web Docs & Link Unit Test Suite (4 targeted files) ===
+=== KAN-901 Web Docs & Navigation Tests ===
+$ pnpm --dir kanban/web test:unit src/app/routes.test.tsx src/features/your-work/YourWorkView.test.tsx src/features/docs-center/__tests__/DocsCenterImages.test.tsx src/features/docs-center/__tests__/DocsCenter.test.tsx
 
 > @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
-> vitest run src/features/docs-center/__tests__/DocsCenter.test.tsx src/features/docs-center/__tests__/DocsCenterImages.test.tsx src/app/routes.test.tsx src/features/your-work/YourWorkView.test.tsx
+> vitest run src/app/routes.test.tsx src/features/your-work/YourWorkView.test.tsx src/features/docs-center/__tests__/DocsCenterImages.test.tsx src/features/docs-center/__tests__/DocsCenter.test.tsx
 
 
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/faad8a44-d47f-4f44-b844-56ba426efd5c/swarm-engine-lead-2fdde4ff/kanban/web
 
- ✓ src/features/docs-center/__tests__/DocsCenterImages.test.tsx (22 tests) 282ms
- ✓ src/features/your-work/YourWorkView.test.tsx (20 tests) 470ms
+ ✓ src/features/docs-center/__tests__/DocsCenterImages.test.tsx (24 tests) 309ms
+ ✓ src/features/your-work/YourWorkView.test.tsx (20 tests) 538ms
 stderr | src/app/routes.test.tsx > routes and AppShell integration > renders AppShell with sidebar items, breadcrumb, and layout=board selection
 An update to FilterDisplayBar inside a test was not wrapped in act(...).
 
@@ -314,27 +301,27 @@ Attempted to synchronously unmount a root while React was already rendering. Rea
 stderr | src/app/routes.test.tsx > IssuesWorkspaceRoute > KAN-11: Drafts empty-state CTA link and Mcp redirects > covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes
 Attempted to synchronously unmount a root while React was already rendering. React cannot finish unmounting the root until the current render has completed, which may lead to a race condition.
 
- ✓ src/app/routes.test.tsx (42 tests) 4432ms
+ ✓ src/app/routes.test.tsx (42 tests) 4779ms
    ✓ routes and AppShell integration (15)
-     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 441ms
-     ✓ renders various project routes, auth routes, and dev story routes 663ms
+     ✓ renders AppShell with sidebar items, breadcrumb, and layout=board selection 515ms
+     ✓ renders various project routes, auth routes, and dev story routes 704ms
    ✓ IssuesWorkspaceRoute (27)
      ✓ KAN-11: Drafts empty-state CTA link and Mcp redirects (4)
-       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 758ms
- ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (66 tests) 7559ms
-   ✓ DocsCenter & Help System (KAN-16) (66)
+       ✓ covers ProjectMcpRedirect, WorkspaceMcpRedirect, and AdminMcpRedirect routes 845ms
+ ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (67 tests) 8363ms
+   ✓ DocsCenter & Help System (KAN-16) (67)
      ✓ DocsCenterPage Component (13)
-       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 445ms
-     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (29)
-       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 927ms
-       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1006ms
-       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1809ms
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 471ms
+     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (30)
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 1024ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1114ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 1943ms
 
  Test Files  4 passed (4)
-      Tests  150 passed (150)
-   Start at  00:38:29
-   Duration  8.80s (tests 72%, environment 17%, import 8%, transform 3%)
+      Tests  153 passed (153)
+   Start at  01:05:18
+   Duration  9.76s (tests 71%, environment 16%, import 9%, transform 4%)
 
 
-=== Full Web Unit Test Suite Summary ===
-Executed full pnpm --dir kanban/web test:unit: Test Files 348 passed (348), Tests 5288 passed (5288)
+[exit_code=0]
+
