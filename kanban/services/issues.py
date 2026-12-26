@@ -134,6 +134,7 @@ from kanban.services.activity import ActivityEventType, JSONValue, record_activi
 from kanban.services.assignees import get_issue_assignees
 from kanban.services.issue_keys import _ISSUE_KEY_RE, resolve_issue_ref
 from kanban.services.issue_provenance import build_issue_provenance
+from kanban.services.principals import format_principal_handle
 from kanban.services.projects import get_project_or_404
 from kanban.workflows.engine import TransitionEngine
 
@@ -1082,7 +1083,10 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
                     kind="principal",
                     principal=PrincipalSummary(
                         id=a_principal_id,
-                        handle=a_handle or "",
+                        handle=format_principal_handle(
+                            canonical_key=a_handle,
+                            display_name=a_display_name,
+                        ),
                         display_name=a_display_name or "",
                         type=a_principal_type or "USER",
                     ),

@@ -63,7 +63,7 @@ async def test_case_1_positive_assign_and_get_and_activity(
     assign_data = resp_assign.json()
     assert assign_data["kind"] == "principal"
     assert assign_data["principal"]["id"] == str(viewer.id)
-    assert assign_data["principal"]["handle"] == viewer.handle
+    assert assign_data["principal"]["handle"] == f"@{viewer.handle}"
     assert assign_data["principal"]["type"] == "USER"
 
     # 2b. Assign free text vendor
@@ -83,7 +83,7 @@ async def test_case_1_positive_assign_and_get_and_activity(
     assert "assignees" in get_data
     assert len(get_data["assignees"]) == 2
     assert get_data["assignees"][0]["id"] == assign_data["id"]
-    assert get_data["assignees"][0]["principal"]["handle"] == viewer.handle
+    assert get_data["assignees"][0]["principal"]["handle"] == f"@{viewer.handle}"
     assert get_data["assignees"][1]["id"] == ft_data["id"]
     assert get_data["assignees"][1]["free_text"] == "Security Vendor Team"
 
@@ -667,7 +667,7 @@ async def test_extra_permissions_and_payload_validations(
     )
     assert resp_agent.status_code == 201, resp_agent.text
     assert resp_agent.json()["principal"]["type"] == "AGENT"
-    assert resp_agent.json()["principal"]["handle"] == "review-bot"
+    assert resp_agent.json()["principal"]["handle"] == "@review-bot"
 
     # 5. Direct add_assignee call with uuid.UUID instance in body.principal
     agent_assignee_id = resp_agent.json()["id"]
