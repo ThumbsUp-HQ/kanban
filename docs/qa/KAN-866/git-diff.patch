@@ -341,13 +341,13 @@ index 00000000..87b402c0
 +END $$;
 diff --git a/database/migrations/versions/p6_68_fake_env_decoy_settings.py b/database/migrations/versions/p6_68_fake_env_decoy_settings.py
 new file mode 100644
-index 00000000..41d607ac
+index 00000000..47d14b17
 --- /dev/null
 +++ b/database/migrations/versions/p6_68_fake_env_decoy_settings.py
 @@ -0,0 +1,28 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
-+"""Add fake_env_decoy_enabled and salt to system_settings
++"""Add fake_env_decoy_enabled and salt to system_settings.
 +
 +Revision ID: p6_68_fake_env_decoy_settings
 +Revises: p6_67_project_benchmark_fixture_flag
@@ -2004,10 +2004,260 @@ index 00000000..de259ac7
 +  });
 +});
 diff --git a/kanban/web/openapi.json b/kanban/web/openapi.json
-index 4044a105..de15bd67 100644
+index 4044a105..c2c170dc 100644
 --- a/kanban/web/openapi.json
 +++ b/kanban/web/openapi.json
-@@ -14844,6 +14844,11 @@
+@@ -1455,6 +1455,18 @@
+             "title": "Custom Notes",
+             "type": "string"
+           },
++          "enable_closing_gates": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Optional override for reality-checker closing gates",
++            "title": "Enable Closing Gates"
++          },
+           "execution_mode": {
+             "default": "swarm",
+             "description": "Preferred execution topology",
+@@ -1466,6 +1478,65 @@
+             "title": "Execution Mode",
+             "type": "string"
+           },
++          "execution_topology": {
++            "anyOf": [
++              {
++                "enum": [
++                  "single_thread",
++                  "teamwork",
++                  "swarm"
++                ],
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Optional override for execution topology (single_thread|teamwork|swarm)",
++            "title": "Execution Topology"
++          },
++          "install_manager_skill": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Optional override for installing the kanban-agent-manager skill",
++            "title": "Install Manager Skill"
++          },
++          "install_ticket_skill": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Optional override for installing the kanban-ticket skill",
++            "title": "Install Ticket Skill"
++          },
++          "level": {
++            "anyOf": [
++              {
++                "enum": [
++                  "level_1_manual",
++                  "level_2_exec",
++                  "level_3_plan_exec",
++                  "level_4_factory"
++                ],
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Optional 4-level onboarding automation tier (level_1_manual..level_4_factory)",
++            "title": "Level"
++          },
+           "model_strategy": {
+             "default": "quota_sipping_flash",
+             "description": "Model tier and token allocation strategy",
+@@ -1477,6 +1548,39 @@
+             "title": "Model Strategy",
+             "type": "string"
+           },
++          "persistence_scope": {
++            "anyOf": [
++              {
++                "enum": [
++                  "local_only",
++                  "global_allowed"
++                ],
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Optional override for skill persistence scope (local_only|global_allowed)",
++            "title": "Persistence Scope"
++          },
++          "planning_subagents": {
++            "anyOf": [
++              {
++                "enum": [
++                  "none",
++                  "single",
++                  "multi"
++                ],
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Optional override for planning sub-agent consultation (none|single|multi)",
++            "title": "Planning Subagents"
++          },
+           "qa_rigor": {
+             "default": "strict_forensic",
+             "description": "QA verification and coverage gate rigor",
+@@ -1518,6 +1622,18 @@
+             "description": "Custom onboarding instructions or constraints (max 4096 bytes)",
+             "title": "Custom Notes"
+           },
++          "enable_closing_gates": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Optional override for reality-checker closing gates",
++            "title": "Enable Closing Gates"
++          },
+           "execution_mode": {
+             "anyOf": [
+               {
+@@ -1535,6 +1651,65 @@
+             "description": "Preferred execution topology",
+             "title": "Execution Mode"
+           },
++          "execution_topology": {
++            "anyOf": [
++              {
++                "enum": [
++                  "single_thread",
++                  "teamwork",
++                  "swarm"
++                ],
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Optional override for execution topology (single_thread|teamwork|swarm)",
++            "title": "Execution Topology"
++          },
++          "install_manager_skill": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Optional override for installing the kanban-agent-manager skill",
++            "title": "Install Manager Skill"
++          },
++          "install_ticket_skill": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Optional override for installing the kanban-ticket skill",
++            "title": "Install Ticket Skill"
++          },
++          "level": {
++            "anyOf": [
++              {
++                "enum": [
++                  "level_1_manual",
++                  "level_2_exec",
++                  "level_3_plan_exec",
++                  "level_4_factory"
++                ],
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Optional 4-level onboarding automation tier (level_1_manual..level_4_factory)",
++            "title": "Level"
++          },
+           "model_strategy": {
+             "anyOf": [
+               {
+@@ -1552,6 +1727,39 @@
+             "description": "Model tier and token allocation strategy",
+             "title": "Model Strategy"
+           },
++          "persistence_scope": {
++            "anyOf": [
++              {
++                "enum": [
++                  "local_only",
++                  "global_allowed"
++                ],
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Optional override for skill persistence scope (local_only|global_allowed)",
++            "title": "Persistence Scope"
++          },
++          "planning_subagents": {
++            "anyOf": [
++              {
++                "enum": [
++                  "none",
++                  "single",
++                  "multi"
++                ],
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "description": "Optional override for planning sub-agent consultation (none|single|multi)",
++            "title": "Planning Subagents"
++          },
+           "qa_rigor": {
+             "anyOf": [
+               {
+@@ -14844,6 +15052,11 @@
              "title": "Env Extra Origins",
              "type": "array"
            },
@@ -2019,7 +2269,7 @@ index 4044a105..de15bd67 100644
            "persisted": {
              "default": false,
              "title": "Persisted",
-@@ -24656,6 +24661,11 @@
+@@ -24656,6 +24869,11 @@
              "title": "Extra Public Origins",
              "type": "array"
            },
@@ -2031,7 +2281,7 @@ index 4044a105..de15bd67 100644
            "persisted": {
              "default": false,
              "title": "Persisted",
-@@ -24754,6 +24764,17 @@
+@@ -24754,6 +24972,17 @@
              ],
              "title": "Extra Public Origins"
            },
@@ -2049,24 +2299,264 @@ index 4044a105..de15bd67 100644
            "webauthn_multi_origin_policy": {
              "anyOf": [
                {
-@@ -29684,9 +29705,9 @@
+@@ -26493,6 +26722,17 @@
+             ],
+             "title": "Custom Notes"
+           },
++          "enable_closing_gates": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Enable Closing Gates"
++          },
+           "execution_mode": {
+             "anyOf": [
+               {
+@@ -26509,6 +26749,22 @@
+             ],
+             "title": "Execution Mode"
+           },
++          "execution_topology": {
++            "anyOf": [
++              {
++                "enum": [
++                  "single_thread",
++                  "teamwork",
++                  "swarm"
++                ],
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Execution Topology"
++          },
+           "focus_mute_minutes": {
+             "anyOf": [
+               {
+@@ -26522,6 +26778,45 @@
+             ],
+             "title": "Focus Mute Minutes"
+           },
++          "install_manager_skill": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Install Manager Skill"
++          },
++          "install_ticket_skill": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Install Ticket Skill"
++          },
++          "level": {
++            "anyOf": [
++              {
++                "enum": [
++                  "level_1_manual",
++                  "level_2_exec",
++                  "level_3_plan_exec",
++                  "level_4_factory"
++                ],
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Level"
++          },
+           "model_strategy": {
+             "anyOf": [
+               {
+@@ -26538,6 +26833,21 @@
+             ],
+             "title": "Model Strategy"
+           },
++          "persistence_scope": {
++            "anyOf": [
++              {
++                "enum": [
++                  "local_only",
++                  "global_allowed"
++                ],
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Persistence Scope"
++          },
+           "pinned_achievement_ids": {
+             "anyOf": [
+               {
+@@ -26552,6 +26862,22 @@
+             ],
+             "title": "Pinned Achievement Ids"
+           },
++          "planning_subagents": {
++            "anyOf": [
++              {
++                "enum": [
++                  "none",
++                  "single",
++                  "multi"
++                ],
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Planning Subagents"
++          },
+           "qa_rigor": {
+             "anyOf": [
+               {
+@@ -29684,9 +30010,9 @@
    },
    "info": {
      "title": "\ud83d\udc4dkanban API",
 -    "version": "0.2.3379",
 -    "x-build-commit": "803cfabe2898",
 -    "x-openapi-bundle-hash": "563ab456d40199d7a5f853d0148e726e93d53dae52bc33eeb48d30033be3b522"
-+    "version": "0.2.3381",
-+    "x-build-commit": "69d27a2cbd94",
-+    "x-openapi-bundle-hash": "2eed4dca9d207f00a4eab9742d72c2bcf734cbdea6440266bcf77b3c6aa988a5"
++    "version": "0.2.3408",
++    "x-build-commit": "8b03d9f38f6d",
++    "x-openapi-bundle-hash": "9aa53a47f6b92b071a92249759b2c27d4fa9c8db642a7f15186aebe528edd31c"
    },
    "openapi": "3.1.0",
    "paths": {
 diff --git a/kanban/web/src/api/schema.gen.ts b/kanban/web/src/api/schema.gen.ts
-index 9622e459..ce59cb2c 100644
+index 9622e459..f100b169 100644
 --- a/kanban/web/src/api/schema.gen.ts
 +++ b/kanban/web/src/api/schema.gen.ts
-@@ -13953,6 +13953,11 @@ export interface components {
+@@ -7874,6 +7874,11 @@ export interface components {
+              * @default
+              */
+             custom_notes: string;
++            /**
++             * Enable Closing Gates
++             * @description Optional override for reality-checker closing gates
++             */
++            enable_closing_gates?: boolean | null;
+             /**
+              * Execution Mode
+              * @description Preferred execution topology
+@@ -7881,6 +7886,26 @@ export interface components {
+              * @enum {string}
+              */
+             execution_mode: "single_thread" | "teamwork" | "swarm";
++            /**
++             * Execution Topology
++             * @description Optional override for execution topology (single_thread|teamwork|swarm)
++             */
++            execution_topology?: ("single_thread" | "teamwork" | "swarm") | null;
++            /**
++             * Install Manager Skill
++             * @description Optional override for installing the kanban-agent-manager skill
++             */
++            install_manager_skill?: boolean | null;
++            /**
++             * Install Ticket Skill
++             * @description Optional override for installing the kanban-ticket skill
++             */
++            install_ticket_skill?: boolean | null;
++            /**
++             * Level
++             * @description Optional 4-level onboarding automation tier (level_1_manual..level_4_factory)
++             */
++            level?: ("level_1_manual" | "level_2_exec" | "level_3_plan_exec" | "level_4_factory") | null;
+             /**
+              * Model Strategy
+              * @description Model tier and token allocation strategy
+@@ -7888,6 +7913,16 @@ export interface components {
+              * @enum {string}
+              */
+             model_strategy: "quota_sipping_flash" | "hybrid" | "unconstrained_max";
++            /**
++             * Persistence Scope
++             * @description Optional override for skill persistence scope (local_only|global_allowed)
++             */
++            persistence_scope?: ("local_only" | "global_allowed") | null;
++            /**
++             * Planning Subagents
++             * @description Optional override for planning sub-agent consultation (none|single|multi)
++             */
++            planning_subagents?: ("none" | "single" | "multi") | null;
+             /**
+              * Qa Rigor
+              * @description QA verification and coverage gate rigor
+@@ -7913,16 +7948,51 @@ export interface components {
+              * @description Custom onboarding instructions or constraints (max 4096 bytes)
+              */
+             custom_notes?: string | null;
++            /**
++             * Enable Closing Gates
++             * @description Optional override for reality-checker closing gates
++             */
++            enable_closing_gates?: boolean | null;
+             /**
+              * Execution Mode
+              * @description Preferred execution topology
+              */
+             execution_mode?: ("single_thread" | "teamwork" | "swarm") | null;
++            /**
++             * Execution Topology
++             * @description Optional override for execution topology (single_thread|teamwork|swarm)
++             */
++            execution_topology?: ("single_thread" | "teamwork" | "swarm") | null;
++            /**
++             * Install Manager Skill
++             * @description Optional override for installing the kanban-agent-manager skill
++             */
++            install_manager_skill?: boolean | null;
++            /**
++             * Install Ticket Skill
++             * @description Optional override for installing the kanban-ticket skill
++             */
++            install_ticket_skill?: boolean | null;
++            /**
++             * Level
++             * @description Optional 4-level onboarding automation tier (level_1_manual..level_4_factory)
++             */
++            level?: ("level_1_manual" | "level_2_exec" | "level_3_plan_exec" | "level_4_factory") | null;
+             /**
+              * Model Strategy
+              * @description Model tier and token allocation strategy
+              */
+             model_strategy?: ("quota_sipping_flash" | "hybrid" | "unconstrained_max") | null;
++            /**
++             * Persistence Scope
++             * @description Optional override for skill persistence scope (local_only|global_allowed)
++             */
++            persistence_scope?: ("local_only" | "global_allowed") | null;
++            /**
++             * Planning Subagents
++             * @description Optional override for planning sub-agent consultation (none|single|multi)
++             */
++            planning_subagents?: ("none" | "single" | "multi") | null;
+             /**
+              * Qa Rigor
+              * @description QA verification and coverage gate rigor
+@@ -13953,6 +14023,11 @@ export interface components {
              detected_origin: string;
              /** Env Extra Origins */
              env_extra_origins?: string[];
@@ -2078,7 +2568,7 @@ index 9622e459..ce59cb2c 100644
              /**
               * Persisted
               * @default false
-@@ -18484,6 +18489,11 @@ export interface components {
+@@ -18484,6 +18559,11 @@ export interface components {
              env_extra_origins?: string[];
              /** Extra Public Origins */
              extra_public_origins?: string[];
@@ -2090,7 +2580,7 @@ index 9622e459..ce59cb2c 100644
              /**
               * Persisted
               * @default false
-@@ -18522,6 +18532,8 @@ export interface components {
+@@ -18522,6 +18602,8 @@ export interface components {
              enable_issue_import?: boolean | null;
              /** Extra Public Origins */
              extra_public_origins?: string[] | null;
@@ -2099,6 +2589,35 @@ index 9622e459..ce59cb2c 100644
              /** Webauthn Multi Origin Policy */
              webauthn_multi_origin_policy?: ("allow" | "deny") | null;
          };
+@@ -19139,14 +19221,28 @@ export interface components {
+             agent_onboarding_prefs?: components["schemas"]["AgentOnboardingPrefsPatch"] | null;
+             /** Custom Notes */
+             custom_notes?: string | null;
++            /** Enable Closing Gates */
++            enable_closing_gates?: boolean | null;
+             /** Execution Mode */
+             execution_mode?: ("single_thread" | "teamwork" | "swarm") | null;
++            /** Execution Topology */
++            execution_topology?: ("single_thread" | "teamwork" | "swarm") | null;
+             /** Focus Mute Minutes */
+             focus_mute_minutes?: number | null;
++            /** Install Manager Skill */
++            install_manager_skill?: boolean | null;
++            /** Install Ticket Skill */
++            install_ticket_skill?: boolean | null;
++            /** Level */
++            level?: ("level_1_manual" | "level_2_exec" | "level_3_plan_exec" | "level_4_factory") | null;
+             /** Model Strategy */
+             model_strategy?: ("quota_sipping_flash" | "hybrid" | "unconstrained_max") | null;
++            /** Persistence Scope */
++            persistence_scope?: ("local_only" | "global_allowed") | null;
+             /** Pinned Achievement Ids */
+             pinned_achievement_ids?: string[] | null;
++            /** Planning Subagents */
++            planning_subagents?: ("none" | "single" | "multi") | null;
+             /** Qa Rigor */
+             qa_rigor?: ("standard" | "strict_forensic") | null;
+             /** Scope */
 diff --git a/kanban/web/src/features/admin/AdminDiagnosticsStudio.css b/kanban/web/src/features/admin/AdminDiagnosticsStudio.css
 index 8176ae69..2525c9a7 100644
 --- a/kanban/web/src/features/admin/AdminDiagnosticsStudio.css

@@ -1455,6 +1455,18 @@
             "title": "Custom Notes",
             "type": "string"
           },
+          "enable_closing_gates": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional override for reality-checker closing gates",
+            "title": "Enable Closing Gates"
+          },
           "execution_mode": {
             "default": "swarm",
             "description": "Preferred execution topology",
@@ -1466,6 +1478,65 @@
             "title": "Execution Mode",
             "type": "string"
           },
+          "execution_topology": {
+            "anyOf": [
+              {
+                "enum": [
+                  "single_thread",
+                  "teamwork",
+                  "swarm"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional override for execution topology (single_thread|teamwork|swarm)",
+            "title": "Execution Topology"
+          },
+          "install_manager_skill": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional override for installing the kanban-agent-manager skill",
+            "title": "Install Manager Skill"
+          },
+          "install_ticket_skill": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional override for installing the kanban-ticket skill",
+            "title": "Install Ticket Skill"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "level_1_manual",
+                  "level_2_exec",
+                  "level_3_plan_exec",
+                  "level_4_factory"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional 4-level onboarding automation tier (level_1_manual..level_4_factory)",
+            "title": "Level"
+          },
           "model_strategy": {
             "default": "quota_sipping_flash",
             "description": "Model tier and token allocation strategy",
@@ -1476,6 +1547,39 @@
             ],
             "title": "Model Strategy",
             "type": "string"
+          },
+          "persistence_scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "local_only",
+                  "global_allowed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional override for skill persistence scope (local_only|global_allowed)",
+            "title": "Persistence Scope"
+          },
+          "planning_subagents": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "single",
+                  "multi"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional override for planning sub-agent consultation (none|single|multi)",
+            "title": "Planning Subagents"
           },
           "qa_rigor": {
             "default": "strict_forensic",
@@ -1518,6 +1622,18 @@
             "description": "Custom onboarding instructions or constraints (max 4096 bytes)",
             "title": "Custom Notes"
           },
+          "enable_closing_gates": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional override for reality-checker closing gates",
+            "title": "Enable Closing Gates"
+          },
           "execution_mode": {
             "anyOf": [
               {
@@ -1535,6 +1651,65 @@
             "description": "Preferred execution topology",
             "title": "Execution Mode"
           },
+          "execution_topology": {
+            "anyOf": [
+              {
+                "enum": [
+                  "single_thread",
+                  "teamwork",
+                  "swarm"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional override for execution topology (single_thread|teamwork|swarm)",
+            "title": "Execution Topology"
+          },
+          "install_manager_skill": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional override for installing the kanban-agent-manager skill",
+            "title": "Install Manager Skill"
+          },
+          "install_ticket_skill": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional override for installing the kanban-ticket skill",
+            "title": "Install Ticket Skill"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "level_1_manual",
+                  "level_2_exec",
+                  "level_3_plan_exec",
+                  "level_4_factory"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional 4-level onboarding automation tier (level_1_manual..level_4_factory)",
+            "title": "Level"
+          },
           "model_strategy": {
             "anyOf": [
               {
@@ -1551,6 +1726,39 @@
             ],
             "description": "Model tier and token allocation strategy",
             "title": "Model Strategy"
+          },
+          "persistence_scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "local_only",
+                  "global_allowed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional override for skill persistence scope (local_only|global_allowed)",
+            "title": "Persistence Scope"
+          },
+          "planning_subagents": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "single",
+                  "multi"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional override for planning sub-agent consultation (none|single|multi)",
+            "title": "Planning Subagents"
           },
           "qa_rigor": {
             "anyOf": [
@@ -26514,6 +26722,17 @@
             ],
             "title": "Custom Notes"
           },
+          "enable_closing_gates": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enable Closing Gates"
+          },
           "execution_mode": {
             "anyOf": [
               {
@@ -26530,6 +26749,22 @@
             ],
             "title": "Execution Mode"
           },
+          "execution_topology": {
+            "anyOf": [
+              {
+                "enum": [
+                  "single_thread",
+                  "teamwork",
+                  "swarm"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Topology"
+          },
           "focus_mute_minutes": {
             "anyOf": [
               {
@@ -26542,6 +26777,45 @@
               }
             ],
             "title": "Focus Mute Minutes"
+          },
+          "install_manager_skill": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Manager Skill"
+          },
+          "install_ticket_skill": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Ticket Skill"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "level_1_manual",
+                  "level_2_exec",
+                  "level_3_plan_exec",
+                  "level_4_factory"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
           },
           "model_strategy": {
             "anyOf": [
@@ -26559,6 +26833,21 @@
             ],
             "title": "Model Strategy"
           },
+          "persistence_scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "local_only",
+                  "global_allowed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persistence Scope"
+          },
           "pinned_achievement_ids": {
             "anyOf": [
               {
@@ -26572,6 +26861,22 @@
               }
             ],
             "title": "Pinned Achievement Ids"
+          },
+          "planning_subagents": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "single",
+                  "multi"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planning Subagents"
           },
           "qa_rigor": {
             "anyOf": [
@@ -29705,9 +30010,9 @@
   },
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.3381",
-    "x-build-commit": "69d27a2cbd94",
-    "x-openapi-bundle-hash": "2eed4dca9d207f00a4eab9742d72c2bcf734cbdea6440266bcf77b3c6aa988a5"
+    "version": "0.2.3408",
+    "x-build-commit": "8b03d9f38f6d",
+    "x-openapi-bundle-hash": "9aa53a47f6b92b071a92249759b2c27d4fa9c8db642a7f15186aebe528edd31c"
   },
   "openapi": "3.1.0",
   "paths": {

@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Add fake_env_decoy_enabled and salt to system_settings
+"""Add fake_env_decoy_enabled and salt to system_settings.
 
 Revision ID: p6_68_fake_env_decoy_settings
 Revises: p6_67_project_benchmark_fixture_flag

@@ -1,6 +1,8 @@
+dec88adb2b03c3ec78dc1b1919874911f960e2cbfb9d2308752037f7016abc4e  docs/qa/KAN-877/api-specialist-review.md
 2208bef99ae30aad2630b4d2f4022c7570ed26f44efae3001570f120ff978db2  docs/qa/KAN-877/build-check.txt
 74528717af20e5e412579c80bf66d19d33164d6914ff520da622d4d27918608a  docs/qa/KAN-877/git-diff.patch
 5576197eae89c79f5b7a400c840821d33549f50a4363eed551a692265a32c421  docs/qa/KAN-877/message-to-reality-checker.md
+a7910d464f68938a877348e39fbc9852270c89e315126f1153368c7f05e37be9  docs/qa/KAN-877/ui-specialist-review.md
 7a8c3707b430815ef9bc7ebd3af607d18156c592588855b48ccfc31b8e59cbb7  docs/qa/KAN-877/unit-test-results.txt
 c4b7a3bc4556b92324a35211fb2ed8198130a31636d1175b73434f5a19deaca8  docs/qa/KAN-877/wire-samples.yaml
 b46988327e2c667f8827f587b48def376acb2741f7b598f361a3d1fcc38e4f8a  mcp/errors.py

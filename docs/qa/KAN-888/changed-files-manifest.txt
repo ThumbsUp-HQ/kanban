@@ -1,4 +1,4 @@
-771be0add0e7ac4952003c7dc90bc5a4901a77e7e112d945190d9e49904b564d  docs/qa/KAN-888/api-specialist-review.md
+fdee594f487479cabe31b5ed2a618c4b2ae78f4cde471b7651436dc7f351d67e  docs/qa/KAN-888/api-specialist-review.md
 f2eb99075e7896471e30f61fb1ca50e657ccd05523c4d742fbd0e4c0c0998111  docs/qa/KAN-888/build-check.txt
 7433a2d27bf95953cf5d2ee4009ab4db00153471caf038d5fc3175edd5be2bc8  docs/qa/KAN-888/git-diff.patch
 8c196d3736de064104f8a6f8e0d249f5c9bc78cbc9968a9eea970eeedcc1e51f  docs/qa/KAN-888/message-to-reality-checker.md
@@ -12,7 +12,8 @@ a8e01814f68008298490f08522a0e1441e3d85c437824b9f3bb9f29273c3da2a  docs/qa/KAN-88
 84bafd592b517dd67ccb2b9ff3ee9746d9121aba40df8700afcb782773f9f6d4  docs/qa/KAN-888/screenshots/04-trophy-yard-mobile-390x844-light.png
 abebaa136609e85d7da0501271b824190a93ab6a10a60942217984aedef1fd81  docs/qa/KAN-888/screenshots/05-meatloaf-mascot-card-desktop-light.png
 e440ed5c08c734623ab2d06e7e821037b8b15de00f4a801ae43d2e0125e068d1  docs/qa/KAN-888/screenshots/06-meatloaf-mascot-card-mobile-390x844-dark.png
+1f3c2507b8cdf6d2f1c9bbb061183bf056b9ce5a123215f40b8080ce964e1668  docs/qa/KAN-888/ui-specialist-review.md
 02f2d15c2b0e248e0883bafb9419da4adc5b27e8afefda8c60ceb91c41cf10dc  docs/qa/KAN-888/unit-test-results.txt
-3346eb02e571fb2b300ce007302c003229912b5eda87e3ca6ec82a05e6cefd6f  kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx
 8e29ee47395eb15833500ade664da7e7587c16e08926ffea24596922196b47bf  kanban/web/src/features/achievements/TrophyYard.css
 cdc4a5fe9e95b72d936346873b550c204c1f31576d15e82b8a5216e0c0cb8bca  kanban/web/src/features/achievements/TrophyYardPanel.tsx
+3346eb02e571fb2b300ce007302c003229912b5eda87e3ca6ec82a05e6cefd6f  kanban/web/src/features/achievements/__tests__/TrophyYardPanel.test.tsx

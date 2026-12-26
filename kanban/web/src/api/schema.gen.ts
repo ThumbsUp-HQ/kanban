@@ -7875,6 +7875,11 @@ export interface components {
              */
             custom_notes: string;
             /**
+             * Enable Closing Gates
+             * @description Optional override for reality-checker closing gates
+             */
+            enable_closing_gates?: boolean | null;
+            /**
              * Execution Mode
              * @description Preferred execution topology
              * @default swarm
@@ -7882,12 +7887,42 @@ export interface components {
              */
             execution_mode: "single_thread" | "teamwork" | "swarm";
             /**
+             * Execution Topology
+             * @description Optional override for execution topology (single_thread|teamwork|swarm)
+             */
+            execution_topology?: ("single_thread" | "teamwork" | "swarm") | null;
+            /**
+             * Install Manager Skill
+             * @description Optional override for installing the kanban-agent-manager skill
+             */
+            install_manager_skill?: boolean | null;
+            /**
+             * Install Ticket Skill
+             * @description Optional override for installing the kanban-ticket skill
+             */
+            install_ticket_skill?: boolean | null;
+            /**
+             * Level
+             * @description Optional 4-level onboarding automation tier (level_1_manual..level_4_factory)
+             */
+            level?: ("level_1_manual" | "level_2_exec" | "level_3_plan_exec" | "level_4_factory") | null;
+            /**
              * Model Strategy
              * @description Model tier and token allocation strategy
              * @default quota_sipping_flash
              * @enum {string}
              */
             model_strategy: "quota_sipping_flash" | "hybrid" | "unconstrained_max";
+            /**
+             * Persistence Scope
+             * @description Optional override for skill persistence scope (local_only|global_allowed)
+             */
+            persistence_scope?: ("local_only" | "global_allowed") | null;
+            /**
+             * Planning Subagents
+             * @description Optional override for planning sub-agent consultation (none|single|multi)
+             */
+            planning_subagents?: ("none" | "single" | "multi") | null;
             /**
              * Qa Rigor
              * @description QA verification and coverage gate rigor
@@ -7914,15 +7949,50 @@ export interface components {
              */
             custom_notes?: string | null;
             /**
+             * Enable Closing Gates
+             * @description Optional override for reality-checker closing gates
+             */
+            enable_closing_gates?: boolean | null;
+            /**
              * Execution Mode
              * @description Preferred execution topology
              */
             execution_mode?: ("single_thread" | "teamwork" | "swarm") | null;
             /**
+             * Execution Topology
+             * @description Optional override for execution topology (single_thread|teamwork|swarm)
+             */
+            execution_topology?: ("single_thread" | "teamwork" | "swarm") | null;
+            /**
+             * Install Manager Skill
+             * @description Optional override for installing the kanban-agent-manager skill
+             */
+            install_manager_skill?: boolean | null;
+            /**
+             * Install Ticket Skill
+             * @description Optional override for installing the kanban-ticket skill
+             */
+            install_ticket_skill?: boolean | null;
+            /**
+             * Level
+             * @description Optional 4-level onboarding automation tier (level_1_manual..level_4_factory)
+             */
+            level?: ("level_1_manual" | "level_2_exec" | "level_3_plan_exec" | "level_4_factory") | null;
+            /**
              * Model Strategy
              * @description Model tier and token allocation strategy
              */
             model_strategy?: ("quota_sipping_flash" | "hybrid" | "unconstrained_max") | null;
+            /**
+             * Persistence Scope
+             * @description Optional override for skill persistence scope (local_only|global_allowed)
+             */
+            persistence_scope?: ("local_only" | "global_allowed") | null;
+            /**
+             * Planning Subagents
+             * @description Optional override for planning sub-agent consultation (none|single|multi)
+             */
+            planning_subagents?: ("none" | "single" | "multi") | null;
             /**
              * Qa Rigor
              * @description QA verification and coverage gate rigor
@@ -19151,14 +19221,28 @@ export interface components {
             agent_onboarding_prefs?: components["schemas"]["AgentOnboardingPrefsPatch"] | null;
             /** Custom Notes */
             custom_notes?: string | null;
+            /** Enable Closing Gates */
+            enable_closing_gates?: boolean | null;
             /** Execution Mode */
             execution_mode?: ("single_thread" | "teamwork" | "swarm") | null;
+            /** Execution Topology */
+            execution_topology?: ("single_thread" | "teamwork" | "swarm") | null;
             /** Focus Mute Minutes */
             focus_mute_minutes?: number | null;
+            /** Install Manager Skill */
+            install_manager_skill?: boolean | null;
+            /** Install Ticket Skill */
+            install_ticket_skill?: boolean | null;
+            /** Level */
+            level?: ("level_1_manual" | "level_2_exec" | "level_3_plan_exec" | "level_4_factory") | null;
             /** Model Strategy */
             model_strategy?: ("quota_sipping_flash" | "hybrid" | "unconstrained_max") | null;
+            /** Persistence Scope */
+            persistence_scope?: ("local_only" | "global_allowed") | null;
             /** Pinned Achievement Ids */
             pinned_achievement_ids?: string[] | null;
+            /** Planning Subagents */
+            planning_subagents?: ("none" | "single" | "multi") | null;
             /** Qa Rigor */
             qa_rigor?: ("standard" | "strict_forensic") | null;
             /** Scope */

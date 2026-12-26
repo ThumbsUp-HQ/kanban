@@ -498,7 +498,7 @@ index 7fdabee1..6e84eb50 100644
  
  
 diff --git a/kanban/ops/llms_txt.py b/kanban/ops/llms_txt.py
-index 14634f26..cafa6953 100644
+index d47453c7..9db4ef99 100644
 --- a/kanban/ops/llms_txt.py
 +++ b/kanban/ops/llms_txt.py
 @@ -15,10 +15,12 @@ import hashlib
@@ -2089,10 +2089,10 @@ index 14634f26..cafa6953 100644
 +
      app.include_router(router)
 diff --git a/kanban/tests/api/test_llms_txt.py b/kanban/tests/api/test_llms_txt.py
-index feda55c7..1091c215 100644
+index 61f1793a..cb0f66bd 100644
 --- a/kanban/tests/api/test_llms_txt.py
 +++ b/kanban/tests/api/test_llms_txt.py
-@@ -752,7 +752,7 @@ async def test_kek_rotation_keyring_resolution_and_cache_hygiene(  # noqa: PLR09
+@@ -753,7 +753,7 @@ async def test_kek_rotation_keyring_resolution_and_cache_hygiene(  # noqa: PLR09
      seed1 = derive_subkey(km1.master_kek, SKILL_SIGNING_HKDF_PURPOSE)
      seed2 = derive_subkey(km2.master_kek, SKILL_SIGNING_HKDF_PURPOSE)
      for cached_key, cached_val in _SKILL_SIGNATURE_CACHE.items():
@@ -2709,7 +2709,7 @@ index d083ea42..477b0cca 100644
 +
 +Point me at `/llms.txt` at any time to reconfigure your automation level (Levels 1-4), skills, planning specialists, or closing gates.
 diff --git a/llms.txt b/llms.txt
-index 24059bd7..4995e2fc 100644
+index 6164c23d..e00c2c74 100644
 --- a/llms.txt
 +++ b/llms.txt
 @@ -18,6 +18,8 @@ Check instance initialization immediately via `GET /api/v1/setup/status`:

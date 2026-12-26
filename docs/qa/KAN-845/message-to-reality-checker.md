@@ -2,20 +2,21 @@
 
 **Scope:** `N/A - Non-UI Ticket` (Bounded single in-place retry on transient Ollama HTTP 500 malformed tool-call JSON in read-only transition gate turns, pre-truncation secret scrubbing, persistent failure escalation, and single-shot `BudgetEnforcer.release()` guard).
 
-## 1. Core Non-QA Source & Test Files (`repo_read_file(path, start_line, end_line)`)
+## Turn-1 Primary Source Files
 
-| File Path | Start Line | End Line | What to Verify |
-| :--- | :---: | :---: | :--- |
-| `agent/providers/base.py` | 488 | 501 | Backward-compatible `malformed_retries: int = Field(default=0, ge=0)` on frozen `ChatTurnResponse` |
-| `agent/providers/ollama.py` | 255 | 277 | `_MAX_GATE_MALFORMED_500_RETRIES = 1`, `_MALFORMED_500_BACKOFF_S = 0.25`, `_MAX_SCRUB_WINDOW_CHARS = _MAX_ERROR_BODY_CHARS * 16`, extended `_PARSER_ERROR_MARKERS` (`"expected '{' in tool call"`, `"expected '{'"`, `"failed to parse tool"`, `"malformed tool"`), `500` kept out of `_RETRYABLE_STATUSES`, pre-truncation `_safe_body()` |
-| `agent/providers/ollama.py` | 740 | 790 | Pre-truncation `_scrub_body()` redacting `settings.api_key` + `scrub_text()` over bounded 8192-char window before `[:512]`, `_try_oom_stepdown()` and `_handle_error_response()` routing through `_scrub_body()` |
-| `agent/providers/ollama.py` | 960 | 1080 | `chat_turn()` `is_read_only_gate`, bounded single retry with jittered backoff `0.25 * (0.75..1.25)`, deadline guard `(deadline_s - elapsed) <= (jittered_delay + 0.5)`, and `malformed_retries=malformed_500_retries` |
-| `agent/providers/ollama.py` | 1150 | 1166 | `probe_tool_call()` HTTP 400 error body routed through `self._scrub_body(response)` |
-| `agent/harnesses/in_app_sdk.py` | 462 | 476 | `_READ_ONLY_REPO_ACCESS_MODES` and `_record_provider_malformed_retries()` |
-| `agent/harnesses/in_app_sdk.py` | 1615 | 1750 | `_run_tool_loop()` `"read_only_gate": True` metadata propagation, `retried_malformed == True` escalation re-raising `ProviderProtocolError` (preserving low-time first-hit `break` compatibility), and `provider_malformed_retries` telemetry accumulation |
-| `agent/harnesses/in_app_sdk.py` | 2595 | 2985 | Single-shot atomic `reservation = None` guard prior to `await budget_enforcer.settle(...)` / `release(...)` |
-| `agent/tests/providers/test_ollama_schema_and_retry.py` | 215 | 548 | Classification, OOM/crash 500 non-retry, pre-truncation straddling-512 secret scrubbing, bounded 1-retry recovery, persistent 2-POST cap, opt-out/non-gate non-retry, tight deadline no-sleep guard |
-| `agent/tests/harnesses/test_in_app_sdk_ollama_retry.py` | 1 | 416 | End-to-end `InAppSdkHarness` + `OllamaProvider` 500->200 recovery telemetry, persistent 500 escalation (`ProviderProtocolError`, single `release()`), `read_only_gate` flag, and single-shot release guard |
+- `agent/providers/ollama.py` (lines `L255-L277`, `L740-L790`, `L960-L1080`, `L1150-L1166`)
+- `agent/harnesses/in_app_sdk.py` (lines `L462-L476`, `L1615-L1750`, `L2595-L2985`)
+- `agent/providers/base.py` (lines `L488-L501`)
+- `agent/tests/providers/test_ollama_schema_and_retry.py` (lines `L215-L548`)
+- `agent/tests/harnesses/test_in_app_sdk_ollama_retry.py` (lines `L1-L416`)
+
+| File Path | Line Range | What to Verify |
+| :--- | :---: | :--- |
+| `agent/providers/base.py` | `L488-L501` | Backward-compatible `malformed_retries: int = Field(default=0, ge=0)` on frozen `ChatTurnResponse` |
+| `agent/providers/ollama.py` | `L255-L277`, `L740-L790`, `L960-L1080`, `L1150-L1166` | `_MAX_GATE_MALFORMED_500_RETRIES = 1`, `_MALFORMED_500_BACKOFF_S = 0.25`, `_MAX_SCRUB_WINDOW_CHARS = _MAX_ERROR_BODY_CHARS * 16`, extended `_PARSER_ERROR_MARKERS` (`"expected '{' in tool call"`, `"expected '{'"`, `"failed to parse tool"`, `"malformed tool"`), `500` kept out of `_RETRYABLE_STATUSES`, pre-truncation `_safe_body()` / `_scrub_body()`, `chat_turn()` `is_read_only_gate` single retry + deadline guard, and `probe_tool_call()` scrubbing |
+| `agent/harnesses/in_app_sdk.py` | `L462-L476`, `L1615-L1750`, `L2595-L2985` | `_READ_ONLY_REPO_ACCESS_MODES`, `_record_provider_malformed_retries()`, `_run_tool_loop()` `"read_only_gate": True` propagation, `retried_malformed == True` escalation re-raising `ProviderProtocolError`, and single-shot atomic `reservation = None` guard prior to `settle()` / `release()` |
+| `agent/tests/providers/test_ollama_schema_and_retry.py` | `L215-L548` | Classification, OOM/crash 500 non-retry, pre-truncation straddling-512 secret scrubbing, bounded 1-retry recovery, persistent 2-POST cap, opt-out/non-gate non-retry, tight deadline no-sleep guard |
+| `agent/tests/harnesses/test_in_app_sdk_ollama_retry.py` | `L1-L416` | End-to-end `InAppSdkHarness` + `OllamaProvider` 500->200 recovery telemetry, persistent 500 escalation (`ProviderProtocolError`, single `release()`), `read_only_gate` flag, and single-shot release guard |
 
 ## 2. Summary of Proof & Specialist Reviews
 
