@@ -283,6 +283,11 @@
             "title": "Best Zero Defect Streak",
             "type": "integer"
           },
+          "current_zero_defect_streak": {
+            "default": 0,
+            "title": "Current Zero Defect Streak",
+            "type": "integer"
+          },
           "focus_mute_until": {
             "anyOf": [
               {
@@ -29679,9 +29684,9 @@
   },
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.3370",
-    "x-build-commit": "28fe8d525e65",
-    "x-openapi-bundle-hash": "67e549f1ecbdd5f64b522d489f53d8684359eca95462382535a3402a1adcb83c"
+    "version": "0.2.3379",
+    "x-build-commit": "803cfabe2898",
+    "x-openapi-bundle-hash": "563ab456d40199d7a5f853d0148e726e93d53dae52bc33eeb48d30033be3b522"
   },
   "openapi": "3.1.0",
   "paths": {

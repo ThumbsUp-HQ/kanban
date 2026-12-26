@@ -1431,10 +1431,22 @@ index 00000000..f81d1bb6
 +  });
 +});
 diff --git a/kanban/web/openapi.json b/kanban/web/openapi.json
-index e86dbfaf..a048f4f5 100644
+index e86dbfaf..4044a105 100644
 --- a/kanban/web/openapi.json
 +++ b/kanban/web/openapi.json
-@@ -1097,7 +1097,7 @@
+@@ -283,6 +283,11 @@
+             "title": "Best Zero Defect Streak",
+             "type": "integer"
+           },
++          "current_zero_defect_streak": {
++            "default": 0,
++            "title": "Current Zero Defect Streak",
++            "type": "integer"
++          },
+           "focus_mute_until": {
+             "anyOf": [
+               {
+@@ -1097,7 +1102,7 @@
            },
            "timeout_ms": {
              "default": 60000,
@@ -1443,7 +1455,7 @@ index e86dbfaf..a048f4f5 100644
              "minimum": 1000.0,
              "title": "Timeout Ms",
              "type": "integer"
-@@ -1236,7 +1236,7 @@
+@@ -1236,7 +1241,7 @@
            "timeout_ms": {
              "anyOf": [
                {
@@ -1452,7 +1464,7 @@ index e86dbfaf..a048f4f5 100644
                  "minimum": 1000.0,
                  "type": "integer"
                },
-@@ -6194,7 +6194,7 @@
+@@ -6194,7 +6199,7 @@
            "timeout_ms": {
              "anyOf": [
                {
@@ -1461,7 +1473,7 @@ index e86dbfaf..a048f4f5 100644
                  "minimum": 1000.0,
                  "type": "integer"
                },
-@@ -6202,7 +6202,7 @@
+@@ -6202,7 +6207,7 @@
                  "type": "null"
                }
              ],
@@ -1470,7 +1482,7 @@ index e86dbfaf..a048f4f5 100644
              "title": "Timeout Ms"
            },
            "to_state_name": {
-@@ -6548,7 +6548,7 @@
+@@ -6548,7 +6553,7 @@
            "timeout_ms": {
              "anyOf": [
                {
@@ -1479,7 +1491,7 @@ index e86dbfaf..a048f4f5 100644
                  "minimum": 1000.0,
                  "type": "integer"
                },
-@@ -10427,6 +10427,11 @@
+@@ -10427,6 +10432,11 @@
              ],
              "title": "Include Closed"
            },
@@ -1491,7 +1503,7 @@ index e86dbfaf..a048f4f5 100644
            "limit": {
              "default": 20,
              "maximum": 50.0,
-@@ -10530,6 +10535,31 @@
+@@ -10530,6 +10540,31 @@
              ],
              "title": "Next Cursor"
            },
@@ -1523,7 +1535,7 @@ index e86dbfaf..a048f4f5 100644
            "total": {
              "title": "Total",
              "type": "integer"
-@@ -16745,6 +16775,12 @@
+@@ -16745,6 +16780,12 @@
              "title": "Identifier",
              "type": "string"
            },
@@ -1536,7 +1548,7 @@ index e86dbfaf..a048f4f5 100644
            "is_project_admin": {
              "default": false,
              "description": "Whether the caller holds ADMIN capability on this project",
-@@ -16854,6 +16890,11 @@
+@@ -16854,6 +16895,11 @@
              "title": "Identifier",
              "type": "string"
            },
@@ -1548,7 +1560,7 @@ index e86dbfaf..a048f4f5 100644
            "labels": {
              "items": {
                "$ref": "#/components/schemas/BlueprintLabel"
-@@ -16943,7 +16984,7 @@
+@@ -16943,7 +16989,7 @@
            "default_gate_timeout_ms": {
              "anyOf": [
                {
@@ -1557,7 +1569,7 @@ index e86dbfaf..a048f4f5 100644
                  "minimum": 1000.0,
                  "type": "integer"
                },
-@@ -16951,7 +16992,7 @@
+@@ -16951,7 +16997,7 @@
                  "type": "null"
                }
              ],
@@ -1566,7 +1578,7 @@ index e86dbfaf..a048f4f5 100644
              "title": "Default Gate Timeout Ms"
            },
            "description_markdown": {
-@@ -17005,6 +17046,12 @@
+@@ -17005,6 +17051,12 @@
              "title": "Identifier",
              "type": "string"
            },
@@ -1579,7 +1591,7 @@ index e86dbfaf..a048f4f5 100644
            "modules_enabled": {
              "default": false,
              "description": "Whether sub-project modules feature is enabled",
-@@ -17478,7 +17525,7 @@
+@@ -17478,7 +17530,7 @@
            "default_gate_timeout_ms": {
              "anyOf": [
                {
@@ -1588,7 +1600,7 @@ index e86dbfaf..a048f4f5 100644
                  "minimum": 1000.0,
                  "type": "integer"
                },
-@@ -17486,7 +17533,7 @@
+@@ -17486,7 +17538,7 @@
                  "type": "null"
                }
              ],
@@ -1597,7 +1609,7 @@ index e86dbfaf..a048f4f5 100644
              "title": "Default Gate Timeout Ms"
            },
            "description_markdown": {
-@@ -17552,6 +17599,18 @@
+@@ -17552,6 +17604,18 @@
              "description": "Immutable identifier (rejects with 422 if client attempts mutation)",
              "title": "Identifier"
            },
@@ -1616,7 +1628,7 @@ index e86dbfaf..a048f4f5 100644
            "modules_enabled": {
              "anyOf": [
                {
-@@ -17706,6 +17765,12 @@
+@@ -17706,6 +17770,12 @@
              "title": "Identifier",
              "type": "string"
            },
@@ -1629,7 +1641,7 @@ index e86dbfaf..a048f4f5 100644
            "is_project_admin": {
              "default": false,
              "description": "Whether the caller is an administrator of this project",
-@@ -27894,7 +27959,7 @@
+@@ -27894,7 +27964,7 @@
            "timeout_ms": {
              "anyOf": [
                {
@@ -1638,7 +1650,7 @@ index e86dbfaf..a048f4f5 100644
                  "minimum": 1000.0,
                  "type": "integer"
                },
-@@ -27902,7 +27967,7 @@
+@@ -27902,7 +27972,7 @@
                  "type": "null"
                }
              ],
@@ -1647,7 +1659,7 @@ index e86dbfaf..a048f4f5 100644
              "title": "Timeout Ms"
            },
            "to_state": {
-@@ -28359,7 +28424,7 @@
+@@ -28359,7 +28429,7 @@
            "timeout_ms": {
              "anyOf": [
                {
@@ -1656,24 +1668,36 @@ index e86dbfaf..a048f4f5 100644
                  "minimum": 1000.0,
                  "type": "integer"
                },
-@@ -29614,9 +29679,9 @@
+@@ -29614,9 +29684,9 @@
    },
    "info": {
      "title": "\ud83d\udc4dkanban API",
 -    "version": "0.2.3340",
 -    "x-build-commit": "c4992f408cb2",
 -    "x-openapi-bundle-hash": "fa0be889c4f035b3cc26d2e02c218b23da7a4b2c084c85eadc9e07dba5fd4fd4"
-+    "version": "0.2.3370",
-+    "x-build-commit": "28fe8d525e65",
-+    "x-openapi-bundle-hash": "67e549f1ecbdd5f64b522d489f53d8684359eca95462382535a3402a1adcb83c"
++    "version": "0.2.3379",
++    "x-build-commit": "803cfabe2898",
++    "x-openapi-bundle-hash": "563ab456d40199d7a5f853d0148e726e93d53dae52bc33eeb48d30033be3b522"
    },
    "openapi": "3.1.0",
    "paths": {
 diff --git a/kanban/web/src/api/schema.gen.ts b/kanban/web/src/api/schema.gen.ts
-index ae655cf1..3658b134 100644
+index ae655cf1..9622e459 100644
 --- a/kanban/web/src/api/schema.gen.ts
 +++ b/kanban/web/src/api/schema.gen.ts
-@@ -10095,7 +10095,7 @@ export interface components {
+@@ -7319,6 +7319,11 @@ export interface components {
+             agent_delegated_total: number;
+             /** Best Zero Defect Streak */
+             best_zero_defect_streak: number;
++            /**
++             * Current Zero Defect Streak
++             * @default 0
++             */
++            current_zero_defect_streak: number;
+             /** Focus Mute Until */
+             focus_mute_until?: string | null;
+             /** Human Actions Total */
+@@ -10095,7 +10100,7 @@ export interface components {
              sort_rank: number;
              /**
               * Timeout Ms
@@ -1682,7 +1706,7 @@ index ae655cf1..3658b134 100644
               */
              timeout_ms?: number | null;
              /**
-@@ -12004,6 +12004,11 @@ export interface components {
+@@ -12004,6 +12009,11 @@ export interface components {
              filters?: components["schemas"]["FilterSpec"] | null;
              /** Include Closed */
              include_closed?: boolean | null;
@@ -1694,7 +1718,7 @@ index ae655cf1..3658b134 100644
              /**
               * Limit
               * @default 20
-@@ -12042,6 +12047,12 @@ export interface components {
+@@ -12042,6 +12052,12 @@ export interface components {
              items: components["schemas"]["IssueSearchItem"][];
              /** Next Cursor */
              next_cursor?: string | null;
@@ -1707,7 +1731,7 @@ index ae655cf1..3658b134 100644
              /** Total */
              total: number;
          };
-@@ -14804,6 +14815,12 @@ export interface components {
+@@ -14804,6 +14820,12 @@ export interface components {
               * @description Project uppercase identifier slug (e.g. KAN)
               */
              identifier: string;
@@ -1720,7 +1744,7 @@ index ae655cf1..3658b134 100644
              /**
               * Is Project Admin
               * @description Whether the caller holds ADMIN capability on this project
-@@ -14866,6 +14883,11 @@ export interface components {
+@@ -14866,6 +14888,11 @@ export interface components {
              feature_overrides?: components["schemas"]["ProjectFeatureOverridesPatch"] | null;
              /** Identifier */
              identifier: string;
@@ -1732,7 +1756,7 @@ index ae655cf1..3658b134 100644
              /** Labels */
              labels?: components["schemas"]["BlueprintLabel"][];
              /** Modules */
-@@ -14904,7 +14926,7 @@ export interface components {
+@@ -14904,7 +14931,7 @@ export interface components {
              auto_archive_days?: number | null;
              /**
               * Default Gate Timeout Ms
@@ -1741,7 +1765,7 @@ index ae655cf1..3658b134 100644
               */
              default_gate_timeout_ms?: number | null;
              /**
-@@ -14930,6 +14952,12 @@ export interface components {
+@@ -14930,6 +14957,12 @@ export interface components {
               * @description Unique uppercase project identifier slug (2 to 10 chars, e.g. KAN)
               */
              identifier: string;
@@ -1754,7 +1778,7 @@ index ae655cf1..3658b134 100644
              /**
               * Modules Enabled
               * @description Whether sub-project modules feature is enabled
-@@ -15189,7 +15217,7 @@ export interface components {
+@@ -15189,7 +15222,7 @@ export interface components {
              auto_archive_days?: number | null;
              /**
               * Default Gate Timeout Ms
@@ -1763,7 +1787,7 @@ index ae655cf1..3658b134 100644
               */
              default_gate_timeout_ms?: number | null;
              /**
-@@ -15214,6 +15242,11 @@ export interface components {
+@@ -15214,6 +15247,11 @@ export interface components {
               * @description Immutable identifier (rejects with 422 if client attempts mutation)
               */
              identifier?: string | null;
@@ -1775,7 +1799,7 @@ index ae655cf1..3658b134 100644
              /**
               * Modules Enabled
               * @description Updated modules feature enablement toggle
-@@ -15299,6 +15332,12 @@ export interface components {
+@@ -15299,6 +15337,12 @@ export interface components {
               * @description Project uppercase identifier slug (e.g. KAN)
               */
              identifier: string;
@@ -1788,7 +1812,7 @@ index ae655cf1..3658b134 100644
              /**
               * Is Project Admin
               * @description Whether the caller is an administrator of this project
-@@ -19711,7 +19750,7 @@ export interface components {
+@@ -19711,7 +19755,7 @@ export interface components {
              name: string;
              /**
               * Timeout Ms

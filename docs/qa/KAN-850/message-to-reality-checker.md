@@ -14,6 +14,23 @@
      - `scripts/ci/sync_dockerhub_readme.py`: Preferred `DOCKERHUB_README_TOKEN` falling back to `DOCKERHUB_TOKEN`, fixed `_http_json()` so `GET` requests pass `data=None` without a `Content-Type` header, added post-PATCH `verify_repository_overview` readback plus `--verify-remote` and `--require-tags <csv>` failing closed (`exit 1`) on empty `full_description` or missing tags, and scrubbed `DOCKERHUB_README_TOKEN`, `DOCKERHUB_TOKEN`, and `jwt` prior to truncation.
      - `docs/CI.md`: Documented `ci.yml` `tags-ignore: ["v*"]`, `release.yml` `workflow_dispatch` `tag` backfill, `DOCKERHUB_README_TOKEN` + `--verify-remote` / `--require-tags`, and `SHA256SUMS.txt.sigstore.json` backfill (plain ASCII hyphens only).
 
+## Turn-1 Primary Source Files
+
+| File | Modified Line Ranges | Purpose |
+| :--- | :--- | :--- |
+| `kanban/ops/build_info.py` | `L1-L239` | Guard `_resolve_exact_git_tag` against embedded newlines, control/surrogate chars, overlong tags, and invalid SemVer tags. |
+| `.forgejo/workflows/ci.yml` | `L1-L627` | Add `tags-ignore: ["v*"]` under `on.push` and wire `DOCKERHUB_README_TOKEN`. |
+| `.forgejo/workflows/release.yml` | `L1-L451` | Add `workflow_dispatch` `tag` input, ref-pin all 8 checkout jobs, resolve `KB_GIT_COMMIT` via `git rev-parse HEAD`, remove `--allow-insufficient-scope`, and wire `DOCKERHUB_README_TOKEN`. |
+| `scripts/ci/sync_dockerhub_readme.py` | `L1-L547` | Prefer `DOCKERHUB_README_TOKEN`, fix GET `Content-Type`, add `--verify-remote` and `--require-tags`, and scrub tokens pre-truncation. |
+| `scripts/release/publish_github_release.py` | `L1-L1254` | Upload and idempotently backfill `SHA256SUMS.txt.sigstore.json`. |
+| `docs/CI.md` | `L1-L157` | Document `tags-ignore`, `workflow_dispatch` `v0.1.0` backfill, and `DOCKERHUB_README_TOKEN` requirements. |
+| `kanban/tests/api/test_system_about.py` | `L1-L482` | Deterministically test all 3 `resolve_platform_version` precedence tiers. |
+| `kanban/tests/ops/test_sbom.py` | `L1-L616` | Verify `normalize_semver_tag(PLATFORM_VERSION) == PLATFORM_VERSION` and `v0.1.0` CycloneDX output. |
+| `kanban/tests/util/test_build_info_semver.py` | `L1-L455` | Test hermetic `tmp_path` Git repo `v0.1.0` tag resolution and hostile/malformed tag rejection. |
+| `scripts/tests/test_ci_workflow.py` | `L1-L1017` | Validate `ci.yml` `tags-ignore` and `ALLOWED_SECRETS` including `DOCKERHUB_README_TOKEN`. |
+| `scripts/tests/test_release_pipeline.py` | `L1-L1139` | Validate `release.yml` ref-pinning, `DOCKERHUB_README_TOKEN`, and Sigstore bundle backfill. |
+| `scripts/tests/test_sync_dockerhub_readme.py` | `L1-L656` | Validate token precedence, GET header omission, `--verify-remote`/`--require-tags`, and secret scrubbing. |
+
 ## Proof Artifacts
 - `docs/qa/KAN-850/unit-test-results.txt` - Full `pytest -W error` output (165 passed; 100% on `kanban/ops/build_info.py`, 97% on `kanban/ops/sbom.py`, 99% on `scripts/ci/sync_dockerhub_readme.py`, 96% on `scripts/release/publish_github_release.py`, 97% combined).
 - `docs/qa/KAN-850/build-check.txt` - Full output of `sync_dockerhub_readme --dry-run`, `ruff check .`, `ruff format --check .`, `mypy`, `lint-imports`, `check_no_dashes --all`, `check_docs_taxonomy`, `database.migrations.cli check-migrations --static-only`, and `actionlint` on `.forgejo/workflows/ci.yml` and `.forgejo/workflows/release.yml`.

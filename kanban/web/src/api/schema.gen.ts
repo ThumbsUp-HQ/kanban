@@ -7319,6 +7319,11 @@ export interface components {
             agent_delegated_total: number;
             /** Best Zero Defect Streak */
             best_zero_defect_streak: number;
+            /**
+             * Current Zero Defect Streak
+             * @default 0
+             */
+            current_zero_defect_streak: number;
             /** Focus Mute Until */
             focus_mute_until?: string | null;
             /** Human Actions Total */

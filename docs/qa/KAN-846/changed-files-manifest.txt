@@ -1,9 +1,9 @@
 98c1d23d557d3bc9f50f2fa04c1033eaa32a9b56c957d3288735b006011dc808  agent/qa_validator/bundle_inspector.py
-89972b20c1b2b89f92e79f51930f27d37c0a6176941ccdd7aceccb1602628c16  docs/qa/KAN-846/api-specialist-review.md
+72239288dd52334fdb6e7707c9a3eac3acfe7b5854de59c75545e2887e9a0320  docs/qa/KAN-846/api-specialist-review.md
 6a8031fc67b89d2f78bd76dbc85535e97c86a2cf704f5735ec6a9f6eeddedd4a  docs/qa/KAN-846/build-check.txt
 cbdc8e7a3b6aa7ee07770b6bc40c0306d814f51ae984db2333ea9fb9bc98750b  docs/qa/KAN-846/git-diff.patch
 0880861598a97b8e688cb086c8c771e9feaed3fc8b5563d5f81d3a34899ca752  docs/qa/KAN-846/message-to-reality-checker.md
-28064463ea2383361440e20ab1dbbb24e9600283ddf1bcf636a8fb0e6c30c2df  docs/qa/KAN-846/ui-specialist-review.md
+1dbd48fc8941f5eaafc395cd7a54861b19f0c4f902068b19e960f69f99b80a06  docs/qa/KAN-846/ui-specialist-review.md
 cecdcd8f97af1127ff2cc3889d3914eb162d04f2e049a6ab5fc34efbbb761bec  docs/qa/KAN-846/unit-test-results.txt
 312087bbc525cef01f465934f84d85b5f08fc0524e0ea24b573bc9622df03edd  kanban/cli/ctl.py
 700461f29c783211c45083b490b08c8f9e5ce6837bb0e3c30759305444939b39  kanban/cli/verify_qa_packets.py

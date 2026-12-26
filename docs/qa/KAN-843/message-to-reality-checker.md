@@ -4,6 +4,33 @@
 - **Ticket:** KAN-843 (`[KB-MCP-SEARCH-SCOPE] Add Multi-Project projects_matched & scope_hint Unscoped Search Guard and Benchmark Fixture Exclusion in search_tickets`).
 - **Scope:** Full-stack (Alembic migration `p6_67_project_benchmark_fixture_flag`, SQLAlchemy model, REST schemas/services/routes, MCP `search_tickets` and `architect_project` via `blueprint_service`, and `ProjectSettingsPage` General tab UI + CSS).
 
+## Turn-1 Primary Source Files
+
+| File | Scope / Line Ranges | Purpose |
+| :--- | :--- | :--- |
+| `database/migrations/versions/p6_67_project_benchmark_fixture_flag.py` | `L1-L28` | Alembic migration chained onto `p6_66_ephemeral_mcp_token_ttl_3600s`. |
+| `database/migrations/sql/p6_67_project_benchmark_fixture_flag.up.sql` | `L1-L5` | Add `is_benchmark_fixture BOOLEAN NOT NULL DEFAULT false` to `public.projects`. |
+| `database/migrations/sql/p6_67_project_benchmark_fixture_flag.down.sql` | `L1-L5` | Drop `is_benchmark_fixture` column on downgrade. |
+| `database/models/projects.py` | `L1-L334` | Expose `is_benchmark_fixture` on `Project` ORM model. |
+| `kanban/api/v1/schemas/projects.py` | `L1-L320` | Expose `is_benchmark_fixture` on project create/patch/response/autocomplete schemas. |
+| `kanban/api/v1/schemas/search.py` | `L1-L144` | Add `include_fixtures`, `projects_matched`, and `scope_hint` fields. |
+| `kanban/api/v1/search.py` | `L1-L108` | Wire `X-KB-Scope-Project` header handling into search service. |
+| `kanban/projects/blueprint_service.py` | `L1-L1011` | Support `is_benchmark_fixture` in `ProjectBlueprint` for `architect_project`. |
+| `kanban/services/projects.py` | `L1-L897` | Persist and return `is_benchmark_fixture` in project service. |
+| `kanban/services/search.py` | `L1-L2011` | Enforce 3-layer anti-enumeration, cursor `|fix=` HMAC binding, and default fixture exclusion. |
+| `mcp/surfaces/agent/search_tickets.py` | `L1-L437` | Add terse `include_fixtures` schema property, single-line `projects_matched` (`<=4` keys), and `scope_hint`. |
+| `kanban/web/openapi.json` | `L1-L59994` | Synced OpenAPI spec for `is_benchmark_fixture` and search scope fields. |
+| `kanban/web/src/api/schema.gen.ts` | `L1-L38567` | Generated TypeScript API schema types. |
+| `kanban/web/src/features/settings/ProjectSettingsPage.tsx` | `L1-L4390` | Accessible General tab `project-benchmark-fixture` checkbox. |
+| `kanban/web/src/features/settings/ProjectSettingsPage.css` | `L1-L1890` | Coarse-pointer `>=44x44px` hit target and `:focus-visible` ring styles. |
+| `database/tests/migrations/test_p6_67_project_benchmark_fixture_flag_migration.py` | `L1-L92` | Migration lifecycle test for `p6_67`. |
+| `database/tests/test_p1_17_models.py` | `L1-L748` | ORM parity test for `Project.is_benchmark_fixture`. |
+| `kanban/tests/api/test_search.py` | `L1-L1253` | Search scope, cursor tamper, and `era`/`CredentialBoundary`/RLS anti-enumeration tests. |
+| `mcp/tests/admin/test_architect_project.py` | `L1-L556` | `architect_project` `is_benchmark_fixture` coverage. |
+| `mcp/tests/agent/test_search_tickets.py` | `L1-L1109` | MCP `search_tickets` `projects_matched`, `scope_hint`, and `include_fixtures` tests. |
+| `kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx` | `L1-L5312` | Vitest tests for `ProjectSettingsPage` benchmark fixture checkbox. |
+| `kanban/web/e2e/kan843-project-benchmark-fixture.spec.ts` | `L1-L195` | Playwright multi-viewport E2E test for `ProjectSettingsPage`. |
+
 ## Definition of Done to Forensic Proof Mapping
 
 1. **Database Migration, Model, REST Project Schemas & `architect_project` Blueprint Support**
