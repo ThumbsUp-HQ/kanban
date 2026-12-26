@@ -8672,7 +8672,7 @@ export interface components {
             /** Fencing Token */
             fencing_token?: number | null;
             /** Plan Markdown */
-            plan_markdown: string;
+            plan_markdown?: string | null;
             /** Ttl Seconds */
             ttl_seconds?: number | null;
             /**
@@ -10822,6 +10822,8 @@ export interface components {
             due_date_from?: string | null;
             /** Due Date To */
             due_date_to?: string | null;
+            /** Exclude State Names */
+            exclude_state_names?: string[];
             gate_status?: components["schemas"]["GateStatus"] | null;
             /** Has Free Text Assignee */
             has_free_text_assignee?: boolean | null;
@@ -10834,6 +10836,8 @@ export interface components {
             label_ids?: string[];
             /** @default any */
             label_match: components["schemas"]["LabelMatch"];
+            /** Label Names */
+            label_names?: string[];
             /** Module Ids */
             module_ids?: string[];
             /**
@@ -10845,6 +10849,8 @@ export interface components {
             parent_issue_id?: string | null;
             /** Priority Ids */
             priority_ids?: string[];
+            /** Priority Slugs */
+            priority_slugs?: string[];
             /** Search Query */
             search_query?: string | null;
             /** Start Date From */
@@ -10855,6 +10861,8 @@ export interface components {
             state_groups?: string[];
             /** State Ids */
             state_ids?: string[];
+            /** State Names */
+            state_names?: string[];
         };
         /**
          * FreeTextAssigneeResponse
@@ -33561,6 +33569,7 @@ export interface operations {
         parameters: {
             query?: {
                 include_promoted?: boolean;
+                limit?: number;
             };
             header?: never;
             path: {

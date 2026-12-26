@@ -3257,10 +3257,16 @@
             "title": "Fencing Token"
           },
           "plan_markdown": {
-            "maxLength": 65536,
-            "minLength": 1,
-            "title": "Plan Markdown",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 65536,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Markdown"
           },
           "ttl_seconds": {
             "anyOf": [
@@ -3281,9 +3287,6 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "plan_markdown"
-        ],
         "title": "BeginWorkRequest",
         "type": "object"
       },
@@ -7908,6 +7911,14 @@
             ],
             "title": "Due Date To"
           },
+          "exclude_state_names": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Exclude State Names",
+            "type": "array"
+          },
           "gate_status": {
             "anyOf": [
               {
@@ -7947,6 +7958,14 @@
             "$ref": "#/components/schemas/LabelMatch",
             "default": "any"
           },
+          "label_names": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Label Names",
+            "type": "array"
+          },
           "module_ids": {
             "items": {
               "type": "string"
@@ -7978,6 +7997,14 @@
             },
             "maxItems": 50,
             "title": "Priority Ids",
+            "type": "array"
+          },
+          "priority_slugs": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Priority Slugs",
             "type": "array"
           },
           "search_query": {
@@ -8031,6 +8058,14 @@
             },
             "maxItems": 50,
             "title": "State Ids",
+            "type": "array"
+          },
+          "state_names": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "State Names",
             "type": "array"
           }
         },
@@ -16306,7 +16341,7 @@
             "description": "Pillar 4: Enterprise Whitespace & High-Ergonomics UI"
           },
           "platform": {
-            "default": "\ud83d\udc4dkanban",
+            "default": "👍kanban",
             "description": "Official platform brand name",
             "title": "Platform",
             "type": "string"
@@ -22338,8 +22373,8 @@
         "description": "Masked far endpoint details when unreadable under the caller's RLS session.",
         "properties": {
           "label": {
-            "const": "\ud83d\udd12 Restricted Object",
-            "default": "\ud83d\udd12 Restricted Object",
+            "const": "🔒 Restricted Object",
+            "default": "🔒 Restricted Object",
             "description": "Static non-leaking label",
             "title": "Label",
             "type": "string"
@@ -22360,7 +22395,7 @@
         "description": "Masked representation of an unreadable parent issue (S7.2 8h).",
         "properties": {
           "label": {
-            "default": "\ud83d\udd12 Restricted Parent Issue",
+            "default": "🔒 Restricted Parent Issue",
             "description": "Masked placeholder label for parent issue outside caller visibility",
             "title": "Label",
             "type": "string"
@@ -23996,7 +24031,7 @@
                 "type": "null"
               }
             ],
-            "description": "Optional custom workflow state emoji override (e.g. \ud83d\udca1)",
+            "description": "Optional custom workflow state emoji override (e.g. 💡)",
             "title": "Emoji"
           },
           "group": {
@@ -24781,7 +24816,7 @@
             "type": "string"
           },
           "platform": {
-            "default": "\ud83d\udc4dkanban",
+            "default": "👍kanban",
             "description": "Official brand name",
             "title": "Platform",
             "type": "string"
@@ -30009,10 +30044,10 @@
     }
   },
   "info": {
-    "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.3408",
-    "x-build-commit": "8b03d9f38f6d",
-    "x-openapi-bundle-hash": "9aa53a47f6b92b071a92249759b2c27d4fa9c8db642a7f15186aebe528edd31c"
+    "title": "👍kanban API",
+    "version": "0.2.3472",
+    "x-build-commit": "ebfe05cbff16",
+    "x-openapi-bundle-hash": "1128638c240f5a80d12fe5943d1d78f15de5c52afd8adeddfee5925ef0a07592"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -51554,6 +51589,18 @@
               "default": true,
               "title": "Include Promoted",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           }
         ],
