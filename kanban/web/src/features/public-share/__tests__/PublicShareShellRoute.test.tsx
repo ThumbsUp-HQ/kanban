@@ -1826,4 +1826,81 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
     fireEvent.click(screen.getByTestId('public-board-load-more-st-backlog'));
     expect(await screen.findByTestId('public-share-unavailable-view')).toBeDefined();
   });
+
+  it('KAN-887: links header brand to GitHub, renders single-line attribution footer with Host-Your-Own CTA, zero inline styles, zero dashes, and 236px board height lock', async () => {
+    const manifest = makeManifest({
+      default_view: 'board',
+      shared_views: ['board', 'list'],
+    });
+    vi.spyOn(window, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === '/api/v1/public/shares/shr_887') {
+        return Promise.resolve(new Response(JSON.stringify(manifest), { status: 200 }));
+      }
+      if (url.includes('/issues')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [SAMPLE_ISSUE], total: 1 }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+
+    const { container } = renderShareRouter('/share/shr_887/board');
+    expect(await screen.findByTestId('public-board-view')).toBeDefined();
+
+    // Header brand link
+    const brandLink = screen.getByTestId('public-share-brand');
+    expect(brandLink.tagName).toBe('A');
+    expect(brandLink.getAttribute('href')).toBe('https://github.com/ThumbsUp-HQ/kanban');
+    expect(brandLink.getAttribute('target')).toBe('_blank');
+    const brandRel = (brandLink.getAttribute('rel') ?? '').split(/\s+/);
+    expect(brandRel).toContain('noopener');
+    expect(brandRel).toContain('noreferrer');
+    expect(brandLink.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(brandLink.textContent).toContain('👍kanban');
+
+    // Footer attribution & CTA link
+    const footer = screen.getByTestId('public-share-footer');
+    expect(footer.tagName).toBe('FOOTER');
+    const tagline = screen.getByTestId('public-share-footer-tagline');
+    expect(tagline.textContent).toBe(
+      'The Apache-2.0, Zero-Trust Kanban Built for Humans and Coding Agents',
+    );
+    const ctaLink = screen.getByTestId('public-share-footer-cta');
+    expect(ctaLink.tagName).toBe('A');
+    expect(ctaLink.getAttribute('href')).toBe(
+      'https://github.com/ThumbsUp-HQ/kanban#getting-started',
+    );
+    expect(ctaLink.getAttribute('target')).toBe('_blank');
+    const ctaRel = (ctaLink.getAttribute('rel') ?? '').split(/\s+/);
+    expect(ctaRel).toContain('noopener');
+    expect(ctaRel).toContain('noreferrer');
+    expect(ctaLink.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(ctaLink.textContent).toContain('Host your own 👍kanban ->');
+    expect(ctaLink.textContent).toContain('(opens in new tab)');
+
+    // Zero inline [style] attributes anywhere in shell
+    expect(container.querySelectorAll('[style]').length).toBe(0);
+
+    // Zero em-dashes or en-dashes in copy, TSX, or CSS
+    const tsxText = fs.readFileSync(
+      path.resolve(__dirname, '../PublicShareShellRoute.tsx'),
+      'utf-8',
+    );
+    const cssText = fs.readFileSync(
+      path.resolve(__dirname, '../PublicShareShellRoute.css'),
+      'utf-8',
+    );
+    expect(footer.textContent).not.toMatch(/[\u2013\u2014]/);
+    expect(brandLink.getAttribute('title') ?? '').not.toMatch(/[\u2013\u2014]/);
+    expect(tsxText).not.toMatch(/[\u2013\u2014]/);
+    expect(cssText).not.toMatch(/[\u2013\u2014]/);
+
+    // CSS contracts: board column 236px height lock, dark mode AA link contrast, mobile tap targets
+    expect(cssText).toContain('max-height: calc(100dvh - 236px)');
+    expect(cssText).not.toContain('calc(100dvh - 196px)');
+    expect(cssText).toContain('.kb-public-footer');
+    expect(cssText).toContain('[data-theme="dark"] .kb-public-footer__link');
+    expect(cssText).toContain(':root:not([data-theme="light"]) .kb-public-footer__link');
+  });
 });

@@ -1,0 +1,16 @@
+24b5d76e58b39acaf169e7ef54fc4fa63233874df08d353e4559b6b1120c9c31  docs/qa/KAN-887/api-specialist-review.md
+4d8d7c2c9f348fa975aa80529e777c130d2017599e98114e61b42ac19c7f79ea  docs/qa/KAN-887/build-check.txt
+ef59a767e39a00f5a722e94124f93de8e0b08f5016bc8ff3d213e8639ed17364  docs/qa/KAN-887/git-diff.patch
+13665ca2029b1649561888958ab7d199185df91337984ed06dd77eb62f5e9786  docs/qa/KAN-887/message-to-reality-checker.md
+418d26227a448bdfe1fb2403ec78d30c0b14ae8cdd2dd0d3e760d1f0c35ee689  docs/qa/KAN-887/screenshots/01-board-desktop-1440x900-light.png
+6be61927bbffec6a6304d151e1d6691d0bcffede80db2192a1a8125df2c7767d  docs/qa/KAN-887/screenshots/02-board-desktop-1440x900-dark.png
+fe2347efff3da89f2d6b1317645b039761558c0e75cd7f815c416a03862a0a07  docs/qa/KAN-887/screenshots/03-board-tablet-1024x768-light.png
+55472f7c317cd57d5c9e203ab418743c4d9226ca6b13c2b2b8f0106ea8a3bf9a  docs/qa/KAN-887/screenshots/04-board-tablet-1024x768-dark.png
+d2c43b099f2e4f47c78c442b63e0f830fa67a25945c5cdcd076a74ff98308e53  docs/qa/KAN-887/screenshots/05-board-mobile-390x844-light.png
+73575c37d17f0b77065d8961ba339918dedf5a2522ad80c1d9b349bddf420a3f  docs/qa/KAN-887/screenshots/06-board-mobile-390x844-dark.png
+c42cf7ed9d0640e01bf62f1cf46ec299b6c3bd6ffb5b671b29bd4a1004b40a43  docs/qa/KAN-887/screenshots/07-drawer-open-1440x900-light.png
+4a7382194ae60c9755d344c1f5baa8306a8cf7d23bb91fadccaddbc421a5edbd  docs/qa/KAN-887/screenshots/08-drawer-open-390x844-dark.png
+5e89f3c98c1077ba02ec5b4d6ee4fe19a3b4703247bfeb80ff1a213cead5af50  docs/qa/KAN-887/unit-test-results.txt
+29fc709cdc638d435eb6a32b4f8cb860bc5b1de4db7231025575b2d644277c3d  kanban/web/src/features/public-share/PublicShareShellRoute.css
+2b5981fb3106526ee991946c1a8b697486149a94d4870471c37289eb8bd65e31  kanban/web/src/features/public-share/PublicShareShellRoute.tsx
+67c653452af6a16c1274ebe0ed3da26f9113fff2a6f312056fd94f8e1d31d54a  kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx

@@ -1,0 +1,308 @@
+diff --git a/kanban/web/src/features/public-share/PublicShareShellRoute.css b/kanban/web/src/features/public-share/PublicShareShellRoute.css
+index 114e17b9..50dcaff9 100644
+--- a/kanban/web/src/features/public-share/PublicShareShellRoute.css
++++ b/kanban/web/src/features/public-share/PublicShareShellRoute.css
+@@ -62,10 +62,26 @@
+ }
+ 
+ .kb-public-header__brand {
++  display: inline-flex;
++  align-items: center;
+   font-size: 0.95rem;
+   font-weight: 700;
+   color: var(--fg-primary);
+   white-space: nowrap;
++  text-decoration: none;
++  border-radius: var(--radius-sm, 4px);
++}
++
++.kb-public-header__brand:hover {
++  background: var(--bg-hover);
++  color: var(--fg-primary);
++  text-decoration: underline;
++  text-underline-offset: 3px;
++}
++
++.kb-public-header__brand:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
++  outline-offset: 2px;
+ }
+ 
+ .kb-public-header__sep {
+@@ -333,7 +349,7 @@
+   flex: 0 0 var(--board-col-w, 324px);
+   min-width: 0;
+   max-width: 100%;
+-  max-height: calc(100dvh - 196px);
++  max-height: calc(100dvh - 236px);
+   background: var(--surface-well);
+   border: 1px solid var(--border-subtle);
+   border-radius: var(--radius-lg, 10px);
+@@ -1313,6 +1329,90 @@
+   max-width: 100%;
+ }
+ 
++/* Public Share Attribution Footer (KAN-887) */
++.kb-public-footer {
++  flex: 0 0 auto;
++  z-index: 10;
++  min-height: 36px;
++  padding: 6px var(--space-5, 20px);
++  background: var(--surface-card);
++  border-top: 1px solid var(--border-subtle);
++  font-size: var(--text-xs, 0.75rem);
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  flex-wrap: nowrap;
++  gap: var(--space-3, 12px);
++  width: 100%;
++  max-width: 100%;
++  min-width: 0;
++  box-sizing: border-box;
++}
++
++.kb-public-footer__left {
++  display: flex;
++  align-items: center;
++  gap: var(--space-2, 8px);
++  flex: 1 1 auto;
++  min-width: 0;
++  overflow: hidden;
++}
++
++.kb-public-footer__brand {
++  font-weight: 600;
++  color: var(--fg-primary);
++  flex-shrink: 0;
++  white-space: nowrap;
++}
++
++.kb-public-footer__sep {
++  color: var(--fg-muted);
++  flex-shrink: 0;
++  white-space: nowrap;
++}
++
++.kb-public-footer__tagline {
++  margin: 0;
++  line-height: 1.4;
++  flex: 1 1 auto;
++  min-width: 0;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  color: var(--fg-secondary);
++}
++
++.kb-public-footer__link {
++  display: inline-flex;
++  align-items: center;
++  flex: 0 0 auto;
++  white-space: nowrap;
++  color: var(--accent-primary);
++  font-weight: 600;
++  text-decoration: none;
++  border-radius: var(--radius-sm, 4px);
++}
++
++.kb-public-footer__link:hover {
++  text-decoration: underline;
++  text-underline-offset: 3px;
++}
++
++.kb-public-footer__link:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
++  outline-offset: 2px;
++}
++
++[data-theme="dark"] .kb-public-footer__link {
++  color: var(--kb-color-primary-light, #60a5fa);
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme="light"]) .kb-public-footer__link {
++    color: var(--kb-color-primary-light, #60a5fa);
++  }
++}
++
+ /* Responsive Tablet & Mobile */
+ @media (max-width: 1023px) {
+   .kb-public-switcher__desktop {
+@@ -1333,6 +1433,12 @@
+ }
+ 
+ @media (max-width: 767px), (pointer: coarse) {
++  .kb-public-header__brand,
++  .kb-public-footer__link {
++    min-height: var(--tap-min, 44px);
++    min-width: var(--tap-min, 44px);
++  }
++
+   .kb-public-filter-input,
+   .kb-public-shell .kb-select,
+   .kb-public-theme-btn,
+@@ -1355,7 +1461,11 @@
+ 
+   .kb-public-main {
+     padding: var(--space-3, 12px);
+-    padding-bottom: calc(var(--space-4, 16px) + env(safe-area-inset-bottom, 0px));
++  }
++
++  .kb-public-footer {
++    padding: 6px var(--space-3, 12px);
++    padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+   }
+ 
+   .kb-public-docs__body {
+diff --git a/kanban/web/src/features/public-share/PublicShareShellRoute.tsx b/kanban/web/src/features/public-share/PublicShareShellRoute.tsx
+index b86cf9ff..6eed7251 100644
+--- a/kanban/web/src/features/public-share/PublicShareShellRoute.tsx
++++ b/kanban/web/src/features/public-share/PublicShareShellRoute.tsx
+@@ -52,6 +52,9 @@ import { PublicIssueDrawer } from './PublicIssueDrawer';
+ import { PublicShareUnavailableView } from './PublicShareUnavailableView';
+ import './PublicShareShellRoute.css';
+ 
++export const PUBLIC_FOOTER_TAGLINE =
++  'The Apache-2.0, Zero-Trust Kanban Built for Humans and Coding Agents';
++
+ const THEME_OPTIONS: readonly { readonly id: Theme; readonly label: string; readonly icon: string }[] =
+   [
+     { id: 'light', label: 'Light', icon: '☀️' },
+@@ -1735,9 +1738,18 @@ export function PublicShareShellRoute(): JSX.Element {
+     <div className="kb-public-shell" data-testid="public-share-shell">
+       <header className="kb-public-header" data-testid="public-share-header">
+         <div className="kb-public-header__left">
+-          <span className="kb-public-header__brand" data-testid="public-share-brand">
++          <a
++            href="https://github.com/ThumbsUp-HQ/kanban"
++            target="_blank"
++            rel="noopener noreferrer"
++            referrerPolicy="no-referrer"
++            className="kb-public-header__brand"
++            data-testid="public-share-brand"
++            title="👍kanban on GitHub - Apache-2.0 Self-Hosted Kanban"
++            aria-label="👍kanban on GitHub (opens in new tab)"
++          >
+             👍kanban
+-          </span>
++          </a>
+           <span className="kb-public-header__sep" aria-hidden="true">
+             /
+           </span>
+@@ -1813,6 +1825,29 @@ export function PublicShareShellRoute(): JSX.Element {
+         )}
+       </main>
+ 
++      <footer className="kb-public-footer" data-testid="public-share-footer">
++        <div className="kb-public-footer__left">
++          <span className="kb-public-footer__brand">👍kanban</span>
++          <span className="kb-public-footer__sep" aria-hidden="true">
++            |
++          </span>
++          <p className="kb-public-footer__tagline" data-testid="public-share-footer-tagline">
++            {PUBLIC_FOOTER_TAGLINE}
++          </p>
++        </div>
++        <a
++          href="https://github.com/ThumbsUp-HQ/kanban#getting-started"
++          target="_blank"
++          rel="noopener noreferrer"
++          referrerPolicy="no-referrer"
++          className="kb-public-footer__link"
++          data-testid="public-share-footer-cta"
++          title="Deploy your own Apache-2.0 👍kanban instance (Docker or agent setup)"
++        >
++          Host your own 👍kanban -&gt;<span className="kb-visually-hidden"> (opens in new tab)</span>
++        </a>
++      </footer>
++
+       {peekIssueKey && (
+         <PublicIssueDrawer
+           token={token}
+diff --git a/kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx b/kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx
+index 3e899aee..e207b161 100644
+--- a/kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx
++++ b/kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx
+@@ -1826,4 +1826,81 @@ describe('PublicShareShellRoute & PublicIssueDrawer (KAN-605)', () => {
+     fireEvent.click(screen.getByTestId('public-board-load-more-st-backlog'));
+     expect(await screen.findByTestId('public-share-unavailable-view')).toBeDefined();
+   });
++
++  it('KAN-887: links header brand to GitHub, renders single-line attribution footer with Host-Your-Own CTA, zero inline styles, zero dashes, and 236px board height lock', async () => {
++    const manifest = makeManifest({
++      default_view: 'board',
++      shared_views: ['board', 'list'],
++    });
++    vi.spyOn(window, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url === '/api/v1/public/shares/shr_887') {
++        return Promise.resolve(new Response(JSON.stringify(manifest), { status: 200 }));
++      }
++      if (url.includes('/issues')) {
++        return Promise.resolve(
++          new Response(JSON.stringify({ items: [SAMPLE_ISSUE], total: 1 }), { status: 200 }),
++        );
++      }
++      return Promise.resolve(new Response('{}', { status: 404 }));
++    });
++
++    const { container } = renderShareRouter('/share/shr_887/board');
++    expect(await screen.findByTestId('public-board-view')).toBeDefined();
++
++    // Header brand link
++    const brandLink = screen.getByTestId('public-share-brand');
++    expect(brandLink.tagName).toBe('A');
++    expect(brandLink.getAttribute('href')).toBe('https://github.com/ThumbsUp-HQ/kanban');
++    expect(brandLink.getAttribute('target')).toBe('_blank');
++    const brandRel = (brandLink.getAttribute('rel') ?? '').split(/\s+/);
++    expect(brandRel).toContain('noopener');
++    expect(brandRel).toContain('noreferrer');
++    expect(brandLink.getAttribute('referrerpolicy')).toBe('no-referrer');
++    expect(brandLink.textContent).toContain('👍kanban');
++
++    // Footer attribution & CTA link
++    const footer = screen.getByTestId('public-share-footer');
++    expect(footer.tagName).toBe('FOOTER');
++    const tagline = screen.getByTestId('public-share-footer-tagline');
++    expect(tagline.textContent).toBe(
++      'The Apache-2.0, Zero-Trust Kanban Built for Humans and Coding Agents',
++    );
++    const ctaLink = screen.getByTestId('public-share-footer-cta');
++    expect(ctaLink.tagName).toBe('A');
++    expect(ctaLink.getAttribute('href')).toBe(
++      'https://github.com/ThumbsUp-HQ/kanban#getting-started',
++    );
++    expect(ctaLink.getAttribute('target')).toBe('_blank');
++    const ctaRel = (ctaLink.getAttribute('rel') ?? '').split(/\s+/);
++    expect(ctaRel).toContain('noopener');
++    expect(ctaRel).toContain('noreferrer');
++    expect(ctaLink.getAttribute('referrerpolicy')).toBe('no-referrer');
++    expect(ctaLink.textContent).toContain('Host your own 👍kanban ->');
++    expect(ctaLink.textContent).toContain('(opens in new tab)');
++
++    // Zero inline [style] attributes anywhere in shell
++    expect(container.querySelectorAll('[style]').length).toBe(0);
++
++    // Zero em-dashes or en-dashes in copy, TSX, or CSS
++    const tsxText = fs.readFileSync(
++      path.resolve(__dirname, '../PublicShareShellRoute.tsx'),
++      'utf-8',
++    );
++    const cssText = fs.readFileSync(
++      path.resolve(__dirname, '../PublicShareShellRoute.css'),
++      'utf-8',
++    );
++    expect(footer.textContent).not.toMatch(/[\u2013\u2014]/);
++    expect(brandLink.getAttribute('title') ?? '').not.toMatch(/[\u2013\u2014]/);
++    expect(tsxText).not.toMatch(/[\u2013\u2014]/);
++    expect(cssText).not.toMatch(/[\u2013\u2014]/);
++
++    // CSS contracts: board column 236px height lock, dark mode AA link contrast, mobile tap targets
++    expect(cssText).toContain('max-height: calc(100dvh - 236px)');
++    expect(cssText).not.toContain('calc(100dvh - 196px)');
++    expect(cssText).toContain('.kb-public-footer');
++    expect(cssText).toContain('[data-theme="dark"] .kb-public-footer__link');
++    expect(cssText).toContain(':root:not([data-theme="light"]) .kb-public-footer__link');
++  });
+ });

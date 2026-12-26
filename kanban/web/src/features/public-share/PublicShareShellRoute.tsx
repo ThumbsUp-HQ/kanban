@@ -52,6 +52,9 @@ import { PublicIssueDrawer } from './PublicIssueDrawer';
 import { PublicShareUnavailableView } from './PublicShareUnavailableView';
 import './PublicShareShellRoute.css';
 
+export const PUBLIC_FOOTER_TAGLINE =
+  'The Apache-2.0, Zero-Trust Kanban Built for Humans and Coding Agents';
+
 const THEME_OPTIONS: readonly { readonly id: Theme; readonly label: string; readonly icon: string }[] =
   [
     { id: 'light', label: 'Light', icon: '☀️' },
@@ -1735,9 +1738,18 @@ export function PublicShareShellRoute(): JSX.Element {
     <div className="kb-public-shell" data-testid="public-share-shell">
       <header className="kb-public-header" data-testid="public-share-header">
         <div className="kb-public-header__left">
-          <span className="kb-public-header__brand" data-testid="public-share-brand">
+          <a
+            href="https://github.com/ThumbsUp-HQ/kanban"
+            target="_blank"
+            rel="noopener noreferrer"
+            referrerPolicy="no-referrer"
+            className="kb-public-header__brand"
+            data-testid="public-share-brand"
+            title="👍kanban on GitHub - Apache-2.0 Self-Hosted Kanban"
+            aria-label="👍kanban on GitHub (opens in new tab)"
+          >
             👍kanban
-          </span>
+          </a>
           <span className="kb-public-header__sep" aria-hidden="true">
             /
           </span>
@@ -1812,6 +1824,29 @@ export function PublicShareShellRoute(): JSX.Element {
           </>
         )}
       </main>
+
+      <footer className="kb-public-footer" data-testid="public-share-footer">
+        <div className="kb-public-footer__left">
+          <span className="kb-public-footer__brand">👍kanban</span>
+          <span className="kb-public-footer__sep" aria-hidden="true">
+            |
+          </span>
+          <p className="kb-public-footer__tagline" data-testid="public-share-footer-tagline">
+            {PUBLIC_FOOTER_TAGLINE}
+          </p>
+        </div>
+        <a
+          href="https://github.com/ThumbsUp-HQ/kanban#getting-started"
+          target="_blank"
+          rel="noopener noreferrer"
+          referrerPolicy="no-referrer"
+          className="kb-public-footer__link"
+          data-testid="public-share-footer-cta"
+          title="Deploy your own Apache-2.0 👍kanban instance (Docker or agent setup)"
+        >
+          Host your own 👍kanban -&gt;<span className="kb-visually-hidden"> (opens in new tab)</span>
+        </a>
+      </footer>
 
       {peekIssueKey && (
         <PublicIssueDrawer
