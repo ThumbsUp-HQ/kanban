@@ -17,3 +17,6 @@
   - `desktop-1440x900-help-drawer-alias.png`: `/settings/profile` `?` trigger -> `HelpDrawer` resolved via `SLUG_ALIASES` (`studio-configuration-reference` -> `Workspace, Project, and Admin Settings Guide`).
   - `tablet-768x1024-home.png` and `mobile-390x844-home.png`: Responsive drawer toggle, search bar, and clean table overflow handling.
 - Full quality gauntlet: `pytest` 132/132 passed (98% `sync_wiki_bundle.py`, 95% `check_docs_taxonomy.py`), `make check` passed (0 ruff/mypy/import-linter/dash/taxonomy/migration violations), `eslint . --max-warnings 0` passed, `pnpm --dir kanban/web test:unit` 348 files / 5,288 tests passed, and `pnpm --dir kanban/web run build` (`tsc -b && vite build`) succeeded in 1.36s.
+- Specialist Reviews:
+  - UI Specialist Review (`ux-architect`): Attached and APPROVED in `ui-specialist-review.md`.
+  - API Specialist Review: N/A - Non-API Ticket (`api-specialist-review.md`).

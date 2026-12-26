@@ -20,11 +20,12 @@ cea1b41425ab4678b32c56402feaeef7d6c841f2e90465fc2e5cc356c1b214f4  thumbs-up-kanb
 208aee3dbfab1bab7bae8892fdedde413c2afdc16d92f8dc035d7816121d6572  docs/qa/KAN-904/api-specialist-review.md
 811b28ce210154ff2a46a8d6cee2988e638dd18bdbc898ba3c5b914eb842527b  docs/qa/KAN-904/build-check.txt
 c4e798964deef0e5296f1823369710524b6cd337c9426c5b9faef98db47b4057  docs/qa/KAN-904/git-diff.patch
-10812e5aa541523aa39b5ae0caf6ee4bebe13b4f06c0aeb0406fcc151d939654  docs/qa/KAN-904/message-to-reality-checker.md
+6bd172238d498131bf00af9a9815251741b2a72bd679d32cc6f7b25642b6553b  docs/qa/KAN-904/message-to-reality-checker.md
 25bb51ec093f0936c93f055c21015ff79453ce1c49bca5f51523af6fe33fd97e  docs/qa/KAN-904/screenshots/desktop-1440x900-help-drawer-alias.png
 c68f027c39c7039556374f3961a023aab5e62806526cebf92b9b83ded3b8bfb5  docs/qa/KAN-904/screenshots/desktop-1440x900-home-pagination.png
 2179192eff9e5d4281d03a928ca028d005b7844a68cc0af9b98edca6b2586271  docs/qa/KAN-904/screenshots/desktop-1440x900-home.png
 4965e8113d94aff6ec656ba4b1d4fc752084ed83fae9aff5cc7bd52e226b0131  docs/qa/KAN-904/screenshots/desktop-1440x900-using-ai-agents.png
 4065779f1545dcadb2b49d8722e398a54867f5dfde128ebf6de21e4a5c12a2d7  docs/qa/KAN-904/screenshots/mobile-390x844-home.png
 16d2effe2fc3587c650c6dd4a1ab74a136d91fa53f779e6d9e3afeb6d139375d  docs/qa/KAN-904/screenshots/tablet-768x1024-home.png
+4a1a92632b95acdcad6f91a2ad8a59b2ee09baa2764c46645f1037b84dfe89b1  docs/qa/KAN-904/ui-specialist-review.md
 63b729180b6baaff24745b03850308d0892ad50d98a163a06fca110410c30c6c  docs/qa/KAN-904/unit-test-results.txt
