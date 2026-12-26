@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 from typing import Any, Final
 
 from mcp.errors import KbMcpError, McpErrorCode
 
 __all__ = [
+    "SHORT_ETAG_LEN",
     "Lod",
     "_compact_access_manifest",
     "extract_issue_sequence",
@@ -18,7 +20,25 @@ __all__ = [
     "project_issue",
     "project_project",
     "project_sticky",
+    "short_etag",
 ]
+
+SHORT_ETAG_LEN: Final[int] = 12
+_LINK_SUMMARY_THRESHOLD: Final[int] = 4
+_STANDARD_COMMENT_WINDOW_MAX: Final[int] = 5
+_UUID_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
+def short_etag(raw_etag_or_sha: str | None) -> str:
+    """Return the 12-char lowercase hex prefix of an ETag/SHA-256, or '' when empty."""
+    if not raw_etag_or_sha:
+        return ""
+    cleaned = str(raw_etag_or_sha).strip().strip('"').lower()
+    if not cleaned:
+        return ""
+    return cleaned[:SHORT_ETAG_LEN]
 
 
 class Lod(StrEnum):
@@ -52,38 +72,29 @@ def parse_lod(value: str | Lod | None) -> Lod:
 
 _SUMMARY_ISSUE_KEYS: Final[tuple[str, ...]] = (
     "key",
-    "issue_key",
-    "sequence_number",
     "summary",
     "state",
-    "stage",
     "priority",
-    "assignees",
 )
 
 _STANDARD_ISSUE_KEYS: Final[tuple[str, ...]] = (
     *_SUMMARY_ISSUE_KEYS,
-    "description_markdown",
+    "etag",
     "labels",
     "cycle",
     "modules",
-    "parent",
     "start_date",
     "due_date",
     "links",
-    "etag",
-    "access",
+    "description_markdown",
+    "workpad",
+    "comments",
 )
 
 _FULL_ISSUE_KEYS: Final[tuple[str, ...]] = (
     *_STANDARD_ISSUE_KEYS,
-    "access_manifest",
     "custom_fields",
-    "comments",
-    "activity",
-    "gate_verdicts",
-    "provenance",
-    "workpad",
+    "latest_gate_verdict",
 )
 
 
@@ -116,29 +127,45 @@ def extract_issue_sequence(raw: dict[str, Any] | None = None, key: str | None = 
 
 
 def _project_child_issue(child: dict[str, Any]) -> dict[str, Any]:
-    """Project a nested child issue with typed key, issue_key, sequence_number."""
+    """Project a nested child issue with key, summary, state (or RESTRICTED sentinel)."""
+    if child.get("restricted") is True:
+        return {
+            "restricted": True,
+            "label": str(child.get("label") or "🔒 Restricted Child Issue"),
+        }
     c_key = str(child.get("key") or child.get("issue_key") or "")
-    c_seq = extract_issue_sequence(child, c_key)
-    res: dict[str, Any] = {
-        "key": c_key,
-        "issue_key": c_key,
-        "sequence_number": c_seq,
-    }
-    for field in ("summary", "state", "priority", "parent"):
-        if field in child:
-            res[field] = str(child[field]) if child[field] is not None else ""
+    res: dict[str, Any] = {"key": c_key}
+    if "summary" in child:
+        res["summary"] = str(child["summary"]) if child["summary"] is not None else ""
+    if "state" in child:
+        state_val = child["state"]
+        if isinstance(state_val, dict):
+            res["state"] = str(state_val.get("name") or "")
+        else:
+            res["state"] = str(state_val) if state_val is not None else ""
     return res
 
 
+def _project_parent_ref(parent: object) -> object:
+    """Project parent ref as key string or RESTRICTED sentinel without leaking restricted info."""
+    if parent is None or parent == "":
+        return None
+    if isinstance(parent, dict):
+        if parent.get("restricted") is True:
+            return {
+                "restricted": True,
+                "label": str(parent.get("label") or "🔒 Restricted Parent Issue"),
+            }
+        return parent.get("key") or parent.get("summary") or None
+    return parent
+
+
 def _normalize_issue_data(raw: dict[str, Any]) -> dict[str, Any]:
-    """Ensure key, issue_key, and sequence_number are populated if key/issue_key exists."""
+    """Ensure key is populated if key/issue_key exists."""
     if "key" not in raw and "issue_key" not in raw:
         return raw
     data = dict(raw)
-    key_val = str(data.get("key") or data.get("issue_key") or "")
-    data["key"] = key_val
-    data["issue_key"] = key_val
-    data["sequence_number"] = extract_issue_sequence(data, key_val)
+    data["key"] = str(data.get("key") or data.get("issue_key") or "")
     return data
 
 
@@ -152,39 +179,179 @@ def _is_gate_pending(gate: object) -> bool:
     return False
 
 
+def _sanitize_link_endpoint(endpoint: object, *, include_summary: bool) -> object:
+    if not isinstance(endpoint, dict):
+        return endpoint
+    if endpoint.get("restricted") is True:
+        return {
+            "restricted": True,
+            "label": str(endpoint.get("label") or "🔒 Restricted Object"),
+        }
+    compact: dict[str, Any] = {}
+    if "key" in endpoint:
+        compact["key"] = endpoint["key"]
+    if include_summary and endpoint.get("summary"):
+        compact["summary"] = endpoint["summary"]
+    return compact or endpoint
+
+
+def _project_link_side(
+    items: list[object],
+    endpoint_key: str,
+    *,
+    include_summary: bool,
+) -> list[dict[str, Any]]:
+    projected: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        entry: dict[str, Any] = {"link_type": item.get("link_type")}
+        if endpoint_key in item:
+            entry[endpoint_key] = _sanitize_link_endpoint(
+                item[endpoint_key], include_summary=include_summary
+            )
+        projected.append(entry)
+    return projected
+
+
+def _project_links_field(links_raw: object) -> dict[str, Any] | None:
+    """Project links preserving RESTRICTED masking and omitting summary when >4 total links."""
+    if not isinstance(links_raw, dict):
+        return None
+    raw_out = links_raw.get("outbound")
+    raw_in = links_raw.get("inbound")
+    outbound: list[object] = raw_out if isinstance(raw_out, list) else []
+    inbound: list[object] = raw_in if isinstance(raw_in, list) else []
+    total = len(outbound) + len(inbound)
+    if total == 0:
+        return None
+    include_summary = total <= _LINK_SUMMARY_THRESHOLD
+    projected: dict[str, Any] = {}
+    if outbound:
+        out_items = _project_link_side(outbound, "target", include_summary=include_summary)
+        if out_items:
+            projected["outbound"] = out_items
+    if inbound:
+        in_items = _project_link_side(inbound, "source", include_summary=include_summary)
+        if in_items:
+            projected["inbound"] = in_items
+    if links_raw.get("truncated") is True:
+        projected["truncated"] = True
+    return projected or None
+
+
+def _hydrate_cycle_name(cycle_val: object) -> str | None:
+    """Return cycle name string, never emitting a raw UUID."""
+    if isinstance(cycle_val, dict):
+        name = cycle_val.get("name")
+        if isinstance(name, str) and name.strip() and not _UUID_RE.match(name.strip()):
+            return name.strip()
+        return None
+    if isinstance(cycle_val, str) and cycle_val.strip() and not _UUID_RE.match(cycle_val.strip()):
+        return cycle_val.strip()
+    return None
+
+
+def _hydrate_module_names(modules_val: object) -> list[str] | None:
+    """Return list of module name strings, never emitting raw UUIDs."""
+    if not isinstance(modules_val, list):
+        return None
+    names: list[str] = []
+    for item in modules_val:
+        if isinstance(item, dict):
+            name = item.get("name")
+            if isinstance(name, str) and name.strip() and not _UUID_RE.match(name.strip()):
+                names.append(name.strip())
+        elif isinstance(item, str) and item.strip() and not _UUID_RE.match(item.strip()):
+            names.append(item.strip())
+    return names or None
+
+
 def _project_issue_summary(raw: dict[str, Any]) -> dict[str, Any]:
     raw_norm = _normalize_issue_data(raw)
     result: dict[str, Any] = {}
     for k in _SUMMARY_ISSUE_KEYS:
-        if k in raw_norm and (k != "stage" or raw_norm[k] is not None):
+        if k in raw_norm and raw_norm[k] is not None:
             result[k] = raw_norm[k]
-    if raw_norm.get("workspace"):
-        result["workspace"] = raw_norm["workspace"]
-    gate = raw_norm.get("gate")
-    if _is_gate_pending(gate):
-        result["gate"] = gate
-    if "children" in raw_norm and isinstance(raw_norm["children"], list):
+    assignees = raw_norm.get("assignees")
+    if isinstance(assignees, list) and assignees:
+        result["assignees"] = assignees
+    parent = _project_parent_ref(raw_norm.get("parent"))
+    if parent is not None:
+        result["parent"] = parent
+    if isinstance(raw_norm.get("children"), list) and raw_norm["children"]:
         result["children"] = [
             _project_child_issue(c) if isinstance(c, dict) else c for c in raw_norm["children"]
         ]
+    gate = raw_norm.get("gate")
+    if _is_gate_pending(gate):
+        result["gate"] = gate
     return result
+
+
+def _project_standard_comments(comments: object) -> list[Any] | None:
+    if not isinstance(comments, list) or not comments:
+        return None
+    if len(comments) > _STANDARD_COMMENT_WINDOW_MAX and not any(
+        isinstance(c, dict) and "omitted" in c for c in comments
+    ):
+        return [
+            comments[0],
+            {
+                "omitted": (
+                    f"+{len(comments) - _STANDARD_COMMENT_WINDOW_MAX} "
+                    "middle comments; pass lod='full' for all"
+                )
+            },
+            *comments[-4:],
+        ]
+    return comments
+
+
+def _populate_standard_metadata(raw_norm: dict[str, Any], result: dict[str, Any]) -> None:
+    etag_val = short_etag(
+        str(raw_norm.get("etag") or raw_norm.get("description_sha256") or "") or None
+    )
+    if etag_val:
+        result["etag"] = etag_val
+
+    labels = raw_norm.get("labels")
+    if isinstance(labels, list) and labels:
+        result["labels"] = labels
+
+    cycle_name = _hydrate_cycle_name(raw_norm.get("cycle"))
+    if cycle_name:
+        result["cycle"] = cycle_name
+
+    module_names = _hydrate_module_names(raw_norm.get("modules"))
+    if module_names:
+        result["modules"] = module_names
+
+    for date_key in ("start_date", "due_date"):
+        if raw_norm.get(date_key) not in (None, ""):
+            result[date_key] = raw_norm[date_key]
 
 
 def _project_issue_standard(raw: dict[str, Any]) -> dict[str, Any]:
     raw_norm = _normalize_issue_data(raw)
-    result: dict[str, Any] = {}
-    for k in _STANDARD_ISSUE_KEYS:
-        if k in raw_norm and (k != "stage" or raw_norm[k] is not None):
-            result[k] = raw_norm[k]
-    if raw_norm.get("workspace"):
-        result["workspace"] = raw_norm["workspace"]
-    gate = raw_norm.get("gate")
-    if _is_gate_pending(gate):
-        result["gate"] = gate
-    if "children" in raw_norm and isinstance(raw_norm["children"], list):
-        result["children"] = [
-            _project_child_issue(c) if isinstance(c, dict) else c for c in raw_norm["children"]
-        ]
+    result = _project_issue_summary(raw_norm)
+    _populate_standard_metadata(raw_norm, result)
+
+    links = _project_links_field(raw_norm.get("links"))
+    if links is not None:
+        result["links"] = links
+
+    if "description_markdown" in raw_norm and raw_norm["description_markdown"] is not None:
+        result["description_markdown"] = raw_norm["description_markdown"]
+
+    workpad = raw_norm.get("workpad")
+    if isinstance(workpad, str) and workpad.strip():
+        result["workpad"] = workpad
+
+    projected_comments = _project_standard_comments(raw_norm.get("comments"))
+    if projected_comments is not None:
+        result["comments"] = projected_comments
+
     return result
 
 
@@ -318,41 +485,17 @@ def _extract_provenance(raw: dict[str, Any]) -> dict[str, Any] | None:
     return result or None
 
 
-def _project_issue_full_field(k: str, raw: dict[str, Any], result: dict[str, Any]) -> None:
-    """Project a single field for full LOD issue."""
-    if k in ("comments", "activity"):
-        items = raw.get(k)
-        if isinstance(items, list):
-            result[k] = items[-50:]
-        elif k in raw:
-            result[k] = raw[k]
-    elif k == "access_manifest":
-        manifest = raw.get("access_manifest")
-        if manifest is not None:
-            compact_m = _compact_access_manifest(manifest)
-            if compact_m is not None:
-                result["access_manifest"] = compact_m
-    elif k == "provenance":
-        prov = _extract_provenance(raw)
-        if prov is not None:
-            result["provenance"] = prov
-    elif k in raw and (k != "stage" or raw[k] is not None):
-        result[k] = raw[k]
-
-
 def _project_issue_full(raw: dict[str, Any]) -> dict[str, Any]:
     raw_norm = _normalize_issue_data(raw)
-    result: dict[str, Any] = {}
-    for k in _FULL_ISSUE_KEYS:
-        _project_issue_full_field(k, raw_norm, result)
-
-    gate = raw_norm.get("gate")
-    if gate is not None:
-        result["gate"] = gate
-    if "children" in raw_norm and isinstance(raw_norm["children"], list):
-        result["children"] = [
-            _project_child_issue(c) if isinstance(c, dict) else c for c in raw_norm["children"]
-        ]
+    result = _project_issue_standard(raw_norm)
+    comments = raw_norm.get("comments")
+    if isinstance(comments, list) and comments:
+        result["comments"] = comments
+    custom_fields = raw_norm.get("custom_fields")
+    if isinstance(custom_fields, dict) and custom_fields:
+        result["custom_fields"] = custom_fields
+    if raw_norm.get("latest_gate_verdict") is not None:
+        result["latest_gate_verdict"] = raw_norm["latest_gate_verdict"]
     return result
 
 

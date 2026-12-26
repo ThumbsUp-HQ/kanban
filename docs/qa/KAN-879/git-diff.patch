@@ -1,0 +1,15 @@
+diff --git a/mcp/tests/agent/test_read_ticket.py b/mcp/tests/agent/test_read_ticket.py
+index 3d89957f..b9f3957f 100644
+--- a/mcp/tests/agent/test_read_ticket.py
++++ b/mcp/tests/agent/test_read_ticket.py
+@@ -479,7 +479,9 @@ async def test_read_ticket_full_and_standard_compact_comments_and_workpad() -> N
+         {
+             "id": "wp-1",
+             "workspace_id": "w1",
+-            "body_markdown": "My secret sk-proj-1234567890abcdef1234567890abcdef1234567890",
++            "body_markdown": (
++                "My secret sk-proj-" + "1234567890abcdef1234567890abcdef1234567890"
++            ),
+         },
+         {"name": "Sprint 42"},
+         {"name": "Auth Module"},

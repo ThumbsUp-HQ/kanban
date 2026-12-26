@@ -17,11 +17,17 @@ from mcp.lod import (
     _compact_access_manifest,
     _extract_provenance,
     _format_provenance_handle,
+    _hydrate_cycle_name,
+    _hydrate_module_names,
+    _project_child_issue,
+    _project_links_field,
+    _project_parent_ref,
     extract_issue_sequence,
     parse_lod,
     project_doc,
     project_entity,
     project_issue,
+    short_etag,
 )
 from mcp.registry import Surface, ToolRegistry, ToolSpec, create_placeholder_tool
 from mcp.settings import McpSettings
@@ -65,25 +71,23 @@ def test_issue_summary_projection_keys() -> None:
     summary = project_issue(raw_issue, Lod.SUMMARY)
     assert set(summary.keys()) == {
         "key",
-        "issue_key",
-        "sequence_number",
         "summary",
         "state",
         "priority",
         "assignees",
     }
     assert summary["key"] == "KAN-142"
-    assert summary["issue_key"] == "KAN-142"
-    assert summary["sequence_number"] == 142
-    assert isinstance(summary["sequence_number"], int)
+    assert "issue_key" not in summary
+    assert "sequence_number" not in summary
     assert "description_markdown" not in summary
     assert "access_manifest" not in summary
     assert "gate" not in summary  # Gate omitted because not pending
 
-    # Verify canonical stage is preserved on summary/low when provided
-    raw_with_stage = {**raw_issue, "stage": "started"}
+    # Verify stage and workspace are stripped on summary/low
+    raw_with_stage = {**raw_issue, "stage": "started", "workspace": "ws-1"}
     summary_low = project_issue(raw_with_stage, "low")
-    assert summary_low["stage"] == "started"
+    assert "stage" not in summary_low
+    assert "workspace" not in summary_low
     assert "description_markdown" not in summary_low
 
 
@@ -124,14 +128,15 @@ def test_issue_standard_and_full_projections() -> None:
         "parent": "KAN-100",
         "start_date": "2026-11-01",
         "due_date": "2026-11-15",
-        "links": [["relates_to", "KAN-99"]],
-        "etag": '"abc123etag"',
+        "links": {"outbound": [{"link_type": "RELATES_TO", "target": {"key": "KAN-99"}}]},
+        "etag": '"ABCDEF1234567890abcdef1234567890abcdef1234567890abcdef1234567890"',
         "access": "Project + 2",
         "access_manifest": {"users": ["@adam"], "inherited_scope": "workspace"},
         "custom_fields": {"complexity": "high"},
-        "comments": [{"id": i} for i in range(70)],
+        "latest_gate_verdict": {"verdict": "READY"},
+        "comments": [{"ref": f"#c{i}", "body": f"c{i}"} for i in range(1, 11)],
         "activity": [{"seq": i} for i in range(60)],
-        "gate_verdicts": [{"verdict": "pass"}],
+        "workpad": "Active workpad notes",
         "created_by": "@adam",
         "original_created_by": "@creator",
         "creator_modified_by": None,
@@ -139,32 +144,36 @@ def test_issue_standard_and_full_projections() -> None:
 
     standard = project_issue(raw_issue, Lod.STANDARD)
     assert standard["key"] == "KAN-142"
-    assert standard["issue_key"] == "KAN-142"
-    assert standard["sequence_number"] == 142
-    assert isinstance(standard["sequence_number"], int)
+    assert "issue_key" not in standard
+    assert "sequence_number" not in standard
+    assert standard["etag"] == "abcdef123456"
     assert "description_markdown" in standard
     assert "labels" in standard
-    assert "access" in standard
+    assert standard["cycle"] == "Cycle 4"
+    assert standard["modules"] == ["Backend"]
+    assert standard["workpad"] == "Active workpad notes"
+    assert len(standard["comments"]) == 6  # #c1 + omitted + latest 4
+    assert "access" not in standard
     assert "access_manifest" not in standard
     assert "custom_fields" not in standard
+    assert "activity" not in standard
+    assert "provenance" not in standard
 
     full = project_issue(raw_issue, Lod.FULL)
     assert full["key"] == "KAN-142"
-    assert full["issue_key"] == "KAN-142"
-    assert full["sequence_number"] == 142
-    assert isinstance(full["sequence_number"], int)
-    assert "access_manifest" in full
+    assert "issue_key" not in full
+    assert "sequence_number" not in full
+    assert full["etag"] == "abcdef123456"
+    assert "access_manifest" not in full
+    assert "activity" not in full
+    assert "provenance" not in full
     assert "custom_fields" in full
-    assert len(full["comments"]) == 50  # Latest 50
-    assert len(full["activity"]) == 50  # Latest 50
-    assert full["provenance"] == {
-        "created_by": "@adam",
-        "original_created_by": "@creator",
-    }
+    assert full["latest_gate_verdict"] == {"verdict": "READY"}
+    assert len(full["comments"]) == 10  # All comments untruncated
 
 
 def test_provenance_overridden_boundary_cases() -> None:
-    """Verify provenance overridden boundary cases for compact serialization."""
+    """Verify provenance helper and that project_issue omits provenance."""
     raw_overridden_true = {
         "key": "KAN-1",
         "summary": "Overridden creator",
@@ -174,12 +183,12 @@ def test_provenance_overridden_boundary_cases() -> None:
             "overridden": True,
         },
     }
-    full_true = project_issue(raw_overridden_true, Lod.FULL)
-    assert full_true["provenance"] == {
+    assert _extract_provenance(raw_overridden_true) == {
         "created_by": "@adam",
         "original_created_by": "@bob",
         "overridden": True,
     }
+    assert "provenance" not in project_issue(raw_overridden_true, Lod.FULL)
 
     raw_overridden_false = {
         "key": "KAN-2",
@@ -190,12 +199,10 @@ def test_provenance_overridden_boundary_cases() -> None:
             "overridden": False,
         },
     }
-    full_false = project_issue(raw_overridden_false, Lod.FULL)
-    assert full_false["provenance"] == {
-        "created_by": "@carol",
-    }
-    assert "original_created_by" not in full_false["provenance"]
-    assert "overridden" not in full_false["provenance"]
+    prov_false = _extract_provenance(raw_overridden_false)
+    assert prov_false == {"created_by": "@carol"}
+    assert "original_created_by" not in prov_false
+    assert "overridden" not in prov_false
 
 
 def test_compact_access_manifest_unit() -> None:
@@ -298,11 +305,8 @@ def test_doc_sticky_project_entity_projections() -> None:
     issue_proj = project_entity("issue", {"key": "KAN-1", "summary": "One"}, Lod.SUMMARY)
     assert issue_proj == {
         "key": "KAN-1",
-        "issue_key": "KAN-1",
-        "sequence_number": 1,
         "summary": "One",
     }
-    assert isinstance(issue_proj["sequence_number"], int)
 
 
 def test_issue_projections_edge_cases() -> None:
@@ -314,22 +318,22 @@ def test_issue_projections_edge_cases() -> None:
     )
     assert std_gate["gate"] == "pending"
 
-    # Full with non-list comments/activity and explicit provenance dict
+    # Full omits activity, provenance, and non-pending gate; preserves latest_gate_verdict
     full_issue = project_issue(
         {
             "key": "KAN-3",
             "summary": "Three",
-            "comments": "no-comments-list",
-            "activity": "no-activity-list",
+            "activity": [{"seq": 1}],
             "provenance": {"source": "import"},
             "gate": "approved",
+            "latest_gate_verdict": {"verdict": "READY"},
         },
         Lod.FULL,
     )
-    assert full_issue["comments"] == "no-comments-list"
-    assert full_issue["activity"] == "no-activity-list"
-    assert full_issue["provenance"] == {"source": "import"}
-    assert full_issue["gate"] == "approved"
+    assert "activity" not in full_issue
+    assert "provenance" not in full_issue
+    assert "gate" not in full_issue
+    assert full_issue["latest_gate_verdict"] == {"verdict": "READY"}
 
     # Full with no provenance keys at all
     full_no_prov = project_issue(
@@ -699,23 +703,20 @@ def test_extract_issue_sequence_and_child_framing() -> None:
     for tier in (Lod.SUMMARY, Lod.STANDARD, Lod.FULL):
         projected = project_issue(parent_with_children, tier)
         assert projected["key"] == "KAN-100"
-        assert projected["issue_key"] == "KAN-100"
-        assert projected["sequence_number"] == 100
-        assert isinstance(projected["sequence_number"], int)
+        assert "issue_key" not in projected
+        assert "sequence_number" not in projected
 
         children = projected.get("children", [])
         assert len(children) == 2
         assert children[0]["key"] == "KAN-101"
-        assert children[0]["issue_key"] == "KAN-101"
-        assert children[0]["sequence_number"] == 101
-        assert isinstance(children[0]["sequence_number"], int)
-        assert children[0]["parent"] == "KAN-100"
+        assert "issue_key" not in children[0]
+        assert "sequence_number" not in children[0]
+        assert "parent" not in children[0]
 
         assert children[1]["key"] == "KAN-102"
-        assert children[1]["issue_key"] == "KAN-102"
-        assert children[1]["sequence_number"] == 102
-        assert isinstance(children[1]["sequence_number"], int)
-        assert children[1]["parent"] == "KAN-100"
+        assert "issue_key" not in children[1]
+        assert "sequence_number" not in children[1]
+        assert "parent" not in children[1]
 
 
 def test_lod_coverage_boosters() -> None:
@@ -996,3 +997,58 @@ def test_read_ticket_canonical_handle_formatting() -> None:
     assert _format_comment_author(uid) == uid
     assert _format_comment_author("@@bob") == "@bob"
     assert _format_comment_author("alice@acme.test") == "@alice"
+
+
+def test_lod_kan879_projection_and_security_branches() -> None:
+    """Cover short_etag, restricted masking, >4 links, and cycle/module UUID suppression."""
+    assert short_etag(None) == ""
+    assert short_etag("   ") == ""
+    assert short_etag('"AABBCCDD1122334455"') == "aabbccdd1122"
+
+    assert _project_child_issue(
+        {"restricted": True, "id": "u1", "key": "SEC-1", "summary": "Secret"}
+    ) == {"restricted": True, "label": "🔒 Restricted Child Issue"}
+    assert _project_child_issue({"key": "KAN-2", "state": {"name": "Done"}}) == {
+        "key": "KAN-2",
+        "state": "Done",
+    }
+
+    assert _project_parent_ref("") is None
+    assert _project_parent_ref({"restricted": True, "key": "SEC-1"}) == {
+        "restricted": True,
+        "label": "🔒 Restricted Parent Issue",
+    }
+    assert _project_parent_ref({"key": "KAN-10"}) == "KAN-10"
+
+    assert _project_links_field("not-dict") is None
+    assert _project_links_field({"outbound": [], "inbound": []}) is None
+    many_links = {
+        "outbound": [
+            "bad-item",
+            *[
+                {"link_type": "BLOCKS", "target": {"key": f"KAN-{i}", "summary": f"S{i}"}}
+                for i in range(1, 5)
+            ],
+        ],
+        "inbound": [
+            "bad-item",
+            {"link_type": "RELATES_TO", "source": {"restricted": True, "key": "SEC-9"}},
+            {"link_type": "RELATES_TO", "source": "raw-src"},
+        ],
+        "truncated": True,
+    }
+    proj_links = _project_links_field(many_links)
+    assert proj_links is not None
+    assert proj_links["truncated"] is True
+    assert "summary" not in proj_links["outbound"][0]["target"]
+    assert proj_links["inbound"][0]["source"] == {
+        "restricted": True,
+        "label": "🔒 Restricted Object",
+    }
+
+    uid = "11111111-1111-1111-1111-111111111111"
+    assert _hydrate_cycle_name(uid) is None
+    assert _hydrate_cycle_name({"name": "Sprint 5"}) == "Sprint 5"
+    assert _hydrate_cycle_name({"name": uid}) is None
+    assert _hydrate_module_names("bad") is None
+    assert _hydrate_module_names([uid, {"name": "Core"}, {"name": uid}]) == ["Core"]

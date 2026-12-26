@@ -1,0 +1,78 @@
+# KAN-879: Unified 3-Tier Issue LOD Projection Comparison (InlineSafeDumper YAML)
+summary:
+  key: KAN-142
+  summary: Harden Multi-Card OIDC & LDAPS Auth Studio
+  state: In Progress
+  priority: urgent
+  assignees: [@adam]
+  parent: KAN-100
+  children:
+  - {key: KAN-143, summary: Add PKCE S256 verifier, state: Todo}
+  gate: pending
+
+standard:
+  key: KAN-142
+  summary: Harden Multi-Card OIDC & LDAPS Auth Studio
+  state: In Progress
+  priority: urgent
+  assignees: [@adam]
+  parent: KAN-100
+  children:
+  - {key: KAN-143, summary: Add PKCE S256 verifier, state: Todo}
+  gate: pending
+  etag: 82771e9700f6
+  labels: [security, auth]
+  cycle: Sprint 42
+  modules: [Auth Module]
+  start_date: '2026-12-01'
+  due_date: '2026-12-31'
+  links:
+    outbound:
+    - {link_type: RELATES_TO, target: {key: KAN-150, summary: Auth Audit}}
+  description_markdown: |
+    # OIDC Architecture
+    Hardened OIDC and LDAPS flow.
+  workpad: Active agent scratchpad notes
+  comments:
+  - {ref: '#c1', author: '@adam', at: '2026-12-26 07:01', body: Initial security audit comment.}
+  - {omitted: "+2 middle comments; pass lod='full' for all"}
+  - {ref: '#c4', author: '@qa', at: '2026-12-26 07:10', body: Verified PKCE S256.}
+  - {ref: '#c5', author: '@adam', at: '2026-12-26 07:15', body: Updated ETag check.}
+  - {ref: '#c6', author: '@qa', at: '2026-12-26 07:20', body: Ready for gate.}
+  - {ref: '#c7', author: '@adam', at: '2026-12-26 07:25', body: Final untruncated tail comment.}
+
+full:
+  key: KAN-142
+  summary: Harden Multi-Card OIDC & LDAPS Auth Studio
+  state: In Progress
+  priority: urgent
+  assignees: [@adam]
+  parent: KAN-100
+  children:
+  - {key: KAN-143, summary: Add PKCE S256 verifier, state: Todo}
+  gate: pending
+  etag: 82771e9700f6
+  labels: [security, auth]
+  cycle: Sprint 42
+  modules: [Auth Module]
+  start_date: '2026-12-31'
+  due_date: '2026-12-31'
+  links:
+    outbound:
+    - {link_type: RELATES_TO, target: {key: KAN-150, summary: Auth Audit}}
+  description_markdown: |
+    # OIDC Architecture
+    Hardened OIDC and LDAPS flow.
+  workpad: Active agent scratchpad notes
+  comments:
+  - {ref: '#c1', author: '@adam', at: '2026-12-26 07:01', body: Initial security audit comment.}
+  - {ref: '#c2', author: '@bob', at: '2026-12-26 07:03', body: Reply to c1., reply_to: '#c1'}
+  - {ref: '#c3', author: '@carol', at: '2026-12-26 07:05', body: Middle note.}
+  - {ref: '#c4', author: '@qa', at: '2026-12-26 07:10', body: Verified PKCE S256.}
+  - {ref: '#c5', author: '@adam', at: '2026-12-26 07:15', body: Updated ETag check.}
+  - {ref: '#c6', author: '@qa', at: '2026-12-26 07:20', body: Ready for gate.}
+  - {ref: '#c7', author: '@adam', at: '2026-12-26 07:25', body: Final untruncated tail comment.}
+  custom_fields:
+    risk: low
+  latest_gate_verdict:
+    verdict: READY

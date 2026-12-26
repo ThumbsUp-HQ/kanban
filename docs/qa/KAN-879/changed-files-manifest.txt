@@ -1,0 +1,6 @@
+6d9de4ae3972dd7b4abb935448311bd5c1d9520e890ae506194592c1f55b7e0a  docs/qa/KAN-879/build-check.txt
+ffa21f1d923faf74c601b4acb6883c9aedd7c3026d0aad5402d2933b4865171e  docs/qa/KAN-879/git-diff.patch
+72e35044a63bd17d17f7aa7655555fdfb618847f481ff1c45082ea3aba3d96ad  docs/qa/KAN-879/message-to-reality-checker.md
+021948453dfc5f30380f59b90e8d597cf3257b4bf33befe7828daae2c9ccf544  docs/qa/KAN-879/read-ticket-lod-comparison.yaml
+cdc32bce0a93962abd3b6bc8b485cff559175459f9155e6956f8b81dbbaedc03  docs/qa/KAN-879/unit-test-results.txt
+ff9b5389b86bc5c8927df8770e0d79cd076846207d21613e029b636d82e647aa  mcp/tests/agent/test_read_ticket.py

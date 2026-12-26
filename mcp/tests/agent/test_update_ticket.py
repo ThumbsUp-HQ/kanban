@@ -163,7 +163,8 @@ async def test_case_1_positive_append(agent_test_env: AgentTestEnv) -> None:
     )
     expected_desc = f"{old_desc}\n\n{append_text}"
     assert ticket_after["description_markdown"] == expected_desc
-    assert ticket_after["etag"] == new_etag
+    assert new_etag.startswith(ticket_after["etag"])
+    assert len(ticket_after["etag"]) == 12
 
 
 @pytest.mark.asyncio

@@ -131,9 +131,8 @@ async def test_case_1_positive_search_tickets(agent_test_env: AgentTestEnv) -> N
     assert len(parsed["items"]) == 1
     item = parsed["items"][0]
     assert item["key"] == "KAN-142"
-    assert item["issue_key"] == "KAN-142"
-    assert item["sequence_number"] == 142
-    assert isinstance(item["sequence_number"], int)
+    assert "issue_key" not in item
+    assert "sequence_number" not in item
     assert item["summary"] == "Harden Multi-Card OIDC & LDAPS Auth Studio"
     assert item["state"] == "In Progress"
     assert item["priority"] == "urgent"
@@ -256,8 +255,8 @@ async def test_case_4_lod_hybrid_mode_and_gate_status(agent_test_env: AgentTestE
     parsed_sum = yaml.safe_load(res_sum["content"][0]["text"])
     for it in parsed_sum["items"]:
         assert "description_markdown" not in it
-        assert it["issue_key"] == it["key"]
-        assert isinstance(it["sequence_number"], int)
+        assert "issue_key" not in it
+        assert "sequence_number" not in it
 
     # 2. standard LOD contains description_markdown
     res_std = await _call_search_tickets(
@@ -268,9 +267,8 @@ async def test_case_4_lod_hybrid_mode_and_gate_status(agent_test_env: AgentTestE
     parsed_std = yaml.safe_load(res_std["content"][0]["text"])
     assert len(parsed_std["items"]) == 2
     kan_142_item = next(it for it in parsed_std["items"] if it["key"] == "KAN-142")
-    assert kan_142_item["issue_key"] == "KAN-142"
-    assert kan_142_item["sequence_number"] == 142
-    assert isinstance(kan_142_item["sequence_number"], int)
+    assert "issue_key" not in kan_142_item
+    assert "sequence_number" not in kan_142_item
     assert "description_markdown" in kan_142_item
     assert "# OIDC Architecture" in kan_142_item["description_markdown"]
 
@@ -452,8 +450,8 @@ async def test_search_tickets_helper_and_request_coverage() -> None:
     assert exec_res["total"] == 1
     assert exec_res["next_cursor"] == "cur-123"
     assert exec_res["items"][0]["key"] == "KAN-1"
-    assert exec_res["items"][0]["issue_key"] == "KAN-1"
-    assert exec_res["items"][0]["sequence_number"] == 1
+    assert "issue_key" not in exec_res["items"][0]
+    assert "sequence_number" not in exec_res["items"][0]
     assert exec_res["items"][0]["match_reason"] == "exact_title"
 
     # 4. _resolve_project_key with project_ref=None and NOT_FOUND
@@ -669,16 +667,16 @@ async def test_kan608_custom_states_board_scan_ordering_and_next_hint(
         "CUSTOM-4",  # Queued (unstarted, medium, board_rank 0|a00005:)
         "CUSTOM-3",  # Icebox (backlog)
     ]
-    stages = [it["stage"] for it in parsed["items"]]
-    assert stages == [
-        "started",
-        "started",
-        "started",
-        "started",
-        "unstarted",
-        "unstarted",
-        "unstarted",
-        "backlog",
+    states = [it["state"] for it in parsed["items"]]
+    assert states == [
+        "Active Review",
+        "In Progress",
+        "In Progress",
+        "Crazy_Ideas",
+        "Queued",
+        "Queued",
+        "Queued",
+        "Icebox",
     ]
     for it in parsed["items"]:
         assert "description_markdown" not in it
@@ -754,7 +752,7 @@ async def test_kan608_state_groups_filters_and_read_ticket_low(
     )
     parsed_comp = yaml.safe_load(res_comp["content"][0]["text"])
     assert [it["key"] for it in parsed_comp["items"]] == ["CUSTOM-1"]
-    assert parsed_comp["items"][0]["stage"] == "completed"
+    assert parsed_comp["items"][0]["state"] == "Shipped"
 
     # 3. state_groups="open" returns open actionable stages only
     res_open = await _call_search_tickets(
@@ -818,7 +816,7 @@ async def test_kan608_state_groups_filters_and_read_ticket_low(
     rt_parsed = yaml.safe_load(rt_result["content"][0]["text"])
     assert rt_parsed["key"] == "CUSTOM-10"
     assert rt_parsed["state"] == "Active Review"
-    assert rt_parsed["stage"] == "started"
+    assert "stage" not in rt_parsed
     assert "description_markdown" not in rt_parsed
 
 
