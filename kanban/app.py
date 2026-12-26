@@ -15,7 +15,7 @@ import os
 import threading
 import time
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -46,6 +46,7 @@ from kanban.api.middleware.json_limits import JsonLimitsMiddleware
 from kanban.api.middleware.script_depth import ScriptDepthGuardMiddleware
 from kanban.api.problems import (
     ProblemException,
+    not_found,
     problem_exception_handler,
     starlette_http_exception_handler,
     unhandled_exception_handler,
@@ -93,7 +94,7 @@ logger = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from starlette.types import ASGIApp, Receive, Scope, Send
+    from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
     from mcp.settings import McpSettings
 
@@ -101,13 +102,17 @@ _FAVICON_SVG: Final[str] = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
     '<text y=".9em" font-size="90">👍</text></svg>'
 )
+_ROBOTS_TXT_BYTES: Final[bytes] = (
+    b"User-agent: *\nDisallow: /api/\nDisallow: /internal/\nDisallow: /oauth/\nDisallow: /mcp/\n"
+)
+_API_OAUTH_ROBOTS_TAG: Final[bytes] = b"noindex, nofollow"
 _FAKE_ENV_LIMIT: Final[int] = 30
 _FAKE_ENV_WINDOW_SECONDS: Final[float] = 60.0
 _FAKE_ENV_MAX_TRACKED_IPS: Final[int] = 4096
 
 
 class _FakeEnvSlidingWindowLimiter:
-    """Bounded per-IP sliding-window rate limiter for /.env scanner probes."""
+    """Bounded LRU per-IP sliding-window rate limiter and 429 log throttler for /.env probes."""
 
     def __init__(
         self,
@@ -118,9 +123,21 @@ class _FakeEnvSlidingWindowLimiter:
     ) -> None:
         self._limit = limit
         self._window_seconds = window_seconds
-        self._max_clients = max_clients
-        self._buckets: dict[str, deque[float]] = {}
+        self._max_clients = max(1, max_clients)
+        self._buckets: OrderedDict[str, deque[float]] = OrderedDict()
+        self._last_warn_at: OrderedDict[str, float] = OrderedDict()
         self._lock = threading.Lock()
+
+    def _prune_expired_locked(self, cutoff: float) -> None:
+        """Evict expired LRU buckets from the front before dropping active clients."""
+        while self._buckets:
+            oldest_key, oldest_bucket = next(iter(self._buckets.items()))
+            while oldest_bucket and oldest_bucket[0] <= cutoff:
+                oldest_bucket.popleft()
+            if oldest_bucket:
+                break
+            self._buckets.pop(oldest_key, None)
+            self._last_warn_at.pop(oldest_key, None)
 
     def check(self, client_ip: str, now: float | None = None) -> tuple[bool, int]:
         """Record a probe for ``client_ip`` and return ``(allowed, retry_after_seconds)``."""
@@ -128,10 +145,14 @@ class _FakeEnvSlidingWindowLimiter:
         cutoff = current - self._window_seconds
         with self._lock:
             bucket = self._buckets.get(client_ip)
-            if bucket is None:
+            if bucket is not None:
+                self._buckets.move_to_end(client_ip)
+            else:
                 if len(self._buckets) >= self._max_clients:
-                    oldest_key = next(iter(self._buckets))
-                    self._buckets.pop(oldest_key, None)
+                    self._prune_expired_locked(cutoff)
+                if len(self._buckets) >= self._max_clients:
+                    evicted_key, _ = self._buckets.popitem(last=False)
+                    self._last_warn_at.pop(evicted_key, None)
                 bucket = deque()
                 self._buckets[client_ip] = bucket
             while bucket and bucket[0] <= cutoff:
@@ -142,12 +163,62 @@ class _FakeEnvSlidingWindowLimiter:
             bucket.append(current)
             return True, 0
 
+    def should_log_rate_limited(self, client_ip: str, now: float | None = None) -> bool:
+        """Return True at most once per sliding window per IP for 429 warning logs."""
+        current = time.monotonic() if now is None else now
+        with self._lock:
+            last_ts = self._last_warn_at.get(client_ip)
+            if last_ts is not None and (current - last_ts) < self._window_seconds:
+                self._last_warn_at.move_to_end(client_ip)
+                return False
+            if client_ip not in self._last_warn_at and len(self._last_warn_at) >= self._max_clients:
+                self._last_warn_at.popitem(last=False)
+            self._last_warn_at[client_ip] = current
+            self._last_warn_at.move_to_end(client_ip)
+            return True
+
+
+def _require_openapi_docs_exposed(request: Request) -> None:
+    """Raise canonical 404 ProblemException when OpenAPI/interactive docs are disabled."""
+    app_state = getattr(request.app, "state", None)
+    app_settings = getattr(app_state, "settings", None) if app_state is not None else None
+    if not bool(getattr(app_settings, "expose_openapi_docs", False)):
+        not_found()
+
 
 def _mount_api_docs_and_manifest(app: FastAPI) -> None:
-    """Mount OpenAPI redirect, web manifest, and interactive API doc routes."""
+    """Mount gated OpenAPI JSON, web manifest, robots.txt, and interactive API doc routes."""
+
+    @app.api_route("/robots.txt", methods=["GET", "HEAD"], include_in_schema=False)
+    async def robots_txt_endpoint(request: Request) -> Response:
+        headers = {
+            "Cache-Control": "public, max-age=3600",
+            "Content-Length": str(len(_ROBOTS_TXT_BYTES)),
+            "X-Content-Type-Options": "nosniff",
+        }
+        return Response(
+            content=b"" if request.method == "HEAD" else _ROBOTS_TXT_BYTES,
+            status_code=200,
+            media_type="text/plain; charset=utf-8",
+            headers=headers,
+        )
+
+    @app.api_route("/api/openapi.json", methods=["GET", "HEAD"], include_in_schema=False)
+    async def api_openapi_json_endpoint(request: Request) -> Response:
+        _require_openapi_docs_exposed(request)
+        schema_resp = JSONResponse(content=request.app.openapi())
+        if request.method == "HEAD":
+            return Response(
+                content=b"",
+                status_code=200,
+                media_type="application/json",
+                headers={"Content-Length": str(len(schema_resp.body))},
+            )
+        return schema_resp
 
     @app.api_route("/openapi.json", methods=["GET", "HEAD"], include_in_schema=False)
-    async def openapi_redirect() -> RedirectResponse:
+    async def openapi_redirect(request: Request) -> RedirectResponse:
+        _require_openapi_docs_exposed(request)
         return RedirectResponse(url="/api/openapi.json", status_code=307)
 
     @app.get("/manifest.json", include_in_schema=False)
@@ -160,7 +231,8 @@ def _mount_api_docs_and_manifest(app: FastAPI) -> None:
         )
 
     @app.get("/api/docs/docs.css", include_in_schema=False)
-    async def api_docs_css_endpoint() -> Response:
+    async def api_docs_css_endpoint(request: Request) -> Response:
+        _require_openapi_docs_exposed(request)
         return Response(
             content=DOCS_CSS.encode("utf-8"),
             media_type="text/css; charset=utf-8",
@@ -169,6 +241,7 @@ def _mount_api_docs_and_manifest(app: FastAPI) -> None:
 
     @app.get("/api/docs", include_in_schema=False)
     async def swagger_ui_endpoint(request: Request) -> HTMLResponse:
+        _require_openapi_docs_exposed(request)
         return HTMLResponse(
             content=get_swagger_ui_html(request.app.openapi()),
             status_code=200,
@@ -177,6 +250,7 @@ def _mount_api_docs_and_manifest(app: FastAPI) -> None:
 
     @app.get("/api/redoc", include_in_schema=False)
     async def redoc_endpoint(request: Request) -> HTMLResponse:
+        _require_openapi_docs_exposed(request)
         return HTMLResponse(
             content=get_redoc_html(request.app.openapi()),
             status_code=200,
@@ -528,18 +602,21 @@ def _mount_fake_env_decoy_route(app: FastAPI) -> None:
             limiter = _FakeEnvSlidingWindowLimiter()
             request.app.state.fake_env_rate_limiter = limiter
 
-        client_ip = resolve_client_ip(request.scope)
+        app_settings = getattr(request.app.state, "settings", None)
+        trusted_proxies = getattr(app_settings, "trusted_proxies", None)
+        client_ip = resolve_client_ip(request.scope, trusted_proxies=trusted_proxies)
         allowed, retry_after = limiter.check(client_ip)
         req_id = get_request_id()
         ua = sanitize_log_text((request.headers.get("user-agent") or "")[:128])
         if not allowed:
-            logger.warning(
-                "Scanner probe to /.env rate-limited [req=%s] ip=%s method=%s ua=%s",
-                req_id,
-                client_ip,
-                request.method,
-                ua or "-",
-            )
+            if limiter.should_log_rate_limited(client_ip):
+                logger.warning(
+                    "Scanner probe to /.env rate-limited [req=%s] ip=%s method=%s ua=%s",
+                    req_id,
+                    client_ip,
+                    request.method,
+                    ua or "-",
+                )
             raise ProblemException(
                 code="RATE_LIMITED",
                 status=429,
@@ -821,6 +898,36 @@ def _wire_remote_tier_b_runner(app: FastAPI) -> None:
             )
 
 
+class _ApiOauthRobotsTagMiddleware:
+    """ASGI middleware stamping X-Robots-Tag: noindex, nofollow on /api/* and /oauth/*."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = str(scope.get("path", ""))
+        needs_robots_tag = path in ("/api", "/oauth", "/openapi.json") or path.startswith(
+            ("/api/", "/oauth/")
+        )
+        if not needs_robots_tag:
+            await self.app(scope, receive, send)
+            return
+
+        async def send_wrapper(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                if not any(name.lower() == b"x-robots-tag" for name, _ in headers):
+                    headers.append((b"x-robots-tag", _API_OAUTH_ROBOTS_TAG))
+                    message["headers"] = headers
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+
 def create_app(  # noqa: PLR0915
     settings: Settings | None = None,
     mcp_settings: McpSettings | None = None,
@@ -835,7 +942,7 @@ def create_app(  # noqa: PLR0915
         version=PLATFORM_VERSION,
         docs_url=None,
         redoc_url=None,
-        openapi_url="/api/openapi.json",
+        openapi_url=None,
         redirect_slashes=False,
         lifespan=lifespan,
     )
@@ -872,11 +979,11 @@ def create_app(  # noqa: PLR0915
         actor = get_log_user()
         logger.warning(
             "OAuth2Error [%s / %d] on %s %s: %s",
-            exc.error,
+            sanitize_log_text(exc.error),
             exc.status_code,
             request.method,
-            request.url.path,
-            exc.description,
+            sanitize_log_text(request.url.path),
+            sanitize_log_text(exc.description),
             extra={"request_id": req_id, "log_user": actor, "status_code": exc.status_code},
         )
         resp_headers = dict(exc.headers or {})
@@ -1021,6 +1128,9 @@ def create_app(  # noqa: PLR0915
 
     # Add global JSON size, depth, and surrogate guard middleware
     app.add_middleware(JsonLimitsMiddleware)
+
+    # Stamp X-Robots-Tag: noindex, nofollow on /api/* and /oauth/* endpoints
+    app.add_middleware(_ApiOauthRobotsTagMiddleware)
 
     # Add security headers and host protection middleware
     app.add_middleware(SecurityHeadersMiddleware, settings=settings)

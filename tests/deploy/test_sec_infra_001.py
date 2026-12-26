@@ -1503,9 +1503,12 @@ async def test_sec_infra_001_llms_skills_unreadable_secrets_no_500(
                     assert res.status_code == 503
                     assert res.json()["code"] == "SIGNING_KEY_UNAVAILABLE"
 
-        # 2. Non-fail-closed pytest mode safely falls back to ephemeral key (HTTP 200)
+        # 2. Explicit test deployment_mode safely falls back to ephemeral key (HTTP 200)
+        from types import SimpleNamespace  # noqa: PLC0415
+
         clear_skill_signature_cache()
         dev_app = create_app(Settings(data_dir=data_dir))
+        dev_app.state.settings = SimpleNamespace(deployment_mode="test", data_dir=data_dir)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=dev_app),
             base_url="http://testserver",

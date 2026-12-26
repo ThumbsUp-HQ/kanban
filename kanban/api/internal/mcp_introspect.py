@@ -5,10 +5,10 @@
 from __future__ import annotations
 
 import uuid  # noqa: TC003  # Runtime import required for Pydantic type annotations
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -24,16 +24,52 @@ if TYPE_CHECKING:
 router = APIRouter(tags=["internal-mcp"])
 
 
+_MAX_INTROSPECT_TOKEN_LEN: Final[int] = 8192
+_MAX_INTROSPECT_SURFACE_LEN: Final[int] = 32
+_MAX_INTROSPECT_TOOL_NAME_LEN: Final[int] = 128
+_MAX_INTROSPECT_TOOL_ARGS_KEYS: Final[int] = 64
+_MAX_CAPABILITY_MASK: Final[int] = 255
+_ALLOWED_INTERNAL_INTROSPECT_PRINCIPALS: Final[tuple[str, ...]] = ("mcp-gateway",)
+
+
+def _clamp_capability_mask(raw_mask: object) -> int | None:
+    """Clamp capability_mask strictly into 0..255, failing closed to 0 on invalid values."""
+    if raw_mask is None:
+        return None
+    if isinstance(raw_mask, bool) or not isinstance(raw_mask, int):
+        return 0
+    return max(0, min(raw_mask, _MAX_CAPABILITY_MASK))
+
+
 class McpIntrospectRequest(BaseModel):
     """Payload for introspecting an MCP bearer token."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
-    token: str
-    surface: str | None = None
+    token: str = Field(..., min_length=1, max_length=_MAX_INTROSPECT_TOKEN_LEN)
+    surface: str | None = Field(default=None, max_length=_MAX_INTROSPECT_SURFACE_LEN)
     consume_call: bool = False
-    tool_name: str | None = None
+    tool_name: str | None = Field(default=None, max_length=_MAX_INTROSPECT_TOOL_NAME_LEN)
     tool_arguments: dict[str, Any] | None = None
+    capability_mask: int | None = None
+
+    @field_validator("capability_mask", mode="before")
+    @classmethod
+    def _validate_and_clamp_capability_mask(cls, value: object) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int):
+            msg = "capability_mask must be an integer"
+            raise ValueError(msg)  # noqa: TRY004
+        return max(0, min(value, _MAX_CAPABILITY_MASK))
+
+    @field_validator("tool_arguments")
+    @classmethod
+    def _validate_tool_arguments_bounds(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        if value is not None and len(value) > _MAX_INTROSPECT_TOOL_ARGS_KEYS:
+            msg = f"tool_arguments exceeds {_MAX_INTROSPECT_TOOL_ARGS_KEYS} keys"
+            raise ValueError(msg)
+        return value
 
 
 class McpIntrospectResponse(BaseModel):
@@ -64,9 +100,10 @@ class McpIntrospectResponse(BaseModel):
     scope_tier: str | None = None
     allowed_workspace_ids: list[uuid.UUID] | None = None
     allowed_project_ids: list[uuid.UUID] | None = None
-    capability_mask: int | None = None
+    capability_mask: int | None = Field(default=None, ge=0, le=_MAX_CAPABILITY_MASK)
     allowed_cidrs: list[str] | None = None
     aal_level: int = Field(default=1, ge=1, le=3)
+    minted_aal_level: int | None = Field(default=None, ge=1, le=3)
 
 
 _MIN_AAL_LEVEL = 1
@@ -79,7 +116,7 @@ async def verify_internal_auth(request: Request) -> None:
     body_bytes = await request.body()
     verify_internal_service_auth(
         request,
-        allowed_principals=("mcp-gateway", "agent-runtime", "kanban-api"),
+        allowed_principals=_ALLOWED_INTERNAL_INTROSPECT_PRINCIPALS,
         body_bytes=body_bytes,
     )
 
@@ -140,6 +177,34 @@ async def introspect_token_v1_mounted(
     return await _introspect_token_impl(request, body)
 
 
+def _resolve_active_introspect_aal(result: object) -> tuple[int, int | None]:
+    """Resolve effective AAL level and verified minted_aal_level for an active token."""
+    if not getattr(result, "active", False):
+        return _MIN_AAL_LEVEL, None
+    minted_aal: int | None = None
+    raw_minted = getattr(result, "minted_aal_level", None)
+    if (
+        isinstance(raw_minted, int)
+        and not isinstance(raw_minted, bool)
+        and _MIN_AAL_LEVEL <= raw_minted <= _MAX_AAL_LEVEL
+    ):
+        minted_aal = raw_minted
+    raw_aal = getattr(result, "aal_level", None)
+    if (
+        isinstance(raw_aal, int)
+        and not isinstance(raw_aal, bool)
+        and _MIN_AAL_LEVEL <= raw_aal <= _MAX_AAL_LEVEL
+    ):
+        return raw_aal, minted_aal
+    if minted_aal is not None:
+        eff = minted_aal if getattr(result, "surface", None) == "admin" else _MIN_AAL_LEVEL
+        return eff, minted_aal
+    boundary = getattr(result, "credential_boundary", None)
+    if bool(getattr(boundary, "has_aal2_provenance", False)):
+        return _AAL2_LEVEL, minted_aal
+    return _MIN_AAL_LEVEL, minted_aal
+
+
 async def _introspect_token_impl(
     request: Request,
     body: McpIntrospectRequest,
@@ -181,22 +246,12 @@ async def _introspect_token_impl(
             if hasattr(result.expires_at, "isoformat")
             else str(result.expires_at)
         )
-    resolved_aal = _MIN_AAL_LEVEL
-    if result.active:
-        raw_aal = getattr(result, "aal_level", None)
-        if (
-            isinstance(raw_aal, int)
-            and not isinstance(raw_aal, bool)
-            and _MIN_AAL_LEVEL <= raw_aal <= _MAX_AAL_LEVEL
-        ):
-            resolved_aal = raw_aal
-        else:
-            boundary = getattr(result, "credential_boundary", None)
-            has_aal2 = bool(getattr(boundary, "has_aal2_provenance", False))
-            if has_aal2 or (
-                result.surface == "admin" and result.token_kind == "api_key"  # noqa: S105
-            ):
-                resolved_aal = _AAL2_LEVEL
+    resolved_aal, minted_aal = _resolve_active_introspect_aal(result)
+
+    eff_cap_mask = _clamp_capability_mask(result.capability_mask)
+    if eff_cap_mask is not None and body.capability_mask is not None:
+        eff_cap_mask = eff_cap_mask & body.capability_mask
+
     return McpIntrospectResponse(
         active=result.active,
         key_id=result.key_id,
@@ -221,7 +276,8 @@ async def _introspect_token_impl(
         scope_tier=result.scope_tier,
         allowed_workspace_ids=result.allowed_workspace_ids,
         allowed_project_ids=result.allowed_project_ids,
-        capability_mask=result.capability_mask,
+        capability_mask=eff_cap_mask,
         allowed_cidrs=result.allowed_cidrs,
         aal_level=resolved_aal,
+        minted_aal_level=minted_aal,
     )

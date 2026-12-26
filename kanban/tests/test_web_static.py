@@ -218,19 +218,19 @@ async def test_head_method_and_size_boundary(static_dist: Path) -> None:
 @pytest.mark.asyncio
 async def test_non_asset_file_caching_and_asgi_scope(static_dist: Path) -> None:
     """Test non-assets static files receive no-cache and non-http scopes return early."""
-    # Create a non-asset file at root (e.g. robots.txt)
-    robots_file = static_dist / "robots.txt"
-    robots_file.write_text("User-agent: *\nDisallow: /", encoding="utf-8")
+    # Create a non-asset file at root (e.g. humans.txt)
+    humans_file = static_dist / "humans.txt"
+    humans_file.write_text("Team: ThumbsUp-HQ\n", encoding="utf-8")
 
     settings = Settings(web_dist=static_dist)
     app = create_app(settings)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
         # Non-assets static file should receive no-cache
-        resp = await client.get("/robots.txt")
+        resp = await client.get("/humans.txt")
         assert resp.status_code == 200
         assert resp.headers.get("cache-control") == "no-cache"
-        assert "User-agent" in resp.text
+        assert "ThumbsUp-HQ" in resp.text
 
         # Invalid q-value parse error falls back to q=0.0
         resp_bad_q = await client.get(

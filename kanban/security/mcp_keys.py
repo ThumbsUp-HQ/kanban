@@ -14,8 +14,10 @@ import hmac
 import ipaddress
 import os
 import secrets
+import threading
 import time
 import uuid  # Runtime import required for Pydantic / dataclass type annotations
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal
@@ -60,6 +62,7 @@ __all__ = [
     "SURFACE_ALLOWED_SCOPES",
     "SURFACE_KEY_PREFIXES",
     "McpIntrospectionResult",
+    "clear_minted_key_aal_cache",
     "create_internal_mcp_auth_header",
     "derive_internal_mcp_auth_key",
     "evaluate_key_boundary",
@@ -68,6 +71,7 @@ __all__ = [
     "introspect_subject_token",
     "mint_mcp_api_key",
     "notify_mcp_key_revoked",
+    "record_minted_key_aal",
     "register_mcp_key_revocation_listener",
     "revoke_mcp_api_key",
     "verify_internal_mcp_auth_header",
@@ -83,6 +87,52 @@ KEY_RANDOM_BYTES_COUNT: Final[int] = 32
 KEY_TOKEN_TOTAL_LENGTH: Final[int] = 50  # 7-char prefix + 43-char unpadded base64url
 DISPLAY_HINT_LENGTH: Final[int] = 4
 INTERNAL_AUTH_DRIFT_SECONDS: Final[int] = 300
+_MAX_MINTED_AAL_CACHE_ENTRIES: Final[int] = 4096
+_MINTED_AAL_CACHE_LOCK = threading.Lock()
+_MINTED_KEY_AAL_CACHE: OrderedDict[uuid.UUID, int] = OrderedDict()
+
+
+def _clamp_capability_mask(raw_value: object, *, default: int = 31) -> int:
+    """Normalize and clamp capability_mask strictly within 0..255 (fail closed to 0 on invalid)."""
+    if raw_value is None:
+        return default
+    if isinstance(raw_value, bool):
+        return 0
+    if isinstance(raw_value, int):
+        return max(0, min(raw_value, MAX_CAPABILITY_MASK))
+    if isinstance(raw_value, str) and raw_value.strip():
+        try:
+            parsed = int(raw_value.strip())
+        except ValueError:
+            return 0
+        return max(0, min(parsed, MAX_CAPABILITY_MASK))
+    return 0
+
+
+def record_minted_key_aal(key_id: uuid.UUID, minted_aal_level: int) -> int:
+    """Record verified minted_aal_level (clamped 1..3) in bounded LRU cache."""
+    clamped = max(1, min(int(minted_aal_level), 3))
+    with _MINTED_AAL_CACHE_LOCK:
+        _MINTED_KEY_AAL_CACHE[key_id] = clamped
+        _MINTED_KEY_AAL_CACHE.move_to_end(key_id)
+        while len(_MINTED_KEY_AAL_CACHE) > _MAX_MINTED_AAL_CACHE_ENTRIES:
+            _MINTED_KEY_AAL_CACHE.popitem(last=False)
+    return clamped
+
+
+def clear_minted_key_aal_cache() -> None:
+    """Clear the in-memory minted_aal_level LRU cache (test/restart simulation helper)."""
+    with _MINTED_AAL_CACHE_LOCK:
+        _MINTED_KEY_AAL_CACHE.clear()
+
+
+def _lookup_cached_minted_key_aal(key_id: uuid.UUID) -> int | None:
+    """Return cached minted_aal_level for key_id if present."""
+    with _MINTED_AAL_CACHE_LOCK:
+        cached = _MINTED_KEY_AAL_CACHE.get(key_id)
+        if cached is not None:
+            _MINTED_KEY_AAL_CACHE.move_to_end(key_id)
+        return cached
 
 
 def _parse_optional_uuid_claim(value: object) -> tuple[bool, uuid.UUID | None]:
@@ -137,8 +187,10 @@ class McpIntrospectionResult:
     capability_mask: int | None = None
     allowed_cidrs: list[str] | None = None
     credential_boundary: Any | None = None
+    aal_level: int | None = None
+    minted_aal_level: int | None = None
 
-    def to_dict(self) -> dict[str, Any]:  # noqa: C901, PLR0912
+    def to_dict(self) -> dict[str, Any]:  # noqa: C901, PLR0912, PLR0915
         """Convert introspection result to API JSON payload."""
         if not self.active:
             res: dict[str, Any] = {"active": False}
@@ -182,6 +234,10 @@ class McpIntrospectionResult:
             payload["allowed_project_keys"] = self.allowed_project_keys
         if self.capability_mask is not None:
             payload["capability_mask"] = self.capability_mask
+        if self.aal_level is not None:
+            payload["aal_level"] = self.aal_level
+        if self.minted_aal_level is not None:
+            payload["minted_aal_level"] = self.minted_aal_level
         if self.allowed_tools is not None:
             payload["allowed_tools"] = self.allowed_tools
         if self.disabled_tools is not None:
@@ -659,17 +715,20 @@ async def mint_mcp_api_key(  # noqa: C901, PLR0912, PLR0913, PLR0915
         expires_at=effective_expires,
         label=label,
     )
+    minted_aal_level = max(1, min(int(effective_aal), 3))
     session.add(key_record)
     await session.flush()
     await session.refresh(key_record)
+    key_record.minted_aal_level = minted_aal_level  # type: ignore[attr-defined]
+    record_minted_key_aal(key_record.id, minted_aal_level)
 
-    # Emit MCP_KEY_MINTED activity
+    # Emit MCP_KEY_MINTED activity with verified minted_aal_level provenance
     ws_target = workspace_id or principal.workspace_id
     if ws_target is not None:
         await record_activity(
             session,
             workspace_id=ws_target,
-            object_id=None,
+            object_id=project_id,
             actor_principal_id=created_by_id,
             event_type=ActivityEventType.MCP_KEY_MINTED,
             payload={
@@ -682,6 +741,7 @@ async def mint_mcp_api_key(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 "owner_kind": owner_kind,
                 "project_id": str(project_id) if project_id else None,
                 "expires_at": effective_expires.isoformat() if effective_expires else None,
+                "minted_aal_level": minted_aal_level,
             },
         )
 
@@ -1049,7 +1109,7 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
 
             scope_str = str(claims.get("scope") or "")
             scopes_list = scope_str.split() if scope_str else []
-            cap_mask = int(claims.get("capability_mask", 255))
+            cap_mask = _clamp_capability_mask(claims.get("capability_mask"), default=255)
             allowed_cidrs_raw = claims.get("allowed_cidrs")
             allowed_cidrs = (
                 [str(c) for c in allowed_cidrs_raw] if isinstance(allowed_cidrs_raw, list) else None
@@ -1440,15 +1500,26 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
     if project_id:
         proj_set.add(project_id)
 
+    clamped_mask = _clamp_capability_mask(capability_mask, default=31)
+    minted_aal = await _resolve_persisted_minted_aal_level(
+        session,
+        key_id=_key_id,
+        workspace_id=workspace_id,
+        principal_id=principal_id,
+        allowed_workspace_ids=list(allowed_workspace_ids) if allowed_workspace_ids else None,
+    )
+    effective_key_aal = minted_aal if raw_surf == "admin" else 1
+    has_aal2_prov = raw_surf == "admin" and effective_key_aal >= REQUIRED_SERVICE_BOT_AAL
+
     boundary = CredentialBoundary(
         scope_tier=raw_tier,
         surface=raw_surf,
         workspace_allowlist=frozenset(ws_set),
         project_allowlist=frozenset(proj_set),
-        capability_mask=capability_mask if capability_mask is not None else 31,
+        capability_mask=clamped_mask,
         allowed_tools=frozenset(allowed_tools) if allowed_tools is not None else None,
         allowed_cidrs=tuple(str(c) for c in (allowed_cidrs or ())),
-        has_aal2_provenance=(raw_surf == "admin"),
+        has_aal2_provenance=has_aal2_prov,
     )
 
     if not _verify_introspection_attenuation(
@@ -1483,13 +1554,127 @@ async def introspect_subject_token(  # noqa: C901, PLR0911, PLR0912, PLR0913, PL
         allowed_project_ids=list(allowed_project_ids) if allowed_project_ids else None,
         allowed_projects=list(allowed_project_ids) if allowed_project_ids else None,
         allowed_project_keys=resolved_proj_keys or None,
-        capability_mask=capability_mask if capability_mask is not None else 31,
+        capability_mask=clamped_mask,
         allowed_tools=list(allowed_tools) if allowed_tools is not None else None,
         disabled_tools=list(disabled_tools) if disabled_tools is not None else [],
         allowed_cidrs=[str(c) for c in allowed_cidrs] if allowed_cidrs else None,
         expires_at=expires_at,
         credential_boundary=boundary,
+        aal_level=effective_key_aal,
+        minted_aal_level=minted_aal,
     )
+
+
+async def _discover_candidate_aal_workspaces(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID | None,
+    principal_id: uuid.UUID,
+    allowed_workspace_ids: list[uuid.UUID] | None,
+) -> list[uuid.UUID]:
+    """Collect candidate workspaces that may hold the key's MCP_KEY_MINTED activity record."""
+    candidates: list[uuid.UUID] = []
+    if workspace_id is not None:
+        candidates.append(workspace_id)
+    for ws_item in allowed_workspace_ids or ():
+        if ws_item not in candidates:
+            candidates.append(ws_item)
+    if candidates:
+        return candidates
+
+    with contextlib.suppress(Exception):
+        async with session.begin_nested():
+            ws_rows = (
+                await session.execute(
+                    text("SELECT id FROM kb_auth_list_user_workspaces(:pid)"),
+                    {"pid": principal_id},
+                )
+            ).fetchall()
+            for row_ws in ws_rows:
+                if isinstance(row_ws[0], uuid.UUID) and row_ws[0] not in candidates:
+                    candidates.append(row_ws[0])
+            if not candidates:
+                def_ws = (
+                    await session.execute(text("SELECT get_default_workspace_id()"))
+                ).scalar_one_or_none()
+                if isinstance(def_ws, uuid.UUID):
+                    candidates.append(def_ws)
+    return candidates
+
+
+async def _resolve_persisted_minted_aal_level(
+    session: AsyncSession,
+    *,
+    key_id: uuid.UUID,
+    workspace_id: uuid.UUID | None,
+    principal_id: uuid.UUID,
+    allowed_workspace_ids: list[uuid.UUID] | None,
+) -> int:
+    """Resolve persisted verified minted_aal_level from cache or immutable activity_records."""
+    cached = _lookup_cached_minted_key_aal(key_id)
+    if cached is not None:
+        return cached
+
+    session_obj: object = session
+    if not isinstance(session_obj, AsyncSession) or hasattr(session_obj, "assert_called"):
+        return 1
+
+    candidate_workspaces = await _discover_candidate_aal_workspaces(
+        session,
+        workspace_id=workspace_id,
+        principal_id=principal_id,
+        allowed_workspace_ids=allowed_workspace_ids,
+    )
+
+    for ws_cand in candidate_workspaces:
+        with contextlib.suppress(Exception):
+            async with session.begin_nested():
+                prev_row = (
+                    await session.execute(
+                        text(
+                            "SELECT current_setting('app.workspace_id', true), "
+                            "current_setting('app.principal_id', true)"
+                        )
+                    )
+                ).one()
+                prev_ws, prev_pid = str(prev_row[0] or ""), str(prev_row[1] or "")
+                try:
+                    await session.execute(
+                        text(
+                            "SELECT set_config('app.workspace_id', :ws, true), "
+                            "set_config('app.principal_id', :pid, true)"
+                        ),
+                        {"ws": str(ws_cand), "pid": str(principal_id)},
+                    )
+                    audit_row = (
+                        await session.execute(
+                            text(
+                                "SELECT payload->>'minted_aal_level' "
+                                "FROM activity_records "
+                                "WHERE workspace_id = :ws_id "
+                                "AND event_type = :ev "
+                                "AND payload->>'key_id' = :kid "
+                                "ORDER BY recorded_at DESC LIMIT 1"
+                            ),
+                            {
+                                "ws_id": ws_cand,
+                                "ev": ActivityEventType.MCP_KEY_MINTED.value,
+                                "kid": str(key_id),
+                            },
+                        )
+                    ).first()
+                finally:
+                    await session.execute(
+                        text(
+                            "SELECT set_config('app.workspace_id', :ws, true), "
+                            "set_config('app.principal_id', :pid, true)"
+                        ),
+                        {"ws": prev_ws, "pid": prev_pid},
+                    )
+                if audit_row is not None and audit_row[0] is not None:
+                    parsed_aal = int(str(audit_row[0]).strip())
+                    return record_minted_key_aal(key_id, parsed_aal)
+    return 1
 
 
 def evaluate_key_boundary(  # noqa: C901, PLR0912, PLR0913

@@ -1,0 +1,51 @@
+$ KB_TEST_PGHOST=/tmp/kb-pgsock-b-sec-api uv run coverage run --branch -m pytest kanban/tests/security/test_audit_sec_api_hardening.py kanban/tests/security/test_headers.py kanban/tests/test_security_headers.py kanban/tests/auth/test_cookies.py kanban/tests/auth/test_csrf_bearer_exemption.py kanban/tests/security/test_mcp_keys.py kanban/tests/security/test_internal_route_isolation.py kanban/tests/security/test_security_model_contract.py kanban/tests/api/test_admin_mcp_keys_api.py kanban/tests/api/test_unified_mcp_keys_api.py kanban/tests/api/test_llms_txt.py kanban/tests/test_llms_txt_casting.py kanban/tests/ops/test_sec_opsio_014.py kanban/tests/api/test_system_about.py kanban/tests/api/test_system_status.py kanban/tests/api/test_fake_env_decoy.py kanban/tests/api/test_sec_auth_019.py kanban/tests/api/test_sec_pubshr_008.py kanban/tests/test_app.py kanban/tests/test_api_docs.py kanban/tests/test_web_static.py tests/deploy/test_sec_infra_001.py mcp/tests/agent/test_sec_mcp_008.py agent/tests/test_onboarding_casting_behavior.py -W error
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-sec-api-a6238feb
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 257 items
+
+kanban/tests/security/test_audit_sec_api_hardening.py ...........        [  4%]
+kanban/tests/security/test_headers.py .............................      [ 15%]
+kanban/tests/test_security_headers.py ...........                        [ 19%]
+kanban/tests/auth/test_cookies.py .......                                [ 22%]
+kanban/tests/auth/test_csrf_bearer_exemption.py ....                     [ 24%]
+kanban/tests/security/test_mcp_keys.py .........                         [ 27%]
+kanban/tests/security/test_internal_route_isolation.py .......           [ 30%]
+kanban/tests/security/test_security_model_contract.py ..........         [ 34%]
+kanban/tests/api/test_admin_mcp_keys_api.py ......                       [ 36%]
+kanban/tests/api/test_unified_mcp_keys_api.py .........                  [ 40%]
+kanban/tests/api/test_llms_txt.py ...............                        [ 45%]
+kanban/tests/test_llms_txt_casting.py ................                   [ 52%]
+kanban/tests/ops/test_sec_opsio_014.py ......                            [ 54%]
+kanban/tests/api/test_system_about.py ...............                    [ 60%]
+kanban/tests/api/test_system_status.py ...............                   [ 66%]
+kanban/tests/api/test_fake_env_decoy.py .....                            [ 68%]
+kanban/tests/api/test_sec_auth_019.py ................                   [ 74%]
+kanban/tests/api/test_sec_pubshr_008.py ........                         [ 77%]
+kanban/tests/test_app.py ............                                    [ 82%]
+kanban/tests/test_api_docs.py ........                                   [ 85%]
+kanban/tests/test_web_static.py ........                                 [ 88%]
+tests/deploy/test_sec_infra_001.py .......................               [ 97%]
+mcp/tests/agent/test_sec_mcp_008.py ....                                 [ 98%]
+agent/tests/test_onboarding_casting_behavior.py ...                      [100%]
+
+======================= 257 passed in 253.55s (0:04:13) ========================
+EXIT=0
+$ uv run coverage report -m --include=kanban/security/headers.py,kanban/auth/sessions/cookies.py,kanban/api/internal/mcp_introspect.py,kanban/web_static.py,kanban/api/v1/system.py,kanban/ops/llms_txt.py,kanban/security/mcp_keys.py,kanban/app.py,kanban/settings.py
+Name                                    Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------------
+kanban/api/internal/mcp_introspect.py     135      1     32      1    99%   238
+kanban/api/v1/system.py                   139      0      4      1    99%   342->344
+kanban/app.py                             661    121    148     28    79%   159, 266, 273, 279-295, 305->345, 318, 323, 325, 330->345, 357->363, 360-361, 363->exit, 370-371, 378, 383, 387, 408-452, 461-470, 480-481, 484-485, 511-513, 521->523, 550-551, 557, 583->exit, 585-586, 602-603, 702->705, 709-710, 754-759, 773->791, 825, 829, 842->exit, 846-847, 857-878, 890-894, 992
+kanban/auth/sessions/cookies.py           321      9    150      5    97%   305->299, 317->329, 319->329, 321->329, 335-343
+kanban/ops/llms_txt.py                    812     25    276     25    95%   190, 299-300, 498, 501, 526-527, 529, 652->657, 675->680, 1217, 1594, 1598->1604, 1768, 1819, 1929, 1935, 2066->2071, 2069, 2075, 2076->2080, 2091-2092, 2101-2102, 2103->2098, 2304->2306, 2321, 2326, 2337-2338, 2350, 2467->2469, 2509->2511
+kanban/security/headers.py                353     11    150     15    95%   149->153, 161->165, 163->162, 181->183, 186->178, 284-285, 288-289, 304, 313, 316, 328, 345, 380->383, 411, 420
+kanban/security/mcp_keys.py               753    325    428     56    53%   140-145, 150-157, 200, 202, 218, 220, 222, 228, 230, 232, 234, 242, 246, 248, 250, 317, 389-390, 397, 415, 424, 432, 438->452, 449, 454, 463, 474, 483->610, 489, 498->610, 500, 509, 540->558, 585, 591->610, 602, 614-615, 624, 637, 644, 666->669, 687, 727->748, 771->774, 774->790, 812->815, 831, 851-852, 874-933, 936-937, 941, 953->959, 963-1367, 1388-1398, 1432-1455, 1473, 1487->1492, 1490, 1539, 1580-1581, 1594->1593, 1597-1601, 1620, 1691-1807
+kanban/settings.py                        275     81    114     26    64%   323-324, 333-334, 342-344, 346-347, 351-352, 356-360, 369-370, 373-375, 387-393, 407, 410, 425-429, 431-432, 444-456, 473-474, 476-477, 479-480, 486-489, 495-508, 513-517, 522-526, 542, 557-562, 563->567, 566, 579->581, 581->583, 583->585, 585->587
+kanban/web_static.py                      286     44     98      9    86%   97->104, 101-102, 106, 190, 192-194, 203-204, 208->210, 335-362, 369-370, 437-453, 471-473, 477, 495-497, 501-502
+-----------------------------------------------------------------------------------
+TOTAL                                    3735    617   1400    166    80%
+EXIT=0

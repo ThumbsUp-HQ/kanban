@@ -186,7 +186,7 @@ async def test_system_sbom_authenticated_download_attachment(
 @pytest.mark.asyncio
 async def test_live_app_docs_and_openapi_endpoints_resolve_200() -> None:
     """Verify live FastAPI app mounts /api/docs, /api/redoc, and /api/openapi.json."""
-    settings = Settings()
+    settings = Settings(expose_openapi_docs=True)
     app = create_app(settings)
 
     async with httpx.AsyncClient(

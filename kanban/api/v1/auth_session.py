@@ -26,10 +26,10 @@ from kanban.api.v1.auth_mfa import (
 from kanban.api.v1.user_settings import UserProfileResponse, build_me_response
 from kanban.auth.origin_policy import resolve_rp_id_pair_for_request
 from kanban.auth.sessions.cookies import (
+    allow_insecure_http_cookies,
     build_clear_cookie_header,
     build_clear_fallback_cookie_header,
     extract_session_cookie,
-    is_plain_http,
 )
 from kanban.auth.sessions.csrf import (
     PRE_SESSION_ID,
@@ -158,7 +158,7 @@ def _append_session_and_csrf_cookies(
     """Attach session cleanup and CSRF Set-Cookie headers as appropriate."""
     if has_dead_session:
         response.raw_headers.append((b"set-cookie", build_clear_cookie_header().encode("latin-1")))
-        if is_plain_http(request):
+        if allow_insecure_http_cookies(request):
             response.raw_headers.append(
                 (b"set-cookie", build_clear_fallback_cookie_header().encode("latin-1"))
             )
@@ -167,7 +167,7 @@ def _append_session_and_csrf_cookies(
         response.raw_headers.append(
             (b"set-cookie", build_set_csrf_cookie_header(csrf_token).encode("latin-1"))
         )
-        if is_plain_http(request):
+        if allow_insecure_http_cookies(request):
             response.raw_headers.append(
                 (
                     b"set-cookie",
@@ -489,7 +489,7 @@ async def logout(request: Request) -> JSONResponse:
     response.raw_headers.append((b"set-cookie", build_clear_cookie_header().encode("latin-1")))
     response.raw_headers.append((b"set-cookie", build_clear_csrf_cookie_header().encode("latin-1")))
     host_name = (request.headers.get("host") or "").split(":")[0].lower()
-    if is_plain_http(request) and host_name not in ("testserver", "test"):
+    if allow_insecure_http_cookies(request) and host_name not in ("testserver", "test"):
         response.raw_headers.append(
             (b"set-cookie", build_clear_fallback_cookie_header().encode("latin-1"))
         )
@@ -500,7 +500,7 @@ async def logout(request: Request) -> JSONResponse:
     response.raw_headers.append(
         (b"set-cookie", build_set_csrf_cookie_header(fresh_csrf).encode("latin-1"))
     )
-    if is_plain_http(request):
+    if allow_insecure_http_cookies(request):
         response.raw_headers.append(
             (b"set-cookie", build_set_fallback_csrf_cookie_header(fresh_csrf).encode("latin-1"))
         )

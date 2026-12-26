@@ -37,10 +37,11 @@ def dummy_dist(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def test_settings(dummy_dist: Path) -> Settings:
-    """Fixture providing isolated settings."""
+    """Fixture providing isolated settings with OpenAPI docs enabled for doc UI tests."""
     return Settings(
         web_dist=dummy_dist,
         deployment_mode="production",
+        expose_openapi_docs=True,
     )
 
 

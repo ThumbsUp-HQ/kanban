@@ -25,7 +25,8 @@ import base64
 import json
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import httpx
@@ -362,8 +363,9 @@ def test_category3_mode_and_key_source_parity(
     with patch.object(Path, "exists", side_effect=OSError("io error")):
         assert llms_txt._safe_path_exists(keyring_path) is False  # noqa: SLF001
 
-    # 7. Ephemeral test fallback works when deployment_mode is not explicitly fail-closed
-    dev_settings = Settings(data_dir=tmp_path / "dev_data")
+    # 7. Default Settings() fails closed even inside pytest; explicit test mode uses ephemeral key
+    assert llms_txt._is_production_fail_closed(Settings(data_dir=tmp_path / "dev_data")) is True  # noqa: SLF001
+    dev_settings: Any = SimpleNamespace(deployment_mode="test", data_dir=tmp_path / "dev_data")
     sig_ephem_1 = sign_skill_asset(asset, settings=dev_settings)
     sig_ephem_2 = sign_skill_asset(asset, settings=dev_settings)
     assert sig_ephem_1 == sig_ephem_2

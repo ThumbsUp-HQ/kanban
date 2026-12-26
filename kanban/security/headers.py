@@ -60,7 +60,7 @@ CSP_POLICY: Final[str] = (
     "style-src 'self'; "
     "img-src 'self' blob: data:; "
     "font-src 'self'; "
-    "connect-src 'self' wss:; "
+    "connect-src 'self'; "
     "media-src 'self'; "
     "object-src 'none'; "
     "base-uri 'none'; "
@@ -187,7 +187,7 @@ def build_csp_policy(settings: Settings | None = None) -> str:
                 connect_sources.append(ws_src)
 
     connect_directive = f"connect-src {' '.join(connect_sources)};"
-    return CSP_POLICY.replace("connect-src 'self' wss:;", connect_directive, 1)
+    return CSP_POLICY.replace("connect-src 'self';", connect_directive, 1)
 
 
 _SECURITY_HEADER_NAMES: Final[frozenset[bytes]] = frozenset(
@@ -211,6 +211,49 @@ _PUBLIC_SHARE_HEADER_NAMES: Final[frozenset[bytes]] = frozenset(
         b"x-robots-tag",
     }
 )
+_CROSS_ORIGIN_OAUTH_EXACT_PATHS: Final[frozenset[str]] = frozenset(
+    {
+        "/oauth/jwks.json",
+        "/oauth/register",
+        "/oauth/token",
+        "/oauth/revoke",
+        "/oauth/device/authorize",
+    }
+)
+_CROSS_ORIGIN_WELL_KNOWN_PREFIXES: Final[tuple[str, ...]] = (
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/openid-configuration",
+    "/.well-known/oauth-protected-resource",
+)
+
+
+def _is_cross_origin_oauth_path(path: str) -> bool:
+    """Return True only for machine/discovery OAuth endpoints (never /oauth/authorize*)."""
+    if path in _CROSS_ORIGIN_OAUTH_EXACT_PATHS:
+        return True
+    return any(
+        path == prefix or path.startswith(f"{prefix}/")
+        for prefix in _CROSS_ORIGIN_WELL_KNOWN_PREFIXES
+    )
+
+
+def _enforce_csp_frame_ancestors_none(custom_csp: bytes) -> bytes:
+    """Ensure any route-level custom Content-Security-Policy enforces frame-ancestors 'none'."""
+    text_csp = custom_csp.decode("latin1")
+    directives = [part.strip() for part in text_csp.split(";") if part.strip()]
+    rebuilt: list[str] = []
+    found_frame_ancestors = False
+    for directive in directives:
+        tokens = directive.split()
+        if tokens and tokens[0].lower() == "frame-ancestors":
+            found_frame_ancestors = True
+            rebuilt.append("frame-ancestors 'none'")
+        else:
+            rebuilt.append(directive)
+    if not found_frame_ancestors:
+        rebuilt.append("frame-ancestors 'none'")
+    trailing = ";" if text_csp.rstrip().endswith(";") else ""
+    return ("; ".join(rebuilt) + trailing).encode("latin1")
 
 
 def _is_public_share_path(path: str) -> bool:
@@ -447,6 +490,11 @@ class SecurityHeadersMiddleware:
         path = str(scope.get("path", ""))
         is_public_share = _is_public_share_path(path)
 
+        headers = Headers(scope=scope)
+        raw_trusted = _get_raw_trusted_proxies(self.settings)
+        is_https = _is_https_request(scope, headers, trusted_proxies=raw_trusted)
+        emit_hsts = self.settings.deployment_mode == "production" or is_https
+
         if await self._check_standalone_cleartext(scope, send, is_public_share=is_public_share):
             return
 
@@ -455,7 +503,7 @@ class SecurityHeadersMiddleware:
             path == "/login"
             and ("next=/oauth/" in qs or "next=%2Foauth%2F" in qs or "next=%2foauth%2f" in qs)
         )
-        is_cross_origin_oauth = path.startswith(("/.well-known/", "/oauth/"))
+        is_cross_origin_oauth = _is_cross_origin_oauth_path(path)
 
         if is_cross_origin_oauth and scope.get("method") == "OPTIONS":
             cors_headers = self._inject_security_headers(
@@ -471,6 +519,7 @@ class SecurityHeadersMiddleware:
                 coop_unsafe_none=is_oauth_popup,
                 corp_cross_origin=True,
                 is_public_share=is_public_share,
+                emit_hsts=emit_hsts,
             )
             await send({"type": "http.response.start", "status": 204, "headers": cors_headers})
             await send({"type": "http.response.body", "body": b""})
@@ -489,6 +538,7 @@ class SecurityHeadersMiddleware:
                     corp_cross_origin=is_cross_origin_oauth,
                     add_oauth_cors=is_cross_origin_oauth,
                     is_public_share=is_public_share,
+                    emit_hsts=emit_hsts,
                 )
             await send(message)
 
@@ -500,10 +550,11 @@ class SecurityHeadersMiddleware:
                     scope,
                     send,
                     is_public_share=True,
+                    emit_hsts=emit_hsts,
                 )
             raise
 
-    def _inject_security_headers(
+    def _inject_security_headers(  # noqa: PLR0913
         self,
         existing_headers: list[tuple[bytes, bytes]],
         *,
@@ -511,6 +562,7 @@ class SecurityHeadersMiddleware:
         corp_cross_origin: bool = False,
         add_oauth_cors: bool = False,
         is_public_share: bool = False,
+        emit_hsts: bool | None = None,
     ) -> list[tuple[bytes, bytes]]:
         """Construct canonical security headers while preserving route-specific CSP."""
         custom_csp: bytes | None = None
@@ -526,7 +578,11 @@ class SecurityHeadersMiddleware:
             ):
                 raw_headers.append((name, value))
 
-        csp_val = custom_csp if custom_csp is not None else self._resolve_default_csp_bytes()
+        csp_val = (
+            _enforce_csp_frame_ancestors_none(custom_csp)
+            if custom_csp is not None
+            else self._resolve_default_csp_bytes()
+        )
         raw_headers.append((b"content-security-policy", csp_val))
         raw_headers.append((b"x-content-type-options", b"nosniff"))
         raw_headers.append((b"referrer-policy", b"no-referrer"))
@@ -550,7 +606,10 @@ class SecurityHeadersMiddleware:
             if b"vary" not in existing_names:
                 raw_headers.append((b"vary", b"Origin, Host, X-Forwarded-Host, X-Forwarded-Proto"))
 
-        if self.settings.deployment_mode == "production":
+        should_emit_hsts = (
+            self.settings.deployment_mode == "production" if emit_hsts is None else emit_hsts
+        )
+        if should_emit_hsts and self.settings.hsts_max_age > 0:
             hsts_value = f"max-age={self.settings.hsts_max_age}; includeSubDomains".encode("latin1")
             raw_headers.append((b"strict-transport-security", hsts_value))
 
@@ -606,6 +665,7 @@ class SecurityHeadersMiddleware:
         send: Send,
         *,
         is_public_share: bool,
+        emit_hsts: bool | None = None,
     ) -> None:
         """Emit an RFC 7807 500 response stamped with security and public share headers."""
         state = scope.get("state")
@@ -631,6 +691,7 @@ class SecurityHeadersMiddleware:
                 (b"x-request-id", req_id.encode("ascii")),
             ],
             is_public_share=is_public_share,
+            emit_hsts=emit_hsts,
         )
         await send(
             {
