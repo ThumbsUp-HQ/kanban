@@ -1259,6 +1259,20 @@ _YAML_DQ_ESCAPES: Final[dict[str, str]] = {
     "P": "\u2029",
 }
 _YAML_DQ_HEX_WIDTHS: Final[dict[str, int]] = {"x": 2, "u": 4, "U": 8}
+_UNICODE_MAX_CODEPOINT: Final[int] = 0x10FFFF
+
+
+def _decode_yaml_hex_escape(raw_hex: str) -> str:
+    """Decode YAML hex escape, rejecting non-hex, >U+10FFFF, and lone surrogates."""
+    try:
+        code_point = int(raw_hex, 16)
+    except ValueError as exc:
+        msg = f"Invalid hex escape in YAML double-quoted scalar: {raw_hex!r}"
+        raise McpTransportError(msg) from exc
+    if code_point > _UNICODE_MAX_CODEPOINT or _SURROGATE_MIN <= code_point <= _SURROGATE_MAX:
+        msg = f"Invalid or surrogate Unicode code point in YAML scalar: U+{code_point:04X}"
+        raise McpTransportError(msg)
+    return chr(code_point)
 
 
 def _decode_double_quoted_yaml(raw: str) -> str:
@@ -1266,6 +1280,9 @@ def _decode_double_quoted_yaml(raw: str) -> str:
     try:
         decoded = json.loads(raw)
         if isinstance(decoded, str):
+            if _has_surrogates(decoded):
+                msg = "Invalid UTF-16 lone surrogate in YAML double-quoted scalar"
+                raise McpTransportError(msg)
             return decoded
     except json.JSONDecodeError:
         pass
@@ -1285,7 +1302,7 @@ def _decode_double_quoted_yaml(raw: str) -> str:
             idx += 2
         elif nxt in _YAML_DQ_HEX_WIDTHS and idx + 2 + _YAML_DQ_HEX_WIDTHS[nxt] <= length:
             width = _YAML_DQ_HEX_WIDTHS[nxt]
-            out.append(chr(int(inner[idx + 2 : idx + 2 + width], 16)))
+            out.append(_decode_yaml_hex_escape(inner[idx + 2 : idx + 2 + width]))
             idx += 2 + width
         else:
             out.append(ch + nxt)

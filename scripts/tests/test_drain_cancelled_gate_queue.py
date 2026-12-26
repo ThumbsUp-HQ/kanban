@@ -2298,6 +2298,14 @@ def test_real_dump_yaml_flow_wrapped_search_and_full_ticket_round_trip() -> None
     assert mod.parse_inline_safe_yaml(r'dq_esc: "a\ b\x41\u0042\U00000043\z"') == {
         "dq_esc": "a bABC\\z"
     }
+    for bad_dq_yaml in (
+        r'a: "\xZZ"',
+        r'a: "\UFFFFFFFF"',
+        r'a: "\x41\uD800"',
+        r'a: "\uD800"',
+    ):
+        with pytest.raises(mod.McpTransportError):
+            mod.parse_inline_safe_yaml(bad_dq_yaml)
 
     with pytest.raises(mod.McpTransportError, match="Unterminated"):
         mod.parse_inline_safe_yaml("items: [{key: KAN-1\n")
