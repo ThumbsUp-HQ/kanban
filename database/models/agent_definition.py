@@ -25,7 +25,7 @@ class AgentDefinition(Base):
     __table_args__ = (
         UniqueConstraint("workspace_id", "slug", name="agent_definitions_workspace_id_slug_key"),
         CheckConstraint(
-            "timeout_ms BETWEEN 1000 AND 600000",
+            "timeout_ms BETWEEN 1000 AND 3600000",
             name="chk_agent_definitions_timeout_ms",
         ),
     )

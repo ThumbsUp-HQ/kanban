@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 _MAX_KEY_LENGTH = 512
 _MIN_TIMEOUT_MS = 1000
-_MAX_TIMEOUT_MS = 600000
+_MAX_TIMEOUT_MS = 3_600_000
 _MIN_NUM_CTX = 2048
 _MAX_NUM_CTX = 2_097_152
 

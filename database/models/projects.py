@@ -42,7 +42,7 @@ class Project(Base):
         ),
         UniqueConstraint("workspace_id", "identifier", name="projects_workspace_id_identifier_key"),
         CheckConstraint(
-            "default_gate_timeout_ms IS NULL OR default_gate_timeout_ms BETWEEN 1000 AND 600000",
+            "default_gate_timeout_ms IS NULL OR default_gate_timeout_ms BETWEEN 1000 AND 3600000",
             name="chk_projects_default_gate_timeout_ms",
         ),
         CheckConstraint(
