@@ -17,12 +17,30 @@ from database.models.projects import WorkflowState
 from database.models.wasm_module import ApprovedWasmModule
 from database.models.workflow import DefaultWorkflowHook, WorkflowTransitionHook
 from kanban.workflows.builtins import seed_builtin_wasm
+from kanban.workflows.gate_types import DEFAULT_RC_DONE_GATE_TIMEOUT_MS
 from kanban.workflows.manifest import compute_hook_manifest_sha256
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
+
+
+def resolve_default_hook_timeout_ms(
+    name: str,
+    timeout_ms: int | None,
+    *,
+    agent_slug: str | None = None,
+) -> int | None:
+    """Default agency-reality-checker-done-gate timeout_ms to 30m when unset or legacy."""
+    clean_name = name.strip().casefold()
+    clean_slug = (agent_slug or "").strip().lstrip("@").casefold()
+    if (
+        clean_name == "agency-reality-checker-done-gate"
+        or clean_slug == "agency-reality-checker-done-gate"
+    ) and timeout_ms in (None, 60_000, 600_000):
+        return DEFAULT_RC_DONE_GATE_TIMEOUT_MS
+    return timeout_ms
 
 
 async def materialize_default_workflow_hooks(
@@ -239,7 +257,11 @@ async def materialize_default_workflow_hooks(
             allowed_mutable_fields=clean_fields,
             failure_policy=tpl.failure_policy,
             manifest_sha256=manifest_sha,
-            timeout_ms=tpl.timeout_ms,
+            timeout_ms=resolve_default_hook_timeout_ms(
+                clean_name,
+                tpl.timeout_ms,
+                agent_slug=tpl.agent_slug,
+            ),
             max_rework_attempts=tpl.max_rework_attempts,
             inherited_from_template_id=tpl.id,
         )

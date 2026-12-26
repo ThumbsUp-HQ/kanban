@@ -29,7 +29,7 @@ import hashlib
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 from sqlalchemy import delete, select, text, update
@@ -102,6 +102,7 @@ from kanban.issues.serializers import (
     compute_harness_label_for_agent,
     resolve_latest_gate_verdict,
     resolve_pending_gate,
+    resolve_pending_gate_deadline_at,
 )
 from kanban.security.access_manifest import (
     AccessManifest,
@@ -1235,8 +1236,8 @@ async def _hydrate_batch_issue_context(  # noqa: C901, PLR0912, PLR0915
         )
         for execution, invocation, hook, agent_def in (await session.execute(pg_stmt)).all():
             if execution.id not in pending_gates_by_exec_id:  # pragma: no branch
-                timeout_ms = agent_def.timeout_ms if agent_def and agent_def.timeout_ms else 60000
-                deadline_at = invocation.started_at + timedelta(milliseconds=timeout_ms)
+                proj = projects_by_id.get(execution.project_id)
+                deadline_at = resolve_pending_gate_deadline_at(invocation, hook, proj, agent_def)
                 agent_slug = agent_def.slug if agent_def else "agent"
                 harness_label = compute_harness_label_for_agent(agent_def)
                 pending_gates_by_exec_id[execution.id] = PendingGateSummary(

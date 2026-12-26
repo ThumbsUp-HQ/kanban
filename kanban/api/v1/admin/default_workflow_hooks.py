@@ -72,7 +72,7 @@ class DefaultWorkflowHookCreateRequest(BaseModel):
         default="fail_closed", description="Failure policy: fail_closed or fail_open_warn"
     )
     timeout_ms: int | None = Field(
-        default=None, ge=1000, le=600000, description="Optional timeout in ms (1000..600000)"
+        default=None, ge=1000, le=3_600_000, description="Optional timeout in ms (1000..3600000)"
     )
     max_rework_attempts: int = Field(
         default=3, ge=1, le=20, description="Maximum rework attempts (1..20)"
@@ -127,7 +127,7 @@ class DefaultWorkflowHookUpdateRequest(BaseModel):
     agent_slug: str | None = Field(default=None, max_length=80)
     allowed_mutable_fields: list[str] | None = Field(default=None)
     failure_policy: FailurePolicy | None = Field(default=None)
-    timeout_ms: int | None = Field(default=None, ge=1000, le=600000)
+    timeout_ms: int | None = Field(default=None, ge=1000, le=3_600_000)
     max_rework_attempts: int | None = Field(default=None, ge=1, le=20)
 
     @field_validator("name")

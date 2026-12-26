@@ -57,8 +57,8 @@ class ProjectCreate(BaseModel):
     default_gate_timeout_ms: int | None = Field(
         default=None,
         ge=1000,
-        le=600000,
-        description="Default workflow transition gate timeout in milliseconds (1000..600000)",
+        le=3_600_000,
+        description="Default workflow transition gate timeout in milliseconds (1000..3600000)",
     )
     icon_type: Literal["letters", "emoji"] | None = Field(
         default=None,
@@ -101,8 +101,10 @@ class ProjectPatch(BaseModel):
     default_gate_timeout_ms: int | None = Field(
         default=None,
         ge=1000,
-        le=600000,
-        description="Updated default workflow gate timeout in milliseconds (1000..600000, or null)",
+        le=3_600_000,
+        description=(
+            "Updated default workflow gate timeout in milliseconds (1000..3600000, or null)"
+        ),
     )
     icon_type: Literal["letters", "emoji"] | None = Field(
         default=None,

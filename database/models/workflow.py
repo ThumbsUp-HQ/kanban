@@ -58,7 +58,7 @@ class WorkflowTransitionHook(Base):
             name="ck_workflow_transition_hooks_max_rework",
         ),
         CheckConstraint(
-            "timeout_ms IS NULL OR timeout_ms BETWEEN 1000 AND 600000",
+            "timeout_ms IS NULL OR timeout_ms BETWEEN 1000 AND 3600000",
             name="chk_workflow_transition_hooks_timeout_ms",
         ),
         Index(
@@ -263,7 +263,7 @@ class DefaultWorkflowHook(Base):
             name="chk_default_workflow_hooks_failure_policy",
         ),
         CheckConstraint(
-            "timeout_ms IS NULL OR timeout_ms BETWEEN 1000 AND 600000",
+            "timeout_ms IS NULL OR timeout_ms BETWEEN 1000 AND 3600000",
             name="chk_default_workflow_hooks_timeout_ms",
         ),
         CheckConstraint(

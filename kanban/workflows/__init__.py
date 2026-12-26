@@ -11,6 +11,8 @@ from kanban.workflows.engine import (
     TransitionOutcome,
 )
 from kanban.workflows.gate_types import (
+    DEFAULT_RC_DONE_GATE_TIMEOUT_MS,
+    MAX_GATE_TIMEOUT_MS,
     GateDecision,
     GateEventType,
     LinkSpec,
@@ -25,6 +27,8 @@ from kanban.workflows.mutations import (
 )
 
 __all__ = [
+    "DEFAULT_RC_DONE_GATE_TIMEOUT_MS",
+    "MAX_GATE_TIMEOUT_MS",
     "MUTABLE_FIELD_UNIVERSE",
     "AsyncGateDispatcher",
     "FailClosedAsyncGateDispatcher",

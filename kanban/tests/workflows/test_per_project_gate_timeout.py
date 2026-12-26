@@ -1,12 +1,12 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Feature unit tests for per-project and per-hook gate timeouts up to 600s (KAN-437).
+"""Feature unit tests for per-project and per-hook gate timeouts up to 3600s (KAN-437 / KAN-891).
 
 Tests cover:
 1. Pure precedence resolution in resolve_effective_gate_timeout_ms (hook -> project -> agent)
-2. Range boundaries [1000, 600000] ms and clamping
-3. Project API: create and patch validation (422 on <1000 or >600000), clearing with null
-4. Hook API: create and update validation (422 on <1000 or >600000), clearing with null
+2. Range boundaries [1000, 3600000] ms and clamping
+3. Project API: create and patch validation (422 on <1000 or >3600000), clearing with null
+4. Hook API: create and update validation (422 on <1000 or >3600000), clearing with null
 5. AsyncGate invocation deadline_at computation and gate_sweeper future-deadline protection
 """
 
@@ -56,35 +56,35 @@ def test_resolve_effective_gate_timeout_ms_precedence() -> None:
     assert resolve_effective_gate_timeout_ms(None, 180000, 120000) == 180000
 
     # 4. Hook override takes highest precedence
-    assert resolve_effective_gate_timeout_ms(600000, 180000, 120000) == 600000
+    assert resolve_effective_gate_timeout_ms(3_600_000, 180000, 120000) == 3_600_000
 
 
 def test_resolve_effective_gate_timeout_ms_clamping() -> None:
-    """All timeout values must be strictly clamped between 1000 and 600000 ms."""
+    """All timeout values must be strictly clamped between 1000 and 3600000 ms."""
     assert resolve_effective_gate_timeout_ms(500, None, None) == 1000
-    assert resolve_effective_gate_timeout_ms(1_000_000, None, None) == 600000
+    assert resolve_effective_gate_timeout_ms(4_000_000, None, None) == 3_600_000
     assert resolve_effective_gate_timeout_ms(None, 200, None) == 1000
-    assert resolve_effective_gate_timeout_ms(None, 900_000, None) == 600000
+    assert resolve_effective_gate_timeout_ms(None, 3_900_000, None) == 3_600_000
     assert resolve_effective_gate_timeout_ms(None, None, 100) == 1000
-    assert resolve_effective_gate_timeout_ms(None, None, 800_000) == 600000
+    assert resolve_effective_gate_timeout_ms(None, None, 3_800_000) == 3_600_000
 
 
 def test_project_schema_gate_timeout_validation() -> None:
-    """Project create and patch schemas must enforce [1000, 600000] and allow None."""
+    """Project create and patch schemas must enforce [1000, 3600000] and allow None."""
     # Valid bounds
     req1 = ProjectCreate(name="P1", identifier="PONE", default_gate_timeout_ms=1000)
     assert req1.default_gate_timeout_ms == 1000
-    req2 = ProjectCreate(name="P2", identifier="PTWO", default_gate_timeout_ms=600000)
-    assert req2.default_gate_timeout_ms == 600000
+    req2 = ProjectCreate(name="P2", identifier="PTWO", default_gate_timeout_ms=3_600_000)
+    assert req2.default_gate_timeout_ms == 3_600_000
     req3 = ProjectCreate(name="P3", identifier="PTHREE", default_gate_timeout_ms=None)
     assert req3.default_gate_timeout_ms is None
 
-    # Invalid bounds (<1000 or >600000)
+    # Invalid bounds (<1000 or >3600000)
     with pytest.raises(ValidationError):
         ProjectCreate(name="Bad1", identifier="BAD1", default_gate_timeout_ms=999)
 
     with pytest.raises(ValidationError):
-        ProjectCreate(name="Bad2", identifier="BAD2", default_gate_timeout_ms=600001)
+        ProjectCreate(name="Bad2", identifier="BAD2", default_gate_timeout_ms=3_600_001)
 
     # Patch schema
     patch1 = ProjectPatch(default_gate_timeout_ms=300000)
@@ -97,11 +97,11 @@ def test_project_schema_gate_timeout_validation() -> None:
         ProjectPatch(default_gate_timeout_ms=500)
 
     with pytest.raises(ValidationError):
-        ProjectPatch(default_gate_timeout_ms=700000)
+        ProjectPatch(default_gate_timeout_ms=3_700_000)
 
 
 def test_workflow_hook_schema_gate_timeout_validation() -> None:
-    """Workflow hook schemas must enforce [1000, 600000] and allow None."""
+    """Workflow hook schemas must enforce [1000, 3600000] and allow None."""
     hook_req1 = WorkflowHookCreateRequest(
         name="Hook 1",
         from_state="In Progress",
@@ -116,9 +116,9 @@ def test_workflow_hook_schema_gate_timeout_validation() -> None:
         from_state="In Progress",
         to_state="Done",
         hook_kind="agent_interceptor",
-        timeout_ms=600000,
+        timeout_ms=3_600_000,
     )
-    assert hook_req2.timeout_ms == 600000
+    assert hook_req2.timeout_ms == 3_600_000
 
     hook_req3 = WorkflowHookCreateRequest(
         name="Hook 3",
@@ -144,7 +144,7 @@ def test_workflow_hook_schema_gate_timeout_validation() -> None:
             from_state="In Progress",
             to_state="Done",
             hook_kind="agent_interceptor",
-            timeout_ms=600001,
+            timeout_ms=3_600_001,
         )
 
     # Update hook schema
@@ -158,7 +158,7 @@ def test_workflow_hook_schema_gate_timeout_validation() -> None:
         WorkflowHookUpdateRequest(timeout_ms=999)
 
     with pytest.raises(ValidationError):
-        WorkflowHookUpdateRequest(timeout_ms=650000)
+        WorkflowHookUpdateRequest(timeout_ms=3_650_000)
 
 
 async def test_gate_sweeper_future_deadline_not_expired(

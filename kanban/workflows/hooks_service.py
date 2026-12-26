@@ -74,8 +74,8 @@ class WorkflowHookCreateRequest(BaseModel):
     timeout_ms: int | None = Field(
         default=None,
         ge=1000,
-        le=600000,
-        description="Optional timeout in milliseconds (1000..600000)",
+        le=3_600_000,
+        description="Optional timeout in milliseconds (1000..3600000)",
     )
     description: str | None = Field(
         default=None,
@@ -94,7 +94,7 @@ class WorkflowHookUpdateRequest(BaseModel):
     allowed_mutable_fields: list[str] | None = Field(default=None)
     wasm_module_sha256: str | None = Field(default=None)
     agent: str | None = Field(default=None)
-    timeout_ms: int | None = Field(default=None, ge=1000, le=600000)
+    timeout_ms: int | None = Field(default=None, ge=1000, le=3_600_000)
     description: str | None = Field(default=None, max_length=1000)
 
 

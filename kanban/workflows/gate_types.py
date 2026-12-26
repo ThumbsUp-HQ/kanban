@@ -6,10 +6,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+MAX_GATE_TIMEOUT_MS: Final[int] = 3_600_000
+DEFAULT_RC_DONE_GATE_TIMEOUT_MS: Final[int] = 1_800_000
 
 
 class GateEventType(StrEnum):
@@ -59,7 +62,7 @@ def resolve_effective_gate_timeout_ms(
     """Resolve effective workflow transition gate timeout with precedence and clamping.
 
     Precedence: hook -> project -> agent -> fallback (60000 ms).
-    Result is strictly clamped to [1000, 600000] ms (up to 10 minutes).
+    Result is strictly clamped to [1000, 3600000] ms (up to 60 minutes).
     """
     selected: int
     if isinstance(hook_timeout_ms, int) and not isinstance(hook_timeout_ms, bool):
@@ -70,9 +73,11 @@ def resolve_effective_gate_timeout_ms(
         selected = project_default_timeout_ms
     elif isinstance(agent_timeout_ms, int) and not isinstance(agent_timeout_ms, bool):
         selected = agent_timeout_ms
-    else:
+    elif not isinstance(fallback_default_ms, bool):
         selected = fallback_default_ms
-    return max(1000, min(600000, int(selected)))
+    else:
+        selected = 60000
+    return max(1000, min(MAX_GATE_TIMEOUT_MS, int(selected)))
 
 
 @dataclass(frozen=True)

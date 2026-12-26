@@ -12,11 +12,13 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
 from database.models.agent_definition import AgentDefinition
+from database.models.projects import Project
 from database.models.workflow import (
     WorkflowHookInvocation,
     WorkflowTransitionExecution,
     WorkflowTransitionHook,
 )
+from kanban.workflows.gate_types import resolve_effective_gate_timeout_ms
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -73,6 +75,23 @@ class LatestGateVerdictSummary(BaseModel):
     verdict_sha256: str
 
 
+def resolve_pending_gate_deadline_at(
+    invocation: WorkflowHookInvocation,
+    hook: WorkflowTransitionHook,
+    project: Project | None,
+    agent_def: AgentDefinition | None,
+) -> dt.datetime:
+    """Return persisted invocation deadline_at or compute effective gate deadline fallback."""
+    if invocation.deadline_at is not None:
+        return invocation.deadline_at
+    timeout_ms = resolve_effective_gate_timeout_ms(
+        hook_timeout_ms=hook.timeout_ms,
+        project_default_timeout_ms=project.default_gate_timeout_ms if project else None,
+        agent_timeout_ms=agent_def.timeout_ms if agent_def else None,
+    )
+    return invocation.started_at + dt.timedelta(milliseconds=timeout_ms)
+
+
 async def resolve_pending_gate(
     session: AsyncSession,
     issue: Issue,
@@ -87,6 +106,7 @@ async def resolve_pending_gate(
             WorkflowHookInvocation,
             WorkflowTransitionHook,
             AgentDefinition,
+            Project,
         )
         .join(
             WorkflowHookInvocation,
@@ -100,6 +120,10 @@ async def resolve_pending_gate(
             AgentDefinition,
             AgentDefinition.id == WorkflowTransitionHook.agent_definition_id,
         )
+        .outerjoin(
+            Project,
+            Project.id == WorkflowTransitionExecution.project_id,
+        )
         .where(
             WorkflowTransitionExecution.id == issue.pending_transition_exec_id,
             WorkflowTransitionExecution.status == "pending_async",
@@ -111,9 +135,8 @@ async def resolve_pending_gate(
     if not row:
         return None
 
-    execution, invocation, hook, agent_def = row
-    timeout_ms = agent_def.timeout_ms if agent_def and agent_def.timeout_ms else 60000
-    deadline_at = invocation.started_at + dt.timedelta(milliseconds=timeout_ms)
+    execution, invocation, hook, agent_def, project = row
+    deadline_at = resolve_pending_gate_deadline_at(invocation, hook, project, agent_def)
     agent_slug = agent_def.slug if agent_def else "agent"
     harness_label = compute_harness_label_for_agent(agent_def)
 

@@ -405,3 +405,51 @@ async def test_mcp_ai_provider_and_budget_actions(admin_env: AdminTestEnv) -> No
     # 7. Validation errors
     bad_action = await _call_manage_tool(admin_env, {"action": "unhandled_unknown_action"})
     assert "error" in bad_action or bad_action.get("result", {}).get("isError") is True
+
+
+def test_mcp_manage_ai_and_agent_runners_timeout_ceiling_60m() -> None:
+    """MCP admin tool schema permits timeout_ms up to 3,600,000 ms (60 minutes)."""
+    from mcp.admin.tools.manage_ai_and_agent_runners import (  # noqa: PLC0415
+        MANAGE_AI_AND_AGENT_RUNNERS_SCHEMA,
+    )
+
+    timeout_prop = MANAGE_AI_AND_AGENT_RUNNERS_SCHEMA["properties"]["timeout_ms"]
+    assert timeout_prop["minimum"] == 1000
+    assert timeout_prop["maximum"] == 3_600_000
+
+
+@pytest.mark.asyncio
+async def test_mcp_agent_definition_timeout_60m_roundtrip(admin_env: AdminTestEnv) -> None:
+    """MCP upsert_agent_definition accepts 30m/60m timeouts and rejects 3,600,001 / 999."""
+    for valid_ms, slug in ((1_800_000, "mcp-rc-30m"), (3_600_000, "mcp-rc-60m")):
+        call = await _call_manage_tool(
+            admin_env,
+            {
+                "action": "upsert_agent_definition",
+                "slug": slug,
+                "display_name": f"Agent {valid_ms}",
+                "harness_kind": "in_app_sdk",
+                "provider_kind": "gemini",
+                "model_id": "gemini-4-hydrogen-low",
+                "timeout_ms": valid_ms,
+                "lod": "standard",
+            },
+        )
+        assert "result" in call
+        data = yaml.safe_load(call["result"]["content"][0]["text"])
+        assert data["timeout_ms"] == valid_ms
+
+    for invalid_ms in (999, 3_600_001):
+        bad_call = await _call_manage_tool(
+            admin_env,
+            {
+                "action": "upsert_agent_definition",
+                "slug": f"mcp-bad-{invalid_ms}",
+                "display_name": "Bad Timeout",
+                "harness_kind": "in_app_sdk",
+                "provider_kind": "gemini",
+                "model_id": "gemini-4-hydrogen-low",
+                "timeout_ms": invalid_ms,
+            },
+        )
+        assert "error" in bad_call or bad_call.get("result", {}).get("isError") is True
