@@ -266,12 +266,29 @@ export async function unlinkIdentity(identityId: string): Promise<void> {
   });
 }
 
+export type OnboardingLevel =
+  | 'level_1_manual'
+  | 'level_2_exec'
+  | 'level_3_plan_exec'
+  | 'level_4_factory';
+
+export type PlanningSubagentsMode = 'none' | 'single' | 'multi';
+export type ExecutionTopology = 'single_thread' | 'teamwork' | 'swarm';
+export type PersistenceScope = 'local_only' | 'global_allowed';
+
 export interface AgentOnboardingPrefs {
-  scope: 'local_only' | 'global_allowed';
-  execution_mode: 'single_thread' | 'teamwork' | 'swarm';
+  scope: PersistenceScope;
+  execution_mode: ExecutionTopology;
   model_strategy: 'quota_sipping_flash' | 'hybrid' | 'unconstrained_max';
   qa_rigor: 'standard' | 'strict_forensic';
   custom_notes: string;
+  level?: OnboardingLevel | null;
+  install_ticket_skill?: boolean | null;
+  install_manager_skill?: boolean | null;
+  planning_subagents?: PlanningSubagentsMode | null;
+  enable_closing_gates?: boolean | null;
+  execution_topology?: ExecutionTopology | null;
+  persistence_scope?: PersistenceScope | null;
 }
 
 export interface UserPreferencesResponse {
@@ -282,11 +299,18 @@ export interface UserPreferencesResponse {
 
 export interface UpdateUserPreferencesRequest {
   agent_onboarding_prefs?: Partial<AgentOnboardingPrefs>;
-  scope?: 'local_only' | 'global_allowed';
-  execution_mode?: 'single_thread' | 'teamwork' | 'swarm';
+  scope?: PersistenceScope;
+  execution_mode?: ExecutionTopology;
   model_strategy?: 'quota_sipping_flash' | 'hybrid' | 'unconstrained_max';
   qa_rigor?: 'standard' | 'strict_forensic';
   custom_notes?: string;
+  level?: OnboardingLevel | null;
+  install_ticket_skill?: boolean | null;
+  install_manager_skill?: boolean | null;
+  planning_subagents?: PlanningSubagentsMode | null;
+  enable_closing_gates?: boolean | null;
+  execution_topology?: ExecutionTopology | null;
+  persistence_scope?: PersistenceScope | null;
 }
 
 export async function fetchUserPreferences(): Promise<UserPreferencesResponse> {

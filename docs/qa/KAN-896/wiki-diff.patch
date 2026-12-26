@@ -1,0 +1,32 @@
+diff --git a/Using-AI-Agents-and-Runners.md b/Using-AI-Agents-and-Runners.md
+index b537bb7..eb2bb2e 100644
+--- a/Using-AI-Agents-and-Runners.md
++++ b/Using-AI-Agents-and-Runners.md
+@@ -339,6 +339,27 @@ The `AgentOnboardingPromptCard` persists `agent_onboarding_prefs` across five ax
+ 4. **QA & Verification Rigor (`qa_rigor`):** Choose `strict_forensic` (`reality-checker` + `>=95%` coverage, default) or `standard` (`>=80%` unit coverage).
+ 5. **Custom Instructions / Constraints (`custom_notes`):** Optional project rules (up to 4,096 characters) appended verbatim to the prompt.
+ 
++### Automation Levels and Token Budgets
++Choose one of four automation tiers in `AgentOnboardingPromptCard` to match your task scope and token budget. Selecting a level sets parameterized `/llms.txt?level=...` query flags while keeping the default Level 4 URL clean (`/llms.txt`):
++
++| Level | Name | Token Budget | Skills Installed | Subagent Fan-Out | Closing Gates |
++| :--- | :--- | :--- | :--- | :--- | :--- |
++| **Level 1** | Manual MCP | 1/4 (Minimal) | None (MCP only) | Solo | Off |
++| **Level 2** | Guided Ticket Execution | 2/4 (Low) | `kanban-agent-manager` | Solo | Off |
++| **Level 3** | Planned Multi-Agent Waves | 3/4 (Moderate) | `kanban-ticket`, `kanban-agent-manager` | Teamwork (Single Planner) | Off |
++| **Level 4** | Full Software Factory | 4/4 (Maximum) | `kanban-ticket`, `kanban-agent-manager`, `reality-checker` | Swarm (Multi-Specialist) | Strict QA Gate |
++
++### Customizing Skills, Subagents, and Closing Gates
++Expand **Customize Level & Individual Switches** to override any default without switching levels:
++
++1. **`kanban-ticket` Skill (`install_ticket_skill`):** Enable or disable ticket authoring and verification proof standards.
++2. **Planning Subagents (`planning_subagents`):** Choose `none` (Off), `single` (Lean), or `multi` (Full specialist consultation).
++3. **`kanban-agent-manager` Skill (`install_manager_skill`):** Toggle wave orchestration and execution topology (`single_thread`, `teamwork`, or `swarm`).
++4. **Closing QA Gates (`enable_closing_gates`):** Toggle `reality-checker` done-gate verification and jump to Project or Admin workflow settings.
++5. **Persistence Scope (`persistence_scope`):** Keep rules local to `.agents/skills/` (`local_only`) or allow global directories (`global_allowed`).
++
++You can say `"point me at the llms.txt at anytime to reconfigure"` to your coding assistant whenever you want to change levels or overrides.
++
+ ---
+ 
+ <details>
