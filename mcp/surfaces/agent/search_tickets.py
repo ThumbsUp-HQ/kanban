@@ -1,14 +1,20 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Implementation of the search_tickets MCP tool (S11.2, KB-P4-04)."""
+"""Implementation of the search_tickets MCP tool with 3-param Query DSL (KAN-880)."""
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any, Final
 
 from mcp.context import get_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
-from mcp.lod import Lod, parse_lod, project_issue
+from mcp.help import build_help
+from mcp.query_dsl import (
+    SearchQueryAst,
+    normalize_search_tickets_args,
+    parse_search_query_dsl,
+)
 from mcp.resolver import EntityResolver
 
 if TYPE_CHECKING:
@@ -16,50 +22,26 @@ if TYPE_CHECKING:
 
 __all__ = [
     "SEARCH_TICKETS_SCHEMA",
+    "normalize_search_tickets_args",
     "search_tickets",
 ]
 
-_MIN_LIMIT: Final[int] = 1
-_MAX_LIMIT: Final[int] = 50
-_MAX_ARRAY_ITEMS: Final[int] = 20
-_MAX_STATE_GROUPS: Final[int] = 5
-_MAX_QUERY_LEN: Final[int] = 500
-_MAX_CURSOR_LEN: Final[int] = 200
-_STANDARD_MULTI_DESC_PREVIEW_CHARS: Final[int] = 400
-_VALID_STATE_GROUPS: Final[frozenset[str]] = frozenset(
-    {"started", "unstarted", "backlog", "completed", "cancelled"}
-)
-_NEXT_READ_TICKET_HINT: Final[str] = (
-    "Inspect one ticket at a time via read_ticket(identifier='<key>') "
-    "in order: started -> unstarted -> backlog."
+_OPEN_STAGES: Final[tuple[str, ...]] = ("started", "unstarted", "backlog")
+_UUID_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
 
 SEARCH_TICKETS_SCHEMA: Final[dict[str, Any]] = {
     "type": "object",
     "properties": {
-        "query": {"type": "string", "maxLength": 500},
-        "workspace": {"type": "string"},
-        "project": {"type": "string"},
-        "states": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
-        "state_groups": {
-            "type": ["array", "string"],
-            "items": {"type": "string"},
-            "maxItems": 5,
-            "description": "Stages or 'open'",
-        },
-        "include_closed": {"type": "boolean"},
-        "include_fixtures": {"type": "boolean"},
-        "assignees": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
-        "cycle": {"type": "string"},
-        "modules": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
-        "labels": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
-        "blocked": {"type": "boolean"},
-        "gate_status": {"type": "string", "enum": ["pending", "approved", "rejected"]},
-        "mode": {"type": "string", "enum": ["lexical", "hybrid"], "default": "lexical"},
-        "lod": {
+        "query": {
             "type": "string",
-            "enum": ["low", "summary", "standard"],
-            "default": "low",
+            "maxLength": 500,
+            "description": (
+                "Text & qualifiers: project:/p:, state:, -state:, stage:, priority:/pri:, "
+                "assignee:, label:, cycle:, module:, gate:, parent:, "
+                "is:closed|open|blocked|unblocked|fixture, mode:lexical|hybrid, help"
+            ),
         },
         "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
         "cursor": {"type": "string", "maxLength": 200},
@@ -67,143 +49,26 @@ SEARCH_TICKETS_SCHEMA: Final[dict[str, Any]] = {
     "additionalProperties": False,
 }
 
-_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(SEARCH_TICKETS_SCHEMA["properties"].keys())
 
-
-def _validate_keys(arguments: dict[str, Any]) -> None:
-    """Validate argument dictionary keys against allowed property set."""
-    for key in arguments:
-        if key not in _ALLOWED_KEYS:
-            msg = f"Unknown parameter '{key}'"
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-
-def _validate_paging_and_text(arguments: dict[str, Any]) -> None:
-    """Validate limit, query string, and cursor constraints."""
-    limit = arguments.get("limit")
-    if limit is not None and (
-        not isinstance(limit, int)
-        or isinstance(limit, bool)
-        or limit < _MIN_LIMIT
-        or limit > _MAX_LIMIT
-    ):
-        msg = f"limit must be an integer between {_MIN_LIMIT} and {_MAX_LIMIT}"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-    query = arguments.get("query")
-    if query is not None:
-        if not isinstance(query, str):
-            msg = "query must be a string"
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-        if len(query) > _MAX_QUERY_LEN:
-            msg = f"query length ({len(query)}) exceeds maximum of {_MAX_QUERY_LEN}"
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-    cursor = arguments.get("cursor")
-    if cursor is not None:
-        if not isinstance(cursor, str):
-            msg = "cursor must be a string"
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-        if len(cursor) > _MAX_CURSOR_LEN:
-            msg = f"cursor length ({len(cursor)}) exceeds maximum of {_MAX_CURSOR_LEN}"
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-
-def _validate_enums(arguments: dict[str, Any]) -> None:
-    """Validate lod, mode, and gate_status enum constraints."""
-    lod = arguments.get("lod")
-    if lod is not None and lod not in ("low", "summary", "standard"):
-        msg = f"Invalid lod '{lod}'. Expected 'low', 'summary', or 'standard'"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-    mode = arguments.get("mode")
-    if mode is not None and mode not in ("lexical", "hybrid"):
-        msg = f"Invalid mode '{mode}'. Expected 'lexical' or 'hybrid'"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-    gate_status = arguments.get("gate_status")
-    if gate_status is not None and gate_status not in ("pending", "approved", "rejected"):
-        msg = f"Invalid gate_status '{gate_status}'. Expected 'pending', 'approved', or 'rejected'"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-
-def _validate_state_groups(state_groups: object) -> None:
-    """Validate optional state_groups filter ('open' or list of valid stage names)."""
-    if state_groups is None:
-        return
-    if isinstance(state_groups, str):
-        if state_groups != "open":
-            msg = (
-                f"Invalid state_groups '{state_groups}'. Expected 'open' or an array of stage names"
-            )
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-        return
-    if not isinstance(state_groups, list):
-        msg = "state_groups must be 'open' or an array of stage names"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-    if len(state_groups) > _MAX_STATE_GROUPS:
-        msg = f"state_groups exceeds maximum of {_MAX_STATE_GROUPS} items"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-    for item in state_groups:
-        if not isinstance(item, str) or item not in _VALID_STATE_GROUPS:
-            msg = (
-                f"Invalid state_groups item '{item}'. Expected one of: "
-                "started, unstarted, backlog, completed, cancelled"
-            )
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-
-def _validate_collections_and_flags(arguments: dict[str, Any]) -> None:
-    """Validate array items and boolean flags."""
-    for arr_field in ("states", "assignees", "modules", "labels"):
-        val = arguments.get(arr_field)
-        if val is None:
-            continue
-        if not isinstance(val, list):
-            msg = f"{arr_field} must be an array of strings"
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-        if len(val) > _MAX_ARRAY_ITEMS:
-            msg = f"{arr_field} exceeds maximum of {_MAX_ARRAY_ITEMS} items"
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-        for item in val:
-            if not isinstance(item, str):
-                msg = f"All items in {arr_field} must be strings"
-                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-    blocked = arguments.get("blocked")
-    if blocked is not None and not isinstance(blocked, bool):
-        msg = "blocked must be a boolean"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-    include_closed = arguments.get("include_closed")
-    if include_closed is not None and not isinstance(include_closed, bool):
-        msg = "include_closed must be a boolean"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-    include_fixtures = arguments.get("include_fixtures")
-    if include_fixtures is not None and not isinstance(include_fixtures, bool):
-        msg = "include_fixtures must be a boolean"
-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
-
-    _validate_state_groups(arguments.get("state_groups"))
-
-
-def _validate_search_arguments(arguments: dict[str, Any]) -> None:
-    """Strictly validate input arguments against schema constraints."""
-    _validate_keys(arguments)
-    _validate_paging_and_text(arguments)
-    _validate_enums(arguments)
-    _validate_collections_and_flags(arguments)
+def _empty_result(*, note: str | None = None) -> dict[str, Any]:
+    """Return canonical empty stripped search response."""
+    out: dict[str, Any] = {"total": 0, "items": []}
+    if note:
+        out["note"] = note
+    return out
 
 
 async def _resolve_project_key(
-    resolver: EntityResolver, project_ref: str | None
+    resolver: EntityResolver,
+    project_ref: str | None,
+    *,
+    workspace: str | None = None,
 ) -> tuple[bool, str | None]:
     """Resolve project reference, returning (found, project_key)."""
     if project_ref is None:
         return True, None
     try:
-        resolved_proj = await resolver.resolve("project", project_ref)
+        resolved_proj = await resolver.resolve("project", project_ref, workspace=workspace)
     except KbMcpError as err:
         if err.code == McpErrorCode.NOT_FOUND:
             return False, None
@@ -212,63 +77,158 @@ async def _resolve_project_key(
         return True, resolved_proj.key
 
 
-async def _resolve_assignees(resolver: EntityResolver, assignees_raw: list[str]) -> list[str]:
-    """Resolve assignee handles or UUIDs, passing 'me' verbatim."""
+async def _resolve_assignees(
+    resolver: EntityResolver, assignees_raw: tuple[str, ...]
+) -> tuple[bool, list[str]]:
+    """Resolve assignee handles/UUIDs, returning (any_found, assignee_ids)."""
     assignee_ids: list[str] = []
     for a in assignees_raw:
-        if a.strip().lower() == "me":
+        low = a.strip().lower()
+        if low in ("me", "@me"):
             assignee_ids.append("me")
+        elif low == "unassigned":
+            assignee_ids.append("unassigned")
         else:
-            resolved_user = await resolver.resolve("user", a)
+            try:
+                resolved_user = await resolver.resolve("user", a)
+            except KbMcpError as err:
+                if err.code == McpErrorCode.NOT_FOUND:
+                    continue
+                raise
             assignee_ids.append(str(resolved_user.id))
-    return assignee_ids
+    return bool(assignee_ids), assignee_ids
+
+
+async def _resolve_cycles(
+    resolver: EntityResolver,
+    cycles_raw: tuple[str, ...],
+    project_key: str | None,
+) -> tuple[bool, list[str]]:
+    """Resolve cycle references cleanly, returning (any_found, cycle_ids)."""
+    cycle_ids: list[str] = []
+    for c in cycles_raw:
+        clean = c.strip()
+        low = clean.lower()
+        if low in ("none", "active") or _UUID_RE.match(clean):
+            cycle_ids.append(low)
+            continue
+        if project_key is None:
+            msg = (
+                "Qualifier 'cycle:<name>' requires 'project:<KEY>' "
+                "(or use 'cycle:active' / 'cycle:none')"
+            )
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
+        try:
+            resolved_cycle = await resolver.resolve("cycle", clean, project=project_key)
+        except KbMcpError as err:
+            if err.code == McpErrorCode.NOT_FOUND:
+                continue
+            raise
+        cycle_ids.append(str(resolved_cycle.id))
+    return bool(cycle_ids), cycle_ids
+
+
+async def _resolve_modules(
+    resolver: EntityResolver,
+    modules_raw: tuple[str, ...],
+    project_key: str | None,
+) -> tuple[bool, list[str]]:
+    """Resolve module references cleanly, returning (any_found, module_ids)."""
+    module_ids: list[str] = []
+    for m in modules_raw:
+        clean = m.strip()
+        low = clean.lower()
+        if low == "none" or _UUID_RE.match(clean):
+            module_ids.append(low)
+            continue
+        if project_key is None:
+            msg = "Qualifier 'module:<name>' requires 'project:<KEY>' (or use 'module:none')"
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
+        try:
+            resolved_mod = await resolver.resolve("module", clean, project=project_key)
+        except KbMcpError as err:
+            if err.code == McpErrorCode.NOT_FOUND:
+                continue
+            raise
+        module_ids.append(str(resolved_mod.id))
+    return bool(module_ids), module_ids
+
+
+async def _resolve_parent_ref(
+    resolver: EntityResolver,
+    parent_ref: str,
+    workspace: str | None,
+) -> tuple[bool, str | None]:
+    """Resolve parent issue reference, returning (found, uuid_or_none)."""
+    if parent_ref == "none":
+        return True, "none"
+    if _UUID_RE.match(parent_ref):
+        return True, parent_ref.lower()
+    try:
+        resolved_parent = await resolver.resolve("issue", parent_ref, workspace=workspace)
+    except KbMcpError as err:
+        if err.code == McpErrorCode.NOT_FOUND:
+            return False, None
+        raise
+    return True, str(resolved_parent.id)
+
+
+async def _resolve_entity_filters(
+    resolver: EntityResolver,
+    ast: SearchQueryAst,
+    project_key: str | None,
+    filters: dict[str, Any],
+) -> bool:
+    """Resolve entity-backed filter references, returning False on NOT_FOUND."""
+    for attr_name, fn, extra in (
+        ("assignees", _resolve_assignees, ()),
+        ("cycles", _resolve_cycles, (project_key,)),
+        ("modules", _resolve_modules, (project_key,)),
+    ):
+        raw_vals = getattr(ast, attr_name)
+        if not raw_vals:
+            continue
+        ok, resolved_ids = await fn(resolver, raw_vals, *extra)
+        if not ok:
+            return False
+        target_key = {"assignees": "assignee_ids", "cycles": "cycle_ids", "modules": "module_ids"}[
+            attr_name
+        ]
+        filters[target_key] = resolved_ids
+
+    if ast.parent is not None:
+        found_p, parent_id = await _resolve_parent_ref(resolver, ast.parent, ast.workspace)
+        if not found_p:
+            return False
+        filters["parent_issue_id"] = parent_id
+    return True
 
 
 async def _compose_search_filters(
     resolver: EntityResolver,
-    arguments: dict[str, Any],
+    ast: SearchQueryAst,
     project_key: str | None,
-) -> dict[str, Any]:
-    """Resolve entity references into canonical ID filter mappings."""
+) -> tuple[bool, dict[str, Any]]:
+    """Resolve DSL AST filters into backend FilterSpec mappings."""
     filters: dict[str, Any] = {}
+    for attr_name, filter_key in (
+        ("states", "state_names"),
+        ("exclude_states", "exclude_state_names"),
+        ("priorities", "priority_slugs"),
+        ("labels", "label_names"),
+    ):
+        vals = getattr(ast, attr_name)
+        if vals:
+            filters[filter_key] = list(vals)
 
-    states_raw = arguments.get("states")
-    if states_raw:
-        resolved_states = [
-            await resolver.resolve("state", s, project=project_key) for s in states_raw
-        ]
-        filters["state_ids"] = [str(st.id) for st in resolved_states]
+    if not await _resolve_entity_filters(resolver, ast, project_key, filters):
+        return False, {}
 
-    assignees_raw = arguments.get("assignees")
-    if assignees_raw:
-        filters["assignee_ids"] = await _resolve_assignees(resolver, assignees_raw)
-
-    cycle_ref = arguments.get("cycle")
-    if cycle_ref is not None:
-        resolved_cycle = await resolver.resolve("cycle", cycle_ref, project=project_key)
-        filters["cycle_ids"] = [str(resolved_cycle.id)]
-
-    modules_raw = arguments.get("modules")
-    if modules_raw:
-        resolved_modules = [
-            await resolver.resolve("module", m, project=project_key) for m in modules_raw
-        ]
-        filters["module_ids"] = [str(mod.id) for mod in resolved_modules]
-
-    labels_raw = arguments.get("labels")
-    if labels_raw:
-        resolved_labels = [
-            await resolver.resolve("label", lbl, project=project_key) for lbl in labels_raw
-        ]
-        filters["label_ids"] = [str(lbl.id) for lbl in resolved_labels]
-
-    if arguments.get("blocked") is not None:
-        filters["blocked"] = arguments["blocked"]
-
-    if arguments.get("gate_status") == "pending":
+    if ast.blocked is not None:
+        filters["blocked"] = ast.blocked
+    if ast.gate_status == "pending":
         filters["gate_status"] = "pending"
-
-    return filters
+    return True, filters
 
 
 def _attach_scope_metadata(
@@ -277,7 +237,7 @@ def _attach_scope_metadata(
     *,
     project_scoped: bool,
 ) -> None:
-    """Attach projects_matched and scope_hint when search is unscoped."""
+    """Attach projects_matched and scope_hint immediately after total when unscoped."""
     if project_scoped:
         return
     raw_pm = res.get("projects_matched")
@@ -288,14 +248,63 @@ def _attach_scope_metadata(
         out["scope_hint"] = raw_hint.strip()
 
 
+def _extract_named_field(val: object, *dict_keys: str) -> str | None:
+    """Extract scalar string from dict[first_matching_key] or raw scalar."""
+    if isinstance(val, dict):
+        for k in dict_keys:
+            inner = val.get(k)
+            if inner is not None:
+                return str(inner)
+        return None
+    return str(val) if val is not None else None
+
+
+def _project_stripped_row(it: dict[str, Any], colliding_keys: set[str]) -> dict[str, Any]:
+    """Project one raw search item into stripped {key, summary, state, priority, assignees?}."""
+    raw_key = str(it.get("key") or it.get("issue_key") or "").strip()
+    ws = str(it.get("workspace") or "").strip()
+    display_key = f"{ws}/{raw_key}" if raw_key.upper() in colliding_keys and ws else raw_key
+
+    row: dict[str, Any] = {"key": display_key}
+    summary = it.get("summary") if it.get("summary") is not None else it.get("title")
+    if summary is not None:
+        row["summary"] = str(summary)
+
+    state_str = _extract_named_field(it.get("state"), "name")
+    if state_str is not None:
+        row["state"] = state_str
+
+    pri_str = _extract_named_field(it.get("priority"), "slug", "label", "name")
+    if pri_str is not None:
+        row["priority"] = pri_str
+
+    assignees = it.get("assignees")
+    if isinstance(assignees, list) and assignees:
+        row["assignees"] = assignees
+    return row
+
+
+def _project_stripped_rows(raw_list: list[Any]) -> list[dict[str, Any]]:
+    """Project issue search hits into stripped {key, summary, state, priority, assignees?} rows."""
+    ws_by_key: dict[str, set[str]] = {}
+    for it in raw_list:
+        if not isinstance(it, dict):
+            continue
+        raw_key = str(it.get("key") or it.get("issue_key") or "").strip()
+        ws = str(it.get("workspace") or "").strip()
+        if raw_key and ws:
+            ws_by_key.setdefault(raw_key.upper(), set()).add(ws)
+    colliding_keys = {k for k, wss in ws_by_key.items() if len(wss) > 1}
+    return [_project_stripped_row(it, colliding_keys) for it in raw_list if isinstance(it, dict)]
+
+
 async def _execute_search_request(
     ctx: McpRequestContext,
     payload: dict[str, Any],
-    lod: str,
     *,
     project_scoped: bool = False,
 ) -> dict[str, Any]:
-    """Invoke search API endpoint and project items to specified LOD."""
+    """Invoke search API endpoint and return stripped YAML-ready response dict."""
     if ctx.client is None:
         msg = "Internal API client unavailable"
         raise KbMcpError(McpErrorCode.INTERNAL, msg)
@@ -314,106 +323,96 @@ async def _execute_search_request(
     raw_items = res.get("items", [])
     total = int(res.get("total", 0))
     next_cursor = res.get("next_cursor")
-
-    tier = parse_lod(lod)
     raw_list = raw_items if isinstance(raw_items, list) else []
-    cap_multi_standard = tier == Lod.STANDARD and len(raw_list) > 1
-    projected_items: list[dict[str, Any]] = []
-    for it in raw_list:
-        proj = project_issue(it, tier)
-        if cap_multi_standard and isinstance(proj.get("description_markdown"), str):
-            desc = proj["description_markdown"]
-            if len(desc) > _STANDARD_MULTI_DESC_PREVIEW_CHARS:
-                key_hint = proj.get("key") or "<key>"
-                proj["description_markdown"] = (
-                    desc[:_STANDARD_MULTI_DESC_PREVIEW_CHARS].rstrip()
-                    + f"... [truncated; call read_ticket(identifier='{key_hint}') for full body]"
-                )
-        if isinstance(it, dict) and it.get("match_reason"):
-            proj["match_reason"] = it["match_reason"]
-        projected_items.append(proj)
 
-    executed_mode = res.get("executed_mode") or payload.get("mode", "lexical")
-    out: dict[str, Any] = {
-        "mode": executed_mode,
-        "executed_mode": executed_mode,
-        "total": total,
-    }
+    out: dict[str, Any] = {"total": total}
     _attach_scope_metadata(out, res, project_scoped=project_scoped)
-    out["items"] = projected_items
+    out["items"] = _project_stripped_rows(raw_list)
     if next_cursor:
         out["next_cursor"] = next_cursor
-    if tier == Lod.SUMMARY:
-        out["next"] = _NEXT_READ_TICKET_HINT
     return out
 
 
-def _resolve_effective_project_arg(
-    ctx: McpRequestContext,
-    arguments: dict[str, Any],
-) -> tuple[str | None, bool]:
-    """Resolve effective project reference from arguments or pinned connection_scope."""
+def _get_pinned_scope_project(ctx: McpRequestContext) -> str | None:
+    """Return connection-pinned project key/id when operating in ScopeMode.PROJECT."""
     conn_scope = getattr(ctx, "connection_scope", None)
-    pinned_scope_proj: str | None = None
     if conn_scope is not None and getattr(conn_scope, "is_project", False):
         raw_pinned = getattr(conn_scope, "project_key", None) or getattr(
             conn_scope, "project_id", None
         )
         if isinstance(raw_pinned, str) and raw_pinned.strip():
-            pinned_scope_proj = raw_pinned.strip()
+            return raw_pinned.strip()
+    return None
 
-    raw_project = arguments.get("project")
-    effective_project = (
-        raw_project.strip()
-        if isinstance(raw_project, str) and raw_project.strip()
-        else pinned_scope_proj
-    )
-    return effective_project, effective_project is not None
+
+def _expand_state_groups(stages: tuple[str, ...]) -> list[str] | str:
+    if stages == ("open",):
+        return "open"
+    expanded: list[str] = []
+    for st in stages:
+        items = _OPEN_STAGES if st == "open" else (st,)
+        for item in items:
+            if item not in expanded:
+                expanded.append(item)
+    return expanded
 
 
 def _build_search_payload(
-    arguments: dict[str, Any],
-    project_key: str | None,
+    norm_args: dict[str, Any],
+    ast: SearchQueryAst,
+    pinned_project: str | None,
+    resolved_project_key: str | None,
     filters: dict[str, Any],
 ) -> dict[str, Any]:
-    """Assemble POST /api/v1/search/issues payload from validated tool arguments."""
+    """Assemble POST /api/v1/search/issues payload from parsed DSL AST."""
     payload: dict[str, Any] = {
-        "query": arguments.get("query", ""),
-        "limit": arguments.get("limit", 20),
-        "mode": arguments.get("mode", "lexical"),
+        "query": ast.text,
+        "limit": norm_args.get("limit", 20),
+        "mode": ast.mode,
     }
-    if arguments.get("workspace"):
-        payload["workspace"] = arguments["workspace"]
-    if project_key:
-        payload["project"] = project_key
+    if ast.workspace:
+        payload["workspace"] = ast.workspace
+    effective_proj = pinned_project if pinned_project is not None else resolved_project_key
+    if effective_proj is not None:
+        payload["project"] = effective_proj
     if filters:
         payload["filters"] = filters
-    for opt_key in ("state_groups", "include_closed", "include_fixtures"):
-        if arguments.get(opt_key) is not None:
-            payload[opt_key] = arguments[opt_key]
-    if arguments.get("cursor"):
-        payload["cursor"] = arguments["cursor"]
+    if ast.stages:
+        payload["state_groups"] = _expand_state_groups(ast.stages)
+    if ast.include_closed is not None:
+        payload["include_closed"] = ast.include_closed
+    if ast.include_fixtures:
+        payload["include_fixtures"] = True
+    if norm_args.get("cursor"):
+        payload["cursor"] = norm_args["cursor"]
     return payload
 
 
 async def search_tickets(arguments: dict[str, Any]) -> dict[str, Any]:
-    """Execute search_tickets tool under caller permissions."""
-    _validate_search_arguments(arguments)
-
-    gate_status = arguments.get("gate_status")
-    if gate_status in ("approved", "rejected"):
-        return {
-            "mode": "lexical",
-            "executed_mode": "lexical",
-            "total": 0,
-            "items": [],
-            "note": "gate history available in Phase 5",
-        }
+    """Execute search_tickets tool with 3-param Query DSL under caller permissions."""
+    norm_args = normalize_search_tickets_args(arguments)
+    ast = parse_search_query_dsl(norm_args.get("query"))
 
     ctx = get_current_mcp_context()
     if ctx is None or ctx.client is None:
         msg = "MCP request context unavailable"
         raise KbMcpError(McpErrorCode.INTERNAL, msg)
+
+    pinned_project = _get_pinned_scope_project(ctx)
+    if ast.is_help:
+        return await build_help(
+            tool_name="search_tickets",
+            project=pinned_project or ast.project,
+            client=ctx.client,
+            subject_token=ctx.subject_token,
+            mcp_session_id=ctx.session_id,
+        )
+
+    if ast.gate_status in ("approved", "rejected"):
+        return _empty_result(note="gate history available in Phase 5")
+
+    effective_project = pinned_project if pinned_project is not None else ast.project
+    project_scoped = effective_project is not None
 
     resolver = EntityResolver(
         ctx.client,
@@ -421,17 +420,15 @@ async def search_tickets(arguments: dict[str, Any]) -> dict[str, Any]:
         mcp_session_id=ctx.session_id,
     )
 
-    effective_project, project_scoped = _resolve_effective_project_arg(ctx, arguments)
-    proj_found, project_key = await _resolve_project_key(resolver, effective_project)
+    proj_found, resolved_project_key = await _resolve_project_key(
+        resolver, effective_project, workspace=ast.workspace
+    )
     if not proj_found:
-        return {
-            "mode": "lexical",
-            "executed_mode": "lexical",
-            "total": 0,
-            "items": [],
-        }
+        return _empty_result()
 
-    filters = await _compose_search_filters(resolver, arguments, project_key)
-    payload = _build_search_payload(arguments, project_key, filters)
-    lod = arguments.get("lod", "low")
-    return await _execute_search_request(ctx, payload, lod, project_scoped=project_scoped)
+    filters_ok, filters = await _compose_search_filters(resolver, ast, resolved_project_key)
+    if not filters_ok:
+        return _empty_result()
+
+    payload = _build_search_payload(norm_args, ast, pinned_project, resolved_project_key, filters)
+    return await _execute_search_request(ctx, payload, project_scoped=project_scoped)

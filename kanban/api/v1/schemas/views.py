@@ -139,10 +139,14 @@ class FilterSpec(BaseModel):
 
     state_ids: list[uuid.UUID] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
     state_groups: list[str] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
+    state_names: list[str] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
+    exclude_state_names: list[str] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
     priority_ids: list[uuid.UUID] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
+    priority_slugs: list[str] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
     assignee_ids: list[str] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
     has_free_text_assignee: bool | None = None
     label_ids: list[uuid.UUID] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
+    label_names: list[str] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
     label_match: LabelMatch = LabelMatch.ANY
     cycle_ids: list[str] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
     module_ids: list[str] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
@@ -160,9 +164,13 @@ class FilterSpec(BaseModel):
     @field_validator(
         "state_ids",
         "state_groups",
+        "state_names",
+        "exclude_state_names",
         "priority_ids",
+        "priority_slugs",
         "assignee_ids",
         "label_ids",
+        "label_names",
         "cycle_ids",
         "module_ids",
         mode="before",

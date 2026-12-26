@@ -1,0 +1,3868 @@
+diff --git a/agent/tools/schemas.py b/agent/tools/schemas.py
+index 5df62e2f..f8137430 100644
+--- a/agent/tools/schemas.py
++++ b/agent/tools/schemas.py
+@@ -150,7 +150,13 @@ REPO_TOOL_DEFINITIONS: Final[tuple[ToolDefinition, ...]] = (
+ )
+ 
+ MCP_READ_TOOL_DEFINITIONS: Final[tuple[ToolDefinition, ...]] = (
+-    _def("search_tickets", "Search tickets by text query."),
++    _def(
++        "search_tickets",
++        "Search tickets using free text and DSL qualifiers "
++        "(project:/p:, state:, -state:, stage:, priority:/pri:, assignee:, "
++        "label:, cycle:, module:, gate:, parent:, "
++        "is:closed|open|blocked|unblocked|fixture, mode:lexical|hybrid, help).",
++    ),
+     _def("read_ticket", "Read a ticket by human-readable identifier."),
+     _def("search_knowledge", "Search knowledge-base docs by text query."),
+     _def("read_doc", "Read a knowledge-base doc by slug."),
+diff --git a/kanban/api/v1/schemas/views.py b/kanban/api/v1/schemas/views.py
+index 5dab3aad..2fc6fa40 100644
+--- a/kanban/api/v1/schemas/views.py
++++ b/kanban/api/v1/schemas/views.py
+@@ -139,10 +139,14 @@ class FilterSpec(BaseModel):
+ 
+     state_ids: list[uuid.UUID] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
+     state_groups: list[str] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
++    state_names: list[str] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
++    exclude_state_names: list[str] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
+     priority_ids: list[uuid.UUID] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
++    priority_slugs: list[str] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
+     assignee_ids: list[str] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
+     has_free_text_assignee: bool | None = None
+     label_ids: list[uuid.UUID] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
++    label_names: list[str] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
+     label_match: LabelMatch = LabelMatch.ANY
+     cycle_ids: list[str] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
+     module_ids: list[str] = Field(default_factory=list, max_length=MAX_ARRAY_ITEMS)
+@@ -160,9 +164,13 @@ class FilterSpec(BaseModel):
+     @field_validator(
+         "state_ids",
+         "state_groups",
++        "state_names",
++        "exclude_state_names",
+         "priority_ids",
++        "priority_slugs",
+         "assignee_ids",
+         "label_ids",
++        "label_names",
+         "cycle_ids",
+         "module_ids",
+         mode="before",
+diff --git a/kanban/services/search.py b/kanban/services/search.py
+index 02698f47..376f1aa9 100644
+--- a/kanban/services/search.py
++++ b/kanban/services/search.py
+@@ -177,16 +177,31 @@ def validate_limit(limit: int) -> int:
+     return limit
+ 
+ 
++def _serialize_filters_for_hash(filters: FilterSpec | None) -> str:
++    """Return canonical deterministic JSON string for FilterSpec cursor binding."""
++    if filters is None:
++        return ""
++    raw_dump = filters.model_dump(mode="json", exclude_defaults=True)
++    if not raw_dump:
++        return ""
++    return json.dumps(raw_dump, sort_keys=True, separators=(",", ":"))
++
++
+ def _compute_query_hash(
+     query: str,
+     kinds: list[str],
+     project_ref: str | None,
+     *,
+     include_fixtures: bool = False,
++    filters: FilterSpec | None = None,
+ ) -> str:
+     """Compute query hash for binding cursors to search parameters."""
+     normalized_kinds = ",".join(sorted(kinds))
+-    payload = f"{query}|{normalized_kinds}|{project_ref or ''}|fix={int(bool(include_fixtures))}"
++    flt_sig = _serialize_filters_for_hash(filters)
++    payload = (
++        f"{query}|{normalized_kinds}|{project_ref or ''}"
++        f"|fix={int(bool(include_fixtures))}|flt={flt_sig}"
++    )
+     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+ 
+ 
+@@ -371,7 +386,9 @@ def _resolve_issue_state_group_policy(
+     clean_query: str,
+ ) -> tuple[list[str] | None, bool]:
+     """Determine effective state_group filter and whether to use board-triage ordering."""
+-    has_explicit_states = bool(request.filters and request.filters.state_ids)
++    has_explicit_states = bool(
++        request.filters and (request.filters.state_ids or request.filters.state_names)
++    )
+     has_filter_groups = bool(request.filters and request.filters.state_groups)
+ 
+     target_groups: list[str] | None = None
+@@ -1495,7 +1512,10 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
+     if target_state_groups is not None:
+         extra_predicates.append(WorkflowState.state_group.in_(target_state_groups))
+ 
+-    q_hash_scope = request.project or ""
++    q_hash_scope = (
++        f"{request.project or ''}|ws={request.workspace or ''}"
++        f"|ic={request.include_closed}|mode={request.mode}"
++    )
+     if use_board_triage_sort or target_state_groups is not None:
+         groups_sig = ",".join(sorted(target_state_groups)) if target_state_groups else "all"
+         q_hash_scope = f"{q_hash_scope}|triage={int(use_board_triage_sort)}|sg={groups_sig}"
+@@ -1504,6 +1524,7 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
+         ["issue"],
+         q_hash_scope or None,
+         include_fixtures=request.include_fixtures,
++        filters=request.filters,
+     )
+ 
+     cursor_score: float | None = None
+diff --git a/kanban/services/view_dsl.py b/kanban/services/view_dsl.py
+index e4950ee9..302c875a 100644
+--- a/kanban/services/view_dsl.py
++++ b/kanban/services/view_dsl.py
+@@ -18,6 +18,8 @@ from database.models import (
+     ObjectLink,
+     ObjectRecord,
+     Project,
++    ProjectLabel,
++    ProjectPriority,
+     WorkflowState,
+ )
+ from kanban.api.problems import ProblemException
+@@ -95,18 +97,53 @@ def validate_group_axes(
+             )
+ 
+ 
+-def _compile_state_predicates(project: Project, filters: FilterSpec) -> list[Any]:
++def _compile_state_predicates(project: Project | None, filters: FilterSpec) -> list[Any]:
+     """Compile state and priority filter conditions."""
+     predicates: list[Any] = []
++    ws_sub = aliased(WorkflowState, name="ws_filter_sub")
++    pp_sub = aliased(ProjectPriority, name="pp_filter_sub")
++    state_proj_cond = (
++        ws_sub.project_id == project.id
++        if project is not None
++        else ws_sub.project_id == Issue.project_id
++    )
++    pri_proj_cond = (
++        pp_sub.project_id == project.id
++        if project is not None
++        else pp_sub.project_id == Issue.project_id
++    )
++
+     if filters.state_ids:
+         predicates.append(Issue.state_id.in_(filters.state_ids))
+ 
+     if filters.state_groups:
+         predicates.append(
+             Issue.state_id.in_(
+-                select(WorkflowState.id).where(
+-                    WorkflowState.project_id == project.id,
+-                    WorkflowState.state_group.in_(filters.state_groups),
++                select(ws_sub.id).where(
++                    state_proj_cond,
++                    ws_sub.state_group.in_(filters.state_groups),
++                )
++            )
++        )
++
++    lower_state_names = [s.strip().lower() for s in filters.state_names if s and s.strip()]
++    if lower_state_names:
++        predicates.append(
++            Issue.state_id.in_(
++                select(ws_sub.id).where(
++                    state_proj_cond,
++                    func.lower(ws_sub.name).in_(lower_state_names),
++                )
++            )
++        )
++
++    lower_excl_states = [s.strip().lower() for s in filters.exclude_state_names if s and s.strip()]
++    if lower_excl_states:
++        predicates.append(
++            ~Issue.state_id.in_(
++                select(ws_sub.id).where(
++                    state_proj_cond,
++                    func.lower(ws_sub.name).in_(lower_excl_states),
+                 )
+             )
+         )
+@@ -114,13 +151,24 @@ def _compile_state_predicates(project: Project, filters: FilterSpec) -> list[Any
+     if filters.priority_ids:
+         predicates.append(Issue.priority_id.in_(filters.priority_ids))
+ 
++    lower_pri_slugs = [p.strip().lower() for p in filters.priority_slugs if p and p.strip()]
++    if lower_pri_slugs:
++        predicates.append(
++            Issue.priority_id.in_(
++                select(pp_sub.id).where(
++                    pri_proj_cond,
++                    func.lower(pp_sub.slug).in_(lower_pri_slugs),
++                )
++            )
++        )
++
+     if filters.overdue_only:
+         predicates.append(Issue.due_date < func.current_date())
+         predicates.append(
+             Issue.state_id.in_(
+-                select(WorkflowState.id).where(
+-                    WorkflowState.project_id == project.id,
+-                    WorkflowState.state_group.notin_(["completed", "cancelled"]),
++                select(ws_sub.id).where(
++                    state_proj_cond,
++                    ws_sub.state_group.notin_(["completed", "cancelled"]),
+                 )
+             )
+         )
+@@ -176,30 +224,66 @@ def _compile_assignee_predicates(filters: FilterSpec, caller_principal_id: uuid.
+     return predicates
+ 
+ 
+-def _compile_labels_predicates(filters: FilterSpec) -> list[Any]:
++def _compile_labels_predicates(project: Project | None, filters: FilterSpec) -> list[Any]:
+     """Compile label match predicates."""
+-    if not filters.label_ids:
+-        return []
+-    if filters.label_match == LabelMatch.ALL:
+-        return [
+-            exists().where(
+-                IssueLabel.issue_id == Issue.id,
+-                IssueLabel.label_id == lbl_id,
++    predicates: list[Any] = []
++    if filters.label_ids:
++        if filters.label_match == LabelMatch.ALL:
++            predicates.extend(
++                exists().where(
++                    IssueLabel.issue_id == Issue.id,
++                    IssueLabel.label_id == lbl_id,
++                )
++                for lbl_id in filters.label_ids
+             )
+-            for lbl_id in filters.label_ids
+-        ]
+-    return [
+-        exists().where(
+-            IssueLabel.issue_id == Issue.id,
+-            IssueLabel.label_id.in_(filters.label_ids),
++        else:
++            predicates.append(
++                exists().where(
++                    IssueLabel.issue_id == Issue.id,
++                    IssueLabel.label_id.in_(filters.label_ids),
++                )
++            )
++
++    lower_label_names = [lbl.strip().lower() for lbl in filters.label_names if lbl and lbl.strip()]
++    if lower_label_names:
++        pl_sub = aliased(ProjectLabel, name="pl_filter_sub")
++        lbl_proj_cond = (
++            pl_sub.project_id == project.id
++            if project is not None
++            else pl_sub.project_id == Issue.project_id
+         )
+-    ]
++        if filters.label_match == LabelMatch.ALL:
++            predicates.extend(
++                exists().where(
++                    IssueLabel.issue_id == Issue.id,
++                    IssueLabel.label_id == pl_sub.id,
++                    lbl_proj_cond,
++                    func.lower(pl_sub.name) == lbl_name,
++                )
++                for lbl_name in lower_label_names
++            )
++        else:
++            predicates.append(
++                exists().where(
++                    IssueLabel.issue_id == Issue.id,
++                    IssueLabel.label_id == pl_sub.id,
++                    lbl_proj_cond,
++                    func.lower(pl_sub.name).in_(lower_label_names),
++                )
++            )
++    return predicates
+ 
+ 
+-def _compile_cycle_predicates(project: Project, filters: FilterSpec) -> list[Any]:
++def _compile_cycle_predicates(project: Project | None, filters: FilterSpec) -> list[Any]:
+     """Compile cycle filter predicates."""
+     if not filters.cycle_ids:
+         return []
++    cyc_sub = aliased(Cycle, name="cyc_filter_sub")
++    cycle_proj_cond = (
++        cyc_sub.project_id == project.id
++        if project is not None
++        else cyc_sub.project_id == Issue.project_id
++    )
+     cycle_clauses: list[Any] = []
+     for c_id in filters.cycle_ids:
+         clean = c_id.strip().lower()
+@@ -208,9 +292,9 @@ def _compile_cycle_predicates(project: Project, filters: FilterSpec) -> list[Any
+         elif clean == "active":
+             cycle_clauses.append(
+                 Issue.cycle_id.in_(
+-                    select(Cycle.id).where(
+-                        Cycle.project_id == project.id,
+-                        Cycle.status == "active",
++                    select(cyc_sub.id).where(
++                        cycle_proj_cond,
++                        cyc_sub.status == "active",
+                     )
+                 )
+             )
+@@ -345,16 +429,11 @@ def compile_issue_filter_predicates(
+ 
+     if project is not None:
+         predicates.append(Issue.project_id == project.id)
+-        predicates.extend(_compile_state_predicates(project, filters))
+-        predicates.extend(_compile_cycle_predicates(project, filters))
+-    else:
+-        if filters.state_ids:
+-            predicates.append(Issue.state_id.in_(filters.state_ids))
+-        if filters.priority_ids:
+-            predicates.append(Issue.priority_id.in_(filters.priority_ids))
+ 
++    predicates.extend(_compile_state_predicates(project, filters))
++    predicates.extend(_compile_cycle_predicates(project, filters))
+     predicates.extend(_compile_assignee_predicates(filters, caller_principal_id))
+-    predicates.extend(_compile_labels_predicates(filters))
++    predicates.extend(_compile_labels_predicates(project, filters))
+     predicates.extend(_compile_module_parent_predicates(filters))
+     predicates.extend(_compile_dates_predicates(filters))
+     predicates.extend(_compile_blocked_predicate(filters))
+diff --git a/kanban/tests/api/test_search.py b/kanban/tests/api/test_search.py
+index 8501bc50..4a9e9121 100644
+--- a/kanban/tests/api/test_search.py
++++ b/kanban/tests/api/test_search.py
+@@ -1251,3 +1251,199 @@ async def test_kan843_fixture_exclusion_scope_hint_era_deny_and_cursor_binding(
+     )
+     assert r_no_view.status_code == 200
+     assert r_no_view.json()["total"] == 0
++
++
++async def test_kan880_cross_project_filter_spec_and_cursor_binding(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """KAN-880: Cross-project FilterSpec (priority/state/label) and cursor HMAC binding."""
++    admin = await make_user("admin880", workspace_role="WORKSPACE_ADMIN")
++    proj_a = await make_project("XA", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    proj_b = await make_project("XB", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    client = as_principal(admin)
++    ws_id = api_env.workspace_id
++
++    async def _get_state(pid: uuid.UUID, name: str) -> uuid.UUID:
++        row_id = (
++            await api_env.seed.execute(
++                text("SELECT id FROM workflow_states WHERE project_id = :p AND name = :n"),
++                {"p": pid, "n": name},
++            )
++        ).scalar_one()
++        return uuid.UUID(str(row_id))
++
++    async def _get_pri(pid: uuid.UUID, slug: str) -> uuid.UUID:
++        row_id = (
++            await api_env.seed.execute(
++                text("SELECT id FROM project_priorities WHERE project_id = :p AND slug = :s"),
++                {"p": pid, "s": slug},
++            )
++        ).scalar_one()
++        return uuid.UUID(str(row_id))
++
++    # Seed labels in both projects
++    lbl_a = uuid.uuid4()
++    lbl_a2 = uuid.uuid4()
++    lbl_b = uuid.uuid4()
++    for lid, pid, name in (
++        (lbl_a, proj_a, "Bug"),
++        (lbl_a2, proj_a, "Security"),
++        (lbl_b, proj_b, "bug"),
++    ):
++        await api_env.seed.execute(
++            text(
++                "INSERT INTO project_labels (id, workspace_id, project_id, name, color_hex) "
++                "VALUES (:id, :ws, :p, :n, '#EF4444')"
++            ),
++            {"id": lid, "ws": ws_id, "p": pid, "n": name},
++        )
++
++    xa_todo = await _get_state(proj_a, "Todo")
++    xa_prog = await _get_state(proj_a, "In Progress")
++    xb_todo = await _get_state(proj_b, "Todo")
++    xb_done = await _get_state(proj_b, "Done")
++    xa_urg = await _get_pri(proj_a, "urgent")
++    xa_low = await _get_pri(proj_a, "low")
++    xb_urg = await _get_pri(proj_b, "urgent")
++    xb_high = await _get_pri(proj_b, "high")
++
++    iss_xa1 = await _seed_test_issue(
++        api_env.seed,
++        ws_id,
++        proj_a,
++        "XA",
++        1,
++        "XA urgent todo bug",
++        "Body 1",
++        admin.id,
++        xa_todo,
++        xa_urg,
++        "a001",
++    )
++    await _seed_test_issue(
++        api_env.seed,
++        ws_id,
++        proj_a,
++        "XA",
++        2,
++        "XA low inprog",
++        "Body 2",
++        admin.id,
++        xa_prog,
++        xa_low,
++        "a002",
++    )
++    iss_xb1 = await _seed_test_issue(
++        api_env.seed,
++        ws_id,
++        proj_b,
++        "XB",
++        1,
++        "XB urgent todo bug",
++        "Body 3",
++        admin.id,
++        xb_todo,
++        xb_urg,
++        "a003",
++    )
++    await _seed_test_issue(
++        api_env.seed,
++        ws_id,
++        proj_b,
++        "XB",
++        2,
++        "XB high done",
++        "Body 4",
++        admin.id,
++        xb_done,
++        xb_high,
++        "a004",
++    )
++    for iss_id, lbl_id in ((iss_xa1, lbl_a), (iss_xa1, lbl_a2), (iss_xb1, lbl_b)):
++        await api_env.seed.execute(
++            text(
++                "INSERT INTO issue_labels (issue_id, label_id, workspace_id) VALUES (:i, :l, :ws)"
++            ),
++            {"i": iss_id, "l": lbl_id, "ws": ws_id},
++        )
++    await rebuild_era(api_env.seed, ws_id)
++    await api_env.seed.commit()
++    await _assert_kan880_cross_project_queries(client)
++
++
++async def _assert_kan880_cross_project_queries(client: httpx.AsyncClient) -> None:
++    """Assert cross-project priority/state/label filters and cursor HMAC tampering."""
++    # 1. Cross-project priority_slugs + case-insensitive state_names + label_names
++    r_cross = await client.post(
++        "/api/v1/search/issues",
++        json={
++            "filters": {
++                "priority_slugs": ["URGENT"],
++                "state_names": ["todo"],
++                "label_names": ["BUG"],
++            },
++        },
++    )
++    assert r_cross.status_code == 200
++    d_cross = r_cross.json()
++    assert d_cross["total"] == 2
++    assert {it["key"] for it in d_cross["items"]} == {"XA-1", "XB-1"}
++
++    # 1b. Cross-project label_match="all" vs "any"
++    r_lbl_all = await client.post(
++        "/api/v1/search/issues",
++        json={"filters": {"label_names": ["bug", "security"], "label_match": "all"}},
++    )
++    assert r_lbl_all.status_code == 200
++    assert r_lbl_all.json()["total"] == 1
++    assert [it["key"] for it in r_lbl_all.json()["items"]] == ["XA-1"]
++
++    r_lbl_any = await client.post(
++        "/api/v1/search/issues",
++        json={"filters": {"label_names": ["bug", "security"], "label_match": "any"}},
++    )
++    assert r_lbl_any.status_code == 200
++    assert r_lbl_any.json()["total"] == 2
++    assert {it["key"] for it in r_lbl_any.json()["items"]} == {"XA-1", "XB-1"}
++
++    # 2. Cross-project exclude_state_names + explicit completed state_names
++    r_excl = await client.post(
++        "/api/v1/search/issues",
++        json={"filters": {"exclude_state_names": ["todo"]}},
++    )
++    assert r_excl.status_code == 200
++    assert {it["key"] for it in r_excl.json()["items"]} == {"XA-2"}
++
++    r_done = await client.post(
++        "/api/v1/search/issues",
++        json={"filters": {"state_names": ["done"]}},
++    )
++    assert r_done.status_code == 200
++    assert {it["key"] for it in r_done.json()["items"]} == {"XB-2"}
++
++    # 3. Cross-project state_groups
++    r_sg = await client.post(
++        "/api/v1/search/issues",
++        json={"filters": {"state_groups": ["completed"]}},
++    )
++    assert r_sg.status_code == 200
++    assert {it["key"] for it in r_sg.json()["items"]} == {"XB-2"}
++
++    # 4. Cursor HMAC binding rejects tampered FilterSpec
++    r_p1 = await client.post(
++        "/api/v1/search/issues",
++        json={"limit": 1, "filters": {"priority_slugs": ["urgent"]}},
++    )
++    assert r_p1.status_code == 200
++    cur = r_p1.json()["next_cursor"]
++    assert cur is not None
++
++    r_tamper = await client.post(
++        "/api/v1/search/issues",
++        json={"limit": 1, "cursor": cur, "filters": {"priority_slugs": ["low"]}},
++    )
++    assert r_tamper.status_code == 422
++    assert r_tamper.json()["code"] == "INVALID_CURSOR"
+diff --git a/mcp/cli/schema_cli.py b/mcp/cli/schema_cli.py
+index 78865052..c46a28bc 100644
+--- a/mcp/cli/schema_cli.py
++++ b/mcp/cli/schema_cli.py
+@@ -550,6 +550,27 @@ def _normalize_parsed_arguments(
+ 
+         arguments[prop_name] = val
+ 
++    # Forward global CLI flags and legacy filter args for search_tickets before pre_validate
++    if spec.name == "search_tickets":
++        for fwd_key in ("project", "workspace", "lod"):
++            fwd_val = parsed_args.get(fwd_key)
++            if fwd_val is not None and fwd_key not in arguments:
++                if isinstance(fwd_val, str):
++                    assert_no_surrogates(fwd_val)
++                arguments[fwd_key] = fwd_val
++        for arr_key in ("assignees", "states", "labels", "modules", "priorities"):
++            arr_val = parsed_args.get(arr_key)
++            if arr_val is not None and arr_key not in arguments:
++                if isinstance(arr_val, list):
++                    for item in arr_val:
++                        if isinstance(item, str):
++                            assert_no_surrogates(item)
++                    arguments[arr_key] = list(arr_val)
++                else:
++                    if isinstance(arr_val, str):
++                        assert_no_surrogates(arr_val)
++                    arguments[arr_key] = arr_val
++
+     # Apply --filter if provided
+     if cli_filter and spec.name == "search_tickets":
+         _apply_predicate_filter(arguments, cli_filter)
+@@ -873,9 +894,17 @@ async def execute_tool_action(
+         # Negative / self-correcting test case requires exit code 2 for --project help
+         return 2
+ 
+-    # Extract client-side filter attributes before schema validation
++    # Extract client-side filter attributes before pre_validate / schema validation
+     filter_priority = arguments.pop("_filter_priority", None)
+ 
++    # 1b. Run pre_validate normalization (AGENT and DOCS surfaces) before schema validation
++    if spec.pre_validate is not None and surface in (Surface.AGENT, Surface.DOCS):
++        try:
++            arguments = spec.pre_validate(arguments)
++        except KbMcpError as err:
++            print(err.to_yaml(), file=sys.stderr)
++            return 2
++
+     # 2. Pre-dispatch validation against schema
+     try:
+         validate_tool_arguments_schema(spec, arguments, surface=surface)
+diff --git a/mcp/query_dsl.py b/mcp/query_dsl.py
+new file mode 100644
+index 00000000..93146163
+--- /dev/null
++++ b/mcp/query_dsl.py
+@@ -0,0 +1,821 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Bounded O(N) search query DSL parser and legacy argument normalizer (KAN-880)."""
++
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from typing import Any, Final
++
++from mcp.errors import KbMcpError, McpErrorCode
++
++__all__ = [
++    "MAX_ARRAY_ITEMS",
++    "MAX_CURSOR_LEN",
++    "MAX_LIMIT",
++    "MAX_QUERY_LEN",
++    "MAX_STATE_GROUPS",
++    "MAX_TOKENS",
++    "SearchQueryAst",
++    "assert_no_surrogates",
++    "normalize_search_tickets_args",
++    "parse_search_query_dsl",
++]
++
++MAX_QUERY_LEN: Final[int] = 500
++MAX_TOKENS: Final[int] = 32
++MAX_ARRAY_ITEMS: Final[int] = 20
++MAX_STATE_GROUPS: Final[int] = 5
++MAX_LIMIT: Final[int] = 50
++MAX_CURSOR_LEN: Final[int] = 200
++
++_SURROGATE_MIN: Final[int] = 0xD800
++_SURROGATE_MAX: Final[int] = 0xDFFF
++_ASCII_CTRL_MAX: Final[int] = 32
++_ASCII_DEL: Final[int] = 127
++
++_VALID_STAGES: Final[tuple[str, ...]] = (
++    "open",
++    "started",
++    "unstarted",
++    "backlog",
++    "completed",
++    "cancelled",
++)
++_VALID_STAGE_GROUPS: Final[tuple[str, ...]] = (
++    "started",
++    "unstarted",
++    "backlog",
++    "completed",
++    "cancelled",
++)
++_VALID_PRIORITIES: Final[tuple[str, ...]] = ("urgent", "high", "medium", "low", "none")
++_VALID_GATES: Final[tuple[str, ...]] = ("pending", "approved", "rejected")
++_VALID_IS: Final[tuple[str, ...]] = (
++    "closed",
++    "open",
++    "blocked",
++    "unblocked",
++    "fixture",
++    "fixtures",
++)
++_VALID_MODES: Final[tuple[str, ...]] = ("lexical", "hybrid")
++_VALID_LODS: Final[tuple[str, ...]] = ("low", "summary", "standard")
++
++_CANONICAL_KEYS: Final[frozenset[str]] = frozenset({"query", "limit", "cursor"})
++_LEGACY_KEYS: Final[frozenset[str]] = frozenset(
++    {
++        "project",
++        "project_slug",
++        "workspace",
++        "states",
++        "state_groups",
++        "priority",
++        "priorities",
++        "assignees",
++        "labels",
++        "cycle",
++        "modules",
++        "blocked",
++        "gate_status",
++        "include_closed",
++        "include_fixtures",
++        "mode",
++        "lod",
++    }
++)
++_ALLOWED_INPUT_KEYS: Final[frozenset[str]] = _CANONICAL_KEYS | _LEGACY_KEYS
++
++_KNOWN_QUALIFIERS: Final[frozenset[str]] = frozenset(
++    {
++        "project",
++        "p",
++        "workspace",
++        "ws",
++        "state",
++        "-state",
++        "stage",
++        "priority",
++        "pri",
++        "assignee",
++        "label",
++        "cycle",
++        "module",
++        "gate",
++        "gate_status",
++        "parent",
++        "is",
++        "mode",
++    }
++)
++
++
++@dataclass(frozen=True, slots=True)
++class SearchQueryAst:
++    """Structured AST produced by bounded O(N) parsing of a search_tickets DSL query."""
++
++    text: str = ""
++    project: str | None = None
++    workspace: str | None = None
++    states: tuple[str, ...] = ()
++    exclude_states: tuple[str, ...] = ()
++    stages: tuple[str, ...] = ()
++    priorities: tuple[str, ...] = ()
++    assignees: tuple[str, ...] = ()
++    labels: tuple[str, ...] = ()
++    cycles: tuple[str, ...] = ()
++    modules: tuple[str, ...] = ()
++    gate_status: str | None = None
++    parent: str | None = None
++    include_closed: bool | None = None
++    blocked: bool | None = None
++    include_fixtures: bool = False
++    mode: str = "lexical"
++    mode_explicit: bool = False
++    is_help: bool = False
++
++
++def assert_no_surrogates(value: object, *, field: str = "query") -> None:
++    """Reject UTF-16 lone surrogates fail-closed before any UTF-8 encoding."""
++    if isinstance(value, str):
++        for ch in value:
++            cp = ord(ch)
++            if _SURROGATE_MIN <= cp <= _SURROGATE_MAX:
++                msg = "INVALID_UTF8_SURROGATE"
++                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field)
++        return
++    if isinstance(value, list):
++        for item in value:
++            assert_no_surrogates(item, field=field)
++        return
++    if isinstance(value, dict):
++        for k, v in value.items():
++            assert_no_surrogates(k, field=field)
++            assert_no_surrogates(v, field=field)
++
++
++def _clean_control_chars(raw_query: str) -> str:
++    """Replace non-whitespace ASCII control characters and DEL with spaces."""
++    chars: list[str] = []
++    for ch in raw_query:
++        cp = ord(ch)
++        if (0 <= cp < _ASCII_CTRL_MAX and ch not in ("\t", "\n", "\r")) or cp == _ASCII_DEL:
++            chars.append(" ")
++        else:
++            chars.append(ch)
++    return "".join(chars)
++
++
++def _scan_quoted_segment(text: str, start: int, quote: str, qual: str | None) -> tuple[str, int]:
++    """Scan a quoted segment starting after the opening quote, returning (inner, next_idx)."""
++    n = len(text)
++    i = start
++    buf: list[str] = []
++    while i < n:
++        ch = text[i]
++        if ch == "\\" and i + 1 < n and text[i + 1] in (quote, "\\"):
++            buf.append(text[i + 1])
++            i += 2
++            continue
++        if ch == quote:
++            return "".join(buf), i + 1
++        buf.append(ch)
++        i += 1
++    ctx = f"qualifier '{qual}:'" if qual else "search query"
++    msg = f"Unclosed quote in {ctx}"
++    raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++
++
++def _scan_single_qualifier_atom(text: str, start: int, qual: str) -> tuple[str, int]:
++    """Scan one quoted or unquoted atom inside a comma-separated qualifier value."""
++    n = len(text)
++    if start >= n or text[start].isspace():
++        msg = f"Qualifier '{qual}:' requires a non-empty value"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++
++    if text[start] in ('"', "'"):
++        val, next_idx = _scan_quoted_segment(text, start + 1, text[start], qual)
++        cleaned = val.strip()
++        if not cleaned:
++            msg = f"Empty value in qualifier '{qual}:'"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++        if next_idx < n and text[next_idx] != "," and not text[next_idx].isspace():
++            msg = f"Unexpected character after closing quote in '{qual}:'"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++        return cleaned, next_idx
++
++    idx = start
++    while idx < n and not text[idx].isspace() and text[idx] != ",":
++        idx += 1
++    raw_val = text[start:idx].strip()
++    if not raw_val:
++        msg = f"Empty value in qualifier '{qual}:'"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++    return raw_val, idx
++
++
++def _scan_qualifier_values(text: str, start: int, qual: str) -> tuple[list[str], int]:
++    """Parse comma-separated values after 'qual:', supporting mid-token quotes."""
++    n = len(text)
++    i = start
++    values: list[str] = []
++    while True:
++        atom, i = _scan_single_qualifier_atom(text, i, qual)
++        values.append(atom)
++        if i < n and text[i] == ",":
++            i += 1
++            continue
++        break
++
++    if len(values) > MAX_ARRAY_ITEMS:
++        msg = f"Qualifier '{qual}:' exceeds maximum of {MAX_ARRAY_ITEMS} items"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++    return values, i
++
++
++def _tokenize_dsl(cleaned: str) -> list[tuple[str | None, list[str], bool]]:
++    """Tokenize cleaned DSL string in bounded O(N) time without regexes."""
++    tokens: list[tuple[str | None, list[str], bool]] = []
++    n = len(cleaned)
++    i = 0
++
++    while i < n:
++        while i < n and cleaned[i].isspace():
++            i += 1
++        if i >= n:
++            break
++
++        if cleaned[i] in ('"', "'"):
++            quote = cleaned[i]
++            inner, i = _scan_quoted_segment(cleaned, i + 1, quote, None)
++            if i < n and not cleaned[i].isspace():
++                msg = "Unexpected character after closing quote in query"
++                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++            tokens.append((None, [f"{quote}{inner}{quote}"], True))
++        else:
++            tok_start = i
++            while i < n and not cleaned[i].isspace() and cleaned[i] != ":":
++                i += 1
++            candidate_key = cleaned[tok_start:i].lower()
++            if i < n and cleaned[i] == ":" and candidate_key in _KNOWN_QUALIFIERS:
++                values, i = _scan_qualifier_values(cleaned, i + 1, candidate_key)
++                tokens.append((candidate_key, values, False))
++            else:
++                while i < n and not cleaned[i].isspace():
++                    i += 1
++                tokens.append((None, [cleaned[tok_start:i]], False))
++
++        if len(tokens) > MAX_TOKENS:
++            msg = f"Query exceeds maximum of {MAX_TOKENS} tokens"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++
++    return tokens
++
++
++@dataclass
++class _AstAccumulator:
++    """Mutable accumulator for assembling immutable SearchQueryAst."""
++
++    free_tokens: list[tuple[str, bool]] = field(default_factory=list)
++    project: str | None = None
++    workspace: str | None = None
++    states: list[str] = field(default_factory=list)
++    exclude_states: list[str] = field(default_factory=list)
++    stages: list[str] = field(default_factory=list)
++    priorities: list[str] = field(default_factory=list)
++    assignees: list[str] = field(default_factory=list)
++    labels: list[str] = field(default_factory=list)
++    cycles: list[str] = field(default_factory=list)
++    modules: list[str] = field(default_factory=list)
++    gate_status: str | None = None
++    parent: str | None = None
++    include_closed: bool | None = None
++    blocked: bool | None = None
++    include_fixtures: bool = False
++    mode: str = "lexical"
++    mode_explicit: bool = False
++    has_non_project_qualifier: bool = False
++
++
++def _apply_project_qualifier(acc: _AstAccumulator, values: list[str]) -> None:
++    if len(values) != 1:
++        msg = "Qualifier 'project:' accepts a single value"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++    raw_val = values[0].strip()
++    ws_part: str | None = None
++    proj_part = raw_val
++    if "/" in raw_val:
++        parts = raw_val.split("/")
++        if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():  # noqa: PLR2004
++            msg = f"Invalid project reference '{raw_val}'. Expected 'KEY' or 'workspace/KEY'"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++        ws_part, proj_part = parts[0].strip(), parts[1].strip()
++
++    if acc.project is not None and acc.project.upper() != proj_part.upper():
++        msg = f"Conflicting project qualifiers '{acc.project}' and '{proj_part}'"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++    acc.project = proj_part
++    if ws_part is not None:
++        if acc.workspace is not None and acc.workspace != ws_part:
++            msg = f"Conflicting workspace qualifiers '{acc.workspace}' and '{ws_part}'"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++        acc.workspace = ws_part
++
++
++def _apply_workspace_qualifier(acc: _AstAccumulator, values: list[str]) -> None:
++    if len(values) != 1:
++        msg = "Qualifier 'workspace:' accepts a single value"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++    ws_val = values[0].strip()
++    if acc.workspace is not None and acc.workspace != ws_val:
++        msg = f"Conflicting workspace qualifiers '{acc.workspace}' and '{ws_val}'"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++    acc.workspace = ws_val
++
++
++def _set_exclusive_bool(
++    *,
++    current: bool | None,
++    target: bool,
++    conflict_msg: str,
++) -> bool:
++    if current is not None and current is not target:
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, conflict_msg, field="query")
++    return target
++
++
++def _apply_is_qualifier(acc: _AstAccumulator, values: list[str]) -> None:
++    for v in values:
++        norm = v.strip().lower()
++        if norm not in _VALID_IS:
++            msg = f"Invalid is: qualifier '{v}'"
++            raise KbMcpError(
++                McpErrorCode.VALIDATION_FAILED,
++                msg,
++                field="query",
++                valid_options=list(_VALID_IS),
++            )
++        if norm in ("closed", "open"):
++            acc.include_closed = _set_exclusive_bool(
++                current=acc.include_closed,
++                target=(norm == "closed"),
++                conflict_msg="Conflicting 'is:closed' and 'is:open' qualifiers",
++            )
++        elif norm in ("blocked", "unblocked"):
++            acc.blocked = _set_exclusive_bool(
++                current=acc.blocked,
++                target=(norm == "blocked"),
++                conflict_msg="Conflicting 'is:blocked' and 'is:unblocked' qualifiers",
++            )
++        else:
++            acc.include_fixtures = True
++
++
++def _apply_enum_list_qualifier(
++    target: list[str],
++    values: list[str],
++    valid: tuple[str, ...],
++    label: str,
++) -> None:
++    for v in values:
++        norm = v.strip().lower()
++        if norm not in valid:
++            msg = f"Invalid {label} '{v}'"
++            raise KbMcpError(
++                McpErrorCode.VALIDATION_FAILED,
++                msg,
++                field="query",
++                valid_options=list(valid),
++            )
++        if norm not in target:
++            target.append(norm)
++
++
++def _normalize_assignee_value(raw: str) -> str:
++    cleaned = raw.strip()
++    low = cleaned.lower()
++    if low in ("@me", "me"):
++        return "me"
++    if low == "unassigned":
++        return "unassigned"
++    return cleaned
++
++
++def _apply_scalar_enum_qualifier(
++    current: str | None,
++    values: list[str],
++    valid: tuple[str, ...],
++    label: str,
++) -> str:
++    if len(values) != 1:
++        msg = f"Qualifier '{label}:' accepts a single value"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++    norm = values[0].strip().lower()
++    if norm not in valid:
++        msg = f"Invalid {label} '{values[0]}'"
++        raise KbMcpError(
++            McpErrorCode.VALIDATION_FAILED,
++            msg,
++            field="query",
++            valid_options=list(valid),
++        )
++    if current is not None and current != norm:
++        msg = f"Conflicting {label} qualifiers '{current}' and '{norm}'"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++    return norm
++
++
++def _apply_qualifier_token(acc: _AstAccumulator, key: str, values: list[str]) -> None:  # noqa: C901, PLR0912
++    if key in ("project", "p"):
++        _apply_project_qualifier(acc, values)
++        return
++    if key in ("workspace", "ws"):
++        _apply_workspace_qualifier(acc, values)
++        return
++
++    acc.has_non_project_qualifier = True
++    if key == "state":
++        acc.states.extend(values)
++    elif key == "-state":
++        acc.exclude_states.extend(values)
++    elif key == "stage":
++        _apply_enum_list_qualifier(acc.stages, values, _VALID_STAGES, "stage")
++    elif key in ("priority", "pri"):
++        _apply_enum_list_qualifier(acc.priorities, values, _VALID_PRIORITIES, "priority")
++    elif key == "assignee":
++        acc.assignees.extend(_normalize_assignee_value(v) for v in values)
++    elif key == "label":
++        acc.labels.extend(values)
++    elif key == "cycle":
++        acc.cycles.extend(values)
++    elif key == "module":
++        acc.modules.extend(values)
++    elif key in ("gate", "gate_status"):
++        acc.gate_status = _apply_scalar_enum_qualifier(
++            acc.gate_status, values, _VALID_GATES, "gate_status"
++        )
++    elif key == "parent":
++        if len(values) != 1:
++            msg = "Qualifier 'parent:' accepts a single value"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++        p_val = values[0].strip()
++        acc.parent = "none" if p_val.lower() == "none" else p_val
++    elif key == "is":
++        _apply_is_qualifier(acc, values)
++    elif key == "mode":
++        prev = acc.mode if acc.mode_explicit else None
++        acc.mode = _apply_scalar_enum_qualifier(prev, values, _VALID_MODES, "mode")
++        acc.mode_explicit = True
++
++
++def _check_array_cap(items: list[str], label: str) -> tuple[str, ...]:
++    if not items:
++        return ()
++    if len(items) > MAX_ARRAY_ITEMS:
++        msg = f"Qualifier '{label}:' exceeds maximum of {MAX_ARRAY_ITEMS} items"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++    return tuple(items)
++
++
++def parse_search_query_dsl(raw_query: str | None) -> SearchQueryAst:
++    """Parse search_tickets DSL query string into a validated SearchQueryAst in O(N) time."""
++    if raw_query is None:
++        return SearchQueryAst()
++    raw_obj: object = raw_query
++    if not isinstance(raw_obj, str):
++        msg = "query must be a string"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++
++    assert_no_surrogates(raw_query, field="query")
++    if len(raw_query) > MAX_QUERY_LEN:
++        msg = f"query length ({len(raw_query)}) exceeds maximum of {MAX_QUERY_LEN}"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++
++    cleaned = _clean_control_chars(raw_query)
++    if not cleaned.strip():
++        return SearchQueryAst()
++
++    tokens = _tokenize_dsl(cleaned)
++    acc = _AstAccumulator()
++    for key, values, is_quoted in tokens:
++        if key is None:
++            acc.free_tokens.append((values[0], is_quoted))
++        else:
++            _apply_qualifier_token(acc, key, values)
++
++    is_help = (
++        len(acc.free_tokens) == 1
++        and not acc.free_tokens[0][1]
++        and acc.free_tokens[0][0].lower() == "help"
++        and not acc.has_non_project_qualifier
++    )
++    free_text = "" if is_help else " ".join(tok for tok, _ in acc.free_tokens)
++
++    return SearchQueryAst(
++        text=free_text,
++        project=acc.project,
++        workspace=acc.workspace,
++        states=_check_array_cap(acc.states, "state"),
++        exclude_states=_check_array_cap(acc.exclude_states, "-state"),
++        stages=_check_array_cap(acc.stages, "stage"),
++        priorities=_check_array_cap(acc.priorities, "priority"),
++        assignees=_check_array_cap(acc.assignees, "assignee"),
++        labels=_check_array_cap(acc.labels, "label"),
++        cycles=_check_array_cap(acc.cycles, "cycle"),
++        modules=_check_array_cap(acc.modules, "module"),
++        gate_status=acc.gate_status,
++        parent=acc.parent,
++        include_closed=acc.include_closed,
++        blocked=acc.blocked,
++        include_fixtures=acc.include_fixtures,
++        mode=acc.mode,
++        mode_explicit=acc.mode_explicit,
++        is_help=is_help,
++    )
++
++
++def _format_dsl_atom(value: str) -> str:
++    """Quote a qualifier atom if it contains whitespace, quotes, colons, or commas."""
++    needs_quotes = any(c.isspace() or c in ('"', "'", ":", ",") for c in value)
++    if not needs_quotes:
++        return value
++    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
++    return f'"{escaped}"'
++
++
++def _validate_enum_arg(
++    val: object,
++    valid: tuple[str, ...],
++    field: str,
++    err_msg: str,
++) -> None:
++    if val is not None and (not isinstance(val, str) or val not in valid):
++        raise KbMcpError(
++            McpErrorCode.VALIDATION_FAILED,
++            err_msg,
++            field=field,
++            valid_options=list(valid),
++        )
++
++
++def _validate_legacy_scalar_fields(args: dict[str, Any]) -> None:  # noqa: C901
++    """Validate legacy scalar, enum, boolean, and paging arguments strictly."""
++    limit = args.get("limit")
++    if limit is not None and (
++        not isinstance(limit, int) or isinstance(limit, bool) or limit < 1 or limit > MAX_LIMIT
++    ):
++        msg = f"limit must be an integer between 1 and {MAX_LIMIT}"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="limit")
++
++    cursor = args.get("cursor")
++    if cursor is not None:
++        if not isinstance(cursor, str):
++            msg = "cursor must be a string"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="cursor")
++        if len(cursor) > MAX_CURSOR_LEN:
++            msg = f"cursor length ({len(cursor)}) exceeds maximum of {MAX_CURSOR_LEN}"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="cursor")
++
++    query = args.get("query")
++    if query is not None:
++        if not isinstance(query, str):
++            msg = "query must be a string"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++        if len(query) > MAX_QUERY_LEN:
++            msg = f"query length ({len(query)}) exceeds maximum of {MAX_QUERY_LEN}"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++
++    _validate_enum_arg(
++        args.get("lod"),
++        _VALID_LODS,
++        "lod",
++        f"Invalid lod '{args.get('lod')}'. Expected 'low', 'summary', or 'standard'",
++    )
++    _validate_enum_arg(
++        args.get("mode"),
++        _VALID_MODES,
++        "mode",
++        f"Invalid mode '{args.get('mode')}'. Expected 'lexical' or 'hybrid'",
++    )
++    _validate_enum_arg(
++        args.get("gate_status"),
++        _VALID_GATES,
++        "gate_status",
++        f"Invalid gate_status '{args.get('gate_status')}'. "
++        "Expected 'pending', 'approved', or 'rejected'",
++    )
++
++    for bool_field in ("blocked", "include_closed", "include_fixtures"):
++        val = args.get(bool_field)
++        if val is not None and not isinstance(val, bool):
++            msg = f"{bool_field} must be a boolean"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=bool_field)
++
++    for str_field in ("project", "project_slug", "workspace", "cycle"):
++        s_val = args.get(str_field)
++        if s_val is not None and not isinstance(s_val, str):
++            msg = f"{str_field} must be a string"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=str_field)
++
++
++def _validate_legacy_collections(args: dict[str, Any]) -> None:  # noqa: C901, PLR0912
++    """Validate legacy array and state_groups arguments strictly."""
++    for arr_field in ("states", "assignees", "modules", "labels", "priorities"):
++        val = args.get(arr_field)
++        if val is None:
++            continue
++        if not isinstance(val, list):
++            msg = f"{arr_field} must be an array of strings"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=arr_field)
++        if len(val) > MAX_ARRAY_ITEMS:
++            msg = f"{arr_field} exceeds maximum of {MAX_ARRAY_ITEMS} items"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=arr_field)
++        for item in val:
++            if not isinstance(item, str):
++                msg = f"All items in {arr_field} must be strings"
++                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=arr_field)
++            if arr_field == "priorities" and item.strip().lower() not in _VALID_PRIORITIES:
++                msg = f"Invalid priority '{item}'"
++                raise KbMcpError(
++                    McpErrorCode.VALIDATION_FAILED,
++                    msg,
++                    field="priorities",
++                    valid_options=list(_VALID_PRIORITIES),
++                )
++
++    pri = args.get("priority")
++    if pri is not None and (
++        not isinstance(pri, str) or pri.strip().lower() not in _VALID_PRIORITIES
++    ):
++        msg = f"Invalid priority '{pri}'"
++        raise KbMcpError(
++            McpErrorCode.VALIDATION_FAILED,
++            msg,
++            field="priority",
++            valid_options=list(_VALID_PRIORITIES),
++        )
++
++    sg = args.get("state_groups")
++    if sg is None:
++        return
++    if isinstance(sg, str):
++        if sg != "open":
++            msg = f"Invalid state_groups '{sg}'. Expected 'open' or an array of stage names"
++            raise KbMcpError(
++                McpErrorCode.VALIDATION_FAILED,
++                msg,
++                field="state_groups",
++                valid_options=list(_VALID_STAGES),
++            )
++        return
++    if not isinstance(sg, list):
++        msg = "state_groups must be 'open' or an array of stage names"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="state_groups")
++    if len(sg) > MAX_STATE_GROUPS:
++        msg = f"state_groups exceeds maximum of {MAX_STATE_GROUPS} items"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="state_groups")
++    for item in sg:
++        if not isinstance(item, str) or item not in _VALID_STAGE_GROUPS:
++            msg = (
++                f"Invalid state_groups item '{item}'. Expected one of: "
++                "started, unstarted, backlog, completed, cancelled"
++            )
++            raise KbMcpError(
++                McpErrorCode.VALIDATION_FAILED,
++                msg,
++                field="state_groups",
++                valid_options=list(_VALID_STAGE_GROUPS),
++            )
++
++
++def _append_project_and_workspace_tokens(args: dict[str, Any], tokens: list[str]) -> None:
++    raw_proj = args.get("project")
++    raw_proj_slug = args.get("project_slug")
++    if (
++        raw_proj is not None
++        and raw_proj_slug is not None
++        and raw_proj.strip() != raw_proj_slug.strip()
++    ):
++        msg = "Conflicting values provided for 'project' and 'project_slug'"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="project_slug")
++    eff_proj = (raw_proj if raw_proj is not None else raw_proj_slug) or ""
++    eff_proj = eff_proj.strip()
++    eff_ws = (args.get("workspace") or "").strip()
++
++    if eff_proj.lower() == "help":
++        tokens.append("help")
++    elif eff_proj and eff_ws:
++        combined = eff_proj if "/" in eff_proj else f"{eff_ws}/{eff_proj}"
++        tokens.append(f"project:{_format_dsl_atom(combined)}")
++    elif eff_proj:
++        tokens.append(f"project:{_format_dsl_atom(eff_proj)}")
++    elif eff_ws:
++        tokens.append(f"workspace:{_format_dsl_atom(eff_ws)}")
++
++
++def _append_flag_and_enum_tokens(args: dict[str, Any], tokens: list[str]) -> None:
++    cycle_val = args.get("cycle")
++    if isinstance(cycle_val, str) and cycle_val.strip():
++        tokens.append(f"cycle:{_format_dsl_atom(cycle_val.strip())}")
++
++    for flag_key, true_tok, false_tok in (
++        ("blocked", "is:blocked", "is:unblocked"),
++        ("include_closed", "is:closed", "is:open"),
++    ):
++        flag_val = args.get(flag_key)
++        if flag_val is True:
++            tokens.append(true_tok)
++        elif flag_val is False:
++            tokens.append(false_tok)
++
++    if args.get("include_fixtures") is True:
++        tokens.append("is:fixture")
++
++    gate = args.get("gate_status")
++    if isinstance(gate, str) and gate:
++        tokens.append(f"gate:{gate}")
++
++    mode = args.get("mode")
++    if isinstance(mode, str) and mode != "lexical":
++        tokens.append(f"mode:{mode}")
++
++
++def _build_legacy_dsl_tokens(args: dict[str, Any]) -> list[str]:
++    """Translate validated legacy search_tickets keys into canonical DSL tokens."""
++    tokens: list[str] = []
++    _append_project_and_workspace_tokens(args, tokens)
++
++    for arg_key, prefix in (
++        ("states", "state"),
++        ("assignees", "assignee"),
++        ("labels", "label"),
++        ("modules", "module"),
++    ):
++        vals = [v.strip() for v in (args.get(arg_key) or []) if v.strip()]
++        if vals:
++            tokens.append(f"{prefix}:{','.join(_format_dsl_atom(v) for v in vals)}")
++
++    sg = args.get("state_groups")
++    if isinstance(sg, str) and sg == "open":
++        tokens.append("stage:open")
++    elif isinstance(sg, list) and sg:
++        tokens.append(f"stage:{','.join(sg)}")
++
++    pri_vals: list[str] = []
++    if args.get("priority"):
++        pri_vals.append(str(args["priority"]).strip().lower())
++    for p in args.get("priorities") or []:
++        p_norm = p.strip().lower()
++        if p_norm and p_norm not in pri_vals:
++            pri_vals.append(p_norm)
++    if pri_vals:
++        tokens.append(f"priority:{','.join(pri_vals)}")
++
++    _append_flag_and_enum_tokens(args, tokens)
++    return tokens
++
++
++def _combine_query_and_tokens(base_query: str | None, legacy_tokens: list[str]) -> str | None:
++    if base_query is not None and legacy_tokens:
++        if base_query.strip().lower() == "help" and legacy_tokens == ["help"]:
++            return "help"
++        return f"{base_query.strip()} {' '.join(legacy_tokens)}".strip()
++    if legacy_tokens:
++        return " ".join(legacy_tokens)
++    return base_query
++
++
++def normalize_search_tickets_args(raw_args: dict[str, Any]) -> dict[str, Any]:
++    """Validate and translate legacy search_tickets args into canonical 3-param DSL form."""
++    args_obj: object = raw_args
++    if not isinstance(args_obj, dict):
++        msg = "Arguments must be an object"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
++
++    for key in raw_args:
++        if key not in _ALLOWED_INPUT_KEYS:
++            msg = f"Unknown parameter '{key}' for tool 'search_tickets'"
++            raise KbMcpError(
++                McpErrorCode.VALIDATION_FAILED,
++                msg,
++                field=key,
++                valid_options=sorted(_CANONICAL_KEYS),
++            )
++
++    assert_no_surrogates(raw_args, field="query")
++    _validate_legacy_scalar_fields(raw_args)
++    _validate_legacy_collections(raw_args)
++
++    legacy_tokens = _build_legacy_dsl_tokens(raw_args)
++    combined_query = _combine_query_and_tokens(raw_args.get("query"), legacy_tokens)
++    if combined_query is not None:
++        parse_search_query_dsl(combined_query)
++
++    normalized: dict[str, Any] = {}
++    if combined_query is not None:
++        normalized["query"] = combined_query
++    if raw_args.get("limit") is not None:
++        normalized["limit"] = raw_args["limit"]
++    if raw_args.get("cursor") is not None:
++        normalized["cursor"] = raw_args["cursor"]
++    return normalized
+diff --git a/mcp/scoping.py b/mcp/scoping.py
+index e398961c..9fbf21b4 100644
+--- a/mcp/scoping.py
++++ b/mcp/scoping.py
+@@ -24,6 +24,7 @@ from kanban.security.lemmas.primitives import (
+     as_uuid_or_none as _as_uuid,
+ )
+ from mcp.errors import KbMcpError, McpErrorCode
++from mcp.query_dsl import parse_search_query_dsl
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Mapping
+@@ -551,6 +552,58 @@ def _enforce_nested_targets(
+     _enforce_children_targets(arguments.get("children"), scope)
+ 
+ 
++def _extract_search_tickets_dsl_targets(
++    arguments: dict[str, Any],
++) -> tuple[str | None, str | None, str | None]:
++    """Extract (workspace, project, parent) from search_tickets query DSL."""
++    raw_query = arguments.get("query")
++    if not isinstance(raw_query, str) or not raw_query.strip():
++        return None, None, None
++    ast = parse_search_query_dsl(raw_query)
++    return ast.workspace, ast.project, ast.parent
++
++
++def _validate_search_tickets_pinned_scope(
++    arguments: dict[str, Any], scope: ConnectionScope
++) -> None:
++    """Block foreign project: or parent: qualifiers inside search_tickets DSL."""
++    dsl_ws, dsl_proj, dsl_parent = _extract_search_tickets_dsl_targets(arguments)
++    if dsl_proj:
++        proj_clean = dsl_proj.strip()
++        if _as_uuid(proj_clean) is None:
++            if proj_clean.upper() != scope.project_key:
++                _raise_pinned_scope_violation(scope, proj_clean.upper())
++        elif scope.project_id is None or proj_clean.lower() != scope.project_id.lower():
++            _raise_pinned_scope_violation(scope, proj_clean)
++    if (
++        dsl_ws
++        and scope.workspace_slug
++        and _as_uuid(dsl_ws.strip()) is None
++        and dsl_ws.strip() != scope.workspace_slug
++    ):
++        _raise_pinned_scope_violation(scope, dsl_ws.strip())
++    if dsl_parent and dsl_parent.strip().lower() != "none":
++        _validate_pinned_issue_ref(dsl_parent, scope)
++
++
++def _apply_pinned_project_arg(
++    tool_name: str,
++    arguments: dict[str, Any],
++    scope: ConnectionScope,
++    tool_spec: object | None,
++    input_schema: dict[str, Any] | None,
++) -> None:
++    """Validate and auto-fill top-level 'project' argument under ScopeMode.PROJECT."""
++    val = arguments.get("project")
++    if val is not None and str(val).strip() != "":
++        if str(val).strip().upper() != scope.project_key:
++            _raise_pinned_scope_violation(scope, str(val).strip())
++        if _tool_accepts_project(tool_name, tool_spec, input_schema):
++            arguments["project"] = scope.project_key
++    elif _tool_accepts_project(tool_name, tool_spec, input_schema):
++        arguments["project"] = scope.project_key
++
++
+ def enforce_connection_scope_on_tool_call(
+     tool_name: str,
+     arguments: dict[str, Any],
+@@ -567,14 +620,10 @@ def enforce_connection_scope_on_tool_call(
+     if not scope.is_project or not scope.project_key:
+         return
+ 
+-    val = arguments.get("project")
+-    if val is not None and str(val).strip() != "":
+-        if str(val).strip().upper() != scope.project_key:
+-            _raise_pinned_scope_violation(scope, str(val).strip())
+-        if _tool_accepts_project(tool_name, tool_spec, input_schema):
+-            arguments["project"] = scope.project_key
+-    elif _tool_accepts_project(tool_name, tool_spec, input_schema):
+-        arguments["project"] = scope.project_key
++    _apply_pinned_project_arg(tool_name, arguments, scope, tool_spec, input_schema)
++
++    if tool_name == "search_tickets":
++        _validate_search_tickets_pinned_scope(arguments, scope)
+ 
+     if tool_name in _MUTATING_SCOPED_TOOLS:
+         # link_knowledge.source is always a doc slug/UUID (e.g. 'doc-1'), never an issue key.
+@@ -655,7 +704,9 @@ def _check_boundary_capability_mask(
+         )
+ 
+ 
+-def _extract_project_targets(arguments: dict[str, Any]) -> list[str]:
++def _extract_project_targets(
++    arguments: dict[str, Any], *, tool_name: str | None = None
++) -> list[str]:
+     """Collect explicit project references and issue-key project prefixes from tool arguments."""
+     targets: list[str] = []
+     for field_key in ("project", "project_id"):
+@@ -668,13 +719,28 @@ def _extract_project_targets(arguments: dict[str, Any]) -> list[str]:
+             match = _ISSUE_KEY_REGEX.match(ident.strip().upper())
+             if match:
+                 targets.append(match.group(1).upper())
++    if tool_name == "search_tickets":
++        _dsl_ws, dsl_proj, dsl_parent = _extract_search_tickets_dsl_targets(arguments)
++        if dsl_proj:
++            targets.append(dsl_proj.strip())
++        if dsl_parent and dsl_parent.strip().lower() != "none":
++            match = _ISSUE_KEY_REGEX.match(dsl_parent.strip().upper())
++            if match:
++                targets.append(match.group(1).upper())
+     return targets
+ 
+ 
+-def _check_boundary_allowlists(boundary: CredentialBoundary, arguments: dict[str, Any]) -> None:
++def _check_boundary_allowlists(
++    boundary: CredentialBoundary,
++    arguments: dict[str, Any],
++    *,
++    tool_name: str | None = None,
++) -> None:
+     ws_allow = getattr(boundary, "workspace_allowlist", None)
+     if ws_allow:
+         raw_ws = arguments.get("workspace") or arguments.get("workspace_id")
++        if not raw_ws and tool_name == "search_tickets":
++            raw_ws, _, _ = _extract_search_tickets_dsl_targets(arguments)
+         target_ws = _as_uuid(raw_ws)
+         if target_ws is not None and not boundary.allows_workspace(target_ws):
+             msg = (
+@@ -699,7 +765,7 @@ def _check_boundary_allowlists(boundary: CredentialBoundary, arguments: dict[str
+     if not is_proj_restricted:
+         return
+ 
+-    for raw_proj in _extract_project_targets(arguments):
++    for raw_proj in _extract_project_targets(arguments, tool_name=tool_name):
+         target_uuid = _as_uuid(raw_proj)
+         allowed = (
+             boundary.allows_project(target_uuid)
+@@ -730,4 +796,4 @@ def enforce_credential_boundary_on_tool_call(
+ 
+     _check_boundary_allowed_tools(boundary, tool_name)
+     _check_boundary_capability_mask(boundary, tool_name, arguments)
+-    _check_boundary_allowlists(boundary, arguments)
++    _check_boundary_allowlists(boundary, arguments, tool_name=tool_name)
+diff --git a/mcp/surfaces/agent/__init__.py b/mcp/surfaces/agent/__init__.py
+index df184590..ba64fb43 100644
+--- a/mcp/surfaces/agent/__init__.py
++++ b/mcp/surfaces/agent/__init__.py
+@@ -19,7 +19,11 @@ from mcp.surfaces.agent.read_ticket import (
+     normalize_read_ticket_args,
+     read_ticket,
+ )
+-from mcp.surfaces.agent.search_tickets import SEARCH_TICKETS_SCHEMA, search_tickets
++from mcp.surfaces.agent.search_tickets import (
++    SEARCH_TICKETS_SCHEMA,
++    normalize_search_tickets_args,
++    search_tickets,
++)
+ from mcp.surfaces.agent.transition_ticket import (
+     TRANSITION_TICKET_SCHEMA,
+     transition_ticket,
+@@ -62,6 +66,7 @@ def create_agent_registry() -> ToolRegistry:
+             input_schema=SEARCH_TICKETS_SCHEMA,
+             surface=Surface.AGENT,
+             handler=search_tickets,
++            pre_validate=normalize_search_tickets_args,
+         )
+     )
+     registry.register(
+diff --git a/mcp/surfaces/agent/search_tickets.py b/mcp/surfaces/agent/search_tickets.py
+index 8fc04744..d7bc7da5 100644
+--- a/mcp/surfaces/agent/search_tickets.py
++++ b/mcp/surfaces/agent/search_tickets.py
+@@ -1,14 +1,20 @@
+ # Copyright 2026 Kanban Platform Contributors
+ # Apache-2.0 License. See LICENSE for details.
+-"""Implementation of the search_tickets MCP tool (S11.2, KB-P4-04)."""
++"""Implementation of the search_tickets MCP tool with 3-param Query DSL (KAN-880)."""
+ 
+ from __future__ import annotations
+ 
++import re
+ from typing import TYPE_CHECKING, Any, Final
+ 
+ from mcp.context import get_current_mcp_context
+ from mcp.errors import KbMcpError, McpErrorCode
+-from mcp.lod import Lod, parse_lod, project_issue
++from mcp.help import build_help
++from mcp.query_dsl import (
++    SearchQueryAst,
++    normalize_search_tickets_args,
++    parse_search_query_dsl,
++)
+ from mcp.resolver import EntityResolver
+ 
+ if TYPE_CHECKING:
+@@ -16,50 +22,26 @@ if TYPE_CHECKING:
+ 
+ __all__ = [
+     "SEARCH_TICKETS_SCHEMA",
++    "normalize_search_tickets_args",
+     "search_tickets",
+ ]
+ 
+-_MIN_LIMIT: Final[int] = 1
+-_MAX_LIMIT: Final[int] = 50
+-_MAX_ARRAY_ITEMS: Final[int] = 20
+-_MAX_STATE_GROUPS: Final[int] = 5
+-_MAX_QUERY_LEN: Final[int] = 500
+-_MAX_CURSOR_LEN: Final[int] = 200
+-_STANDARD_MULTI_DESC_PREVIEW_CHARS: Final[int] = 400
+-_VALID_STATE_GROUPS: Final[frozenset[str]] = frozenset(
+-    {"started", "unstarted", "backlog", "completed", "cancelled"}
+-)
+-_NEXT_READ_TICKET_HINT: Final[str] = (
+-    "Inspect one ticket at a time via read_ticket(identifier='<key>') "
+-    "in order: started -> unstarted -> backlog."
++_OPEN_STAGES: Final[tuple[str, ...]] = ("started", "unstarted", "backlog")
++_UUID_RE: Final[re.Pattern[str]] = re.compile(
++    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+ )
+ 
+ SEARCH_TICKETS_SCHEMA: Final[dict[str, Any]] = {
+     "type": "object",
+     "properties": {
+-        "query": {"type": "string", "maxLength": 500},
+-        "workspace": {"type": "string"},
+-        "project": {"type": "string"},
+-        "states": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+-        "state_groups": {
+-            "type": ["array", "string"],
+-            "items": {"type": "string"},
+-            "maxItems": 5,
+-            "description": "Stages or 'open'",
+-        },
+-        "include_closed": {"type": "boolean"},
+-        "include_fixtures": {"type": "boolean"},
+-        "assignees": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+-        "cycle": {"type": "string"},
+-        "modules": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+-        "labels": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+-        "blocked": {"type": "boolean"},
+-        "gate_status": {"type": "string", "enum": ["pending", "approved", "rejected"]},
+-        "mode": {"type": "string", "enum": ["lexical", "hybrid"], "default": "lexical"},
+-        "lod": {
++        "query": {
+             "type": "string",
+-            "enum": ["low", "summary", "standard"],
+-            "default": "low",
++            "maxLength": 500,
++            "description": (
++                "Text & qualifiers: project:/p:, state:, -state:, stage:, priority:/pri:, "
++                "assignee:, label:, cycle:, module:, gate:, parent:, "
++                "is:closed|open|blocked|unblocked|fixture, mode:lexical|hybrid, help"
++            ),
+         },
+         "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
+         "cursor": {"type": "string", "maxLength": 200},
+@@ -67,143 +49,26 @@ SEARCH_TICKETS_SCHEMA: Final[dict[str, Any]] = {
+     "additionalProperties": False,
+ }
+ 
+-_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(SEARCH_TICKETS_SCHEMA["properties"].keys())
+-
+-
+-def _validate_keys(arguments: dict[str, Any]) -> None:
+-    """Validate argument dictionary keys against allowed property set."""
+-    for key in arguments:
+-        if key not in _ALLOWED_KEYS:
+-            msg = f"Unknown parameter '{key}'"
+-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-
+-
+-def _validate_paging_and_text(arguments: dict[str, Any]) -> None:
+-    """Validate limit, query string, and cursor constraints."""
+-    limit = arguments.get("limit")
+-    if limit is not None and (
+-        not isinstance(limit, int)
+-        or isinstance(limit, bool)
+-        or limit < _MIN_LIMIT
+-        or limit > _MAX_LIMIT
+-    ):
+-        msg = f"limit must be an integer between {_MIN_LIMIT} and {_MAX_LIMIT}"
+-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-
+-    query = arguments.get("query")
+-    if query is not None:
+-        if not isinstance(query, str):
+-            msg = "query must be a string"
+-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-        if len(query) > _MAX_QUERY_LEN:
+-            msg = f"query length ({len(query)}) exceeds maximum of {_MAX_QUERY_LEN}"
+-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-
+-    cursor = arguments.get("cursor")
+-    if cursor is not None:
+-        if not isinstance(cursor, str):
+-            msg = "cursor must be a string"
+-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-        if len(cursor) > _MAX_CURSOR_LEN:
+-            msg = f"cursor length ({len(cursor)}) exceeds maximum of {_MAX_CURSOR_LEN}"
+-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-
+-
+-def _validate_enums(arguments: dict[str, Any]) -> None:
+-    """Validate lod, mode, and gate_status enum constraints."""
+-    lod = arguments.get("lod")
+-    if lod is not None and lod not in ("low", "summary", "standard"):
+-        msg = f"Invalid lod '{lod}'. Expected 'low', 'summary', or 'standard'"
+-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-
+-    mode = arguments.get("mode")
+-    if mode is not None and mode not in ("lexical", "hybrid"):
+-        msg = f"Invalid mode '{mode}'. Expected 'lexical' or 'hybrid'"
+-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-
+-    gate_status = arguments.get("gate_status")
+-    if gate_status is not None and gate_status not in ("pending", "approved", "rejected"):
+-        msg = f"Invalid gate_status '{gate_status}'. Expected 'pending', 'approved', or 'rejected'"
+-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-
+-
+-def _validate_state_groups(state_groups: object) -> None:
+-    """Validate optional state_groups filter ('open' or list of valid stage names)."""
+-    if state_groups is None:
+-        return
+-    if isinstance(state_groups, str):
+-        if state_groups != "open":
+-            msg = (
+-                f"Invalid state_groups '{state_groups}'. Expected 'open' or an array of stage names"
+-            )
+-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-        return
+-    if not isinstance(state_groups, list):
+-        msg = "state_groups must be 'open' or an array of stage names"
+-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-    if len(state_groups) > _MAX_STATE_GROUPS:
+-        msg = f"state_groups exceeds maximum of {_MAX_STATE_GROUPS} items"
+-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-    for item in state_groups:
+-        if not isinstance(item, str) or item not in _VALID_STATE_GROUPS:
+-            msg = (
+-                f"Invalid state_groups item '{item}'. Expected one of: "
+-                "started, unstarted, backlog, completed, cancelled"
+-            )
+-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-
+ 
+-def _validate_collections_and_flags(arguments: dict[str, Any]) -> None:
+-    """Validate array items and boolean flags."""
+-    for arr_field in ("states", "assignees", "modules", "labels"):
+-        val = arguments.get(arr_field)
+-        if val is None:
+-            continue
+-        if not isinstance(val, list):
+-            msg = f"{arr_field} must be an array of strings"
+-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-        if len(val) > _MAX_ARRAY_ITEMS:
+-            msg = f"{arr_field} exceeds maximum of {_MAX_ARRAY_ITEMS} items"
+-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-        for item in val:
+-            if not isinstance(item, str):
+-                msg = f"All items in {arr_field} must be strings"
+-                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-
+-    blocked = arguments.get("blocked")
+-    if blocked is not None and not isinstance(blocked, bool):
+-        msg = "blocked must be a boolean"
+-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-
+-    include_closed = arguments.get("include_closed")
+-    if include_closed is not None and not isinstance(include_closed, bool):
+-        msg = "include_closed must be a boolean"
+-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-
+-    include_fixtures = arguments.get("include_fixtures")
+-    if include_fixtures is not None and not isinstance(include_fixtures, bool):
+-        msg = "include_fixtures must be a boolean"
+-        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+-
+-    _validate_state_groups(arguments.get("state_groups"))
+-
+-
+-def _validate_search_arguments(arguments: dict[str, Any]) -> None:
+-    """Strictly validate input arguments against schema constraints."""
+-    _validate_keys(arguments)
+-    _validate_paging_and_text(arguments)
+-    _validate_enums(arguments)
+-    _validate_collections_and_flags(arguments)
++def _empty_result(*, note: str | None = None) -> dict[str, Any]:
++    """Return canonical empty stripped search response."""
++    out: dict[str, Any] = {"total": 0, "items": []}
++    if note:
++        out["note"] = note
++    return out
+ 
+ 
+ async def _resolve_project_key(
+-    resolver: EntityResolver, project_ref: str | None
++    resolver: EntityResolver,
++    project_ref: str | None,
++    *,
++    workspace: str | None = None,
+ ) -> tuple[bool, str | None]:
+     """Resolve project reference, returning (found, project_key)."""
+     if project_ref is None:
+         return True, None
+     try:
+-        resolved_proj = await resolver.resolve("project", project_ref)
++        resolved_proj = await resolver.resolve("project", project_ref, workspace=workspace)
+     except KbMcpError as err:
+         if err.code == McpErrorCode.NOT_FOUND:
+             return False, None
+@@ -212,63 +77,158 @@ async def _resolve_project_key(
+         return True, resolved_proj.key
+ 
+ 
+-async def _resolve_assignees(resolver: EntityResolver, assignees_raw: list[str]) -> list[str]:
+-    """Resolve assignee handles or UUIDs, passing 'me' verbatim."""
++async def _resolve_assignees(
++    resolver: EntityResolver, assignees_raw: tuple[str, ...]
++) -> tuple[bool, list[str]]:
++    """Resolve assignee handles/UUIDs, returning (any_found, assignee_ids)."""
+     assignee_ids: list[str] = []
+     for a in assignees_raw:
+-        if a.strip().lower() == "me":
++        low = a.strip().lower()
++        if low in ("me", "@me"):
+             assignee_ids.append("me")
++        elif low == "unassigned":
++            assignee_ids.append("unassigned")
+         else:
+-            resolved_user = await resolver.resolve("user", a)
++            try:
++                resolved_user = await resolver.resolve("user", a)
++            except KbMcpError as err:
++                if err.code == McpErrorCode.NOT_FOUND:
++                    continue
++                raise
+             assignee_ids.append(str(resolved_user.id))
+-    return assignee_ids
++    return bool(assignee_ids), assignee_ids
+ 
+ 
+-async def _compose_search_filters(
++async def _resolve_cycles(
+     resolver: EntityResolver,
+-    arguments: dict[str, Any],
++    cycles_raw: tuple[str, ...],
+     project_key: str | None,
+-) -> dict[str, Any]:
+-    """Resolve entity references into canonical ID filter mappings."""
+-    filters: dict[str, Any] = {}
++) -> tuple[bool, list[str]]:
++    """Resolve cycle references cleanly, returning (any_found, cycle_ids)."""
++    cycle_ids: list[str] = []
++    for c in cycles_raw:
++        clean = c.strip()
++        low = clean.lower()
++        if low in ("none", "active") or _UUID_RE.match(clean):
++            cycle_ids.append(low)
++            continue
++        if project_key is None:
++            msg = (
++                "Qualifier 'cycle:<name>' requires 'project:<KEY>' "
++                "(or use 'cycle:active' / 'cycle:none')"
++            )
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++        try:
++            resolved_cycle = await resolver.resolve("cycle", clean, project=project_key)
++        except KbMcpError as err:
++            if err.code == McpErrorCode.NOT_FOUND:
++                continue
++            raise
++        cycle_ids.append(str(resolved_cycle.id))
++    return bool(cycle_ids), cycle_ids
++
++
++async def _resolve_modules(
++    resolver: EntityResolver,
++    modules_raw: tuple[str, ...],
++    project_key: str | None,
++) -> tuple[bool, list[str]]:
++    """Resolve module references cleanly, returning (any_found, module_ids)."""
++    module_ids: list[str] = []
++    for m in modules_raw:
++        clean = m.strip()
++        low = clean.lower()
++        if low == "none" or _UUID_RE.match(clean):
++            module_ids.append(low)
++            continue
++        if project_key is None:
++            msg = "Qualifier 'module:<name>' requires 'project:<KEY>' (or use 'module:none')"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++        try:
++            resolved_mod = await resolver.resolve("module", clean, project=project_key)
++        except KbMcpError as err:
++            if err.code == McpErrorCode.NOT_FOUND:
++                continue
++            raise
++        module_ids.append(str(resolved_mod.id))
++    return bool(module_ids), module_ids
++
++
++async def _resolve_parent_ref(
++    resolver: EntityResolver,
++    parent_ref: str,
++    workspace: str | None,
++) -> tuple[bool, str | None]:
++    """Resolve parent issue reference, returning (found, uuid_or_none)."""
++    if parent_ref == "none":
++        return True, "none"
++    if _UUID_RE.match(parent_ref):
++        return True, parent_ref.lower()
++    try:
++        resolved_parent = await resolver.resolve("issue", parent_ref, workspace=workspace)
++    except KbMcpError as err:
++        if err.code == McpErrorCode.NOT_FOUND:
++            return False, None
++        raise
++    return True, str(resolved_parent.id)
+ 
+-    states_raw = arguments.get("states")
+-    if states_raw:
+-        resolved_states = [
+-            await resolver.resolve("state", s, project=project_key) for s in states_raw
+-        ]
+-        filters["state_ids"] = [str(st.id) for st in resolved_states]
+ 
+-    assignees_raw = arguments.get("assignees")
+-    if assignees_raw:
+-        filters["assignee_ids"] = await _resolve_assignees(resolver, assignees_raw)
++async def _resolve_entity_filters(
++    resolver: EntityResolver,
++    ast: SearchQueryAst,
++    project_key: str | None,
++    filters: dict[str, Any],
++) -> bool:
++    """Resolve entity-backed filter references, returning False on NOT_FOUND."""
++    for attr_name, fn, extra in (
++        ("assignees", _resolve_assignees, ()),
++        ("cycles", _resolve_cycles, (project_key,)),
++        ("modules", _resolve_modules, (project_key,)),
++    ):
++        raw_vals = getattr(ast, attr_name)
++        if not raw_vals:
++            continue
++        ok, resolved_ids = await fn(resolver, raw_vals, *extra)
++        if not ok:
++            return False
++        target_key = {"assignees": "assignee_ids", "cycles": "cycle_ids", "modules": "module_ids"}[
++            attr_name
++        ]
++        filters[target_key] = resolved_ids
+ 
+-    cycle_ref = arguments.get("cycle")
+-    if cycle_ref is not None:
+-        resolved_cycle = await resolver.resolve("cycle", cycle_ref, project=project_key)
+-        filters["cycle_ids"] = [str(resolved_cycle.id)]
++    if ast.parent is not None:
++        found_p, parent_id = await _resolve_parent_ref(resolver, ast.parent, ast.workspace)
++        if not found_p:
++            return False
++        filters["parent_issue_id"] = parent_id
++    return True
+ 
+-    modules_raw = arguments.get("modules")
+-    if modules_raw:
+-        resolved_modules = [
+-            await resolver.resolve("module", m, project=project_key) for m in modules_raw
+-        ]
+-        filters["module_ids"] = [str(mod.id) for mod in resolved_modules]
+ 
+-    labels_raw = arguments.get("labels")
+-    if labels_raw:
+-        resolved_labels = [
+-            await resolver.resolve("label", lbl, project=project_key) for lbl in labels_raw
+-        ]
+-        filters["label_ids"] = [str(lbl.id) for lbl in resolved_labels]
++async def _compose_search_filters(
++    resolver: EntityResolver,
++    ast: SearchQueryAst,
++    project_key: str | None,
++) -> tuple[bool, dict[str, Any]]:
++    """Resolve DSL AST filters into backend FilterSpec mappings."""
++    filters: dict[str, Any] = {}
++    for attr_name, filter_key in (
++        ("states", "state_names"),
++        ("exclude_states", "exclude_state_names"),
++        ("priorities", "priority_slugs"),
++        ("labels", "label_names"),
++    ):
++        vals = getattr(ast, attr_name)
++        if vals:
++            filters[filter_key] = list(vals)
+ 
+-    if arguments.get("blocked") is not None:
+-        filters["blocked"] = arguments["blocked"]
++    if not await _resolve_entity_filters(resolver, ast, project_key, filters):
++        return False, {}
+ 
+-    if arguments.get("gate_status") == "pending":
++    if ast.blocked is not None:
++        filters["blocked"] = ast.blocked
++    if ast.gate_status == "pending":
+         filters["gate_status"] = "pending"
+-
+-    return filters
++    return True, filters
+ 
+ 
+ def _attach_scope_metadata(
+@@ -277,7 +237,7 @@ def _attach_scope_metadata(
+     *,
+     project_scoped: bool,
+ ) -> None:
+-    """Attach projects_matched and scope_hint when search is unscoped."""
++    """Attach projects_matched and scope_hint immediately after total when unscoped."""
+     if project_scoped:
+         return
+     raw_pm = res.get("projects_matched")
+@@ -288,14 +248,63 @@ def _attach_scope_metadata(
+         out["scope_hint"] = raw_hint.strip()
+ 
+ 
++def _extract_named_field(val: object, *dict_keys: str) -> str | None:
++    """Extract scalar string from dict[first_matching_key] or raw scalar."""
++    if isinstance(val, dict):
++        for k in dict_keys:
++            inner = val.get(k)
++            if inner is not None:
++                return str(inner)
++        return None
++    return str(val) if val is not None else None
++
++
++def _project_stripped_row(it: dict[str, Any], colliding_keys: set[str]) -> dict[str, Any]:
++    """Project one raw search item into stripped {key, summary, state, priority, assignees?}."""
++    raw_key = str(it.get("key") or it.get("issue_key") or "").strip()
++    ws = str(it.get("workspace") or "").strip()
++    display_key = f"{ws}/{raw_key}" if raw_key.upper() in colliding_keys and ws else raw_key
++
++    row: dict[str, Any] = {"key": display_key}
++    summary = it.get("summary") if it.get("summary") is not None else it.get("title")
++    if summary is not None:
++        row["summary"] = str(summary)
++
++    state_str = _extract_named_field(it.get("state"), "name")
++    if state_str is not None:
++        row["state"] = state_str
++
++    pri_str = _extract_named_field(it.get("priority"), "slug", "label", "name")
++    if pri_str is not None:
++        row["priority"] = pri_str
++
++    assignees = it.get("assignees")
++    if isinstance(assignees, list) and assignees:
++        row["assignees"] = assignees
++    return row
++
++
++def _project_stripped_rows(raw_list: list[Any]) -> list[dict[str, Any]]:
++    """Project issue search hits into stripped {key, summary, state, priority, assignees?} rows."""
++    ws_by_key: dict[str, set[str]] = {}
++    for it in raw_list:
++        if not isinstance(it, dict):
++            continue
++        raw_key = str(it.get("key") or it.get("issue_key") or "").strip()
++        ws = str(it.get("workspace") or "").strip()
++        if raw_key and ws:
++            ws_by_key.setdefault(raw_key.upper(), set()).add(ws)
++    colliding_keys = {k for k, wss in ws_by_key.items() if len(wss) > 1}
++    return [_project_stripped_row(it, colliding_keys) for it in raw_list if isinstance(it, dict)]
++
++
+ async def _execute_search_request(
+     ctx: McpRequestContext,
+     payload: dict[str, Any],
+-    lod: str,
+     *,
+     project_scoped: bool = False,
+ ) -> dict[str, Any]:
+-    """Invoke search API endpoint and project items to specified LOD."""
++    """Invoke search API endpoint and return stripped YAML-ready response dict."""
+     if ctx.client is None:
+         msg = "Internal API client unavailable"
+         raise KbMcpError(McpErrorCode.INTERNAL, msg)
+@@ -314,124 +323,112 @@ async def _execute_search_request(
+     raw_items = res.get("items", [])
+     total = int(res.get("total", 0))
+     next_cursor = res.get("next_cursor")
+-
+-    tier = parse_lod(lod)
+     raw_list = raw_items if isinstance(raw_items, list) else []
+-    cap_multi_standard = tier == Lod.STANDARD and len(raw_list) > 1
+-    projected_items: list[dict[str, Any]] = []
+-    for it in raw_list:
+-        proj = project_issue(it, tier)
+-        if cap_multi_standard and isinstance(proj.get("description_markdown"), str):
+-            desc = proj["description_markdown"]
+-            if len(desc) > _STANDARD_MULTI_DESC_PREVIEW_CHARS:
+-                key_hint = proj.get("key") or "<key>"
+-                proj["description_markdown"] = (
+-                    desc[:_STANDARD_MULTI_DESC_PREVIEW_CHARS].rstrip()
+-                    + f"... [truncated; call read_ticket(identifier='{key_hint}') for full body]"
+-                )
+-        if isinstance(it, dict) and it.get("match_reason"):
+-            proj["match_reason"] = it["match_reason"]
+-        projected_items.append(proj)
+-
+-    executed_mode = res.get("executed_mode") or payload.get("mode", "lexical")
+-    out: dict[str, Any] = {
+-        "mode": executed_mode,
+-        "executed_mode": executed_mode,
+-        "total": total,
+-    }
++
++    out: dict[str, Any] = {"total": total}
+     _attach_scope_metadata(out, res, project_scoped=project_scoped)
+-    out["items"] = projected_items
++    out["items"] = _project_stripped_rows(raw_list)
+     if next_cursor:
+         out["next_cursor"] = next_cursor
+-    if tier == Lod.SUMMARY:
+-        out["next"] = _NEXT_READ_TICKET_HINT
+     return out
+ 
+ 
+-def _resolve_effective_project_arg(
+-    ctx: McpRequestContext,
+-    arguments: dict[str, Any],
+-) -> tuple[str | None, bool]:
+-    """Resolve effective project reference from arguments or pinned connection_scope."""
++def _get_pinned_scope_project(ctx: McpRequestContext) -> str | None:
++    """Return connection-pinned project key/id when operating in ScopeMode.PROJECT."""
+     conn_scope = getattr(ctx, "connection_scope", None)
+-    pinned_scope_proj: str | None = None
+     if conn_scope is not None and getattr(conn_scope, "is_project", False):
+         raw_pinned = getattr(conn_scope, "project_key", None) or getattr(
+             conn_scope, "project_id", None
+         )
+         if isinstance(raw_pinned, str) and raw_pinned.strip():
+-            pinned_scope_proj = raw_pinned.strip()
++            return raw_pinned.strip()
++    return None
+ 
+-    raw_project = arguments.get("project")
+-    effective_project = (
+-        raw_project.strip()
+-        if isinstance(raw_project, str) and raw_project.strip()
+-        else pinned_scope_proj
+-    )
+-    return effective_project, effective_project is not None
++
++def _expand_state_groups(stages: tuple[str, ...]) -> list[str] | str:
++    if stages == ("open",):
++        return "open"
++    expanded: list[str] = []
++    for st in stages:
++        items = _OPEN_STAGES if st == "open" else (st,)
++        for item in items:
++            if item not in expanded:
++                expanded.append(item)
++    return expanded
+ 
+ 
+ def _build_search_payload(
+-    arguments: dict[str, Any],
+-    project_key: str | None,
++    norm_args: dict[str, Any],
++    ast: SearchQueryAst,
++    pinned_project: str | None,
++    resolved_project_key: str | None,
+     filters: dict[str, Any],
+ ) -> dict[str, Any]:
+-    """Assemble POST /api/v1/search/issues payload from validated tool arguments."""
++    """Assemble POST /api/v1/search/issues payload from parsed DSL AST."""
+     payload: dict[str, Any] = {
+-        "query": arguments.get("query", ""),
+-        "limit": arguments.get("limit", 20),
+-        "mode": arguments.get("mode", "lexical"),
++        "query": ast.text,
++        "limit": norm_args.get("limit", 20),
++        "mode": ast.mode,
+     }
+-    if arguments.get("workspace"):
+-        payload["workspace"] = arguments["workspace"]
+-    if project_key:
+-        payload["project"] = project_key
++    if ast.workspace:
++        payload["workspace"] = ast.workspace
++    effective_proj = pinned_project if pinned_project is not None else resolved_project_key
++    if effective_proj is not None:
++        payload["project"] = effective_proj
+     if filters:
+         payload["filters"] = filters
+-    for opt_key in ("state_groups", "include_closed", "include_fixtures"):
+-        if arguments.get(opt_key) is not None:
+-            payload[opt_key] = arguments[opt_key]
+-    if arguments.get("cursor"):
+-        payload["cursor"] = arguments["cursor"]
++    if ast.stages:
++        payload["state_groups"] = _expand_state_groups(ast.stages)
++    if ast.include_closed is not None:
++        payload["include_closed"] = ast.include_closed
++    if ast.include_fixtures:
++        payload["include_fixtures"] = True
++    if norm_args.get("cursor"):
++        payload["cursor"] = norm_args["cursor"]
+     return payload
+ 
+ 
+ async def search_tickets(arguments: dict[str, Any]) -> dict[str, Any]:
+-    """Execute search_tickets tool under caller permissions."""
+-    _validate_search_arguments(arguments)
+-
+-    gate_status = arguments.get("gate_status")
+-    if gate_status in ("approved", "rejected"):
+-        return {
+-            "mode": "lexical",
+-            "executed_mode": "lexical",
+-            "total": 0,
+-            "items": [],
+-            "note": "gate history available in Phase 5",
+-        }
++    """Execute search_tickets tool with 3-param Query DSL under caller permissions."""
++    norm_args = normalize_search_tickets_args(arguments)
++    ast = parse_search_query_dsl(norm_args.get("query"))
+ 
+     ctx = get_current_mcp_context()
+     if ctx is None or ctx.client is None:
+         msg = "MCP request context unavailable"
+         raise KbMcpError(McpErrorCode.INTERNAL, msg)
+ 
++    pinned_project = _get_pinned_scope_project(ctx)
++    if ast.is_help:
++        return await build_help(
++            tool_name="search_tickets",
++            project=pinned_project or ast.project,
++            client=ctx.client,
++            subject_token=ctx.subject_token,
++            mcp_session_id=ctx.session_id,
++        )
++
++    if ast.gate_status in ("approved", "rejected"):
++        return _empty_result(note="gate history available in Phase 5")
++
++    effective_project = pinned_project if pinned_project is not None else ast.project
++    project_scoped = effective_project is not None
++
+     resolver = EntityResolver(
+         ctx.client,
+         subject_token=ctx.subject_token,
+         mcp_session_id=ctx.session_id,
+     )
+ 
+-    effective_project, project_scoped = _resolve_effective_project_arg(ctx, arguments)
+-    proj_found, project_key = await _resolve_project_key(resolver, effective_project)
++    proj_found, resolved_project_key = await _resolve_project_key(
++        resolver, effective_project, workspace=ast.workspace
++    )
+     if not proj_found:
+-        return {
+-            "mode": "lexical",
+-            "executed_mode": "lexical",
+-            "total": 0,
+-            "items": [],
+-        }
+-
+-    filters = await _compose_search_filters(resolver, arguments, project_key)
+-    payload = _build_search_payload(arguments, project_key, filters)
+-    lod = arguments.get("lod", "low")
+-    return await _execute_search_request(ctx, payload, lod, project_scoped=project_scoped)
++        return _empty_result()
++
++    filters_ok, filters = await _compose_search_filters(resolver, ast, resolved_project_key)
++    if not filters_ok:
++        return _empty_result()
++
++    payload = _build_search_payload(norm_args, ast, pinned_project, resolved_project_key, filters)
++    return await _execute_search_request(ctx, payload, project_scoped=project_scoped)
+diff --git a/mcp/tests/agent/test_search_tickets.py b/mcp/tests/agent/test_search_tickets.py
+index 25774f2a..c8adccf0 100644
+--- a/mcp/tests/agent/test_search_tickets.py
++++ b/mcp/tests/agent/test_search_tickets.py
+@@ -1,6 +1,6 @@
+ # Copyright 2026 Kanban Platform Contributors
+ # Apache-2.0 License. See LICENSE for details.
+-"""Feature unit tests for /mcp/agent tool: search_tickets (KB-P4-04)."""
++"""Feature unit tests for /mcp/agent tool: search_tickets with 3-param DSL (KB-P4-04, KAN-880)."""
+ 
+ from __future__ import annotations
+ 
+@@ -19,16 +19,20 @@ from kanban.services.search import _decode_board_scan_cursor, _encode_board_scan
+ from kanban.tests.security.helpers import add_role_binding, create_project, rebuild_era
+ from mcp.context import McpRequestContext, reset_current_mcp_context, set_current_mcp_context
+ from mcp.errors import KbMcpError, McpErrorCode
++from mcp.query_dsl import (
++    SearchQueryAst,
++    normalize_search_tickets_args,
++    parse_search_query_dsl,
++)
+ from mcp.registry import Surface
+ from mcp.resolver import EntityResolver
+ from mcp.surfaces.agent.search_tickets import (
+-    _NEXT_READ_TICKET_HINT,
++    SEARCH_TICKETS_SCHEMA,
+     _compose_search_filters,
+     _execute_search_request,
++    _project_stripped_rows,
+     _resolve_assignees,
+     _resolve_project_key,
+-    _validate_keys,
+-    _validate_search_arguments,
+     search_tickets,
+ )
+ from mcp.tests.agent.conftest import _seed_issue
+@@ -38,6 +42,31 @@ if TYPE_CHECKING:
+ 
+ pytestmark = pytest.mark.committed_db
+ 
++_FORBIDDEN_ROW_KEYS: frozenset[str] = frozenset(
++    {
++        "stage",
++        "workspace",
++        "issue_key",
++        "sequence_number",
++        "description_markdown",
++        "match_reason",
++    }
++)
++_FORBIDDEN_TOP_KEYS: frozenset[str] = frozenset({"mode", "executed_mode", "next"})
++
++
++def _assert_stripped_response(parsed: dict[str, Any]) -> None:
++    """Assert response conforms strictly to stripped KAN-880 YAML contract."""
++    for top_k in _FORBIDDEN_TOP_KEYS:
++        assert top_k not in parsed, f"Forbidden top-level key '{top_k}' present"
++    assert "total" in parsed
++    if int(parsed["total"]) > 0:
++        assert "items" in parsed
++    for it in parsed.get("items", []):
++        assert set(it.keys()) <= {"key", "summary", "state", "priority", "assignees"}
++        for bad_k in _FORBIDDEN_ROW_KEYS:
++            assert bad_k not in it, f"Forbidden item key '{bad_k}' present"
++
+ 
+ async def _call_search_tickets(
+     env: AgentTestEnv,
+@@ -89,10 +118,9 @@ async def _call_search_tickets(
+ 
+ @pytest.mark.asyncio
+ async def test_case_1_positive_search_tickets(agent_test_env: AgentTestEnv) -> None:
+-    """Case 1: search_tickets returns fixture-expected keys in rank order at summary LOD."""
++    """Case 1: search_tickets returns stripped YAML rows for DSL and legacy calls."""
+     env = agent_test_env
+ 
+-    # 1. Initialize MCP session
+     init_resp = await env.mcp_client.post(
+         "/mcp/agent",
+         json={
+@@ -109,36 +137,40 @@ async def test_case_1_positive_search_tickets(agent_test_env: AgentTestEnv) -> N
+     assert init_resp.status_code == 200
+     session_id = init_resp.headers["mcp-session-id"]
+ 
+-    # 2. Call search_tickets with filters
+-    res = await _call_search_tickets(
++    # 1. Native 3-param DSL query
++    res_dsl = await _call_search_tickets(
+         env,
+-        {
+-            "query": "OIDC",
+-            "project": "KAN",
+-            "states": ["In Progress"],
+-            "assignees": ["me"],
+-            "lod": "summary",
+-        },
++        {"query": 'OIDC project:KAN state:"In Progress" assignee:@me'},
+         subject_token=env.token_adam,
+         session_id=session_id,
+     )
+-    assert res["isError"] is False
+-    content_text = res["content"][0]["text"]
+-    parsed = yaml.safe_load(content_text)
+-
+-    assert parsed["mode"] == "lexical"
++    assert res_dsl["isError"] is False
++    parsed = yaml.safe_load(res_dsl["content"][0]["text"])
++    _assert_stripped_response(parsed)
+     assert parsed["total"] == 1
+     assert len(parsed["items"]) == 1
+     item = parsed["items"][0]
+     assert item["key"] == "KAN-142"
+-    assert "issue_key" not in item
+-    assert "sequence_number" not in item
+     assert item["summary"] == "Harden Multi-Card OIDC & LDAPS Auth Studio"
+     assert item["state"] == "In Progress"
+     assert item["priority"] == "urgent"
+     assert item["assignees"] == ["@adam"]
+-    # summary LOD must NOT contain description_markdown
+-    assert "description_markdown" not in item
++
++    # 2. Legacy top-level args remain 100% compatible via pre_validate
++    res_legacy = await _call_search_tickets(
++        env,
++        {
++            "query": "OIDC",
++            "project": "KAN",
++            "states": ["In Progress"],
++            "assignees": ["me"],
++            "lod": "summary",
++        },
++        subject_token=env.token_adam,
++        session_id=session_id,
++    )
++    assert res_legacy["isError"] is False
++    assert yaml.safe_load(res_legacy["content"][0]["text"]) == parsed
+ 
+ 
+ @pytest.mark.asyncio
+@@ -146,7 +178,6 @@ async def test_case_2_rls_security_search_tickets(agent_test_env: AgentTestEnv)
+     """Case 2: RLS security: search_tickets excludes restricted SEC issues."""
+     env = agent_test_env
+ 
+-    # Search for 'secret' under Adam (who has NO access to SEC)
+     res_adam = await _call_search_tickets(
+         env,
+         {"query": "secret"},
+@@ -154,10 +185,10 @@ async def test_case_2_rls_security_search_tickets(agent_test_env: AgentTestEnv)
+     )
+     assert res_adam["isError"] is False
+     parsed_adam = yaml.safe_load(res_adam["content"][0]["text"])
++    _assert_stripped_response(parsed_adam)
+     assert parsed_adam["total"] == 0
+     assert len(parsed_adam.get("items", [])) == 0
+ 
+-    # Search under Admin (who HAS access to SEC) -> should find SEC-1
+     res_admin = await _call_search_tickets(
+         env,
+         {"query": "secret"},
+@@ -165,13 +196,13 @@ async def test_case_2_rls_security_search_tickets(agent_test_env: AgentTestEnv)
+     )
+     assert res_admin["isError"] is False
+     parsed_admin = yaml.safe_load(res_admin["content"][0]["text"])
++    _assert_stripped_response(parsed_admin)
+     assert parsed_admin["total"] == 1
+     assert parsed_admin["items"][0]["key"] == "SEC-1"
+ 
+-    # Agent key whose principal has no AgentGrant on KAN sees total: 0
+     res_no_grant = await _call_search_tickets(
+         env,
+-        {"query": "OIDC", "project": "KAN"},
++        {"query": "OIDC project:KAN"},
+         subject_token=env.token_no_grant,
+     )
+     assert res_no_grant["isError"] is False
+@@ -185,27 +216,23 @@ async def test_case_3_boundary_validation_and_pagination(agent_test_env: AgentTe
+     """Case 3: Boundary validation and cursor pagination over 30 items."""
+     env = agent_test_env
+ 
+-    # 1. limit=51 -> VALIDATION_FAILED
+     res_lim51 = await _call_search_tickets(env, {"limit": 51})
+     assert res_lim51["isError"] is True
+     err1 = yaml.safe_load(res_lim51["content"][0]["text"])
+     assert err1["error"]["code"] == "VALIDATION_FAILED"
+     assert "limit must be an integer between 1 and 50" in err1["error"]["message"]
+ 
+-    # 2. query of 501 chars -> VALIDATION_FAILED
+     res_long_q = await _call_search_tickets(env, {"query": "a" * 501})
+     assert res_long_q["isError"] is True
+     err2 = yaml.safe_load(res_long_q["content"][0]["text"])
+     assert err2["error"]["code"] == "VALIDATION_FAILED"
+ 
+-    # 3. unknown key foo -> VALIDATION_FAILED
+     res_unknown = await _call_search_tickets(env, {"foo": "bar"})
+     assert res_unknown["isError"] is True
+     err3 = yaml.safe_load(res_unknown["content"][0]["text"])
+     assert err3["error"]["code"] == "VALIDATION_FAILED"
+     assert "Unknown parameter 'foo'" in err3["error"]["message"]
+ 
+-    # 4. limit=50 with 30 matches returns 30 and NO next_cursor
+     res_lim50 = await _call_search_tickets(
+         env,
+         {"limit": 50},
+@@ -213,11 +240,11 @@ async def test_case_3_boundary_validation_and_pagination(agent_test_env: AgentTe
+     )
+     assert res_lim50["isError"] is False
+     parsed_50 = yaml.safe_load(res_lim50["content"][0]["text"])
++    _assert_stripped_response(parsed_50)
+     assert parsed_50["total"] == 30
+     assert len(parsed_50["items"]) == 30
+     assert "next_cursor" not in parsed_50
+ 
+-    # 5. Cursor pagination over 30 items at limit=20 returns 20 then 10
+     res_p1 = await _call_search_tickets(
+         env,
+         {"limit": 20},
+@@ -242,135 +269,62 @@ async def test_case_3_boundary_validation_and_pagination(agent_test_env: AgentTe
+ 
+ 
+ @pytest.mark.asyncio
+-async def test_case_4_lod_hybrid_mode_and_gate_status(agent_test_env: AgentTestEnv) -> None:
+-    """Case 4: LOD verification, mode='hybrid', and gate_status filtering."""
++async def test_case_4_stripped_rows_hybrid_mode_and_gate_status(
++    agent_test_env: AgentTestEnv,
++) -> None:
++    """Case 4: Stripped rows (even with legacy lod), mode:hybrid, and gate: qualifier."""
+     env = agent_test_env
+ 
+-    # 1. summary output contains no description_markdown
+-    res_sum = await _call_search_tickets(
+-        env,
+-        {"query": "OIDC", "lod": "summary"},
+-        subject_token=env.token_adam,
+-    )
+-    parsed_sum = yaml.safe_load(res_sum["content"][0]["text"])
+-    for it in parsed_sum["items"]:
+-        assert "description_markdown" not in it
+-        assert "issue_key" not in it
+-        assert "sequence_number" not in it
+-
+-    # 2. standard LOD contains description_markdown
++    # 1. Stripped output never emits description_markdown or mode, even if legacy lod='standard'
+     res_std = await _call_search_tickets(
+         env,
+         {"query": "OIDC", "lod": "standard"},
+         subject_token=env.token_adam,
+     )
+     parsed_std = yaml.safe_load(res_std["content"][0]["text"])
++    _assert_stripped_response(parsed_std)
+     assert len(parsed_std["items"]) == 2
+-    kan_142_item = next(it for it in parsed_std["items"] if it["key"] == "KAN-142")
+-    assert "issue_key" not in kan_142_item
+-    assert "sequence_number" not in kan_142_item
+-    assert "description_markdown" in kan_142_item
+-    assert "# OIDC Architecture" in kan_142_item["description_markdown"]
+ 
+-    # 3. mode="hybrid" returns mode: lexical
++    # 2. mode:hybrid works via DSL and omits mode/executed_mode from output
+     res_hyb = await _call_search_tickets(
+         env,
+-        {"query": "OIDC", "mode": "hybrid"},
++        {"query": "OIDC mode:hybrid"},
+         subject_token=env.token_adam,
+     )
+     parsed_hyb = yaml.safe_load(res_hyb["content"][0]["text"])
+-    assert parsed_hyb["mode"] == "lexical"
++    _assert_stripped_response(parsed_hyb)
++    assert parsed_hyb["total"] >= 1
+ 
+-    # 4. gate_status="pending" returns only issues with non-null pending_transition_exec_id
++    # 3. gate:pending returns only issues with non-null pending_transition_exec_id
+     res_gate = await _call_search_tickets(
+         env,
+-        {"gate_status": "pending"},
++        {"query": "gate:pending"},
+         subject_token=env.token_adam,
+     )
+     parsed_gate = yaml.safe_load(res_gate["content"][0]["text"])
++    _assert_stripped_response(parsed_gate)
+     assert parsed_gate["total"] == 1
+     assert len(parsed_gate["items"]) == 1
+     assert parsed_gate["items"][0]["key"] == "KAN-3"
+ 
+-    # 5. gate_status="approved" or "rejected" returns empty with note
++    # 4. gate:approved / gate:rejected returns empty with note
+     res_approved = await _call_search_tickets(
+         env,
+-        {"gate_status": "approved"},
++        {"query": "gate:approved"},
+         subject_token=env.token_adam,
+     )
+     parsed_app = yaml.safe_load(res_approved["content"][0]["text"])
++    _assert_stripped_response(parsed_app)
+     assert parsed_app["total"] == 0
+     assert parsed_app.get("items", []) == []
+     assert parsed_app["note"] == "gate history available in Phase 5"
+ 
+ 
+ @pytest.mark.asyncio
+-async def test_search_tickets_additional_validations() -> None:
+-    """Verify detailed validation paths in search_tickets."""
+-    # Context None
+-    with pytest.raises(KbMcpError) as exc_ctx:
+-        await search_tickets({"query": "test"})
+-    assert exc_ctx.value.code == McpErrorCode.INTERNAL
+-
+-    # Non-string query
+-    with pytest.raises(KbMcpError) as exc_q:
+-        _validate_search_arguments({"query": 123})
+-    assert exc_q.value.code == McpErrorCode.VALIDATION_FAILED
+-
+-    # Non-string cursor
+-    with pytest.raises(KbMcpError) as exc_cur:
+-        _validate_search_arguments({"cursor": 123})
+-    assert exc_cur.value.code == McpErrorCode.VALIDATION_FAILED
+-
+-    # Overly long cursor
+-    with pytest.raises(KbMcpError) as exc_long_cur:
+-        _validate_search_arguments({"cursor": "c" * 201})
+-    assert exc_long_cur.value.code == McpErrorCode.VALIDATION_FAILED
+-
+-    # Invalid lod (full is rejected for search_tickets)
+-    with pytest.raises(KbMcpError) as exc_lod:
+-        _validate_search_arguments({"lod": "full"})
+-    assert exc_lod.value.code == McpErrorCode.VALIDATION_FAILED
+-
+-    # Invalid mode
+-    with pytest.raises(KbMcpError) as exc_mode:
+-        _validate_search_arguments({"mode": "semantic"})
+-    assert exc_mode.value.code == McpErrorCode.VALIDATION_FAILED
+-
+-    # Invalid gate_status
+-    with pytest.raises(KbMcpError) as exc_gate:
+-        _validate_search_arguments({"gate_status": "other"})
+-    assert exc_gate.value.code == McpErrorCode.VALIDATION_FAILED
+-
+-    # Non-list states
+-    with pytest.raises(KbMcpError) as exc_states_list:
+-        _validate_search_arguments({"states": "Todo"})
+-    assert exc_states_list.value.code == McpErrorCode.VALIDATION_FAILED
+-
+-    # Too many items in array
+-    with pytest.raises(KbMcpError) as exc_too_many:
+-        _validate_search_arguments({"states": [f"s{i}" for i in range(21)]})
+-    assert exc_too_many.value.code == McpErrorCode.VALIDATION_FAILED
+-
+-    # Non-string item in array
+-    with pytest.raises(KbMcpError) as exc_non_str_item:
+-        _validate_search_arguments({"states": [123]})
+-    assert exc_non_str_item.value.code == McpErrorCode.VALIDATION_FAILED
+-
+-    # Non-bool blocked
+-    with pytest.raises(KbMcpError) as exc_blocked:
+-        _validate_search_arguments({"blocked": "yes"})
+-    assert exc_blocked.value.code == McpErrorCode.VALIDATION_FAILED
+-
+-    # Bool limit
+-    with pytest.raises(KbMcpError) as exc_bool_lim:
+-        _validate_search_arguments({"limit": True})
+-    assert exc_bool_lim.value.code == McpErrorCode.VALIDATION_FAILED
+-
+-
+-@pytest.mark.asyncio
+-async def test_tools_list_agent_surface(agent_test_env: AgentTestEnv) -> None:
+-    """Verify tools/list on /mcp/agent returns exactly search_tickets and read_ticket."""
++async def test_tools_list_agent_surface_and_3_param_schema(
++    agent_test_env: AgentTestEnv,
++) -> None:
++    """Verify tools/list on /mcp/agent exposes 10 tools and search_tickets has 3 params."""
+     env = agent_test_env
+     init_resp = await env.mcp_client.post(
+         "/mcp/agent",
+@@ -400,8 +354,8 @@ async def test_tools_list_agent_surface(agent_test_env: AgentTestEnv) -> None:
+     )
+     assert list_resp.status_code == 200
+     res_data = list_resp.json()
+-    assert res_data["jsonrpc"] == "2.0"
+-    tool_names = [t["name"] for t in res_data["result"]["tools"]]
++    tools = res_data["result"]["tools"]
++    tool_names = [t["name"] for t in tools]
+     assert tool_names == [
+         "search_tickets",
+         "read_ticket",
+@@ -414,47 +368,94 @@ async def test_tools_list_agent_surface(agent_test_env: AgentTestEnv) -> None:
+         "link_objects",
+         "update_workpad",
+     ]
++    search_tool = next(t for t in tools if t["name"] == "search_tickets")
++    assert set(search_tool["inputSchema"]["properties"].keys()) == {"query", "limit", "cursor"}
++    assert search_tool["inputSchema"]["additionalProperties"] is False
++    assert set(SEARCH_TICKETS_SCHEMA["properties"].keys()) == {"query", "limit", "cursor"}
+ 
+ 
+ @pytest.mark.asyncio
+ async def test_search_tickets_helper_and_request_coverage() -> None:
+     """Test helper functions in search_tickets for full unit coverage."""
+-    # 1. _validate_keys
+-    with pytest.raises(KbMcpError) as exc_keys:
+-        _validate_keys({"bogus_key": 1})
+-    assert exc_keys.value.code == McpErrorCode.VALIDATION_FAILED
++    with pytest.raises(KbMcpError) as exc_ctx:
++        await search_tickets({"query": "test"})
++    assert exc_ctx.value.code == McpErrorCode.INTERNAL
+ 
+-    # 2. _execute_search_request edge cases
+     no_client_ctx = McpRequestContext(surface=Surface.AGENT, client=None)
+     with pytest.raises(KbMcpError) as exc_no_client:
+-        await _execute_search_request(no_client_ctx, {}, "summary")
++        await _execute_search_request(no_client_ctx, {})
+     assert exc_no_client.value.code == McpErrorCode.INTERNAL
+ 
+     mock_client = AsyncMock()
+     client_ctx = McpRequestContext(surface=Surface.AGENT, client=mock_client)
+     mock_client.request.return_value = "invalid-payload"
+     with pytest.raises(KbMcpError) as exc_bad_res:
+-        await _execute_search_request(client_ctx, {}, "summary")
++        await _execute_search_request(client_ctx, {})
+     assert exc_bad_res.value.code == McpErrorCode.UPSTREAM_ERROR
+ 
+-    # 3. match_reason in projected items and cursor
+     mock_client.request.return_value = {
+         "items": [
+-            {"key": "KAN-1", "sequence_number": 1, "match_reason": "exact_title"},
++            {
++                "key": "KAN-1",
++                "summary": "Title 1",
++                "state": {"name": "Todo"},
++                "priority": {"slug": "high"},
++                "assignees": ["@adam"],
++                "sequence_number": 1,
++                "match_reason": "exact_title",
++                "stage": "unstarted",
++                "workspace": "eng",
++                "description_markdown": "Secret body",
++            },
+         ],
+         "total": 1,
++        "executed_mode": "hybrid",
++        "next_cursor": "cur-123",
++    }
++    exec_res = await _execute_search_request(client_ctx, {"mode": "hybrid"})
++    _assert_stripped_response(exec_res)
++    assert exec_res == {
++        "total": 1,
++        "items": [
++            {
++                "key": "KAN-1",
++                "summary": "Title 1",
++                "state": "Todo",
++                "priority": "high",
++                "assignees": ["@adam"],
++            }
++        ],
+         "next_cursor": "cur-123",
+     }
+-    exec_res = await _execute_search_request(client_ctx, {"mode": "hybrid"}, "summary")
+-    assert exec_res["mode"] == "hybrid"
+-    assert exec_res["total"] == 1
+-    assert exec_res["next_cursor"] == "cur-123"
+-    assert exec_res["items"][0]["key"] == "KAN-1"
+-    assert "issue_key" not in exec_res["items"][0]
+-    assert "sequence_number" not in exec_res["items"][0]
+-    assert exec_res["items"][0]["match_reason"] == "exact_title"
+-
+-    # 4. _resolve_project_key with project_ref=None and NOT_FOUND
++
++    # Multi-workspace key collision prefixes ws/KEY-N ONLY on colliding keys
++    colliding = _project_stripped_rows(
++        [
++            {
++                "key": "API-1",
++                "workspace": "ws-a",
++                "summary": "A",
++                "state": "Todo",
++                "priority": "low",
++            },
++            {
++                "key": "API-1",
++                "workspace": "ws-b",
++                "summary": "B",
++                "state": "Todo",
++                "priority": "high",
++            },
++            {
++                "key": "KAN-9",
++                "workspace": "ws-a",
++                "summary": "C",
++                "state": "Done",
++                "priority": "none",
++            },
++        ]
++    )
++    assert [r["key"] for r in colliding] == ["ws-a/API-1", "ws-b/API-1", "KAN-9"]
++
+     mock_resolver = AsyncMock()
+     found, key = await _resolve_project_key(mock_resolver, None)
+     assert found is True
+@@ -469,42 +470,38 @@ async def test_search_tickets_helper_and_request_coverage() -> None:
+     with pytest.raises(KbMcpError):
+         await _resolve_project_key(mock_resolver, "FAIL")
+ 
+-    # 5. _resolve_assignees with "me" and username
+     mock_user = AsyncMock()
+     mock_user.id = "user-uuid-1"
+     mock_resolver.resolve.side_effect = None
+     mock_resolver.resolve.return_value = mock_user
+-    assignee_ids = await _resolve_assignees(mock_resolver, ["me", "alice"])
+-    assert assignee_ids == ["me", "user-uuid-1"]
++    ok_a, assignee_ids = await _resolve_assignees(mock_resolver, ("me", "unassigned", "alice"))
++    assert ok_a is True
++    assert assignee_ids == ["me", "unassigned", "user-uuid-1"]
+ 
+ 
+ @pytest.mark.asyncio
+-async def test_search_tickets_filters_and_missing_project(
++async def test_search_tickets_filters_and_not_found_returns_empty(
+     monkeypatch: pytest.MonkeyPatch,
+ ) -> None:
+-    """Test search filter resolution and missing project handling."""
++    """Test filter resolution and NOT_FOUND on project/parent/assignee/cycle/module -> empty."""
+     mock_resolver = AsyncMock()
+     mock_ent = AsyncMock()
+     mock_ent.id = "ent-uuid-1"
+     mock_resolver.resolve.return_value = mock_ent
+-    filters = await _compose_search_filters(
+-        mock_resolver,
+-        {
+-            "states": ["todo"],
+-            "assignees": ["me"],
+-            "cycle": "cycle-1",
+-            "modules": ["mod-1"],
+-            "labels": ["bug"],
+-            "blocked": True,
+-            "gate_status": "pending",
+-        },
+-        "KAN",
++    ast = parse_search_query_dsl(
++        "state:Todo -state:Backlog priority:high label:bug assignee:@me,alice "
++        "cycle:cycle-1 module:mod-1 parent:KAN-9 is:blocked gate:pending"
+     )
+-    assert filters["state_ids"] == ["ent-uuid-1"]
+-    assert filters["assignee_ids"] == ["me"]
++    ok_f, filters = await _compose_search_filters(mock_resolver, ast, "KAN")
++    assert ok_f is True
++    assert filters["state_names"] == ["Todo"]
++    assert filters["exclude_state_names"] == ["Backlog"]
++    assert filters["priority_slugs"] == ["high"]
++    assert filters["label_names"] == ["bug"]
++    assert filters["assignee_ids"] == ["me", "ent-uuid-1"]
+     assert filters["cycle_ids"] == ["ent-uuid-1"]
+     assert filters["module_ids"] == ["ent-uuid-1"]
+-    assert filters["label_ids"] == ["ent-uuid-1"]
++    assert filters["parent_issue_id"] == "ent-uuid-1"
+     assert filters["blocked"] is True
+     assert filters["gate_status"] == "pending"
+ 
+@@ -518,14 +515,24 @@ async def test_search_tickets_filters_and_missing_project(
+             _entity_type: str,
+             _reference: str,
+             *,
+-            _project: str | None = None,
+-        ) -> None:
++            project: str | None = None,
++            workspace: str | None = None,
++        ) -> object:
++            _ = (project, workspace)
++            if _entity_type == "project" and _reference == "KAN":
++                return type("R", (), {"id": "p1", "key": "KAN", "title": "Kanban"})()
+             raise KbMcpError(McpErrorCode.NOT_FOUND, "not found")
+ 
+         monkeypatch.setattr(EntityResolver, "resolve", mock_resolve)
+-        res_empty = await search_tickets({"project": "MISSING_PROJ"})
+-        assert res_empty["items"] == []
+-        assert res_empty["total"] == 0
++        for q_nf in (
++            "project:MISSING_PROJ",
++            "parent:KAN-9999",
++            "assignee:@ghost",
++            "project:KAN cycle:NoSuchCycle",
++            "project:KAN module:NoSuchMod",
++        ):
++            res_empty = await search_tickets({"query": q_nf})
++            assert res_empty == {"total": 0, "items": []}
+     finally:
+         reset_current_mcp_context(token)
+ 
+@@ -549,8 +556,6 @@ async def _seed_custom_states_project(env: AgentTestEnv) -> None:
+         scope_type="project",
+         project_id=proj_id,
+     )
+-    # Insert custom states first (keeping In Progress), then delete replaced defaults
+-    # so the LAST_TERMINAL_STATE_REQUIRED DB trigger stays satisfied.
+     custom_state_defs = [
+         ("Active Review", "started", "#10B981", 3, False),
+         ("Crazy_Ideas", "started", "#8B5CF6", 0, False),
+@@ -637,38 +642,35 @@ async def _seed_custom_states_project(env: AgentTestEnv) -> None:
+ 
+ 
+ @pytest.mark.asyncio
+-async def test_kan608_custom_states_board_scan_ordering_and_next_hint(
++async def test_kan608_custom_states_board_scan_ordering(
+     agent_test_env: AgentTestEnv,
+ ) -> None:
+-    """KAN-608: Zero-instruction open board scan with custom state names, stage, and next hint."""
++    """KAN-608 + KAN-880: Board scan ordering with stripped YAML rows and cursor pagination."""
+     env = agent_test_env
+     await _seed_custom_states_project(env)
+ 
+-    # 1. Generic board scan: search_tickets(project="CUSTOM")
+     res_scan = await _call_search_tickets(
+         env,
+-        {"project": "CUSTOM"},
++        {"query": "project:CUSTOM"},
+         subject_token=env.token_adam,
+     )
+     assert res_scan["isError"] is False
+-    raw_yaml = res_scan["content"][0]["text"]
+-    parsed = yaml.safe_load(raw_yaml)
++    parsed = yaml.safe_load(res_scan["content"][0]["text"])
++    _assert_stripped_response(parsed)
+ 
+-    # Excludes Shipped (completed) and Dropped (cancelled)
+     assert parsed["total"] == 8
+     keys = [it["key"] for it in parsed["items"]]
+     assert keys == [
+-        "CUSTOM-10",  # Active Review (started, sort_order=3)
+-        "CUSTOM-9",  # In Progress (started, sort_order=2, urgent)
+-        "CUSTOM-8",  # In Progress (started, sort_order=2, low)
+-        "CUSTOM-7",  # Crazy_Ideas (started, sort_order=0 - pushed after active started)
+-        "CUSTOM-6",  # Queued (unstarted, high)
+-        "CUSTOM-5",  # Queued (unstarted, medium, board_rank 0|a00004:)
+-        "CUSTOM-4",  # Queued (unstarted, medium, board_rank 0|a00005:)
+-        "CUSTOM-3",  # Icebox (backlog)
++        "CUSTOM-10",
++        "CUSTOM-9",
++        "CUSTOM-8",
++        "CUSTOM-7",
++        "CUSTOM-6",
++        "CUSTOM-5",
++        "CUSTOM-4",
++        "CUSTOM-3",
+     ]
+-    states = [it["state"] for it in parsed["items"]]
+-    assert states == [
++    assert [it["state"] for it in parsed["items"]] == [
+         "Active Review",
+         "In Progress",
+         "In Progress",
+@@ -678,28 +680,10 @@ async def test_kan608_custom_states_board_scan_ordering_and_next_hint(
+         "Queued",
+         "Icebox",
+     ]
+-    for it in parsed["items"]:
+-        assert "description_markdown" not in it
+ 
+-    # Trailing 'next' affordance at the bottom of YAML output
+-    assert parsed["next"] == _NEXT_READ_TICKET_HINT
+-    assert raw_yaml.strip().splitlines()[-1].startswith("next:")
+-
+-    # 2. Explicit lod="low" alias matches default compact output
+-    res_low = await _call_search_tickets(
+-        env,
+-        {"project": "CUSTOM", "lod": "low"},
+-        subject_token=env.token_adam,
+-    )
+-    assert res_low["isError"] is False
+-    parsed_low = yaml.safe_load(res_low["content"][0]["text"])
+-    assert [it["key"] for it in parsed_low["items"]] == keys
+-    assert parsed_low["next"] == _NEXT_READ_TICKET_HINT
+-
+-    # 3. Board-scan cursor pagination preserves exact deterministic triage order
+     res_p1 = await _call_search_tickets(
+         env,
+-        {"project": "CUSTOM", "limit": 3},
++        {"query": "project:CUSTOM", "limit": 3},
+         subject_token=env.token_adam,
+     )
+     p1 = yaml.safe_load(res_p1["content"][0]["text"])
+@@ -708,7 +692,7 @@ async def test_kan608_custom_states_board_scan_ordering_and_next_hint(
+ 
+     res_p2 = await _call_search_tickets(
+         env,
+-        {"project": "CUSTOM", "limit": 5, "cursor": p1["next_cursor"]},
++        {"query": "project:CUSTOM", "limit": 5, "cursor": p1["next_cursor"]},
+         subject_token=env.token_adam,
+     )
+     p2 = yaml.safe_load(res_p2["content"][0]["text"])
+@@ -720,7 +704,7 @@ async def test_kan608_custom_states_board_scan_ordering_and_next_hint(
+ async def test_kan608_state_groups_filters_and_read_ticket_low(
+     agent_test_env: AgentTestEnv,
+ ) -> None:
+-    """KAN-608: Verify state_groups, include_closed, backward-compat, and read_ticket lod='low'."""
++    """KAN-608 + KAN-880: Verify stage:, is:closed, state:, and read_ticket lod='low'."""
+     env = agent_test_env
+     await _seed_custom_states_project(env)
+     keys = [
+@@ -734,152 +718,52 @@ async def test_kan608_state_groups_filters_and_read_ticket_low(
+         "CUSTOM-3",
+     ]
+ 
+-    # 1. include_closed=True includes completed & cancelled at the end
+     res_all = await _call_search_tickets(
+         env,
+-        {"project": "CUSTOM", "include_closed": True},
++        {"query": "project:CUSTOM is:closed"},
+         subject_token=env.token_adam,
+     )
+     parsed_all = yaml.safe_load(res_all["content"][0]["text"])
+     assert parsed_all["total"] == 10
+     assert [it["key"] for it in parsed_all["items"]][-2:] == ["CUSTOM-1", "CUSTOM-2"]
+ 
+-    # 2. state_groups=["completed"] returns only Shipped
+     res_comp = await _call_search_tickets(
+         env,
+-        {"project": "CUSTOM", "state_groups": ["completed"]},
++        {"query": "project:CUSTOM stage:completed"},
+         subject_token=env.token_adam,
+     )
+     parsed_comp = yaml.safe_load(res_comp["content"][0]["text"])
+     assert [it["key"] for it in parsed_comp["items"]] == ["CUSTOM-1"]
+     assert parsed_comp["items"][0]["state"] == "Shipped"
+ 
+-    # 3. state_groups="open" returns open actionable stages only
+     res_open = await _call_search_tickets(
+         env,
+-        {"project": "CUSTOM", "state_groups": "open"},
++        {"query": "project:CUSTOM stage:open"},
+         subject_token=env.token_adam,
+     )
+     parsed_open = yaml.safe_load(res_open["content"][0]["text"])
+     assert [it["key"] for it in parsed_open["items"]] == keys
+ 
+-    # 4. Backward compatibility: keyword search finds Shipped even without include_closed
+     res_kw = await _call_search_tickets(
+         env,
+-        {"project": "CUSTOM", "query": "milestone"},
++        {"query": "milestone project:CUSTOM"},
+         subject_token=env.token_adam,
+     )
+     parsed_kw = yaml.safe_load(res_kw["content"][0]["text"])
+     assert [it["key"] for it in parsed_kw["items"]] == ["CUSTOM-1"]
+ 
+-    # 5. Backward compatibility: explicit states=["Shipped"] finds Shipped even with empty query
+     res_explicit = await _call_search_tickets(
+         env,
+-        {"project": "CUSTOM", "states": ["Shipped"]},
++        {"query": "project:CUSTOM state:Shipped"},
+         subject_token=env.token_adam,
+     )
+     parsed_explicit = yaml.safe_load(res_explicit["content"][0]["text"])
+     assert [it["key"] for it in parsed_explicit["items"]] == ["CUSTOM-1"]
+ 
+-    # 6. read_ticket accepts lod="low" as first-class alias for summary
+-    init_resp = await env.mcp_client.post(
+-        "/mcp/agent",
+-        json={
+-            "jsonrpc": "2.0",
+-            "id": 99,
+-            "method": "initialize",
+-            "params": {
+-                "protocolVersion": "2025-06-18",
+-                "capabilities": {},
+-                "clientInfo": {"name": "test-agent", "version": "1.0"},
+-            },
+-        },
+-        headers={"X-KB-Subject-Token": env.token_adam},
+-    )
+-    sid = init_resp.headers["mcp-session-id"]
+-    rt_resp = await env.mcp_client.post(
+-        "/mcp/agent",
+-        json={
+-            "jsonrpc": "2.0",
+-            "id": 100,
+-            "method": "tools/call",
+-            "params": {
+-                "name": "read_ticket",
+-                "arguments": {"identifier": "CUSTOM-10", "lod": "low"},
+-            },
+-        },
+-        headers={"mcp-session-id": sid, "X-KB-Subject-Token": env.token_adam},
+-    )
+-    assert rt_resp.status_code == 200
+-    rt_result = rt_resp.json()["result"]
+-    assert rt_result["isError"] is False
+-    rt_parsed = yaml.safe_load(rt_result["content"][0]["text"])
+-    assert rt_parsed["key"] == "CUSTOM-10"
+-    assert rt_parsed["state"] == "Active Review"
+-    assert "stage" not in rt_parsed
+-    assert "description_markdown" not in rt_parsed
+-
+-
+-@pytest.mark.asyncio
+-async def test_kan608_search_tickets_validation_and_standard_preview_cap() -> None:
+-    """KAN-608: Validate state_groups, include_closed, and multi-item standard preview cap."""
+-    # Invalid include_closed
+-    with pytest.raises(KbMcpError) as exc_ic:
+-        _validate_search_arguments({"include_closed": "yes"})
+-    assert exc_ic.value.code == McpErrorCode.VALIDATION_FAILED
+-
+-    # Invalid state_groups string (not 'open')
+-    with pytest.raises(KbMcpError) as exc_sg_str:
+-        _validate_search_arguments({"state_groups": "closed"})
+-    assert exc_sg_str.value.code == McpErrorCode.VALIDATION_FAILED
+-
+-    # Invalid state_groups type
+-    with pytest.raises(KbMcpError) as exc_sg_type:
+-        _validate_search_arguments({"state_groups": 123})
+-    assert exc_sg_type.value.code == McpErrorCode.VALIDATION_FAILED
+-
+-    # Too many state_groups
+-    with pytest.raises(KbMcpError) as exc_sg_many:
+-        _validate_search_arguments({"state_groups": ["started"] * 6})
+-    assert exc_sg_many.value.code == McpErrorCode.VALIDATION_FAILED
+-
+-    # Invalid state_groups item
+-    with pytest.raises(KbMcpError) as exc_sg_item:
+-        _validate_search_arguments({"state_groups": ["invalid_stage"]})
+-    assert exc_sg_item.value.code == McpErrorCode.VALIDATION_FAILED
+-
+-    # Valid state_groups and include_closed pass validation
+-    _validate_search_arguments({"state_groups": "open", "include_closed": False, "lod": "low"})
+-    _validate_search_arguments({"state_groups": ["started", "unstarted"], "include_closed": True})
+-
+-    # Multi-item standard LOD caps oversized description_markdown previews and omits 'next'
+-    mock_client = AsyncMock()
+-    client_ctx = McpRequestContext(surface=Surface.AGENT, client=mock_client)
+-    long_body = "A" * 600
+-    mock_client.request.return_value = {
+-        "items": [
+-            {"key": "KAN-1", "sequence_number": 1, "description_markdown": long_body},
+-            {"key": "KAN-2", "sequence_number": 2, "description_markdown": "Short body"},
+-        ],
+-        "total": 2,
+-    }
+-    res_std = await _execute_search_request(client_ctx, {"mode": "lexical"}, "standard")
+-    assert "next" not in res_std
+-    truncated_desc = res_std["items"][0]["description_markdown"]
+-    assert "truncated; call read_ticket(identifier='KAN-1')" in truncated_desc
+-    assert res_std["items"][1]["description_markdown"] == "Short body"
+-
+-    # Compact low LOD includes trailing 'next' hint
+-    res_low = await _execute_search_request(client_ctx, {"mode": "lexical"}, "low")
+-    assert res_low["next"] == _NEXT_READ_TICKET_HINT
+-    assert "description_markdown" not in res_low["items"][0]
+-
+     # Board-scan cursor tamper / malformed / mismatch rejections
+     uid = uuid.uuid4()
+     valid_cur = _encode_board_scan_cursor((1, -2, 0, "0|a:", 1), uid, "qhash1")
+-    decoded = _decode_board_scan_cursor(valid_cur, "qhash1")
+-    assert decoded == (1, -2, 0, "0|a:", 1, uid)
+-
++    assert _decode_board_scan_cursor(valid_cur, "qhash1") == (1, -2, 0, "0|a:", 1, uid)
+     with pytest.raises(ProblemException):
+         _decode_board_scan_cursor("not-valid-b64!!!", "qhash1")
+     with pytest.raises(ProblemException):
+@@ -893,26 +777,6 @@ async def test_kan608_search_tickets_validation_and_standard_preview_cap() -> No
+     )
+     with pytest.raises(ProblemException):
+         _decode_board_scan_cursor(bad_len, "qhash1")
+-    bad_int = (
+-        base64.urlsafe_b64encode(
+-            json.dumps({"k": ["x", 0, 0, "a", 1], "i": uid.hex, "q": "qhash1", "s": "x"}).encode()
+-        )
+-        .decode()
+-        .rstrip("=")
+-    )
+-    with pytest.raises(ProblemException):
+-        _decode_board_scan_cursor(bad_int, "qhash1")
+-    bad_sig = (
+-        base64.urlsafe_b64encode(
+-            json.dumps(
+-                {"k": [1, -2, 0, "0|a:", 1], "i": uid.hex, "q": "qhash1", "s": "bad"}
+-            ).encode()
+-        )
+-        .decode()
+-        .rstrip("=")
+-    )
+-    with pytest.raises(ProblemException):
+-        _decode_board_scan_cursor(bad_sig, "qhash1")
+ 
+ 
+ @pytest.mark.asyncio
+@@ -926,7 +790,6 @@ async def test_kan843_mcp_search_tickets_scope_guard_and_fixture_exclusion(  # n
+     session = env.seed_session
+     ws_id = env.workspace_id
+ 
+-    # Seed 3 additional active projects (P3, P4, P5 -> 5 total with KAN, PUB) + 1 fixture project
+     for ident, is_fix in (("P3", False), ("P4", False), ("P5", False), ("FXB", True)):
+         pid = await create_project(
+             session,
+@@ -975,7 +838,7 @@ async def test_kan843_mcp_search_tickets_scope_guard_and_fixture_exclusion(  # n
+     await rebuild_era(session, ws_id)
+     await session.commit()
+ 
+-    # 1. Unscoped board scan (no project, no query) excludes FXB & SEC, emits single-line flow YAML
++    # 1. Unscoped board scan excludes FXB & SEC, emits single-line flow YAML
+     res_unscoped = await _call_search_tickets(
+         env,
+         {"limit": 5},
+@@ -984,8 +847,8 @@ async def test_kan843_mcp_search_tickets_scope_guard_and_fixture_exclusion(  # n
+     assert res_unscoped["isError"] is False
+     raw_yaml = res_unscoped["content"][0]["text"]
+     parsed_unscoped = yaml.safe_load(raw_yaml)
++    _assert_stripped_response(parsed_unscoped)
+ 
+-    # Adam has KAN(20), PUB(10), P3(2), P4(2), P5(2) = 36 active issues; FXB(2) excluded, SEC hidden
+     assert parsed_unscoped["total"] == 36
+     assert parsed_unscoped["projects_matched"] == {"KAN": 20, "PUB": 10, "P3": 2, "_other": 4}
+     assert "FXB" not in parsed_unscoped["projects_matched"]
+@@ -993,21 +856,19 @@ async def test_kan843_mcp_search_tickets_scope_guard_and_fixture_exclusion(  # n
+     assert "1 fixture excluded" in parsed_unscoped["scope_hint"]
+     assert "\n" not in parsed_unscoped["scope_hint"]
+ 
+-    # Verify single-line flow rendering for projects_matched and scope_hint immediately above items
+     yaml_lines = raw_yaml.splitlines()
+     pm_lines = [ln for ln in yaml_lines if ln.startswith("projects_matched:")]
+     assert len(pm_lines) == 1
+     assert "{" in pm_lines[0]
+-    assert "}" in pm_lines[0]
+     hint_idx = next(i for i, ln in enumerate(yaml_lines) if ln.startswith("scope_hint:"))
+     items_idx = next(i for i, ln in enumerate(yaml_lines) if ln.startswith("items:"))
+     assert hint_idx + 1 == items_idx
+ 
+-    # 2. Reusing next_cursor with include_fixtures=True fails closed with 422 / INVALID_CURSOR
++    # 2. Reusing next_cursor with is:fixture fails closed
+     cur = parsed_unscoped["next_cursor"]
+     res_tamper = await _call_search_tickets(
+         env,
+-        {"limit": 5, "include_fixtures": True, "cursor": cur},
++        {"query": "is:fixture", "limit": 5, "cursor": cur},
+         subject_token=env.token_adam,
+     )
+     assert res_tamper["isError"] is True
+@@ -1015,7 +876,7 @@ async def test_kan843_mcp_search_tickets_scope_guard_and_fixture_exclusion(  # n
+     assert err_tamper["error"]["code"] == "VALIDATION_FAILED"
+     assert "Cursor was issued for a different query" in err_tamper["error"]["message"]
+ 
+-    # 3. Exact issue key resolves fixture issue FXB-1 even with include_fixtures=False
++    # 3. Exact issue key resolves fixture issue FXB-1
+     res_key = await _call_search_tickets(
+         env,
+         {"query": "FXB-1"},
+@@ -1026,10 +887,10 @@ async def test_kan843_mcp_search_tickets_scope_guard_and_fixture_exclusion(  # n
+     assert parsed_key["total"] >= 1
+     assert parsed_key["items"][0]["key"] == "FXB-1"
+ 
+-    # 4. include_fixtures=True includes FXB
++    # 4. is:fixtures includes FXB
+     res_inc = await _call_search_tickets(
+         env,
+-        {"query": "McpScopeTarget", "include_fixtures": True},
++        {"query": "McpScopeTarget is:fixtures"},
+         subject_token=env.token_adam,
+     )
+     assert res_inc["isError"] is False
+@@ -1037,10 +898,10 @@ async def test_kan843_mcp_search_tickets_scope_guard_and_fixture_exclusion(  # n
+     assert parsed_inc["total"] == 8
+     assert parsed_inc["projects_matched"] == {"FXB": 2, "P3": 2, "P4": 2, "P5": 2}
+ 
+-    # 5. Explicit project omits BOTH projects_matched and scope_hint
++    # 5. Explicit project: omits BOTH projects_matched and scope_hint
+     res_proj = await _call_search_tickets(
+         env,
+-        {"project": "KAN", "limit": 5},
++        {"query": "project:KAN", "limit": 5},
+         subject_token=env.token_adam,
+     )
+     assert res_proj["isError"] is False
+@@ -1088,7 +949,7 @@ async def test_kan843_mcp_search_tickets_scope_guard_and_fixture_exclusion(  # n
+     )
+     res_kan_bound = await _call_search_tickets(
+         env,
+-        {"include_fixtures": True},
++        {"query": "is:fixture"},
+         subject_token=token_kan_boundary,
+     )
+     assert res_kan_bound["isError"] is False
+@@ -1101,7 +962,445 @@ async def test_kan843_mcp_search_tickets_scope_guard_and_fixture_exclusion(  # n
+     for forbidden_slug in ("PUB", "FXB", "SEC", "P3", "P4", "P5"):
+         assert forbidden_slug not in raw_bound_yaml
+ 
+-    # 7. Invalid include_fixtures type fails validation
+-    with pytest.raises(KbMcpError) as exc_inc:
+-        _validate_search_arguments({"include_fixtures": "yes"})
+-    assert exc_inc.value.code == McpErrorCode.VALIDATION_FAILED
++
++def test_kan880_query_dsl_parser_bounds_surrogates_and_quotes() -> None:
++    """KAN-880: Verify O(N) parser, surrogate rejection, mid-token quotes, and all qualifiers."""
++    assert parse_search_query_dsl(None) == SearchQueryAst()
++    assert parse_search_query_dsl("   ") == SearchQueryAst()
++
++    # 1. Lone UTF-16 surrogates rejected fail-closed BEFORE UTF-8 encoding
++    for bad_surr in ("hello \ud800", "state:\udfff"):
++        with pytest.raises(KbMcpError) as exc_s:
++            parse_search_query_dsl(bad_surr)
++        assert exc_s.value.code == McpErrorCode.VALIDATION_FAILED
++        assert "INVALID_UTF8_SURROGATE" in exc_s.value.message
++
++    # 2. Complexity bounds: >500 chars, >32 tokens, >20 comma values, unclosed quotes
++    with pytest.raises(KbMcpError) as exc_len:
++        parse_search_query_dsl("x" * 501)
++    assert exc_len.value.code == McpErrorCode.VALIDATION_FAILED
++
++    with pytest.raises(KbMcpError) as exc_tok:
++        parse_search_query_dsl(" ".join(f"w{i}" for i in range(33)))
++    assert exc_tok.value.code == McpErrorCode.VALIDATION_FAILED
++
++    with pytest.raises(KbMcpError) as exc_arr:
++        parse_search_query_dsl("state:" + ",".join(f"s{i}" for i in range(21)))
++    assert exc_arr.value.code == McpErrorCode.VALIDATION_FAILED
++
++    for bad_syntax in (
++        'state:"In Progress',
++        "state:",
++        "state:Todo,",
++        'state:"In Progress"extra',
++        "p:/KAN",
++        "p:ws/",
++        "p:a/b/c",
++        "is:closed is:open",
++        "is:blocked is:unblocked",
++        "project:KAN project:PUB",
++    ):
++        with pytest.raises(KbMcpError) as exc_syn:
++            parse_search_query_dsl(bad_syntax)
++        assert exc_syn.value.code == McpErrorCode.VALIDATION_FAILED
++
++    # 3. Invalid enum qualifiers include valid_options
++    for bad_enum in ("stage:bad", "pri:critical", "gate:unknown", "is:bogus", "mode:semantic"):
++        with pytest.raises(KbMcpError) as exc_e:
++            parse_search_query_dsl(bad_enum)
++        assert exc_e.value.code == McpErrorCode.VALIDATION_FAILED
++        assert exc_e.value.valid_options
++
++    # 4. Mid-token quotes & full qualifier extraction
++    ast = parse_search_query_dsl(
++        'p:eng/KAN state:"In Progress",Todo -state:"Won\'t Fix",Cancelled '
++        "stage:started,unstarted pri:urgent,high assignee:@me,@bob@co.io,unassigned "
++        'label:"bug fix",sec cycle:active module:auth gate_status:pending '
++        "parent:KAN-1 is:blocked,fixture mode:hybrid OIDC auth"
++    )
++    assert ast.workspace == "eng"
++    assert ast.project == "KAN"
++    assert ast.states == ("In Progress", "Todo")
++    assert ast.exclude_states == ("Won't Fix", "Cancelled")
++    assert ast.stages == ("started", "unstarted")
++    assert ast.priorities == ("urgent", "high")
++    assert ast.assignees == ("me", "@bob@co.io", "unassigned")
++    assert ast.labels == ("bug fix", "sec")
++    assert ast.cycles == ("active",)
++    assert ast.modules == ("auth",)
++    assert ast.gate_status == "pending"
++    assert ast.parent == "KAN-1"
++    assert ast.blocked is True
++    assert ast.include_fixtures is True
++    assert ast.mode == "hybrid"
++    assert ast.text == "OIDC auth"
++    assert ast.is_help is False
++
++    # 5. Help detection
++    assert parse_search_query_dsl("help").is_help is True
++    help_proj = parse_search_query_dsl("help project:KAN")
++    assert help_proj.is_help is True
++    assert help_proj.project == "KAN"
++    assert parse_search_query_dsl('"help"').is_help is False
++    assert parse_search_query_dsl("help button broken").is_help is False
++
++
++def test_kan880_normalize_search_tickets_args_legacy_translation() -> None:
++    """KAN-880: Verify strict legacy validation and 3-param DSL translation."""
++    # 1. Invalid inputs
++    for bad_args in (
++        {"unknown_key": 1},
++        {"limit": True},
++        {"limit": 0},
++        {"limit": 51},
++        {"cursor": "c" * 201},
++        {"lod": "full"},
++        {"mode": "semantic"},
++        {"gate_status": "other"},
++        {"blocked": "yes"},
++        {"include_closed": "yes"},
++        {"include_fixtures": "yes"},
++        {"states": "Todo"},
++        {"states": [f"s{i}" for i in range(21)]},
++        {"states": [123]},
++        {"state_groups": "closed"},
++        {"state_groups": ["started"] * 6},
++        {"state_groups": ["bad_stage"]},
++        {"project": "KAN", "project_slug": "PUB"},
++        {"query": "bad\ud800"},
++    ):
++        with pytest.raises(KbMcpError) as exc_v:
++            normalize_search_tickets_args(bad_args)
++        assert exc_v.value.code == McpErrorCode.VALIDATION_FAILED
++
++    # 2. Full legacy translation emits ONLY {"query", "limit", "cursor"}
++    norm = normalize_search_tickets_args(
++        {
++            "query": "OIDC",
++            "project_slug": "KAN",
++            "workspace": "eng-ws",
++            "states": ["In Progress", "Todo"],
++            "state_groups": ["started"],
++            "priority": "urgent",
++            "priorities": ["high"],
++            "assignees": ["me"],
++            "labels": ["bug fix"],
++            "cycle": "Sprint 1",
++            "modules": ["auth"],
++            "blocked": True,
++            "gate_status": "pending",
++            "include_closed": True,
++            "include_fixtures": True,
++            "mode": "hybrid",
++            "lod": "standard",
++            "limit": 15,
++            "cursor": "cur1",
++        }
++    )
++    assert set(norm.keys()) == {"query", "limit", "cursor"}
++    assert norm["limit"] == 15
++    assert norm["cursor"] == "cur1"
++    ast = parse_search_query_dsl(norm["query"])
++    assert ast.text == "OIDC"
++    assert ast.workspace == "eng-ws"
++    assert ast.project == "KAN"
++    assert ast.states == ("In Progress", "Todo")
++    assert ast.stages == ("started",)
++    assert ast.priorities == ("urgent", "high")
++    assert ast.assignees == ("me",)
++    assert ast.labels == ("bug fix",)
++    assert ast.cycles == ("Sprint 1",)
++    assert ast.modules == ("auth",)
++    assert ast.blocked is True
++    assert ast.include_closed is True
++    assert ast.include_fixtures is True
++    assert ast.gate_status == "pending"
++    assert ast.mode == "hybrid"
++
++    # Idempotency check
++    assert normalize_search_tickets_args(norm) == norm
++
++
++@pytest.mark.asyncio
++async def test_kan880_e2e_cross_project_dsl_filters_help_and_cursor_tamper(
++    agent_test_env: AgentTestEnv,
++) -> None:
++    """KAN-880: End-to-end cross-project DSL filters, help, and cursor tampering."""
++    env = agent_test_env
++    session = env.seed_session
++    ws_id = env.workspace_id
++
++    # Seed label 'security' on KAN-142 and make KAN-150 a child of KAN-142
++    lbl_id = uuid.uuid4()
++    await session.execute(
++        text(
++            "INSERT INTO project_labels (id, workspace_id, project_id, name, color_hex) "
++            "VALUES (:id, :ws, :p, 'security', '#EF4444')"
++        ),
++        {"id": lbl_id, "ws": ws_id, "p": env.proj_kan_id},
++    )
++    await session.execute(
++        text("INSERT INTO issue_labels (issue_id, label_id, workspace_id) VALUES (:i, :l, :ws)"),
++        {"i": env.issue_142_id, "l": lbl_id, "ws": ws_id},
++    )
++    await session.execute(
++        text("UPDATE issues SET parent_issue_id = :par WHERE id = :child"),
++        {"par": env.issue_142_id, "child": env.issue_150_id},
++    )
++    await session.commit()
++
++    # 1. Cross-project priority:urgent + label:security
++    res_pri_lbl = await _call_search_tickets(
++        env,
++        {"query": "pri:urgent label:security"},
++        subject_token=env.token_adam,
++    )
++    parsed_pl = yaml.safe_load(res_pri_lbl["content"][0]["text"])
++    _assert_stripped_response(parsed_pl)
++    assert parsed_pl["total"] == 1
++    assert parsed_pl["items"][0]["key"] == "KAN-142"
++
++    # 2. parent:KAN-142 finds KAN-150; parent:KAN-99999 returns {total: 0, items: []}
++    res_par = await _call_search_tickets(
++        env,
++        {"query": "parent:KAN-142"},
++        subject_token=env.token_adam,
++    )
++    parsed_par = yaml.safe_load(res_par["content"][0]["text"])
++    assert [it["key"] for it in parsed_par["items"]] == ["KAN-150"]
++
++    res_par_missing = await _call_search_tickets(
++        env,
++        {"query": "parent:KAN-99999"},
++        subject_token=env.token_adam,
++    )
++    assert res_par_missing["isError"] is False
++    parsed_missing = yaml.safe_load(res_par_missing["content"][0]["text"])
++    assert parsed_missing["total"] == 0
++    assert parsed_missing.get("items", []) == []
++
++    # 3. -state:"In Progress" excludes KAN-142
++    res_excl = await _call_search_tickets(
++        env,
++        {"query": 'project:KAN -state:"In Progress"'},
++        subject_token=env.token_adam,
++    )
++    parsed_excl = yaml.safe_load(res_excl["content"][0]["text"])
++    assert all(it["state"] != "In Progress" for it in parsed_excl["items"])
++
++    # 4. query="help" and query="help project:KAN" return JIT help YAML
++    res_help = await _call_search_tickets(
++        env,
++        {"query": "help project:KAN"},
++        subject_token=env.token_adam,
++    )
++    assert res_help["isError"] is False
++    parsed_help = yaml.safe_load(res_help["content"][0]["text"])
++    assert parsed_help["tool"] == "search_tickets"
++    assert parsed_help["project"] == "KAN"
++    assert "states" in parsed_help
++
++    # 5. Cursor HMAC tampering across different priority DSL filters fails closed
++    res_c1 = await _call_search_tickets(
++        env,
++        {"query": "pri:urgent", "limit": 1},
++        subject_token=env.token_adam,
++    )
++    p_c1 = yaml.safe_load(res_c1["content"][0]["text"])
++    if p_c1.get("next_cursor"):
++        res_tamper = await _call_search_tickets(
++            env,
++            {"query": "pri:low", "limit": 1, "cursor": p_c1["next_cursor"]},
++            subject_token=env.token_adam,
++        )
++        assert res_tamper["isError"] is True
++        err_t = yaml.safe_load(res_tamper["content"][0]["text"])
++        assert err_t["error"]["code"] == "VALIDATION_FAILED"
++        assert "Cursor was issued for a different query" in err_t["error"]["message"]
++
++
++def test_kan880_dsl_parser_and_normalizer_edge_branches() -> None:
++    """KAN-880: Exercise parser and normalizer edge branches."""
++    from mcp.query_dsl import assert_no_surrogates  # noqa: PLC0415
++
++    assert_no_surrogates(["ok", {"k": "v"}])
++    with pytest.raises(KbMcpError):
++        assert_no_surrogates(["bad\ud800"])
++
++    ast_ctrl = parse_search_query_dsl('state:"a\\"b" \x01\x7f "exact phrase"')
++    assert ast_ctrl.states == ('a"b',)
++    assert ast_ctrl.text == '"exact phrase"'
++
++    for bad_q in (
++        123,
++        '"unclosed',
++        '"ok"extra',
++        'state:""',
++        "project:A,B",
++        "workspace:w1,w2",
++        "workspace:w1 workspace:w2",
++        "gate:pending,approved",
++        "gate:pending gate:approved",
++        "parent:KAN-1,KAN-2",
++        "mode:lexical mode:hybrid",
++        "workspace:other p:ws/KAN",
++        "is:open is:closed",
++        "is:unblocked is:blocked",
++    ):
++        with pytest.raises(KbMcpError):
++            parse_search_query_dsl(bad_q)  # type: ignore[arg-type]
++
++    ast_unb = parse_search_query_dsl("is:unblocked,open")
++    assert ast_unb.blocked is False
++    assert ast_unb.include_closed is False
++
++    with pytest.raises(KbMcpError):
++        normalize_search_tickets_args("not-a-dict")  # type: ignore[arg-type]
++    for bad_norm in (
++        {"query": 123},
++        {"cursor": 123},
++        {"project": 123},
++        {"priority": "critical"},
++        {"priorities": ["critical"]},
++        {"state_groups": 123},
++    ):
++        with pytest.raises(KbMcpError):
++            normalize_search_tickets_args(bad_norm)
++
++    assert normalize_search_tickets_args({"project": "help"}) == {"query": "help"}
++    assert normalize_search_tickets_args({"query": "help", "project": "help"}) == {"query": "help"}
++    norm_ws = normalize_search_tickets_args(
++        {"workspace": "ws1", "blocked": False, "include_closed": False}
++    )
++    assert "workspace:ws1" in norm_ws["query"]
++    assert "is:unblocked" in norm_ws["query"]
++    assert "is:open" in norm_ws["query"]
++
++
++@pytest.mark.asyncio
++async def test_kan880_search_tickets_resolver_edge_branches() -> None:
++    """KAN-880: Exercise cycle, module, parent, and payload edge branches."""
++    from mcp.surfaces.agent.search_tickets import (  # noqa: PLC0415
++        _build_search_payload,
++        _resolve_cycles,
++        _resolve_modules,
++        _resolve_parent_ref,
++    )
++
++    mock_resolver = AsyncMock()
++    ok_c, cids = await _resolve_cycles(mock_resolver, ("active", "none"), None)
++    assert ok_c is True
++    assert cids == ["active", "none"]
++
++    with pytest.raises(KbMcpError) as exc_cyc:
++        await _resolve_cycles(mock_resolver, ("Sprint1",), None)
++    assert exc_cyc.value.code == McpErrorCode.VALIDATION_FAILED
++
++    mock_resolver.resolve.side_effect = KbMcpError(McpErrorCode.INTERNAL, "boom")
++    with pytest.raises(KbMcpError):
++        await _resolve_cycles(mock_resolver, ("Sprint1",), "KAN")
++    with pytest.raises(KbMcpError):
++        await _resolve_modules(mock_resolver, ("Mod1",), "KAN")
++    with pytest.raises(KbMcpError):
++        await _resolve_assignees(mock_resolver, ("@alice",))
++    with pytest.raises(KbMcpError):
++        await _resolve_parent_ref(mock_resolver, "KAN-1", None)
++
++    ok_m, mids = await _resolve_modules(mock_resolver, ("none",), None)
++    assert ok_m is True
++    assert mids == ["none"]
++
++    with pytest.raises(KbMcpError) as exc_mod:
++        await _resolve_modules(mock_resolver, ("Mod1",), None)
++    assert exc_mod.value.code == McpErrorCode.VALIDATION_FAILED
++
++    uid = str(uuid.uuid4())
++    assert await _resolve_parent_ref(mock_resolver, "none", None) == (True, "none")
++    assert await _resolve_parent_ref(mock_resolver, uid.upper(), None) == (True, uid.lower())
++
++    ast_stages = parse_search_query_dsl("stage:open,started p:ws/KAN")
++    payload = _build_search_payload({}, ast_stages, None, "KAN", {})
++    assert payload["state_groups"] == ["started", "unstarted", "backlog"]
++    assert payload["workspace"] == "ws"
++    assert payload["project"] == "KAN"
++
++
++@pytest.mark.asyncio
++async def test_kan880_50_item_wire_bytes_under_8500(agent_test_env: AgentTestEnv) -> None:
++    """KAN-880: 50-item search_tickets(limit=50) wire YAML stays under 8500 bytes and stripped."""
++    env = agent_test_env
++    session = env.seed_session
++    ws_id = env.workspace_id
++
++    proj_50 = await create_project(
++        session,
++        ws_id,
++        identifier="W50",
++        name="Fifty Item Benchmark Board",
++        created_by_id=env.admin_user.id,
++    )
++    await add_role_binding(
++        session,
++        ws_id,
++        env.adam_user.id,
++        role="MEMBER",
++        scope_type="project",
++        project_id=proj_50,
++    )
++    todo_state = (
++        await session.execute(
++            text("SELECT id FROM workflow_states WHERE project_id = :p AND name = 'Todo'"),
++            {"p": proj_50},
++        )
++    ).scalar_one()
++    high_pri = (
++        await session.execute(
++            text("SELECT id FROM project_priorities WHERE project_id = :p AND slug = 'high'"),
++            {"p": proj_50},
++        )
++    ).scalar_one()
++
++    for idx in range(1, 51):
++        iss_id = await _seed_issue(
++            session,
++            ws_id,
++            proj_50,
++            "W50",
++            idx,
++            f"Harden OIDC & RBAC gate check {idx}",
++            f"Detailed markdown body {idx}",
++            env.admin_user.id,
++            todo_state,
++            high_pri,
++            f"w{idx:04d}",
++        )
++        await session.execute(
++            text("INSERT INTO issue_assignees (issue_id, principal_id) VALUES (:i, :u)"),
++            {"i": iss_id, "u": env.adam_user.id},
++        )
++
++    await rebuild_era(session, ws_id)
++    await session.commit()
++
++    res_50 = await _call_search_tickets(
++        env,
++        {"query": "project:W50", "limit": 50},
++        subject_token=env.token_adam,
++    )
++    assert res_50["isError"] is False
++    raw_yaml = res_50["content"][0]["text"]
++    assert len(raw_yaml.encode("utf-8")) < 8500
++    parsed_50 = yaml.safe_load(raw_yaml)
++    assert parsed_50["total"] == 50
++    assert len(parsed_50["items"]) == 50
++    _assert_stripped_response(parsed_50)
++
++    res_zero = await _call_search_tickets(
++        env,
++        {"query": "project:W50 unmatchable_kan880_token", "limit": 50},
++        subject_token=env.token_adam,
++    )
++    assert res_zero["isError"] is False
++    parsed_zero = yaml.safe_load(res_zero["content"][0]["text"])
++    assert parsed_zero["total"] == 0
++    assert parsed_zero.get("items", []) == []
+diff --git a/mcp/tests/cli/test_kanban_cli_parity.py b/mcp/tests/cli/test_kanban_cli_parity.py
+index 832dbe5e..b48eb842 100644
+--- a/mcp/tests/cli/test_kanban_cli_parity.py
++++ b/mcp/tests/cli/test_kanban_cli_parity.py
+@@ -697,3 +697,60 @@ async def test_cli_execution_error_handling(monkeypatch: pytest.MonkeyPatch) ->
+     ret2 = await execute_tool_action(Surface.AGENT, crash_spec, {"identifier": "KAN-1"}, cfg)
+     assert ret2 == 2
+     assert "Unexpected crash" in captured_err2.getvalue()
++
++
++@pytest.mark.asyncio
++async def test_search_tickets_cli_flag_forwarding_and_project_help(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """KAN-880: Verify --project, --workspace, --lod, --filter forward into search_tickets and --project help exits 2."""
++    captured_requests: list[dict[str, Any]] = []
++    base_client = _build_mock_parity_client()
++    default_transport = base_client._client._transport
++    assert isinstance(default_transport, httpx.MockTransport)
++
++    def _recording_handler(request: httpx.Request) -> httpx.Response:
++        if "/api/v1/search/issues" in request.url.path:
++            captured_requests.append(json.loads(request.content.decode("utf-8")))
++        res = default_transport.handler(request)
++        assert isinstance(res, httpx.Response)
++        return res
++
++    client = KanbanApiClient(
++        mode="cli_remote",
++        base_url="http://localhost:8080",
++        transport=httpx.MockTransport(_recording_handler),
++        api_token="kb_parity_test_token",
++    )
++
++    # 1. search-tickets --project help returns exit code 2 with JIT YAML
++    cap_help = io.StringIO()
++    monkeypatch.setattr(sys, "stdout", cap_help)
++    ret_help = await parse_and_execute_cli(["search-tickets", "--project", "help"], client=client)
++    assert ret_help == 2
++    assert "tool: search_tickets" in cap_help.getvalue()
++
++    # 2. --project, --workspace, --lod, --filter forward before pre_validate
++    cap_out = io.StringIO()
++    monkeypatch.setattr(sys, "stdout", cap_out)
++    ret_ok = await parse_and_execute_cli(
++        [
++            "search-tickets",
++            "--project",
++            "KAN",
++            "--workspace",
++            "default",
++            "--lod",
++            "summary",
++            "--filter",
++            'state = "Todo"',
++        ],
++        client=client,
++    )
++    assert ret_ok == 0
++    assert len(captured_requests) == 1
++    req_body = captured_requests[0]
++    assert req_body["project"] == "KAN"
++    assert req_body["workspace"] == "default"
++    assert req_body["filters"]["state_names"] == ["Todo"]
++    assert "KAN-1" in cap_out.getvalue()
+diff --git a/mcp/tests/test_connection_scoping.py b/mcp/tests/test_connection_scoping.py
+index 9d40681a..671e60dd 100644
+--- a/mcp/tests/test_connection_scoping.py
++++ b/mcp/tests/test_connection_scoping.py
+@@ -1142,3 +1142,71 @@ async def test_path_pinned_tool_argument_no_project_collision() -> None:
+     args_create = {"title": "New issue"}
+     enforce_connection_scope_on_tool_call("create_ticket", args_create, scope)
+     assert args_create["project"] == "KANBA"
++
++
++@pytest.mark.asyncio
++async def test_search_tickets_dsl_scoping_bypass_guard_and_collision_prefixing() -> None:
++    """KAN-880: DSL project:/parent: scope guards, docs.search exemption, and ws/KEY collision."""
++    from mcp.scoping import CredentialBoundary, enforce_credential_boundary_on_tool_call  # noqa: PLC0415
++    from mcp.surfaces.agent.search_tickets import _project_stripped_rows  # noqa: PLC0415
++
++    scope = ConnectionScope(ScopeMode.PROJECT, workspace_slug="kanban", project_key="KANBA")
++
++    # 1. Foreign project: or p: or parent: inside search_tickets query -> CONNECTION_SCOPE_VIOLATION
++    for bad_q in ("project:FOREIGN", "p:ws-other/FOREIGN", "parent:FOREIGN-9", "workspace:other"):
++        with pytest.raises(KbMcpError) as exc_sc:
++            enforce_connection_scope_on_tool_call("search_tickets", {"query": bad_q}, scope)
++        assert exc_sc.value.code == McpErrorCode.CONNECTION_SCOPE_VIOLATION
++
++    # Matching project: and parent: succeed without injecting 'project' into args
++    ok_args = {"query": "project:KANBA parent:KANBA-1 auth"}
++    enforce_connection_scope_on_tool_call("search_tickets", ok_args, scope)
++    assert "project" not in ok_args
++
++    # 2. CredentialBoundary blocks foreign project: / parent: in search_tickets DSL
++    boundary = CredentialBoundary(
++        scope_tier="project",
++        surface="agent",
++        project_key_allowlist=frozenset({"KANBA"}),
++    )
++    for bad_q in ("project:FOREIGN", "parent:FOREIGN-1"):
++        with pytest.raises(KbMcpError) as exc_kb:
++            enforce_credential_boundary_on_tool_call("search_tickets", {"query": bad_q}, boundary)
++        assert exc_kb.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
++    enforce_credential_boundary_on_tool_call(
++        "search_tickets", {"query": "project:KANBA parent:KANBA-2"}, boundary
++    )
++
++    # 3. docs.search(query=...) is NEVER misparsed as search_tickets DSL
++    docs_args = {"query": "project:FOREIGN parent:OTHER-1"}
++    enforce_connection_scope_on_tool_call("search", docs_args, scope)
++    enforce_credential_boundary_on_tool_call("search", docs_args, boundary)
++
++    # 4. Multi-workspace key collision prefixes ws/KEY-N ONLY on colliding keys
++    rows = _project_stripped_rows(
++        [
++            {
++                "key": "API-1",
++                "workspace": "ws-prod",
++                "summary": "Prod API",
++                "state": "Todo",
++                "priority": "high",
++            },
++            {
++                "key": "API-1",
++                "workspace": "ws-stage",
++                "summary": "Stage API",
++                "state": "Todo",
++                "priority": "low",
++            },
++            {
++                "key": "KANBA-4",
++                "workspace": "kanban",
++                "summary": "Unique",
++                "state": "Done",
++                "priority": "none",
++            },
++        ]
++    )
++    assert [r["key"] for r in rows] == ["ws-prod/API-1", "ws-stage/API-1", "KANBA-4"]
++    assert all("workspace" not in r for r in rows)

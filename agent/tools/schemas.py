@@ -150,7 +150,13 @@ REPO_TOOL_DEFINITIONS: Final[tuple[ToolDefinition, ...]] = (
 )
 
 MCP_READ_TOOL_DEFINITIONS: Final[tuple[ToolDefinition, ...]] = (
-    _def("search_tickets", "Search tickets by text query."),
+    _def(
+        "search_tickets",
+        "Search tickets using free text and DSL qualifiers "
+        "(project:/p:, state:, -state:, stage:, priority:/pri:, assignee:, "
+        "label:, cycle:, module:, gate:, parent:, "
+        "is:closed|open|blocked|unblocked|fixture, mode:lexical|hybrid, help).",
+    ),
     _def("read_ticket", "Read a ticket by human-readable identifier."),
     _def("search_knowledge", "Search knowledge-base docs by text query."),
     _def("read_doc", "Read a knowledge-base doc by slug."),

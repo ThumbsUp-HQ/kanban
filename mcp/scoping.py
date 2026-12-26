@@ -24,6 +24,7 @@ from kanban.security.lemmas.primitives import (
     as_uuid_or_none as _as_uuid,
 )
 from mcp.errors import KbMcpError, McpErrorCode
+from mcp.query_dsl import parse_search_query_dsl
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -551,6 +552,58 @@ def _enforce_nested_targets(
     _enforce_children_targets(arguments.get("children"), scope)
 
 
+def _extract_search_tickets_dsl_targets(
+    arguments: dict[str, Any],
+) -> tuple[str | None, str | None, str | None]:
+    """Extract (workspace, project, parent) from search_tickets query DSL."""
+    raw_query = arguments.get("query")
+    if not isinstance(raw_query, str) or not raw_query.strip():
+        return None, None, None
+    ast = parse_search_query_dsl(raw_query)
+    return ast.workspace, ast.project, ast.parent
+
+
+def _validate_search_tickets_pinned_scope(
+    arguments: dict[str, Any], scope: ConnectionScope
+) -> None:
+    """Block foreign project: or parent: qualifiers inside search_tickets DSL."""
+    dsl_ws, dsl_proj, dsl_parent = _extract_search_tickets_dsl_targets(arguments)
+    if dsl_proj:
+        proj_clean = dsl_proj.strip()
+        if _as_uuid(proj_clean) is None:
+            if proj_clean.upper() != scope.project_key:
+                _raise_pinned_scope_violation(scope, proj_clean.upper())
+        elif scope.project_id is None or proj_clean.lower() != scope.project_id.lower():
+            _raise_pinned_scope_violation(scope, proj_clean)
+    if (
+        dsl_ws
+        and scope.workspace_slug
+        and _as_uuid(dsl_ws.strip()) is None
+        and dsl_ws.strip() != scope.workspace_slug
+    ):
+        _raise_pinned_scope_violation(scope, dsl_ws.strip())
+    if dsl_parent and dsl_parent.strip().lower() != "none":
+        _validate_pinned_issue_ref(dsl_parent, scope)
+
+
+def _apply_pinned_project_arg(
+    tool_name: str,
+    arguments: dict[str, Any],
+    scope: ConnectionScope,
+    tool_spec: object | None,
+    input_schema: dict[str, Any] | None,
+) -> None:
+    """Validate and auto-fill top-level 'project' argument under ScopeMode.PROJECT."""
+    val = arguments.get("project")
+    if val is not None and str(val).strip() != "":
+        if str(val).strip().upper() != scope.project_key:
+            _raise_pinned_scope_violation(scope, str(val).strip())
+        if _tool_accepts_project(tool_name, tool_spec, input_schema):
+            arguments["project"] = scope.project_key
+    elif _tool_accepts_project(tool_name, tool_spec, input_schema):
+        arguments["project"] = scope.project_key
+
+
 def enforce_connection_scope_on_tool_call(
     tool_name: str,
     arguments: dict[str, Any],
@@ -567,14 +620,10 @@ def enforce_connection_scope_on_tool_call(
     if not scope.is_project or not scope.project_key:
         return
 
-    val = arguments.get("project")
-    if val is not None and str(val).strip() != "":
-        if str(val).strip().upper() != scope.project_key:
-            _raise_pinned_scope_violation(scope, str(val).strip())
-        if _tool_accepts_project(tool_name, tool_spec, input_schema):
-            arguments["project"] = scope.project_key
-    elif _tool_accepts_project(tool_name, tool_spec, input_schema):
-        arguments["project"] = scope.project_key
+    _apply_pinned_project_arg(tool_name, arguments, scope, tool_spec, input_schema)
+
+    if tool_name == "search_tickets":
+        _validate_search_tickets_pinned_scope(arguments, scope)
 
     if tool_name in _MUTATING_SCOPED_TOOLS:
         # link_knowledge.source is always a doc slug/UUID (e.g. 'doc-1'), never an issue key.
@@ -655,7 +704,9 @@ def _check_boundary_capability_mask(
         )
 
 
-def _extract_project_targets(arguments: dict[str, Any]) -> list[str]:
+def _extract_project_targets(
+    arguments: dict[str, Any], *, tool_name: str | None = None
+) -> list[str]:
     """Collect explicit project references and issue-key project prefixes from tool arguments."""
     targets: list[str] = []
     for field_key in ("project", "project_id"):
@@ -668,13 +719,28 @@ def _extract_project_targets(arguments: dict[str, Any]) -> list[str]:
             match = _ISSUE_KEY_REGEX.match(ident.strip().upper())
             if match:
                 targets.append(match.group(1).upper())
+    if tool_name == "search_tickets":
+        _dsl_ws, dsl_proj, dsl_parent = _extract_search_tickets_dsl_targets(arguments)
+        if dsl_proj:
+            targets.append(dsl_proj.strip())
+        if dsl_parent and dsl_parent.strip().lower() != "none":
+            match = _ISSUE_KEY_REGEX.match(dsl_parent.strip().upper())
+            if match:
+                targets.append(match.group(1).upper())
     return targets
 
 
-def _check_boundary_allowlists(boundary: CredentialBoundary, arguments: dict[str, Any]) -> None:
+def _check_boundary_allowlists(
+    boundary: CredentialBoundary,
+    arguments: dict[str, Any],
+    *,
+    tool_name: str | None = None,
+) -> None:
     ws_allow = getattr(boundary, "workspace_allowlist", None)
     if ws_allow:
         raw_ws = arguments.get("workspace") or arguments.get("workspace_id")
+        if not raw_ws and tool_name == "search_tickets":
+            raw_ws, _, _ = _extract_search_tickets_dsl_targets(arguments)
         target_ws = _as_uuid(raw_ws)
         if target_ws is not None and not boundary.allows_workspace(target_ws):
             msg = (
@@ -699,7 +765,7 @@ def _check_boundary_allowlists(boundary: CredentialBoundary, arguments: dict[str
     if not is_proj_restricted:
         return
 
-    for raw_proj in _extract_project_targets(arguments):
+    for raw_proj in _extract_project_targets(arguments, tool_name=tool_name):
         target_uuid = _as_uuid(raw_proj)
         allowed = (
             boundary.allows_project(target_uuid)
@@ -730,4 +796,4 @@ def enforce_credential_boundary_on_tool_call(
 
     _check_boundary_allowed_tools(boundary, tool_name)
     _check_boundary_capability_mask(boundary, tool_name, arguments)
-    _check_boundary_allowlists(boundary, arguments)
+    _check_boundary_allowlists(boundary, arguments, tool_name=tool_name)

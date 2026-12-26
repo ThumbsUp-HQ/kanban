@@ -19,7 +19,11 @@ from mcp.surfaces.agent.read_ticket import (
     normalize_read_ticket_args,
     read_ticket,
 )
-from mcp.surfaces.agent.search_tickets import SEARCH_TICKETS_SCHEMA, search_tickets
+from mcp.surfaces.agent.search_tickets import (
+    SEARCH_TICKETS_SCHEMA,
+    normalize_search_tickets_args,
+    search_tickets,
+)
 from mcp.surfaces.agent.transition_ticket import (
     TRANSITION_TICKET_SCHEMA,
     transition_ticket,
@@ -62,6 +66,7 @@ def create_agent_registry() -> ToolRegistry:
             input_schema=SEARCH_TICKETS_SCHEMA,
             surface=Surface.AGENT,
             handler=search_tickets,
+            pre_validate=normalize_search_tickets_args,
         )
     )
     registry.register(

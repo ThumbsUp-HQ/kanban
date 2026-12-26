@@ -18,6 +18,8 @@ from database.models import (
     ObjectLink,
     ObjectRecord,
     Project,
+    ProjectLabel,
+    ProjectPriority,
     WorkflowState,
 )
 from kanban.api.problems import ProblemException
@@ -95,18 +97,53 @@ def validate_group_axes(
             )
 
 
-def _compile_state_predicates(project: Project, filters: FilterSpec) -> list[Any]:
+def _compile_state_predicates(project: Project | None, filters: FilterSpec) -> list[Any]:
     """Compile state and priority filter conditions."""
     predicates: list[Any] = []
+    ws_sub = aliased(WorkflowState, name="ws_filter_sub")
+    pp_sub = aliased(ProjectPriority, name="pp_filter_sub")
+    state_proj_cond = (
+        ws_sub.project_id == project.id
+        if project is not None
+        else ws_sub.project_id == Issue.project_id
+    )
+    pri_proj_cond = (
+        pp_sub.project_id == project.id
+        if project is not None
+        else pp_sub.project_id == Issue.project_id
+    )
+
     if filters.state_ids:
         predicates.append(Issue.state_id.in_(filters.state_ids))
 
     if filters.state_groups:
         predicates.append(
             Issue.state_id.in_(
-                select(WorkflowState.id).where(
-                    WorkflowState.project_id == project.id,
-                    WorkflowState.state_group.in_(filters.state_groups),
+                select(ws_sub.id).where(
+                    state_proj_cond,
+                    ws_sub.state_group.in_(filters.state_groups),
+                )
+            )
+        )
+
+    lower_state_names = [s.strip().lower() for s in filters.state_names if s and s.strip()]
+    if lower_state_names:
+        predicates.append(
+            Issue.state_id.in_(
+                select(ws_sub.id).where(
+                    state_proj_cond,
+                    func.lower(ws_sub.name).in_(lower_state_names),
+                )
+            )
+        )
+
+    lower_excl_states = [s.strip().lower() for s in filters.exclude_state_names if s and s.strip()]
+    if lower_excl_states:
+        predicates.append(
+            ~Issue.state_id.in_(
+                select(ws_sub.id).where(
+                    state_proj_cond,
+                    func.lower(ws_sub.name).in_(lower_excl_states),
                 )
             )
         )
@@ -114,13 +151,24 @@ def _compile_state_predicates(project: Project, filters: FilterSpec) -> list[Any
     if filters.priority_ids:
         predicates.append(Issue.priority_id.in_(filters.priority_ids))
 
+    lower_pri_slugs = [p.strip().lower() for p in filters.priority_slugs if p and p.strip()]
+    if lower_pri_slugs:
+        predicates.append(
+            Issue.priority_id.in_(
+                select(pp_sub.id).where(
+                    pri_proj_cond,
+                    func.lower(pp_sub.slug).in_(lower_pri_slugs),
+                )
+            )
+        )
+
     if filters.overdue_only:
         predicates.append(Issue.due_date < func.current_date())
         predicates.append(
             Issue.state_id.in_(
-                select(WorkflowState.id).where(
-                    WorkflowState.project_id == project.id,
-                    WorkflowState.state_group.notin_(["completed", "cancelled"]),
+                select(ws_sub.id).where(
+                    state_proj_cond,
+                    ws_sub.state_group.notin_(["completed", "cancelled"]),
                 )
             )
         )
@@ -176,30 +224,66 @@ def _compile_assignee_predicates(filters: FilterSpec, caller_principal_id: uuid.
     return predicates
 
 
-def _compile_labels_predicates(filters: FilterSpec) -> list[Any]:
+def _compile_labels_predicates(project: Project | None, filters: FilterSpec) -> list[Any]:
     """Compile label match predicates."""
-    if not filters.label_ids:
-        return []
-    if filters.label_match == LabelMatch.ALL:
-        return [
-            exists().where(
-                IssueLabel.issue_id == Issue.id,
-                IssueLabel.label_id == lbl_id,
+    predicates: list[Any] = []
+    if filters.label_ids:
+        if filters.label_match == LabelMatch.ALL:
+            predicates.extend(
+                exists().where(
+                    IssueLabel.issue_id == Issue.id,
+                    IssueLabel.label_id == lbl_id,
+                )
+                for lbl_id in filters.label_ids
             )
-            for lbl_id in filters.label_ids
-        ]
-    return [
-        exists().where(
-            IssueLabel.issue_id == Issue.id,
-            IssueLabel.label_id.in_(filters.label_ids),
+        else:
+            predicates.append(
+                exists().where(
+                    IssueLabel.issue_id == Issue.id,
+                    IssueLabel.label_id.in_(filters.label_ids),
+                )
+            )
+
+    lower_label_names = [lbl.strip().lower() for lbl in filters.label_names if lbl and lbl.strip()]
+    if lower_label_names:
+        pl_sub = aliased(ProjectLabel, name="pl_filter_sub")
+        lbl_proj_cond = (
+            pl_sub.project_id == project.id
+            if project is not None
+            else pl_sub.project_id == Issue.project_id
         )
-    ]
+        if filters.label_match == LabelMatch.ALL:
+            predicates.extend(
+                exists().where(
+                    IssueLabel.issue_id == Issue.id,
+                    IssueLabel.label_id == pl_sub.id,
+                    lbl_proj_cond,
+                    func.lower(pl_sub.name) == lbl_name,
+                )
+                for lbl_name in lower_label_names
+            )
+        else:
+            predicates.append(
+                exists().where(
+                    IssueLabel.issue_id == Issue.id,
+                    IssueLabel.label_id == pl_sub.id,
+                    lbl_proj_cond,
+                    func.lower(pl_sub.name).in_(lower_label_names),
+                )
+            )
+    return predicates
 
 
-def _compile_cycle_predicates(project: Project, filters: FilterSpec) -> list[Any]:
+def _compile_cycle_predicates(project: Project | None, filters: FilterSpec) -> list[Any]:
     """Compile cycle filter predicates."""
     if not filters.cycle_ids:
         return []
+    cyc_sub = aliased(Cycle, name="cyc_filter_sub")
+    cycle_proj_cond = (
+        cyc_sub.project_id == project.id
+        if project is not None
+        else cyc_sub.project_id == Issue.project_id
+    )
     cycle_clauses: list[Any] = []
     for c_id in filters.cycle_ids:
         clean = c_id.strip().lower()
@@ -208,9 +292,9 @@ def _compile_cycle_predicates(project: Project, filters: FilterSpec) -> list[Any
         elif clean == "active":
             cycle_clauses.append(
                 Issue.cycle_id.in_(
-                    select(Cycle.id).where(
-                        Cycle.project_id == project.id,
-                        Cycle.status == "active",
+                    select(cyc_sub.id).where(
+                        cycle_proj_cond,
+                        cyc_sub.status == "active",
                     )
                 )
             )
@@ -345,16 +429,11 @@ def compile_issue_filter_predicates(
 
     if project is not None:
         predicates.append(Issue.project_id == project.id)
-        predicates.extend(_compile_state_predicates(project, filters))
-        predicates.extend(_compile_cycle_predicates(project, filters))
-    else:
-        if filters.state_ids:
-            predicates.append(Issue.state_id.in_(filters.state_ids))
-        if filters.priority_ids:
-            predicates.append(Issue.priority_id.in_(filters.priority_ids))
 
+    predicates.extend(_compile_state_predicates(project, filters))
+    predicates.extend(_compile_cycle_predicates(project, filters))
     predicates.extend(_compile_assignee_predicates(filters, caller_principal_id))
-    predicates.extend(_compile_labels_predicates(filters))
+    predicates.extend(_compile_labels_predicates(project, filters))
     predicates.extend(_compile_module_parent_predicates(filters))
     predicates.extend(_compile_dates_predicates(filters))
     predicates.extend(_compile_blocked_predicate(filters))
