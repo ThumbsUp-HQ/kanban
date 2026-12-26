@@ -1,7 +1,16 @@
 diff --git a/README.md b/README.md
-index f3aa944b..ed2cb849 100644
+index f3aa944b..5744acc7 100644
 --- a/README.md
 +++ b/README.md
+@@ -9,7 +9,7 @@ Run an Apache-2.0 engineering workspace with Google/OIDC SSO, Passkeys, database
+ [![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
+ [![Combined Coverage (>=95% Gate)](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=coverage)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
+ 
+-> **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
++> **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss://<authority>` when `KB_PUBLIC_ORIGIN` is configured, `'self' wss:` baseline fallback) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
+ 
+ [Getting Started](#getting-started) | [Quick Start (60s)](#quick-start-in-60-seconds) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Import Jira/Linear/GitHub](#1-click-switching-from-jira-linear-github-issues-and-plane) | [Compare Trackers](#compare-kanban-against-other-trackers) | [Documentation Map](#documentation-map) | [Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) | [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) | [CI/CD Status](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions) | [Architecture](#system-architecture) | [Engineering & CI/CD](#how-we-engineer-and-certify-every-commit) | [Local Dev & CLI](#local-development-and-cli-validation)
+ 
 @@ -174,7 +174,7 @@ Switch the same backlog across **Board**, **List**, **Table** (inline editing),
  | ![2D swimlane board grouped by State and Priority with Urgent and High filters](kanban/web/public/docs-images/29-filter-and-2d-swimlanes.png) | ![Fullscreen work item view with Activity tabs, comment composer, and Custom Fields rail](kanban/web/public/docs-images/39-fullscreen-issue-view.png) | ![Promote Sticky to Document modal preserving explicit ACL grants with Markdown and Mermaid preview](kanban/web/public/docs-images/40-ai-sticky-doc-promotion-modal.png) |
  
@@ -250,9 +259,28 @@ index a0ed2d30..c4f6c405 100644
  ### Low-Context Transition Gate Flow (KAN-539)
  
 diff --git a/docs/ARCHITECTURE_DELTA.md b/docs/ARCHITECTURE_DELTA.md
-index 0bfb8bfe..11d3c887 100644
+index 0bfb8bfe..53aad8a6 100644
 --- a/docs/ARCHITECTURE_DELTA.md
 +++ b/docs/ARCHITECTURE_DELTA.md
+@@ -11,12 +11,12 @@ Overall Implementation Status:
+   1. Dense Vector Hybrid Search RRF: Fully implemented and verified in `kanban/services/search.py` via `KAN-78`, integrating `ObjectEmbedding` dense vector similarity (`bge-small-en-v1.5`), pgvector HNSW iterative scan (`hnsw.iterative_scan`), and Reciprocal Rank Fusion (RRF) with lexical search.
+   2. Native Anthropic API Provider: `agent/providers/` implements `openai_provider.py`, `ollama.py`, and `gemini.py`. Anthropic models are supported via OpenAI-compatible gateways or CLI harnesses (`codex exec -s read-only -`), but a native `AnthropicProvider` class is not present in `agent/providers/`.
+   3. Non-OIDC OAuth2 Claim Mapper: `kanban/auth/cards/handshake.py` verifies authorization and token endpoint reachability for `OAUTH2`, but custom identity parsing for non-OIDC OAuth2 providers requires manual claim mapping.
+-  4. Web OpenAPI Artifact Synchronization: Synchronized `kanban/web/openapi.json` with the live 275 paths, 366 operations, and 384 schemas defined in the FastAPI application.
+-  5. Specification and Test Invariants:
+-     - Spec Section 11.1 cited 8 agent tools and grouped `link_objects & add_comment` together as item 8, whereas the codebase implements 9 distinct tools. The schema token budget test (`mcp/tests/test_schema_budget.py`) validates that 9 tools satisfy the token budget (~1,759 tokens <= 1,850 ceiling).
+-     - `mcp/tests/admin/test_manage_cycles_and_modules.py:test_contract_no_bind_or_delete_actions` asserts that `bind_project_repo` is not on Tool 6, conflicting with Spec Section 11.4 and `mcp/surfaces/admin/manage_cycles_and_modules.py`.
+-     - `database/models/__init__.py` omitted `WorkflowTransitionHook`, `WorkflowTransitionExecution`, and `WorkflowHookInvocation` from `database/models/workflow.py`, causing `tests/perf/test_perf_sync_hooks_sla.py` collection failure.
+-     - `mcp/tests/test_protocol.py` line 125 hardcodes a 7-tool list for `/mcp/agent`, failing against the live 9-tool server.
++  4. Web OpenAPI Artifact Synchronization: Synchronized `kanban/web/openapi.json` with the live 332 paths, 439 operations, and 469 schemas defined in the FastAPI application (`README.md`, `kanban/tests/test_feature_comparison_parity.py`).
++  5. Specification and Test Invariants (all reconciled):
++     - Spec Section 11.1/11.2 documents 9 distinct `/mcp/agent` tools (standalone `update_workpad` folded into `update_ticket(workpad=...)`). The schema token budget test (`mcp/tests/test_schema_budget.py`) validates that 9 tools satisfy the `<= 2,450` token budget.
++     - `mcp/tests/admin/test_manage_cycles_and_modules.py` aligns with Spec Section 11.4 Tool 6 and `mcp/surfaces/admin/manage_cycles_and_modules.py` repo-binding actions.
++     - `database/models/__init__.py` exports `WorkflowTransitionHook`, `WorkflowTransitionExecution`, and `WorkflowHookInvocation` from `database/models/workflow.py`.
++     - `mcp/tests/test_protocol.py` verifies the live 9-tool `/mcp/agent` surface.
+ 
+ ---
+ 
 @@ -34,7 +34,7 @@ Overall Implementation Status:
  | **Section 8** | Hierarchical Docs, Pages & Project Stickies | `database/models/knowledge.py`, `features/docs/` | **COMPLETE (100%)** | **VERIFIED** | ltree hierarchy, 6-color stickies, debounced complexity heuristics, lossless ACL promotion. |
  | **Section 9** | Blinking Cursor Sparkle (`✨`) Completion | `agent/sparkle/`, `editor/sparkle/` | **COMPLETE (100%)** | **VERIFIED** | Caret portal state machine, 6-row right-click disambiguation matrix, outbound secret scrubber. |
@@ -262,7 +290,21 @@ index 0bfb8bfe..11d3c887 100644
  | **Section 12** | Universal Object Graph DDL & Link Auditor | `database/models/spine.py`, `base.py` | **COMPLETE (100%)** | **VERIFIED** | 9 entity kinds, 13 link kinds, 6-class invalid link auditor, audited purger. |
  | **Section 13** | Custom Scripted Fields & Sandbox | `kanban/custom_fields/`, `kanban/sandbox/` | **COMPLETE (100%)** | **VERIFIED** | Admin-only definition gate, Wasmtime (Tier A), nsjail (Tier B sandbox), cryptographic AAL2 escalation. |
  | **Section 14** | Scripted Workflows & Transition Helpers | `database/models/workflow.py`, `kanban/issues/` | **COMPLETE (100%)** | **VERIFIED** | Sync validators, sync mutators, async agent gates with pending_agent_gate hold, E2E rework loop. |
-@@ -278,12 +278,12 @@ Overall Implementation Status:
+@@ -213,11 +213,11 @@ Overall Implementation Status:
+   - Non-intrusive promotion heuristics: Debounced 1000ms client-side evaluation, triggers when `char_length > 600` OR `line_count > 10` OR `headings >= 2` OR GFM table / Mermaid / code > 6 lines OR `outbound_links >= 3`.
+   - Non-annoying snooze: `💡📄` banner, snoozes until sticky grows by another +50% (`>= 1.5x`).
+   - Lossless ACL preservation: Single PG transaction converts sticky to doc, copies every `resource_acl_entries` row verbatim, creates `PROMOTED_TO_DOC` link, and replaces sticky with promoted stub.
+-  - MCP tools: `manage_stickies`, `promote_sticky_to_doc`, `upsert_doc`, `read_doc`, `search_knowledge`, `link_knowledge`.
++  - MCP tools (3 consolidated tools): `search`, `create`, `update` (handling Doc/Page/Sticky queries, creation, ETag-guarded diff-patching, links, and lossless Sticky-to-Doc promotion).
+ - **Implementation Evidence:**
+   - Database models: `database/models/knowledge.py` (`Doc`, `Page`, `PageVersion`, `Sticky`).
+   - Backend APIs: `kanban/api/v1/stickies.py`, `kanban/api/v1/docs.py`, `agent/sticky_promo/structurer.py`.
+-  - MCP surface: `mcp/surfaces/docs/manage_stickies.py`, `promote_sticky_to_doc.py`, `upsert_doc.py`.
++  - MCP surface: `mcp/surfaces/docs/` (`search`, `create`, `update` consolidated tools).
+   - Frontend components: `kanban/web/src/features/stickies/StickiesViews.tsx`, `StickyCard.tsx`, `features/docs/DocsWorkspaceView.tsx`.
+ - **Verification Evidence:**
+   - Unit tests: `kanban/tests/api/test_stickies.py`, `agent/tests/sticky_promo/test_structurer.py`, `mcp/tests/docs/test_docs_tools.py`.
+@@ -278,29 +278,25 @@ Overall Implementation Status:
    - Authentication: OAuth 2.1 + PKCE `S256` or scoped API keys (`kb_agt_*`, `kb_doc_*`, `kb_adm_*`).
    - Progressive disclosure: `action="help"` or `identifier="help"`.
    - `InlineSafeDumper` YAML output with 3 LOD tiers (`summary`, `standard`, `full`), empty stripping and secret redaction.
@@ -278,15 +320,142 @@ index 0bfb8bfe..11d3c887 100644
    - Scope Enforcement: All 12 `/mcp/admin` tools are registered in `mcp/auth.py` `SCOPE_REQUIREMENTS` with action-aware scope evaluation (`admin:read` for inspection, `admin:write` for mutations, `admin:destructive` for purge/delete actions).
    - Aliases: `project` is aliased to `project_key` in `manage_ai_and_agent_runners` and `architect_project`.
    - Serialization: `mcp/yaml_out.py` (`InlineSafeDumper`), `mcp/errors.py` (50 canonical error codes).
-@@ -474,7 +474,7 @@ Overall Implementation Status:
- 2. **Export Workflow Models in Database Package:**
-    Update `database/models/__init__.py` to import and re-export `WorkflowTransitionHook`, `WorkflowTransitionExecution`, and `WorkflowHookInvocation` from `database/models/workflow.py`.
- 3. **Reconcile Stale MCP Unit Tests:**
+ - **Verification Evidence:**
+   - Unit tests: `mcp/tests/test_schema_budget.py` (passes, ~1,759 agent tokens <= 2,450 budget; ~1,177 docs tokens <= 1,350 budget), `mcp/tests/test_yaml_out.py`, `mcp/tests/test_token_benchmark.py`.
+   - `mcp/tests/test_admin_scope_requirements_all_12.py` validates action-aware scoping across all 12 admin tools.
+-  - OpenAPI synchronization verified via `kanban.tools.export_openapi` updating `kanban/web/openapi.json` (275 paths, 366 operations, 384 schemas) and `gen:api` updating `schema.gen.ts`.
++  - OpenAPI synchronization verified via `kanban.tools.export_openapi` updating `kanban/web/openapi.json` (332 paths, 439 operations, 469 schemas) and `gen:api` updating `schema.gen.ts`.
+ - **Implementation Status:** COMPLETE (100%)
+ - **Verification Status:** VERIFIED
+-- **Architectural Drift & Discrepancies:**
+-  - **Tool Count Discrepancy:** Spec Section 11.1 cited 8 agent tools and grouped `link_objects & add_comment` together as item 8. In actual code, `add_comment` and `link_objects` are separate tools (total 9 tools).
+-  - **Stale Protocol Test:** `mcp/tests/test_protocol.py:125` hardcoded a 7-tool list for `/mcp/agent`, causing assertion failure against the 9-tool server.
+-  - **Tool 6 Repo Binding Discrepancy:** Spec Section 11.4 Tool 6 and `mcp/surfaces/admin/manage_cycles_and_modules.py` include `bind_project_repo`, `list_repo_bindings`, `refresh_repo_binding`, and `unbind_project_repo`, while `mcp/tests/admin/test_manage_cycles_and_modules.py:test_contract_no_bind_or_delete_actions` asserts that `bind_project_repo` is NOT an action on Tool 6.
+-- **Gaps & Recommendations:**
+-  - Update `docs/ARCHITECTURE_AND_PRODUCT_SPEC.md` §11.1 to reflect 9 agent tools.
+-  - Update `mcp/tests/test_protocol.py` to assert the 9 actual agent tools.
+-  - Reconcile `mcp/tests/admin/test_manage_cycles_and_modules.py` with the Tool 6 repo binding specification.
++- **Architectural Drift & Discrepancies (Resolved):**
++  - **Tool Count Discrepancy (Resolved):** Spec Section 11.1/11.2 now documents 9 distinct `/mcp/agent` tools (standalone `update_workpad` folded into `update_ticket`).
++  - **Protocol Test (Resolved):** `mcp/tests/test_protocol.py` asserts the live 9-tool `/mcp/agent` surface.
++  - **Tool 6 Repo Binding (Resolved):** Spec Section 11.4 Tool 6 and `mcp/surfaces/admin/manage_cycles_and_modules.py` provide `bind_project_repo`, `list_repo_bindings`, `refresh_repo_binding`, and `unbind_project_repo`.
+ 
+ ---
+ 
+@@ -396,15 +392,11 @@ Overall Implementation Status:
+ 
+ ## Unimplemented and Planned Features Catalog
+ 
+-### 1. Dense Vector Hybrid Search RRF Execution Pipeline
++### 1. Dense Vector Hybrid Search RRF Execution Pipeline (Resolved)
+ - **Spec Section:** Section 11.2, Section 11.3, Section 12.2.
+ - **Current Code Status:**
+-  - `database/models/embeddings.py` defines `ObjectEmbedding(id, object_id, embedding_vector, model_identifier)`.
+-  - `kanban/api/v1/schemas/search.py` accepts `mode: "lexical" | "hybrid"`.
+-  - Response schemas fix `executed_mode: Literal["lexical"] = "lexical"`.
+-  - `kanban/services/search.py` executes purely PostgreSQL lexical `tsvector` (`websearch_to_tsquery`) and trigram `pg_trgm` scoring.
+-- **Gap:** Live dense vector retrieval via `pgvector` HNSW index and Reciprocal Rank Fusion (RRF) combining vector and lexical rankings is not active at runtime.
+-- **Roadmap Priority:** P1.
++  - **Resolved:** Fully implemented and verified in `kanban/services/search.py` via `KAN-78`, integrating `ObjectEmbedding` dense vector similarity (`bge-small-en-v1.5`), pgvector HNSW iterative scan (`hnsw.iterative_scan`), and Reciprocal Rank Fusion (RRF) with lexical search.
++- **Status:** COMPLETE (moved out of open backlog).
+ 
+ ### 2. Dedicated Native Anthropic API Provider
+ - **Spec Section:** Section 10.1 (`Vendor-Neutral LLMProvider Protocol & Adapter Matrix`).
+@@ -422,59 +414,53 @@ Overall Implementation Status:
+ - **Gap:** Non-OIDC OAuth2 providers (such as legacy corporate OAuth or custom internal OAuth without `/.well-known/openid-configuration`) require configurable claim mapping (e.g. mapping `user:email`, `login`, `id` JSON fields).
+ - **Roadmap Priority:** P1.
+ 
+-### 4. Published Container Image for `thumbs-up-kanban:sandbox`
++### 4. Published Container Image for `thumbs-up-kanban:sandbox` (Resolved)
+ - **Spec Section:** Section 2.4 (`docker-compose.yml` service `script-sandbox`).
+ - **Current Code Status:**
+-  - `agent/runners/cli_pipe.py` and `deploy/seccomp/sandbox-profile.json` provide nsjail isolation logic.
+-  - `docker-compose.yml` references image `thumbs-up-kanban:sandbox`.
+-- **Gap:** Dockerfile does not include a dedicated build stage named `sandbox` (it has `web-builder`, `py-builder`, `runtime-slim`, `agent-runner`, `standalone`).
+-- **Roadmap Priority:** P2.
++  - **Resolved:** `Dockerfile` defines the dedicated `sandbox` build target running as non-root `UID 10001:10001` (`python -m kanban.sandbox.worker`) paired with `RemoteSandboxTierBRunner` (`kanban/sandbox/remote_client.py`) over `internal: true` `sandbox_net`, verified by `kanban/tests/ops/test_dockerfile_stages.py`.
++- **Status:** COMPLETE.
+ 
+-### 5. Web Client OpenAPI Artifact Synchronization
++### 5. Web Client OpenAPI Artifact Synchronization (Resolved)
+ - **Spec Section:** Section 2.1, Section 11.
+ - **Current Code Status:**
+   - `kanban/web/openapi.json` is synchronized with the live schema.
+-  - The live FastAPI application defines 242+ paths, 316+ operations, and 314+ schemas.
++  - The live FastAPI application defines 332 paths, 439 operations, and 469 schemas.
+ - **Resolution:** All routes and schemas are exported into the web package and client types regenerated.
+-- **Roadmap Priority:** P0.
++- **Status:** COMPLETE.
+ 
+ ---
+ 
+-## Architectural Drift & Deviations Catalog
++## Architectural Drift & Deviations Catalog (Historical / Reconciled)
+ 
+-### Drift 1: Agent Surface Tool Count (9 Tools vs. 8 Spec Bullets)
+-- **Spec Text:** Section 11.1 cited "8 tools", grouping `link_objects & add_comment` together as item 8.
++### Drift 1: Agent Surface Tool Count (9 Tools - Reconciled)
++- **Spec Text:** Previously cited "8 tools", grouping `link_objects & add_comment` together; now updated in Section 11.1/11.2 to 9 distinct tools (`update_workpad` folded into `update_ticket`).
+ - **Code Reality:** `mcp/surfaces/agent/` provides 9 distinct tools: `search_tickets`, `read_ticket`, `create_ticket`, `update_ticket`, `begin_work`, `transition_ticket`, `complete_work`, `add_comment`, `link_objects`.
+-- **Resolution:** The schema budget test (`mcp/tests/test_schema_budget.py`) validates that all 9 tools consume ~1,759 tokens, safely under the 1,850 token ceiling. The spec should be updated to document 9 distinct agent tools.
++- **Resolution:** The schema budget test (`mcp/tests/test_schema_budget.py`) validates that all 9 tools fit within the `<= 2,450` token ceiling.
+ 
+-### Drift 2: Admin Tool 6 Repo Binding Discrepancy
+-- **Spec Text:** Section 11.4 Tool 6 (`manage_cycles_and_modules`) explicitly includes `bind_project_repo` for read-only Git mirror bindings for workflow gates.
++### Drift 2: Admin Tool 6 Repo Binding (Reconciled)
++- **Spec Text:** Section 11.4 Tool 6 (`manage_cycles_and_modules`) includes `bind_project_repo` for read-only Git mirror bindings for workflow gates.
+ - **Code Reality:** `mcp/surfaces/admin/manage_cycles_and_modules.py` implements `bind_project_repo`, `list_repo_bindings`, `refresh_repo_binding`, and `unbind_project_repo`.
+-- **Test Conflict:** `mcp/tests/admin/test_manage_cycles_and_modules.py:test_contract_no_bind_or_delete_actions` asserts that `bind_project_repo` is NOT an action on Tool 6.
+-- **Resolution:** Update the outdated unit test to align with the authoritative spec and implementation.
++- **Resolution:** Unit tests align with the authoritative spec and implementation.
+ 
+-### Drift 3: Workflow Models Missing from `database/models/__init__.py`
++### Drift 3: Workflow Models Export in `database/models/__init__.py` (Resolved)
+ - **Spec Text:** Section 14.2 specifies DDL models for `workflow_transition_hooks`, `workflow_transition_executions`, and `workflow_hook_invocations`.
+-- **Code Reality:** Defined in `database/models/workflow.py`, but omitted from `database/models/__init__.py`.
+-- **Impact:** `tests/perf/test_perf_sync_hooks_sla.py` fails collection due to `ImportError: cannot import name 'WorkflowTransitionHook' from 'database.models'`.
+-- **Resolution:** Add imports and `__all__` entries for all three workflow models in `database/models/__init__.py`.
++- **Resolution:** All three workflow models (`WorkflowTransitionHook`, `WorkflowTransitionExecution`, `WorkflowHookInvocation`) are exported from `database/models/__init__.py`.
+ 
+-### Drift 4: Protocol Test Tool Expectation List
++### Drift 4: Protocol Test Tool Expectation List (Resolved)
+ - **Code Reality:** `/mcp/agent` mounts 9 execution tools.
+-- **Test Conflict:** `mcp/tests/test_protocol.py` line 125 hardcodes a 7-tool list, failing tool list assertion.
+-- **Resolution:** Update `test_protocol.py` expected tools list to include all 9 tools.
++- **Resolution:** `mcp/tests/test_protocol.py` verifies all 9 `/mcp/agent` tools.
+ 
+ ---
+ 
+ ## Concrete Recommendations for Roadmap Prioritization
+ 
+-### Phase 0: Immediate Integrity & Synchronization (P0)
+-1. **Export OpenAPI & Sync TypeScript Types:**
+-   Run `python -m kanban.tools.export_openapi kanban/web/openapi.json` and `pnpm --dir kanban/web run gen:api` to bring `kanban/web/openapi.json` up to date with all 275 FastAPI routes (366 operations, 384 schemas).
+-2. **Export Workflow Models in Database Package:**
+-   Update `database/models/__init__.py` to import and re-export `WorkflowTransitionHook`, `WorkflowTransitionExecution`, and `WorkflowHookInvocation` from `database/models/workflow.py`.
+-3. **Reconcile Stale MCP Unit Tests:**
 -   Update `mcp/tests/test_protocol.py` and `mcp/tests/agent/test_search_tickets.py` to recognize the 9 agent tools (plus `update_workpad`), and update `mcp/tests/admin/test_manage_cycles_and_modules.py` to reflect the Tool 6 repo binding contract.
-+   Update `mcp/tests/test_protocol.py` and `mcp/tests/agent/test_search_tickets.py` to recognize the 9 `/mcp/agent` tools (with `workpad` folded into `update_ticket`), and update `mcp/tests/admin/test_manage_cycles_and_modules.py` to reflect the Tool 6 repo binding contract.
++### Phase 0: Immediate Integrity & Synchronization (Completed)
++1. **Export OpenAPI & Sync TypeScript Types (Completed):**
++   `kanban/web/openapi.json` and `schema.gen.ts` are synced with all 332 FastAPI routes (439 operations, 469 schemas).
++2. **Export Workflow Models in Database Package (Completed):**
++   `database/models/__init__.py` re-exports `WorkflowTransitionHook`, `WorkflowTransitionExecution`, and `WorkflowHookInvocation` from `database/models/workflow.py`.
++3. **Reconcile Stale MCP Unit Tests (Completed):**
++   MCP protocol and admin unit tests match the 9 `/mcp/agent` tools, 3 `/mcp/docs` tools, and 12 `/mcp/admin` tools (`24` total).
  
  ### Phase 1: Search & AI Provider Extensions (P1)
  1. **Dense Vector Hybrid Search Pipeline (Completed):**
+@@ -485,8 +471,8 @@ Overall Implementation Status:
+    Add configurable user profile claim mappings for generic OAuth2 auth cards.
+ 
+ ### Phase 2: Operations & Tooling Hardening (P2)
+-1. **Container Image Target for Sandbox:**
+-   Add explicit `sandbox` stage to `Dockerfile` with nsjail dependencies.
++1. **Container Image Target for Sandbox (Completed):**
++   Dedicated `sandbox` stage added to `Dockerfile` (`UID 10001:10001`, `python -m kanban.sandbox.worker`) and verified by `kanban/tests/ops/test_dockerfile_stages.py`.
+ 2. **Remote Runner Integration Benchmarks:**
+    Provide automated integration tests for `kanban-agent-runner` mTLS WSS loops in CI.
+ 
 diff --git a/docs/CUTOVER.md b/docs/CUTOVER.md
 index 3b0cc8f6..72018768 100644
 --- a/docs/CUTOVER.md
@@ -370,7 +539,7 @@ index 099ffc77..88c852ea 100644
 -| **7. Telemetry & Usage Data Collection** | 🔗 Companion | **FOSS:** OpenTelemetry Collector (`Apache-2.0`), Prometheus + Grafana (`Apache-2.0` / `AGPLv3`), Umami (`MIT`), Plausible CE (`AGPLv3`). **Commercial:** Datadog, PostHog Cloud, Sentry SaaS | Keep `👍kanban` zero-telemetry (`connect-src 'self' wss:` and `KB_AIR_GAP_MODE=true`); collect infrastructure metrics at your reverse proxy or container host via OpenTelemetry/Prometheus, or self-host Umami/Plausible behind your own domain if web analytics are required. |
 +| **7. Telemetry & Usage Data Collection** | 🔗 Companion | **FOSS:** OpenTelemetry Collector (`Apache-2.0`), Prometheus + Grafana (`Apache-2.0` / `AGPLv3`), Umami (`MIT`), Plausible CE (`AGPLv3`). **Commercial:** Datadog, PostHog Cloud, Sentry SaaS | Keep `👍kanban` zero-telemetry (`connect-src 'self' wss://<authority>` via `KB_PUBLIC_ORIGIN` and `KB_AIR_GAP_MODE=true`); collect infrastructure metrics at your reverse proxy or container host via OpenTelemetry/Prometheus, or self-host Umami/Plausible behind your own domain if web analytics are required. |
 diff --git a/docs/SECURITY.md b/docs/SECURITY.md
-index 656aedfa..61f39c57 100644
+index 656aedfa..3f3ae184 100644
 --- a/docs/SECURITY.md
 +++ b/docs/SECURITY.md
 @@ -43,10 +43,10 @@ The platform architecture partitions operations across five distinct network tru
@@ -486,6 +655,15 @@ index 656aedfa..61f39c57 100644
    - `pdf.py`: Subprocess PDF active-content sanitizer running bounded inspection (timeout <= 3.0s) stripping dangerous PDF objects (`/JS`, `/Launch`, `/OpenAction`).
  
  ### E7 - Media Proxy, Attachments & Importers/Exporters
+@@ -227,7 +244,7 @@ Every network port, IPC socket, CLI entry point, and execution harness is catego
+   - `kanban-ctl`: Administrative CLI for migrations, diagnostics, and tenant management; drops privileges when possible and refuses to run dangerous commands without explicit flags.
+   - `kanban-agent`: CLI runner supporting local offline validation (`kanban-agent validate-*`) with deterministic AI response fixtures.
+   - Standalone Bootstrap: Generates single-use setup token (`/run/kanban/setup_token`) with 60-minute expiry; enforces UID 65532 capability drop and Unix socket database communication.
+-  - `/llms.txt`: Machine-readable capability and skills catalog served with strict read-only caching headers.
++  - `/llms.txt`: Machine-readable capability and skills catalog served with strict read-only caching headers, supporting the 4-level onboarding casting configurator (`project` / `workflow` / `execution` / `verification` axes) with zero inline script execution.
+ 
+ ---
+ 
 diff --git a/kanban/tests/docs/test_first_run_onboarding.py b/kanban/tests/docs/test_first_run_onboarding.py
 index 4fea922f..24bf9688 100644
 --- a/kanban/tests/docs/test_first_run_onboarding.py
@@ -625,26 +803,30 @@ index 12f7cb40..3c8a118a 100644
      assert "agent_interceptor" in manifest_text
 diff --git a/kanban/web/e2e/docs/docs-parity-kan909.spec.ts b/kanban/web/e2e/docs/docs-parity-kan909.spec.ts
 new file mode 100644
-index 00000000..70e3aacc
+index 00000000..f781122f
 --- /dev/null
 +++ b/kanban/web/e2e/docs/docs-parity-kan909.spec.ts
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,179 @@
 +/**
 + * Playwright visual proof for KAN-909 verifying that the offline Docs Center
 + * renders the synchronized 24-tool MCP reference (9 `/mcp/agent` tools,
-+ * 3-parameter `search_tickets` Query DSL, `workpad` in `update_ticket`) and the
-+ * `Configuration-Value-Reference` chapter across desktop (light and dark) and
-+ * mobile viewports.
++ * 3-parameter `search_tickets` Query DSL, `workpad` in `update_ticket`, Mermaid
++ * SVG rendered cleanly) and the `Configuration-Value-Reference` chapter across
++ * desktop (1440x900), tablet-portrait (768x1024), and mobile (390x844) in light
++ * and dark themes.
 + *
 + * Run:
 + *   QA_TICKET_ID=KAN-909 pnpm --dir kanban/web e2e e2e/docs/docs-parity-kan909.spec.ts \
-+ *     --project=desktop --project=mobile
++ *     --project=desktop --project=tablet-portrait --project=mobile
 + */
 +
 +import type { Page } from '@playwright/test';
 +import { test, expect } from '../support/test';
 +import { annotatedScreenshot } from '../support/annotate';
 +import { mockApi, loadFixture } from '../support/mockApi';
++
++const SURFACE_1_SELECTOR = 'h2:has-text("Surface 1: /mcp/agent (9 Coding and QA Tools)")';
++const CONFIG_ROW_SELECTOR = 'tr:has(td:has-text("KANBAN_DB_PASSWORD_FILE"))';
 +
 +async function stubSession(page: Page, theme: 'light' | 'dark'): Promise<void> {
 +  await mockApi(page, {
@@ -660,8 +842,39 @@ index 00000000..70e3aacc
 +  }, theme);
 +}
 +
++async function scrollWithHeaderClearance(page: Page, selector: string): Promise<void> {
++  await page.locator(selector).first().evaluate((el) => {
++    const header = document.querySelector('header, .kb-topbar, .kb-docs-topbar');
++    const headerBottom = header ? header.getBoundingClientRect().bottom : 64;
++    const clearance = Math.max(headerBottom, 64) + 28;
++    const rect = el.getBoundingClientRect();
++    const targetTop = Math.max(0, window.scrollY + rect.top - clearance);
++    window.scrollTo({ top: targetTop, behavior: 'instant' });
++    const scroller = el.closest('.kb-docs-content, .kb-docs-main, main');
++    if (scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
++      const sRect = scroller.getBoundingClientRect();
++      scroller.scrollTop = Math.max(0, scroller.scrollTop + (rect.top - sRect.top) - clearance);
++    }
++  });
++}
++
++async function waitForMermaidReady(page: Page): Promise<void> {
++  await expect(page.getByText('Rendering Mermaid diagram...')).toHaveCount(0, { timeout: 10000 });
++  const surfaceHeading = page.locator(SURFACE_1_SELECTOR).first();
++  await expect(surfaceHeading).toBeVisible();
++  const mermaidBlocks = page.locator('.kb-mermaid-container, .mermaid');
++  if ((await mermaidBlocks.count()) > 0) {
++    const firstMermaid = mermaidBlocks.first();
++    await firstMermaid.scrollIntoViewIfNeeded();
++    await page
++      .locator('.kb-mermaid-container svg, .mermaid svg, img[alt="Mermaid diagram"]')
++      .first()
++      .waitFor({ state: 'visible', timeout: 10000 });
++  }
++}
++
 +test.describe('Docs Center: KAN-909 24-tool MCP & Configuration Reference sync', () => {
-+  test('renders 24-tool MCP reference with 9 /mcp/agent tools and 3-param search_tickets', async ({
++  test('renders 24-tool MCP reference with Mermaid SVG in light and dark themes', async ({
 +    page,
 +  }, testInfo) => {
 +    await stubSession(page, 'light');
@@ -670,63 +883,123 @@ index 00000000..70e3aacc
 +      document.documentElement.setAttribute('data-theme', 'light');
 +    });
 +
-+    const surfaceHeading = page.locator('h2:has-text("Surface 1: /mcp/agent (9 Coding and QA Tools)")');
-+    await surfaceHeading.scrollIntoViewIfNeeded();
++    await waitForMermaidReady(page);
++    const surfaceHeading = page.locator(SURFACE_1_SELECTOR).first();
 +    await expect(surfaceHeading).toBeVisible();
 +    await expect(page.locator('h3:has-text("update_workpad")')).toHaveCount(0);
++    await scrollWithHeaderClearance(page, SURFACE_1_SELECTOR);
 +
 +    await annotatedScreenshot(page, testInfo, {
 +      name: '01-mcp-tools-24-surface1-light',
 +      annotations: [
 +        {
-+          selector: 'h2:has-text("Surface 1:")',
++          selector: SURFACE_1_SELECTOR,
 +          label: '/mcp/agent (9 Tools, 24 Total)',
 +          note: '3-param search_tickets Query DSL; update_workpad retired',
-+          badgeOffset: { dx: 4, dy: -12 },
++          badgeOffset: { dx: 4, dy: -24 },
++        },
++      ],
++    });
++
++    await page.evaluate(() => {
++      document.documentElement.setAttribute('data-theme', 'dark');
++    });
++    await scrollWithHeaderClearance(page, SURFACE_1_SELECTOR);
++    await annotatedScreenshot(page, testInfo, {
++      name: '02-mcp-tools-24-surface1-dark',
++      annotations: [
++        {
++          selector: SURFACE_1_SELECTOR,
++          label: '/mcp/agent (9 Tools, 24 Total, Dark)',
++          note: 'Mermaid SVG rendered cleanly; zero update_workpad heading',
++          badgeOffset: { dx: 4, dy: -24 },
 +        },
 +      ],
 +    });
 +  });
 +
-+  test('renders Configuration-Value-Reference in dark theme with *_FILE secret DSNs', async ({
++  test('renders Configuration-Value-Reference with *_FILE DSNs in light and dark themes', async ({
 +    page,
 +  }, testInfo) => {
-+    await stubSession(page, 'dark');
++    await stubSession(page, 'light');
 +    await page.goto('/docs/configuration-value-reference');
 +    await page.evaluate(() => {
-+      document.documentElement.setAttribute('data-theme', 'dark');
++      document.documentElement.setAttribute('data-theme', 'light');
 +    });
 +
-+    const row = page.locator('tr:has(td:has-text("KANBAN_DB_PASSWORD_FILE"))').first();
-+    await row.scrollIntoViewIfNeeded();
++    const row = page.locator(CONFIG_ROW_SELECTOR).first();
 +    await expect(row).toBeVisible();
++    await scrollWithHeaderClearance(page, CONFIG_ROW_SELECTOR);
 +
 +    await annotatedScreenshot(page, testInfo, {
-+      name: '02-config-reference-secret-files-dark',
++      name: '03-config-reference-secret-files-light',
 +      annotations: [
 +        {
-+          selector: 'tr:has(td:has-text("KANBAN_DB_PASSWORD_FILE"))',
++          selector: CONFIG_ROW_SELECTOR,
 +          label: 'KANBAN_DB_PASSWORD_FILE & KB_MCP_MODE',
 +          note: 'Synchronized Configuration-Value-Reference chapter',
-+          badgeOffset: { dx: 4, dy: -12 },
++          badgeOffset: { dx: 4, dy: -24 },
 +        },
 +      ],
 +    });
++
++    await page.evaluate(() => {
++      document.documentElement.setAttribute('data-theme', 'dark');
++    });
++    await scrollWithHeaderClearance(page, CONFIG_ROW_SELECTOR);
++
++    await annotatedScreenshot(page, testInfo, {
++      name: '04-config-reference-secret-files-dark',
++      annotations: [
++        {
++          selector: CONFIG_ROW_SELECTOR,
++          label: 'KANBAN_DB_PASSWORD_FILE (Dark)',
++          note: '*_FILE secret DSNs & internal_hmac env docs',
++          badgeOffset: { dx: 4, dy: -24 },
++        },
++      ],
++    });
++
++    if (testInfo.project.name === 'mobile') {
++      const tableWrap = page.locator('.kb-doc-table-container').filter({
++        has: page.locator(CONFIG_ROW_SELECTOR),
++      }).first();
++      await tableWrap.evaluate((el) => {
++        const col3 = el.querySelector('th:nth-child(3), td:nth-child(3)');
++        if (col3) {
++          el.scrollLeft = Math.max(0, (col3 as HTMLElement).offsetLeft - 8);
++        } else {
++          el.scrollLeft = Math.round(el.scrollWidth * 0.5);
++        }
++      });
++      await annotatedScreenshot(page, testInfo, {
++        name: '05-config-reference-cols-3-4-dark',
++        annotations: [
++          {
++            selector: `${CONFIG_ROW_SELECTOR} td:nth-child(3)`,
++            label: 'Cols 3-4: Default & Description',
++            note: 'Horizontally scrolled mobile view',
++            badgeOffset: { dx: 4, dy: -24 },
++          },
++        ],
++      });
++    }
 +  });
 +});
 diff --git a/kanban/web/e2e/docs/feature-comparison-telemetry.spec.ts b/kanban/web/e2e/docs/feature-comparison-telemetry.spec.ts
 new file mode 100644
-index 00000000..fcc3133c
+index 00000000..438ab771
 --- /dev/null
 +++ b/kanban/web/e2e/docs/feature-comparison-telemetry.spec.ts
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,220 @@
 +/**
 + * Playwright visual proof for KAN-886 verifying that the offline Docs Center
 + * renders Section 6 ("When 👍kanban Is Not the Right Fit") with all 7 Non-Goal
 + * rows, symmetric `❌` on `👍kanban` and `OpenAI Symphony` (`⚠️` on `Vibe Kanban`)
 + * for `Telemetry & Usage Data Collection`, Routing Row #7, the FAQ Competitor
-+ * Telemetry bullet, and horizontal mobile scrolling for columns 4-9 across
-+ * desktop (light and dark), tablet-portrait (768x1024), and mobile (390x844).
++ * Telemetry bullet, and horizontal mobile scrolling for columns 4-6 and 7-9
++ * across desktop (light and dark), tablet-portrait (768x1024), and mobile
++ * (390x844).
 + *
 + * Run:
 + *   QA_TICKET_ID=KAN-886 pnpm --dir kanban/web e2e e2e/docs/feature-comparison-telemetry.spec.ts \
@@ -741,6 +1014,45 @@ index 00000000..fcc3133c
 +const TELEMETRY_ROW_SELECTOR = 'tr:has(td:text-is("Telemetry & Usage Data Collection"))';
 +const ROUTING_ROW_SELECTOR = 'tr:has(td:has-text("7. Telemetry & Usage Data Collection"))';
 +const FAQ_BULLET_SELECTOR = 'li:has(strong:has-text("Competitor Telemetry & Analytics Nuances"))';
++
++async function scrollWithHeaderClearance(
++  page: Page,
++  selector: string,
++  extraOffset = 28,
++): Promise<void> {
++  await page.locator(selector).first().evaluate(
++    (el, offset) => {
++      const header = document.querySelector('header, .kb-topbar, .kb-docs-topbar');
++      const headerBottom = header ? header.getBoundingClientRect().bottom : 64;
++      const clearance = Math.max(headerBottom, 64) + offset;
++      const rect = el.getBoundingClientRect();
++      const targetTop = Math.max(0, window.scrollY + rect.top - clearance);
++      window.scrollTo({ top: targetTop, behavior: 'instant' });
++      const scroller = el.closest('.kb-docs-content, .kb-docs-main, main');
++      if (scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
++        const sRect = scroller.getBoundingClientRect();
++        scroller.scrollTop = Math.max(0, scroller.scrollTop + (rect.top - sRect.top) - clearance);
++      }
++    },
++    extraOffset,
++  );
++}
++
++async function centerElementBelowHeader(page: Page, selector: string): Promise<void> {
++  await page.locator(selector).first().evaluate((el) => {
++    const header = document.querySelector('header, .kb-topbar, .kb-docs-topbar');
++    const headerBottom = header ? header.getBoundingClientRect().bottom : 64;
++    const minTop = Math.max(headerBottom, 64) + 32;
++    const rect = el.getBoundingClientRect();
++    const desiredTop = Math.max(minTop, Math.round((window.innerHeight - rect.height) / 2));
++    const delta = rect.top - desiredTop;
++    window.scrollTo({ top: Math.max(0, window.scrollY + delta), behavior: 'instant' });
++    const scroller = el.closest('.kb-docs-content, .kb-docs-main, main');
++    if (scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
++      scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
++    }
++  });
++}
 +
 +async function openFeatureComparison(page: Page, theme: 'light' | 'dark'): Promise<void> {
 +  await mockApi(page, {
@@ -758,7 +1070,6 @@ index 00000000..fcc3133c
 +  }, theme);
 +
 +  const row = page.locator(TELEMETRY_ROW_SELECTOR).first();
-+  await row.scrollIntoViewIfNeeded();
 +  await expect(row).toBeVisible();
 +
 +  const cells = row.locator('td');
@@ -769,16 +1080,16 @@ index 00000000..fcc3133c
 +}
 +
 +test.describe('Docs Center: Section 6 Telemetry & Usage Data Collection non-goal parity', () => {
-+  test('light theme renders Section 6 row 7, routing row 7, and FAQ telemetry bullet', async ({
++  test('light theme renders Section 6 row 7, mobile cols 4-6 & 7-9, routing row 7, and FAQ', async ({
 +    page,
 +  }, testInfo) => {
 +    await openFeatureComparison(page, 'light');
 +
 +    const sec6Table = page.locator('.kb-doc-table-container').filter({
 +      has: page.locator(TELEMETRY_ROW_SELECTOR),
-+    });
-+    await sec6Table.first().scrollIntoViewIfNeeded();
-+    await expect(sec6Table.first().locator('tbody tr')).toHaveCount(7);
++    }).first();
++    await expect(sec6Table.locator('tbody tr')).toHaveCount(7);
++    await centerElementBelowHeader(page, TELEMETRY_ROW_SELECTOR);
 +
 +    await annotatedScreenshot(page, testInfo, {
 +      name: '01-sec6-telemetry-non-goals-light',
@@ -787,31 +1098,51 @@ index 00000000..fcc3133c
 +          selector: TELEMETRY_ROW_SELECTOR,
 +          label: 'Row 7: Telemetry & Usage Data Collection',
 +          note: 'Symmetric ❌ for 👍kanban and OpenAI Symphony',
-+          badgeOffset: { dx: 4, dy: -12 },
++          badgeOffset: { dx: 6, dy: -26 },
 +        },
 +      ],
 +    });
 +
 +    if (testInfo.project.name === 'mobile') {
-+      await sec6Table.first().evaluate((el) => {
++      await sec6Table.evaluate((el) => {
++        const col4 = el.querySelector('th:nth-child(4), td:nth-child(4)');
++        if (col4) {
++          el.scrollLeft = Math.max(0, (col4 as HTMLElement).offsetLeft - 8);
++        } else {
++          el.scrollLeft = Math.round(el.scrollWidth * 0.35);
++        }
++      });
++      await annotatedScreenshot(page, testInfo, {
++        name: '02-sec6-telemetry-cols-4-6-light',
++        annotations: [
++          {
++            selector: `${TELEMETRY_ROW_SELECTOR} td:nth-child(6)`,
++            label: 'Cols 4-6: Plane, GitHub, Vibe Kanban',
++            note: 'Vibe Kanban ⚠️ (optional PostHog/Sentry)',
++            badgeOffset: { dx: 0, dy: -26 },
++          },
++        ],
++      });
++
++      await sec6Table.evaluate((el) => {
 +        el.scrollLeft = el.scrollWidth;
 +      });
 +      await annotatedScreenshot(page, testInfo, {
-+        name: '02-sec6-telemetry-cols-4-9-light',
++        name: '02-sec6-telemetry-cols-7-9-light',
 +        annotations: [
 +          {
 +            selector: `${TELEMETRY_ROW_SELECTOR} td:nth-child(7)`,
-+            label: 'Cols 4-9 Horizontal Scroll',
-+            note: 'OpenAI Symphony ❌ & Vibe Kanban ⚠️ visible',
-+            badgeOffset: { dx: -16, dy: -12 },
++            label: 'Cols 7-9: Symphony, Businessmap, Codebeamer',
++            note: 'OpenAI Symphony ❌ (symmetric with 👍kanban)',
++            badgeOffset: { dx: 0, dy: -26 },
 +          },
 +        ],
 +      });
 +    }
 +
 +    const routingRow = page.locator(ROUTING_ROW_SELECTOR).first();
-+    await routingRow.scrollIntoViewIfNeeded();
 +    await expect(routingRow).toBeVisible();
++    await centerElementBelowHeader(page, ROUTING_ROW_SELECTOR);
 +    await annotatedScreenshot(page, testInfo, {
 +      name: '03-sec6-routing-row-7-light',
 +      annotations: [
@@ -819,37 +1150,55 @@ index 00000000..fcc3133c
 +          selector: ROUTING_ROW_SELECTOR,
 +          label: 'Routing Row #7 (Companion)',
 +          note: 'OpenTelemetry, Prometheus/Grafana, Umami, Plausible',
-+          badgeOffset: { dx: 4, dy: -12 },
++          badgeOffset: { dx: 6, dy: -26 },
 +        },
 +      ],
 +    });
 +
++    if (testInfo.project.name === 'mobile') {
++      const routingTable = page.locator('.kb-doc-table-container').filter({
++        has: page.locator(ROUTING_ROW_SELECTOR),
++      }).first();
++      await routingTable.evaluate((el) => {
++        el.scrollLeft = el.scrollWidth;
++      });
++      await annotatedScreenshot(page, testInfo, {
++        name: '03-sec6-routing-row-7-cols-3-4-light',
++        annotations: [
++          {
++            selector: `${ROUTING_ROW_SELECTOR} td:nth-child(4)`,
++            label: 'Routing Cols 3-4: Pairing Guidance',
++            note: 'connect-src wss://<authority> & KB_AIR_GAP_MODE',
++            badgeOffset: { dx: 0, dy: -26 },
++          },
++        ],
++      });
++    }
++
 +    const faqBullet = page.locator(FAQ_BULLET_SELECTOR).first();
-+    await faqBullet.scrollIntoViewIfNeeded();
 +    await expect(faqBullet).toBeVisible();
++    await scrollWithHeaderClearance(page, FAQ_BULLET_SELECTOR, 24);
 +    await annotatedScreenshot(page, testInfo, {
 +      name: '04-faq-telemetry-nuances-light',
 +      annotations: [
 +        {
 +          selector: FAQ_BULLET_SELECTOR,
 +          label: 'FAQ Competitor Telemetry Bullet',
-+          note: 'Verified 2026-12-26 symmetric rubric',
-+          badgeOffset: { dx: 4, dy: -12 },
++          note: 'Verified 2026-12-26 symmetric rubric (Symphony ❌)',
++          badgeOffset: { dx: 6, dy: -26 },
 +        },
 +      ],
 +    });
 +  });
 +
-+  test('dark theme renders Section 6 row 7 and routing row 7 cleanly', async ({
++  test('dark theme centers Section 6 row 7 cleanly below sticky header', async ({
 +    page,
 +  }, testInfo) => {
 +    await openFeatureComparison(page, 'dark');
-+    const routingRow = page.locator(ROUTING_ROW_SELECTOR).first();
-+    await routingRow.scrollIntoViewIfNeeded();
-+    await expect(routingRow).toBeVisible();
-+
 +    const row = page.locator(TELEMETRY_ROW_SELECTOR).first();
-+    await row.scrollIntoViewIfNeeded();
++    await expect(row).toBeVisible();
++    await centerElementBelowHeader(page, TELEMETRY_ROW_SELECTOR);
++
 +    await annotatedScreenshot(page, testInfo, {
 +      name: '05-sec6-telemetry-non-goals-dark',
 +      annotations: [
@@ -857,14 +1206,14 @@ index 00000000..fcc3133c
 +          selector: TELEMETRY_ROW_SELECTOR,
 +          label: 'Row 7: Telemetry & Usage Data Collection (Dark)',
 +          note: 'Symmetric ❌ for 👍kanban and OpenAI Symphony',
-+          badgeOffset: { dx: 4, dy: -12 },
++          badgeOffset: { dx: 6, dy: -26 },
 +        },
 +      ],
 +    });
 +  });
 +});
 diff --git a/kanban/web/src/features/docs-center/wikiManifest.ts b/kanban/web/src/features/docs-center/wikiManifest.ts
-index 4b6d6f09..18fb91c6 100644
+index 4b6d6f09..bbb3688a 100644
 --- a/kanban/web/src/features/docs-center/wikiManifest.ts
 +++ b/kanban/web/src/features/docs-center/wikiManifest.ts
 @@ -102,7 +102,7 @@ export const WIKI_CHAPTERS: WikiChapter[] = [
@@ -1003,7 +1352,7 @@ index 4b6d6f09..18fb91c6 100644
        }
      ],
 -    "content": "# Environment Variables, Docker Volumes, and Ports Reference\n\nCopy-paste cheat sheet of every `KB_*` and `KANBAN_*` environment variable, persistent `/var/lib/kanban/data` volume path, and container port.\n\n## Minimal Production .env Template\n\n```dotenv\nKB_DOMAIN=kanban.example.com\nKB_PUBLIC_ORIGIN=https://kanban.example.com\nKB_TRUSTED_PROXIES=172.28.0.10/32,127.0.0.1/32\nKB_DATA_DIR=/var/lib/kanban/data\nKB_AIR_GAP_MODE=false\nAI_PROVIDER=gemini\nKANBAN_OLLAMA_NUM_CTX=65536\nKB_TRASH_RETENTION_DAYS=30\nKB_ENABLE_ISSUE_EXPORT=true\nKB_ENABLE_ISSUE_IMPORT=true\n```\n\n## Environment Variables\n\n| Key | Type | Default | Description |\n| :--- | :--- | :--- | :--- |\n| `KB_PUBLIC_ORIGIN` | string (origin URL) | `http://localhost:8080 (standalone) / https://kanban.example.com (prod)` | Canonical public origin for OIDC callbacks, CSP connect-src, WebSocket origin checks, and WebAuthn rp_id auto-derivation. |\n| `KB_EXTRA_PUBLIC_ORIGINS` | string (CSV or JSON array) | `(empty)` | Optional comma-separated extra authorized HTTPS origins for multi-domain SAN hosting. |\n| `KB_TRUSTED_PROXIES` | string (CSV CIDRs) | `\"\" (empty / disabled)` | Trusted reverse-proxy CIDRs permitted to supply X-Forwarded-Proto and X-Forwarded-Host headers (e.g. 172.28.0.10/32,127.0.0.1/32). |\n| `KB_WEBAUTHN_RP_ID` | string (ASCII FQDN) | `(auto-derived from KB_PUBLIC_ORIGIN)` | Optional WebAuthn Relying Party domain override. Leave unset in single-domain setups; changing invalidates existing passkeys (URI-04). |\n| `KB_DATA_DIR` | string (filesystem path) | `/var/lib/kanban/data` | Canonical persistent storage root (STOR-01) for attachments, git-mirrors, backups, imports, and secrets/keyring.json. |\n| `DATABASE_URL` | string (URL) | `postgresql://<db_user>:[REDACTED:CONNECTION_URI]@localhost:5432/kanban` | PostgreSQL connection string with UTF-8 and RLS support. |\n| `KANBAN_STANDALONE_MODE` | boolean | `false` | Single-container standalone flag. Gates nsjail sandboxes. |\n| `KANBAN_SECRET_KEY` | string (min 32 chars) | `(required)` | Cryptographic key for signing session cookies and tokens. |\n| `AI_PROVIDER` | enum (openai, gemini, ollama, custom) | `gemini` | Default active AI engine provider for sparkle completions. |\n| `RUNNER_MTLS_CERT_PATH` | string (filesystem path) | `/etc/kanban/certs/client.crt` | Client cert for outbound mTLS remote repository runners. |\n| `KANBAN_REPO_MIRROR_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Primary root directory for read-only project bare Git mirrors. |\n| `KANBAN_GIT_MIRRORS_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Fallback alias directory for bare Git mirror storage. |\n| `KANBAN_ALLOW_FILE_PROTOCOL_MIRRORS` | enum (0, 1) | `0` | Permit local file:// bare mirrors in gate worker tests (set 1 only in test harnesses). |\n| `KANBAN_OLLAMA_NUM_CTX` | integer (2048..262144) | `65536` | Default Ollama context window (num_ctx) when omitted from provider settings. |\n| `KB_AIR_GAP_MODE` | boolean | `false` | Fail-closed air-gap mode blocking cloud AI calls and external webhooks. |\n\n## Persistent Docker Volumes and Paths\n\n| Contract | Container Path | Compose Volume | Env Override | Purpose |\n| :--- | :--- | :--- | :--- | :--- |\n| `STOR-01` | `/var/lib/kanban/data` | `kanban_data` | `KB_DATA_DIR` | Standalone persistent data root (embedded PG, blobs, backups, keyring). |\n| `STOR-02` | `/var/lib/kanban/data/attachments` | `attachments_data` | `KANBAN_ATTACHMENT_DIR` | Content-addressed ticket attachments, project icons, and avatars. |\n| `STOR-03` | `/var/lib/kanban/data/git-mirrors` | `git_mirrors_data` | `KANBAN_REPO_MIRROR_DIR` | Shared bare Git mirrors mounted :ro by agent-runtime for QA gates. |\n| `STOR-04` | `/var/lib/kanban/data/backups` | `backups_data` | `KB_BACKUP_DIR` | Encrypted .kbbak/.kbkp server snapshots and schedule retention files. |\n| `STOR-05` | `/var/lib/kanban/data/imports` | `imports_data` | `KANBAN_IMPORTS_DIR` | Staged Jira, Linear, GitHub, and Plane migration bundles. |\n| `STOR-06` | `/var/lib/kanban/data/secrets/keyring.json` | `kanban_data` | `KANBAN_KEYRING_FILE` | Root keyring (MASTER_KEK, KB_AUTH_PEPPER, SESSION_HMAC_KEY; mode 0600). |\n| `STOR-07` | `/run/kanban` | `(tmpfs, size=16m)` | `KB_RUN_DIR` | Ephemeral runtime setup token and local IPC sockets (never stateful). |\n| `STOR-08` | `/var/lib/kanban-runner` | `(host runner state)` | `KB_RUNNER_STATE_DIR` | Remote mTLS agent-runner daemon certificates and enrollment state. |\n\n## Network Ports\n\n| Port | Mode | Exposure | Purpose |\n| :--- | :--- | :--- | :--- |\n| `8080/tcp` | Standalone container | 127.0.0.1:8080:8080 (behind reverse proxy) | All-in-one Web UI, REST API, WebSocket /ws, SSE /sse, and /mcp/*. |\n| `80/tcp, 443/tcp+udp` | Production Compose (Caddy) | edge_net public ingress | HTTPS + HTTP/3 ingress with automatic Let's Encrypt TLS termination. |\n| `8444/tcp` | Production Compose (Caddy) | edge_net mTLS runner ingress | Mutual TLS WebSocket endpoint (/api/v1/agent-runners/ws) for runners. |\n| `8000/tcp` | Production Compose (internal) | app_net only (kanban-api, mcp-server) | Internal Uvicorn HTTP/WebSocket ports behind Caddy reverse proxy. |\n| `5432/tcp` | Production Compose (internal) | data_net only (postgres) | PostgreSQL 16 + pgvector DB tier (unreachable from edge_net/sandbox_net). |\n| `6379/tcp` | Production Compose (internal) | data_net only (valkey) | Valkey rate-limiter and pub/sub cache with ACL auth. |\n\n## Custom Field Execution Tiers\n\n| Tier | Latency Budget | Standalone Mode | Multi-Container Compose | Best Used For |\n| :--- | :--- | :--- | :--- | :--- |\n| **scalar** | <1ms | Supported | Supported | Static metadata, manual attributes, default strings. |\n| **formula** | <5ms | Supported | Supported | In-process Python AST math, date arithmetic, conditionals. |\n| **wasm** | <25ms | Supported | Supported | Compiled C, Rust, or AssemblyScript wasmtime runtime. |\n| **nsjail** | <250ms | Gated (Fail-closed) | Supported | Isolated Linux namespace sandbox container. |\n\n## System Roles and Capabilities\n\n| Role | Scope | Description |\n| :--- | :--- | :--- |\n| **SERVER_ADMIN** | Server | Full administrative authority over authentication and runners. |\n| **WORKSPACE_ADMIN** | Workspace | Workspace policy, user provisioning, and group management. |\n| **PROJECT_ADMIN** | Project | Project workflows, transition helpers, and custom fields. |\n| **MEMBER** | Project/Workspace | Create, edit, transition, and comment on work items and docs. |\n| **VIEWER** | Project/Workspace | Read-only access to work items, boards, and docs. |"
-+    "content": "# Environment Variables, Docker Volumes, and Ports Reference\n\nCopy-paste cheat sheet of every `KB_*` and `KANBAN_*` environment variable, persistent `/var/lib/kanban/data` volume path, and container port.\n\n## Minimal Production .env Template\n\n```dotenv\nKB_DOMAIN=kanban.example.com\nKB_PUBLIC_ORIGIN=https://kanban.example.com\nKB_TRUSTED_PROXIES=172.28.0.10/32,127.0.0.1/32\nKB_DATA_DIR=/var/lib/kanban/data\nKB_AIR_GAP_MODE=false\nAI_PROVIDER=gemini\nKANBAN_OLLAMA_NUM_CTX=65536\nKB_TRASH_RETENTION_DAYS=30\nKB_ENABLE_ISSUE_EXPORT=true\nKB_ENABLE_ISSUE_IMPORT=true\n```\n\n## Environment Variables\n\n| Key | Type | Default | Description |\n| :--- | :--- | :--- | :--- |\n| `KB_PUBLIC_ORIGIN` | string (origin URL) | `http://localhost:8080 (standalone) / https://kanban.example.com (prod)` | Canonical public origin for OIDC callbacks, CSP connect-src, WebSocket origin checks, and WebAuthn rp_id auto-derivation. |\n| `KB_EXTRA_PUBLIC_ORIGINS` | string (CSV or JSON array) | `(empty)` | Optional comma-separated extra authorized HTTPS origins for multi-domain SAN hosting. |\n| `KB_TRUSTED_PROXIES` | string (CSV CIDRs) | `\"\" (empty / disabled)` | Trusted reverse-proxy CIDRs permitted to supply X-Forwarded-Proto and X-Forwarded-Host headers (e.g. 172.28.0.10/32,127.0.0.1/32). |\n| `KB_WEBAUTHN_RP_ID` | string (ASCII FQDN) | `(auto-derived from KB_PUBLIC_ORIGIN)` | Optional WebAuthn Relying Party domain override. Leave unset in single-domain setups; changing invalidates existing passkeys (URI-04). |\n| `KB_DATA_DIR` | string (filesystem path) | `/var/lib/kanban/data` | Canonical persistent storage root (STOR-01) for attachments, git-mirrors, backups, imports, and secrets/keyring.json. |\n| `DATABASE_URL` | string (URL) | `postgresql://<db_user>:[REDACTED:CONNECTION_URI]@localhost:5432/kanban` | PostgreSQL connection string with UTF-8 and RLS support. |\n| `KANBAN_STANDALONE_MODE` | boolean | `false` | Single-container standalone flag. Gates nsjail sandboxes. |\n| `KANBAN_SECRET_KEY` | string (min 32 chars) | `(required)` | Cryptographic key for signing session cookies and tokens. |\n| `AI_PROVIDER` | enum (openai, gemini, ollama, custom) | `gemini` | Default active AI engine provider for sparkle completions. |\n| `RUNNER_MTLS_CERT_PATH` | string (filesystem path) | `/etc/kanban/certs/client.crt` | Client cert for outbound mTLS remote repository runners. |\n| `KANBAN_REPO_MIRROR_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Primary root directory for read-only project bare Git mirrors. |\n| `KANBAN_GIT_MIRRORS_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Fallback alias directory for bare Git mirror storage. |\n| `KANBAN_ALLOW_FILE_PROTOCOL_MIRRORS` | enum (0, 1) | `0` | Permit local file:// bare mirrors in gate worker tests (set 1 only in test harnesses). |\n| `KANBAN_OLLAMA_NUM_CTX` | integer (2048..262144) | `65536` | Default Ollama context window (num_ctx) when omitted from provider settings. |\n| `KB_AIR_GAP_MODE` | boolean | `false` | Fail-closed air-gap mode blocking cloud AI calls and external webhooks. |\n| `KB_MCP_MODE` | enum (in_process, internal_hmac) | `in_process (standalone) / internal_hmac (compose)` | MCP transport auth mode; internal_hmac signs app_net calls with role-bound HMAC and verifies OAuth JWTs via public JWKS without holding MASTER_KEK. |\n| `KANBAN_SANDBOX_ADDR` | string (host:port or unix:/path) | `script-sandbox:9050 (compose)` | Remote Tier B sandbox IPC endpoint for RemoteSandboxTierBRunner over isolated sandbox_net (fails closed with 503 SANDBOX_UNAVAILABLE). |\n| `KANBAN_DB_PASSWORD_FILE` | string (secret file path) | `/run/secrets/kanban_db_password (compose)` | Docker secret file supplying kanban_app PostgreSQL password via database/dsn.py. |\n| `KANBAN_MIGRATOR_PASSWORD_FILE` | string (secret file path) | `/run/secrets/kanban_migrator_password (compose)` | Docker secret file supplying kanban_migrator DDL password for migrations. |\n| `KANBAN_MASTER_KEK_FILE` | string (secret file path) | `/run/secrets/kanban_master_kek (compose)` | Docker secret file supplying root MASTER_KEK without cleartext env vars. |\n| `KANBAN_VALKEY_PASSWORD_FILE` | string (secret file path) | `/run/secrets/kanban_valkey_password (compose)` | Docker secret file supplying Valkey 8 ACL password on data_net. |\n\n## Persistent Docker Volumes and Paths\n\n| Contract | Container Path | Compose Volume | Env Override | Purpose |\n| :--- | :--- | :--- | :--- | :--- |\n| `STOR-01` | `/var/lib/kanban/data` | `kanban_data` | `KB_DATA_DIR` | Standalone persistent data root (embedded PG, blobs, backups, keyring). |\n| `STOR-02` | `/var/lib/kanban/data/attachments` | `attachments_data` | `KANBAN_ATTACHMENT_DIR` | Content-addressed ticket attachments, project icons, and avatars. |\n| `STOR-03` | `/var/lib/kanban/data/git-mirrors` | `git_mirrors_data` | `KANBAN_REPO_MIRROR_DIR` | Shared bare Git mirrors mounted :ro by agent-runtime for QA gates. |\n| `STOR-04` | `/var/lib/kanban/data/backups` | `backups_data` | `KB_BACKUP_DIR` | Encrypted .kbbak/.kbkp server snapshots and schedule retention files. |\n| `STOR-05` | `/var/lib/kanban/data/imports` | `imports_data` | `KANBAN_IMPORTS_DIR` | Staged Jira, Linear, GitHub, and Plane migration bundles. |\n| `STOR-06` | `/var/lib/kanban/data/secrets/keyring.json` | `kanban_data` | `KANBAN_KEYRING_FILE` | Root keyring (MASTER_KEK, KB_AUTH_PEPPER, SESSION_HMAC_KEY; mode 0600). |\n| `STOR-07` | `/run/kanban` | `(tmpfs, size=16m)` | `KB_RUN_DIR` | Ephemeral runtime setup token and local IPC sockets (never stateful). |\n| `STOR-08` | `/var/lib/kanban-runner` | `(host runner state)` | `KB_RUNNER_STATE_DIR` | Remote mTLS agent-runner daemon certificates and enrollment state. |\n\n## Network Ports\n\n| Port | Mode | Exposure | Purpose |\n| :--- | :--- | :--- | :--- |\n| `8080/tcp` | Standalone container | 127.0.0.1:8080:8080 (behind reverse proxy) | All-in-one Web UI, REST API, WebSocket /ws, SSE /sse, and /mcp/*. |\n| `80/tcp, 443/tcp+udp` | Production Compose (Caddy) | edge_net public ingress | HTTPS + HTTP/3 ingress with automatic Let's Encrypt TLS termination. |\n| `8444/tcp` | Production Compose (Caddy) | edge_net mTLS runner ingress | Mutual TLS WebSocket endpoint (/api/v1/agent-runners/ws) for runners. |\n| `8000/tcp` | Production Compose (internal) | app_net only (kanban-api, mcp-server) | Internal Uvicorn HTTP/WebSocket ports behind Caddy reverse proxy. |\n| `5432/tcp` | Production Compose (internal) | data_net only (postgres) | PostgreSQL 16 + pgvector DB tier (unreachable from edge_net/sandbox_net). |\n| `6379/tcp` | Production Compose (internal) | data_net only (valkey) | Valkey rate-limiter and pub/sub cache with ACL auth. |\n\n## Custom Field Execution Tiers\n\n| Tier | Latency Budget | Standalone Mode | Multi-Container Compose | Best Used For |\n| :--- | :--- | :--- | :--- | :--- |\n| **scalar** | <1ms | Supported | Supported | Static metadata, manual attributes, default strings. |\n| **formula** | <5ms | Supported | Supported | In-process Python AST math, date arithmetic, conditionals. |\n| **wasm** | <25ms | Supported | Supported | Compiled C, Rust, or AssemblyScript wasmtime runtime. |\n| **nsjail** | <250ms | Gated (Fail-closed) | Supported | Isolated Linux namespace sandbox container. |\n\n## System Roles and Capabilities\n\n| Role | Scope | Description |\n| :--- | :--- | :--- |\n| **SERVER_ADMIN** | Server | Full administrative authority over authentication and runners. |\n| **WORKSPACE_ADMIN** | Workspace | Workspace policy, user provisioning, and group management. |\n| **PROJECT_ADMIN** | Project | Project workflows, transition helpers, and custom fields. |\n| **MEMBER** | Project/Workspace | Create, edit, transition, and comment on work items and docs. |\n| **VIEWER** | Project/Workspace | Read-only access to work items, boards, and docs. |"
++    "content": "# Environment Variables, Docker Volumes, and Ports Reference\n\nCopy-paste cheat sheet of every `KB_*` and `KANBAN_*` environment variable, persistent `/var/lib/kanban/data` volume path, and container port.\n\n## Minimal Production .env Template\n\n```dotenv\nKB_DOMAIN=kanban.example.com\nKB_PUBLIC_ORIGIN=https://kanban.example.com\nKB_TRUSTED_PROXIES=172.28.0.10/32,127.0.0.1/32\nKB_DATA_DIR=/var/lib/kanban/data\nKB_AIR_GAP_MODE=false\nAI_PROVIDER=gemini\nKANBAN_OLLAMA_NUM_CTX=65536\nKB_TRASH_RETENTION_DAYS=30\nKB_ENABLE_ISSUE_EXPORT=true\nKB_ENABLE_ISSUE_IMPORT=true\n```\n\n## Environment Variables\n\n| Key | Type | Default | Description |\n| :--- | :--- | :--- | :--- |\n| `KB_PUBLIC_ORIGIN` | string (origin URL) | `http://localhost:8080 (standalone) / https://kanban.example.com (prod)` | Canonical public origin for OIDC callbacks, CSP connect-src, WebSocket origin checks, and WebAuthn rp_id auto-derivation. |\n| `KB_EXTRA_PUBLIC_ORIGINS` | string (CSV or JSON array) | `(empty)` | Optional comma-separated extra authorized HTTPS origins for multi-domain SAN hosting. |\n| `KB_TRUSTED_PROXIES` | string (CSV CIDRs) | `\"\" (empty / disabled)` | Trusted reverse-proxy CIDRs permitted to supply X-Forwarded-Proto and X-Forwarded-Host headers (e.g. 172.28.0.10/32,127.0.0.1/32). |\n| `KB_WEBAUTHN_RP_ID` | string (ASCII FQDN) | `(auto-derived from KB_PUBLIC_ORIGIN)` | Optional WebAuthn Relying Party domain override. Leave unset in single-domain setups; changing invalidates existing passkeys (URI-04). |\n| `KB_DATA_DIR` | string (filesystem path) | `/var/lib/kanban/data` | Canonical persistent storage root (STOR-01) for attachments, git-mirrors, backups, imports, and secrets/keyring.json. |\n| `DATABASE_URL` | string (URL) | `postgresql://<db_user>:[REDACTED:CONNECTION_URI]@localhost:5432/kanban` | PostgreSQL connection string with UTF-8 and RLS support. |\n| `KANBAN_STANDALONE_MODE` | boolean | `false` | Single-container standalone flag. Gates nsjail sandboxes. |\n| `KANBAN_SECRET_KEY` | string (min 32 chars) | `(required)` | Cryptographic key for signing session cookies and tokens. |\n| `AI_PROVIDER` | enum (openai, gemini, ollama, custom) | `gemini` | Default active AI engine provider for sparkle completions. |\n| `RUNNER_MTLS_CERT_PATH` | string (filesystem path) | `/etc/kanban/certs/client.crt` | Client cert for outbound mTLS remote repository runners. |\n| `KANBAN_REPO_MIRROR_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Primary root directory for read-only project bare Git mirrors. |\n| `KANBAN_GIT_MIRRORS_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Fallback alias directory for bare Git mirror storage. |\n| `KANBAN_ALLOW_FILE_PROTOCOL_MIRRORS` | enum (0, 1) | `0` | Permit local file:// bare mirrors in gate worker tests (set 1 only in test harnesses). |\n| `KANBAN_OLLAMA_NUM_CTX` | integer (2048..262144) | `65536` | Default Ollama context window (num_ctx) when omitted from provider settings. |\n| `KB_AIR_GAP_MODE` | boolean | `false` | Fail-closed air-gap mode blocking cloud AI calls and external webhooks. |\n| `KB_MCP_MODE` | enum (in_process, internal_hmac) | `in_process (standalone) / internal_hmac (compose)` | MCP transport auth mode; internal_hmac signs app_net calls with role-bound HMAC and verifies OAuth JWTs via public JWKS without holding MASTER_KEK. |\n| `KANBAN_SANDBOX_ADDR` | string (host:port or unix:/path) | `script-sandbox:9050 (compose)` | Remote Tier B sandbox IPC endpoint for RemoteSandboxTierBRunner over isolated sandbox_net (fails closed with 503 SANDBOX_UNAVAILABLE). |\n| `KANBAN_DB_PASSWORD_FILE` | string (secret file path) | `/run/secrets/kanban_db_password (compose)` | Docker secret file supplying kanban_app PostgreSQL password via database/dsn.py. |\n| `KANBAN_MIGRATOR_PASSWORD_FILE` | string (secret file path) | `/run/secrets/kanban_migrator_password (compose)` | Docker secret file supplying kanban_migrator DDL password for migrations. |\n| `KANBAN_MASTER_KEK_FILE` | string (secret file path) | `/run/secrets/kanban_master_kek (compose)` | Docker secret file supplying root MASTER_KEK without cleartext env vars. |\n| `KANBAN_VALKEY_PASSWORD_FILE` | string (secret file path) | `/run/secrets/kanban_valkey_password (compose)` | Docker secret file supplying Valkey 8 ACL password on data_net. |\n\n## Persistent Docker Volumes and Paths\n\n| Contract | Container Path | Compose Volume | Env Override | Purpose |\n| :--- | :--- | :--- | :--- | :--- |\n| `STOR-01` | `/var/lib/kanban/data` | `kanban_data` | `KB_DATA_DIR` | Standalone persistent data root (embedded PG, blobs, backups, keyring). |\n| `STOR-02` | `/var/lib/kanban/data/attachments` | `attachments_data` | `KANBAN_ATTACHMENT_DIR` | Content-addressed ticket attachments, project icons, and avatars. |\n| `STOR-03` | `/var/lib/kanban/data/git-mirrors` | `git_mirrors_data` | `KANBAN_REPO_MIRROR_DIR` | Shared bare Git mirrors mounted :ro by agent-runtime for QA gates. |\n| `STOR-04` | `/var/lib/kanban/data/backups` | `backups_data` | `KB_BACKUP_DIR` | Encrypted .kbbak/.kbkp server snapshots and schedule retention files. |\n| `STOR-05` | `/var/lib/kanban/data/imports` | `imports_data` | `KANBAN_IMPORTS_DIR` | Staged Jira, Linear, GitHub, and Plane migration bundles. |\n| `STOR-06` | `/var/lib/kanban/data/secrets/keyring.json` | `kanban_data` | `KANBAN_KEYRING_FILE` | Root keyring (MASTER_KEK, KB_AUTH_PEPPER, SESSION_HMAC_KEY; mode 0600). |\n| `STOR-07` | `/run/kanban` | `(tmpfs, size=16m)` | `KB_RUN_DIR` | Ephemeral runtime setup token and local IPC sockets (never stateful). |\n| `STOR-08` | `/var/lib/kanban-runner` | `(host runner state)` | `KB_RUNNER_STATE_DIR` | Remote mTLS agent-runner daemon certificates and enrollment state. |\n\n## Network Ports\n\n| Port | Mode | Exposure | Purpose |\n| :--- | :--- | :--- | :--- |\n| `8080/tcp` | Standalone container | 127.0.0.1:8080:8080 (behind reverse proxy) | All-in-one Web UI, REST API, WebSocket /ws, SSE /sse, and /mcp/*. |\n| `80/tcp, 443/tcp+udp` | Production Compose (Caddy) | edge_net public ingress | HTTPS + HTTP/3 ingress with automatic Let's Encrypt TLS termination. |\n| `8444/tcp` | Production Compose (Caddy) | edge_net mTLS runner ingress | Mutual TLS WebSocket endpoint (/api/v1/agent-runners/ws) for runners. |\n| `8000/tcp` | Production Compose (internal) | app_net only (kanban-api, mcp-server) | Internal Uvicorn HTTP/WebSocket ports behind Caddy reverse proxy. |\n| `5432/tcp` | Production Compose (internal) | data_net only (postgres) | PostgreSQL 16 + pgvector DB tier (unreachable from edge_net/sandbox_net). |\n| `6379/tcp` | Production Compose (internal) | data_net only (valkey) | Valkey rate-limiter and pub/sub cache with ACL auth. |\n\n## Custom Field Execution Tiers\n\n| Tier | Latency Budget | Standalone Mode | Multi-Container Compose | Best Used For |\n| :--- | :--- | :--- | :--- | :--- |\n| **scalar** | <1ms | Supported | Supported | Static metadata, manual attributes, default strings. |\n| **formula** | <5ms | Supported | Supported | In-process Python AST math, date arithmetic, conditionals. |\n| **wasm** | <25ms | Supported | Supported | Compiled C, Rust, or AssemblyScript wasmtime runtime. |\n| **nsjail** | <250ms | Gated (Fail-closed) | Supported | Isolated Linux namespace sandbox container. |\n\n## System Roles and Capabilities\n\n| Role | Scope | Description |\n| :--- | :--- | :--- |\n| **SERVER_ADMIN** | Server | Full administrative authority over authentication and runners. |\n| **WORKSPACE_ADMIN** | Workspace | Workspace policy, user provisioning, and group management. |\n| **PROJECT_ADMIN** | Project | Project workflows, transition helpers, and custom fields. |\n| **MEMBER** | Project/Workspace | Create, edit, transition, and comment on work items and docs. |\n| **VIEWER** | Project/Workspace | Read-only access to work items, boards, and docs. |\n"
    },
    {
      "slug": "rest-api-and-openapi-guide",

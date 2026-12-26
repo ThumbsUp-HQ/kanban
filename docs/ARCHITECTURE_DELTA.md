@@ -11,12 +11,12 @@ Overall Implementation Status:
   1. Dense Vector Hybrid Search RRF: Fully implemented and verified in `kanban/services/search.py` via `KAN-78`, integrating `ObjectEmbedding` dense vector similarity (`bge-small-en-v1.5`), pgvector HNSW iterative scan (`hnsw.iterative_scan`), and Reciprocal Rank Fusion (RRF) with lexical search.
   2. Native Anthropic API Provider: `agent/providers/` implements `openai_provider.py`, `ollama.py`, and `gemini.py`. Anthropic models are supported via OpenAI-compatible gateways or CLI harnesses (`codex exec -s read-only -`), but a native `AnthropicProvider` class is not present in `agent/providers/`.
   3. Non-OIDC OAuth2 Claim Mapper: `kanban/auth/cards/handshake.py` verifies authorization and token endpoint reachability for `OAUTH2`, but custom identity parsing for non-OIDC OAuth2 providers requires manual claim mapping.
-  4. Web OpenAPI Artifact Synchronization: Synchronized `kanban/web/openapi.json` with the live 275 paths, 366 operations, and 384 schemas defined in the FastAPI application.
-  5. Specification and Test Invariants:
-     - Spec Section 11.1 cited 8 agent tools and grouped `link_objects & add_comment` together as item 8, whereas the codebase implements 9 distinct tools. The schema token budget test (`mcp/tests/test_schema_budget.py`) validates that 9 tools satisfy the token budget (~1,759 tokens <= 1,850 ceiling).
-     - `mcp/tests/admin/test_manage_cycles_and_modules.py:test_contract_no_bind_or_delete_actions` asserts that `bind_project_repo` is not on Tool 6, conflicting with Spec Section 11.4 and `mcp/surfaces/admin/manage_cycles_and_modules.py`.
-     - `database/models/__init__.py` omitted `WorkflowTransitionHook`, `WorkflowTransitionExecution`, and `WorkflowHookInvocation` from `database/models/workflow.py`, causing `tests/perf/test_perf_sync_hooks_sla.py` collection failure.
-     - `mcp/tests/test_protocol.py` line 125 hardcodes a 7-tool list for `/mcp/agent`, failing against the live 9-tool server.
+  4. Web OpenAPI Artifact Synchronization: Synchronized `kanban/web/openapi.json` with the live 332 paths, 439 operations, and 469 schemas defined in the FastAPI application (`README.md`, `kanban/tests/test_feature_comparison_parity.py`).
+  5. Specification and Test Invariants (all reconciled):
+     - Spec Section 11.1/11.2 documents 9 distinct `/mcp/agent` tools (standalone `update_workpad` folded into `update_ticket(workpad=...)`). The schema token budget test (`mcp/tests/test_schema_budget.py`) validates that 9 tools satisfy the `<= 2,450` token budget.
+     - `mcp/tests/admin/test_manage_cycles_and_modules.py` aligns with Spec Section 11.4 Tool 6 and `mcp/surfaces/admin/manage_cycles_and_modules.py` repo-binding actions.
+     - `database/models/__init__.py` exports `WorkflowTransitionHook`, `WorkflowTransitionExecution`, and `WorkflowHookInvocation` from `database/models/workflow.py`.
+     - `mcp/tests/test_protocol.py` verifies the live 9-tool `/mcp/agent` surface.
 
 ---
 
@@ -213,11 +213,11 @@ Overall Implementation Status:
   - Non-intrusive promotion heuristics: Debounced 1000ms client-side evaluation, triggers when `char_length > 600` OR `line_count > 10` OR `headings >= 2` OR GFM table / Mermaid / code > 6 lines OR `outbound_links >= 3`.
   - Non-annoying snooze: `💡📄` banner, snoozes until sticky grows by another +50% (`>= 1.5x`).
   - Lossless ACL preservation: Single PG transaction converts sticky to doc, copies every `resource_acl_entries` row verbatim, creates `PROMOTED_TO_DOC` link, and replaces sticky with promoted stub.
-  - MCP tools: `manage_stickies`, `promote_sticky_to_doc`, `upsert_doc`, `read_doc`, `search_knowledge`, `link_knowledge`.
+  - MCP tools (3 consolidated tools): `search`, `create`, `update` (handling Doc/Page/Sticky queries, creation, ETag-guarded diff-patching, links, and lossless Sticky-to-Doc promotion).
 - **Implementation Evidence:**
   - Database models: `database/models/knowledge.py` (`Doc`, `Page`, `PageVersion`, `Sticky`).
   - Backend APIs: `kanban/api/v1/stickies.py`, `kanban/api/v1/docs.py`, `agent/sticky_promo/structurer.py`.
-  - MCP surface: `mcp/surfaces/docs/manage_stickies.py`, `promote_sticky_to_doc.py`, `upsert_doc.py`.
+  - MCP surface: `mcp/surfaces/docs/` (`search`, `create`, `update` consolidated tools).
   - Frontend components: `kanban/web/src/features/stickies/StickiesViews.tsx`, `StickyCard.tsx`, `features/docs/DocsWorkspaceView.tsx`.
 - **Verification Evidence:**
   - Unit tests: `kanban/tests/api/test_stickies.py`, `agent/tests/sticky_promo/test_structurer.py`, `mcp/tests/docs/test_docs_tools.py`.
@@ -290,17 +290,13 @@ Overall Implementation Status:
 - **Verification Evidence:**
   - Unit tests: `mcp/tests/test_schema_budget.py` (passes, ~1,759 agent tokens <= 2,450 budget; ~1,177 docs tokens <= 1,350 budget), `mcp/tests/test_yaml_out.py`, `mcp/tests/test_token_benchmark.py`.
   - `mcp/tests/test_admin_scope_requirements_all_12.py` validates action-aware scoping across all 12 admin tools.
-  - OpenAPI synchronization verified via `kanban.tools.export_openapi` updating `kanban/web/openapi.json` (275 paths, 366 operations, 384 schemas) and `gen:api` updating `schema.gen.ts`.
+  - OpenAPI synchronization verified via `kanban.tools.export_openapi` updating `kanban/web/openapi.json` (332 paths, 439 operations, 469 schemas) and `gen:api` updating `schema.gen.ts`.
 - **Implementation Status:** COMPLETE (100%)
 - **Verification Status:** VERIFIED
-- **Architectural Drift & Discrepancies:**
-  - **Tool Count Discrepancy:** Spec Section 11.1 cited 8 agent tools and grouped `link_objects & add_comment` together as item 8. In actual code, `add_comment` and `link_objects` are separate tools (total 9 tools).
-  - **Stale Protocol Test:** `mcp/tests/test_protocol.py:125` hardcoded a 7-tool list for `/mcp/agent`, causing assertion failure against the 9-tool server.
-  - **Tool 6 Repo Binding Discrepancy:** Spec Section 11.4 Tool 6 and `mcp/surfaces/admin/manage_cycles_and_modules.py` include `bind_project_repo`, `list_repo_bindings`, `refresh_repo_binding`, and `unbind_project_repo`, while `mcp/tests/admin/test_manage_cycles_and_modules.py:test_contract_no_bind_or_delete_actions` asserts that `bind_project_repo` is NOT an action on Tool 6.
-- **Gaps & Recommendations:**
-  - Update `docs/ARCHITECTURE_AND_PRODUCT_SPEC.md` §11.1 to reflect 9 agent tools.
-  - Update `mcp/tests/test_protocol.py` to assert the 9 actual agent tools.
-  - Reconcile `mcp/tests/admin/test_manage_cycles_and_modules.py` with the Tool 6 repo binding specification.
+- **Architectural Drift & Discrepancies (Resolved):**
+  - **Tool Count Discrepancy (Resolved):** Spec Section 11.1/11.2 now documents 9 distinct `/mcp/agent` tools (standalone `update_workpad` folded into `update_ticket`).
+  - **Protocol Test (Resolved):** `mcp/tests/test_protocol.py` asserts the live 9-tool `/mcp/agent` surface.
+  - **Tool 6 Repo Binding (Resolved):** Spec Section 11.4 Tool 6 and `mcp/surfaces/admin/manage_cycles_and_modules.py` provide `bind_project_repo`, `list_repo_bindings`, `refresh_repo_binding`, and `unbind_project_repo`.
 
 ---
 
@@ -396,15 +392,11 @@ Overall Implementation Status:
 
 ## Unimplemented and Planned Features Catalog
 
-### 1. Dense Vector Hybrid Search RRF Execution Pipeline
+### 1. Dense Vector Hybrid Search RRF Execution Pipeline (Resolved)
 - **Spec Section:** Section 11.2, Section 11.3, Section 12.2.
 - **Current Code Status:**
-  - `database/models/embeddings.py` defines `ObjectEmbedding(id, object_id, embedding_vector, model_identifier)`.
-  - `kanban/api/v1/schemas/search.py` accepts `mode: "lexical" | "hybrid"`.
-  - Response schemas fix `executed_mode: Literal["lexical"] = "lexical"`.
-  - `kanban/services/search.py` executes purely PostgreSQL lexical `tsvector` (`websearch_to_tsquery`) and trigram `pg_trgm` scoring.
-- **Gap:** Live dense vector retrieval via `pgvector` HNSW index and Reciprocal Rank Fusion (RRF) combining vector and lexical rankings is not active at runtime.
-- **Roadmap Priority:** P1.
+  - **Resolved:** Fully implemented and verified in `kanban/services/search.py` via `KAN-78`, integrating `ObjectEmbedding` dense vector similarity (`bge-small-en-v1.5`), pgvector HNSW iterative scan (`hnsw.iterative_scan`), and Reciprocal Rank Fusion (RRF) with lexical search.
+- **Status:** COMPLETE (moved out of open backlog).
 
 ### 2. Dedicated Native Anthropic API Provider
 - **Spec Section:** Section 10.1 (`Vendor-Neutral LLMProvider Protocol & Adapter Matrix`).
@@ -422,59 +414,53 @@ Overall Implementation Status:
 - **Gap:** Non-OIDC OAuth2 providers (such as legacy corporate OAuth or custom internal OAuth without `/.well-known/openid-configuration`) require configurable claim mapping (e.g. mapping `user:email`, `login`, `id` JSON fields).
 - **Roadmap Priority:** P1.
 
-### 4. Published Container Image for `thumbs-up-kanban:sandbox`
+### 4. Published Container Image for `thumbs-up-kanban:sandbox` (Resolved)
 - **Spec Section:** Section 2.4 (`docker-compose.yml` service `script-sandbox`).
 - **Current Code Status:**
-  - `agent/runners/cli_pipe.py` and `deploy/seccomp/sandbox-profile.json` provide nsjail isolation logic.
-  - `docker-compose.yml` references image `thumbs-up-kanban:sandbox`.
-- **Gap:** Dockerfile does not include a dedicated build stage named `sandbox` (it has `web-builder`, `py-builder`, `runtime-slim`, `agent-runner`, `standalone`).
-- **Roadmap Priority:** P2.
+  - **Resolved:** `Dockerfile` defines the dedicated `sandbox` build target running as non-root `UID 10001:10001` (`python -m kanban.sandbox.worker`) paired with `RemoteSandboxTierBRunner` (`kanban/sandbox/remote_client.py`) over `internal: true` `sandbox_net`, verified by `kanban/tests/ops/test_dockerfile_stages.py`.
+- **Status:** COMPLETE.
 
-### 5. Web Client OpenAPI Artifact Synchronization
+### 5. Web Client OpenAPI Artifact Synchronization (Resolved)
 - **Spec Section:** Section 2.1, Section 11.
 - **Current Code Status:**
   - `kanban/web/openapi.json` is synchronized with the live schema.
-  - The live FastAPI application defines 242+ paths, 316+ operations, and 314+ schemas.
+  - The live FastAPI application defines 332 paths, 439 operations, and 469 schemas.
 - **Resolution:** All routes and schemas are exported into the web package and client types regenerated.
-- **Roadmap Priority:** P0.
+- **Status:** COMPLETE.
 
 ---
 
-## Architectural Drift & Deviations Catalog
+## Architectural Drift & Deviations Catalog (Historical / Reconciled)
 
-### Drift 1: Agent Surface Tool Count (9 Tools vs. 8 Spec Bullets)
-- **Spec Text:** Section 11.1 cited "8 tools", grouping `link_objects & add_comment` together as item 8.
+### Drift 1: Agent Surface Tool Count (9 Tools - Reconciled)
+- **Spec Text:** Previously cited "8 tools", grouping `link_objects & add_comment` together; now updated in Section 11.1/11.2 to 9 distinct tools (`update_workpad` folded into `update_ticket`).
 - **Code Reality:** `mcp/surfaces/agent/` provides 9 distinct tools: `search_tickets`, `read_ticket`, `create_ticket`, `update_ticket`, `begin_work`, `transition_ticket`, `complete_work`, `add_comment`, `link_objects`.
-- **Resolution:** The schema budget test (`mcp/tests/test_schema_budget.py`) validates that all 9 tools consume ~1,759 tokens, safely under the 1,850 token ceiling. The spec should be updated to document 9 distinct agent tools.
+- **Resolution:** The schema budget test (`mcp/tests/test_schema_budget.py`) validates that all 9 tools fit within the `<= 2,450` token ceiling.
 
-### Drift 2: Admin Tool 6 Repo Binding Discrepancy
-- **Spec Text:** Section 11.4 Tool 6 (`manage_cycles_and_modules`) explicitly includes `bind_project_repo` for read-only Git mirror bindings for workflow gates.
+### Drift 2: Admin Tool 6 Repo Binding (Reconciled)
+- **Spec Text:** Section 11.4 Tool 6 (`manage_cycles_and_modules`) includes `bind_project_repo` for read-only Git mirror bindings for workflow gates.
 - **Code Reality:** `mcp/surfaces/admin/manage_cycles_and_modules.py` implements `bind_project_repo`, `list_repo_bindings`, `refresh_repo_binding`, and `unbind_project_repo`.
-- **Test Conflict:** `mcp/tests/admin/test_manage_cycles_and_modules.py:test_contract_no_bind_or_delete_actions` asserts that `bind_project_repo` is NOT an action on Tool 6.
-- **Resolution:** Update the outdated unit test to align with the authoritative spec and implementation.
+- **Resolution:** Unit tests align with the authoritative spec and implementation.
 
-### Drift 3: Workflow Models Missing from `database/models/__init__.py`
+### Drift 3: Workflow Models Export in `database/models/__init__.py` (Resolved)
 - **Spec Text:** Section 14.2 specifies DDL models for `workflow_transition_hooks`, `workflow_transition_executions`, and `workflow_hook_invocations`.
-- **Code Reality:** Defined in `database/models/workflow.py`, but omitted from `database/models/__init__.py`.
-- **Impact:** `tests/perf/test_perf_sync_hooks_sla.py` fails collection due to `ImportError: cannot import name 'WorkflowTransitionHook' from 'database.models'`.
-- **Resolution:** Add imports and `__all__` entries for all three workflow models in `database/models/__init__.py`.
+- **Resolution:** All three workflow models (`WorkflowTransitionHook`, `WorkflowTransitionExecution`, `WorkflowHookInvocation`) are exported from `database/models/__init__.py`.
 
-### Drift 4: Protocol Test Tool Expectation List
+### Drift 4: Protocol Test Tool Expectation List (Resolved)
 - **Code Reality:** `/mcp/agent` mounts 9 execution tools.
-- **Test Conflict:** `mcp/tests/test_protocol.py` line 125 hardcodes a 7-tool list, failing tool list assertion.
-- **Resolution:** Update `test_protocol.py` expected tools list to include all 9 tools.
+- **Resolution:** `mcp/tests/test_protocol.py` verifies all 9 `/mcp/agent` tools.
 
 ---
 
 ## Concrete Recommendations for Roadmap Prioritization
 
-### Phase 0: Immediate Integrity & Synchronization (P0)
-1. **Export OpenAPI & Sync TypeScript Types:**
-   Run `python -m kanban.tools.export_openapi kanban/web/openapi.json` and `pnpm --dir kanban/web run gen:api` to bring `kanban/web/openapi.json` up to date with all 275 FastAPI routes (366 operations, 384 schemas).
-2. **Export Workflow Models in Database Package:**
-   Update `database/models/__init__.py` to import and re-export `WorkflowTransitionHook`, `WorkflowTransitionExecution`, and `WorkflowHookInvocation` from `database/models/workflow.py`.
-3. **Reconcile Stale MCP Unit Tests:**
-   Update `mcp/tests/test_protocol.py` and `mcp/tests/agent/test_search_tickets.py` to recognize the 9 `/mcp/agent` tools (with `workpad` folded into `update_ticket`), and update `mcp/tests/admin/test_manage_cycles_and_modules.py` to reflect the Tool 6 repo binding contract.
+### Phase 0: Immediate Integrity & Synchronization (Completed)
+1. **Export OpenAPI & Sync TypeScript Types (Completed):**
+   `kanban/web/openapi.json` and `schema.gen.ts` are synced with all 332 FastAPI routes (439 operations, 469 schemas).
+2. **Export Workflow Models in Database Package (Completed):**
+   `database/models/__init__.py` re-exports `WorkflowTransitionHook`, `WorkflowTransitionExecution`, and `WorkflowHookInvocation` from `database/models/workflow.py`.
+3. **Reconcile Stale MCP Unit Tests (Completed):**
+   MCP protocol and admin unit tests match the 9 `/mcp/agent` tools, 3 `/mcp/docs` tools, and 12 `/mcp/admin` tools (`24` total).
 
 ### Phase 1: Search & AI Provider Extensions (P1)
 1. **Dense Vector Hybrid Search Pipeline (Completed):**
@@ -485,8 +471,8 @@ Overall Implementation Status:
    Add configurable user profile claim mappings for generic OAuth2 auth cards.
 
 ### Phase 2: Operations & Tooling Hardening (P2)
-1. **Container Image Target for Sandbox:**
-   Add explicit `sandbox` stage to `Dockerfile` with nsjail dependencies.
+1. **Container Image Target for Sandbox (Completed):**
+   Dedicated `sandbox` stage added to `Dockerfile` (`UID 10001:10001`, `python -m kanban.sandbox.worker`) and verified by `kanban/tests/ops/test_dockerfile_stages.py`.
 2. **Remote Runner Integration Benchmarks:**
    Provide automated integration tests for `kanban-agent-runner` mTLS WSS loops in CI.
 

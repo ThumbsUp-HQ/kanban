@@ -244,7 +244,7 @@ When placing an external TLS-terminating reverse proxy (such as Nginx, OpenResty
   - `kanban-ctl`: Administrative CLI for migrations, diagnostics, and tenant management; drops privileges when possible and refuses to run dangerous commands without explicit flags.
   - `kanban-agent`: CLI runner supporting local offline validation (`kanban-agent validate-*`) with deterministic AI response fixtures.
   - Standalone Bootstrap: Generates single-use setup token (`/run/kanban/setup_token`) with 60-minute expiry; enforces UID 65532 capability drop and Unix socket database communication.
-  - `/llms.txt`: Machine-readable capability and skills catalog served with strict read-only caching headers.
+  - `/llms.txt`: Machine-readable capability and skills catalog served with strict read-only caching headers, supporting the 4-level onboarding casting configurator (`project` / `workflow` / `execution` / `verification` axes) with zero inline script execution.
 
 ---
 

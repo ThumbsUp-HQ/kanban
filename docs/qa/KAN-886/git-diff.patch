@@ -1,7 +1,16 @@
 diff --git a/README.md b/README.md
-index f3aa944b..ed2cb849 100644
+index f3aa944b..5744acc7 100644
 --- a/README.md
 +++ b/README.md
+@@ -9,7 +9,7 @@ Run an Apache-2.0 engineering workspace with Google/OIDC SSO, Passkeys, database
+ [![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
+ [![Combined Coverage (>=95% Gate)](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=coverage)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
+ 
+-> **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
++> **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss://<authority>` when `KB_PUBLIC_ORIGIN` is configured, `'self' wss:` baseline fallback) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
+ 
+ [Getting Started](#getting-started) | [Quick Start (60s)](#quick-start-in-60-seconds) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Import Jira/Linear/GitHub](#1-click-switching-from-jira-linear-github-issues-and-plane) | [Compare Trackers](#compare-kanban-against-other-trackers) | [Documentation Map](#documentation-map) | [Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) | [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) | [CI/CD Status](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions) | [Architecture](#system-architecture) | [Engineering & CI/CD](#how-we-engineer-and-certify-every-commit) | [Local Dev & CLI](#local-development-and-cli-validation)
+ 
 @@ -174,7 +174,7 @@ Switch the same backlog across **Board**, **List**, **Table** (inline editing),
  | ![2D swimlane board grouped by State and Priority with Urgent and High filters](kanban/web/public/docs-images/29-filter-and-2d-swimlanes.png) | ![Fullscreen work item view with Activity tabs, comment composer, and Custom Fields rail](kanban/web/public/docs-images/39-fullscreen-issue-view.png) | ![Promote Sticky to Document modal preserving explicit ACL grants with Markdown and Mermaid preview](kanban/web/public/docs-images/40-ai-sticky-doc-promotion-modal.png) |
  
@@ -154,17 +163,18 @@ index 6095baa4..ce36796a 100644
      assert "469" in readme_text
 diff --git a/kanban/web/e2e/docs/feature-comparison-telemetry.spec.ts b/kanban/web/e2e/docs/feature-comparison-telemetry.spec.ts
 new file mode 100644
-index 00000000..fcc3133c
+index 00000000..438ab771
 --- /dev/null
 +++ b/kanban/web/e2e/docs/feature-comparison-telemetry.spec.ts
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,220 @@
 +/**
 + * Playwright visual proof for KAN-886 verifying that the offline Docs Center
 + * renders Section 6 ("When 👍kanban Is Not the Right Fit") with all 7 Non-Goal
 + * rows, symmetric `❌` on `👍kanban` and `OpenAI Symphony` (`⚠️` on `Vibe Kanban`)
 + * for `Telemetry & Usage Data Collection`, Routing Row #7, the FAQ Competitor
-+ * Telemetry bullet, and horizontal mobile scrolling for columns 4-9 across
-+ * desktop (light and dark), tablet-portrait (768x1024), and mobile (390x844).
++ * Telemetry bullet, and horizontal mobile scrolling for columns 4-6 and 7-9
++ * across desktop (light and dark), tablet-portrait (768x1024), and mobile
++ * (390x844).
 + *
 + * Run:
 + *   QA_TICKET_ID=KAN-886 pnpm --dir kanban/web e2e e2e/docs/feature-comparison-telemetry.spec.ts \
@@ -179,6 +189,45 @@ index 00000000..fcc3133c
 +const TELEMETRY_ROW_SELECTOR = 'tr:has(td:text-is("Telemetry & Usage Data Collection"))';
 +const ROUTING_ROW_SELECTOR = 'tr:has(td:has-text("7. Telemetry & Usage Data Collection"))';
 +const FAQ_BULLET_SELECTOR = 'li:has(strong:has-text("Competitor Telemetry & Analytics Nuances"))';
++
++async function scrollWithHeaderClearance(
++  page: Page,
++  selector: string,
++  extraOffset = 28,
++): Promise<void> {
++  await page.locator(selector).first().evaluate(
++    (el, offset) => {
++      const header = document.querySelector('header, .kb-topbar, .kb-docs-topbar');
++      const headerBottom = header ? header.getBoundingClientRect().bottom : 64;
++      const clearance = Math.max(headerBottom, 64) + offset;
++      const rect = el.getBoundingClientRect();
++      const targetTop = Math.max(0, window.scrollY + rect.top - clearance);
++      window.scrollTo({ top: targetTop, behavior: 'instant' });
++      const scroller = el.closest('.kb-docs-content, .kb-docs-main, main');
++      if (scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
++        const sRect = scroller.getBoundingClientRect();
++        scroller.scrollTop = Math.max(0, scroller.scrollTop + (rect.top - sRect.top) - clearance);
++      }
++    },
++    extraOffset,
++  );
++}
++
++async function centerElementBelowHeader(page: Page, selector: string): Promise<void> {
++  await page.locator(selector).first().evaluate((el) => {
++    const header = document.querySelector('header, .kb-topbar, .kb-docs-topbar');
++    const headerBottom = header ? header.getBoundingClientRect().bottom : 64;
++    const minTop = Math.max(headerBottom, 64) + 32;
++    const rect = el.getBoundingClientRect();
++    const desiredTop = Math.max(minTop, Math.round((window.innerHeight - rect.height) / 2));
++    const delta = rect.top - desiredTop;
++    window.scrollTo({ top: Math.max(0, window.scrollY + delta), behavior: 'instant' });
++    const scroller = el.closest('.kb-docs-content, .kb-docs-main, main');
++    if (scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
++      scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
++    }
++  });
++}
 +
 +async function openFeatureComparison(page: Page, theme: 'light' | 'dark'): Promise<void> {
 +  await mockApi(page, {
@@ -196,7 +245,6 @@ index 00000000..fcc3133c
 +  }, theme);
 +
 +  const row = page.locator(TELEMETRY_ROW_SELECTOR).first();
-+  await row.scrollIntoViewIfNeeded();
 +  await expect(row).toBeVisible();
 +
 +  const cells = row.locator('td');
@@ -207,16 +255,16 @@ index 00000000..fcc3133c
 +}
 +
 +test.describe('Docs Center: Section 6 Telemetry & Usage Data Collection non-goal parity', () => {
-+  test('light theme renders Section 6 row 7, routing row 7, and FAQ telemetry bullet', async ({
++  test('light theme renders Section 6 row 7, mobile cols 4-6 & 7-9, routing row 7, and FAQ', async ({
 +    page,
 +  }, testInfo) => {
 +    await openFeatureComparison(page, 'light');
 +
 +    const sec6Table = page.locator('.kb-doc-table-container').filter({
 +      has: page.locator(TELEMETRY_ROW_SELECTOR),
-+    });
-+    await sec6Table.first().scrollIntoViewIfNeeded();
-+    await expect(sec6Table.first().locator('tbody tr')).toHaveCount(7);
++    }).first();
++    await expect(sec6Table.locator('tbody tr')).toHaveCount(7);
++    await centerElementBelowHeader(page, TELEMETRY_ROW_SELECTOR);
 +
 +    await annotatedScreenshot(page, testInfo, {
 +      name: '01-sec6-telemetry-non-goals-light',
@@ -225,31 +273,51 @@ index 00000000..fcc3133c
 +          selector: TELEMETRY_ROW_SELECTOR,
 +          label: 'Row 7: Telemetry & Usage Data Collection',
 +          note: 'Symmetric ❌ for 👍kanban and OpenAI Symphony',
-+          badgeOffset: { dx: 4, dy: -12 },
++          badgeOffset: { dx: 6, dy: -26 },
 +        },
 +      ],
 +    });
 +
 +    if (testInfo.project.name === 'mobile') {
-+      await sec6Table.first().evaluate((el) => {
++      await sec6Table.evaluate((el) => {
++        const col4 = el.querySelector('th:nth-child(4), td:nth-child(4)');
++        if (col4) {
++          el.scrollLeft = Math.max(0, (col4 as HTMLElement).offsetLeft - 8);
++        } else {
++          el.scrollLeft = Math.round(el.scrollWidth * 0.35);
++        }
++      });
++      await annotatedScreenshot(page, testInfo, {
++        name: '02-sec6-telemetry-cols-4-6-light',
++        annotations: [
++          {
++            selector: `${TELEMETRY_ROW_SELECTOR} td:nth-child(6)`,
++            label: 'Cols 4-6: Plane, GitHub, Vibe Kanban',
++            note: 'Vibe Kanban ⚠️ (optional PostHog/Sentry)',
++            badgeOffset: { dx: 0, dy: -26 },
++          },
++        ],
++      });
++
++      await sec6Table.evaluate((el) => {
 +        el.scrollLeft = el.scrollWidth;
 +      });
 +      await annotatedScreenshot(page, testInfo, {
-+        name: '02-sec6-telemetry-cols-4-9-light',
++        name: '02-sec6-telemetry-cols-7-9-light',
 +        annotations: [
 +          {
 +            selector: `${TELEMETRY_ROW_SELECTOR} td:nth-child(7)`,
-+            label: 'Cols 4-9 Horizontal Scroll',
-+            note: 'OpenAI Symphony ❌ & Vibe Kanban ⚠️ visible',
-+            badgeOffset: { dx: -16, dy: -12 },
++            label: 'Cols 7-9: Symphony, Businessmap, Codebeamer',
++            note: 'OpenAI Symphony ❌ (symmetric with 👍kanban)',
++            badgeOffset: { dx: 0, dy: -26 },
 +          },
 +        ],
 +      });
 +    }
 +
 +    const routingRow = page.locator(ROUTING_ROW_SELECTOR).first();
-+    await routingRow.scrollIntoViewIfNeeded();
 +    await expect(routingRow).toBeVisible();
++    await centerElementBelowHeader(page, ROUTING_ROW_SELECTOR);
 +    await annotatedScreenshot(page, testInfo, {
 +      name: '03-sec6-routing-row-7-light',
 +      annotations: [
@@ -257,37 +325,55 @@ index 00000000..fcc3133c
 +          selector: ROUTING_ROW_SELECTOR,
 +          label: 'Routing Row #7 (Companion)',
 +          note: 'OpenTelemetry, Prometheus/Grafana, Umami, Plausible',
-+          badgeOffset: { dx: 4, dy: -12 },
++          badgeOffset: { dx: 6, dy: -26 },
 +        },
 +      ],
 +    });
 +
++    if (testInfo.project.name === 'mobile') {
++      const routingTable = page.locator('.kb-doc-table-container').filter({
++        has: page.locator(ROUTING_ROW_SELECTOR),
++      }).first();
++      await routingTable.evaluate((el) => {
++        el.scrollLeft = el.scrollWidth;
++      });
++      await annotatedScreenshot(page, testInfo, {
++        name: '03-sec6-routing-row-7-cols-3-4-light',
++        annotations: [
++          {
++            selector: `${ROUTING_ROW_SELECTOR} td:nth-child(4)`,
++            label: 'Routing Cols 3-4: Pairing Guidance',
++            note: 'connect-src wss://<authority> & KB_AIR_GAP_MODE',
++            badgeOffset: { dx: 0, dy: -26 },
++          },
++        ],
++      });
++    }
++
 +    const faqBullet = page.locator(FAQ_BULLET_SELECTOR).first();
-+    await faqBullet.scrollIntoViewIfNeeded();
 +    await expect(faqBullet).toBeVisible();
++    await scrollWithHeaderClearance(page, FAQ_BULLET_SELECTOR, 24);
 +    await annotatedScreenshot(page, testInfo, {
 +      name: '04-faq-telemetry-nuances-light',
 +      annotations: [
 +        {
 +          selector: FAQ_BULLET_SELECTOR,
 +          label: 'FAQ Competitor Telemetry Bullet',
-+          note: 'Verified 2026-12-26 symmetric rubric',
-+          badgeOffset: { dx: 4, dy: -12 },
++          note: 'Verified 2026-12-26 symmetric rubric (Symphony ❌)',
++          badgeOffset: { dx: 6, dy: -26 },
 +        },
 +      ],
 +    });
 +  });
 +
-+  test('dark theme renders Section 6 row 7 and routing row 7 cleanly', async ({
++  test('dark theme centers Section 6 row 7 cleanly below sticky header', async ({
 +    page,
 +  }, testInfo) => {
 +    await openFeatureComparison(page, 'dark');
-+    const routingRow = page.locator(ROUTING_ROW_SELECTOR).first();
-+    await routingRow.scrollIntoViewIfNeeded();
-+    await expect(routingRow).toBeVisible();
-+
 +    const row = page.locator(TELEMETRY_ROW_SELECTOR).first();
-+    await row.scrollIntoViewIfNeeded();
++    await expect(row).toBeVisible();
++    await centerElementBelowHeader(page, TELEMETRY_ROW_SELECTOR);
++
 +    await annotatedScreenshot(page, testInfo, {
 +      name: '05-sec6-telemetry-non-goals-dark',
 +      annotations: [
@@ -295,14 +381,14 @@ index 00000000..fcc3133c
 +          selector: TELEMETRY_ROW_SELECTOR,
 +          label: 'Row 7: Telemetry & Usage Data Collection (Dark)',
 +          note: 'Symmetric ❌ for 👍kanban and OpenAI Symphony',
-+          badgeOffset: { dx: 4, dy: -12 },
++          badgeOffset: { dx: 6, dy: -26 },
 +        },
 +      ],
 +    });
 +  });
 +});
 diff --git a/kanban/web/src/features/docs-center/wikiManifest.ts b/kanban/web/src/features/docs-center/wikiManifest.ts
-index 4b6d6f09..18fb91c6 100644
+index 4b6d6f09..bbb3688a 100644
 --- a/kanban/web/src/features/docs-center/wikiManifest.ts
 +++ b/kanban/web/src/features/docs-center/wikiManifest.ts
 @@ -102,7 +102,7 @@ export const WIKI_CHAPTERS: WikiChapter[] = [
@@ -441,7 +527,7 @@ index 4b6d6f09..18fb91c6 100644
        }
      ],
 -    "content": "# Environment Variables, Docker Volumes, and Ports Reference\n\nCopy-paste cheat sheet of every `KB_*` and `KANBAN_*` environment variable, persistent `/var/lib/kanban/data` volume path, and container port.\n\n## Minimal Production .env Template\n\n```dotenv\nKB_DOMAIN=kanban.example.com\nKB_PUBLIC_ORIGIN=https://kanban.example.com\nKB_TRUSTED_PROXIES=172.28.0.10/32,127.0.0.1/32\nKB_DATA_DIR=/var/lib/kanban/data\nKB_AIR_GAP_MODE=false\nAI_PROVIDER=gemini\nKANBAN_OLLAMA_NUM_CTX=65536\nKB_TRASH_RETENTION_DAYS=30\nKB_ENABLE_ISSUE_EXPORT=true\nKB_ENABLE_ISSUE_IMPORT=true\n```\n\n## Environment Variables\n\n| Key | Type | Default | Description |\n| :--- | :--- | :--- | :--- |\n| `KB_PUBLIC_ORIGIN` | string (origin URL) | `http://localhost:8080 (standalone) / https://kanban.example.com (prod)` | Canonical public origin for OIDC callbacks, CSP connect-src, WebSocket origin checks, and WebAuthn rp_id auto-derivation. |\n| `KB_EXTRA_PUBLIC_ORIGINS` | string (CSV or JSON array) | `(empty)` | Optional comma-separated extra authorized HTTPS origins for multi-domain SAN hosting. |\n| `KB_TRUSTED_PROXIES` | string (CSV CIDRs) | `\"\" (empty / disabled)` | Trusted reverse-proxy CIDRs permitted to supply X-Forwarded-Proto and X-Forwarded-Host headers (e.g. 172.28.0.10/32,127.0.0.1/32). |\n| `KB_WEBAUTHN_RP_ID` | string (ASCII FQDN) | `(auto-derived from KB_PUBLIC_ORIGIN)` | Optional WebAuthn Relying Party domain override. Leave unset in single-domain setups; changing invalidates existing passkeys (URI-04). |\n| `KB_DATA_DIR` | string (filesystem path) | `/var/lib/kanban/data` | Canonical persistent storage root (STOR-01) for attachments, git-mirrors, backups, imports, and secrets/keyring.json. |\n| `DATABASE_URL` | string (URL) | `postgresql://<db_user>:[REDACTED:CONNECTION_URI]@localhost:5432/kanban` | PostgreSQL connection string with UTF-8 and RLS support. |\n| `KANBAN_STANDALONE_MODE` | boolean | `false` | Single-container standalone flag. Gates nsjail sandboxes. |\n| `KANBAN_SECRET_KEY` | string (min 32 chars) | `(required)` | Cryptographic key for signing session cookies and tokens. |\n| `AI_PROVIDER` | enum (openai, gemini, ollama, custom) | `gemini` | Default active AI engine provider for sparkle completions. |\n| `RUNNER_MTLS_CERT_PATH` | string (filesystem path) | `/etc/kanban/certs/client.crt` | Client cert for outbound mTLS remote repository runners. |\n| `KANBAN_REPO_MIRROR_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Primary root directory for read-only project bare Git mirrors. |\n| `KANBAN_GIT_MIRRORS_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Fallback alias directory for bare Git mirror storage. |\n| `KANBAN_ALLOW_FILE_PROTOCOL_MIRRORS` | enum (0, 1) | `0` | Permit local file:// bare mirrors in gate worker tests (set 1 only in test harnesses). |\n| `KANBAN_OLLAMA_NUM_CTX` | integer (2048..262144) | `65536` | Default Ollama context window (num_ctx) when omitted from provider settings. |\n| `KB_AIR_GAP_MODE` | boolean | `false` | Fail-closed air-gap mode blocking cloud AI calls and external webhooks. |\n\n## Persistent Docker Volumes and Paths\n\n| Contract | Container Path | Compose Volume | Env Override | Purpose |\n| :--- | :--- | :--- | :--- | :--- |\n| `STOR-01` | `/var/lib/kanban/data` | `kanban_data` | `KB_DATA_DIR` | Standalone persistent data root (embedded PG, blobs, backups, keyring). |\n| `STOR-02` | `/var/lib/kanban/data/attachments` | `attachments_data` | `KANBAN_ATTACHMENT_DIR` | Content-addressed ticket attachments, project icons, and avatars. |\n| `STOR-03` | `/var/lib/kanban/data/git-mirrors` | `git_mirrors_data` | `KANBAN_REPO_MIRROR_DIR` | Shared bare Git mirrors mounted :ro by agent-runtime for QA gates. |\n| `STOR-04` | `/var/lib/kanban/data/backups` | `backups_data` | `KB_BACKUP_DIR` | Encrypted .kbbak/.kbkp server snapshots and schedule retention files. |\n| `STOR-05` | `/var/lib/kanban/data/imports` | `imports_data` | `KANBAN_IMPORTS_DIR` | Staged Jira, Linear, GitHub, and Plane migration bundles. |\n| `STOR-06` | `/var/lib/kanban/data/secrets/keyring.json` | `kanban_data` | `KANBAN_KEYRING_FILE` | Root keyring (MASTER_KEK, KB_AUTH_PEPPER, SESSION_HMAC_KEY; mode 0600). |\n| `STOR-07` | `/run/kanban` | `(tmpfs, size=16m)` | `KB_RUN_DIR` | Ephemeral runtime setup token and local IPC sockets (never stateful). |\n| `STOR-08` | `/var/lib/kanban-runner` | `(host runner state)` | `KB_RUNNER_STATE_DIR` | Remote mTLS agent-runner daemon certificates and enrollment state. |\n\n## Network Ports\n\n| Port | Mode | Exposure | Purpose |\n| :--- | :--- | :--- | :--- |\n| `8080/tcp` | Standalone container | 127.0.0.1:8080:8080 (behind reverse proxy) | All-in-one Web UI, REST API, WebSocket /ws, SSE /sse, and /mcp/*. |\n| `80/tcp, 443/tcp+udp` | Production Compose (Caddy) | edge_net public ingress | HTTPS + HTTP/3 ingress with automatic Let's Encrypt TLS termination. |\n| `8444/tcp` | Production Compose (Caddy) | edge_net mTLS runner ingress | Mutual TLS WebSocket endpoint (/api/v1/agent-runners/ws) for runners. |\n| `8000/tcp` | Production Compose (internal) | app_net only (kanban-api, mcp-server) | Internal Uvicorn HTTP/WebSocket ports behind Caddy reverse proxy. |\n| `5432/tcp` | Production Compose (internal) | data_net only (postgres) | PostgreSQL 16 + pgvector DB tier (unreachable from edge_net/sandbox_net). |\n| `6379/tcp` | Production Compose (internal) | data_net only (valkey) | Valkey rate-limiter and pub/sub cache with ACL auth. |\n\n## Custom Field Execution Tiers\n\n| Tier | Latency Budget | Standalone Mode | Multi-Container Compose | Best Used For |\n| :--- | :--- | :--- | :--- | :--- |\n| **scalar** | <1ms | Supported | Supported | Static metadata, manual attributes, default strings. |\n| **formula** | <5ms | Supported | Supported | In-process Python AST math, date arithmetic, conditionals. |\n| **wasm** | <25ms | Supported | Supported | Compiled C, Rust, or AssemblyScript wasmtime runtime. |\n| **nsjail** | <250ms | Gated (Fail-closed) | Supported | Isolated Linux namespace sandbox container. |\n\n## System Roles and Capabilities\n\n| Role | Scope | Description |\n| :--- | :--- | :--- |\n| **SERVER_ADMIN** | Server | Full administrative authority over authentication and runners. |\n| **WORKSPACE_ADMIN** | Workspace | Workspace policy, user provisioning, and group management. |\n| **PROJECT_ADMIN** | Project | Project workflows, transition helpers, and custom fields. |\n| **MEMBER** | Project/Workspace | Create, edit, transition, and comment on work items and docs. |\n| **VIEWER** | Project/Workspace | Read-only access to work items, boards, and docs. |"
-+    "content": "# Environment Variables, Docker Volumes, and Ports Reference\n\nCopy-paste cheat sheet of every `KB_*` and `KANBAN_*` environment variable, persistent `/var/lib/kanban/data` volume path, and container port.\n\n## Minimal Production .env Template\n\n```dotenv\nKB_DOMAIN=kanban.example.com\nKB_PUBLIC_ORIGIN=https://kanban.example.com\nKB_TRUSTED_PROXIES=172.28.0.10/32,127.0.0.1/32\nKB_DATA_DIR=/var/lib/kanban/data\nKB_AIR_GAP_MODE=false\nAI_PROVIDER=gemini\nKANBAN_OLLAMA_NUM_CTX=65536\nKB_TRASH_RETENTION_DAYS=30\nKB_ENABLE_ISSUE_EXPORT=true\nKB_ENABLE_ISSUE_IMPORT=true\n```\n\n## Environment Variables\n\n| Key | Type | Default | Description |\n| :--- | :--- | :--- | :--- |\n| `KB_PUBLIC_ORIGIN` | string (origin URL) | `http://localhost:8080 (standalone) / https://kanban.example.com (prod)` | Canonical public origin for OIDC callbacks, CSP connect-src, WebSocket origin checks, and WebAuthn rp_id auto-derivation. |\n| `KB_EXTRA_PUBLIC_ORIGINS` | string (CSV or JSON array) | `(empty)` | Optional comma-separated extra authorized HTTPS origins for multi-domain SAN hosting. |\n| `KB_TRUSTED_PROXIES` | string (CSV CIDRs) | `\"\" (empty / disabled)` | Trusted reverse-proxy CIDRs permitted to supply X-Forwarded-Proto and X-Forwarded-Host headers (e.g. 172.28.0.10/32,127.0.0.1/32). |\n| `KB_WEBAUTHN_RP_ID` | string (ASCII FQDN) | `(auto-derived from KB_PUBLIC_ORIGIN)` | Optional WebAuthn Relying Party domain override. Leave unset in single-domain setups; changing invalidates existing passkeys (URI-04). |\n| `KB_DATA_DIR` | string (filesystem path) | `/var/lib/kanban/data` | Canonical persistent storage root (STOR-01) for attachments, git-mirrors, backups, imports, and secrets/keyring.json. |\n| `DATABASE_URL` | string (URL) | `postgresql://<db_user>:[REDACTED:CONNECTION_URI]@localhost:5432/kanban` | PostgreSQL connection string with UTF-8 and RLS support. |\n| `KANBAN_STANDALONE_MODE` | boolean | `false` | Single-container standalone flag. Gates nsjail sandboxes. |\n| `KANBAN_SECRET_KEY` | string (min 32 chars) | `(required)` | Cryptographic key for signing session cookies and tokens. |\n| `AI_PROVIDER` | enum (openai, gemini, ollama, custom) | `gemini` | Default active AI engine provider for sparkle completions. |\n| `RUNNER_MTLS_CERT_PATH` | string (filesystem path) | `/etc/kanban/certs/client.crt` | Client cert for outbound mTLS remote repository runners. |\n| `KANBAN_REPO_MIRROR_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Primary root directory for read-only project bare Git mirrors. |\n| `KANBAN_GIT_MIRRORS_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Fallback alias directory for bare Git mirror storage. |\n| `KANBAN_ALLOW_FILE_PROTOCOL_MIRRORS` | enum (0, 1) | `0` | Permit local file:// bare mirrors in gate worker tests (set 1 only in test harnesses). |\n| `KANBAN_OLLAMA_NUM_CTX` | integer (2048..262144) | `65536` | Default Ollama context window (num_ctx) when omitted from provider settings. |\n| `KB_AIR_GAP_MODE` | boolean | `false` | Fail-closed air-gap mode blocking cloud AI calls and external webhooks. |\n| `KB_MCP_MODE` | enum (in_process, internal_hmac) | `in_process (standalone) / internal_hmac (compose)` | MCP transport auth mode; internal_hmac signs app_net calls with role-bound HMAC and verifies OAuth JWTs via public JWKS without holding MASTER_KEK. |\n| `KANBAN_SANDBOX_ADDR` | string (host:port or unix:/path) | `script-sandbox:9050 (compose)` | Remote Tier B sandbox IPC endpoint for RemoteSandboxTierBRunner over isolated sandbox_net (fails closed with 503 SANDBOX_UNAVAILABLE). |\n| `KANBAN_DB_PASSWORD_FILE` | string (secret file path) | `/run/secrets/kanban_db_password (compose)` | Docker secret file supplying kanban_app PostgreSQL password via database/dsn.py. |\n| `KANBAN_MIGRATOR_PASSWORD_FILE` | string (secret file path) | `/run/secrets/kanban_migrator_password (compose)` | Docker secret file supplying kanban_migrator DDL password for migrations. |\n| `KANBAN_MASTER_KEK_FILE` | string (secret file path) | `/run/secrets/kanban_master_kek (compose)` | Docker secret file supplying root MASTER_KEK without cleartext env vars. |\n| `KANBAN_VALKEY_PASSWORD_FILE` | string (secret file path) | `/run/secrets/kanban_valkey_password (compose)` | Docker secret file supplying Valkey 8 ACL password on data_net. |\n\n## Persistent Docker Volumes and Paths\n\n| Contract | Container Path | Compose Volume | Env Override | Purpose |\n| :--- | :--- | :--- | :--- | :--- |\n| `STOR-01` | `/var/lib/kanban/data` | `kanban_data` | `KB_DATA_DIR` | Standalone persistent data root (embedded PG, blobs, backups, keyring). |\n| `STOR-02` | `/var/lib/kanban/data/attachments` | `attachments_data` | `KANBAN_ATTACHMENT_DIR` | Content-addressed ticket attachments, project icons, and avatars. |\n| `STOR-03` | `/var/lib/kanban/data/git-mirrors` | `git_mirrors_data` | `KANBAN_REPO_MIRROR_DIR` | Shared bare Git mirrors mounted :ro by agent-runtime for QA gates. |\n| `STOR-04` | `/var/lib/kanban/data/backups` | `backups_data` | `KB_BACKUP_DIR` | Encrypted .kbbak/.kbkp server snapshots and schedule retention files. |\n| `STOR-05` | `/var/lib/kanban/data/imports` | `imports_data` | `KANBAN_IMPORTS_DIR` | Staged Jira, Linear, GitHub, and Plane migration bundles. |\n| `STOR-06` | `/var/lib/kanban/data/secrets/keyring.json` | `kanban_data` | `KANBAN_KEYRING_FILE` | Root keyring (MASTER_KEK, KB_AUTH_PEPPER, SESSION_HMAC_KEY; mode 0600). |\n| `STOR-07` | `/run/kanban` | `(tmpfs, size=16m)` | `KB_RUN_DIR` | Ephemeral runtime setup token and local IPC sockets (never stateful). |\n| `STOR-08` | `/var/lib/kanban-runner` | `(host runner state)` | `KB_RUNNER_STATE_DIR` | Remote mTLS agent-runner daemon certificates and enrollment state. |\n\n## Network Ports\n\n| Port | Mode | Exposure | Purpose |\n| :--- | :--- | :--- | :--- |\n| `8080/tcp` | Standalone container | 127.0.0.1:8080:8080 (behind reverse proxy) | All-in-one Web UI, REST API, WebSocket /ws, SSE /sse, and /mcp/*. |\n| `80/tcp, 443/tcp+udp` | Production Compose (Caddy) | edge_net public ingress | HTTPS + HTTP/3 ingress with automatic Let's Encrypt TLS termination. |\n| `8444/tcp` | Production Compose (Caddy) | edge_net mTLS runner ingress | Mutual TLS WebSocket endpoint (/api/v1/agent-runners/ws) for runners. |\n| `8000/tcp` | Production Compose (internal) | app_net only (kanban-api, mcp-server) | Internal Uvicorn HTTP/WebSocket ports behind Caddy reverse proxy. |\n| `5432/tcp` | Production Compose (internal) | data_net only (postgres) | PostgreSQL 16 + pgvector DB tier (unreachable from edge_net/sandbox_net). |\n| `6379/tcp` | Production Compose (internal) | data_net only (valkey) | Valkey rate-limiter and pub/sub cache with ACL auth. |\n\n## Custom Field Execution Tiers\n\n| Tier | Latency Budget | Standalone Mode | Multi-Container Compose | Best Used For |\n| :--- | :--- | :--- | :--- | :--- |\n| **scalar** | <1ms | Supported | Supported | Static metadata, manual attributes, default strings. |\n| **formula** | <5ms | Supported | Supported | In-process Python AST math, date arithmetic, conditionals. |\n| **wasm** | <25ms | Supported | Supported | Compiled C, Rust, or AssemblyScript wasmtime runtime. |\n| **nsjail** | <250ms | Gated (Fail-closed) | Supported | Isolated Linux namespace sandbox container. |\n\n## System Roles and Capabilities\n\n| Role | Scope | Description |\n| :--- | :--- | :--- |\n| **SERVER_ADMIN** | Server | Full administrative authority over authentication and runners. |\n| **WORKSPACE_ADMIN** | Workspace | Workspace policy, user provisioning, and group management. |\n| **PROJECT_ADMIN** | Project | Project workflows, transition helpers, and custom fields. |\n| **MEMBER** | Project/Workspace | Create, edit, transition, and comment on work items and docs. |\n| **VIEWER** | Project/Workspace | Read-only access to work items, boards, and docs. |"
++    "content": "# Environment Variables, Docker Volumes, and Ports Reference\n\nCopy-paste cheat sheet of every `KB_*` and `KANBAN_*` environment variable, persistent `/var/lib/kanban/data` volume path, and container port.\n\n## Minimal Production .env Template\n\n```dotenv\nKB_DOMAIN=kanban.example.com\nKB_PUBLIC_ORIGIN=https://kanban.example.com\nKB_TRUSTED_PROXIES=172.28.0.10/32,127.0.0.1/32\nKB_DATA_DIR=/var/lib/kanban/data\nKB_AIR_GAP_MODE=false\nAI_PROVIDER=gemini\nKANBAN_OLLAMA_NUM_CTX=65536\nKB_TRASH_RETENTION_DAYS=30\nKB_ENABLE_ISSUE_EXPORT=true\nKB_ENABLE_ISSUE_IMPORT=true\n```\n\n## Environment Variables\n\n| Key | Type | Default | Description |\n| :--- | :--- | :--- | :--- |\n| `KB_PUBLIC_ORIGIN` | string (origin URL) | `http://localhost:8080 (standalone) / https://kanban.example.com (prod)` | Canonical public origin for OIDC callbacks, CSP connect-src, WebSocket origin checks, and WebAuthn rp_id auto-derivation. |\n| `KB_EXTRA_PUBLIC_ORIGINS` | string (CSV or JSON array) | `(empty)` | Optional comma-separated extra authorized HTTPS origins for multi-domain SAN hosting. |\n| `KB_TRUSTED_PROXIES` | string (CSV CIDRs) | `\"\" (empty / disabled)` | Trusted reverse-proxy CIDRs permitted to supply X-Forwarded-Proto and X-Forwarded-Host headers (e.g. 172.28.0.10/32,127.0.0.1/32). |\n| `KB_WEBAUTHN_RP_ID` | string (ASCII FQDN) | `(auto-derived from KB_PUBLIC_ORIGIN)` | Optional WebAuthn Relying Party domain override. Leave unset in single-domain setups; changing invalidates existing passkeys (URI-04). |\n| `KB_DATA_DIR` | string (filesystem path) | `/var/lib/kanban/data` | Canonical persistent storage root (STOR-01) for attachments, git-mirrors, backups, imports, and secrets/keyring.json. |\n| `DATABASE_URL` | string (URL) | `postgresql://<db_user>:[REDACTED:CONNECTION_URI]@localhost:5432/kanban` | PostgreSQL connection string with UTF-8 and RLS support. |\n| `KANBAN_STANDALONE_MODE` | boolean | `false` | Single-container standalone flag. Gates nsjail sandboxes. |\n| `KANBAN_SECRET_KEY` | string (min 32 chars) | `(required)` | Cryptographic key for signing session cookies and tokens. |\n| `AI_PROVIDER` | enum (openai, gemini, ollama, custom) | `gemini` | Default active AI engine provider for sparkle completions. |\n| `RUNNER_MTLS_CERT_PATH` | string (filesystem path) | `/etc/kanban/certs/client.crt` | Client cert for outbound mTLS remote repository runners. |\n| `KANBAN_REPO_MIRROR_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Primary root directory for read-only project bare Git mirrors. |\n| `KANBAN_GIT_MIRRORS_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Fallback alias directory for bare Git mirror storage. |\n| `KANBAN_ALLOW_FILE_PROTOCOL_MIRRORS` | enum (0, 1) | `0` | Permit local file:// bare mirrors in gate worker tests (set 1 only in test harnesses). |\n| `KANBAN_OLLAMA_NUM_CTX` | integer (2048..262144) | `65536` | Default Ollama context window (num_ctx) when omitted from provider settings. |\n| `KB_AIR_GAP_MODE` | boolean | `false` | Fail-closed air-gap mode blocking cloud AI calls and external webhooks. |\n| `KB_MCP_MODE` | enum (in_process, internal_hmac) | `in_process (standalone) / internal_hmac (compose)` | MCP transport auth mode; internal_hmac signs app_net calls with role-bound HMAC and verifies OAuth JWTs via public JWKS without holding MASTER_KEK. |\n| `KANBAN_SANDBOX_ADDR` | string (host:port or unix:/path) | `script-sandbox:9050 (compose)` | Remote Tier B sandbox IPC endpoint for RemoteSandboxTierBRunner over isolated sandbox_net (fails closed with 503 SANDBOX_UNAVAILABLE). |\n| `KANBAN_DB_PASSWORD_FILE` | string (secret file path) | `/run/secrets/kanban_db_password (compose)` | Docker secret file supplying kanban_app PostgreSQL password via database/dsn.py. |\n| `KANBAN_MIGRATOR_PASSWORD_FILE` | string (secret file path) | `/run/secrets/kanban_migrator_password (compose)` | Docker secret file supplying kanban_migrator DDL password for migrations. |\n| `KANBAN_MASTER_KEK_FILE` | string (secret file path) | `/run/secrets/kanban_master_kek (compose)` | Docker secret file supplying root MASTER_KEK without cleartext env vars. |\n| `KANBAN_VALKEY_PASSWORD_FILE` | string (secret file path) | `/run/secrets/kanban_valkey_password (compose)` | Docker secret file supplying Valkey 8 ACL password on data_net. |\n\n## Persistent Docker Volumes and Paths\n\n| Contract | Container Path | Compose Volume | Env Override | Purpose |\n| :--- | :--- | :--- | :--- | :--- |\n| `STOR-01` | `/var/lib/kanban/data` | `kanban_data` | `KB_DATA_DIR` | Standalone persistent data root (embedded PG, blobs, backups, keyring). |\n| `STOR-02` | `/var/lib/kanban/data/attachments` | `attachments_data` | `KANBAN_ATTACHMENT_DIR` | Content-addressed ticket attachments, project icons, and avatars. |\n| `STOR-03` | `/var/lib/kanban/data/git-mirrors` | `git_mirrors_data` | `KANBAN_REPO_MIRROR_DIR` | Shared bare Git mirrors mounted :ro by agent-runtime for QA gates. |\n| `STOR-04` | `/var/lib/kanban/data/backups` | `backups_data` | `KB_BACKUP_DIR` | Encrypted .kbbak/.kbkp server snapshots and schedule retention files. |\n| `STOR-05` | `/var/lib/kanban/data/imports` | `imports_data` | `KANBAN_IMPORTS_DIR` | Staged Jira, Linear, GitHub, and Plane migration bundles. |\n| `STOR-06` | `/var/lib/kanban/data/secrets/keyring.json` | `kanban_data` | `KANBAN_KEYRING_FILE` | Root keyring (MASTER_KEK, KB_AUTH_PEPPER, SESSION_HMAC_KEY; mode 0600). |\n| `STOR-07` | `/run/kanban` | `(tmpfs, size=16m)` | `KB_RUN_DIR` | Ephemeral runtime setup token and local IPC sockets (never stateful). |\n| `STOR-08` | `/var/lib/kanban-runner` | `(host runner state)` | `KB_RUNNER_STATE_DIR` | Remote mTLS agent-runner daemon certificates and enrollment state. |\n\n## Network Ports\n\n| Port | Mode | Exposure | Purpose |\n| :--- | :--- | :--- | :--- |\n| `8080/tcp` | Standalone container | 127.0.0.1:8080:8080 (behind reverse proxy) | All-in-one Web UI, REST API, WebSocket /ws, SSE /sse, and /mcp/*. |\n| `80/tcp, 443/tcp+udp` | Production Compose (Caddy) | edge_net public ingress | HTTPS + HTTP/3 ingress with automatic Let's Encrypt TLS termination. |\n| `8444/tcp` | Production Compose (Caddy) | edge_net mTLS runner ingress | Mutual TLS WebSocket endpoint (/api/v1/agent-runners/ws) for runners. |\n| `8000/tcp` | Production Compose (internal) | app_net only (kanban-api, mcp-server) | Internal Uvicorn HTTP/WebSocket ports behind Caddy reverse proxy. |\n| `5432/tcp` | Production Compose (internal) | data_net only (postgres) | PostgreSQL 16 + pgvector DB tier (unreachable from edge_net/sandbox_net). |\n| `6379/tcp` | Production Compose (internal) | data_net only (valkey) | Valkey rate-limiter and pub/sub cache with ACL auth. |\n\n## Custom Field Execution Tiers\n\n| Tier | Latency Budget | Standalone Mode | Multi-Container Compose | Best Used For |\n| :--- | :--- | :--- | :--- | :--- |\n| **scalar** | <1ms | Supported | Supported | Static metadata, manual attributes, default strings. |\n| **formula** | <5ms | Supported | Supported | In-process Python AST math, date arithmetic, conditionals. |\n| **wasm** | <25ms | Supported | Supported | Compiled C, Rust, or AssemblyScript wasmtime runtime. |\n| **nsjail** | <250ms | Gated (Fail-closed) | Supported | Isolated Linux namespace sandbox container. |\n\n## System Roles and Capabilities\n\n| Role | Scope | Description |\n| :--- | :--- | :--- |\n| **SERVER_ADMIN** | Server | Full administrative authority over authentication and runners. |\n| **WORKSPACE_ADMIN** | Workspace | Workspace policy, user provisioning, and group management. |\n| **PROJECT_ADMIN** | Project | Project workflows, transition helpers, and custom fields. |\n| **MEMBER** | Project/Workspace | Create, edit, transition, and comment on work items and docs. |\n| **VIEWER** | Project/Workspace | Read-only access to work items, boards, and docs. |\n"
    },
    {
      "slug": "rest-api-and-openapi-guide",

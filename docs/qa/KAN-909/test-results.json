@@ -4,7 +4,7 @@
       "/usr/bin/node",
       "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/node_modules/.pnpm/@playwright+test@1.65.0/node_modules/@playwright/test/cli.js",
       "test",
-      "e2e/docs/feature-comparison-telemetry.spec.ts",
+      "e2e/docs/docs-parity-kan909.spec.ts",
       "--project=desktop",
       "--project=tablet-portrait",
       "--project=mobile"
@@ -123,7 +123,7 @@
         "testMatch": "**/*.spec.ts",
         "timeout": 15000,
         "use": {
-          "baseURL": "http://127.0.0.1:4193",
+          "baseURL": "http://127.0.0.1:4199",
           "reducedMotion": "reduce",
           "colorScheme": "light",
           "locale": "en-US",
@@ -157,7 +157,7 @@
         "testMatch": "**/*.spec.ts",
         "timeout": 15000,
         "use": {
-          "baseURL": "http://127.0.0.1:4193",
+          "baseURL": "http://127.0.0.1:4199",
           "reducedMotion": "reduce",
           "colorScheme": "light",
           "locale": "en-US",
@@ -193,7 +193,7 @@
         "testMatch": "**/*.spec.ts",
         "timeout": 15000,
         "use": {
-          "baseURL": "http://127.0.0.1:4193",
+          "baseURL": "http://127.0.0.1:4199",
           "reducedMotion": "reduce",
           "colorScheme": "light",
           "locale": "en-US",
@@ -237,8 +237,8 @@
     "version": "1.65.0",
     "workers": 10,
     "webServer": {
-      "command": "pnpm build && pnpm preview --host 127.0.0.1 --port 4193 --strictPort",
-      "url": "http://127.0.0.1:4193",
+      "command": "pnpm build && pnpm preview --host 127.0.0.1 --port 4199 --strictPort",
+      "url": "http://127.0.0.1:4199",
       "reuseExistingServer": false,
       "timeout": 120000,
       "env": {
@@ -248,20 +248,20 @@
   },
   "suites": [
     {
-      "title": "docs/feature-comparison-telemetry.spec.ts",
-      "file": "docs/feature-comparison-telemetry.spec.ts",
+      "title": "docs/docs-parity-kan909.spec.ts",
+      "file": "docs/docs-parity-kan909.spec.ts",
       "column": 0,
       "line": 0,
       "specs": [],
       "suites": [
         {
-          "title": "Docs Center: Section 6 Telemetry & Usage Data Collection non-goal parity",
-          "file": "docs/feature-comparison-telemetry.spec.ts",
-          "line": 49,
+          "title": "Docs Center: KAN-909 24-tool MCP & Configuration Reference sync",
+          "file": "docs/docs-parity-kan909.spec.ts",
+          "line": 67,
           "column": 6,
           "specs": [
             {
-              "title": "light theme renders Section 6 row 7, routing row 7, and FAQ telemetry bullet",
+              "title": "renders 24-tool MCP reference with Mermaid SVG in light and dark themes",
               "ok": true,
               "tags": [],
               "tests": [
@@ -276,28 +276,23 @@
                       "workerIndex": 0,
                       "parallelIndex": 0,
                       "status": "passed",
-                      "duration": 2506,
+                      "duration": 2477,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T19:12:59.846Z",
+                      "startTime": "2026-12-26T19:30:19.437Z",
                       "annotations": [],
                       "attachments": [
                         {
-                          "name": "01-sec6-telemetry-non-goals-light",
+                          "name": "01-mcp-tools-24-surface1-light",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-feature-comparison-te-d9ee0--7-and-FAQ-telemetry-bullet-desktop/attachments/01-sec6-telemetry-non-goals-light-36e05c12ffd83093426bd4dd7d1db0103dd12f41.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-desktop/attachments/01-mcp-tools-24-surface1-light-f424d1c2ec8c770ee8d6255797065d13928cd146.png"
                         },
                         {
-                          "name": "03-sec6-routing-row-7-light",
+                          "name": "02-mcp-tools-24-surface1-dark",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-feature-comparison-te-d9ee0--7-and-FAQ-telemetry-bullet-desktop/attachments/03-sec6-routing-row-7-light-fedfd7593a31d7573b85b855af1818dab3486835.png"
-                        },
-                        {
-                          "name": "04-faq-telemetry-nuances-light",
-                          "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-feature-comparison-te-d9ee0--7-and-FAQ-telemetry-bullet-desktop/attachments/04-faq-telemetry-nuances-light-478d966467b0048571e7aed6cf7e7f04d46354fd.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-desktop/attachments/02-mcp-tools-24-surface1-dark-58a38726871003a050b89e8e126c8aaa86dda827.png"
                         }
                       ]
                     }
@@ -315,33 +310,23 @@
                       "workerIndex": 2,
                       "parallelIndex": 2,
                       "status": "passed",
-                      "duration": 3080,
+                      "duration": 2496,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T19:12:59.820Z",
+                      "startTime": "2026-12-26T19:30:19.458Z",
                       "annotations": [],
                       "attachments": [
                         {
-                          "name": "01-sec6-telemetry-non-goals-light",
+                          "name": "01-mcp-tools-24-surface1-light",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-feature-comparison-te-d9ee0--7-and-FAQ-telemetry-bullet-mobile/attachments/01-sec6-telemetry-non-goals-light-e3a97ee52cf8ab2a9610f55d44539d40a6be4d89.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-mobile/attachments/01-mcp-tools-24-surface1-light-36d93ed75e3279b7f75c4416e4dced1deb20ed35.png"
                         },
                         {
-                          "name": "02-sec6-telemetry-cols-4-9-light",
+                          "name": "02-mcp-tools-24-surface1-dark",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-feature-comparison-te-d9ee0--7-and-FAQ-telemetry-bullet-mobile/attachments/02-sec6-telemetry-cols-4-9-light-2567c63761f715ebfefa44f29b6cf6920f0b75bb.png"
-                        },
-                        {
-                          "name": "03-sec6-routing-row-7-light",
-                          "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-feature-comparison-te-d9ee0--7-and-FAQ-telemetry-bullet-mobile/attachments/03-sec6-routing-row-7-light-f78e5a96a302f0a8eb9216273d11a96b31fc75cb.png"
-                        },
-                        {
-                          "name": "04-faq-telemetry-nuances-light",
-                          "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-feature-comparison-te-d9ee0--7-and-FAQ-telemetry-bullet-mobile/attachments/04-faq-telemetry-nuances-light-6971b497881115be0d2f2e43428609989a5c899d.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-mobile/attachments/02-mcp-tools-24-surface1-dark-2fd68536c0973de15b0ee4aa47316ca03d2d82f1.png"
                         }
                       ]
                     }
@@ -359,28 +344,23 @@
                       "workerIndex": 4,
                       "parallelIndex": 4,
                       "status": "passed",
-                      "duration": 2537,
+                      "duration": 2558,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T19:12:59.952Z",
+                      "startTime": "2026-12-26T19:30:19.497Z",
                       "annotations": [],
                       "attachments": [
                         {
-                          "name": "01-sec6-telemetry-non-goals-light",
+                          "name": "01-mcp-tools-24-surface1-light",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-feature-comparison-te-d9ee0--7-and-FAQ-telemetry-bullet-tablet-portrait/attachments/01-sec6-telemetry-non-goals-light-33cdbce974af8b13f323210db0efd717e852c731.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-tablet-portrait/attachments/01-mcp-tools-24-surface1-light-7a1afe057e008d44856e147ff381b5f679030f97.png"
                         },
                         {
-                          "name": "03-sec6-routing-row-7-light",
+                          "name": "02-mcp-tools-24-surface1-dark",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-feature-comparison-te-d9ee0--7-and-FAQ-telemetry-bullet-tablet-portrait/attachments/03-sec6-routing-row-7-light-66f498600391696d4f54aa9555dc2a50f14a6fe7.png"
-                        },
-                        {
-                          "name": "04-faq-telemetry-nuances-light",
-                          "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-feature-comparison-te-d9ee0--7-and-FAQ-telemetry-bullet-tablet-portrait/attachments/04-faq-telemetry-nuances-light-660f5b49284f237fe997eb80d1dd663764398e07.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-56154-VG-in-light-and-dark-themes-tablet-portrait/attachments/02-mcp-tools-24-surface1-dark-8782953bf602cc903ede4a432fa23afac7bd2b75.png"
                         }
                       ]
                     }
@@ -388,13 +368,13 @@
                   "status": "expected"
                 }
               ],
-              "id": "599dda62cd839839a465-dd90c7df6ce2826a1075",
-              "file": "docs/feature-comparison-telemetry.spec.ts",
-              "line": 50,
+              "id": "a3e00a9ae3118fa8a1eb-644831d0e755655a7d47",
+              "file": "docs/docs-parity-kan909.spec.ts",
+              "line": 68,
               "column": 3
             },
             {
-              "title": "dark theme renders Section 6 row 7 and routing row 7 cleanly",
+              "title": "renders Configuration-Value-Reference with *_FILE DSNs in light and dark themes",
               "ok": true,
               "tags": [],
               "tests": [
@@ -409,18 +389,23 @@
                       "workerIndex": 1,
                       "parallelIndex": 1,
                       "status": "passed",
-                      "duration": 2473,
+                      "duration": 1546,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T19:12:59.927Z",
+                      "startTime": "2026-12-26T19:30:19.500Z",
                       "annotations": [],
                       "attachments": [
                         {
-                          "name": "05-sec6-telemetry-non-goals-dark",
+                          "name": "03-config-reference-secret-files-light",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-feature-comparison-te-78078-7-and-routing-row-7-cleanly-desktop/attachments/05-sec6-telemetry-non-goals-dark-65c9eedb007c7905b28cda008e881d5aeb35efdb.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-desktop/attachments/03-config-reference-secret-files-light-eb4dbc98b3d6cbd58e2e9bde9e70ce7c5be62f41.png"
+                        },
+                        {
+                          "name": "04-config-reference-secret-files-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-desktop/attachments/04-config-reference-secret-files-dark-a8e9ea332b73c8f4a16bb837e7e22cda0d8b3651.png"
                         }
                       ]
                     }
@@ -438,18 +423,28 @@
                       "workerIndex": 3,
                       "parallelIndex": 3,
                       "status": "passed",
-                      "duration": 2616,
+                      "duration": 1858,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T19:12:59.857Z",
+                      "startTime": "2026-12-26T19:30:19.527Z",
                       "annotations": [],
                       "attachments": [
                         {
-                          "name": "05-sec6-telemetry-non-goals-dark",
+                          "name": "03-config-reference-secret-files-light",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-feature-comparison-te-78078-7-and-routing-row-7-cleanly-mobile/attachments/05-sec6-telemetry-non-goals-dark-8e35f88fc611ecf7bbd79dc18f120f472fd16282.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-mobile/attachments/03-config-reference-secret-files-light-b2609158bc210abb691114414d69467dd9003893.png"
+                        },
+                        {
+                          "name": "04-config-reference-secret-files-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-mobile/attachments/04-config-reference-secret-files-dark-149a2acb947dac6a6e94c20f05a57c7620c64c32.png"
+                        },
+                        {
+                          "name": "05-config-reference-cols-3-4-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-mobile/attachments/05-config-reference-cols-3-4-dark-af3ce6521f4f06b55c643196b5ed58a8aba9501b.png"
                         }
                       ]
                     }
@@ -467,18 +462,23 @@
                       "workerIndex": 5,
                       "parallelIndex": 5,
                       "status": "passed",
-                      "duration": 2576,
+                      "duration": 1814,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-12-26T19:12:59.848Z",
+                      "startTime": "2026-12-26T19:30:19.438Z",
                       "annotations": [],
                       "attachments": [
                         {
-                          "name": "05-sec6-telemetry-non-goals-dark",
+                          "name": "03-config-reference-secret-files-light",
                           "contentType": "image/png",
-                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-feature-comparison-te-78078-7-and-routing-row-7-cleanly-tablet-portrait/attachments/05-sec6-telemetry-non-goals-dark-afe0cc8ee024f7e63c38e0df213b749d95428bc2.png"
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-tablet-portrait/attachments/03-config-reference-secret-files-light-f138530b0c02b66a08c125af57155b755cf428bf.png"
+                        },
+                        {
+                          "name": "04-config-reference-secret-files-dark",
+                          "contentType": "image/png",
+                          "path": "/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff/kanban/web/test-results/docs-docs-parity-kan909-Do-fb9bc-Ns-in-light-and-dark-themes-tablet-portrait/attachments/04-config-reference-secret-files-dark-c7c5db8de389eb134b5895a201e04a92191e6e6f.png"
                         }
                       ]
                     }
@@ -486,9 +486,9 @@
                   "status": "expected"
                 }
               ],
-              "id": "599dda62cd839839a465-6686030bbf6ddd7ae12e",
-              "file": "docs/feature-comparison-telemetry.spec.ts",
-              "line": 121,
+              "id": "a3e00a9ae3118fa8a1eb-3e1380425053aeca2f03",
+              "file": "docs/docs-parity-kan909.spec.ts",
+              "line": 112,
               "column": 3
             }
           ]
@@ -498,8 +498,8 @@
   ],
   "errors": [],
   "stats": {
-    "startTime": "2026-12-26T19:12:11.756Z",
-    "duration": 51326.476,
+    "startTime": "2026-12-26T19:29:40.483Z",
+    "duration": 41755.366,
     "expected": 6,
     "skipped": 0,
     "unexpected": 0,

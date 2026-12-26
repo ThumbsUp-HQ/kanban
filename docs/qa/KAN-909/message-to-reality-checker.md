@@ -9,7 +9,7 @@ All 6 Turn-1 rows point to non-QA repository files with `<85`-line slices:
 
 | File Path | Line Range | What to Verify |
 | :--- | :--- | :--- |
-| `scripts/sync_wiki_bundle.py` | `L1027-L1085` | Pure-stdlib 24-byte PNG magic + `IHDR` parser (`parse_png_dimensions`, `collect_image_dimensions`) safely emitting `IMAGE_DIMENSIONS` into `wikiManifest.ts` |
+| `scripts/sync_wiki_bundle.py` | `L1027-L1062` | Pure-stdlib 24-byte PNG magic + `IHDR` parser (`parse_png_dimensions`, `collect_image_dimensions`) safely emitting `IMAGE_DIMENSIONS` into `wikiManifest.ts` |
 | `scripts/check_docs_taxonomy.py` | `L435-L490` | `_strip_code_from_markdown` and `check_internal_wiki_links` stripping fenced/inline code before scanning wiki link targets |
 | `scripts/tests/test_sync_wiki_bundle.py` | `L465-L545` | Unit tests covering valid PNG `IHDR` extraction, non-PNG/truncated/corrupt header rejection, and live `docs-images/*.png` positive dimensions |
 | `docs/SECURITY.md` | `L158-L235` | Dot-segment `404` (`web_static.py`), opt-in `/.env` decoy (`fake_env_decoy.py`), Reverse-Proxy Hardening (`Strict-Transport-Security`, `server_tokens off`, denying `/api/v1/internal/`), `RemoteSandboxTierBRunner`, and `internal_hmac` |
@@ -23,10 +23,10 @@ All 6 Turn-1 rows point to non-QA repository files with `<85`-line slices:
 | `scripts/sync_wiki_bundle.py` | `L23-L55`, `L405-L470`, `L1275-L1300` | Linked git worktree `thumbs-up-kanban.wiki` discovery (`git_common_repo_root`), `KB_MCP_MODE` / `KANBAN_SANDBOX_ADDR` / `*_FILE` config reference rows, and `export const IMAGE_DIMENSIONS` output |
 | `scripts/check_docs_taxonomy.py` | `L22-L55` | Worktree-aware `detect_default_wiki_dir()` matching `sync_wiki_bundle.py` while honoring `KANBAN_WIKI_PATH` |
 | `scripts/tests/test_sync_wiki_bundle.py` | `L546-L561` | `test_worktree_git_common_repo_root_detection` verifying linked-worktree wiki path resolution |
-| `docs/ARCHITECTURE_AND_PRODUCT_SPEC.md` | `L485-L535`, `L690-L715` | `24` total MCP tools (`9` `/mcp/agent` + `3` `/mcp/docs` + `12` `/mcp/admin`), 3-param `search_tickets(query, limit, cursor)` Query DSL, `update_ticket(workpad=...)` snippet patching, `begin_work(identifier, plan)`, `45s` gate wait, `3,600,000 ms` (`60m`) gate ceiling + `300,000 ms` (`5m`) verdict reserve, and backticked inline URLs |
-| `docs/ARCHITECTURE_DELTA.md` | `L70-L120`, `L205-L240` | `24` MCP tools (`update_workpad` folded into `update_ticket`), `RemoteSandboxTierBRunner`, `KB_MCP_MODE=internal_hmac`, `*_FILE` secret DSNs, Caddy SPA fallback, and `60m`/`5m` gate timeout invariants |
-| `docs/CUTOVER.md` | `L1-L85` | Replaced stale internal cluster hostnames and bare sample URLs with generic inline-code `https://kanban.example.com` examples |
-| `docs/DESIGN_LANGUAGE.md` | `L120-L175` | Wrapped example Markdown link syntax (`attachment://...`, `url`, `javascript:...`) in inline code backticks |
+| `docs/ARCHITECTURE_AND_PRODUCT_SPEC.md` | `L720-L758` | `24` total MCP tools (`9` `/mcp/agent` + `3` `/mcp/docs` + `12` `/mcp/admin`), 3-param `search_tickets(query, limit, cursor)` Query DSL, `update_ticket(workpad=...)` snippet patching, `begin_work(identifier, plan)`, `45s` gate wait, `3,600,000 ms` (`60m`) gate ceiling + `300,000 ms` (`5m`) verdict reserve, and backticked inline URLs |
+| `docs/ARCHITECTURE_DELTA.md` | `L14-L19`, `L216-L220`, `L281-L299`, `L424-L476` | `24` Total Tools (`9` agent + `3` consolidated docs `search`/`create`/`update` + `12` admin), `332` paths / `439` operations / `469` schemas, `<= 2,450` agent token budget, resolved `sandbox` stage / hybrid search / workflow model exports |
+| `docs/CUTOVER.md` | `L3`, `L25` | Replaced stale internal cluster hostnames and bare sample URLs with generic inline-code `https://legacy-tracker.example.com/kanban/` examples |
+| `docs/DESIGN_LANGUAGE.md` | `L38` | Wrapped example Markdown link syntax (`[!NOTE]` followed by `(javascript:...)`) in inline code backticks (file is `53` lines total) |
 | `docs/FEATURE_COMPARISON.md` | `L95-L168` | `/mcp/agent` `9` tools, `wss://<authority>` CSP precision (`KB_PUBLIC_ORIGIN`), and symmetric `Telemetry & Usage Data Collection` scoring |
 | `deploy/dockerhub/README.md` | `L1-L65` | Synchronized `24` MCP tools (`9 + 3 + 12`) and `135` Alembic migrations (`scripts/ci/sync_dockerhub_readme.py`) |
 | `kanban/web/src/features/docs-center/wikiManifest.ts` | `L1-L35`, `L435-L490` | Regenerated offline Docs Center manifest (`32` chapters, `184` PNG entries in `IMAGE_DIMENSIONS`, `0` taxonomy drift violations) |
@@ -41,15 +41,24 @@ All 6 Turn-1 rows point to non-QA repository files with `<85`-line slices:
 - `docs/qa/KAN-909/wiki-diff.patch` - Full unified diff across external wiki checkout (`/home/adamoutler/kanban/thumbs-up-kanban.wiki`, 15 files including `_Sidebar.md:33` -> `(Configuration-Value-Reference)` and materialized `Configuration-Value-Reference.md`) ready for `merge-ci` commit & push.
 - `docs/qa/KAN-909/wiki-sync-proof.txt` - Synchronization proof recording `sync_wiki_bundle` + `check_docs_taxonomy` (`0 violations`) and pending external wiki push status.
 - `docs/qa/KAN-909/unit-test-results.txt` - `132 passed` across parity, wiki sync, media audit, onboarding, taxonomy, and Docker Hub README suites (`96%` coverage on `scripts/sync_wiki_bundle.py`, `95%` on `scripts/check_docs_taxonomy.py`).
-- `docs/qa/KAN-909/build-check.txt` - Clean `EXIT=0` runs of `sync_wiki_bundle`, `check_docs_taxonomy`, `ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `pnpm typecheck`, `eslint --max-warnings 0`, `pnpm build`, `check_no_dashes --all`, and `secret_scan_gate.py --full-history`.
-- `docs/qa/KAN-909/test-results.json` - Playwright E2E JSON report (`4 passed`).
+- `docs/qa/KAN-909/build-check.txt` - Explicit `$ <command>` invocations and individual `EXIT=0` codes for `sync_wiki_bundle`, `check_docs_taxonomy`, `ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `check_no_dashes --all`, and `secret_scan_gate.py` (`--full-history` and `--staged`).
+- `docs/qa/KAN-909/test-results.json` - Ticket-isolated Playwright E2E JSON report strictly from `docs-parity-kan909.spec.ts` (`6 passed` across `desktop`, `tablet-portrait`, and `mobile`).
 - `docs/qa/KAN-909/api-specialist-review.md` - `N/A - Documentation & Wiki Sync Ticket` (zero REST/WS/MCP implementation files touched).
 - `docs/qa/KAN-909/ui-specialist-review.md` - Specialist UI review record for offline Docs Center manifest & screenshots.
-- Annotated Playwright screenshots (`4` valid IHDR PNGs across desktop `1440x900` and mobile `390x844`, light and dark themes):
+- Annotated Playwright screenshots (valid IHDR PNGs across desktop `1440x900`, tablet-portrait `768x1024`, and mobile `390x844`, light and dark themes + mobile cols 3-4 scroll):
   - `docs/qa/KAN-909/screenshots/01-mcp-tools-24-surface1-light-desktop.png`
+  - `docs/qa/KAN-909/screenshots/01-mcp-tools-24-surface1-light-tablet-portrait.png`
   - `docs/qa/KAN-909/screenshots/01-mcp-tools-24-surface1-light-mobile.png`
-  - `docs/qa/KAN-909/screenshots/02-config-reference-secret-files-dark-desktop.png`
-  - `docs/qa/KAN-909/screenshots/02-config-reference-secret-files-dark-mobile.png`
+  - `docs/qa/KAN-909/screenshots/02-mcp-tools-24-surface1-dark-desktop.png`
+  - `docs/qa/KAN-909/screenshots/02-mcp-tools-24-surface1-dark-tablet-portrait.png`
+  - `docs/qa/KAN-909/screenshots/02-mcp-tools-24-surface1-dark-mobile.png`
+  - `docs/qa/KAN-909/screenshots/03-config-reference-secret-files-light-desktop.png`
+  - `docs/qa/KAN-909/screenshots/03-config-reference-secret-files-light-tablet-portrait.png`
+  - `docs/qa/KAN-909/screenshots/03-config-reference-secret-files-light-mobile.png`
+  - `docs/qa/KAN-909/screenshots/04-config-reference-secret-files-dark-desktop.png`
+  - `docs/qa/KAN-909/screenshots/04-config-reference-secret-files-dark-tablet-portrait.png`
+  - `docs/qa/KAN-909/screenshots/04-config-reference-secret-files-dark-mobile.png`
+  - `docs/qa/KAN-909/screenshots/05-config-reference-cols-3-4-dark-mobile.png`
 
 ## Audit Remediation Checklist
 

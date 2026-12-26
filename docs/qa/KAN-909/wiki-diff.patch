@@ -66,7 +66,7 @@ index 706f1c2..e3a72ba 100644
  
 diff --git a/Configuration-Value-Reference.md b/Configuration-Value-Reference.md
 new file mode 100644
-index 0000000..6c895af
+index 0000000..d24f819
 --- /dev/null
 +++ b/Configuration-Value-Reference.md
 @@ -0,0 +1,87 @@
@@ -157,7 +157,6 @@ index 0000000..6c895af
 +| **PROJECT_ADMIN** | Project | Project workflows, transition helpers, and custom fields. |
 +| **MEMBER** | Project/Workspace | Create, edit, transition, and comment on work items and docs. |
 +| **VIEWER** | Project/Workspace | Read-only access to work items, boards, and docs. |
-\ No newline at end of file
 diff --git a/Connecting-Coding-Agents-via-MCP.md b/Connecting-Coding-Agents-via-MCP.md
 index 7c7a867..da479f2 100644
 --- a/Connecting-Coding-Agents-via-MCP.md
