@@ -2,8 +2,8 @@ name: build-test-push
 
 on:
   push:
-    tags-ignore:
-      - "v*"
+    branches:
+      - "**"
   pull_request:
 
 permissions:

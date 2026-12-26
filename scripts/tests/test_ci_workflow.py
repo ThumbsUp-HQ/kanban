@@ -265,12 +265,15 @@ def test_forgejo_concurrency_cancels_superseded_runs(forgejo_workflow: dict[str,
 
 
 def test_forgejo_triggers_exclude_pull_request_target(forgejo_workflow: dict[str, Any]) -> None:
-    """Security: no pull_request_target and push ignores v* release tags."""
+    """Security: no pull_request_target and push triggers all branches while skipping tags."""
     raw = cast("dict[Any, Any]", forgejo_workflow)
     triggers = raw.get("on", raw.get(True))
     assert triggers is not None
     assert "pull_request_target" not in triggers
-    assert triggers["push"] == {"tags-ignore": ["v*"]}
+    # Setting branches without tags fires on every branch push and skips all tag pushes (incl. v*).
+    # Using tags-ignore without branches breaks Forgejo push triggers silently on branch pushes.
+    assert triggers["push"] == {"branches": ["**"]}
+    assert "tags" not in triggers["push"]
     assert "pull_request" in triggers
 
 
