@@ -7,12 +7,12 @@
       Coverage enabled with v8
 
  ✓ src/features/settings/__tests__/agentOnboardingPrompt.test.ts (8 tests) 8ms
- ✓ src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx (27 tests) 1235ms
+ ✓ src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx (28 tests) 1227ms
 
  Test Files  2 passed (2)
-      Tests  35 passed (35)
-   Start at  08:21:32
-   Duration  2.42s (environment 45%, tests 43%, import 7%, worker 3%, transform 2%)
+      Tests  36 passed (36)
+   Start at  08:28:34
+   Duration  2.48s (environment 43%, tests 43%, import 7%, transform 5%, worker 2%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------

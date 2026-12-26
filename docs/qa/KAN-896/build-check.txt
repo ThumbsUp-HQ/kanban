@@ -17,15 +17,15 @@ rendering chunks...
 computing gzip size...
 dist/index.html                             0.52 kB │ gzip:     0.32 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
-dist/assets/index-BBqTFEA2.css            929.30 kB │ gzip:   130.16 kB
-dist/assets/index-CsHA5DjX.js           3,658.67 kB │ gzip: 1,003.16 kB
+dist/assets/index-B0ZHPDCM.css            930.66 kB │ gzip:   130.26 kB
+dist/assets/index-DbDTvhhV.js           3,658.67 kB │ gzip: 1,003.16 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.32s
+✓ built in 1.40s
 Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-896-a70e6180/kanban/web/src/features/docs-center/wikiManifest.ts (hermetic mode, no external wiki directory))...
 OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-896-a70e6180/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)

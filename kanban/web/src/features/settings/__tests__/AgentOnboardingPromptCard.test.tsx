@@ -937,5 +937,20 @@ describe('AgentOnboardingPromptCard component', () => {
         | undefined;
       expect(lastCallArg?.llmsUrl).toContain('/llms.txt?level=level_3_plan_exec');
     });
+
+    it('enforces dark-mode parity, token-meter contrast, and 44px mobile touch target on workflow gate link', () => {
+      const cssPath = path.resolve(__dirname, '../AgentOnboardingPromptCard.css');
+      const css = fs.readFileSync(cssPath, 'utf8');
+
+      expect(css).toMatch(/\.kb-workflow-gate-link:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus-ring/);
+      expect(css).toMatch(/@media\s*\(max-width:\s*767px\),\s*\(pointer:\s*coarse\)\s*\{[^}]*\.kb-workflow-gate-link\s*\{[^}]*min-height:\s*var\(--tap-min,\s*44px\)/);
+
+      expect(css).toMatch(/\[data-theme="dark"\]\s+\.kb-token-meter--1[\s\S]*?background:\s*var\(--kb-color-primary-light,\s*#60a5fa\)/);
+      expect(css).toMatch(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{[\s\S]*?:root:not\(\[data-theme="light"\]\)\s+\.kb-level-card--selected/);
+      expect(css).toMatch(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{[\s\S]*?:root:not\(\[data-theme="light"\]\)\s+\.kb-comparison-col--active/);
+      expect(css).toMatch(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{[\s\S]*?:root:not\(\[data-theme="light"\]\)\s+\.kb-comparison-col-btn--active/);
+      expect(css).toMatch(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{[\s\S]*?:root:not\(\[data-theme="light"\]\)\s+\.kb-workflow-gate-link/);
+      expect(css).toMatch(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{[\s\S]*?:root:not\(\[data-theme="light"\]\)\s+\.kb-token-meter--4/);
+    });
   });
 });
