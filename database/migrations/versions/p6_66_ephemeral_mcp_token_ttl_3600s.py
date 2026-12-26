@@ -1,9 +1,9 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Raise mcp_ephemeral_tokens TTL constraint ceiling to 3600s
+"""Raise mcp_ephemeral_tokens TTL constraint ceiling to 3600s.
 
 Revision ID: p6_66_ephemeral_mcp_token_ttl_3600s
-Revises: p6_64_harden_manifest_role_bindings_rpc
+Revises: p6_65_raise_gate_timeout_ceiling_60m
 Create Date: 2026-12-26 05:29:02.000000
 """
 
@@ -13,7 +13,7 @@ from database.migrations.sqlfile import execute_sql_file
 
 # revision identifiers, used by Alembic.
 revision: str = "p6_66_ephemeral_mcp_token_ttl_3600s"
-down_revision: str | None = "p6_64_harden_manifest_role_bindings_rpc"
+down_revision: str | None = "p6_65_raise_gate_timeout_ceiling_60m"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

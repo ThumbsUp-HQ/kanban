@@ -25,3 +25,5 @@ b92f2d92e185be4f43f6aca6d751018b13ae5b7b9183da73a79847ff15a1a2ca  mcp/admin/tool
 20a42b5a58f56ae85d588fd1bbf3986cd075f8edd23057ab21b2d0a9448a1197  docs/qa/KAN-891/git-diff.patch
 fa9b8c495da60d25aa326179cd2be683506e56744f844e05dc7e21670fe0dd06  docs/qa/KAN-891/message-to-reality-checker.md
 0d1d97b70f91cfb89820a1b109e43621a10f0dcbba21b2e157afcc7d4cf74a95  docs/qa/KAN-891/unit-test-results.txt
+5e4d3faf7bbc510e481f4e0355259c6b94c98cbfb3ef6730a6639e2026217b9e  docs/qa/KAN-891/api-specialist-review.md
+3b11bf42c510bdeab7110dc5e792632be2b8d441700a50fd90177f0df025e2e9  docs/qa/KAN-891/ui-specialist-review.md

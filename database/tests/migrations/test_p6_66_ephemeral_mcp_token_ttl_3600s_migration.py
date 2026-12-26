@@ -18,7 +18,7 @@ async def test_p6_66_ephemeral_mcp_token_ttl_3600s_migration_lifecycle() -> None
     """Verify p6_66 upgrade allows 3600s, downgrade clamps >120s rows, and re-upgrade restores."""
     async with MigrationHarness() as harness:
         prev_rev = harness.previous_of("p6_66_ephemeral_mcp_token_ttl_3600s")
-        assert prev_rev == "p6_64_harden_manifest_role_bindings_rpc"
+        assert prev_rev == "p6_65_raise_gate_timeout_ceiling_60m"
 
         # 1. Upgrade to p6_66
         await harness.upgrade("p6_66_ephemeral_mcp_token_ttl_3600s")

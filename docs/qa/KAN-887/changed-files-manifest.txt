@@ -14,3 +14,4 @@ c42cf7ed9d0640e01bf62f1cf46ec299b6c3bd6ffb5b671b29bd4a1004b40a43  docs/qa/KAN-88
 29fc709cdc638d435eb6a32b4f8cb860bc5b1de4db7231025575b2d644277c3d  kanban/web/src/features/public-share/PublicShareShellRoute.css
 2b5981fb3106526ee991946c1a8b697486149a94d4870471c37289eb8bd65e31  kanban/web/src/features/public-share/PublicShareShellRoute.tsx
 67c653452af6a16c1274ebe0ed3da26f9113fff2a6f312056fd94f8e1d31d54a  kanban/web/src/features/public-share/__tests__/PublicShareShellRoute.test.tsx
+ac21a53c27e24b1d42845d8e010103a710d5640c9f86bdceabf4c695200ab080  docs/qa/KAN-887/ui-specialist-review.md
