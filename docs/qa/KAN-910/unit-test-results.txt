@@ -1,24 +1,27 @@
-$ uv run pytest scripts/tests/test_drain_cancelled_gate_queue.py -W error --cov=scripts.drain_cancelled_gate_queue --cov-branch --cov-report=term-missing
+$ git rev-parse HEAD
+819e397d73717d98a884810013026b646054f710
+BASE_MERGE=9e692b6773eb3064d8a6e31759545b2bf888eddf
+$ uv run pytest scripts/tests/test_drain_cancelled_gate_queue.py -W error --cov=scripts.drain_cancelled_gate_queue --cov-branch --cov-report=term-missing --cov-report=json:/tmp/kan910-r4-cov.json
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-910-r3-ef17216e
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-910-r4-d07af96a
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collected 28 items
+collected 34 items
 
-scripts/tests/test_drain_cancelled_gate_queue.py ....................... [ 82%]
-.....                                                                    [100%]
+scripts/tests/test_drain_cancelled_gate_queue.py ....................... [ 67%]
+...........                                                              [100%]
 
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
 Name                                    Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------------------
-scripts/drain_cancelled_gate_queue.py    1320     19    540     21    98%   417-418, 452, 472->478, 645, 647, 661, 686, 690->692, 713->719, 774-775, 780-781, 855-856, 909, 911, 913, 997, 1002->1005, 1008->1010, 1302->1290, 1725, 1746, 1928->1950
+scripts/drain_cancelled_gate_queue.py    1355     20    552     22    98%   422-423, 457, 477->483, 650, 652, 666, 691, 695->697, 718->724, 779-780, 785-786, 860-861, 914, 916, 918, 1002, 1007->1010, 1013->1015, 1307->1295, 1436, 1748, 1769, 1975->1997
 -----------------------------------------------------------------------------------
-TOTAL                                    1320     19    540     21    98%
-Coverage JSON written to file /tmp/kan910-r3-cov.json
-============================== 28 passed in 8.83s ==============================
-Exact combined stmt+branch coverage: 97.85% (1820/1860)
+TOTAL                                    1355     20    552     22    98%
+Coverage JSON written to file /tmp/kan910-r4-cov.json
+============================== 34 passed in 7.78s ==============================
+Exact combined stmt+branch coverage: 97.80% (1865/1907)
 EXIT=0

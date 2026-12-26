@@ -1,3 +1,7 @@
+=== COMMIT ===
+$ git rev-parse HEAD
+819e397d73717d98a884810013026b646054f710
+BASE_MERGE=9e692b6773eb3064d8a6e31759545b2bf888eddf
 === RUFF CHECK ===
 $ uv run ruff check scripts/drain_cancelled_gate_queue.py scripts/tests/test_drain_cancelled_gate_queue.py
 All checks passed!
@@ -12,7 +16,6 @@ Success: no issues found in 2 source files
 EXIT=0
 === CHECK_NO_DASHES ===
 $ uv run python3 scripts/check_no_dashes.py --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-910-r3-ef17216e/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 EXIT=0
 === SECRET_SCAN_GATE ===
 $ uv run python3 scripts/ci/secret_scan_gate.py --full-history

@@ -17,13 +17,17 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any, Self
 
 import pytest
 
 from kanban.issues.proof import validate_reality_checker_report
+from kanban.workflows.async_gate import _gate_result_from_row
 from mcp.query_dsl import normalize_search_tickets_args, parse_search_query_dsl
+from mcp.surfaces.agent.complete_work import _format_complete_response
+from mcp.surfaces.agent.transition_ticket import _format_transition_response
 from mcp.yaml_out import dump_yaml
 from scripts import drain_cancelled_gate_queue as mod
 
@@ -1842,8 +1846,6 @@ def test_transition_gate_handling_and_limit_after_skip(tmp_path: Path) -> None:
     assert st["tickets"]["KAN-62"]["last_error"] == "transition_gate_rejected"
     assert "KAN-63" not in st["tickets"]
 
-    # Immediate transition rejection verdict (without pending_gate) also stops before read_ticket
-
 
 def test_immediate_transition_reject_and_dry_run_limit(tmp_path: Path) -> None:
     """Immediate transition rejection stops before read_ticket; dry-run --limit caps plan."""
@@ -1912,3 +1914,240 @@ def test_fchmod_failure_closes_fd_and_cleans_tmp(
     assert len(opened_fds) == 1
     assert closed_fds == opened_fds
     assert not list((tmp_path / "fchmod_fail").glob(".gate-queue-state-*.tmp"))
+
+
+_SYNC_REJECTION_CASES: tuple[tuple[str, str, dict[str, Any]], ...] = (
+    (
+        "KAN-70",
+        "rejected",
+        {
+            "decision": "reject",
+            "grade": "D",
+            "reason": "missing proof",
+            "cited_files": ["a.py"],
+        },
+    ),
+    (
+        "KAN-71",
+        "failed",
+        {"decision": "error", "system_error": True, "code": "GATE_FAILED", "reason": "crash"},
+    ),
+    (
+        "KAN-72",
+        "failed",
+        {"decision": "cancelled", "code": "STALE_SNAPSHOT", "reason": "head moved"},
+    ),
+    (
+        "KAN-73",
+        "failed",
+        {"decision": "timed_out", "code": "GATE_FAILED", "reason": "deadline hit"},
+    ),
+)
+
+
+def test_real_sync_complete_work_verdict_wire_contracts(tmp_path: Path) -> None:
+    """C1/M1: Real complete_work sync reject/error/cancelled/timed_out receipts bounce."""
+    exec_id = uuid.UUID("33333333-3333-3333-3333-333333333333")
+    cw_qa = tmp_path / "cw" / "docs" / "qa"
+    cw_receipts: dict[str, dict[str, Any]] = {}
+    for key, row_status, row_verdict in _SYNC_REJECTION_CASES:
+        _make_qa_ticket(cw_qa, key, with_rc_report=True, canonical_rc=True)
+        gate = _gate_result_from_row(exec_id, row_status, row_verdict)
+        hold_content = {"key": key, "to_state": "Done", "execution_id": str(exec_id)}
+        cw_receipts[key] = _format_complete_response({**hold_content, **gate, "gate": gate}, key)
+        assert cw_receipts[key]["state"] == "Done"
+
+    items = [{"key": key, "summary": f"[DONE] {key}"} for key, _, _ in _SYNC_REJECTION_CASES]
+
+    def cw_handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
+        if tool == "search_tickets":
+            return (
+                {"total": 0}
+                if args.get("gate_status") == "pending"
+                else {"total": len(items), "items": items}
+            )
+        ident = str(args.get("identifier", ""))
+        if tool == "read_ticket":
+            return {"key": ident, "summary": f"[DONE] {ident}"}
+        if tool == "complete_work":
+            return cw_receipts[ident]
+        return {"key": ident}
+
+    cw_cfg = _make_config(tmp_path / "cw", poll_seconds=5)
+    cw_summary = mod.drain_queue(_FakeMcpClient(cw_handler), cw_cfg, sleep_fn=lambda _s: None)
+    assert cw_summary.done == 0
+    assert cw_summary.bounced == len(_SYNC_REJECTION_CASES)
+    cw_state = mod.load_state_file(cw_cfg.state_path, project="KAN")
+    for key, _, _ in _SYNC_REJECTION_CASES:
+        assert cw_state["tickets"][key]["status"] == "bounced"
+        assert cw_state["tickets"][key]["retries"] == 1
+
+
+def test_real_sync_transition_verdict_wire_contracts(tmp_path: Path) -> None:
+    """C1/M1: Real transition_ticket sync rejections bounce before read/update/complete_work."""
+    exec_id = uuid.UUID("33333333-3333-3333-3333-333333333333")
+    tr_qa = tmp_path / "tr" / "docs" / "qa"
+    tr_receipts: dict[str, dict[str, Any]] = {}
+    for key, row_status, row_verdict in _SYNC_REJECTION_CASES:
+        _make_qa_ticket(tr_qa, key, with_rc_report=True, canonical_rc=True)
+        gate = _gate_result_from_row(exec_id, row_status, row_verdict)
+        hold_content = {"key": key, "to_state": "In Progress", "execution_id": str(exec_id)}
+        tr_receipts[key] = _format_transition_response(
+            {**hold_content, **gate, "gate": gate}, key, "In Progress"
+        )
+        assert tr_receipts[key]["state"] == "In Progress"
+
+    items = [{"key": key, "summary": f"[DONE] {key}"} for key, _, _ in _SYNC_REJECTION_CASES]
+
+    def tr_handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
+        if tool == "search_tickets":
+            return (
+                {"total": 0}
+                if args.get("gate_status") == "pending"
+                else {"total": len(items), "items": items}
+            )
+        if tool == "transition_ticket":
+            return tr_receipts[str(args.get("identifier", ""))]
+        msg = f"Unexpected tool call after rejected transition_ticket: {tool}"
+        raise AssertionError(msg)
+
+    tr_cfg = _make_config(tmp_path / "tr", poll_seconds=5)
+    tr_summary = mod.drain_queue(_FakeMcpClient(tr_handler), tr_cfg, sleep_fn=lambda _s: None)
+    assert tr_summary.done == 0
+    assert tr_summary.bounced == len(_SYNC_REJECTION_CASES)
+    tr_state = mod.load_state_file(tr_cfg.state_path, project="KAN")
+    for key, _, _ in _SYNC_REJECTION_CASES:
+        assert tr_state["tickets"][key]["status"] == "bounced"
+        assert tr_state["tickets"][key]["last_error"] == "transition_gate_rejected"
+
+
+def test_has_rejected_gate_verdict_edge_cases() -> None:
+    """C1/M1: Cover normalized rejected states, passed=False, grade, and feedback rules."""
+    check = mod._has_rejected_gate_verdict  # noqa: SLF001
+    for payload in (
+        {"verdict": "timeout"},
+        {"verdict": "NEEDS WORK"},
+        {"verdict": "cancelled"},
+        {"passed": False},
+        {"grade": "D"},
+        {"grade": "B+"},
+        {"comment": "", "findings": []},
+        {"gate": {"grade": "C"}},
+        {"latest_gate_verdict": {"verdict": "cancelled"}},
+    ):
+        assert check(payload) is True, payload
+    assert check({"verdict": "approve", "grade": "A"}) is False
+    assert check({"verdict": "approve", "grade": "A-", "comment": "ok"}) is False
+
+
+def test_per_ticket_mcp_tool_error_isolation(tmp_path: Path) -> None:
+    """M2: McpToolError on transition/update bounces one ticket and drains remaining."""
+    qa_root = tmp_path / "docs" / "qa"
+    for key in ("KAN-80", "KAN-81", "KAN-82"):
+        _make_qa_ticket(qa_root, key, with_rc_report=True, canonical_rc=True)
+
+    secret = "tok_secret_isolation_910"
+    items = [
+        {"key": "KAN-80", "summary": "[DONE] Fail transition"},
+        {"key": "KAN-81", "summary": "[DONE] Fail update"},
+        {"key": "KAN-82", "summary": "[DONE] Succeed"},
+    ]
+    errors = {
+        ("transition_ticket", "KAN-80"): f"INVALID_TRANSITION leak={secret}",
+        ("update_ticket", "KAN-81"): f"PAYLOAD_SECRET leak={secret}",
+    }
+
+    def handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
+        if tool == "search_tickets":
+            return (
+                {"total": 0}
+                if args.get("gate_status") == "pending"
+                else {"total": 3, "items": items}
+            )
+        ident = str(args.get("identifier", ""))
+        if (tool, ident) in errors:
+            raise mod.McpToolError(errors[(tool, ident)])
+        if tool == "read_ticket":
+            return {"key": ident, "summary": f"[DONE] {ident}"}
+        if tool == "complete_work":
+            return {"key": ident, "state": "Done", "verdict": "approve", "grade": "A"}
+        return {"key": ident}
+
+    client = _FakeMcpClient(handler)
+    client._token = secret  # noqa: SLF001
+    cfg = _make_config(tmp_path, poll_seconds=5)
+    summary = mod.drain_queue(client, cfg, sleep_fn=lambda _s: None)
+    assert summary.bounced == 2
+    assert summary.done == 1
+    st = mod.load_state_file(cfg.state_path, project="KAN")
+    for key in ("KAN-80", "KAN-81"):
+        assert st["tickets"][key]["status"] == "bounced"
+        assert st["tickets"][key]["retries"] == 1
+        assert secret not in st["tickets"][key]["last_error"]
+        assert "[REDACTED]" in st["tickets"][key]["last_error"]
+    assert st["tickets"]["KAN-82"]["status"] == "done"
+
+
+def test_update_ticket_structured_response_check(tmp_path: Path) -> None:
+    """L2: Unparseable non-structured update_ticket response raises McpTransportError."""
+    bad_qa = tmp_path / "bad_upd" / "docs" / "qa"
+    _make_qa_ticket(bad_qa, "KAN-83", with_rc_report=True, canonical_rc=True)
+
+    def bad_upd_handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
+        if tool == "search_tickets":
+            if args.get("gate_status") == "pending":
+                return {"total": 0}
+            return {"total": 1, "items": [{"key": "KAN-83", "summary": "[DONE] Bad upd"}]}
+        if tool == "read_ticket":
+            return {"key": "KAN-83", "summary": "[DONE] Bad upd"}
+        if tool == "update_ticket":
+            return {"raw_text": "not-structured"}
+        return {"key": "KAN-83"}
+
+    with pytest.raises(mod.McpTransportError, match="update_ticket"):
+        mod.drain_queue(
+            _FakeMcpClient(bad_upd_handler),
+            _make_config(tmp_path / "bad_upd", poll_seconds=5),
+            sleep_fn=lambda _s: None,
+        )
+
+
+def test_default_base_url_loopback_and_session_id_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """M3/L3: Default base URL is local loopback; invalid Mcp-Session-Id headers are rejected."""
+    assert mod.DEFAULT_BASE_URL == "http://127.0.0.1:8080/mcp/agent"
+    assert "k.hackedyour.info" not in mod.DEFAULT_BASE_URL
+    parsed_args = mod.build_argument_parser().parse_args([])
+    assert parsed_args.base_url == "http://127.0.0.1:8080/mcp/agent"
+
+    client = mod.McpHttpClient(
+        "http://127.0.0.1:8080/mcp/agent",
+        "tok_sid_test",
+        sleep_fn=lambda _s: None,
+    )
+    for bad_sid, expected_err in (
+        ("a" * (mod.MAX_SESSION_ID_LEN + 1), "exceeds maximum length"),
+        ("bad\x07sid", "control or surrogate"),
+        ("bad\x85sid", "control or surrogate"),
+        ("bad\ud800sid", "control or surrogate"),
+    ):
+        client.session_id = None
+
+        def serve_bad_sid(
+            req: urllib.request.Request,
+            *,
+            timeout: float = 0.0,
+            _sid: str = bad_sid,
+        ) -> _FakeHttpResponse:
+            del timeout
+            req_obj = json.loads(
+                (req.data if isinstance(req.data, bytes) else b"{}").decode("utf-8")
+            )
+            body = json.dumps({"jsonrpc": "2.0", "id": req_obj["id"], "result": {}}).encode("utf-8")
+            return _FakeHttpResponse(body, session_id=_sid)
+
+        monkeypatch.setattr(client.opener, "open", serve_bad_sid)
+        with pytest.raises(mod.McpTransportError, match=expected_err):
+            client._send_rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize"}, "initialize")  # noqa: SLF001
+        assert client.session_id is None
