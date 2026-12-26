@@ -2579,5 +2579,82 @@ describe('IssuesWorkspaceRoute', () => {
       expect(await screen.findByText('Failed to delete cycle')).toBeDefined();
       uCyclesBranches();
     });
+
+    it('renders WorkspaceHomeView active automation level strip, handles dismiss persistence, and works without QueryClientProvider (KAN-897)', async () => {
+      window.localStorage.removeItem('kb_workspace_onboarding_strip_dismissed');
+      vi.spyOn(window, 'fetch').mockImplementation((input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/api/v1/projects')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                items: [{ id: 'p-1', identifier: 'OPS', name: 'Operations' }],
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      });
+      vi.spyOn(client, 'apiFetch').mockImplementation((_method, path) => {
+        if (path.includes('/api/v1/users/me/preferences')) {
+          return Promise.resolve({
+            principal_id: 'u-1',
+            workspace_id: 'w-1',
+            agent_onboarding_prefs: {
+              scope: 'local_only',
+              execution_mode: 'teamwork',
+              model_strategy: 'quota_sipping_flash',
+              qa_rigor: 'standard',
+              custom_notes: '',
+              level: 'level_3_plan_exec',
+            },
+          });
+        }
+        return Promise.resolve(null);
+      });
+
+      const qcOnboarding = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const router = createAppRouter(['/']);
+      const { unmount } = render(
+        <QueryClientProvider client={qcOnboarding}>
+          <ThemeProvider>
+            <RouterProvider router={router} />
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      const strip = await screen.findByTestId('workspace-home-onboarding-strip');
+      expect(strip.getAttribute('role')).toBe('region');
+      expect(strip.getAttribute('aria-label')).toBe('Agent Automation Level');
+      await waitFor(() => {
+        expect(screen.getByTestId('workspace-home-onboarding-level-pill').textContent).toContain(
+          'Level 3: Planned Multi-Agent Waves',
+        );
+      });
+      expect(strip.textContent).toContain('point me at the llms.txt at anytime to reconfigure');
+      const cfgLink = screen.getByTestId('workspace-home-configure-onboarding-link');
+      expect(cfgLink.getAttribute('href')).toBe('/projects/OPS/settings?tab=ai-agents');
+
+      fireEvent.click(screen.getByTestId('dismiss-workspace-onboarding-strip-btn'));
+      expect(screen.queryByTestId('workspace-home-onboarding-strip')).toBeNull();
+      expect(window.localStorage.getItem('kb_workspace_onboarding_strip_dismissed')).toBe('1');
+      unmount();
+
+      // Without QueryClientProvider and with localStorage cleared, renders default Level 4 without throwing
+      window.localStorage.removeItem('kb_workspace_onboarding_strip_dismissed');
+      render(
+        <MemoryRouter initialEntries={['/']}>
+          <WorkspaceHomeView />
+        </MemoryRouter>,
+      );
+      expect(screen.getByTestId('workspace-home-onboarding-strip')).toBeDefined();
+      expect(screen.getByTestId('workspace-home-onboarding-level-pill').textContent).toContain(
+        'Level 4: Full Software Factory',
+      );
+      expect(
+        screen.getByTestId('workspace-home-configure-onboarding-link').getAttribute('href'),
+      ).toBe('/settings/profile');
+    });
   });
 });

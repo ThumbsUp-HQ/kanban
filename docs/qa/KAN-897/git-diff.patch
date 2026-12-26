@@ -1,0 +1,1243 @@
+diff --git a/kanban/web/src/app/AppShell.css b/kanban/web/src/app/AppShell.css
+index 8f6b9f22..02e9dba9 100644
+--- a/kanban/web/src/app/AppShell.css
++++ b/kanban/web/src/app/AppShell.css
+@@ -219,6 +219,143 @@
+   cursor: pointer;
+ }
+ 
++.kb-workspace-onboarding-strip {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  flex-wrap: wrap;
++  gap: 12px 16px;
++  padding: 12px 16px;
++  background: var(--surface-card, var(--bg-surface));
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md, 8px);
++  box-sizing: border-box;
++  max-width: 100%;
++}
++
++.kb-workspace-onboarding-strip__info {
++  display: flex;
++  align-items: center;
++  flex-wrap: wrap;
++  gap: 8px 12px;
++  min-width: 0;
++  flex: 1 1 320px;
++}
++
++.kb-workspace-onboarding-strip__pill {
++  display: inline-flex;
++  align-items: center;
++  padding: 3px 10px;
++  border-radius: 999px;
++  font-size: 12px;
++  font-weight: 600;
++  background: var(--badge-bg, rgba(37, 99, 235, 0.1));
++  color: var(--badge-fg, #1d4ed8);
++  border: 1px solid var(--border-subtle);
++  white-space: nowrap;
++}
++
++.kb-workspace-onboarding-strip__hint {
++  font-size: 13px;
++  line-height: 1.45;
++  color: var(--fg-secondary);
++  overflow-wrap: break-word;
++}
++
++.kb-workspace-onboarding-strip__actions {
++  display: flex;
++  align-items: center;
++  flex-wrap: wrap;
++  gap: 10px;
++}
++
++.kb-workspace-onboarding-strip__link {
++  display: inline-flex;
++  align-items: center;
++  font-size: 13px;
++  font-weight: 600;
++  color: var(--badge-fg, #1d4ed8);
++  text-decoration: none;
++  padding: 4px 6px;
++  border-radius: var(--radius-sm, 4px);
++}
++
++.kb-workspace-onboarding-strip__link:hover {
++  text-decoration: underline;
++}
++
++.kb-workspace-onboarding-strip__link:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
++  outline-offset: 2px;
++}
++
++.kb-workspace-onboarding-strip__dismiss {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  padding: 6px 12px;
++  font-size: 12px;
++  font-weight: 600;
++  color: var(--fg-secondary);
++  background: var(--surface-overlay, var(--bg-surface));
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-sm, 6px);
++  cursor: pointer;
++}
++
++.kb-workspace-onboarding-strip__dismiss:hover {
++  color: var(--fg-primary);
++  background: var(--bg-hover);
++}
++
++.kb-workspace-onboarding-strip__dismiss:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring);
++  outline-offset: 2px;
++}
++
++[data-theme='dark'] .kb-workspace-onboarding-strip__pill {
++  color: var(--kb-color-primary-light, #60a5fa);
++  background: rgba(59, 130, 246, 0.16);
++}
++
++[data-theme='dark'] .kb-workspace-onboarding-strip__link {
++  color: var(--kb-color-primary-light, #60a5fa);
++}
++
++@media (prefers-color-scheme: dark) {
++  :root:not([data-theme='light']) .kb-workspace-onboarding-strip__pill {
++    color: var(--kb-color-primary-light, #60a5fa);
++    background: rgba(59, 130, 246, 0.16);
++  }
++
++  :root:not([data-theme='light']) .kb-workspace-onboarding-strip__link {
++    color: var(--kb-color-primary-light, #60a5fa);
++  }
++}
++
++@media (max-width: 640px) {
++  .kb-workspace-onboarding-strip {
++    flex-direction: column;
++    align-items: stretch;
++  }
++
++  .kb-workspace-onboarding-strip__info {
++    flex: none;
++  }
++
++  .kb-workspace-onboarding-strip__actions {
++    justify-content: space-between;
++  }
++}
++
++@media (max-width: 767px), (pointer: coarse) {
++  .kb-workspace-onboarding-strip__dismiss,
++  .kb-workspace-onboarding-strip__link {
++    min-height: var(--tap-min, 44px);
++    min-width: var(--tap-min, 44px);
++  }
++}
++
+ .kb-workspace-projects-grid {
+   display: grid;
+   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+diff --git a/kanban/web/src/app/routes.test.tsx b/kanban/web/src/app/routes.test.tsx
+index b4dcbb3d..e78c87d2 100644
+--- a/kanban/web/src/app/routes.test.tsx
++++ b/kanban/web/src/app/routes.test.tsx
+@@ -2579,5 +2579,82 @@ describe('IssuesWorkspaceRoute', () => {
+       expect(await screen.findByText('Failed to delete cycle')).toBeDefined();
+       uCyclesBranches();
+     });
++
++    it('renders WorkspaceHomeView active automation level strip, handles dismiss persistence, and works without QueryClientProvider (KAN-897)', async () => {
++      window.localStorage.removeItem('kb_workspace_onboarding_strip_dismissed');
++      vi.spyOn(window, 'fetch').mockImplementation((input) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++        if (url.includes('/api/v1/projects')) {
++          return Promise.resolve(
++            new Response(
++              JSON.stringify({
++                items: [{ id: 'p-1', identifier: 'OPS', name: 'Operations' }],
++              }),
++              { status: 200, headers: { 'Content-Type': 'application/json' } },
++            ),
++          );
++        }
++        return Promise.resolve(new Response(null, { status: 404 }));
++      });
++      vi.spyOn(client, 'apiFetch').mockImplementation((_method, path) => {
++        if (path.includes('/api/v1/users/me/preferences')) {
++          return Promise.resolve({
++            principal_id: 'u-1',
++            workspace_id: 'w-1',
++            agent_onboarding_prefs: {
++              scope: 'local_only',
++              execution_mode: 'teamwork',
++              model_strategy: 'quota_sipping_flash',
++              qa_rigor: 'standard',
++              custom_notes: '',
++              level: 'level_3_plan_exec',
++            },
++          });
++        }
++        return Promise.resolve(null);
++      });
++
++      const qcOnboarding = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      const router = createAppRouter(['/']);
++      const { unmount } = render(
++        <QueryClientProvider client={qcOnboarding}>
++          <ThemeProvider>
++            <RouterProvider router={router} />
++          </ThemeProvider>
++        </QueryClientProvider>,
++      );
++
++      const strip = await screen.findByTestId('workspace-home-onboarding-strip');
++      expect(strip.getAttribute('role')).toBe('region');
++      expect(strip.getAttribute('aria-label')).toBe('Agent Automation Level');
++      await waitFor(() => {
++        expect(screen.getByTestId('workspace-home-onboarding-level-pill').textContent).toContain(
++          'Level 3: Planned Multi-Agent Waves',
++        );
++      });
++      expect(strip.textContent).toContain('point me at the llms.txt at anytime to reconfigure');
++      const cfgLink = screen.getByTestId('workspace-home-configure-onboarding-link');
++      expect(cfgLink.getAttribute('href')).toBe('/projects/OPS/settings?tab=ai-agents');
++
++      fireEvent.click(screen.getByTestId('dismiss-workspace-onboarding-strip-btn'));
++      expect(screen.queryByTestId('workspace-home-onboarding-strip')).toBeNull();
++      expect(window.localStorage.getItem('kb_workspace_onboarding_strip_dismissed')).toBe('1');
++      unmount();
++
++      // Without QueryClientProvider and with localStorage cleared, renders default Level 4 without throwing
++      window.localStorage.removeItem('kb_workspace_onboarding_strip_dismissed');
++      render(
++        <MemoryRouter initialEntries={['/']}>
++          <WorkspaceHomeView />
++        </MemoryRouter>,
++      );
++      expect(screen.getByTestId('workspace-home-onboarding-strip')).toBeDefined();
++      expect(screen.getByTestId('workspace-home-onboarding-level-pill').textContent).toContain(
++        'Level 4: Full Software Factory',
++      );
++      expect(
++        screen.getByTestId('workspace-home-configure-onboarding-link').getAttribute('href'),
++      ).toBe('/settings/profile');
++    });
+   });
+ });
+diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
+index e1e1b8de..39d41f9f 100644
+--- a/kanban/web/src/app/routes.tsx
++++ b/kanban/web/src/app/routes.tsx
+@@ -98,6 +98,15 @@ import { McpAccessStudio } from '../features/settings/McpAccessStudio';
+ import { OAuthClientGovernanceStudio } from '../features/oauth/OAuthClientGovernanceStudio';
+ import { PlaneImportStudio } from '../features/admin-imports/PlaneImportStudio';
+ import { PersonalSettingsPage } from '../features/settings/PersonalSettingsPage';
++import {
++  fetchUserPreferences,
++  type AgentOnboardingPrefs,
++} from '../features/settings/personalSettingsApi';
++import {
++  ONBOARDING_LEVEL_META,
++  countLevelOverrides,
++  resolveEffectiveCastConfig,
++} from '../features/settings/agentOnboardingPrompt';
+ import { AboutPage } from '../features/about/AboutPage';
+ import { DefaultWorkflowHooksStudio } from '../features/workflows/DefaultWorkflowHooksStudio';
+ import { StandaloneStatusPanel } from '../features/standalone/StandaloneStatusPanel';
+@@ -369,6 +378,7 @@ export function ProjectIssuesRoute({
+  */
+ function WorkspaceHomeInner({
+   currentUser,
++  onboardingPrefs = null,
+   monitorFactory = monitorForElements,
+ }: {
+   currentUser: {
+@@ -376,6 +386,7 @@ function WorkspaceHomeInner({
+     is_server_admin?: boolean;
+     is_workspace_admin?: boolean;
+   } | null;
++  onboardingPrefs?: Partial<AgentOnboardingPrefs> | null | undefined;
+   monitorFactory?: typeof monitorForElements | undefined;
+ }): JSX.Element {
+   useSessionGuard();
+@@ -384,6 +395,16 @@ function WorkspaceHomeInner({
+   const { features: wsFeatures } = useCurrentWorkspaceFeatures();
+   const [projects, setProjects] = useState<WorkspaceHomeProject[]>([]);
+   const [createOpen, setCreateOpen] = useState(false);
++  const [onboardingStripDismissed, setOnboardingStripDismissed] = useState<boolean>(() => {
++    try {
++      return (
++        typeof window !== 'undefined' &&
++        window.localStorage.getItem('kb_workspace_onboarding_strip_dismissed') === '1'
++      );
++    } catch {
++      return false;
++    }
++  });
+   const [draggingKey, setDraggingKey] = useState<string | null>(null);
+   const [dropTarget, setDropTarget] = useState<{
+     projectKey: string;
+@@ -613,6 +634,25 @@ function WorkspaceHomeInner({
+         p.is_project_admin,
+     );
+   const primaryKey = displayProjects[0]?.identifier ?? '';
++  const effectiveCast = resolveEffectiveCastConfig(onboardingPrefs);
++  const activeLevelMeta =
++    ONBOARDING_LEVEL_META.find((item) => item.level === effectiveCast.level) ??
++    ONBOARDING_LEVEL_META[3];
++  const overrideCount = countLevelOverrides(effectiveCast);
++  const configureOnboardingTo = primaryKey
++    ? `/projects/${encodeURIComponent(primaryKey)}/settings?tab=ai-agents`
++    : '/settings/profile';
++
++  const handleDismissOnboardingStrip = (): void => {
++    setOnboardingStripDismissed(true);
++    try {
++      if (typeof window !== 'undefined') {
++        window.localStorage.setItem('kb_workspace_onboarding_strip_dismissed', '1');
++      }
++    } catch {
++      // Ignore storage errors in restricted environments
++    }
++  };
+ 
+   return (
+     <section
+@@ -660,6 +700,46 @@ function WorkspaceHomeInner({
+         </div>
+       </div>
+ 
++      {!onboardingStripDismissed && (
++        <div
++          role="region"
++          aria-label="Agent Automation Level"
++          data-testid="workspace-home-onboarding-strip"
++          className="kb-workspace-onboarding-strip"
++        >
++          <div className="kb-workspace-onboarding-strip__info">
++            <span
++              className="kb-workspace-onboarding-strip__pill"
++              data-testid="workspace-home-onboarding-level-pill"
++            >
++              {activeLevelMeta?.shortName ?? 'Level 4'}: {activeLevelMeta?.label ?? 'Full Software Factory'}
++              {overrideCount > 0 ? ` (${String(overrideCount)} custom)` : ''}
++            </span>
++            <span className="kb-workspace-onboarding-strip__hint">
++              Tell your agent &quot;point me at the llms.txt at anytime to reconfigure&quot;.
++            </span>
++          </div>
++          <div className="kb-workspace-onboarding-strip__actions">
++            <Link
++              to={configureOnboardingTo}
++              className="kb-workspace-onboarding-strip__link"
++              data-testid="workspace-home-configure-onboarding-link"
++            >
++              Configure Automation Level -&gt;
++            </Link>
++            <button
++              type="button"
++              className="kb-workspace-onboarding-strip__dismiss"
++              data-testid="dismiss-workspace-onboarding-strip-btn"
++              onClick={handleDismissOnboardingStrip}
++              aria-label="Dismiss agent automation level banner"
++            >
++              Dismiss
++            </button>
++          </div>
++        </div>
++      )}
++
+       {reorderError && (
+         <div
+           role="alert"
+@@ -750,7 +830,25 @@ function WorkspaceHomeWithQuery({
+     staleTime: 60000,
+   });
+ 
+-  return <WorkspaceHomeInner currentUser={currentUser ?? null} monitorFactory={monitorFactory} />;
++  const { data: userPrefsData } = useQuery({
++    queryKey: ['userPreferences'],
++    queryFn: async () => {
++      try {
++        return await fetchUserPreferences();
++      } catch {
++        return null;
++      }
++    },
++    staleTime: 60000,
++  });
++
++  return (
++    <WorkspaceHomeInner
++      currentUser={currentUser ?? null}
++      onboardingPrefs={userPrefsData?.agent_onboarding_prefs ?? null}
++      monitorFactory={monitorFactory}
++    />
++  );
+ }
+ 
+ export function WorkspaceHomeView({
+@@ -760,7 +858,13 @@ export function WorkspaceHomeView({
+ } = {}): JSX.Element {
+   const client = useContext(QueryClientContext);
+   if (!client) {
+-    return <WorkspaceHomeInner currentUser={null} monitorFactory={monitorFactory} />;
++    return (
++      <WorkspaceHomeInner
++        currentUser={null}
++        onboardingPrefs={null}
++        monitorFactory={monitorFactory}
++      />
++    );
+   }
+   return <WorkspaceHomeWithQuery monitorFactory={monitorFactory} />;
+ }
+diff --git a/kanban/web/src/components/onboarding/AgentQuickSetupCard.css b/kanban/web/src/components/onboarding/AgentQuickSetupCard.css
+index 9d0ef859..d82e9226 100644
+--- a/kanban/web/src/components/onboarding/AgentQuickSetupCard.css
++++ b/kanban/web/src/components/onboarding/AgentQuickSetupCard.css
+@@ -135,6 +135,17 @@
+   text-align: center;
+ }
+ 
++.kb-agent-quick-setup-reconfigure-hint {
++  margin: var(--space-3, 12px) 0 0 0;
++  padding: var(--space-2, 8px) var(--space-3, 12px);
++  background-color: var(--surface-well);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md, 6px);
++  font-size: var(--text-xs, 0.75rem);
++  line-height: 1.5;
++  color: var(--fg-secondary);
++}
++
+ .kb-agent-quick-setup-footer {
+   margin-top: var(--space-4, 16px);
+   padding-top: var(--space-3, 12px);
+diff --git a/kanban/web/src/components/onboarding/AgentQuickSetupCard.test.tsx b/kanban/web/src/components/onboarding/AgentQuickSetupCard.test.tsx
+index 3663b412..4d4f47d9 100644
+--- a/kanban/web/src/components/onboarding/AgentQuickSetupCard.test.tsx
++++ b/kanban/web/src/components/onboarding/AgentQuickSetupCard.test.tsx
+@@ -36,6 +36,9 @@ describe('AgentQuickSetupCard (KAN-853)', () => {
+ 
+     const pre = screen.getByTestId('agent-quick-setup-prompt');
+     expect(pre.textContent).toBe(CANONICAL_AGENT_SETUP_PROMPT);
++    const reconfigureHint = screen.getByTestId('agent-quick-setup-reconfigure-hint');
++    expect(reconfigureHint.textContent).toContain('Levels 1-4');
++    expect(reconfigureHint.textContent).toContain('point me at the llms.txt at anytime to reconfigure');
+     expect(container.querySelector('[style]')).toBeNull();
+   });
+ 
+diff --git a/kanban/web/src/components/onboarding/AgentQuickSetupCard.tsx b/kanban/web/src/components/onboarding/AgentQuickSetupCard.tsx
+index f37660cc..a505341f 100644
+--- a/kanban/web/src/components/onboarding/AgentQuickSetupCard.tsx
++++ b/kanban/web/src/components/onboarding/AgentQuickSetupCard.tsx
+@@ -229,6 +229,14 @@ export function AgentQuickSetupCard({
+         </div>
+       )}
+ 
++      <p
++        className="kb-agent-quick-setup-reconfigure-hint"
++        data-testid="agent-quick-setup-reconfigure-hint"
++      >
++        Automation Levels 1-4: tell your agent &quot;point me at the llms.txt at anytime to
++        reconfigure&quot; whenever you want to adjust skills, planning fan-out, or closing gates.
++      </p>
++
+       {isRecovery ? (
+         <div className="kb-agent-quick-setup-footer">
+           <a
+diff --git a/kanban/web/src/features/auth/SetupClaimPage.test.tsx b/kanban/web/src/features/auth/SetupClaimPage.test.tsx
+index 72c40938..816668da 100644
+--- a/kanban/web/src/features/auth/SetupClaimPage.test.tsx
++++ b/kanban/web/src/features/auth/SetupClaimPage.test.tsx
+@@ -4,6 +4,7 @@ import React from 'react';
+ import { SetupClaimPage } from './SetupClaimPage';
+ import * as authApi from './authApi';
+ import type { EnrollmentSuccessResponse } from './authApi';
++import * as personalSettingsApi from '../settings/personalSettingsApi';
+ 
+ describe('SetupClaimPage (KB-P3-35)', () => {
+   const validToken43 = 'kb_setup_' + 'A'.repeat(43);
+@@ -39,7 +40,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     // 3. 43 chars -> accepted and renders form
+     render(<SetupClaimPage initialToken={validToken43} />);
+     expect(screen.getByLabelText(/Server Administrator Username/i)).toBeDefined();
+-    expect(screen.getByText('Step 1 of 3')).toBeDefined();
++    expect(screen.getByText('Step 1 of 4')).toBeDefined();
+   });
+ 
+   it('volatile secret: history.replaceState called with /setup and token cleared after claim (Mandatory Test Case 4)', async () => {
+@@ -81,7 +82,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+         }),
+       );
+       // Advances to Step 2
+-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
++      expect(screen.getByText('Step 2 of 4')).toBeDefined();
+     });
+   });
+ 
+@@ -136,7 +137,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+ 
+     await waitFor(() => {
+-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
++      expect(screen.getByText('Step 2 of 4')).toBeDefined();
+     });
+ 
+     // Step 2: Switch to Authenticator App tab
+@@ -162,7 +163,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+         code: '654321',
+       });
+       // Step 3 reached
+-      expect(screen.getByText('Step 3 of 3')).toBeDefined();
++      expect(screen.getByText('Step 3 of 4')).toBeDefined();
+       expect(screen.getByText('Emergency Recovery Codes')).toBeDefined();
+     });
+ 
+@@ -171,8 +172,8 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+       expect(screen.getByText(code)).toBeDefined();
+     }
+ 
+-    // "Continue to workspace" button disabled until checkbox is checked
+-    const continueBtn = screen.getByRole('button', { name: /Continue to workspace/i });
++    // "Continue to Agent Setup" button disabled until checkbox is checked
++    const continueBtn = screen.getByRole('button', { name: /Continue to Agent Setup/i });
+     expect(continueBtn.hasAttribute('disabled')).toBe(true);
+ 
+     const checkbox = screen.getByRole('checkbox', {
+@@ -181,9 +182,16 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     fireEvent.click(checkbox);
+     expect(continueBtn.hasAttribute('disabled')).toBe(false);
+ 
+-    // Click Continue
++    // Click Continue -> advances to Step 4 and clears recovery codes
+     fireEvent.click(continueBtn);
+-    expect(onNavigate).toHaveBeenCalledWith('/');
++    expect(screen.getByText('Step 4 of 4')).toBeDefined();
++    expect(screen.queryByText(mockCodes[0] ?? 'REC-0001')).toBeNull();
++
++    // Step 4: Save Level & Continue to Workspace
++    fireEvent.click(screen.getByTestId('setup-save-onboarding-level-btn'));
++    await waitFor(() => {
++      expect(onNavigate).toHaveBeenCalledWith('/');
++    });
+   });
+ 
+   it('validates password mismatch and length errors in Step 1', () => {
+@@ -307,7 +315,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+ 
+     await waitFor(() => {
+-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
++      expect(screen.getByText('Step 2 of 4')).toBeDefined();
+     });
+ 
+     // Step 2: Register passkey
+@@ -315,7 +323,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     fireEvent.click(regBtn);
+ 
+     await waitFor(() => {
+-      expect(screen.getByText('Step 3 of 3')).toBeDefined();
++      expect(screen.getByText('Step 3 of 4')).toBeDefined();
+       expect(window.localStorage.getItem('kb_passkey_preferred')).toBe('1');
+     });
+ 
+@@ -343,10 +351,15 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     });
+     fireEvent.click(checkbox);
+ 
+-    const continueBtn = screen.getByRole('button', { name: /Continue to workspace/i });
++    const continueBtn = screen.getByRole('button', { name: /Continue to Agent Setup/i });
+     fireEvent.click(continueBtn);
+ 
+-    expect(assignSpy).toHaveBeenCalledWith('/');
++    expect(screen.getByText('Step 4 of 4')).toBeDefined();
++    fireEvent.click(screen.getByTestId('setup-save-onboarding-level-btn'));
++
++    await waitFor(() => {
++      expect(assignSpy).toHaveBeenCalledWith('/');
++    });
+   });
+ 
+   it('handles Passkey registration failure in Step 2', async () => {
+@@ -373,7 +386,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+ 
+     await waitFor(() => {
+-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
++      expect(screen.getByText('Step 2 of 4')).toBeDefined();
+     });
+ 
+     // Step 2: Register passkey -> fails
+@@ -421,7 +434,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+ 
+     await waitFor(() => {
+-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
++      expect(screen.getByText('Step 2 of 4')).toBeDefined();
+     });
+ 
+     // Step 2: Click Authenticator tab
+@@ -518,7 +531,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+ 
+     await waitFor(() => {
+-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
++      expect(screen.getByText('Step 2 of 4')).toBeDefined();
+     });
+ 
+     fireEvent.click(screen.getByRole('button', { name: /Register a passkey/i }));
+@@ -551,7 +564,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+ 
+     await waitFor(() => {
+-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
++      expect(screen.getByText('Step 2 of 4')).toBeDefined();
+     });
+ 
+     fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
+@@ -580,7 +593,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+ 
+     await waitFor(() => {
+-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
++      expect(screen.getByText('Step 2 of 4')).toBeDefined();
+     });
+ 
+     // Clicking Passkey tab displays unsupported message when WebAuthn is unavailable
+@@ -619,7 +632,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+ 
+     await waitFor(() => {
+-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
++      expect(screen.getByText('Step 2 of 4')).toBeDefined();
+     });
+ 
+     fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
+@@ -673,7 +686,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+           email: 'admin@kanban.local',
+         }),
+       );
+-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
++      expect(screen.getByText('Step 2 of 4')).toBeDefined();
+     });
+   });
+ 
+@@ -763,7 +776,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     submitForm(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+ 
+     await waitFor(() => {
+-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
++      expect(screen.getByText('Step 2 of 4')).toBeDefined();
+     });
+ 
+     fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
+@@ -781,7 +794,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     submitForm(screen.getByRole('button', { name: /Verify & Continue/i }));
+ 
+     await waitFor(() => {
+-      expect(screen.getByText('Step 3 of 3')).toBeDefined();
++      expect(screen.getByText('Step 3 of 4')).toBeDefined();
+     });
+ 
+     // Step 3 actions
+@@ -789,7 +802,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     fireEvent.click(screen.getByRole('button', { name: /Download \.txt/i }));
+ 
+     // Checkbox gating finish button
+-    const finishBtn = screen.getByRole('button', { name: /Continue to workspace/i });
++    const finishBtn = screen.getByRole('button', { name: /Continue to Agent Setup/i });
+     expect(finishBtn.getAttribute('disabled')).not.toBeNull();
+ 
+     const checkbox = screen.getByRole('checkbox');
+@@ -797,7 +810,11 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     expect(finishBtn.getAttribute('disabled')).toBeNull();
+ 
+     fireEvent.click(finishBtn);
+-    expect(onNavigateMock).toHaveBeenCalledWith('/');
++    expect(screen.getByText('Step 4 of 4')).toBeDefined();
++    fireEvent.click(screen.getByTestId('setup-skip-onboarding-level-btn'));
++    await waitFor(() => {
++      expect(onNavigateMock).toHaveBeenCalledWith('/');
++    });
+   });
+ 
+   it('covers unsupported webauthn and isPlainHttp branches for totp auto-fallback', async () => {
+@@ -807,7 +824,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+ 
+     const { unmount } = render(<SetupClaimPage initialToken={validToken43} />);
+     await waitFor(() => {
+-      expect(screen.getByText('Step 1 of 3')).toBeDefined();
++      expect(screen.getByText('Step 1 of 4')).toBeDefined();
+     });
+     unmount();
+     (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential = origPKC;
+@@ -826,7 +843,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+ 
+     render(<SetupClaimPage initialToken={validToken43} />);
+     await waitFor(() => {
+-      expect(screen.getByText('Step 1 of 3')).toBeDefined();
++      expect(screen.getByText('Step 1 of 4')).toBeDefined();
+     });
+ 
+     Object.defineProperty(window, 'location', {
+@@ -845,7 +862,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     render(<SetupClaimPage />);
+ 
+     await waitFor(() => {
+-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
++      expect(screen.getByText('Step 2 of 4')).toBeDefined();
+     });
+   });
+ 
+@@ -859,7 +876,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     const { unmount } = render(<SetupClaimPage initialToken={validToken43} />);
+ 
+     await waitFor(() => {
+-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
++      expect(screen.getByText('Step 2 of 4')).toBeDefined();
+     });
+     unmount();
+ 
+@@ -957,7 +974,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+     render(<SetupClaimPage />);
+ 
+     await waitFor(() => {
+-      expect(screen.getByText('Step 2 of 3')).toBeDefined();
++      expect(screen.getByText('Step 2 of 4')).toBeDefined();
+     });
+ 
+     const totpTab = screen.getByRole('tab', { name: /Authenticator App/i });
+@@ -1053,7 +1070,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+             password: 'ValidBreakGlassMaster14!',
+           }),
+         );
+-        expect(screen.getByText('Step 2 of 3')).toBeDefined();
++        expect(screen.getByText('Step 2 of 4')).toBeDefined();
+       });
+     });
+ 
+@@ -1092,7 +1109,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+             password: 'ValidBreakGlassMaster14!',
+           }),
+         );
+-        expect(screen.getByText('Step 2 of 3')).toBeDefined();
++        expect(screen.getByText('Step 2 of 4')).toBeDefined();
+       });
+     });
+   });
+@@ -1183,7 +1200,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+       fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+ 
+       await waitFor(() => {
+-        expect(screen.getByText('Step 2 of 3')).toBeDefined();
++        expect(screen.getByText('Step 2 of 4')).toBeDefined();
+         expect(enrollTotpSpy).toHaveBeenCalledWith({ enrollment_id: 'enr-http-totp' });
+         expect(screen.getByText('JBSW Y3DP EHPK 3PXP')).toBeDefined();
+       });
+@@ -1228,7 +1245,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+       fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+ 
+       await waitFor(() => {
+-        expect(screen.getByText('Step 2 of 3')).toBeDefined();
++        expect(screen.getByText('Step 2 of 4')).toBeDefined();
+       });
+ 
+       fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
+@@ -1243,7 +1260,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+       fireEvent.click(screen.getByRole('button', { name: /Verify & Continue/i }));
+ 
+       await waitFor(() => {
+-        expect(screen.getByText('Step 3 of 3')).toBeDefined();
++        expect(screen.getByText('Step 3 of 4')).toBeDefined();
+       });
+ 
+       fireEvent.click(screen.getByRole('button', { name: /Copy all/i }));
+@@ -1334,7 +1351,7 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+       fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
+ 
+       await waitFor(() => {
+-        expect(screen.getByText('Step 2 of 3')).toBeDefined();
++        expect(screen.getByText('Step 2 of 4')).toBeDefined();
+       });
+ 
+       fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
+@@ -1347,15 +1364,19 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+       fireEvent.click(screen.getByRole('button', { name: /Verify & Continue/i }));
+ 
+       await waitFor(() => {
+-        expect(screen.getByText('Step 3 of 3')).toBeDefined();
++        expect(screen.getByText('Step 3 of 4')).toBeDefined();
+       });
+ 
+       fireEvent.click(
+         screen.getByRole('checkbox', { name: /I stored these recovery codes somewhere safe/i }),
+       );
+-      fireEvent.click(screen.getByRole('button', { name: /Continue to workspace/i }));
++      fireEvent.click(screen.getByRole('button', { name: /Continue to Agent Setup/i }));
++      expect(screen.getByText('Step 4 of 4')).toBeDefined();
++      fireEvent.click(screen.getByTestId('setup-save-onboarding-level-btn'));
+ 
+-      expect(onNavigate).toHaveBeenCalledWith(nextTarget);
++      await waitFor(() => {
++        expect(onNavigate).toHaveBeenCalledWith(nextTarget);
++      });
+       expect(postedMessages.length).toBeGreaterThanOrEqual(1);
+       expect(postedMessages[0]).toEqual({
+         channel: 'kb_auth',
+@@ -1377,5 +1398,150 @@ describe('SetupClaimPage (KB-P3-35)', () => {
+         value: originalLocation,
+       });
+     });
++
++    it('Step 4 widens auth-panel, passes Step 1 projectKey, persists selected level, and supports Skip fallback', async () => {
++      const updatePrefsSpy = vi
++        .spyOn(personalSettingsApi, 'updateUserPreferences')
++        .mockResolvedValue({
++          principal_id: 'u-1',
++          workspace_id: 'w-1',
++          agent_onboarding_prefs: {
++            scope: 'local_only',
++            execution_mode: 'teamwork',
++            model_strategy: 'quota_sipping_flash',
++            qa_rigor: 'standard',
++            custom_notes: '',
++            level: 'level_3_plan_exec',
++          },
++        });
++      vi.spyOn(personalSettingsApi, 'fetchUserPreferences').mockResolvedValue({
++        principal_id: 'u-1',
++        workspace_id: 'w-1',
++        agent_onboarding_prefs: {
++          scope: 'local_only',
++          execution_mode: 'swarm',
++          model_strategy: 'quota_sipping_flash',
++          qa_rigor: 'strict_forensic',
++          custom_notes: '',
++          level: 'level_4_factory',
++        },
++      });
++      vi.spyOn(authApi, 'submitSetupClaim').mockResolvedValue({
++        status: 'enrollment_required',
++        enrollment_id: 'enr-step4-1',
++      });
++      vi.spyOn(authApi, 'enrollTotp').mockResolvedValue({
++        secret_base32: 'JBSWY3DPEHPK3PXP',
++        otpauth_uri: 'otpauth://totp/Kanban:admin?secret=JBSWY3DPEHPK3PXP',
++      });
++      vi.spyOn(authApi, 'verifyTotpEnrollment').mockResolvedValue({
++        status: 'enrolled',
++        recovery_codes: ['REC-AAAA-1111', 'REC-BBBB-2222'],
++      });
++
++      const onNavigate = vi.fn();
++      const { container, unmount } = render(
++        <SetupClaimPage initialToken={validToken43} onNavigate={onNavigate} />,
++      );
++
++      // Panel is narrow (no .auth-panel--onboarding-levels) on Step 1
++      expect(container.querySelector('.auth-panel--onboarding-levels')).toBeNull();
++
++      fireEvent.change(screen.getByLabelText(/^Master Password/i, { selector: 'input' }), {
++        target: { value: 'VerySecurePassword12345!' },
++      });
++      fireEvent.change(screen.getByLabelText(/^Confirm Password/i), {
++        target: { value: 'VerySecurePassword12345!' },
++      });
++      fireEvent.change(screen.getByTestId('setup-project-key'), {
++        target: { value: 'ops' },
++      });
++      fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
++
++      await waitFor(() => {
++        expect(screen.getByText('Step 2 of 4')).toBeDefined();
++      });
++
++      fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
++      await waitFor(() => {
++        expect(screen.getByLabelText(/Verify 6-digit Code/i)).toBeDefined();
++      });
++      fireEvent.change(screen.getByLabelText(/Verify 6-digit Code/i), {
++        target: { value: '654321' },
++      });
++      fireEvent.click(screen.getByRole('button', { name: /Verify & Continue/i }));
++
++      await waitFor(() => {
++        expect(screen.getByText('Step 3 of 4')).toBeDefined();
++      });
++      expect(container.querySelector('.auth-panel--onboarding-levels')).toBeNull();
++
++      fireEvent.click(
++        screen.getByRole('checkbox', { name: /I stored these recovery codes somewhere safe/i }),
++      );
++      fireEvent.click(screen.getByTestId('setup-step3-continue-btn'));
++
++      // Step 4 reached: codes cleared, panel widened, configurator mounted with OPS projectKey
++      expect(screen.getByText('Step 4 of 4')).toBeDefined();
++      expect(screen.queryByText('REC-AAAA-1111')).toBeNull();
++      expect(container.querySelector('.auth-panel--onboarding-levels')).not.toBeNull();
++      expect(screen.getByTestId('agent-onboarding-prompt-preview').textContent).toContain('OPS');
++
++      // Select Level 3 and save
++      fireEvent.click(screen.getByTestId('level-card-level_3_plan_exec'));
++      fireEvent.click(screen.getByTestId('setup-save-onboarding-level-btn'));
++
++      await waitFor(() => {
++        expect(updatePrefsSpy).toHaveBeenCalledWith({
++          agent_onboarding_prefs: expect.objectContaining({
++            level: 'level_3_plan_exec',
++            execution_topology: 'teamwork',
++          }) as unknown,
++        });
++        expect(onNavigate).toHaveBeenCalledWith('/');
++      });
++
++      // Now test Skip CTA with updateUserPreferences rejection fallback
++      unmount();
++      updatePrefsSpy.mockRejectedValueOnce(new Error('network down'));
++      const onNavigateSkip = vi.fn();
++      render(<SetupClaimPage initialToken={validToken43} onNavigate={onNavigateSkip} />);
++      fireEvent.change(screen.getByLabelText(/^Master Password/i, { selector: 'input' }), {
++        target: { value: 'VerySecurePassword12345!' },
++      });
++      fireEvent.change(screen.getByLabelText(/^Confirm Password/i), {
++        target: { value: 'VerySecurePassword12345!' },
++      });
++      fireEvent.click(screen.getByRole('button', { name: /Claim Instance & Continue/i }));
++      await waitFor(() => {
++        expect(screen.getByText('Step 2 of 4')).toBeDefined();
++      });
++      fireEvent.click(screen.getByRole('tab', { name: /Authenticator App/i }));
++      await waitFor(() => {
++        expect(screen.getByLabelText(/Verify 6-digit Code/i)).toBeDefined();
++      });
++      fireEvent.change(screen.getByLabelText(/Verify 6-digit Code/i), {
++        target: { value: '654321' },
++      });
++      fireEvent.click(screen.getByRole('button', { name: /Verify & Continue/i }));
++      await waitFor(() => {
++        expect(screen.getByText('Step 3 of 4')).toBeDefined();
++      });
++      fireEvent.click(
++        screen.getByRole('checkbox', { name: /I stored these recovery codes somewhere safe/i }),
++      );
++      fireEvent.click(screen.getByTestId('setup-step3-continue-btn'));
++      fireEvent.click(screen.getByTestId('setup-skip-onboarding-level-btn'));
++
++      await waitFor(() => {
++        expect(updatePrefsSpy).toHaveBeenCalledWith({
++          agent_onboarding_prefs: expect.objectContaining({
++            level: 'level_1_manual',
++            enable_closing_gates: false,
++          }) as unknown,
++        });
++        expect(onNavigateSkip).toHaveBeenCalledWith('/');
++      });
++    });
+   });
+ });
+diff --git a/kanban/web/src/features/auth/SetupClaimPage.tsx b/kanban/web/src/features/auth/SetupClaimPage.tsx
+index c9226bc4..9cd6bb0f 100644
+--- a/kanban/web/src/features/auth/SetupClaimPage.tsx
++++ b/kanban/web/src/features/auth/SetupClaimPage.tsx
+@@ -20,6 +20,15 @@ import {
+ import { copyToClipboard } from '../../utils/clipboard';
+ import { formatDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
+ import { AgentQuickSetupCard } from '../../components/onboarding/AgentQuickSetupCard';
++import {
++  AgentOnboardingPromptCard,
++  type AgentOnboardingConfigSnapshot,
++} from '../settings/AgentOnboardingPromptCard';
++import {
++  updateUserPreferences,
++  type AgentOnboardingPrefs,
++} from '../settings/personalSettingsApi';
++import { LEVEL_DEFAULTS } from '../settings/agentOnboardingPrompt';
+ import { resolveSafeNext } from './authApi';
+ import { emitAuthStateChanged } from './authBroadcast';
+ import './auth.css';
+@@ -69,7 +78,7 @@ export function SetupClaimPage({
+   );
+ 
+   // Step 1: Claim form
+-  const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
++  const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(1);
+   const [username, setUsername] = useState('admin');
+   const [displayName, setDisplayName] = useState('Server Administrator');
+   const [email, setEmail] = useState('');
+@@ -106,6 +115,17 @@ export function SetupClaimPage({
+   const [confirmedSaved, setConfirmedSaved] = useState(false);
+   const [copiedCodes, setCopiedCodes] = useState(false);
+ 
++  // Step 4: Agent Onboarding Level
++  const [onboardingSnapshot, setOnboardingSnapshot] =
++    useState<AgentOnboardingConfigSnapshot | null>(null);
++
++  const handleOnboardingConfigChange = useCallback(
++    (snapshot: AgentOnboardingConfigSnapshot) => {
++      setOnboardingSnapshot(snapshot);
++    },
++    [],
++  );
++
+   const [error, setError] = useState<FormattedError | null>(null);
+   const alertRef = useRef<HTMLDivElement | null>(null);
+ 
+@@ -389,9 +409,15 @@ export function SetupClaimPage({
+     URL.revokeObjectURL(url);
+   };
+ 
+-  // Step 3: Finish and navigate to workspace
+-  const handleFinishSetup = () => {
+-    // Clear codes from memory
++  // Step 3 -> Step 4: Clear recovery codes from memory immediately upon leaving Step 3
++  const handleAdvanceToOnboardingStep = (): void => {
++    setRecoveryCodes([]);
++    setError(null);
++    setCurrentStep(4);
++  };
++
++  // Step 4: Finish and navigate to workspace
++  const finishSetupNavigation = (): void => {
+     setRecoveryCodes([]);
+     emitAuthStateChanged();
+     const target = safeNextRef.current;
+@@ -402,6 +428,67 @@ export function SetupClaimPage({
+     }
+   };
+ 
++  const handleSaveOnboardingAndContinue = async (): Promise<void> => {
++    if (isSubmitting) return;
++    setIsSubmitting(true);
++    setError(null);
++    const factoryDefaults = LEVEL_DEFAULTS.level_4_factory;
++    const prefsToSave: AgentOnboardingPrefs = onboardingSnapshot?.prefs ?? {
++      scope: factoryDefaults.persistence_scope,
++      execution_mode: factoryDefaults.execution_topology,
++      model_strategy: 'quota_sipping_flash',
++      qa_rigor: 'strict_forensic',
++      custom_notes: '',
++      level: 'level_4_factory',
++      install_ticket_skill: factoryDefaults.install_ticket_skill,
++      install_manager_skill: factoryDefaults.install_manager_skill,
++      planning_subagents: factoryDefaults.planning_subagents,
++      enable_closing_gates: factoryDefaults.enable_closing_gates,
++      execution_topology: factoryDefaults.execution_topology,
++      persistence_scope: factoryDefaults.persistence_scope,
++    };
++    try {
++      await updateUserPreferences({
++        agent_onboarding_prefs: prefsToSave,
++      });
++    } catch {
++      // Gracefully fall back to finish navigation if preferences API fails/unmocked so setup never deadlocks
++    } finally {
++      setIsSubmitting(false);
++    }
++    finishSetupNavigation();
++  };
++
++  const handleSkipOnboardingAndContinue = async (): Promise<void> => {
++    if (isSubmitting) return;
++    setIsSubmitting(true);
++    setError(null);
++    const level1Defaults = LEVEL_DEFAULTS.level_1_manual;
++    try {
++      await updateUserPreferences({
++        agent_onboarding_prefs: {
++          scope: level1Defaults.persistence_scope,
++          execution_mode: level1Defaults.execution_topology,
++          model_strategy: 'quota_sipping_flash',
++          qa_rigor: 'standard',
++          custom_notes: '',
++          level: 'level_1_manual',
++          install_ticket_skill: level1Defaults.install_ticket_skill,
++          install_manager_skill: level1Defaults.install_manager_skill,
++          planning_subagents: level1Defaults.planning_subagents,
++          enable_closing_gates: level1Defaults.enable_closing_gates,
++          execution_topology: level1Defaults.execution_topology,
++          persistence_scope: level1Defaults.persistence_scope,
++        },
++      });
++    } catch {
++      // Gracefully fall back to finish navigation if updateUserPreferences fails/unmocked so setup never deadlocks
++    } finally {
++      setIsSubmitting(false);
++    }
++    finishSetupNavigation();
++  };
++
+   // Format base32 in 4-character chunks
+   const formatBase32 = (secret: string) => {
+     return secret.match(/.{1,4}/g)?.join(' ') ?? secret;
+@@ -418,7 +505,9 @@ export function SetupClaimPage({
+       <a href="#main" className="kb-skip-link">
+         Skip to content
+       </a>
+-      <div className="auth-panel">
++      <div
++        className={`auth-panel${tokenValid && currentStep === 4 ? ' auth-panel--onboarding-levels' : ''}`}
++      >
+         <header className="auth-header">
+           <div className="auth-header-title-row">
+             <EmojiHint
+@@ -432,7 +521,7 @@ export function SetupClaimPage({
+           </div>
+           {tokenValid ? (
+             <div className="auth-step-pill" aria-current="step">
+-              Step {currentStep} of 3
++              Step {currentStep} of 4
+             </div>
+           ) : null}
+         </header>
+@@ -802,7 +891,7 @@ export function SetupClaimPage({
+               </div>
+             )}
+           </div>
+-        ) : (
++        ) : currentStep === 3 ? (
+           <div className="auth-form">
+             <div className="auth-header-title-row">
+               <h2 className="auth-title auth-title-step">
+@@ -848,12 +937,52 @@ export function SetupClaimPage({
+             <button
+               type="button"
+               className="auth-submit-btn"
++              data-testid="setup-step3-continue-btn"
+               disabled={!confirmedSaved}
+-              onClick={handleFinishSetup}
++              onClick={handleAdvanceToOnboardingStep}
+             >
+-              Continue to workspace
++              Continue to Agent Setup
+             </button>
+           </div>
++        ) : (
++          <div className="auth-form" data-testid="setup-onboarding-step">
++            <h2 className="auth-title auth-title-step">
++              Agent Automation Level
++            </h2>
++            <p className="auth-subtitle auth-subtitle-step">
++              Choose how autonomous coding agents interact with your starter project. You can change
++              this later from project or personal settings.
++            </p>
++
++            <AgentOnboardingPromptCard
++              projectKey={projectKey.trim().toUpperCase()}
++              hideSaveButton
++              compact
++              onConfigChange={handleOnboardingConfigChange}
++            />
++
++            <div className="auth-onboarding-step-actions">
++              <button
++                type="button"
++                className="auth-submit-btn"
++                data-testid="setup-save-onboarding-level-btn"
++                disabled={isSubmitting}
++                aria-busy={isSubmitting}
++                onClick={() => { void handleSaveOnboardingAndContinue(); }}
++              >
++                {isSubmitting ? 'Saving...' : 'Save Level & Continue to Workspace'}
++              </button>
++              <button
++                type="button"
++                className="auth-secondary-btn"
++                data-testid="setup-skip-onboarding-level-btn"
++                disabled={isSubmitting}
++                onClick={() => { void handleSkipOnboardingAndContinue(); }}
++              >
++                Skip for now (Start in Level 1 Manual)
++              </button>
++            </div>
++          </div>
+         )}
+       </div>
+     </main>
+diff --git a/kanban/web/src/features/auth/auth.css b/kanban/web/src/features/auth/auth.css
+index 55e20438..6b6c4465 100644
+--- a/kanban/web/src/features/auth/auth.css
++++ b/kanban/web/src/features/auth/auth.css
+@@ -25,6 +25,72 @@
+   box-sizing: border-box;
+ }
+ 
++.auth-panel.auth-panel--onboarding-levels {
++  max-width: 960px;
++}
++
++.auth-onboarding-step-actions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: var(--space-3, 12px);
++  align-items: center;
++  margin-top: var(--space-4, 16px);
++}
++
++.auth-onboarding-step-actions .auth-submit-btn {
++  width: auto;
++  flex: 1 1 260px;
++}
++
++.auth-secondary-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-height: 44px;
++  padding: 10px 18px;
++  font-size: 0.9375rem;
++  font-weight: 600;
++  color: var(--fg-primary, #0f172a);
++  background-color: var(--surface-overlay, var(--bg-surface, #ffffff));
++  border: 1px solid var(--border-strong, var(--border-subtle, #cbd5e1));
++  border-radius: var(--radius-md, 6px);
++  cursor: pointer;
++  box-sizing: border-box;
++  flex: 1 1 260px;
++}
++
++.auth-secondary-btn:hover:not(:disabled) {
++  background-color: var(--bg-hover, #f1f5f9);
++}
++
++.auth-secondary-btn:focus-visible {
++  outline: var(--focus-ring-w, 2px) solid var(--focus-ring, #2563eb);
++  outline-offset: 2px;
++}
++
++.auth-secondary-btn:disabled {
++  opacity: 0.6;
++  cursor: not-allowed;
++}
++
++@media (max-width: 640px) {
++  .auth-panel--onboarding-levels {
++    padding: var(--space-5, 20px) var(--space-4, 16px);
++  }
++
++  .auth-onboarding-step-actions {
++    flex-direction: column;
++    align-items: stretch;
++  }
++
++  .auth-onboarding-step-actions .auth-submit-btn,
++  .auth-secondary-btn {
++    width: 100%;
++    flex: none;
++    min-height: var(--tap-min, 44px);
++  }
++}
++
+ .auth-header {
+   margin-bottom: var(--section-gap, 32px);
+ }
