@@ -1848,4 +1848,43 @@
   color: var(--fg-secondary);
 }
 
+.kb-fixture-checkbox-label {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0.25rem 0.375rem;
+  border-radius: 6px;
+}
+
+.kb-fixture-checkbox {
+  width: 1.125rem;
+  height: 1.125rem;
+  flex-shrink: 0;
+  accent-color: var(--brand-primary, #2563eb);
+  cursor: pointer;
+}
+
+.kb-fixture-checkbox:focus-visible {
+  outline: 2px solid var(--focus-ring, #2563eb);
+  outline-offset: 3px;
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  .kb-fixture-checkbox-label {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0.5rem 0.375rem;
+  }
+
+  .kb-fixture-checkbox {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 10px;
+  }
+}
+
+.kb-fixture-help-text {
+  margin-top: 0.25rem;
+  padding-left: 1.85rem;
+}
+
 

@@ -10095,7 +10095,7 @@ export interface components {
             sort_rank: number;
             /**
              * Timeout Ms
-             * @description Optional timeout in ms (1000..600000)
+             * @description Optional timeout in ms (1000..3600000)
              */
             timeout_ms?: number | null;
             /**
@@ -12005,6 +12005,11 @@ export interface components {
             /** Include Closed */
             include_closed?: boolean | null;
             /**
+             * Include Fixtures
+             * @default false
+             */
+            include_fixtures: boolean;
+            /**
              * Limit
              * @default 20
              */
@@ -12042,6 +12047,12 @@ export interface components {
             items: components["schemas"]["IssueSearchItem"][];
             /** Next Cursor */
             next_cursor?: string | null;
+            /** Projects Matched */
+            projects_matched?: {
+                [key: string]: number;
+            } | null;
+            /** Scope Hint */
+            scope_hint?: string | null;
             /** Total */
             total: number;
         };
@@ -14805,6 +14816,12 @@ export interface components {
              */
             identifier: string;
             /**
+             * Is Benchmark Fixture
+             * @description Whether this project is marked as a benchmark fixture
+             * @default false
+             */
+            is_benchmark_fixture: boolean;
+            /**
              * Is Project Admin
              * @description Whether the caller holds ADMIN capability on this project
              * @default false
@@ -14866,6 +14883,11 @@ export interface components {
             feature_overrides?: components["schemas"]["ProjectFeatureOverridesPatch"] | null;
             /** Identifier */
             identifier: string;
+            /**
+             * Is Benchmark Fixture
+             * @default false
+             */
+            is_benchmark_fixture: boolean;
             /** Labels */
             labels?: components["schemas"]["BlueprintLabel"][];
             /** Modules */
@@ -14904,7 +14926,7 @@ export interface components {
             auto_archive_days?: number | null;
             /**
              * Default Gate Timeout Ms
-             * @description Default workflow transition gate timeout in milliseconds (1000..600000)
+             * @description Default workflow transition gate timeout in milliseconds (1000..3600000)
              */
             default_gate_timeout_ms?: number | null;
             /**
@@ -14930,6 +14952,12 @@ export interface components {
              * @description Unique uppercase project identifier slug (2 to 10 chars, e.g. KAN)
              */
             identifier: string;
+            /**
+             * Is Benchmark Fixture
+             * @description Whether this project is a benchmark fixture excluded from unscoped search by default
+             * @default false
+             */
+            is_benchmark_fixture: boolean;
             /**
              * Modules Enabled
              * @description Whether sub-project modules feature is enabled
@@ -15189,7 +15217,7 @@ export interface components {
             auto_archive_days?: number | null;
             /**
              * Default Gate Timeout Ms
-             * @description Updated default workflow gate timeout in milliseconds (1000..600000, or null)
+             * @description Updated default workflow gate timeout in milliseconds (1000..3600000, or null)
              */
             default_gate_timeout_ms?: number | null;
             /**
@@ -15214,6 +15242,11 @@ export interface components {
              * @description Immutable identifier (rejects with 422 if client attempts mutation)
              */
             identifier?: string | null;
+            /**
+             * Is Benchmark Fixture
+             * @description Updated benchmark fixture exclusion toggle
+             */
+            is_benchmark_fixture?: boolean | null;
             /**
              * Modules Enabled
              * @description Updated modules feature enablement toggle
@@ -15299,6 +15332,12 @@ export interface components {
              * @description Project uppercase identifier slug (e.g. KAN)
              */
             identifier: string;
+            /**
+             * Is Benchmark Fixture
+             * @description Whether this project is marked as a benchmark fixture
+             * @default false
+             */
+            is_benchmark_fixture: boolean;
             /**
              * Is Project Admin
              * @description Whether the caller is an administrator of this project
@@ -19711,7 +19750,7 @@ export interface components {
             name: string;
             /**
              * Timeout Ms
-             * @description Optional timeout in milliseconds (1000..600000)
+             * @description Optional timeout in milliseconds (1000..3600000)
              */
             timeout_ms?: number | null;
             /**

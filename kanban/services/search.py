@@ -24,6 +24,7 @@ from sqlalchemy import (
     Select,
     String,
     and_,
+    any_,
     case,
     cast,
     func,
@@ -37,6 +38,7 @@ from sqlalchemy import (
 
 from database.models import (
     Doc,
+    EffectiveResourceAccess,
     Issue,
     IssueAssignee,
     ObjectRecord,
@@ -48,7 +50,7 @@ from database.models import (
     WorkflowState,
     Workspace,
 )
-from kanban.api.problems import ProblemException
+from kanban.api.problems import ProblemException, not_found
 from kanban.api.v1.schemas.search import (
     IssueSearchItem,
     IssueSearchRequest,
@@ -59,6 +61,7 @@ from kanban.api.v1.schemas.search import (
     SearchItem,
     SearchResponse,
 )
+from kanban.security.permissions import Capability, parse_token_scope_mask
 from kanban.services.projects import get_project_or_404
 from kanban.services.query_engine import resolve_cursor_hmac_key
 from kanban.services.snippets import build_anchored_snippet
@@ -77,6 +80,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.orm import InstrumentedAttribute
 
     from kanban.api.deps import PrincipalContext
     from kanban.api.v1.schemas.views import FilterSpec
@@ -173,10 +177,16 @@ def validate_limit(limit: int) -> int:
     return limit
 
 
-def _compute_query_hash(query: str, kinds: list[str], project_ref: str | None) -> str:
+def _compute_query_hash(
+    query: str,
+    kinds: list[str],
+    project_ref: str | None,
+    *,
+    include_fixtures: bool = False,
+) -> str:
     """Compute query hash for binding cursors to search parameters."""
     normalized_kinds = ",".join(sorted(kinds))
-    payload = f"{query}|{normalized_kinds}|{project_ref or ''}"
+    payload = f"{query}|{normalized_kinds}|{project_ref or ''}|fix={int(bool(include_fixtures))}"
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
@@ -1192,6 +1202,224 @@ async def search_unified(  # noqa: PLR0913, PLR0917
     )
 
 
+_MAX_FLOW_PROJECTS_MATCHED: Final[int] = 4
+_TOP_PROJECTS_MATCHED: Final[int] = 3
+
+
+def _caller_has_view_scope(caller: PrincipalContext) -> bool:
+    """Return True if token_scopes and credential_boundary capability_mask include VIEW."""
+    if Capability.VIEW not in parse_token_scope_mask(caller.token_scopes):
+        return False
+    boundary = caller.credential_boundary
+    if boundary is not None:
+        cap_mask = getattr(boundary, "capability_mask", None)
+        if cap_mask is not None and (int(cap_mask) & int(Capability.VIEW)) == 0:
+            return False
+    return True
+
+
+def _caller_allows_workspace(caller: PrincipalContext, workspace_id: uuid.UUID) -> bool:
+    """Return True if credential_boundary allows the active workspace."""
+    boundary = caller.credential_boundary
+    if boundary is not None:
+        allows_ws = getattr(boundary, "allows_workspace", None)
+        if callable(allows_ws) and not allows_ws(workspace_id):
+            return False
+    return True
+
+
+def _parse_boundary_allowlists(
+    boundary: object,
+) -> tuple[set[uuid.UUID], frozenset[str], bool]:
+    """Extract normalized UUID/key project allowlists and empty-project-scope flag."""
+    raw_ids = getattr(boundary, "project_allowlist", None) or getattr(
+        boundary, "allowed_project_ids", None
+    )
+    norm_ids = {p if isinstance(p, uuid.UUID) else uuid.UUID(str(p)) for p in (raw_ids or ())}
+    raw_keys = getattr(boundary, "project_key_allowlist", None) or getattr(
+        boundary, "allowed_project_keys", None
+    )
+    norm_keys = frozenset(str(k).strip().upper() for k in (raw_keys or ()) if str(k).strip())
+    fail_closed = getattr(boundary, "scope_tier", None) == "project" and not (norm_ids or norm_keys)
+    return norm_ids, norm_keys, fail_closed
+
+
+def _extract_boundary_project_constraints(
+    caller: PrincipalContext,
+) -> tuple[bool, frozenset[uuid.UUID] | None, frozenset[str] | None]:
+    """Return (deny_all, allowed_project_ids, allowed_project_keys) for caller."""
+    pinned_ids: set[uuid.UUID] | None = None
+    for fixed_id in (caller.ephemeral_project_id, caller.scoped_project_id):
+        if fixed_id is not None:
+            pinned_ids = {fixed_id} if pinned_ids is None else (pinned_ids & {fixed_id})
+
+    pinned_keys: frozenset[str] | None = None
+    if caller.credential_boundary is not None:
+        norm_ids, norm_keys, fail_closed = _parse_boundary_allowlists(caller.credential_boundary)
+        if fail_closed:
+            return True, frozenset(), None
+        if norm_ids:
+            pinned_ids = norm_ids if pinned_ids is None else (pinned_ids & norm_ids)
+        if norm_keys:
+            pinned_keys = norm_keys
+
+    if pinned_ids is not None and not pinned_ids:
+        return True, frozenset(), None
+    return False, (frozenset(pinned_ids) if pinned_ids is not None else None), pinned_keys
+
+
+def _is_project_allowed_by_caller(
+    caller: PrincipalContext,
+    project_id: uuid.UUID,
+    project_identifier: str | None,
+) -> bool:
+    """Enforce ephemeral_project_id, scoped_project_id, and CredentialBoundary on a project."""
+    deny_all, pinned_ids, pinned_keys = _extract_boundary_project_constraints(caller)
+    if deny_all:
+        return False
+    if pinned_ids is not None and project_id not in pinned_ids:
+        return False
+    if pinned_keys is not None and (
+        not project_identifier or project_identifier.strip().upper() not in pinned_keys
+    ):
+        return False
+    boundary = caller.credential_boundary
+    if boundary is not None:
+        has_id_allowlist = bool(
+            getattr(boundary, "project_allowlist", None)
+            or getattr(boundary, "allowed_project_ids", None)
+        )
+        if has_id_allowlist or getattr(boundary, "scope_tier", None) != "project":
+            allows_proj = getattr(boundary, "allows_project", None)
+            if callable(allows_proj) and not allows_proj(project_id):
+                return False
+        if project_identifier:
+            allows_key = getattr(boundary, "allows_project_key", None)
+            if callable(allows_key) and not allows_key(project_identifier):
+                return False
+    return True
+
+
+def _era_view_predicate(
+    object_id_col: ColumnElement[uuid.UUID] | InstrumentedAttribute[uuid.UUID],
+    workspace_id: uuid.UUID,
+    principal_id: uuid.UUID,
+) -> ColumnElement[bool]:
+    """Enforce ERA BIT_OR explicit-DENY VIEW check for principal_id."""
+    pset = func.app_effective_principal_set_for(principal_id)
+    allow_ok = func.coalesce(func.bit_or(EffectiveResourceAccess.allow_mask), 0).op("&")(1) == 1
+    deny_clear = func.coalesce(func.bit_or(EffectiveResourceAccess.deny_mask), 0).op("&")(1) == 0
+    subq = (
+        select(and_(allow_ok, deny_clear))
+        .where(
+            EffectiveResourceAccess.object_id == object_id_col,
+            EffectiveResourceAccess.workspace_id == workspace_id,
+            EffectiveResourceAccess.principal_id == any_(pset),
+        )
+        .scalar_subquery()
+    )
+    return func.coalesce(subq, False).is_(True)
+
+
+def _caller_era_predicates(
+    object_id_col: ColumnElement[uuid.UUID] | InstrumentedAttribute[uuid.UUID],
+    workspace_id: uuid.UUID,
+    caller: PrincipalContext,
+) -> list[ColumnElement[bool]]:
+    """Build ERA BIT_OR explicit-DENY predicates for human and optional OBO agent."""
+    preds: list[ColumnElement[bool]] = [
+        _era_view_predicate(object_id_col, workspace_id, caller.principal_id)
+    ]
+    if caller.agent_principal_id is not None:
+        preds.append(_era_view_predicate(object_id_col, workspace_id, caller.agent_principal_id))
+    return preds
+
+
+def _format_projects_matched(raw_counts: dict[str, int]) -> dict[str, int]:
+    """Format project counts capped to <= 4 keys (top 3 + _other) for single-line flow YAML."""
+    if not raw_counts:
+        return {}
+    sorted_items = sorted(raw_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    if len(sorted_items) <= _MAX_FLOW_PROJECTS_MATCHED:
+        return dict(sorted_items)
+    capped = dict(sorted_items[:_TOP_PROJECTS_MATCHED])
+    capped["_other"] = sum(cnt for _, cnt in sorted_items[_TOP_PROJECTS_MATCHED:])
+    return capped
+
+
+def _build_scope_hint(
+    *,
+    accessible_total: int,
+    excluded_fixture_count: int,
+    include_fixtures: bool,
+) -> str | None:
+    """Build single-line ASCII scope_hint for unscoped multi-project or fixture-excluded calls."""
+    if accessible_total <= 1 and excluded_fixture_count == 0:
+        return None
+    active_count = max(0, accessible_total - excluded_fixture_count)
+    if excluded_fixture_count > 0:
+        fix_word = "fixture" if excluded_fixture_count == 1 else "fixtures"
+        if active_count == 0:
+            return (
+                f"Unscoped search ({excluded_fixture_count} {fix_word} excluded); "
+                "pass project='<KEY>' or include_fixtures=true."
+            )
+        proj_word = "project" if active_count == 1 else "projects"
+        return (
+            f"Unscoped search across {active_count} active {proj_word} "
+            f"({excluded_fixture_count} {fix_word} excluded); "
+            "pass project='<KEY>' to scope or include_fixtures=true."
+        )
+    if include_fixtures:
+        return (
+            f"Unscoped search across {accessible_total} projects (including fixtures); "
+            "pass project='<KEY>' to narrow scope."
+        )
+    return (
+        f"Unscoped search across {accessible_total} projects; pass project='<KEY>' to narrow scope."
+    )
+
+
+async def _list_accessible_projects_for_caller(
+    session: AsyncSession,
+    caller: PrincipalContext,
+    active_ws_id: uuid.UUID,
+    *,
+    workspace_ref: str | None = None,
+) -> list[tuple[uuid.UUID, str, bool]]:
+    """List projects visible under RLS + ERA explicit-DENY + CredentialBoundary."""
+    if not _caller_has_view_scope(caller) or not _caller_allows_workspace(caller, active_ws_id):
+        return []
+    deny_all, pinned_ids, pinned_keys = _extract_boundary_project_constraints(caller)
+    if deny_all:
+        return []
+
+    stmt = (
+        select(Project.id, Project.identifier, Project.is_benchmark_fixture)
+        .join(ObjectRecord, Project.id == ObjectRecord.id)
+        .outerjoin(Workspace, Project.workspace_id == Workspace.id)
+        .where(
+            Project.workspace_id == active_ws_id,
+            ObjectRecord.deleted_at.is_(None),
+            ObjectRecord.archived_at.is_(None),
+            *_caller_era_predicates(Project.id, active_ws_id, caller),
+        )
+    )
+    if workspace_ref:
+        stmt = stmt.where(Workspace.slug == workspace_ref)
+    if pinned_ids is not None:
+        stmt = stmt.where(Project.id.in_(pinned_ids))
+    if pinned_keys is not None:
+        stmt = stmt.where(func.upper(Project.identifier).in_(pinned_keys))
+
+    rows = (await session.execute(stmt)).all()
+    return [
+        (r.id, str(r.identifier), bool(r.is_benchmark_fixture))
+        for r in rows
+        if _is_project_allowed_by_caller(caller, r.id, str(r.identifier))
+    ]
+
+
 async def _resolve_issue_search_scope(
     session: AsyncSession,
     caller: PrincipalContext,
@@ -1204,6 +1432,21 @@ async def _resolve_issue_search_scope(
     proj: Project | None = None
     if project_ref:
         proj = await get_project_or_404(session, caller, project_ref)
+        ws_id = await _resolve_active_workspace_id(session, caller)
+        if not _caller_has_view_scope(caller) or not _caller_allows_workspace(caller, ws_id):
+            not_found()
+        if not _is_project_allowed_by_caller(caller, proj.id, proj.identifier):
+            not_found()
+        era_ok = (
+            await session.execute(
+                select(literal(1)).where(
+                    *_caller_era_predicates(Project.id, ws_id, caller),
+                    Project.id == proj.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if era_ok is None:
+            not_found()
         project_id = proj.id
 
     extra_predicates: list[Any] = []
@@ -1237,8 +1480,13 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
         clean_query = validate_query(request.query)
     valid_limit = validate_limit(request.limit)
 
+    active_ws_id = await _resolve_active_workspace_id(session, caller)
     project_id, extra_predicates, resolved_proj_identifier = await _resolve_issue_search_scope(
-        session, caller, request.project, request.filters, request.workspace
+        session,
+        caller,
+        request.project,
+        request.filters,
+        request.workspace,
     )
 
     target_state_groups, use_board_triage_sort = _resolve_issue_state_group_policy(
@@ -1251,7 +1499,12 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
     if use_board_triage_sort or target_state_groups is not None:
         groups_sig = ",".join(sorted(target_state_groups)) if target_state_groups else "all"
         q_hash_scope = f"{q_hash_scope}|triage={int(use_board_triage_sort)}|sg={groups_sig}"
-    q_hash = _compute_query_hash(clean_query, ["issue"], q_hash_scope or None)
+    q_hash = _compute_query_hash(
+        clean_query,
+        ["issue"],
+        q_hash_scope or None,
+        include_fixtures=request.include_fixtures,
+    )
 
     cursor_score: float | None = None
     cursor_id: uuid.UUID | None = None
@@ -1263,6 +1516,47 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
             cursor_score, cursor_id = decode_search_cursor(request.cursor, q_hash)
 
     key_match_tuple = _extract_key_match_tuple(clean_query)
+
+    # 3-layer anti-enumeration guard: RLS + ERA explicit-DENY + CredentialBoundary
+    deny_all, pinned_ids, pinned_keys = _extract_boundary_project_constraints(caller)
+    if (
+        not _caller_has_view_scope(caller)
+        or not _caller_allows_workspace(caller, active_ws_id)
+        or deny_all
+    ):
+        return IssueSearchResponse(total=0, executed_mode="lexical", items=[], next_cursor=None)
+
+    extra_predicates.extend(_caller_era_predicates(Issue.id, active_ws_id, caller))
+    extra_predicates.extend(_caller_era_predicates(Project.id, active_ws_id, caller))
+    if pinned_ids is not None:
+        extra_predicates.append(Project.id.in_(pinned_ids))
+    if pinned_keys is not None:
+        extra_predicates.append(func.upper(Project.identifier).in_(pinned_keys))
+
+    exclude_fixtures = (
+        request.project is None and not request.include_fixtures and key_match_tuple is None
+    )
+    if exclude_fixtures:
+        extra_predicates.append(Project.is_benchmark_fixture.is_(False))
+
+    accessible_projects: list[tuple[uuid.UUID, str, bool]] = []
+    excluded_fixture_count = 0
+    emit_scope_metadata = False
+    scope_hint: str | None = None
+    if request.project is None:
+        accessible_projects = await _list_accessible_projects_for_caller(
+            session, caller, active_ws_id, workspace_ref=request.workspace
+        )
+        excluded_fixture_count = (
+            sum(1 for _, _, is_fix in accessible_projects if is_fix) if exclude_fixtures else 0
+        )
+        emit_scope_metadata = len(accessible_projects) > 1 or excluded_fixture_count > 0
+        if emit_scope_metadata:
+            scope_hint = _build_scope_hint(
+                accessible_total=len(accessible_projects),
+                excluded_fixture_count=excluded_fixture_count,
+                include_fixtures=request.include_fixtures,
+            )
 
     issue_query = _build_issue_query(
         clean_query,
@@ -1319,6 +1613,17 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
                     filter_stmt = filter_stmt.where(Issue.project_id == project_id)
                 allowed_ids = set((await session.execute(filter_stmt)).scalars().all())
                 filtered_cands = [c for c in filtered_cands if c.id in allowed_ids]
+
+            hybrid_projects_matched: dict[str, int] | None = None
+            if emit_scope_metadata:
+                raw_hybrid_counts: dict[str, int] = {}
+                for cand in filtered_cands:
+                    if cand.project_identifier:
+                        raw_hybrid_counts[cand.project_identifier] = (
+                            raw_hybrid_counts.get(cand.project_identifier, 0) + 1
+                        )
+                hybrid_projects_matched = _format_projects_matched(raw_hybrid_counts)
+
             if cursor_score is not None and cursor_id is not None:
                 filtered_cands = [
                     c
@@ -1385,12 +1690,27 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
             return IssueSearchResponse(
                 total=total_count,
                 executed_mode="hybrid",
+                projects_matched=hybrid_projects_matched,
+                scope_hint=scope_hint,
                 items=hybrid_items,
                 next_cursor=next_cursor,
             )
 
-    count_stmt = select(func.count()).select_from(issue_query)
-    total_count = (await session.execute(count_stmt)).scalar() or 0
+    projects_matched: dict[str, int] | None = None
+    if emit_scope_metadata:
+        proj_count_stmt = select(
+            issue_query.c.project_identifier,
+            func.count().label("cnt"),
+        ).group_by(issue_query.c.project_identifier)
+        proj_count_rows = (await session.execute(proj_count_stmt)).all()
+        raw_counts = {
+            str(r.project_identifier): int(r.cnt) for r in proj_count_rows if r.project_identifier
+        }
+        projects_matched = _format_projects_matched(raw_counts)
+        total_count = sum(raw_counts.values())
+    else:
+        count_stmt = select(func.count()).select_from(issue_query)
+        total_count = (await session.execute(count_stmt)).scalar() or 0
 
     paged_stmt = select(issue_query)
     if use_board_triage_sort:
@@ -1533,6 +1853,8 @@ async def search_issues(  # noqa: C901, PLR0912, PLR0915
     return IssueSearchResponse(
         total=total_count,
         executed_mode="lexical",
+        projects_matched=projects_matched,
+        scope_hint=scope_hint,
         items=items,
         next_cursor=next_cursor,
     )

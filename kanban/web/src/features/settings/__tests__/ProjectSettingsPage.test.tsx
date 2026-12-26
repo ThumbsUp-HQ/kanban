@@ -282,6 +282,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       description_markdown: 'Updated markdown description',
       modules_enabled: true,
       skip_loaded_sequence_numbers: false,
+      is_benchmark_fixture: false,
       auto_archive_days: 30,
       default_gate_timeout_ms: null,
     });
@@ -3558,6 +3559,7 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       description_markdown: 'Core project',
       modules_enabled: false,
       skip_loaded_sequence_numbers: true,
+      is_benchmark_fixture: false,
       auto_archive_days: null,
       default_gate_timeout_ms: null,
     });
@@ -5227,6 +5229,84 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
       expect(await screen.findByTestId('pref-scope-help-popover')).toBeDefined();
       fireEvent.keyDown(scopeSelect, { key: 'Escape' });
       expect(screen.queryByTestId('pref-scope-help-popover')).toBeNull();
+    });
+
+    it('renders accessible is_benchmark_fixture checkbox in General tab and persists toggle on save', async () => {
+      let patchedBody: Record<string, unknown> | null = null;
+
+      vi.spyOn(clientModule, 'apiFetch').mockImplementation(async (method, path, options) => {
+        await Promise.resolve();
+        const url: string = path;
+        const m = method.toUpperCase();
+        if (
+          (url === '/api/v1/projects/KAN' || url.endsWith('/api/v1/projects/KAN')) &&
+          m === 'GET'
+        ) {
+          return {
+            id: 'p-1',
+            identifier: 'KAN',
+            name: 'Kanban Platform',
+            description_markdown: 'Primary project',
+            modules_enabled: true,
+            skip_loaded_sequence_numbers: false,
+            is_benchmark_fixture: false,
+            is_project_admin: true,
+          };
+        }
+        if (url.includes('/api/v1/projects/KAN') && m === 'PATCH') {
+          patchedBody = JSON.parse(String((options as { body?: string }).body)) as Record<
+            string,
+            unknown
+          >;
+          return {
+            id: 'p-1',
+            identifier: 'KAN',
+            name: patchedBody.name,
+            description_markdown: patchedBody.description_markdown,
+            modules_enabled: patchedBody.modules_enabled,
+            skip_loaded_sequence_numbers: patchedBody.skip_loaded_sequence_numbers,
+            is_benchmark_fixture: patchedBody.is_benchmark_fixture,
+            auto_archive_days: patchedBody.auto_archive_days,
+            default_gate_timeout_ms: patchedBody.default_gate_timeout_ms,
+            is_project_admin: true,
+          };
+        }
+        return [];
+      });
+
+      renderComponent('KAN');
+
+      const checkbox = await screen.findByTestId<HTMLInputElement>(
+        'project-benchmark-fixture-checkbox',
+      );
+      expect(checkbox.id).toBe('project-benchmark-fixture');
+      expect(checkbox.checked).toBe(false);
+      expect(checkbox.getAttribute('aria-describedby')).toBe('project-benchmark-fixture-desc');
+      expect(checkbox.getAttribute('style')).toBeNull();
+
+      const descEl = document.getElementById('project-benchmark-fixture-desc');
+      expect(descEl).not.toBeNull();
+
+      const labelEl = document.querySelector('label[for="project-benchmark-fixture"]');
+      expect(labelEl).not.toBeNull();
+
+      fireEvent.click(checkbox);
+      expect(checkbox.checked).toBe(true);
+
+      fireEvent.click(screen.getByTestId('save-general-btn'));
+      await waitFor(() => {
+        expect(screen.getByText('Project settings saved successfully.')).toBeDefined();
+      });
+
+      expect(patchedBody).toEqual({
+        name: 'Kanban Platform',
+        description_markdown: 'Primary project',
+        modules_enabled: true,
+        skip_loaded_sequence_numbers: false,
+        is_benchmark_fixture: true,
+        auto_archive_days: null,
+        default_gate_timeout_ms: null,
+      });
     });
   });
 });

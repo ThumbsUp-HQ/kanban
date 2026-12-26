@@ -87,6 +87,7 @@ export interface ProjectDetail {
   feature_overrides?: Record<string, boolean> | null;
   effective_features?: Partial<ProjectEffectiveFeatures> | null;
   skip_loaded_sequence_numbers?: boolean;
+  is_benchmark_fixture?: boolean;
   default_module_ids?: string[];
   auto_archive_days?: number | null;
   default_gate_timeout_ms?: number | null;
@@ -464,6 +465,7 @@ export function ProjectSettingsPage(): JSX.Element {
   const [description, setDescription] = useState<string>('');
   const [modulesEnabled, setModulesEnabled] = useState<boolean>(true);
   const [skipLoadedSeq, setSkipLoadedSeq] = useState<boolean>(false);
+  const [isBenchmarkFixture, setIsBenchmarkFixture] = useState<boolean>(false);
   const [defaultModuleIds, setDefaultModuleIds] = useState<string[]>([]);
   const [autoArchiveDays, setAutoArchiveDays] = useState<string>('');
   const [defaultGateTimeoutMs, setDefaultGateTimeoutMs] = useState<string>('');
@@ -591,6 +593,7 @@ export function ProjectSettingsPage(): JSX.Element {
             normalizeProjectOverrides(projRes.feature_overrides),
           );
           setSkipLoadedSeq(projRes.skip_loaded_sequence_numbers ?? false);
+          setIsBenchmarkFixture(projRes.is_benchmark_fixture ?? false);
           setDefaultModuleIds(projRes.default_module_ids ?? []);
           setAutoArchiveDays(
             projRes.auto_archive_days !== null && projRes.auto_archive_days !== undefined
@@ -866,6 +869,7 @@ export function ProjectSettingsPage(): JSX.Element {
           description_markdown: description,
           modules_enabled: modulesEnabled,
           skip_loaded_sequence_numbers: skipLoadedSeq,
+          is_benchmark_fixture: isBenchmarkFixture,
           auto_archive_days: autoArchiveDays ? parseInt(autoArchiveDays, 10) : null,
           default_gate_timeout_ms: parsedTimeout,
         };
@@ -2315,6 +2319,34 @@ export function ProjectSettingsPage(): JSX.Element {
                   )}
                 </div>
               )}
+            </div>
+
+            <div className="kb-settings-card kb-general-fixture-card">
+              <div className="kb-form-group kb-form-group-checkbox">
+                <div className="kb-settings-label-row">
+                  <label
+                    className="kb-checkbox-label kb-fixture-checkbox-label"
+                    htmlFor="project-benchmark-fixture"
+                  >
+                    <input
+                      type="checkbox"
+                      id="project-benchmark-fixture"
+                      className="kb-fixture-checkbox"
+                      data-testid="project-benchmark-fixture-checkbox"
+                      aria-describedby="project-benchmark-fixture-desc"
+                      checked={isBenchmarkFixture}
+                      onChange={(e) => { setIsBenchmarkFixture(e.target.checked); }}
+                    />
+                    <span>Benchmark / Test Fixture Project</span>
+                  </label>
+                </div>
+                <p
+                  id="project-benchmark-fixture-desc"
+                  className="kb-settings-subtitle kb-fixture-help-text"
+                >
+                  Exclude this project from unscoped agent search results by default unless include_fixtures is true or an exact issue key (e.g. KEY-1) is queried.
+                </p>
+              </div>
             </div>
 
             {/* Advanced Project Options (KB-ADVANCED-DISCLOSURE-03, KAN-369) */}

@@ -150,6 +150,7 @@ class ProjectBlueprint(BaseModel):
     priorities: list[BlueprintPriority] = Field(default_factory=list, max_length=MAX_PRIORITIES)
     labels: list[BlueprintLabel] = Field(default_factory=list, max_length=MAX_LABELS)
     modules_enabled: bool = False
+    is_benchmark_fixture: bool = False
     feature_overrides: ProjectFeatureOverridesPatch | None = None
     modules: list[BlueprintModule] = Field(default_factory=list, max_length=MAX_MODULES)
     default_modules: list[str] = Field(default_factory=list)
@@ -279,6 +280,9 @@ async def compute_plan(  # noqa: C901, PLR0912, PLR0915
         if blueprint.modules_enabled:
             changes["modules_enabled"] = {"from": False, "to": True}
 
+        if blueprint.is_benchmark_fixture:
+            changes["is_benchmark_fixture"] = {"from": False, "to": True}
+
         if blueprint.feature_overrides is not None:
             bp_ov = apply_project_overrides_patch({}, blueprint.feature_overrides)
             if bp_ov:
@@ -327,6 +331,12 @@ async def compute_plan(  # noqa: C901, PLR0912, PLR0915
         changes["modules_enabled"] = {
             "from": project.modules_enabled,
             "to": blueprint.modules_enabled,
+        }
+
+    if blueprint.is_benchmark_fixture != project.is_benchmark_fixture:
+        changes["is_benchmark_fixture"] = {
+            "from": project.is_benchmark_fixture,
+            "to": blueprint.is_benchmark_fixture,
         }
 
     if blueprint.feature_overrides is not None:
@@ -603,6 +613,7 @@ async def apply_blueprint(  # noqa: C901, PLR0912, PLR0915
                 name=blueprint.name,
                 description_markdown=blueprint.description_markdown,
                 modules_enabled=init_mod,
+                is_benchmark_fixture=blueprint.is_benchmark_fixture,
                 feature_overrides_json=init_ov,
                 auto_archive_days=blueprint.auto_archive_days,
             )
@@ -636,6 +647,7 @@ async def apply_blueprint(  # noqa: C901, PLR0912, PLR0915
                 curr_ov = normalize_project_overrides(project.feature_overrides_json)
                 curr_ov["modules"] = blueprint.modules_enabled
                 project.feature_overrides_json = curr_ov
+            project.is_benchmark_fixture = blueprint.is_benchmark_fixture
             project.auto_archive_days = blueprint.auto_archive_days
             await session.flush()
 
@@ -990,6 +1002,7 @@ async def get_blueprint(
         priorities=blueprint_priorities,
         labels=blueprint_labels,
         modules_enabled=project.modules_enabled,
+        is_benchmark_fixture=bool(getattr(project, "is_benchmark_fixture", False)),
         feature_overrides=ProjectFeatureOverridesPatch(**ov_dict) if ov_dict else None,
         modules=blueprint_modules,
         default_modules=default_modules,

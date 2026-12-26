@@ -108,6 +108,9 @@ class Project(Base):
     skip_loaded_sequence_numbers: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+    is_benchmark_fixture: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     auto_archive_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     default_gate_timeout_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     icon_type: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'letters'"))

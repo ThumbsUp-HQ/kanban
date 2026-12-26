@@ -1097,7 +1097,7 @@
           },
           "timeout_ms": {
             "default": 60000,
-            "maximum": 600000.0,
+            "maximum": 3600000.0,
             "minimum": 1000.0,
             "title": "Timeout Ms",
             "type": "integer"
@@ -1236,7 +1236,7 @@
           "timeout_ms": {
             "anyOf": [
               {
-                "maximum": 600000.0,
+                "maximum": 3600000.0,
                 "minimum": 1000.0,
                 "type": "integer"
               },
@@ -6194,7 +6194,7 @@
           "timeout_ms": {
             "anyOf": [
               {
-                "maximum": 600000.0,
+                "maximum": 3600000.0,
                 "minimum": 1000.0,
                 "type": "integer"
               },
@@ -6202,7 +6202,7 @@
                 "type": "null"
               }
             ],
-            "description": "Optional timeout in ms (1000..600000)",
+            "description": "Optional timeout in ms (1000..3600000)",
             "title": "Timeout Ms"
           },
           "to_state_name": {
@@ -6548,7 +6548,7 @@
           "timeout_ms": {
             "anyOf": [
               {
-                "maximum": 600000.0,
+                "maximum": 3600000.0,
                 "minimum": 1000.0,
                 "type": "integer"
               },
@@ -10427,6 +10427,11 @@
             ],
             "title": "Include Closed"
           },
+          "include_fixtures": {
+            "default": false,
+            "title": "Include Fixtures",
+            "type": "boolean"
+          },
           "limit": {
             "default": 20,
             "maximum": 50.0,
@@ -10529,6 +10534,31 @@
               }
             ],
             "title": "Next Cursor"
+          },
+          "projects_matched": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projects Matched"
+          },
+          "scope_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Hint"
           },
           "total": {
             "title": "Total",
@@ -16745,6 +16775,12 @@
             "title": "Identifier",
             "type": "string"
           },
+          "is_benchmark_fixture": {
+            "default": false,
+            "description": "Whether this project is marked as a benchmark fixture",
+            "title": "Is Benchmark Fixture",
+            "type": "boolean"
+          },
           "is_project_admin": {
             "default": false,
             "description": "Whether the caller holds ADMIN capability on this project",
@@ -16854,6 +16890,11 @@
             "title": "Identifier",
             "type": "string"
           },
+          "is_benchmark_fixture": {
+            "default": false,
+            "title": "Is Benchmark Fixture",
+            "type": "boolean"
+          },
           "labels": {
             "items": {
               "$ref": "#/components/schemas/BlueprintLabel"
@@ -16943,7 +16984,7 @@
           "default_gate_timeout_ms": {
             "anyOf": [
               {
-                "maximum": 600000.0,
+                "maximum": 3600000.0,
                 "minimum": 1000.0,
                 "type": "integer"
               },
@@ -16951,7 +16992,7 @@
                 "type": "null"
               }
             ],
-            "description": "Default workflow transition gate timeout in milliseconds (1000..600000)",
+            "description": "Default workflow transition gate timeout in milliseconds (1000..3600000)",
             "title": "Default Gate Timeout Ms"
           },
           "description_markdown": {
@@ -17004,6 +17045,12 @@
             "pattern": "^[A-Z][A-Z0-9]{1,9}$",
             "title": "Identifier",
             "type": "string"
+          },
+          "is_benchmark_fixture": {
+            "default": false,
+            "description": "Whether this project is a benchmark fixture excluded from unscoped search by default",
+            "title": "Is Benchmark Fixture",
+            "type": "boolean"
           },
           "modules_enabled": {
             "default": false,
@@ -17478,7 +17525,7 @@
           "default_gate_timeout_ms": {
             "anyOf": [
               {
-                "maximum": 600000.0,
+                "maximum": 3600000.0,
                 "minimum": 1000.0,
                 "type": "integer"
               },
@@ -17486,7 +17533,7 @@
                 "type": "null"
               }
             ],
-            "description": "Updated default workflow gate timeout in milliseconds (1000..600000, or null)",
+            "description": "Updated default workflow gate timeout in milliseconds (1000..3600000, or null)",
             "title": "Default Gate Timeout Ms"
           },
           "description_markdown": {
@@ -17551,6 +17598,18 @@
             ],
             "description": "Immutable identifier (rejects with 422 if client attempts mutation)",
             "title": "Identifier"
+          },
+          "is_benchmark_fixture": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Updated benchmark fixture exclusion toggle",
+            "title": "Is Benchmark Fixture"
           },
           "modules_enabled": {
             "anyOf": [
@@ -17705,6 +17764,12 @@
             "description": "Project uppercase identifier slug (e.g. KAN)",
             "title": "Identifier",
             "type": "string"
+          },
+          "is_benchmark_fixture": {
+            "default": false,
+            "description": "Whether this project is marked as a benchmark fixture",
+            "title": "Is Benchmark Fixture",
+            "type": "boolean"
           },
           "is_project_admin": {
             "default": false,
@@ -27894,7 +27959,7 @@
           "timeout_ms": {
             "anyOf": [
               {
-                "maximum": 600000.0,
+                "maximum": 3600000.0,
                 "minimum": 1000.0,
                 "type": "integer"
               },
@@ -27902,7 +27967,7 @@
                 "type": "null"
               }
             ],
-            "description": "Optional timeout in milliseconds (1000..600000)",
+            "description": "Optional timeout in milliseconds (1000..3600000)",
             "title": "Timeout Ms"
           },
           "to_state": {
@@ -28359,7 +28424,7 @@
           "timeout_ms": {
             "anyOf": [
               {
-                "maximum": 600000.0,
+                "maximum": 3600000.0,
                 "minimum": 1000.0,
                 "type": "integer"
               },
@@ -29614,9 +29679,9 @@
   },
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.3340",
-    "x-build-commit": "c4992f408cb2",
-    "x-openapi-bundle-hash": "fa0be889c4f035b3cc26d2e02c218b23da7a4b2c084c85eadc9e07dba5fd4fd4"
+    "version": "0.2.3370",
+    "x-build-commit": "28fe8d525e65",
+    "x-openapi-bundle-hash": "67e549f1ecbdd5f64b522d489f53d8684359eca95462382535a3402a1adcb83c"
   },
   "openapi": "3.1.0",
   "paths": {

@@ -51,6 +51,12 @@ class ProjectCreate(BaseModel):
             "(defaults to workspace setting if omitted)"
         ),
     )
+    is_benchmark_fixture: bool = Field(
+        default=False,
+        description=(
+            "Whether this project is a benchmark fixture excluded from unscoped search by default"
+        ),
+    )
     auto_archive_days: AutoArchiveDays | None = Field(
         default=None, description="Number of days after completion before auto-archiving issues"
     )
@@ -94,6 +100,9 @@ class ProjectPatch(BaseModel):
     )
     skip_loaded_sequence_numbers: bool | None = Field(
         default=None, description="Updated skip loaded sequence numbers toggle"
+    )
+    is_benchmark_fixture: bool | None = Field(
+        default=None, description="Updated benchmark fixture exclusion toggle"
     )
     auto_archive_days: AutoArchiveDays | None = Field(
         default=None, description="Updated auto-archive retention threshold in days"
@@ -156,6 +165,10 @@ class ProjectResponse(BaseModel):
     )
     skip_loaded_sequence_numbers: bool = Field(
         description="Whether culturally loaded sequence numbers are skipped"
+    )
+    is_benchmark_fixture: bool = Field(
+        default=False,
+        description="Whether this project is marked as a benchmark fixture",
     )
     default_module_ids: list[uuid.UUID] = Field(
         description="Module UUIDs assigned by default to newly created issues"
@@ -276,6 +289,10 @@ class ProjectAutocompleteItem(BaseModel):
     modules_enabled: bool = Field(
         default=True,
         description="Effective modules feature state for quick navigation filtering",
+    )
+    is_benchmark_fixture: bool = Field(
+        default=False,
+        description="Whether this project is marked as a benchmark fixture",
     )
     feature_overrides: dict[str, bool] = Field(
         default_factory=dict,

@@ -509,3 +509,48 @@ async def test_architect_project_direct_unit_branches() -> None:  # noqa: PLR091
     assert e3.code == McpErrorCode.VALIDATION_FAILED
 
     set_current_mcp_context(None)
+
+
+@pytest.mark.asyncio
+async def test_architect_project_is_benchmark_fixture_roundtrip(admin_env: AdminTestEnv) -> None:
+    """KAN-843: Verify architect_project plan/apply/get supports is_benchmark_fixture."""
+    bp = {
+        "identifier": "FXP",
+        "name": "Fixture Blueprint Project",
+        "is_benchmark_fixture": True,
+        "states": [
+            {"name": "In Progress", "group": "started", "color": "#3B82F6"},
+            {"name": "Done", "group": "completed", "color": "#10B981"},
+            {"name": "Cancelled", "group": "cancelled", "color": "#EF4444"},
+        ],
+    }
+    plan_res = await _call_architect_project(
+        admin_env,
+        {"action": "plan", "blueprint": bp},
+        subject_token=admin_env.token_server_admin_full,
+        scopes="admin:write",
+        aal_level=2,
+    )
+    assert not plan_res["result"].get("isError")
+    plan_out = yaml.safe_load(plan_res["result"]["content"][0]["text"])
+    assert plan_out["changes"]["is_benchmark_fixture"] == {"from": False, "to": True}
+
+    apply_res = await _call_architect_project(
+        admin_env,
+        {"action": "apply", "blueprint": bp, "plan_sha256": plan_out["plan_sha256"]},
+        subject_token=admin_env.token_server_admin_full,
+        scopes="admin:write",
+        aal_level=2,
+    )
+    assert not apply_res["result"].get("isError")
+
+    get_res = await _call_architect_project(
+        admin_env,
+        {"action": "get", "project": "FXP"},
+        subject_token=admin_env.token_server_admin_full,
+        scopes="admin:read",
+        aal_level=2,
+    )
+    assert not get_res["result"].get("isError")
+    retrieved = yaml.safe_load(get_res["result"]["content"][0]["text"])
+    assert retrieved["is_benchmark_fixture"] is True
