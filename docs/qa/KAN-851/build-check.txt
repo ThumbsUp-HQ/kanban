@@ -1,0 +1,90 @@
+=== uv run ruff check . ===
+All checks passed!
+=== uv run ruff format --check . ===
+4663 files already formatted
+=== uv run mypy ===
+Success: no issues found in 1884 source files
+=== uv run lint-imports ===
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1669 files, 7563 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (97 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+=== uv run python -m scripts.check_no_dashes --all ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-851-10b089fc/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+=== uv run python -m scripts.check_docs_taxonomy ===
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-851-10b089fc/kanban/web/src/features/docs-center/wikiManifest.ts (hermetic mode, no external wiki directory))...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+=== uv run python -m database.migrations.cli check-migrations --static-only ===
+OK: All 134 migrations valid. Single head: p6_67_project_benchmark_fixture_flag
+=== uv run python -m scripts.ci.audit_ci_cutover --offline --json-out docs/qa/KAN-851/cutover-audit-report.json ===
+{
+  "checked_at": "2026-12-26T06:35:03.640476+00:00",
+  "json_out": "docs/qa/KAN-851/cutover-audit-report.json",
+  "offline": {
+    "canonical_checks": {
+      "forgejo_workflows_present": true,
+      "sonar_project_canonical": true,
+      "upload_dash_log_canonical": true
+    },
+    "leak_count": 0,
+    "leaks": [],
+    "scanned_file_count": 34,
+    "scanned_files": [
+      ".forgejo/workflows/ci.yml",
+      ".forgejo/workflows/release.yml",
+      "scripts/ci/__init__.py",
+      "scripts/ci/audit_ci_cutover.py",
+      "scripts/ci/cold_boot_smoke_gate.sh",
+      "scripts/ci/forgejo_pre_receive_secret_gate.sh",
+      "scripts/ci/local_parallel_gate.py",
+      "scripts/ci/run_and_log.sh",
+      "scripts/ci/run_sonar_scan.py",
+      "scripts/ci/run_trivy_gate.py",
+      "scripts/ci/secret_scan_gate.py",
+      "scripts/ci/sign_with_cosign.py",
+      "scripts/ci/sync_dockerhub_readme.py",
+      "scripts/ci/upload_dash_log.sh",
+      "scripts/ci/verify_github_security_policy.sh",
+      "scripts/ci/with_ci_base.sh",
+      "scripts/release/__init__.py",
+      "scripts/release/compute_release_tags.py",
+      "scripts/release/publish_github_release.py",
+      "README.md",
+      "deploy/dockerhub/README.md",
+      "docs/AGENT_RUNTIME_REFERENCE.md",
+      "docs/ARCHITECTURE_AND_PRODUCT_SPEC.md",
+      "docs/ARCHITECTURE_DELTA.md",
+      "docs/CI.md",
+      "docs/CUTOVER.md",
+      "docs/DESIGN_LANGUAGE.md",
+      "docs/ENGINEERING_AND_RELEASE_PROCESS.md",
+      "docs/FEATURE_COMPARISON.md",
+      "docs/GATELAB_EVALUATION.md",
+      "docs/MCP_TOOLS_EVALUATION.md",
+      "docs/PROMOTION_AND_BACKUP.md",
+      "docs/SECURITY.md",
+      "docs/USER_TASKS.md"
+    ],
+    "status": "passed"
+  },
+  "status": "passed"
+}
+=== bash -n scripts/ci/upload_dash_log.sh ===

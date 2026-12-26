@@ -1,0 +1,51 @@
+{
+  "checked_at": "2026-12-26T06:35:03.640476+00:00",
+  "offline": {
+    "canonical_checks": {
+      "forgejo_workflows_present": true,
+      "sonar_project_canonical": true,
+      "upload_dash_log_canonical": true
+    },
+    "leak_count": 0,
+    "leaks": [],
+    "scanned_file_count": 34,
+    "scanned_files": [
+      ".forgejo/workflows/ci.yml",
+      ".forgejo/workflows/release.yml",
+      "scripts/ci/__init__.py",
+      "scripts/ci/audit_ci_cutover.py",
+      "scripts/ci/cold_boot_smoke_gate.sh",
+      "scripts/ci/forgejo_pre_receive_secret_gate.sh",
+      "scripts/ci/local_parallel_gate.py",
+      "scripts/ci/run_and_log.sh",
+      "scripts/ci/run_sonar_scan.py",
+      "scripts/ci/run_trivy_gate.py",
+      "scripts/ci/secret_scan_gate.py",
+      "scripts/ci/sign_with_cosign.py",
+      "scripts/ci/sync_dockerhub_readme.py",
+      "scripts/ci/upload_dash_log.sh",
+      "scripts/ci/verify_github_security_policy.sh",
+      "scripts/ci/with_ci_base.sh",
+      "scripts/release/__init__.py",
+      "scripts/release/compute_release_tags.py",
+      "scripts/release/publish_github_release.py",
+      "README.md",
+      "deploy/dockerhub/README.md",
+      "docs/AGENT_RUNTIME_REFERENCE.md",
+      "docs/ARCHITECTURE_AND_PRODUCT_SPEC.md",
+      "docs/ARCHITECTURE_DELTA.md",
+      "docs/CI.md",
+      "docs/CUTOVER.md",
+      "docs/DESIGN_LANGUAGE.md",
+      "docs/ENGINEERING_AND_RELEASE_PROCESS.md",
+      "docs/FEATURE_COMPARISON.md",
+      "docs/GATELAB_EVALUATION.md",
+      "docs/MCP_TOOLS_EVALUATION.md",
+      "docs/PROMOTION_AND_BACKUP.md",
+      "docs/SECURITY.md",
+      "docs/USER_TASKS.md"
+    ],
+    "status": "passed"
+  },
+  "status": "passed"
+}

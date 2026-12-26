@@ -236,6 +236,15 @@ def test_engineering_and_release_process_doc_headings_and_content() -> None:
         "SHA256SUMS.txt",
         "/api/v1/system/about",
         "/api/v1/system/sbom",
+        "7-Secret Forgejo Cutover Readiness Checklist",
+        "DASH_TOKEN",
+        "SONAR_TOKEN",
+        "DOCKERHUB_TOKEN",
+        "DOCKERHUB_README_TOKEN",
+        "COSIGN_PRIVATE_KEY",
+        "COSIGN_PASSWORD",
+        "GITHUB_RELEASE_TOKEN",
+        "audit_ci_cutover",
     ):
         assert expected_contract in doc_text, f"Missing process detail: {expected_contract}"
 

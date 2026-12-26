@@ -66,7 +66,11 @@ def dash(socket_enabled: None) -> Iterator[_State]:  # noqa: ARG001
 
 
 def _run(
-    tmp_path: Path, *args: str, token: str | None = TOKEN, url: str = "http://127.0.0.1:1"
+    tmp_path: Path,
+    *args: str,
+    token: str | None = TOKEN,
+    url: str = "http://127.0.0.1:1",
+    extra_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     env = {
         "PATH": "/usr/bin:/bin:/usr/local/bin",
@@ -76,6 +80,8 @@ def _run(
     }
     if token is not None:
         env["DASH_TOKEN"] = token
+    if extra_env:
+        env.update(extra_env)
     return subprocess.run(
         [str(SCRIPT), *args], capture_output=True, text=True, check=False, env=env, cwd=tmp_path
     )
@@ -142,3 +148,74 @@ def test_invalid_job_name_rejected(tmp_path: Path, dash: _State) -> None:
     for bad in ("../x", "Bad", "a b", ""):
         assert _run(tmp_path, bad, url=dash.url).returncode == 64
     assert dash.posts == []
+
+
+def test_dash_endpoint_and_workflow_id_validation(tmp_path: Path, dash: _State) -> None:
+    """Security: reject untrusted DASH_ENDPOINT or invalid CI_WORKFLOW_ID; allow valid workflow."""
+    _write_log(tmp_path, "x", "log\n", "0\n")
+    for bad_url in (
+        "https://evil.example",
+        "http://dash.hackedyour.info",
+        "https://dash.hackedyour.info@evil.example",
+        "https://dash.hackedyour.info/extra",
+    ):
+        res = _run(tmp_path, "lint-type", url=bad_url)
+        assert res.returncode == 64
+    assert dash.posts == []
+
+    for bad_wf in ("ci.yml&evil=1", "../release.yml", "bad space"):
+        res = _run(tmp_path, "lint-type", url=dash.url, extra_env={"CI_WORKFLOW_ID": bad_wf})
+        assert res.returncode == 64
+    assert dash.posts == []
+
+    ok = _run(tmp_path, "lint-type", url=dash.url, extra_env={"CI_WORKFLOW_ID": "release.yml"})
+    assert ok.returncode == 0
+    assert len(dash.posts) == 1
+    assert "workflow_id=release.yml" in dash.posts[0]["path"]
+
+
+def test_scrubs_all_seven_secrets_and_multiline_pem_before_upload(
+    tmp_path: Path, dash: _State
+) -> None:
+    """Security: redact all 7 Forgejo secrets and multiline PEM blocks from uploaded logs."""
+    pem_begin = "-----BEGIN "
+    pem_end = "-----END "
+    pem_label = "ENCRYPTED PRIVATE " + "KEY-----"
+    pem = f"{pem_begin}{pem_label}\nMIIFLTBXBgkqhkiG9w0BBQ0wSjAp\n{pem_end}{pem_label}"
+    secrets = {
+        "DASH_TOKEN": "dash_" + "secret_value_1",
+        "SONAR_TOKEN": "squ_" + "secret_value_2",
+        "DOCKERHUB_TOKEN": "dckr_pat_" + "secret_value_3",
+        "DOCKERHUB_README_TOKEN": "dckr_pat_" + "secret_value_4",
+        "COSIGN_PRIVATE_KEY": pem,
+        "COSIGN_PASSWORD": "cosign_pw_secret_value_5",
+        "GITHUB_RELEASE_TOKEN": "github_pat_" + "secret_value_6",
+    }
+    log_payload = "\n".join(
+        [
+            f"dash={secrets['DASH_TOKEN']}",
+            f"sonar={secrets['SONAR_TOKEN']}",
+            f"hub={secrets['DOCKERHUB_TOKEN']}",
+            f"readme={secrets['DOCKERHUB_README_TOKEN']}",
+            f"key={pem}",
+            f"pass={secrets['COSIGN_PASSWORD']}",
+            f"gh={secrets['GITHUB_RELEASE_TOKEN']}",
+            "extra=" + "ghp_" + "Z" * 36,
+        ]
+    )
+    _write_log(tmp_path, "release", log_payload + "\n", "0\n")
+    res = _run(
+        tmp_path,
+        "publish-github-release",
+        token=secrets["DASH_TOKEN"],
+        url=dash.url,
+        extra_env=secrets,
+    )
+    assert res.returncode == 0
+    assert len(dash.posts) == 1
+    uploaded = dash.posts[0]["body"]
+    for val in secrets.values():
+        assert val not in uploaded
+    assert "MIIFLTBXBgkqhkiG9w0BBQ0wSjAp" not in uploaded
+    assert ("ghp_" + "Z" * 36) not in uploaded
+    assert "[REDACTED]" in uploaded

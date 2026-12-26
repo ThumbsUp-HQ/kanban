@@ -79,7 +79,29 @@ On every push and approved pull request, `.forgejo/workflows/ci.yml` launches **
 | 11 | `docker-build` | `t = 0` | `runtime-slim` + `standalone` builds, `SEC-INFRA-006` zero-secrets image check, and `scripts/ci/run_trivy_gate.py` (`CRITICAL,HIGH` + OpenVEX v0.2.0) |
 | 12 | `coverage-gate` | Fan-in | Combines all 4 Python shards + `lcov.info`, enforces `--fail-under=95`, and triggers `scripts/ci/run_sonar_scan.py` on `main`/`v*` |
 
-After those 12 verification jobs succeed on `refs/heads/main`, `docker-push` pushes `adamoutler/thumbs-up-kanban:latest`, signs the immutable `@sha256:` digest via `scripts/ci/sign_with_cosign.py`, and syncs [`deploy/dockerhub/README.md`](../deploy/dockerhub/README.md). Every job wraps commands with `scripts/ci/run_and_log.sh` and reports combined logs to Dash (`https://dash.hackedyour.info`) via `scripts/ci/upload_dash_log.sh` (`if: always()`). See [`docs/CI.md`](./CI.md) for full CI runner internals.
+After those 12 verification jobs succeed on `refs/heads/main`, `docker-push` pushes `adamoutler/thumbs-up-kanban:latest`, signs the immutable `@sha256:` digest via `scripts/ci/sign_with_cosign.py`, and syncs [`deploy/dockerhub/README.md`](../deploy/dockerhub/README.md). Every job wraps commands with `scripts/ci/run_and_log.sh` and reports combined logs to Dash (`https://dash.hackedyour.info`) via `scripts/ci/upload_dash_log.sh` (`if: always()`), which enforces `DASH_ENDPOINT` validation, optional `CI_WORKFLOW_ID` tagging, and 7-secret stream redaction. See [`docs/CI.md`](./CI.md) for full CI runner internals.
+
+### 7-Secret Forgejo Cutover Readiness Checklist
+
+Before running `main` promotion or `v*` release tags on the self-hosted Forgejo runner (`trusted-push` only, never exposed to `ephemeral-pr-sandbox` PR jobs), confirm all 7 Forgejo secrets and run the cutover auditor:
+
+| # | Secret Name | Purpose & Least-Privilege Scope |
+| :---: | :--- | :--- |
+| 1 | `DASH_TOKEN` | Dash `api_token` Bearer credential for `scripts/ci/upload_dash_log.sh` and `scripts/ci/audit_ci_cutover.py`. |
+| 2 | `SONAR_TOKEN` | SonarQube Cloud token (`ThumbsUp-HQ_kanban`) used by `scripts/ci/run_sonar_scan.py` on `main` and `v*` tags. |
+| 3 | `DOCKERHUB_TOKEN` | Docker Hub push credential paired with `DOCKERHUB_USERNAME` in `docker-push` and `docker-release-push`. |
+| 4 | `DOCKERHUB_README_TOKEN` | Docker Hub `Read, Write & Delete` PAT used by `scripts/ci/sync_dockerhub_readme.py` for overview readback verification. |
+| 5 | `COSIGN_PRIVATE_KEY` | Encrypted ECDSA-P256 private key matching [`cosign.pub`](../cosign.pub) for `@sha256` and `SHA256SUMS.txt` signing. |
+| 6 | `COSIGN_PASSWORD` | Passphrase decrypting `COSIGN_PRIVATE_KEY` inside `scripts/ci/sign_with_cosign.py` (`trusted-push` only). |
+| 7 | `GITHUB_RELEASE_TOKEN` | Fine-grained GitHub PAT (`Contents: Read and Write`) for `scripts/release/publish_github_release.py` on `v*` tags. |
+
+Operators can audit offline repo hygiene, probe all 4 canonical endpoints over HTTPS, and execute the 2-step confirmed Dash prune against retired stale entries with `scripts/ci/audit_ci_cutover.py`:
+
+```bash
+uv run python -m scripts.ci.audit_ci_cutover --offline --json-out docs/qa/<TICKET_ID>/cutover-audit-report.json
+uv run python -m scripts.ci.audit_ci_cutover --probe-all --fail-on-stale
+uv run python -m scripts.ci.audit_ci_cutover --prune-stale-dash-repo AI/thumbs-up-kanban --confirm-prune
+```
 
 ---
 
