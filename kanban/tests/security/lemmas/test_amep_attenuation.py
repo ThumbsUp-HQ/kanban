@@ -209,6 +209,7 @@ def test_4_hop_single_step_and_fingerprint_hygiene() -> None:
         capability_mask=int(Capability.VIEW),
         allowed_tools=frozenset({"search"}),
         remaining_calls=5,
+        issued_at_mono_ns=now_ns,
         expires_at_mono_ns=now_ns + 60_000_000_000,
         depth=1,
         max_depth=2,
