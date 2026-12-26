@@ -151,7 +151,6 @@ _PROSRC_AUTH_GUARD_MARKERS: Final[tuple[str, ...]] = (
     "kb_auth_can_access_workspace(",
     "app_current_aal_level(",
     "current_setting('app.aal_level'",
-    "v_can_read_decoy_salt",
 )
 
 
@@ -363,11 +362,83 @@ def classify_secret_return_columns(
     return tuple(dict.fromkeys(matched))
 
 
+def _consume_quoted_sql_literal(src: str, start_idx: int, quote_ch: str) -> tuple[str, int] | None:
+    buf: list[str] = [quote_ch]
+    idx = start_idx + 1
+    limit = len(src)
+    while idx < limit:
+        ch = src[idx]
+        if ch == quote_ch:
+            if idx + 1 < limit and src[idx + 1] == quote_ch:
+                buf.append(quote_ch)
+                buf.append(quote_ch)
+                idx += 2
+                continue
+            buf.append(quote_ch)
+            rendered = "".join(buf)
+            if quote_ch == "'" and "(" in rendered:
+                return "'<str>'", idx + 1
+            return rendered, idx + 1
+        buf.append(ch)
+        idx += 1
+    return None
+
+
+def _consume_sql_block_comment(src: str, start_idx: int) -> int | None:
+    depth = 1
+    idx = start_idx + 2
+    limit = len(src)
+    while idx < limit and depth > 0:
+        if src.startswith("/*", idx):
+            depth += 1
+            idx += 2
+        elif src.startswith("*/", idx):
+            depth -= 1
+            idx += 2
+        else:
+            idx += 1
+    return idx if depth == 0 else None
+
+
+def _strip_sql_comments_outside_quotes(prosrc: str) -> str:
+    """Strip `--` and nested `/* ... */` SQL comments without mutating quoted literals."""
+    out: list[str] = []
+    idx = 0
+    limit = len(prosrc)
+    while idx < limit:
+        if prosrc.startswith("--", idx):
+            nl_idx = prosrc.find("\n", idx + 2)
+            out.append("\n")
+            idx = limit if nl_idx < 0 else nl_idx + 1
+            continue
+        if prosrc.startswith("/*", idx):
+            end_idx = _consume_sql_block_comment(prosrc, idx)
+            if end_idx is None:
+                return ""
+            out.append(" ")
+            idx = end_idx
+            continue
+        ch = prosrc[idx]
+        if ch in ("'", '"'):
+            quoted = _consume_quoted_sql_literal(prosrc, idx, ch)
+            if quoted is None:
+                return ""
+            lit_text, idx = quoted
+            out.append(lit_text)
+            continue
+        out.append(ch)
+        idx += 1
+    return "".join(out)
+
+
 def has_prosrc_auth_guard(prosrc: str | None) -> bool:
-    """Return True iff function source contains an explicit role, capability, or AAL2 guard."""
+    """Return True iff uncommented function source contains an explicit auth/role/AAL2 guard."""
     if not prosrc:
         return False
-    lowered = " ".join(prosrc.lower().split())
+    stripped = _strip_sql_comments_outside_quotes(prosrc)
+    if not stripped:
+        return False
+    lowered = " ".join(stripped.lower().split())
     return any(marker in lowered for marker in _PROSRC_AUTH_GUARD_MARKERS)
 
 

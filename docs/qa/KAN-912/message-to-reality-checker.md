@@ -3,7 +3,7 @@
 - **Ticket:** `KAN-912` (`[KB-LEMMA-RLS-02] Replace Regex/Substring RLS Evaluation with SQL-Boolean AST Prover, Harden system_settings & app_has_object_capability GUCs (p6_69), and Wire Live DRT Oracles`)
 - **Base Commit:** `1f4a241c230553b7417f4c24938660c54a1cf17e`
 - **Visual Browser Screenshots:** `N/A - Non-UI Database & Security Prover Ticket` (zero files under `kanban/web/`, zero `.tsx`/`.css` files modified).
-- **Specialist Reviews:** `docs/qa/KAN-912/ui-specialist-review.md` (`N/A - Non-UI Database & Security Prover Ticket`) and `docs/qa/KAN-912/api-specialist-review.md` (`Pending Round 1 security-engineer and backend-architect specialist review`).
+- **Specialist Reviews:** `docs/qa/KAN-912/ui-specialist-review.md` (`N/A - Non-UI Database & Security Prover Ticket`) and `docs/qa/KAN-912/api-specialist-review.md` (`Pending Round 2 backend-architect and security-engineer specialist review`).
 
 ## Turn-1 Primary Source Files
 
@@ -24,13 +24,13 @@
 - `kanban/security/lemmas/rls_prover.py`:
   - `L140-L205`: Added `"attachments"` to `_CAPABILITY_GATED_OBJECT_TABLES`, `_ALLOWED_ATTACHMENT_CAPABILITY_MASKS = {1, 3, 5, 64, 128}`, `_PRIVILEGED_NULL_WS_ROLES = {"SERVER_ADMIN", "WORKSPACE_ADMIN"}`, and 6-role `_ALL_REQUIRED_DB_ROLES`.
   - `L410-L534`: Strict SQL lexer (`_tokenize_sql_bool`) rejecting `--` and `/* */` comments, `E'...'`/`B'...'`/`X'...'` escaped literals, control characters, and malformed numeric identifiers, plus `_slice_looks_boolean` postfix guard.
-  - `L795-L1155`: Exact `[<table_name>.]<col> = app_current_workspace_id()` qualifier enforcement, privileged nullable-workspace role allowlist, `(EXISTS (...))` `comment_reactions` join+workspace AST evaluation, and distributive `_BoolAnd` -> `_BoolOr` fact propagation.
+  - `L795-L1180`: Exact `[<table_name>.]<col> = app_current_workspace_id()` qualifier enforcement, privileged nullable-workspace role allowlist, `(EXISTS (...))` `comment_reactions` join+workspace AST evaluation rejecting `UNION`/`INTERSECT`/`EXCEPT`/`LIMIT`/`OFFSET`/`FETCH`/`GROUP`/`HAVING`/`WINDOW`/`ORDER` clauses (`_FORBIDDEN_SUBQUERY_CLAUSES`), and distributive `_BoolAnd` -> `_BoolOr` fact propagation.
   - `L1220-L1375`: Grandparent partition hierarchy walker (`_ancestor_has_restrictive_guard`) and `p6_62` `attachments` `{1, 3, 5, 64, 128}` `VIEW`-bit symmetry auditor (`_audit_attachments_view_bit_symmetry`).
   - `L1495-L1630`: 6-role flag/membership auditor (`_audit_role_snapshots`), `app_rls_reader` write-privilege `LEAK` escalation, `kanban_relay_privileges` coverage, `SECURITY DEFINER` unpinned `search_path` / `PUBLIC EXECUTE` / secret-returning RPC `LEAK` escalation, and `relkind == "m"` materialized view `LEAK` check.
   - `L1940-L2145`: Expanded `SAVEPOINT` equivalence probes (`attachments_owner_capability_and_deny_parity`, `obo_empty_token_scopes_fail_closed`, `unknown_token_scope_fail_closed`, `malformed_rls_guc_casts_fail_closed`, `system_settings_decoy_salt_aal2_and_reader_redaction`).
 - `database/rls/catalog_inspector.py`:
   - `L55-L160`: `AUDITED_DB_ROLES` (6 roles), PostgreSQL boolean spellings, and secret return-column patterns (`*_salt`, `*_secret`, `*_hash`, `*_key`) with benign identifier exclusions.
-  - `L356-L645`: SQL catalog queries capturing `kanban_relay_privileges`, `execute_roles`, `return_columns`, `secret_return_columns`, `prosrc_has_auth_guard`, and fail-closed `parse_security_invoker_reloption`.
+  - `L356-L720`: Quote-aware SQL comment stripper (`_strip_sql_comments_outside_quotes`) in `has_prosrc_auth_guard` (excluding bare local variable `v_can_read_decoy_salt`), plus SQL catalog queries capturing `kanban_relay_privileges`, `execute_roles`, `return_columns`, `secret_return_columns`, `prosrc_has_auth_guard`, and fail-closed `parse_security_invoker_reloption`.
 - `database/migrations/sql/p6_69_harden_system_settings_and_rls_gucs.up.sql`:
   - `L95-L234`: `kb_auth.system_settings_upsert()` revoking `app_rls_reader`/`kanban_relay` and enforcing `app.aal_level >= 2` + active `SERVER_ADMIN` under `SET LOCAL ROLE` / `session_user`.
   - `L245-L440`: `public.app_has_object_capability()` enforcing `EXCEPTION WHEN OTHERS THEN RETURN FALSE` on all GUC integer/UUID/array casts and failing closed on invalid/empty token scopes while preserving human cookie sessions (`token_scopes='session'`) and non-token human/service `RLSContext` calls.
@@ -43,12 +43,12 @@
 
 ## Test & Coverage Summary
 
-- **PG16 Test Suite (`docs/qa/KAN-912/unit-test-results.txt`):** `117 passed in 45.49s` under `-W error` (`EXIT=0`) across `kanban/tests/security/lemmas/`, `database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py`, `kanban/tests/api/test_fake_env_decoy.py`, `kanban/tests/api/test_admin_system_settings_origins.py`, `kanban/tests/cli/test_ctl_db_audit_rls.py`, `database/tests/test_rls_credential_boundary.py`, `database/tests/test_sec_dbrls_008.py`, `database/tests/test_sec_dbrls_010.py`, and `agent/tests/test_sec_agent_003.py`.
+- **PG16 Test Suite (`docs/qa/KAN-912/unit-test-results.txt`):** `128 passed in 47.68s` under `-W error` (`EXIT=0`) across `kanban/tests/security/lemmas/`, `database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py`, `kanban/tests/api/test_fake_env_decoy.py`, `kanban/tests/api/test_admin_system_settings_origins.py`, `kanban/tests/cli/test_ctl_db_audit_rls.py`, `database/tests/test_rls_credential_boundary.py`, `database/tests/test_sec_dbrls_008.py`, `database/tests/test_sec_dbrls_010.py`, and `agent/tests/test_sec_agent_003.py`.
 - **Combined Statement + Branch Coverage (`>= 95.0%` required):**
-  - `database/rls/catalog_inspector.py`: **`96%`** (`222` stmts / `5` miss, `72` branches / `8` partial -> `281/294 = 95.58%`)
+  - `database/rls/catalog_inspector.py`: **`96%`** (`286` stmts / `6` miss, `100` branches / `9` partial -> `371/386 = 96.11%`)
   - `kanban/security/lemmas/drt.py`: **`96%`** (`613` stmts / `22` miss, `92` branches / `3` partial -> `680/705 = 96.45%`)
-  - `kanban/security/lemmas/rls_prover.py`: **`96%`** (`961` stmts / `28` miss, `380` branches / `22` partial -> `1291/1341 = 96.27%`)
-  - **TOTAL:** **`96%`** (`1,796` stmts / `55` miss, `544` branches / `33` partial -> `2,252/2,340 = 96.24%`)
+  - `kanban/security/lemmas/rls_prover.py`: **`96%`** (`967` stmts / `28` miss, `382` branches / `22` partial -> `1,299/1,349 = 96.29%`)
+  - **TOTAL:** **`96%`** (`1,866` stmts / `56` miss, `574` branches / `34` partial -> `2,350/2,440 = 96.31%`)
 - **Static & Governance Checks (`docs/qa/KAN-912/build-check.txt`):**
   - `uv run kanban-ctl db check-migrations --static-only`: `OK: All 136 migrations valid. Single head: p6_69_harden_system_settings_and_rls_gucs` (`EXIT=0`)
   - `uv run ruff check` & `uv run ruff format --check` across all 7 touched Python files: `EXIT=0`

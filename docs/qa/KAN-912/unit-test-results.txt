@@ -5,23 +5,23 @@ rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collected 117 items
+collected 128 items
 
 kanban/tests/security/lemmas/test_amep_attenuation.py ...                [  2%]
 kanban/tests/security/lemmas/test_dag_catalog_and_drt.py ......          [  7%]
-kanban/tests/security/lemmas/test_prover_and_smt2.py ..........          [ 16%]
-kanban/tests/security/lemmas/test_rls_equivalence_prover.py ........     [ 23%]
-kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py ............ [ 33%]
-......................................                                   [ 65%]
-kanban/tests/security/lemmas/test_witness_and_guards.py .......          [ 71%]
-kanban/tests/security/lemmas/test_z3_smt2_parity.py ..                   [ 73%]
-database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py . [ 74%]
-                                                                         [ 74%]
-kanban/tests/api/test_fake_env_decoy.py .....                            [ 78%]
-kanban/tests/api/test_admin_system_settings_origins.py .                 [ 79%]
-kanban/tests/cli/test_ctl_db_audit_rls.py ...                            [ 82%]
-database/tests/test_rls_credential_boundary.py .....                     [ 86%]
-database/tests/test_sec_dbrls_008.py .....                               [ 90%]
+kanban/tests/security/lemmas/test_prover_and_smt2.py ..........          [ 14%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py ........     [ 21%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py ............ [ 30%]
+.................................................                        [ 68%]
+kanban/tests/security/lemmas/test_witness_and_guards.py .......          [ 74%]
+kanban/tests/security/lemmas/test_z3_smt2_parity.py ..                   [ 75%]
+database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py . [ 76%]
+                                                                         [ 76%]
+kanban/tests/api/test_fake_env_decoy.py .....                            [ 80%]
+kanban/tests/api/test_admin_system_settings_origins.py .                 [ 81%]
+kanban/tests/cli/test_ctl_db_audit_rls.py ...                            [ 83%]
+database/tests/test_rls_credential_boundary.py .....                     [ 87%]
+database/tests/test_sec_dbrls_008.py .....                               [ 91%]
 database/tests/test_sec_dbrls_010.py ....                                [ 94%]
 agent/tests/test_sec_agent_003.py .......                                [100%]
 
@@ -30,10 +30,10 @@ _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
 Name                                   Stmts   Miss Branch BrPart  Cover   Missing
 ----------------------------------------------------------------------------------
-database/rls/catalog_inspector.py        222      5     72      8    96%   295, 297, 302->304, 321->331, 327->325, 330, 341, 369
+database/rls/catalog_inspector.py        286      6    100      9    96%   294, 296, 301->303, 320->330, 326->324, 329, 340, 384, 425
 kanban/security/lemmas/drt.py            613     22     92      3    96%   351-354, 359-386, 391-396, 401, 411, 468-469, 603, 632, 656, 816, 1064-1065, 1536->1535
-kanban/security/lemmas/rls_prover.py     961     28    380     22    96%   510, 544-545, 621-622, 627-628, 772, 816, 818, 821, 831, 863, 884, 929, 962, 996-997, 1076, 1176, 1248-1249, 1289, 1292-1293, 1611, 2182, 2228, 2498->2534
+kanban/security/lemmas/rls_prover.py     967     28    382     22    96%   510, 544-545, 621-622, 627-628, 772, 816, 818, 821, 831, 863, 884, 951, 984, 1021-1022, 1101, 1201, 1273-1274, 1314, 1317-1318, 1636, 2207, 2253, 2523->2559
 ----------------------------------------------------------------------------------
-TOTAL                                   1796     55    544     33    96%
-============================= 117 passed in 45.49s =============================
+TOTAL                                   1866     56    574     34    96%
+============================= 128 passed in 47.68s =============================
 EXIT=0

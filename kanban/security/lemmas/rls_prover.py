@@ -920,12 +920,34 @@ def _atom_is_col_eq_col(
     )
 
 
+_FORBIDDEN_SUBQUERY_CLAUSES: Final[frozenset[str]] = frozenset(
+    {
+        "union",
+        "intersect",
+        "except",
+        "limit",
+        "offset",
+        "fetch",
+        "group",
+        "having",
+        "window",
+        "order",
+    }
+)
+
+
+def _tokens_have_forbidden_subquery_clause(tokens: Sequence[_SqlToken]) -> bool:
+    return any(tok.kind == "WORD" and tok.value in _FORBIDDEN_SUBQUERY_CLAUSES for tok in tokens)
+
+
 def _comment_reactions_where_holds(node: _BoolNode) -> tuple[bool, bool]:
     """Return `(has_join_eq, has_ws_eq)` structurally across `EXISTS (... WHERE ...)` AST."""
     if isinstance(node, (_BoolNot, _BoolRejected)):
         return False, False
     if isinstance(node, _BoolAtom):
-        if _atom_has_forbidden_func(node.tokens):
+        if _atom_has_forbidden_func(node.tokens) or any(
+            t.kind == "WORD" and t.value in _FORBIDDEN_SUBQUERY_CLAUSES for t in node.tokens
+        ):
             return False, False
         is_join = _atom_is_col_eq_col(
             node.tokens,
@@ -974,7 +996,10 @@ def _extract_issue_comments_where_tokens(inner: Sequence[_SqlToken]) -> Sequence
         or tail[alias_offset + 1] != _SqlToken("WORD", "where")
     ):
         return ()
-    return tail[alias_offset + 2 :]
+    where_tokens = tail[alias_offset + 2 :]
+    if _tokens_have_forbidden_subquery_clause(where_tokens):
+        return ()
+    return where_tokens
 
 
 def _atom_is_comment_reactions_guard(raw_tokens: Sequence[_SqlToken]) -> bool:

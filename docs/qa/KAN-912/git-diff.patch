@@ -778,7 +778,7 @@ index 000000000..56befefe8
 +    """Revert p6_69_harden_system_settings_and_rls_gucs migration."""
 +    execute_sql_file("p6_69_harden_system_settings_and_rls_gucs.down.sql")
 diff --git a/database/rls/catalog_inspector.py b/database/rls/catalog_inspector.py
-index a196dfb50..cc92474a1 100644
+index a196dfb50..3a10dcbef 100644
 --- a/database/rls/catalog_inspector.py
 +++ b/database/rls/catalog_inspector.py
 @@ -1,6 +1,6 @@
@@ -836,7 +836,7 @@ index a196dfb50..cc92474a1 100644
  SAFE_SEARCH_PATH_SCHEMAS: Final[frozenset[str]] = frozenset(
      {"pg_catalog", "public", "kb_auth", "kb_infra"}
  )
-@@ -52,6 +69,91 @@ EXPECTED_RLS_GUCS: Final[tuple[str, ...]] = (
+@@ -52,6 +69,90 @@ EXPECTED_RLS_GUCS: Final[tuple[str, ...]] = (
      "app.credential_capability_mask",
  )
  
@@ -922,13 +922,12 @@ index a196dfb50..cc92474a1 100644
 +    "kb_auth_can_access_workspace(",
 +    "app_current_aal_level(",
 +    "current_setting('app.aal_level'",
-+    "v_can_read_decoy_salt",
 +)
 +
  
  @dataclass(frozen=True, slots=True)
  class RlsPolicyEntry:
-@@ -85,6 +187,7 @@ class RlsTableSnapshot:
+@@ -85,6 +186,7 @@ class RlsTableSnapshot:
      kanban_app_privileges: tuple[str, ...]
      app_rls_reader_privileges: tuple[str, ...]
      policies: tuple[RlsPolicyEntry, ...]
@@ -936,7 +935,7 @@ index a196dfb50..cc92474a1 100644
  
  
  @dataclass(frozen=True, slots=True)
-@@ -111,6 +214,10 @@ class SecurityDefinerFuncSnapshot:
+@@ -111,6 +213,10 @@ class SecurityDefinerFuncSnapshot:
      proconfig: tuple[str, ...]
      pinned_search_path: bool
      public_can_execute: bool
@@ -947,7 +946,7 @@ index a196dfb50..cc92474a1 100644
  
  
  @dataclass(frozen=True, slots=True)
-@@ -152,6 +259,118 @@ def is_pinned_safe_search_path(proconfig: tuple[str, ...] | list[str] | None) ->
+@@ -152,6 +258,190 @@ def is_pinned_safe_search_path(proconfig: tuple[str, ...] | list[str] | None) ->
      return False
  
  
@@ -1055,18 +1054,90 @@ index a196dfb50..cc92474a1 100644
 +    return tuple(dict.fromkeys(matched))
 +
 +
++def _consume_quoted_sql_literal(src: str, start_idx: int, quote_ch: str) -> tuple[str, int] | None:
++    buf: list[str] = [quote_ch]
++    idx = start_idx + 1
++    limit = len(src)
++    while idx < limit:
++        ch = src[idx]
++        if ch == quote_ch:
++            if idx + 1 < limit and src[idx + 1] == quote_ch:
++                buf.append(quote_ch)
++                buf.append(quote_ch)
++                idx += 2
++                continue
++            buf.append(quote_ch)
++            rendered = "".join(buf)
++            if quote_ch == "'" and "(" in rendered:
++                return "'<str>'", idx + 1
++            return rendered, idx + 1
++        buf.append(ch)
++        idx += 1
++    return None
++
++
++def _consume_sql_block_comment(src: str, start_idx: int) -> int | None:
++    depth = 1
++    idx = start_idx + 2
++    limit = len(src)
++    while idx < limit and depth > 0:
++        if src.startswith("/*", idx):
++            depth += 1
++            idx += 2
++        elif src.startswith("*/", idx):
++            depth -= 1
++            idx += 2
++        else:
++            idx += 1
++    return idx if depth == 0 else None
++
++
++def _strip_sql_comments_outside_quotes(prosrc: str) -> str:
++    """Strip `--` and nested `/* ... */` SQL comments without mutating quoted literals."""
++    out: list[str] = []
++    idx = 0
++    limit = len(prosrc)
++    while idx < limit:
++        if prosrc.startswith("--", idx):
++            nl_idx = prosrc.find("\n", idx + 2)
++            out.append("\n")
++            idx = limit if nl_idx < 0 else nl_idx + 1
++            continue
++        if prosrc.startswith("/*", idx):
++            end_idx = _consume_sql_block_comment(prosrc, idx)
++            if end_idx is None:
++                return ""
++            out.append(" ")
++            idx = end_idx
++            continue
++        ch = prosrc[idx]
++        if ch in ("'", '"'):
++            quoted = _consume_quoted_sql_literal(prosrc, idx, ch)
++            if quoted is None:
++                return ""
++            lit_text, idx = quoted
++            out.append(lit_text)
++            continue
++        out.append(ch)
++        idx += 1
++    return "".join(out)
++
++
 +def has_prosrc_auth_guard(prosrc: str | None) -> bool:
-+    """Return True iff function source contains an explicit role, capability, or AAL2 guard."""
++    """Return True iff uncommented function source contains an explicit auth/role/AAL2 guard."""
 +    if not prosrc:
 +        return False
-+    lowered = " ".join(prosrc.lower().split())
++    stripped = _strip_sql_comments_outside_quotes(prosrc)
++    if not stripped:
++        return False
++    lowered = " ".join(stripped.lower().split())
 +    return any(marker in lowered for marker in _PROSRC_AUTH_GUARD_MARKERS)
 +
 +
  _TABLES_QUERY: Final[str] = """
  SELECT
      n.nspname AS schema_name,
-@@ -171,7 +390,11 @@ SELECT
+@@ -171,7 +461,11 @@ SELECT
      has_table_privilege('app_rls_reader', c.oid, 'SELECT') AS rdr_sel,
      has_table_privilege('app_rls_reader', c.oid, 'INSERT') AS rdr_ins,
      has_table_privilege('app_rls_reader', c.oid, 'UPDATE') AS rdr_upd,
@@ -1079,7 +1150,7 @@ index a196dfb50..cc92474a1 100644
  FROM pg_class c
  JOIN pg_namespace n ON n.oid = c.relnamespace
  LEFT JOIN pg_inherits inh ON inh.inhrelid = c.oid
-@@ -233,10 +456,20 @@ SELECT
+@@ -233,10 +527,20 @@ SELECT
      n.nspname AS schema_name,
      p.proname AS func_name,
      pg_get_function_identity_arguments(p.oid) AS identity_args,
@@ -1101,7 +1172,7 @@ index a196dfb50..cc92474a1 100644
  FROM pg_proc p
  JOIN pg_namespace n ON n.oid = p.pronamespace
  WHERE p.prosecdef
-@@ -264,15 +497,11 @@ SELECT
+@@ -264,15 +568,11 @@ SELECT
          JOIN pg_roles pr ON pr.oid = rt.oid
          WHERE pr.rolsuper OR pr.rolbypassrls
      ) AS owner_bypasses_rls,
@@ -1119,7 +1190,7 @@ index a196dfb50..cc92474a1 100644
      ) AS app_accessible
  FROM pg_class c
  JOIN pg_namespace n ON n.oid = c.relnamespace
-@@ -300,6 +529,14 @@ def _collect_privs(
+@@ -300,6 +600,14 @@ def _collect_privs(
      return tuple(privs)
  
  
@@ -1134,7 +1205,7 @@ index a196dfb50..cc92474a1 100644
  async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
      """Inspect live PostgreSQL catalog metadata for RLS policies, roles, views, and SECDEFs."""
      conn = await session.connection()
-@@ -346,6 +583,7 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
+@@ -346,6 +654,7 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
                  kanban_app_privileges=_collect_privs(row_dict, "app"),
                  app_rls_reader_privileges=_collect_privs(row_dict, "rdr"),
                  policies=tuple(policies_by_table.get(tbl_name, ())),
@@ -1142,7 +1213,7 @@ index a196dfb50..cc92474a1 100644
              )
          )
  
-@@ -365,7 +603,14 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
+@@ -365,7 +674,14 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
      secdef_rows = (await conn.execute(text(_SECDEF_QUERY))).mappings().all()
      secdef_funcs: list[SecurityDefinerFuncSnapshot] = []
      for sr in secdef_rows:
@@ -1157,7 +1228,7 @@ index a196dfb50..cc92474a1 100644
          secdef_funcs.append(
              SecurityDefinerFuncSnapshot(
                  schema_name=str(sr["schema_name"]),
-@@ -376,6 +621,10 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
+@@ -376,6 +692,10 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
                  proconfig=proconfig_tuple,
                  pinned_search_path=is_pinned_safe_search_path(proconfig_tuple),
                  public_can_execute=bool(sr["public_can_execute"]),
@@ -1168,7 +1239,7 @@ index a196dfb50..cc92474a1 100644
              )
          )
  
-@@ -386,7 +635,9 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
+@@ -386,7 +706,9 @@ async def inspect_rls_catalog(session: AsyncSession) -> RlsCatalogSnapshot:
              view_name=str(vr["view_name"]),
              owner_role=str(vr["owner_role"]),
              owner_bypasses_rls=bool(vr["owner_bypasses_rls"]),
@@ -3115,7 +3186,7 @@ index e99e4dce8..9c52de2ec 100644
 +        oracle_overrides=oracle_overrides,
 +    )
 diff --git a/kanban/security/lemmas/rls_prover.py b/kanban/security/lemmas/rls_prover.py
-index 4210bc4b4..748c51901 100644
+index 4210bc4b4..70ac6a6e0 100644
 --- a/kanban/security/lemmas/rls_prover.py
 +++ b/kanban/security/lemmas/rls_prover.py
 @@ -1,13 +1,14 @@
@@ -3190,7 +3261,7 @@ index 4210bc4b4..748c51901 100644
 +    "kb_auth_owner",
 +    "kb_infra_owner",
 +    "kanban_migrator",
- )
++)
 +_NON_BYPASS_DB_ROLES: Final[frozenset[str]] = frozenset(
 +    {"kanban_app", "app_rls_reader", "kanban_relay", "kb_auth_owner", "kb_infra_owner"}
 +)
@@ -3203,7 +3274,7 @@ index 4210bc4b4..748c51901 100644
 +}
 +_FORBIDDEN_MIGRATOR_MEMBERSHIPS: Final[frozenset[str]] = frozenset(
 +    {"pg_execute_server_program", "pg_read_server_files", "pg_write_server_files"}
-+)
+ )
 +_WRITE_PRIVILEGES: Final[frozenset[str]] = frozenset({"INSERT", "UPDATE", "DELETE"})
  _CRUD_COMMANDS: Final[tuple[str, ...]] = ("SELECT", "INSERT", "UPDATE", "DELETE")
 -_WHITESPACE_RE: Final[re.Pattern[str]] = re.compile(r"\s+")
@@ -3232,7 +3303,7 @@ index 4210bc4b4..748c51901 100644
  
  
  class RlsVerdict(StrEnum):
-@@ -303,186 +353,811 @@ class RlsEquivalenceReport:
+@@ -303,186 +353,836 @@ class RlsEquivalenceReport:
          return "\n".join(lines) + "\n"
  
  
@@ -3253,12 +3324,11 @@ index 4210bc4b4..748c51901 100644
 -    "comment_reactions": "ic.workspace_id = app_current_workspace_id()",
 -    "local_admin_credentials": "principal_id = any (app_effective_principal_set())",
 -}
-+
+ 
 +@dataclass(frozen=True, slots=True)
 +class _SqlToken:
 +    kind: _TokenKind
 +    value: str
- 
  
 -def _strip_outer_parens(expr: str) -> str:
 -    cur = expr.strip()
@@ -3290,6 +3360,7 @@ index 4210bc4b4..748c51901 100644
 -    depth = 0
 -    in_quote = False
 -    last = 0
++
 +class _SqlPredicateParseError(ValueError):
 +    """Raised when a SQL RLS policy predicate contains comments or malformed syntax."""
 +
@@ -3622,8 +3693,7 @@ index 4210bc4b4..748c51901 100644
 -    has_nonnull_ws_guard: bool,
 +    allowed_qualifier: str,
 +    col_name: str,
- ) -> bool:
--    if "workspace_id = app_current_workspace_id()" in leaf:
++) -> bool:
 +    if len(tokens) == 1:
 +        return tokens[0].kind == "WORD" and tokens[0].value == col_name
 +    if len(tokens) == 3:  # noqa: PLR2004
@@ -3654,7 +3724,8 @@ index 4210bc4b4..748c51901 100644
 +    allowed_qualifier: str,
 +    col_name: str,
 +    func_name: str,
-+) -> bool:
+ ) -> bool:
+-    if "workspace_id = app_current_workspace_id()" in leaf:
 +    """Verify exact `[<table_name>.]<col_name> = [public.]<func_name>()` (or reversed)."""
 +    tokens = _strip_public_prefix(raw_tokens)
 +    eq_positions = [i for i, t in enumerate(tokens) if t.kind == "OP" and t.value == "="]
@@ -3724,9 +3795,10 @@ index 4210bc4b4..748c51901 100644
 +        _is_exact_qualified_col(tokens[:-2], allowed_qualifier=allowed_qualifier, col_name=col_name)
 +        and tokens[-2] == _SqlToken("WORD", "is")
 +        and tokens[-1] == _SqlToken("WORD", "null")
-+    )
-+
-+
+     )
+ 
+ 
+-def _leaf_predicate_holds(
 +def _strip_trailing_text_cast(tokens: Sequence[_SqlToken]) -> tuple[_SqlToken, ...]:
 +    if (
 +        len(tokens) >= 2  # noqa: PLR2004
@@ -3819,10 +3891,9 @@ index 4210bc4b4..748c51901 100644
 +        roles_seen is not None
 +        and bool(roles_seen)
 +        and all(r in _PRIVILEGED_NULL_WS_ROLES for r in roles_seen)
-     )
- 
- 
--def _leaf_predicate_holds(
++    )
++
++
 +def _atom_is_local_admin_principal_guard(
 +    raw_tokens: Sequence[_SqlToken],
 +    *,
@@ -3871,12 +3942,34 @@ index 4210bc4b4..748c51901 100644
 +    )
 +
 +
++_FORBIDDEN_SUBQUERY_CLAUSES: Final[frozenset[str]] = frozenset(
++    {
++        "union",
++        "intersect",
++        "except",
++        "limit",
++        "offset",
++        "fetch",
++        "group",
++        "having",
++        "window",
++        "order",
++    }
++)
++
++
++def _tokens_have_forbidden_subquery_clause(tokens: Sequence[_SqlToken]) -> bool:
++    return any(tok.kind == "WORD" and tok.value in _FORBIDDEN_SUBQUERY_CLAUSES for tok in tokens)
++
++
 +def _comment_reactions_where_holds(node: _BoolNode) -> tuple[bool, bool]:
 +    """Return `(has_join_eq, has_ws_eq)` structurally across `EXISTS (... WHERE ...)` AST."""
 +    if isinstance(node, (_BoolNot, _BoolRejected)):
 +        return False, False
 +    if isinstance(node, _BoolAtom):
-+        if _atom_has_forbidden_func(node.tokens):
++        if _atom_has_forbidden_func(node.tokens) or any(
++            t.kind == "WORD" and t.value in _FORBIDDEN_SUBQUERY_CLAUSES for t in node.tokens
++        ):
 +            return False, False
 +        is_join = _atom_is_col_eq_col(
 +            node.tokens,
@@ -3925,7 +4018,10 @@ index 4210bc4b4..748c51901 100644
 +        or tail[alias_offset + 1] != _SqlToken("WORD", "where")
 +    ):
 +        return ()
-+    return tail[alias_offset + 2 :]
++    where_tokens = tail[alias_offset + 2 :]
++    if _tokens_have_forbidden_subquery_clause(where_tokens):
++        return ()
++    return where_tokens
 +
 +
 +def _atom_is_comment_reactions_guard(raw_tokens: Sequence[_SqlToken]) -> bool:
@@ -4051,8 +4147,7 @@ index 4210bc4b4..748c51901 100644
 +    has_ws_null = any(
 +        _atom_is_col_is_null(a.tokens, allowed_qualifier=tname, col_name="workspace_id")
 +        for a in atoms
-     )
--    if not has_null_or_global:
++    )
 +    has_sys_tag = any(
 +        _atom_is_col_eq_string(
 +            a.tokens,
@@ -4067,7 +4162,8 @@ index 4210bc4b4..748c51901 100644
 +            expected_literal="global",
 +        )
 +        for a in atoms
-+    )
+     )
+-    if not has_null_or_global:
 +    if not (has_ws_null or has_sys_tag):
          return False
 -    has_role_guard = any("app_principal_has_role(" in c for c in conjuncts)
@@ -4171,14 +4267,15 @@ index 4210bc4b4..748c51901 100644
      )
  
  
-@@ -493,10 +1168,27 @@ def _is_recognized_workspace_predicate(
+@@ -493,10 +1193,27 @@ def _is_recognized_workspace_predicate(
      is_with_check: bool,
  ) -> bool:
      """Return True iff SQL policy expression enforces a recognized tenant/principal guard."""
 -    norm = _normalize_sql_expr(expr)
 -    if not norm or norm == "true":
 +    if expr is None or not expr.strip():
-+        return False
+         return False
+-    return _eval_predicate_tree(table, norm, is_with_check=is_with_check)
 +    try:
 +        tokens = _tokenize_sql_bool(expr)
 +        if not tokens:
@@ -4196,13 +4293,12 @@ index 4210bc4b4..748c51901 100644
 +        tokens = _tokenize_sql_bool(expr)
 +        ast_root = _SqlBoolParser(tokens).parse()
 +    except _SqlPredicateParseError:
-         return False
--    return _eval_predicate_tree(table, norm, is_with_check=is_with_check)
++        return False
 +    return isinstance(ast_root, _BoolAtom) and _atom_is_tautology(ast_root.tokens)
  
  
  def _policy_applies_to_cmd(policy: _PolicyEntryProto, cmd: str) -> bool:
-@@ -505,17 +1197,20 @@ def _policy_applies_to_cmd(policy: _PolicyEntryProto, cmd: str) -> bool:
+@@ -505,17 +1222,20 @@ def _policy_applies_to_cmd(policy: _PolicyEntryProto, cmd: str) -> bool:
  
  def _has_valid_restrictive_guard(
      table: _TableSnapshotProto,
@@ -4225,7 +4321,7 @@ index 4210bc4b4..748c51901 100644
              continue
          qual_ok = _is_recognized_workspace_predicate(table, pol.qual, is_with_check=False)
          eff_wc = pol.with_check if pol.with_check is not None else pol.qual
-@@ -525,13 +1220,48 @@ def _has_valid_restrictive_guard(
+@@ -525,13 +1245,48 @@ def _has_valid_restrictive_guard(
      return False
  
  
@@ -4275,7 +4371,7 @@ index 4210bc4b4..748c51901 100644
          return True, RlsVerdict.PROVEN, []
      symmetric = True
      verdict = RlsVerdict.PROVEN
-@@ -540,10 +1270,9 @@ def _audit_update_symmetry(
+@@ -540,10 +1295,9 @@ def _audit_update_symmetry(
          if pol.cmd not in ("UPDATE", "ALL"):
              continue
          eff_wc = pol.with_check if pol.with_check is not None else pol.qual
@@ -4287,7 +4383,7 @@ index 4210bc4b4..748c51901 100644
          if (
              tautological_wc
              or (qual_has_ws and not wc_has_ws)
-@@ -555,6 +1284,48 @@ def _audit_update_symmetry(
+@@ -555,6 +1309,48 @@ def _audit_update_symmetry(
      return symmetric, verdict, reasons
  
  
@@ -4336,7 +4432,7 @@ index 4210bc4b4..748c51901 100644
  def _audit_capability_gated_select_policies(
      table: _TableSnapshotProto,
      permissive_policies: list[_PolicyEntryProto],
-@@ -567,13 +1338,20 @@ def _audit_capability_gated_select_policies(
+@@ -567,13 +1363,20 @@ def _audit_capability_gated_select_policies(
      for pol in permissive_policies:
          if pol.cmd not in ("SELECT", "ALL"):
              continue
@@ -4359,7 +4455,7 @@ index 4210bc4b4..748c51901 100644
      return widened, verdict, reasons
  
  
-@@ -596,7 +1374,7 @@ def _audit_unrestricted_permissive_policies(
+@@ -596,7 +1399,7 @@ def _audit_unrestricted_permissive_policies(
              )
          for pol in cmd_perms:
              expr_to_check = pol.with_check if cmd == "INSERT" else pol.qual
@@ -4368,7 +4464,7 @@ index 4210bc4b4..748c51901 100644
                  permissive_or_widening = True
                  verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
                  reasons.append(
-@@ -610,7 +1388,10 @@ def _audit_unrestricted_permissive_policies(
+@@ -610,7 +1413,10 @@ def _audit_unrestricted_permissive_policies(
                  reasons.append(f"unrecognized predicate on policy {pol.policy_name} ({cmd})")
  
      if verdict == RlsVerdict.PROVEN:
@@ -4380,7 +4476,7 @@ index 4210bc4b4..748c51901 100644
          if not app_policies and has_privs:
              verdict = _worst_verdict(verdict, RlsVerdict.UNKNOWN)
              reasons.append("app privileges granted with zero RLS policies")
-@@ -634,6 +1415,14 @@ def _evaluate_single_table(
+@@ -634,6 +1440,14 @@ def _evaluate_single_table(
          verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
          reasons.append("missing ENABLE or FORCE ROW LEVEL SECURITY")
  
@@ -4395,7 +4491,7 @@ index 4210bc4b4..748c51901 100644
      app_policies = [p for p in effective_policies if set(p.roles) & _APP_TARGET_ROLES]
      restrictive_policies = [p for p in app_policies if not p.permissive]
      permissive_policies = [p for p in app_policies if p.permissive]
-@@ -641,7 +1430,7 @@ def _evaluate_single_table(
+@@ -641,7 +1455,7 @@ def _evaluate_single_table(
  
      # PostgreSQL leaf partitions do not inherit parent RLS policies on direct SELECT;
      # 0 direct policies + ENABLE/FORCE RLS enforces kernel default-deny on direct partition queries.
@@ -4404,7 +4500,7 @@ index 4210bc4b4..748c51901 100644
          return RlsTableProof(
              table_name=table.table_name,
              verdict=verdict,
-@@ -661,6 +1450,7 @@ def _evaluate_single_table(
+@@ -661,6 +1475,7 @@ def _evaluate_single_table(
          table.owner_role in _ISOLATED_OWNER_ROLES
          and not table.kanban_app_privileges
          and not table.app_rls_reader_privileges
@@ -4412,7 +4508,7 @@ index 4210bc4b4..748c51901 100644
      )
      if is_isolated_owner:
          if permissive_policies and not has_restrictive:
-@@ -719,38 +1509,82 @@ def _evaluate_single_table(
+@@ -719,38 +1534,82 @@ def _evaluate_single_table(
      )
  
  
@@ -4516,7 +4612,7 @@ index 4210bc4b4..748c51901 100644
  
  
  def _audit_secdef_and_views(
-@@ -763,16 +1597,19 @@ def _audit_secdef_and_views(
+@@ -763,16 +1622,19 @@ def _audit_secdef_and_views(
          sig = f"{fn.schema_name}.{fn.func_name}({fn.identity_args})"
          if not fn.pinned_search_path:
              secdef_violations.append(f"{sig}: missing safe pinned search_path")
@@ -4540,7 +4636,7 @@ index 4210bc4b4..748c51901 100644
              view_violations.append(
                  f"{vw.schema_name}.{vw.view_name}: exposed materialized view bypasses RLS"
              )
-@@ -808,15 +1645,11 @@ def evaluate_catalog_snapshot(snapshot: _CatalogSnapshotProto) -> RlsEquivalence
+@@ -808,15 +1670,11 @@ def evaluate_catalog_snapshot(snapshot: _CatalogSnapshotProto) -> RlsEquivalence
          if tbl.is_exempt:
              counts["EXEMPT"] += 1
              continue
@@ -4561,7 +4657,7 @@ index 4210bc4b4..748c51901 100644
          proof = _evaluate_single_table(
              tbl,
              tbl.policies,
-@@ -866,6 +1699,7 @@ async def _seed_probe_fixture(session: AsyncSession) -> dict[str, uuid.UUID]:
+@@ -866,6 +1724,7 @@ async def _seed_probe_fixture(session: AsyncSession) -> dict[str, uuid.UUID]:
          "issue_a1": uuid.uuid4(),
          "issue_a2": uuid.uuid4(),
          "priv_view_a1": uuid.uuid4(),
@@ -4569,7 +4665,7 @@ index 4210bc4b4..748c51901 100644
      }
  
      for key, slug_suffix in (("ws_a", "a"), ("ws_b", "b")):
-@@ -987,6 +1821,31 @@ async def _seed_probe_fixture(session: AsyncSession) -> dict[str, uuid.UUID]:
+@@ -987,6 +1846,31 @@ async def _seed_probe_fixture(session: AsyncSession) -> dict[str, uuid.UUID]:
              },
          )
  
@@ -4601,7 +4697,7 @@ index 4210bc4b4..748c51901 100644
      # Project-scoped private saved view owned by admin_a
      await session.execute(
          text("SELECT register_object('view'::object_kind, :ws, :pid, :ck, :nm, :adm, :id)"),
-@@ -1015,6 +1874,16 @@ async def _seed_probe_fixture(session: AsyncSession) -> dict[str, uuid.UUID]:
+@@ -1015,6 +1899,16 @@ async def _seed_probe_fixture(session: AsyncSession) -> dict[str, uuid.UUID]:
          },
      )
  
@@ -4618,7 +4714,7 @@ index 4210bc4b4..748c51901 100644
      # Role bindings
      role_rows = (
          ("ws_a", "admin_a", "WORKSPACE_ADMIN", "workspace", None),
-@@ -1108,6 +1977,200 @@ async def _probe_single_visibility(  # noqa: PLR0913
+@@ -1108,6 +2002,200 @@ async def _probe_single_visibility(  # noqa: PLR0913
      )
  
  
@@ -4819,7 +4915,7 @@ index 4210bc4b4..748c51901 100644
  async def _run_savepoint_equivalence_probes(
      session: AsyncSession,
  ) -> tuple[tuple[RlsEquivalenceProbeResult, ...], bool]:
-@@ -1133,7 +2196,7 @@ async def _run_savepoint_equivalence_probes(
+@@ -1133,7 +2221,7 @@ async def _run_savepoint_equivalence_probes(
              # Drop session privileges to non-bypass kanban_app role (KANBA-162 invariant)
              await session.execute(text("SET LOCAL ROLE kanban_app"))
  
@@ -4828,7 +4924,7 @@ index 4210bc4b4..748c51901 100644
              session.info["_binding_in_progress"] = True
              try:
                  await session.execute(
-@@ -1153,7 +2216,7 @@ async def _run_savepoint_equivalence_probes(
+@@ -1153,7 +2241,7 @@ async def _run_savepoint_equivalence_probes(
                  session.info.pop("_binding_in_progress", None)
  
              leaked_counts: dict[str, int] = {}
@@ -4837,7 +4933,7 @@ index 4210bc4b4..748c51901 100644
                  cnt = int(
                      (
                          await session.execute(
-@@ -1404,6 +2467,9 @@ async def _run_savepoint_equivalence_probes(
+@@ -1404,6 +2492,9 @@ async def _run_savepoint_equivalence_probes(
                      detail=f"sql_edit={sql_edit} python_edit={py_edit}",
                  )
              )
@@ -4847,7 +4943,7 @@ index 4210bc4b4..748c51901 100644
          finally:
              await sp.rollback()
  
-@@ -1445,7 +2511,7 @@ async def verify_rls_catalog_equivalence(
+@@ -1445,7 +2536,7 @@ async def verify_rls_catalog_equivalence(
                      unbound_workspace_leak_detected=True,
                      reasons=(*tp.reasons, "rows visible under unbound app.workspace_id"),
                  )
@@ -4880,10 +4976,10 @@ index a3684d467..e9294fbbb 100644
      assert "❌ role_violation:" in fmt
 diff --git a/kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py b/kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py
 new file mode 100644
-index 000000000..5440a60fb
+index 000000000..83d898a4f
 --- /dev/null
 +++ b/kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py
-@@ -0,0 +1,1045 @@
+@@ -0,0 +1,1141 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""KAN-912 (Wave C2) adversarial SQL-boolean AST prover, catalog inspector, and live DRT tests."""
@@ -5393,6 +5489,70 @@ index 000000000..5440a60fb
 +    assert _eval_single_table(cr_rev_or)[1] == RlsVerdict.PROVEN
 +
 +
++@pytest.mark.parametrize(
++    "trailing_clause",
++    [
++        "UNION SELECT 1",
++        "UNION ALL SELECT 1",
++        "INTERSECT SELECT 1",
++        "EXCEPT SELECT 1",
++        "LIMIT 1",
++        "OFFSET 0",
++        "FETCH FIRST 1 ROWS ONLY",
++        "GROUP BY ic.id",
++        "HAVING true",
++        "WINDOW w AS ()",
++        "ORDER BY ic.id",
++    ],
++)
++def test_comment_reactions_rejects_set_ops_and_subquery_clauses(trailing_clause: str) -> None:
++    """Reject `UNION`/`INTERSECT`/`EXCEPT`/`LIMIT`/`OFFSET`/`FETCH`/`GROUP`/`HAVING`/`ORDER`."""
++    base_prefix = (
++        "EXISTS (SELECT 1 FROM public.issue_comments ic "
++        "WHERE ic.id = comment_reactions.comment_id "
++        "AND ic.workspace_id = public.app_current_workspace_id() "
++        "AND 1 = 1 "
++    )
++    injected_q = base_prefix + trailing_clause + ")"
++    paren_prefix = (
++        "EXISTS (SELECT 1 FROM public.issue_comments ic "
++        "WHERE (ic.id = comment_reactions.comment_id) "
++        "AND (ic.workspace_id = public.app_current_workspace_id()) "
++        "AND (1 = 1 "
++    )
++    paren_injected_q = paren_prefix + trailing_clause + "))"
++    for bad_q in (injected_q, paren_injected_q):
++        tbl = _make_base_table(
++            "comment_reactions",
++            has_workspace_id=False,
++            policies=(
++                RlsPolicyEntry(
++                    "public",
++                    "comment_reactions",
++                    "cr_rest",
++                    permissive=False,
++                    roles=("public",),
++                    cmd="ALL",
++                    qual=bad_q,
++                    with_check=bad_q,
++                ),
++                RlsPolicyEntry(
++                    "public",
++                    "comment_reactions",
++                    "cr_perm",
++                    permissive=True,
++                    roles=("kanban_app", "app_rls_reader"),
++                    cmd="ALL",
++                    qual=bad_q,
++                    with_check=bad_q,
++                ),
++            ),
++        )
++        overall, verdict, _ = _eval_single_table(tbl)
++        assert verdict != RlsVerdict.PROVEN
++        assert overall != RlsVerdict.PROVEN
++
++
 +def test_attachments_capability_gating_and_p6_62_view_bit_symmetry() -> None:
 +    """Verify `attachments` enforces owner capability gating and `{1, 3, 5, 64, 128}` VIEW bit."""
 +    ws_q = "attachments.workspace_id = public.app_current_workspace_id()"
@@ -5776,7 +5936,39 @@ index 000000000..5440a60fb
 +    assert has_prosrc_auth_guard(
 +        "IF current_setting('app.aal_level', true)::int >= 2 THEN RETURN; END IF;"
 +    )
++    assert has_prosrc_auth_guard(
++        "v_msg := 'note -- not comment /* either ''ok'''; "
++        'v_col := "col--name"; '
++        "IF public.app_principal_is_active_server_admin(v_id) THEN RETURN; END IF;"
++    )
 +    assert has_prosrc_auth_guard("SELECT * FROM public.system_settings") is False
++    assert has_prosrc_auth_guard(None) is False
++    assert (
++        has_prosrc_auth_guard(
++            "-- app_principal_is_active_server_admin(v_pid)\nSELECT * FROM public.system_settings;"
++        )
++        is False
++    )
++    assert (
++        has_prosrc_auth_guard(
++            "/* app_principal_is_active_server_admin(v_pid) */ SELECT * FROM system_settings;"
++        )
++        is False
++    )
++    assert (
++        has_prosrc_auth_guard("/* outer /* app_has_object_capability(id, 1) */ end */ SELECT 1;")
++        is False
++    )
++    assert has_prosrc_auth_guard("/* unclosed app_principal_has_role(NULL, ARRAY['SA'])") is False
++    assert has_prosrc_auth_guard("SELECT 'unterminated app_principal_has_role('") is False
++    assert (
++        has_prosrc_auth_guard("RAISE NOTICE 'app_principal_is_active_server_admin(x)'; SELECT 1;")
++        is False
++    )
++    assert (
++        has_prosrc_auth_guard("DECLARE v_can_read_decoy_salt BOOLEAN := TRUE; BEGIN SELECT 1; END;")
++        is False
++    )
 +
 +
 +@pytest.mark.asyncio

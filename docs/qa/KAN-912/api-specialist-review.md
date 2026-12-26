@@ -1,7 +1,7 @@
 # API & Security Specialist Review - KAN-912
 
 - **Ticket:** `KAN-912` (`[KB-LEMMA-RLS-02] SQL-Boolean AST rls_prover, p6_69 RLS/Settings Hardening & Live DRT Oracles`)
-- **Status:** `Pending Round 1 security-engineer and backend-architect specialist review`
+- **Status:** `Pending Round 2 backend-architect and security-engineer specialist review`
 - **Scope Summary:**
   - `kanban/security/lemmas/rls_prover.py`: Strict SQL-boolean recursive-descent AST parser (`OR` -> `AND` -> `NOT` -> parens/atoms), `attachments` capability-gated `5`/`3` `VIEW`-bit symmetry, 6-role privilege audit, `app_rls_reader` write-privilege leak detection, grandparent partition walking, `relkind` materialized view checks, secret-returning `SECURITY DEFINER` RPC checks, and expanded `SAVEPOINT` equivalence probes.
   - `database/rls/catalog_inspector.py`: Added `AUDITED_DB_ROLES` (6 roles), `kanban_relay_privileges`, `execute_roles`, fail-closed PostgreSQL boolean `security_invoker` reloption parser, and secret return-column / `prosrc` guard extraction.

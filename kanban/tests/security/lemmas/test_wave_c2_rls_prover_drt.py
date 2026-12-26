@@ -507,6 +507,70 @@ def test_legitimate_boolean_conjunctions_special_tables_and_nullable_role_allowl
     assert _eval_single_table(cr_rev_or)[1] == RlsVerdict.PROVEN
 
 
+@pytest.mark.parametrize(
+    "trailing_clause",
+    [
+        "UNION SELECT 1",
+        "UNION ALL SELECT 1",
+        "INTERSECT SELECT 1",
+        "EXCEPT SELECT 1",
+        "LIMIT 1",
+        "OFFSET 0",
+        "FETCH FIRST 1 ROWS ONLY",
+        "GROUP BY ic.id",
+        "HAVING true",
+        "WINDOW w AS ()",
+        "ORDER BY ic.id",
+    ],
+)
+def test_comment_reactions_rejects_set_ops_and_subquery_clauses(trailing_clause: str) -> None:
+    """Reject `UNION`/`INTERSECT`/`EXCEPT`/`LIMIT`/`OFFSET`/`FETCH`/`GROUP`/`HAVING`/`ORDER`."""
+    base_prefix = (
+        "EXISTS (SELECT 1 FROM public.issue_comments ic "
+        "WHERE ic.id = comment_reactions.comment_id "
+        "AND ic.workspace_id = public.app_current_workspace_id() "
+        "AND 1 = 1 "
+    )
+    injected_q = base_prefix + trailing_clause + ")"
+    paren_prefix = (
+        "EXISTS (SELECT 1 FROM public.issue_comments ic "
+        "WHERE (ic.id = comment_reactions.comment_id) "
+        "AND (ic.workspace_id = public.app_current_workspace_id()) "
+        "AND (1 = 1 "
+    )
+    paren_injected_q = paren_prefix + trailing_clause + "))"
+    for bad_q in (injected_q, paren_injected_q):
+        tbl = _make_base_table(
+            "comment_reactions",
+            has_workspace_id=False,
+            policies=(
+                RlsPolicyEntry(
+                    "public",
+                    "comment_reactions",
+                    "cr_rest",
+                    permissive=False,
+                    roles=("public",),
+                    cmd="ALL",
+                    qual=bad_q,
+                    with_check=bad_q,
+                ),
+                RlsPolicyEntry(
+                    "public",
+                    "comment_reactions",
+                    "cr_perm",
+                    permissive=True,
+                    roles=("kanban_app", "app_rls_reader"),
+                    cmd="ALL",
+                    qual=bad_q,
+                    with_check=bad_q,
+                ),
+            ),
+        )
+        overall, verdict, _ = _eval_single_table(tbl)
+        assert verdict != RlsVerdict.PROVEN
+        assert overall != RlsVerdict.PROVEN
+
+
 def test_attachments_capability_gating_and_p6_62_view_bit_symmetry() -> None:
     """Verify `attachments` enforces owner capability gating and `{1, 3, 5, 64, 128}` VIEW bit."""
     ws_q = "attachments.workspace_id = public.app_current_workspace_id()"
@@ -890,7 +954,39 @@ def test_catalog_inspector_boolean_reloption_and_secret_column_parsers() -> None
     assert has_prosrc_auth_guard(
         "IF current_setting('app.aal_level', true)::int >= 2 THEN RETURN; END IF;"
     )
+    assert has_prosrc_auth_guard(
+        "v_msg := 'note -- not comment /* either ''ok'''; "
+        'v_col := "col--name"; '
+        "IF public.app_principal_is_active_server_admin(v_id) THEN RETURN; END IF;"
+    )
     assert has_prosrc_auth_guard("SELECT * FROM public.system_settings") is False
+    assert has_prosrc_auth_guard(None) is False
+    assert (
+        has_prosrc_auth_guard(
+            "-- app_principal_is_active_server_admin(v_pid)\nSELECT * FROM public.system_settings;"
+        )
+        is False
+    )
+    assert (
+        has_prosrc_auth_guard(
+            "/* app_principal_is_active_server_admin(v_pid) */ SELECT * FROM system_settings;"
+        )
+        is False
+    )
+    assert (
+        has_prosrc_auth_guard("/* outer /* app_has_object_capability(id, 1) */ end */ SELECT 1;")
+        is False
+    )
+    assert has_prosrc_auth_guard("/* unclosed app_principal_has_role(NULL, ARRAY['SA'])") is False
+    assert has_prosrc_auth_guard("SELECT 'unterminated app_principal_has_role('") is False
+    assert (
+        has_prosrc_auth_guard("RAISE NOTICE 'app_principal_is_active_server_admin(x)'; SELECT 1;")
+        is False
+    )
+    assert (
+        has_prosrc_auth_guard("DECLARE v_can_read_decoy_salt BOOLEAN := TRUE; BEGIN SELECT 1; END;")
+        is False
+    )
 
 
 @pytest.mark.asyncio
