@@ -87,6 +87,8 @@ from kanban.security.mcp_keys import (
     _clamp_capability_mask as _mcp_clamp_mask,
 )
 from kanban.security.mcp_keys import (
+    _discover_candidate_aal_workspaces,
+    _resolve_persisted_minted_aal_level,
     clear_minted_key_aal_cache,
     generate_mcp_api_key,
     introspect_subject_token,
@@ -102,6 +104,7 @@ from kanban.tests.security.helpers import (
     create_user,
     create_workspace,
 )
+from kanban.web_static import PrecompressedSPAStaticApp
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -303,7 +306,7 @@ async def test_oauth_cors_excluded_from_oauth_authorize_routes(
 # ---------------------------------------------------------------------------
 
 
-def test_non_secure_cookies_fail_closed_outside_loopback_without_opt_in(
+def test_non_secure_cookies_fail_closed_outside_loopback_without_opt_in(  # noqa: PLR0915
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Non-loopback HTTP requests fail closed to __Host- Secure cookies unless opted in."""
@@ -446,6 +449,64 @@ def test_non_secure_cookies_fail_closed_outside_loopback_without_opt_in(
         }
     )
     assert allow_insecure_http_cookies(req_app_opt_in) is True
+
+    # 8. Unrecognized non-empty env var fails closed instead of falling through
+    monkeypatch.setenv("KB_ALLOW_INSECURE_HTTP_COOKIES", "maybe")
+    assert allow_insecure_http_cookies(loopback_req) is False
+    monkeypatch.delenv("KB_ALLOW_INSECURE_HTTP_COOKIES", raising=False)
+
+    # 9. Missing/empty/non-IP scope["client"] fails closed even with Host: localhost
+    no_client_req = Request(
+        {
+            "type": "http",
+            "scheme": "http",
+            "path": "/",
+            "headers": [(b"host", b"localhost:8080")],
+        }
+    )
+    assert allow_insecure_http_cookies(no_client_req) is False
+    empty_peer_req = Request(
+        {
+            "type": "http",
+            "scheme": "http",
+            "path": "/",
+            "client": ("", 50000),
+            "headers": [(b"host", b"localhost:8080")],
+        }
+    )
+    assert allow_insecure_http_cookies(empty_peer_req) is False
+    bad_peer_req = Request(
+        {
+            "type": "http",
+            "scheme": "http",
+            "path": "/",
+            "client": ("not-an-ip", 50000),
+            "headers": [(b"host", b"localhost:8080")],
+        }
+    )
+    assert allow_insecure_http_cookies(bad_peer_req) is False
+    assert allow_insecure_http_cookies(SimpleNamespace(scope=None, headers={})) is False
+
+    testclient_req = Request(
+        {
+            "type": "http",
+            "scheme": "http",
+            "path": "/",
+            "client": ("testclient", 50000),
+            "headers": [(b"host", b"localhost:8080")],
+        }
+    )
+    assert allow_insecure_http_cookies(testclient_req) is True
+    assert (
+        allow_insecure_http_cookies(
+            SimpleNamespace(
+                scope={"type": "http", "scheme": "http", "client": ("127.0.0.1", 50000)},
+                headers={},
+                url=None,
+            )
+        )
+        is False
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1153,3 +1214,79 @@ async def test_internal_introspect_principal_restriction_and_persisted_minted_aa
     intro_direct = await introspect_subject_token(db_session, aal1_raw_tok, surface="admin")
     assert intro_direct.aal_level == 1
     assert intro_direct.to_dict()["minted_aal_level"] == 1
+
+
+def test_web_static_rejects_double_and_triple_encoded_traversal_directly(dummy_dist: Path) -> None:
+    """_is_safe_path rejects single, double, and triple-encoded traversal segments."""
+    static_app = PrecompressedSPAStaticApp(dist_dir=dummy_dist)
+    assert static_app._is_safe_path("/assets/app.js", raw_path="/assets/app.js") is True  # noqa: SLF001
+    assert static_app._is_safe_path("/%2egit/HEAD", raw_path="/%252egit/HEAD") is False  # noqa: SLF001
+    assert static_app._is_safe_path("/%252egit/HEAD", raw_path="/%25252egit/HEAD") is False  # noqa: SLF001
+    assert static_app._is_safe_path("/assets/%25252f..%25252findex.html") is False  # noqa: SLF001
+    assert static_app._is_safe_path("/assets/%255csecret") is False  # noqa: SLF001
+    assert static_app._is_safe_path("/assets/a%2500b") is False  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_mcp_keys_candidate_workspace_discovery_and_aal_cache_fallback(
+    db_session: AsyncSession,
+) -> None:
+    """Cover _discover_candidate_aal_workspaces and _resolve_persisted_minted_aal_level edges."""
+    clear_minted_key_aal_cache()
+    ws_id = await create_workspace(db_session, name="WS-KAN905-DISC")
+    user_id = await create_user(db_session, ws_id, handle="@disc905", display_name="Disc 905")
+    await db_session.flush()
+
+    discovered = await _discover_candidate_aal_workspaces(
+        db_session,
+        workspace_id=None,
+        principal_id=user_id,
+        allowed_workspace_ids=None,
+    )
+    assert ws_id in discovered
+
+    orphan_user_id = uuid.uuid4()
+    fallback_ws = await _discover_candidate_aal_workspaces(
+        db_session,
+        workspace_id=None,
+        principal_id=orphan_user_id,
+        allowed_workspace_ids=None,
+    )
+    assert isinstance(fallback_ws, list)
+
+    # Deduplication when allowed_workspace_ids includes workspace_id plus an extra workspace
+    extra_ws_id = uuid.uuid4()
+    deduped = await _discover_candidate_aal_workspaces(
+        db_session,
+        workspace_id=ws_id,
+        principal_id=user_id,
+        allowed_workspace_ids=[ws_id, extra_ws_id],
+    )
+    assert deduped == [ws_id, extra_ws_id]
+
+    # Cache hit returns cached AAL immediately without SQL
+    cached_key = uuid.uuid4()
+    assert record_minted_key_aal(cached_key, 2) == 2
+    assert (
+        await _resolve_persisted_minted_aal_level(
+            db_session,
+            key_id=cached_key,
+            workspace_id=ws_id,
+            principal_id=user_id,
+            allowed_workspace_ids=None,
+        )
+        == 2
+    )
+
+    # Non-AsyncSession mock fails closed to AAL 1
+    mock_sess = SimpleNamespace(assert_called=lambda: None)
+    assert (
+        await _resolve_persisted_minted_aal_level(
+            mock_sess,  # type: ignore[arg-type]
+            key_id=uuid.uuid4(),
+            workspace_id=ws_id,
+            principal_id=user_id,
+            allowed_workspace_ids=None,
+        )
+        == 1
+    )

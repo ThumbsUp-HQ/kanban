@@ -1,3 +1,59 @@
+diff --git a/deploy/caddy/Caddyfile b/deploy/caddy/Caddyfile
+index 7ee9ff4a..8f16b80b 100644
+--- a/deploy/caddy/Caddyfile
++++ b/deploy/caddy/Caddyfile
+@@ -64,6 +64,24 @@
+ 		}
+ 	}
+ 
++	handle /robots.txt {
++		reverse_proxy kanban-api:8000 {
++			import strip_internal_headers
++		}
++	}
++
++	handle /openapi.json {
++		reverse_proxy kanban-api:8000 {
++			import strip_internal_headers
++		}
++	}
++
++	handle /.env {
++		reverse_proxy kanban-api:8000 {
++			import strip_internal_headers
++		}
++	}
++
+ 	handle /oauth/* {
+ 		reverse_proxy kanban-api:8000 {
+ 			import strip_internal_headers
+@@ -92,12 +110,18 @@
+ 
+ 	@mcp path /mcp /mcp/*
+ 	handle @mcp {
++		header X-Robots-Tag "noindex, nofollow"
+ 		reverse_proxy mcp-server:8000 {
+ 			flush_interval -1
+ 			import strip_internal_headers
+ 		}
+ 	}
+ 
++	@dot_or_encoded_traversal path_regexp (?i)(/\.|%2e|%2f|%5c|%00)
++	handle @dot_or_encoded_traversal {
++		respond 404
++	}
++
+ 	# Static SPA when web_dist is populated; otherwise fall through to kanban-api so an
+ 	# empty named volume never turns the root into a Caddy 404 trap.
+ 	handle {
+@@ -139,6 +163,7 @@
+ 		X-Content-Type-Options "nosniff"
+ 		Referrer-Policy "no-referrer"
+ 		X-Frame-Options "DENY"
++		X-Robots-Tag "noindex, nofollow"
+ 		-Server
+ 	}
+ 
 diff --git a/kanban/AGENTS.md b/kanban/AGENTS.md
 index 45a0e342..3b81cec8 100644
 --- a/kanban/AGENTS.md
@@ -625,7 +681,7 @@ index 145c8763..e34b2a84 100644
      host_name = (request.headers.get("host") or "").split(":")[0].lower()
      return host_name not in ("testserver", "test")
 diff --git a/kanban/auth/sessions/cookies.py b/kanban/auth/sessions/cookies.py
-index b2468742..fb2394c6 100644
+index b2468742..c364878d 100644
 --- a/kanban/auth/sessions/cookies.py
 +++ b/kanban/auth/sessions/cookies.py
 @@ -8,6 +8,7 @@ import base64
@@ -652,7 +708,7 @@ index b2468742..fb2394c6 100644
      "attach_session_and_csrf_cookies",
      "build_clear_cookie_header",
      "build_clear_fallback_cookie_header",
-@@ -269,11 +272,100 @@ def _get_direct_scheme(request: object) -> str:
+@@ -269,11 +272,109 @@ def _get_direct_scheme(request: object) -> str:
      return ""
  
  
@@ -688,6 +744,7 @@ index b2468742..fb2394c6 100644
 +                return True
 +            if norm in _FALSY_COOKIE_OPT_OUT:
 +                return False
++            return False
 +
 +    state = _get_app_state(request)
 +    return _check_settings_cookie_flag(
@@ -695,26 +752,34 @@ index b2468742..fb2394c6 100644
 +    )
 +
 +
-+def _is_verified_loopback_or_test_request(request: object) -> bool:
-+    """Return True only when both peer IP and Host header belong to local loopback or ASGI test."""
++def _is_loopback_or_testclient_peer(request: object) -> bool:
++    """Return True only when ASGI scope carries an explicit loopback IP or 'testclient' peer."""
 +    scope = getattr(request, "scope", None)
-+    if isinstance(scope, Mapping):
-+        client = scope.get("client")
-+        if isinstance(client, (tuple, list)) and client:
-+            peer_host = str(client[0]).strip()
-+            if peer_host and peer_host != "testclient":
-+                try:
-+                    ip_obj = ipaddress.ip_address(peer_host.strip("[]"))
-+                except ValueError:
-+                    return False
-+                if not ip_obj.is_loopback:
-+                    return False
++    if not isinstance(scope, Mapping):
++        return False
++    client = scope.get("client")
++    if not isinstance(client, (tuple, list)) or not client:
++        return False
++    peer_host = str(client[0]).strip()
++    if not peer_host:
++        return False
++    if peer_host == "testclient":
++        return True
++    try:
++        return ipaddress.ip_address(peer_host.strip("[]")).is_loopback
++    except ValueError:
++        return False
++
++
++def _is_verified_loopback_or_test_request(request: object) -> bool:
++    """Return True only when explicit peer IP and Host belong to local loopback or ASGI test."""
++    if not _is_loopback_or_testclient_peer(request):
++        return False
 +
 +    headers = _coerce_headers(getattr(request, "headers", None))
 +    raw_host = headers.get("host") if headers is not None else None
 +    if raw_host is not None and raw_host.strip():
-+        host_only = _extract_host(raw_host)
-+        return host_only in _LOOPBACK_AND_TEST_COOKIE_HOSTS
++        return _extract_host(raw_host) in _LOOPBACK_AND_TEST_COOKIE_HOSTS
 +
 +    url = None
 +    try:
@@ -724,7 +789,7 @@ index b2468742..fb2394c6 100644
 +    url_host = getattr(url, "hostname", None) if url is not None else None
 +    if isinstance(url_host, str) and url_host.strip():
 +        return url_host.strip().lower() in _LOOPBACK_AND_TEST_COOKIE_HOSTS
-+    return True
++    return False
 +
 +
 +def allow_insecure_http_cookies(request: object | None = None) -> bool:
@@ -756,7 +821,7 @@ index b2468742..fb2394c6 100644
  
  
  def extract_session_cookie(
-@@ -448,7 +540,7 @@ def attach_session_and_csrf_cookies(
+@@ -448,7 +549,7 @@ def attach_session_and_csrf_cookies(
      if token_csrf:
          _add(build_set_csrf_cookie_header(token_csrf))
  
@@ -2062,10 +2127,10 @@ index 6e68d8a0..add44cd5 100644
      assert sig_ephem_1 == sig_ephem_2
 diff --git a/kanban/tests/security/test_audit_sec_api_hardening.py b/kanban/tests/security/test_audit_sec_api_hardening.py
 new file mode 100644
-index 00000000..96e96363
+index 00000000..5a1a6013
 --- /dev/null
 +++ b/kanban/tests/security/test_audit_sec_api_hardening.py
-@@ -0,0 +1,1155 @@
+@@ -0,0 +1,1292 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Security regression and boundary tests for KAN-905 (KB-AUDIT-SEC-API-01).
@@ -2155,6 +2220,8 @@ index 00000000..96e96363
 +    _clamp_capability_mask as _mcp_clamp_mask,
 +)
 +from kanban.security.mcp_keys import (
++    _discover_candidate_aal_workspaces,
++    _resolve_persisted_minted_aal_level,
 +    clear_minted_key_aal_cache,
 +    generate_mcp_api_key,
 +    introspect_subject_token,
@@ -2170,6 +2237,7 @@ index 00000000..96e96363
 +    create_user,
 +    create_workspace,
 +)
++from kanban.web_static import PrecompressedSPAStaticApp
 +
 +if TYPE_CHECKING:
 +    from sqlalchemy.ext.asyncio import AsyncSession
@@ -2371,7 +2439,7 @@ index 00000000..96e96363
 +# ---------------------------------------------------------------------------
 +
 +
-+def test_non_secure_cookies_fail_closed_outside_loopback_without_opt_in(
++def test_non_secure_cookies_fail_closed_outside_loopback_without_opt_in(  # noqa: PLR0915
 +    monkeypatch: pytest.MonkeyPatch,
 +) -> None:
 +    """Non-loopback HTTP requests fail closed to __Host- Secure cookies unless opted in."""
@@ -2514,6 +2582,64 @@ index 00000000..96e96363
 +        }
 +    )
 +    assert allow_insecure_http_cookies(req_app_opt_in) is True
++
++    # 8. Unrecognized non-empty env var fails closed instead of falling through
++    monkeypatch.setenv("KB_ALLOW_INSECURE_HTTP_COOKIES", "maybe")
++    assert allow_insecure_http_cookies(loopback_req) is False
++    monkeypatch.delenv("KB_ALLOW_INSECURE_HTTP_COOKIES", raising=False)
++
++    # 9. Missing/empty/non-IP scope["client"] fails closed even with Host: localhost
++    no_client_req = Request(
++        {
++            "type": "http",
++            "scheme": "http",
++            "path": "/",
++            "headers": [(b"host", b"localhost:8080")],
++        }
++    )
++    assert allow_insecure_http_cookies(no_client_req) is False
++    empty_peer_req = Request(
++        {
++            "type": "http",
++            "scheme": "http",
++            "path": "/",
++            "client": ("", 50000),
++            "headers": [(b"host", b"localhost:8080")],
++        }
++    )
++    assert allow_insecure_http_cookies(empty_peer_req) is False
++    bad_peer_req = Request(
++        {
++            "type": "http",
++            "scheme": "http",
++            "path": "/",
++            "client": ("not-an-ip", 50000),
++            "headers": [(b"host", b"localhost:8080")],
++        }
++    )
++    assert allow_insecure_http_cookies(bad_peer_req) is False
++    assert allow_insecure_http_cookies(SimpleNamespace(scope=None, headers={})) is False
++
++    testclient_req = Request(
++        {
++            "type": "http",
++            "scheme": "http",
++            "path": "/",
++            "client": ("testclient", 50000),
++            "headers": [(b"host", b"localhost:8080")],
++        }
++    )
++    assert allow_insecure_http_cookies(testclient_req) is True
++    assert (
++        allow_insecure_http_cookies(
++            SimpleNamespace(
++                scope={"type": "http", "scheme": "http", "client": ("127.0.0.1", 50000)},
++                headers={},
++                url=None,
++            )
++        )
++        is False
++    )
 +
 +
 +# ---------------------------------------------------------------------------
@@ -3221,6 +3347,82 @@ index 00000000..96e96363
 +    intro_direct = await introspect_subject_token(db_session, aal1_raw_tok, surface="admin")
 +    assert intro_direct.aal_level == 1
 +    assert intro_direct.to_dict()["minted_aal_level"] == 1
++
++
++def test_web_static_rejects_double_and_triple_encoded_traversal_directly(dummy_dist: Path) -> None:
++    """_is_safe_path rejects single, double, and triple-encoded traversal segments."""
++    static_app = PrecompressedSPAStaticApp(dist_dir=dummy_dist)
++    assert static_app._is_safe_path("/assets/app.js", raw_path="/assets/app.js") is True  # noqa: SLF001
++    assert static_app._is_safe_path("/%2egit/HEAD", raw_path="/%252egit/HEAD") is False  # noqa: SLF001
++    assert static_app._is_safe_path("/%252egit/HEAD", raw_path="/%25252egit/HEAD") is False  # noqa: SLF001
++    assert static_app._is_safe_path("/assets/%25252f..%25252findex.html") is False  # noqa: SLF001
++    assert static_app._is_safe_path("/assets/%255csecret") is False  # noqa: SLF001
++    assert static_app._is_safe_path("/assets/a%2500b") is False  # noqa: SLF001
++
++
++@pytest.mark.asyncio
++async def test_mcp_keys_candidate_workspace_discovery_and_aal_cache_fallback(
++    db_session: AsyncSession,
++) -> None:
++    """Cover _discover_candidate_aal_workspaces and _resolve_persisted_minted_aal_level edges."""
++    clear_minted_key_aal_cache()
++    ws_id = await create_workspace(db_session, name="WS-KAN905-DISC")
++    user_id = await create_user(db_session, ws_id, handle="@disc905", display_name="Disc 905")
++    await db_session.flush()
++
++    discovered = await _discover_candidate_aal_workspaces(
++        db_session,
++        workspace_id=None,
++        principal_id=user_id,
++        allowed_workspace_ids=None,
++    )
++    assert ws_id in discovered
++
++    orphan_user_id = uuid.uuid4()
++    fallback_ws = await _discover_candidate_aal_workspaces(
++        db_session,
++        workspace_id=None,
++        principal_id=orphan_user_id,
++        allowed_workspace_ids=None,
++    )
++    assert isinstance(fallback_ws, list)
++
++    # Deduplication when allowed_workspace_ids includes workspace_id plus an extra workspace
++    extra_ws_id = uuid.uuid4()
++    deduped = await _discover_candidate_aal_workspaces(
++        db_session,
++        workspace_id=ws_id,
++        principal_id=user_id,
++        allowed_workspace_ids=[ws_id, extra_ws_id],
++    )
++    assert deduped == [ws_id, extra_ws_id]
++
++    # Cache hit returns cached AAL immediately without SQL
++    cached_key = uuid.uuid4()
++    assert record_minted_key_aal(cached_key, 2) == 2
++    assert (
++        await _resolve_persisted_minted_aal_level(
++            db_session,
++            key_id=cached_key,
++            workspace_id=ws_id,
++            principal_id=user_id,
++            allowed_workspace_ids=None,
++        )
++        == 2
++    )
++
++    # Non-AsyncSession mock fails closed to AAL 1
++    mock_sess = SimpleNamespace(assert_called=lambda: None)
++    assert (
++        await _resolve_persisted_minted_aal_level(
++            mock_sess,  # type: ignore[arg-type]
++            key_id=uuid.uuid4(),
++            workspace_id=ws_id,
++            principal_id=user_id,
++            allowed_workspace_ids=None,
++        )
++        == 1
++    )
 diff --git a/kanban/tests/security/test_headers.py b/kanban/tests/security/test_headers.py
 index fdb29922..cde17f35 100644
 --- a/kanban/tests/security/test_headers.py
@@ -3324,10 +3526,10 @@ index 03e504e7..082729cc 100644
          # Invalid q-value parse error falls back to q=0.0
          resp_bad_q = await client.get(
 diff --git a/kanban/web_static.py b/kanban/web_static.py
-index 518e8eee..b88817e8 100644
+index 518e8eee..74385729 100644
 --- a/kanban/web_static.py
 +++ b/kanban/web_static.py
-@@ -86,14 +86,32 @@ class PrecompressedSPAStaticApp:
+@@ -86,14 +86,35 @@ class PrecompressedSPAStaticApp:
          self.dist_dir = dist_dir
          self._etag_cache: dict[tuple[Path, str], tuple[int, int, str]] = {}
  
@@ -3342,21 +3544,24 @@ index 518e8eee..b88817e8 100644
 +    _FORBIDDEN_ENCODED_TRAVERSAL: Final[tuple[str, ...]] = ("%2e", "%2f", "%5c", "%00")
 +
 +    def _is_safe_path(self, unquoted_path: str, raw_path: str = "") -> bool:
-+        """Verify path lacks null bytes, backslashes, double-encoded traversal, or dot segments."""
++        """Verify path lacks null bytes, backslashes, encoded traversal, or dot segments."""
 +        candidates = [unquoted_path]
 +        if raw_path and raw_path != unquoted_path:
 +            candidates.append(raw_path)
-+        cur = unquoted_path
-+        for _ in range(2):
-+            nxt = urllib.parse.unquote(cur)
-+            if nxt == cur:
-+                break
-+            candidates.append(nxt)
-+            cur = nxt
 +
-+        lowered_unquoted = unquoted_path.lower()
-+        if any(tok in lowered_unquoted for tok in self._FORBIDDEN_ENCODED_TRAVERSAL):
-+            return False
++        seeds = list(candidates)
++        for seed in seeds:
++            cur = seed
++            if any(tok in cur.lower() for tok in self._FORBIDDEN_ENCODED_TRAVERSAL):
++                return False
++            for _ in range(4):
++                nxt = urllib.parse.unquote(cur)
++                if nxt == cur:
++                    break
++                if any(tok in nxt.lower() for tok in self._FORBIDDEN_ENCODED_TRAVERSAL):
++                    return False
++                candidates.append(nxt)
++                cur = nxt
 +
 +        for candidate in candidates:
 +            if "\x00" in candidate or "\\" in candidate:
@@ -3368,7 +3573,7 @@ index 518e8eee..b88817e8 100644
  
      def _resolve_file(self, unquoted_path: str, raw_path: str) -> tuple[Path | None, bool]:
          """Resolve requested file safely within dist_dir or resolve SPA fallback index.html."""
-@@ -132,6 +150,7 @@ class PrecompressedSPAStaticApp:
+@@ -132,6 +153,7 @@ class PrecompressedSPAStaticApp:
              "/llms-skills",
              "/llms-setup.txt",
              "/llms-setup",
@@ -3376,7 +3581,7 @@ index 518e8eee..b88817e8 100644
          )
          is_oauth_device_spa = (
              raw_path == "/oauth/device"
-@@ -537,7 +556,7 @@ class PrecompressedSPAStaticApp:
+@@ -537,7 +559,7 @@ class PrecompressedSPAStaticApp:
          raw_path = scope.get("path", "/")
          unquoted_path = urllib.parse.unquote(raw_path)
  
@@ -3430,7 +3635,7 @@ index 8bc806aa..5ad2aadd 100644
 +- [Reality-Checker QA Gate](/llms-skills/reality-checker.md)
 +- [Full Bundle](/llms-full.txt)
 diff --git a/tests/deploy/test_sec_infra_001.py b/tests/deploy/test_sec_infra_001.py
-index 4362bf6b..9ce44361 100644
+index 4362bf6b..ed444024 100644
 --- a/tests/deploy/test_sec_infra_001.py
 +++ b/tests/deploy/test_sec_infra_001.py
 @@ -1503,9 +1503,12 @@ async def test_sec_infra_001_llms_skills_unreadable_secrets_no_500(
@@ -3447,3 +3652,74 @@ index 4362bf6b..9ce44361 100644
          async with httpx.AsyncClient(
              transport=httpx.ASGITransport(app=dev_app),
              base_url="http://testserver",
+@@ -1564,3 +1567,48 @@ def test_sec_infra_001_backup_carryover_rejects_symlinked_keyring(
+         )
+         with pytest.raises(BackupError, match="path must not be a symlink"):
+             _load_keyring_secrets_strict(real_kr, None, None)
++
++
++def test_kan905_caddyfile_edge_parity() -> None:
++    """KAN-905: Verify Caddyfile routes /robots.txt, /openapi.json, /.env, 404, robots tag."""
++    import re  # noqa: PLC0415
++
++    caddy_text = (Path(__file__).resolve().parents[2] / "deploy" / "caddy" / "Caddyfile").read_text(
++        encoding="utf-8"
++    )
++    active = "\n".join(line for line in caddy_text.splitlines() if not line.strip().startswith("#"))
++
++    for route_prefix in ("/robots.txt", "/openapi.json", "/.env"):
++        block_match = re.search(
++            rf"handle\s+{re.escape(route_prefix)}\s*\{{[^}}]*reverse_proxy\s+kanban-api:8000\s*\{{[^}}]*import\s+strip_internal_headers[^}}]*\}}[^}}]*\}}",
++            active,
++            re.DOTALL,
++        )
++        assert block_match is not None, f"Missing handle {route_prefix} -> kanban-api:8000"
++
++    dot_idx = active.find("@dot_or_encoded_traversal")
++    spa_idx = active.find("root * /srv/www")
++    env_idx = active.find("handle /.env")
++    robots_idx = active.find("handle /robots.txt")
++    openapi_idx = active.find("handle /openapi.json")
++    assert env_idx != -1
++    assert robots_idx != -1
++    assert openapi_idx != -1
++    assert dot_idx != -1
++    assert spa_idx != -1
++    assert env_idx < dot_idx < spa_idx
++    assert robots_idx < dot_idx
++    assert openapi_idx < dot_idx
++    assert re.search(
++        r"@dot_or_encoded_traversal\s+path_regexp\s+\(\?i\)\(/\\.\|%2e\|%2f\|%5c\|%00\)\s+"
++        r"handle\s+@dot_or_encoded_traversal\s*\{\s*respond\s+404\s*\}",
++        active,
++        re.DOTALL,
++    )
++
++    mcp_match = re.search(r"handle\s+@mcp\s*\{([^}]*)\}", active, re.DOTALL)
++    assert mcp_match is not None
++    assert 'header X-Robots-Tag "noindex, nofollow"' in mcp_match.group(1)
++
++    mtls_section = active[active.index(":8444 {") :]
++    assert 'X-Robots-Tag "noindex, nofollow"' in mtls_section
+diff --git a/tests/deploy/test_sec_infra_004.py b/tests/deploy/test_sec_infra_004.py
+index 09d7e556..2c4049b0 100644
+--- a/tests/deploy/test_sec_infra_004.py
++++ b/tests/deploy/test_sec_infra_004.py
+@@ -86,7 +86,7 @@ def test_sec_infra_004_shared_snippet_and_authorized_routes_preserved() -> None:
+ 
+     public_site, mtls_site = content.split("{$KB_DOMAIN:localhost}:8444 {", maxsplit=1)
+     public_rp_blocks = _extract_brace_blocks(public_site, r"reverse_proxy\s+\S+\s*\{")
+-    assert len(public_rp_blocks) == 10
++    assert len(public_rp_blocks) == 13
+     for block in public_rp_blocks:
+         assert re.search(r"^\s*import\s+strip_internal_headers\s*$", block, re.MULTILINE), (
+             f"Public reverse_proxy missing active `import strip_internal_headers`: {block}"
+@@ -228,7 +228,7 @@ def test_sec_infra_004_every_reverse_proxy_audited_and_streaming_preserved() ->
+     """Every active reverse_proxy block in Caddyfile strips headers and keeps streaming flush."""
+     content = _strip_caddy_comments(CADDYFILE_PATH.read_text(encoding="utf-8"))
+     all_rp_blocks = _extract_brace_blocks(content, r"reverse_proxy\s+\S+\s*\{")
+-    assert len(all_rp_blocks) == 11
++    assert len(all_rp_blocks) == 14
+ 
+     for block in all_rp_blocks:
+         has_snippet = bool(

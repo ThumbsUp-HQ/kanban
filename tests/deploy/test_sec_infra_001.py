@@ -1567,3 +1567,48 @@ def test_sec_infra_001_backup_carryover_rejects_symlinked_keyring(
         )
         with pytest.raises(BackupError, match="path must not be a symlink"):
             _load_keyring_secrets_strict(real_kr, None, None)
+
+
+def test_kan905_caddyfile_edge_parity() -> None:
+    """KAN-905: Verify Caddyfile routes /robots.txt, /openapi.json, /.env, 404, robots tag."""
+    import re  # noqa: PLC0415
+
+    caddy_text = (Path(__file__).resolve().parents[2] / "deploy" / "caddy" / "Caddyfile").read_text(
+        encoding="utf-8"
+    )
+    active = "\n".join(line for line in caddy_text.splitlines() if not line.strip().startswith("#"))
+
+    for route_prefix in ("/robots.txt", "/openapi.json", "/.env"):
+        block_match = re.search(
+            rf"handle\s+{re.escape(route_prefix)}\s*\{{[^}}]*reverse_proxy\s+kanban-api:8000\s*\{{[^}}]*import\s+strip_internal_headers[^}}]*\}}[^}}]*\}}",
+            active,
+            re.DOTALL,
+        )
+        assert block_match is not None, f"Missing handle {route_prefix} -> kanban-api:8000"
+
+    dot_idx = active.find("@dot_or_encoded_traversal")
+    spa_idx = active.find("root * /srv/www")
+    env_idx = active.find("handle /.env")
+    robots_idx = active.find("handle /robots.txt")
+    openapi_idx = active.find("handle /openapi.json")
+    assert env_idx != -1
+    assert robots_idx != -1
+    assert openapi_idx != -1
+    assert dot_idx != -1
+    assert spa_idx != -1
+    assert env_idx < dot_idx < spa_idx
+    assert robots_idx < dot_idx
+    assert openapi_idx < dot_idx
+    assert re.search(
+        r"@dot_or_encoded_traversal\s+path_regexp\s+\(\?i\)\(/\\.\|%2e\|%2f\|%5c\|%00\)\s+"
+        r"handle\s+@dot_or_encoded_traversal\s*\{\s*respond\s+404\s*\}",
+        active,
+        re.DOTALL,
+    )
+
+    mcp_match = re.search(r"handle\s+@mcp\s*\{([^}]*)\}", active, re.DOTALL)
+    assert mcp_match is not None
+    assert 'header X-Robots-Tag "noindex, nofollow"' in mcp_match.group(1)
+
+    mtls_section = active[active.index(":8444 {") :]
+    assert 'X-Robots-Tag "noindex, nofollow"' in mtls_section

@@ -304,6 +304,7 @@ def _resolve_insecure_cookie_opt_in(request: object | None) -> bool | None:
                 return True
             if norm in _FALSY_COOKIE_OPT_OUT:
                 return False
+            return False
 
     state = _get_app_state(request)
     return _check_settings_cookie_flag(
@@ -311,26 +312,34 @@ def _resolve_insecure_cookie_opt_in(request: object | None) -> bool | None:
     )
 
 
-def _is_verified_loopback_or_test_request(request: object) -> bool:
-    """Return True only when both peer IP and Host header belong to local loopback or ASGI test."""
+def _is_loopback_or_testclient_peer(request: object) -> bool:
+    """Return True only when ASGI scope carries an explicit loopback IP or 'testclient' peer."""
     scope = getattr(request, "scope", None)
-    if isinstance(scope, Mapping):
-        client = scope.get("client")
-        if isinstance(client, (tuple, list)) and client:
-            peer_host = str(client[0]).strip()
-            if peer_host and peer_host != "testclient":
-                try:
-                    ip_obj = ipaddress.ip_address(peer_host.strip("[]"))
-                except ValueError:
-                    return False
-                if not ip_obj.is_loopback:
-                    return False
+    if not isinstance(scope, Mapping):
+        return False
+    client = scope.get("client")
+    if not isinstance(client, (tuple, list)) or not client:
+        return False
+    peer_host = str(client[0]).strip()
+    if not peer_host:
+        return False
+    if peer_host == "testclient":
+        return True
+    try:
+        return ipaddress.ip_address(peer_host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+def _is_verified_loopback_or_test_request(request: object) -> bool:
+    """Return True only when explicit peer IP and Host belong to local loopback or ASGI test."""
+    if not _is_loopback_or_testclient_peer(request):
+        return False
 
     headers = _coerce_headers(getattr(request, "headers", None))
     raw_host = headers.get("host") if headers is not None else None
     if raw_host is not None and raw_host.strip():
-        host_only = _extract_host(raw_host)
-        return host_only in _LOOPBACK_AND_TEST_COOKIE_HOSTS
+        return _extract_host(raw_host) in _LOOPBACK_AND_TEST_COOKIE_HOSTS
 
     url = None
     try:
@@ -340,7 +349,7 @@ def _is_verified_loopback_or_test_request(request: object) -> bool:
     url_host = getattr(url, "hostname", None) if url is not None else None
     if isinstance(url_host, str) and url_host.strip():
         return url_host.strip().lower() in _LOOPBACK_AND_TEST_COOKIE_HOSTS
-    return True
+    return False
 
 
 def allow_insecure_http_cookies(request: object | None = None) -> bool:

@@ -89,21 +89,24 @@ class PrecompressedSPAStaticApp:
     _FORBIDDEN_ENCODED_TRAVERSAL: Final[tuple[str, ...]] = ("%2e", "%2f", "%5c", "%00")
 
     def _is_safe_path(self, unquoted_path: str, raw_path: str = "") -> bool:
-        """Verify path lacks null bytes, backslashes, double-encoded traversal, or dot segments."""
+        """Verify path lacks null bytes, backslashes, encoded traversal, or dot segments."""
         candidates = [unquoted_path]
         if raw_path and raw_path != unquoted_path:
             candidates.append(raw_path)
-        cur = unquoted_path
-        for _ in range(2):
-            nxt = urllib.parse.unquote(cur)
-            if nxt == cur:
-                break
-            candidates.append(nxt)
-            cur = nxt
 
-        lowered_unquoted = unquoted_path.lower()
-        if any(tok in lowered_unquoted for tok in self._FORBIDDEN_ENCODED_TRAVERSAL):
-            return False
+        seeds = list(candidates)
+        for seed in seeds:
+            cur = seed
+            if any(tok in cur.lower() for tok in self._FORBIDDEN_ENCODED_TRAVERSAL):
+                return False
+            for _ in range(4):
+                nxt = urllib.parse.unquote(cur)
+                if nxt == cur:
+                    break
+                if any(tok in nxt.lower() for tok in self._FORBIDDEN_ENCODED_TRAVERSAL):
+                    return False
+                candidates.append(nxt)
+                cur = nxt
 
         for candidate in candidates:
             if "\x00" in candidate or "\\" in candidate:

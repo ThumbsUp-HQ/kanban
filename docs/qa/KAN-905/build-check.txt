@@ -4,8 +4,8 @@ EXIT=0
 $ uv run ruff format --check kanban tests
 1010 files already formatted
 EXIT=0
-$ uv run mypy kanban agent tests/deploy/test_sec_infra_001.py
-Success: no issues found in 1161 source files
+$ uv run mypy kanban agent tests/deploy/test_sec_infra_001.py tests/deploy/test_sec_infra_004.py
+Success: no issues found in 1162 source files
 EXIT=0
 $ uv run lint-imports
 
@@ -23,7 +23,7 @@ $ uv run lint-imports
 Contracts
 ---------
 
-Analyzed 1692 files, 7709 dependencies.
+Analyzed 1692 files, 7710 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
