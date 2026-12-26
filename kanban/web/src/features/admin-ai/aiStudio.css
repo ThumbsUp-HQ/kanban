@@ -1210,3 +1210,21 @@
   }
 }
 
+.kb-timeout-presets-row {
+  display: flex;
+  gap: 0.375rem;
+  flex-wrap: wrap;
+  margin-top: 0.5rem;
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  #provider-timeout-ms-input {
+    min-height: var(--tap-min, 44px);
+  }
+
+  .kb-timeout-presets-row .kb-btn {
+    min-height: var(--tap-min, 44px);
+    min-width: var(--tap-min, 44px);
+  }
+}
+

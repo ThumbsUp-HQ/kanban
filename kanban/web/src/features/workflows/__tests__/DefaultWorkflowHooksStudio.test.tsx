@@ -145,7 +145,7 @@ describe('DefaultWorkflowHooksStudio & Inherited Hook Controls (KAN-438)', () =>
     }
 
     await waitFor(() => {
-      expect(screen.getByText(/Timeout must be between 1000 and 600000 ms/i)).toBeDefined();
+      expect(screen.getByText(/Timeout must be between 1000 and 3600000 ms/i)).toBeDefined();
     });
     expect(createSpy).not.toHaveBeenCalled();
 

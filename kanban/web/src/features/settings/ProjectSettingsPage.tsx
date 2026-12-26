@@ -856,8 +856,8 @@ export function ProjectSettingsPage(): JSX.Element {
         let parsedTimeout: number | null = null;
         if (defaultGateTimeoutMs.trim()) {
           const parsed = parseInt(defaultGateTimeoutMs.trim(), 10);
-          if (Number.isNaN(parsed) || parsed < 1000 || parsed > 600000) {
-            setErrorMessage('Default gate timeout must be between 1,000 and 600,000 ms (up to 10 minutes).');
+          if (Number.isNaN(parsed) || parsed < 1000 || parsed > 3600000) {
+            setErrorMessage('Default gate timeout must be between 1,000 and 3,600,000 ms (up to 60 minutes).');
             setIsSaving(false);
             return;
           }
@@ -2416,9 +2416,9 @@ export function ProjectSettingsPage(): JSX.Element {
                   </label>
                   <FieldHelpHint
                     title="Default Workflow Gate Timeout"
-                    summary="Execution timeout in milliseconds for all workflow interceptor gates in this project (1000..600000). Leave blank to inherit agent default."
+                    summary="Execution timeout in milliseconds for all workflow interceptor gates in this project (1000..3600000). Leave blank to inherit agent default."
                     defaultValue="Inherit (Agent Default)"
-                    validValues={['1000 to 600000 ms (up to 10 minutes)']}
+                    validValues={['1000 to 3600000 ms (up to 60 minutes)']}
                     example="60000"
                     docHref="/docs/scripted-workflows-and-transition-helpers#the-transition-helper-pipeline"
                     forControlId="project-gate-timeout-input"
@@ -2432,7 +2432,7 @@ export function ProjectSettingsPage(): JSX.Element {
                     className="kb-input kb-gate-timeout-input"
                     type="number"
                     min="1000"
-                    max="600000"
+                    max="3600000"
                     step="1000"
                     value={defaultGateTimeoutMs}
                     onChange={(e) => {
@@ -2440,8 +2440,8 @@ export function ProjectSettingsPage(): JSX.Element {
                       setDefaultGateTimeoutMs(v);
                       if (v.trim()) {
                         const parsed = parseInt(v.trim(), 10);
-                        if (!Number.isNaN(parsed) && (parsed < 1000 || parsed > 600000)) {
-                          setErrorMessage('Default gate timeout must be between 1,000 and 600,000 ms (up to 10 minutes).');
+                        if (!Number.isNaN(parsed) && (parsed < 1000 || parsed > 3600000)) {
+                          setErrorMessage('Default gate timeout must be between 1,000 and 3,600,000 ms (up to 60 minutes).');
                         } else {
                           setErrorMessage(null);
                         }
@@ -2465,17 +2465,9 @@ export function ProjectSettingsPage(): JSX.Element {
                     type="button"
                     className="kb-btn kb-btn-secondary kb-btn-xs"
                     onClick={() => { setDefaultGateTimeoutMs('60000'); }}
-                    data-testid="project-gate-timeout-preset-60s"
+                    data-testid="project-gate-timeout-preset-1m"
                   >
-                    60s
-                  </button>
-                  <button
-                    type="button"
-                    className="kb-btn kb-btn-secondary kb-btn-xs"
-                    onClick={() => { setDefaultGateTimeoutMs('180000'); }}
-                    data-testid="project-gate-timeout-preset-3m"
-                  >
-                    3m
+                    1m
                   </button>
                   <button
                     type="button"
@@ -2492,6 +2484,30 @@ export function ProjectSettingsPage(): JSX.Element {
                     data-testid="project-gate-timeout-preset-10m"
                   >
                     10m
+                  </button>
+                  <button
+                    type="button"
+                    className="kb-btn kb-btn-secondary kb-btn-xs"
+                    onClick={() => { setDefaultGateTimeoutMs('1200000'); }}
+                    data-testid="project-gate-timeout-preset-20m"
+                  >
+                    20m
+                  </button>
+                  <button
+                    type="button"
+                    className="kb-btn kb-btn-secondary kb-btn-xs"
+                    onClick={() => { setDefaultGateTimeoutMs('1800000'); }}
+                    data-testid="project-gate-timeout-preset-30m"
+                  >
+                    30m
+                  </button>
+                  <button
+                    type="button"
+                    className="kb-btn kb-btn-secondary kb-btn-xs"
+                    onClick={() => { setDefaultGateTimeoutMs('3600000'); }}
+                    data-testid="project-gate-timeout-preset-60m"
+                  >
+                    60m
                   </button>
                 </div>
               </div>

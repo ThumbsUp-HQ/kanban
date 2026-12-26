@@ -139,8 +139,8 @@ function AttachHookDialogInner({
         setError('Agent definition is required.');
         return;
       }
-      if (timeoutMs !== null && (Number.isNaN(timeoutMs) || timeoutMs < 1000 || timeoutMs > 600000)) {
-        setError('Hook timeout override must be between 1,000 and 600,000 ms (up to 10 minutes).');
+      if (timeoutMs !== null && (Number.isNaN(timeoutMs) || timeoutMs < 1000 || timeoutMs > 3600000)) {
+        setError('Hook timeout override must be between 1,000 and 3,600,000 ms (up to 60 minutes).');
         return;
       }
       payload.agent = effectiveAgentSlug;
@@ -509,9 +509,9 @@ function AttachHookDialogInner({
                     </label>
                     <FieldHelpHint
                       title="Per-Hook Timeout Override"
-                      summary="Optional execution deadline override in milliseconds (1000..600000). Leave blank to inherit project or agent default."
+                      summary="Optional execution deadline override in milliseconds (1000..3600000). Leave blank to inherit project or agent default."
                       defaultValue="Inherit (Project / Agent Default)"
-                      validValues={['1000 to 600000 ms (up to 10 minutes)']}
+                      validValues={['1000 to 3600000 ms (up to 60 minutes)']}
                       example="120000"
                       docHref="/docs/scripted-workflows-and-transition-helpers#failure-policies"
                       testId="hook-timeout-help"
@@ -522,7 +522,7 @@ function AttachHookDialogInner({
                       id="hook-timeout-override-input"
                       type="number"
                       min="1000"
-                      max="600000"
+                      max="3600000"
                       step="1000"
                       className="workflow-form-control workflow-timeout-input-control"
                       placeholder="Inherit project/agent default"
@@ -535,8 +535,8 @@ function AttachHookDialogInner({
                         } else {
                           const parsed = parseInt(val, 10);
                           setTimeoutMs(Number.isNaN(parsed) ? null : parsed);
-                          if (!Number.isNaN(parsed) && (parsed < 1000 || parsed > 600000)) {
-                            setError('Hook timeout override must be between 1,000 and 600,000 ms (up to 10 minutes).');
+                          if (!Number.isNaN(parsed) && (parsed < 1000 || parsed > 3600000)) {
+                            setError('Hook timeout override must be between 1,000 and 3,600,000 ms (up to 60 minutes).');
                           } else {
                             setError(null);
                           }
@@ -564,20 +564,9 @@ function AttachHookDialogInner({
                         setTimeoutMs(60000);
                         setError(null);
                       }}
-                      data-testid="hook-timeout-preset-60s"
+                      data-testid="hook-timeout-preset-1m"
                     >
-                      60s
-                    </button>
-                    <button
-                      type="button"
-                      className="workflow-btn workflow-btn-secondary workflow-btn-xs"
-                      onClick={() => {
-                        setTimeoutMs(180000);
-                        setError(null);
-                      }}
-                      data-testid="hook-timeout-preset-3m"
-                    >
-                      3m
+                      1m
                     </button>
                     <button
                       type="button"
@@ -601,9 +590,42 @@ function AttachHookDialogInner({
                     >
                       10m
                     </button>
+                    <button
+                      type="button"
+                      className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+                      onClick={() => {
+                        setTimeoutMs(1200000);
+                        setError(null);
+                      }}
+                      data-testid="hook-timeout-preset-20m"
+                    >
+                      20m
+                    </button>
+                    <button
+                      type="button"
+                      className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+                      onClick={() => {
+                        setTimeoutMs(1800000);
+                        setError(null);
+                      }}
+                      data-testid="hook-timeout-preset-30m"
+                    >
+                      30m
+                    </button>
+                    <button
+                      type="button"
+                      className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+                      onClick={() => {
+                        setTimeoutMs(3600000);
+                        setError(null);
+                      }}
+                      data-testid="hook-timeout-preset-60m"
+                    >
+                      60m
+                    </button>
                   </div>
                   <span className="workflow-form-hint">
-                    Override transition gate execution deadline up to 10 minutes (600,000 ms).
+                    Override transition gate execution deadline up to 60 minutes (3,600,000 ms).
                   </span>
                 </div>
               )}

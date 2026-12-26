@@ -141,8 +141,8 @@ export function WorkflowStudioPage({
   const [syncAlert, setSyncAlert] = useState<{ kind: 'info' | 'danger'; text: string } | null>(null);
 
   const handleSaveProjectTimeout = async (val: number | null) => {
-    if (val !== null && (Number.isNaN(val) || val < 1000 || val > 600000)) {
-      setTimeoutError('Timeout must be between 1,000 and 600,000 ms (up to 10 minutes).');
+    if (val !== null && (Number.isNaN(val) || val < 1000 || val > 3600000)) {
+      setTimeoutError('Timeout must be between 1,000 and 3,600,000 ms (up to 60 minutes).');
       return;
     }
     try {
@@ -433,7 +433,7 @@ export function WorkflowStudioPage({
               </h2>
               <FieldHelpHint
                 title="Project Default Gate Timeout"
-                summary="Default execution deadline in milliseconds (1,000 to 600,000 ms) inherited by all workflow interceptor gates in this project unless overridden per hook."
+                summary="Default execution deadline in milliseconds (1,000 to 3,600,000 ms) inherited by all workflow interceptor gates in this project unless overridden per hook."
                 defaultValue="Inherit agent default"
                 docHref="/docs/scripted-workflows-and-transition-helpers#the-transition-helper-pipeline"
                 tabbable={true}
@@ -444,14 +444,14 @@ export function WorkflowStudioPage({
               An attached transition agent acts as an automatic clean-room approval gate (Transition, then Clean-Room Agent, then completion). It records its review comment on the ticket and returns pass or fail to the calling agent. A terminal transition with no gate enabled simply completes without review.
             </Callout>
             <p className="workflow-project-timeout-description">
-              Inherited timeout for all workflow interceptor gates in this project unless overridden by a hook. Max 10 minutes (600,000 ms).
+              Inherited timeout for all workflow interceptor gates in this project unless overridden by a hook. Max 60 minutes (3,600,000 ms).
             </p>
           </div>
           <div className="workflow-project-timeout-controls">
             <input
               type="number"
               min="1000"
-              max="600000"
+              max="3600000"
               step="1000"
               className="workflow-form-control workflow-timeout-input"
               placeholder="Inherit agent"
@@ -464,8 +464,8 @@ export function WorkflowStudioPage({
                 } else {
                   const parsed = parseInt(v, 10);
                   setOverrideTimeout(Number.isNaN(parsed) ? null : parsed);
-                  if (!Number.isNaN(parsed) && (parsed < 1000 || parsed > 600000)) {
-                    setTimeoutError('Timeout must be between 1,000 and 600,000 ms (up to 10 minutes).');
+                  if (!Number.isNaN(parsed) && (parsed < 1000 || parsed > 3600000)) {
+                    setTimeoutError('Timeout must be between 1,000 and 3,600,000 ms (up to 60 minutes).');
                   } else {
                     setTimeoutError(null);
                   }
@@ -480,20 +480,9 @@ export function WorkflowStudioPage({
                 setOverrideTimeout(60000);
                 setTimeoutError(null);
               }}
-              data-testid="project-timeout-preset-60s"
+              data-testid="project-timeout-preset-1m"
             >
-              60s
-            </button>
-            <button
-              type="button"
-              className="workflow-btn workflow-btn-secondary workflow-btn-xs"
-              onClick={() => {
-                setOverrideTimeout(180000);
-                setTimeoutError(null);
-              }}
-              data-testid="project-timeout-preset-3m"
-            >
-              3m
+              1m
             </button>
             <button
               type="button"
@@ -516,6 +505,39 @@ export function WorkflowStudioPage({
               data-testid="project-timeout-preset-10m"
             >
               10m
+            </button>
+            <button
+              type="button"
+              className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+              onClick={() => {
+                setOverrideTimeout(1200000);
+                setTimeoutError(null);
+              }}
+              data-testid="project-timeout-preset-20m"
+            >
+              20m
+            </button>
+            <button
+              type="button"
+              className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+              onClick={() => {
+                setOverrideTimeout(1800000);
+                setTimeoutError(null);
+              }}
+              data-testid="project-timeout-preset-30m"
+            >
+              30m
+            </button>
+            <button
+              type="button"
+              className="workflow-btn workflow-btn-secondary workflow-btn-xs"
+              onClick={() => {
+                setOverrideTimeout(3600000);
+                setTimeoutError(null);
+              }}
+              data-testid="project-timeout-preset-60m"
+            >
+              60m
             </button>
             <button
               type="button"

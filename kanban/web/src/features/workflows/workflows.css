@@ -767,6 +767,26 @@
   flex-wrap: wrap;
 }
 
+.workflow-timeout-presets-row {
+  display: flex;
+  gap: 0.375rem;
+  flex-wrap: wrap;
+  margin-top: 0.5rem;
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .workflow-timeout-input,
+  #template-timeout-input {
+    min-height: var(--tap-min, 44px);
+  }
+
+  .workflow-project-timeout-controls .workflow-btn,
+  .workflow-timeout-presets-row .workflow-btn {
+    min-height: var(--tap-min, 44px);
+    min-width: var(--tap-min, 44px);
+  }
+}
+
 .workflow-project-timeout-success {
   margin-top: 0.5rem;
   color: var(--ok-fg);

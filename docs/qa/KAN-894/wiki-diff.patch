@@ -1,0 +1,154 @@
+diff --git a/Automating-Workflows-and-QA-Gates.md b/Automating-Workflows-and-QA-Gates.md
+index 706f1c2..1372be7 100644
+--- a/Automating-Workflows-and-QA-Gates.md
++++ b/Automating-Workflows-and-QA-Gates.md
+@@ -56,7 +56,7 @@ Configure column rules, timeouts, and repository mirrors visually in **Project S
+ ![Workflow Transition Studio Rules and Order](images/15-workflow-transition-studio.png)
+ 
+ ### Studio Capabilities
+-- **Project Default Gate Timeout:** Set a project-wide deadline (`1,000` to `600,000` ms, up to 10 minutes, with quick presets `60s`, `3m`, `5m`, `10m`) inherited by hooks unless overridden per hook.
++- **Project Default Gate Timeout:** Set a project-wide deadline (`1,000` to `3,600,000` ms, up to 60 minutes, with quick presets `1m`, `5m`, `10m`, `20m`, `30m`, `60m`) inherited by hooks unless overridden per hook.
+ - **Transition Rule Cards:** Attach multiple hooks to any column move (such as `* Any State -> Done`, `In Progress -> In Review`, or `In Review -> Done`) and reorder them by dragging.
+ - **Scoped Field Mutations:** Explicitly check which fields (`labels`, `priority`, `assignees`, `start_date`, `due_date`, `cycle`, or `custom_fields.<slug>`) a mutator is allowed to edit.
+ 
+@@ -68,7 +68,7 @@ Configure column rules, timeouts, and repository mirrors visually in **Project S
+ 2. **Pick a Transition Rule:** Locate the rule card for your column move (or click **+ Add Transition Rule**).
+ 3. **Click + Add Hook:** Open the **Attach Workflow Helper Hook** dialog.
+ 4. **Name & Choose Hook Kind:** Enter a Hook Name (for example `reality-checker-done-gate`), choose `sync_validator`, `sync_mutator`, or `agent_interceptor`, and select `fail_closed` or `fail_open_warn`.
+-5. **Select Wasm Module or AI Agent:** Pick an approved Wasm module or registered Agent Definition. The dialog pulls the agent's timeout (`1,000` to `600,000` ms, up to 10 minutes) and lets you allow specific mutable fields.
++5. **Select Wasm Module or AI Agent:** Pick an approved Wasm module or registered Agent Definition. The dialog pulls the agent's timeout (`1,000` to `3,600,000` ms, up to 60 minutes) and lets you allow specific mutable fields.
+ 6. **Click Attach Hook** to save it to the pipeline.
+ 7. **Test in Dry-Run:** Click **Dry-Run Against Sample Ticket**, pick a sample fixture or live ticket, and click **Run Dry-Run** to inspect hook timings (`1.2ms`, `3.4ms`), logs, and verdicts before enabling it on live sprints.
+ 
+@@ -148,9 +148,9 @@ During execution, `InAppSdkHarness` caps tool usage at `MAX_TURNS_LIMIT = 7` tur
+ 
+ Set up an automated clean-room QA gate over your Git repo in four steps:
+ 
+-1. **Step 1 - Connect an AI Provider (`/admin/ai`):** Register OpenAI, Google Gemini, or local Ollama, click **Probe Models**, and set a cutoff timeout (`1,000` to `600,000` ms; for Ollama, confirm `Context Window (num_ctx)` under Advanced Settings).
++1. **Step 1 - Connect an AI Provider (`/admin/ai`):** Register OpenAI, Google Gemini, or local Ollama, click **Probe Models**, and set a cutoff timeout (`1,000` to `3,600,000` ms; for Ollama, confirm `Context Window (num_ctx)` under Advanced Settings).
+ 2. **Step 2 - Bind a Read-Only Git Mirror (`/projects/<KEY>/settings/workflows`):** Add your repository under **Git Repository Bindings** (`bare_git_tools` or `ro_vfs_mount`) and click **Refresh Mirror**.
+-3. **Step 3 - Register & Validate Your QA Agent (`/admin/agents`):** Create `@reality-checker` with `in_app_sdk`, select your probed model and `bare_git_tools`, pick read-only MCP tools (`search_tickets`, `read_ticket`, `search_knowledge`, `read_doc`), set `timeout_ms` (default `60,000` ms, up to `600,000` ms), and click **Test Validation**.
++3. **Step 3 - Register & Validate Your QA Agent (`/admin/agents`):** Create `@reality-checker` with `in_app_sdk`, select your probed model and `bare_git_tools`, pick read-only MCP tools (`search_tickets`, `read_ticket`, `search_knowledge`, `read_doc`), set `timeout_ms` (default `60,000` ms, up to `3,600,000` ms), and click **Test Validation**.
+ 4. **Step 4 - Attach `* Any State -> Done` (`+ Workflow` on Done column):** Select `From State: * Any State`, `To State: Done`, `Hook Kind: agent_interceptor`, your `@reality-checker` agent, and `Failure Policy: Fail-Closed`.
+ 
+ ![Edit @reality-checker Agent Definition with Probed Models](images/64-agent-qa-done-definition.png)
+@@ -187,7 +187,7 @@ Compare what happens on a real board when tickets try to enter **Done**:
+ 
+ ![Step 1: Ollama Provider Probed with nemotron-3-super:latest](images/rc-ollama-01-provider-probe.png)
+ 
+-2. **Define `@reality-checker` (`/admin/agents`):** Select `in_app_sdk`, `ollama`, `nemotron-3-super:latest`, and `60000` ms+ timeout (supported up to `600,000` ms).
++2. **Define `@reality-checker` (`/admin/agents`):** Select `in_app_sdk`, `ollama`, `nemotron-3-super:latest`, and `60000` ms+ timeout (supported up to `3,600,000` ms).
+ 
+ ![Step 2: Reality-Checker Agent Definition](images/rc-ollama-02-agent-definition.png)
+ 
+diff --git a/MCP-Tools-and-Commands.md b/MCP-Tools-and-Commands.md
+index cc96d14..9aee2b5 100644
+--- a/MCP-Tools-and-Commands.md
++++ b/MCP-Tools-and-Commands.md
+@@ -293,7 +293,7 @@ sequenceDiagram
+ ### 9. `manage_ai_and_agent_runners`
+ - **Purpose:** Register AI providers, set token caps, define autonomous agents, mint single-use runner enrollment tokens, and revoke runners.
+ - **Required:** `action` (`list_providers`, `upsert_provider`, `disable_provider`, `set_budget`, `get_budget_usage`, `upsert_agent_definition`, `list_agent_definitions`, `delete_agent_definition`, `mint_runner_enrollment_token`, `list_remote_runners`, `revoke_remote_runner`, `help`).
+-- **Optional:** `id`, `provider_kind` (`openai`, `ollama`, `gemini`, `fixture`), `display_name`, `base_url`, `model_allowlist`, `residency_tier`, `priority`, `settings`, `api_key`, `is_enabled`, `project_id`, `project`, `project_key`, `provider_config_id`, `period_kind` (`daily`, `monthly`), `token_cap` (`0..10000000000`), `slug`, `agent`, `harness_kind` (`in_app_sdk`, `cli_pipe`, `remote_runner`), `model_id`, `cli_binary_allowlist_id` (`agy`, `codex`, `gemini-cli`, `claude-code`), `cli_args`, `remote_runner_pool_slug`, `repo_access_mode` (`none`, `bare_git_tools`, `ro_vfs_mount`), `mcp_allowed_tools`, `system_instructions_md`, `timeout_ms` (`1000..600000`), `pool_slug`, `ttl_seconds` (`60..900`), `status`, `runner_id`, `confirm`, `lod`.
++- **Optional:** `id`, `provider_kind` (`openai`, `ollama`, `gemini`, `fixture`), `display_name`, `base_url`, `model_allowlist`, `residency_tier`, `priority`, `settings`, `api_key`, `is_enabled`, `project_id`, `project`, `project_key`, `provider_config_id`, `period_kind` (`daily`, `monthly`), `token_cap` (`0..10000000000`), `slug`, `agent`, `harness_kind` (`in_app_sdk`, `cli_pipe`, `remote_runner`), `model_id`, `cli_binary_allowlist_id` (`agy`, `codex`, `gemini-cli`, `claude-code`), `cli_args`, `remote_runner_pool_slug`, `repo_access_mode` (`none`, `bare_git_tools`, `ro_vfs_mount`), `mcp_allowed_tools`, `system_instructions_md`, `timeout_ms` (`1000..3600000`), `pool_slug`, `ttl_seconds` (`60..900`), `status`, `runner_id`, `confirm`, `lod`.
+ 
+ ### 10. `override_ticket_provenance`
+ - **Purpose:** Audited admin overrides for `Created by`, Hard WIP limits, and issue unarchivals with a mandatory `reason`.
+diff --git a/Using-AI-Agents-and-Runners.md b/Using-AI-Agents-and-Runners.md
+index b537bb7..3cbf1fb 100644
+--- a/Using-AI-Agents-and-Runners.md
++++ b/Using-AI-Agents-and-Runners.md
+@@ -109,7 +109,7 @@ Tune model behavior per provider in **Advanced Settings**:
+ | `top_p` | `provider-top-p-input` (`settings.top_p`) | `0.0` to `1.0` | `1.0` | Nucleus sampling probability cutoff. |
+ | `max_tokens` | `provider-max-tokens-input` (`settings.max_tokens`) | `1` to `128000` | `4096` | Maximum output tokens generated per response. |
+ | `num_ctx` | `provider-num-ctx-input` (`settings.num_ctx`, `ollama` only) | `2048` to `262144` (integer, `> max_tokens`) | `65536` | Total prompt, tool, and output context window for Ollama; fallback `KANBAN_OLLAMA_NUM_CTX` or `--num-ctx`. |
+-| `timeout_ms` / `cutoff_timeout_ms` | `provider-timeout-ms-input` (`settings.timeout_ms`, `settings.cutoff_timeout_ms`) | `1000` to `600000` ms | `30000` ms | Hard deadline (up to 10 minutes) before aborting a slow model call. |
++| `timeout_ms` / `cutoff_timeout_ms` | `provider-timeout-ms-input` (`settings.timeout_ms`, `settings.cutoff_timeout_ms`) | `1000` to `3600000` ms | `1800000` ms | Hard deadline (up to 60 minutes) before aborting a slow model call. |
+ | `model_allowlist` | `provider-models-input` | `>= 1` non-empty model IDs | Probed list | Permitted model identifiers for completions and agent definitions. |
+ | `mtls_client_cert_pem` | `provider-mtls-cert-input` (`settings.mtls_client_cert_pem`) | PEM Certificate | Empty | Optional client certificate for mutual TLS provider endpoints. |
+ 
+@@ -155,7 +155,7 @@ Create specialized AI team members (such as `@reality-checker`, `@qa-gatekeeper`
+ 
+ ### Creating and Testing a Custom Agent Role
+ 1. Click **+ Register Agent** in `/admin/agents` (or call `POST /api/v1/workspaces/{ws}/agent-definitions`).
+-2. Give the agent a permanent slug (for example `reality-checker`) and choose its **Harness Kind** (`in_app_sdk`, `cli_pipe`, or `remote_runner`), provider/model, and cutoff timeout (`1,000` to `600,000` ms).
++2. Give the agent a permanent slug (for example `reality-checker`) and choose its **Harness Kind** (`in_app_sdk`, `cli_pipe`, or `remote_runner`), provider/model, and cutoff timeout (`1,000` to `3,600,000` ms).
+ 3. Choose its **Repository Access Mode** and allowed read-only MCP tools (`search_tickets`, `read_ticket`, `search_knowledge`, `read_doc`).
+ 4. Write Markdown **System Instructions** (when left empty or when `reality_checker` is enabled, `InAppSdkHarness` automatically applies `load_reality_checker_guidance()` for strict evidence-based QA).
+ 5. Click **Save Agent**, then click **Test Validation** (calling `POST /api/v1/agent-definitions/{agent}:validate`).
+@@ -257,7 +257,7 @@ uv run kanban-agent-runner run --config ~/.local/state/kanban-runner/runner.toml
+ 
+ ## Multi-Provider Benchmark Cutoff Timeout Guide
+ 
+-Every provider, workflow hook, project default, and agent definition supports a configurable timeout (`1,000` to `600,000` ms, up to 10 minutes). At runtime, `resolve_effective_gate_timeout_ms` (`kanban/workflows/gate_types.py`) resolves precedence strictly as `hook -> project -> agent -> 60,000 ms`, capped by `provider.settings.timeout_ms`.
++Every provider, workflow hook, project default, and agent definition supports a configurable timeout (`1,000` to `3,600,000` ms, up to 60 minutes). At runtime, `resolve_effective_gate_timeout_ms` (`kanban/workflows/gate_types.py`) resolves precedence strictly as `hook -> project -> agent -> 60,000 ms`, capped by `provider.settings.timeout_ms`.
+ 
+ When an upstream model exceeds its budget, the worker fails closed (`GATE_TIMEOUT`, `decision="timed_out"`, `outcome_kind="timeout"`, `system_error=False`), posts a `🛑🤖 Gate` timeout note, leaves the ticket in its source state, and leaves `rework_rejection_streak` untouched (infrastructure errors record `system_error=True` with a `⚠️🤖 Gate` warning).
+ 
+diff --git a/Workspace-Project-and-Admin-Settings.md b/Workspace-Project-and-Admin-Settings.md
+index 73dd686..aa5d08b 100644
+--- a/Workspace-Project-and-Admin-Settings.md
++++ b/Workspace-Project-and-Admin-Settings.md
+@@ -141,7 +141,7 @@ The **General** tab (`Standard -> General`) configures core project identity and
+ - **Project Name & Description:** Display title (1 to 120 characters) and canonical UTF-8 Markdown project brief.
+ - **Enable Modules & Default Modules:** Enables project modules and selects which modules auto-attach to newly created work items.
+ - **Agent-Safe Sequence Numbering (`skip_loaded_sequence_numbers`):** Project-level override skipping distracting sequence numbers (`13`, `69`, `88`, `404`, `420`, `666`, `1337`, `1488`).
+-- **Auto-Archive Days & Default Workflow Gate Timeout:** Optional archival window (1 to 365 days) after completion/cancellation, and project default workflow interceptor deadline (1,000 to 600,000 ms, or inherit agent default).
++- **Auto-Archive Days & Default Workflow Gate Timeout:** Optional archival window (1 to 365 days) after completion/cancellation, and project default workflow interceptor deadline (1,000 to 3,600,000 ms, or inherit agent default).
+ 
+ ### Project Feature Toggles
+ The **Features** tab (`Standard -> Features`) exposes non-destructive tri-state overrides (`Inherit (On/Off)`, `Enabled`, `Disabled`) per project without deleting existing items:
+@@ -258,7 +258,7 @@ Open **Project Settings -> Advanced -> Workflow Automation** (`/projects/:proj/s
+ | `failure_policy` | Action taken if helper times out or rejects | `"fail_closed"`, `"fail_open_warn"` | `"fail_closed"` | Fail-closed guarantees invalid transitions never commit |
+ | `wasm_module_sha256` | SHA-256 digest of sandboxed Wasm module | 64-character lowercase hex string | Required for Wasm | Verifies bytecode authenticity before in-process execution |
+ | `agent` | Identifier of registered autonomous agent | Valid agent slug (e.g. `reality-checker`) | Required for Agent | Binds asynchronous gate to configured LLM or CLI runner harness |
+-| `timeout_ms` | Maximum allowed execution time in milliseconds | Integer between 1000 and 600000 ms (10m) | 60000 for Agent | Resolves `hook -> project -> agent -> 60000`, capped by `provider.settings.timeout_ms` |
++| `timeout_ms` | Maximum allowed execution time in milliseconds | Integer between 1000 and 3600000 ms (60m) | 60000 for Agent | Resolves `hook -> project -> agent -> 60000`, capped by `provider.settings.timeout_ms` |
+ | `allowed_mutable_fields` | Explicit field allowlist for mutator hooks | List of field names (`labels`, `priority`, `assignees`, `start_date`, `due_date`, `cycle`, `custom_fields.<slug>`) | `[]` (Empty) | Enforces least-privilege mutation; `state` and `description` are forbidden |
+ | `repo_slug` | Identifier for project bare Git mirror | Regex `^[a-z0-9][a-z0-9-]{1,62}$` | Required | Names binding in API; bare mirror stored at `<KANBAN_REPO_MIRROR_DIR>/<workspace_id>/<binding_id>.git` |
+ | `remote_url` | Upstream Git repository clone URL | HTTPS or SSH Git URL | Required | Validated against SSRF policy before initiating background fetch |
+@@ -271,7 +271,7 @@ Open **Project Settings -> Advanced -> Workflow Automation** (`/projects/:proj/s
+ - **name, from_state, to_state:** Names the rule (`qa-done-gatekeeper`) and matches moves from a specific column (or wildcard `null`) into a protected destination column (`Done`).
+ - **hook_kind & failure_policy:** `sync_validator` runs fast in-process checks (<25ms); `sync_mutator` updates safe metadata fields; `agent_interceptor` runs an async AI reviewer against your read-only repo. `fail_closed` blocks incomplete moves; `fail_open_warn` logs warnings without blocking.
+ - **wasm_module_sha256:** Pins the exact SHA-256 hash of compiled Wasm bytecode.
+-- **agent & timeout_ms:** Selects the agent slug and timeout (`1,000` to `600,000` ms, default `60,000` ms, resolved `hook -> project -> agent -> 60000` and capped by provider timeout).
++- **agent & timeout_ms:** Selects the agent slug and timeout (`1,000` to `3,600,000` ms, default `60,000` ms, resolved `hook -> project -> agent -> 60000` and capped by provider timeout).
+ - **allowed_mutable_fields:** Restricts mutators to `labels`, `priority`, `assignees`, `start_date`, `due_date`, `cycle`, and `custom_fields.<slug>` (never `state` or `description_markdown`).
+ - **repo_slug, remote_url, default_ref, access_mode, credential:** Binds an HTTPS or SSH Git remote (with private-IP SSRF blocking) into `<KANBAN_REPO_MIRROR_DIR>/<workspace_id>/<binding_id>.git` for read-only inspection (`ro_vfs_mount` or `bare_git_tools`).
+ 
+@@ -280,7 +280,7 @@ Open **Project Settings -> Advanced -> Workflow Automation** (`/projects/:proj/s
+ 1. Open `/projects/<PROJECT_KEY>/settings/workflows`.
+ 2. Locate your target transition (for example, `In Review -> Done`) and click **+ Add Hook**.
+ 3. Enter a **Hook Name**, choose **Hook Kind** (`sync_validator`, `sync_mutator`, or `agent_interceptor`), and choose **Failure Policy**.
+-4. Pick the Wasm module, agent definition (with timeout between `1,000` and `600,000` ms), or allowed mutable fields, then save.
++4. Pick the Wasm module, agent definition (with timeout between `1,000` and `3,600,000` ms), or allowed mutable fields, then save.
+ 5. Click **Dry-Run Against Sample Ticket** (or pick an existing issue) and click **Run Dry-Run** to verify timings and verdicts without changing database state.
+ 
+ ### Step-by-Step Guide: Binding Git Repositories
+@@ -449,7 +449,7 @@ Open **Administration -> AI Providers** (`/admin/ai` or `/workspaces/:ws/setting
+ | `base_url` | Upstream API endpoint address | Valid HTTP or HTTPS URL | Provider default | Local Ollama uses `http://127.0.0.1:11434`; cloud requires HTTPS |
+ | `api_key` | Secret cryptographic provider credential | String (Write-only custody) | None | Stored encrypted in PostgreSQL; zero `input[type="password"]` fields in drawer DOM |
+ | `model_allowlist` | Permitted model identifiers for dispatch | Array of strings (`>= 1` non-empty model IDs) | Probed list | Only allowlisted models are accessible for completion and agent execution |
+-| `timeout_ms` / `cutoff_timeout_ms` | Hard ceiling on provider HTTP transactions | Integer between 1000 and 600000 ms (10m) | 30000 ms | Upstream requests exceeding timeout fail closed with `GATE_TIMEOUT` (up to 600s) |
++| `timeout_ms` / `cutoff_timeout_ms` | Hard ceiling on provider HTTP transactions | Integer between 1000 and 3600000 ms (60m) | 1800000 ms | Upstream requests exceeding timeout fail closed with `GATE_TIMEOUT` (up to 3600s) |
+ | `temperature` | Randomness parameter for model sampling | Float between 0.0 and 2.0 | 0.7 | Low values (`0.1` to `0.3`) ensure deterministic verification gate verdicts |
+ | `top_p` | Nucleus sampling probability cutoff | Float between 0.0 and 1.0 | 1.0 | Filters tail tokens; 1.0 evaluates the full cumulative distribution |
+ | `max_tokens` | Maximum generation token ceiling | Integer between 1 and 128000 tokens | 4096 | Constrains generation size to avoid runaway completion loops |
+@@ -464,7 +464,7 @@ Open **Administration -> AI Providers** (`/admin/ai` or `/workspaces/:ws/setting
+ 
+ - **provider_kind, base_url, api_key:** Supports `gemini`, `openai`, and `ollama`. API keys are write-only and encrypted with `MASTER_KEK`.
+ - **model_allowlist & num_ctx:** Only allowlisted models can execute. For Ollama, `num_ctx` (`2,048` to `262,144`, default `65,536` via UI `provider-num-ctx-input`, `settings.num_ctx`, or `KANBAN_OLLAMA_NUM_CTX`) must strictly exceed `max_tokens`.
+-- **timeout_ms & cutoff_timeout_ms:** Hard request timeout (`1,000` to `600,000` ms, default `30,000` ms). Gate timeouts resolve `hook -> project -> agent -> 60000` capped by `provider.settings.timeout_ms`.
++- **timeout_ms & cutoff_timeout_ms:** Hard request timeout (`1,000` to `3,600,000` ms, default `1,800,000` ms). Gate timeouts resolve `hook -> project -> agent -> 60000` capped by `provider.settings.timeout_ms`.
+ - **token_cap & failover order:** Setting `token_cap = 0` enforces an immediate Hard AI Freeze (`BudgetExceeded`); `PUT /api/v1/admin/ai/providers/order` controls failover priority.
+ 
+ ---
+@@ -494,7 +494,7 @@ Open **Administration -> Agents** (`/admin/agents` or `/projects/:proj/settings/
+ | `repo_access_mode` | Repository filesystem access permissions | `none`, `ro_vfs_mount`, `bare_git_tools` | `none` | `ro_vfs_mount` mounts Git repo read-only; prevents code tampering |
+ | `mcp_allowed_tools` | Permitted Model Context Protocol tools | Array of tool names | Basic read set | Restricts capabilities to least-privilege allowlist (`search_tickets`, `read_ticket`, `search_knowledge`, `read_doc`) |
+ | `system_instructions_md`| Persona prompt and operational charter | Canonical UTF-8 Markdown | `load_reality_checker_guidance()` when empty | Directs reasoning behavior and verification requirements |
+-| `timeout_ms` | Maximum execution time before cancellation | Integer between 1000 and 600000 ms (10m) | 60000 ms | Hard cutoff ceiling; uncompleted tasks fail closed safely (up to 600s) |
++| `timeout_ms` | Maximum execution time before cancellation | Integer between 1000 and 3600000 ms (60m) | 60000 ms | Hard cutoff ceiling; uncompleted tasks fail closed safely (up to 3600s) |
+ | `project_id` | Project scoping and tenancy binding | Valid UUID or null | Null (Workspace) | Enforces PostgreSQL `FORCE ROW LEVEL SECURITY` tenant isolation |
+ | `agent_onboarding_prefs`| User preferences for agent onboarding | JSON object | `{}` | Stores execution mode, model strategy, and QA rigor from `/llms.txt` |
+ 
