@@ -1,9 +1,9 @@
 4cc949ff8c1f2f698082f04202e6b60f6f15193ca814432ae70e2194b807a3f8  database/dsn.py
 0f76cd7b952a404ffa8456be8a90d711fa7a669ebc3749dfb610ad2f45845f07  database/tests/test_dsn_hardening.py
-94af9363ed1f6666ad3d372f81a3438f198f46d2c299ac0b2906f9b56996abbe  docs/qa/KAN-906/api-specialist-review.md
+b212b6113a6ad87f0903b3070c308efc3425f3cc6d1529184d94837fcb4fde83  docs/qa/KAN-906/api-specialist-review.md
 c675f671523ac8494487932e840e06f7817639a5256b1c2b0a2969788771abb7  docs/qa/KAN-906/build-check.txt
 054409c6b8239a0970f28396990f9bf9cc4c60998d6927beac951ff5784f28bf  docs/qa/KAN-906/git-diff.patch
-6ab6fdb48b17026b8caef0fa6c91604c0ce622acddc9e15e1129ce4a58c9a7e2  docs/qa/KAN-906/message-to-reality-checker.md
+75c2cd0eba2b8e67e9605fb2cca984f994d48bdbb4ab1f248940ccd28f9d2bdf  docs/qa/KAN-906/message-to-reality-checker.md
 0248c003de7d451675af45b2089a59c667ab0ecec7007816b2230dd6495469ee  docs/qa/KAN-906/ui-specialist-review.md
 3cfa97654315cfac2f6c682f3b207b7ecb552eaa18b5e83d0349af90e0f7358b  docs/qa/KAN-906/unit-test-results.txt
 1e3eee2d5d433ff67d13db96ce7082e73140eac6635391ce3b14767050898df3  kanban/issues/proof.py
