@@ -744,6 +744,7 @@ def test_resolve_mode_dsn_and_pg_snapshot_query(
     # DSN via KANBAN_DB_HOST + password file
     pw_file = tmp_path / "db_pw"
     pw_file.write_text("my_secret_pw\n", encoding="utf-8")
+    pw_file.chmod(0o600)
     monkeypatch.setenv("KANBAN_DB_HOST", "pg-internal")
     monkeypatch.setenv("KANBAN_DB_PASSWORD_FILE", str(pw_file))
     dsn_host = _resolve_db_url(mode="slim", euid=65532, keyring_path=None)

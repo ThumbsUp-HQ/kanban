@@ -59,6 +59,7 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _write(path: Path, content: bytes | str) -> str:
     path.write_bytes(content.encode() if isinstance(content, str) else content)
+    path.chmod(0o600)
     return str(path)
 
 

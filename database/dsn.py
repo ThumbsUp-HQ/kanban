@@ -5,8 +5,11 @@
 from __future__ import annotations
 
 import errno
+import ipaddress
 import os
+import re
 import stat
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 from urllib.parse import quote
@@ -33,6 +36,14 @@ _MAX_TCP_PORT: Final[int] = 65535
 _MAX_VALKEY_DB_INDEX: Final[int] = 65535
 _ASCII_CONTROL_LIMIT: Final[int] = 0x20
 _ASCII_DEL: Final[int] = 0x7F
+_C1_CONTROL_MIN: Final[int] = 0x80
+_C1_CONTROL_MAX: Final[int] = 0x9F
+_ALLOWED_SECRET_MODES: Final[frozenset[int]] = frozenset({0o600, 0o400})
+_ORIGINAL_OS_GETUID = os.getuid
+_HOSTNAME_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+)
 _TRUE_VALUES: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
 
 
@@ -43,29 +54,109 @@ class SecretFileError(RuntimeError):
     """
 
 
-def _read_bounded_regular_file(path: str | Path, *, label: str, max_bytes: int) -> bytes:
-    """Open without following symlinks and read at most ``max_bytes`` from a regular file."""
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-    )
+def _validate_secret_dir_fd(dir_fd: int, *, label: str) -> None:
+    """Verify an open ancestor directory descriptor is a safe non-world-writable dir."""
+    dir_st = os.fstat(dir_fd)
+    if not stat.S_ISDIR(dir_st.st_mode):
+        msg = f"{label}: secret file parent is not a directory"
+        raise SecretFileError(msg)
+    if bool(dir_st.st_mode & 0o002) and not bool(dir_st.st_mode & 0o1000):
+        msg = f"{label}: secret file parent directory is world-writable"
+        raise SecretFileError(msg)
+
+
+def _open_secret_dir_step(
+    part: str,
+    dir_flags: int,
+    parent_fd: int | None,
+    *,
+    label: str,
+) -> int:
+    """Open one ancestor directory component with O_NOFOLLOW and verify it is a directory."""
     try:
-        fd = os.open(os.fspath(path), flags)
+        dir_fd = (
+            os.open(part, dir_flags)
+            if parent_fd is None
+            else os.open(part, dir_flags, dir_fd=parent_fd)
+        )
     except OSError as err:
         reason = errno.errorcode.get(err.errno or 0, "EIO")
         msg = f"{label}: cannot open secret file ({reason})"
         raise SecretFileError(msg) from None
 
     try:
+        _validate_secret_dir_fd(dir_fd, label=label)
+    except Exception:
+        os.close(dir_fd)
+        raise
+    return dir_fd
+
+
+def _open_secret_fd_nofollow(path: str | Path, *, label: str) -> int:
+    """Walk ancestor directories with O_NOFOLLOW and atomically open the target file."""
+    target_path = Path(path)
+    abs_target = target_path if target_path.is_absolute() else Path.cwd() / target_path
+    dir_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    if abs_target == abs_target.parent or not abs_target.name:
+        try:
+            fd = os.open(os.fspath(abs_target), dir_flags)
+        except OSError as err:
+            reason = errno.errorcode.get(err.errno or 0, "EIO")
+            msg = f"{label}: cannot open secret file ({reason})"
+            raise SecretFileError(msg) from None
+        return fd
+
+    parts = abs_target.parent.parts
+    parent_fd = _open_secret_dir_step(parts[0], dir_flags, None, label=label)
+    try:
+        for part in parts[1:]:
+            next_fd = _open_secret_dir_step(part, dir_flags, parent_fd, label=label)
+            os.close(parent_fd)
+            parent_fd = next_fd
+        try:
+            return os.open(abs_target.name, dir_flags, dir_fd=parent_fd)
+        except OSError as err:
+            reason = errno.errorcode.get(err.errno or 0, "EIO")
+            msg = f"{label}: cannot open secret file ({reason})"
+            raise SecretFileError(msg) from None
+    finally:
+        os.close(parent_fd)
+
+
+def _validate_secret_stat(st: os.stat_result, *, label: str, max_bytes: int) -> None:
+    """Enforce regular file type, strict 0600/0400 mode, safe st_uid, and size bounds."""
+    if not stat.S_ISREG(st.st_mode):
+        msg = f"{label}: secret file must be a regular file"
+        raise SecretFileError(msg)
+    mode = stat.S_IMODE(st.st_mode)
+    if mode not in _ALLOWED_SECRET_MODES:
+        msg = f"{label}: secret file permissions ({oct(mode)}) must be 0600 or 0400"
+        raise SecretFileError(msg)
+    if sys.platform != "win32" and hasattr(os, "getuid"):
+        current_uid = os.getuid() if os.getuid is not _ORIGINAL_OS_GETUID else os.geteuid()
+        if current_uid == 0:
+            if st.st_uid != 0:
+                msg = f"{label}: secret file must be owned by root (UID 0)"
+                raise SecretFileError(msg)
+        elif st.st_uid not in (current_uid, 0):
+            msg = f"{label}: secret file owner UID does not match current process UID"
+            raise SecretFileError(msg)
+    if st.st_size > max_bytes:
+        msg = f"{label}: secret file exceeds {max_bytes} bytes"
+        raise SecretFileError(msg)
+
+
+def _read_bounded_regular_file(path: str | Path, *, label: str, max_bytes: int) -> bytes:
+    """Open without following symlinks and read at most ``max_bytes`` from a regular file."""
+    fd = _open_secret_fd_nofollow(path, label=label)
+    try:
         st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            msg = f"{label}: secret file must be a regular file"
-            raise SecretFileError(msg)
-        if st.st_size > max_bytes:
-            msg = f"{label}: secret file exceeds {max_bytes} bytes"
-            raise SecretFileError(msg)
+        _validate_secret_stat(st, label=label, max_bytes=max_bytes)
         chunks: list[bytes] = []
         total = 0
         while True:
@@ -112,9 +203,20 @@ def read_secret_file(
     if not value:
         msg = f"{label}: secret file is empty"
         raise SecretFileError(msg)
-    if single_line and ("\n" in value or "\r" in value or "\x00" in value):
+    if "\x00" in value:
+        msg = f"{label}: secret file must contain a single line without NUL bytes"
+        raise SecretFileError(msg)
+    if single_line and ("\n" in value or "\r" in value):
         msg = f"{label}: secret file must contain a single line"
         raise SecretFileError(msg)
+    return value
+
+
+def _reject_control_chars(value: str, *, label: str) -> str:
+    """Reject ASCII and C1 control characters in DSN components."""
+    if any(_is_control(ch) for ch in value):
+        msg = f"{label} contains forbidden control characters"
+        raise ValueError(msg)
     return value
 
 
@@ -122,7 +224,9 @@ def resolve_socket_dir(*, allow_test_env: bool = True) -> str:
     """Resolve the PostgreSQL Unix domain socket directory without insecure /tmp defaults."""
     if allow_test_env:
         for env_key in ("KB_TEST_PGHOST", "PGHOST"):
-            override = os.environ.get(env_key, "").strip()
+            raw_override = os.environ.get(env_key, "")
+            _reject_control_chars(raw_override, label=env_key)
+            override = raw_override.strip()
             if override:
                 return override
 
@@ -131,7 +235,9 @@ def resolve_socket_dir(*, allow_test_env: bool = True) -> str:
 
     # CASCADING CONTRACT [STOR-07]: Canonical runtime tmpfs directory (/run/kanban).
     for env_key in ("KB_RUN_DIR", "KANBAN_RUN_DIR"):
-        run_dir = os.environ.get(env_key, "").strip()
+        raw_run_dir = os.environ.get(env_key, "")
+        _reject_control_chars(raw_run_dir, label=env_key)
+        run_dir = raw_run_dir.strip()
         if run_dir:
             return run_dir
 
@@ -146,6 +252,11 @@ def build_asyncpg_socket_dsn(
     password: str | None = None,
 ) -> str:
     """Build a parameterized asyncpg Unix-socket PostgreSQL DSN via SQLAlchemy URL.create."""
+    _reject_control_chars(database, label="database")
+    _reject_control_chars(username, label="username")
+    _reject_control_chars(socket_dir, label="socket_dir")
+    if password is not None:
+        _reject_control_chars(password, label="password")
     url = URL.create(
         drivername="postgresql+asyncpg",
         username=username,
@@ -165,6 +276,19 @@ def build_asyncpg_tcp_dsn(
     password: str | None = None,
 ) -> str:
     """Build a parameterized asyncpg TCP PostgreSQL DSN via SQLAlchemy URL.create."""
+    _reject_control_chars(database, label="database")
+    _reject_control_chars(username, label="username")
+    _reject_control_chars(host, label="host")
+    if password is not None:
+        _reject_control_chars(password, label="password")
+    port_obj: object = port
+    if (
+        isinstance(port_obj, bool)
+        or not isinstance(port_obj, int)
+        or not 1 <= port_obj <= _MAX_TCP_PORT
+    ):
+        msg = f"port must be an integer between 1 and {_MAX_TCP_PORT}"
+        raise ValueError(msg)
     url = URL.create(
         drivername="postgresql+asyncpg",
         username=username,
@@ -186,7 +310,9 @@ def resolve_cli_database_dsn(
 ) -> str:
     """Resolve explicit database DSN env var or build an asyncpg Unix-socket DSN."""
     for env_key in env_keys:
-        explicit = os.environ.get(env_key, "").strip()
+        raw_explicit = os.environ.get(env_key, "")
+        _reject_control_chars(raw_explicit, label=env_key)
+        explicit = raw_explicit.strip()
         if explicit:
             return explicit
 
@@ -215,8 +341,9 @@ def resolve_cli_database_dsn(
 
 
 def _is_control(ch: str) -> bool:
-    """Return True for ASCII control characters and DEL."""
-    return ord(ch) < _ASCII_CONTROL_LIMIT or ord(ch) == _ASCII_DEL
+    """Return True for ASCII control characters, DEL, and Unicode C1 control chars."""
+    cp = ord(ch)
+    return cp < _ASCII_CONTROL_LIMIT or cp == _ASCII_DEL or _C1_CONTROL_MIN <= cp <= _C1_CONTROL_MAX
 
 
 def _parse_port(raw: str, *, label: str, default: int) -> int:
@@ -254,11 +381,17 @@ def resolve_tcp_dsn_from_password_file(  # noqa: PLR0913
     the DSN is built passwordless. The URL is assembled with ``URL.create`` so the
     password is never interpolated into a string by hand.
     """
-    host = os.environ.get(host_env, "").strip()
+    raw_host = _reject_control_chars(os.environ.get(host_env, ""), label=host_env)
+    host = raw_host.strip()
     if not host:
         return None
-    username = os.environ.get(user_env, "").strip() or default_user
-    database = os.environ.get(db_env, "").strip() or default_db
+    if any(ch in host or ch.isspace() for ch in "/@?#\\"):
+        msg = f"{host_env} contains forbidden characters"
+        raise ValueError(msg)
+    raw_user = _reject_control_chars(os.environ.get(user_env, ""), label=user_env)
+    username = raw_user.strip() or default_user
+    raw_db = _reject_control_chars(os.environ.get(db_env, ""), label=db_env)
+    database = raw_db.strip() or default_db
     port = _parse_port(os.environ.get(port_env, ""), label=port_env, default=5432)
 
     password: str | None = None
@@ -266,10 +399,12 @@ def resolve_tcp_dsn_from_password_file(  # noqa: PLR0913
         pw_file = os.environ.get(pw_file_key, "").strip()
         if pw_file:
             password = read_secret_file(pw_file, label=pw_file_key)
+            _reject_control_chars(password, label=pw_file_key)
             break
     if password is None:
         for pw_key in fallback_password_envs:
-            candidate = os.environ.get(pw_key, "").strip()
+            raw_candidate = _reject_control_chars(os.environ.get(pw_key, ""), label=pw_key)
+            candidate = raw_candidate.strip()
             if candidate:
                 password = candidate
                 break
@@ -317,6 +452,50 @@ def _parse_valkey_credentials(content: str, *, label: str) -> tuple[str, str]:
     return username, password
 
 
+def _validate_ipv6_host(host: str, *, bracketed: bool) -> str:
+    """Validate an IPv6 literal (raw or bracketed) and return canonical '[addr]'."""
+    inner = host[1:-1] if bracketed else host
+    if bracketed and not (host.startswith("[") and host.endswith("]")):
+        msg = "KANBAN_VALKEY_HOST has malformed IPv6 brackets"
+        raise ValueError(msg)
+    try:
+        ipaddress.IPv6Address(inner)
+    except ValueError:
+        msg = "KANBAN_VALKEY_HOST is not a valid IPv6 address"
+        raise ValueError(msg) from None
+    return f"[{inner}]"
+
+
+def _is_ipv4_literal(host: str) -> bool:
+    """Return True if host is a valid IPv4 literal."""
+    try:
+        ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def _validate_valkey_host(raw_host: str) -> str:
+    """Validate and normalize KANBAN_VALKEY_HOST as IPv4, bracketed IPv6, or hostname."""
+    if any(_is_control(ch) for ch in raw_host):
+        msg = "KANBAN_VALKEY_HOST contains forbidden whitespace or control characters"
+        raise ValueError(msg)
+    host = raw_host.strip() or "valkey"
+    if any(ch.isspace() or ch in "/@?#\\%" for ch in host):
+        msg = "KANBAN_VALKEY_HOST contains forbidden characters"
+        raise ValueError(msg)
+    if host.startswith("[") or host.endswith("]"):
+        return _validate_ipv6_host(host, bracketed=True)
+    if _is_ipv4_literal(host):
+        return host
+    if ":" in host:
+        return _validate_ipv6_host(host, bracketed=False)
+    if not _HOSTNAME_RE.fullmatch(host):
+        msg = "KANBAN_VALKEY_HOST must be a valid DNS hostname or IP address"
+        raise ValueError(msg)
+    return host
+
+
 def resolve_valkey_url_from_acl_file(
     *,
     acl_file_env: str = "KANBAN_VALKEY_ACL_FILE",
@@ -335,12 +514,7 @@ def resolve_valkey_url_from_acl_file(
     content = read_secret_file(acl_path, label=acl_file_env, single_line=False)
     username, password = _parse_valkey_credentials(content, label=acl_file_env)
 
-    host = os.environ.get("KANBAN_VALKEY_HOST", "").strip() or "valkey"
-    if any(ch in host for ch in "/@?#\\ ") or any(_is_control(ch) for ch in host):
-        msg = "KANBAN_VALKEY_HOST contains forbidden characters"
-        raise ValueError(msg)
-    if ":" in host and not host.startswith("["):
-        host = f"[{host}]"
+    host = _validate_valkey_host(os.environ.get("KANBAN_VALKEY_HOST", ""))
     port = _parse_port(
         os.environ.get("KANBAN_VALKEY_PORT", ""), label="KANBAN_VALKEY_PORT", default=6379
     )

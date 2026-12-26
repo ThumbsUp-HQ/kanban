@@ -15,6 +15,7 @@ __all__ = [
     "MAX_LIMIT",
     "MAX_QUERY_LEN",
     "MAX_STATE_GROUPS",
+    "MAX_SURROGATE_DEPTH",
     "MAX_TOKENS",
     "SearchQueryAst",
     "assert_no_surrogates",
@@ -28,11 +29,14 @@ MAX_ARRAY_ITEMS: Final[int] = 20
 MAX_STATE_GROUPS: Final[int] = 5
 MAX_LIMIT: Final[int] = 50
 MAX_CURSOR_LEN: Final[int] = 200
+MAX_SURROGATE_DEPTH: Final[int] = 32
 
 _SURROGATE_MIN: Final[int] = 0xD800
 _SURROGATE_MAX: Final[int] = 0xDFFF
 _ASCII_CTRL_MAX: Final[int] = 32
 _ASCII_DEL: Final[int] = 127
+_C1_CTRL_MIN: Final[int] = 0x80
+_C1_CTRL_MAX: Final[int] = 0x9F
 
 _VALID_STAGES: Final[tuple[str, ...]] = (
     "open",
@@ -135,8 +139,11 @@ class SearchQueryAst:
     is_help: bool = False
 
 
-def assert_no_surrogates(value: object, *, field: str = "query") -> None:
-    """Reject UTF-16 lone surrogates fail-closed before any UTF-8 encoding."""
+def assert_no_surrogates(value: object, *, field: str = "query", _depth: int = 0) -> None:
+    """Reject UTF-16 lone surrogates fail-closed with bounded recursion depth."""
+    if _depth > MAX_SURROGATE_DEPTH:
+        msg = f"Nesting depth exceeds maximum of {MAX_SURROGATE_DEPTH}"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field)
     if isinstance(value, str):
         for ch in value:
             cp = ord(ch)
@@ -144,22 +151,34 @@ def assert_no_surrogates(value: object, *, field: str = "query") -> None:
                 msg = "INVALID_UTF8_SURROGATE"
                 raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field)
         return
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         for item in value:
-            assert_no_surrogates(item, field=field)
+            assert_no_surrogates(item, field=field, _depth=_depth + 1)
         return
     if isinstance(value, dict):
         for k, v in value.items():
-            assert_no_surrogates(k, field=field)
-            assert_no_surrogates(v, field=field)
+            assert_no_surrogates(k, field=field, _depth=_depth + 1)
+            assert_no_surrogates(v, field=field, _depth=_depth + 1)
+
+
+def _is_control_char(ch: str) -> bool:
+    """Return True for ASCII control chars, DEL, and Unicode C1 control chars."""
+    cp = ord(ch)
+    return 0 <= cp < _ASCII_CTRL_MAX or cp == _ASCII_DEL or _C1_CTRL_MIN <= cp <= _C1_CTRL_MAX
+
+
+def _assert_no_control_chars(value: str, *, field: str) -> None:
+    """Reject control characters in scalar legacy parameters fail-closed."""
+    if any(_is_control_char(ch) for ch in value):
+        msg = f"{field} contains invalid control characters"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field)
 
 
 def _clean_control_chars(raw_query: str) -> str:
-    """Replace non-whitespace ASCII control characters and DEL with spaces."""
+    """Replace non-whitespace ASCII/C1 control characters and DEL with spaces."""
     chars: list[str] = []
     for ch in raw_query:
-        cp = ord(ch)
-        if (0 <= cp < _ASCII_CTRL_MAX and ch not in ("\t", "\n", "\r")) or cp == _ASCII_DEL:
+        if _is_control_char(ch) and ch not in ("\t", "\n", "\r"):
             chars.append(" ")
         else:
             chars.append(ch)
@@ -458,6 +477,9 @@ def _apply_qualifier_token(acc: _AstAccumulator, key: str, values: list[str]) ->
         if len(values) != 1:
             msg = "Qualifier 'parent:' accepts a single value"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
+        if acc.parent is not None:
+            msg = "Repeated or conflicting 'parent:' qualifier"
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
         p_val = values[0].strip()
         acc.parent = "none" if p_val.lower() == "none" else p_val
     elif key == "is":
@@ -572,6 +594,7 @@ def _validate_legacy_scalar_fields(args: dict[str, Any]) -> None:  # noqa: C901
         if not isinstance(cursor, str):
             msg = "cursor must be a string"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="cursor")
+        _assert_no_control_chars(cursor, field="cursor")
         if len(cursor) > MAX_CURSOR_LEN:
             msg = f"cursor length ({len(cursor)}) exceeds maximum of {MAX_CURSOR_LEN}"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="cursor")
@@ -613,9 +636,11 @@ def _validate_legacy_scalar_fields(args: dict[str, Any]) -> None:  # noqa: C901
 
     for str_field in ("project", "project_slug", "workspace", "cycle"):
         s_val = args.get(str_field)
-        if s_val is not None and not isinstance(s_val, str):
-            msg = f"{str_field} must be a string"
-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=str_field)
+        if s_val is not None:
+            if not isinstance(s_val, str):
+                msg = f"{str_field} must be a string"
+                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=str_field)
+            _assert_no_control_chars(s_val, field=str_field)
 
 
 def _validate_legacy_collections(args: dict[str, Any]) -> None:  # noqa: C901, PLR0912
@@ -634,6 +659,7 @@ def _validate_legacy_collections(args: dict[str, Any]) -> None:  # noqa: C901, P
             if not isinstance(item, str):
                 msg = f"All items in {arr_field} must be strings"
                 raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=arr_field)
+            _assert_no_control_chars(item, field=arr_field)
             if arr_field == "priorities" and item.strip().lower() not in _VALID_PRIORITIES:
                 msg = f"Invalid priority '{item}'"
                 raise KbMcpError(
@@ -705,7 +731,17 @@ def _append_project_and_workspace_tokens(args: dict[str, Any], tokens: list[str]
     if eff_proj.lower() == "help":
         tokens.append("help")
     elif eff_proj and eff_ws:
-        combined = eff_proj if "/" in eff_proj else f"{eff_ws}/{eff_proj}"
+        if "/" in eff_proj:
+            parts = eff_proj.split("/")
+            if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():  # noqa: PLR2004
+                msg = f"Invalid project reference '{eff_proj}'. Expected 'KEY' or 'workspace/KEY'"
+                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="project")
+            if parts[0].strip() != eff_ws:
+                msg = f"Conflicting workspace '{eff_ws}' and project '{eff_proj}'"
+                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="workspace")
+            combined = f"{parts[0].strip()}/{parts[1].strip()}"
+        else:
+            combined = f"{eff_ws}/{eff_proj}"
         tokens.append(f"project:{_format_dsl_atom(combined)}")
     elif eff_proj:
         tokens.append(f"project:{_format_dsl_atom(eff_proj)}")

@@ -45,6 +45,17 @@ CI_RUN_URL_REGEX: Final[str] = r"\Ahttps://[A-Za-z0-9\-._~:/?#$!&*+,;=]{1,2048}\
 _QA_DIR_PAT: Final[re.Pattern[str]] = re.compile(QA_DIR_REGEX)
 _ARTIFACT_PAT: Final[re.Pattern[str]] = re.compile(ARTIFACT_PATH_REGEX)
 _REPORT_PAT: Final[re.Pattern[str]] = re.compile(REPORT_PATH_REGEX)
+_TICKET_KEY_PAT: Final[re.Pattern[str]] = re.compile(r"\A[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}\Z")
+_STRUCTURED_GRADE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:(?i:grade|overall\s+quality\s+rating|rating)\*{0,2}\s*[:=]\s*\*{0,2}\s*([A-F][+-]?)\b"
+    r"|^\s*[-*]?\s*\*{0,2}(?i:grade)\*{0,2}\s+([A-F][+-]?)\b)",
+    re.MULTILINE,
+)
+_STRUCTURED_READY_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?m)(?:(?i:verdict|production\s+readiness|deployment\s+status|status)"
+    r"\*{0,2}\s*[:=]\s*\*{0,2}\s*READY\b"
+    r"|^\s*(?:[-*]\s*)?READY\b)"
+)
 
 _FORBIDDEN_URL_CHARS: Final[set[str]] = {
     "[",
@@ -221,49 +232,86 @@ class VerificationProof(BaseModel):
 
 _ASCII_CTRL_MAX: Final[int] = 0x20
 _ASCII_DEL: Final[int] = 0x7F
-_FORBIDDEN_ENCODED_TOKENS: Final[tuple[str, ...]] = ("%2e", "%2f", "%5c")
 
 
-def _validate_raw_artifact_chars(item: str) -> None:
-    """Reject control characters and UTF-16 lone surrogates in an artifact string."""
+def _validate_raw_path_chars(item: str, *, label: str = "Artifact path") -> None:
+    """Reject control characters, UTF-16 lone surrogates, and '%' in a path string."""
     for idx, ch in enumerate(item):
         cp = ord(ch)
         if cp < _ASCII_CTRL_MAX or cp == _ASCII_DEL:
-            msg = f"Artifact path '{item}' contains forbidden control character"
+            msg = f"{label} '{item}' contains forbidden control character"
             raise ValueError(msg)
         if _SURROGATE_MIN <= cp <= _SURROGATE_MAX:
-            msg = f"Artifact path '{item}' contains invalid UTF-16 lone surrogate at offset {idx}"
+            msg = f"{label} '{item}' contains invalid UTF-16 lone surrogate at offset {idx}"
             raise ValueError(msg)
+    if "%" in item:
+        msg = f"{label} '{item}' contains forbidden percent '%' character"
+        raise ValueError(msg)
 
 
-def _validate_raw_artifact_entry(item: object) -> str:
-    """Validate a raw artifact path before docs/qa/<KEY>/ hydration."""
+def _validate_raw_path_entry(item: object, *, label: str = "Artifact path") -> str:
+    """Validate a raw path entry against traversal, delimiters, and control/percent chars."""
     if not isinstance(item, str):
-        msg = "Artifact path must be a string"
+        msg = f"{label} must be a string"
         raise TypeError(msg)
     if not item or not item.strip():
-        msg = "Artifact path cannot be empty"
+        msg = f"{label} cannot be empty"
         raise ValueError(msg)
-    _validate_raw_artifact_chars(item)
-    lowered = item.lower()
-    if any(tok in lowered for tok in _FORBIDDEN_ENCODED_TOKENS):
-        msg = f"Artifact path '{item}' contains forbidden percent-encoded traversal sequence"
-        raise ValueError(msg)
-    for bad_seq, label in (
+    _validate_raw_path_chars(item, label=label)
+    for bad_seq, bad_label in (
         ("\\", "forbidden backslash"),
         ("//", "forbidden double slash '//'"),
         (":", "forbidden colon ':'"),
     ):
         if bad_seq in item:
-            msg = f"Artifact path '{item}' contains {label}"
+            msg = f"{label} '{item}' contains {bad_label}"
             raise ValueError(msg)
     if item.startswith("/") or item.endswith("/"):
-        msg = f"Artifact path '{item}' cannot start or end with '/'"
+        msg = f"{label} '{item}' cannot start or end with '/'"
         raise ValueError(msg)
     if any(seg in (".", "..") for seg in item.split("/")):
-        msg = f"Artifact path '{item}' contains forbidden dot segments"
+        msg = f"{label} '{item}' contains forbidden dot segments"
         raise ValueError(msg)
     return item
+
+
+def _validate_raw_artifact_entry(item: object) -> str:
+    """Validate a raw artifact path before docs/qa/<KEY>/ hydration."""
+    return _validate_raw_path_entry(item, label="Artifact path")
+
+
+def _hydrate_qa_dir(raw_qa_dir: object, clean_key: str) -> str:
+    """Validate or default qa_dir for hydrate_verification_proof."""
+    if raw_qa_dir is None:
+        return f"docs/qa/{clean_key}/"
+    if not isinstance(raw_qa_dir, str):
+        msg = "qa_dir must be a string"
+        raise TypeError(msg)
+    _validate_raw_path_entry(raw_qa_dir.removesuffix("/"), label="qa_dir")
+    if not _QA_DIR_PAT.match(raw_qa_dir):
+        msg = f"qa_dir '{raw_qa_dir}' does not match canonical docs/qa/<KEY>/ format"
+        raise ValueError(msg)
+    return raw_qa_dir
+
+
+def _hydrate_reality_checker_proof(raw_rc: object, clean_key: str) -> dict[str, Any]:
+    """Validate and hydrate optional reality_checker proof sub-dictionary."""
+    if not isinstance(raw_rc, dict):
+        msg = "reality_checker must be a dictionary"
+        raise TypeError(msg)
+    rc_copy = dict(raw_rc)
+    raw_rep = rc_copy.get("report_path")
+    if raw_rep is None:
+        rc_copy["report_path"] = f"docs/qa/{clean_key}/reality-checker-report.md"
+    else:
+        clean_rep = _validate_raw_path_entry(raw_rep, label="report_path")
+        if not _REPORT_PAT.match(clean_rep):
+            msg = (
+                f"report_path '{clean_rep}' does not match canonical "
+                "docs/qa/<KEY>/reality-checker-report.md format"
+            )
+            raise ValueError(msg)
+    return rc_copy
 
 
 def hydrate_verification_proof(
@@ -272,40 +320,42 @@ def hydrate_verification_proof(
 ) -> dict[str, Any]:
     """Hydrate slim verification_proof fields (qa_dir, artifacts, report_path) safely.
 
-    Rejects empty strings, control/surrogate chars, backslashes, encoded traversal
-    (%2e/%2f/%5c), double slashes, leading slashes, colons, trailing slashes, and dot
-    segments BEFORE prepending ``docs/qa/<KEY>/``. Existing ``docs/qa/...`` prefixes
-    are preserved as-is so foreign ticket keys fail closed in ``validate_proof_ticket_key``.
+    Rejects invalid canonical_ticket_key values, empty strings, control/surrogate chars,
+    any '%' character, backslashes, double slashes, leading/trailing slashes, colons,
+    dot segments, and invalid qa_dir/report_path formats BEFORE prepending
+    ``docs/qa/<KEY>/``. Existing ``docs/qa/...`` prefixes are preserved as-is so
+    foreign ticket keys fail closed in ``validate_proof_ticket_key``.
     """
     if not isinstance(raw_proof, dict):
         msg = "Argument 'verification_proof' must be a dictionary"
         raise TypeError(msg)
-    clean_key = str(canonical_ticket_key).strip()
+    key_obj: object = canonical_ticket_key
+    if not isinstance(key_obj, str):
+        msg = "canonical_ticket_key must be a string"
+        raise TypeError(msg)
+    clean_key = key_obj.strip()
     if not clean_key:
         msg = "canonical_ticket_key must be non-empty"
         raise ValueError(msg)
+    _validate_raw_path_chars(clean_key, label="canonical_ticket_key")
+    if not _TICKET_KEY_PAT.fullmatch(clean_key):
+        msg = f"canonical_ticket_key '{clean_key}' must match canonical KEY-123 format"
+        raise ValueError(msg)
 
     hydrated: dict[str, Any] = dict(raw_proof)
-    if "qa_dir" not in hydrated or hydrated["qa_dir"] is None:
-        hydrated["qa_dir"] = f"docs/qa/{clean_key}/"
+    hydrated["qa_dir"] = _hydrate_qa_dir(hydrated.get("qa_dir"), clean_key)
 
     raw_artifacts = hydrated.get("artifacts")
     if isinstance(raw_artifacts, list):
-        hydrated_artifacts: list[str] = []
-        for raw_item in raw_artifacts:
-            clean_item = _validate_raw_artifact_entry(raw_item)
-            if clean_item.startswith("docs/qa/"):
-                hydrated_artifacts.append(clean_item)
-            else:
-                hydrated_artifacts.append(f"docs/qa/{clean_key}/{clean_item}")
-        hydrated["artifacts"] = hydrated_artifacts
+        hydrated["artifacts"] = [
+            item if item.startswith("docs/qa/") else f"docs/qa/{clean_key}/{item}"
+            for item in (_validate_raw_artifact_entry(r) for r in raw_artifacts)
+        ]
 
-    raw_rc = hydrated.get("reality_checker")
-    if isinstance(raw_rc, dict):
-        rc_copy = dict(raw_rc)
-        if "report_path" not in rc_copy or rc_copy["report_path"] is None:
-            rc_copy["report_path"] = f"docs/qa/{clean_key}/reality-checker-report.md"
-        hydrated["reality_checker"] = rc_copy
+    if hydrated.get("reality_checker") is not None:
+        hydrated["reality_checker"] = _hydrate_reality_checker_proof(
+            hydrated["reality_checker"], clean_key
+        )
 
     return hydrated
 
@@ -369,7 +419,20 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
     current_section: str | None = None
 
     for raw_line in lines:
-        line = unicodedata.normalize("NFKC", raw_line)
+        line = "".join(
+            ch for ch in unicodedata.normalize("NFKC", raw_line) if unicodedata.category(ch) != "Cf"
+        )
+
+        # Strip fenced code blocks before HTML comments so comments inside code fences
+        # never leak comment state into surrounding markdown.
+        if in_code_block is not None:
+            fence_check = line.strip()
+            if (
+                fence_check.startswith(in_code_block)
+                and not fence_check.lstrip(in_code_block[0]).strip()
+            ):
+                in_code_block = None
+            continue
 
         # Handle HTML comment state spanning lines
         if in_html_comment:
@@ -379,6 +442,12 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
                 in_html_comment = False
             else:
                 continue
+
+        # Start of fenced code block before any HTML comment on this line
+        lstrip_line = line.lstrip()
+        if lstrip_line.startswith(("```", "~~~")):
+            in_code_block = lstrip_line[:3]
+            continue
 
         # Strip intra-line HTML comments
         while "<!--" in line:
@@ -395,17 +464,9 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
         if not stripped:
             continue
 
-        # Handle fenced code blocks
+        # Fenced code block following an inline HTML comment on the same line
         if stripped.startswith(("```", "~~~")):
-            fence = stripped[:3]
-            if in_code_block == fence:
-                in_code_block = None
-                continue
-            if in_code_block is None:
-                in_code_block = fence
-                continue
-
-        if in_code_block is not None:
+            in_code_block = stripped[:3]
             continue
 
         # Check H1 header
@@ -456,7 +517,17 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
     ready_body = "\n".join(sections_found["Deployment Readiness Assessment"])
     combined_check = f"{cert_body}\n{ready_body}"
 
-    contradiction_markers: Final[list[str]] = ["NEEDS WORK", "NEEDS_WORK", "FAILED"]
+    contradiction_markers: Final[list[str]] = [
+        "NEEDS WORK",
+        "NEEDS_WORK",
+        "NEEDSWORK",
+        "FAILED",
+        "NOT READY",
+        "NOT_READY",
+        "NOTREADY",
+        "REJECT",
+        "REJECTED",
+    ]
     for marker in contradiction_markers:
         pat = rf"\b{re.escape(marker)}\b"
         if re.search(pat, combined_check, re.IGNORECASE):
@@ -466,9 +537,16 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
             )
             raise ValueError(msg)
 
-    has_ready_keyword = bool(re.search(r"\bREADY\b", combined_check))
-    has_grade_a = bool(re.search(r"\bA\b", cert_body) or "A-" in cert_body or "A+" in cert_body)
-    claims_ready = has_ready_keyword and has_grade_a
+    grades_found = [m.group(1) or m.group(2) for m in _STRUCTURED_GRADE_RE.finditer(combined_check)]
+    non_passing_grades = [g for g in grades_found if g not in PASSING_PROOF_GRADES]
+    has_passing_grade = any(g in PASSING_PROOF_GRADES for g in grades_found)
+    has_ready_status = bool(_STRUCTURED_READY_RE.search(combined_check))
+
+    if has_ready_status and non_passing_grades:
+        msg = f"Contradictory grade '{non_passing_grades[0]}' cannot accompany READY certification"
+        raise ValueError(msg)
+
+    claims_ready = has_ready_status and has_passing_grade and not non_passing_grades
     if require_ready and not claims_ready:
         msg = (
             "Reality-checker report summary_markdown must certify READY with grade A "

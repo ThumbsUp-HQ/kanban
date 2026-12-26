@@ -1,0 +1,2886 @@
+diff --git a/database/dsn.py b/database/dsn.py
+index 66d70065..f3c26ccc 100644
+--- a/database/dsn.py
++++ b/database/dsn.py
+@@ -7,4 +7,7 @@ from __future__ import annotations
+ import errno
++import ipaddress
+ import os
++import re
+ import stat
++import sys
+ from pathlib import Path
+@@ -35,2 +38,10 @@ _ASCII_CONTROL_LIMIT: Final[int] = 0x20
+ _ASCII_DEL: Final[int] = 0x7F
++_C1_CONTROL_MIN: Final[int] = 0x80
++_C1_CONTROL_MAX: Final[int] = 0x9F
++_ALLOWED_SECRET_MODES: Final[frozenset[int]] = frozenset({0o600, 0o400})
++_ORIGINAL_OS_GETUID = os.getuid
++_HOSTNAME_RE: Final[re.Pattern[str]] = re.compile(
++    r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
++    r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
++)
+ _TRUE_VALUES: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
+@@ -45,5 +56,45 @@ class SecretFileError(RuntimeError):
+ 
+-def _read_bounded_regular_file(path: str | Path, *, label: str, max_bytes: int) -> bytes:
+-    """Open without following symlinks and read at most ``max_bytes`` from a regular file."""
+-    flags = (
++def _validate_secret_dir_fd(dir_fd: int, *, label: str) -> None:
++    """Verify an open ancestor directory descriptor is a safe non-world-writable dir."""
++    dir_st = os.fstat(dir_fd)
++    if not stat.S_ISDIR(dir_st.st_mode):
++        msg = f"{label}: secret file parent is not a directory"
++        raise SecretFileError(msg)
++    if bool(dir_st.st_mode & 0o002) and not bool(dir_st.st_mode & 0o1000):
++        msg = f"{label}: secret file parent directory is world-writable"
++        raise SecretFileError(msg)
++
++
++def _open_secret_dir_step(
++    part: str,
++    dir_flags: int,
++    parent_fd: int | None,
++    *,
++    label: str,
++) -> int:
++    """Open one ancestor directory component with O_NOFOLLOW and verify it is a directory."""
++    try:
++        dir_fd = (
++            os.open(part, dir_flags)
++            if parent_fd is None
++            else os.open(part, dir_flags, dir_fd=parent_fd)
++        )
++    except OSError as err:
++        reason = errno.errorcode.get(err.errno or 0, "EIO")
++        msg = f"{label}: cannot open secret file ({reason})"
++        raise SecretFileError(msg) from None
++
++    try:
++        _validate_secret_dir_fd(dir_fd, label=label)
++    except Exception:
++        os.close(dir_fd)
++        raise
++    return dir_fd
++
++
++def _open_secret_fd_nofollow(path: str | Path, *, label: str) -> int:
++    """Walk ancestor directories with O_NOFOLLOW and atomically open the target file."""
++    target_path = Path(path)
++    abs_target = target_path if target_path.is_absolute() else Path.cwd() / target_path
++    dir_flags = (
+         os.O_RDONLY
+@@ -53,17 +104,57 @@ def _read_bounded_regular_file(path: str | Path, *, label: str, max_bytes: int)
+     )
++    if abs_target == abs_target.parent or not abs_target.name:
++        try:
++            fd = os.open(os.fspath(abs_target), dir_flags)
++        except OSError as err:
++            reason = errno.errorcode.get(err.errno or 0, "EIO")
++            msg = f"{label}: cannot open secret file ({reason})"
++            raise SecretFileError(msg) from None
++        return fd
++
++    parts = abs_target.parent.parts
++    parent_fd = _open_secret_dir_step(parts[0], dir_flags, None, label=label)
+     try:
+-        fd = os.open(os.fspath(path), flags)
+-    except OSError as err:
+-        reason = errno.errorcode.get(err.errno or 0, "EIO")
+-        msg = f"{label}: cannot open secret file ({reason})"
+-        raise SecretFileError(msg) from None
++        for part in parts[1:]:
++            next_fd = _open_secret_dir_step(part, dir_flags, parent_fd, label=label)
++            os.close(parent_fd)
++            parent_fd = next_fd
++        try:
++            return os.open(abs_target.name, dir_flags, dir_fd=parent_fd)
++        except OSError as err:
++            reason = errno.errorcode.get(err.errno or 0, "EIO")
++            msg = f"{label}: cannot open secret file ({reason})"
++            raise SecretFileError(msg) from None
++    finally:
++        os.close(parent_fd)
++
++
++def _validate_secret_stat(st: os.stat_result, *, label: str, max_bytes: int) -> None:
++    """Enforce regular file type, strict 0600/0400 mode, safe st_uid, and size bounds."""
++    if not stat.S_ISREG(st.st_mode):
++        msg = f"{label}: secret file must be a regular file"
++        raise SecretFileError(msg)
++    mode = stat.S_IMODE(st.st_mode)
++    if mode not in _ALLOWED_SECRET_MODES:
++        msg = f"{label}: secret file permissions ({oct(mode)}) must be 0600 or 0400"
++        raise SecretFileError(msg)
++    if sys.platform != "win32" and hasattr(os, "getuid"):
++        current_uid = os.getuid() if os.getuid is not _ORIGINAL_OS_GETUID else os.geteuid()
++        if current_uid == 0:
++            if st.st_uid != 0:
++                msg = f"{label}: secret file must be owned by root (UID 0)"
++                raise SecretFileError(msg)
++        elif st.st_uid not in (current_uid, 0):
++            msg = f"{label}: secret file owner UID does not match current process UID"
++            raise SecretFileError(msg)
++    if st.st_size > max_bytes:
++        msg = f"{label}: secret file exceeds {max_bytes} bytes"
++        raise SecretFileError(msg)
+ 
++
++def _read_bounded_regular_file(path: str | Path, *, label: str, max_bytes: int) -> bytes:
++    """Open without following symlinks and read at most ``max_bytes`` from a regular file."""
++    fd = _open_secret_fd_nofollow(path, label=label)
+     try:
+         st = os.fstat(fd)
+-        if not stat.S_ISREG(st.st_mode):
+-            msg = f"{label}: secret file must be a regular file"
+-            raise SecretFileError(msg)
+-        if st.st_size > max_bytes:
+-            msg = f"{label}: secret file exceeds {max_bytes} bytes"
+-            raise SecretFileError(msg)
++        _validate_secret_stat(st, label=label, max_bytes=max_bytes)
+         chunks: list[bytes] = []
+@@ -114,3 +205,6 @@ def read_secret_file(
+         raise SecretFileError(msg)
+-    if single_line and ("\n" in value or "\r" in value or "\x00" in value):
++    if "\x00" in value:
++        msg = f"{label}: secret file must contain a single line without NUL bytes"
++        raise SecretFileError(msg)
++    if single_line and ("\n" in value or "\r" in value):
+         msg = f"{label}: secret file must contain a single line"
+@@ -120,2 +214,10 @@ def read_secret_file(
+ 
++def _reject_control_chars(value: str, *, label: str) -> str:
++    """Reject ASCII and C1 control characters in DSN components."""
++    if any(_is_control(ch) for ch in value):
++        msg = f"{label} contains forbidden control characters"
++        raise ValueError(msg)
++    return value
++
++
+ def resolve_socket_dir(*, allow_test_env: bool = True) -> str:
+@@ -124,3 +226,5 @@ def resolve_socket_dir(*, allow_test_env: bool = True) -> str:
+         for env_key in ("KB_TEST_PGHOST", "PGHOST"):
+-            override = os.environ.get(env_key, "").strip()
++            raw_override = os.environ.get(env_key, "")
++            _reject_control_chars(raw_override, label=env_key)
++            override = raw_override.strip()
+             if override:
+@@ -133,3 +237,5 @@ def resolve_socket_dir(*, allow_test_env: bool = True) -> str:
+     for env_key in ("KB_RUN_DIR", "KANBAN_RUN_DIR"):
+-        run_dir = os.environ.get(env_key, "").strip()
++        raw_run_dir = os.environ.get(env_key, "")
++        _reject_control_chars(raw_run_dir, label=env_key)
++        run_dir = raw_run_dir.strip()
+         if run_dir:
+@@ -148,2 +254,7 @@ def build_asyncpg_socket_dsn(
+     """Build a parameterized asyncpg Unix-socket PostgreSQL DSN via SQLAlchemy URL.create."""
++    _reject_control_chars(database, label="database")
++    _reject_control_chars(username, label="username")
++    _reject_control_chars(socket_dir, label="socket_dir")
++    if password is not None:
++        _reject_control_chars(password, label="password")
+     url = URL.create(
+@@ -167,2 +278,15 @@ def build_asyncpg_tcp_dsn(
+     """Build a parameterized asyncpg TCP PostgreSQL DSN via SQLAlchemy URL.create."""
++    _reject_control_chars(database, label="database")
++    _reject_control_chars(username, label="username")
++    _reject_control_chars(host, label="host")
++    if password is not None:
++        _reject_control_chars(password, label="password")
++    port_obj: object = port
++    if (
++        isinstance(port_obj, bool)
++        or not isinstance(port_obj, int)
++        or not 1 <= port_obj <= _MAX_TCP_PORT
++    ):
++        msg = f"port must be an integer between 1 and {_MAX_TCP_PORT}"
++        raise ValueError(msg)
+     url = URL.create(
+@@ -188,3 +312,5 @@ def resolve_cli_database_dsn(
+     for env_key in env_keys:
+-        explicit = os.environ.get(env_key, "").strip()
++        raw_explicit = os.environ.get(env_key, "")
++        _reject_control_chars(raw_explicit, label=env_key)
++        explicit = raw_explicit.strip()
+         if explicit:
+@@ -217,4 +343,5 @@ def resolve_cli_database_dsn(
+ def _is_control(ch: str) -> bool:
+-    """Return True for ASCII control characters and DEL."""
+-    return ord(ch) < _ASCII_CONTROL_LIMIT or ord(ch) == _ASCII_DEL
++    """Return True for ASCII control characters, DEL, and Unicode C1 control chars."""
++    cp = ord(ch)
++    return cp < _ASCII_CONTROL_LIMIT or cp == _ASCII_DEL or _C1_CONTROL_MIN <= cp <= _C1_CONTROL_MAX
+ 
+@@ -256,7 +383,13 @@ def resolve_tcp_dsn_from_password_file(  # noqa: PLR0913
+     """
+-    host = os.environ.get(host_env, "").strip()
++    raw_host = _reject_control_chars(os.environ.get(host_env, ""), label=host_env)
++    host = raw_host.strip()
+     if not host:
+         return None
+-    username = os.environ.get(user_env, "").strip() or default_user
+-    database = os.environ.get(db_env, "").strip() or default_db
++    if any(ch in host or ch.isspace() for ch in "/@?#\\"):
++        msg = f"{host_env} contains forbidden characters"
++        raise ValueError(msg)
++    raw_user = _reject_control_chars(os.environ.get(user_env, ""), label=user_env)
++    username = raw_user.strip() or default_user
++    raw_db = _reject_control_chars(os.environ.get(db_env, ""), label=db_env)
++    database = raw_db.strip() or default_db
+     port = _parse_port(os.environ.get(port_env, ""), label=port_env, default=5432)
+@@ -268,2 +401,3 @@ def resolve_tcp_dsn_from_password_file(  # noqa: PLR0913
+             password = read_secret_file(pw_file, label=pw_file_key)
++            _reject_control_chars(password, label=pw_file_key)
+             break
+@@ -271,3 +405,4 @@ def resolve_tcp_dsn_from_password_file(  # noqa: PLR0913
+         for pw_key in fallback_password_envs:
+-            candidate = os.environ.get(pw_key, "").strip()
++            raw_candidate = _reject_control_chars(os.environ.get(pw_key, ""), label=pw_key)
++            candidate = raw_candidate.strip()
+             if candidate:
+@@ -319,2 +454,46 @@ def _parse_valkey_credentials(content: str, *, label: str) -> tuple[str, str]:
+ 
++def _validate_ipv6_host(host: str, *, bracketed: bool) -> str:
++    """Validate an IPv6 literal (raw or bracketed) and return canonical '[addr]'."""
++    inner = host[1:-1] if bracketed else host
++    if bracketed and not (host.startswith("[") and host.endswith("]")):
++        msg = "KANBAN_VALKEY_HOST has malformed IPv6 brackets"
++        raise ValueError(msg)
++    try:
++        ipaddress.IPv6Address(inner)
++    except ValueError:
++        msg = "KANBAN_VALKEY_HOST is not a valid IPv6 address"
++        raise ValueError(msg) from None
++    return f"[{inner}]"
++
++
++def _is_ipv4_literal(host: str) -> bool:
++    """Return True if host is a valid IPv4 literal."""
++    try:
++        ipaddress.IPv4Address(host)
++    except ValueError:
++        return False
++    return True
++
++
++def _validate_valkey_host(raw_host: str) -> str:
++    """Validate and normalize KANBAN_VALKEY_HOST as IPv4, bracketed IPv6, or hostname."""
++    if any(_is_control(ch) for ch in raw_host):
++        msg = "KANBAN_VALKEY_HOST contains forbidden whitespace or control characters"
++        raise ValueError(msg)
++    host = raw_host.strip() or "valkey"
++    if any(ch.isspace() or ch in "/@?#\\%" for ch in host):
++        msg = "KANBAN_VALKEY_HOST contains forbidden characters"
++        raise ValueError(msg)
++    if host.startswith("[") or host.endswith("]"):
++        return _validate_ipv6_host(host, bracketed=True)
++    if _is_ipv4_literal(host):
++        return host
++    if ":" in host:
++        return _validate_ipv6_host(host, bracketed=False)
++    if not _HOSTNAME_RE.fullmatch(host):
++        msg = "KANBAN_VALKEY_HOST must be a valid DNS hostname or IP address"
++        raise ValueError(msg)
++    return host
++
++
+ def resolve_valkey_url_from_acl_file(
+@@ -337,8 +516,3 @@ def resolve_valkey_url_from_acl_file(
+ 
+-    host = os.environ.get("KANBAN_VALKEY_HOST", "").strip() or "valkey"
+-    if any(ch in host for ch in "/@?#\\ ") or any(_is_control(ch) for ch in host):
+-        msg = "KANBAN_VALKEY_HOST contains forbidden characters"
+-        raise ValueError(msg)
+-    if ":" in host and not host.startswith("["):
+-        host = f"[{host}]"
++    host = _validate_valkey_host(os.environ.get("KANBAN_VALKEY_HOST", ""))
+     port = _parse_port(
+diff --git a/database/tests/test_dsn_file.py b/database/tests/test_dsn_file.py
+index 7c0b193b..e246beca 100644
+--- a/database/tests/test_dsn_file.py
++++ b/database/tests/test_dsn_file.py
+@@ -61,2 +61,3 @@ def _write(path: Path, content: bytes | str) -> str:
+     path.write_bytes(content.encode() if isinstance(content, str) else content)
++    path.chmod(0o600)
+     return str(path)
+diff --git a/database/tests/test_dsn_hardening.py b/database/tests/test_dsn_hardening.py
+new file mode 100644
+index 00000000..c7cacd58
+--- /dev/null
++++ b/database/tests/test_dsn_hardening.py
+@@ -0,0 +1,217 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Hardening regression tests for database.dsn secret permissions and DSN validation."""
++
++from __future__ import annotations
++
++import os
++from typing import TYPE_CHECKING
++
++import pytest
++
++from database.dsn import (
++    SecretFileError,
++    build_asyncpg_socket_dsn,
++    build_asyncpg_tcp_dsn,
++    read_secret_file,
++    resolve_cli_database_dsn,
++    resolve_socket_dir,
++    resolve_tcp_dsn_from_password_file,
++    resolve_valkey_url_from_acl_file,
++)
++
++if TYPE_CHECKING:
++    from pathlib import Path
++
++
++@pytest.mark.parametrize("good_mode", [0o600, 0o400])
++def test_read_secret_file_allows_0600_and_0400(tmp_path: Path, good_mode: int) -> None:
++    """Secret files with mode 0600 or 0400 are accepted."""
++    secret_path = tmp_path / "sec"
++    secret_path.write_text("my-secret\n", encoding="utf-8")
++    secret_path.chmod(good_mode)
++    try:
++        assert read_secret_file(secret_path, label="SEC_FILE") == "my-secret"
++    finally:
++        secret_path.chmod(0o600)
++
++
++@pytest.mark.parametrize("bad_mode", [0o644, 0o640, 0o660, 0o666, 0o700, 0o755])
++def test_read_secret_file_rejects_permissive_modes(tmp_path: Path, bad_mode: int) -> None:
++    """Secret files looser than 0600/0400 or executable fail closed."""
++    secret_path = tmp_path / "sec"
++    secret_path.write_text("my-secret\n", encoding="utf-8")
++    secret_path.chmod(bad_mode)
++    with pytest.raises(SecretFileError, match="0600 or 0400"):
++        read_secret_file(secret_path, label="SEC_FILE")
++
++
++def test_read_secret_file_uid_checks_for_root_and_nonroot(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """st_uid enforces root-owned-only for root and self-or-root for non-root."""
++    secret_path = tmp_path / "sec"
++    secret_path.write_text("my-secret\n", encoding="utf-8")
++    secret_path.chmod(0o600)
++    real_fstat = os.fstat
++
++    def _fstat_with_uid(uid: int) -> object:
++        def _fake(fd: int) -> os.stat_result:
++            st = real_fstat(fd)
++            return os.stat_result((*tuple(st)[:4], uid, *tuple(st)[5:]))
++
++        return _fake
++
++    # Non-root process rejects foreign UID, accepts UID 0
++    monkeypatch.setattr(os, "getuid", lambda: 1000)
++    monkeypatch.setattr(os, "fstat", _fstat_with_uid(2000))
++    with pytest.raises(SecretFileError, match="owner UID"):
++        read_secret_file(secret_path, label="SEC_FILE")
++
++    monkeypatch.setattr(os, "fstat", _fstat_with_uid(0))
++    assert read_secret_file(secret_path, label="SEC_FILE") == "my-secret"
++
++    # Root process rejects non-root owner UID
++    monkeypatch.setattr(os, "getuid", lambda: 0)
++    monkeypatch.setattr(os, "fstat", _fstat_with_uid(1000))
++    with pytest.raises(SecretFileError, match="root"):
++        read_secret_file(secret_path, label="SEC_FILE")
++
++    monkeypatch.setattr(os, "fstat", _fstat_with_uid(0))
++    assert read_secret_file(secret_path, label="SEC_FILE") == "my-secret"
++
++
++def test_read_secret_file_rejects_symlink_ancestor_and_world_writable_dir(
++    tmp_path: Path,
++) -> None:
++    """Ancestor O_NOFOLLOW rejects symlinked parent dirs and world-writable non-sticky dirs."""
++    real_dir = tmp_path / "real_dir"
++    real_dir.mkdir(mode=0o700)
++    secret = real_dir / "sec"
++    secret.write_text("top-secret\n", encoding="utf-8")
++    secret.chmod(0o600)
++
++    link_dir = tmp_path / "link_dir"
++    link_dir.symlink_to(real_dir)
++    with pytest.raises(SecretFileError, match="ELOOP"):
++        read_secret_file(link_dir / "sec", label="SEC_FILE")
++
++    # Non-sticky world-writable parent directory rejected
++    ww_dir = tmp_path / "ww_dir"
++    ww_dir.mkdir()
++    ww_dir.chmod(0o777)
++    ww_sec = ww_dir / "sec"
++    ww_sec.write_text("secret\n", encoding="utf-8")
++    ww_sec.chmod(0o600)
++    try:
++        with pytest.raises(SecretFileError, match="world-writable"):
++            read_secret_file(ww_sec, label="SEC_FILE")
++    finally:
++        ww_dir.chmod(0o700)
++
++    # NUL byte rejected even with single_line=False
++    nul_sec = real_dir / "nul"
++    nul_sec.write_bytes(b"user:pass\x00word\n")
++    nul_sec.chmod(0o600)
++    with pytest.raises(SecretFileError, match="NUL"):
++        read_secret_file(nul_sec, label="SEC_FILE", single_line=False)
++
++
++@pytest.mark.parametrize(
++    "bad_host",
++    [
++        "evil.com:6379",
++        "[::1]:6379",
++        "[::1",
++        "::1]",
++        "[not-ipv6]",
++        "valkey\tbad",
++        "valkey\x85",
++        "bad%host",
++        "-leading-dash",
++        "bad..host",
++    ],
++)
++def test_valkey_host_rejects_port_smuggling_and_malformed_hosts(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_host: str
++) -> None:
++    """KANBAN_VALKEY_HOST rejects port smuggling, broken brackets, and invalid hosts."""
++    acl = tmp_path / "acl"
++    acl.write_text("u:p\n", encoding="utf-8")
++    acl.chmod(0o600)
++    monkeypatch.setenv("KANBAN_VALKEY_ACL_FILE", str(acl))
++    monkeypatch.setenv("KANBAN_VALKEY_HOST", bad_host)
++    with pytest.raises(ValueError, match="KANBAN_VALKEY_HOST"):
++        resolve_valkey_url_from_acl_file()
++
++
++def test_valkey_host_accepts_ipv4_bracketed_ipv6_and_hostname(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """KANBAN_VALKEY_HOST accepts IPv4, bracketed/raw IPv6, and DNS hostnames."""
++    acl = tmp_path / "acl"
++    acl.write_text("u:p\n", encoding="utf-8")
++    acl.chmod(0o600)
++    monkeypatch.setenv("KANBAN_VALKEY_ACL_FILE", str(acl))
++
++    monkeypatch.setenv("KANBAN_VALKEY_HOST", "127.0.0.1")
++    assert "@127.0.0.1:6379/0" in (resolve_valkey_url_from_acl_file() or "")
++
++    monkeypatch.setenv("KANBAN_VALKEY_HOST", "[::1]")
++    assert "@[::1]:6379/0" in (resolve_valkey_url_from_acl_file() or "")
++
++    monkeypatch.setenv("KANBAN_VALKEY_HOST", "valkey-primary.internal")
++    assert "@valkey-primary.internal:6379/0" in (resolve_valkey_url_from_acl_file() or "")
++
++
++def test_dsn_builders_and_resolvers_reject_control_chars(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """All DSN builders and resolvers reject ASCII and C1 control characters."""
++    with pytest.raises(ValueError, match="control"):
++        build_asyncpg_socket_dsn("db\n", username="u", socket_dir="/run/kanban")
++    with pytest.raises(ValueError, match="control"):
++        build_asyncpg_socket_dsn("db", username="u\x00", socket_dir="/run/kanban")
++    with pytest.raises(ValueError, match="control"):
++        build_asyncpg_socket_dsn("db", username="u", socket_dir="/run/kanban\x85")
++    with pytest.raises(ValueError, match="control"):
++        build_asyncpg_socket_dsn(
++            "db",
++            username="u",
++            socket_dir="/run/kanban",
++            password="p\r",  # noqa: S106
++        )
++
++    with pytest.raises(ValueError, match="control"):
++        build_asyncpg_tcp_dsn("db", username="u", host="pg\x07", port=5432)
++    with pytest.raises(ValueError, match="port"):
++        build_asyncpg_tcp_dsn("db", username="u", host="pg", port=0)
++
++    monkeypatch.setenv("KB_TEST_PGHOST", "/run/pg\x01")
++    with pytest.raises(ValueError, match="control"):
++        resolve_socket_dir()
++    monkeypatch.delenv("KB_TEST_PGHOST", raising=False)
++
++    monkeypatch.setenv("EXPLICIT_DSN", "postgresql+asyncpg://u@h/d\n")
++    with pytest.raises(ValueError, match="control"):
++        resolve_cli_database_dsn(
++            env_keys=("EXPLICIT_DSN",),
++            default_user_env=(),
++            default_user="u",
++            default_db_env=(),
++            default_db="d",
++        )
++    monkeypatch.delenv("EXPLICIT_DSN", raising=False)
++
++    monkeypatch.setenv("KANBAN_DB_HOST", "pg/evil")
++    with pytest.raises(ValueError, match="KANBAN_DB_HOST"):
++        resolve_tcp_dsn_from_password_file(default_user="u", password_file_envs=())
++
++    monkeypatch.setenv("KANBAN_DB_HOST", "pg")
++    monkeypatch.setenv("KANBAN_DB_PASSWORD", "pw\x85bad")
++    with pytest.raises(ValueError, match="control"):
++        resolve_tcp_dsn_from_password_file(
++            default_user="u",
++            password_file_envs=(),
++            fallback_password_envs=("KANBAN_DB_PASSWORD",),
++        )
+diff --git a/kanban/issues/proof.py b/kanban/issues/proof.py
+index 93de6208..30c8c0e3 100644
+--- a/kanban/issues/proof.py
++++ b/kanban/issues/proof.py
+@@ -47,2 +47,13 @@ _ARTIFACT_PAT: Final[re.Pattern[str]] = re.compile(ARTIFACT_PATH_REGEX)
+ _REPORT_PAT: Final[re.Pattern[str]] = re.compile(REPORT_PATH_REGEX)
++_TICKET_KEY_PAT: Final[re.Pattern[str]] = re.compile(r"\A[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}\Z")
++_STRUCTURED_GRADE_RE: Final[re.Pattern[str]] = re.compile(
++    r"(?:(?i:grade|overall\s+quality\s+rating|rating)\*{0,2}\s*[:=]\s*\*{0,2}\s*([A-F][+-]?)\b"
++    r"|^\s*[-*]?\s*\*{0,2}(?i:grade)\*{0,2}\s+([A-F][+-]?)\b)",
++    re.MULTILINE,
++)
++_STRUCTURED_READY_RE: Final[re.Pattern[str]] = re.compile(
++    r"(?m)(?:(?i:verdict|production\s+readiness|deployment\s+status|status)"
++    r"\*{0,2}\s*[:=]\s*\*{0,2}\s*READY\b"
++    r"|^\s*(?:[-*]\s*)?READY\b)"
++)
+ 
+@@ -223,7 +234,6 @@ _ASCII_CTRL_MAX: Final[int] = 0x20
+ _ASCII_DEL: Final[int] = 0x7F
+-_FORBIDDEN_ENCODED_TOKENS: Final[tuple[str, ...]] = ("%2e", "%2f", "%5c")
+ 
+ 
+-def _validate_raw_artifact_chars(item: str) -> None:
+-    """Reject control characters and UTF-16 lone surrogates in an artifact string."""
++def _validate_raw_path_chars(item: str, *, label: str = "Artifact path") -> None:
++    """Reject control characters, UTF-16 lone surrogates, and '%' in a path string."""
+     for idx, ch in enumerate(item):
+@@ -231,23 +241,22 @@ def _validate_raw_artifact_chars(item: str) -> None:
+         if cp < _ASCII_CTRL_MAX or cp == _ASCII_DEL:
+-            msg = f"Artifact path '{item}' contains forbidden control character"
++            msg = f"{label} '{item}' contains forbidden control character"
+             raise ValueError(msg)
+         if _SURROGATE_MIN <= cp <= _SURROGATE_MAX:
+-            msg = f"Artifact path '{item}' contains invalid UTF-16 lone surrogate at offset {idx}"
++            msg = f"{label} '{item}' contains invalid UTF-16 lone surrogate at offset {idx}"
+             raise ValueError(msg)
++    if "%" in item:
++        msg = f"{label} '{item}' contains forbidden percent '%' character"
++        raise ValueError(msg)
+ 
+ 
+-def _validate_raw_artifact_entry(item: object) -> str:
+-    """Validate a raw artifact path before docs/qa/<KEY>/ hydration."""
++def _validate_raw_path_entry(item: object, *, label: str = "Artifact path") -> str:
++    """Validate a raw path entry against traversal, delimiters, and control/percent chars."""
+     if not isinstance(item, str):
+-        msg = "Artifact path must be a string"
++        msg = f"{label} must be a string"
+         raise TypeError(msg)
+     if not item or not item.strip():
+-        msg = "Artifact path cannot be empty"
+-        raise ValueError(msg)
+-    _validate_raw_artifact_chars(item)
+-    lowered = item.lower()
+-    if any(tok in lowered for tok in _FORBIDDEN_ENCODED_TOKENS):
+-        msg = f"Artifact path '{item}' contains forbidden percent-encoded traversal sequence"
++        msg = f"{label} cannot be empty"
+         raise ValueError(msg)
+-    for bad_seq, label in (
++    _validate_raw_path_chars(item, label=label)
++    for bad_seq, bad_label in (
+         ("\\", "forbidden backslash"),
+@@ -257,9 +266,9 @@ def _validate_raw_artifact_entry(item: object) -> str:
+         if bad_seq in item:
+-            msg = f"Artifact path '{item}' contains {label}"
++            msg = f"{label} '{item}' contains {bad_label}"
+             raise ValueError(msg)
+     if item.startswith("/") or item.endswith("/"):
+-        msg = f"Artifact path '{item}' cannot start or end with '/'"
++        msg = f"{label} '{item}' cannot start or end with '/'"
+         raise ValueError(msg)
+     if any(seg in (".", "..") for seg in item.split("/")):
+-        msg = f"Artifact path '{item}' contains forbidden dot segments"
++        msg = f"{label} '{item}' contains forbidden dot segments"
+         raise ValueError(msg)
+@@ -268,2 +277,41 @@ def _validate_raw_artifact_entry(item: object) -> str:
+ 
++def _validate_raw_artifact_entry(item: object) -> str:
++    """Validate a raw artifact path before docs/qa/<KEY>/ hydration."""
++    return _validate_raw_path_entry(item, label="Artifact path")
++
++
++def _hydrate_qa_dir(raw_qa_dir: object, clean_key: str) -> str:
++    """Validate or default qa_dir for hydrate_verification_proof."""
++    if raw_qa_dir is None:
++        return f"docs/qa/{clean_key}/"
++    if not isinstance(raw_qa_dir, str):
++        msg = "qa_dir must be a string"
++        raise TypeError(msg)
++    _validate_raw_path_entry(raw_qa_dir.removesuffix("/"), label="qa_dir")
++    if not _QA_DIR_PAT.match(raw_qa_dir):
++        msg = f"qa_dir '{raw_qa_dir}' does not match canonical docs/qa/<KEY>/ format"
++        raise ValueError(msg)
++    return raw_qa_dir
++
++
++def _hydrate_reality_checker_proof(raw_rc: object, clean_key: str) -> dict[str, Any]:
++    """Validate and hydrate optional reality_checker proof sub-dictionary."""
++    if not isinstance(raw_rc, dict):
++        msg = "reality_checker must be a dictionary"
++        raise TypeError(msg)
++    rc_copy = dict(raw_rc)
++    raw_rep = rc_copy.get("report_path")
++    if raw_rep is None:
++        rc_copy["report_path"] = f"docs/qa/{clean_key}/reality-checker-report.md"
++    else:
++        clean_rep = _validate_raw_path_entry(raw_rep, label="report_path")
++        if not _REPORT_PAT.match(clean_rep):
++            msg = (
++                f"report_path '{clean_rep}' does not match canonical "
++                "docs/qa/<KEY>/reality-checker-report.md format"
++            )
++            raise ValueError(msg)
++    return rc_copy
++
++
+ def hydrate_verification_proof(
+@@ -274,6 +322,7 @@ def hydrate_verification_proof(
+ 
+-    Rejects empty strings, control/surrogate chars, backslashes, encoded traversal
+-    (%2e/%2f/%5c), double slashes, leading slashes, colons, trailing slashes, and dot
+-    segments BEFORE prepending ``docs/qa/<KEY>/``. Existing ``docs/qa/...`` prefixes
+-    are preserved as-is so foreign ticket keys fail closed in ``validate_proof_ticket_key``.
++    Rejects invalid canonical_ticket_key values, empty strings, control/surrogate chars,
++    any '%' character, backslashes, double slashes, leading/trailing slashes, colons,
++    dot segments, and invalid qa_dir/report_path formats BEFORE prepending
++    ``docs/qa/<KEY>/``. Existing ``docs/qa/...`` prefixes are preserved as-is so
++    foreign ticket keys fail closed in ``validate_proof_ticket_key``.
+     """
+@@ -282,3 +331,7 @@ def hydrate_verification_proof(
+         raise TypeError(msg)
+-    clean_key = str(canonical_ticket_key).strip()
++    key_obj: object = canonical_ticket_key
++    if not isinstance(key_obj, str):
++        msg = "canonical_ticket_key must be a string"
++        raise TypeError(msg)
++    clean_key = key_obj.strip()
+     if not clean_key:
+@@ -286,6 +339,9 @@ def hydrate_verification_proof(
+         raise ValueError(msg)
++    _validate_raw_path_chars(clean_key, label="canonical_ticket_key")
++    if not _TICKET_KEY_PAT.fullmatch(clean_key):
++        msg = f"canonical_ticket_key '{clean_key}' must match canonical KEY-123 format"
++        raise ValueError(msg)
+ 
+     hydrated: dict[str, Any] = dict(raw_proof)
+-    if "qa_dir" not in hydrated or hydrated["qa_dir"] is None:
+-        hydrated["qa_dir"] = f"docs/qa/{clean_key}/"
++    hydrated["qa_dir"] = _hydrate_qa_dir(hydrated.get("qa_dir"), clean_key)
+ 
+@@ -293,17 +349,11 @@ def hydrate_verification_proof(
+     if isinstance(raw_artifacts, list):
+-        hydrated_artifacts: list[str] = []
+-        for raw_item in raw_artifacts:
+-            clean_item = _validate_raw_artifact_entry(raw_item)
+-            if clean_item.startswith("docs/qa/"):
+-                hydrated_artifacts.append(clean_item)
+-            else:
+-                hydrated_artifacts.append(f"docs/qa/{clean_key}/{clean_item}")
+-        hydrated["artifacts"] = hydrated_artifacts
+-
+-    raw_rc = hydrated.get("reality_checker")
+-    if isinstance(raw_rc, dict):
+-        rc_copy = dict(raw_rc)
+-        if "report_path" not in rc_copy or rc_copy["report_path"] is None:
+-            rc_copy["report_path"] = f"docs/qa/{clean_key}/reality-checker-report.md"
+-        hydrated["reality_checker"] = rc_copy
++        hydrated["artifacts"] = [
++            item if item.startswith("docs/qa/") else f"docs/qa/{clean_key}/{item}"
++            for item in (_validate_raw_artifact_entry(r) for r in raw_artifacts)
++        ]
++
++    if hydrated.get("reality_checker") is not None:
++        hydrated["reality_checker"] = _hydrate_reality_checker_proof(
++            hydrated["reality_checker"], clean_key
++        )
+ 
+@@ -371,3 +421,16 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
+     for raw_line in lines:
+-        line = unicodedata.normalize("NFKC", raw_line)
++        line = "".join(
++            ch for ch in unicodedata.normalize("NFKC", raw_line) if unicodedata.category(ch) != "Cf"
++        )
++
++        # Strip fenced code blocks before HTML comments so comments inside code fences
++        # never leak comment state into surrounding markdown.
++        if in_code_block is not None:
++            fence_check = line.strip()
++            if (
++                fence_check.startswith(in_code_block)
++                and not fence_check.lstrip(in_code_block[0]).strip()
++            ):
++                in_code_block = None
++            continue
+ 
+@@ -382,2 +445,8 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
+ 
++        # Start of fenced code block before any HTML comment on this line
++        lstrip_line = line.lstrip()
++        if lstrip_line.startswith(("```", "~~~")):
++            in_code_block = lstrip_line[:3]
++            continue
++
+         # Strip intra-line HTML comments
+@@ -397,13 +466,5 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
+ 
+-        # Handle fenced code blocks
++        # Fenced code block following an inline HTML comment on the same line
+         if stripped.startswith(("```", "~~~")):
+-            fence = stripped[:3]
+-            if in_code_block == fence:
+-                in_code_block = None
+-                continue
+-            if in_code_block is None:
+-                in_code_block = fence
+-                continue
+-
+-        if in_code_block is not None:
++            in_code_block = stripped[:3]
+             continue
+@@ -458,3 +519,13 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
+ 
+-    contradiction_markers: Final[list[str]] = ["NEEDS WORK", "NEEDS_WORK", "FAILED"]
++    contradiction_markers: Final[list[str]] = [
++        "NEEDS WORK",
++        "NEEDS_WORK",
++        "NEEDSWORK",
++        "FAILED",
++        "NOT READY",
++        "NOT_READY",
++        "NOTREADY",
++        "REJECT",
++        "REJECTED",
++    ]
+     for marker in contradiction_markers:
+@@ -468,5 +539,12 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
+ 
+-    has_ready_keyword = bool(re.search(r"\bREADY\b", combined_check))
+-    has_grade_a = bool(re.search(r"\bA\b", cert_body) or "A-" in cert_body or "A+" in cert_body)
+-    claims_ready = has_ready_keyword and has_grade_a
++    grades_found = [m.group(1) or m.group(2) for m in _STRUCTURED_GRADE_RE.finditer(combined_check)]
++    non_passing_grades = [g for g in grades_found if g not in PASSING_PROOF_GRADES]
++    has_passing_grade = any(g in PASSING_PROOF_GRADES for g in grades_found)
++    has_ready_status = bool(_STRUCTURED_READY_RE.search(combined_check))
++
++    if has_ready_status and non_passing_grades:
++        msg = f"Contradictory grade '{non_passing_grades[0]}' cannot accompany READY certification"
++        raise ValueError(msg)
++
++    claims_ready = has_ready_status and has_passing_grade and not non_passing_grades
+     if require_ready and not claims_ready:
+diff --git a/kanban/sandbox/remote_client.py b/kanban/sandbox/remote_client.py
+index 64cf0395..61841655 100644
+--- a/kanban/sandbox/remote_client.py
++++ b/kanban/sandbox/remote_client.py
+@@ -29,2 +29,3 @@ import binascii
+ import contextlib
++import errno
+ import ipaddress
+@@ -32,6 +33,8 @@ import json
+ import logging
++import math
+ import os
+ import re
++import stat
+ import struct
+-from pathlib import PurePosixPath
++from pathlib import Path, PurePosixPath
+ from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple
+@@ -58,2 +61,4 @@ MAX_STDOUT_BYTES: Final[int] = 65_536  # 64 KiB
+ MAX_TIER_B_TIMEOUT_MS: Final[int] = 3_000
++MAX_CLIENT_TIMEOUT_MS: Final[int] = 30_000
++MAX_CLIENT_TIMEOUT_S: Final[float] = 300.0
+ HEADER_STRUCT: Final[struct.Struct] = struct.Struct(">I")
+@@ -78,2 +83,54 @@ _MSG_REPORTED_UNAVAILABLE: Final[str] = "Sandbox worker reports sandbox unavaila
+ _UNIX_PREFIX: Final[str] = "unix:"
++_PROD_MODES: Final[frozenset[str]] = frozenset({"production", "production_multi_container"})
++_TRUE_VALUES: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
++
++
++def _is_loopback_host(host: str | None) -> bool:
++    """Return True if host is localhost or a loopback IP literal (127.0.0.0/8 or ::1)."""
++    if not host:
++        return False
++    cleaned = host.strip().lower()
++    if cleaned == "localhost":
++        return True
++    try:
++        return ipaddress.ip_address(cleaned).is_loopback
++    except ValueError:
++        return False
++
++
++def _validate_unix_socket_owner(st: os.stat_result) -> None:
++    """Verify Unix socket owner UID is root or current process UID."""
++    if not hasattr(os, "geteuid"):
++        return
++    uid = os.geteuid()
++    if uid == 0 and st.st_uid != 0:
++        msg = "Sandbox Unix socket must be owned by root"
++        raise PermissionError(msg)
++    if uid != 0 and st.st_uid not in (uid, 0):
++        msg = "Sandbox Unix socket owner UID mismatch"
++        raise PermissionError(msg)
++
++
++def _validate_unix_socket_path(sock_path: str) -> None:
++    """Enforce lstat, non-symlink ancestors, socket type, owner, and mode checks."""
++    p = Path(sock_path)
++    for ancestor in reversed(p.parents):
++        if str(ancestor) == "/":
++            continue
++        anc_st = os.lstat(ancestor)
++        if stat.S_ISLNK(anc_st.st_mode) or not stat.S_ISDIR(anc_st.st_mode):
++            msg = "Sandbox Unix socket parent path must not be a symlink"
++            raise OSError(errno.ELOOP, msg)
++
++    st = os.lstat(sock_path)
++    if stat.S_ISLNK(st.st_mode):
++        msg = "Sandbox Unix socket must not be a symlink"
++        raise OSError(errno.ELOOP, msg)
++    if not stat.S_ISSOCK(st.st_mode):
++        msg = "Sandbox endpoint path is not a Unix domain socket"
++        raise OSError(errno.ENOTSOCK, msg)
++    if stat.S_IMODE(st.st_mode) & 0o022:
++        msg = "Sandbox Unix socket permissions are too permissive"
++        raise PermissionError(msg)
++    _validate_unix_socket_owner(st)
+ 
+@@ -169,10 +226,38 @@ class RemoteSandboxTierBRunner:
+         io_timeout_s: float = DEFAULT_IO_TIMEOUT_S,
++        allow_non_loopback_tcp: bool | None = None,
+     ) -> None:
+         """Validate the endpoint and timeouts; raises ``ValueError`` on misconfiguration."""
+-        if connect_timeout_s <= 0 or io_timeout_s <= 0:
+-            msg = "Sandbox client timeouts must be positive"
+-            raise ValueError(msg)
++        timeouts: tuple[object, ...] = (connect_timeout_s, io_timeout_s)
++        for t_obj in timeouts:
++            if (
++                isinstance(t_obj, bool)
++                or not isinstance(t_obj, (int, float))
++                or math.isnan(t_obj)
++                or math.isinf(t_obj)
++                or t_obj <= 0
++                or t_obj > MAX_CLIENT_TIMEOUT_S
++            ):
++                msg = "Sandbox client timeouts must be positive finite numbers"
++                raise ValueError(msg)
+         self._endpoint = parse_sandbox_endpoint(addr)
+-        self._connect_timeout_s = connect_timeout_s
+-        self._io_timeout_s = io_timeout_s
++        if self._endpoint.kind == "tcp" and not _is_loopback_host(self._endpoint.host):
++            mode = (
++                (
++                    os.environ.get("KB_DEPLOYMENT_MODE")
++                    or os.environ.get("KANBAN_DEPLOYMENT_MODE")
++                    or ""
++                )
++                .strip()
++                .lower()
++            )
++            opt_in = (
++                os.environ.get("KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP") or ""
++            ).strip().lower() in _TRUE_VALUES
++            if allow_non_loopback_tcp is False or (
++                allow_non_loopback_tcp is None and mode in _PROD_MODES and not opt_in
++            ):
++                msg = "Plaintext non-loopback TCP sandbox endpoint is disallowed in production mode"
++                raise ValueError(msg)
++        self._connect_timeout_s = float(connect_timeout_s)
++        self._io_timeout_s = float(io_timeout_s)
+ 
+@@ -187,3 +272,14 @@ class RemoteSandboxTierBRunner:
+             return None
+-        return cls(raw)
++        mode = (
++            (env.get("KB_DEPLOYMENT_MODE") or env.get("KANBAN_DEPLOYMENT_MODE") or "")
++            .strip()
++            .lower()
++        )
++        opt_in = (
++            env.get("KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP") or ""
++        ).strip().lower() in _TRUE_VALUES
++        allow_tcp: bool | None = None
++        if mode in _PROD_MODES and not opt_in:
++            allow_tcp = False
++        return cls(raw, allow_non_loopback_tcp=allow_tcp)
+ 
+@@ -201,2 +297,5 @@ class RemoteSandboxTierBRunner:
+         if ep.kind == "unix":
++            if ep.path is None:
++                raise _unavailable(_MSG_UNREACHABLE)
++            _validate_unix_socket_path(ep.path)
+             coro = asyncio.open_unix_connection(ep.path)
+@@ -271,4 +370,10 @@ class RemoteSandboxTierBRunner:
+         del policy, token, app, kwargs
+-        if isinstance(timeout_ms, bool) or timeout_ms <= 0:
+-            msg = "timeout_ms must be a positive integer"
++        timeout_obj: object = timeout_ms
++        if (
++            isinstance(timeout_obj, bool)
++            or not isinstance(timeout_obj, int)
++            or timeout_obj <= 0
++            or timeout_obj > MAX_CLIENT_TIMEOUT_MS
++        ):
++            msg = f"timeout_ms must be a positive integer <= {MAX_CLIENT_TIMEOUT_MS}"
+             raise ValueError(msg)
+@@ -285,5 +390,4 @@ class RemoteSandboxTierBRunner:
+             raise SandboxExecutionError(_CODE_PAYLOAD_TOO_LARGE, too_large)
+-        reply = await self._exchange(
+-            frame, response_timeout_s=timeout_ms / 1000.0 + self._io_timeout_s
+-        )
++        bounded_exec_s = min(timeout_ms, MAX_TIER_B_TIMEOUT_MS) / 1000.0
++        reply = await self._exchange(frame, response_timeout_s=bounded_exec_s + self._io_timeout_s)
+ 
+diff --git a/kanban/tests/issues/test_proof_hardening.py b/kanban/tests/issues/test_proof_hardening.py
+new file mode 100644
+index 00000000..a5da7d05
+--- /dev/null
++++ b/kanban/tests/issues/test_proof_hardening.py
+@@ -0,0 +1,254 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Hardening regression tests for proof report and hydration validation (KAN-906)."""
++
++from __future__ import annotations
++
++import pytest
++
++from kanban.issues.proof import hydrate_verification_proof, validate_reality_checker_report
++
++
++def _make_report(cert_body: str, ready_body: str) -> str:
++    return (
++        "# Integration Agent Reality-Based Report\n\n"
++        "## Reality Check Validation\n- Checked.\n\n"
++        "## Complete System Evidence\n- Evidence.\n\n"
++        "## Integration Testing Results\n- Passed.\n\n"
++        "## Comprehensive Issue Assessment\n- Reviewed.\n\n"
++        f"## Realistic Quality Certification\n{cert_body}\n\n"
++        f"## Deployment Readiness Assessment\n{ready_body}\n"
++    )
++
++
++def test_validate_reality_checker_report_rejects_cf_evasion_and_bad_verdicts() -> None:
++    """Zero-width/Cf chars, NOT READY, REJECT, and grades B-F are rejected cleanly."""
++    # 1. Unicode Cf characters (zero-width space / joiner / BOM / word joiner) cannot hide markers
++    for cf_char in ("\u200b", "\u200c", "\u200d", "\ufeff", "\u2060"):
++        obfuscated = _make_report(
++            f"- Verdict: READY\n- Grade: A\n- Note: NEEDS{cf_char}WORK",
++            "- Status: READY",
++        )
++        with pytest.raises(ValueError, match="Contradiction marker"):
++            validate_reality_checker_report(obfuscated, require_ready=True)
++
++    # 2. "A ... NOT READY", NOT READY, NOT_READY, REJECT, REJECTED rejected
++    for bad_cert, bad_ready in (
++        ("- Note: A fix was attempted, NOT READY", "- Status: NOT READY"),
++        ("- Verdict: READY\n- Grade: A", "- Status: NOT_READY"),
++        ("- Verdict: REJECT\n- Grade: A", "- Status: READY"),
++        ("- Verdict: REJECTED\n- Grade: F", "- Status: READY"),
++    ):
++        report = _make_report(bad_cert, bad_ready)
++        with pytest.raises(ValueError, match="Contradiction marker"):
++            validate_reality_checker_report(report)
++
++    # 3. Grades B through F rejected with READY or require_ready=True (even with "A" in prose)
++    for bad_grade in ("B", "B+", "B-", "C", "D", "F"):
++        rep = _make_report(
++            f"- Verdict: READY\n- Grade: {bad_grade}\n- Note: A thorough pass",
++            "- Status: READY",
++        )
++        with pytest.raises(ValueError, match=r"incompatible|Contradictory grade|grade A"):
++            validate_reality_checker_report(rep)
++        with pytest.raises(ValueError, match=r"incompatible|Contradictory grade|grade A"):
++            validate_reality_checker_report(rep, require_ready=True)
++
++    # 4. Non-structured "A" in prose without structured Grade: A fails require_ready=True
++    prose_a_only = _make_report(
++        "- Verdict: READY\n- Note: A great result",
++        "- Status: READY",
++    )
++    with pytest.raises(ValueError, match="must certify READY with grade A"):
++        validate_reality_checker_report(prose_a_only, require_ready=True)
++
++
++def test_validate_reality_checker_report_fenced_code_before_html_comments() -> None:
++    """Unclosed HTML comments inside fenced code blocks cannot swallow subsequent sections."""
++    report = (
++        "# Integration Agent Reality-Based Report\n\n"
++        "## Reality Check Validation\n"
++        "```html\n"
++        "<!-- unclosed html comment inside code fence\n"
++        "```\n"
++        "- Validated.\n\n"
++        "## Complete System Evidence\n- Evidence.\n\n"
++        "## Integration Testing Results\n- Passed.\n\n"
++        "## Comprehensive Issue Assessment\n- Reviewed.\n\n"
++        "## Realistic Quality Certification\n- Verdict: READY\n- Grade: A-\n\n"
++        "## Deployment Readiness Assessment\n- Status: READY\n"
++    )
++    validate_reality_checker_report(report, require_ready=True)
++
++    # HTML comment containing backticks must not open a fenced code block
++    html_with_ticks = (
++        "# Integration Agent Reality-Based Report\n\n"
++        "<!-- ```\n"
++        "ignored comment\n"
++        "-->\n"
++        "## Reality Check Validation\n- Validated.\n\n"
++        "## Complete System Evidence\n- Evidence.\n\n"
++        "## Integration Testing Results\n- Passed.\n\n"
++        "## Comprehensive Issue Assessment\n- Reviewed.\n\n"
++        "## Realistic Quality Certification\n- Verdict: READY\n- Grade: A+\n\n"
++        "## Deployment Readiness Assessment\n- READY for deploy.\n"
++    )
++    validate_reality_checker_report(html_with_ticks, require_ready=True)
++
++
++def test_hydrate_verification_proof_strict_key_percent_qa_dir_and_report_path() -> None:
++    """hydrate_verification_proof validates ticket key, rejects %, and validates qa_dir/report."""
++    base = {"ci_run_url": "https://dash.hackedyour.info/runs/1", "artifacts": ["a.txt"]}
++
++    # Invalid canonical_ticket_key values fail closed
++    for bad_key in ("", "  ", "../etc", "kan-1", "KAN-1/../../x", "KAN-1%2e", "A-1", "KAN-1\x00"):
++        with pytest.raises(ValueError, match="canonical_ticket_key"):
++            hydrate_verification_proof(base, bad_key)
++    with pytest.raises(TypeError, match="canonical_ticket_key"):
++        hydrate_verification_proof(base, 123)  # type: ignore[arg-type]
++
++    # Any '%' character in artifacts, qa_dir, or report_path is rejected
++    for pct_art in ("file%20name.txt", "100%done.txt", "dir/%00.txt", "x%252e.txt"):
++        with pytest.raises(ValueError, match="%"):
++            hydrate_verification_proof(
++                {"ci_run_url": "https://x", "artifacts": [pct_art]}, "KAN-906"
++            )
++
++    # Invalid qa_dir values fail closed
++    for bad_qa_dir in (
++        "",
++        "../../etc/",
++        "docs/qa/KAN-906%2f/",
++        "docs/qa/bad/",
++        "docs/qa/KAN-906//",
++        "/docs/qa/KAN-906/",
++    ):
++        with pytest.raises(ValueError, match="qa_dir"):
++            hydrate_verification_proof({**base, "qa_dir": bad_qa_dir}, "KAN-906")
++    with pytest.raises(TypeError, match="qa_dir"):
++        hydrate_verification_proof({**base, "qa_dir": 42}, "KAN-906")
++
++    # Invalid reality_checker / report_path values fail closed
++    with pytest.raises(TypeError, match="reality_checker"):
++        hydrate_verification_proof({**base, "reality_checker": "bad"}, "KAN-906")
++    for bad_rep in (
++        "",
++        "docs/qa/KAN-906/other.md",
++        "docs/qa/KAN-906/%2ereality-checker-report.md",
++        "docs/qa/KAN-906/../reality-checker-report.md",
++    ):
++        with pytest.raises(ValueError, match="report_path"):
++            hydrate_verification_proof(
++                {
++                    **base,
++                    "reality_checker": {
++                        "verdict": "READY",
++                        "grade": "A",
++                        "report_path": bad_rep,
++                    },
++                },
++                "KAN-906",
++            )
++
++    # Valid hydration succeeds
++    hydrated = hydrate_verification_proof(
++        {
++            "qa_dir": "docs/qa/KAN-906/",
++            "artifacts": ["git-diff.patch"],
++            "reality_checker": {
++                "verdict": "READY",
++                "grade": "A",
++                "report_path": "docs/qa/KAN-906/reality-checker-report.md",
++            },
++            "ci_run_url": "https://dash.hackedyour.info/runs/906",
++        },
++        "KAN-906",
++    )
++    assert hydrated["qa_dir"] == "docs/qa/KAN-906/"
++    assert hydrated["artifacts"] == ["docs/qa/KAN-906/git-diff.patch"]
++
++    # Inline HTML comment followed by fenced code block on same line + trailing unclosed comment
++    comment_then_fence = (
++        "# Integration Agent Reality-Based Report\n\n"
++        "<!-- lead --> ```python\n"
++        "FAILED inside fence\n"
++        "```\n"
++        "## Reality Check Validation\n- Validated.\n"
++        "<!-- multi\nline comment --> - Extra line.\n\n"
++        "## Complete System Evidence\n- Evidence.\n\n"
++        "## Integration Testing Results\n- Passed.\n\n"
++        "## Comprehensive Issue Assessment\n- Reviewed.\n\n"
++        "## Realistic Quality Certification\n- Verdict: READY\n- Grade: A\n\n"
++        "## Deployment Readiness Assessment\n- Status: READY\n"
++    )
++    validate_reality_checker_report(comment_then_fence, require_ready=True)
++
++
++@pytest.mark.asyncio
++async def test_verify_committed_proof_failure_branches() -> None:
++    """Exercise schema, key-mismatch, verdict/grade, missing path, and report errors."""
++    from kanban.issues.proof import verify_committed_verification_proof  # noqa: PLC0415
++
++    async def _never_exists(_p: str) -> bool:
++        return False
++
++    async def _boom_read(_p: str) -> str:
++        msg = "io error"
++        raise OSError(msg)
++
++    res_bad_schema = await verify_committed_verification_proof(
++        {"artifacts": []},
++        path_exists=_never_exists,
++        read_text=_boom_read,
++    )
++    assert res_bad_schema.valid is False
++    assert "Invalid verification_proof schema" in res_bad_schema.summary_markdown
++
++    async def _exists_boom(_p: str) -> bool:
++        msg = "stat fail"
++        raise RuntimeError(msg)
++
++    bad_rc_packet = {
++        "qa_dir": "docs/qa/KAN-10/",
++        "artifacts": ["docs/qa/KAN-10/diff.patch"],
++        "reality_checker": {
++            "verdict": "NEEDS_WORK",
++            "grade": "C",
++            "report_path": "docs/qa/KAN-10/reality-checker-report.md",
++        },
++        "ci_run_url": "https://dash.hackedyour.info/runs/10",
++    }
++    res_fail = await verify_committed_verification_proof(
++        bad_rc_packet,
++        expected_ticket_key="KAN-99",
++        head_commit="abcdef1234567890",
++        path_exists=_exists_boom,
++        read_text=_boom_read,
++    )
++    assert res_fail.valid is False
++    assert any("does not match" in f for f in res_fail.invalid_findings)
++    assert any("verdict/grade" in f for f in res_fail.invalid_findings)
++    assert any("Error checking committed path" in f for f in res_fail.invalid_findings)
++
++    async def _exists_ok(_p: str) -> bool:
++        return True
++
++    async def _bad_report(_p: str) -> str:
++        return "# Wrong H1"
++
++    good_rc_packet = {
++        **bad_rc_packet,
++        "reality_checker": {
++            "verdict": "READY",
++            "grade": "A",
++            "report_path": "docs/qa/KAN-10/reality-checker-report.md",
++        },
++    }
++    res_rep_fail = await verify_committed_verification_proof(
++        good_rc_packet,
++        expected_ticket_key="KAN-10",
++        path_exists=_exists_ok,
++        read_text=_bad_report,
++    )
++    assert res_rep_fail.valid is False
++    assert res_rep_fail.report_error is not None
+diff --git a/kanban/tests/realtime/test_outbox_relay_privileges.py b/kanban/tests/realtime/test_outbox_relay_privileges.py
+index 67179038..df25df77 100644
+--- a/kanban/tests/realtime/test_outbox_relay_privileges.py
++++ b/kanban/tests/realtime/test_outbox_relay_privileges.py
+@@ -512,2 +512,3 @@ def test_resolve_relay_database_dsn_precedence(
+     pw_file.write_text("s3cr3t\n", encoding="utf-8")
++    pw_file.chmod(0o600)
+ 
+diff --git a/kanban/tests/test_settings_file_credentials.py b/kanban/tests/test_settings_file_credentials.py
+index 6b6b4be7..30e6ed9e 100644
+--- a/kanban/tests/test_settings_file_credentials.py
++++ b/kanban/tests/test_settings_file_credentials.py
+@@ -58,2 +58,3 @@ def test_database_url_from_password_file_hidden_from_repr(
+     pw_file.write_text(password + "\n")
++    pw_file.chmod(0o600)
+     monkeypatch.setenv("KANBAN_DB_HOST", "postgres")
+@@ -79,2 +80,3 @@ def test_explicit_database_url_wins_over_password_file(
+     pw_file.write_text(_secret())
++    pw_file.chmod(0o600)
+     monkeypatch.setenv("KANBAN_DB_HOST", "postgres")
+@@ -91,2 +93,3 @@ def test_password_file_without_host_leaves_database_url_unset(
+     pw_file.write_text(_secret())
++    pw_file.chmod(0o600)
+     monkeypatch.setenv("KANBAN_DB_PASSWORD_FILE", str(pw_file))
+@@ -112,2 +115,3 @@ def test_valkey_url_from_acl_file_hidden_from_repr(
+     acl.write_text(f"kanban:{password}\n")
++    acl.chmod(0o600)
+     monkeypatch.setenv("KANBAN_VALKEY_ACL_FILE", str(acl))
+@@ -126,2 +130,3 @@ def test_explicit_valkey_url_wins_over_acl_file(
+     acl.write_text("u:p")
++    acl.chmod(0o600)
+     monkeypatch.setenv("KANBAN_VALKEY_ACL_FILE", str(acl))
+diff --git a/kanban/tests/util/test_verify_install.py b/kanban/tests/util/test_verify_install.py
+index 47ff073e..1b182329 100644
+--- a/kanban/tests/util/test_verify_install.py
++++ b/kanban/tests/util/test_verify_install.py
+@@ -746,2 +746,3 @@ def test_resolve_mode_dsn_and_pg_snapshot_query(
+     pw_file.write_text("my_secret_pw\n", encoding="utf-8")
++    pw_file.chmod(0o600)
+     monkeypatch.setenv("KANBAN_DB_HOST", "pg-internal")
+diff --git a/mcp/jwks_cache.py b/mcp/jwks_cache.py
+index 81d2ce1d..13590511 100644
+--- a/mcp/jwks_cache.py
++++ b/mcp/jwks_cache.py
+@@ -22,2 +22,3 @@ import logging
+ import time
++from collections import OrderedDict
+ from typing import TYPE_CHECKING, Any, Final
+@@ -47,2 +48,14 @@ JWKS_TTL_S: Final[float] = 300.0
+ REFRESH_COOLDOWN_S: Final[float] = 10.0
++_MAX_NEGATIVE_KIDS: Final[int] = 256
++_ASCII_CTRL_MAX: Final[int] = 0x20
++_ASCII_DEL: Final[int] = 0x7F
++
++
++def _validated_kid(kid: object) -> str | None:
++    """Return kid if it is a bounded printable non-empty string, else None."""
++    if not isinstance(kid, str) or not kid or len(kid) > MAX_JWT_KID_LENGTH:
++        return None
++    if any(ord(ch) < _ASCII_CTRL_MAX or ord(ch) == _ASCII_DEL for ch in kid):
++        return None
++    return kid
+ 
+@@ -63,4 +76,4 @@ class JwksKeyCache:
+         self._fetcher: Final[Callable[[], Awaitable[object]]] = fetcher
+-        self._ttl_s: Final[float] = ttl_s
+-        self._max_keys: Final[int] = min(max_keys, MAX_CACHED_KEYS)
++        self._ttl_s: Final[float] = max(ttl_s, 1.0)
++        self._max_keys: Final[int] = max(1, min(max_keys, MAX_CACHED_KEYS))
+         self._cooldown_s: Final[float] = max(refresh_cooldown_s, REFRESH_COOLDOWN_S)
+@@ -70,2 +83,5 @@ class JwksKeyCache:
+         self._last_attempt_at: float | None = None
++        self._last_unknown_refresh_at: float | None = None
++        self._last_error_at: float | None = None
++        self._negative_kids: OrderedDict[str, float] = OrderedDict()
+         self._lock: Final[asyncio.Lock] = asyncio.Lock()
+@@ -77,15 +93,50 @@ class JwksKeyCache:
+ 
+-    def _cooldown_active(self, now: float) -> bool:
+-        return self._last_attempt_at is not None and now - self._last_attempt_at < self._cooldown_s
+-
+-    def _ingest(self, document: object) -> None:
+-        """Replace cached keys from a validated JWKS document (invalid entries skipped)."""
++    def _cooldown_active(self, now: float, *, is_known_expired: bool) -> bool:
++        if self._last_error_at is not None and now - self._last_error_at < self._cooldown_s:
++            return True
++        if is_known_expired:
++            return False
++        return (
++            self._last_unknown_refresh_at is not None
++            and now - self._last_unknown_refresh_at < self._cooldown_s
++        )
++
++    def _is_negatively_cached(self, kid: str, now: float) -> bool:
++        ts = self._negative_kids.get(kid)
++        if ts is None:
++            return False
++        if now - ts >= self._cooldown_s:
++            self._negative_kids.pop(kid, None)
++            return False
++        return True
++
++    def _record_negative_kid(self, kid: str, now: float) -> None:
++        if kid in self._negative_kids:
++            self._negative_kids.move_to_end(kid)
++        elif len(self._negative_kids) >= _MAX_NEGATIVE_KIDS:
++            self._negative_kids.popitem(last=False)
++        self._negative_kids[kid] = now
++
++    def _ingest(self, document: object) -> bool:
++        """Replace cached keys from a validated JWKS document.
++
++        Refuses empty/all-invalid documents so last-known-good keys are never wiped,
++        and rejects duplicate ``kid`` entries to prevent key confusion.
++        """
+         raw_keys: Any = document.get("keys") if isinstance(document, dict) else None
+-        if not isinstance(raw_keys, list):
+-            return
++        if not isinstance(raw_keys, list) or not raw_keys:
++            return False
+         fresh: dict[str, ECKey] = {}
++        seen_kids: set[str] = set()
++        duplicate_kids: set[str] = set()
+         for entry in raw_keys[: self._max_keys]:
+-            kid = entry.get("kid") if isinstance(entry, dict) else None
+-            if not isinstance(kid, str) or not kid or len(kid) > MAX_JWT_KID_LENGTH:
++            kid = _validated_kid(entry.get("kid") if isinstance(entry, dict) else None)
++            if kid is None:
+                 continue
++            if kid in seen_kids:
++                duplicate_kids.add(kid)
++                fresh.pop(kid, None)
++                _logger.warning("Duplicate kid %r rejected from JWKS payload", kid)
++                continue
++            seen_kids.add(kid)
+             try:
+@@ -94,4 +145,34 @@ class JwksKeyCache:
+                 continue
++        if not fresh:
++            _logger.warning("Refusing empty or invalid JWKS payload; preserving cached keys")
++            return False
++        now = self._now()
+         self._keys = fresh
+-        self._fetched_at = self._now()
++        self._fetched_at = now
++        for k in fresh:
++            self._negative_kids.pop(k, None)
++        for dup_k in duplicate_kids:
++            self._record_negative_kid(dup_k, now)
++        return True
++
++    async def _refresh_and_lookup(self, kid: str, now: float) -> ECKey | None:
++        """Fetch JWKS under lock, ingest safely, and return matching key or None."""
++        self._last_attempt_at = now
++        try:
++            document = await self._fetcher()
++        except Exception:  # noqa: BLE001  # any fetch failure must fail closed
++            self._last_error_at = now
++            _logger.warning("JWKS refresh from kanban-api failed", exc_info=False)
++            return None
++        ingested = self._ingest(document)
++        after_now = self._now()
++        if not ingested:
++            self._last_error_at = after_now
++            return None
++        self._last_error_at = None
++        result = self._fresh_key(kid, after_now)
++        if result is None:
++            self._last_unknown_refresh_at = after_now
++            self._record_negative_kid(kid, after_now)
++        return result
+ 
+@@ -99,16 +180,16 @@ class JwksKeyCache:
+         """Return the cached/refreshed public key for ``kid`` or ``None`` (fail closed)."""
++        clean_kid = _validated_kid(kid)
++        if clean_kid is None:
++            return None
+         async with self._lock:
+             now = self._now()
+-            cached = self._fresh_key(kid, now)
++            cached = self._fresh_key(clean_kid, now)
+             if cached is not None:
+                 return cached
+-            if self._cooldown_active(now):
+-                return None
+-            self._last_attempt_at = now
+-            try:
+-                document = await self._fetcher()
+-            except Exception:  # noqa: BLE001  # any fetch failure must fail closed
+-                _logger.warning("JWKS refresh from kanban-api failed", exc_info=False)
++            is_known_expired = clean_kid in self._keys
++            blocked = (
++                not is_known_expired and self._is_negatively_cached(clean_kid, now)
++            ) or self._cooldown_active(now, is_known_expired=is_known_expired)
++            if blocked:
+                 return None
+-            self._ingest(document)
+-            return self._fresh_key(kid, self._now())
++            return await self._refresh_and_lookup(clean_kid, now)
+diff --git a/mcp/lod.py b/mcp/lod.py
+index 33bbef39..49ce20ef 100644
+--- a/mcp/lod.py
++++ b/mcp/lod.py
+@@ -36,2 +36,24 @@ _UUID_RE: Final[re.Pattern[str]] = re.compile(
+ 
++_SURROGATE_MIN: Final[int] = 0xD800
++_SURROGATE_MAX: Final[int] = 0xDFFF
++_ASCII_CTRL_MAX: Final[int] = 0x20
++_ASCII_DEL: Final[int] = 0x7F
++_C1_CTRL_MIN: Final[int] = 0x80
++_C1_CTRL_MAX: Final[int] = 0x9F
++
++
++def _has_control_or_surrogate(value: str) -> bool:
++    """Return True if value contains ASCII/C1 control chars, DEL, or UTF-16 surrogates."""
++    for ch in value:
++        cp = ord(ch)
++        if (
++            cp < _ASCII_CTRL_MAX
++            or cp == _ASCII_DEL
++            or _C1_CTRL_MIN <= cp <= _C1_CTRL_MAX
++            or _SURROGATE_MIN <= cp <= _SURROGATE_MAX
++        ):
++            return True
++    return False
++
++
+ def short_etag(raw_etag_or_sha: str | None) -> str:
+@@ -40,3 +62,9 @@ def short_etag(raw_etag_or_sha: str | None) -> str:
+         return ""
+-    cleaned = str(raw_etag_or_sha).strip().strip('"').lower()
++    raw_str = str(raw_etag_or_sha)
++    if _has_control_or_surrogate(raw_str):
++        return ""
++    cleaned = raw_str.strip().strip('"')
++    if cleaned.startswith("W/"):
++        cleaned = cleaned[2:].strip().strip('"')
++    cleaned = cleaned.lower()
+     if not cleaned:
+@@ -80,2 +108,9 @@ def parse_lod(value: str | Lod | None) -> Lod:
+     if isinstance(value, str):
++        if _has_control_or_surrogate(value):
++            msg = "lod contains invalid control or surrogate characters"
++            raise KbMcpError(
++                McpErrorCode.VALIDATION_FAILED,
++                msg,
++                hint="Pass lod='low' (or 'summary'), lod='standard', or lod='full'",
++            )
+         val_lower = value.strip().lower()
+diff --git a/mcp/query_dsl.py b/mcp/query_dsl.py
+index 93146163..f956b574 100644
+--- a/mcp/query_dsl.py
++++ b/mcp/query_dsl.py
+@@ -17,2 +17,3 @@ __all__ = [
+     "MAX_STATE_GROUPS",
++    "MAX_SURROGATE_DEPTH",
+     "MAX_TOKENS",
+@@ -30,2 +31,3 @@ MAX_LIMIT: Final[int] = 50
+ MAX_CURSOR_LEN: Final[int] = 200
++MAX_SURROGATE_DEPTH: Final[int] = 32
+ 
+@@ -35,2 +37,4 @@ _ASCII_CTRL_MAX: Final[int] = 32
+ _ASCII_DEL: Final[int] = 127
++_C1_CTRL_MIN: Final[int] = 0x80
++_C1_CTRL_MAX: Final[int] = 0x9F
+ 
+@@ -137,4 +141,7 @@ class SearchQueryAst:
+ 
+-def assert_no_surrogates(value: object, *, field: str = "query") -> None:
+-    """Reject UTF-16 lone surrogates fail-closed before any UTF-8 encoding."""
++def assert_no_surrogates(value: object, *, field: str = "query", _depth: int = 0) -> None:
++    """Reject UTF-16 lone surrogates fail-closed with bounded recursion depth."""
++    if _depth > MAX_SURROGATE_DEPTH:
++        msg = f"Nesting depth exceeds maximum of {MAX_SURROGATE_DEPTH}"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field)
+     if isinstance(value, str):
+@@ -146,5 +153,5 @@ def assert_no_surrogates(value: object, *, field: str = "query") -> None:
+         return
+-    if isinstance(value, list):
++    if isinstance(value, (list, tuple)):
+         for item in value:
+-            assert_no_surrogates(item, field=field)
++            assert_no_surrogates(item, field=field, _depth=_depth + 1)
+         return
+@@ -152,4 +159,17 @@ def assert_no_surrogates(value: object, *, field: str = "query") -> None:
+         for k, v in value.items():
+-            assert_no_surrogates(k, field=field)
+-            assert_no_surrogates(v, field=field)
++            assert_no_surrogates(k, field=field, _depth=_depth + 1)
++            assert_no_surrogates(v, field=field, _depth=_depth + 1)
++
++
++def _is_control_char(ch: str) -> bool:
++    """Return True for ASCII control chars, DEL, and Unicode C1 control chars."""
++    cp = ord(ch)
++    return 0 <= cp < _ASCII_CTRL_MAX or cp == _ASCII_DEL or _C1_CTRL_MIN <= cp <= _C1_CTRL_MAX
++
++
++def _assert_no_control_chars(value: str, *, field: str) -> None:
++    """Reject control characters in scalar legacy parameters fail-closed."""
++    if any(_is_control_char(ch) for ch in value):
++        msg = f"{field} contains invalid control characters"
++        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field)
+ 
+@@ -157,7 +177,6 @@ def assert_no_surrogates(value: object, *, field: str = "query") -> None:
+ def _clean_control_chars(raw_query: str) -> str:
+-    """Replace non-whitespace ASCII control characters and DEL with spaces."""
++    """Replace non-whitespace ASCII/C1 control characters and DEL with spaces."""
+     chars: list[str] = []
+     for ch in raw_query:
+-        cp = ord(ch)
+-        if (0 <= cp < _ASCII_CTRL_MAX and ch not in ("\t", "\n", "\r")) or cp == _ASCII_DEL:
++        if _is_control_char(ch) and ch not in ("\t", "\n", "\r"):
+             chars.append(" ")
+@@ -460,2 +479,5 @@ def _apply_qualifier_token(acc: _AstAccumulator, key: str, values: list[str]) ->
+             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
++        if acc.parent is not None:
++            msg = "Repeated or conflicting 'parent:' qualifier"
++            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
+         p_val = values[0].strip()
+@@ -574,2 +596,3 @@ def _validate_legacy_scalar_fields(args: dict[str, Any]) -> None:  # noqa: C901
+             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="cursor")
++        _assert_no_control_chars(cursor, field="cursor")
+         if len(cursor) > MAX_CURSOR_LEN:
+@@ -615,5 +638,7 @@ def _validate_legacy_scalar_fields(args: dict[str, Any]) -> None:  # noqa: C901
+         s_val = args.get(str_field)
+-        if s_val is not None and not isinstance(s_val, str):
+-            msg = f"{str_field} must be a string"
+-            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=str_field)
++        if s_val is not None:
++            if not isinstance(s_val, str):
++                msg = f"{str_field} must be a string"
++                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=str_field)
++            _assert_no_control_chars(s_val, field=str_field)
+ 
+@@ -636,2 +661,3 @@ def _validate_legacy_collections(args: dict[str, Any]) -> None:  # noqa: C901, P
+                 raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=arr_field)
++            _assert_no_control_chars(item, field=arr_field)
+             if arr_field == "priorities" and item.strip().lower() not in _VALID_PRIORITIES:
+@@ -707,3 +733,13 @@ def _append_project_and_workspace_tokens(args: dict[str, Any], tokens: list[str]
+     elif eff_proj and eff_ws:
+-        combined = eff_proj if "/" in eff_proj else f"{eff_ws}/{eff_proj}"
++        if "/" in eff_proj:
++            parts = eff_proj.split("/")
++            if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():  # noqa: PLR2004
++                msg = f"Invalid project reference '{eff_proj}'. Expected 'KEY' or 'workspace/KEY'"
++                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="project")
++            if parts[0].strip() != eff_ws:
++                msg = f"Conflicting workspace '{eff_ws}' and project '{eff_proj}'"
++                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="workspace")
++            combined = f"{parts[0].strip()}/{parts[1].strip()}"
++        else:
++            combined = f"{eff_ws}/{eff_proj}"
+         tokens.append(f"project:{_format_dsl_atom(combined)}")
+diff --git a/mcp/scoping.py b/mcp/scoping.py
+index 5037921d..1e7ca1d0 100644
+--- a/mcp/scoping.py
++++ b/mcp/scoping.py
+@@ -154,19 +154,59 @@ def _validate_boundary_workspace(
+ ) -> None:
+-    if boundary is not None and boundary.workspace_allowlist:
+-        ws_uuid = (
+-            _as_uuid(scope.workspace_id)
+-            or (_as_uuid(auth_ctx.workspace_id) if ws_match else None)
+-            or _as_uuid(scope.workspace_slug)
++    if boundary is None or not boundary.workspace_allowlist:
++        return
++
++    allowed_extra = [str(w) for w in boundary.workspace_allowlist]
++    explicit_id = _as_uuid(scope.workspace_id)
++    explicit_slug_uuid = _as_uuid(scope.workspace_slug)
++
++    if scope.workspace_id is not None and explicit_id is None:
++        msg = (
++            f"Requested workspace '{scope.workspace_id}' is outside "
++            "the scope boundary of this credential."
++        )
++        raise KbMcpError(
++            McpErrorCode.KEY_SCOPE_VIOLATION,
++            msg,
++            extra={"allowed_workspaces": allowed_extra},
++            hint="Use an API key with global or appropriate workspace permissions.",
++        )
++
++    if explicit_id is not None and not boundary.allows_workspace(explicit_id):
++        msg = (
++            f"Requested workspace '{scope.workspace_slug or explicit_id}' is outside "
++            "the scope boundary of this credential."
++        )
++        raise KbMcpError(
++            McpErrorCode.KEY_SCOPE_VIOLATION,
++            msg,
++            extra={"allowed_workspaces": allowed_extra},
++            hint="Use an API key with global or appropriate workspace permissions.",
++        )
++
++    if explicit_slug_uuid is not None and not boundary.allows_workspace(explicit_slug_uuid):
++        msg = (
++            f"Requested workspace '{scope.workspace_slug}' is outside "
++            "the scope boundary of this credential."
++        )
++        raise KbMcpError(
++            McpErrorCode.KEY_SCOPE_VIOLATION,
++            msg,
++            extra={"allowed_workspaces": allowed_extra},
++            hint="Use an API key with global or appropriate workspace permissions.",
++        )
++
++    ws_uuid = (
++        explicit_id or explicit_slug_uuid or (_as_uuid(auth_ctx.workspace_id) if ws_match else None)
++    )
++    if ws_uuid is None or not boundary.allows_workspace(ws_uuid):
++        msg = (
++            f"Requested workspace '{scope.workspace_slug or scope.workspace_id}' is outside "
++            "the scope boundary of this credential."
++        )
++        raise KbMcpError(
++            McpErrorCode.KEY_SCOPE_VIOLATION,
++            msg,
++            extra={"allowed_workspaces": allowed_extra},
++            hint="Use an API key with global or appropriate workspace permissions.",
+         )
+-        if ws_uuid is not None and not boundary.allows_workspace(ws_uuid):
+-            msg = (
+-                f"Requested workspace '{scope.workspace_slug}' is outside "
+-                f"the scope boundary of this credential."
+-            )
+-            raise KbMcpError(
+-                McpErrorCode.KEY_SCOPE_VIOLATION,
+-                msg,
+-                extra={"allowed_workspaces": [str(w) for w in boundary.workspace_allowlist]},
+-                hint="Use an API key with global or appropriate workspace permissions.",
+-            )
+ 
+@@ -570,3 +610,3 @@ def _validate_search_tickets_pinned_scope(
+ ) -> None:
+-    """Block foreign project: or parent: qualifiers inside search_tickets DSL."""
++    """Block foreign project:, workspace:, or parent: qualifiers inside search_tickets DSL."""
+     dsl_ws, dsl_proj, dsl_parent = _extract_search_tickets_dsl_targets(arguments)
+@@ -574,14 +614,19 @@ def _validate_search_tickets_pinned_scope(
+         proj_clean = dsl_proj.strip()
+-        if _as_uuid(proj_clean) is None:
++        proj_uuid = _as_uuid(proj_clean)
++        if proj_uuid is None:
+             if proj_clean.upper() != scope.project_key:
+                 _raise_pinned_scope_violation(scope, proj_clean.upper())
+-        elif scope.project_id is None or proj_clean.lower() != scope.project_id.lower():
+-            _raise_pinned_scope_violation(scope, proj_clean)
+-    if (
+-        dsl_ws
+-        and scope.workspace_slug
+-        and _as_uuid(dsl_ws.strip()) is None
+-        and dsl_ws.strip() != scope.workspace_slug
+-    ):
+-        _raise_pinned_scope_violation(scope, dsl_ws.strip())
++        else:
++            scope_proj_uuid = _as_uuid(scope.project_id) or _as_uuid(scope.project_key)
++            if scope_proj_uuid is None or proj_uuid != scope_proj_uuid:
++                _raise_pinned_scope_violation(scope, proj_clean)
++    if dsl_ws:
++        ws_clean = dsl_ws.strip()
++        ws_uuid = _as_uuid(ws_clean)
++        if ws_uuid is not None:
++            scope_ws_uuid = _as_uuid(scope.workspace_id) or _as_uuid(scope.workspace_slug)
++            if scope_ws_uuid is None or ws_uuid != scope_ws_uuid:
++                _raise_pinned_scope_violation(scope, ws_clean)
++        elif not scope.workspace_slug or ws_clean != scope.workspace_slug:
++            _raise_pinned_scope_violation(scope, ws_clean)
+     if dsl_parent and dsl_parent.strip().lower() != "none":
+@@ -708,21 +753,48 @@ def _check_boundary_capability_mask(
+ 
++_BOUNDARY_TARGET_FIELDS: Final[tuple[str, ...]] = (
++    "identifier",
++    "identifiers",
++    "parent",
++    "ticket",
++    "id",
++    "source",
++    "target",
++    "issue",
++    "issue_key",
++)
++_MAX_CHILDREN_EXTRACT_DEPTH: Final[int] = 16
++
++
+ def _append_issue_project_prefix(raw_ref: object, targets: list[str]) -> None:
+-    """Append matched project prefix if raw_ref matches an issue key."""
+-    if isinstance(raw_ref, str) and raw_ref:
+-        match = _ISSUE_KEY_REGEX.match(raw_ref.strip().upper())
+-        if match:
+-            targets.append(match.group(1).upper())
++    """Append project target from project:/issue: prefixes or issue keys."""
++    if not isinstance(raw_ref, str):
++        return
++    cleaned = raw_ref.strip()
++    if not cleaned:
++        return
++    lowered = cleaned.lower()
++    if lowered.startswith("project:"):
++        proj_ref = cleaned[len("project:") :].strip()
++        if proj_ref:
++            targets.append(proj_ref)
++        return
++    if lowered.startswith("issue:"):
++        cleaned = cleaned[len("issue:") :].strip()
++    match = _ISSUE_KEY_REGEX.match(cleaned.upper())
++    if match:
++        targets.append(match.group(1).upper())
+ 
+ 
+-def _extract_project_targets(
+-    arguments: dict[str, Any], *, tool_name: str | None = None
+-) -> list[str]:
+-    """Collect explicit project references and issue-key project prefixes from tool arguments."""
+-    targets: list[str] = []
++def _extract_dict_node_targets(
++    node: dict[str, Any], targets: list[str], *, skip_source: bool = False
++) -> None:
++    """Extract project fields, target refs, and inline link targets from a mapping."""
+     for field_key in ("project", "project_id"):
+-        val = arguments.get(field_key)
++        val = node.get(field_key)
+         if val is not None and str(val).strip() != "":
+             targets.append(str(val).strip())
+-    for ident_key in ("identifier", "identifiers", "parent", "ticket", "id"):
+-        ident = arguments.get(ident_key)
++    for ident_key in _BOUNDARY_TARGET_FIELDS:
++        if skip_source and ident_key == "source":
++            continue
++        ident = node.get(ident_key)
+         items = ident if isinstance(ident, (list, tuple)) else (ident,)
+@@ -730,2 +802,35 @@ def _extract_project_targets(
+             _append_issue_project_prefix(item, targets)
++    links = node.get("links")
++    if isinstance(links, (list, tuple)):
++        for link in links:
++            if isinstance(link, dict):
++                _append_issue_project_prefix(link.get("target"), targets)
++
++
++def _extract_children_project_targets(
++    children: object, targets: list[str], *, depth: int = 0
++) -> None:
++    """Collect project references and issue-key prefixes from nested children[] payloads."""
++    if not isinstance(children, (list, tuple)) or depth > _MAX_CHILDREN_EXTRACT_DEPTH:
++        return
++    for child in children:
++        if not isinstance(child, dict):
++            continue
++        _extract_dict_node_targets(child, targets)
++        _extract_children_project_targets(child.get("children"), targets, depth=depth + 1)
++
++
++def _extract_project_targets(
++    arguments: dict[str, Any], *, tool_name: str | None = None
++) -> list[str]:
++    """Collect explicit project references and issue-key project prefixes from tool arguments."""
++    targets: list[str] = []
++    _extract_dict_node_targets(arguments, targets, skip_source=(tool_name == "link_knowledge"))
++    if arguments.get("target_kind") == "project" and isinstance(arguments.get("target"), str):
++        t_val = arguments["target"].strip()
++        if t_val.lower().startswith("project:"):
++            t_val = t_val[len("project:") :].strip()
++        if t_val:
++            targets.append(t_val)
++    _extract_children_project_targets(arguments.get("children"), targets)
+     if tool_name == "search_tickets":
+@@ -739,2 +844,16 @@ def _extract_project_targets(
+ 
++def _extract_ws_targets(arguments: dict[str, Any], *, tool_name: str | None = None) -> list[str]:
++    """Collect explicit workspace arguments and search_tickets DSL workspace qualifiers."""
++    ws_targets: list[str] = []
++    for ws_key in ("workspace", "workspace_id"):
++        ws_val = arguments.get(ws_key)
++        if ws_val is not None and str(ws_val).strip() != "":
++            ws_targets.append(str(ws_val).strip())
++    if tool_name == "search_tickets":
++        dsl_ws, _, _ = _extract_search_tickets_dsl_targets(arguments)
++        if dsl_ws and dsl_ws.strip():
++            ws_targets.append(dsl_ws.strip())
++    return ws_targets
++
++
+ def _check_boundary_allowlists(
+@@ -747,20 +866,18 @@ def _check_boundary_allowlists(
+     if ws_allow:
+-        raw_ws = arguments.get("workspace") or arguments.get("workspace_id")
+-        if not raw_ws and tool_name == "search_tickets":
+-            raw_ws, _, _ = _extract_search_tickets_dsl_targets(arguments)
+-        target_ws = _as_uuid(raw_ws)
+-        if target_ws is not None and not boundary.allows_workspace(target_ws):
+-            msg = (
+-                f"Target workspace '{raw_ws}' is outside the allowed workspaces "
+-                "for this credential."
+-            )
+-            hint_ws = (
+-                "Connect to an allowed workspace or use a credential with appropriate permissions."
+-            )
+-            raise KbMcpError(
+-                McpErrorCode.KEY_SCOPE_VIOLATION,
+-                msg,
+-                extra={"allowed_workspaces": [str(w) for w in ws_allow]},
+-                hint=hint_ws,
+-            )
++        for raw_ws in _extract_ws_targets(arguments, tool_name=tool_name):
++            if not boundary.allows_workspace(raw_ws):
++                msg = (
++                    f"Target workspace '{raw_ws}' is outside the allowed workspaces "
++                    "for this credential."
++                )
++                hint_ws = (
++                    "Connect to an allowed workspace or use a credential "
++                    "with appropriate permissions."
++                )
++                raise KbMcpError(
++                    McpErrorCode.KEY_SCOPE_VIOLATION,
++                    msg,
++                    extra={"allowed_workspaces": [str(w) for w in ws_allow]},
++                    hint=hint_ws,
++                )
+ 
+diff --git a/mcp/surfaces/agent/update_ticket.py b/mcp/surfaces/agent/update_ticket.py
+index 78c25359..f271ecaf 100644
+--- a/mcp/surfaces/agent/update_ticket.py
++++ b/mcp/surfaces/agent/update_ticket.py
+@@ -255,2 +255,58 @@ def _validate_summary_and_workpad(args: dict[str, Any]) -> None:
+ 
++def _validate_optional_etag(args: dict[str, Any]) -> None:
++    """Validate optional caller-supplied etag format when present."""
++    if "etag" not in args or args["etag"] is None:
++        return
++    etag_val = args["etag"]
++    if (
++        not isinstance(etag_val, str)
++        or not etag_val.strip()
++        or not _ETAG_PATTERN.fullmatch(etag_val.strip().lower())
++    ):
++        raise KbMcpError(
++            McpErrorCode.VALIDATION_FAILED,
++            "etag must be a 12- to 64-character hex string",
++            hint="provide 12- to 64-character hex ETag from read_ticket",
++            field="etag",
++        )
++
++
++def _validate_assignees_and_collections(args: dict[str, Any]) -> None:
++    """Validate assignees_add secrets/surrogates and surrogate safety on string/list fields."""
++    for scalar_key in ("identifier", "priority", "cycle", "parent"):
++        val = args.get(scalar_key)
++        if isinstance(val, str):
++            assert_no_surrogates(val, field=scalar_key)
++
++    add_list = args.get("assignees_add")
++    if add_list is not None:
++        if not isinstance(add_list, list):
++            raise KbMcpError(
++                McpErrorCode.VALIDATION_FAILED,
++                "assignees_add must be an array of strings",
++                field="assignees_add",
++            )
++        for item in add_list:
++            validate_text_field(
++                item,
++                field_name="assignees_add",
++                max_bytes=1024,
++                allow_empty=True,
++                check_secrets=True,
++            )
++
++    for list_key in (
++        "assignees_remove",
++        "labels_add",
++        "labels_remove",
++        "modules_add",
++        "modules_remove",
++    ):
++        arr = args.get(list_key)
++        if isinstance(arr, list):
++            for item in arr:
++                if isinstance(item, str):
++                    assert_no_surrogates(item, field=list_key)
++
++
+ def _validate_inputs(args: dict[str, Any]) -> tuple[str, bool, bool, bool]:
+@@ -294,4 +350,6 @@ def _validate_inputs(args: dict[str, Any]) -> tuple[str, bool, bool, bool]:
+ 
++    _validate_assignees_and_collections(args)
+     _validate_summary_and_workpad(args)
+     has_desc, has_patch, has_append = _validate_description_ops(args)
++    _validate_optional_etag(args)
+     return identifier_arg.strip(), has_desc, has_patch, has_append
+@@ -403,2 +461,21 @@ def _raise_etag_conflict(issue_key: str, fresh_etag: str) -> None:
+ 
++def _match_caller_etag(
++    provided: str,
++    curr_etag: str,
++    curr_sha: str,
++    preferred_etag: str,
++    issue_key: str,
++) -> str:
++    """Verify caller-supplied etag against current issue etag/sha256, raising CONFLICT_ETAG."""
++    if curr_etag and verify_short_or_full_etag(provided, curr_etag):
++        return curr_etag
++    if curr_sha and verify_short_or_full_etag(provided, curr_sha):
++        return curr_sha
++    if (curr_etag and _ETAG_PATTERN.fullmatch(curr_etag.lower())) or (
++        curr_sha and _ETAG_PATTERN.fullmatch(curr_sha.lower())
++    ):
++        _raise_etag_conflict(issue_key, preferred_etag)
++    return provided
++
++
+ def _compute_description_patch(
+@@ -415,16 +492,8 @@ def _compute_description_patch(
+     preferred_etag = curr_etag or curr_sha
++    caller_etag = args.get("etag")
+ 
+     if has_desc:
+-        provided = str(args["etag"]).strip()
+-        if curr_etag and verify_short_or_full_etag(provided, curr_etag):
+-            if_match_val = curr_etag
+-        elif curr_sha and verify_short_or_full_etag(provided, curr_sha):
+-            if_match_val = curr_sha
+-        elif (curr_etag and _ETAG_PATTERN.fullmatch(curr_etag.lower())) or (
+-            curr_sha and _ETAG_PATTERN.fullmatch(curr_sha.lower())
+-        ):
+-            _raise_etag_conflict(issue_key, preferred_etag)
+-        else:
+-            if_match_val = provided
+-
++        if_match_val = _match_caller_etag(
++            str(caller_etag).strip(), curr_etag, curr_sha, preferred_etag, issue_key
++        )
+         mode = args.get("description_mode", "replace")
+@@ -445,2 +514,7 @@ def _compute_description_patch(
+ 
++    if caller_etag is not None:
++        preferred_etag = _match_caller_etag(
++            str(caller_etag).strip(), curr_etag, curr_sha, preferred_etag, issue_key
++        )
++
+     if has_patch:
+@@ -637,2 +711,9 @@ async def _resolve_assignee_payload(a_str: str, ctx: McpRequestContext) -> dict[
+         pass
++    validate_text_field(
++        a_str,
++        field_name="assignees_add",
++        max_bytes=1024,
++        allow_empty=False,
++        check_secrets=True,
++    )
+     return {"free_text": a_str}
+@@ -640,2 +721,73 @@ async def _resolve_assignee_payload(a_str: str, ctx: McpRequestContext) -> dict[
+ 
++def _apply_dates_and_modules(
++    args: dict[str, Any],
++    curr_issue: dict[str, Any],
++    patch_body: dict[str, Any],
++    changed_fields: list[str],
++) -> None:
++    """Apply date-order check and module_ids delta against curr_issue."""
++    for date_key in ("start_date", "due_date"):
++        if date_key in args:
++            patch_body[date_key] = args[date_key]
++            changed_fields.append(date_key)
++    eff_start = patch_body.get("start_date", curr_issue.get("start_date"))
++    eff_due = patch_body.get("due_date", curr_issue.get("due_date"))
++    if eff_start is not None and eff_due is not None and str(eff_due) < str(eff_start):
++        raise KbMcpError(
++            McpErrorCode.VALIDATION_FAILED, "due_date cannot be earlier than start_date"
++        )
++
++    if "modules_add" not in args and "modules_remove" not in args:
++        return
++    current_mods = list(curr_issue.get("module_ids") or [])
++    mods_set = {str(m) for m in current_mods}
++    if isinstance(args.get("modules_add"), list):
++        mods_set.update(str(m) for m in args["modules_add"])
++    if isinstance(args.get("modules_remove"), list):
++        mods_set.difference_update(str(m) for m in args["modules_remove"])
++    new_mods = list(mods_set)
++    if sorted(new_mods) != sorted(str(m) for m in current_mods):
++        patch_body["module_ids"] = new_mods
++        changed_fields.append("modules")
++
++
++async def _build_patch_body_and_changes(
++    args: dict[str, Any],
++    curr_issue: dict[str, Any],
++    issue_key: str,
++    resolver: EntityResolver,
++    desc_ops: tuple[bool, bool, bool],
++) -> tuple[dict[str, Any], list[str], str | None, str]:
++    """Compute full PATCH payload and changed_fields against a current issue snapshot."""
++    changed_fields: list[str] = []
++    patch_body: dict[str, Any] = {}
++
++    for scalar_key in ("summary", "priority", "parent"):
++        if scalar_key in args:
++            patch_body[scalar_key] = args[scalar_key]
++            changed_fields.append(scalar_key)
++
++    _apply_dates_and_modules(args, curr_issue, patch_body, changed_fields)
++
++    await _resolve_cycle_and_labels(
++        args,
++        curr_issue,
++        resolver=resolver,
++        patch_body=patch_body,
++        changed_fields=changed_fields,
++    )
++
++    combined_desc, if_match_val = _compute_description_patch(
++        args,
++        curr_issue,
++        issue_key,
++        desc_ops,
++    )
++    if combined_desc is not None:
++        patch_body["description_markdown"] = combined_desc
++        changed_fields.append("description")
++
++    return patch_body, changed_fields, combined_desc, if_match_val
++
++
+ async def _sync_assignees(
+@@ -765,43 +917,2 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
+     encoded_issue_key = encode_path_segment(issue_key, field_name="identifier", allow_slash=False)
+-    changed_fields: list[str] = []
+-    patch_body: dict[str, Any] = {}
+-
+-    if "summary" in args:
+-        patch_body["summary"] = args["summary"]
+-        changed_fields.append("summary")
+-
+-    if "start_date" in args:
+-        patch_body["start_date"] = args["start_date"]
+-        changed_fields.append("start_date")
+-    if "due_date" in args:
+-        patch_body["due_date"] = args["due_date"]
+-        changed_fields.append("due_date")
+-    eff_start = patch_body.get("start_date", curr_issue.get("start_date"))
+-    eff_due = patch_body.get("due_date", curr_issue.get("due_date"))
+-    if eff_start is not None and eff_due is not None and str(eff_due) < str(eff_start):
+-        raise KbMcpError(
+-            McpErrorCode.VALIDATION_FAILED, "due_date cannot be earlier than start_date"
+-        )
+-
+-    if "priority" in args:
+-        patch_body["priority"] = args["priority"]
+-        changed_fields.append("priority")
+-    if "parent" in args:
+-        patch_body["parent"] = args["parent"]
+-        changed_fields.append("parent")
+-
+-    if "modules_add" in args or "modules_remove" in args:
+-        current_mods = list(curr_issue.get("module_ids") or [])
+-        mods_set = {str(m) for m in current_mods}
+-        if isinstance(args.get("modules_add"), list):
+-            for m in args["modules_add"]:
+-                mods_set.add(str(m))
+-        if isinstance(args.get("modules_remove"), list):
+-            for m in args["modules_remove"]:
+-                mods_set.discard(str(m))
+-        new_mods = list(mods_set)
+-        if sorted(new_mods) != sorted(str(m) for m in current_mods):
+-            patch_body["module_ids"] = new_mods
+-            changed_fields.append("modules")
+-
+     resolver = EntityResolver(
+@@ -809,12 +920,4 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
+     )
+-    await _resolve_cycle_and_labels(
+-        args,
+-        curr_issue,
+-        resolver=resolver,
+-        patch_body=patch_body,
+-        changed_fields=changed_fields,
+-    )
+-
+     desc_ops = (has_desc, has_patch, has_append)
+-    combined_desc, if_match_val = _compute_description_patch(
++    patch_body, changed_fields, combined_desc, if_match_val = await _build_patch_body_and_changes(
+         args,
+@@ -822,10 +925,11 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
+         issue_key,
++        resolver,
+         desc_ops,
+     )
+-    if combined_desc is not None:
+-        patch_body["description_markdown"] = combined_desc
+-        changed_fields.append("description")
+ 
+     patched_issue: dict[str, Any] = curr_issue
+-    max_attempts = 2 if (has_patch or has_append) and combined_desc is not None else 1
++    has_caller_etag = args.get("etag") is not None
++    max_attempts = (
++        2 if (has_patch or has_append) and combined_desc is not None and not has_caller_etag else 1
++    )
+     if patch_body:
+@@ -833,3 +937,3 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
+             patch_headers: dict[str, str] = {}
+-            if if_match_val and (has_desc or combined_desc is not None):
++            if if_match_val and (has_desc or has_caller_etag or combined_desc is not None):
+                 patch_headers["If-Match"] = f'"{if_match_val}"'
+@@ -862,3 +966,8 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
+                     curr_issue = fresh_issue
+-                    combined_desc, if_match_val = _compute_description_patch(
++                    (
++                        patch_body,
++                        changed_fields,
++                        combined_desc,
++                        if_match_val,
++                    ) = await _build_patch_body_and_changes(
+                         args,
+@@ -866,12 +975,7 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
+                         issue_key,
++                        resolver,
+                         desc_ops,
+                     )
+-                    if combined_desc is None:
+-                        patch_body.pop("description_markdown", None)
+-                        if "description" in changed_fields:
+-                            changed_fields.remove("description")
+-                        if not patch_body:
+-                            break
+-                    else:
+-                        patch_body["description_markdown"] = combined_desc
++                    if not patch_body:
++                        break
+                     continue
+diff --git a/mcp/tests/test_audit_sec_mcp_hardening.py b/mcp/tests/test_audit_sec_mcp_hardening.py
+new file mode 100644
+index 00000000..2d07395f
+--- /dev/null
++++ b/mcp/tests/test_audit_sec_mcp_hardening.py
+@@ -0,0 +1,744 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Hardening regression tests for MCP scoping, Query DSL, CAS update, JWKS, and sandbox client."""
++
++from __future__ import annotations
++
++import asyncio
++import tempfile
++import uuid
++from pathlib import Path
++from typing import Any
++from unittest.mock import AsyncMock, MagicMock
++
++import pytest
++
++from kanban.sandbox.probe import SandboxUnavailableError
++from kanban.sandbox.remote_client import (
++    MAX_CLIENT_TIMEOUT_MS,
++    RemoteSandboxTierBRunner,
++)
++from kanban.security.lemmas.primitives import CredentialBoundary
++from mcp.auth import McpAuthContext
++from mcp.context import McpRequestContext, reset_current_mcp_context, set_current_mcp_context
++from mcp.errors import KbMcpError, McpErrorCode
++from mcp.jwks_cache import MAX_CACHED_KEYS, REFRESH_COOLDOWN_S, JwksKeyCache
++from mcp.lod import Lod, parse_lod, short_etag
++from mcp.query_dsl import (
++    MAX_SURROGATE_DEPTH,
++    assert_no_surrogates,
++    normalize_search_tickets_args,
++    parse_search_query_dsl,
++)
++from mcp.registry import Surface
++from mcp.scoping import (
++    ConnectionScope,
++    ScopeMode,
++    enforce_connection_scope_on_tool_call,
++    enforce_credential_boundary_on_tool_call,
++    intersect_key_and_connection_scope,
++)
++from mcp.surfaces.agent.update_ticket import update_ticket
++
++pytestmark = pytest.mark.allow_hosts(["127.0.0.1"])
++
++
++# ---------------------------------------------------------------------------
++# 1. mcp/scoping.py: workspace UUID/slug & CredentialBoundary targets
++# ---------------------------------------------------------------------------
++
++
++def test_pinned_scope_blocks_foreign_workspace_uuid_and_slug_in_dsl() -> None:
++    """_validate_search_tickets_pinned_scope blocks foreign workspace UUIDs and slugs."""
++    ws_uuid = str(uuid.uuid4())
++    other_ws_uuid = str(uuid.uuid4())
++    proj_uuid = str(uuid.uuid4())
++    other_proj_uuid = str(uuid.uuid4())
++
++    scope = ConnectionScope(
++        mode=ScopeMode.PROJECT,
++        workspace_slug="acme",
++        project_key="KAN",
++        workspace_id=ws_uuid,
++        project_id=proj_uuid,
++    )
++
++    # Matching workspace slug, workspace UUID, project key, and project UUID succeed
++    enforce_connection_scope_on_tool_call(
++        "search_tickets",
++        {"query": f"workspace:{ws_uuid} project:{proj_uuid} parent:KAN-1"},
++        scope,
++    )
++
++    # Foreign workspace UUID, foreign workspace slug, and foreign project UUID fail closed
++    for bad_q in (
++        f"workspace:{other_ws_uuid}",
++        "workspace:evil-ws",
++        f"project:{other_proj_uuid}",
++        f"p:{other_ws_uuid}/KAN",
++    ):
++        with pytest.raises(KbMcpError) as exc:
++            enforce_connection_scope_on_tool_call("search_tickets", {"query": bad_q}, scope)
++        assert exc.value.code == McpErrorCode.CONNECTION_SCOPE_VIOLATION
++
++    # Project-pinned scope without workspace_slug still rejects explicit workspace:slug
++    no_ws_slug_scope = ConnectionScope(mode=ScopeMode.PROJECT, project_key="KAN")
++    with pytest.raises(KbMcpError) as exc_no_ws:
++        enforce_connection_scope_on_tool_call(
++            "search_tickets", {"query": "workspace:any-ws"}, no_ws_slug_scope
++        )
++    assert exc_no_ws.value.code == McpErrorCode.CONNECTION_SCOPE_VIOLATION
++
++
++def test_validate_boundary_workspace_blocks_slug_bypass_on_global_or_unmatched_ctx() -> None:
++    """_validate_boundary_workspace fails closed on /w/<slug> when UUID cannot be verified."""
++    ws_a = uuid.uuid4()
++    ws_b = uuid.uuid4()
++
++    # Global-tier token carrying a workspace_allowlist cannot bypass via /w/<slug>
++    global_bounded_ctx = McpAuthContext(
++        token="kb_agt_test",  # noqa: S106
++        token_sha256=b"sha",
++        surface=Surface.AGENT,
++        scopes=frozenset({"agent:read"}),
++        scope_tier="global",
++        credential_boundary=CredentialBoundary(
++            scope_tier="workspace",
++            workspace_allowlist=frozenset({ws_a}),
++        ),
++    )
++    for bad_scope in (
++        ConnectionScope(ScopeMode.WORKSPACE, workspace_slug="evil-slug"),
++        ConnectionScope(ScopeMode.WORKSPACE, workspace_slug=str(ws_b)),
++        ConnectionScope(ScopeMode.PROJECT, workspace_slug="evil-slug", project_key="KAN"),
++        ConnectionScope(
++            ScopeMode.PROJECT,
++            workspace_slug=str(ws_b),
++            workspace_id=str(ws_a),
++            project_key="KAN",
++        ),
++    ):
++        with pytest.raises(KbMcpError) as exc:
++            intersect_key_and_connection_scope(global_bounded_ctx, bad_scope)
++        assert exc.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
++
++    # Matching workspace slug with verified auth_ctx.workspace_id succeeds
++    matched_ctx = McpAuthContext(
++        token="kb_agt_test",  # noqa: S106
++        token_sha256=b"sha",
++        surface=Surface.AGENT,
++        scopes=frozenset({"agent:read"}),
++        workspace_id=str(ws_a),
++        workspace_slug="acme",
++        scope_tier="workspace",
++        credential_boundary=CredentialBoundary(
++            scope_tier="workspace",
++            workspace_allowlist=frozenset({ws_a}),
++        ),
++    )
++    ok = intersect_key_and_connection_scope(
++        matched_ctx, ConnectionScope(ScopeMode.WORKSPACE, workspace_slug="acme")
++    )
++    assert ok.workspace_slug == "acme"
++    assert ok.workspace_id == str(ws_a)
++
++
++def test_check_boundary_allowlists_workspace_slug_and_dsl_bypasses() -> None:
++    """_check_boundary_allowlists rejects workspace slugs and DSL workspace: targets."""
++    ws_a = uuid.uuid4()
++    ws_b = uuid.uuid4()
++    boundary = CredentialBoundary(
++        scope_tier="workspace",
++        surface="agent",
++        workspace_allowlist=frozenset({ws_a}),
++    )
++
++    # Allowed UUID passes
++    enforce_credential_boundary_on_tool_call("search_tickets", {"workspace": str(ws_a)}, boundary)
++
++    # Foreign slug, foreign UUID, and DSL workspace: (even alongside valid top-level workspace) fail
++    for args in (
++        {"workspace": "evil-slug"},
++        {"workspace_id": "evil-slug"},
++        {"workspace_id": str(ws_b)},
++        {"query": "workspace:evil-slug"},
++        {"query": f"workspace:{ws_b}"},
++        {"workspace": str(ws_a), "query": "workspace:evil-slug"},
++        {"query": "p:evil-slug/KAN"},
++    ):
++        with pytest.raises(KbMcpError) as exc:
++            enforce_credential_boundary_on_tool_call("search_tickets", args, boundary)
++        assert exc.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
++
++
++def test_credential_boundary_project_allowlist_nested_and_prefixed_targets() -> None:
++    """CredentialBoundary enforces project allowlists across source/target/links/children."""
++    proj_a = uuid.uuid4()
++    proj_foreign = uuid.uuid4()
++    boundary = CredentialBoundary(
++        scope_tier="project",
++        surface="agent",
++        project_allowlist=frozenset({proj_a}),
++        project_key_allowlist=frozenset({"ALLOWED"}),
++    )
++
++    # Allowed targets pass
++    enforce_credential_boundary_on_tool_call(
++        "link_objects",
++        {"source": "ALLOWED-1", "target": "issue:ALLOWED-2"},
++        boundary,
++    )
++    enforce_credential_boundary_on_tool_call(
++        "create_ticket",
++        {
++            "project": "ALLOWED",
++            "links": [{"target": "ALLOWED-3"}],
++            "children": [{"summary": "c1", "parent": "ALLOWED-1"}],
++        },
++        boundary,
++    )
++    # link_knowledge.source is a doc slug like 'doc-1' and must remain exempt
++    enforce_credential_boundary_on_tool_call(
++        "link_knowledge",
++        {"source": "doc-1", "target": "ALLOWED-5", "target_kind": "issue"},
++        boundary,
++    )
++    enforce_credential_boundary_on_tool_call(
++        "link_knowledge",
++        {"source": "doc-1", "target": "project:ALLOWED", "target_kind": "project"},
++        boundary,
++    )
++
++    # Foreign targets across all newly covered fields and prefixes must fail closed
++    forbidden_cases: list[tuple[str, dict[str, Any]]] = [
++        ("link_objects", {"source": "FOREIGN-1", "target": "ALLOWED-2"}),
++        ("link_objects", {"source": "ALLOWED-1", "target": "FOREIGN-2"}),
++        ("read_ticket", {"issue": "FOREIGN-3"}),
++        ("read_ticket", {"issue_key": "FOREIGN-4"}),
++        ("read_ticket", {"identifier": "issue:FOREIGN-5"}),
++        ("create_ticket", {"parent": "project:FOREIGN"}),
++        ("create_ticket", {"parent": f"project:{proj_foreign}"}),
++        ("create_ticket", {"project": "ALLOWED", "links": [{"target": "FOREIGN-6"}]}),
++        ("create_ticket", {"project": "ALLOWED", "links": [{"target": "issue:FOREIGN-7"}]}),
++        (
++            "create_ticket",
++            {"project": "ALLOWED", "children": [{"summary": "x", "project": "FOREIGN"}]},
++        ),
++        (
++            "create_ticket",
++            {"project": "ALLOWED", "children": [{"summary": "x", "parent": "FOREIGN-8"}]},
++        ),
++        (
++            "create_ticket",
++            {
++                "project": "ALLOWED",
++                "children": [{"summary": "x", "links": [{"target": "FOREIGN-9"}]}],
++            },
++        ),
++        ("link_knowledge", {"source": "doc-1", "target": "FOREIGN", "target_kind": "project"}),
++        (
++            "link_knowledge",
++            {"source": "doc-1", "target": "project:FOREIGN", "target_kind": "project"},
++        ),
++        ("search_tickets", {"query": "parent:issue:FOREIGN-10"}),
++        ("search_tickets", {"query": "parent:project:FOREIGN"}),
++    ]
++    for tool_name, bad_args in forbidden_cases:
++        with pytest.raises(KbMcpError) as exc:
++            enforce_credential_boundary_on_tool_call(tool_name, bad_args, boundary)
++        assert exc.value.code == McpErrorCode.KEY_SCOPE_VIOLATION, (tool_name, bad_args)
++
++
++# ---------------------------------------------------------------------------
++# 2. mcp/query_dsl.py + mcp/lod.py: depth bounds, conflicts, parent, controls
++# ---------------------------------------------------------------------------
++
++
++def test_assert_no_surrogates_depth_bound_and_lod_controls() -> None:
++    """assert_no_surrogates bounds recursion depth and lod rejects control chars."""
++    # Just within depth limit passes
++    ok_nested: Any = "clean"
++    for _ in range(MAX_SURROGATE_DEPTH):
++        ok_nested = [ok_nested]
++    assert_no_surrogates(ok_nested)
++
++    # Exceeding MAX_SURROGATE_DEPTH fails closed with VALIDATION_FAILED (no RecursionError)
++    too_deep: Any = "leaf"
++    for _ in range(MAX_SURROGATE_DEPTH + 2):
++        too_deep = [too_deep]
++    with pytest.raises(KbMcpError) as exc_depth:
++        assert_no_surrogates(too_deep)
++    assert exc_depth.value.code == McpErrorCode.VALIDATION_FAILED
++    assert "Nesting depth" in exc_depth.value.message
++
++    # Dict depth is also bounded
++    deep_dict: Any = "leaf"
++    for _ in range(MAX_SURROGATE_DEPTH + 2):
++        deep_dict = {"k": deep_dict}
++    with pytest.raises(KbMcpError) as exc_dd:
++        assert_no_surrogates(deep_dict)
++    assert exc_dd.value.code == McpErrorCode.VALIDATION_FAILED
++
++    # lod.parse_lod rejects control chars and surrogates; short_etag strips W/ and rejects controls
++    for bad_lod in ("summary\x00", "full\n", "low\x85", "summary\ud800"):
++        with pytest.raises(KbMcpError) as exc_lod:
++            parse_lod(bad_lod)
++        assert exc_lod.value.code == McpErrorCode.VALIDATION_FAILED
++    assert parse_lod("STANDARD") == Lod.STANDARD
++    assert short_etag('W/"AABBCCDD11223344"') == "aabbccdd1122"
++    assert short_etag("aabbccdd1122\x00") == ""
++
++
++def test_query_dsl_conflicting_ws_project_repeated_parent_and_controls() -> None:
++    """Reject conflicting workspace+project, repeated parent:, and control chars."""
++    # Conflicting workspace and project="ws-b/KEY"
++    with pytest.raises(KbMcpError) as exc_ws:
++        normalize_search_tickets_args({"workspace": "ws-a", "project": "ws-b/KEY"})
++    assert exc_ws.value.code == McpErrorCode.VALIDATION_FAILED
++
++    # Matching workspace and project="ws-a/KEY" succeeds
++    norm_ok = normalize_search_tickets_args({"workspace": "ws-a", "project": "ws-a/KEY"})
++    assert norm_ok["query"] == "project:ws-a/KEY"
++
++    # Repeated or conflicting parent: qualifiers rejected
++    for bad_parent_q in ("parent:KAN-1 parent:KAN-2", "parent:KAN-1 parent:KAN-1"):
++        with pytest.raises(KbMcpError) as exc_par:
++            parse_search_query_dsl(bad_parent_q)
++        assert exc_par.value.code == McpErrorCode.VALIDATION_FAILED
++
++    # Control characters (ASCII & C1) rejected in legacy scalar and list fields
++    for bad_args in (
++        {"cursor": "abc\ndef"},
++        {"cursor": "abc\x00def"},
++        {"cursor": "abc\x85def"},
++        {"workspace": "ws\x01"},
++        {"project": "KAN\n"},
++        {"cycle": "sprint\x7f"},
++        {"states": ["Todo\x00"]},
++        {"labels": ["bug\x90"]},
++    ):
++        with pytest.raises(KbMcpError) as exc_ctrl:
++            normalize_search_tickets_args(bad_args)
++        assert exc_ctrl.value.code == McpErrorCode.VALIDATION_FAILED
++
++    # C1 control chars inside raw query string are cleaned safely
++    ast_c1 = parse_search_query_dsl("auth\x85token")
++    assert ast_c1.text == "auth token"
++
++
++# ---------------------------------------------------------------------------
++# 3. mcp/surfaces/agent/update_ticket.py: caller etag, CAS retry, assignees
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_update_ticket_enforces_caller_etag_on_patch_and_append() -> None:
++    """Caller-supplied etag is validated and enforced on surgical patch and append."""
++    curr = {
++        "key": "KAN-50",
++        "description_markdown": "hello world",
++        "etag": "a" * 64,
++        "assignees": [],
++        "labels": [],
++    }
++    mock_client = MagicMock()
++    mock_client.request = AsyncMock(return_value=curr)
++    tok = set_current_mcp_context(
++        McpRequestContext(
++            surface=Surface.AGENT,
++            client=mock_client,
++            subject_token="t",  # noqa: S106
++            session_id="s",
++        )
++    )
++    try:
++        # Malformed etag on patch fails validation
++        with pytest.raises(KbMcpError) as exc_bad:
++            await update_ticket(
++                {
++                    "identifier": "KAN-50",
++                    "original_text": "hello",
++                    "replacement_text": "hi",
++                    "etag": "not-hex",
++                }
++            )
++        assert exc_bad.value.code == McpErrorCode.VALIDATION_FAILED
++
++        # Stale etag on patch raises CONFLICT_ETAG without calling PATCH
++        with pytest.raises(KbMcpError) as exc_patch:
++            await update_ticket(
++                {
++                    "identifier": "KAN-50",
++                    "original_text": "hello",
++                    "replacement_text": "hi",
++                    "etag": "b" * 12,
++                }
++            )
++        assert exc_patch.value.code == McpErrorCode.CONFLICT_ETAG
++
++        # Stale etag on append raises CONFLICT_ETAG without calling PATCH
++        with pytest.raises(KbMcpError) as exc_app:
++            await update_ticket(
++                {
++                    "identifier": "KAN-50",
++                    "append": "more",
++                    "etag": "b" * 12,
++                }
++            )
++        assert exc_app.value.code == McpErrorCode.CONFLICT_ETAG
++        assert mock_client.request.call_count == 2  # only GETs, zero PATCHes
++    finally:
++        reset_current_mcp_context(tok)
++
++
++@pytest.mark.asyncio
++async def test_update_ticket_cas_retry_recomputes_non_description_deltas() -> None:
++    """CAS retry recomputes label/module deltas against fresh_issue without clobbering."""
++    lbl_1 = "0196ed40-7b2a-7000-8000-000000000001"
++    lbl_concurrent = "0196ed40-7b2a-7000-8000-000000000002"
++    lbl_new = "0196ed40-7b2a-7000-8000-000000000003"
++    mod_concurrent = "0196ed40-7b2a-7000-8000-000000000010"
++    mod_new = "0196ed40-7b2a-7000-8000-000000000011"
++
++    patch_bodies: list[dict[str, Any]] = []
++    state = {"gets": 0, "patches": 0}
++
++    async def _handler(method: str, path: str, **kwargs: Any) -> Any:  # noqa: ANN401
++        if method == "GET" and path == "/api/v1/issues/KAN-70":
++            state["gets"] += 1
++            if state["gets"] == 1:
++                return {
++                    "key": "KAN-70",
++                    "description_markdown": "line1",
++                    "etag": "1" * 64,
++                    "labels": [{"id": lbl_1, "name": "existing"}],
++                    "module_ids": [],
++                    "assignees": [],
++                }
++            # Concurrent writer added lbl_concurrent and mod_concurrent before our PATCH!
++            return {
++                "key": "KAN-70",
++                "description_markdown": "line1\nconcurrent",
++                "etag": "2" * 64,
++                "labels": [
++                    {"id": lbl_1, "name": "existing"},
++                    {"id": lbl_concurrent, "name": "concurrent"},
++                ],
++                "module_ids": [mod_concurrent],
++                "assignees": [],
++            }
++        if method == "PATCH" and path == "/api/v1/issues/KAN-70":
++            state["patches"] += 1
++            patch_bodies.append(dict(kwargs.get("json_data") or {}))
++            if state["patches"] == 1:
++                raise KbMcpError(McpErrorCode.CONFLICT_ETAG, "conflict")
++            return {"key": "KAN-70", "etag": "3" * 64}
++        return {}
++
++    mock_client = MagicMock()
++    mock_client.request = AsyncMock(side_effect=_handler)
++    tok = set_current_mcp_context(
++        McpRequestContext(
++            surface=Surface.AGENT,
++            client=mock_client,
++            subject_token="t",  # noqa: S106
++            session_id="s",
++        )
++    )
++    try:
++        res = await update_ticket(
++            {
++                "identifier": "KAN-70",
++                "append": "tail",
++                "labels_add": [lbl_new],
++                "modules_add": [mod_new],
++            }
++        )
++        assert res["etag"] == "3" * 12
++        assert len(patch_bodies) == 2
++        # Second PATCH must preserve concurrent additions!
++        assert set(patch_bodies[1]["label_ids"]) == {lbl_1, lbl_concurrent, lbl_new}
++        assert set(patch_bodies[1]["module_ids"]) == {mod_concurrent, mod_new}
++    finally:
++        reset_current_mcp_context(tok)
++
++
++@pytest.mark.asyncio
++async def test_update_ticket_scans_assignees_add_for_secrets_and_surrogates() -> None:
++    """assignees_add rejects secret material and lone UTF-16 surrogates."""
++    mock_client = MagicMock()
++    mock_client.request = AsyncMock(return_value={"key": "KAN-1"})
++    tok = set_current_mcp_context(
++        McpRequestContext(
++            surface=Surface.AGENT,
++            client=mock_client,
++            subject_token="t",  # noqa: S106
++            session_id="s",
++        )
++    )
++    try:
++        fake_ghp = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
++        with pytest.raises(KbMcpError) as exc_sec:
++            await update_ticket({"identifier": "KAN-1", "assignees_add": [fake_ghp]})
++        assert exc_sec.value.code == McpErrorCode.SECRET_DETECTED_IN_PAYLOAD
++
++        with pytest.raises(KbMcpError) as exc_surr:
++            await update_ticket({"identifier": "KAN-1", "assignees_add": ["bad\ud800name"]})
++        assert exc_surr.value.code == McpErrorCode.VALIDATION_FAILED
++        assert exc_surr.value.message == "INVALID_UTF8_SURROGATE"
++
++        with pytest.raises(KbMcpError) as exc_nonlist:
++            await update_ticket({"identifier": "KAN-1", "assignees_add": "not-a-list"})
++        assert exc_nonlist.value.code == McpErrorCode.VALIDATION_FAILED
++
++        with pytest.raises(KbMcpError) as exc_rem_surr:
++            await update_ticket({"identifier": "KAN-1", "assignees_remove": ["bad\udfff"]})
++        assert exc_rem_surr.value.code == McpErrorCode.VALIDATION_FAILED
++        mock_client.request.assert_not_called()
++
++        # Summary-only update with caller etag sends If-Match and supports lease_action
++        seen_calls: list[tuple[str, str, dict[str, Any]]] = []
++
++        async def _lease_mock(method: str, path: str, **kwargs: Any) -> Any:  # noqa: ANN401
++            seen_calls.append((method, path, kwargs))
++            if method == "GET":
++                return {"key": "KAN-1", "etag": "a" * 64, "assignees": []}
++            return {"key": "KAN-1", "etag": "b" * 64}
++
++        mock_client.request = AsyncMock(side_effect=_lease_mock)
++        await update_ticket(
++            {
++                "identifier": "KAN-1",
++                "summary": "Updated title",
++                "etag": "a" * 12,
++                "fencing_token": 7,
++                "lease_action": "renew",
++            }
++        )
++        await update_ticket(
++            {
++                "identifier": "KAN-1",
++                "fencing_token": 7,
++                "lease_action": "release",
++            }
++        )
++        patch_call = next(c for c in seen_calls if c[0] == "PATCH")
++        assert patch_call[2]["headers"]["If-Match"] == f'"{"a" * 64}"'
++        assert patch_call[2]["headers"]["X-Fencing-Token"] == "7"
++        assert any(c[0] == "POST" and c[1].endswith("/lease/heartbeat") for c in seen_calls)
++        assert any(c[0] == "DELETE" and c[1].endswith("/lease") for c in seen_calls)
++    finally:
++        reset_current_mcp_context(tok)
++
++
++# ---------------------------------------------------------------------------
++# 4. mcp/jwks_cache.py: empty JWKS wipe, duplicate kids, rotation starvation
++# ---------------------------------------------------------------------------
++
++
++def _ec_pub_jwk(kid: str) -> dict[str, Any]:
++    from joserfc.jwk import ECKey  # noqa: PLC0415
++
++    pub = ECKey.generate_key("P-256").as_dict(private=False)
++    pub.update({"kid": kid, "use": "sig", "alg": "ES256"})
++    return pub
++
++
++@pytest.mark.asyncio
++async def test_jwks_cache_refuses_empty_wipe_and_duplicate_kids() -> None:
++    """Verify JWKS cache refuses empty wipes, invalid kids, and duplicate kid entries."""
++    now = [1000.0]
++    k0 = _ec_pub_jwk("kid-0")
++    k1 = _ec_pub_jwk("kid-1")
++    responses: list[dict[str, Any]] = [
++        {"keys": [k0]},
++        {"keys": []},  # empty wipe attempt
++        {"keys": [k0, _ec_pub_jwk("kid-0"), k1]},  # duplicate kid-0 + valid kid-1
++    ]
++    calls = 0
++
++    async def fetch() -> object:
++        nonlocal calls
++        doc = responses[min(calls, len(responses) - 1)]
++        calls += 1
++        return doc
++
++    cache = JwksKeyCache(
++        fetch, ttl_s=300.0, refresh_cooldown_s=REFRESH_COOLDOWN_S, time_provider=lambda: now[0]
++    )
++
++    assert await cache.get_key("kid-0") is not None
++    assert calls == 1
++
++    # Invalid/overlong/control-char kids fail closed without fetching or burning cooldown
++    assert await cache.get_key("") is None
++    assert await cache.get_key("x" * 200) is None
++    assert await cache.get_key("bad\x00kid") is None
++    assert calls == 1
++
++    # Empty JWKS response during unknown-kid refresh refuses to wipe cached kid-0
++    assert await cache.get_key("forged-1") is None
++    assert calls == 2
++    assert await cache.get_key("kid-0") is not None
++
++    # Unknown-kid flood suppressed within cooldown; duplicate kid rejected after cooldown
++    assert await cache.get_key("forged-2") is None
++    assert calls == 2
++    now[0] += REFRESH_COOLDOWN_S + 1.0
++    assert await cache.get_key("kid-1") is not None
++    assert calls == 3
++    assert await cache.get_key("kid-0") is None
++
++
++@pytest.mark.asyncio
++async def test_jwks_cache_prevents_forged_unknown_kid_rotation_starvation() -> None:
++    """Forged unknown-kid refreshes do not starve known-key TTL refreshes."""
++    k0 = _ec_pub_jwk("kid-0")
++    t = [1000.0]
++    fetch_count = 0
++
++    async def fetch_rot() -> object:
++        nonlocal fetch_count
++        fetch_count += 1
++        return {"keys": [k0]}
++
++    cache2 = JwksKeyCache(fetch_rot, ttl_s=300.0, time_provider=lambda: t[0])
++    assert await cache2.get_key("kid-0") is not None
++    t[0] = 1298.0
++    assert await cache2.get_key("forged-just-before-ttl") is None
++    t[0] = 1301.0  # kid-0 remains fresh from the 1298.0 fetch
++    assert await cache2.get_key("kid-0") is not None
++    assert fetch_count == 2
++
++    # When TTL expires while unknown-kid cooldown is still active, known key still refreshes
++    t_short = [1000.0]
++    short_calls = 0
++
++    async def fetch_short() -> object:
++        nonlocal short_calls
++        short_calls += 1
++        return {"keys": [k0]}
++
++    cache3 = JwksKeyCache(fetch_short, ttl_s=5.0, time_provider=lambda: t_short[0])
++    assert await cache3.get_key("kid-0") is not None
++    t_short[0] = 1003.0
++    assert await cache3.get_key("forged-1") is None
++    t_short[0] = 1009.0  # TTL (5s) expired, unknown-kid cooldown (10s) still active
++    assert await cache3.get_key("kid-0") is not None
++    assert short_calls == 3
++    assert MAX_CACHED_KEYS == 16
++
++    # Negative-cache expiry, LRU cap eviction, and fetch-error cooldown
++    t_neg = [1000.0]
++    neg_calls = 0
++
++    async def fetch_neg() -> object:
++        nonlocal neg_calls
++        neg_calls += 1
++        if neg_calls == 2:
++            msg = "transient error"
++            raise RuntimeError(msg)
++        return {"keys": [k0]}
++
++    cache4 = JwksKeyCache(fetch_neg, ttl_s=300.0, time_provider=lambda: t_neg[0])
++    assert await cache4.get_key("miss-0") is None
++    assert neg_calls == 1
++    assert await cache4.get_key("miss-0") is None  # negative cache hit
++    assert neg_calls == 1
++    t_neg[0] += REFRESH_COOLDOWN_S + 1.0
++    assert await cache4.get_key("miss-0") is None  # negative entry expired; fetch fails
++    assert neg_calls == 2
++    assert await cache4.get_key("miss-1") is None  # error cooldown active (10s)
++    assert neg_calls == 2
++    t_neg[0] += REFRESH_COOLDOWN_S + 1.0
++    assert await cache4.get_key("miss-1") is None
++    assert neg_calls == 3
++    for i in range(260):
++        cache4._record_negative_kid(f"lru-{i}", t_neg[0])  # noqa: SLF001
++    assert len(cache4._negative_kids) <= 256  # noqa: SLF001
++
++
++# ---------------------------------------------------------------------------
++# 5. kanban/sandbox/remote_client.py: prod TCP, Unix lstat/mode, timeout_ms
++# ---------------------------------------------------------------------------
++
++
++def test_remote_sandbox_disallows_plaintext_non_loopback_tcp_in_prod(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Plaintext non-loopback TCP is rejected in production mode while loopback/unix work."""
++    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "production")
++    monkeypatch.delenv("KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP", raising=False)
++
++    for bad_addr in ("script-sandbox:8765", "203.0.113.1:8765", "0.0.0.0:8765"):
++        with pytest.raises(ValueError, match="production mode"):
++            RemoteSandboxTierBRunner(bad_addr)
++        with pytest.raises(ValueError, match="production mode"):
++            RemoteSandboxTierBRunner.from_env(
++                {"KANBAN_SANDBOX_ADDR": bad_addr, "KB_DEPLOYMENT_MODE": "production"}
++            )
++
++    # Loopback and Unix sockets remain permitted in production mode
++    assert RemoteSandboxTierBRunner("127.0.0.1:8765").endpoint.host == "127.0.0.1"
++    assert RemoteSandboxTierBRunner("[::1]:8765").endpoint.host == "::1"
++    assert RemoteSandboxTierBRunner("localhost:8765").endpoint.host == "localhost"
++    assert RemoteSandboxTierBRunner("unix:/run/kanban/sandbox/worker.sock").endpoint.kind == "unix"
++
++
++@pytest.mark.asyncio
++async def test_remote_sandbox_unix_socket_lstat_mode_owner_and_timeout_bounds() -> None:
++    """Unix socket rejects symlinks/non-sockets/world-writable modes; timeout_ms bounded."""
++    with tempfile.TemporaryDirectory(prefix="kb_sock_") as tmp:
++        tmp_dir = Path(tmp)
++
++        # 1. Non-socket file fails closed with 503 SandboxUnavailableError
++        regular = tmp_dir / "not_sock"
++        regular.write_text("x", encoding="utf-8")
++        with pytest.raises(SandboxUnavailableError):
++            await RemoteSandboxTierBRunner(f"unix:{regular}").run("x", b"{}")
++
++        # 2. Symlink to a real socket fails closed
++        real_sock = tmp_dir / "real.sock"
++
++        async def _noop_client(_r: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
++            writer.close()
++
++        server = await asyncio.start_unix_server(_noop_client, path=str(real_sock))
++        try:
++            real_sock.chmod(0o600)
++            link_sock = tmp_dir / "link.sock"
++            link_sock.symlink_to(real_sock)
++            with pytest.raises(SandboxUnavailableError):
++                await RemoteSandboxTierBRunner(f"unix:{link_sock}").run("x", b"{}")
++
++            # 3. Symlinked parent directory fails closed
++            real_sub = tmp_dir / "sub"
++            real_sub.mkdir()
++            link_sub = tmp_dir / "sub_link"
++            link_sub.symlink_to(real_sub)
++            with pytest.raises(SandboxUnavailableError):
++                await RemoteSandboxTierBRunner(f"unix:{link_sub}/w.sock").run("x", b"{}")
++
++            # 4. World-writable / group-writable socket permissions fail closed
++            real_sock.chmod(0o666)
++            with pytest.raises(SandboxUnavailableError):
++                await RemoteSandboxTierBRunner(f"unix:{real_sock}").run("x", b"{}")
++        finally:
++            server.close()
++            await server.wait_closed()
++
++    # 5. Strict timeout_ms bounds (reject float, bool, <=0, > MAX_CLIENT_TIMEOUT_MS)
++    runner = RemoteSandboxTierBRunner("127.0.0.1:9")
++    for bad_t in (0, -1, True, 1.5, MAX_CLIENT_TIMEOUT_MS + 1):
++        with pytest.raises(ValueError, match="timeout_ms"):
++            await runner.run("x", b"{}", timeout_ms=bad_t)  # type: ignore[arg-type]
++
++    # Non-finite or huge client timeouts rejected at __init__
++    for bad_kw in (
++        {"connect_timeout_s": float("nan")},
++        {"io_timeout_s": float("inf")},
++        {"io_timeout_s": True},
++        {"io_timeout_s": 301.0},
++    ):
++        with pytest.raises(ValueError, match="timeout"):
++            RemoteSandboxTierBRunner("127.0.0.1:9", **bad_kw)

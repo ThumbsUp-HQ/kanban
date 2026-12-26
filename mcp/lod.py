@@ -34,11 +34,39 @@ _UUID_RE: Final[re.Pattern[str]] = re.compile(
 )
 
 
+_SURROGATE_MIN: Final[int] = 0xD800
+_SURROGATE_MAX: Final[int] = 0xDFFF
+_ASCII_CTRL_MAX: Final[int] = 0x20
+_ASCII_DEL: Final[int] = 0x7F
+_C1_CTRL_MIN: Final[int] = 0x80
+_C1_CTRL_MAX: Final[int] = 0x9F
+
+
+def _has_control_or_surrogate(value: str) -> bool:
+    """Return True if value contains ASCII/C1 control chars, DEL, or UTF-16 surrogates."""
+    for ch in value:
+        cp = ord(ch)
+        if (
+            cp < _ASCII_CTRL_MAX
+            or cp == _ASCII_DEL
+            or _C1_CTRL_MIN <= cp <= _C1_CTRL_MAX
+            or _SURROGATE_MIN <= cp <= _SURROGATE_MAX
+        ):
+            return True
+    return False
+
+
 def short_etag(raw_etag_or_sha: str | None) -> str:
     """Return the 12-char lowercase hex prefix of an ETag/SHA-256, or '' when empty."""
     if not raw_etag_or_sha:
         return ""
-    cleaned = str(raw_etag_or_sha).strip().strip('"').lower()
+    raw_str = str(raw_etag_or_sha)
+    if _has_control_or_surrogate(raw_str):
+        return ""
+    cleaned = raw_str.strip().strip('"')
+    if cleaned.startswith("W/"):
+        cleaned = cleaned[2:].strip().strip('"')
+    cleaned = cleaned.lower()
     if not cleaned:
         return ""
     return cleaned[:SHORT_ETAG_LEN]
@@ -78,6 +106,13 @@ def parse_lod(value: str | Lod | None) -> Lod:
     if isinstance(value, Lod):
         return value
     if isinstance(value, str):
+        if _has_control_or_surrogate(value):
+            msg = "lod contains invalid control or surrogate characters"
+            raise KbMcpError(
+                McpErrorCode.VALIDATION_FAILED,
+                msg,
+                hint="Pass lod='low' (or 'summary'), lod='standard', or lod='full'",
+            )
         val_lower = value.strip().lower()
         if val_lower == "low":
             return Lod.SUMMARY
