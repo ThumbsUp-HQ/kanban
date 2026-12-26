@@ -308,3 +308,200 @@ def test_hydrate_verification_proof_edge_type_and_path_errors() -> None:
         hydrate_verification_proof({"artifacts": ["bad\ud800.txt"]}, "KAN-1")
     with pytest.raises(ValueError, match="start or end with '/'"):
         hydrate_verification_proof({"artifacts": ["/etc/passwd"]}, "KAN-1")
+
+
+def test_round2_proof_markers_grades_fences_and_mn() -> None:
+    """KAN-906 R2: multi-word whitespace, FAIL-*, structured grades, >=4 fences, and Mn."""
+    # 1. Multi-word markers across multiple spaces / newlines + hyphenated NOT-READY / NEEDS-WORK
+    for bad_marker_text in (
+        "NOT  READY",
+        "NOT\nREADY",
+        "NOT\tREADY",
+        "NEEDS  WORK",
+        "NEEDS\nWORK",
+        "NOT-READY",
+        "NEEDS-WORK",
+    ):
+        rep = _make_report(f"- Verdict: READY\n- Grade: A\n- Note: {bad_marker_text}", "- READY")
+        with pytest.raises(ValueError, match="Contradiction marker"):
+            validate_reality_checker_report(rep, require_ready=True)
+
+    # 2. FAIL-* markers rejected while fail-closed, fail-safe, 0 failures, failover remain valid
+    for bad_fail in (
+        "FAIL",
+        "FAIL-GATE",
+        "FAIL-SECURITY",
+        "FAIL-BUILD",
+        "FAIL-OPEN",
+        "FAIL-CLOSED-BYPASS",
+    ):
+        rep_fail = _make_report(f"- Verdict: READY\n- Grade: A\n- Gate: {bad_fail}", "- READY")
+        with pytest.raises(ValueError, match="Contradiction marker 'FAIL'"):
+            validate_reality_checker_report(rep_fail, require_ready=True)
+
+    benign_fail_rep = _make_report(
+        "- Verdict: READY\n- Grade: A\n- Posture: fail-closed and fail-safe failover; 0 failures.",
+        "- Status: READY",
+    )
+    validate_reality_checker_report(benign_fail_rep, require_ready=True)
+
+    # 3. _STRUCTURED_GRADE_RE catches backticks, brackets, parens, bold-colon, and table cells
+    for bad_grade_fmt in (
+        "- **Grade:** `F`",
+        "- `Grade`: `C+`",
+        "- Grade: [D]",
+        "- Grade: (B-)",
+        "(Grade: F)",
+        "[Rating]: `C`",
+        "| Grade | F |",
+        "| **Grade** | `C+` |",
+        "| Overall Quality Rating | [B-] |",
+        "- Grade `B`",
+        "- **Grade** (F)",
+    ):
+        contradictory = _make_report(
+            f"- Verdict: READY\n- Grade: A\n{bad_grade_fmt}",
+            "- Status: READY",
+        )
+        with pytest.raises(ValueError, match="Contradictory grade"):
+            validate_reality_checker_report(contradictory, require_ready=True)
+
+    for good_grade_fmt in (
+        "- **Grade:** `A`",
+        "| Grade | A+ |",
+        "- Grade: [A-]",
+        "- `Overall Quality Rating`: (A)",
+    ):
+        ok_rep = _make_report(f"- Verdict: READY\n{good_grade_fmt}", "- Status: READY")
+        validate_reality_checker_report(ok_rep, require_ready=True)
+
+    # 4. Exact opening fence length >= 3: 4-backtick / 4-tilde fences do not close on 3-char fence
+    four_tick_safe = _make_report(
+        "````markdown\n```python\nNEEDS_WORK\nGrade: F\n```\n````\n- Verdict: READY\n- Grade: A",
+        "~~~~text\n~~~\nFAIL-GATE\n~~~\n~~~~\n- Status: READY",
+    )
+    validate_reality_checker_report(four_tick_safe, require_ready=True)
+
+    # Single-line inline triple-backtick code span does NOT open an unclosed fence
+    inline_span_attack = _make_report(
+        "```Grade: F```\n- Verdict: READY\n- Grade: A\n- Status: NOT-READY",
+        "- Status: READY",
+    )
+    with pytest.raises(ValueError, match=r"Contradiction marker|Contradictory grade"):
+        validate_reality_checker_report(inline_span_attack, require_ready=True)
+
+    # 5. Invisible Mn combining marks (U+034F CGJ, U+FE0F VS16, U+0301) stripped in validation
+    for mn_evasion in ("NEEDS\u034fWORK", "F\u034fAIL", "N\u0301OT READY", "FAIL-\u034fGATE"):
+        rep_mn = _make_report(f"- Verdict: READY\n- Grade: A\n- {mn_evasion}", "- Status: READY")
+        with pytest.raises(ValueError, match="Contradiction marker"):
+            validate_reality_checker_report(rep_mn, require_ready=True)
+
+    vs16_h2_rep = _make_report("- Verdict: READY\n- Grade: A", "- Status: READY").replace(
+        "## Deployment Readiness Assessment",
+        "## \u26a0\ufe0f Deployment Readiness Assessment",
+    )
+    validate_reality_checker_report(vs16_h2_rep, require_ready=True)
+
+
+def test_round2_proof_hydration_whitespace_and_nonlist_artifacts() -> None:
+    """KAN-906 R2: non-list artifacts and leading/trailing spaces fail closed."""
+    for bad_artifacts in (None, "a.txt", ("a.txt",), {"a": 1}, 42):
+        with pytest.raises(TypeError, match="artifacts"):
+            hydrate_verification_proof(
+                {"ci_run_url": "https://x", "artifacts": bad_artifacts}, "KAN-906"
+            )
+    with pytest.raises(TypeError, match="artifacts"):
+        hydrate_verification_proof({"ci_run_url": "https://x"}, "KAN-906")
+
+    for bad_key_ws in (" KAN-906", "KAN-906 ", "\tKAN-906"):
+        with pytest.raises(ValueError, match="canonical_ticket_key"):
+            hydrate_verification_proof(
+                {"ci_run_url": "https://x", "artifacts": ["a.txt"]},
+                bad_key_ws,
+            )
+
+    for bad_art_ws in (" a.txt", "a.txt ", " docs/qa/KAN-906/a.txt", "docs/qa/KAN-906/a.txt "):
+        with pytest.raises(ValueError, match="whitespace"):
+            hydrate_verification_proof(
+                {"ci_run_url": "https://x", "artifacts": [bad_art_ws]}, "KAN-906"
+            )
+
+    for bad_qadir_ws in (" docs/qa/KAN-906/", "docs/qa/KAN-906/ ", "   "):
+        with pytest.raises(ValueError, match="qa_dir"):
+            hydrate_verification_proof(
+                {"ci_run_url": "https://x", "qa_dir": bad_qadir_ws, "artifacts": ["a.txt"]},
+                "KAN-906",
+            )
+
+    for bad_rep_ws in (
+        " docs/qa/KAN-906/reality-checker-report.md",
+        "docs/qa/KAN-906/reality-checker-report.md ",
+    ):
+        with pytest.raises(ValueError, match="whitespace"):
+            hydrate_verification_proof(
+                {
+                    "ci_run_url": "https://x",
+                    "artifacts": ["a.txt"],
+                    "reality_checker": {
+                        "verdict": "READY",
+                        "grade": "A",
+                        "report_path": bad_rep_ws,
+                    },
+                },
+                "KAN-906",
+            )
+
+
+def test_round2_proof_url_model_and_linear_time_redos_guards() -> None:
+    """Cover URL/model edge validators and verify O(N) non-backtracking regex speed."""
+    import time  # noqa: PLC0415
+
+    from pydantic import ValidationError  # noqa: PLC0415
+
+    from kanban.issues.proof import VerificationProof, validate_ci_run_url  # noqa: PLC0415
+
+    user_part = "usr:pwd"
+    cred_url = f"https://{user_part}@example.com/run/1"
+    for bad_url in (
+        "",
+        "https://example.com/[bad]",
+        "http://example.com/run/1",
+        "https://",
+        cred_url,
+    ):
+        with pytest.raises(ValueError, match="ci_run_url"):
+            validate_ci_run_url(bad_url)
+
+    # Smuggled reality-checker-report.md in artifacts without reality_checker block rejected
+    with pytest.raises(ValidationError):
+        VerificationProof.model_validate(
+            {
+                "qa_dir": "docs/qa/KAN-906/",
+                "artifacts": ["docs/qa/KAN-906/reality-checker-report.md"],
+                "ci_run_url": "https://dash.hackedyour.info/runs/1",
+            }
+        )
+
+    # Double-slash report_path rejected in RealityCheckerProof pre-validator
+    with pytest.raises(ValidationError):
+        VerificationProof.model_validate(
+            {
+                "qa_dir": "docs/qa/KAN-906/",
+                "artifacts": ["docs/qa/KAN-906/git-diff.patch"],
+                "reality_checker": {
+                    "verdict": "READY",
+                    "grade": "A",
+                    "report_path": "docs/qa/KAN-906//reality-checker-report.md",
+                },
+                "ci_run_url": "https://dash.hackedyour.info/runs/1",
+            }
+        )
+
+    # O(N) linear-time check on 60-space adversarial strings (CWE-1333 guard)
+    adv = _make_report(
+        f"- Verdict: READY\n- Grade: {' ' * 60}X\n- Grade: A\n- NEEDS{' ' * 60}X\n- NOT{' ' * 60}X",
+        "- Status: READY",
+    )
+    t0 = time.monotonic()
+    validate_reality_checker_report(adv, require_ready=True)
+    assert time.monotonic() - t0 < 0.5

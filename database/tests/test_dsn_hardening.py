@@ -235,3 +235,67 @@ def test_read_secret_file_rejects_group_writable_parent_dir(tmp_path: Path) -> N
             read_secret_file(secret_path, label="SEC_FILE")
     finally:
         gw_dir.chmod(0o700)
+
+
+def test_round2_dsn_getuid_portability_docstring_db_host_and_unicode_newlines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KAN-906 R2: getattr getuid, docstring L58, strict KANBAN_DB_HOST, Unicode line seps."""
+    import database.dsn as dsn_mod  # noqa: PLC0415
+
+    assert "non-group/world-writable" in (dsn_mod._validate_secret_dir_fd.__doc__ or "")  # noqa: SLF001
+
+    secret_path = tmp_path / "sec_r2"
+    secret_path.write_text("ok-secret\n", encoding="utf-8")
+    secret_path.chmod(0o600)
+
+    # 1. Missing os.getuid / os.geteuid (e.g. non-POSIX runtime) handled cleanly via getattr
+    with monkeypatch.context() as mp:
+        mp.delattr(os, "getuid", raising=False)
+        mp.delattr(os, "geteuid", raising=False)
+        assert read_secret_file(secret_path, label="SEC_FILE") == "ok-secret"
+
+    # 2. read_secret_file(..., single_line=True) rejects \x85, \u2028, and \u2029 (embedded & tail)
+    for idx, sep in enumerate(("\x85", "\u2028", "\u2029")):
+        for payload in (f"part1{sep}part2", f"trailing{sep}"):
+            bad_sec = tmp_path / f"uni_sep_{idx}_{len(payload)}"
+            bad_sec.write_text(payload, encoding="utf-8")
+            bad_sec.chmod(0o600)
+            with pytest.raises(SecretFileError, match="single line"):
+                read_secret_file(bad_sec, label="SEC_FILE", single_line=True)
+
+    # 3. Strict KANBAN_DB_HOST & build_asyncpg_tcp_dsn reject :port smuggling, %, and bad hosts
+    for bad_db_host in (
+        "evil.com:5432",
+        "127.0.0.1:5432",
+        "[::1]:5432",
+        "[::1",
+        "::1]",
+        "[not-ipv6]",
+        "127.0.0.1%lo0",
+        "pg%2fevil",
+        "-leading-dash",
+        "bad..host",
+        "bad_host",
+    ):
+        monkeypatch.setenv("KANBAN_DB_HOST", bad_db_host)
+        with pytest.raises(ValueError, match="KANBAN_DB_HOST"):
+            resolve_tcp_dsn_from_password_file(default_user="u", password_file_envs=())
+        with pytest.raises(ValueError, match="host"):
+            build_asyncpg_tcp_dsn("kanban", username="u", host=bad_db_host, port=5432)
+
+    with pytest.raises(ValueError, match="host"):
+        build_asyncpg_tcp_dsn("kanban", username="u", host="   ", port=5432)
+
+    # Valid IPv4, bracketed IPv6, raw IPv6, and DNS hostnames render valid single-bracket URLs
+    for valid_host, expected_fragment in (
+        ("127.0.0.1", "@127.0.0.1:5432/kanban"),
+        ("[::1]", "@[::1]:5432/kanban"),
+        ("::1", "@[::1]:5432/kanban"),
+        ("postgres-primary.internal", "@postgres-primary.internal:5432/kanban"),
+    ):
+        monkeypatch.setenv("KANBAN_DB_HOST", valid_host)
+        dsn = resolve_tcp_dsn_from_password_file(default_user="u", password_file_envs=())
+        assert dsn is not None
+        assert expected_fragment in dsn
+        assert "[[" not in dsn

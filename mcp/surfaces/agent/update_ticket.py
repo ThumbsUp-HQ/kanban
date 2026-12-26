@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import re
+from datetime import date as dt_date
 from typing import TYPE_CHECKING, Any, Final
 
 from mcp.context import get_current_mcp_context
@@ -39,6 +40,7 @@ _MAX_SUMMARY_LEN: Final[int] = 500
 _MAX_DESCRIPTION_BYTES: Final[int] = 1048576
 _MAX_WORKPAD_BYTES: Final[int] = 65536
 _ETAG_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{12,64}$")
+_ISO_DATE_RE: Final[re.Pattern[str]] = re.compile(r"\A\d{4}-\d{2}-\d{2}\Z")
 _UUID_RE: Final[re.Pattern[str]] = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
@@ -253,6 +255,63 @@ def _validate_summary_and_workpad(args: dict[str, Any]) -> None:
         )
 
 
+def _parse_strict_iso_date(value: object, *, field_name: str) -> dt_date:
+    """Validate an input date strictly as ISO-8601 YYYY-MM-DD without surrogates."""
+    if not isinstance(value, str):
+        msg = f"{field_name} must be an ISO-8601 YYYY-MM-DD date string or null"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
+    assert_no_surrogates(value, field=field_name)
+    if not _ISO_DATE_RE.fullmatch(value):
+        msg = f"{field_name} must match strict ISO-8601 YYYY-MM-DD format"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
+    try:
+        return dt_date.fromisoformat(value)
+    except ValueError as exc:
+        msg = f"{field_name} is not a valid calendar date"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name) from exc
+
+
+def _coerce_snapshot_date(value: object, *, field_name: str) -> dt_date | None:
+    """Parse an existing upstream issue date or caller-validated date into datetime.date."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, dt_date):
+        return value
+    if isinstance(value, str):
+        assert_no_surrogates(value, field=field_name)
+        date_part = value[:10] if "T" in value else value
+        if _ISO_DATE_RE.fullmatch(date_part):
+            try:
+                return dt_date.fromisoformat(date_part)
+            except ValueError as exc:
+                msg = f"{field_name} is not a valid calendar date"
+                raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name) from exc
+    msg = f"{field_name} must match strict ISO-8601 YYYY-MM-DD format"
+    raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field_name)
+
+
+def _validate_dates_upfront(args: dict[str, Any]) -> None:
+    """Validate optional start_date/due_date formats and ordering upfront."""
+    parsed_dates: dict[str, dt_date | None] = {}
+    for date_key in ("start_date", "due_date"):
+        if date_key not in args:
+            continue
+        raw_val = args[date_key]
+        if raw_val is None:
+            parsed_dates[date_key] = None
+        else:
+            parsed_dates[date_key] = _parse_strict_iso_date(raw_val, field_name=date_key)
+
+    start_dt = parsed_dates.get("start_date")
+    due_dt = parsed_dates.get("due_date")
+    if start_dt is not None and due_dt is not None and due_dt < start_dt:
+        raise KbMcpError(
+            McpErrorCode.VALIDATION_FAILED,
+            "due_date cannot be earlier than start_date",
+            field="due_date",
+        )
+
+
 def _validate_optional_etag(args: dict[str, Any]) -> None:
     """Validate optional caller-supplied etag format when present."""
     if "etag" not in args or args["etag"] is None:
@@ -349,6 +408,7 @@ def _validate_inputs(args: dict[str, Any]) -> tuple[str, bool, bool, bool]:
         )
 
     _validate_assignees_and_collections(args)
+    _validate_dates_upfront(args)
     _validate_summary_and_workpad(args)
     has_desc, has_patch, has_append = _validate_description_ops(args)
     _validate_optional_etag(args)
@@ -725,16 +785,27 @@ def _apply_dates_and_modules(
     patch_body: dict[str, Any],
     changed_fields: list[str],
 ) -> None:
-    """Apply date-order check and module_ids delta against curr_issue."""
+    """Apply ISO-8601 date-order check and module_ids delta against curr_issue."""
     for date_key in ("start_date", "due_date"):
         if date_key in args:
-            patch_body[date_key] = args[date_key]
+            raw_d = args[date_key]
+            if raw_d is not None:
+                _parse_strict_iso_date(raw_d, field_name=date_key)
+            patch_body[date_key] = raw_d
             changed_fields.append(date_key)
-    eff_start = patch_body.get("start_date", curr_issue.get("start_date"))
-    eff_due = patch_body.get("due_date", curr_issue.get("due_date"))
-    if eff_start is not None and eff_due is not None and str(eff_due) < str(eff_start):
+    eff_start = _coerce_snapshot_date(
+        patch_body.get("start_date", curr_issue.get("start_date")),
+        field_name="start_date",
+    )
+    eff_due = _coerce_snapshot_date(
+        patch_body.get("due_date", curr_issue.get("due_date")),
+        field_name="due_date",
+    )
+    if eff_start is not None and eff_due is not None and eff_due < eff_start:
         raise KbMcpError(
-            McpErrorCode.VALIDATION_FAILED, "due_date cannot be earlier than start_date"
+            McpErrorCode.VALIDATION_FAILED,
+            "due_date cannot be earlier than start_date",
+            field="due_date",
         )
 
     if "modules_add" not in args and "modules_remove" not in args:

@@ -45,10 +45,33 @@ __all__ = [
     "parse_connection_scope",
 ]
 
+_WORKSPACE_SLUG_RE: Final[re.Pattern[str]] = re.compile(r"\A[a-zA-Z0-9_-]{1,63}\Z")
+_PROJECT_KEY_RE: Final[re.Pattern[str]] = re.compile(r"\A[A-Z][A-Z0-9]{0,9}\Z")
 _PATH_WORKSPACE_RE: Final[re.Pattern[str]] = re.compile(
     r"/w/(?P<workspace>[a-zA-Z0-9_-]+)(?:/p/(?P<project>[A-Z][A-Z0-9]{0,9}))?"
 )
 _ISSUE_KEY_REGEX: Final[re.Pattern[str]] = re.compile(r"^([A-Z][A-Z0-9]{0,9})-([0-9]+)$")
+_READ_SCOPED_TOOLS: Final[frozenset[str]] = frozenset({"read_ticket", "read_doc"})
+_SURROGATE_MIN: Final[int] = 0xD800
+_SURROGATE_MAX: Final[int] = 0xDFFF
+_ASCII_CTRL_MAX: Final[int] = 0x20
+_ASCII_DEL: Final[int] = 0x7F
+_C1_CTRL_MIN: Final[int] = 0x80
+_C1_CTRL_MAX: Final[int] = 0x9F
+
+
+def _has_header_control_or_surrogate(value: str) -> bool:
+    """Return True if header value contains ASCII/C1 controls, DEL, or UTF-16 surrogates."""
+    for ch in value:
+        cp = ord(ch)
+        if (
+            cp < _ASCII_CTRL_MAX
+            or cp == _ASCII_DEL
+            or _C1_CTRL_MIN <= cp <= _C1_CTRL_MAX
+            or _SURROGATE_MIN <= cp <= _SURROGATE_MAX
+        ):
+            return True
+    return False
 
 
 class ScopeMode(StrEnum):
@@ -85,7 +108,42 @@ class ConnectionScope:
         return self.mode == ScopeMode.PROJECT
 
 
-def parse_connection_scope(  # noqa: C901
+def _validate_scope_header_value(raw_val: str, *, header_label: str, upper: bool) -> str:
+    """Validate X-Workspace-Slug or X-Project-Key header against controls and charset."""
+    if _has_header_control_or_surrogate(raw_val):
+        msg = f"Invalid {header_label} header: contains forbidden control characters"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+    cleaned = raw_val.strip().upper() if upper else raw_val.strip()
+    pat = _PROJECT_KEY_RE if upper else _WORKSPACE_SLUG_RE
+    pat_desc = "^[A-Z][A-Z0-9]{0,9}$" if upper else "^[a-zA-Z0-9_-]{1,63}$"
+    if not cleaned or not pat.fullmatch(cleaned):
+        msg = f"Invalid {header_label} header: must match {pat_desc}"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
+    return cleaned
+
+
+def _parse_scope_headers(
+    headers: Mapping[str, str] | None,
+) -> tuple[str | None, str | None]:
+    """Extract and validate X-Workspace-Slug and X-Project-Key from HTTP headers."""
+    header_ws: str | None = None
+    header_proj: str | None = None
+    if not headers:
+        return None, None
+    for k, v in headers.items():
+        if not v:
+            continue
+        k_lower = k.lower()
+        if k_lower == "x-workspace-slug":
+            header_ws = _validate_scope_header_value(
+                v, header_label="X-Workspace-Slug", upper=False
+            )
+        elif k_lower == "x-project-key":
+            header_proj = _validate_scope_header_value(v, header_label="X-Project-Key", upper=True)
+    return header_ws, header_proj
+
+
+def parse_connection_scope(
     path: str,
     headers: Mapping[str, str] | None = None,
 ) -> ConnectionScope:
@@ -102,17 +160,12 @@ def parse_connection_scope(  # noqa: C901
     match = _PATH_WORKSPACE_RE.search(path)
     if match:
         path_ws = match.group("workspace")
+        if not _WORKSPACE_SLUG_RE.fullmatch(path_ws):
+            msg = "Invalid workspace slug in URL path: must match ^[a-zA-Z0-9_-]{1,63}$"
+            raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
         path_proj = match.group("project")
 
-    header_ws: str | None = None
-    header_proj: str | None = None
-    if headers:
-        for k, v in headers.items():
-            k_lower = k.lower()
-            if k_lower == "x-workspace-slug" and v:
-                header_ws = v.strip()
-            elif k_lower == "x-project-key" and v:
-                header_proj = v.strip().upper()
+    header_ws, header_proj = _parse_scope_headers(headers)
 
     if path_ws and header_ws and path_ws != header_ws:
         msg = f"Conflicting workspace in URL path '{path_ws}' and header '{header_ws}'"
@@ -195,9 +248,46 @@ def _validate_boundary_workspace(
             hint="Use an API key with global or appropriate workspace permissions.",
         )
 
-    ws_uuid = (
-        explicit_id or explicit_slug_uuid or (_as_uuid(auth_ctx.workspace_id) if ws_match else None)
-    )
+    if (
+        explicit_id is not None
+        and explicit_slug_uuid is not None
+        and explicit_id != explicit_slug_uuid
+    ):
+        msg = (
+            f"Conflicting workspace_slug '{scope.workspace_slug}' and "
+            f"workspace_id '{scope.workspace_id}'."
+        )
+        raise KbMcpError(
+            McpErrorCode.KEY_SCOPE_VIOLATION,
+            msg,
+            extra={"allowed_workspaces": allowed_extra},
+            hint="Ensure workspace_slug and workspace_id refer to the same allowed workspace.",
+        )
+
+    ctx_ws_uuid = _as_uuid(auth_ctx.workspace_id)
+    ctx_has_ws = bool(auth_ctx.workspace_slug or auth_ctx.workspace_id)
+    if scope.workspace_slug is not None and explicit_slug_uuid is None:
+        if ctx_has_ws:
+            slug_verified = (
+                ws_match
+                and ctx_ws_uuid is not None
+                and (explicit_id is None or explicit_id == ctx_ws_uuid)
+            )
+        else:
+            slug_verified = explicit_id is not None and boundary.scope_tier != "workspace"
+        if not slug_verified:
+            msg = (
+                f"Requested workspace '{scope.workspace_slug}' is outside "
+                "the scope boundary of this credential."
+            )
+            raise KbMcpError(
+                McpErrorCode.KEY_SCOPE_VIOLATION,
+                msg,
+                extra={"allowed_workspaces": allowed_extra},
+                hint="Use an API key with global or appropriate workspace permissions.",
+            )
+
+    ws_uuid = explicit_id or explicit_slug_uuid or (ctx_ws_uuid if ws_match else None)
     if ws_uuid is None or not boundary.allows_workspace(ws_uuid):
         msg = (
             f"Requested workspace '{scope.workspace_slug or scope.workspace_id}' is outside "
@@ -216,6 +306,7 @@ def _validate_boundary_project(
     scope: ConnectionScope,
     auth_ctx: McpAuthContext,
 ) -> None:
+    del auth_ctx
     if boundary is None:
         return
     has_proj_boundary = bool(
@@ -226,16 +317,54 @@ def _validate_boundary_project(
     if not has_proj_boundary:
         return
 
-    proj_uuid = (
-        _as_uuid(scope.project_id) or _as_uuid(auth_ctx.project_id) or _as_uuid(scope.project_key)
-    )
     allowed_extra = [str(p) for p in boundary.project_allowlist] + sorted(
         boundary.project_key_allowlist
     )
+    if scope.is_workspace or (not scope.project_key and not scope.project_id):
+        msg = "Token is pinned to specific project(s) and cannot connect in workspace-wide mode."
+        raise KbMcpError(
+            McpErrorCode.KEY_SCOPE_VIOLATION,
+            msg,
+            extra={"allowed_projects": allowed_extra},
+            hint="Connect using /mcp/<surface>/w/<workspace>/p/<project> for an allowed project.",
+        )
+
+    explicit_proj_id = _as_uuid(scope.project_id)
+    explicit_key_uuid = _as_uuid(scope.project_key)
+    if (
+        explicit_proj_id is not None
+        and explicit_key_uuid is not None
+        and explicit_proj_id != explicit_key_uuid
+    ):
+        msg = f"Conflicting project_key '{scope.project_key}' and project_id '{scope.project_id}'."
+        raise KbMcpError(
+            McpErrorCode.KEY_SCOPE_VIOLATION,
+            msg,
+            extra={"allowed_projects": allowed_extra},
+            hint="Use an API key with permissions for this project.",
+        )
+
+    proj_uuid = explicit_proj_id or explicit_key_uuid
     if proj_uuid is not None:
         if boundary.project_allowlist and not boundary.allows_project(proj_uuid):
             msg = (
                 f"Requested project '{scope.project_key or proj_uuid}' is outside "
+                "the scope boundary of this credential."
+            )
+            raise KbMcpError(
+                McpErrorCode.KEY_SCOPE_VIOLATION,
+                msg,
+                extra={"allowed_projects": allowed_extra},
+                hint="Use an API key with permissions for this project.",
+            )
+        if (
+            scope.project_key
+            and explicit_key_uuid is None
+            and boundary.project_key_allowlist
+            and not boundary.allows_project_key(scope.project_key)
+        ):
+            msg = (
+                f"Requested project '{scope.project_key}' is outside "
                 "the scope boundary of this credential."
             )
             raise KbMcpError(
@@ -336,7 +465,7 @@ def intersect_key_and_connection_scope(
     if scope.is_global:
         return _intersect_global_connection_scope(auth_ctx, scope)
 
-    token_tier = getattr(auth_ctx, "scope_tier", None)
+    auth_tier = getattr(auth_ctx, "scope_tier", None)
     allowed_projects = getattr(auth_ctx, "allowed_projects", None)
     allowed_proj_keys = getattr(auth_ctx, "allowed_project_keys", None) or []
 
@@ -345,12 +474,18 @@ def intersect_key_and_connection_scope(
         ws_match = (
             bool(auth_ctx.workspace_slug) and auth_ctx.workspace_slug == scope.workspace_slug
         ) or (bool(auth_ctx.workspace_id) and str(auth_ctx.workspace_id) == scope.workspace_slug)
-        _validate_boundary_workspace(
-            getattr(auth_ctx, "credential_boundary", None), scope, auth_ctx, ws_match=ws_match
-        )
+        if (
+            scope.workspace_id is not None
+            and auth_ctx.workspace_id is not None
+            and str(scope.workspace_id) != str(auth_ctx.workspace_id)
+        ):
+            ws_match = False
+        boundary = getattr(auth_ctx, "credential_boundary", None)
+        _validate_boundary_workspace(boundary, scope, auth_ctx, ws_match=ws_match)
+        _validate_boundary_project(boundary, scope, auth_ctx)
 
         has_boundary = bool(auth_ctx.workspace_slug or auth_ctx.workspace_id)
-        if token_tier not in ("global", "server") and has_boundary and not ws_match:
+        if auth_tier not in ("global", "server") and has_boundary and not ws_match:
             msg = (
                 f"Requested workspace '{scope.workspace_slug}' is outside "
                 f"the scope boundary of this API key."
@@ -366,19 +501,28 @@ def intersect_key_and_connection_scope(
                 extra={"allowed_workspaces": allowed_ws},
                 hint="Use an API key with global or appropriate workspace permissions.",
             )
-        if allowed_projects or allowed_proj_keys:
+        is_proj_token = bool(
+            allowed_projects or allowed_proj_keys or auth_tier == "project" or auth_ctx.project_id
+        )
+        if is_proj_token:
             msg = (
                 "Token is pinned to specific project(s) and cannot connect in workspace-wide mode."
             )
             raise KbMcpError(
                 McpErrorCode.KEY_SCOPE_VIOLATION,
                 msg,
-                extra={"allowed_projects": list(allowed_projects or allowed_proj_keys)},
+                extra={
+                    "allowed_projects": list(
+                        allowed_projects
+                        or allowed_proj_keys
+                        or ([str(auth_ctx.project_id)] if auth_ctx.project_id else [])
+                    )
+                },
             )
         return ConnectionScope(
             mode=ScopeMode.WORKSPACE,
             workspace_slug=scope.workspace_slug,
-            workspace_id=auth_ctx.workspace_id if ws_match else None,
+            workspace_id=auth_ctx.workspace_id if ws_match else scope.workspace_id,
         )
 
     # 3. Project connection mode
@@ -386,12 +530,18 @@ def intersect_key_and_connection_scope(
         ws_match = (
             bool(auth_ctx.workspace_slug) and auth_ctx.workspace_slug == scope.workspace_slug
         ) or (bool(auth_ctx.workspace_id) and str(auth_ctx.workspace_id) == scope.workspace_slug)
+        if (
+            scope.workspace_id is not None
+            and auth_ctx.workspace_id is not None
+            and str(scope.workspace_id) != str(auth_ctx.workspace_id)
+        ):
+            ws_match = False
         boundary = getattr(auth_ctx, "credential_boundary", None)
         _validate_boundary_workspace(boundary, scope, auth_ctx, ws_match=ws_match)
         _validate_boundary_project(boundary, scope, auth_ctx)
 
         has_boundary = bool(auth_ctx.workspace_slug or auth_ctx.workspace_id)
-        if token_tier not in ("global", "server") and has_boundary and not ws_match:
+        if auth_tier not in ("global", "server") and has_boundary and not ws_match:
             msg = (
                 f"Requested workspace '{scope.workspace_slug}' is outside "
                 f"the scope boundary of this API key."
@@ -441,7 +591,7 @@ def intersect_key_and_connection_scope(
             mode=ScopeMode.PROJECT,
             workspace_slug=scope.workspace_slug,
             project_key=scope.project_key,
-            workspace_id=auth_ctx.workspace_id if ws_match else None,
+            workspace_id=auth_ctx.workspace_id if ws_match else scope.workspace_id,
             project_id=scope.project_id or auth_ctx.project_id,
         )
 
@@ -526,6 +676,94 @@ def _raise_pinned_scope_violation(scope: ConnectionScope, attempted: str) -> NoR
     )
 
 
+def _split_ws_project_ref(raw_val: str) -> tuple[str | None, str]:
+    """Split 'workspace/KEY' into (workspace, project), returning (raw, raw) on malformed '/'."""
+    if "/" not in raw_val:
+        return None, raw_val
+    parts = raw_val.split("/")
+    if len(parts) == 2 and parts[0].strip() and parts[1].strip():  # noqa: PLR2004
+        return parts[0].strip(), parts[1].strip()
+    return raw_val, raw_val
+
+
+def _extract_target_kind_project(node: Mapping[str, Any]) -> str | None:
+    """Extract target project ref when target_kind is 'project' (case-insensitive)."""
+    raw_kind = node.get("target_kind")
+    raw_target = node.get("target")
+    if (
+        isinstance(raw_kind, str)
+        and raw_kind.strip().lower() == "project"
+        and isinstance(raw_target, str)
+    ):
+        t_val = raw_target.strip()
+        if t_val.lower().startswith("project:"):
+            t_val = t_val[len("project:") :].strip()
+        if t_val:
+            return t_val
+    return None
+
+
+def _raise_pinned_workspace_violation(scope: ConnectionScope, attempted: str) -> NoReturn:
+    """Raise canonical CONNECTION_SCOPE_VIOLATION for a cross-workspace attempt."""
+    pinned_ws = scope.workspace_slug or scope.workspace_id or ""
+    msg = (
+        f"Connection is strictly pinned to workspace '{pinned_ws}'. "
+        f"Request targeting foreign workspace '{attempted}' was blocked."
+    )
+    raise KbMcpError(
+        McpErrorCode.CONNECTION_SCOPE_VIOLATION,
+        msg,
+        extra={
+            "pinned_scope": {
+                "workspace": scope.workspace_slug,
+                "project": scope.project_key,
+            },
+            "attempted_target": attempted,
+        },
+        hint=(
+            f"Connect to /mcp/agent/w/{attempted} "
+            "or run in Global mode (/mcp/agent) to operate across workspaces."
+        ),
+    )
+
+
+def _validate_pinned_workspace_value(raw_ws: object, scope: ConnectionScope) -> None:
+    """Validate an explicit workspace slug/UUID against WORKSPACE or PROJECT connection scope."""
+    if raw_ws is None or str(raw_ws).strip() == "":
+        return
+    ws_clean = str(raw_ws).strip()
+    ws_uuid = _as_uuid(ws_clean)
+    if ws_uuid is not None:
+        scope_ws_uuid = _as_uuid(scope.workspace_id) or _as_uuid(scope.workspace_slug)
+        if scope_ws_uuid is None or ws_uuid != scope_ws_uuid:
+            if scope.is_project:
+                _raise_pinned_scope_violation(scope, ws_clean)
+            _raise_pinned_workspace_violation(scope, ws_clean)
+        return
+    if not scope.workspace_slug or ws_clean != scope.workspace_slug:
+        if scope.is_project:
+            _raise_pinned_scope_violation(scope, ws_clean)
+        _raise_pinned_workspace_violation(scope, ws_clean)
+
+
+def _validate_pinned_project_value(raw_proj: object, scope: ConnectionScope) -> None:
+    """Validate an explicit project/project_slug/project_id value under ScopeMode.PROJECT."""
+    if raw_proj is None or str(raw_proj).strip() == "" or not scope.project_key:
+        return
+    cleaned = str(raw_proj).strip()
+    ws_part, proj_part = _split_ws_project_ref(cleaned)
+    if ws_part is not None:
+        _validate_pinned_workspace_value(ws_part, scope)
+    proj_uuid = _as_uuid(proj_part)
+    if proj_uuid is not None:
+        scope_proj_uuid = _as_uuid(scope.project_id) or _as_uuid(scope.project_key)
+        if scope_proj_uuid is None or proj_uuid != scope_proj_uuid:
+            _raise_pinned_scope_violation(scope, proj_part)
+        return
+    if proj_part.upper() != scope.project_key:
+        _raise_pinned_scope_violation(scope, proj_part)
+
+
 def _validate_pinned_issue_ref(raw_ref: object, scope: ConnectionScope) -> None:
     """Validate that an issue key or prefixed reference belongs to scope.project_key."""
     if not isinstance(raw_ref, str) or not scope.project_key:
@@ -536,8 +774,8 @@ def _validate_pinned_issue_ref(raw_ref: object, scope: ConnectionScope) -> None:
     lowered = cleaned.lower()
     if lowered.startswith("project:"):
         proj_ref = cleaned[len("project:") :].strip()
-        if proj_ref and _as_uuid(proj_ref) is None and proj_ref.upper() != scope.project_key:
-            _raise_pinned_scope_violation(scope, proj_ref.upper())
+        if proj_ref:
+            _validate_pinned_project_value(proj_ref, scope)
         return
     if lowered.startswith("issue:"):
         cleaned = cleaned[len("issue:") :].strip()
@@ -548,21 +786,83 @@ def _validate_pinned_issue_ref(raw_ref: object, scope: ConnectionScope) -> None:
             _raise_pinned_scope_violation(scope, target_proj)
 
 
-def _enforce_children_targets(children: object, scope: ConnectionScope) -> None:
+def _append_ws_part_from_target_kind(node: Mapping[str, Any], ws_targets: list[str]) -> None:
+    """Extract ws_part from target_kind='project' target='ws/KEY' if present."""
+    tk_proj = _extract_target_kind_project(node)
+    if tk_proj is not None:
+        ws_part, _ = _split_ws_project_ref(tk_proj)
+        if ws_part is not None:
+            ws_targets.append(ws_part)
+
+
+def _collect_single_node_ws_targets(node: Mapping[str, Any], ws_targets: list[str]) -> None:
+    """Collect explicit workspace/workspace_id and ws/KEY prefixes from a single mapping."""
+    for ws_key in ("workspace", "workspace_id"):
+        ws_val = node.get(ws_key)
+        if ws_val is not None and str(ws_val).strip() != "":
+            ws_targets.append(str(ws_val).strip())
+    for proj_key in ("project", "project_slug", "project_id"):
+        proj_val = node.get(proj_key)
+        if proj_val is not None and str(proj_val).strip() != "":
+            ws_part, _ = _split_ws_project_ref(str(proj_val).strip())
+            if ws_part is not None:
+                ws_targets.append(ws_part)
+    _append_ws_part_from_target_kind(node, ws_targets)
+    links = node.get("links")
+    if isinstance(links, (list, tuple)):
+        for link in links:
+            if isinstance(link, dict):
+                _append_ws_part_from_target_kind(link, ws_targets)
+
+
+def _enforce_workspace_node_targets(
+    node: Mapping[str, Any], scope: ConnectionScope, *, depth: int = 0
+) -> None:
+    """Validate workspace/workspace_id and ws/KEY overrides recursively with bounded depth."""
+    if depth > _MAX_CHILDREN_EXTRACT_DEPTH:
+        msg = f"Nested children depth exceeds maximum of {_MAX_CHILDREN_EXTRACT_DEPTH}"
+        raise KbMcpError(McpErrorCode.CONNECTION_SCOPE_VIOLATION, msg)
+    local_ws: list[str] = []
+    _collect_single_node_ws_targets(node, local_ws)
+    for ws_ref in local_ws:
+        _validate_pinned_workspace_value(ws_ref, scope)
+    children = node.get("children")
+    if isinstance(children, (list, tuple)):
+        for child in children:
+            if isinstance(child, dict):
+                _enforce_workspace_node_targets(child, scope, depth=depth + 1)
+
+
+def _enforce_links_targets(links: object, scope: ConnectionScope) -> None:
+    """Validate target references and target_kind='project' inside inline links[]."""
+    if not isinstance(links, (list, tuple)):
+        return
+    for link in links:
+        if not isinstance(link, dict):
+            continue
+        _validate_pinned_issue_ref(link.get("target"), scope)
+        link_tk_proj = _extract_target_kind_project(link)
+        if link_tk_proj is not None:
+            _validate_pinned_project_value(link_tk_proj, scope)
+
+
+def _enforce_children_targets(children: object, scope: ConnectionScope, *, depth: int = 0) -> None:
     """Validate project overrides and nested references inside create_ticket children."""
     if not isinstance(children, (list, tuple)):
         return
+    if depth > _MAX_CHILDREN_EXTRACT_DEPTH:
+        msg = f"Nested children depth exceeds maximum of {_MAX_CHILDREN_EXTRACT_DEPTH}"
+        raise KbMcpError(McpErrorCode.CONNECTION_SCOPE_VIOLATION, msg)
     for child in children:
         if not isinstance(child, dict):
             continue
-        child_proj = child.get("project")
-        if (
-            child_proj is not None
-            and str(child_proj).strip() != ""
-            and str(child_proj).strip().upper() != scope.project_key
-        ):
-            _raise_pinned_scope_violation(scope, str(child_proj).strip())
-        _enforce_nested_targets(child, scope)
+        for ws_key in ("workspace", "workspace_id"):
+            if ws_key in child:
+                _validate_pinned_workspace_value(child.get(ws_key), scope)
+        for proj_field in ("project", "project_slug", "project_id"):
+            if proj_field in child:
+                _validate_pinned_project_value(child.get(proj_field), scope)
+        _enforce_nested_targets(child, scope, depth=depth + 1)
 
 
 def _enforce_nested_targets(
@@ -570,6 +870,7 @@ def _enforce_nested_targets(
     scope: ConnectionScope,
     *,
     skip_fields: frozenset[str] = frozenset(),
+    depth: int = 0,
 ) -> None:
     """Validate all target-bearing fields, batch lists, children, and link targets."""
     for field in _TARGET_SCALAR_FIELDS:
@@ -580,18 +881,17 @@ def _enforce_nested_targets(
         for item in items:
             _validate_pinned_issue_ref(item, scope)
 
+    tk_proj = _extract_target_kind_project(arguments)
+    if tk_proj is not None:
+        _validate_pinned_project_value(tk_proj, scope)
+
     identifiers = arguments.get("identifiers")
     if isinstance(identifiers, (list, tuple)):
         for item in identifiers:
             _validate_pinned_issue_ref(item, scope)
 
-    links = arguments.get("links")
-    if isinstance(links, (list, tuple)):
-        for link in links:
-            if isinstance(link, dict):
-                _validate_pinned_issue_ref(link.get("target"), scope)
-
-    _enforce_children_targets(arguments.get("children"), scope)
+    _enforce_links_targets(arguments.get("links"), scope)
+    _enforce_children_targets(arguments.get("children"), scope, depth=depth)
 
 
 def _extract_search_tickets_dsl_targets(
@@ -610,25 +910,12 @@ def _validate_search_tickets_pinned_scope(
 ) -> None:
     """Block foreign project:, workspace:, or parent: qualifiers inside search_tickets DSL."""
     dsl_ws, dsl_proj, dsl_parent = _extract_search_tickets_dsl_targets(arguments)
-    if dsl_proj:
-        proj_clean = dsl_proj.strip()
-        proj_uuid = _as_uuid(proj_clean)
-        if proj_uuid is None:
-            if proj_clean.upper() != scope.project_key:
-                _raise_pinned_scope_violation(scope, proj_clean.upper())
-        else:
-            scope_proj_uuid = _as_uuid(scope.project_id) or _as_uuid(scope.project_key)
-            if scope_proj_uuid is None or proj_uuid != scope_proj_uuid:
-                _raise_pinned_scope_violation(scope, proj_clean)
     if dsl_ws:
-        ws_clean = dsl_ws.strip()
-        ws_uuid = _as_uuid(ws_clean)
-        if ws_uuid is not None:
-            scope_ws_uuid = _as_uuid(scope.workspace_id) or _as_uuid(scope.workspace_slug)
-            if scope_ws_uuid is None or ws_uuid != scope_ws_uuid:
-                _raise_pinned_scope_violation(scope, ws_clean)
-        elif not scope.workspace_slug or ws_clean != scope.workspace_slug:
-            _raise_pinned_scope_violation(scope, ws_clean)
+        _validate_pinned_workspace_value(dsl_ws, scope)
+    if not scope.is_project:
+        return
+    if dsl_proj:
+        _validate_pinned_project_value(dsl_proj, scope)
     if dsl_parent and dsl_parent.strip().lower() != "none":
         _validate_pinned_issue_ref(dsl_parent, scope)
 
@@ -640,11 +927,17 @@ def _apply_pinned_project_arg(
     tool_spec: object | None,
     input_schema: dict[str, Any] | None,
 ) -> None:
-    """Validate and auto-fill top-level 'project' argument under ScopeMode.PROJECT."""
+    """Validate project/project_slug/project_id and auto-fill 'project' under ScopeMode.PROJECT."""
+    for extra_proj_field in ("project_slug", "project_id"):
+        raw_extra = arguments.get(extra_proj_field)
+        if raw_extra is not None and str(raw_extra).strip() != "":
+            _validate_pinned_project_value(raw_extra, scope)
+            if extra_proj_field == "project_slug":
+                arguments["project_slug"] = scope.project_key
+
     val = arguments.get("project")
     if val is not None and str(val).strip() != "":
-        if str(val).strip().upper() != scope.project_key:
-            _raise_pinned_scope_violation(scope, str(val).strip())
+        _validate_pinned_project_value(val, scope)
         if _tool_accepts_project(tool_name, tool_spec, input_schema):
             arguments["project"] = scope.project_key
     elif _tool_accepts_project(tool_name, tool_spec, input_schema):
@@ -658,30 +951,37 @@ def enforce_connection_scope_on_tool_call(
     tool_spec: object | None = None,
     input_schema: dict[str, Any] | None = None,
 ) -> None:
-    """Auto-fill project in Mode C (Project-Scoped) and reject cross-project mutations.
+    """Enforce workspace/project connection pinning and reject cross-scope reads/mutations.
 
     Raises:
-        KbMcpError: CONNECTION_SCOPE_VIOLATION if an explicit foreign project is targeted.
+        KbMcpError: CONNECTION_SCOPE_VIOLATION if an explicit foreign scope is targeted.
 
     """
+    if scope.is_global:
+        return
+
+    if scope.is_workspace:
+        _enforce_workspace_node_targets(arguments, scope)
+        if tool_name == "search_tickets":
+            _validate_search_tickets_pinned_scope(arguments, scope)
+        return
+
     if not scope.is_project or not scope.project_key:
         return
+
+    for ws_key in ("workspace", "workspace_id"):
+        if ws_key in arguments:
+            _validate_pinned_workspace_value(arguments.get(ws_key), scope)
 
     _apply_pinned_project_arg(tool_name, arguments, scope, tool_spec, input_schema)
 
     if tool_name == "search_tickets":
         _validate_search_tickets_pinned_scope(arguments, scope)
 
-    if tool_name in _MUTATING_SCOPED_TOOLS:
+    if tool_name in _MUTATING_SCOPED_TOOLS or tool_name in _READ_SCOPED_TOOLS:
         # link_knowledge.source is always a doc slug/UUID (e.g. 'doc-1'), never an issue key.
         skip = frozenset({"source"}) if tool_name == "link_knowledge" else frozenset()
         _enforce_nested_targets(arguments, scope, skip_fields=skip)
-        if arguments.get("target_kind") == "project" and isinstance(arguments.get("target"), str):
-            t_val = arguments["target"].strip()
-            if t_val.lower().startswith("project:"):
-                t_val = t_val[len("project:") :].strip()
-            if t_val and _as_uuid(t_val) is None and t_val.upper() != scope.project_key:
-                _raise_pinned_scope_violation(scope, t_val.upper())
 
 
 def _check_boundary_allowed_tools(boundary: CredentialBoundary, tool_name: str) -> None:
@@ -785,14 +1085,33 @@ def _append_issue_project_prefix(raw_ref: object, targets: list[str]) -> None:
         targets.append(match.group(1).upper())
 
 
+def _extract_links_project_targets(links: object, targets: list[str]) -> None:
+    """Extract issue-key project prefixes and target_kind='project' from inline links[]."""
+    if not isinstance(links, (list, tuple)):
+        return
+    for link in links:
+        if not isinstance(link, dict):
+            continue
+        _append_issue_project_prefix(link.get("target"), targets)
+        link_tk_proj = _extract_target_kind_project(link)
+        if link_tk_proj is not None:
+            _, proj_part = _split_ws_project_ref(link_tk_proj)
+            targets.append(proj_part)
+
+
 def _extract_dict_node_targets(
     node: dict[str, Any], targets: list[str], *, skip_source: bool = False
 ) -> None:
     """Extract project fields, target refs, and inline link targets from a mapping."""
-    for field_key in ("project", "project_id"):
+    for field_key in ("project", "project_id", "project_slug"):
         val = node.get(field_key)
         if val is not None and str(val).strip() != "":
-            targets.append(str(val).strip())
+            _, proj_part = _split_ws_project_ref(str(val).strip())
+            targets.append(proj_part)
+    tk_proj = _extract_target_kind_project(node)
+    if tk_proj is not None:
+        _, proj_part = _split_ws_project_ref(tk_proj)
+        targets.append(proj_part)
     for ident_key in _BOUNDARY_TARGET_FIELDS:
         if skip_source and ident_key == "source":
             continue
@@ -800,11 +1119,7 @@ def _extract_dict_node_targets(
         items = ident if isinstance(ident, (list, tuple)) else (ident,)
         for item in items:
             _append_issue_project_prefix(item, targets)
-    links = node.get("links")
-    if isinstance(links, (list, tuple)):
-        for link in links:
-            if isinstance(link, dict):
-                _append_issue_project_prefix(link.get("target"), targets)
+    _extract_links_project_targets(node.get("links"), targets)
 
 
 def _extract_children_project_targets(
@@ -829,12 +1144,6 @@ def _extract_project_targets(
     """Collect explicit project references and issue-key project prefixes from tool arguments."""
     targets: list[str] = []
     _extract_dict_node_targets(arguments, targets, skip_source=(tool_name == "link_knowledge"))
-    if arguments.get("target_kind") == "project" and isinstance(arguments.get("target"), str):
-        t_val = arguments["target"].strip()
-        if t_val.lower().startswith("project:"):
-            t_val = t_val[len("project:") :].strip()
-        if t_val:
-            targets.append(t_val)
     _extract_children_project_targets(arguments.get("children"), targets)
     if tool_name == "search_tickets":
         _dsl_ws, dsl_proj, dsl_parent = _extract_search_tickets_dsl_targets(arguments)
@@ -845,13 +1154,25 @@ def _extract_project_targets(
     return targets
 
 
+def _extract_node_ws_targets(
+    node: Mapping[str, Any], ws_targets: list[str], *, depth: int = 0
+) -> None:
+    """Extract workspace/workspace_id and ws/KEY prefixes from a mapping and nested children."""
+    if depth > _MAX_CHILDREN_EXTRACT_DEPTH:
+        msg = f"Nested children depth exceeds maximum of {_MAX_CHILDREN_EXTRACT_DEPTH}"
+        raise KbMcpError(McpErrorCode.KEY_SCOPE_VIOLATION, msg)
+    _collect_single_node_ws_targets(node, ws_targets)
+    children = node.get("children")
+    if isinstance(children, (list, tuple)):
+        for child in children:
+            if isinstance(child, dict):
+                _extract_node_ws_targets(child, ws_targets, depth=depth + 1)
+
+
 def _extract_ws_targets(arguments: dict[str, Any], *, tool_name: str | None = None) -> list[str]:
-    """Collect explicit workspace arguments and search_tickets DSL workspace qualifiers."""
+    """Collect explicit workspace arguments, ws/KEY prefixes, children[], and DSL qualifiers."""
     ws_targets: list[str] = []
-    for ws_key in ("workspace", "workspace_id"):
-        ws_val = arguments.get(ws_key)
-        if ws_val is not None and str(ws_val).strip() != "":
-            ws_targets.append(str(ws_val).strip())
+    _extract_node_ws_targets(arguments, ws_targets)
     if tool_name == "search_tickets":
         dsl_ws, _, _ = _extract_search_tickets_dsl_targets(arguments)
         if dsl_ws and dsl_ws.strip():

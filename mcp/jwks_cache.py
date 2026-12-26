@@ -50,15 +50,43 @@ REFRESH_COOLDOWN_S: Final[float] = 10.0
 _MAX_NEGATIVE_KIDS: Final[int] = 256
 _ASCII_CTRL_MAX: Final[int] = 0x20
 _ASCII_DEL: Final[int] = 0x7F
+_C1_CTRL_MIN: Final[int] = 0x80
+_C1_CTRL_MAX: Final[int] = 0x9F
+_SURROGATE_MIN: Final[int] = 0xD800
+_SURROGATE_MAX: Final[int] = 0xDFFF
 
 
 def _validated_kid(kid: object) -> str | None:
     """Return kid if it is a bounded printable non-empty string, else None."""
     if not isinstance(kid, str) or not kid or len(kid) > MAX_JWT_KID_LENGTH:
         return None
-    if any(ord(ch) < _ASCII_CTRL_MAX or ord(ch) == _ASCII_DEL for ch in kid):
-        return None
+    for ch in kid:
+        cp = ord(ch)
+        if (
+            cp < _ASCII_CTRL_MAX
+            or cp == _ASCII_DEL
+            or _C1_CTRL_MIN <= cp <= _C1_CTRL_MAX
+            or _SURROGATE_MIN <= cp <= _SURROGATE_MAX
+        ):
+            return None
     return kid
+
+
+def _scan_duplicate_kids(raw_keys: list[Any]) -> set[str]:
+    """Scan all JWKS key entries and return the set of duplicate validated kid values."""
+    seen_kids: set[str] = set()
+    duplicate_kids: set[str] = set()
+    for entry in raw_keys:
+        kid = _validated_kid(entry.get("kid") if isinstance(entry, dict) else None)
+        if kid is None:
+            continue
+        if kid in seen_kids:
+            duplicate_kids.add(kid)
+        else:
+            seen_kids.add(kid)
+    for dup_k in duplicate_kids:
+        _logger.warning("Duplicate kid %r rejected from JWKS payload", dup_k)
+    return duplicate_kids
 
 
 def _validate_finite_seconds(value: object, *, label: str) -> float:
@@ -131,24 +159,22 @@ class JwksKeyCache:
         """Replace cached keys from a validated JWKS document.
 
         Refuses empty/all-invalid documents so last-known-good keys are never wiped,
-        and rejects duplicate ``kid`` entries to prevent key confusion.
+        and rejects duplicate ``kid`` entries across the entire ``keys`` list.
         """
         raw_keys: Any = document.get("keys") if isinstance(document, dict) else None
         if not isinstance(raw_keys, list) or not raw_keys:
             return False
+        duplicate_kids = _scan_duplicate_kids(raw_keys)
+
         fresh: dict[str, ECKey] = {}
-        seen_kids: set[str] = set()
-        duplicate_kids: set[str] = set()
-        for entry in raw_keys[: self._max_keys]:
-            kid = _validated_kid(entry.get("kid") if isinstance(entry, dict) else None)
-            if kid is None:
+        for entry in raw_keys:
+            if len(fresh) >= self._max_keys:
+                break
+            if not isinstance(entry, dict):
                 continue
-            if kid in seen_kids:
-                duplicate_kids.add(kid)
-                fresh.pop(kid, None)
-                _logger.warning("Duplicate kid %r rejected from JWKS payload", kid)
+            kid = _validated_kid(entry.get("kid"))
+            if kid is None or kid in duplicate_kids:
                 continue
-            seen_kids.add(kid)
             try:
                 fresh[kid] = import_public_jwks_key(entry)
             except OAuthTokenError:
@@ -165,12 +191,12 @@ class JwksKeyCache:
             self._record_negative_kid(dup_k, now)
         return True
 
-    async def _refresh_and_lookup(self, kid: str, now: float) -> ECKey | None:
+    async def _refresh_and_lookup(self, kid: str) -> ECKey | None:
         """Fetch JWKS under lock, ingest safely, and return matching key or None."""
         try:
             document = await self._fetcher()
         except Exception:  # noqa: BLE001  # any fetch failure must fail closed
-            self._last_error_at = now
+            self._last_error_at = self._now()
             _logger.warning("JWKS refresh from kanban-api failed", exc_info=False)
             return None
         ingested = self._ingest(document)
@@ -201,4 +227,4 @@ class JwksKeyCache:
             ) or self._cooldown_active(now, is_known_expired=is_known_expired)
             if blocked:
                 return None
-            return await self._refresh_and_lookup(clean_kid, now)
+            return await self._refresh_and_lookup(clean_kid)

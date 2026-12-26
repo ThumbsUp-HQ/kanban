@@ -16,6 +16,7 @@ import pytest
 from kanban.sandbox.probe import SandboxUnavailableError
 from kanban.sandbox.remote_client import (
     MAX_CLIENT_TIMEOUT_MS,
+    MAX_TIER_B_TIMEOUT_MS,
     RemoteSandboxTierBRunner,
 )
 from kanban.security.lemmas.primitives import CredentialBoundary
@@ -23,9 +24,10 @@ from mcp.auth import McpAuthContext
 from mcp.context import McpRequestContext, reset_current_mcp_context, set_current_mcp_context
 from mcp.errors import KbMcpError, McpErrorCode
 from mcp.jwks_cache import MAX_CACHED_KEYS, REFRESH_COOLDOWN_S, JwksKeyCache
-from mcp.lod import Lod, parse_lod, short_etag
+from mcp.lod import Lod, parse_lod, short_etag, verify_short_or_full_etag
 from mcp.query_dsl import (
     MAX_SURROGATE_DEPTH,
+    MAX_SURROGATE_NODES,
     assert_no_surrogates,
     normalize_search_tickets_args,
     parse_search_query_dsl,
@@ -37,6 +39,7 @@ from mcp.scoping import (
     enforce_connection_scope_on_tool_call,
     enforce_credential_boundary_on_tool_call,
     intersect_key_and_connection_scope,
+    parse_connection_scope,
 )
 from mcp.surfaces.agent.update_ticket import update_ticket
 
@@ -116,6 +119,17 @@ def test_validate_boundary_workspace_blocks_slug_bypass_on_global_or_unmatched_c
             workspace_slug=str(ws_b),
             workspace_id=str(ws_a),
             project_key="KAN",
+        ),
+        ConnectionScope(
+            ScopeMode.PROJECT,
+            workspace_slug="evil-slug",
+            workspace_id=str(ws_a),
+            project_key="KAN",
+        ),
+        ConnectionScope(
+            ScopeMode.WORKSPACE,
+            workspace_slug="evil-slug",
+            workspace_id=str(ws_a),
         ),
     ):
         with pytest.raises(KbMcpError) as exc:
@@ -321,9 +335,18 @@ def test_query_dsl_conflicting_ws_project_repeated_parent_and_controls() -> None
             normalize_search_tickets_args(bad_args)
         assert exc_ctrl.value.code == McpErrorCode.VALIDATION_FAILED
 
-    # C1 control chars inside raw query string are cleaned safely
-    ast_c1 = parse_search_query_dsl("auth\x85token")
-    assert ast_c1.text == "auth token"
+    # Non-whitespace ASCII/C1/DEL control chars inside query fail closed in parser & normalizer
+    for bad_q in ("auth\x00token", "auth\x85token", "auth\x01token", "auth\x7ftoken"):
+        with pytest.raises(KbMcpError) as exc_q_ctrl:
+            parse_search_query_dsl(bad_q)
+        assert exc_q_ctrl.value.code == McpErrorCode.VALIDATION_FAILED
+        with pytest.raises(KbMcpError) as exc_n_ctrl:
+            normalize_search_tickets_args({"query": bad_q})
+        assert exc_n_ctrl.value.code == McpErrorCode.VALIDATION_FAILED
+
+    # Standard whitespace (\t, \n, \r) remains allowed
+    ast_ws = parse_search_query_dsl("auth\ttoken\nlogin\rok")
+    assert ast_ws.text == "auth token login ok"
 
 
 # ---------------------------------------------------------------------------
@@ -768,6 +791,485 @@ async def test_jwks_cache_rejects_non_finite_ttl_and_cooldown() -> None:
 
     for bad_val in (float("nan"), float("inf"), float("-inf"), True):
         with pytest.raises(ValueError, match="ttl_s"):
-            JwksKeyCache(_noop, ttl_s=bad_val)  # type: ignore[arg-type]
+            JwksKeyCache(_noop, ttl_s=bad_val)
         with pytest.raises(ValueError, match="refresh_cooldown_s"):
-            JwksKeyCache(_noop, refresh_cooldown_s=bad_val)  # type: ignore[arg-type]
+            JwksKeyCache(_noop, refresh_cooldown_s=bad_val)
+
+
+# ---------------------------------------------------------------------------
+# 6. KAN-906 Round 2 comprehensive bypass closure regression tests
+# ---------------------------------------------------------------------------
+
+
+def test_round2_scoping_headers_spoofed_slug_workspace_mode_and_read_tools() -> None:
+    """KAN-906 R2: header charsets, spoofed slug+id, WORKSPACE boundary/pinning, read tools."""
+    # 1. X-Workspace-Slug & X-Project-Key header and URL path charset validation
+    ok_hdr_scope = parse_connection_scope(
+        "/mcp/agent",
+        {"X-Workspace-Slug": "acme_prod-01", "X-Project-Key": "kan906", "X-Empty": ""},
+    )
+    assert ok_hdr_scope == ConnectionScope(ScopeMode.PROJECT, "acme_prod-01", "KAN906")
+    assert parse_connection_scope("/mcp/agent", {"X-Workspace-Slug": ""}).is_global
+
+    for bad_ws_hdr in (
+        "a" * 64,
+        "../admin",
+        "acme/p/KAN",
+        "bad slug",
+        "   ",
+        "ws\x00",
+        "ws\x85",
+        "ws\ud800",
+    ):
+        with pytest.raises(KbMcpError) as exc_ws_h:
+            parse_connection_scope("/mcp/agent", {"X-Workspace-Slug": bad_ws_hdr})
+        assert exc_ws_h.value.code == McpErrorCode.VALIDATION_FAILED
+
+    with pytest.raises(KbMcpError) as exc_long_path:
+        parse_connection_scope(f"/mcp/agent/w/{'a' * 64}")
+    assert exc_long_path.value.code == McpErrorCode.VALIDATION_FAILED
+
+    for bad_proj_hdr in (
+        "PRJ_A",
+        "1ABC",
+        "ABCDEFGHIJK",
+        "KAN/OTHER",
+        "   ",
+        "KAN\r\n",
+        "KAN\ud800",
+    ):
+        with pytest.raises(KbMcpError) as exc_p_h:
+            parse_connection_scope(
+                "/mcp/agent",
+                {"X-Workspace-Slug": "acme", "X-Project-Key": bad_proj_hdr},
+            )
+        assert exc_p_h.value.code == McpErrorCode.VALIDATION_FAILED
+
+    # 2. Spoofed non-UUID workspace_slug paired with valid workspace_id is rejected
+    ws_a = uuid.uuid4()
+    ws_b = uuid.uuid4()
+    proj_a = uuid.uuid4()
+    proj_b = uuid.uuid4()
+    ctx_dual_ws = McpAuthContext(
+        token="kb_agt_test",  # noqa: S106
+        token_sha256=b"sha",
+        surface=Surface.AGENT,
+        scopes=frozenset({"agent:read"}),
+        workspace_id=str(ws_a),
+        workspace_slug="acme",
+        scope_tier="global",
+        credential_boundary=CredentialBoundary(
+            scope_tier="workspace",
+            workspace_allowlist=frozenset({ws_a, ws_b}),
+        ),
+    )
+    for spoofed_scope in (
+        ConnectionScope(ScopeMode.WORKSPACE, workspace_slug="acme", workspace_id="not-a-uuid"),
+        ConnectionScope(ScopeMode.WORKSPACE, workspace_slug="evil-slug", workspace_id=str(ws_a)),
+        ConnectionScope(
+            ScopeMode.PROJECT,
+            workspace_slug="evil-slug",
+            workspace_id=str(ws_a),
+            project_key="KAN",
+        ),
+        ConnectionScope(ScopeMode.WORKSPACE, workspace_slug="acme", workspace_id=str(ws_b)),
+        ConnectionScope(ScopeMode.WORKSPACE, workspace_slug=str(ws_b), workspace_id=str(ws_a)),
+    ):
+        with pytest.raises(KbMcpError) as exc_spoof:
+            intersect_key_and_connection_scope(ctx_dual_ws, spoofed_scope)
+        assert exc_spoof.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
+
+    # 3. _validate_boundary_project called in ScopeMode.WORKSPACE + conflicting project_id/key
+    proj_bound_ctx = McpAuthContext(
+        token="kb_agt_test",  # noqa: S106
+        token_sha256=b"sha",
+        surface=Surface.AGENT,
+        scopes=frozenset({"agent:read"}),
+        workspace_id=str(ws_a),
+        workspace_slug="acme",
+        project_id=str(proj_a),
+        scope_tier="workspace",
+        credential_boundary=CredentialBoundary(
+            scope_tier="project",
+            workspace_allowlist=frozenset({ws_a}),
+            project_allowlist=frozenset({proj_a}),
+            project_key_allowlist=frozenset({"KAN"}),
+        ),
+    )
+    with pytest.raises(KbMcpError) as exc_ws_proj_bound:
+        intersect_key_and_connection_scope(
+            proj_bound_ctx,
+            ConnectionScope(ScopeMode.WORKSPACE, workspace_slug="acme"),
+        )
+    assert exc_ws_proj_bound.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
+
+    for bad_proj_scope in (
+        ConnectionScope(ScopeMode.PROJECT, workspace_slug="acme", project_key="FOREIGN"),
+        ConnectionScope(
+            ScopeMode.PROJECT,
+            workspace_slug="acme",
+            project_key="FOREIGN",
+            project_id=str(proj_a),
+        ),
+        ConnectionScope(
+            ScopeMode.PROJECT,
+            workspace_slug="acme",
+            project_key=str(proj_b),
+            project_id=str(proj_a),
+        ),
+    ):
+        with pytest.raises(KbMcpError) as exc_bad_ps:
+            intersect_key_and_connection_scope(proj_bound_ctx, bad_proj_scope)
+        assert exc_bad_ps.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
+
+    key_only_proj_ctx = McpAuthContext(
+        token="kb_agt_test",  # noqa: S106
+        token_sha256=b"sha",
+        surface=Surface.AGENT,
+        scopes=frozenset({"agent:read"}),
+        workspace_id=str(ws_a),
+        workspace_slug="acme",
+        scope_tier="project",
+        credential_boundary=CredentialBoundary(
+            scope_tier="project",
+            workspace_allowlist=frozenset({ws_a}),
+            project_key_allowlist=frozenset({"KAN"}),
+        ),
+    )
+    with pytest.raises(KbMcpError) as exc_key_only_uuid:
+        intersect_key_and_connection_scope(
+            key_only_proj_ctx,
+            ConnectionScope(ScopeMode.PROJECT, workspace_slug="acme", project_key=str(proj_b)),
+        )
+    assert exc_key_only_uuid.value.code == McpErrorCode.KEY_SCOPE_VIOLATION
+
+
+def test_round2_scoping_read_tools_workspace_mode_and_children() -> None:
+    """KAN-906 R2: _READ_SCOPED_TOOLS, WORKSPACE pinning, ws/KEY splits, and children depth."""
+    ws_a = uuid.uuid4()
+    ws_b = uuid.uuid4()
+    proj_a = uuid.uuid4()
+    proj_b = uuid.uuid4()
+
+    # 4. _READ_SCOPED_TOOLS (read_ticket, read_doc), project_slug, ws/KEY, children depth & case
+    pinned = ConnectionScope(
+        ScopeMode.PROJECT,
+        workspace_slug="acme",
+        project_key="KAN",
+        workspace_id=str(ws_a),
+        project_id=str(proj_a),
+    )
+    enforce_connection_scope_on_tool_call("read_ticket", {"identifier": "KAN-9"}, pinned)
+    enforce_connection_scope_on_tool_call("read_doc", {"id": "KAN-9"}, pinned)
+    args_ps: dict[str, Any] = {"project_slug": "kan", "workspace": ""}
+    enforce_connection_scope_on_tool_call("create_ticket", args_ps, pinned)
+    assert args_ps["project_slug"] == "KAN"
+
+    deep_child: dict[str, Any] = {"summary": "leaf"}
+    for _ in range(18):
+        deep_child = {"summary": "node", "children": [deep_child]}
+
+    for tool_n, bad_call_args in (
+        ("read_ticket", {"identifier": "FOREIGN-1"}),
+        ("read_ticket", {"issue_key": "FOREIGN-2"}),
+        ("read_doc", {"identifier": "FOREIGN-3"}),
+        ("read_doc", {"project_slug": "FOREIGN", "id": "doc-1"}),
+        ("search_tickets", {"project_slug": "FOREIGN"}),
+        ("create_ticket", {"project_slug": "FOREIGN", "title": "x"}),
+        ("create_ticket", {"project": "evil-ws/KAN", "title": "x"}),
+        ("create_ticket", {"project_id": str(proj_b), "title": "x"}),
+        ("create_ticket", {"workspace": "evil-ws", "title": "x"}),
+        ("create_ticket", {"workspace_id": str(ws_b), "title": "x"}),
+        ("create_ticket", {"children": [{"summary": "c", "project_id": str(proj_b)}]}),
+        ("create_ticket", {"children": [{"summary": "c", "project_slug": "FOREIGN"}]}),
+        ("create_ticket", {"children": [{"summary": "c", "workspace": "evil-ws"}]}),
+        (
+            "create_ticket",
+            {"children": [{"summary": "c", "target_kind": "PROJECT", "target": "FOREIGN"}]},
+        ),
+        ("link_knowledge", {"source": "doc-1", "target_kind": "PROJECT", "target": "FOREIGN"}),
+        (
+            "create_ticket",
+            {"links": [{"target_kind": "PROJECT", "target": "FOREIGN"}]},
+        ),
+        ("create_ticket", {"parent": f"project:{proj_b}"}),
+        ("create_ticket", {"project": "a/b/c"}),
+        ("create_ticket", deep_child),
+    ):
+        with pytest.raises(KbMcpError) as exc_pin:
+            enforce_connection_scope_on_tool_call(tool_n, dict(bad_call_args), pinned)
+        assert exc_pin.value.code == McpErrorCode.CONNECTION_SCOPE_VIOLATION, (
+            tool_n,
+            bad_call_args,
+        )
+
+    # 5. ScopeMode.WORKSPACE pins explicit workspace/workspace_id, ws/KEY, children, and DSL
+    ws_scope = ConnectionScope(ScopeMode.WORKSPACE, workspace_slug="acme", workspace_id=str(ws_a))
+    enforce_connection_scope_on_tool_call(
+        "create_ticket", {"workspace": "acme", "project": "acme/ANY", "title": "ok"}, ws_scope
+    )
+    for tool_ws, bad_ws_args in (
+        ("create_ticket", {"workspace": "evil-ws", "title": "x"}),
+        ("create_ticket", {"workspace_id": str(ws_b), "title": "x"}),
+        ("create_ticket", {"project": "evil-ws/KAN", "title": "x"}),
+        ("create_ticket", {"children": [{"summary": "c", "workspace": "evil-ws"}]}),
+        (
+            "create_ticket",
+            {"project": "KAN", "links": [{"target_kind": "PROJECT", "target": "evil-ws/KAN"}]},
+        ),
+        (
+            "create_ticket",
+            {
+                "project": "KAN",
+                "children": [
+                    {
+                        "summary": "c",
+                        "links": [{"target_kind": "PROJECT", "target": "evil-ws/KAN"}],
+                    }
+                ],
+            },
+        ),
+        ("search_tickets", {"query": "workspace:evil-ws"}),
+        ("search_tickets", {"query": "p:evil-ws/KAN"}),
+        ("create_ticket", deep_child),
+    ):
+        with pytest.raises(KbMcpError) as exc_ws_pin:
+            enforce_connection_scope_on_tool_call(tool_ws, dict(bad_ws_args), ws_scope)
+        assert exc_ws_pin.value.code == McpErrorCode.CONNECTION_SCOPE_VIOLATION
+
+    # 6. CredentialBoundary checks project_slug, ws/KEY splits, children[].workspace, target_kind
+    ws_and_proj_boundary = CredentialBoundary(
+        scope_tier="project",
+        surface="agent",
+        workspace_allowlist=frozenset({ws_a}),
+        project_allowlist=frozenset({proj_a}),
+        project_key_allowlist=frozenset({"KAN"}),
+    )
+    enforce_credential_boundary_on_tool_call(
+        "create_ticket",
+        {"project": f"{ws_a}/KAN", "project_slug": "KAN"},
+        ws_and_proj_boundary,
+    )
+    for b_tool, b_args in (
+        ("create_ticket", {"project_slug": "FOREIGN"}),
+        ("create_ticket", {"project": "evil-ws/KAN"}),
+        ("create_ticket", {"project_id": f"{ws_b}/KAN"}),
+        ("create_ticket", {"project": f"{ws_a}/FOREIGN"}),
+        ("create_ticket", {"children": [{"summary": "c", "workspace": "evil-ws"}]}),
+        ("create_ticket", {"children": [{"summary": "c", "workspace_id": str(ws_b)}]}),
+        ("create_ticket", {"children": [{"summary": "c", "project_slug": "FOREIGN"}]}),
+        (
+            "create_ticket",
+            {"children": [{"summary": "c", "target_kind": "Project", "target": "FOREIGN"}]},
+        ),
+        ("link_knowledge", {"source": "doc-1", "target_kind": "PROJECT", "target": "FOREIGN"}),
+        ("link_knowledge", {"source": "doc-1", "target_kind": "PROJECT", "target": "evil-ws/KAN"}),
+        (
+            "create_ticket",
+            {"links": [{"target_kind": "PROJECT", "target": "FOREIGN"}]},
+        ),
+        (
+            "create_ticket",
+            {"project": "KAN", "links": [{"target_kind": "PROJECT", "target": "evil-ws/KAN"}]},
+        ),
+        (
+            "create_ticket",
+            {
+                "project": "KAN",
+                "children": [
+                    {
+                        "summary": "c",
+                        "links": [{"target_kind": "PROJECT", "target": "evil-ws/KAN"}],
+                    }
+                ],
+            },
+        ),
+        ("create_ticket", deep_child),
+    ):
+        with pytest.raises(KbMcpError) as exc_cb:
+            enforce_credential_boundary_on_tool_call(b_tool, b_args, ws_and_proj_boundary)
+        assert exc_cb.value.code == McpErrorCode.KEY_SCOPE_VIOLATION, (b_tool, b_args)
+
+
+@pytest.mark.asyncio
+async def test_round2_surrogate_nodes_weak_etag_and_iso_dates() -> None:
+    """KAN-906 R2: MAX_SURROGATE_NODES, weak W/ ETag rejection, and strict ISO-8601 dates."""
+    # 1. MAX_SURROGATE_NODES = 10_000 cap in assert_no_surrogates
+    assert MAX_SURROGATE_NODES == 10_000
+    assert_no_surrogates(["ok"] * 100)
+    with pytest.raises(KbMcpError, match="maximum of 10000 nodes") as exc_nodes:
+        assert_no_surrogates(["x"] * (MAX_SURROGATE_NODES + 5))
+    assert exc_nodes.value.code == McpErrorCode.VALIDATION_FAILED
+
+    # 2. verify_short_or_full_etag rejects weak W/ / w/ caller ETags and control/surrogate chars
+    sha = "a" * 64
+    assert verify_short_or_full_etag("a" * 12, sha) is True
+    assert verify_short_or_full_etag('"' + "a" * 12 + '"', sha) is True
+    for bad_prov in (
+        'W/"' + "a" * 12 + '"',
+        'w/"' + "a" * 12 + '"',
+        '"W/' + "a" * 12 + '"',
+        "W/" + "a" * 12,
+        "w/" + "a" * 12,
+        "a" * 12 + "\x00",
+        "a" * 12 + "\ud800",
+    ):
+        assert verify_short_or_full_etag(bad_prov, sha) is False
+    for bad_curr in ("a" * 64 + "\x00", "a" * 64 + "\x85", "a" * 64 + "\ud800", "not-hex"):
+        assert verify_short_or_full_etag("a" * 12, bad_curr) is False
+
+    # 3. update_ticket strict ISO-8601 YYYY-MM-DD dates (surrogates + date comparison, no lex!)
+    seen_patches: list[dict[str, Any]] = []
+
+    async def _date_handler(method: str, path: str, **kwargs: Any) -> Any:  # noqa: ANN401
+        if method == "GET" and path == "/api/v1/issues/KAN-88":
+            return {
+                "key": "KAN-88",
+                "description_markdown": "body",
+                "etag": "a" * 64,
+                "start_date": "2026-05-10T00:00:00Z",
+                "assignees": [],
+                "labels": [],
+            }
+        if method == "PATCH":
+            seen_patches.append(dict(kwargs.get("json_data") or {}))
+            return {"key": "KAN-88", "etag": "b" * 64}
+        return {}
+
+    mock_client = MagicMock()
+    mock_client.request = AsyncMock(side_effect=_date_handler)
+    tok = set_current_mcp_context(
+        McpRequestContext(
+            surface=Surface.AGENT,
+            client=mock_client,
+            subject_token="t",  # noqa: S106
+            session_id="s",
+        )
+    )
+    try:
+        for bad_date_args in (
+            {"identifier": "KAN-88", "start_date": "2026-05-\ud800"},
+            {"identifier": "KAN-88", "due_date": "2026-5-9"},
+            {"identifier": "KAN-88", "start_date": "20260501"},
+            {"identifier": "KAN-88", "start_date": "2026-02-30"},
+            {"identifier": "KAN-88", "start_date": " 2026-05-01 "},
+            {"identifier": "KAN-88", "start_date": "2026-05-01T00:00:00Z"},
+            {"identifier": "KAN-88", "start_date": 20260501},
+            {"identifier": "KAN-88", "start_date": "2026-05-10", "due_date": "2026-05-09"},
+            {"identifier": "KAN-88", "due_date": "2026-05-09"},  # < snapshot start_date 2026-05-10
+            {"identifier": "KAN-88", "description": "x", "if_match": 'W/"' + "a" * 12 + '"'},
+        ):
+            with pytest.raises(KbMcpError) as exc_dt:
+                await update_ticket(bad_date_args)
+            assert exc_dt.value.code == McpErrorCode.VALIDATION_FAILED, bad_date_args
+
+        res_ok = await update_ticket(
+            {"identifier": "KAN-88", "start_date": "2026-05-10", "due_date": "2026-10-01"}
+        )
+        assert "start_date" in res_ok["changed"]
+        assert "due_date" in res_ok["changed"]
+        res_clear = await update_ticket({"identifier": "KAN-88", "due_date": None})
+        assert "due_date" in res_clear["changed"]
+
+        # Snapshot date as datetime.date object + malformed snapshot date handling
+        from datetime import date as dt_date  # noqa: PLC0415
+
+        mock_client.request = AsyncMock(
+            return_value={
+                "key": "KAN-88",
+                "etag": "a" * 64,
+                "start_date": dt_date(2026, 5, 10),
+                "assignees": [],
+                "labels": [],
+            }
+        )
+        with pytest.raises(KbMcpError) as exc_dt_obj:
+            await update_ticket({"identifier": "KAN-88", "due_date": "2026-05-09"})
+        assert exc_dt_obj.value.code == McpErrorCode.VALIDATION_FAILED
+
+        for bad_snap_start in ("2026-02-30", "not-iso"):
+            mock_client.request = AsyncMock(
+                return_value={
+                    "key": "KAN-88",
+                    "etag": "a" * 64,
+                    "start_date": bad_snap_start,
+                    "assignees": [],
+                    "labels": [],
+                }
+            )
+            with pytest.raises(KbMcpError) as exc_bad_snap:
+                await update_ticket({"identifier": "KAN-88", "due_date": "2026-06-01"})
+            assert exc_bad_snap.value.code == McpErrorCode.VALIDATION_FAILED
+    finally:
+        reset_current_mcp_context(tok)
+
+
+@pytest.mark.asyncio
+async def test_round2_jwks_slice_clock_and_sandbox_defaults(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """KAN-906 R2: JWKS C1/surrogate kid, full duplicate scan, post-fetch error ts, sandbox."""
+    # 1. jwks_cache: C1/surrogate kid rejection, full raw_keys duplicate scan, post-fetch error ts
+    clock = [1000.0]
+    keys_20 = [_ec_pub_jwk(f"k-{i}") for i in range(17)]
+    keys_20.append(_ec_pub_jwk("k-0"))  # duplicate at index 17 (> MAX_CACHED_KEYS=16)!
+    jwks_step = {"n": 0}
+
+    async def _jwks_fetcher() -> object:
+        jwks_step["n"] += 1
+        if jwks_step["n"] == 1:
+            return {"keys": keys_20}
+        # Simulate slow 15s network hang before failing (> REFRESH_COOLDOWN_S=10s)
+        clock[0] += 15.0
+        msg = "upstream timeout"
+        raise TimeoutError(msg)
+
+    jcache = JwksKeyCache(_jwks_fetcher, time_provider=lambda: clock[0])
+    for bad_kid in ("kid\x80", "kid\x85", "kid\x9f", "kid\ud800"):
+        assert await jcache.get_key(bad_kid) is None
+    assert jwks_step["n"] == 0
+
+    # k-1 succeeds, while k-0 (duplicated at index 17 beyond max_keys=16) was rejected!
+    assert await jcache.get_key("k-1") is not None
+    assert jwks_step["n"] == 1
+    assert await jcache.get_key("k-0") is None
+    assert jwks_step["n"] == 1  # negatively cached duplicate
+
+    # Advance past cooldown so miss-slow triggers the 15s failing fetch
+    clock[0] += REFRESH_COOLDOWN_S + 1.0
+    assert await jcache.get_key("miss-slow") is None
+    assert jwks_step["n"] == 2
+    # Post-fetch _last_error_at ensures error cooldown is still active 5s AFTER the slow fetch!
+    clock[0] += 5.0
+    assert await jcache.get_key("miss-after-slow") is None
+    assert jwks_step["n"] == 2
+
+    # 5. remote_client: unset deployment mode defaults to production, MAX_CLIENT_TIMEOUT_MS==3000,
+    #    and non-sticky group/world-writable ancestor dir rejected on Unix socket
+    assert MAX_CLIENT_TIMEOUT_MS == MAX_TIER_B_TIMEOUT_MS == 3_000
+    monkeypatch.delenv("KB_DEPLOYMENT_MODE", raising=False)
+    monkeypatch.delenv("KANBAN_DEPLOYMENT_MODE", raising=False)
+    monkeypatch.delenv("KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP", raising=False)
+    with pytest.raises(ValueError, match="production mode"):
+        RemoteSandboxTierBRunner("script-sandbox:8765")
+    with pytest.raises(ValueError, match="production mode"):
+        RemoteSandboxTierBRunner.from_env({"KANBAN_SANDBOX_ADDR": "script-sandbox:8765"})
+
+    with tempfile.TemporaryDirectory(prefix="kb_anc_") as tmp:
+        gw_parent = Path(tmp) / "gw_parent"
+        gw_parent.mkdir(mode=0o700)
+        sock_p = gw_parent / "w.sock"
+
+        async def _close_cb(_r: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            writer.close()
+
+        srv = await asyncio.start_unix_server(_close_cb, path=str(sock_p))
+        try:
+            sock_p.chmod(0o600)
+            gw_parent.chmod(0o770)  # group-writable without sticky bit
+            with pytest.raises(SandboxUnavailableError):
+                await RemoteSandboxTierBRunner(f"unix:{sock_p}").run("x", b"{}")
+        finally:
+            gw_parent.chmod(0o700)
+            srv.close()
+            await srv.wait_closed()

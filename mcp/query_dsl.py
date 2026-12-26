@@ -16,6 +16,7 @@ __all__ = [
     "MAX_QUERY_LEN",
     "MAX_STATE_GROUPS",
     "MAX_SURROGATE_DEPTH",
+    "MAX_SURROGATE_NODES",
     "MAX_TOKENS",
     "SearchQueryAst",
     "assert_no_surrogates",
@@ -30,6 +31,7 @@ MAX_STATE_GROUPS: Final[int] = 5
 MAX_LIMIT: Final[int] = 50
 MAX_CURSOR_LEN: Final[int] = 200
 MAX_SURROGATE_DEPTH: Final[int] = 32
+MAX_SURROGATE_NODES: Final[int] = 10_000
 
 _SURROGATE_MIN: Final[int] = 0xD800
 _SURROGATE_MAX: Final[int] = 0xDFFF
@@ -139,10 +141,21 @@ class SearchQueryAst:
     is_help: bool = False
 
 
-def assert_no_surrogates(value: object, *, field: str = "query", _depth: int = 0) -> None:
-    """Reject UTF-16 lone surrogates fail-closed with bounded recursion depth."""
+def assert_no_surrogates(
+    value: object,
+    *,
+    field: str = "query",
+    _depth: int = 0,
+    _budget: list[int] | None = None,
+) -> None:
+    """Reject UTF-16 lone surrogates fail-closed with bounded depth and total node count."""
     if _depth > MAX_SURROGATE_DEPTH:
         msg = f"Nesting depth exceeds maximum of {MAX_SURROGATE_DEPTH}"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field)
+    budget = [0] if _budget is None else _budget
+    budget[0] += 1
+    if budget[0] > MAX_SURROGATE_NODES:
+        msg = f"Input structure exceeds maximum of {MAX_SURROGATE_NODES} nodes"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field)
     if isinstance(value, str):
         for ch in value:
@@ -151,14 +164,14 @@ def assert_no_surrogates(value: object, *, field: str = "query", _depth: int = 0
                 msg = "INVALID_UTF8_SURROGATE"
                 raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field)
         return
-    if isinstance(value, (list, tuple)):
+    if isinstance(value, (list, tuple, set, frozenset)):
         for item in value:
-            assert_no_surrogates(item, field=field, _depth=_depth + 1)
+            assert_no_surrogates(item, field=field, _depth=_depth + 1, _budget=budget)
         return
     if isinstance(value, dict):
         for k, v in value.items():
-            assert_no_surrogates(k, field=field, _depth=_depth + 1)
-            assert_no_surrogates(v, field=field, _depth=_depth + 1)
+            assert_no_surrogates(k, field=field, _depth=_depth + 1, _budget=budget)
+            assert_no_surrogates(v, field=field, _depth=_depth + 1, _budget=budget)
 
 
 def _is_control_char(ch: str) -> bool:
@@ -174,15 +187,11 @@ def _assert_no_control_chars(value: str, *, field: str) -> None:
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field)
 
 
-def _clean_control_chars(raw_query: str) -> str:
-    """Replace non-whitespace ASCII/C1 control characters and DEL with spaces."""
-    chars: list[str] = []
-    for ch in raw_query:
-        if _is_control_char(ch) and ch not in ("\t", "\n", "\r"):
-            chars.append(" ")
-        else:
-            chars.append(ch)
-    return "".join(chars)
+def _assert_no_query_control_chars(raw_query: str, *, field: str = "query") -> None:
+    """Reject non-whitespace ASCII/C1/DEL control chars (including NUL and NEL 0x85) fail-closed."""
+    if any(_is_control_char(ch) and ch not in ("\t", "\n", "\r") for ch in raw_query):
+        msg = f"{field} contains invalid control characters"
+        raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field=field)
 
 
 def _scan_quoted_segment(text: str, start: int, quote: str, qual: str | None) -> tuple[str, int]:
@@ -512,12 +521,12 @@ def parse_search_query_dsl(raw_query: str | None) -> SearchQueryAst:
     if len(raw_query) > MAX_QUERY_LEN:
         msg = f"query length ({len(raw_query)}) exceeds maximum of {MAX_QUERY_LEN}"
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
+    _assert_no_query_control_chars(raw_query, field="query")
 
-    cleaned = _clean_control_chars(raw_query)
-    if not cleaned.strip():
+    if not raw_query.strip():
         return SearchQueryAst()
 
-    tokens = _tokenize_dsl(cleaned)
+    tokens = _tokenize_dsl(raw_query)
     acc = _AstAccumulator()
     for key, values, is_quoted in tokens:
         if key is None:
@@ -607,6 +616,7 @@ def _validate_legacy_scalar_fields(args: dict[str, Any]) -> None:  # noqa: C901
         if len(query) > MAX_QUERY_LEN:
             msg = f"query length ({len(query)}) exceeds maximum of {MAX_QUERY_LEN}"
             raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg, field="query")
+        _assert_no_query_control_chars(query, field="query")
 
     _validate_enum_arg(
         args.get("lod"),

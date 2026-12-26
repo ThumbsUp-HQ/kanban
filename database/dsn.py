@@ -39,7 +39,8 @@ _ASCII_DEL: Final[int] = 0x7F
 _C1_CONTROL_MIN: Final[int] = 0x80
 _C1_CONTROL_MAX: Final[int] = 0x9F
 _ALLOWED_SECRET_MODES: Final[frozenset[int]] = frozenset({0o600, 0o400})
-_ORIGINAL_OS_GETUID = os.getuid
+_SINGLE_LINE_SEPARATORS: Final[tuple[str, ...]] = ("\n", "\r", "\x85", "\u2028", "\u2029")
+_ORIGINAL_OS_GETUID = getattr(os, "getuid", None)
 _HOSTNAME_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
     r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
@@ -55,7 +56,7 @@ class SecretFileError(RuntimeError):
 
 
 def _validate_secret_dir_fd(dir_fd: int, *, label: str) -> None:
-    """Verify an open ancestor directory descriptor is a safe non-world-writable dir."""
+    """Verify an open ancestor directory descriptor is a safe non-group/world-writable dir."""
     dir_st = os.fstat(dir_fd)
     if not stat.S_ISDIR(dir_st.st_mode):
         msg = f"{label}: secret file parent is not a directory"
@@ -139,8 +140,14 @@ def _validate_secret_stat(st: os.stat_result, *, label: str, max_bytes: int) -> 
     if mode not in _ALLOWED_SECRET_MODES:
         msg = f"{label}: secret file permissions ({oct(mode)}) must be 0600 or 0400"
         raise SecretFileError(msg)
-    if sys.platform != "win32" and hasattr(os, "getuid"):
-        current_uid = os.getuid() if os.getuid is not _ORIGINAL_OS_GETUID else os.geteuid()
+    getuid_fn = getattr(os, "getuid", None)
+    geteuid_fn = getattr(os, "geteuid", None)
+    if sys.platform != "win32" and callable(getuid_fn):
+        current_uid = (
+            getuid_fn()
+            if (getuid_fn is not _ORIGINAL_OS_GETUID or not callable(geteuid_fn))
+            else geteuid_fn()
+        )
         if current_uid == 0:
             if st.st_uid != 0:
                 msg = f"{label}: secret file must be owned by root (UID 0)"
@@ -208,7 +215,7 @@ def read_secret_file(
     if "\x00" in value:
         msg = f"{label}: secret file must contain a single line without NUL bytes"
         raise SecretFileError(msg)
-    if single_line and ("\n" in value or "\r" in value):
+    if single_line and any(sep in value for sep in _SINGLE_LINE_SEPARATORS):
         msg = f"{label}: secret file must contain a single line"
         raise SecretFileError(msg)
     return value
@@ -269,6 +276,46 @@ def build_asyncpg_socket_dsn(
     return url.render_as_string(hide_password=False)
 
 
+def _validate_db_host(raw_host: str, *, label: str) -> str:
+    """Validate and normalize a PostgreSQL TCP host (IPv4, raw/bracketed IPv6, or DNS hostname).
+
+    Returns unbracketed IPv6 literals so SQLAlchemy ``URL.create`` wraps ``[addr]`` exactly once,
+    while rejecting ``:port`` smuggling, ``%`` zone/percent injection, whitespace, and bad hosts.
+    """
+    _reject_control_chars(raw_host, label=label)
+    host = raw_host.strip()
+    if not host:
+        msg = f"{label} must be a non-empty hostname or IP address"
+        raise ValueError(msg)
+    if any(ch.isspace() or ch in "/@?#\\%" for ch in host):
+        msg = f"{label} contains forbidden characters"
+        raise ValueError(msg)
+    if host.startswith("[") or host.endswith("]"):
+        if not (host.startswith("[") and host.endswith("]")):
+            msg = f"{label} has malformed IPv6 brackets"
+            raise ValueError(msg)
+        inner = host[1:-1]
+        try:
+            ipaddress.IPv6Address(inner)
+        except ValueError:
+            msg = f"{label} is not a valid IPv6 address"
+            raise ValueError(msg) from None
+        return inner
+    if _is_ipv4_literal(host):
+        return host
+    if ":" in host:
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            msg = f"{label} is not a valid IPv6 address (port smuggling is disallowed)"
+            raise ValueError(msg) from None
+        return host
+    if not _HOSTNAME_RE.fullmatch(host):
+        msg = f"{label} must be a valid DNS hostname or IP address"
+        raise ValueError(msg)
+    return host
+
+
 def build_asyncpg_tcp_dsn(
     database: str,
     *,
@@ -280,7 +327,7 @@ def build_asyncpg_tcp_dsn(
     """Build a parameterized asyncpg TCP PostgreSQL DSN via SQLAlchemy URL.create."""
     _reject_control_chars(database, label="database")
     _reject_control_chars(username, label="username")
-    _reject_control_chars(host, label="host")
+    clean_host = _validate_db_host(host, label="host")
     if password is not None:
         _reject_control_chars(password, label="password")
     port_obj: object = port
@@ -295,7 +342,7 @@ def build_asyncpg_tcp_dsn(
         drivername="postgresql+asyncpg",
         username=username,
         password=password or None,
-        host=host,
+        host=clean_host,
         port=port,
         database=database,
     )
@@ -384,12 +431,9 @@ def resolve_tcp_dsn_from_password_file(  # noqa: PLR0913
     password is never interpolated into a string by hand.
     """
     raw_host = _reject_control_chars(os.environ.get(host_env, ""), label=host_env)
-    host = raw_host.strip()
-    if not host:
+    if not raw_host.strip():
         return None
-    if any(ch in "/@?#\\" or ch.isspace() for ch in host):
-        msg = f"{host_env} contains forbidden characters"
-        raise ValueError(msg)
+    host = _validate_db_host(raw_host, label=host_env)
     raw_user = _reject_control_chars(os.environ.get(user_env, ""), label=user_env)
     username = raw_user.strip() or default_user
     raw_db = _reject_control_chars(os.environ.get(db_env, ""), label=db_env)

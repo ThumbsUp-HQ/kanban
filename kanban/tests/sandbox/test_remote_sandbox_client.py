@@ -212,7 +212,15 @@ def test_runner_construction_env_repr_and_exports(monkeypatch: pytest.MonkeyPatc
     from_env = RemoteSandboxTierBRunner.from_env()
     assert from_env is not None
     assert from_env.endpoint.path == "/tmp/w.sock"
-    assert RemoteSandboxTierBRunner.from_env({SANDBOX_ADDR_ENV_VAR: "h:1"}) is not None
+    assert RemoteSandboxTierBRunner.from_env({SANDBOX_ADDR_ENV_VAR: "127.0.0.1:1"}) is not None
+    with pytest.raises(ValueError, match="production mode"):
+        RemoteSandboxTierBRunner.from_env({SANDBOX_ADDR_ENV_VAR: "h:1"})
+    assert (
+        RemoteSandboxTierBRunner.from_env(
+            {SANDBOX_ADDR_ENV_VAR: "h:1", "KB_DEPLOYMENT_MODE": "standalone"}
+        )
+        is not None
+    )
     monkeypatch.setenv(SANDBOX_ADDR_ENV_VAR, "bogus")
     with pytest.raises(ValueError, match="host:port"):
         RemoteSandboxTierBRunner.from_env()
@@ -505,7 +513,9 @@ async def test_connect_timeout_fails_closed(monkeypatch: pytest.MonkeyPatch) -> 
         await asyncio.sleep(30)
 
     monkeypatch.setattr(asyncio, "open_connection", _never_connects)
-    runner = RemoteSandboxTierBRunner("203.0.113.1:9", connect_timeout_s=0.05)
+    runner = RemoteSandboxTierBRunner(
+        "203.0.113.1:9", connect_timeout_s=0.05, allow_non_loopback_tcp=True
+    )
     with pytest.raises(SandboxUnavailableError):
         await asyncio.wait_for(runner.run("x", b"{}"), timeout=3.0)
 

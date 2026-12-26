@@ -422,8 +422,8 @@ async def test_workload_jwt_project_scope_containment() -> None:
     """Verify project scoping boundaries are checked against allowed_project_ids."""
     _client, _reg, app = _build_test_mcp_app(Surface.AGENT)
     ws_id = str(uuid.uuid4())
-    proj_a = "PRJ_A"
-    proj_b = "PRJ_B"
+    proj_a = "PRJA"
+    proj_b = "PRJB"
     token = _mint_test_workload_jwt(
         surface="agent",
         workspace_id=ws_id,

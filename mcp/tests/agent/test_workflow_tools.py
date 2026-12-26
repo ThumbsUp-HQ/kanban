@@ -542,10 +542,11 @@ async def test_kan881_begin_work_and_proof_edge_branches() -> None:
     assert res_batch["failed"][1]["code"] == "INTERNAL"
     await client.aclose()
 
-    # 3. verify_short_or_full_etag edge branches
+    # 3. verify_short_or_full_etag edge branches (weak W/ caller ETag rejected)
     assert verify_short_or_full_etag("", "a" * 64) is False
     assert verify_short_or_full_etag("badhex", "a" * 64) is False
-    assert verify_short_or_full_etag('W/"' + "a" * 12 + '"', 'W/"' + "a" * 64 + '"') is True
+    assert verify_short_or_full_etag('W/"' + "a" * 12 + '"', 'W/"' + "a" * 64 + '"') is False
+    assert verify_short_or_full_etag('"' + "a" * 12 + '"', 'W/"' + "a" * 64 + '"') is True
     assert verify_short_or_full_etag("a" * 20, "a" * 12) is False
 
     # 4. hydrate_verification_proof TypeError / ValueError guards
