@@ -38,5 +38,5 @@ bc2bef271cfb3b5dba15b871e11de325a6b58fe741e415ff5696f0e10cd9389e  docs/qa/KAN-90
 11f95a959a6d01ce27328dfae1cf9b27847661ca0335a411d160dbf41a765203  docs/qa/KAN-904/screenshots/tablet-768x1024-home.png
 8bd22168d198e8fc677bdb3c3f466ed195d6edbc51f46913ff8414d7a8f4ebf6  docs/qa/KAN-904/screenshots/tablet-768x1024-stage5-drawer.png
 abb13b0e1999ee5112e689e0a28e32725bece4fcf380feb1a454c6f6b12fb808  docs/qa/KAN-904/screenshots/tablet-768x1024-using-ai-agents.png
-4a1a92632b95acdcad6f91a2ad8a59b2ee09baa2764c46645f1037b84dfe89b1  docs/qa/KAN-904/ui-specialist-review.md
+f91229067daf86535a8a322172736699af13f172e5103e89fbbdef9391a9ed4f  docs/qa/KAN-904/ui-specialist-review.md
 ac1cd8876c02a66da78edf782c50866c8ef95d40678f9998fad93b28f7046871  docs/qa/KAN-904/unit-test-results.txt
