@@ -744,7 +744,7 @@ async def test_negative_inference_failure_rollback(
 
 
 def test_structured_request_deadline_boundary_cases() -> None:
-    """Boundary Case: StructuredRequest validates deadlines up to 600000ms."""
+    """Boundary Case: StructuredRequest validates deadlines up to 3600000ms (60m)."""
     req_120k = StructuredRequest(
         model="nemotron-3-super:latest",
         prompt="Audit gate",
@@ -761,12 +761,20 @@ def test_structured_request_deadline_boundary_cases() -> None:
     )
     assert req_600k.ttft_deadline_ms == 600000
 
+    req_3600k = StructuredRequest(
+        model="nemotron-3-super:latest",
+        prompt="Audit gate",
+        response_model=StrictVerdictSchema,
+        ttft_deadline_ms=3600000,
+    )
+    assert req_3600k.ttft_deadline_ms == 3600000
+
     with pytest.raises(ValidationError):
         StructuredRequest(
             model="nemotron-3-super:latest",
             prompt="Audit gate",
             response_model=StrictVerdictSchema,
-            ttft_deadline_ms=600001,
+            ttft_deadline_ms=3600001,
         )
 
     with pytest.raises(ValidationError):

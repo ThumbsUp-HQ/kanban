@@ -1182,10 +1182,14 @@ class GateWorkerRunner:
                     if not is_dummy_fixture:
                         prov_settings = dict(provider_row.settings_json or {})
                         prov_timeout = prov_settings.get("timeout_ms")
-                        if prov_timeout is not None and int(prov_timeout) > 0:
-                            base_timeout = min(int(prov_timeout), base_timeout)
+                        if (
+                            prov_timeout is not None
+                            and not isinstance(prov_timeout, bool)
+                            and int(prov_timeout) > 0
+                        ):
+                            base_timeout = max(1000, min(int(prov_timeout), base_timeout))
                         agent_dict["timeout_ms"] = base_timeout
-                        cutoff_s = float(base_timeout) / 1000.0
+                        cutoff_s = min(3600.0, max(1.0, float(base_timeout) / 1000.0))
 
                         api_key_str: str | None = None
                         has_wrapped_key = (
@@ -1422,8 +1426,12 @@ class GateWorkerRunner:
                                         if provider_row and provider_row.settings_json:
                                             prov_settings = dict(provider_row.settings_json or {})
                                             prov_timeout = prov_settings.get("timeout_ms")
-                                            if prov_timeout and int(prov_timeout) > 0:
-                                                provider_timeout_ms = int(prov_timeout)
+                                            if (
+                                                prov_timeout is not None
+                                                and not isinstance(prov_timeout, bool)
+                                                and int(prov_timeout) > 0
+                                            ):
+                                                provider_timeout_ms = max(1000, int(prov_timeout))
                     except (AttributeError, KeyError, TypeError) as exc:
                         logger.debug("Failed resolving hook agent info for sweep: %s", exc)
 

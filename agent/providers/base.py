@@ -8,6 +8,7 @@ import binascii
 import json
 from typing import (
     TYPE_CHECKING,
+    Annotated,
     Any,
     Final,
     Literal,
@@ -19,6 +20,7 @@ from typing import (
 from pydantic import (
     AliasChoices,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StrictInt,
@@ -59,7 +61,9 @@ __all__ = [
     "MAX_CONTEXT_TOKENS_UPPER",
     "MAX_IMAGE_BASE64_CHARS",
     "MAX_PROBE_TOOL_CALLS",
+    "MAX_PROVIDER_TIMEOUT_S",
     "MAX_TOOL_CALLS_PER_TURN",
+    "MAX_TTFT_DEADLINE_MS",
     "MAX_WIRE_TOOL_CALLS_PER_TURN",
     "MIN_CONTEXT_TOKENS_LOWER",
     "TASK_REQUIREMENTS",
@@ -74,6 +78,7 @@ __all__ = [
     "ChatTurnResponse",
     "CompletionRequest",
     "ContextProbingProvider",
+    "DeadlineMillis",
     "EgressDenied",
     "EmbedBatchRequest",
     "EmittedToolCall",
@@ -94,6 +99,7 @@ __all__ = [
     "StructuredResponse",
     "TaskKind",
     "TaskRequirements",
+    "TimeoutSeconds",
     "ToolCallRequest",
     "ToolCallStep",
     "ToolCallingProvider",
@@ -102,6 +108,7 @@ __all__ = [
     "ToolProbingProvider",
     "build_wire_tool_call",
     "get_task_requirements",
+    "reject_bool_timeout",
     "resolve_context_profile",
 ]
 
@@ -112,6 +119,20 @@ MAX_CHAT_IMAGES: Final[int] = 16
 MAX_TOOL_CALLS_PER_TURN: Final[int] = 16
 MAX_WIRE_TOOL_CALLS_PER_TURN: Final[int] = 128
 MAX_PROBE_TOOL_CALLS: Final[int] = 8
+MAX_PROVIDER_TIMEOUT_S: Final[float] = 3600.0
+MAX_TTFT_DEADLINE_MS: Final[int] = 3_600_000
+
+
+def reject_bool_timeout(value: object) -> object:
+    """Reject boolean inputs before Pydantic coerces True/False into 1/0."""
+    if isinstance(value, bool):
+        msg = "Timeout value must be numeric, not boolean"
+        raise ValueError(msg)  # noqa: TRY004  # Pydantic BeforeValidator requires ValueError
+    return value
+
+
+TimeoutSeconds = Annotated[float, BeforeValidator(reject_bool_timeout)]
+DeadlineMillis = Annotated[int, BeforeValidator(reject_bool_timeout)]
 _MAX_TOTAL_IMAGE_BASE64_CHARS: Final[int] = 24_000_000
 _MAX_BATCH_INPUTS: int = 64
 _MAX_INPUT_CHARS: int = 8192
@@ -144,7 +165,7 @@ class CompletionRequest(BaseModel):
         le=32768,
         validation_alias=AliasChoices("max_output_tokens", "max_tokens"),
     )
-    ttft_deadline_ms: int | None = Field(default=None, ge=1, le=600000)
+    ttft_deadline_ms: DeadlineMillis | None = Field(default=None, ge=1, le=MAX_TTFT_DEADLINE_MS)
     metadata: dict[str, str] = Field(default_factory=dict)
 
     @property
@@ -191,7 +212,7 @@ class StructuredRequest[TModel: BaseModel](BaseModel):
         default=None, ge=MIN_CONTEXT_TOKENS_LOWER, le=MAX_CONTEXT_TOKENS_UPPER
     )
     think: bool | None = None
-    ttft_deadline_ms: int | None = Field(default=None, ge=1, le=600000)
+    ttft_deadline_ms: DeadlineMillis | None = Field(default=None, ge=1, le=MAX_TTFT_DEADLINE_MS)
     metadata: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -459,7 +480,7 @@ class ChatTurnRequest(BaseModel):
         default=None, ge=MIN_CONTEXT_TOKENS_LOWER, le=MAX_CONTEXT_TOKENS_UPPER
     )
     think: bool | None = None
-    ttft_deadline_ms: int | None = None
+    ttft_deadline_ms: DeadlineMillis | None = Field(default=None, ge=1, le=MAX_TTFT_DEADLINE_MS)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -523,7 +544,7 @@ class ToolCallRequest(BaseModel):
         default=None, ge=MIN_CONTEXT_TOKENS_LOWER, le=MAX_CONTEXT_TOKENS_UPPER
     )
     think: bool | None = None
-    ttft_deadline_ms: int | None = Field(default=None, ge=1, le=600000)
+    ttft_deadline_ms: DeadlineMillis | None = Field(default=None, ge=1, le=MAX_TTFT_DEADLINE_MS)
     metadata: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
