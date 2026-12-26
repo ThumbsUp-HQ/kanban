@@ -11,7 +11,7 @@ Rows 1-3 are non-QA `<40`-line source/test slices for direct verification; Rows 
 | :--- | :--- | :--- |
 | `docs/FEATURE_COMPARISON.md` | `L145-L168` | Section 6 row 7 (`Telemetry & Usage Data Collection`), routing row 7, and `seven`/`7` non-goal wording |
 | `kanban/tests/test_feature_comparison_parity.py` | `L253-L265`, `L435-L450` | `assert len(section6_rows) == 7`, `Telemetry & Usage Data Collection` parity, and `wikiManifest.ts` assertion |
-| `README.md` | `L378-L397` | `## Honest Scope and Intentional Non-Goals` telemetry bullet with privacy pledge and `connect-src 'self' wss:` intact |
+| `README.md` | `L10-L15`, `L384-L386` | Privacy pledge (`L12`: `connect-src 'self' wss:`) and `## Honest Scope and Intentional Non-Goals` telemetry bullet (`L386`) |
 | `docs/qa/KAN-886/wiki-sync-proof.txt` | `L1-L15` | External wiki commit `2f0692a923835b25596d7ffca818c579785466f6`, identical `sha256sum`, and Section 6 row #7 + routing row #7 |
 | `docs/qa/KAN-886/telemetry-research-citations.md` | `L1-L25` | Primary-source telemetry research citations for all 8 platforms + Linear note |
 | `docs/qa/KAN-886/unit-test-results.txt` | `L1-L64` | 52 passed across parity, wiki sync, taxonomy, and README trust badges tests |

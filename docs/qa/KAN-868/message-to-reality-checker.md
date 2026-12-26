@@ -73,8 +73,13 @@ Fast-verify index (`repo_read_file(path, start_line, end_line)`; Rows 1-3 are no
 - `unit-test-results.txt`: 225 passed on the DoD test files with `-W error`; changed-line coverage table; regression sweep.
 - `build-check.txt`: `ruff`, `ruff format --check`, `mypy` (1917 files), `lint-imports` (`2 kept, 0 broken`, no `pyproject.toml` diff),
   `check_compose_networks`, `check_no_dashes --all`, `check_docs_taxonomy`, `docker compose config -q` for both compose files, web build.
-- `screenshots/`: `On-Prem Multi-Container | ✅` at `1440x900` light and dark, `768x1024`, and `390x844`
-  (`01-feature-comparison-on-prem-light-*.png`, `02-feature-comparison-on-prem-dark-*.png`).
+- `screenshots/`: `On-Prem Multi-Container | ✅` at `1440x900` light/dark, `768x1024`, and `390x844`:
+  - `docs/qa/KAN-868/screenshots/01-feature-comparison-on-prem-light-desktop.png`
+  - `docs/qa/KAN-868/screenshots/01-feature-comparison-on-prem-light-tablet-portrait.png`
+  - `docs/qa/KAN-868/screenshots/01-feature-comparison-on-prem-light-mobile.png`
+  - `docs/qa/KAN-868/screenshots/02-feature-comparison-on-prem-dark-desktop.png`
+  - `docs/qa/KAN-868/screenshots/02-feature-comparison-on-prem-dark-tablet-portrait.png`
+  - `docs/qa/KAN-868/screenshots/02-feature-comparison-on-prem-dark-mobile.png`
 - `wiki-sync-proof.txt`: Pushed external wiki SHA `2f0692a923835b25596d7ffca818c579785466f6` and `sha256sum` parity proof.
 - `git-diff.patch`, `changed-files-manifest.txt`.
 

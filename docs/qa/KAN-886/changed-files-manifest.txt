@@ -3,7 +3,7 @@ c847e977c50521cf6422174742b8d15367a89b929e943d0abd6da4557c79beb5  docs/FEATURE_C
 7694f49b52f773cf726ba708ef2dfe295cb6ae984b651ea5045be337891c9607  docs/qa/KAN-886/api-specialist-review.md
 335afda9d8cd7a8a7096720f3525d37c5b488ea5835c497ce8ad7f822b3c4878  docs/qa/KAN-886/build-check.txt
 265372c13777929a9eb30a30c362412461a6d46ce7679236739c62489026c59d  docs/qa/KAN-886/git-diff.patch
-d47a2c7e56f4822c0d38a56ff890fcbf2d04d43540ae8fd0d962d0d06b98bc36  docs/qa/KAN-886/message-to-reality-checker.md
+dd41ad3b98590078309b27e221066944da743c85ea511799c8a01803bab960ae  docs/qa/KAN-886/message-to-reality-checker.md
 afb0854c70f7585eac06a3d4c25ba9d6a2f8a8528f487bc342d8b1f544cac6d7  docs/qa/KAN-886/screenshots/desktop-dark-1440x900.png
 cbecc7a76292c1624c9d245f6f0e560b70f60a2a2f19eaee233b69e0b9619d7c  docs/qa/KAN-886/screenshots/desktop-light-1440x900.png
 f799439efdebfcf305d2bcf98e07eea7ae75ce4e0c83dc06eefe2463efd9e442  docs/qa/KAN-886/screenshots/mobile-light-390x844.png
