@@ -37,6 +37,7 @@ from kanban.auth.sessions.cookies import (
     attach_session_and_csrf_cookies,
     extract_session_cookie,
 )
+from kanban.logging import sanitize_log_arg
 from kanban.security.envelope import SealedSecret, StaticKekProvider, open_card_secret
 from kanban.security.keys import load_key_material
 from kanban.security.ratelimit import AUTH_LOGIN_ACCOUNT, AUTH_LOGIN_IP
@@ -176,7 +177,7 @@ async def _handle_ldap_login(
         card = res.scalars().first()
 
         if card is None or not card.is_enabled or card.provider_kind != "LDAP":
-            logger.debug("Card '%s' not found, disabled, or not LDAP", slug)
+            logger.debug("Card '%s' not found, disabled, or not LDAP", sanitize_log_arg(slug))
             _raise_invalid_credentials()
 
         try:
@@ -188,7 +189,9 @@ async def _handle_ldap_login(
                 request=request,
             )
         except (LdapError, OSError, TimeoutError, ValueError):
-            logger.debug("LDAP authentication failed for card '%s'", slug, exc_info=True)
+            logger.debug(
+                "LDAP authentication failed for card '%s'", sanitize_log_arg(slug), exc_info=True
+            )
             _raise_invalid_credentials()
 
         response_data: dict[str, Any] = {
@@ -339,7 +342,10 @@ async def ldap_test_connection(  # noqa: C901, PLR0912, PLR0915
         except Exception as exc:
             elapsed_ms = (time.perf_counter() - start_time) * 1000.0
             logger.debug(
-                "LDAP test connection failed for card '%s': %s", card_id, exc, exc_info=True
+                "LDAP test connection failed for card '%s': %s",
+                sanitize_log_arg(card_id),
+                type(exc).__name__,
+                exc_info=True,
             )
             err_str = str(exc)
             if "SPKI_PIN_MISMATCH" in err_str:

@@ -9,6 +9,7 @@ and their descendant text.
 from __future__ import annotations
 
 import html
+import math
 import re
 from html.parser import HTMLParser
 from typing import Any
@@ -98,14 +99,32 @@ _UNICODE_MAX = 0x10FFFF
 _SURROGATE_MIN = 0xD800
 _SURROGATE_MAX = 0xDFFF
 _IMPORTANT_RE = re.compile(r"\s*!\s*important\s*$", re.IGNORECASE)
-_SCALE_ZERO_RE = re.compile(
-    r"\bscale(?:x|y|3d)?\(\s*(?:"
-    r"0+(?:\.0+)?(?:\s*,\s*[-+]?[0-9]*\.?[0-9]+)*"
-    r"|[-+]?[0-9]*\.?[0-9]+\s*,\s*0+(?:\.0+)?(?:\s*,\s*[-+]?[0-9]*\.?[0-9]+)*"
-    r"|[-+]?[0-9]*\.?[0-9]+\s*,\s*[-+]?[0-9]*\.?[0-9]+\s*,\s*0+(?:\.0+)?"
-    r")\s*\)",
-    re.IGNORECASE,
-)
+_SCALE_CALL_RE = re.compile(r"\bscale(?:x|y|3d)?\(([^()]{1,128})\)", re.IGNORECASE)
+
+
+def _has_scale_zero(transform_val: str) -> bool:
+    """Return True if transform contains a scale/scaleX/scaleY/scale3d call with a 0 argument."""
+    for match in _SCALE_CALL_RE.finditer(transform_val):
+        raw_args = match.group(1).split(",")
+        parsed_nums: list[float] = []
+        valid = True
+        for tok in raw_args:
+            stripped = tok.strip()
+            if not stripped:
+                valid = False
+                break
+            try:
+                val = float(stripped)
+            except ValueError:
+                valid = False
+                break
+            if not math.isfinite(val):
+                valid = False
+                break
+            parsed_nums.append(val)
+        if valid and parsed_nums and any(v == 0.0 for v in parsed_nums):
+            return True
+    return False
 
 
 def _decode_css_hex_match(match: re.Match[str]) -> str:
@@ -374,7 +393,7 @@ def _check_color_and_clip(decls: dict[str, str]) -> tuple[bool, str]:
         if is_alpha_hidden:
             return True, alpha_reason
 
-    if "transform" in decls and _SCALE_ZERO_RE.search(decls["transform"]):
+    if "transform" in decls and _has_scale_zero(decls["transform"]):
         return True, "transform:scale(0)"
 
     if "clip" in decls and re.search(

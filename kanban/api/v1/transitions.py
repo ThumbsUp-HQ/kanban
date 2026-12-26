@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
 from kanban.api.problems import ProblemException
 from kanban.api.timing import timing_floor
+from kanban.logging import sanitize_log_arg
 from kanban.workflows.engine import COMMITTABLE_GATE_REJECTION_CODES, TransitionEngine
 from kanban.workflows.transcripts import GateTranscriptResponse, get_gate_transcript
 
@@ -87,7 +88,7 @@ async def _attach_issue_etag(
         if serialized.etag:
             headers["ETag"] = serialized.etag
     except Exception:  # noqa: BLE001
-        logger.debug("Could not attach fresh ETag for %s", issue_key)
+        logger.debug("Could not attach fresh ETag for %s", sanitize_log_arg(issue_key))
 
 
 @router.post(

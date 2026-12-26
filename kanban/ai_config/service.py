@@ -70,6 +70,12 @@ _LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset({"127.0.0.1", "::1", "localho
 _MAX_DISPLAY_NAME_LEN: Final[int] = 80
 _MAX_MODELS_LEN: Final[int] = 32
 _IPV6_VERSION: Final[int] = 6
+_MAX_PORT_NUMBER: Final[int] = 65535
+_MAX_BASE_PATH_SEGMENTS: Final[int] = 8
+_SAFE_BASE_PATH_SEGMENT_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._-]{1,64}\Z")
+_FORBIDDEN_BASE_PATH_CHARS: Final[frozenset[str]] = frozenset({"%", "@", "?", "#", "\\"})
+_ASCII_SPACE_ORD: Final[int] = 0x20
+_ASCII_DEL_ORD: Final[int] = 0x7F
 _MAX_TOKEN_CAP: Final[int] = 10_000_000_000
 _HTTP_200: Final[int] = 200
 _HTTP_401: Final[int] = 401
@@ -297,6 +303,42 @@ _HTTP_BAD_REQUEST = 400
 _HTTP_UNAUTHORIZED = 401
 _HTTP_FORBIDDEN = 403
 _HTTP_NOT_FOUND = 404
+
+
+def _validate_and_rebuild_base_path(raw_path: str) -> str:
+    """Validate base_url path segments strictly and return canonical normalized path."""
+    if any(
+        ord(ch) < _ASCII_SPACE_ORD
+        or ord(ch) == _ASCII_DEL_ORD
+        or ch.isspace()
+        or ch in _FORBIDDEN_BASE_PATH_CHARS
+        for ch in raw_path
+    ):
+        msg = "base_url path contains forbidden characters"
+        raise AIConfigValidationError(msg)
+
+    if raw_path in ("", "/"):
+        return ""
+
+    if "//" in raw_path:
+        msg = "base_url path must not contain empty segments"
+        raise AIConfigValidationError(msg)
+
+    trimmed = raw_path.removeprefix("/").removesuffix("/")
+    if not trimmed:
+        return ""
+
+    segments = trimmed.split("/")
+    if len(segments) > _MAX_BASE_PATH_SEGMENTS:
+        msg = f"base_url path exceeds maximum of {_MAX_BASE_PATH_SEGMENTS} segments"
+        raise AIConfigValidationError(msg)
+
+    for seg in segments:
+        if not seg or seg in (".", "..") or not _SAFE_BASE_PATH_SEGMENT_RE.fullmatch(seg):
+            msg = "base_url path contains invalid or traversal segment"
+            raise AIConfigValidationError(msg)
+
+    return "/" + "/".join(urllib.parse.quote(seg, safe="") for seg in segments)
 
 
 def _validate_pinned_ip(
@@ -1300,14 +1342,47 @@ class AIProviderConfigService:
         parsed = urllib.parse.urlsplit(resolved_base_url)
         host = (parsed.hostname or "").strip("[]")
         is_https = parsed.scheme == "https"
+        scheme = "https" if is_https else "http"
         default_port = 443 if is_https else 80
-        port = parsed.port or default_port
+        try:
+            parsed_port = parsed.port
+        except ValueError as exc:
+            return {
+                "ok": False,
+                "latency_ms": 0.0,
+                "models": [],
+                "model_count": 0,
+                "error_code": "INVALID_BASE_URL",
+                "message": f"Invalid base_url port: {exc}",
+            }
+        raw_port = parsed_port if parsed_port is not None else default_port
+        safe_port = int(raw_port)
+        if not (1 <= safe_port <= _MAX_PORT_NUMBER):
+            return {
+                "ok": False,
+                "latency_ms": 0.0,
+                "models": [],
+                "model_count": 0,
+                "error_code": "INVALID_BASE_URL",
+                "message": "base_url port must be between 1 and 65535",
+            }
+        try:
+            safe_base_path = _validate_and_rebuild_base_path(parsed.path)
+        except AIConfigValidationError as exc:
+            return {
+                "ok": False,
+                "latency_ms": 0.0,
+                "models": [],
+                "model_count": 0,
+                "error_code": "INVALID_BASE_URL",
+                "message": str(exc),
+            }
         try:
             allowed_cidrs = None if is_https else LOCAL_AND_PRIVATE_CIDRS
             active_resolver = resolver if resolver is not None else self._resolver
             raw_pinned: Any = await resolve_and_pin(
                 host,
-                port,
+                safe_port,
                 allowed_cidrs=allowed_cidrs,
                 resolver=active_resolver,
             )
@@ -1330,15 +1405,19 @@ class AIProviderConfigService:
             }
 
         # Zero DNS rebinding: construct literal pinned IP target URL and headers
+        pinned_ip = ipaddress.ip_address(pinned_ip.packed)
         host_repr = f"[{pinned_ip}]" if pinned_ip.version == _IPV6_VERSION else str(pinned_ip)
-        port_suffix = f":{port}" if (parsed.port and parsed.port != default_port) else ""
-        base_path = parsed.path.rstrip("/")
-        pinned_base_url = f"{parsed.scheme}://{host_repr}{port_suffix}{base_path}"
+        port_suffix = (
+            f":{safe_port}" if (parsed_port is not None and safe_port != default_port) else ""
+        )
+        pinned_base_url = urllib.parse.urlunsplit(
+            (scheme, f"{host_repr}{port_suffix}", safe_base_path, "", "")
+        )
 
         host_in_header = f"[{host}]" if ":" in host and not host.startswith("[") else host
         host_header = (
-            f"{host_in_header}:{port}"
-            if (parsed.port and parsed.port != default_port)
+            f"{host_in_header}:{safe_port}"
+            if (parsed_port is not None and safe_port != default_port)
             else host_in_header
         )
         base_headers: dict[str, str] = {"Host": host_header}

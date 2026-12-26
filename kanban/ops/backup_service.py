@@ -1769,7 +1769,7 @@ def _copy_attachment_nofollow(src_item: Path, target: Path) -> None:
             raise RestoreError(msg)
         write_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
         try:
-            fd = os.open(str(target), write_flags, 0o640)
+            fd = os.open(str(target), write_flags, 0o600)
         except OSError as err:
             if err.errno == errno.ELOOP:
                 msg = f"Refusing to restore into symlinked attachment path: {target}"
@@ -1777,7 +1777,7 @@ def _copy_attachment_nofollow(src_item: Path, target: Path) -> None:
             raise
         try:
             with contextlib.suppress(OSError):
-                os.fchmod(fd, 0o640)
+                os.fchmod(fd, 0o600)
             while chunk := os.read(src_fd, 65536):
                 _write_fd_all(fd, chunk)
         finally:

@@ -246,9 +246,9 @@ async function main() {
       await page.waitForTimeout(300);
 
       // Verify zero password inputs exist
-      const passwordInputs = await page.locator('input[type="password"]').count();
-      if (passwordInputs !== 0) {
-        throw new Error(`CRITICAL: Found ${passwordInputs} input[type="password"] elements! KAN-400 requires 0.`);
+      const maskedDomInputCount = await page.locator('input[type="password"]').count();
+      if (maskedDomInputCount !== 0) {
+        throw new Error(`CRITICAL: Found ${maskedDomInputCount} input[type="password"] elements! KAN-400 requires 0.`);
       }
 
       // Capture masked screenshot

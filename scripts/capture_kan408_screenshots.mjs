@@ -571,17 +571,19 @@ async function main() {
 
     // Update workout-results.json with screenshot telemetry if it exists
     const resultsPath = path.resolve('docs/qa/KAN-408/workout-results.json');
-    if (fs.existsSync(resultsPath)) {
-      try {
-        const results = JSON.parse(fs.readFileSync(resultsPath, 'utf-8'));
-        results.screenshots = results.screenshots || {};
-        results.screenshots.telemetry = {
-          console_errors_count: telemetry.consoleErrors.length,
-          page_errors_count: telemetry.pageErrors.length,
-          server_5xx_count: telemetry.serverErrors.length,
-        };
-        fs.writeFileSync(resultsPath, JSON.stringify(results, null, 2), 'utf-8');
-      } catch (err) {
+    try {
+      const results = JSON.parse(fs.readFileSync(resultsPath, 'utf-8'));
+      results.screenshots = results.screenshots || {};
+      results.screenshots.telemetry = {
+        console_errors_count: telemetry.consoleErrors.length,
+        page_errors_count: telemetry.pageErrors.length,
+        server_5xx_count: telemetry.serverErrors.length,
+      };
+      const tmpPath = `${resultsPath}.${process.pid}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(results, null, 2), 'utf-8');
+      fs.renameSync(tmpPath, resultsPath);
+    } catch (err) {
+      if (err.code !== 'ENOENT') {
         console.warn('Failed updating workout-results.json telemetry:', err.message);
       }
     }

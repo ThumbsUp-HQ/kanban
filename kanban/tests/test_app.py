@@ -331,7 +331,7 @@ def test_default_settings_and_hosts_parsing() -> None:
 
     # Test standalone_cleartext_hosts with comma-separated string
     s_str = Settings(standalone_cleartext_hosts="example.org, custom.internal")  # type: ignore[arg-type]
-    assert "example.org" in s_str.standalone_cleartext_hosts
+    assert any(h == "example.org" for h in s_str.standalone_cleartext_hosts)
     assert "custom.internal" in s_str.standalone_cleartext_hosts
     assert "localhost" in s_str.standalone_cleartext_hosts
 

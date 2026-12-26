@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import re
+import urllib.parse
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -39,7 +41,11 @@ async def test_auth_resolve_surface_and_origin() -> None:
         os.environ["KANBAN_PUBLIC_ORIGIN"] = "https://public.kanban.test"
         resp_env = dynamic_mw._unauthorized_response(Surface.AGENT)  # noqa: SLF001
         auth_hdr = resp_env.headers["www-authenticate"]
-        assert "https://public.kanban.test" in auth_hdr
+        meta_match = re.search(r'resource_metadata="([^"]+)"', auth_hdr)
+        assert meta_match is not None
+        parsed_meta = urllib.parse.urlsplit(meta_match.group(1))
+        assert parsed_meta.scheme == "https"
+        assert parsed_meta.hostname == "public.kanban.test"
     finally:
         if old_origin is not None:
             os.environ["KANBAN_PUBLIC_ORIGIN"] = old_origin
@@ -66,7 +72,11 @@ async def test_auth_unauthorized_custom_headers_and_scope(
         headers=fwd_headers,
         scope={"type": "http", "client": ("10.0.0.1", 443)},
     )
-    assert "https://mcp.example.com" in resp_fwd.headers["www-authenticate"]
+    fwd_meta_match = re.search(r'resource_metadata="([^"]+)"', resp_fwd.headers["www-authenticate"])
+    assert fwd_meta_match is not None
+    parsed_fwd = urllib.parse.urlsplit(fwd_meta_match.group(1))
+    assert parsed_fwd.scheme == "https"
+    assert parsed_fwd.hostname == "mcp.example.com"
     monkeypatch.delenv("KB_TRUSTED_PROXIES", raising=False)
     monkeypatch.delenv("KB_ALLOWED_HOSTS", raising=False)
 

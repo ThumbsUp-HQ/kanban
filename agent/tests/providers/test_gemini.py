@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import urllib.parse
 from pathlib import Path
 
 import httpx
@@ -991,7 +992,7 @@ async def test_gemini_vertex_express_aq_key() -> None:
     )
     res = await provider.generate_structured(req)
     assert res.parsed.status == "APPROVED"
-    assert "aiplatform.googleapis.com" in captured_url
+    assert urllib.parse.urlsplit(captured_url).hostname == "us-central1-aiplatform.googleapis.com"
     assert captured_headers.get("x-goog-api-key") == "AQ.mockvertexkey1234567890123456"
 
 

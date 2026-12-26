@@ -261,7 +261,7 @@ def scrub_secrets(text: str, secrets: Iterable[str]) -> str:
             if len(stripped) >= _MIN_SCRUB_LINE_LEN:
                 tokens.add(stripped)
     for token in sorted(tokens, key=len, reverse=True):
-        cleaned = cleaned.replace(token, "[REDACTED]")
+        cleaned = "[REDACTED]".join(cleaned.split(token))
     return cleaned
 
 

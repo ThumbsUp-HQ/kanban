@@ -19,6 +19,7 @@ import asyncpg  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, Field
 
 from kanban.api.problems import ProblemException
+from kanban.logging import sanitize_log_arg
 from kanban.security.scrubber import contains_lone_surrogates, scrub_transcript_payload
 
 logger: Final = logging.getLogger(__name__)
@@ -458,9 +459,9 @@ class RunnerWssHub:
                 logger.warning(
                     "Blocked cross-runner job abort on unregister: runner %s attempted to clear "
                     "job %s owned by %s",
-                    runner_id,
-                    job_id,
-                    owner_id,
+                    sanitize_log_arg(runner_id),
+                    sanitize_log_arg(job_id),
+                    sanitize_log_arg(owner_id),
                 )
                 continue
             fut = self._pending_jobs.pop(job_id, None)

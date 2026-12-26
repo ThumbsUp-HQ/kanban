@@ -9,9 +9,11 @@ import contextlib
 import ipaddress
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Literal, TypeVar, cast
+from urllib.parse import urlsplit
 
 import httpx
 from google import genai
@@ -91,9 +93,64 @@ __all__ = [
     "GeminiSettings",
     "SafetySetting",
     "clear_gemini_probe_cache",
+    "infer_gemini_mode",
+    "is_ai_studio_base_url",
+    "is_vertex_aiplatform_base_url",
 ]
 
 TModel = TypeVar("TModel", bound=BaseModel)
+
+_VERTEX_REGIONAL_HOST_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[a-z0-9-]+-aiplatform\.googleapis\.com\Z"
+)
+
+
+def is_ai_studio_base_url(url: object) -> bool:
+    """Return True if url is an http(s) URL with exact host generativelanguage.googleapis.com."""
+    if url is None:
+        return False
+    raw = str(url).strip()
+    if not raw:
+        return False
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return False
+    return (parsed.hostname or "").lower() == "generativelanguage.googleapis.com"
+
+
+def is_vertex_aiplatform_base_url(url: object) -> bool:
+    """Return True if url is an http(s) URL pointing to Vertex AI aiplatform.googleapis.com."""
+    if url is None:
+        return False
+    raw = str(url).strip()
+    if not raw:
+        return False
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return False
+    host = (parsed.hostname or "").lower()
+    return host == "aiplatform.googleapis.com" or bool(_VERTEX_REGIONAL_HOST_RE.fullmatch(host))
+
+
+def infer_gemini_mode(
+    api_key: object,
+    base_url: object,
+) -> Literal["vertex_express", "ai_studio_paid"]:
+    """Infer Gemini auth mode from AQ. key prefix and validated Vertex AI host."""
+    if (
+        isinstance(api_key, str)
+        and api_key.startswith("AQ.")
+        and is_vertex_aiplatform_base_url(base_url)
+    ):
+        return "vertex_express"
+    return "ai_studio_paid"
+
 
 _MAX_BATCH_SIZE: int = 64
 _MAX_INPUT_CHARS: int = 8192
@@ -395,11 +452,11 @@ class GeminiProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
 
         api_key_val = settings.api_key.get_secret_value() if settings.api_key else None
         base_url_str = str(settings.base_url).lower() if settings.base_url is not None else ""
-        is_ai_studio_url = "generativelanguage.googleapis.com" in base_url_str
+        is_ai_studio_url = is_ai_studio_base_url(settings.base_url)
         is_vertex_express = (settings.mode == "vertex_express" and not is_ai_studio_url) or (
             api_key_val is not None
             and api_key_val.startswith("AQ.")
-            and "aiplatform.googleapis.com" in base_url_str
+            and is_vertex_aiplatform_base_url(settings.base_url)
         )
         self._is_vertex_express = is_vertex_express
 

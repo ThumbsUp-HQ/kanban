@@ -31,7 +31,7 @@ from kanban.storage_contracts import resolve_attachments_dir, resolve_imports_di
 
 logger = logging.getLogger(__name__)
 
-SAFE_BUNDLE_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
+SAFE_BUNDLE_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,128}\Z")
 MAX_IMPORT_BUNDLE_FILE_BYTES: int = 50 * 1024 * 1024  # 50 MiB hard cap per staged import file
 _GENERIC_BUNDLE_CANDIDATES: Final[tuple[str, ...]] = (
     "issues.json",
@@ -94,31 +94,58 @@ def _raise_payload_too_large(name: str, limit: int) -> NoReturn:
     )
 
 
+def _resolve_imports_root_realpath() -> str:
+    """Return canonical realpath of the imports directory, rejecting symlinked roots."""
+    # CASCADING CONTRACT [STOR-05]: Resolve import bundles under unified canonical imports root.
+    imports_dir = resolve_imports_dir()
+    if imports_dir.is_symlink():
+        _raise_traversal("Imports root directory must not be a symlink.")
+    return os.path.realpath(imports_dir)
+
+
+def _scan_bundle_entry(real_base: str, bundle_name: str) -> tuple[str, bool]:
+    """Locate bundle_name inside real_base via os.scandir without path concatenation."""
+    with os.scandir(real_base) as entries:
+        for entry in entries:
+            if entry.name == bundle_name:
+                return entry.path, entry.is_symlink()
+    raise ProblemException(
+        code="BUNDLE_NOT_FOUND",
+        status=status.HTTP_404_NOT_FOUND,
+        title="Bundle Not Found",
+        detail=f"Import bundle directory '{bundle_name}' not found under imports storage.",
+    )
+
+
 def _resolve_bundle_path(bundle_name: str) -> Path:
     """Validate bundle name preventing traversal and resolve in imports root."""
     if (
-        not SAFE_BUNDLE_NAME_RE.match(bundle_name)
+        not SAFE_BUNDLE_NAME_RE.fullmatch(bundle_name)
         or ".." in bundle_name
         or "/" in bundle_name
         or "\\" in bundle_name
     ):
         _raise_traversal("Bundle name must be a simple alphanumeric token without path separators.")
 
-    # CASCADING CONTRACT [STOR-05]: Resolve import bundles under unified canonical imports root.
-    imports_dir = resolve_imports_dir()
-    if imports_dir.is_symlink():
-        _raise_traversal("Imports root directory must not be a symlink.")
-    base_dir = imports_dir.resolve()
-    raw_target = base_dir / bundle_name
-    if raw_target.is_symlink():
+    real_base = _resolve_imports_root_realpath()
+    if not Path(real_base).is_dir():
+        raise ProblemException(
+            code="BUNDLE_NOT_FOUND",
+            status=status.HTTP_404_NOT_FOUND,
+            title="Bundle Not Found",
+            detail=f"Import bundle directory '{bundle_name}' not found under imports storage.",
+        )
+
+    matched_entry_path, matched_is_symlink = _scan_bundle_entry(real_base, bundle_name)
+    if matched_is_symlink:
         _raise_traversal("Symlinked import bundles are not permitted.")
 
-    target_path = raw_target.resolve()
-    if not target_path.is_relative_to(base_dir) or target_path == base_dir:
+    real_target = os.path.realpath(matched_entry_path)
+    if not real_target.startswith(real_base + os.sep):
         _raise_traversal("Resolved path escapes allowed imports directory.")
 
     try:
-        st = os.lstat(target_path)
+        st = os.lstat(real_target)
     except FileNotFoundError as exc:
         raise ProblemException(
             code="BUNDLE_NOT_FOUND",
@@ -135,7 +162,7 @@ def _resolve_bundle_path(bundle_name: str) -> Path:
             detail=f"Import bundle '{bundle_name}' must be a regular file or directory.",
         )
 
-    return target_path
+    return Path(real_target)
 
 
 def _open_regular_import_fd(file_path: Path) -> int:
@@ -205,40 +232,46 @@ def _read_bounded_import_file(
             detail="Configured import bundle size limit must be non-negative.",
         )
 
+    real_base = os.path.realpath(base_dir)
     if file_path.is_symlink():
         _raise_traversal(f"Symlinked import file '{file_path.name}' is not permitted.")
 
-    resolved_file = file_path.resolve()
-    if not resolved_file.is_relative_to(base_dir) or resolved_file == base_dir:
+    real_file = os.path.realpath(file_path)
+    if not real_file.startswith(real_base + os.sep):
         _raise_traversal("Resolved import file path escapes allowed imports directory.")
 
-    fd = _open_regular_import_fd(file_path)
+    resolved_file = Path(real_file)
+    fd = _open_regular_import_fd(resolved_file)
     try:
-        return _read_fd_bounded(fd, name=file_path.name, limit=limit)
+        return _read_fd_bounded(fd, name=resolved_file.name, limit=limit)
     finally:
         os.close(fd)
 
 
 def _validate_plane_bundle_tree(bundle_dir: Path, *, base_dir: Path) -> None:
     """Verify a Plane bundle tree has no symlinks, special files, or oversized files."""
-    if not bundle_dir.is_dir():
+    real_base = os.path.realpath(base_dir)
+    real_bundle = os.path.realpath(bundle_dir)
+    if not real_bundle.startswith(real_base + os.sep):
+        _raise_traversal("Resolved import bundle directory escapes allowed imports directory.")
+    if not Path(real_bundle).is_dir():
         return
-    stack = [bundle_dir]
+    stack = [real_bundle]
     while stack:
         current = stack.pop()
         with os.scandir(current) as it:
             for entry in it:
-                entry_path = Path(entry.path)
                 if entry.is_symlink():
                     _raise_traversal(
                         f"Symlinked entry '{entry.name}' is not permitted in import bundle."
                     )
-                if not entry_path.resolve().is_relative_to(base_dir):
+                real_entry = os.path.realpath(entry.path)
+                if not real_entry.startswith(real_base + os.sep):
                     _raise_traversal(
                         "Resolved import bundle entry escapes allowed imports directory."
                     )
                 if entry.is_dir(follow_symlinks=False):
-                    stack.append(entry_path)
+                    stack.append(real_entry)
                 elif entry.is_file(follow_symlinks=False):
                     if entry.stat(follow_symlinks=False).st_size > MAX_IMPORT_BUNDLE_FILE_BYTES:
                         _raise_payload_too_large(entry.name, MAX_IMPORT_BUNDLE_FILE_BYTES)
@@ -333,7 +366,8 @@ async def import_plane_bundle(
             bundle = client.load_bundle_from_dict(req.bundle_data)
         elif req.bundle_name is not None:
             bundle_dir = _resolve_bundle_path(req.bundle_name)
-            _validate_plane_bundle_tree(bundle_dir, base_dir=resolve_imports_dir().resolve())
+            real_base = _resolve_imports_root_realpath()
+            _validate_plane_bundle_tree(bundle_dir, base_dir=Path(real_base))
             bundle = client.load_bundle_from_dir(bundle_dir)
         else:
             raise ProblemException(
@@ -434,13 +468,24 @@ def _load_generic_file(target: Path, *, bundle_name: str, base_dir: Path) -> Any
 
 def _load_generic_dir(target: Path, *, bundle_name: str, base_dir: Path) -> Any:  # noqa: ANN401
     """Load JSON data from the first matching candidate inside a staged bundle directory."""
+    real_base = os.path.realpath(base_dir)
+    real_target = os.path.realpath(target)
+    if not real_target.startswith(real_base + os.sep):
+        _raise_traversal("Resolved bundle directory escapes allowed imports directory.")
+
+    with os.scandir(real_target) as entries:
+        dir_entries = {entry.name: entry for entry in entries}
+
     for cand in _GENERIC_BUNDLE_CANDIDATES:
-        cand_path = target / cand
-        if cand_path.is_symlink():
-            _raise_traversal(f"Symlinked import file '{cand}' is not permitted.")
-        if not cand_path.exists():
+        entry = dir_entries.get(cand)
+        if entry is None:
             continue
-        raw_bytes = _read_bounded_import_file(cand_path, base_dir=base_dir)
+        if entry.is_symlink():
+            _raise_traversal(f"Symlinked import file '{cand}' is not permitted.")
+        real_cand = os.path.realpath(entry.path)
+        if not real_cand.startswith(real_base + os.sep):
+            _raise_traversal("Resolved import file path escapes allowed imports directory.")
+        raw_bytes = _read_bounded_import_file(Path(real_cand), base_dir=Path(real_base))
         try:
             return json.loads(raw_bytes.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -469,14 +514,19 @@ def _load_generic_data(bundle_name: str | None, bundle_data: Any | None) -> Any:
             title="Bundle Required",
             detail="Either bundle_name or bundle_data must be provided.",
         )
-    base_dir = resolve_imports_dir().resolve()
+    real_base = _resolve_imports_root_realpath()
     target = _resolve_bundle_path(bundle_name)
-    if target.is_symlink() or not target.resolve().is_relative_to(base_dir):
+    if target.is_symlink():
+        _raise_traversal("Symlinked import bundles are not permitted.")
+    real_target = os.path.realpath(target)
+    if not real_target.startswith(real_base + os.sep):
         _raise_traversal("Resolved path escapes allowed imports directory.")
-    if target.is_file():
-        return _load_generic_file(target, bundle_name=bundle_name, base_dir=base_dir)
-    if target.is_dir():
-        return _load_generic_dir(target, bundle_name=bundle_name, base_dir=base_dir)
+    resolved_target = Path(real_target)
+    resolved_base = Path(real_base)
+    if resolved_target.is_file():
+        return _load_generic_file(resolved_target, bundle_name=bundle_name, base_dir=resolved_base)
+    if resolved_target.is_dir():
+        return _load_generic_dir(resolved_target, bundle_name=bundle_name, base_dir=resolved_base)
     raise ProblemException(
         code="BUNDLE_INVALID",
         status=status.HTTP_422_UNPROCESSABLE_CONTENT,

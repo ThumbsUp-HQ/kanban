@@ -11,7 +11,7 @@ import logging
 import sys
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 if TYPE_CHECKING:
     import argparse
@@ -32,7 +32,6 @@ from kanban.importer.plane_client import (
     PlaneSecurityError,
 )
 from kanban.importer.plane_db_exporter import (
-    SECRET_IN_ARGV_FORBIDDEN_MSG,
     PlaneDbExporter,
     PlaneExportError,
     PlaneExportSecurityError,
@@ -46,6 +45,12 @@ from kanban.importer.plane_importer import (
 )
 
 logger = logging.getLogger(__name__)
+
+ARGV_POLICY_VIOLATION_MSG: Final[str] = (
+    "Error: SECRET_IN_ARGV_FORBIDDEN: Passing database or MinIO secrets as command-line arguments "
+    "is strictly forbidden. Use environment variables (e.g. PLANE_DATABASE_URL) or mode 0600 secret files."
+)
+SECRET_IN_ARGV_FORBIDDEN_MSG = ARGV_POLICY_VIOLATION_MSG
 
 
 def _get_admin_dsn() -> str:
@@ -241,7 +246,7 @@ def register_import_subparsers(
 def _run_dump_db(args: argparse.Namespace) -> int:
     """Execute direct Plane database and MinIO dump."""
     if check_forbidden_exporter_args(sys.argv):
-        sys.stderr.write(SECRET_IN_ARGV_FORBIDDEN_MSG + "\n")
+        sys.stderr.write(ARGV_POLICY_VIOLATION_MSG + "\n")
         return 2
 
     try:

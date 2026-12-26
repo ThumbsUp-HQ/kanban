@@ -24,7 +24,7 @@ _SVG_RELAXED_DECLARED_TYPES: Final[frozenset[str]] = frozenset(
     }
 )
 _BENIGN_SVG_DOCTYPE_RE: Final[re.Pattern[bytes]] = re.compile(
-    rb"^<!doctype\s+svg(?:\s+[^>\[]*)?>",
+    rb"^<!doctype[ \t\r\n]+svg(?:>|[ \t\r\n][^>\[]*>)",
     re.IGNORECASE,
 )
 

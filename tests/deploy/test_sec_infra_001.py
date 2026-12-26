@@ -1322,12 +1322,14 @@ def test_sec_infra_001_standalone_keyring_handoff_past_eacces(
         def _eacces_on_keyring(
             path: str | bytes | os.PathLike[str],
             flags: int,
-            mode: int = 0o777,
+            mode: int | None = None,
             *,
             dir_fd: int | None = None,
         ) -> int:
             if os.fspath(path) in (str(custom_kr), custom_kr.name):
                 raise PermissionError(errno.EACCES, "EACCES")
+            if mode is None:
+                return orig_open(path, flags, dir_fd=dir_fd)
             return orig_open(path, flags, mode, dir_fd=dir_fd)
 
         with monkeypatch.context() as mp:
@@ -1362,13 +1364,15 @@ def test_sec_infra_001_keys_oserror_wrapped_as_key_material_error(
     def _open_deny_file(
         path: str | bytes | os.PathLike[str],
         flags: int,
-        mode: int = 0o777,
+        mode: int | None = None,
         *,
         dir_fd: int | None = None,
     ) -> int:
         if os.fspath(path) in (str(custom_kr), custom_kr.name):
             err_msg = "open denied"
             raise PermissionError(errno.EACCES, err_msg)
+        if mode is None:
+            return orig_open(path, flags, dir_fd=dir_fd)
         return orig_open(path, flags, mode, dir_fd=dir_fd)
 
     with monkeypatch.context() as mp:
@@ -1379,13 +1383,15 @@ def test_sec_infra_001_keys_oserror_wrapped_as_key_material_error(
     def _open_deny_parent(
         path: str | bytes | os.PathLike[str],
         flags: int,
-        mode: int = 0o777,
+        mode: int | None = None,
         *,
         dir_fd: int | None = None,
     ) -> int:
         if os.fspath(path) in (str(custom_secrets), custom_secrets.name):
             err_msg = "parent denied"
             raise PermissionError(errno.EACCES, err_msg)
+        if mode is None:
+            return orig_open(path, flags, dir_fd=dir_fd)
         return orig_open(path, flags, mode, dir_fd=dir_fd)
 
     with monkeypatch.context() as mp:
@@ -1411,7 +1417,7 @@ def _apply_unreadable_keyring_patches(
     def _guarded_open(
         path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
         flags: int,
-        mode: int = 0o777,
+        mode: int | None = None,
         *,
         dir_fd: int | None = None,
     ) -> int:
@@ -1420,13 +1426,15 @@ def _apply_unreadable_keyring_patches(
         if dir_fd is None:
             if Path(name) in (secrets_dir, kr_path):
                 raise PermissionError(errno.EACCES, "EACCES")
-            return orig_open(path, flags, mode)
+            return orig_open(path, flags) if mode is None else orig_open(path, flags, mode)
         fd_st = os.fstat(dir_fd)
         fd_id = (fd_st.st_dev, fd_st.st_ino)
         if (fd_id == data_id and name == secrets_dir.name) or (
             fd_id == secrets_id and name == kr_path.name
         ):
             raise PermissionError(errno.EACCES, "EACCES")
+        if mode is None:
+            return orig_open(path, flags, dir_fd=dir_fd)
         return orig_open(path, flags, mode, dir_fd=dir_fd)
 
     mp.setattr(

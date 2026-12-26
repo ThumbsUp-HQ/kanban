@@ -17,9 +17,13 @@ import os
 import stat
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 from kanban.security.keys import (
     MAX_KEYRING_FILE_BYTES,
@@ -68,6 +72,23 @@ def _write_secure_keyring(
     return target
 
 
+def _forward_os_open(
+    open_fn: Callable[..., int],
+    path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+    flags: int,
+    mode_arg: int | None,
+    dir_fd: int | None,
+) -> int:
+    """Invoke os.open without supplying a default mode when mode_arg is None."""
+    if mode_arg is None:
+        return open_fn(path, flags) if dir_fd is None else open_fn(path, flags, dir_fd=dir_fd)
+    return (
+        open_fn(path, flags, mode_arg)
+        if dir_fd is None
+        else open_fn(path, flags, mode_arg, dir_fd=dir_fd)
+    )
+
+
 # ---------------------------------------------------------------------------
 # Category 1: Authorized Happy-Path Non-Regression (Positive)
 # ---------------------------------------------------------------------------
@@ -87,16 +108,14 @@ def test_sec_perim_007_happy_path_atomic_fd_validation_and_load(
     def _spy_open(
         path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
         flags: int,
-        mode_arg: int = 0o777,
+        mode_arg: int | None = None,
         *,
         dir_fd: int | None = None,
     ) -> int:
         raw_path = os.fspath(path)
         if dir_fd is not None or (isinstance(raw_path, str) and Path(raw_path) == keyring_file):
             observed_open_flags.append(flags)
-        if dir_fd is None:
-            return real_open(path, flags, mode_arg)
-        return real_open(path, flags, mode_arg, dir_fd=dir_fd)
+        return _forward_os_open(real_open, path, flags, mode_arg, dir_fd)
 
     def _fail_path_stat(*_args: object, **_kwargs: object) -> object:
         msg = "Path.stat must not be called during keyring validation"
@@ -160,15 +179,13 @@ def test_sec_perim_007_nofollow_blocks_symlink_and_toctou_eloop(tmp_path: Path) 
     def _eloop_on_file(
         path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
         flags: int,
-        mode_arg: int = 0o777,
+        mode_arg: int | None = None,
         *,
         dir_fd: int | None = None,
     ) -> int:
         if dir_fd is not None and os.fspath(path) == real_file.name:
             raise OSError(errno.ELOOP, "Too many levels of symbolic links")
-        if dir_fd is None:
-            return real_open(path, flags, mode_arg)
-        return real_open(path, flags, mode_arg, dir_fd=dir_fd)
+        return _forward_os_open(real_open, path, flags, mode_arg, dir_fd)
 
     with (
         patch("os.open", side_effect=_eloop_on_file),
@@ -446,15 +463,13 @@ def test_sec_perim_007_tmp_path_sticky_parent_relative_and_standalone_fallback(
     def _eacces_on_file(
         path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
         flags: int,
-        mode_arg: int = 0o777,
+        mode_arg: int | None = None,
         *,
         dir_fd: int | None = None,
     ) -> int:
         if dir_fd is not None and os.fspath(path) == direct_kr.name:
             raise PermissionError(errno.EACCES, "Permission denied")
-        if dir_fd is None:
-            return real_open(path, flags, mode_arg)
-        return real_open(path, flags, mode_arg, dir_fd=dir_fd)
+        return _forward_os_open(real_open, path, flags, mode_arg, dir_fd)
 
     with patch("os.open", side_effect=_eacces_on_file):
         km_sa = load_key_material()
@@ -471,15 +486,13 @@ def test_sec_perim_007_tmp_path_sticky_parent_relative_and_standalone_fallback(
     def _eacces_on_parent(
         path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
         flags: int,
-        mode_arg: int = 0o777,
+        mode_arg: int | None = None,
         *,
         dir_fd: int | None = None,
     ) -> int:
         if dir_fd is not None and os.fspath(path) == sticky_dir.name:
             raise PermissionError(errno.EACCES, "Permission denied")
-        if dir_fd is None:
-            return real_open(path, flags, mode_arg)
-        return real_open(path, flags, mode_arg, dir_fd=dir_fd)
+        return _forward_os_open(real_open, path, flags, mode_arg, dir_fd)
 
     monkeypatch.setenv("KANBAN_KEYRING_FILE", str(sticky_kr))
     monkeypatch.setenv("KB_DEPLOYMENT_MODE", "standalone")

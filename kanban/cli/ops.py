@@ -361,13 +361,14 @@ def _handle_backup_verify(args: argparse.Namespace) -> int:
     try:
         key_source = _resolve_key_source(args.key_env, args.passphrase_file)
         manifest = verify_backup(in_path, key_source)
+        keyring_flag = "True" if manifest.includes_keyring_secrets else "False"
         sys.stdout.write(
             f"Archive verification PASSED: {in_path}\n"
             f"Format version: {manifest.format_version}\n"
             f"Created at: {manifest.created_at}\n"
             f"Alembic revision: {manifest.alembic_revision}\n"
             f"Database SHA-256: {manifest.sha256_pgdump}\n"
-            f"Includes keyring secrets: {manifest.includes_keyring_secrets}\n"
+            f"Includes keyring secrets: {keyring_flag}\n"
         )
     except (BackupIntegrityError, BackupCryptoError, ValueError) as err:
         sys.stderr.write(f"Archive verification FAILED: {err}\n")
@@ -429,11 +430,12 @@ def _handle_restore(args: argparse.Namespace) -> int:
             target_keyring_path=target_keyring,
             restore_attachments_dir=restore_att_dir,
         )
+        restored_flag = "True" if report.secrets_restored else "False"
         sys.stdout.write(
             f"Restore PASSED into {redact_database_url(target_db_url)}\n"
             f"Workspaces verified: {report.workspaces_verified}\n"
             f"Links audited: {report.links_audited}\n"
-            f"Secrets restored: {report.secrets_restored}\n"
+            f"Secrets restored: {restored_flag}\n"
             f"Duration: {report.duration_seconds:.2f}s\n"
         )
     except (TargetDatabaseNotEmptyError, RestoreError, BackupIntegrityError) as err:
@@ -462,12 +464,13 @@ def _handle_promote_compose(args: argparse.Namespace) -> int:
             keyring_path=keyring_path,
             domain=domain,
         )
+        carried_over_flag = "True" if summary.carried_over_secrets else "False"
         sys.stdout.write(
             f"Exported production bundle to {summary.out_dir}\n"
             f"Compose file: {summary.compose_path}\n"
             f"Caddyfile: {summary.caddyfile_path}\n"
             f"Environment file: {summary.env_path} (mode 0600)\n"
-            f"Carried over keyring secrets: {summary.carried_over_secrets}\n"
+            f"Carried over keyring secrets: {carried_over_flag}\n"
         )
     except (OSError, RuntimeError, ValueError) as err:
         sys.stderr.write(f"Compose export failed: {err}\n")

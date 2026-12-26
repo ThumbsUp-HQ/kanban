@@ -51,6 +51,7 @@ from kanban.auth.sessions.cookies import (
     is_trusted_proxy_peer,
     resolve_configured_public_origin,
 )
+from kanban.logging import sanitize_log_arg
 from kanban.security.envelope import SealedSecret, StaticKekProvider, open_card_secret
 from kanban.security.headers import (
     _extract_rightmost_forwarded_proto,
@@ -58,6 +59,7 @@ from kanban.security.headers import (
 )
 from kanban.security.keys import derive_subkey
 from kanban.security.ssrf import AsyncHostResolver, PinnedConnectionTransport, SSRFBlockedError
+from kanban.security.url_utils import url_matches_host
 from kanban.settings import get_settings
 
 if TYPE_CHECKING:
@@ -941,12 +943,16 @@ class OidcFlow:
                 err_json = token_resp.json()
                 if isinstance(err_json, dict) and err_json.get("error"):
                     idp_err = f" ({err_json['error']})"
+            parsed_origin = urllib.parse.urlsplit(public_origin)
+            safe_origin = sanitize_log_arg(
+                urllib.parse.urlunsplit((parsed_origin.scheme, parsed_origin.netloc, "", "", ""))
+            )
             logger.warning(
-                "OIDC token exchange failed on card '%s': HTTP %d%s (redirect_uri=%s)",
-                slug,
+                "OIDC token exchange failed on card '%s': HTTP %d%s (origin=%s)",
+                sanitize_log_arg(card.id),
                 token_resp.status_code,
-                idp_err,
-                redirect_uri,
+                sanitize_log_arg(idp_err),
+                safe_origin,
             )
             raise ProblemException(
                 code="OIDC_TOKEN_INVALID",
@@ -1093,7 +1099,7 @@ class OidcFlow:
             if userinfo_resp.status_code != HTTPStatus.OK:
                 logger.warning(
                     "OAuth2 userinfo request failed on card '%s': HTTP %d",
-                    slug,
+                    sanitize_log_arg(card.id),
                     userinfo_resp.status_code,
                 )
                 raise ProblemException(
@@ -1134,7 +1140,9 @@ class OidcFlow:
             )
 
             # GitHub email handling: fetch /user/emails (verified) or unverified noreply fallback
-            if not email and userinfo_endpoint and "api.github.com" in userinfo_endpoint:
+            if not email and url_matches_host(
+                userinfo_endpoint, "api.github.com", allowed_schemes=frozenset({"https"})
+            ):
                 emails_url = "https://api.github.com/user/emails"
 
                 async def _do_emails_get(c: httpx.AsyncClient) -> httpx.Response:

@@ -143,9 +143,10 @@ def _check_plaintext_secrets(services: dict[str, Any]) -> list[str]:
                 if "_FILE=" in item_str.upper():
                     continue
                 if SECRET_ENV_REGEX.search(item_str):
+                    key_name = item_str.split("=", 1)[0].strip()
                     violations.append(
                         f"Service '{srv_name}' contains potential secret in environment: "
-                        f"'{item_str}'"
+                        f"'{key_name}'"
                     )
     return violations
 

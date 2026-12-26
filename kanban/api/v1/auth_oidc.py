@@ -24,6 +24,7 @@ from kanban.auth.oidc.flow import (
     OidcFlow,
 )
 from kanban.auth.sessions.cookies import is_plain_http
+from kanban.logging import sanitize_log_arg
 from kanban.security.keys import load_key_material
 
 if TYPE_CHECKING:
@@ -113,9 +114,9 @@ async def oidc_start(  # noqa: PLR0913, PLR0917
     except OidcError as err:
         logger.warning(
             "OIDC start protocol error for card '%s': code=%s detail=%s",
-            slug,
-            err.code,
-            err.message or err.code,
+            sanitize_log_arg(slug),
+            sanitize_log_arg(err.code),
+            sanitize_log_arg(err.message or err.code),
         )
         if _is_browser_navigation(request):
             return RedirectResponse(url="/login?error=1", status_code=302)
@@ -130,16 +131,16 @@ async def oidc_start(  # noqa: PLR0913, PLR0917
     except ProblemException as err:
         logger.warning(
             "OIDC start rejected for card '%s': code=%s status=%d detail=%s",
-            slug,
-            err.code,
-            err.status,
-            err.detail,
+            sanitize_log_arg(slug),
+            sanitize_log_arg(err.code),
+            int(err.status),
+            sanitize_log_arg(err.detail),
         )
         if _is_browser_navigation(request):
             return RedirectResponse(url="/login?error=1", status_code=302)
         raise
     except Exception:
-        logger.exception("Unexpected error in OIDC start for card '%s'", slug)
+        logger.exception("Unexpected error in OIDC start for card '%s'", sanitize_log_arg(slug))
         if _is_browser_navigation(request):
             return RedirectResponse(url="/login?error=1", status_code=302)
         raise
@@ -178,9 +179,9 @@ async def oidc_callback(  # noqa: PLR0913, PLR0917
     except OidcError as err:
         logger.warning(
             "OIDC callback protocol error for card '%s': code=%s detail=%s",
-            slug,
-            err.code,
-            err.message or err.code,
+            sanitize_log_arg(slug),
+            sanitize_log_arg(err.code),
+            sanitize_log_arg(err.message or err.code),
         )
         if _is_browser_navigation(request):
             return RedirectResponse(url="/login?error=1", status_code=302)
@@ -193,16 +194,16 @@ async def oidc_callback(  # noqa: PLR0913, PLR0917
     except ProblemException as err:
         logger.warning(
             "OIDC callback rejected for card '%s': code=%s status=%d detail=%s",
-            slug,
-            err.code,
-            err.status,
-            err.detail,
+            sanitize_log_arg(slug),
+            sanitize_log_arg(err.code),
+            int(err.status),
+            sanitize_log_arg(err.detail),
         )
         if _is_browser_navigation(request):
             return RedirectResponse(url="/login?error=1", status_code=302)
         raise
     except Exception:
-        logger.exception("Unexpected error in OIDC callback for card '%s'", slug)
+        logger.exception("Unexpected error in OIDC callback for card '%s'", sanitize_log_arg(slug))
         if _is_browser_navigation(request):
             return RedirectResponse(url="/login?error=1", status_code=302)
         raise

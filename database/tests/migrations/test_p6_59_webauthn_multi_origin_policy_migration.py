@@ -2,6 +2,8 @@
 # Apache-2.0 License. See LICENSE for details.
 """Migration lifecycle and behavioral test for p6_59_webauthn_multi_origin_policy."""
 
+import json
+import urllib.parse
 import uuid
 
 import asyncpg  # type: ignore[import-untyped]  # asyncpg lacks PEP 561 py.typed marker
@@ -121,7 +123,11 @@ async def _verify_admin_upsert_and_mfa_counts(
             assert upserted["enable_issue_export"] is False
             assert upserted["enable_issue_import"] is True
             assert upserted["webauthn_multi_origin_policy"] == "allow"
-            assert "kanban.adamoutler.com" in str(upserted["extra_public_origins"])
+            raw_origins = upserted["extra_public_origins"]
+            origins = json.loads(raw_origins) if isinstance(raw_origins, str) else list(raw_origins)
+            assert any(
+                urllib.parse.urlsplit(o).hostname == "kanban.adamoutler.com" for o in origins
+            )
     finally:
         await conn.close()
 

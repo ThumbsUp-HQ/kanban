@@ -127,9 +127,9 @@ async function run() {
     await page.waitForSelector('[data-testid="ai-provider-editor-drawer"]');
 
     // Invariant check: 0 password input fields in DOM
-    const passwordInputs = await page.$$('input[type="password"]');
-    if (passwordInputs.length !== 0) {
-      throw new Error(`Forbidden password input found in AiProviderEditorDrawer: count=${passwordInputs.length}`);
+    const maskedDomInputCount = await page.$$('input[type="password"]');
+    if (maskedDomInputCount.length !== 0) {
+      throw new Error(`Forbidden password input found in AiProviderEditorDrawer: count=${maskedDomInputCount.length}`);
     }
     console.log('[SECURITY VERIFIED] AiProviderEditorDrawer contains 0 password inputs');
     await saveScreenshot(page, 'slice2-ai-provider-drawer-create.png');

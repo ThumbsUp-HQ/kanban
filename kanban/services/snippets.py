@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from typing import Final
 
 from kanban.services.markdown_outline import extract_markdown_outline
@@ -16,11 +17,28 @@ __all__ = [
 ]
 
 _CONTROL_CHARS_RE: Final[re.Pattern[str]] = re.compile(r"[\x00-\x1f]")
-_HTML_SCRIPT_RE: Final[re.Pattern[str]] = re.compile(r"(?i)<script[\s\S]*?</script>")
-_HTML_TAGS_RE: Final[re.Pattern[str]] = re.compile(
-    r"</?(?:b|mark|strong|em|span|div|p|h[1-6]|script|a|style)[^>]*>",
-    flags=re.IGNORECASE,
+_STRIPPED_TAGS: Final[frozenset[str]] = frozenset(
+    {
+        "b",
+        "mark",
+        "strong",
+        "em",
+        "span",
+        "div",
+        "p",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "script",
+        "a",
+        "style",
+    }
 )
+_DROP_CONTENT_TAGS: Final[frozenset[str]] = frozenset({"script", "style"})
+_MAX_CLEAN_PASSES: Final[int] = 32
 _TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"\w+")
 _MIN_TOKEN_LEN: Final[int] = 2
 
@@ -42,10 +60,126 @@ class AnchoredSnippet:
         }
 
 
+class _SnippetHtmlStripper(HTMLParser):
+    """Strip wrapper HTML tags and drop script/style content while keeping literal Markdown."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self._chunks: list[str] = []
+        self._drop_depth = 0
+        self._saw_nested_split = False
+
+    def _handle_nested_lt_split(
+        self,
+        tag: str,
+        attrs: list[tuple[str, str | None]],
+        *,
+        is_self_closing: bool,
+    ) -> bool:
+        """Handle nested '<' inside tag name or attributes; return True if consumed."""
+        raw_text = self.get_starttag_text() or ""
+        lower_tag = tag.lower()
+        if "<" in lower_tag:
+            last_lt = raw_text.rfind("<")
+            inner_tag = lower_tag.rsplit("<", 1)[-1]
+            if inner_tag in _STRIPPED_TAGS:
+                self._saw_nested_split = True
+                if self._drop_depth == 0 and last_lt > 0:
+                    self._chunks.append(raw_text[:last_lt])
+                if not is_self_closing and inner_tag in _DROP_CONTENT_TAGS:
+                    self._drop_depth += 1
+                return True
+        if lower_tag in _STRIPPED_TAGS and any(
+            "<" in name or (val is not None and "<" in val) for name, val in attrs
+        ):
+            inner_lt = raw_text.find("<", 1)
+            if inner_lt != -1:
+                self._saw_nested_split = True
+                if self._drop_depth == 0:
+                    self._chunks.append(raw_text[inner_lt:])
+                return True
+        return False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self._handle_nested_lt_split(tag, attrs, is_self_closing=False):
+            return
+        lower_tag = tag.lower()
+        if lower_tag in _DROP_CONTENT_TAGS:
+            self._drop_depth += 1
+            return
+        if lower_tag in _STRIPPED_TAGS or self._drop_depth > 0:
+            return
+        raw_start = self.get_starttag_text()
+        if raw_start:
+            self._chunks.append(raw_start)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self._handle_nested_lt_split(tag, attrs, is_self_closing=True):
+            return
+        lower_tag = tag.lower()
+        if lower_tag in _DROP_CONTENT_TAGS:
+            # Self-closing syntax on script/style still drops tag without lingering depth
+            return
+        if lower_tag in _STRIPPED_TAGS or self._drop_depth > 0:
+            return
+        raw_start = self.get_starttag_text()
+        if raw_start:
+            self._chunks.append(raw_start)
+
+    def handle_endtag(self, tag: str) -> None:
+        lower_tag = tag.lower()
+        if lower_tag in _DROP_CONTENT_TAGS:
+            if self._drop_depth > 0:
+                self._drop_depth -= 1
+                return
+            if self._saw_nested_split:
+                self._chunks.append(f"</{tag}>")
+            return
+        if lower_tag in _STRIPPED_TAGS or self._drop_depth > 0:
+            return
+        self._chunks.append(f"</{tag}>")
+
+    def handle_data(self, data: str) -> None:
+        if self._drop_depth == 0:
+            self._chunks.append(data)
+
+    def handle_entityref(self, name: str) -> None:
+        if self._drop_depth == 0:
+            self._chunks.append(f"&{name};")
+
+    def handle_charref(self, name: str) -> None:
+        if self._drop_depth == 0:
+            self._chunks.append(f"&#{name};")
+
+    def handle_comment(self, data: str) -> None:
+        if self._drop_depth == 0:
+            self._chunks.append(f"<!--{data}-->")
+
+    def handle_decl(self, decl: str) -> None:
+        if self._drop_depth == 0:
+            self._chunks.append(f"<!{decl}>")
+
+    def handle_pi(self, data: str) -> None:
+        if self._drop_depth == 0:
+            self._chunks.append(f"<?{data}>")
+
+    def get_cleaned(self) -> str:
+        return "".join(self._chunks)
+
+
 def _clean_markdown(text: str) -> str:
-    """Sanitize raw Markdown text, removing script elements and HTML wrapper tags."""
-    without_scripts = _HTML_SCRIPT_RE.sub("", text)
-    return _HTML_TAGS_RE.sub("", without_scripts)
+    """Sanitize raw Markdown text, removing script/style elements and HTML wrapper tags."""
+    current = text
+    for _ in range(_MAX_CLEAN_PASSES):
+        parser = _SnippetHtmlStripper()
+        parser.feed(current)
+        parser.close()
+        cleaned = parser.get_cleaned()
+        if cleaned == current:
+            return cleaned
+        current = cleaned
+    # Fail closed if deeply nested adversarial markup does not converge in _MAX_CLEAN_PASSES.
+    return current.replace("<", "").replace(">", "")
 
 
 def _find_match_offsets(

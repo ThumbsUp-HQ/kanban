@@ -126,10 +126,11 @@ def test_negative_plaintext_secret_environment_list(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Test Case 3b: Plaintext secret in environment list causes exit 1."""
+    """Test Case 3b: Plaintext secret in environment list causes exit 1 without leaking values."""
     config = copy.deepcopy(base_compose_config)
     config["services"]["postgres"]["environment"] = [
         "POSTGRES_PASSWORD=hunter2hunter2",
+        "API_TOKEN=super_secret_value_999",
         "POSTGRES_PASSWORD_FILE=/run/secrets/pg_pass",
         "SAFE_KEY_VALUE=harmless",
     ]
@@ -141,11 +142,16 @@ def test_negative_plaintext_secret_environment_list(
     captured = capsys.readouterr()
 
     assert exit_code == 1
-    expected_msg = (
-        "Service 'postgres' contains potential secret in environment: "
-        "'POSTGRES_PASSWORD=hunter2hunter2'"
+    assert "Service 'postgres' contains potential secret in environment: 'POSTGRES_PASSWORD'" in (
+        captured.out
     )
-    assert expected_msg in captured.out
+    assert "Service 'postgres' contains potential secret in environment: 'API_TOKEN'" in (
+        captured.out
+    )
+    assert "hunter2hunter2" not in captured.out
+    assert "hunter2hunter2" not in captured.err
+    assert "super_secret_value_999" not in captured.out
+    assert "super_secret_value_999" not in captured.err
 
 
 def test_negative_missing_cap_drop_and_no_new_privileges(

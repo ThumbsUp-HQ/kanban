@@ -51,6 +51,7 @@ __all__ = [
     "log_error",
     "log_ok",
     "reset_log_user",
+    "sanitize_log_arg",
     "sanitize_log_text",
     "scrub_log_secrets",
     "set_log_user",
@@ -271,6 +272,14 @@ def sanitize_log_text(text: str) -> str:
     # 8. Strip remaining C0/C1 control characters and ensure idempotent scrubbing
     text = _RE_C0_C1_CONTROL.sub("", text)
     return scrub_log_secrets(text)
+
+
+def sanitize_log_arg(value: object) -> str:
+    """Return a single-line, CRLF-free, secret-scrubbed string safe for logger arguments."""
+    raw = "" if value is None else str(value)
+    # Explicit .replace calls provide a direct CodeQL py/log-injection sanitizer barrier.
+    stripped = raw.replace("\r", "").replace("\n", "")
+    return sanitize_log_text(stripped).replace("\r", "").replace("\n", "")
 
 
 def summarize_exception_chain(

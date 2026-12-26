@@ -26,6 +26,7 @@ from kanban.auth.ldap.client import (
 from kanban.auth.ldap.config import LdapCardConfig
 from kanban.auth.ldap.escape import normalize_dn, render_user_filter
 from kanban.auth.ldap.sync import sync_ldap_groups
+from kanban.logging import sanitize_log_arg
 from kanban.security.envelope import SealedSecret, open_card_secret
 
 if TYPE_CHECKING:
@@ -283,7 +284,10 @@ class LdapAuthService:
 
                 has_group_policy = bool(config.admin_groups or config.user_groups)
                 if has_group_policy and not is_admin_member and not is_user_member:
-                    logger.debug("LDAP user %s not in any authorized group", clean_username)
+                    logger.debug(
+                        "LDAP user %s not in any authorized group",
+                        sanitize_log_arg(clean_username),
+                    )
                     raise ProblemException(
                         code="IDENTITY_NOT_PROVISIONED",
                         status=403,

@@ -150,7 +150,12 @@ def test_sec_infra_009_egress_allowlist_and_compose_network_policy_parity() -> N
 
         agent_env = data["services"]["agent-runtime"]["environment"]
         assert "KANBAN_EGRESS_ALLOWLIST" in agent_env
-        assert "api.openai.com" in agent_env["KANBAN_EGRESS_ALLOWLIST"]
+        raw_allowlist = (
+            agent_env["KANBAN_EGRESS_ALLOWLIST"]
+            .removeprefix("${KANBAN_EGRESS_ALLOWLIST:-")
+            .removesuffix("}")
+        )
+        assert any(h.strip() == "api.openai.com" for h in raw_allowlist.split(","))
 
 
 # -----------------------------------------------------------------------------

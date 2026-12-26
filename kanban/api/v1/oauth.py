@@ -38,6 +38,7 @@ from kanban.api.deps import DenyAllResolver, PrincipalContext, get_principal, ge
 from kanban.api.problems import ProblemException, not_found
 from kanban.auth.mfa.policy import ADMIN_AAL2_MAX_AGE_SECONDS, require_admin_aal2
 from kanban.auth.sessions.csrf import verify_same_origin_request
+from kanban.logging import sanitize_log_arg
 from kanban.oauth.device import (
     activate_device_code,
     create_device_authorization,
@@ -568,18 +569,19 @@ async def oauth_register_client(
     check_registration_rate_limit(client_ip)
 
     # 2. Redirect URI validation with structured rejection logging
+    safe_ip = sanitize_log_arg(client_ip)
     try:
         validate_registration_redirect_uris(payload.redirect_uris)
     except OAuth2Error as exc:
         _logger.warning(
             "OAuth DCR registration rejected for IP %s: %s (uri_count=%d)",
-            client_ip,
-            exc.description,
+            safe_ip,
+            sanitize_log_arg(exc.description),
             len(payload.redirect_uris),
             extra={
-                "client_ip": client_ip,
-                "rejection_reason": exc.error,
-                "rejection_detail": exc.description,
+                "client_ip": safe_ip,
+                "rejection_reason": sanitize_log_arg(exc.error),
+                "rejection_detail": sanitize_log_arg(exc.description),
                 "uri_count": len(payload.redirect_uris),
             },
         )
@@ -594,14 +596,14 @@ async def oauth_register_client(
     err_meta = "invalid_client_metadata"
     if payload.grant_types is not None:
         if not payload.grant_types:
-            _logger.warning("OAuth DCR rejected: empty grant_types from IP %s", client_ip)
+            _logger.warning("OAuth DCR rejected: empty grant_types from IP %s", safe_ip)
             raise OAuth2Error(err_meta, "grant_types cannot be empty", 400)
         unsupported = [gt for gt in payload.grant_types if gt not in allowed_grants]
         if unsupported:
             _logger.warning(
-                "OAuth DCR rejected: unsupported grant_types %s from IP %s",
-                unsupported,
-                client_ip,
+                "OAuth DCR rejected: %d unsupported grant_types from IP %s",
+                len(unsupported),
+                safe_ip,
             )
             raise OAuth2Error(
                 err_meta,
@@ -621,10 +623,9 @@ async def oauth_register_client(
         and payload.token_endpoint_auth_method not in supported_methods
     ):
         _logger.warning(
-            "OAuth DCR rejected: unsupported token_endpoint_auth_method '%s' from IP %s",
-            payload.token_endpoint_auth_method,
-            client_ip,
-            extra={"client_ip": client_ip, "auth_method": payload.token_endpoint_auth_method},
+            "OAuth DCR rejected: unsupported token_endpoint_auth_method from IP %s",
+            safe_ip,
+            extra={"client_ip": safe_ip},
         )
         raise OAuth2Error(
             err_meta,

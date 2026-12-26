@@ -37,7 +37,7 @@ _RE_GITHUB_TOKEN: Final[re.Pattern[str]] = re.compile(
     r"\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})\b"
 )
 _RE_GITLAB_TOKEN: Final[re.Pattern[str]] = re.compile(r"\bglpat-[A-Za-z0-9_-]{20,255}\b")
-_RE_AWS_ACCESS_KEY: Final[re.Pattern[str]] = re.compile(r"\b(?:AKIA|ASIA)[A-Z2-70-9]{16}\b")
+_RE_AWS_ACCESS_KEY: Final[re.Pattern[str]] = re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b")
 _RE_SLACK_TOKEN: Final[re.Pattern[str]] = re.compile(r"\bxox[baprs]-[0-9a-zA-Z-]{10,72}\b")
 _RE_GOOGLE_KEY: Final[re.Pattern[str]] = re.compile(r"\bAIza[0-9A-Za-z-_]{35}\b")
 _RE_STRIPE_KEY: Final[re.Pattern[str]] = re.compile(
@@ -419,11 +419,68 @@ _RE_ENV_SECRET: Final[re.Pattern[str]] = re.compile(
 _RE_DATA_IMAGE_BASE64: Final[re.Pattern[str]] = re.compile(
     r"data:(image/[a-zA-Z0-9+.-]+);base64,([A-Za-z0-9+/=\s]{16,})"
 )
-_RE_ANSI_ESCAPE: Final[re.Pattern[str]] = re.compile(
-    r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])"
-)
 _RE_BIDI_OVERRIDE: Final[re.Pattern[str]] = re.compile(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _RE_LONE_SURROGATE: Final[re.Pattern[str]] = re.compile(r"[\ud800-\udfff]")
+
+
+def _consume_ansi_csi(text: str, esc: int, n: int) -> int | None:
+    """Return end index after a CSI sequence starting at esc, or None if malformed."""
+    j = esc + 2
+    while j < n and text[j] in "0123456789;?":
+        j += 1
+    while j < n and " " <= text[j] <= "/":
+        j += 1
+    if j < n and "@" <= text[j] <= "~":
+        return j + 1
+    return None
+
+
+def _consume_ansi_osc(text: str, esc: int, n: int) -> int:
+    """Return end index after an OSC sequence starting at esc (falling back to 2-byte ESC])."""
+    next_esc = text.find("\x1b", esc + 2)
+    limit = next_esc if next_esc != -1 else n
+    bel = text.find("\x07", esc + 2, limit)
+    if bel != -1:
+        return bel + 1
+    if next_esc != -1 and next_esc + 1 < n and text[next_esc + 1] == "\\":
+        return next_esc + 2
+    # Match 2-byte ESC ']' fallback behavior when OSC is unterminated
+    return esc + 2
+
+
+def _strip_ansi_escapes(text: str) -> str:
+    """Strip ANSI CSI, OSC, and 2-byte ESC sequences in O(N) time without regex backtracking."""
+    if "\x1b" not in text:
+        return text
+    out: list[str] = []
+    pos = 0
+    n = len(text)
+    while pos < n:
+        esc = text.find("\x1b", pos)
+        if esc == -1:
+            out.append(text[pos:])
+            break
+        if esc > pos:
+            out.append(text[pos:esc])
+        if esc + 1 >= n:
+            out.append("\x1b")
+            break
+        nxt = text[esc + 1]
+        if nxt == "[":
+            csi_end = _consume_ansi_csi(text, esc, n)
+            if csi_end is not None:
+                pos = csi_end
+                continue
+            out.append("\x1b")
+            pos = esc + 1
+        elif nxt == "]":
+            pos = _consume_ansi_osc(text, esc, n)
+        elif ("@" <= nxt <= "Z") or ("\\" <= nxt <= "_"):
+            pos = esc + 2
+        else:
+            out.append("\x1b")
+            pos = esc + 1
+    return "".join(out)
 
 
 def contains_lone_surrogates(value: Any) -> bool:  # noqa: ANN401
@@ -483,7 +540,7 @@ def scrub_transcript_text(
     # Strip NUL bytes, lone UTF-16 surrogates, ANSI escapes, and BiDi overrides
     cleaned = text.replace("\x00", "")
     cleaned = _RE_LONE_SURROGATE.sub("", cleaned)
-    cleaned = _RE_ANSI_ESCAPE.sub("", cleaned)
+    cleaned = _strip_ansi_escapes(cleaned)
     cleaned = _RE_BIDI_OVERRIDE.sub("", cleaned)
 
     # Redact caller-supplied ephemeral tokens and verdict nonces

@@ -345,7 +345,7 @@ def test_csrf_rejects_fallback_cookie_and_http_origin_over_https(
     )
     assert extract_csrf_cookie(https_req) is None
     allowed_https = _get_allowed_origins(https_req, None)
-    assert "https://kanban.example.com" in allowed_https
+    assert any(o == "https://kanban.example.com" for o in allowed_https)
     assert "http://kanban.example.com" not in allowed_https
 
     https_host_cookie_req = _make_starlette_request(

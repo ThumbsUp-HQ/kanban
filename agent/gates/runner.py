@@ -1133,7 +1133,10 @@ class GateWorkerRunner:
                                 ollama_settings = OllamaSettings(**ollama_kwargs)
                                 live_provider = build_provider("ollama", ollama_settings)
                             elif p_kind == "gemini":
-                                from agent.providers.gemini import GeminiSettings  # noqa: PLC0415
+                                from agent.providers.gemini import (  # noqa: PLC0415
+                                    GeminiSettings,
+                                    infer_gemini_mode,
+                                )
 
                                 gemini_base_url = (
                                     HttpUrl(provider_row.base_url)
@@ -1146,16 +1149,7 @@ class GateWorkerRunner:
                                 )
                                 gemini_mode: Literal[
                                     "vertex", "ai_studio_paid", "vertex_express"
-                                ] = (
-                                    "vertex_express"
-                                    if (
-                                        api_key_str
-                                        and api_key_str.startswith("AQ.")
-                                        and "aiplatform.googleapis.com"
-                                        in str(gemini_base_url or "").lower()
-                                    )
-                                    else "ai_studio_paid"
-                                )
+                                ] = infer_gemini_mode(api_key_str, gemini_base_url)
                                 gemini_settings = GeminiSettings(
                                     mode=gemini_mode,
                                     api_key=SecretStr(api_key_str) if api_key_str else None,

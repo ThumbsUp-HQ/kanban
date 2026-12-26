@@ -395,10 +395,10 @@ def test_case_2_restore_secrets_rejects_symlinked_carryover_and_target_paths(
     sym_carry.write_text(real_carry.read_text(encoding="utf-8"), encoding="utf-8")
     orig_open = os.open
 
-    def _eloop_open(path: str, flags: int, mode: int = 0o777) -> int:
+    def _eloop_open(path: str, flags: int, mode: int | None = None) -> int:
         if path == str(sym_carry):
             raise OSError(errno.ELOOP, "Too many levels of symbolic links")
-        return orig_open(path, flags, mode)
+        return orig_open(path, flags) if mode is None else orig_open(path, flags, mode)
 
     with (
         patch("os.open", side_effect=_eloop_open),
@@ -436,11 +436,13 @@ def test_case_2_atomic_0600_creation_from_birth_and_symlink_env_rejection(
     def _spy_open(
         path: str,
         flags: int,
-        mode: int = 0o777,
+        mode: int | None = None,
         *,
         dir_fd: int | None = None,
     ) -> int:
         recorded_opens.append((path, flags, mode))
+        if mode is None:
+            return orig_open(path, flags, dir_fd=dir_fd)
         return orig_open(path, flags, mode, dir_fd=dir_fd)
 
     old_umask = os.umask(0o000)

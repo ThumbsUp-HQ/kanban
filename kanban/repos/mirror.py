@@ -761,9 +761,18 @@ class MirrorManager:
                         clean_cred = validate_repo_credential(raw_cred, is_ssh=is_ssh)
                         if is_ssh:
                             cred_file = Path(tmp_dir) / "id_deploy"
-                            cred_file.touch(mode=0o600)
-                            cred_file.write_bytes(bytes(decrypted_ba))
-                            cred_file.chmod(0o600)
+                            flags = (
+                                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+                            )
+                            fd = os.open(str(cred_file), flags, 0o600)
+                            try:
+                                os.fchmod(fd, 0o600)
+                                payload = bytes(decrypted_ba)
+                                written = 0
+                                while written < len(payload):
+                                    written += os.write(fd, payload[written:])
+                            finally:
+                                os.close(fd)
                         else:
                             # Pass Bearer token via GIT_CONFIG_* env vars instead of
                             # interpolating into an INI include.path file (SEC-CNTWEB-006).

@@ -7,7 +7,9 @@ from __future__ import annotations
 import ast
 import base64
 import json
+import re
 import tomllib
+import urllib.parse
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -923,7 +925,8 @@ def _assert_stage_contents(stages_text: dict[str, str]) -> None:
     assert "impact" in s2
     assert "likelihood" in s2
     assert "kanban-ctl auth bootstrap" in s2
-    assert "http://host.docker.internal:11434" in s2
+    s2_urls = [urllib.parse.urlsplit(u) for u in re.findall(r'https?://[^\s"\'<>`]+', s2)]
+    assert any(u.scheme == "http" and u.netloc == "host.docker.internal:11434" for u in s2_urls)
     assert "http://localhost:11434/api/tags" in s2
     assert "kanban-ctl auth revoke-bootstrap" in s2
     assert "/llms-setup/stage-3-skills.txt" in s2

@@ -364,17 +364,21 @@ def test_category4_atomic_0600_from_os_open_under_umask_0000_and_concurrency(
 ) -> None:
     """Every env and secret file is born 0600 at os.open time even under umask(0o000)."""
     out_dir = tmp_path / "atomic_umask0"
-    birth_modes: list[tuple[str, int, int, int]] = []
+    birth_modes: list[tuple[str, int, int | None, int]] = []
     orig_open = os.open
 
     def _spy_open(
         path: str,
         flags: int,
-        mode: int = 0o777,
+        mode: int | None = None,
         *,
         dir_fd: int | None = None,
     ) -> int:
-        fd = orig_open(path, flags, mode, dir_fd=dir_fd)
+        fd = (
+            orig_open(path, flags, dir_fd=dir_fd)
+            if mode is None
+            else orig_open(path, flags, mode, dir_fd=dir_fd)
+        )
         if path.endswith(".tmp"):
             birth_mode = stat.S_IMODE(os.fstat(fd).st_mode)
             birth_modes.append((path, flags, mode, birth_mode))
@@ -392,6 +396,7 @@ def test_category4_atomic_0600_from_os_open_under_umask_0000_and_concurrency(
     assert len(birth_modes) == 10
     for path_str, flags, req_mode, birth_mode in birth_modes:
         assert (flags & expected_flags) == expected_flags, f"Missing atomic flags on {path_str}"
+        assert req_mode is not None, f"Requested mode omitted on {path_str}"
         assert req_mode == 0o600, f"Requested mode not 0600 on {path_str}: {oct(req_mode)}"
         assert birth_mode == 0o600, (
             f"Pre-chmod birth mode leaked >0600 under umask 0000 on {path_str}: {oct(birth_mode)}"

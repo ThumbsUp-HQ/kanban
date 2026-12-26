@@ -585,8 +585,8 @@ async def update_workspace_settings(  # noqa: C901, PLR0912, PLR0915
             logger.warning(
                 "Trash retention shortened for workspace %s: %d -> %d days",
                 ws_id,
-                before["trash_retention_days"],
-                body.trash_retention_days,
+                int(before["trash_retention_days"]),
+                int(body.trash_retention_days),
             )
             await record_activity(
                 session,

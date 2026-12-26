@@ -1452,7 +1452,7 @@ def _compute_migrations_digest() -> str:
     return ""
 
 
-def _verify_root_dir_hardened(dir_path: Path, *, is_secrets: bool) -> bool:
+def _verify_root_dir_hardened(dir_path: Path, *, is_vault_dir: bool) -> bool:
     """Verify 0:0 ownership and non-65532-writable mode when running as effective root."""
     if os.geteuid() != 0:
         return True
@@ -1464,7 +1464,7 @@ def _verify_root_dir_hardened(dir_path: Path, *, is_secrets: bool) -> bool:
         or st.st_uid != 0
         or st.st_gid != 0
         or (mode & 0o022) != 0
-        or (is_secrets and (mode & 0o077) != 0)
+        or (is_vault_dir and (mode & 0o077) != 0)
     ):
         sys.stderr.write(
             f"❌ KEYRING_INVALID: Directory {dir_path} failed 0:0 non-65532-writable check\n"
@@ -1494,7 +1494,7 @@ def _harden_app_owned_dirs(
             sched_fd = os.open(
                 str(schedule_file),
                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
-                0o640,
+                0o600,
             )
             try:
                 os.write(sched_fd, b"{}\n")
@@ -1502,7 +1502,7 @@ def _harden_app_owned_dirs(
                 os.close(sched_fd)
         if schedule_file.is_file() and not schedule_file.is_symlink():
             shutil.chown(str(schedule_file), user=65532, group=65532)
-            schedule_file.chmod(0o640)
+            schedule_file.chmod(0o600)
         if run_kanban_dir.is_dir() and not run_kanban_dir.is_symlink():
             shutil.chown(str(run_kanban_dir), user=65532, group=65532)
             run_kanban_dir.chmod(0o775)
@@ -1510,15 +1510,15 @@ def _harden_app_owned_dirs(
         log_phase("init_dirs", f"Warning: chown failed: {exc}")
 
 
-def _harden_root_dirs(data_dir: Path, secrets_dir: Path, keyring_path: Path) -> bool:
-    """Chown 0:0, chmod, and verify data_dir, secrets_dir, and custom keyring parent."""
+def _harden_root_dirs(data_dir: Path, vault_dir: Path, keyring_path: Path) -> bool:
+    """Chown 0:0, chmod, and verify data_dir, vault_dir, and custom keyring parent."""
     root_dirs: list[tuple[Path, int, bool]] = [
         (data_dir, 0o755, False),
-        (secrets_dir, 0o700, True),
+        (vault_dir, 0o700, True),
     ]
-    if keyring_path.parent != secrets_dir:
+    if keyring_path.parent != vault_dir:
         root_dirs.append((keyring_path.parent, 0o700, True))
-    for crit_dir, crit_mode, is_secrets_dir in root_dirs:
+    for crit_dir, crit_mode, is_vault in root_dirs:
         try:
             shutil.chown(str(crit_dir), user=0, group=0)
         except OSError as exc:
@@ -1527,7 +1527,7 @@ def _harden_root_dirs(data_dir: Path, secrets_dir: Path, keyring_path: Path) -> 
             crit_dir.chmod(crit_mode)
         except OSError as exc:
             log_phase("init_dirs", f"Warning: chmod failed: {exc}")
-        if not _verify_root_dir_hardened(crit_dir, is_secrets=is_secrets_dir):
+        if not _verify_root_dir_hardened(crit_dir, is_vault_dir=is_vault):
             return False
     return True
 
@@ -1539,7 +1539,7 @@ def _init_and_harden_standalone_dirs(data_dir: Path, keyring_path: Path) -> bool
     imports_dir = data_dir / "imports"
     attachments_dir = _resolve_attachments_dir_for_init(data_dir)
     run_kanban_dir = Path("/run/kanban")
-    secrets_dir = data_dir / "secrets"
+    vault_dir = data_dir / "secrets"
 
     for candidate in (
         data_dir,
@@ -1548,7 +1548,7 @@ def _init_and_harden_standalone_dirs(data_dir: Path, keyring_path: Path) -> bool
         imports_dir,
         attachments_dir,
         run_kanban_dir,
-        secrets_dir,
+        vault_dir,
         keyring_path.parent,
         keyring_path,
     ):
@@ -1558,8 +1558,8 @@ def _init_and_harden_standalone_dirs(data_dir: Path, keyring_path: Path) -> bool
 
     for d in (data_dir, backups_dir, git_mirrors_dir, imports_dir):
         d.mkdir(parents=True, exist_ok=True)
-    secrets_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if keyring_path.parent != secrets_dir:
+    vault_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if keyring_path.parent != vault_dir:
         keyring_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     ensure_attachments_dir(data_dir)
     try:
@@ -1572,7 +1572,7 @@ def _init_and_harden_standalone_dirs(data_dir: Path, keyring_path: Path) -> bool
 
     # CASCADING CONTRACT [STOR-01, STOR-06]: Keep data_dir non-writable by UID 65532
     # and isolate secrets/ as 0:0 mode 0700 to block unlink/directory-swap attacks.
-    if not _harden_root_dirs(data_dir, secrets_dir, keyring_path):
+    if not _harden_root_dirs(data_dir, vault_dir, keyring_path):
         return False
 
     _harden_app_owned_dirs(data_dir, backups_dir, git_mirrors_dir, imports_dir, run_kanban_dir)

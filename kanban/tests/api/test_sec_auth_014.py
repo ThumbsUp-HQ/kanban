@@ -294,10 +294,10 @@ def test_sec_auth_014_umask_000_atomic_0600_birth_and_no_post_hoc_chmod(
     token = generate_setup_token()
 
     real_open = os.open
-    observed_opens: list[tuple[str, int, int, int]] = []
+    observed_opens: list[tuple[str, int, int | None, int]] = []
 
-    def spy_open(path: str, flags: int, mode: int = 0o777) -> int:
-        fd = real_open(path, flags, mode)
+    def spy_open(path: str, flags: int, mode: int | None = None) -> int:
+        fd = real_open(path, flags) if mode is None else real_open(path, flags, mode)
         created_mode = stat.S_IMODE(os.fstat(fd).st_mode)
         observed_opens.append((path, flags, mode, created_mode))
         return fd
@@ -387,10 +387,10 @@ async def test_sec_auth_014_permission_error_never_falls_back_to_tmp(
         record_prefixes=("/tmp", str(isolated_tmp)),
     )
 
-    def spy_open(path: str, flags: int, mode: int = 0o777) -> int:
+    def spy_open(path: str, flags: int, mode: int | None = None) -> int:
         if path.startswith(("/tmp", str(isolated_tmp))):
             attempted_tmp_paths.append(path)
-        return real_open(path, flags, mode)
+        return real_open(path, flags) if mode is None else real_open(path, flags, mode)
 
     monkeypatch.setattr(Path, "mkdir", guarded_mkdir)
     monkeypatch.setattr("kanban.auth.setup.os.open", spy_open)

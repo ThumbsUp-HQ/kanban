@@ -245,6 +245,7 @@ class OidcCompanionServer:
 
         self.httpd = HTTPServer((COMPANION_HOST, COMPANION_PORT), OidcHandler)
         ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ssl_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ssl_ctx.load_cert_chain(
             certfile=str(self.state.server_crt_path),
             keyfile=str(self.state.server_key_path),

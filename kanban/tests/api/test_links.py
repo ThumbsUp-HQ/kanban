@@ -5,6 +5,7 @@ Traceability: Spec S7.2 8m, S12.1.
 
 from __future__ import annotations
 
+import urllib.parse
 import uuid
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, patch
@@ -314,7 +315,9 @@ async def test_case_5_canonical_url_host_header_immunity(
     assert resp.status_code == 200, resp.text
     data = resp.json()
 
-    assert data["url"].startswith("https://kb.test")
+    parsed_url = urllib.parse.urlsplit(data["url"])
+    assert parsed_url.scheme == "https"
+    assert parsed_url.hostname == "kb.test"
     assert data["url"] == f"https://kb.test/projects/KAN/issues/{k1}"
     assert data["markdown"] == f"[{k1}](https://kb.test/projects/KAN/issues/{k1})"
     assert "evil.test" not in data["url"]

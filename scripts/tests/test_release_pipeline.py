@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tarfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from email.message import Message
 from pathlib import Path
@@ -431,7 +432,7 @@ def test_publish_release_creates_new_release(
                 ),
             }
             return _FakeResponse(201, json.dumps(payload).encode("utf-8"))
-        if method == "POST" and "uploads.github.com" in url:
+        if method == "POST" and urllib.parse.urlsplit(url).hostname == "uploads.github.com":
             return _FakeResponse(201, b'{"id":1}')
         unexpected = f"Unexpected call {method} {url}"
         raise AssertionError(unexpected)
@@ -500,7 +501,10 @@ def test_publish_release_idempotency_guards(
             return _FakeResponse(200, json.dumps(existing_release).encode("utf-8"))
         if req.get_method() == "GET" and req.full_url.endswith("/releases/assets/99"):
             return _FakeResponse(200, sums_p.read_bytes())
-        if req.get_method() == "POST" and "uploads.github.com" in req.full_url:
+        if (
+            req.get_method() == "POST"
+            and urllib.parse.urlsplit(req.full_url).hostname == "uploads.github.com"
+        ):
             return _FakeResponse(201, b'{"id":2}')
         unexpected = f"Unexpected call {req.get_method()} {req.full_url}"
         raise AssertionError(unexpected)
@@ -801,7 +805,7 @@ def test_draft_release_reconciliation_and_missing_upload_url(
         if method == "DELETE" and url.endswith("/releases/assets/501"):
             deleted_ids.append("501")
             return _FakeResponse(204, b"")
-        if method == "POST" and "uploads.github.com" in url:
+        if method == "POST" and urllib.parse.urlsplit(url).hostname == "uploads.github.com":
             return _FakeResponse(201, b"{}")
         unexpected = f"Unexpected call {method} {url}"
         raise AssertionError(unexpected)

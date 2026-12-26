@@ -36,14 +36,36 @@ function getMimeType(filePath) {
   }
 }
 
+function resolveSafeStaticFile(rootDir, rawUrlPath) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(rawUrlPath);
+  } catch {
+    return null;
+  }
+  if (decoded.includes('\0')) return null;
+  const rootResolved = path.resolve(rootDir);
+  const candidate = path.resolve(rootResolved, '.' + decoded);
+  if (!candidate.startsWith(rootResolved + path.sep)) return null;
+  try {
+    if (!fs.existsSync(candidate)) return null;
+    const realRoot = fs.realpathSync(rootResolved);
+    const realFile = fs.realpathSync(candidate);
+    if (!realFile.startsWith(realRoot + path.sep)) return null;
+    return fs.statSync(realFile).isFile() ? realFile : null;
+  } catch {
+    return null;
+  }
+}
+
 function startSpaServer() {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const urlPath = req.url ? req.url.split('?')[0] : '/';
-      const filePath = path.join(DIST_DIR, urlPath);
+      const filePath = resolveSafeStaticFile(DIST_DIR, urlPath);
 
       // Check if file exists directly in dist
-      if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      if (filePath !== null) {
         const mime = getMimeType(filePath);
         res.writeHead(200, { 'Content-Type': mime });
         fs.createReadStream(filePath).pipe(res);
@@ -52,8 +74,11 @@ function startSpaServer() {
 
       // Check public/docs-images fallback if path starts with /docs-images/
       if (urlPath.startsWith('/docs-images/')) {
-        const publicImgPath = path.join(process.cwd(), 'kanban/web/public', urlPath);
-        if (fs.existsSync(publicImgPath) && fs.statSync(publicImgPath).isFile()) {
+        const publicImgPath = resolveSafeStaticFile(
+          path.resolve(process.cwd(), 'kanban/web/public'),
+          urlPath,
+        );
+        if (publicImgPath !== null) {
           res.writeHead(200, { 'Content-Type': getMimeType(publicImgPath) });
           fs.createReadStream(publicImgPath).pipe(res);
           return;

@@ -46,10 +46,10 @@ from agent.context.verdict import (
     parse_verdict_output,
 )
 from agent.harnesses.in_app_sdk import (
-    _INVISIBLE_CHARS_RE,
     MAX_TURN_TOOL_OUTPUT_BYTES,
     InAppSdkHarness,
     _redact_args,
+    strip_invisible_and_surrogates,
 )
 from agent.harnesses.remote_runner import RemoteRunnerHarness
 from agent.providers.base import ToolCallStep
@@ -193,7 +193,11 @@ def _build_gemini_provider(
     """Build a GeminiProvider wired to replay, record, or live transport."""
     from pydantic import HttpUrl, SecretStr  # noqa: PLC0415
 
-    from agent.providers.gemini import GeminiProvider, GeminiSettings  # noqa: PLC0415
+    from agent.providers.gemini import (  # noqa: PLC0415
+        GeminiProvider,
+        GeminiSettings,
+        infer_gemini_mode,
+    )
     from agent.testing.http_cassette import CassetteTransport, RecordingTransport  # noqa: PLC0415
 
     model = (
@@ -209,14 +213,7 @@ def _build_gemini_provider(
         api_key_raw = "dummy-gemini-key-00000000000000000000"
     mode = agent_config.get("mode")
     if not mode:
-        if (
-            isinstance(api_key_raw, str)
-            and api_key_raw.startswith("AQ.")
-            and "aiplatform.googleapis.com" in str(base_url_raw or "").lower()
-        ):
-            mode = "vertex_express"
-        else:
-            mode = "ai_studio_paid"
+        mode = infer_gemini_mode(api_key_raw, base_url_raw)
     timeout_s = min(max(float(agent_config.get("timeout_ms") or 60_000) / 1000.0, 1.0), 600.0)
     gemini_kwargs: dict[str, Any] = {
         "mode": str(mode),
@@ -975,7 +972,7 @@ async def _verify_tool_delivery(
     mismatches: list[dict[str, Any]] = []
 
     def _sanitize_and_scrub(raw_text: str) -> str:
-        sanitized = _INVISIBLE_CHARS_RE.sub("", raw_text)
+        sanitized = strip_invisible_and_surrogates(raw_text)
         if delimiter:
             sanitized = sanitized.replace(delimiter, "[DELIMITER_REDACTED]")
         return scrub_transcript_text(sanitized, extra_secrets=extra_secrets)

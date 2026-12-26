@@ -31,7 +31,7 @@ from agent.harnesses.remote_runner import RemoteRunnerHarness
 from agent.providers.air_gap import AirGapGuard
 from agent.providers.base import ToolCallStep, ToolProbingProvider
 from agent.providers.errors import EgressDenied, ProviderError
-from agent.providers.gemini import GeminiSettings
+from agent.providers.gemini import GeminiSettings, infer_gemini_mode
 from agent.providers.net_guard import (
     EgressPolicy,
     build_pinned_transport,
@@ -529,14 +529,8 @@ def _build_gemini_provider(  # noqa: PLR0913
             else None
         )
     )
-    gemini_mode: Literal["vertex", "ai_studio_paid", "vertex_express"] = (
-        "vertex_express"
-        if (
-            api_key_str
-            and api_key_str.startswith("AQ.")
-            and "aiplatform.googleapis.com" in str(gemini_base_url or "").lower()
-        )
-        else "ai_studio_paid"
+    gemini_mode: Literal["vertex", "ai_studio_paid", "vertex_express"] = infer_gemini_mode(
+        api_key_str, gemini_base_url
     )
     gemini_settings = GeminiSettings(
         mode=gemini_mode,

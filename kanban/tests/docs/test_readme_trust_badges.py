@@ -132,7 +132,7 @@ def test_readme_four_row_certification_badge_matrix() -> None:
     img_urls = [img_url for _, img_url, _ in all_badges]
     link_urls = [link_url for _, _, link_url in all_badges]
 
-    shields_urls = [url for url in img_urls if "img.shields.io" in url]
+    shields_urls = [url for url in img_urls if urlsplit(url).hostname == "img.shields.io"]
     assert len(shields_urls) >= 13, (
         f"Expected >= 13 non-Sonar Shields badges, got {len(shields_urls)}"
     )
@@ -151,7 +151,7 @@ def test_readme_four_row_certification_badge_matrix() -> None:
         in img_urls
     )
     assert "https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions" in link_urls
-    assert "https://dash.hackedyour.info" in link_urls
+    assert any(u == "https://dash.hackedyour.info" for u in link_urls)
     assert "https://github.com/ThumbsUp-HQ/kanban/releases" in link_urls
     assert "https://hub.docker.com/r/adamoutler/thumbs-up-kanban" in link_urls
 
@@ -243,7 +243,7 @@ def test_dockerhub_readme_payload_budget_and_absolute_links_boundary() -> None:
     )
     _assert_badge_accessibility(badge_row)
 
-    dh_shields = [img for _, img, _ in badge_row if "img.shields.io" in img]
+    dh_shields = [img for _, img, _ in badge_row if urlsplit(img).hostname == "img.shields.io"]
     assert len(dh_shields) >= 2
     for img in dh_shields:
         assert "style=flat-square" in img

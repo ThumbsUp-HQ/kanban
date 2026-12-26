@@ -46,6 +46,7 @@ from kanban.custom_fields.output_formats import (
 )
 from kanban.custom_fields.service import validate_script_source_safety
 from kanban.custom_fields.values_service import serialize_editable_value_item
+from kanban.logging import sanitize_log_arg
 from kanban.sandbox.wasm_runner import (
     TierAWasmRunner,
     TierBRunner,
@@ -441,7 +442,11 @@ async def build_issue_context(  # noqa: C901, PLR0912, PLR0915
                     priority_slug = pr.slug
                     priority_label = pr.label
         except (SQLAlchemyError, AttributeError) as ex:
-            logger.debug("Failed resolving state/priority for issue %s: %s", issue_key, ex)
+            logger.debug(
+                "Failed resolving state/priority for issue %s: %s",
+                sanitize_log_arg(issue_key),
+                type(ex).__name__,
+            )
 
         try:
             if hasattr(issue, "id") and issue.id:
@@ -477,7 +482,9 @@ async def build_issue_context(  # noqa: C901, PLR0912, PLR0915
                 )
         except (SQLAlchemyError, AttributeError) as ex:
             logger.debug(
-                "Failed resolving blocker/sub_issue counts for issue %s: %s", issue_key, ex
+                "Failed resolving blocker/sub_issue counts for issue %s: %s",
+                sanitize_log_arg(issue_key),
+                type(ex).__name__,
             )
 
     return {

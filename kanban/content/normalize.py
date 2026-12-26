@@ -12,7 +12,10 @@ import html
 import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 import nh3
 
@@ -49,13 +52,12 @@ HTML_DETECTION_PATTERN = re.compile(
 
 GFM_AUTOLINK_RE = re.compile(r"<(?:https?://[^\s<>]+|mailto:[^\s<>]+)>", re.IGNORECASE)
 HTML_TAG_START_RE = re.compile(r"<[a-zA-Z!/]")
-HTML_TOKEN_RE = re.compile(r"<!--[\s\S]*?(?:-->|$)|<[a-zA-Z!/](?:[^>\"']|\"[^\"]*\"|'[^']*')*>")
 DETAILS_OPEN_LINE_RE = re.compile(
-    r"^(<details(?:\s+[^>]*)?>)\s*(<summary(?:\s+[^>]*)?>.*</summary>)?$",
+    r"^(<details(?:\s[^>]*)?>)[ \t]*(<summary(?:\s[^>]*)?>.*</summary>)?$",
     re.IGNORECASE,
 )
 DETAILS_CLOSE_LINE_RE = re.compile(r"^</details>$", re.IGNORECASE)
-SUMMARY_LINE_RE = re.compile(r"^<summary(?:\s+[^>]*)?>.*</summary>$", re.IGNORECASE)
+SUMMARY_LINE_RE = re.compile(r"^<summary(?:\s[^>]*)?>.*</summary>$", re.IGNORECASE)
 
 SEMANTIC_TAGS: frozenset[str] = frozenset(
     {
@@ -273,7 +275,10 @@ def _extract_non_code_text(text: str) -> str:
     return " ".join(out_parts)
 
 
-MD_BLOCK_PATTERN = re.compile(r"(?:^|\n)\s*(?:#{1,6}\s|[-*+]\s|\d+\.\s|>\s|\|.+\||`{3,}|~{3,})")
+MD_BLOCK_PATTERN = re.compile(
+    r"^[ \t]*(?:#{1,6}\s|[-*+]\s|\d+\.\s|>\s|\|[^|\n]+\||`{3,}|~{3,})",
+    re.MULTILINE,
+)
 HTML_ROOT_START_PATTERN = re.compile(
     r"^\s*(?:<!doctype\b|<html\b|<body\b|<div\b|<p\b|<table\b|<ul\b|<ol\b|<h[1-6]\b|<blockquote\b|<pre\b|<section\b|<article\b)",
     re.IGNORECASE,
@@ -337,16 +342,120 @@ def _make_unique_sentinel(text: str, prefix: str) -> str:
     return candidate
 
 
+def _scan_html_tag_end(
+    text: str,
+    lt_idx: int,
+    n: int,
+    dead_tables: tuple[bytearray, bytearray, bytearray] | None,
+) -> tuple[int, list[tuple[int, int, int]]]:
+    """Scan a single HTML tag starting at lt_idx; return (end_idx, visited_segments)."""
+    j = lt_idx + 2
+    state = 0  # 0=outside quotes, 1=in "...", 2=in '...'
+    visited_segments: list[tuple[int, int, int]] = []
+
+    while j < n:
+        if dead_tables is not None and dead_tables[state][j]:
+            break
+        if state == 0:
+            gt = text.find(">", j)
+            if gt == -1:
+                visited_segments.append((0, j, n))
+                break
+            dq = text.find('"', j, gt)
+            sq = text.find("'", j, gt)
+            if dq == -1 and sq == -1:
+                return gt + 1, visited_segments
+            if dq != -1 and (sq == -1 or dq < sq):
+                visited_segments.append((0, j, dq + 1))
+                j = dq + 1
+                state = 1
+            else:
+                visited_segments.append((0, j, sq + 1))
+                j = sq + 1
+                state = 2
+        else:
+            quote_char = '"' if state == 1 else "'"
+            q_end = text.find(quote_char, j)
+            if q_end == -1:
+                visited_segments.append((state, j, n))
+                break
+            visited_segments.append((state, j, q_end + 1))
+            j = q_end + 1
+            state = 0
+
+    return -1, visited_segments
+
+
+def _is_html_tag_starter(ch: str) -> bool:
+    """Return True if ch is an ASCII letter, '!', or '/' starting an HTML tag."""
+    return ("a" <= ch <= "z") or ("A" <= ch <= "Z") or ch in "!/"
+
+
+def _record_dead_segments(
+    dead_tables: tuple[bytearray, bytearray, bytearray] | None,
+    n: int,
+    visited_segments: list[tuple[int, int, int]],
+) -> tuple[bytearray, bytearray, bytearray]:
+    """Lazily allocate and populate dead-state tables from failed tag scan segments."""
+    tables = dead_tables if dead_tables is not None else (bytearray(n), bytearray(n), bytearray(n))
+    for seg_state, seg_start, seg_end in visited_segments:
+        if seg_end > seg_start:
+            tables[seg_state][seg_start:seg_end] = b"\x01" * (seg_end - seg_start)
+    return tables
+
+
+def _iter_html_token_spans(text: str) -> Iterator[tuple[int, int]]:
+    """Yield (start, end) spans for HTML comments and tags in linear O(N) time."""
+    n = len(text)
+    last_gt = text.rfind(">")
+    dead_tables: tuple[bytearray, bytearray, bytearray] | None = None
+    i = 0
+
+    while i < n:
+        lt_idx = text.find("<", i)
+        if lt_idx == -1:
+            break
+        if text.startswith("<!--", lt_idx):
+            std_end = text.find("-->", lt_idx + 4)
+            bang_end = text.find("--!>", lt_idx + 4)
+            if std_end == -1 and bang_end == -1:
+                end = n
+            elif std_end != -1 and (bang_end == -1 or std_end < bang_end):
+                end = std_end + 3
+            else:
+                end = bang_end + 4
+            yield (lt_idx, end)
+            i = end
+            continue
+        if lt_idx + 1 >= n or lt_idx > last_gt:
+            if lt_idx + 1 >= n:
+                break
+            i = lt_idx + 1
+            continue
+        if not _is_html_tag_starter(text[lt_idx + 1]):
+            i = lt_idx + 1
+            continue
+
+        matched_end, visited_segments = _scan_html_tag_end(text, lt_idx, n, dead_tables)
+        if matched_end != -1:
+            yield (lt_idx, matched_end)
+            i = matched_end
+            continue
+
+        dead_tables = _record_dead_segments(dead_tables, n, visited_segments)
+        i = lt_idx + 1
+
+
 def _mask_bare_angles(text: str, lt_token: str, gt_token: str) -> str:
     """Mask bare < and > outside HTML tags/comments while leaving tags intact."""
     out: list[str] = []
     last = 0
-    for match in HTML_TOKEN_RE.finditer(text):
-        outside = text[last : match.start()]
+    for start, end in _iter_html_token_spans(text):
+        outside = text[last:start]
         if outside:
             out.append(outside.replace("<", lt_token).replace(">", gt_token))
-        out.append(match.group(0))
-        last = match.end()
+        out.append(text[start:end])
+        last = end
     tail = text[last:]
     if tail:
         out.append(tail.replace("<", lt_token).replace(">", gt_token))

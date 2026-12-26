@@ -379,13 +379,9 @@ class CommitSignatureVerifier:
             gnupg_home = Path(tmp_dir) / "gnupg"
             gnupg_home.mkdir(mode=0o700)
 
-            # Import keys zero-shell via subprocess
-            key_file = gnupg_home / "keys.asc"
-            key_file.write_text(gpg_trusted_armored_keys.strip() + "\n", encoding="utf-8")
-            key_file.chmod(0o600)
-
             env = _build_sanitized_git_env({"HOME": tmp_dir, "GNUPGHOME": str(gnupg_home)})
 
+            # Import keys zero-shell via subprocess stdin pipe (avoid disk writes)
             import_proc = await asyncio.create_subprocess_exec(
                 "gpg",
                 "--homedir",
@@ -393,12 +389,12 @@ class CommitSignatureVerifier:
                 "--batch",
                 "--yes",
                 "--import",
-                str(key_file),
                 env=env,
+                stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            await import_proc.communicate()
+            await import_proc.communicate((gpg_trusted_armored_keys.strip() + "\n").encode("utf-8"))
 
             verify_target = f"refs/tags/{commit_sha}" if is_tag else commit_sha
             argv = [

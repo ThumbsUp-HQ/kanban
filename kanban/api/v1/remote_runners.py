@@ -35,6 +35,7 @@ from database.session import RLSContext, RLSSessionFactory
 from kanban.api.deps import PrincipalContext, get_rls_session
 from kanban.api.problems import ProblemException, not_found
 from kanban.auth.mfa.policy import require_admin_aal2
+from kanban.logging import sanitize_log_arg
 from kanban.runners.hub import (
     MAX_FRAME_BYTES,
     REVOKED_CLOSE_CODE,
@@ -262,7 +263,7 @@ async def publish_runner_revocation(
     except Exception:
         logger.warning(
             "Failed to broadcast runner revocation notification for %s",
-            runner_id,
+            sanitize_log_arg(runner_id),
             exc_info=True,
         )
 

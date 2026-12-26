@@ -398,10 +398,10 @@ def test_case_2_symlink_toctou_and_toml_injection_blocked(
     orig_open = os.open
     orig_fchmod = os.fchmod
 
-    def _spy_open(path: str | os.PathLike[str], flags: int, mode: int = 0o777) -> int:
+    def _spy_open(path: str | os.PathLike[str], flags: int, mode: int | None = None) -> int:
         if Path(path) == cred_path:
             seen_flags.append(flags)
-        return orig_open(path, flags, mode)
+        return orig_open(path, flags) if mode is None else orig_open(path, flags, mode)
 
     def _spy_fchmod(fd: int, mode: int) -> None:
         seen_fchmod.append(mode)

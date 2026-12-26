@@ -379,9 +379,8 @@ async def run_pg_dump(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 env_password = parsed_url.password
         except (SQLAlchemyError, ValueError, TypeError) as exc:
             logger.warning(
-                "Could not parse database_url for pg_dump (%s): %s",
+                "Could not parse database_url for pg_dump (%s): ***",
                 type(exc).__name__,
-                redact_database_url(str(url_str)),
             )
 
     args = [

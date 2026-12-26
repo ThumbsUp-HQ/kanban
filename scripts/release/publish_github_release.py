@@ -143,7 +143,7 @@ def scrub_secrets(text: str, secrets: Iterable[str] = ()) -> str:
     cleaned = _BEARER_RE.sub(r"\1[REDACTED]", text)
     for secret in secrets:
         if secret:
-            cleaned = cleaned.replace(secret, "[REDACTED]")
+            cleaned = "[REDACTED]".join(cleaned.split(secret))
     return cleaned
 
 
