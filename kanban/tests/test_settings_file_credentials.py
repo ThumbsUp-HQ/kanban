@@ -56,6 +56,7 @@ def test_database_url_from_password_file_hidden_from_repr(
     password = _secret()
     pw_file = tmp_path / "pw"
     pw_file.write_text(password + "\n")
+    pw_file.chmod(0o600)
     monkeypatch.setenv("KANBAN_DB_HOST", "postgres")
     monkeypatch.setenv("KANBAN_DB_PASSWORD_FILE", str(pw_file))
     settings = Settings()
@@ -77,6 +78,7 @@ def test_explicit_database_url_wins_over_password_file(
     """Explicit database url wins over password file."""
     pw_file = tmp_path / "pw"
     pw_file.write_text(_secret())
+    pw_file.chmod(0o600)
     monkeypatch.setenv("KANBAN_DB_HOST", "postgres")
     monkeypatch.setenv("KANBAN_DB_PASSWORD_FILE", str(pw_file))
     monkeypatch.setenv("KANBAN_DATABASE_URL", "postgresql+asyncpg://u@h/d")
@@ -89,6 +91,7 @@ def test_password_file_without_host_leaves_database_url_unset(
     """Password file without host leaves database url unset."""
     pw_file = tmp_path / "pw"
     pw_file.write_text(_secret())
+    pw_file.chmod(0o600)
     monkeypatch.setenv("KANBAN_DB_PASSWORD_FILE", str(pw_file))
     assert Settings().database_url is None
 
@@ -110,6 +113,7 @@ def test_valkey_url_from_acl_file_hidden_from_repr(
     password = _secret()
     acl = tmp_path / "acl"
     acl.write_text(f"kanban:{password}\n")
+    acl.chmod(0o600)
     monkeypatch.setenv("KANBAN_VALKEY_ACL_FILE", str(acl))
     settings = Settings()
     assert settings.valkey_url is not None
@@ -124,6 +128,7 @@ def test_explicit_valkey_url_wins_over_acl_file(
     """Explicit valkey url wins over acl file."""
     acl = tmp_path / "acl"
     acl.write_text("u:p")
+    acl.chmod(0o600)
     monkeypatch.setenv("KANBAN_VALKEY_ACL_FILE", str(acl))
     monkeypatch.setenv("KANBAN_VALKEY_URL", "redis://explicit:6379/1")
     assert Settings().valkey_url == "redis://explicit:6379/1"

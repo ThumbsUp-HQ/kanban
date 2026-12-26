@@ -510,6 +510,7 @@ def test_resolve_relay_database_dsn_precedence(
     """Verify resolve_relay_database_dsn handles URL, password file, and default user."""
     pw_file = tmp_path / "relay_pw.txt"
     pw_file.write_text("s3cr3t\n", encoding="utf-8")
+    pw_file.chmod(0o600)
 
     explicit = "postgresql+asyncpg://kanban_relay:x@db:5432/kanban"
     monkeypatch.setenv("KANBAN_RELAY_DATABASE_URL", explicit)

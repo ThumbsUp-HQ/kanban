@@ -253,6 +253,62 @@ def _validate_summary_and_workpad(args: dict[str, Any]) -> None:
         )
 
 
+def _validate_optional_etag(args: dict[str, Any]) -> None:
+    """Validate optional caller-supplied etag format when present."""
+    if "etag" not in args or args["etag"] is None:
+        return
+    etag_val = args["etag"]
+    if (
+        not isinstance(etag_val, str)
+        or not etag_val.strip()
+        or not _ETAG_PATTERN.fullmatch(etag_val.strip().lower())
+    ):
+        raise KbMcpError(
+            McpErrorCode.VALIDATION_FAILED,
+            "etag must be a 12- to 64-character hex string",
+            hint="provide 12- to 64-character hex ETag from read_ticket",
+            field="etag",
+        )
+
+
+def _validate_assignees_and_collections(args: dict[str, Any]) -> None:
+    """Validate assignees_add secrets/surrogates and surrogate safety on string/list fields."""
+    for scalar_key in ("identifier", "priority", "cycle", "parent"):
+        val = args.get(scalar_key)
+        if isinstance(val, str):
+            assert_no_surrogates(val, field=scalar_key)
+
+    add_list = args.get("assignees_add")
+    if add_list is not None:
+        if not isinstance(add_list, list):
+            raise KbMcpError(
+                McpErrorCode.VALIDATION_FAILED,
+                "assignees_add must be an array of strings",
+                field="assignees_add",
+            )
+        for item in add_list:
+            validate_text_field(
+                item,
+                field_name="assignees_add",
+                max_bytes=1024,
+                allow_empty=True,
+                check_secrets=True,
+            )
+
+    for list_key in (
+        "assignees_remove",
+        "labels_add",
+        "labels_remove",
+        "modules_add",
+        "modules_remove",
+    ):
+        arr = args.get(list_key)
+        if isinstance(arr, list):
+            for item in arr:
+                if isinstance(item, str):
+                    assert_no_surrogates(item, field=list_key)
+
+
 def _validate_inputs(args: dict[str, Any]) -> tuple[str, bool, bool, bool]:
     """Validate all update_ticket arguments before executing upstream requests."""
     if "custom_fields" in args:
@@ -292,8 +348,10 @@ def _validate_inputs(args: dict[str, Any]) -> tuple[str, bool, bool, bool]:
             "lease_action must be 'renew', 'release', or 'keep'",
         )
 
+    _validate_assignees_and_collections(args)
     _validate_summary_and_workpad(args)
     has_desc, has_patch, has_append = _validate_description_ops(args)
+    _validate_optional_etag(args)
     return identifier_arg.strip(), has_desc, has_patch, has_append
 
 
@@ -401,6 +459,25 @@ def _raise_etag_conflict(issue_key: str, fresh_etag: str) -> None:
     )
 
 
+def _match_caller_etag(
+    provided: str,
+    curr_etag: str,
+    curr_sha: str,
+    preferred_etag: str,
+    issue_key: str,
+) -> str:
+    """Verify caller-supplied etag against current issue etag/sha256, raising CONFLICT_ETAG."""
+    if curr_etag and verify_short_or_full_etag(provided, curr_etag):
+        return curr_etag
+    if curr_sha and verify_short_or_full_etag(provided, curr_sha):
+        return curr_sha
+    if (curr_etag and _ETAG_PATTERN.fullmatch(curr_etag.lower())) or (
+        curr_sha and _ETAG_PATTERN.fullmatch(curr_sha.lower())
+    ):
+        _raise_etag_conflict(issue_key, preferred_etag)
+    return provided
+
+
 def _compute_description_patch(
     args: dict[str, Any],
     curr_issue: dict[str, Any],
@@ -413,20 +490,12 @@ def _compute_description_patch(
     curr_etag = _clean_etag_str(curr_issue.get("etag"))
     curr_sha = _clean_etag_str(curr_issue.get("description_sha256"))
     preferred_etag = curr_etag or curr_sha
+    caller_etag = args.get("etag")
 
     if has_desc:
-        provided = str(args["etag"]).strip()
-        if curr_etag and verify_short_or_full_etag(provided, curr_etag):
-            if_match_val = curr_etag
-        elif curr_sha and verify_short_or_full_etag(provided, curr_sha):
-            if_match_val = curr_sha
-        elif (curr_etag and _ETAG_PATTERN.fullmatch(curr_etag.lower())) or (
-            curr_sha and _ETAG_PATTERN.fullmatch(curr_sha.lower())
-        ):
-            _raise_etag_conflict(issue_key, preferred_etag)
-        else:
-            if_match_val = provided
-
+        if_match_val = _match_caller_etag(
+            str(caller_etag).strip(), curr_etag, curr_sha, preferred_etag, issue_key
+        )
         mode = args.get("description_mode", "replace")
         raw_desc = str(args["description"])
         combined = (
@@ -442,6 +511,11 @@ def _compute_description_patch(
             check_secrets=True,
         )
         return combined, if_match_val
+
+    if caller_etag is not None:
+        preferred_etag = _match_caller_etag(
+            str(caller_etag).strip(), curr_etag, curr_sha, preferred_etag, issue_key
+        )
 
     if has_patch:
         orig = str(args["original_text"])
@@ -635,7 +709,85 @@ async def _resolve_assignee_payload(a_str: str, ctx: McpRequestContext) -> dict[
             return {"principal": a_str}
     except KbMcpError:
         pass
+    validate_text_field(
+        a_str,
+        field_name="assignees_add",
+        max_bytes=1024,
+        allow_empty=False,
+        check_secrets=True,
+    )
     return {"free_text": a_str}
+
+
+def _apply_dates_and_modules(
+    args: dict[str, Any],
+    curr_issue: dict[str, Any],
+    patch_body: dict[str, Any],
+    changed_fields: list[str],
+) -> None:
+    """Apply date-order check and module_ids delta against curr_issue."""
+    for date_key in ("start_date", "due_date"):
+        if date_key in args:
+            patch_body[date_key] = args[date_key]
+            changed_fields.append(date_key)
+    eff_start = patch_body.get("start_date", curr_issue.get("start_date"))
+    eff_due = patch_body.get("due_date", curr_issue.get("due_date"))
+    if eff_start is not None and eff_due is not None and str(eff_due) < str(eff_start):
+        raise KbMcpError(
+            McpErrorCode.VALIDATION_FAILED, "due_date cannot be earlier than start_date"
+        )
+
+    if "modules_add" not in args and "modules_remove" not in args:
+        return
+    current_mods = list(curr_issue.get("module_ids") or [])
+    mods_set = {str(m) for m in current_mods}
+    if isinstance(args.get("modules_add"), list):
+        mods_set.update(str(m) for m in args["modules_add"])
+    if isinstance(args.get("modules_remove"), list):
+        mods_set.difference_update(str(m) for m in args["modules_remove"])
+    new_mods = list(mods_set)
+    if sorted(new_mods) != sorted(str(m) for m in current_mods):
+        patch_body["module_ids"] = new_mods
+        changed_fields.append("modules")
+
+
+async def _build_patch_body_and_changes(
+    args: dict[str, Any],
+    curr_issue: dict[str, Any],
+    issue_key: str,
+    resolver: EntityResolver,
+    desc_ops: tuple[bool, bool, bool],
+) -> tuple[dict[str, Any], list[str], str | None, str]:
+    """Compute full PATCH payload and changed_fields against a current issue snapshot."""
+    changed_fields: list[str] = []
+    patch_body: dict[str, Any] = {}
+
+    for scalar_key in ("summary", "priority", "parent"):
+        if scalar_key in args:
+            patch_body[scalar_key] = args[scalar_key]
+            changed_fields.append(scalar_key)
+
+    _apply_dates_and_modules(args, curr_issue, patch_body, changed_fields)
+
+    await _resolve_cycle_and_labels(
+        args,
+        curr_issue,
+        resolver=resolver,
+        patch_body=patch_body,
+        changed_fields=changed_fields,
+    )
+
+    combined_desc, if_match_val = _compute_description_patch(
+        args,
+        curr_issue,
+        issue_key,
+        desc_ops,
+    )
+    if combined_desc is not None:
+        patch_body["description_markdown"] = combined_desc
+        changed_fields.append("description")
+
+    return patch_body, changed_fields, combined_desc, if_match_val
 
 
 async def _sync_assignees(
@@ -763,75 +915,27 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
 
     issue_key = str(curr_issue.get("key", identifier))
     encoded_issue_key = encode_path_segment(issue_key, field_name="identifier", allow_slash=False)
-    changed_fields: list[str] = []
-    patch_body: dict[str, Any] = {}
-
-    if "summary" in args:
-        patch_body["summary"] = args["summary"]
-        changed_fields.append("summary")
-
-    if "start_date" in args:
-        patch_body["start_date"] = args["start_date"]
-        changed_fields.append("start_date")
-    if "due_date" in args:
-        patch_body["due_date"] = args["due_date"]
-        changed_fields.append("due_date")
-    eff_start = patch_body.get("start_date", curr_issue.get("start_date"))
-    eff_due = patch_body.get("due_date", curr_issue.get("due_date"))
-    if eff_start is not None and eff_due is not None and str(eff_due) < str(eff_start):
-        raise KbMcpError(
-            McpErrorCode.VALIDATION_FAILED, "due_date cannot be earlier than start_date"
-        )
-
-    if "priority" in args:
-        patch_body["priority"] = args["priority"]
-        changed_fields.append("priority")
-    if "parent" in args:
-        patch_body["parent"] = args["parent"]
-        changed_fields.append("parent")
-
-    if "modules_add" in args or "modules_remove" in args:
-        current_mods = list(curr_issue.get("module_ids") or [])
-        mods_set = {str(m) for m in current_mods}
-        if isinstance(args.get("modules_add"), list):
-            for m in args["modules_add"]:
-                mods_set.add(str(m))
-        if isinstance(args.get("modules_remove"), list):
-            for m in args["modules_remove"]:
-                mods_set.discard(str(m))
-        new_mods = list(mods_set)
-        if sorted(new_mods) != sorted(str(m) for m in current_mods):
-            patch_body["module_ids"] = new_mods
-            changed_fields.append("modules")
-
     resolver = EntityResolver(
         ctx.client, subject_token=ctx.subject_token, mcp_session_id=ctx.session_id
     )
-    await _resolve_cycle_and_labels(
-        args,
-        curr_issue,
-        resolver=resolver,
-        patch_body=patch_body,
-        changed_fields=changed_fields,
-    )
-
     desc_ops = (has_desc, has_patch, has_append)
-    combined_desc, if_match_val = _compute_description_patch(
+    patch_body, changed_fields, combined_desc, if_match_val = await _build_patch_body_and_changes(
         args,
         curr_issue,
         issue_key,
+        resolver,
         desc_ops,
     )
-    if combined_desc is not None:
-        patch_body["description_markdown"] = combined_desc
-        changed_fields.append("description")
 
     patched_issue: dict[str, Any] = curr_issue
-    max_attempts = 2 if (has_patch or has_append) and combined_desc is not None else 1
+    has_caller_etag = args.get("etag") is not None
+    max_attempts = (
+        2 if (has_patch or has_append) and combined_desc is not None and not has_caller_etag else 1
+    )
     if patch_body:
         for attempt in range(max_attempts):
             patch_headers: dict[str, str] = {}
-            if if_match_val and (has_desc or combined_desc is not None):
+            if if_match_val and (has_desc or has_caller_etag or combined_desc is not None):
                 patch_headers["If-Match"] = f'"{if_match_val}"'
             if args.get("fencing_token") is not None:
                 patch_headers["X-Fencing-Token"] = str(args["fencing_token"])
@@ -860,20 +964,20 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
                     )
                 if isinstance(fresh_issue, dict) and attempt + 1 < max_attempts:
                     curr_issue = fresh_issue
-                    combined_desc, if_match_val = _compute_description_patch(
+                    (
+                        patch_body,
+                        changed_fields,
+                        combined_desc,
+                        if_match_val,
+                    ) = await _build_patch_body_and_changes(
                         args,
                         curr_issue,
                         issue_key,
+                        resolver,
                         desc_ops,
                     )
-                    if combined_desc is None:
-                        patch_body.pop("description_markdown", None)
-                        if "description" in changed_fields:
-                            changed_fields.remove("description")
-                        if not patch_body:
-                            break
-                    else:
-                        patch_body["description_markdown"] = combined_desc
+                    if not patch_body:
+                        break
                     continue
                 fresh_sha = (
                     _clean_etag_str(

@@ -27,13 +27,16 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import errno
 import ipaddress
 import json
 import logging
+import math
 import os
 import re
+import stat
 import struct
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple
 
 from kanban.sandbox.nsjail_runner import (
@@ -56,6 +59,8 @@ MAX_REQUEST_FRAME_BYTES: Final[int] = 262_144  # 256 KiB
 MAX_RESPONSE_FRAME_BYTES: Final[int] = 131_072  # 128 KiB
 MAX_STDOUT_BYTES: Final[int] = 65_536  # 64 KiB
 MAX_TIER_B_TIMEOUT_MS: Final[int] = 3_000
+MAX_CLIENT_TIMEOUT_MS: Final[int] = 30_000
+MAX_CLIENT_TIMEOUT_S: Final[float] = 300.0
 HEADER_STRUCT: Final[struct.Struct] = struct.Struct(">I")
 
 DEFAULT_CONNECT_TIMEOUT_S: Final[float] = 2.0
@@ -76,6 +81,58 @@ _MSG_MALFORMED: Final[str] = "Sandbox worker returned a malformed response"
 _MSG_MALFORMED_ERROR: Final[str] = "Sandbox worker returned a malformed error reply"
 _MSG_REPORTED_UNAVAILABLE: Final[str] = "Sandbox worker reports sandbox unavailable"
 _UNIX_PREFIX: Final[str] = "unix:"
+_PROD_MODES: Final[frozenset[str]] = frozenset({"production", "production_multi_container"})
+_TRUE_VALUES: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
+
+
+def _is_loopback_host(host: str | None) -> bool:
+    """Return True if host is localhost or a loopback IP literal (127.0.0.0/8 or ::1)."""
+    if not host:
+        return False
+    cleaned = host.strip().lower()
+    if cleaned == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(cleaned).is_loopback
+    except ValueError:
+        return False
+
+
+def _validate_unix_socket_owner(st: os.stat_result) -> None:
+    """Verify Unix socket owner UID is root or current process UID."""
+    if not hasattr(os, "geteuid"):
+        return
+    uid = os.geteuid()
+    if uid == 0 and st.st_uid != 0:
+        msg = "Sandbox Unix socket must be owned by root"
+        raise PermissionError(msg)
+    if uid != 0 and st.st_uid not in (uid, 0):
+        msg = "Sandbox Unix socket owner UID mismatch"
+        raise PermissionError(msg)
+
+
+def _validate_unix_socket_path(sock_path: str) -> None:
+    """Enforce lstat, non-symlink ancestors, socket type, owner, and mode checks."""
+    p = Path(sock_path)
+    for ancestor in reversed(p.parents):
+        if str(ancestor) == "/":
+            continue
+        anc_st = os.lstat(ancestor)
+        if stat.S_ISLNK(anc_st.st_mode) or not stat.S_ISDIR(anc_st.st_mode):
+            msg = "Sandbox Unix socket parent path must not be a symlink"
+            raise OSError(errno.ELOOP, msg)
+
+    st = os.lstat(sock_path)
+    if stat.S_ISLNK(st.st_mode):
+        msg = "Sandbox Unix socket must not be a symlink"
+        raise OSError(errno.ELOOP, msg)
+    if not stat.S_ISSOCK(st.st_mode):
+        msg = "Sandbox endpoint path is not a Unix domain socket"
+        raise OSError(errno.ENOTSOCK, msg)
+    if stat.S_IMODE(st.st_mode) & 0o022:
+        msg = "Sandbox Unix socket permissions are too permissive"
+        raise PermissionError(msg)
+    _validate_unix_socket_owner(st)
 
 
 class SandboxEndpoint(NamedTuple):
@@ -167,14 +224,42 @@ class RemoteSandboxTierBRunner:
         *,
         connect_timeout_s: float = DEFAULT_CONNECT_TIMEOUT_S,
         io_timeout_s: float = DEFAULT_IO_TIMEOUT_S,
+        allow_non_loopback_tcp: bool | None = None,
     ) -> None:
         """Validate the endpoint and timeouts; raises ``ValueError`` on misconfiguration."""
-        if connect_timeout_s <= 0 or io_timeout_s <= 0:
-            msg = "Sandbox client timeouts must be positive"
-            raise ValueError(msg)
+        timeouts: tuple[object, ...] = (connect_timeout_s, io_timeout_s)
+        for t_obj in timeouts:
+            if (
+                isinstance(t_obj, bool)
+                or not isinstance(t_obj, (int, float))
+                or math.isnan(t_obj)
+                or math.isinf(t_obj)
+                or t_obj <= 0
+                or t_obj > MAX_CLIENT_TIMEOUT_S
+            ):
+                msg = "Sandbox client timeouts must be positive finite numbers"
+                raise ValueError(msg)
         self._endpoint = parse_sandbox_endpoint(addr)
-        self._connect_timeout_s = connect_timeout_s
-        self._io_timeout_s = io_timeout_s
+        if self._endpoint.kind == "tcp" and not _is_loopback_host(self._endpoint.host):
+            mode = (
+                (
+                    os.environ.get("KB_DEPLOYMENT_MODE")
+                    or os.environ.get("KANBAN_DEPLOYMENT_MODE")
+                    or ""
+                )
+                .strip()
+                .lower()
+            )
+            opt_in = (
+                os.environ.get("KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP") or ""
+            ).strip().lower() in _TRUE_VALUES
+            if allow_non_loopback_tcp is False or (
+                allow_non_loopback_tcp is None and mode in _PROD_MODES and not opt_in
+            ):
+                msg = "Plaintext non-loopback TCP sandbox endpoint is disallowed in production mode"
+                raise ValueError(msg)
+        self._connect_timeout_s = float(connect_timeout_s)
+        self._io_timeout_s = float(io_timeout_s)
 
     @classmethod
     def from_env(
@@ -185,7 +270,18 @@ class RemoteSandboxTierBRunner:
         raw = env.get(SANDBOX_ADDR_ENV_VAR, "").strip()
         if not raw:
             return None
-        return cls(raw)
+        mode = (
+            (env.get("KB_DEPLOYMENT_MODE") or env.get("KANBAN_DEPLOYMENT_MODE") or "")
+            .strip()
+            .lower()
+        )
+        opt_in = (
+            env.get("KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP") or ""
+        ).strip().lower() in _TRUE_VALUES
+        allow_tcp: bool | None = None
+        if mode in _PROD_MODES and not opt_in:
+            allow_tcp = False
+        return cls(raw, allow_non_loopback_tcp=allow_tcp)
 
     @property
     def endpoint(self) -> SandboxEndpoint:
@@ -199,6 +295,9 @@ class RemoteSandboxTierBRunner:
     async def _open(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         ep = self._endpoint
         if ep.kind == "unix":
+            if ep.path is None:
+                raise _unavailable(_MSG_UNREACHABLE)
+            _validate_unix_socket_path(ep.path)
             coro = asyncio.open_unix_connection(ep.path)
         else:
             coro = asyncio.open_connection(ep.host, ep.port)
@@ -269,8 +368,14 @@ class RemoteSandboxTierBRunner:
         worker has no egress proxy channel, so secrets must not cross the wire.
         """
         del policy, token, app, kwargs
-        if isinstance(timeout_ms, bool) or timeout_ms <= 0:
-            msg = "timeout_ms must be a positive integer"
+        timeout_obj: object = timeout_ms
+        if (
+            isinstance(timeout_obj, bool)
+            or not isinstance(timeout_obj, int)
+            or timeout_obj <= 0
+            or timeout_obj > MAX_CLIENT_TIMEOUT_MS
+        ):
+            msg = f"timeout_ms must be a positive integer <= {MAX_CLIENT_TIMEOUT_MS}"
             raise ValueError(msg)
         request = {
             "op": "execute",
@@ -283,9 +388,8 @@ class RemoteSandboxTierBRunner:
         if len(frame) > MAX_REQUEST_FRAME_BYTES:
             too_large = f"Request payload exceeds maximum {MAX_REQUEST_FRAME_BYTES} bytes"
             raise SandboxExecutionError(_CODE_PAYLOAD_TOO_LARGE, too_large)
-        reply = await self._exchange(
-            frame, response_timeout_s=timeout_ms / 1000.0 + self._io_timeout_s
-        )
+        bounded_exec_s = min(timeout_ms, MAX_TIER_B_TIMEOUT_MS) / 1000.0
+        reply = await self._exchange(frame, response_timeout_s=bounded_exec_s + self._io_timeout_s)
 
         if reply.get("ok") is not True:
             raise self._map_failure(reply)
