@@ -335,14 +335,17 @@ async def test_replay_pass_scenario(
     assert f"Grade: {decision.grade}" in ticket.comments[0]
     assert "Approved" in ticket.comments[0]
 
+    gate_payload = ticket.gate_payload()
+    assert gate_payload["passed"] is True
+    assert gate_payload["grade"] == decision.grade
+    assert gate_payload["comment"] == decision.reason_markdown
+    assert gate_payload["findings"] == list(decision.cited_files)
+
     res = await transition_ticket(
         {"identifier": "KAN-546", "to_state": "Done"},
-        client=McpClientStub(ticket.gate_payload()),  # type: ignore[arg-type]
+        client=McpClientStub(gate_payload),  # type: ignore[arg-type]
     )
-    assert res["passed"] is True
-    assert res["grade"] == decision.grade
-    assert res["comment"] == decision.reason_markdown
-    assert res["findings"] == list(decision.cited_files)
+    assert res == {"key": "KAN-546", "state": "Done"}
 
 
 async def test_replay_reject_scenario(
@@ -369,13 +372,18 @@ async def test_replay_reject_scenario(
     assert "vetoed" in ticket.comments[0]
     assert f"Grade: {decision.grade}" in ticket.comments[0]
 
+    gate_payload = ticket.gate_payload()
+    assert gate_payload["passed"] is False
+
     res = await transition_ticket(
         {"identifier": "KAN-546", "to_state": "Done"},
-        client=McpClientStub(ticket.gate_payload()),  # type: ignore[arg-type]
+        client=McpClientStub(gate_payload),  # type: ignore[arg-type]
     )
-    assert res["passed"] is False
+    assert res["key"] == "KAN-546"
+    assert res["verdict"] == "reject"
     assert res["grade"] == decision.grade
     assert res["comment"] == decision.reason_markdown
+    assert res["findings"] == list(decision.cited_files)
 
 
 @pytest.mark.parametrize("cassette", [PASS_CASSETTE, REJECT_CASSETTE])
