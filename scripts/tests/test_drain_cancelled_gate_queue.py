@@ -22,10 +22,13 @@ from pathlib import Path
 from typing import Any, Self
 
 import pytest
+import yaml
 
 from kanban.issues.proof import validate_reality_checker_report
 from kanban.workflows.async_gate import _gate_result_from_row
+from mcp.protocol import InMemorySessionStore
 from mcp.query_dsl import normalize_search_tickets_args, parse_search_query_dsl
+from mcp.registry import Surface
 from mcp.surfaces.agent.complete_work import _format_complete_response
 from mcp.surfaces.agent.transition_ticket import _format_transition_response
 from mcp.yaml_out import dump_yaml
@@ -87,7 +90,7 @@ class _FakeMcpClient(mod.McpHttpClient):
 
     def __init__(self, handler: Any) -> None:  # noqa: ANN401 - flexible test callback
         super().__init__(
-            "https://k.hackedyour.info/mcp/agent",
+            "http://127.0.0.1:8080/mcp/agent",
             "super-secret-token-value",
             sleep_fn=lambda _s: None,
         )
@@ -210,6 +213,7 @@ Zero regressions.
         "````markdown\n```\n## Realistic Quality Certification\n"
         "Verdict: NEEDS_WORK\nGrade: F\n```\n````",
     )
+    validate_reality_checker_report(four_backtick_valid, require_ready=True)
     assert mod.parse_ready_rc_report(four_backtick_valid) == {"verdict": "READY", "grade": "A+"}
 
     # Inline HTML comment followed by fence on same line + table non-passing grade rejected
@@ -1638,7 +1642,7 @@ def test_real_yaml_wire_empty_search_and_query_dsl_normalization(
     # Verify real MCP Query DSL normalization accepts our exact search_tickets arguments
     norm_pending = normalize_search_tickets_args(recorded_args[0])
     ast_pending = parse_search_query_dsl(norm_pending["query"])
-    assert ast_pending.project == "KAN"
+    assert ast_pending.project is None
     assert ast_pending.gate_status == "pending"
     assert ast_pending.include_closed is True
 
@@ -2151,3 +2155,319 @@ def test_default_base_url_loopback_and_session_id_validation(
         with pytest.raises(mod.McpTransportError, match=expected_err):
             client._send_rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize"}, "initialize")  # noqa: SLF001
         assert client.session_id is None
+
+
+def test_real_inmemory_session_store_token_and_empty_session_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """C1: Real 282-char InMemorySessionStore mcss1. token works; empty sid ignored."""
+    store = InMemorySessionStore(hmac_key=b"\x42" * 32)
+    session = store.create_session(
+        Surface.AGENT,
+        token_sha256=b"\xab" * 32,
+        scope_fingerprint=b"\xcd" * 32,
+        protocol_version=mod.MCP_PROTOCOL_VERSION,
+    )
+    real_sid = session.session_id
+    assert real_sid.startswith("mcss1.")
+    assert len(real_sid) == 282
+    assert len(real_sid) <= mod.MAX_SESSION_ID_LEN
+
+    seen_sids: list[str | None] = []
+    client = mod.McpHttpClient(
+        "http://127.0.0.1:8080/mcp/agent",
+        "tok_real_sid",
+        sleep_fn=lambda _s: None,
+    )
+
+    def serve(req: urllib.request.Request, *, timeout: float = 0.0) -> _FakeHttpResponse:
+        del timeout
+        seen_sids.append(req.get_header("Mcp-session-id"))
+        req_obj = json.loads((req.data if isinstance(req.data, bytes) else b"{}").decode("utf-8"))
+        method = req_obj.get("method")
+        if method == "initialize":
+            body = json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_obj["id"],
+                    "result": {"protocolVersion": mod.MCP_PROTOCOL_VERSION},
+                }
+            ).encode("utf-8")
+            return _FakeHttpResponse(body, session_id=real_sid)
+        if method == "notifications/initialized":
+            return _FakeHttpResponse(b"", session_id="")
+        body = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": req_obj["id"],
+                "result": {"content": [{"type": "text", "text": dump_yaml({"total": 0})}]},
+            }
+        ).encode("utf-8")
+        return _FakeHttpResponse(body, session_id="")
+
+    monkeypatch.setattr(client.opener, "open", serve)
+    res = client.call_tool("search_tickets", {"gate_status": "pending", "include_closed": True})
+    assert res == {"total": 0}
+    assert client.session_id == real_sid
+    assert seen_sids == [None, real_sid, real_sid]
+
+
+def test_real_dump_yaml_flow_wrapped_search_and_full_ticket_round_trip() -> None:
+    """C2: Real dump_yaml multi-item >1000-char flow lists & read_ticket(lod='full') round-trip."""
+    long_summary = "Verify strict security boundary and YAML wire fidelity " * 5
+    search_payload: dict[str, Any] = {
+        "total": 4,
+        "items": [
+            {
+                "key": f"KAN-{910 + idx}",
+                "summary": f"[DONE] #{idx} {long_summary.strip()}",
+                "state": "Cancelled",
+                "priority": "high",
+            }
+            for idx in range(4)
+        ],
+    }
+    search_yaml = dump_yaml(search_payload)
+    assert len(search_yaml) > 1000
+    assert "\n" in search_yaml.strip()
+    assert mod.parse_inline_safe_yaml(search_yaml) == search_payload
+    assert mod.parse_inline_safe_yaml(search_yaml) == yaml.safe_load(search_yaml)
+
+    full_ticket: dict[str, Any] = {
+        "key": "KAN-910",
+        "summary": "Check 'single' and \"double\" quotes: with colon",
+        "state": "Done",
+        "description_markdown": (
+            "  leading two spaces line\n"
+            "  second indented line\n"
+            "plain line\n"
+            "    four space code line\n"
+            "no trailing newline"
+        ),
+        "workpad": "  indented workpad\n# heading\n\ntrailing newline\n",
+        "comments": [
+            {
+                "id": "c-1",
+                "author": "rc",
+                "body": "  tab\there\n  and 'quotes' plus \"double\"\n",
+            }
+        ],
+        "quoted_tab_wrap": ("first part with\ttab and " + ("word " * 220) + "ending"),
+        "latest_gate_verdict": {
+            "execution_id": "22222222-2222-2222-2222-222222222222",
+            "decision": "approve",
+            "hook_name": "agency-reality-checker-done-gate",
+            "completed_at": "2026-12-26T18:10:00Z",
+        },
+    }
+    full_yaml = dump_yaml(full_ticket)
+    assert "|2-" in full_yaml
+    parsed_full = mod.parse_inline_safe_yaml(full_yaml)
+    assert parsed_full == yaml.safe_load(full_yaml)
+    assert parsed_full["description_markdown"] == full_ticket["description_markdown"]
+    assert parsed_full["workpad"] == full_ticket["workpad"]
+    assert parsed_full["comments"] == full_ticket["comments"]
+    assert parsed_full["latest_gate_verdict"] == full_ticket["latest_gate_verdict"]
+
+    # Explicit indentation/chomping variants + folded paragraphs + double-quoted backslash wrap
+    edge_yaml = (
+        "lit_keep: |+2\n"
+        "    kept\n"
+        "\n"
+        "fold_ind: >2-\n"
+        "    line a\n"
+        "    line b\n"
+        "fold_keep: >+\n"
+        "  alpha\n"
+        'dq_wrap: "hello\\\n'
+        '  world"\n'
+        "sq_para: 'para one\n"
+        "\n"
+        "  para two'\n"
+        "seq_ind:\n"
+        "- |2-\n"
+        "    seq indent\n"
+    )
+    edge_parsed = mod.parse_inline_safe_yaml(edge_yaml)
+    assert edge_parsed["lit_keep"] == "  kept\n\n"
+    assert edge_parsed["fold_ind"] == "  line a   line b"
+    assert edge_parsed["fold_keep"] == "alpha\n"
+    assert edge_parsed["dq_wrap"] == "helloworld"
+    assert edge_parsed["sq_para"] == "para one\npara two"
+    assert edge_parsed["seq_ind"] == ["  seq indent"]
+    assert mod.parse_inline_safe_yaml(r'dq_esc: "a\ b\x41\u0042\U00000043\z"') == {
+        "dq_esc": "a bABC\\z"
+    }
+
+    with pytest.raises(mod.McpTransportError, match="Unterminated"):
+        mod.parse_inline_safe_yaml("items: [{key: KAN-1\n")
+    with pytest.raises(mod.McpTransportError, match="Unterminated"):
+        mod.parse_inline_safe_yaml("note: 'unterminated\n")
+
+
+def test_r5_verdict_allowlist_and_post_transition_read_isolation(tmp_path: Path) -> None:
+    """M1/M2: Unknown non-passing verdicts fail closed; read_ticket McpToolError isolates."""
+    check = mod._has_rejected_gate_verdict  # noqa: SLF001
+    for unknown in ("canceled", "needs-work", "aborted", "denied", "revoked", "mystery"):
+        assert check({"verdict": unknown}) is True
+        assert check({"decision": unknown}) is True
+        assert check({"gate": {"verdict": unknown}}) is True
+        assert check({"gate": {"decision": unknown}}) is True
+        assert check({"latest_gate_verdict": {"decision": unknown}}) is True
+        assert check({"latest_gate_verdict": {"verdict": unknown}}) is True
+    assert check({"latest_gate_verdict": {"decision": "approve", "grade": "C"}}) is True
+    assert check({"latest_gate_verdict": {"decision": "approve", "grade": "A"}}) is False
+
+    qa_root = tmp_path / "docs" / "qa"
+    for key in ("KAN-90", "KAN-91"):
+        _make_qa_ticket(qa_root, key, with_rc_report=True, canonical_rc=True)
+    secret = "tok_read_err_910"
+    items = [
+        {"key": "KAN-90", "summary": "[DONE] Fail read"},
+        {"key": "KAN-91", "summary": "[DONE] Ok"},
+    ]
+
+    def handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
+        if tool == "search_tickets":
+            return (
+                {"total": 0}
+                if args.get("gate_status") == "pending"
+                else {"total": 2, "items": items}
+            )
+        ident = str(args.get("identifier", ""))
+        if tool == "read_ticket" and ident == "KAN-90":
+            msg = f"READ_FAIL leak={secret}"
+            raise mod.McpToolError(msg)
+        if tool == "read_ticket":
+            return {"key": ident, "summary": f"[DONE] {ident}"}
+        if tool == "complete_work":
+            return {"key": ident, "state": "Done", "verdict": "approve", "grade": "A"}
+        return {"key": ident}
+
+    client = _FakeMcpClient(handler)
+    client._token = secret  # noqa: SLF001
+    cfg = _make_config(tmp_path, poll_seconds=5)
+    summary = mod.drain_queue(client, cfg, sleep_fn=lambda _s: None)
+    assert summary.bounced == 1
+    assert summary.done == 1
+    st = mod.load_state_file(cfg.state_path, project="KAN")
+    assert st["tickets"]["KAN-90"]["status"] == "bounced"
+    assert secret not in st["tickets"]["KAN-90"]["last_error"]
+    assert "[REDACTED]" in st["tickets"]["KAN-90"]["last_error"]
+    assert st["tickets"]["KAN-91"]["status"] == "done"
+
+
+def test_r5_m3_m4_parity_and_artifact_priority(tmp_path: Path) -> None:
+    """M3/M4: FAIL-closed-mode parity and top-level proof file prioritization."""
+    # M3: FAIL-closed-mode matches proof.py _FAIL_CONTRA_RE
+    bad_fail_compound = _VALID_RC_REPORT + "\nNote: FAIL-closed-mode\n"
+    with pytest.raises(ValueError, match="FAIL"):
+        validate_reality_checker_report(bad_fail_compound, require_ready=True)
+    assert mod.is_valid_rc_report_body(bad_fail_compound) is False
+
+    # M4: Top-level proof files prioritized ahead of 55 subdirectory files
+    qa_root = tmp_path / "prio" / "docs" / "qa"
+    ticket_dir = qa_root / "KAN-95"
+    sub_dir = ticket_dir / "aaa-screens"
+    sub_dir.mkdir(parents=True)
+    for idx in range(55):
+        (sub_dir / f"shot-{idx:02d}.png").write_bytes(b"png")
+    (ticket_dir / "build-check.txt").write_text(
+        "CI: https://dash.hackedyour.info/runs/999\n", encoding="utf-8"
+    )
+    (ticket_dir / "reality-checker-report.md").write_text(_VALID_RC_REPORT, encoding="utf-8")
+    arts, ci_url, rc_info, _ = mod.discover_qa_artifacts(qa_root, "KAN-95")
+    assert len(arts) == mod.MAX_ARTIFACTS
+    assert "docs/qa/KAN-95/build-check.txt" in arts
+    assert "docs/qa/KAN-95/reality-checker-report.md" in arts
+    assert ci_url == "https://dash.hackedyour.info/runs/999"
+    assert rc_info == {"verdict": "READY", "grade": "A"}
+
+
+def test_r5_m4_global_pending_fallback_and_max_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """M4: Global pending fallback and MAX_SEARCH_PAGES pagination cap."""
+    seen_pending_args: list[dict[str, Any]] = []
+
+    def fallback_handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
+        assert tool == "search_tickets"
+        seen_pending_args.append(dict(args))
+        if "project" not in args:
+            msg = "KEY_SCOPE_VIOLATION: project scope required"
+            raise mod.McpToolError(msg)
+        return {"total": 0}
+
+    mod._wait_for_no_pending_gates(  # noqa: SLF001
+        _FakeMcpClient(fallback_handler),
+        project="KAN",
+        poll_seconds=5,
+        sleep_fn=lambda _s: None,
+    )
+    assert len(seen_pending_args) == 2
+    assert "project" not in seen_pending_args[0]
+    assert seen_pending_args[1]["project"] == "KAN"
+
+    def double_err_handler(_t: str, _a: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
+        msg = "KEY_SCOPE_VIOLATION"
+        raise mod.McpToolError(msg)
+
+    with pytest.raises(mod.McpToolError, match="KEY_SCOPE_VIOLATION"):
+        mod._wait_for_no_pending_gates(  # noqa: SLF001
+            _FakeMcpClient(double_err_handler),
+            project="KAN",
+            poll_seconds=5,
+            sleep_fn=lambda _s: None,
+        )
+
+    monkeypatch.setattr(mod, "MAX_SEARCH_PAGES", 2)
+    page_counter = {"n": 0}
+
+    def many_pages(_t: str, _a: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
+        page_counter["n"] += 1
+        return {
+            "total": 100,
+            "items": [{"key": f"KAN-{page_counter['n']}", "summary": "[DONE] P"}],
+            "next_cursor": f"c-{page_counter['n']}",
+        }
+
+    with pytest.raises(mod.McpTransportError, match="exceeded 2 pages"):
+        mod._fetch_cancelled_candidates(  # noqa: SLF001
+            _FakeMcpClient(many_pages), project="KAN", prefixes=("[DONE]",)
+        )
+    with pytest.raises(mod.McpTransportError, match="exceeded 2 pages"):
+        mod._is_ticket_pending_in_search(  # noqa: SLF001
+            _FakeMcpClient(many_pages), project="KAN", ticket_key="KAN-999"
+        )
+
+
+def test_r5_m4_async_transition_success(tmp_path: Path) -> None:
+    """M4: Async pending_gate transition_ticket returning In Progress succeeds."""
+    tr_ok_qa = tmp_path / "tr_ok" / "docs" / "qa"
+    _make_qa_ticket(tr_ok_qa, "KAN-96", with_rc_report=True, canonical_rc=True)
+    tr_polls = {"n": 0}
+
+    def tr_ok_handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
+        if tool == "search_tickets":
+            return (
+                {"total": 0}
+                if args.get("gate_status") == "pending"
+                else {"total": 1, "items": [{"key": "KAN-96", "summary": "[DONE] Async ok"}]}
+            )
+        if tool == "transition_ticket":
+            return {"key": "KAN-96", "status": "pending_gate", "execution_id": "tx-1"}
+        if tool == "read_ticket":
+            tr_polls["n"] += 1
+            if tr_polls["n"] == 1:
+                return {"key": "KAN-96", "state": "In Progress"}
+            return {"key": "KAN-96", "summary": "[DONE] Async ok"}
+        if tool == "complete_work":
+            return {"key": "KAN-96", "state": "Done", "verdict": "approve", "grade": "A"}
+        return {"key": "KAN-96"}
+
+    tr_ok_cfg = _make_config(tmp_path / "tr_ok", poll_seconds=5)
+    tr_ok_summary = mod.drain_queue(
+        _FakeMcpClient(tr_ok_handler), tr_ok_cfg, sleep_fn=lambda _s: None
+    )
+    assert tr_ok_summary.done == 1
+    assert tr_ok_summary.bounced == 0
