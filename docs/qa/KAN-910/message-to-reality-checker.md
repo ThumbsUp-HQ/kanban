@@ -2,36 +2,43 @@
 
 | File | Range | Purpose |
 | :--- | :--- | :--- |
-| `scripts/drain_cancelled_gate_queue.py` | `#L75-L115` | M3 safe loopback `DEFAULT_BASE_URL` (`http://127.0.0.1:8080/mcp/agent`) and L3 `MAX_SESSION_ID_LEN` |
-| `scripts/drain_cancelled_gate_queue.py` | `#L175-L200` | M1 expanded `_REJECTED_GATE_STATES` (`cancelled`, `timeout`, `needs work`) and `_PASSING_GATE_VERDICTS` |
-| `scripts/drain_cancelled_gate_queue.py` | `#L1425-L1480` | L3 `_validate_session_id` (rejects non-str, control/C1/surrogates, length > 256) called in `_send_rpc` |
-| `scripts/drain_cancelled_gate_queue.py` | `#L1780-L1835` | C1 `_is_non_passing_grade` and `_has_rejected_gate_verdict` for real sync `complete_work`/`transition_ticket` wire shapes |
-| `scripts/drain_cancelled_gate_queue.py` | `#L1935-L2055` | M2/L2 per-ticket `McpToolError` isolation on `transition_ticket` & `update_ticket` plus `_assert_structured_response` |
-| `scripts/tests/test_drain_cancelled_gate_queue.py` | `#L1945-L2045` | C1/M1 real `_gate_result_from_row` + `_format_complete_response` / `_format_transition_response` contract tests |
-| `scripts/tests/test_drain_cancelled_gate_queue.py` | `#L2043-L2145` | M2/L2 `McpToolError` isolation, `update_ticket` structured check, M3 default URL, and L3 session-id tests |
+| `scripts/drain_cancelled_gate_queue.py` | `#L75-L115` | C1 `MAX_SESSION_ID_LEN = 1024`, M4 `MAX_SEARCH_PAGES = 100`, safe loopback `DEFAULT_BASE_URL` |
+| `scripts/drain_cancelled_gate_queue.py` | `#L139-L150` | M3 `_RC_CONTRADICTION_RE` aligned with `kanban/issues/proof.py` `_FAIL_CONTRA_RE` |
+| `scripts/drain_cancelled_gate_queue.py` | `#L475-L490` | M3 `_normalize_h2_heading` aligned with `kanban/issues/proof.py` (`S`, `C`, `Z` only) |
+| `scripts/drain_cancelled_gate_queue.py` | `#L675-L710` | M4 `_collect_ticket_qa_files` prioritizing top-level proof files before `MAX_ARTIFACTS` |
+| `scripts/drain_cancelled_gate_queue.py` | `#L979-L1300` | C2 explicit block scalar indicators (`|2-`, `|+2`, `>2-`), wrapped flow/quoted YAML, and `_decode_double_quoted_yaml` |
+| `scripts/drain_cancelled_gate_queue.py` | `#L1820-L1955` | M4 `MAX_SEARCH_PAGES` cap and unscoped global `gate_status="pending"` check with project fallback |
+| `scripts/drain_cancelled_gate_queue.py` | `#L1996-L2055` | M1 fail-closed `_is_non_passing_verdict` / `_has_rejected_gate_verdict` allowlist |
+| `scripts/drain_cancelled_gate_queue.py` | `#L2218-L2270` | M2 per-ticket `McpToolError` isolation on post-transition `read_ticket` |
+| `scripts/tests/test_drain_cancelled_gate_queue.py` | `#L2160-L2480` | C1 real 282-char `InMemorySessionStore` `mcss1.` token, C2 `dump_yaml` round-trips, M1/M2/M3/M4 regression tests |
 
-Additional reference line anchors: `_extract_rc_sections` (`scripts/drain_cancelled_gate_queue.py#L515`), `_clean_ci_candidate_url` (`#L641`), `save_state_file_atomic` (`#L854`), `_parse_search_items` (`#L1607`), `_is_ticket_pending_in_search` (`#L1703`), `_poll_target_until_settled` (`#L1862`), `_build_complete_work_args` (`#L1886`), `drain_queue` (`#L2086`).
+Code commit pinned in `unit-test-results.txt` and `build-check.txt`: `5ebfe4fd0225196c99157d394961d81e09e24d3d` (`git-diff.patch` generated against `7cf13d94d~1`, strictly 2 `new file mode 100644` entries, `4981` lines).
 
-## Round 4 Remediation Summary (KAN-910-rc-r3.md)
+## Round 5 Remediation Summary (KAN-910-rc-r4.md)
 
-All Round 3 Clean-Room Reality Checker findings (`C1`, `M1`, `M2`, `M3`, `M4`, `L2`, `L3`, `L4`) are fixed in `scripts/drain_cancelled_gate_queue.py` and `scripts/tests/test_drain_cancelled_gate_queue.py` while remaining 100% pure Python stdlib (zero subprocess/shell, enforced by AST test).
+All Round 4 Clean-Room Reality Checker findings (`C1`, `C2`, `M1`, `M2`, `M3`, `M4`) are fixed in `scripts/drain_cancelled_gate_queue.py` and `scripts/tests/test_drain_cancelled_gate_queue.py` while keeping `scripts/drain_cancelled_gate_queue.py` 100% pure Python stdlib (zero subprocess/shell, AST-enforced).
 
-1. **C1 + M1 (Synchronous `complete_work`/`transition_ticket` verdict handling):**
-   - Expanded `_REJECTED_GATE_STATES` (`#L178-L194`) to include `"cancelled"`, `"timeout"`, and `"needs work"`.
-   - Added `_PASSING_GATE_VERDICTS = frozenset({"approve", "approved", "ready", "pass"})` and `_is_non_passing_grade` (`#L1782-L1787`).
-   - Updated `_has_rejected_gate_verdict` (`#L1790-L1832`) to normalize top-level `verdict` (`.strip().lower()`) against `_REJECTED_GATE_STATES`, reject when `payload.get("passed") is False`, reject when `grade` is present and non-passing (`not in {"A", "A+", "A-"}`), reject when `comment`/`findings` keys are present with a non-passing verdict, apply the same checks on nested `gate` dicts, and normalize `latest_gate_verdict.verdict` against `_REJECTED_GATE_STATES`.
-2. **M2 + L2 (Per-ticket `McpToolError` isolation & `update_ticket` structured assertion):**
-   - `_transition_ticket_to_in_progress` (`#L1937-L1960`) and `_process_single_ticket` (`#L2015-L2035`) catch `McpToolError`, persist redacted `last_error` with `status="bounced"` and `retries + 1`, and continue draining remaining tickets.
-   - Asserted `_assert_structured_response(update_res, "update_ticket")` on `update_ticket`.
-3. **M3 (Safe loopback `DEFAULT_BASE_URL`):**
-   - Changed `DEFAULT_BASE_URL` (`#L79`) from `https://k.hackedyour.info/mcp/agent` to `http://127.0.0.1:8080/mcp/agent` so bare invocations never target the protected pre-production instance.
-4. **L3 + L4 (`Mcp-Session-Id` validation & test hygiene):**
-   - Added `_validate_session_id` (`#L1428-L1443`) rejecting non-string header objects (e.g., `email.header.Header` from lone surrogates), control/C1/surrogate characters, and lengths over `256` bytes.
-   - Removed the stray comment previously left after `test_transition_gate_handling_and_limit_after_skip`.
-5. **Real Server Wire Contract Tests:**
-   - Added unit tests calling real `kanban.workflows.async_gate._gate_result_from_row`, `mcp.surfaces.agent.complete_work._format_complete_response`, and `mcp.surfaces.agent.transition_ticket._format_transition_response` for `reject`, `error`, `cancelled`, and `timed_out` (with `state="Done"` / `state="In Progress"`), asserting `status == "bounced"` and zero `read_ticket`/`update_ticket`/`complete_work` calls after rejected `transition_ticket`.
-   - Added tests for `_has_rejected_gate_verdict` edge cases, `M2` per-ticket `McpToolError` isolation with token redaction, `L2` non-structured `update_ticket` rejection, `M3` safe loopback default, and `L3` `Mcp-Session-Id` validation.
-6. **M4 (Clean Proof Packet):**
-   - Regenerated `docs/qa/KAN-910/git-diff.patch` strictly scoped to `scripts/drain_cancelled_gate_queue.py` and `scripts/tests/test_drain_cancelled_gate_queue.py` against merge-base `9e692b6773eb3064d8a6e31759545b2bf888eddf` (zero unrelated files).
-   - Recorded `git rev-parse HEAD`, exact CLI commands, and `EXIT=0` in `unit-test-results.txt` and `build-check.txt`.
-   - Attached `APPROVED` `KAN-910-r6-api-specialist-review.md` to `api-specialist-review.md`, kept `ui-specialist-review.md` as `N/A - Non-UI CLI Script Ticket`, and verified with `uv run kanban-ctl verify-qa-packets --ticket KAN-910 --refresh-manifests --check-line-ranges`.
+1. **C1 (`MAX_SESSION_ID_LEN` live `mcss1.` handshake fix):**
+   - Raised `MAX_SESSION_ID_LEN` (`#L104`) from `256` to `1024` (real `kanban-mcp` `mcss1.` tokens are `282` chars).
+   - Added `test_real_inmemory_session_store_token_and_empty_session_header` (`scripts/tests/test_drain_cancelled_gate_queue.py#L2160`) using a real `InMemorySessionStore().create_session(Surface.AGENT, token_sha256=b"\xab"*32, scope_fingerprint=b"\xcd"*32)` token end to end plus empty `Mcp-Session-Id` header handling.
+   - Updated `docs/qa/KAN-910/dry-run-smoke.txt` to run the CLI against a loopback server returning a real 282-char `mcss1.` session ID and a real `1411`-byte `dump_yaml` 4-item response (`EXIT=0`, `STATE_FILE_CREATED=False`).
+2. **C2 (Real `InlineSafeDumper` YAML parsing):**
+   - Replaced fixed block scalar indicator set with `_BLOCK_SCALAR_RE` (`#L979`) + `_parse_block_scalar_indicator` / `_resolve_block_scalar_spec` supporting explicit indentation/chomping indicators (`|[1-9]?[-+]?`, `|[-+][1-9]`, `>[1-9]?[-+]?`, `>[-+][1-9]`).
+   - Added `_consume_continued_yaml_line` (`#L1165`) for multi-line wrapped flow lists/dicts and wrapped single-/double-quoted scalars emitted at `width=1000`.
+   - Added `_decode_double_quoted_yaml` (`#L1264`) for PyYAML double-quoted escapes (`\ `, `\xXX`, `\uXXXX`, `\UXXXXXXXX`, `\t`, etc.) while preserving unknown escapes (`\q` -> `\q`).
+   - Added `test_real_dump_yaml_flow_wrapped_search_and_full_ticket_round_trip` (`#L2215`) verifying real `dump_yaml` round-trips against `yaml.safe_load` for 4-item >1000-char flow-wrapped `search_tickets` payloads and `read_ticket(lod="full")` payloads with `|2-` Markdown, `\t` tabs, quotes, wrapped double-quoted strings, and `latest_gate_verdict`.
+3. **M1 (Fail-closed verdict allowlist):**
+   - Added `_is_non_passing_verdict` (`#L1996`) and updated `_has_rejected_gate_verdict` (`#L2004`) to treat any non-empty `verdict`/`decision` outside `_PASSING_GATE_VERDICTS` (on top-level, nested `gate`, and `latest_gate_verdict`) as rejected, plus non-passing `grade` on `latest_gate_verdict`.
+4. **M2 (Post-transition `read_ticket` error isolation):**
+   - Wrapped `client.call_tool("read_ticket", {"identifier": ticket_key, "lod": "low"})` inside `_process_single_ticket` (`#L2218`) in `try ... except McpToolError`, persisting redacted `last_error` with `status="bounced"` and `retries + 1` so remaining tickets continue draining.
+5. **M3 & M4 (Parity, pagination cap, global pending gate check, artifact priority, hygiene):**
+   - Aligned `_normalize_h2_heading` (`#L475`, categories `S`/`C`/`Z`) and `_RC_CONTRADICTION_RE` (`#L139`, `FAIL(?!(?:-(?:closed|safe)(?![A-Za-z0-9_-])))`) with `kanban/issues/proof.py`; asserted `validate_reality_checker_report(four_backtick_valid, require_ready=True)` parity.
+   - Added `MAX_SEARCH_PAGES = 100` cap in `_fetch_cancelled_candidates` (`#L1820`) and `_is_ticket_pending_in_search` (`#L1904`).
+   - Updated `_wait_for_no_pending_gates` (`#L1869`) to query unscoped global `gate_status="pending"` first, falling back to `project`-scoped query on `McpToolError`.
+   - Prioritized top-level proof files ahead of subdirectories before the 50-file `MAX_ARTIFACTS` slice in `_collect_ticket_qa_files` (`#L675`).
+   - Replaced `https://k.hackedyour.info/mcp/agent` in `_FakeMcpClient.__init__` with `http://127.0.0.1:8080/mcp/agent`.
+   - Added tests for async `pending_gate` `transition_ticket` returning `"In Progress"` -> `"done"`.
+6. **Verification Summary (at code SHA `5ebfe4fd0225196c99157d394961d81e09e24d3d`):**
+   - `uv run pytest scripts/tests/test_drain_cancelled_gate_queue.py -W error --cov=scripts.drain_cancelled_gate_queue --cov-branch`: `40 passed in 8.88s`, exact combined stmt+branch coverage `98.10% (2063/2103)`, `EXIT=0`.
+   - `ruff check`, `ruff format --check`, `mypy`, `check_no_dashes --all`, `secret_scan_gate.py --full-history`: all `EXIT=0`.
+   - `docs/qa/KAN-910/api-specialist-review.md`: marked `Pending Round 7 backend-architect review`.

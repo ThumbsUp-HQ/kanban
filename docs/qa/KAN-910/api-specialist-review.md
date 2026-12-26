@@ -1,4 +1,10 @@
-# API & CLI Specialist Review (Round 6): KAN-910
+# API & CLI Specialist Review (Pending Round 7 backend-architect review): KAN-910
+
+> **Status:** `Pending Round 7 backend-architect review` for Round 5 remediation commit `5ebfe4fd0225196c99157d394961d81e09e24d3d` (previous Round 6 approval below predates RC R4 findings C1, C2, M1-M4).
+
+---
+
+## Previous Review Record (Round 6 - Superseded by R5 Commit `5ebfe4fd`)
 
 - **Reviewer:** Backend Architect (read-only specialist audit)
 - **Ticket:** **KAN-910** (`[KB-OPS-GATE-QUEUE-01]`)
@@ -58,4 +64,4 @@ All Round 3 Clean-Room Reality Checker findings (**C1**, **M1-M4**, **L2-L4**) a
 
 ## Verdict
 
-**`APPROVED`**
+**Previous Round 6 Verdict (Superseded):** `APPROVED` — **Current Status:** `Pending Round 7 backend-architect review` (commit `5ebfe4fd0225196c99157d394961d81e09e24d3d`)

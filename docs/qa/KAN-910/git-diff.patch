@@ -1,9 +1,9 @@
 diff --git a/scripts/drain_cancelled_gate_queue.py b/scripts/drain_cancelled_gate_queue.py
 new file mode 100644
-index 00000000..591aa7bd
+index 000000000..8536ac84d
 --- /dev/null
 +++ b/scripts/drain_cancelled_gate_queue.py
-@@ -0,0 +1,2266 @@
+@@ -0,0 +1,2496 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Serialized overnight drainer for [DONE]/[done] tickets staged in Cancelled.
@@ -107,8 +107,9 @@ index 00000000..591aa7bd
 +BACKOFF_CAP_SECONDS: Final[float] = 30.0
 +MAX_RETRY_AFTER_SECONDS: Final[float] = 60.0
 +MAX_ARTIFACTS: Final[int] = 50
-+MAX_SESSION_ID_LEN: Final[int] = 256
++MAX_SESSION_ID_LEN: Final[int] = 1024
 +SEARCH_PAGE_LIMIT: Final[int] = 50
++MAX_SEARCH_PAGES: Final[int] = 100
 +STATE_FILE_MODE: Final[int] = 0o600
 +STATE_DIR_MODE: Final[int] = 0o700
 +HTTP_NOT_FOUND: Final[int] = 404
@@ -149,7 +150,7 @@ index 00000000..591aa7bd
 +    r"|REJECT(?:ED)?"
 +    r"|HOLD"
 +    r"|BLOCKED"
-+    r"|FAIL(?!(?:-(?:closed|safe)\b))"
++    r"|FAIL(?!(?:-(?:closed|safe)(?![A-Za-z0-9_-])))"
 +    r")\b"
 +)
 +_PROOF_GRADE_RE: Final[re.Pattern[str]] = re.compile(
@@ -482,7 +483,7 @@ index 00000000..591aa7bd
 +    idx = 0
 +    while idx < len(h2_text):
 +        cat = unicodedata.category(h2_text[idx])
-+        if cat[0] in {"S", "C", "Z", "M"} or h2_text[idx].isspace():
++        if cat[0] in {"S", "C", "Z"} or h2_text[idx].isspace():
 +            idx += 1
 +            continue
 +        break
@@ -683,7 +684,8 @@ index 00000000..591aa7bd
 +) -> tuple[list[str], dict[str, Path]]:
 +    """Walk ticket_dir without following symlinks; collect safe artifact paths & top files."""
 +    real_dir = Path(os.path.realpath(ticket_dir))
-+    artifacts: list[str] = []
++    top_level_artifacts: list[str] = []
++    nested_artifacts: list[str] = []
 +    top_level_files: dict[str, Path] = {}
 +
 +    for root, dirs, files in os.walk(ticket_dir, followlinks=False):
@@ -698,10 +700,14 @@ index 00000000..591aa7bd
 +            rel = file_path.relative_to(ticket_dir).as_posix()
 +            if not _is_safe_artifact_relpath(rel):
 +                continue
-+            if len(artifacts) < MAX_ARTIFACTS:
-+                artifacts.append(f"docs/qa/{ticket_key}/{rel}")
-+            if "/" not in rel and rel in _PROOF_SCAN_ORDER:
-+                top_level_files[rel] = file_path
++            artifact_entry = f"docs/qa/{ticket_key}/{rel}"
++            if "/" not in rel:
++                top_level_artifacts.append(artifact_entry)
++                if rel in _PROOF_SCAN_ORDER:
++                    top_level_files[rel] = file_path
++            else:
++                nested_artifacts.append(artifact_entry)
++    artifacts = [*top_level_artifacts, *nested_artifacts][:MAX_ARTIFACTS]
 +    return (artifacts, top_level_files)
 +
 +
@@ -976,20 +982,33 @@ index 00000000..591aa7bd
 +
 +
 +_MIN_QUOTED_LEN: Final[int] = 2
-+_BLOCK_SCALAR_INDICATORS: Final[frozenset[str]] = frozenset({"|", "|-", "|+", ">", ">-", ">+"})
++_BLOCK_SCALAR_RE: Final[re.Pattern[str]] = re.compile(
++    r"\A([|>])(?:([1-9])([-+])?|([-+])([1-9])|([-+]))?\Z"
++)
 +_YamlToken = tuple[int, str, str | None]
++
++
++def _parse_block_scalar_indicator(text: str) -> tuple[str, int | None, str] | None:
++    """Parse YAML block scalar header (e.g. '|', '|-', '|2-', '>-2', '>+')."""
++    match = _BLOCK_SCALAR_RE.fullmatch(text)
++    if match is None:
++        return None
++    style = match.group(1)
++    indent_raw = match.group(2) or match.group(5)
++    chomp = match.group(3) or match.group(4) or match.group(6) or ""
++    return (style, int(indent_raw) if indent_raw is not None else None, chomp)
 +
 +
 +def _detect_block_scalar_header(indent: int, stripped: str) -> tuple[int, str] | None:
 +    """Return (parent_indent, indicator) if stripped opens a | / > YAML block scalar."""
 +    if stripped.startswith("- "):
 +        rest = stripped[1:].lstrip()
-+        if rest in _BLOCK_SCALAR_INDICATORS:
++        if _parse_block_scalar_indicator(rest) is not None:
 +            return (indent, rest)
 +        c_idx = _find_unquoted_colon(rest)
 +        if c_idx != -1:
 +            val_part = rest[c_idx + 1 :].strip()
-+            if val_part in _BLOCK_SCALAR_INDICATORS:
++            if _parse_block_scalar_indicator(val_part) is not None:
 +                key_indent = indent + (len(stripped) - len(rest))
 +                return (key_indent, val_part)
 +        return None
@@ -997,7 +1016,7 @@ index 00000000..591aa7bd
 +    c_idx = _find_unquoted_colon(stripped)
 +    if c_idx != -1:
 +        val_part = stripped[c_idx + 1 :].strip()
-+        if val_part in _BLOCK_SCALAR_INDICATORS:
++        if _parse_block_scalar_indicator(val_part) is not None:
 +            return (indent, val_part)
 +    return None
 +
@@ -1044,6 +1063,23 @@ index 00000000..591aa7bd
 +    return (None, probe)
 +
 +
++def _resolve_block_scalar_spec(
++    raw_lines: list[str],
++    start_idx: int,
++    parent_indent: int,
++    indicator: str,
++) -> tuple[str, str, int | None, int]:
++    """Resolve (style, chomp, block_indent, probe_idx) for a YAML block scalar."""
++    parsed_ind = _parse_block_scalar_indicator(indicator)
++    style = parsed_ind[0] if parsed_ind is not None else indicator[0]
++    explicit_indent = parsed_ind[1] if parsed_ind is not None else None
++    chomp = parsed_ind[2] if parsed_ind is not None else ""
++    if explicit_indent is not None:
++        return (style, chomp, parent_indent + explicit_indent, start_idx)
++    block_indent, probe = _find_block_scalar_indent(raw_lines, start_idx, parent_indent)
++    return (style, chomp, block_indent, probe)
++
++
 +def _consume_raw_block_scalar(
 +    raw_lines: list[str],
 +    start_idx: int,
@@ -1051,7 +1087,9 @@ index 00000000..591aa7bd
 +    indicator: str,
 +) -> tuple[str, int]:
 +    """Consume raw indented lines under a YAML block scalar before comment/blank stripping."""
-+    block_indent, probe = _find_block_scalar_indent(raw_lines, start_idx, parent_indent)
++    style, chomp, block_indent, probe = _resolve_block_scalar_spec(
++        raw_lines, start_idx, parent_indent, indicator
++    )
 +    if block_indent is None:
 +        return ("", probe)
 +
@@ -1069,20 +1107,116 @@ index 00000000..591aa7bd
 +        collected.append(raw[block_indent:])
 +        idx += 1
 +
-+    if not indicator.endswith("+"):
++    if chomp != "+":
 +        while collected and collected[-1] == "":
 +            collected.pop()
 +
-+    if indicator.startswith("|"):
++    if style == "|":
 +        text = "\n".join(collected)
-+        if indicator.endswith("+") and collected:
++        if chomp != "-" and collected:
 +            text += "\n"
 +        return (text, idx)
-+    return (_fold_block_lines(collected), idx)
++    folded = _fold_block_lines(collected)
++    if chomp == "+" and collected:
++        folded += "\n"
++    return (folded, idx)
++
++
++def _scan_flow_quote_state(
++    text: str,
++    *,
++    depth: int = 0,
++    in_single: bool = False,
++    in_double: bool = False,
++    escaped: bool = False,
++) -> tuple[int, bool, bool, bool]:
++    """Track YAML flow bracket depth and quote/escape state across a text segment."""
++    for ch in text:
++        handled, in_single, in_double, escaped = _advance_quote_state(
++            ch, in_single=in_single, in_double=in_double, escaped=escaped
++        )
++        if not handled and not in_single and not in_double:
++            if ch in {"[", "{"}:
++                depth += 1
++            elif ch in {"]", "}"}:
++                depth -= 1
++    return (depth, in_single, in_double, escaped)
++
++
++def _extract_yaml_value_segment(stripped: str) -> str | None:
++    """Return the value segment of a mapping/sequence line if it starts a flow/quote value."""
++    if stripped.startswith("- "):
++        rest = stripped[1:].lstrip()
++        c_idx = _find_unquoted_colon(rest)
++        return rest[c_idx + 1 :].lstrip() if c_idx != -1 else rest
++    c_idx = _find_unquoted_colon(stripped)
++    if c_idx != -1:
++        return stripped[c_idx + 1 :].lstrip()
++    if stripped.startswith(("[", "{", "'", '"')):
++        return stripped
++    return None
++
++
++def _ends_with_unescaped_backslash(text: str) -> bool:
++    """Return True if text ends with an odd number of trailing backslashes."""
++    count = 0
++    for ch in reversed(text):
++        if ch == "\\":
++            count += 1
++        else:
++            break
++    return (count % 2) == 1
++
++
++def _consume_continued_yaml_line(
++    raw_lines: list[str],
++    start_idx: int,
++    first_no_comment: str,
++    stripped: str,
++) -> tuple[str, int]:
++    """Join multi-line wrapped YAML flow collections and quoted scalars."""
++    val_seg = _extract_yaml_value_segment(stripped)
++    if val_seg is None or not val_seg.startswith(("[", "{", "'", '"')):
++        return (stripped, start_idx)
++    depth, in_single, in_double, escaped = _scan_flow_quote_state(val_seg)
++    if depth <= 0 and not in_single and not in_double:
++        return (stripped, start_idx)
++
++    # Preserve exact unstripped prefix up to trailing whitespace if inside a quote.
++    buf = first_no_comment.lstrip(" ").rstrip("\r\n")
++    idx = start_idx
++    pending_blanks = 0
++    while idx < len(raw_lines) and (depth > 0 or in_single or in_double):
++        nxt_raw = raw_lines[idx]
++        idx += 1
++        if nxt_raw.strip() == "":
++            pending_blanks += 1
++            continue
++        nxt = nxt_raw if (in_single or in_double) else _strip_yaml_comment(nxt_raw)
++        nxt_trim = nxt.lstrip(" \t")
++        if in_double and _ends_with_unescaped_backslash(buf) and pending_blanks == 0:
++            buf = buf[:-1] + nxt_trim
++            escaped = False
++        elif pending_blanks > 0:
++            buf = buf.rstrip(" \t") + ("\n" * pending_blanks) + nxt_trim
++            pending_blanks = 0
++        else:
++            buf = buf.rstrip(" \t") + " " + nxt_trim
++        depth, in_single, in_double, escaped = _scan_flow_quote_state(
++            nxt_trim,
++            depth=depth,
++            in_single=in_single,
++            in_double=in_double,
++            escaped=escaped,
++        )
++    if depth != 0 or in_single or in_double:
++        msg = "Unterminated multi-line YAML flow collection or quoted scalar"
++        raise McpTransportError(msg)
++    return (_strip_yaml_comment(buf).strip(), idx)
 +
 +
 +def _tokenize_yaml_lines(text: str) -> list[_YamlToken]:
-+    """Tokenize YAML lines, preserving raw Markdown/comments inside | / > block scalars."""
++    """Tokenize YAML lines, preserving block scalars and joining wrapped flow/quoted values."""
 +    raw_lines = text.splitlines()
 +    tokens: list[_YamlToken] = []
 +    idx = 0
@@ -1102,12 +1236,70 @@ index 00000000..591aa7bd
 +            tokens.append((indent, stripped, block_val))
 +            idx = next_idx
 +        else:
-+            tokens.append((indent, stripped, None))
-+            idx += 1
++            joined, next_idx = _consume_continued_yaml_line(
++                raw_lines, idx + 1, no_comment, stripped
++            )
++            tokens.append((indent, joined, None))
++            idx = next_idx
 +    return tokens
 +
 +
-+def _parse_yaml_scalar(raw: str, *, depth: int) -> Any:  # noqa: ANN401, C901, PLR0911, PLR0912
++_YAML_DQ_ESCAPES: Final[dict[str, str]] = {
++    '"': '"',
++    "\\": "\\",
++    "/": "/",
++    " ": " ",
++    "\t": "\t",
++    "0": "\x00",
++    "a": "\x07",
++    "b": "\x08",
++    "t": "\t",
++    "n": "\n",
++    "v": "\x0b",
++    "f": "\x0c",
++    "r": "\r",
++    "e": "\x1b",
++    "N": "\x85",
++    "_": "\xa0",
++    "L": "\u2028",
++    "P": "\u2029",
++}
++_YAML_DQ_HEX_WIDTHS: Final[dict[str, int]] = {"x": 2, "u": 4, "U": 8}
++
++
++def _decode_double_quoted_yaml(raw: str) -> str:
++    """Decode double-quoted YAML scalar including PyYAML space and hex escapes."""
++    try:
++        decoded = json.loads(raw)
++        if isinstance(decoded, str):
++            return decoded
++    except json.JSONDecodeError:
++        pass
++    inner = raw[1:-1]
++    out: list[str] = []
++    idx = 0
++    length = len(inner)
++    while idx < length:
++        ch = inner[idx]
++        if ch != "\\" or idx + 1 >= length:
++            out.append(ch)
++            idx += 1
++            continue
++        nxt = inner[idx + 1]
++        if nxt in _YAML_DQ_ESCAPES:
++            out.append(_YAML_DQ_ESCAPES[nxt])
++            idx += 2
++        elif nxt in _YAML_DQ_HEX_WIDTHS and idx + 2 + _YAML_DQ_HEX_WIDTHS[nxt] <= length:
++            width = _YAML_DQ_HEX_WIDTHS[nxt]
++            out.append(chr(int(inner[idx + 2 : idx + 2 + width], 16)))
++            idx += 2 + width
++        else:
++            out.append(ch + nxt)
++            idx += 2
++    return "".join(out)
++
++
++def _parse_yaml_scalar(raw: str, *, depth: int) -> Any:  # noqa: ANN401, C901, PLR0911
 +    """Parse a YAML scalar, flow list, or flow mapping."""
 +    if depth > _MAX_YAML_DEPTH:
 +        msg = "YAML nesting exceeded maximum depth"
@@ -1122,10 +1314,7 @@ index 00000000..591aa7bd
 +    if val.startswith("'") and val.endswith("'") and len(val) >= _MIN_QUOTED_LEN:
 +        return val[1:-1].replace("''", "'")
 +    if val.startswith('"') and val.endswith('"') and len(val) >= _MIN_QUOTED_LEN:
-+        try:
-+            return json.loads(val)
-+        except json.JSONDecodeError:
-+            return val[1:-1]
++        return _decode_double_quoted_yaml(val)
 +    if val.startswith("[") and val.endswith("]"):
 +        inner = val[1:-1].strip()
 +        return [_parse_yaml_scalar(part, depth=depth + 1) for part in _split_flow_items(inner)]
@@ -1216,7 +1405,7 @@ index 00000000..591aa7bd
 +            else:
 +                items.append(None)
 +            continue
-+        if rest in _BLOCK_SCALAR_INDICATORS and block_val is not None:
++        if _parse_block_scalar_indicator(rest) is not None and block_val is not None:
 +            items.append(block_val)
 +            continue
 +        c_idx = _find_unquoted_colon(rest)
@@ -1645,8 +1834,13 @@ index 00000000..591aa7bd
 +    seen_keys: set[str] = set()
 +    seen_cursors: set[str] = set()
 +    cursor: str | None = None
++    pages = 0
 +
 +    while True:
++        pages += 1
++        if pages > MAX_SEARCH_PAGES:
++            msg = f"Pagination exceeded {MAX_SEARCH_PAGES} pages in search_tickets"
++            raise McpTransportError(msg)
 +        args: dict[str, Any] = {
 +            "project": project,
 +            "states": ["Cancelled"],
@@ -1685,18 +1879,25 @@ index 00000000..591aa7bd
 +    poll_seconds: int,
 +    sleep_fn: Callable[[float], None],
 +) -> None:
-+    """Enforce concurrency = 1 by failing closed on schema errors and waiting for 0 pending."""
++    """Enforce concurrency = 1 by checking global pending gates first (project fallback)."""
++    use_project_scope = False
 +    for _ in range(_MAX_PENDING_POLLS):
-+        res = client.call_tool(
-+            "search_tickets",
-+            {
-+                "project": project,
-+                "gate_status": "pending",
-+                "include_closed": True,
-+                "lod": "low",
-+                "limit": 10,
-+            },
-+        )
++        args: dict[str, Any] = {
++            "gate_status": "pending",
++            "include_closed": True,
++            "lod": "low",
++            "limit": 10,
++        }
++        if use_project_scope:
++            args["project"] = project
++        try:
++            res = client.call_tool("search_tickets", args)
++        except McpToolError:
++            if use_project_scope:
++                raise
++            use_project_scope = True
++            args["project"] = project
++            res = client.call_tool("search_tickets", args)
 +        _assert_structured_response(res, "search_tickets")
 +        raw_total, items = _parse_search_items(res, context="pending-gate ")
 +        if raw_total == 0 and len(items) == 0:
@@ -1715,7 +1916,12 @@ index 00000000..591aa7bd
 +    """Return True if ticket_key appears in search_tickets(gate_status='pending')."""
 +    seen_cursors: set[str] = set()
 +    cursor: str | None = None
++    pages = 0
 +    while True:
++        pages += 1
++        if pages > MAX_SEARCH_PAGES:
++            msg = f"Pagination exceeded {MAX_SEARCH_PAGES} pages in search_tickets"
++            raise McpTransportError(msg)
 +        args: dict[str, Any] = {
 +            "project": project,
 +            "gate_status": "pending",
@@ -1793,16 +1999,25 @@ index 00000000..591aa7bd
 +    return bool(grade_norm) and grade_norm not in PASSING_RC_GRADES
 +
 +
++def _is_non_passing_verdict(raw: object) -> bool:
++    """Return True when a verdict/decision field is non-empty and not in passing allowlist."""
++    if raw is None:
++        return False
++    norm = str(raw).strip().lower()
++    return bool(norm) and norm not in _PASSING_GATE_VERDICTS
++
++
 +def _has_rejected_gate_verdict(
 +    payload: dict[str, Any],
 +    *,
 +    expected_execution_id: str | None = None,
 +) -> bool:
-+    """Return True if payload indicates NEEDS_WORK, reject, or failed gate verdict."""
++    """Fail closed if any verdict/decision is non-empty and outside _PASSING_GATE_VERDICTS."""
 +    top_verdict = str(payload.get("verdict") or "").strip().lower()
 +    has_feedback = "comment" in payload or "findings" in payload
 +    top_rejected = (
-+        top_verdict in _REJECTED_GATE_STATES
++        _is_non_passing_verdict(payload.get("verdict"))
++        or _is_non_passing_verdict(payload.get("decision"))
 +        or payload.get("passed") is False
 +        or _is_non_passing_grade(payload.get("grade"))
 +        or (has_feedback and top_verdict not in _PASSING_GATE_VERDICTS)
@@ -1814,7 +2029,8 @@ index 00000000..591aa7bd
 +    if isinstance(gate, str):
 +        return gate.strip().lower() in _REJECTED_GATE_STATES
 +    if isinstance(gate, dict) and (
-+        str(gate.get("verdict") or "").strip().lower() in _REJECTED_GATE_STATES
++        _is_non_passing_verdict(gate.get("verdict"))
++        or _is_non_passing_verdict(gate.get("decision"))
 +        or str(gate.get("status") or "").strip().lower() in _REJECTED_GATE_STATES
 +        or gate.get("passed") is False
 +        or _is_non_passing_grade(gate.get("grade"))
@@ -1826,9 +2042,11 @@ index 00000000..591aa7bd
 +            latest_exec_id = str(latest.get("execution_id") or "").strip()
 +            if latest_exec_id != expected_execution_id:
 +                return False
-+        decision = str(latest.get("decision") or "").strip().lower()
-+        latest_verdict = str(latest.get("verdict") or "").strip().lower()
-+        if decision in _REJECTED_GATE_STATES or latest_verdict in _REJECTED_GATE_STATES:
++        if (
++            _is_non_passing_verdict(latest.get("decision"))
++            or _is_non_passing_verdict(latest.get("verdict"))
++            or _is_non_passing_grade(latest.get("grade"))
++        ):
 +            return True
 +    return False
 +
@@ -2024,7 +2242,19 @@ index 00000000..591aa7bd
 +    if not _transition_ticket_to_in_progress(client, ticket_key, config, state, sleep_fn):
 +        return "bounced"
 +
-+    fresh = client.call_tool("read_ticket", {"identifier": ticket_key, "lod": "low"})
++    try:
++        fresh = client.call_tool("read_ticket", {"identifier": ticket_key, "lod": "low"})
++    except McpToolError as exc:
++        _save_ticket_outcome(
++            state,
++            config.state_path,
++            ticket_key,
++            entry,
++            status="bounced",
++            retries=retries + 1,
++            last_error=client.redact(str(exc)),
++        )
++        return "bounced"
 +    _assert_structured_response(fresh, "read_ticket")
 +    current_summary = _extract_summary(fresh)
 +    new_summary = strip_leading_prefix(current_summary, config.prefixes)
@@ -2272,10 +2502,10 @@ index 00000000..591aa7bd
 +    sys.exit(main())
 diff --git a/scripts/tests/test_drain_cancelled_gate_queue.py b/scripts/tests/test_drain_cancelled_gate_queue.py
 new file mode 100644
-index 00000000..55d9a824
+index 000000000..8275c289e
 --- /dev/null
 +++ b/scripts/tests/test_drain_cancelled_gate_queue.py
-@@ -0,0 +1,2153 @@
+@@ -0,0 +1,2473 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Unit tests for scripts.drain_cancelled_gate_queue."""
@@ -2300,10 +2530,13 @@ index 00000000..55d9a824
 +from typing import Any, Self
 +
 +import pytest
++import yaml
 +
 +from kanban.issues.proof import validate_reality_checker_report
 +from kanban.workflows.async_gate import _gate_result_from_row
++from mcp.protocol import InMemorySessionStore
 +from mcp.query_dsl import normalize_search_tickets_args, parse_search_query_dsl
++from mcp.registry import Surface
 +from mcp.surfaces.agent.complete_work import _format_complete_response
 +from mcp.surfaces.agent.transition_ticket import _format_transition_response
 +from mcp.yaml_out import dump_yaml
@@ -2365,7 +2598,7 @@ index 00000000..55d9a824
 +
 +    def __init__(self, handler: Any) -> None:  # noqa: ANN401 - flexible test callback
 +        super().__init__(
-+            "https://k.hackedyour.info/mcp/agent",
++            "http://127.0.0.1:8080/mcp/agent",
 +            "super-secret-token-value",
 +            sleep_fn=lambda _s: None,
 +        )
@@ -2488,6 +2721,7 @@ index 00000000..55d9a824
 +        "````markdown\n```\n## Realistic Quality Certification\n"
 +        "Verdict: NEEDS_WORK\nGrade: F\n```\n````",
 +    )
++    validate_reality_checker_report(four_backtick_valid, require_ready=True)
 +    assert mod.parse_ready_rc_report(four_backtick_valid) == {"verdict": "READY", "grade": "A+"}
 +
 +    # Inline HTML comment followed by fence on same line + table non-passing grade rejected
@@ -3916,7 +4150,7 @@ index 00000000..55d9a824
 +    # Verify real MCP Query DSL normalization accepts our exact search_tickets arguments
 +    norm_pending = normalize_search_tickets_args(recorded_args[0])
 +    ast_pending = parse_search_query_dsl(norm_pending["query"])
-+    assert ast_pending.project == "KAN"
++    assert ast_pending.project is None
 +    assert ast_pending.gate_status == "pending"
 +    assert ast_pending.include_closed is True
 +
@@ -4429,3 +4663,319 @@ index 00000000..55d9a824
 +        with pytest.raises(mod.McpTransportError, match=expected_err):
 +            client._send_rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize"}, "initialize")  # noqa: SLF001
 +        assert client.session_id is None
++
++
++def test_real_inmemory_session_store_token_and_empty_session_header(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """C1: Real 282-char InMemorySessionStore mcss1. token works; empty sid ignored."""
++    store = InMemorySessionStore(hmac_key=b"\x42" * 32)
++    session = store.create_session(
++        Surface.AGENT,
++        token_sha256=b"\xab" * 32,
++        scope_fingerprint=b"\xcd" * 32,
++        protocol_version=mod.MCP_PROTOCOL_VERSION,
++    )
++    real_sid = session.session_id
++    assert real_sid.startswith("mcss1.")
++    assert len(real_sid) == 282
++    assert len(real_sid) <= mod.MAX_SESSION_ID_LEN
++
++    seen_sids: list[str | None] = []
++    client = mod.McpHttpClient(
++        "http://127.0.0.1:8080/mcp/agent",
++        "tok_real_sid",
++        sleep_fn=lambda _s: None,
++    )
++
++    def serve(req: urllib.request.Request, *, timeout: float = 0.0) -> _FakeHttpResponse:
++        del timeout
++        seen_sids.append(req.get_header("Mcp-session-id"))
++        req_obj = json.loads((req.data if isinstance(req.data, bytes) else b"{}").decode("utf-8"))
++        method = req_obj.get("method")
++        if method == "initialize":
++            body = json.dumps(
++                {
++                    "jsonrpc": "2.0",
++                    "id": req_obj["id"],
++                    "result": {"protocolVersion": mod.MCP_PROTOCOL_VERSION},
++                }
++            ).encode("utf-8")
++            return _FakeHttpResponse(body, session_id=real_sid)
++        if method == "notifications/initialized":
++            return _FakeHttpResponse(b"", session_id="")
++        body = json.dumps(
++            {
++                "jsonrpc": "2.0",
++                "id": req_obj["id"],
++                "result": {"content": [{"type": "text", "text": dump_yaml({"total": 0})}]},
++            }
++        ).encode("utf-8")
++        return _FakeHttpResponse(body, session_id="")
++
++    monkeypatch.setattr(client.opener, "open", serve)
++    res = client.call_tool("search_tickets", {"gate_status": "pending", "include_closed": True})
++    assert res == {"total": 0}
++    assert client.session_id == real_sid
++    assert seen_sids == [None, real_sid, real_sid]
++
++
++def test_real_dump_yaml_flow_wrapped_search_and_full_ticket_round_trip() -> None:
++    """C2: Real dump_yaml multi-item >1000-char flow lists & read_ticket(lod='full') round-trip."""
++    long_summary = "Verify strict security boundary and YAML wire fidelity " * 5
++    search_payload: dict[str, Any] = {
++        "total": 4,
++        "items": [
++            {
++                "key": f"KAN-{910 + idx}",
++                "summary": f"[DONE] #{idx} {long_summary.strip()}",
++                "state": "Cancelled",
++                "priority": "high",
++            }
++            for idx in range(4)
++        ],
++    }
++    search_yaml = dump_yaml(search_payload)
++    assert len(search_yaml) > 1000
++    assert "\n" in search_yaml.strip()
++    assert mod.parse_inline_safe_yaml(search_yaml) == search_payload
++    assert mod.parse_inline_safe_yaml(search_yaml) == yaml.safe_load(search_yaml)
++
++    full_ticket: dict[str, Any] = {
++        "key": "KAN-910",
++        "summary": "Check 'single' and \"double\" quotes: with colon",
++        "state": "Done",
++        "description_markdown": (
++            "  leading two spaces line\n"
++            "  second indented line\n"
++            "plain line\n"
++            "    four space code line\n"
++            "no trailing newline"
++        ),
++        "workpad": "  indented workpad\n# heading\n\ntrailing newline\n",
++        "comments": [
++            {
++                "id": "c-1",
++                "author": "rc",
++                "body": "  tab\there\n  and 'quotes' plus \"double\"\n",
++            }
++        ],
++        "quoted_tab_wrap": ("first part with\ttab and " + ("word " * 220) + "ending"),
++        "latest_gate_verdict": {
++            "execution_id": "22222222-2222-2222-2222-222222222222",
++            "decision": "approve",
++            "hook_name": "agency-reality-checker-done-gate",
++            "completed_at": "2026-12-26T18:10:00Z",
++        },
++    }
++    full_yaml = dump_yaml(full_ticket)
++    assert "|2-" in full_yaml
++    parsed_full = mod.parse_inline_safe_yaml(full_yaml)
++    assert parsed_full == yaml.safe_load(full_yaml)
++    assert parsed_full["description_markdown"] == full_ticket["description_markdown"]
++    assert parsed_full["workpad"] == full_ticket["workpad"]
++    assert parsed_full["comments"] == full_ticket["comments"]
++    assert parsed_full["latest_gate_verdict"] == full_ticket["latest_gate_verdict"]
++
++    # Explicit indentation/chomping variants + folded paragraphs + double-quoted backslash wrap
++    edge_yaml = (
++        "lit_keep: |+2\n"
++        "    kept\n"
++        "\n"
++        "fold_ind: >2-\n"
++        "    line a\n"
++        "    line b\n"
++        "fold_keep: >+\n"
++        "  alpha\n"
++        'dq_wrap: "hello\\\n'
++        '  world"\n'
++        "sq_para: 'para one\n"
++        "\n"
++        "  para two'\n"
++        "seq_ind:\n"
++        "- |2-\n"
++        "    seq indent\n"
++    )
++    edge_parsed = mod.parse_inline_safe_yaml(edge_yaml)
++    assert edge_parsed["lit_keep"] == "  kept\n\n"
++    assert edge_parsed["fold_ind"] == "  line a   line b"
++    assert edge_parsed["fold_keep"] == "alpha\n"
++    assert edge_parsed["dq_wrap"] == "helloworld"
++    assert edge_parsed["sq_para"] == "para one\npara two"
++    assert edge_parsed["seq_ind"] == ["  seq indent"]
++    assert mod.parse_inline_safe_yaml(r'dq_esc: "a\ b\x41\u0042\U00000043\z"') == {
++        "dq_esc": "a bABC\\z"
++    }
++
++    with pytest.raises(mod.McpTransportError, match="Unterminated"):
++        mod.parse_inline_safe_yaml("items: [{key: KAN-1\n")
++    with pytest.raises(mod.McpTransportError, match="Unterminated"):
++        mod.parse_inline_safe_yaml("note: 'unterminated\n")
++
++
++def test_r5_verdict_allowlist_and_post_transition_read_isolation(tmp_path: Path) -> None:
++    """M1/M2: Unknown non-passing verdicts fail closed; read_ticket McpToolError isolates."""
++    check = mod._has_rejected_gate_verdict  # noqa: SLF001
++    for unknown in ("canceled", "needs-work", "aborted", "denied", "revoked", "mystery"):
++        assert check({"verdict": unknown}) is True
++        assert check({"decision": unknown}) is True
++        assert check({"gate": {"verdict": unknown}}) is True
++        assert check({"gate": {"decision": unknown}}) is True
++        assert check({"latest_gate_verdict": {"decision": unknown}}) is True
++        assert check({"latest_gate_verdict": {"verdict": unknown}}) is True
++    assert check({"latest_gate_verdict": {"decision": "approve", "grade": "C"}}) is True
++    assert check({"latest_gate_verdict": {"decision": "approve", "grade": "A"}}) is False
++
++    qa_root = tmp_path / "docs" / "qa"
++    for key in ("KAN-90", "KAN-91"):
++        _make_qa_ticket(qa_root, key, with_rc_report=True, canonical_rc=True)
++    secret = "tok_read_err_910"
++    items = [
++        {"key": "KAN-90", "summary": "[DONE] Fail read"},
++        {"key": "KAN-91", "summary": "[DONE] Ok"},
++    ]
++
++    def handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
++        if tool == "search_tickets":
++            return (
++                {"total": 0}
++                if args.get("gate_status") == "pending"
++                else {"total": 2, "items": items}
++            )
++        ident = str(args.get("identifier", ""))
++        if tool == "read_ticket" and ident == "KAN-90":
++            msg = f"READ_FAIL leak={secret}"
++            raise mod.McpToolError(msg)
++        if tool == "read_ticket":
++            return {"key": ident, "summary": f"[DONE] {ident}"}
++        if tool == "complete_work":
++            return {"key": ident, "state": "Done", "verdict": "approve", "grade": "A"}
++        return {"key": ident}
++
++    client = _FakeMcpClient(handler)
++    client._token = secret  # noqa: SLF001
++    cfg = _make_config(tmp_path, poll_seconds=5)
++    summary = mod.drain_queue(client, cfg, sleep_fn=lambda _s: None)
++    assert summary.bounced == 1
++    assert summary.done == 1
++    st = mod.load_state_file(cfg.state_path, project="KAN")
++    assert st["tickets"]["KAN-90"]["status"] == "bounced"
++    assert secret not in st["tickets"]["KAN-90"]["last_error"]
++    assert "[REDACTED]" in st["tickets"]["KAN-90"]["last_error"]
++    assert st["tickets"]["KAN-91"]["status"] == "done"
++
++
++def test_r5_m3_m4_parity_and_artifact_priority(tmp_path: Path) -> None:
++    """M3/M4: FAIL-closed-mode parity and top-level proof file prioritization."""
++    # M3: FAIL-closed-mode matches proof.py _FAIL_CONTRA_RE
++    bad_fail_compound = _VALID_RC_REPORT + "\nNote: FAIL-closed-mode\n"
++    with pytest.raises(ValueError, match="FAIL"):
++        validate_reality_checker_report(bad_fail_compound, require_ready=True)
++    assert mod.is_valid_rc_report_body(bad_fail_compound) is False
++
++    # M4: Top-level proof files prioritized ahead of 55 subdirectory files
++    qa_root = tmp_path / "prio" / "docs" / "qa"
++    ticket_dir = qa_root / "KAN-95"
++    sub_dir = ticket_dir / "aaa-screens"
++    sub_dir.mkdir(parents=True)
++    for idx in range(55):
++        (sub_dir / f"shot-{idx:02d}.png").write_bytes(b"png")
++    (ticket_dir / "build-check.txt").write_text(
++        "CI: https://dash.hackedyour.info/runs/999\n", encoding="utf-8"
++    )
++    (ticket_dir / "reality-checker-report.md").write_text(_VALID_RC_REPORT, encoding="utf-8")
++    arts, ci_url, rc_info, _ = mod.discover_qa_artifacts(qa_root, "KAN-95")
++    assert len(arts) == mod.MAX_ARTIFACTS
++    assert "docs/qa/KAN-95/build-check.txt" in arts
++    assert "docs/qa/KAN-95/reality-checker-report.md" in arts
++    assert ci_url == "https://dash.hackedyour.info/runs/999"
++    assert rc_info == {"verdict": "READY", "grade": "A"}
++
++
++def test_r5_m4_global_pending_fallback_and_max_pages(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """M4: Global pending fallback and MAX_SEARCH_PAGES pagination cap."""
++    seen_pending_args: list[dict[str, Any]] = []
++
++    def fallback_handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
++        assert tool == "search_tickets"
++        seen_pending_args.append(dict(args))
++        if "project" not in args:
++            msg = "KEY_SCOPE_VIOLATION: project scope required"
++            raise mod.McpToolError(msg)
++        return {"total": 0}
++
++    mod._wait_for_no_pending_gates(  # noqa: SLF001
++        _FakeMcpClient(fallback_handler),
++        project="KAN",
++        poll_seconds=5,
++        sleep_fn=lambda _s: None,
++    )
++    assert len(seen_pending_args) == 2
++    assert "project" not in seen_pending_args[0]
++    assert seen_pending_args[1]["project"] == "KAN"
++
++    def double_err_handler(_t: str, _a: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
++        msg = "KEY_SCOPE_VIOLATION"
++        raise mod.McpToolError(msg)
++
++    with pytest.raises(mod.McpToolError, match="KEY_SCOPE_VIOLATION"):
++        mod._wait_for_no_pending_gates(  # noqa: SLF001
++            _FakeMcpClient(double_err_handler),
++            project="KAN",
++            poll_seconds=5,
++            sleep_fn=lambda _s: None,
++        )
++
++    monkeypatch.setattr(mod, "MAX_SEARCH_PAGES", 2)
++    page_counter = {"n": 0}
++
++    def many_pages(_t: str, _a: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
++        page_counter["n"] += 1
++        return {
++            "total": 100,
++            "items": [{"key": f"KAN-{page_counter['n']}", "summary": "[DONE] P"}],
++            "next_cursor": f"c-{page_counter['n']}",
++        }
++
++    with pytest.raises(mod.McpTransportError, match="exceeded 2 pages"):
++        mod._fetch_cancelled_candidates(  # noqa: SLF001
++            _FakeMcpClient(many_pages), project="KAN", prefixes=("[DONE]",)
++        )
++    with pytest.raises(mod.McpTransportError, match="exceeded 2 pages"):
++        mod._is_ticket_pending_in_search(  # noqa: SLF001
++            _FakeMcpClient(many_pages), project="KAN", ticket_key="KAN-999"
++        )
++
++
++def test_r5_m4_async_transition_success(tmp_path: Path) -> None:
++    """M4: Async pending_gate transition_ticket returning In Progress succeeds."""
++    tr_ok_qa = tmp_path / "tr_ok" / "docs" / "qa"
++    _make_qa_ticket(tr_ok_qa, "KAN-96", with_rc_report=True, canonical_rc=True)
++    tr_polls = {"n": 0}
++
++    def tr_ok_handler(tool: str, args: dict[str, Any], _c: list[Any]) -> dict[str, Any]:
++        if tool == "search_tickets":
++            return (
++                {"total": 0}
++                if args.get("gate_status") == "pending"
++                else {"total": 1, "items": [{"key": "KAN-96", "summary": "[DONE] Async ok"}]}
++            )
++        if tool == "transition_ticket":
++            return {"key": "KAN-96", "status": "pending_gate", "execution_id": "tx-1"}
++        if tool == "read_ticket":
++            tr_polls["n"] += 1
++            if tr_polls["n"] == 1:
++                return {"key": "KAN-96", "state": "In Progress"}
++            return {"key": "KAN-96", "summary": "[DONE] Async ok"}
++        if tool == "complete_work":
++            return {"key": "KAN-96", "state": "Done", "verdict": "approve", "grade": "A"}
++        return {"key": "KAN-96"}
++
++    tr_ok_cfg = _make_config(tmp_path / "tr_ok", poll_seconds=5)
++    tr_ok_summary = mod.drain_queue(
++        _FakeMcpClient(tr_ok_handler), tr_ok_cfg, sleep_fn=lambda _s: None
++    )
++    assert tr_ok_summary.done == 1
++    assert tr_ok_summary.bounced == 0
