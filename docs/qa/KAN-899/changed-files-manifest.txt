@@ -1,18 +1,17 @@
-scripts/sync_wiki_bundle.py
-scripts/check_docs_taxonomy.py
-kanban/web/src/features/docs-center/DocsCenterPage.tsx
-kanban/web/src/features/docs-center/wikiManifest.ts
-scripts/tests/test_sync_wiki_bundle.py
-kanban/tests/docs/test_check_docs_taxonomy.py
-kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
-docs/qa/KAN-899/api-specialist-review.md
-docs/qa/KAN-899/build-check.txt
-docs/qa/KAN-899/changed-files-manifest.txt
-docs/qa/KAN-899/git-diff.patch
-docs/qa/KAN-899/message-to-reality-checker.md
-docs/qa/KAN-899/ui-specialist-review.md
-docs/qa/KAN-899/unit-test-results.txt
-docs/qa/KAN-899/screenshots/desktop-1440x900.png
-docs/qa/KAN-899/screenshots/desktop-1440x900-pagination.png
-docs/qa/KAN-899/screenshots/tablet-768x1024.png
-docs/qa/KAN-899/screenshots/mobile-390x844.png
+b6f3f7a29db74ea067d15acae4797664a7519173a2f695f515614c5d238876ab  scripts/sync_wiki_bundle.py
+6ea88fb40f3a7929ec4897f8bc29317188ea36816d519f005057e0a14d84cd67  scripts/check_docs_taxonomy.py
+e76fff85bcd8d102913ca0b62e66d18fc8fc88035893bcfdc3dc24328efdabb2  kanban/web/src/features/docs-center/DocsCenterPage.tsx
+1448f573189e2a6976e9165d8bd1d428f70816cfe3142b6d3e31249db2c421d0  kanban/web/src/features/docs-center/wikiManifest.ts
+25cd20b1d8694e64079035b9bf243dd7c3c5042ea1cea6af5551a4526942c129  scripts/tests/test_sync_wiki_bundle.py
+3da1249a110d15db920902055edbb11eb588b8927c9b263e2b1e99f9da423040  kanban/tests/docs/test_check_docs_taxonomy.py
+662a7ef4352ebb1c3e3d36552e90f9ffac573456e1a008abdcd41ef10497a365  kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+2bde15607f05a4d64150abc3821ce3cc02b27955b204f21f1947a02b57e23b65  docs/qa/KAN-899/api-specialist-review.md
+2d30c2b9acce55da37e18bc8fbe1320c0f95d2f12dfea8722770a4cfaba09741  docs/qa/KAN-899/build-check.txt
+c29b3659ee9f4dec0ff5feafe81a6cd7d3d99c75d467fa09239366dda0cc2d37  docs/qa/KAN-899/git-diff.patch
+0c7036a3c08cc0cca0e57ee2a858ef58e5cb8f39711d03937a19f6e9f3598bff  docs/qa/KAN-899/message-to-reality-checker.md
+beb7eb4e2d82c0385f8edae14e5c6de70391061ed5380a267a73cf4eeb9b3a6a  docs/qa/KAN-899/screenshots/desktop-1440x900-pagination.png
+03d022fdbbbd4a70d42a998008f388e4edb58758e71df63e7b763b4f1c885a0d  docs/qa/KAN-899/screenshots/desktop-1440x900.png
+100708c9bc62e1dc0235a545354f4dd7f89e070ebbc3adeeb56d4a30f7249dd8  docs/qa/KAN-899/screenshots/mobile-390x844.png
+a773bf1f04ead6dbd30a289b959d278445fba234512fab0e9034bdc8c0eff2c0  docs/qa/KAN-899/screenshots/tablet-768x1024.png
+10b8e725bc9e15c87bb65edc7602f051cc24e5586ecf2cd77ee332d6e9f87b17  docs/qa/KAN-899/ui-specialist-review.md
+86a94d7bd0af91daa3bce79c137e6a1173580e58d840c94f7d030b238e8ad537  docs/qa/KAN-899/unit-test-results.txt

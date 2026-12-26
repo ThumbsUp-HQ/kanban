@@ -1,46 +1,30 @@
-scripts/sync_wiki_bundle.py
-scripts/check_docs_taxonomy.py
-kanban/web/src/features/docs-center/wikiManifest.ts
-kanban/web/public/docs-images/21-mcp-lod-tiers-studio.png (deleted)
-kanban/tests/security/test_security_model_contract.py
-kanban/tests/docs/test_check_docs_taxonomy.py
-scripts/tests/test_sync_wiki_bundle.py
-kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
-kanban/web/src/features/docs-center/__tests__/DocsCenterImages.test.tsx
-kanban/tests/test_docs_service_auth_guide.py
-thumbs-up-kanban.wiki/_Sidebar.md
-thumbs-up-kanban.wiki/images/21-mcp-lod-tiers-studio.png (deleted)
-thumbs-up-kanban.wiki/REST-API-and-OpenAPI-Guide.md
-thumbs-up-kanban.wiki/Database-Row-Level-Security-and-Access-Model.md
-thumbs-up-kanban.wiki/Security-Architecture-and-Threat-Model.md
-thumbs-up-kanban.wiki/Workload-OIDC-and-Service-Authentication.md
-thumbs-up-kanban.wiki/Multi-Container-and-5-Network-Architecture.md
-thumbs-up-kanban.wiki/Object-Graph-and-Link-Auditing-Architecture.md
-thumbs-up-kanban.wiki/Real-Time-Updates-and-WebSockets.md
-thumbs-up-kanban.wiki/Markdown-Sanitization-and-Media-Security.md
-thumbs-up-kanban.wiki/Sandboxed-Custom-Scripts-and-JSON-Limits.md
-thumbs-up-kanban.wiki/REST-API-Architecture-and-OpenAPI-Guide.md (deleted)
-thumbs-up-kanban.wiki/Zero-Trust-Security-and-Access-Visibility.md (deleted)
-thumbs-up-kanban.wiki/Security-and-STRIDE-Threat-Matrix.md (deleted)
-thumbs-up-kanban.wiki/Zero-Trust-Service-Auth-and-Workload-OIDC.md (deleted)
-thumbs-up-kanban.wiki/System-Topology-and-Multi-Container-Architecture.md (deleted)
-thumbs-up-kanban.wiki/Universal-Object-Graph-and-Link-Auditor.md (deleted)
-thumbs-up-kanban.wiki/Real-Time-Web-and-WebSocket-Architecture.md (deleted)
-thumbs-up-kanban.wiki/Canonical-Markdown-and-Safe-Media-Pipeline.md (deleted)
-thumbs-up-kanban.wiki/Admin-Custom-Scripted-Fields-and-Sandbox.md (deleted)
-thumbs-up-kanban.wiki/Custom-Scripts-and-JSON-Security-Architecture.md (deleted)
-thumbs-up-kanban.wiki/Architecture-Delta-and-Missing-Features.md (deleted)
-thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md (deleted)
-thumbs-up-kanban.wiki/Clean-DB-Testing-and-Governance-Gates.md (deleted)
-docs/qa/KAN-904/api-specialist-review.md
-docs/qa/KAN-904/build-check.txt
-docs/qa/KAN-904/changed-files-manifest.txt
-docs/qa/KAN-904/git-diff.patch
-docs/qa/KAN-904/message-to-reality-checker.md
-docs/qa/KAN-904/unit-test-results.txt
-docs/qa/KAN-904/screenshots/desktop-1440x900-help-drawer-alias.png
-docs/qa/KAN-904/screenshots/desktop-1440x900-home-pagination.png
-docs/qa/KAN-904/screenshots/desktop-1440x900-home.png
-docs/qa/KAN-904/screenshots/desktop-1440x900-using-ai-agents.png
-docs/qa/KAN-904/screenshots/mobile-390x844-home.png
-docs/qa/KAN-904/screenshots/tablet-768x1024-home.png
+b6f3f7a29db74ea067d15acae4797664a7519173a2f695f515614c5d238876ab  scripts/sync_wiki_bundle.py
+6ea88fb40f3a7929ec4897f8bc29317188ea36816d519f005057e0a14d84cd67  scripts/check_docs_taxonomy.py
+1448f573189e2a6976e9165d8bd1d428f70816cfe3142b6d3e31249db2c421d0  kanban/web/src/features/docs-center/wikiManifest.ts
+46552e53e6f0772794c89cdd30653e0811b7c9457df6bd6a65f2d08e358a732d  kanban/tests/security/test_security_model_contract.py
+3da1249a110d15db920902055edbb11eb588b8927c9b263e2b1e99f9da423040  kanban/tests/docs/test_check_docs_taxonomy.py
+25cd20b1d8694e64079035b9bf243dd7c3c5042ea1cea6af5551a4526942c129  scripts/tests/test_sync_wiki_bundle.py
+662a7ef4352ebb1c3e3d36552e90f9ffac573456e1a008abdcd41ef10497a365  kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+eb873319eef11017c2845c50d8fea152cd8bd994898e005e406809bbf7092c6d  kanban/web/src/features/docs-center/__tests__/DocsCenterImages.test.tsx
+e679426697bdfae26cbe3dd694759b893d5b4cf3cfb989a84044ba59671c2308  kanban/tests/test_docs_service_auth_guide.py
+32a1c97a4931e62f1f0177847803bc3b87a1c9dc5c1e92dfef0ed33f9a4270d8  thumbs-up-kanban.wiki/_Sidebar.md
+3d204d5649cb33004c631ca0bec1b013e7a76a1258bb4b261a7d28a5b08eb5bf  thumbs-up-kanban.wiki/REST-API-and-OpenAPI-Guide.md
+356ce9e0bf1c025ba09849570099d6244a74fcef53746c5cba32886d5c9ea450  thumbs-up-kanban.wiki/Database-Row-Level-Security-and-Access-Model.md
+4b7b39b5c4fb2aed543ce3291492fc8efdb82a13b41d725c93d3caea3960e4ce  thumbs-up-kanban.wiki/Security-Architecture-and-Threat-Model.md
+de5e6e51b49a1e22ef9394b856885ef9979f1f7a0e9de2fc9951c836392dd952  thumbs-up-kanban.wiki/Workload-OIDC-and-Service-Authentication.md
+b01c328811ebefe356d17132d4c98afedd4a36cb1507d9fbc4dba1ee10ac91d8  thumbs-up-kanban.wiki/Multi-Container-and-5-Network-Architecture.md
+296953f376e1c5713aee2e50553f9cf4258f9485aea8952574ea3b9c0cc071da  thumbs-up-kanban.wiki/Object-Graph-and-Link-Auditing-Architecture.md
+dbef7d048b5d27faf27d573dfe397a8fcc62c16cb6074a77af95950e8513290a  thumbs-up-kanban.wiki/Real-Time-Updates-and-WebSockets.md
+9e97d66a87f5ce856ec9411911d4204e17bdb3081119646fed301a2c9ecefdec  thumbs-up-kanban.wiki/Markdown-Sanitization-and-Media-Security.md
+cea1b41425ab4678b32c56402feaeef7d6c841f2e90465fc2e5cc356c1b214f4  thumbs-up-kanban.wiki/Sandboxed-Custom-Scripts-and-JSON-Limits.md
+208aee3dbfab1bab7bae8892fdedde413c2afdc16d92f8dc035d7816121d6572  docs/qa/KAN-904/api-specialist-review.md
+811b28ce210154ff2a46a8d6cee2988e638dd18bdbc898ba3c5b914eb842527b  docs/qa/KAN-904/build-check.txt
+c4e798964deef0e5296f1823369710524b6cd337c9426c5b9faef98db47b4057  docs/qa/KAN-904/git-diff.patch
+10812e5aa541523aa39b5ae0caf6ee4bebe13b4f06c0aeb0406fcc151d939654  docs/qa/KAN-904/message-to-reality-checker.md
+25bb51ec093f0936c93f055c21015ff79453ce1c49bca5f51523af6fe33fd97e  docs/qa/KAN-904/screenshots/desktop-1440x900-help-drawer-alias.png
+c68f027c39c7039556374f3961a023aab5e62806526cebf92b9b83ded3b8bfb5  docs/qa/KAN-904/screenshots/desktop-1440x900-home-pagination.png
+2179192eff9e5d4281d03a928ca028d005b7844a68cc0af9b98edca6b2586271  docs/qa/KAN-904/screenshots/desktop-1440x900-home.png
+4965e8113d94aff6ec656ba4b1d4fc752084ed83fae9aff5cc7bd52e226b0131  docs/qa/KAN-904/screenshots/desktop-1440x900-using-ai-agents.png
+4065779f1545dcadb2b49d8722e398a54867f5dfde128ebf6de21e4a5c12a2d7  docs/qa/KAN-904/screenshots/mobile-390x844-home.png
+16d2effe2fc3587c650c6dd4a1ab74a136d91fa53f779e6d9e3afeb6d139375d  docs/qa/KAN-904/screenshots/tablet-768x1024-home.png
+63b729180b6baaff24745b03850308d0892ad50d98a163a06fca110410c30c6c  docs/qa/KAN-904/unit-test-results.txt

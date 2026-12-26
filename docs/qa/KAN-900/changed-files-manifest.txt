@@ -1,18 +1,15 @@
-README.md
-deploy/dockerhub/README.md
-docs/FEATURE_COMPARISON.md
-kanban/tests/test_docs_migration_guide.py
-kanban/tests/test_feature_comparison_parity.py
-thumbs-up-kanban.wiki/Home.md
-thumbs-up-kanban.wiki/Getting-Started.md
-thumbs-up-kanban.wiki/Importing-from-Jira-Linear-GitHub-and-Plane.md
-thumbs-up-kanban.wiki/Feature-Comparison.md
-thumbs-up-kanban.wiki/Migration-and-Cutover-Runbook.md (deleted)
-thumbs-up-kanban.wiki/Multi-Source-Migration-and-Key-Alias-Redirects.md (deleted)
-docs/qa/KAN-900/api-specialist-review.md
-docs/qa/KAN-900/build-check.txt
-docs/qa/KAN-900/changed-files-manifest.txt
-docs/qa/KAN-900/git-diff.patch
-docs/qa/KAN-900/message-to-reality-checker.md
-docs/qa/KAN-900/ui-specialist-review.md
-docs/qa/KAN-900/unit-test-results.txt
+24140fda8daf0455e230e6d7d16283c7ffe18950fb981b19a48ec1d6b6601a1e  README.md
+b2327b19f8e47d861072e6906821e65a897bdad43f03619edf4a5ef4444abf9b  deploy/dockerhub/README.md
+6edd5afbb4ad69b5e150f7342cafd189a84990eba3282c7ae869dfeabbde85ae  docs/FEATURE_COMPARISON.md
+b067623f4782a27e7589b731eb144ff5cbebddd146dd18c6b67f34a671262f2d  kanban/tests/test_docs_migration_guide.py
+6d3fbab3535de8eaf3ec36966676667e6aafb041b8228399509e4a86cce54f66  kanban/tests/test_feature_comparison_parity.py
+b8d0d8b9f54c443c4fa174a9a3b981950895c48bd6017644438568491ed06c5d  thumbs-up-kanban.wiki/Home.md
+cc05caeaf59be32ff8334adb10b50be7d7b9f889cdfea0ae732649c284e9544c  thumbs-up-kanban.wiki/Getting-Started.md
+0c98c308f297e3a5aa8f1e3c22a3defdc9972e59f851e8b9ccfacc13f6cfccae  thumbs-up-kanban.wiki/Importing-from-Jira-Linear-GitHub-and-Plane.md
+6edd5afbb4ad69b5e150f7342cafd189a84990eba3282c7ae869dfeabbde85ae  thumbs-up-kanban.wiki/Feature-Comparison.md
+7e5a94113fd4a5e712b273c05034bd8151862630053f0bf4d80e88f911fe3693  docs/qa/KAN-900/api-specialist-review.md
+811b28ce210154ff2a46a8d6cee2988e638dd18bdbc898ba3c5b914eb842527b  docs/qa/KAN-900/build-check.txt
+4b156c8494c00162083148a913d1ca7bae08a2757c77a492207942e6d2a1ed9b  docs/qa/KAN-900/git-diff.patch
+b1a1625c9cc646e6ecedd2b7ddc520f750598296b5f8392700f66269ee0eb282  docs/qa/KAN-900/message-to-reality-checker.md
+a82dc83fc964939de955a871a4ce3ba2cafe15b9d43da9f5c90f5921ce5dd07b  docs/qa/KAN-900/ui-specialist-review.md
+63b729180b6baaff24745b03850308d0892ad50d98a163a06fca110410c30c6c  docs/qa/KAN-900/unit-test-results.txt

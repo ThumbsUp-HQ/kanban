@@ -1,19 +1,13 @@
-kanban/tests/test_docs_diagnostics_guide.py
-scripts/sync_wiki_bundle.py (build_configuration_reference, build_config_chapter)
-thumbs-up-kanban.wiki/Self-Hosting-Docker-and-Backups.md
-thumbs-up-kanban.wiki/SSO-LDAP-Passkeys-and-2FA.md
-thumbs-up-kanban.wiki/Roles-Permissions-and-Guest-Access.md
-thumbs-up-kanban.wiki/Workspace-Project-and-Admin-Settings.md
-thumbs-up-kanban.wiki/System-Health-and-Troubleshooting.md
-thumbs-up-kanban.wiki/Production-Promotion-and-Backup-Runbook.md (deleted)
-thumbs-up-kanban.wiki/Multi-Card-Authentication-Studio.md (deleted)
-thumbs-up-kanban.wiki/Role-and-Permission-Matrix.md (deleted)
-thumbs-up-kanban.wiki/Studio-Configuration-Reference.md (deleted)
-thumbs-up-kanban.wiki/Admin-Diagnostics-and-Link-Inspector-Studio.md (deleted)
-docs/qa/KAN-903/api-specialist-review.md
-docs/qa/KAN-903/build-check.txt
-docs/qa/KAN-903/changed-files-manifest.txt
-docs/qa/KAN-903/git-diff.patch
-docs/qa/KAN-903/message-to-reality-checker.md
-docs/qa/KAN-903/ui-specialist-review.md
-docs/qa/KAN-903/unit-test-results.txt
+2cf477fff0144d9338ba07e717e6edd7e3b0da2371884a6742e134942d6e3046  kanban/tests/test_docs_diagnostics_guide.py
+b6f3f7a29db74ea067d15acae4797664a7519173a2f695f515614c5d238876ab  scripts/sync_wiki_bundle.py
+5e166a37c205ba8b59b416ff2874859d8fc070dd0abebb4df48c295c5aa49c77  thumbs-up-kanban.wiki/Self-Hosting-Docker-and-Backups.md
+328e471d7c3005492eb8e09c13da0e19f8446c0a60ccc7d7176f021af06b7097  thumbs-up-kanban.wiki/SSO-LDAP-Passkeys-and-2FA.md
+a1cbf41165a974c75d5c95f94e5ce4a032ac6d7935062976ee28361c3401b691  thumbs-up-kanban.wiki/Roles-Permissions-and-Guest-Access.md
+33634af48b3b1133c36720d822ff0792490755bd68e4c3f02a1e450860fd055a  thumbs-up-kanban.wiki/Workspace-Project-and-Admin-Settings.md
+cfb45fbcd457f6cdf8475c17ab8709104153fc126d806a58631c1bcf92477ae0  thumbs-up-kanban.wiki/System-Health-and-Troubleshooting.md
+36ddd4e3663fb6da363f2e72bda64c860fbab721275cb0ab7d0d4ce6986c2fd4  docs/qa/KAN-903/api-specialist-review.md
+811b28ce210154ff2a46a8d6cee2988e638dd18bdbc898ba3c5b914eb842527b  docs/qa/KAN-903/build-check.txt
+d14f597fe76b51b50c18b3b2e9015ef71dc1d7cf2d492228ccdcf2c9d3256853  docs/qa/KAN-903/git-diff.patch
+571bbde57689313066fc8f0b9d56bbbe790286cdd8691232f03df49b342e80a7  docs/qa/KAN-903/message-to-reality-checker.md
+aa2c1624aee0a7cb94391562f28019addf540aa203e43de63df4cf85f8874088  docs/qa/KAN-903/ui-specialist-review.md
+63b729180b6baaff24745b03850308d0892ad50d98a163a06fca110410c30c6c  docs/qa/KAN-903/unit-test-results.txt

@@ -1,19 +1,13 @@
-kanban/tests/docs/test_wiki_media_audit.py
-kanban/tests/test_docs_agent_safety_guide.py
-thumbs-up-kanban.wiki/Connecting-Coding-Agents-via-MCP.md
-thumbs-up-kanban.wiki/Using-AI-Agents-and-Runners.md
-thumbs-up-kanban.wiki/Automating-Workflows-and-QA-Gates.md
-thumbs-up-kanban.wiki/MCP-Tools-and-Commands.md
-thumbs-up-kanban.wiki/How-Agent-Leases-and-Secret-Scanning-Work.md
-thumbs-up-kanban.wiki/Three-Surface-MCP-Server-Architecture.md (deleted)
-thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md (deleted)
-thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md (deleted)
-thumbs-up-kanban.wiki/MCP-Tools-Reference.md (deleted)
-thumbs-up-kanban.wiki/Agent-Lease-Fencing-Workpads-and-Push-Protection.md (deleted)
-docs/qa/KAN-902/api-specialist-review.md
-docs/qa/KAN-902/build-check.txt
-docs/qa/KAN-902/changed-files-manifest.txt
-docs/qa/KAN-902/git-diff.patch
-docs/qa/KAN-902/message-to-reality-checker.md
-docs/qa/KAN-902/ui-specialist-review.md
-docs/qa/KAN-902/unit-test-results.txt
+f814fdebd46c35a9f9667a064dcd5c2fb46f4304a17b5f0a2bc0b8905e7fd967  kanban/tests/docs/test_wiki_media_audit.py
+28c0c7abfbf4bdcda1f8ed4c53c303f4f2d8abbbbd69df571039d2fd6565e96c  kanban/tests/test_docs_agent_safety_guide.py
+4bb9960c3b1cc325adcc2577f41dd5ad7fccdb51f2851f49ce4b351a5a99552e  thumbs-up-kanban.wiki/Connecting-Coding-Agents-via-MCP.md
+060b1c983667550b057cd0c6363c5a1714def268426f7f60cc06d2f1ec296915  thumbs-up-kanban.wiki/Using-AI-Agents-and-Runners.md
+53169f0d5edf857f48385f1590c55eeb0b3a51ef20d69602886165b987e14c79  thumbs-up-kanban.wiki/Automating-Workflows-and-QA-Gates.md
+7625324756ad6f2db9975ee8989349edc42b4e06eb36833a66cdeda7c7677b1e  thumbs-up-kanban.wiki/MCP-Tools-and-Commands.md
+80a8ff628f8a83b4b024261ec4d20afb6f21ecb645bc9876a31659520fc4b1ce  thumbs-up-kanban.wiki/How-Agent-Leases-and-Secret-Scanning-Work.md
+eb2fcdb80ac820cc23927b03d5d12e3932ad0875e7d1bb84736297adac02dd67  docs/qa/KAN-902/api-specialist-review.md
+811b28ce210154ff2a46a8d6cee2988e638dd18bdbc898ba3c5b914eb842527b  docs/qa/KAN-902/build-check.txt
+b5b4b249ba509015fab08791350713b48bdf0e823a5fb3f1001ae5e4b4ab55dd  docs/qa/KAN-902/git-diff.patch
+4664c20041f2fc4fa0edb861cb1cf98c91919db6a07e63d88f561ef076b9b96e  docs/qa/KAN-902/message-to-reality-checker.md
+5144cd51f76952b18d537de9e560b103c629310ae7ee1ea72111f7257214a90a  docs/qa/KAN-902/ui-specialist-review.md
+63b729180b6baaff24745b03850308d0892ad50d98a163a06fca110410c30c6c  docs/qa/KAN-902/unit-test-results.txt
