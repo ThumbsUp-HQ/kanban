@@ -18,6 +18,8 @@ Check instance initialization immediately via `GET /api/v1/setup/status`:
   2. `GET /llms-setup/stage-3-skills.txt` - Repo-local `.agents/skills/` and `AGENTS.md` auto-trigger installation before opening browser tabs.
   3. `GET /llms-setup/stage-4-handoff.txt` - Cross-platform 2-tab browser handoff (secret-free URLs) + single `temp_password` report for human takeover.
 - If `{"initialized": true}`: skip Stage 2 bootstrap; run `GET /llms-setup/stage-3-skills.txt` if local `.agents/skills/` are not yet installed, then use Section `1.`..`4.` below.
+- Reconfiguration & Idempotent Dial-Down: If switching down levels or disabling skills, delete unselected `.agents/skills/kanban-*` folders and prune the `<!-- BEGIN THUMBS-UP-KANBAN WORKFLOW -->` block in `AGENTS.md`.
+- Point me at `/llms.txt` at any time to reconfigure your automation level (Levels 1-4), skills, planning specialists, or closing gates.
 
 ### 1. Platform & 3-Surface MCP Quick-Map
 

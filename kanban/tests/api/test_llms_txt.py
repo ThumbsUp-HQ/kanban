@@ -752,7 +752,7 @@ async def test_kek_rotation_keyring_resolution_and_cache_hygiene(  # noqa: PLR09
     seed1 = derive_subkey(km1.master_kek, SKILL_SIGNING_HKDF_PURPOSE)
     seed2 = derive_subkey(km2.master_kek, SKILL_SIGNING_HKDF_PURPOSE)
     for cached_key, cached_val in _SKILL_SIGNATURE_CACHE.items():
-        assert len(cached_key) == 2
+        assert len(cached_key) == 3
         rendered = repr(cached_val)
         assert seed1.hex() not in rendered
         assert seed2.hex() not in rendered

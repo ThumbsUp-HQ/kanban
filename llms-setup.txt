@@ -38,3 +38,5 @@ docker exec thumbs-up-kanban kanban-ctl verify-install --strict-storage
 ## 4. Next Step
 
 Read `http://localhost:8080/llms.txt` and follow `### 0. First-Time Local Setup (Progressive Discovery)`.
+
+Point me at `/llms.txt` at any time to reconfigure your automation level (Levels 1-4), skills, planning specialists, or closing gates.
