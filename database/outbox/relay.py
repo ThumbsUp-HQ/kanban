@@ -27,6 +27,7 @@ from database.outbox.broker import (
     build_realtime_broker,
     sanitize_relay_error,
 )
+from database.outbox.valkey_broker import RespValkeyStreamClient
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
@@ -323,9 +324,16 @@ async def main(stop_event: asyncio.Event | None = None) -> None:
     root.addHandler(handler)
 
     pg_dsn = resolve_relay_database_dsn()
+    valkey_url = resolve_relay_valkey_url()
+    valkey_client = RespValkeyStreamClient(valkey_url) if valkey_url is not None else None
 
     engine = create_async_engine(pg_dsn)
-    broker = build_realtime_broker("standalone", pg_dsn=pg_dsn)
+    broker = build_realtime_broker(
+        "production" if valkey_client is not None else "standalone",
+        pg_dsn=pg_dsn,
+        valkey_client=valkey_client,
+        require_valkey=valkey_client is not None,
+    )
     relay = OutboxRelay(
         engine=engine,
         listen_dsn=pg_dsn,
@@ -346,6 +354,8 @@ async def main(stop_event: asyncio.Event | None = None) -> None:
         await relay.run_until_stopped(stop_event)
     finally:
         await broker.close()
+        if valkey_client is not None:
+            await valkey_client.close()
         await engine.dispose()
 
 

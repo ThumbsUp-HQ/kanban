@@ -20,7 +20,6 @@ import os
 import secrets
 import time
 import urllib.parse
-from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
 from cryptography import x509
@@ -31,6 +30,8 @@ from kanban.security.keys import (
     KeyMaterial,
     KeyMaterialError,
     _decode_b64url_key,
+    _decode_key_file_value,
+    _read_secret_key_file,
     derive_subkey,
     load_key_material,
 )
@@ -61,6 +62,22 @@ _SERVICE_KEY_FILE_PRINCIPALS: Final[frozenset[str]] = frozenset({"agent-runtime"
 _PROCESS_FALLBACK_KEK: Final[bytes] = secrets.token_bytes(32)
 
 
+def _read_and_decode_secret_key_file(file_path: str, env_name: str) -> bytes:
+    """Read and decode a 32-byte base64url key from an explicit *_FILE secret pointer.
+
+    Uses bounded O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK regular-file reads (<= 4096 bytes),
+    permission checks (no execute or group/other write bits, permitting 0600/0400 and
+    0440/0444 Docker secret mounts), and POSIX UID checks (current UID or UID 0 for
+    UID 65532:65532 non-root containers). Raises KeyMaterialError with ``from None``
+    and zero path/content leakage.
+    """
+    raw_value = _read_secret_key_file(file_path, env_name)
+    if raw_value is None:
+        msg = f"Failed to read {env_name}: secret file does not exist"
+        raise KeyMaterialError(msg)
+    return _decode_key_file_value(raw_value, env_name)
+
+
 def _resolve_root_kek(key_material: KeyMaterial | None = None) -> bytes:
     """Resolve 32-byte root master_kek from explicit KeyMaterial, keyring/env/file, or fallback."""
     if key_material is not None:
@@ -75,12 +92,7 @@ def _resolve_root_kek(key_material: KeyMaterial | None = None) -> bytes:
 
     kek_file = os.environ.get("KANBAN_MASTER_KEK_FILE")
     if kek_file:
-        try:
-            raw_kek = Path(kek_file).read_text(encoding="utf-8").strip()
-        except OSError as exc:
-            msg = f"Failed to read KANBAN_MASTER_KEK_FILE at {kek_file}: {exc}"
-            raise KeyMaterialError(msg) from exc
-        return _decode_b64url_key(raw_kek, "KANBAN_MASTER_KEK_FILE")
+        return _read_and_decode_secret_key_file(kek_file, "KANBAN_MASTER_KEK_FILE")
 
     try:
         return load_key_material().master_kek
@@ -106,12 +118,7 @@ def derive_internal_service_key(
         # pre-derived internal-service-v2/<principal> subkey via a *_FILE secret.
         svc_key_file = os.environ.get("KANBAN_SERVICE_KEY_FILE")
         if svc_key_file:
-            try:
-                raw_svc = Path(svc_key_file).read_text(encoding="utf-8").strip()
-            except OSError as exc:
-                msg = f"Failed to read KANBAN_SERVICE_KEY_FILE at {svc_key_file}: {exc}"
-                raise KeyMaterialError(msg) from exc
-            return _decode_b64url_key(raw_svc, "KANBAN_SERVICE_KEY_FILE")
+            return _read_and_decode_secret_key_file(svc_key_file, "KANBAN_SERVICE_KEY_FILE")
 
     root_kek = _resolve_root_kek(key_material)
     # CASCADING CONTRACT [CRYP-01]: Frozen MASTER_KEK HKDF purpose for internal service HMAC.
@@ -124,7 +131,8 @@ def _normalize_method(method: str) -> str:
 
 def _normalize_path(path: str) -> str:
     parsed = urllib.parse.urlsplit(path.strip())
-    return parsed.path or "/"
+    clean_path = parsed.path or "/"
+    return f"{clean_path}?{parsed.query}" if parsed.query else clean_path
 
 
 def _coerce_body_bytes(body_bytes: bytes | bytearray | memoryview | str | None) -> bytes:
@@ -178,9 +186,9 @@ def _match_candidate_principal(candidate: str) -> str | None:
         return val
     for known in KNOWN_SERVICE_PRINCIPALS:
         if (
-            val == f"{known}.internal"
-            or val.startswith(f"{known}.")
-            or val.endswith((f"/sa/{known}", f":{known}", f"/{known}"))
+            val in (f"{known}.internal", f"{known}.svc.cluster.local")
+            or val.endswith(f".{known}.svc.cluster.local")
+            or (val.startswith("spiffe://") and val.endswith(f"/sa/{known}"))
         ):
             return known
     return None
@@ -255,10 +263,13 @@ def _extract_principal_from_client_cert(cert_obj: object) -> str | None:
                 return None
             candidates.extend(_extract_candidates_from_x509(parsed_cert))
 
-    for candidate in candidates:
-        matched = _match_candidate_principal(candidate)
-        if matched is not None:
-            return matched
+    matched_principals = {
+        matched
+        for candidate in candidates
+        if (matched := _match_candidate_principal(candidate)) is not None
+    }
+    if len(matched_principals) == 1:
+        return next(iter(matched_principals))
     return None
 
 
@@ -343,10 +354,13 @@ def verify_internal_service_auth(
     verified_principal: str | None = None
 
     if auth_header is not None:
+        request_target = (
+            f"{request.url.path}?{request.url.query}" if request.url.query else request.url.path
+        )
         hmac_principal = _parse_and_verify_hmac_header(
             auth_header,
             method=request.method,
-            path=request.url.path,
+            path=request_target,
             body_bytes=raw_body,
             max_drift_s=max_drift_s,
             key_material=km,

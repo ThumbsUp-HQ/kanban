@@ -91,12 +91,14 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
         )
 
         relay_svc = services["outbox-relay"]
-        assert set(relay_svc["secrets"]) == {"kanban_relay_password"}
+        assert set(relay_svc["secrets"]) == {"kanban_relay_password", "valkey_acl"}
         assert relay_svc["environment"]["KANBAN_DB_USER"] == "kanban_relay"
         assert (
             relay_svc["environment"]["KANBAN_DB_PASSWORD_FILE"]
             == "/run/secrets/kanban_relay_password"
         )
+        assert relay_svc["environment"]["KANBAN_VALKEY_ACL_FILE"] == "/run/secrets/valkey_acl"
+        assert relay_svc["depends_on"]["valkey"]["condition"] == "service_healthy"
 
         pg_svc = services["postgres"]
         assert set(pg_svc["secrets"]) == {

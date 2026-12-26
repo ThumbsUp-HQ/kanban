@@ -189,26 +189,31 @@ def test_case_1_carryover_backup_restore_and_compose_export_happy_path(
     assert restored["SESSION_HMAC_KEY"] != old_session_b64
     assert restored["db_roles"] == {"kanban_app": "keep_app_pw", "kanban_migrator": "keep_mig_pw"}
 
-    # 1d. export_production_bundle with keyring_path carries over KEK + pepper and rotates session
+    # 1d. export_production_bundle with keyring_path carries over KEK + pepper in secrets/*.txt
     prod_dir = tmp_path / "prod_carryover"
     export_sum = export_production_bundle(prod_dir, keyring_path=kr_path, domain="prod.example.com")
     assert export_sum.carried_over_secrets is True
     assert stat.S_IMODE(export_sum.env_path.stat().st_mode) == 0o600
     env_text = export_sum.env_path.read_text(encoding="utf-8")
-    assert f"KB_MASTER_KEK_B64={kek_b64}\n" in env_text
-    assert f"KB_AUTH_PEPPER_B64={pepper_b64}\n" in env_text
-    assert f"KB_SESSION_HMAC_KEY_B64={old_session_b64}" not in env_text
+    assert "KB_MASTER_KEK_B64" not in env_text
+    assert (prod_dir / "secrets" / "master_kek.txt").read_text(encoding="utf-8").strip() == kek_b64
+    assert (prod_dir / "secrets" / "auth_pepper.txt").read_text(
+        encoding="utf-8"
+    ).strip() == pepper_b64
+    assert (prod_dir / "secrets" / "session_hmac_key.txt").read_text(
+        encoding="utf-8"
+    ).strip() != old_session_b64
 
-    # 1e. Fresh export WITHOUT keyring_path still mints valid 32-byte keys
+    # 1e. Fresh export WITHOUT keyring_path still mints valid 32-byte keys in secrets/*.txt
     fresh_dir = tmp_path / "prod_fresh"
     fresh_sum = export_production_bundle(fresh_dir, keyring_path=None, domain="fresh.example.com")
     assert fresh_sum.carried_over_secrets is False
     assert stat.S_IMODE(fresh_sum.env_path.stat().st_mode) == 0o600
-    fresh_env = dict(
-        line.split("=", 1) for line in fresh_sum.env_path.read_text(encoding="utf-8").splitlines()
-    )
-    for var_name in ("KB_MASTER_KEK_B64", "KB_AUTH_PEPPER_B64", "KB_SESSION_HMAC_KEY_B64"):
-        raw = base64.urlsafe_b64decode(fresh_env[var_name] + "==")
+    for secret_file in ("master_kek.txt", "auth_pepper.txt", "session_hmac_key.txt"):
+        sec_path = fresh_dir / "secrets" / secret_file
+        assert stat.S_IMODE(sec_path.stat().st_mode) == 0o600
+        val = sec_path.read_text(encoding="utf-8").strip()
+        raw = base64.urlsafe_b64decode(val + "=" * (-len(val) % 4))
         assert len(raw) == 32
 
 

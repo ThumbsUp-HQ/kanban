@@ -348,3 +348,58 @@ def test_relay_dsn_falls_back_to_socket_resolution_without_host(
     url = make_url(resolve_relay_database_dsn())
     assert url.username == "kanban_relay"
     assert url.query["host"] == "/var/run/kb-test"
+
+
+@pytest.mark.asyncio
+async def test_relay_main_wires_valkey_client_from_acl_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """relay.main() wires resolve_relay_valkey_url() into RespValkeyStreamClient + ValkeyBroker."""
+    from unittest.mock import AsyncMock, MagicMock  # noqa: PLC0415
+
+    from database.outbox import relay as relay_mod  # noqa: PLC0415
+
+    acl_pw = _secret()
+    monkeypatch.setenv("KANBAN_VALKEY_ACL_FILE", _acl(tmp_path, f"user default on >{acl_pw} ~*\n"))
+    monkeypatch.setenv(
+        "KANBAN_RELAY_DATABASE_URL", "postgresql+asyncpg://kanban_relay@localhost/db"
+    )
+
+    mock_engine = MagicMock()
+    mock_engine.dispose = AsyncMock()
+    mock_broker = MagicMock()
+    mock_broker.close = AsyncMock()
+    mock_vk_client = MagicMock()
+    mock_vk_client.close = AsyncMock()
+    mock_relay = MagicMock()
+    mock_relay.run_until_stopped = AsyncMock()
+
+    monkeypatch.setattr(relay_mod, "create_async_engine", lambda _dsn: mock_engine)
+    captured_client_urls: list[str] = []
+
+    def _fake_vk_client(url: str) -> MagicMock:
+        captured_client_urls.append(url)
+        return mock_vk_client
+
+    captured_broker_args: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    def _fake_build_broker(*args: object, **kwargs: object) -> MagicMock:
+        captured_broker_args.append((args, kwargs))
+        return mock_broker
+
+    monkeypatch.setattr(relay_mod, "RespValkeyStreamClient", _fake_vk_client)
+    monkeypatch.setattr(relay_mod, "build_realtime_broker", _fake_build_broker)
+    monkeypatch.setattr(relay_mod, "OutboxRelay", lambda **_kw: mock_relay)
+
+    stop_event = asyncio.Event()
+    stop_event.set()
+    await relay_mod.main(stop_event=stop_event)
+
+    assert len(captured_client_urls) == 1
+    assert captured_client_urls[0].startswith("redis://default:")
+    assert captured_broker_args[0][0] == ("production",)
+    assert captured_broker_args[0][1]["valkey_client"] is mock_vk_client
+    assert captured_broker_args[0][1]["require_valkey"] is True
+    mock_broker.close.assert_awaited_once()
+    mock_vk_client.close.assert_awaited_once()
+    mock_engine.dispose.assert_awaited_once()

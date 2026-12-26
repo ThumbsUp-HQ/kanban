@@ -1,36 +1,18 @@
-diff --git a/Makefile b/Makefile
-index 24bb6e21..1c6d2362 100644
---- a/Makefile
-+++ b/Makefile
-@@ -50,7 +50,7 @@ hadolint:
- 	docker run --rm -i hadolint/hadolint@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d < Dockerfile
- 
- compose-check:
--	@created_dir=0; created_pg=0; created_app=0; created_mig=0; created_relay=0; created_agent=0; created_valkey=0; created_kek=0; \
-+	@created_dir=0; created_pg=0; created_app=0; created_mig=0; created_relay=0; created_agent=0; created_valkey=0; created_kek=0; created_pepper=0; created_hmac=0; created_gw=0; \
- 	if [ ! -d deploy/secrets ]; then install -d -m 0700 deploy/secrets; created_dir=1; fi; \
- 	if [ ! -f deploy/secrets/postgres_password.txt ]; then echo "placeholder_postgres_password" > deploy/secrets/postgres_password.txt; chmod 0600 deploy/secrets/postgres_password.txt; created_pg=1; fi; \
- 	if [ ! -f deploy/secrets/kanban_app_password.txt ]; then echo "placeholder_kanban_app_password" > deploy/secrets/kanban_app_password.txt; chmod 0600 deploy/secrets/kanban_app_password.txt; created_app=1; fi; \
-@@ -59,6 +59,9 @@ compose-check:
- 	if [ ! -f deploy/secrets/agent_runtime_key.txt ]; then echo "placeholder_agent_runtime_key_32b" > deploy/secrets/agent_runtime_key.txt; chmod 0600 deploy/secrets/agent_runtime_key.txt; created_agent=1; fi; \
- 	if [ ! -f deploy/secrets/valkey_acl.txt ]; then echo "user default on >placeholder_valkey_acl_password ~* &* +@all" > deploy/secrets/valkey_acl.txt; chmod 0600 deploy/secrets/valkey_acl.txt; created_valkey=1; fi; \
- 	if [ ! -f deploy/secrets/master_kek.txt ]; then echo "placeholder_master_kek_32_bytes_long" > deploy/secrets/master_kek.txt; chmod 0600 deploy/secrets/master_kek.txt; created_kek=1; fi; \
-+	if [ ! -f deploy/secrets/auth_pepper.txt ]; then echo "placeholder_auth_pepper_32_bytes_long" > deploy/secrets/auth_pepper.txt; chmod 0600 deploy/secrets/auth_pepper.txt; created_pepper=1; fi; \
-+	if [ ! -f deploy/secrets/session_hmac_key.txt ]; then echo "placeholder_session_hmac_key_32_bytes" > deploy/secrets/session_hmac_key.txt; chmod 0600 deploy/secrets/session_hmac_key.txt; created_hmac=1; fi; \
-+	if [ ! -f deploy/secrets/mcp_gateway_key.txt ]; then echo "placeholder_mcp_gateway_key_32_bytes" > deploy/secrets/mcp_gateway_key.txt; chmod 0600 deploy/secrets/mcp_gateway_key.txt; created_gw=1; fi; \
- 	cleanup() { \
- 		[ "$$created_pg" -eq 1 ] && rm -f deploy/secrets/postgres_password.txt || true; \
- 		[ "$$created_app" -eq 1 ] && rm -f deploy/secrets/kanban_app_password.txt || true; \
-@@ -67,6 +70,9 @@ compose-check:
- 		[ "$$created_agent" -eq 1 ] && rm -f deploy/secrets/agent_runtime_key.txt || true; \
- 		[ "$$created_valkey" -eq 1 ] && rm -f deploy/secrets/valkey_acl.txt || true; \
- 		[ "$$created_kek" -eq 1 ] && rm -f deploy/secrets/master_kek.txt || true; \
-+		[ "$$created_pepper" -eq 1 ] && rm -f deploy/secrets/auth_pepper.txt || true; \
-+		[ "$$created_hmac" -eq 1 ] && rm -f deploy/secrets/session_hmac_key.txt || true; \
-+		[ "$$created_gw" -eq 1 ] && rm -f deploy/secrets/mcp_gateway_key.txt || true; \
- 		[ "$$created_dir" -eq 1 ] && rmdir deploy/secrets 2>/dev/null || true; \
- 	}; \
- 	trap cleanup EXIT; \
+# KAN-868 Combined Patch Scope:
+# Section 1: Prior KAN-868 commits 961d6fdb + 3a10e657 (excluding docs/qa/KAN-868/)
+# Section 2: Round 2 Clean-Room Reality Checker remediation diff against main@9e692b67 (excluding docs/qa/KAN-868/)
+#
+# === Section 1: Prior KAN-868 Commits (961d6fdb, 3a10e657) ===
+commit 961d6fdbe9217a76dda6648d8b3872cdab5639e4
+Author: Adam Outler <adamoutler@gmail.com>
+Date:   Sat Dec 26 02:50:01 2026 -0500
+
+    feat(compose): wire 5-network on-prem multi-container stack and promote matrix row (KAN-868)
+    
+    mcp-server internal_hmac + JWKS verification without MASTER_KEK, RemoteSandboxTierBRunner over
+    internal sandbox_net, *_FILE secret DSN/keyring/Valkey loaders, Caddy SPA fallback, and
+    On-Prem Multi-Container promoted to supported across docs, wiki, manifest, and README.
+
 diff --git a/README.md b/README.md
 index d3d80790..639c131d 100644
 --- a/README.md
@@ -4228,7 +4210,7 @@ index 0e76b57d..8b61cc2d 100644
      assert summary.env_path.is_file()
      mode = stat.S_IMODE(summary.env_path.stat().st_mode)
 diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
-index 89d70c76..82a222ad 100644
+index 89d70c76..185e7809 100644
 --- a/kanban/tests/test_feature_comparison_parity.py
 +++ b/kanban/tests/test_feature_comparison_parity.py
 @@ -42,9 +42,7 @@ SHIPPED_FEATURES: Final[list[str]] = [
@@ -4260,18 +4242,6 @@ index 89d70c76..82a222ad 100644
      assert any("Single-Container Run" in v and "expected '✅'" in v for v in table_violations)
      assert not any("Valid Partial Row" in v for v in table_violations)
      assert any("FOSS Paywall Breach" in v and "👍kanban" in v for v in table_violations)
-@@ -437,6 +435,11 @@ def test_wiki_manifest_synchronization() -> None:
-     assert "Atomic Agent Lease & Fencing" in manifest_text
-     assert "Inline Editor AI Autocomplete" in manifest_text
-     assert "Skeptic's FAQ & Methodology Notes" in manifest_text
-+    # Hermetic guard (no external wiki repo): the bundled manifest must carry the promoted row.
-+    assert (
-+        "| On-Prem Multi-Container | \\u2705 |" in manifest_text
-+        or "| On-Prem Multi-Container | ✅ |" in manifest_text
-+    )
- 
- 
- def test_privacy_pledge_callout_present() -> None:
 diff --git a/kanban/tests/test_settings_file_credentials.py b/kanban/tests/test_settings_file_credentials.py
 new file mode 100644
 index 00000000..6b6b4be7
@@ -5695,3 +5665,2930 @@ index d92b47af..8ca0ffb6 100644
  
  
  # -----------------------------------------------------------------------------
+
+commit 3a10e6577e5e2f3b6b7118876218487b3892496d
+Author: Adam Outler <adamoutler@gmail.com>
+Date:   Sat Dec 26 08:17:26 2026 -0500
+
+    fix(qa): commit regenerated wikiManifest into KAN-868 packet, extend compose-check placeholders, guard manifest row
+
+diff --git a/Makefile b/Makefile
+index 24bb6e21..1c6d2362 100644
+--- a/Makefile
++++ b/Makefile
+@@ -50,7 +50,7 @@ hadolint:
+ 	docker run --rm -i hadolint/hadolint@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d < Dockerfile
+ 
+ compose-check:
+-	@created_dir=0; created_pg=0; created_app=0; created_mig=0; created_relay=0; created_agent=0; created_valkey=0; created_kek=0; \
++	@created_dir=0; created_pg=0; created_app=0; created_mig=0; created_relay=0; created_agent=0; created_valkey=0; created_kek=0; created_pepper=0; created_hmac=0; created_gw=0; \
+ 	if [ ! -d deploy/secrets ]; then install -d -m 0700 deploy/secrets; created_dir=1; fi; \
+ 	if [ ! -f deploy/secrets/postgres_password.txt ]; then echo "placeholder_postgres_password" > deploy/secrets/postgres_password.txt; chmod 0600 deploy/secrets/postgres_password.txt; created_pg=1; fi; \
+ 	if [ ! -f deploy/secrets/kanban_app_password.txt ]; then echo "placeholder_kanban_app_password" > deploy/secrets/kanban_app_password.txt; chmod 0600 deploy/secrets/kanban_app_password.txt; created_app=1; fi; \
+@@ -59,6 +59,9 @@ compose-check:
+ 	if [ ! -f deploy/secrets/agent_runtime_key.txt ]; then echo "placeholder_agent_runtime_key_32b" > deploy/secrets/agent_runtime_key.txt; chmod 0600 deploy/secrets/agent_runtime_key.txt; created_agent=1; fi; \
+ 	if [ ! -f deploy/secrets/valkey_acl.txt ]; then echo "user default on >placeholder_valkey_acl_password ~* &* +@all" > deploy/secrets/valkey_acl.txt; chmod 0600 deploy/secrets/valkey_acl.txt; created_valkey=1; fi; \
+ 	if [ ! -f deploy/secrets/master_kek.txt ]; then echo "placeholder_master_kek_32_bytes_long" > deploy/secrets/master_kek.txt; chmod 0600 deploy/secrets/master_kek.txt; created_kek=1; fi; \
++	if [ ! -f deploy/secrets/auth_pepper.txt ]; then echo "placeholder_auth_pepper_32_bytes_long" > deploy/secrets/auth_pepper.txt; chmod 0600 deploy/secrets/auth_pepper.txt; created_pepper=1; fi; \
++	if [ ! -f deploy/secrets/session_hmac_key.txt ]; then echo "placeholder_session_hmac_key_32_bytes" > deploy/secrets/session_hmac_key.txt; chmod 0600 deploy/secrets/session_hmac_key.txt; created_hmac=1; fi; \
++	if [ ! -f deploy/secrets/mcp_gateway_key.txt ]; then echo "placeholder_mcp_gateway_key_32_bytes" > deploy/secrets/mcp_gateway_key.txt; chmod 0600 deploy/secrets/mcp_gateway_key.txt; created_gw=1; fi; \
+ 	cleanup() { \
+ 		[ "$$created_pg" -eq 1 ] && rm -f deploy/secrets/postgres_password.txt || true; \
+ 		[ "$$created_app" -eq 1 ] && rm -f deploy/secrets/kanban_app_password.txt || true; \
+@@ -67,6 +70,9 @@ compose-check:
+ 		[ "$$created_agent" -eq 1 ] && rm -f deploy/secrets/agent_runtime_key.txt || true; \
+ 		[ "$$created_valkey" -eq 1 ] && rm -f deploy/secrets/valkey_acl.txt || true; \
+ 		[ "$$created_kek" -eq 1 ] && rm -f deploy/secrets/master_kek.txt || true; \
++		[ "$$created_pepper" -eq 1 ] && rm -f deploy/secrets/auth_pepper.txt || true; \
++		[ "$$created_hmac" -eq 1 ] && rm -f deploy/secrets/session_hmac_key.txt || true; \
++		[ "$$created_gw" -eq 1 ] && rm -f deploy/secrets/mcp_gateway_key.txt || true; \
+ 		[ "$$created_dir" -eq 1 ] && rmdir deploy/secrets 2>/dev/null || true; \
+ 	}; \
+ 	trap cleanup EXIT; \
+diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
+index 185e7809..82a222ad 100644
+--- a/kanban/tests/test_feature_comparison_parity.py
++++ b/kanban/tests/test_feature_comparison_parity.py
+@@ -435,6 +435,11 @@ def test_wiki_manifest_synchronization() -> None:
+     assert "Atomic Agent Lease & Fencing" in manifest_text
+     assert "Inline Editor AI Autocomplete" in manifest_text
+     assert "Skeptic's FAQ & Methodology Notes" in manifest_text
++    # Hermetic guard (no external wiki repo): the bundled manifest must carry the promoted row.
++    assert (
++        "| On-Prem Multi-Container | \\u2705 |" in manifest_text
++        or "| On-Prem Multi-Container | ✅ |" in manifest_text
++    )
+ 
+ 
+ def test_privacy_pledge_callout_present() -> None:
+
+# === Section 2: Round 2 Remediation Diff (main@9e692b67..working-tree) ===
+diff --git a/database/outbox/relay.py b/database/outbox/relay.py
+index 8c395b5d..efad2782 100644
+--- a/database/outbox/relay.py
++++ b/database/outbox/relay.py
+@@ -27,6 +27,7 @@ from database.outbox.broker import (
+     build_realtime_broker,
+     sanitize_relay_error,
+ )
++from database.outbox.valkey_broker import RespValkeyStreamClient
+ 
+ if TYPE_CHECKING:
+     from sqlalchemy.ext.asyncio import AsyncEngine
+@@ -323,9 +324,16 @@ async def main(stop_event: asyncio.Event | None = None) -> None:
+     root.addHandler(handler)
+ 
+     pg_dsn = resolve_relay_database_dsn()
++    valkey_url = resolve_relay_valkey_url()
++    valkey_client = RespValkeyStreamClient(valkey_url) if valkey_url is not None else None
+ 
+     engine = create_async_engine(pg_dsn)
+-    broker = build_realtime_broker("standalone", pg_dsn=pg_dsn)
++    broker = build_realtime_broker(
++        "production" if valkey_client is not None else "standalone",
++        pg_dsn=pg_dsn,
++        valkey_client=valkey_client,
++        require_valkey=valkey_client is not None,
++    )
+     relay = OutboxRelay(
+         engine=engine,
+         listen_dsn=pg_dsn,
+@@ -346,6 +354,8 @@ async def main(stop_event: asyncio.Event | None = None) -> None:
+         await relay.run_until_stopped(stop_event)
+     finally:
+         await broker.close()
++        if valkey_client is not None:
++            await valkey_client.close()
+         await engine.dispose()
+ 
+ 
+diff --git a/database/outbox/valkey_broker.py b/database/outbox/valkey_broker.py
+index 9366f7ec..903d207b 100644
+--- a/database/outbox/valkey_broker.py
++++ b/database/outbox/valkey_broker.py
+@@ -5,10 +5,12 @@ from __future__ import annotations
+ import asyncio
+ import contextlib
+ import logging
++import ssl
+ import time
+ import uuid
+ from collections import defaultdict
+-from typing import TYPE_CHECKING, Protocol, runtime_checkable
++from typing import TYPE_CHECKING, Final, Protocol, runtime_checkable
++from urllib.parse import unquote, urlparse
+ 
+ from database.outbox.broker import OutboxEnvelope, RealtimeBroker, topic_matches
+ 
+@@ -21,6 +23,15 @@ logger = logging.getLogger("database.outbox.valkey_broker")
+ DEFAULT_STREAM = "kb:outbox:stream"
+ DEFAULT_PUBSUB_PREFIX = "kb:rt:"
+ MAX_QUEUE_SIZE = 1024
++_MAX_TCP_PORT: Final[int] = 65535
++_MAX_RESP_BULK_BYTES: Final[int] = 16 * 1024 * 1024
++_MAX_RESP_ARRAY_LEN: Final[int] = 1024
++_MAX_RESP_DEPTH: Final[int] = 8
++_PAIR_STEP: Final[int] = 2
++_SUPPORTED_VALKEY_SCHEMES: Final[frozenset[str]] = frozenset(
++    {"redis", "rediss", "valkey", "valkeys"}
++)
++_TLS_VALKEY_SCHEMES: Final[frozenset[str]] = frozenset({"rediss", "valkeys"})
+ 
+ 
+ @runtime_checkable
+@@ -263,3 +274,345 @@ class FakeValkeyStreamClient:
+         if not results and block_ms > 0:
+             await asyncio.sleep(min(block_ms / 1000.0, 0.05))
+         return results
++
++
++class ValkeyStreamError(RuntimeError):
++    """Raised when RESP2 Valkey stream transport or protocol fails."""
++
++
++class _RespConnection:
++    """Single authenticated RESP2 TCP/TLS stream connection with bounded decoding."""
++
++    def __init__(  # noqa: PLR0913
++        self,
++        *,
++        host: str,
++        port: int,
++        username: str | None,
++        password: str | None,
++        db_index: int,
++        connect_timeout: float,
++        socket_timeout: float,
++        ssl_context: ssl.SSLContext | None,
++    ) -> None:
++        self._host = host
++        self._port = port
++        self._username = username
++        self._password = password
++        self._db_index = db_index
++        self._connect_timeout = connect_timeout
++        self._socket_timeout = socket_timeout
++        self._ssl_context = ssl_context
++        self._reader: asyncio.StreamReader | None = None
++        self._writer: asyncio.StreamWriter | None = None
++        self._lock = asyncio.Lock()
++
++    @staticmethod
++    def _encode_command(*args: object) -> bytes:
++        chunks: list[bytes] = [f"*{len(args)}\r\n".encode("ascii")]
++        for item in args:
++            raw = str(item).encode("utf-8", errors="strict")
++            chunks.append(f"${len(raw)}\r\n".encode("ascii"))
++            chunks.append(raw)
++            chunks.append(b"\r\n")
++        return b"".join(chunks)
++
++    @classmethod
++    async def _read_line(cls, reader: asyncio.StreamReader) -> bytes:
++        line = await reader.readline()
++        if not line or not line.endswith(b"\r\n"):
++            msg = "Valkey connection closed unexpectedly while reading RESP line"
++            raise ValkeyStreamError(msg)
++        return line[:-2]
++
++    @classmethod
++    async def _read_resp_bulk(cls, reader: asyncio.StreamReader, body: bytes) -> str | None:
++        length = int(body.decode("ascii"))
++        if length == -1:
++            return None
++        if length < 0 or length > _MAX_RESP_BULK_BYTES:
++            msg = f"Invalid RESP bulk string length: {length}"
++            raise ValkeyStreamError(msg)
++        payload = await reader.readexactly(length)
++        trailer = await reader.readexactly(2)
++        if trailer != b"\r\n":
++            msg = "Malformed RESP bulk string terminator"
++            raise ValkeyStreamError(msg)
++        return payload.decode("utf-8", errors="replace")
++
++    @classmethod
++    async def _read_resp_array(
++        cls,
++        reader: asyncio.StreamReader,
++        body: bytes,
++        depth: int,
++    ) -> list[object] | None:
++        count = int(body.decode("ascii"))
++        if count == -1:
++            return None
++        if count < 0 or count > _MAX_RESP_ARRAY_LEN:
++            msg = f"Invalid RESP array length: {count}"
++            raise ValkeyStreamError(msg)
++        return [await cls._read_resp(reader, depth + 1) for _ in range(count)]
++
++    @classmethod
++    async def _read_resp(cls, reader: asyncio.StreamReader, depth: int = 0) -> object:
++        if depth > _MAX_RESP_DEPTH:
++            msg = "Exceeded maximum RESP nesting depth"
++            raise ValkeyStreamError(msg)
++        prefix_line = await cls._read_line(reader)
++        if not prefix_line:
++            msg = "Empty RESP frame received from Valkey"
++            raise ValkeyStreamError(msg)
++        frame_type = chr(prefix_line[0])
++        body = prefix_line[1:]
++        if frame_type == "+":
++            return body.decode("utf-8", errors="replace")
++        if frame_type == "-":
++            raise ValkeyStreamError(body.decode("utf-8", errors="replace"))
++        if frame_type == ":":
++            return int(body.decode("ascii"))
++        if frame_type == "$":
++            return await cls._read_resp_bulk(reader, body)
++        if frame_type == "*":
++            return await cls._read_resp_array(reader, body, depth)
++        msg = f"Unsupported RESP frame prefix: {frame_type!r}"
++        raise ValkeyStreamError(msg)
++
++    async def _reset_unlocked(self) -> None:
++        writer = self._writer
++        self._reader = None
++        self._writer = None
++        if writer is not None:
++            writer.close()
++            with contextlib.suppress(Exception):
++                await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
++
++    async def _send_unlocked(self, *args: object, read_timeout: float) -> object:
++        if self._reader is None or self._writer is None:
++            msg = "Valkey transport stream is not connected"
++            raise ValkeyStreamError(msg)
++        self._writer.write(self._encode_command(*args))
++        await asyncio.wait_for(self._writer.drain(), timeout=self._socket_timeout)
++        return await asyncio.wait_for(self._read_resp(self._reader), timeout=read_timeout)
++
++    async def _ensure_connected_unlocked(self) -> None:
++        if self._reader is not None and self._writer is not None and not self._writer.is_closing():
++            return
++        await self._reset_unlocked()
++        try:
++            reader, writer = await asyncio.wait_for(
++                asyncio.open_connection(
++                    host=self._host,
++                    port=self._port,
++                    ssl=self._ssl_context,
++                ),
++                timeout=self._connect_timeout,
++            )
++            self._reader = reader
++            self._writer = writer
++            if self._password is not None:
++                if self._username is not None:
++                    await self._send_unlocked(
++                        "AUTH", self._username, self._password, read_timeout=self._socket_timeout
++                    )
++                else:
++                    await self._send_unlocked(
++                        "AUTH", self._password, read_timeout=self._socket_timeout
++                    )
++            if self._db_index > 0:
++                await self._send_unlocked(
++                    "SELECT", self._db_index, read_timeout=self._socket_timeout
++                )
++        except Exception as exc:
++            await self._reset_unlocked()
++            if isinstance(exc, ValkeyStreamError):
++                raise
++            msg = f"Valkey handshake failed for {self._host}:{self._port}: {type(exc).__name__}"
++            raise ValkeyStreamError(msg) from None
++
++    async def execute(self, *args: object, read_timeout: float | None = None) -> object:
++        """Execute one RESP2 command with a single reconnect retry on stale EOF."""
++        effective_timeout = self._socket_timeout if read_timeout is None else read_timeout
++        async with self._lock:
++            last_exc: Exception | None = None
++            for attempt in range(2):
++                try:
++                    await self._ensure_connected_unlocked()
++                    return await self._send_unlocked(*args, read_timeout=effective_timeout)
++                except (
++                    ValkeyStreamError,
++                    OSError,
++                    TimeoutError,
++                    asyncio.IncompleteReadError,
++                    ValueError,
++                ) as exc:
++                    await self._reset_unlocked()
++                    last_exc = exc
++                    if attempt == 0:
++                        continue
++            if isinstance(last_exc, ValkeyStreamError):
++                raise last_exc
++            msg = f"Valkey command failed: {type(last_exc).__name__}"
++            raise ValkeyStreamError(msg) from None
++
++    async def close(self) -> None:
++        """Close underlying TCP/TLS stream."""
++        async with self._lock:
++            await self._reset_unlocked()
++
++
++class RespValkeyStreamClient:
++    """Zero-dependency async RESP2 ValkeyStreamClient for OutboxRelay production wiring."""
++
++    def __init__(
++        self,
++        valkey_url: str,
++        *,
++        connect_timeout: float = 2.0,
++        socket_timeout: float = 2.0,
++        ssl_context: ssl.SSLContext | None = None,
++    ) -> None:
++        """Parse and validate Valkey URL without logging credentials."""
++        parsed = urlparse(valkey_url.strip())
++        scheme = parsed.scheme.lower()
++        if scheme not in _SUPPORTED_VALKEY_SCHEMES:
++            msg = f"Unsupported Valkey URL scheme: {scheme!r}"
++            raise ValueError(msg)
++        host = parsed.hostname
++        if not host:
++            msg = "Valkey URL must include a hostname"
++            raise ValueError(msg)
++        port = parsed.port if parsed.port is not None else 6379
++        if not (1 <= port <= _MAX_TCP_PORT):
++            msg = f"Valkey URL port out of range: {port}"
++            raise ValueError(msg)
++        db_index = 0
++        raw_path = parsed.path.lstrip("/")
++        if raw_path:
++            if not raw_path.isdigit():
++                msg = f"Invalid Valkey database index in URL path: {parsed.path!r}"
++                raise ValueError(msg)
++            db_index = int(raw_path)
++
++        self._host = host
++        self._port = port
++        self._db_index = db_index
++        self._use_tls = scheme in _TLS_VALKEY_SCHEMES
++        self._socket_timeout = socket_timeout
++        effective_ssl = (
++            ssl_context
++            if ssl_context is not None
++            else (ssl.create_default_context() if self._use_tls else None)
++        )
++        username = unquote(parsed.username) if parsed.username else None
++        password = unquote(parsed.password) if parsed.password else None
++
++        def _make_conn() -> _RespConnection:
++            return _RespConnection(
++                host=host,
++                port=port,
++                username=username,
++                password=password,
++                db_index=db_index,
++                connect_timeout=connect_timeout,
++                socket_timeout=socket_timeout,
++                ssl_context=effective_ssl,
++            )
++
++        self._cmd_conn = _make_conn()
++        self._read_conn = _make_conn()
++
++    def __repr__(self) -> str:
++        """Return safe representation with credentials redacted."""
++        proto = "valkeys" if self._use_tls else "valkey"
++        return f"RespValkeyStreamClient({proto}://{self._host}:{self._port}/{self._db_index})"
++
++    async def xadd(
++        self,
++        stream: str,
++        fields: Mapping[str, str],
++        *,
++        maxlen: int = 100_000,
++    ) -> str:
++        """Append an entry to a Valkey stream with approximate MAXLEN trimming."""
++        args: list[object] = ["XADD", stream, "MAXLEN", "~", maxlen, "*"]
++        for key, val in fields.items():
++            args.append(key)
++            args.append(str(val))
++        result = await self._cmd_conn.execute(*args)
++        if not isinstance(result, str):
++            msg = f"Unexpected XADD response type: {type(result).__name__}"
++            raise ValkeyStreamError(msg)
++        return result
++
++    async def publish(self, channel: str, message: str) -> int:
++        """Publish a message to a Valkey PubSub channel."""
++        result = await self._cmd_conn.execute("PUBLISH", channel, message)
++        if isinstance(result, bool) or not isinstance(result, int):
++            msg = f"Unexpected PUBLISH response type: {type(result).__name__}"
++            raise ValkeyStreamError(msg)
++        return result
++
++    @staticmethod
++    def _parse_xread_reply(raw: object) -> list[tuple[str, list[tuple[str, dict[str, str]]]]]:
++        if raw is None:
++            return []
++        if not isinstance(raw, list):
++            msg = f"Unexpected XREAD response type: {type(raw).__name__}"
++            raise ValkeyStreamError(msg)
++        parsed_streams: list[tuple[str, list[tuple[str, dict[str, str]]]]] = []
++        for stream_entry in raw:
++            if not isinstance(stream_entry, list) or len(stream_entry) != _PAIR_STEP:
++                continue
++            raw_items = stream_entry[1]
++            if not isinstance(raw_items, list):
++                continue
++            items: list[tuple[str, dict[str, str]]] = []
++            for item in raw_items:
++                if (
++                    not isinstance(item, list)
++                    or len(item) != _PAIR_STEP
++                    or not isinstance(item[1], list)
++                ):
++                    continue
++                kv_list = item[1]
++                fields = {
++                    str(kv_list[idx]): str(kv_list[idx + 1])
++                    for idx in range(0, len(kv_list) - 1, _PAIR_STEP)
++                }
++                items.append((str(item[0]), fields))
++            if items:
++                parsed_streams.append((str(stream_entry[0]), items))
++        return parsed_streams
++
++    async def xread(
++        self,
++        streams: Mapping[str, str],
++        *,
++        count: int = 100,
++        block_ms: int = 1000,
++    ) -> list[tuple[str, list[tuple[str, dict[str, str]]]]]:
++        """Read entries from one or more Valkey streams."""
++        if not streams:
++            return []
++        stream_names = list(streams.keys())
++        stream_ids = [streams[name] for name in stream_names]
++        args: list[object] = ["XREAD", "COUNT", count]
++        if block_ms > 0:
++            args.extend(["BLOCK", block_ms])
++        args.append("STREAMS")
++        args.extend(stream_names)
++        args.extend(stream_ids)
++        read_timeout = max(self._socket_timeout, (block_ms / 1000.0) + self._socket_timeout)
++        raw = await self._read_conn.execute(*args, read_timeout=read_timeout)
++        return self._parse_xread_reply(raw)
++
++    async def close(self) -> None:
++        """Close command and stream-reader connections cleanly."""
++        await self._cmd_conn.close()
++        await self._read_conn.close()
++
++    async def aclose(self) -> None:
++        """Alias for close()."""
++        await self.close()
+diff --git a/database/tests/test_dsn_file.py b/database/tests/test_dsn_file.py
+index 7c0b193b..2b0190bd 100644
+--- a/database/tests/test_dsn_file.py
++++ b/database/tests/test_dsn_file.py
+@@ -348,3 +348,58 @@ def test_relay_dsn_falls_back_to_socket_resolution_without_host(
+     url = make_url(resolve_relay_database_dsn())
+     assert url.username == "kanban_relay"
+     assert url.query["host"] == "/var/run/kb-test"
++
++
++@pytest.mark.asyncio
++async def test_relay_main_wires_valkey_client_from_acl_file(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """relay.main() wires resolve_relay_valkey_url() into RespValkeyStreamClient + ValkeyBroker."""
++    from unittest.mock import AsyncMock, MagicMock  # noqa: PLC0415
++
++    from database.outbox import relay as relay_mod  # noqa: PLC0415
++
++    acl_pw = _secret()
++    monkeypatch.setenv("KANBAN_VALKEY_ACL_FILE", _acl(tmp_path, f"user default on >{acl_pw} ~*\n"))
++    monkeypatch.setenv(
++        "KANBAN_RELAY_DATABASE_URL", "postgresql+asyncpg://kanban_relay@localhost/db"
++    )
++
++    mock_engine = MagicMock()
++    mock_engine.dispose = AsyncMock()
++    mock_broker = MagicMock()
++    mock_broker.close = AsyncMock()
++    mock_vk_client = MagicMock()
++    mock_vk_client.close = AsyncMock()
++    mock_relay = MagicMock()
++    mock_relay.run_until_stopped = AsyncMock()
++
++    monkeypatch.setattr(relay_mod, "create_async_engine", lambda _dsn: mock_engine)
++    captured_client_urls: list[str] = []
++
++    def _fake_vk_client(url: str) -> MagicMock:
++        captured_client_urls.append(url)
++        return mock_vk_client
++
++    captured_broker_args: list[tuple[tuple[object, ...], dict[str, object]]] = []
++
++    def _fake_build_broker(*args: object, **kwargs: object) -> MagicMock:
++        captured_broker_args.append((args, kwargs))
++        return mock_broker
++
++    monkeypatch.setattr(relay_mod, "RespValkeyStreamClient", _fake_vk_client)
++    monkeypatch.setattr(relay_mod, "build_realtime_broker", _fake_build_broker)
++    monkeypatch.setattr(relay_mod, "OutboxRelay", lambda **_kw: mock_relay)
++
++    stop_event = asyncio.Event()
++    stop_event.set()
++    await relay_mod.main(stop_event=stop_event)
++
++    assert len(captured_client_urls) == 1
++    assert captured_client_urls[0].startswith("redis://default:")
++    assert captured_broker_args[0][0] == ("production",)
++    assert captured_broker_args[0][1]["valkey_client"] is mock_vk_client
++    assert captured_broker_args[0][1]["require_valkey"] is True
++    mock_broker.close.assert_awaited_once()
++    mock_vk_client.close.assert_awaited_once()
++    mock_engine.dispose.assert_awaited_once()
+diff --git a/database/tests/test_p1_18_outbox_broker.py b/database/tests/test_p1_18_outbox_broker.py
+index 0a158d61..8f37e084 100644
+--- a/database/tests/test_p1_18_outbox_broker.py
++++ b/database/tests/test_p1_18_outbox_broker.py
+@@ -606,3 +606,178 @@ async def test_13_enqueue_with_project_and_object_ids(
+         {"id": eid},
+     )
+     assert row.scalar_one() is not None
++
++
++async def _handle_fake_valkey_client(
++    reader: asyncio.StreamReader,
++    writer: asyncio.StreamWriter,
++    sent_commands: list[list[str]],
++) -> None:
++    try:
++        while hdr := await reader.readline():
++            argc = int(hdr[1:-2])
++            argv: list[str] = []
++            for _ in range(argc):
++                blen = int((await reader.readline())[1:-2])
++                argv.append((await reader.readexactly(blen)).decode("utf-8"))
++                await reader.readexactly(2)
++            sent_commands.append(argv)
++            cmd = argv[0]
++            if cmd in {"AUTH", "SELECT"}:
++                writer.write(b"+OK\r\n")
++            elif cmd == "XADD":
++                writer.write(b"$5\r\n100-1\r\n")
++            elif cmd == "PUBLISH":
++                writer.write(b":2\r\n")
++            elif cmd == "XREAD" and argv[-1] == "0":
++                writer.write(
++                    b"*1\r\n*2\r\n$6\r\nkb:out\r\n*1\r\n*2\r\n$5\r\n100-1\r\n"
++                    b"*2\r\n$5\r\nevent\r\n$2\r\n{}\r\n"
++                )
++            elif cmd == "XREAD":
++                writer.write(b"*-1\r\n")
++            else:
++                writer.write(b"-ERR unknown\r\n")
++            await writer.drain()
++    finally:
++        writer.close()
++
++
++def test_14_resp_valkey_stream_client_validation_and_redaction() -> None:
++    """Verify RespValkeyStreamClient rejects bad URLs and redacts secrets in repr."""
++    from database.outbox.valkey_broker import RespValkeyStreamClient  # noqa: PLC0415
++
++    with pytest.raises(ValueError, match="scheme"):
++        RespValkeyStreamClient("http://localhost:6379")
++    with pytest.raises(ValueError, match="hostname"):
++        RespValkeyStreamClient("redis://")
++    with pytest.raises(ValueError, match=r"(?i)port"):
++        RespValkeyStreamClient("valkey://localhost:99999")
++    with pytest.raises(ValueError, match=r"(?i)port"):
++        RespValkeyStreamClient("valkey://localhost:0")
++    with pytest.raises(ValueError, match="database index"):
++        RespValkeyStreamClient("valkey://localhost:6379/bad")
++
++    client = RespValkeyStreamClient(f"valkeys://alice:{'s3cr3t'}@valkey.internal:6380/2")
++    assert repr(client) == "RespValkeyStreamClient(valkeys://valkey.internal:6380/2)"
++    assert "s3cr3t" not in repr(client)
++
++
++async def test_15_resp_valkey_stream_client_roundtrip(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Verify RespValkeyStreamClient xadd, publish, xread, AUTH, and SELECT over stream."""
++    import tempfile  # noqa: PLC0415
++    from pathlib import Path  # noqa: PLC0415
++
++    from database.outbox.valkey_broker import RespValkeyStreamClient, ValkeyStreamError  # noqa: PLC0415
++
++    sent_commands: list[list[str]] = []
++
++    async def _on_conn(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
++        await _handle_fake_valkey_client(r, w, sent_commands)
++
++    with tempfile.TemporaryDirectory(prefix="kb_") as tmp_dir:
++        sock_path = str(Path(tmp_dir) / "vk.sock")
++        server = await asyncio.start_unix_server(_on_conn, path=sock_path)
++        try:
++
++            async def _open_unix(
++                **_kw: object,
++            ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
++                return await asyncio.open_unix_connection(sock_path)
++
++            monkeypatch.setattr(asyncio, "open_connection", _open_unix)
++            vk = RespValkeyStreamClient(f"redis://default:{'pw'}@valkey:6379/1")
++            assert await vk.xadd("kb:out", {"event": "{}"}) == "100-1"
++            assert await vk.publish("kb:rt:test", "{}") == 2
++            assert await vk.xread({"kb:out": "0"}, count=10, block_ms=50) == [
++                ("kb:out", [("100-1", {"event": "{}"})])
++            ]
++            assert await vk.xread({"kb:out": "100-1"}, count=10, block_ms=0) == []
++            assert await vk.xread({}) == []
++            with pytest.raises(ValkeyStreamError, match="unknown"):
++                await vk._cmd_conn.execute("NOPE")  # noqa: SLF001
++            await vk.aclose()
++        finally:
++            server.close()
++            await server.wait_closed()
++    assert ["AUTH", "default", "pw"] in sent_commands
++    assert ["SELECT", "1"] in sent_commands
++
++    # Verify _parse_xread_reply error and malformed-entry resilience + password-only AUTH
++    parse = RespValkeyStreamClient._parse_xread_reply  # noqa: SLF001
++    with pytest.raises(ValkeyStreamError, match="Unexpected XREAD"):
++        parse("bad")
++    assert parse([["bad"], ["s", "not-list"], ["s", [["bad-item"], ["1-0", ["k", "v"]]]]]) == [
++        ("s", [("1-0", {"k": "v"})])
++    ]
++
++    with pytest.raises(ValkeyStreamError, match="Valkey handshake failed"):
++        await RespValkeyStreamClient("redis://127.0.0.1:1").publish("c", "m")
++
++
++async def test_16_resp_valkey_parser_and_error_branches(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Verify RESP2 edge-case parsing, password-only AUTH, and unexpected command replies."""
++    import tempfile  # noqa: PLC0415
++    from pathlib import Path  # noqa: PLC0415
++
++    from database.outbox.valkey_broker import (  # noqa: PLC0415
++        _MAX_RESP_DEPTH,
++        RespValkeyStreamClient,
++        ValkeyStreamError,
++        _RespConnection,
++    )
++
++    def _mk_reader(raw: bytes) -> asyncio.StreamReader:
++        reader = asyncio.StreamReader()
++        reader.feed_data(raw)
++        reader.feed_eof()
++        return reader
++
++    assert await _RespConnection._read_resp(_mk_reader(b"$-1\r\n")) is None  # noqa: SLF001
++    for bad_frame in (b"", b"\r\n", b"?bad\r\n", b"$-2\r\n", b"$2\r\nhiXX", b"*-2\r\n"):
++        with pytest.raises(ValkeyStreamError):
++            await _RespConnection._read_resp(_mk_reader(bad_frame))  # noqa: SLF001
++    with pytest.raises(ValkeyStreamError, match="nesting depth"):
++        await _RespConnection._read_resp(_mk_reader(b"+OK\r\n"), depth=_MAX_RESP_DEPTH + 1)  # noqa: SLF001
++
++    async def _bad_reply_server(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
++        try:
++            while hdr := await r.readline():
++                argc = int(hdr[1:-2])
++                argv = []
++                for _ in range(argc):
++                    blen = int((await r.readline())[1:-2])
++                    argv.append((await r.readexactly(blen)).decode("utf-8"))
++                    await r.readexactly(2)
++                cmd = argv[0]
++                if cmd == "AUTH":
++                    assert argv == ["AUTH", "pw-only"]
++                    w.write(b"+OK\r\n")
++                elif cmd == "XADD":
++                    w.write(b":123\r\n")
++                elif cmd == "PUBLISH":
++                    w.write(b"$3\r\nstr\r\n")
++                await w.drain()
++        finally:
++            w.close()
++
++    with tempfile.TemporaryDirectory(prefix="kb_") as tmp_dir:
++        sock_path = str(Path(tmp_dir) / "vk2.sock")
++        server = await asyncio.start_unix_server(_bad_reply_server, path=sock_path)
++        try:
++
++            async def _open_unix(
++                **_kw: object,
++            ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
++                return await asyncio.open_unix_connection(sock_path)
++
++            monkeypatch.setattr(asyncio, "open_connection", _open_unix)
++            vk = RespValkeyStreamClient(f"redis://:{'pw-only'}@valkey:6379/0")
++            with pytest.raises(ValkeyStreamError, match="Unexpected XADD"):
++                await vk.xadd("kb:out", {"a": "b"})
++            with pytest.raises(ValkeyStreamError, match="Unexpected PUBLISH"):
++                await vk.publish("kb:rt", "{}")
++            await vk.aclose()
++        finally:
++            server.close()
++            await server.wait_closed()
+diff --git a/deploy/compose/docker-compose.yml b/deploy/compose/docker-compose.yml
+index 5d371ed4..3cfdc097 100644
+--- a/deploy/compose/docker-compose.yml
++++ b/deploy/compose/docker-compose.yml
+@@ -75,6 +75,8 @@ services:
+         condition: service_healthy
+       kanban-migrate:
+         condition: service_completed_successfully
++      valkey:
++        condition: service_healthy
+     environment:
+       KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-https://${KB_DOMAIN:-localhost}}"
+       KB_TRUSTED_PROXIES: "${KB_TRUSTED_PROXIES:-172.28.0.10/32,127.0.0.1/32}"
+@@ -245,14 +247,18 @@ services:
+       KANBAN_DB_NAME: "kanban"
+       KANBAN_DB_USER: "kanban_relay"
+       KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_relay_password"
++      KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
+     command: ["python", "-m", "database.outbox.relay"]
+     networks:
+       - data_net
+     depends_on:
+       kanban-migrate:
+         condition: service_completed_successfully
++      valkey:
++        condition: service_healthy
+     secrets:
+       - kanban_relay_password
++      - valkey_acl
+ 
+   postgres:
+     image: pgvector/pgvector:pg16@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 1ddae08c..d9c26e76 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -93,6 +93,8 @@ services:
+         condition: service_healthy
+       kanban-migrate:
+         condition: service_completed_successfully
++      valkey:
++        condition: service_healthy
+     secrets:
+       - kanban_app_password
+       - valkey_acl
+@@ -244,14 +246,18 @@ services:
+       KANBAN_DB_NAME: "kanban"
+       KANBAN_DB_USER: "kanban_relay"
+       KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_relay_password"
++      KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
+     command: ["python", "-m", "database.outbox.relay"]
+     networks:
+       - data_net
+     depends_on:
+       kanban-migrate:
+         condition: service_completed_successfully
++      valkey:
++        condition: service_healthy
+     secrets:
+       - kanban_relay_password
++      - valkey_acl
+ 
+   postgres:
+     image: pgvector/pgvector:pg16@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f
+diff --git a/kanban/app.py b/kanban/app.py
+index 3d13b06a..89ed0e37 100644
+--- a/kanban/app.py
++++ b/kanban/app.py
+@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
+ from starlette.exceptions import HTTPException as StarletteHTTPException
+ from starlette.responses import HTMLResponse, RedirectResponse
+ 
++from database.dsn import SecretFileError
+ from database.outbox.broker import build_realtime_broker, sanitize_relay_error
+ from database.outbox.relay import OutboxRelay, resolve_relay_database_dsn
+ from database.seeds.achievement_catalog import (
+@@ -80,7 +81,7 @@ from kanban.sandbox.remote_client import RemoteSandboxTierBRunner
+ from kanban.security.client_ip import resolve_client_ip
+ from kanban.security.envelope import StaticKekProvider
+ from kanban.security.headers import SecurityHeadersMiddleware
+-from kanban.security.keys import load_key_material
++from kanban.security.keys import KeyMaterialError, load_key_material
+ from kanban.services.notifications import register_notifications_listener
+ from kanban.services.realtime_outbox import register_realtime_outbox_listener
+ from kanban.settings import Settings
+@@ -254,6 +255,15 @@ def _bootstrap_runtime_state(app: FastAPI) -> AsyncEngine | None:
+             owned_engine = engine
+             if getattr(app.state, "enable_background_jobs", None) is None:
+                 app.state.enable_background_jobs = True
++        except (KeyMaterialError, SecretFileError):
++            # Fail closed loudly on unreadable, malformed, or mis-owned *_FILE secrets.
++            # Containerized services run as UID 65532:65532 and require secret mounts owned
++            # by UID 65532 or UID 0 with mode 0600/0400/0440/0444 (no group/other write/exec).
++            logger.critical(
++                "Startup aborted: failed to load platform key material or secret file",
++                exc_info=True,
++            )
++            raise
+         except Exception:
+             logger.debug("Automatic runtime database/auth wiring skipped", exc_info=True)
+             return None
+@@ -765,15 +775,50 @@ def _setup_custom_openapi(app: FastAPI) -> None:
+     setup_custom_openapi(app)
+ 
+ 
++def _probe_remote_sandbox_reachable(endpoint: object, *, timeout_s: float = 0.25) -> bool:
++    """Return True only when the configured remote Tier B sandbox endpoint accepts connections."""
++    import socket  # noqa: PLC0415
++
++    kind = getattr(endpoint, "kind", None)
++    try:
++        if kind == "unix":
++            sock_path = getattr(endpoint, "path", None)
++            if not isinstance(sock_path, str) or not sock_path:
++                return False
++            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
++                sock.settimeout(timeout_s)
++                sock.connect(sock_path)
++            return True
++        if kind == "tcp":
++            host = getattr(endpoint, "host", None)
++            port = getattr(endpoint, "port", None)
++            if not isinstance(host, str) or not isinstance(port, int):
++                return False
++            with socket.create_connection((host, port), timeout=timeout_s):
++                return True
++    except (OSError, RuntimeError):
++        return False
++    return False
++
++
+ def _wire_remote_tier_b_runner(app: FastAPI) -> None:
+     """Route Tier B to the isolated sandbox worker when KANBAN_SANDBOX_ADDR is set (KAN-868).
+ 
+     The remote runner fails closed with 503 SANDBOX_UNAVAILABLE; there is zero local fallback.
++    ``tier_b_sandbox_available`` reflects actual endpoint reachability so default Compose
++    without ``--profile sandbox`` accurately reports Tier B unavailable.
+     """
+     remote_runner = RemoteSandboxTierBRunner.from_env()
+     if remote_runner is not None:
+         app.state.tier_b_runner = remote_runner
+-        app.state.tier_b_sandbox_available = True
++        reachable = _probe_remote_sandbox_reachable(remote_runner.endpoint)
++        app.state.tier_b_sandbox_available = reachable
++        if not reachable:
++            logger.warning(
++                "Remote Tier B sandbox endpoint (%s) is unreachable; "
++                "tier_b_sandbox_available=False",
++                remote_runner.endpoint.kind,
++            )
+ 
+ 
+ def create_app(  # noqa: PLR0915
+diff --git a/kanban/ops/compose_export.py b/kanban/ops/compose_export.py
+index 9d9669cf..a2261097 100644
+--- a/kanban/ops/compose_export.py
++++ b/kanban/ops/compose_export.py
+@@ -155,7 +155,15 @@ def _get_compose_template() -> str:
+     environment:
+       KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
+       KB_TRUSTED_PROXIES: "${{KB_TRUSTED_PROXIES:-172.28.0.10/32,127.0.0.1/32}}"
++      KANBAN_DB_HOST: "postgres"
++      KANBAN_DB_PORT: "5432"
++      KANBAN_DB_NAME: "kanban"
++      KANBAN_DB_USER: "kanban_app"
++      KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_app_password"
+       KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
++      KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
++      KANBAN_AUTH_PEPPER_FILE: "/run/secrets/auth_pepper"
++      KANBAN_SESSION_HMAC_KEY_FILE: "/run/secrets/session_hmac_key"
+       # Remote script sandbox over the private internal sandbox_net (zero local fallback).
+       KANBAN_SANDBOX_ADDR: "script-sandbox:8765"
+       KB_DATA_DIR: "/var/lib/kanban/data"
+@@ -181,10 +189,14 @@ def _get_compose_template() -> str:
+         condition: service_healthy
+       kanban-migrate:
+         condition: service_completed_successfully
++      valkey:
++        condition: service_healthy
+     secrets:
++      - kanban_app_password
+       - valkey_acl
+-    env_file:
+-      - .env.api
++      - master_kek
++      - auth_pepper
++      - session_hmac_key
+ 
+   kanban-migrate:
+     image: kanban:runtime-slim
+@@ -199,14 +211,20 @@ def _get_compose_template() -> str:
+     mem_limit: 256m
+     tmpfs:
+       - /tmp:rw,noexec,nosuid,nodev,size=64m
++    environment:
++      KANBAN_DB_HOST: "postgres"
++      KANBAN_DB_PORT: "5432"
++      KANBAN_DB_NAME: "kanban"
++      KANBAN_DB_USER: "kanban_migrator"
++      KANBAN_MIGRATOR_PASSWORD_FILE: "/run/secrets/kanban_migrator_password"
+     command: ["alembic", "upgrade", "head"]
+     networks:
+       - data_net
+     depends_on:
+       postgres:
+         condition: service_healthy
+-    env_file:
+-      - .env.migrate
++    secrets:
++      - kanban_migrator_password
+ 
+   mcp-server:
+     image: kanban:runtime-slim
+@@ -318,14 +336,24 @@ def _get_compose_template() -> str:
+     mem_limit: 256m
+     tmpfs:
+       - /tmp:rw,noexec,nosuid,nodev,size=64m
++    environment:
++      KANBAN_DB_HOST: "postgres"
++      KANBAN_DB_PORT: "5432"
++      KANBAN_DB_NAME: "kanban"
++      KANBAN_DB_USER: "kanban_relay"
++      KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_relay_password"
++      KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
+     command: ["python", "-m", "database.outbox.relay"]
+     networks:
+       - data_net
+     depends_on:
+       kanban-migrate:
+         condition: service_completed_successfully
+-    env_file:
+-      - .env.relay
++      valkey:
++        condition: service_healthy
++    secrets:
++      - kanban_relay_password
++      - valkey_acl
+ 
+   postgres:
+     image: {POSTGRES_IMAGE}
+@@ -424,6 +452,12 @@ secrets:
+     file: ./secrets/mcp_gateway_key.txt
+   valkey_acl:
+     file: ./secrets/valkey_acl.txt
++  master_kek:
++    file: ./secrets/master_kek.txt
++  auth_pepper:
++    file: ./secrets/auth_pepper.txt
++  session_hmac_key:
++    file: ./secrets/session_hmac_key.txt
+ 
+ volumes:
+   caddy_data:
+@@ -814,9 +848,6 @@ def export_production_bundle(
+     caddyfile_path = out_dir / "Caddyfile"
+     init_roles_path = out_dir / "init-db-roles.sh"
+     env_path = out_dir / ".env.production"
+-    api_env_path = out_dir / ".env.api"
+-    migrate_env_path = out_dir / ".env.migrate"
+-    relay_env_path = out_dir / ".env.relay"
+     secret_paths = (
+         secrets_dir / "postgres_password.txt",
+         secrets_dir / "kanban_app_password.txt",
+@@ -825,6 +856,9 @@ def export_production_bundle(
+         secrets_dir / "agent_runtime_key.txt",
+         secrets_dir / "valkey_acl.txt",
+         secrets_dir / "mcp_gateway_key.txt",
++        secrets_dir / "master_kek.txt",
++        secrets_dir / "auth_pepper.txt",
++        secrets_dir / "session_hmac_key.txt",
+     )
+     _assert_no_symlink_targets(
+         (
+@@ -832,9 +866,6 @@ def export_production_bundle(
+             caddyfile_path,
+             init_roles_path,
+             env_path,
+-            api_env_path,
+-            migrate_env_path,
+-            relay_env_path,
+             *secret_paths,
+         )
+     )
+@@ -851,49 +882,19 @@ def export_production_bundle(
+     fresh_relay_password = _generate_secret_b64url()
+     fresh_valkey_password = _generate_secret_b64url()
+ 
++    # Non-secret deployment metadata only; all credentials live in ./secrets/*.txt (*_FILE).
+     env_lines = [
+         f"KB_DOMAIN={validated_domain}",
+         f"KB_PUBLIC_ORIGIN=https://{validated_domain}",
+         "KB_TRUSTED_PROXIES=172.28.0.10/32,127.0.0.1/32",
+-        f"KB_MASTER_KEK_B64={master_kek_b64}",
+-        f"KB_AUTH_PEPPER_B64={pepper_b64}",
+-        f"KB_SESSION_HMAC_KEY_B64={fresh_session_key_b64}",
+         "POSTGRES_DB=kanban",
+         "POSTGRES_USER=postgres",
+-        f"POSTGRES_PASSWORD={fresh_pg_password}",
+-        f"KANBAN_APP_PASSWORD={fresh_app_password}",
+-        f"KANBAN_MIGRATOR_PASSWORD={fresh_migrator_password}",
+-        f"KANBAN_RELAY_PASSWORD={fresh_relay_password}",
+-        f"VALKEY_PASSWORD={fresh_valkey_password}",
+     ]
+     env_content = "\n".join(env_lines) + "\n"
+ 
+     _write_env_file_atomic(env_path, env_content)
+ 
+-    # Least-privilege per-service env files (0600) so auxiliary containers never mount
+-    # monolithic .env.production or receive MASTER_KEK / AUTH_PEPPER / POSTGRES_PASSWORD.
+-    api_env_content = (
+-        f"KB_MASTER_KEK_B64={master_kek_b64}\n"
+-        f"KB_AUTH_PEPPER_B64={pepper_b64}\n"
+-        f"KB_SESSION_HMAC_KEY_B64={fresh_session_key_b64}\n"
+-        f"KANBAN_DATABASE_URL=postgresql+asyncpg://kanban_app:{fresh_app_password}@postgres:5432/kanban\n"
+-        f"KANBAN_VALKEY_URL=valkey://default:{fresh_valkey_password}@valkey:6379/0\n"
+-    )
+-    _write_env_file_atomic(api_env_path, api_env_content)
+-
+-    migrate_env_content = (
+-        f"KANBAN_MIGRATOR_DATABASE_URL="
+-        f"postgresql+asyncpg://kanban_migrator:{fresh_migrator_password}@postgres:5432/kanban\n"
+-    )
+-    _write_env_file_atomic(migrate_env_path, migrate_env_content)
+-
+-    relay_env_content = (
+-        f"KANBAN_RELAY_DATABASE_URL="
+-        f"postgresql+asyncpg://kanban_relay:{fresh_relay_password}@postgres:5432/kanban\n"
+-    )
+-    _write_env_file_atomic(relay_env_path, relay_env_content)
+-
+-    # Scoped secret files (0600) mounted into dedicated containers via Docker Compose secrets
++    # Scoped secret files (0600) mounted into dedicated containers via Docker Compose secrets.
+     for secret_path, secret_value in zip(
+         secret_paths,
+         (
+@@ -904,6 +905,9 @@ def export_production_bundle(
+             agent_service_key_b64,
+             None,
+             mcp_gateway_key_b64,
++            master_kek_b64,
++            pepper_b64,
++            fresh_session_key_b64,
+         ),
+         strict=True,
+     ):
+diff --git a/kanban/security/service_auth.py b/kanban/security/service_auth.py
+index 692c21ee..1e2c9dd8 100644
+--- a/kanban/security/service_auth.py
++++ b/kanban/security/service_auth.py
+@@ -20,7 +20,6 @@ import os
+ import secrets
+ import time
+ import urllib.parse
+-from pathlib import Path
+ from typing import TYPE_CHECKING, Final, cast
+ 
+ from cryptography import x509
+@@ -31,6 +30,8 @@ from kanban.security.keys import (
+     KeyMaterial,
+     KeyMaterialError,
+     _decode_b64url_key,
++    _decode_key_file_value,
++    _read_secret_key_file,
+     derive_subkey,
+     load_key_material,
+ )
+@@ -61,6 +62,22 @@ _SERVICE_KEY_FILE_PRINCIPALS: Final[frozenset[str]] = frozenset({"agent-runtime"
+ _PROCESS_FALLBACK_KEK: Final[bytes] = secrets.token_bytes(32)
+ 
+ 
++def _read_and_decode_secret_key_file(file_path: str, env_name: str) -> bytes:
++    """Read and decode a 32-byte base64url key from an explicit *_FILE secret pointer.
++
++    Uses bounded O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK regular-file reads (<= 4096 bytes),
++    permission checks (no execute or group/other write bits, permitting 0600/0400 and
++    0440/0444 Docker secret mounts), and POSIX UID checks (current UID or UID 0 for
++    UID 65532:65532 non-root containers). Raises KeyMaterialError with ``from None``
++    and zero path/content leakage.
++    """
++    raw_value = _read_secret_key_file(file_path, env_name)
++    if raw_value is None:
++        msg = f"Failed to read {env_name}: secret file does not exist"
++        raise KeyMaterialError(msg)
++    return _decode_key_file_value(raw_value, env_name)
++
++
+ def _resolve_root_kek(key_material: KeyMaterial | None = None) -> bytes:
+     """Resolve 32-byte root master_kek from explicit KeyMaterial, keyring/env/file, or fallback."""
+     if key_material is not None:
+@@ -75,12 +92,7 @@ def _resolve_root_kek(key_material: KeyMaterial | None = None) -> bytes:
+ 
+     kek_file = os.environ.get("KANBAN_MASTER_KEK_FILE")
+     if kek_file:
+-        try:
+-            raw_kek = Path(kek_file).read_text(encoding="utf-8").strip()
+-        except OSError as exc:
+-            msg = f"Failed to read KANBAN_MASTER_KEK_FILE at {kek_file}: {exc}"
+-            raise KeyMaterialError(msg) from exc
+-        return _decode_b64url_key(raw_kek, "KANBAN_MASTER_KEK_FILE")
++        return _read_and_decode_secret_key_file(kek_file, "KANBAN_MASTER_KEK_FILE")
+ 
+     try:
+         return load_key_material().master_kek
+@@ -106,12 +118,7 @@ def derive_internal_service_key(
+         # pre-derived internal-service-v2/<principal> subkey via a *_FILE secret.
+         svc_key_file = os.environ.get("KANBAN_SERVICE_KEY_FILE")
+         if svc_key_file:
+-            try:
+-                raw_svc = Path(svc_key_file).read_text(encoding="utf-8").strip()
+-            except OSError as exc:
+-                msg = f"Failed to read KANBAN_SERVICE_KEY_FILE at {svc_key_file}: {exc}"
+-                raise KeyMaterialError(msg) from exc
+-            return _decode_b64url_key(raw_svc, "KANBAN_SERVICE_KEY_FILE")
++            return _read_and_decode_secret_key_file(svc_key_file, "KANBAN_SERVICE_KEY_FILE")
+ 
+     root_kek = _resolve_root_kek(key_material)
+     # CASCADING CONTRACT [CRYP-01]: Frozen MASTER_KEK HKDF purpose for internal service HMAC.
+@@ -124,7 +131,8 @@ def _normalize_method(method: str) -> str:
+ 
+ def _normalize_path(path: str) -> str:
+     parsed = urllib.parse.urlsplit(path.strip())
+-    return parsed.path or "/"
++    clean_path = parsed.path or "/"
++    return f"{clean_path}?{parsed.query}" if parsed.query else clean_path
+ 
+ 
+ def _coerce_body_bytes(body_bytes: bytes | bytearray | memoryview | str | None) -> bytes:
+@@ -178,9 +186,9 @@ def _match_candidate_principal(candidate: str) -> str | None:
+         return val
+     for known in KNOWN_SERVICE_PRINCIPALS:
+         if (
+-            val == f"{known}.internal"
+-            or val.startswith(f"{known}.")
+-            or val.endswith((f"/sa/{known}", f":{known}", f"/{known}"))
++            val in (f"{known}.internal", f"{known}.svc.cluster.local")
++            or val.endswith(f".{known}.svc.cluster.local")
++            or (val.startswith("spiffe://") and val.endswith(f"/sa/{known}"))
+         ):
+             return known
+     return None
+@@ -255,10 +263,13 @@ def _extract_principal_from_client_cert(cert_obj: object) -> str | None:
+                 return None
+             candidates.extend(_extract_candidates_from_x509(parsed_cert))
+ 
+-    for candidate in candidates:
+-        matched = _match_candidate_principal(candidate)
+-        if matched is not None:
+-            return matched
++    matched_principals = {
++        matched
++        for candidate in candidates
++        if (matched := _match_candidate_principal(candidate)) is not None
++    }
++    if len(matched_principals) == 1:
++        return next(iter(matched_principals))
+     return None
+ 
+ 
+@@ -343,10 +354,13 @@ def verify_internal_service_auth(
+     verified_principal: str | None = None
+ 
+     if auth_header is not None:
++        request_target = (
++            f"{request.url.path}?{request.url.query}" if request.url.query else request.url.path
++        )
+         hmac_principal = _parse_and_verify_hmac_header(
+             auth_header,
+             method=request.method,
+-            path=request.url.path,
++            path=request_target,
+             body_bytes=raw_body,
+             max_drift_s=max_drift_s,
+             key_material=km,
+diff --git a/kanban/standalone/compose_export.py b/kanban/standalone/compose_export.py
+index b19f494c..b54a0414 100644
+--- a/kanban/standalone/compose_export.py
++++ b/kanban/standalone/compose_export.py
+@@ -14,6 +14,11 @@ import os
+ from dataclasses import dataclass
+ from typing import TYPE_CHECKING, Any, Final
+ 
++from kanban.ops.compose_export import (
++    _assert_no_symlink_targets,
++    _get_init_db_roles_script,
++    _write_env_file_atomic,
++)
+ from kanban.security.headers import build_csp_policy
+ from kanban.security.keys import derive_subkey
+ from kanban.settings import Settings
+@@ -119,9 +124,20 @@ def _get_compose_template() -> str:
+         condition: service_healthy
+       kanban-migrate:
+         condition: service_completed_successfully
++      valkey:
++        condition: service_healthy
+     environment:
+       KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
+       KB_TRUSTED_PROXIES: "${{KB_TRUSTED_PROXIES:-172.28.0.0/16,127.0.0.1/32}}"
++      KANBAN_DB_HOST: "postgres"
++      KANBAN_DB_PORT: "5432"
++      KANBAN_DB_NAME: "kanban"
++      KANBAN_DB_USER: "kanban_app"
++      KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_app_password"
++      KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
++      KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
++      KANBAN_AUTH_PEPPER_FILE: "/run/secrets/auth_pepper"
++      KANBAN_SESSION_HMAC_KEY_FILE: "/run/secrets/session_hmac_key"
+       # Remote script sandbox over the private internal sandbox_net (zero local fallback).
+       KANBAN_SANDBOX_ADDR: "script-sandbox:8765"
+       KB_DATA_DIR: "/var/lib/kanban/data"
+@@ -129,8 +145,12 @@ def _get_compose_template() -> str:
+       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
+       KB_BACKUP_DIR: "/var/lib/kanban/data/backups"
+       KANBAN_IMPORTS_DIR: "/var/lib/kanban/data/imports"
+-    env_file:
+-      - .env.production
++    secrets:
++      - kanban_app_password
++      - valkey_acl
++      - master_kek
++      - auth_pepper
++      - session_hmac_key
+ 
+   kanban-migrate:
+     image: kanban:runtime-slim
+@@ -145,14 +165,20 @@ def _get_compose_template() -> str:
+     mem_limit: 256m
+     tmpfs:
+       - /tmp
++    environment:
++      KANBAN_DB_HOST: "postgres"
++      KANBAN_DB_PORT: "5432"
++      KANBAN_DB_NAME: "kanban"
++      KANBAN_DB_USER: "kanban_migrator"
++      KANBAN_MIGRATOR_PASSWORD_FILE: "/run/secrets/kanban_migrator_password"
+     command: ["alembic", "upgrade", "head"]
+     networks:
+       - data_net
+     depends_on:
+       postgres:
+         condition: service_healthy
+-    env_file:
+-      - .env.production
++    secrets:
++      - kanban_migrator_password
+ 
+   mcp-server:
+     image: kanban:runtime-slim
+@@ -210,13 +236,15 @@ def _get_compose_template() -> str:
+     environment:
+       KANBAN_API_BASE_URL: "http://kanban-api:8000"
+       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
+-      KB_MASTER_KEK_B64: "${{KB_MASTER_KEK_B64}}"
++      KANBAN_SERVICE_KEY_FILE: "/run/secrets/agent_runtime_key"
+     command: ["kanban-agent", "run-gate-worker"]
+     networks:
+       - app_net
+       - egress_llm_net
+     depends_on:
+       - kanban-api
++    secrets:
++      - agent_runtime_key
+ 
+   script-sandbox:
+     image: kanban:sandbox
+@@ -267,14 +295,18 @@ def _get_compose_template() -> str:
+     depends_on:
+       kanban-migrate:
+         condition: service_completed_successfully
++      valkey:
++        condition: service_healthy
+     environment:
+       KANBAN_DB_HOST: "postgres"
+       KANBAN_DB_PORT: "5432"
+       KANBAN_DB_NAME: "${{POSTGRES_DB:-kanban}}"
+       KANBAN_DB_USER: "kanban_relay"
+-      KANBAN_RELAY_PASSWORD: "${{KANBAN_RELAY_PASSWORD}}"
+-    env_file:
+-      - .env.production
++      KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_relay_password"
++      KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
++    secrets:
++      - kanban_relay_password
++      - valkey_acl
+ 
+   postgres:
+     image: {POSTGRES_IMAGE}
+@@ -291,10 +323,16 @@ def _get_compose_template() -> str:
+       - /var/run/postgresql
+     volumes:
+       - pgdata:/var/lib/postgresql/data
++      - ./init-db-roles.sh:/docker-entrypoint-initdb.d/01-kanban-roles.sh:ro
+     environment:
+       POSTGRES_DB: "${{POSTGRES_DB:-kanban}}"
+       POSTGRES_USER: "${{POSTGRES_USER:-postgres}}"
+-      POSTGRES_PASSWORD: "${{POSTGRES_PASSWORD}}"
++      POSTGRES_PASSWORD_FILE: "/run/secrets/postgres_password"
++    secrets:
++      - postgres_password
++      - kanban_app_password
++      - kanban_migrator_password
++      - kanban_relay_password
+     networks:
+       - data_net
+     healthcheck:
+@@ -313,14 +351,22 @@ def _get_compose_template() -> str:
+       - "no-new-privileges:true"
+     pids_limit: 100
+     mem_limit: 256m
++    # Enforce default-user password auth via /run/secrets/valkey_acl (no nopass).
++    command: ["valkey-server", "--aclfile", "/run/secrets/valkey_acl", "--save", "60", "1"]
+     tmpfs:
+       - /tmp
+     volumes:
+       - valkeydata:/data
++    secrets:
++      - valkey_acl
+     networks:
+       - data_net
+     healthcheck:
+-      test: ["CMD", "valkey-cli", "ping"]
++      test:
++        - "CMD-SHELL"
++        - >-
++          REDISCLI_AUTH="$(sed -n 's/.*>\\([^ ]*\\).*/\\1/p'
++          /run/secrets/valkey_acl | head -n1)" valkey-cli ping | grep -q PONG
+       interval: 5s
+       timeout: 5s
+       retries: 5
+@@ -341,8 +387,26 @@ networks:
+     driver: bridge
+ 
+ secrets:
++  postgres_password:
++    file: ./secrets/postgres_password.txt
++  kanban_app_password:
++    file: ./secrets/kanban_app_password.txt
++  kanban_migrator_password:
++    file: ./secrets/kanban_migrator_password.txt
++  kanban_relay_password:
++    file: ./secrets/kanban_relay_password.txt
++  agent_runtime_key:
++    file: ./secrets/agent_runtime_key.txt
+   mcp_gateway_key:
+     file: ./secrets/mcp_gateway_key.txt
++  valkey_acl:
++    file: ./secrets/valkey_acl.txt
++  master_kek:
++    file: ./secrets/master_kek.txt
++  auth_pepper:
++    file: ./secrets/auth_pepper.txt
++  session_hmac_key:
++    file: ./secrets/session_hmac_key.txt
+ 
+ volumes:
+   caddy_data:
+@@ -559,7 +623,7 @@ def _generate_secret_b64url() -> str:
+     return base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
+ 
+ 
+-_MIN_ROOT_KEY_BYTES: Final[int] = 16
++_MIN_ROOT_KEY_BYTES: Final[int] = 32
+ 
+ 
+ def _decode_root_key(value: str) -> bytes | None:
+@@ -585,21 +649,8 @@ def _load_standalone_keyring(keyring_path: Path) -> dict[str, Any] | None:
+     return None
+ 
+ 
+-def export_production_bundle(
+-    out_dir: Path,
+-    *,
+-    keyring_path: Path | None = None,
+-    domain: str = "localhost",
+-) -> ComposeExportSummary:
+-    """Export hardened 5-network multi-container production bundle."""
+-    out_dir.mkdir(parents=True, exist_ok=True)
+-
+-    compose_path = out_dir / "docker-compose.yml"
+-    compose_path.write_text(_get_compose_template(), encoding="utf-8")
+-
+-    caddyfile_path = out_dir / "Caddyfile"
+-    caddyfile_path.write_text(_get_caddyfile_content(domain), encoding="utf-8")
+-
++def _resolve_standalone_keys(keyring_path: Path | None) -> tuple[str, str, bool]:
++    """Carry over valid 32-byte KEK/pepper from standalone keyring or mint fresh 256-bit keys."""
+     carried_over = False
+     master_kek_b64 = ""
+     pepper_b64 = ""
+@@ -609,8 +660,8 @@ def export_production_bundle(
+         if keyring_data:
+             candidate_kek = str(keyring_data.get("MASTER_KEK", ""))
+             candidate_pepper = str(keyring_data.get("KB_AUTH_PEPPER", ""))
+-            # Fail closed on partial or malformed key material: the scoped mcp-gateway
+-            # subkey is derived from MASTER_KEK, so only a decodable root key is carried over.
++            # Fail closed on partial or malformed key material: the scoped subkeys
++            # are derived from MASTER_KEK, so only a 32-byte decodable root key is carried over.
+             if candidate_kek and candidate_pepper and _decode_root_key(candidate_kek) is not None:
+                 master_kek_b64 = candidate_kek
+                 pepper_b64 = candidate_pepper
+@@ -618,55 +669,105 @@ def export_production_bundle(
+             else:
+                 logger.warning("Standalone keyring at %s is incomplete or malformed", keyring_path)
+ 
+-    if not master_kek_b64:
+-        master_kek_b64 = _generate_secret_b64url()
+-    if not pepper_b64:
+-        pepper_b64 = _generate_secret_b64url()
+-
+-    fresh_session_key_b64 = _generate_secret_b64url()
+-    fresh_pg_password = _generate_secret_b64url()
+-    fresh_app_password = _generate_secret_b64url()
+-    fresh_migrator_password = _generate_secret_b64url()
+-    fresh_relay_password = _generate_secret_b64url()
+-    fresh_valkey_password = _generate_secret_b64url()
+-
+-    env_lines = [
+-        f"KB_DOMAIN={domain}",
+-        f"KB_PUBLIC_ORIGIN=https://{domain}",
+-        f"KB_MASTER_KEK_B64={master_kek_b64}",
+-        f"KB_AUTH_PEPPER_B64={pepper_b64}",
+-        f"KB_SESSION_HMAC_KEY_B64={fresh_session_key_b64}",
+-        "KB_TRUSTED_PROXIES=172.28.0.0/16",
+-        "POSTGRES_DB=kanban",
+-        "POSTGRES_USER=postgres",
+-        f"POSTGRES_PASSWORD={fresh_pg_password}",
+-        f"KANBAN_APP_PASSWORD={fresh_app_password}",
+-        f"KANBAN_MIGRATOR_PASSWORD={fresh_migrator_password}",
+-        f"KANBAN_RELAY_PASSWORD={fresh_relay_password}",
+-        f"VALKEY_PASSWORD={fresh_valkey_password}",
+-    ]
+-    env_content = "\n".join(env_lines) + "\n"
++    return (
++        master_kek_b64 or _generate_secret_b64url(),
++        pepper_b64 or _generate_secret_b64url(),
++        carried_over,
++    )
+ 
+-    env_path = out_dir / ".env.production"
+-    env_path.write_text(env_content, encoding="utf-8")
+-    env_path.chmod(ENV_FILE_MODE)
+ 
+-    # Scoped mcp-gateway HKDF subkey (never the root MASTER_KEK) mounted as a Docker secret.
++def export_production_bundle(
++    out_dir: Path,
++    *,
++    keyring_path: Path | None = None,
++    domain: str = "localhost",
++) -> ComposeExportSummary:
++    """Export hardened 5-network multi-container production bundle."""
++    if out_dir.is_symlink():
++        msg = f"Refusing to write bundle to symlinked directory: {out_dir}"
++        raise ValueError(msg)
++    out_dir.mkdir(parents=True, exist_ok=True)
+     secrets_dir = out_dir / "secrets"
++    if secrets_dir.is_symlink():
++        msg = f"Refusing to write secrets to symlinked directory: {secrets_dir}"
++        raise ValueError(msg)
+     secrets_dir.mkdir(parents=True, exist_ok=True)
+     secrets_dir.chmod(0o700)
++
++    compose_path = out_dir / "docker-compose.yml"
++    caddyfile_path = out_dir / "Caddyfile"
++    init_roles_path = out_dir / "init-db-roles.sh"
++    env_path = out_dir / ".env.production"
++    secret_paths = (
++        secrets_dir / "postgres_password.txt",
++        secrets_dir / "kanban_app_password.txt",
++        secrets_dir / "kanban_migrator_password.txt",
++        secrets_dir / "kanban_relay_password.txt",
++        secrets_dir / "agent_runtime_key.txt",
++        secrets_dir / "valkey_acl.txt",
++        secrets_dir / "mcp_gateway_key.txt",
++        secrets_dir / "master_kek.txt",
++        secrets_dir / "auth_pepper.txt",
++        secrets_dir / "session_hmac_key.txt",
++    )
++    _assert_no_symlink_targets(
++        (compose_path, caddyfile_path, init_roles_path, env_path, *secret_paths)
++    )
++
++    master_kek_b64, pepper_b64, carried_over = _resolve_standalone_keys(keyring_path)
+     kek_bytes = _decode_root_key(master_kek_b64)
+     if kek_bytes is None:  # pragma: no cover - fresh keys are always 32 bytes
+         msg = "MASTER_KEK is not a valid base64url root key"
+         raise ValueError(msg)
++    agent_service_key_b64 = (
++        base64.urlsafe_b64encode(derive_subkey(kek_bytes, "internal-service-v2/agent-runtime"))
++        .decode("ascii")
++        .rstrip("=")
++    )
+     mcp_gateway_key_b64 = (
+         base64.urlsafe_b64encode(derive_subkey(kek_bytes, "internal-service-v2/mcp-gateway"))
+         .decode("ascii")
+         .rstrip("=")
+     )
+-    mcp_key_path = secrets_dir / "mcp_gateway_key.txt"
+-    mcp_key_path.write_text(f"{mcp_gateway_key_b64}\n", encoding="utf-8")
+-    mcp_key_path.chmod(ENV_FILE_MODE)
++
++    compose_path.write_text(_get_compose_template(), encoding="utf-8")
++    caddyfile_path.write_text(_get_caddyfile_content(domain), encoding="utf-8")
++    init_roles_path.write_text(_get_init_db_roles_script(), encoding="utf-8")
++    init_roles_path.chmod(0o750)
++
++    fresh_session_key_b64 = _generate_secret_b64url()
++    fresh_valkey_password = _generate_secret_b64url()
++
++    # Non-secret deployment metadata only; all credentials live in ./secrets/*.txt (*_FILE).
++    env_content = (
++        "\n".join(
++            [
++                f"KB_DOMAIN={domain}",
++                f"KB_PUBLIC_ORIGIN=https://{domain}",
++                "KB_TRUSTED_PROXIES=172.28.0.0/16",
++                "POSTGRES_DB=kanban",
++                "POSTGRES_USER=postgres",
++            ]
++        )
++        + "\n"
++    )
++    _write_env_file_atomic(env_path, env_content)
++
++    # Scoped secret files (0600) mounted into dedicated containers via Docker Compose secrets.
++    secret_values = (
++        _generate_secret_b64url(),
++        _generate_secret_b64url(),
++        _generate_secret_b64url(),
++        _generate_secret_b64url(),
++        agent_service_key_b64,
++        f"user default on >{fresh_valkey_password} ~* &* +@all",
++        mcp_gateway_key_b64,
++        master_kek_b64,
++        pepper_b64,
++        fresh_session_key_b64,
++    )
++    for secret_path, secret_value in zip(secret_paths, secret_values, strict=True):
++        _write_env_file_atomic(secret_path, f"{secret_value}\n")
+ 
+     return ComposeExportSummary(
+         out_dir=out_dir,
+diff --git a/kanban/standalone/export_service.py b/kanban/standalone/export_service.py
+index 26fcd90c..85601be4 100644
+--- a/kanban/standalone/export_service.py
++++ b/kanban/standalone/export_service.py
+@@ -476,9 +476,14 @@ services:
+     environment:
+       POSTGRES_DB: kanban
+       POSTGRES_USER: ${POSTGRES_USER:-postgres}
+-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
++      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+     volumes:
+       - kanban_db_data:/var/lib/postgresql/data
++    secrets:
++      - postgres_password
++      - kanban_app_password
++      - kanban_migrator_password
++      - kanban_relay_password
+     networks:
+       - data_net
+     healthcheck:
+@@ -506,7 +511,13 @@ services:
+         condition: service_healthy
+     command: ["alembic", "upgrade", "head"]
+     environment:
+-      KANBAN_MIGRATOR_DATABASE_URL: "postgresql+asyncpg://kanban_migrator:${KANBAN_MIGRATOR_DB_PASSWORD}@postgres:5432/kanban"
++      KANBAN_DB_HOST: "postgres"
++      KANBAN_DB_PORT: "5432"
++      KANBAN_DB_NAME: "kanban"
++      KANBAN_DB_USER: "kanban_migrator"
++      KANBAN_MIGRATOR_PASSWORD_FILE: "/run/secrets/kanban_migrator_password"
++    secrets:
++      - kanban_migrator_password
+     networks:
+       - data_net
+ 
+@@ -549,10 +560,14 @@ services:
+       - "8080"
+       - "--no-proxy-headers"
+     environment:
+-      KANBAN_DATABASE_URL: "postgresql+asyncpg://kanban_app:${KANBAN_APP_DB_PASSWORD}@postgres:5432/kanban"
+-      KANBAN_MASTER_KEK: "${MASTER_KEK}"
+-      KANBAN_AUTH_PEPPER: "${AUTH_PEPPER}"
+-      KANBAN_SESSION_HMAC_KEY: "${SESSION_HMAC_KEY}"
++      KANBAN_DB_HOST: "postgres"
++      KANBAN_DB_PORT: "5432"
++      KANBAN_DB_NAME: "kanban"
++      KANBAN_DB_USER: "kanban_app"
++      KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_app_password"
++      KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
++      KANBAN_AUTH_PEPPER_FILE: "/run/secrets/auth_pepper"
++      KANBAN_SESSION_HMAC_KEY_FILE: "/run/secrets/session_hmac_key"
+       KANBAN_PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://localhost:8080}"
+       KB_TRUSTED_PROXIES: "${KB_TRUSTED_PROXIES:-172.28.0.10/32,127.0.0.1/32}"
+       KANBAN_AIR_GAP_MODE: "${AIR_GAP_MODE:-false}"
+@@ -563,6 +578,11 @@ services:
+       KANBAN_IMPORTS_DIR: "/var/lib/kanban/data/imports"
+       # Remote script sandbox over the private internal sandbox_net (zero local fallback).
+       KANBAN_SANDBOX_ADDR: "sandbox:8765"
++    secrets:
++      - kanban_app_password
++      - master_kek
++      - auth_pepper
++      - session_hmac_key
+     networks:
+       - edge_net
+       - app_net
+@@ -589,7 +609,13 @@ services:
+         condition: service_completed_successfully
+     command: ["python", "-m", "database.outbox.relay"]
+     environment:
+-      KANBAN_RELAY_DATABASE_URL: "postgresql+asyncpg://kanban_relay:${KANBAN_RELAY_DB_PASSWORD}@postgres:5432/kanban"
++      KANBAN_DB_HOST: "postgres"
++      KANBAN_DB_PORT: "5432"
++      KANBAN_DB_NAME: "kanban"
++      KANBAN_DB_USER: "kanban_relay"
++      KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_relay_password"
++    secrets:
++      - kanban_relay_password
+     networks:
+       - data_net
+ 
+@@ -651,6 +677,7 @@ services:
+       - "8000"
+       - "--no-proxy-headers"
+     environment:
++      KB_PUBLIC_ORIGIN: "${PUBLIC_BASE_URL:-http://localhost:8080}"
+       KANBAN_API_BASE_URL: "http://kanban:8080"
+       KB_TRUSTED_PROXIES: "${KB_TRUSTED_PROXIES:-172.28.0.10/32,127.0.0.1/32}"
+       # Stateless gateway: calls the API with scoped internal HMAC (mcp-gateway subkey only).
+@@ -665,6 +692,8 @@ services:
+   sandbox:
+     image: thumbs-up-kanban:sandbox
+     container_name: kanban-sandbox
++    profiles:
++      - sandbox
+     restart: unless-stopped
+     read_only: true
+     user: "10001:10001"
+@@ -709,6 +738,20 @@ networks:
+       com.kanban.egress_policy: "allowlisted-llm-providers-only"
+ 
+ secrets:
++  postgres_password:
++    file: ./secrets/postgres_password.txt
++  kanban_app_password:
++    file: ./secrets/kanban_app_password.txt
++  kanban_migrator_password:
++    file: ./secrets/kanban_migrator_password.txt
++  kanban_relay_password:
++    file: ./secrets/kanban_relay_password.txt
++  master_kek:
++    file: ./secrets/master_kek.txt
++  auth_pepper:
++    file: ./secrets/auth_pepper.txt
++  session_hmac_key:
++    file: ./secrets/session_hmac_key.txt
+   agent_runtime_key:
+     file: ./secrets/agent_runtime_key.txt
+   mcp_gateway_key:
+@@ -774,6 +817,8 @@ from kanban.security.keys import derive_subkey
+ kr = json.load(open('/var/lib/kanban/data/secrets/keyring.json'))
+ print('MASTER_KEK=' + kr['MASTER_KEK'])
+ print('AUTH_PEPPER=' + kr['KB_AUTH_PEPPER'])
++open('secrets/master_kek.txt', 'w').write(kr['MASTER_KEK'] + '\\n')
++open('secrets/auth_pepper.txt', 'w').write(kr['KB_AUTH_PEPPER'] + '\\n')
+ kek = base64.urlsafe_b64decode(kr['MASTER_KEK'] + '=' * (-len(kr['MASTER_KEK']) % 4))
+ agent_key = base64.urlsafe_b64encode(
+     derive_subkey(kek, 'internal-service-v2/agent-runtime')
+@@ -784,16 +829,26 @@ mcp_key = base64.urlsafe_b64encode(
+ ).decode().rstrip('=')
+ open('secrets/mcp_gateway_key.txt', 'w').write(mcp_key + '\\n')
+ " > .env
+-chmod 600 secrets/agent_runtime_key.txt secrets/mcp_gateway_key.txt
++chmod 600 secrets/master_kek.txt secrets/auth_pepper.txt \\
++  secrets/agent_runtime_key.txt secrets/mcp_gateway_key.txt
+ 
+ # Generate fresh rotated SESSION_HMAC_KEY and least-privilege database role passwords
+-python3 -c "import secrets, base64; print('SESSION_HMAC_KEY=' + \
+-base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip('='))" >> .env
+-python3 -c "import secrets; print('POSTGRES_PASSWORD=' + secrets.token_hex(24))" >> .env
+-python3 -c "import secrets; print('KANBAN_APP_DB_PASSWORD=' + secrets.token_hex(24))" >> .env
+-python3 -c "import secrets; print('KANBAN_MIGRATOR_DB_PASSWORD=' + secrets.token_hex(24))" >> .env
+-python3 -c "import secrets; print('KANBAN_RELAY_DB_PASSWORD=' + secrets.token_hex(24))" >> .env
+-chmod 600 .env
++python3 -c "import secrets, base64
++s = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip('=')
++open('secrets/session_hmac_key.txt', 'w').write(s + '\\n')
++print('SESSION_HMAC_KEY=' + s)" >> .env
++python3 -c "import secrets
++for name, env_var in [
++    ('postgres_password', 'POSTGRES_PASSWORD'),
++    ('kanban_app_password', 'KANBAN_APP_DB_PASSWORD'),
++    ('kanban_migrator_password', 'KANBAN_MIGRATOR_DB_PASSWORD'),
++    ('kanban_relay_password', 'KANBAN_RELAY_DB_PASSWORD'),
++]:
++    pw = secrets.token_hex(24)
++    open(f'secrets/{name}.txt', 'w').write(pw + '\\n')
++    print(f'{env_var}={pw}')
++" >> .env
++chmod 600 .env secrets/*.txt
+ ```
+ 
+ #### Step 2: Create Full Encrypted Backup Including Attachments & Keyring
+diff --git a/kanban/tests/api/test_system_status.py b/kanban/tests/api/test_system_status.py
+index 4a3ce3f5..ce09f019 100644
+--- a/kanban/tests/api/test_system_status.py
++++ b/kanban/tests/api/test_system_status.py
+@@ -545,9 +545,11 @@ async def test_case_3_compose_export_secret_audit_and_network_topology(
+         assert "data_net" not in service_networks.get("mcp-server", [])
+         assert "data_net" not in service_networks.get("sandbox", [])
+ 
+-        # Zero secrets verification
+-        assert "${POSTGRES_PASSWORD}" in compose_yaml
+-        assert "${MASTER_KEK}" in compose_yaml
++        # Zero secrets verification (*_FILE pointers only, never plaintext secrets)
++        assert "/run/secrets/postgres_password" in compose_yaml
++        assert "/run/secrets/master_kek" in compose_yaml
++        assert "KB_PUBLIC_ORIGIN" in compose_yaml
++        assert "profiles:\n      - sandbox" in compose_yaml
+         assert "k" * 32 not in compose_yaml
+         assert "p" * 32 not in compose_yaml
+         assert "s" * 32 not in compose_yaml
+diff --git a/kanban/tests/contracts/test_storage_and_url_contracts.py b/kanban/tests/contracts/test_storage_and_url_contracts.py
+index f4889c0c..054de5f7 100644
+--- a/kanban/tests/contracts/test_storage_and_url_contracts.py
++++ b/kanban/tests/contracts/test_storage_and_url_contracts.py
+@@ -447,6 +447,7 @@ def _assert_agent_runtime_parity(
+         "docker-compose.yml",
+         "deploy/compose/docker-compose.yml",
+         "kanban/ops/compose_export.py",
++        "kanban/standalone/compose_export.py",
+         "kanban/standalone/export_service.py",
+     }:
+         assert "KANBAN_SERVICE_KEY_FILE" in agent_env, (
+diff --git a/kanban/tests/ops/test_compose_export.py b/kanban/tests/ops/test_compose_export.py
+index 8b276497..50d18436 100644
+--- a/kanban/tests/ops/test_compose_export.py
++++ b/kanban/tests/ops/test_compose_export.py
+@@ -167,7 +167,7 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
+     assert services["kanban-api"]["environment"]["KANBAN_SANDBOX_ADDR"] == "script-sandbox:8765"
+     assert services["script-sandbox"]["environment"]["KANBAN_SANDBOX_TCP_ADDR"] == "0.0.0.0:8765"
+ 
+-    # 3. Verify .env.production permissions and secret carryover / rotation
++    # 3. Verify .env.production holds non-secret metadata only and secrets/* hold *_FILE values
+     assert summary.env_path.is_file()
+     mode = stat.S_IMODE(summary.env_path.stat().st_mode)
+     assert mode == 0o600
+@@ -180,20 +180,48 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
+             env_vars[k.strip()] = v.strip()
+ 
+     assert env_vars["KB_DOMAIN"] == domain
+-    # Preserved secrets
+-    assert env_vars["KB_MASTER_KEK_B64"] == master_kek
+-    assert env_vars["KB_AUTH_PEPPER_B64"] == auth_pepper
+-
+-    # Rotated session key: MUST be distinct from old_session_key!
+-    assert "KB_SESSION_HMAC_KEY_B64" in env_vars
+-    assert env_vars["KB_SESSION_HMAC_KEY_B64"] != old_session_key
+-    assert len(env_vars["KB_SESSION_HMAC_KEY_B64"]) >= 32
+-
+-    # Freshly generated database passwords
+-    assert "POSTGRES_PASSWORD" in env_vars
+-    assert "KANBAN_APP_PASSWORD" in env_vars
+-    assert "KANBAN_MIGRATOR_PASSWORD" in env_vars
+-    assert "VALKEY_PASSWORD" in env_vars
++    for plaintext_secret_key in (
++        "KB_MASTER_KEK_B64",
++        "KB_AUTH_PEPPER_B64",
++        "KB_SESSION_HMAC_KEY_B64",
++        "POSTGRES_PASSWORD",
++        "KANBAN_APP_PASSWORD",
++        "KANBAN_MIGRATOR_PASSWORD",
++        "KANBAN_RELAY_PASSWORD",
++        "VALKEY_PASSWORD",
++    ):
++        assert plaintext_secret_key not in env_vars
++    for split_env in (".env.api", ".env.migrate", ".env.relay"):
++        assert not (out_dir / split_env).exists()
++
++    # Preserved and rotated cryptographic keys live strictly in mode-0600 secrets/*.txt
++    secrets_dir = out_dir / "secrets"
++    assert (secrets_dir / "master_kek.txt").read_text(encoding="utf-8").strip() == master_kek
++    assert (secrets_dir / "auth_pepper.txt").read_text(encoding="utf-8").strip() == auth_pepper
++    session_key_val = (secrets_dir / "session_hmac_key.txt").read_text(encoding="utf-8").strip()
++    assert session_key_val != old_session_key
++    assert len(session_key_val) >= 32
++
++    for pw_file in (
++        "postgres_password.txt",
++        "kanban_app_password.txt",
++        "kanban_migrator_password.txt",
++        "kanban_relay_password.txt",
++        "valkey_acl.txt",
++        "master_kek.txt",
++        "auth_pepper.txt",
++        "session_hmac_key.txt",
++    ):
++        target_pw = secrets_dir / pw_file
++        assert target_pw.is_file()
++        assert stat.S_IMODE(target_pw.stat().st_mode) == 0o600
++        assert target_pw.read_text(encoding="utf-8").strip()
++
++    assert "valkey_acl" in set(services["outbox-relay"]["secrets"])
++    assert services["outbox-relay"]["environment"]["KANBAN_VALKEY_ACL_FILE"] == (
++        "/run/secrets/valkey_acl"
++    )
++    assert services["outbox-relay"]["depends_on"]["valkey"]["condition"] == "service_healthy"
+ 
+ 
+ def test_compose_export_without_keyring(tmp_path: Path) -> None:
+@@ -211,10 +239,19 @@ def test_compose_export_without_keyring(tmp_path: Path) -> None:
+     assert mode == 0o600
+ 
+     env_content = summary.env_path.read_text(encoding="utf-8")
+-    assert "KB_MASTER_KEK_B64=" in env_content
+-    assert "KB_AUTH_PEPPER_B64=" in env_content
+-    assert "KB_SESSION_HMAC_KEY_B64=" in env_content
+     assert "KB_PUBLIC_ORIGIN=https://fresh.kanban.local" in env_content
++    assert "KB_MASTER_KEK_B64=" not in env_content
++    for secret_name in (
++        "master_kek.txt",
++        "auth_pepper.txt",
++        "session_hmac_key.txt",
++        "postgres_password.txt",
++        "kanban_app_password.txt",
++        "kanban_migrator_password.txt",
++        "kanban_relay_password.txt",
++        "valkey_acl.txt",
++    ):
++        assert (out_dir / "secrets" / secret_name).is_file()
+ 
+ 
+ def test_compose_export_pins_public_origin_and_manifest_csp(tmp_path: Path) -> None:
+diff --git a/kanban/tests/ops/test_sec_opsio_007.py b/kanban/tests/ops/test_sec_opsio_007.py
+index b06a0747..947b9130 100644
+--- a/kanban/tests/ops/test_sec_opsio_007.py
++++ b/kanban/tests/ops/test_sec_opsio_007.py
+@@ -189,26 +189,31 @@ def test_case_1_carryover_backup_restore_and_compose_export_happy_path(
+     assert restored["SESSION_HMAC_KEY"] != old_session_b64
+     assert restored["db_roles"] == {"kanban_app": "keep_app_pw", "kanban_migrator": "keep_mig_pw"}
+ 
+-    # 1d. export_production_bundle with keyring_path carries over KEK + pepper and rotates session
++    # 1d. export_production_bundle with keyring_path carries over KEK + pepper in secrets/*.txt
+     prod_dir = tmp_path / "prod_carryover"
+     export_sum = export_production_bundle(prod_dir, keyring_path=kr_path, domain="prod.example.com")
+     assert export_sum.carried_over_secrets is True
+     assert stat.S_IMODE(export_sum.env_path.stat().st_mode) == 0o600
+     env_text = export_sum.env_path.read_text(encoding="utf-8")
+-    assert f"KB_MASTER_KEK_B64={kek_b64}\n" in env_text
+-    assert f"KB_AUTH_PEPPER_B64={pepper_b64}\n" in env_text
+-    assert f"KB_SESSION_HMAC_KEY_B64={old_session_b64}" not in env_text
+-
+-    # 1e. Fresh export WITHOUT keyring_path still mints valid 32-byte keys
++    assert "KB_MASTER_KEK_B64" not in env_text
++    assert (prod_dir / "secrets" / "master_kek.txt").read_text(encoding="utf-8").strip() == kek_b64
++    assert (prod_dir / "secrets" / "auth_pepper.txt").read_text(
++        encoding="utf-8"
++    ).strip() == pepper_b64
++    assert (prod_dir / "secrets" / "session_hmac_key.txt").read_text(
++        encoding="utf-8"
++    ).strip() != old_session_b64
++
++    # 1e. Fresh export WITHOUT keyring_path still mints valid 32-byte keys in secrets/*.txt
+     fresh_dir = tmp_path / "prod_fresh"
+     fresh_sum = export_production_bundle(fresh_dir, keyring_path=None, domain="fresh.example.com")
+     assert fresh_sum.carried_over_secrets is False
+     assert stat.S_IMODE(fresh_sum.env_path.stat().st_mode) == 0o600
+-    fresh_env = dict(
+-        line.split("=", 1) for line in fresh_sum.env_path.read_text(encoding="utf-8").splitlines()
+-    )
+-    for var_name in ("KB_MASTER_KEK_B64", "KB_AUTH_PEPPER_B64", "KB_SESSION_HMAC_KEY_B64"):
+-        raw = base64.urlsafe_b64decode(fresh_env[var_name] + "==")
++    for secret_file in ("master_kek.txt", "auth_pepper.txt", "session_hmac_key.txt"):
++        sec_path = fresh_dir / "secrets" / secret_file
++        assert stat.S_IMODE(sec_path.stat().st_mode) == 0o600
++        val = sec_path.read_text(encoding="utf-8").strip()
++        raw = base64.urlsafe_b64decode(val + "=" * (-len(val) % 4))
+         assert len(raw) == 32
+ 
+ 
+diff --git a/kanban/tests/ops/test_sec_opsio_009.py b/kanban/tests/ops/test_sec_opsio_009.py
+index 80704aee..3ad07cca 100644
+--- a/kanban/tests/ops/test_sec_opsio_009.py
++++ b/kanban/tests/ops/test_sec_opsio_009.py
+@@ -266,7 +266,54 @@ def test_case_1_happy_path_exports_pass_network_and_scoped_auth(
+ # ---------------------------------------------------------------------------
+ 
+ 
+-def test_case_2_blocks_secret_over_sharing_superuser_db_wildcard_proxy_and_unhardened_containers(  # noqa: PLR0915
++def _assert_service_file_pointers(label: str, cfg: dict[str, Any], api_name: str) -> None:
++    """Assert services use least-privilege *_FILE pointers instead of raw passwords."""
++    api_env = cfg["services"][api_name]["environment"]
++    assert api_env["KANBAN_DB_USER"] == "kanban_app", f"{label} wrong DB user"
++    assert api_env["KANBAN_DB_PASSWORD_FILE"] == "/run/secrets/kanban_app_password"
++    assert api_env["KANBAN_MASTER_KEK_FILE"] == "/run/secrets/master_kek"
++    assert api_env["KANBAN_AUTH_PEPPER_FILE"] == "/run/secrets/auth_pepper"
++    assert api_env["KANBAN_SESSION_HMAC_KEY_FILE"] == "/run/secrets/session_hmac_key"
++
++    mig_env = cfg["services"]["kanban-migrate"]["environment"]
++    assert mig_env["KANBAN_DB_USER"] == "kanban_migrator"
++    assert mig_env["KANBAN_MIGRATOR_PASSWORD_FILE"] == "/run/secrets/kanban_migrator_password"
++
++    relay_env = cfg["services"]["outbox-relay"]["environment"]
++    assert relay_env["KANBAN_DB_USER"] == "kanban_relay"
++    assert relay_env["KANBAN_DB_PASSWORD_FILE"] == "/run/secrets/kanban_relay_password"
++
++
++def _assert_aux_services_isolated(label: str, cfg: dict[str, Any]) -> None:
++    """Assert auxiliary services never mount .env.production or receive root/foreign secrets."""
++    aux_services = ("agent-runtime", "mcp-server", "outbox-relay", "kanban-migrate")
++    services = cfg["services"]
++    for svc_name in aux_services:
++        assert svc_name in services, f"{label} missing {svc_name}"
++        svc = services[svc_name]
++        env_files = [str(f) for f in (svc.get("env_file") or [])]
++        assert ".env.production" not in env_files, (
++            f"{label} {svc_name} mounts monolithic .env.production"
++        )
++        env_map = svc.get("environment") or {}
++        if isinstance(env_map, dict):
++            disallowed = (
++                FORBIDDEN_ROOT_SECRETS_IN_AUX + PER_SERVICE_FORBIDDEN_ROLE_PASSWORDS[svc_name]
++            )
++            for forbidden in disallowed:
++                assert forbidden not in env_map, (
++                    f"{label} {svc_name} leaks {forbidden} in environment"
++                )
++                for env_val in env_map.values():
++                    assert f"${{{forbidden}" not in str(env_val), (
++                        f"{label} {svc_name} interpolates {forbidden}"
++                    )
++        svc_secrets = set(svc.get("secrets") or [])
++        assert "master_kek" not in svc_secrets
++        assert "postgres_password" not in svc_secrets
++
++
++def test_case_2_blocks_secret_over_sharing_superuser_db_wildcard_proxy_and_unhardened_containers(
+     tmp_path: Path,
+ ) -> None:
+     """Enforce least-privilege secrets, kanban_app DB role, pinned images, and hardening."""
+@@ -280,76 +327,18 @@ def test_case_2_blocks_secret_over_sharing_superuser_db_wildcard_proxy_and_unhar
+     standalone_cfg = yaml.safe_load(standalone_raw)
+ 
+     # 2a. Auxiliary containers MUST NOT mount monolithic .env.production or receive root secrets
+-    aux_services = ("agent-runtime", "mcp-server", "outbox-relay", "kanban-migrate")
+-    for label, cfg in (
+-        ("compose_export.py", ops_cfg),
+-        ("export_service.py", standalone_cfg),
+-    ):
+-        services = cfg["services"]
+-        for svc_name in aux_services:
+-            assert svc_name in services, f"{label} missing {svc_name}"
+-            svc = services[svc_name]
+-            env_files = [str(f) for f in (svc.get("env_file") or [])]
+-            assert ".env.production" not in env_files, (
+-                f"{label} {svc_name} mounts monolithic .env.production"
+-            )
+-            env_map = svc.get("environment") or {}
+-            if isinstance(env_map, dict):
+-                disallowed = (
+-                    FORBIDDEN_ROOT_SECRETS_IN_AUX + PER_SERVICE_FORBIDDEN_ROLE_PASSWORDS[svc_name]
+-                )
+-                for forbidden in disallowed:
+-                    assert forbidden not in env_map, (
+-                        f"{label} {svc_name} leaks {forbidden} in environment"
+-                    )
+-                    for env_val in env_map.values():
+-                        assert f"${{{forbidden}" not in str(env_val), (
+-                            f"{label} {svc_name} interpolates {forbidden}"
+-                        )
+-            svc_secrets = set(svc.get("secrets") or [])
+-            assert "master_kek" not in svc_secrets
+-            assert "postgres_password" not in svc_secrets
+-
+-    # Verify split per-service .env.* files in compose_export.py strictly scope credentials
+-    api_env_file = _parse_env_file(bundle_dir / ".env.api")
+-    assert api_env_file["KANBAN_DATABASE_URL"].startswith("postgresql+asyncpg://kanban_app:")
+-    assert "KB_MASTER_KEK_B64" in api_env_file
+-    assert "KB_AUTH_PEPPER_B64" in api_env_file
+-    assert "KB_SESSION_HMAC_KEY_B64" in api_env_file
+-    assert "POSTGRES_PASSWORD" not in api_env_file
+-    assert "KANBAN_MIGRATOR_PASSWORD" not in api_env_file
+-    assert "KANBAN_RELAY_PASSWORD" not in api_env_file
+-
+-    mig_env_file = _parse_env_file(bundle_dir / ".env.migrate")
+-    assert set(mig_env_file.keys()) == {"KANBAN_MIGRATOR_DATABASE_URL"}
+-    assert mig_env_file["KANBAN_MIGRATOR_DATABASE_URL"].startswith(
+-        "postgresql+asyncpg://kanban_migrator:"
+-    )
++    _assert_aux_services_isolated("compose_export.py", ops_cfg)
++    _assert_aux_services_isolated("export_service.py", standalone_cfg)
+ 
+-    relay_env_file = _parse_env_file(bundle_dir / ".env.relay")
+-    assert set(relay_env_file.keys()) == {"KANBAN_RELAY_DATABASE_URL"}
+-    assert relay_env_file["KANBAN_RELAY_DATABASE_URL"].startswith(
+-        "postgresql+asyncpg://kanban_relay:"
+-    )
++    # Verify zero plaintext .env.* secret files in compose_export.py; all credentials use *_FILE
++    for split_env in (".env.api", ".env.migrate", ".env.relay"):
++        assert not (bundle_dir / split_env).exists()
++    for svc_name, svc_cfg in ops_cfg["services"].items():
++        assert not svc_cfg.get("env_file"), f"compose_export.py {svc_name} must not mount env_file"
+ 
+     # 2b. kanban / kanban-api connects strictly as kanban_app (never postgres superuser)
+-    standalone_kanban_env = standalone_cfg["services"]["kanban"]["environment"]
+-    assert standalone_kanban_env["KANBAN_DATABASE_URL"].startswith(
+-        "postgresql+asyncpg://kanban_app:"
+-    )
+-    assert "${POSTGRES_USER" not in standalone_kanban_env["KANBAN_DATABASE_URL"]
+-    assert "${POSTGRES_PASSWORD" not in standalone_kanban_env["KANBAN_DATABASE_URL"]
+-
+-    standalone_mig_env = standalone_cfg["services"]["kanban-migrate"]["environment"]
+-    assert standalone_mig_env["KANBAN_MIGRATOR_DATABASE_URL"].startswith(
+-        "postgresql+asyncpg://kanban_migrator:"
+-    )
+-    assert "${POSTGRES_USER" not in standalone_mig_env["KANBAN_MIGRATOR_DATABASE_URL"]
+-
+-    standalone_relay_env = standalone_cfg["services"]["outbox-relay"]["environment"]
+-    assert standalone_relay_env["KANBAN_RELAY_DATABASE_URL"].startswith(
+-        "postgresql+asyncpg://kanban_relay:"
+-    )
++    _assert_service_file_pointers("compose_export.py", ops_cfg, "kanban-api")
++    _assert_service_file_pointers("export_service.py", standalone_cfg, "kanban")
+ 
+     # 2c. Zero wildcard proxy flags, zero broad 172.28.0.0/16 proxy trust, zero unpinned infra
+     for label, raw_text, cfg in (
+@@ -393,16 +382,22 @@ def test_case_3_mode_compatibility_carryover_vs_fresh_and_runbook_parity(
+     assert fresh_summary.carried_over_secrets is False
+ 
+     fresh_prod = _parse_env_file(fresh_summary.env_path)
+-    fresh_api = _parse_env_file(fresh_dir / ".env.api")
+-    assert fresh_api["KB_MASTER_KEK_B64"] == fresh_prod["KB_MASTER_KEK_B64"]
+-    assert fresh_api["KB_AUTH_PEPPER_B64"] == fresh_prod["KB_AUTH_PEPPER_B64"]
+-    assert fresh_api["KB_SESSION_HMAC_KEY_B64"] == fresh_prod["KB_SESSION_HMAC_KEY_B64"]
+     assert fresh_prod["KB_TRUSTED_PROXIES"] == "172.28.0.10/32,127.0.0.1/32"
++    for secret_key in (
++        "KB_MASTER_KEK_B64",
++        "KB_AUTH_PEPPER_B64",
++        "KB_SESSION_HMAC_KEY_B64",
++        "POSTGRES_PASSWORD",
++        "KANBAN_APP_PASSWORD",
++        "KANBAN_MIGRATOR_PASSWORD",
++        "KANBAN_RELAY_PASSWORD",
++        "VALKEY_PASSWORD",
++    ):
++        assert secret_key not in fresh_prod
+ 
+-    # Derived agent_runtime_key matches fresh MASTER_KEK
+-    fresh_kek_raw = base64.urlsafe_b64decode(
+-        fresh_prod["KB_MASTER_KEK_B64"] + "=" * (-len(fresh_prod["KB_MASTER_KEK_B64"]) % 4)
+-    )
++    # Derived agent_runtime_key matches fresh MASTER_KEK in secrets/master_kek.txt
++    fresh_kek_b64 = (fresh_dir / "secrets" / "master_kek.txt").read_text(encoding="utf-8").strip()
++    fresh_kek_raw = base64.urlsafe_b64decode(fresh_kek_b64 + "=" * (-len(fresh_kek_b64) % 4))
+     expected_fresh_agent_key = (
+         base64.urlsafe_b64encode(derive_subkey(fresh_kek_raw, "internal-service-v2/agent-runtime"))
+         .decode("ascii")
+@@ -414,11 +409,16 @@ def test_case_3_mode_compatibility_carryover_vs_fresh_and_runbook_parity(
+ 
+     # All generated role passwords are distinct 256-bit secrets
+     role_passwords = {
+-        fresh_prod["POSTGRES_PASSWORD"],
+-        fresh_prod["KANBAN_APP_PASSWORD"],
+-        fresh_prod["KANBAN_MIGRATOR_PASSWORD"],
+-        fresh_prod["KANBAN_RELAY_PASSWORD"],
+-        fresh_prod["VALKEY_PASSWORD"],
++        (fresh_dir / "secrets" / "postgres_password.txt").read_text(encoding="utf-8").strip(),
++        (fresh_dir / "secrets" / "kanban_app_password.txt").read_text(encoding="utf-8").strip(),
++        (fresh_dir / "secrets" / "kanban_migrator_password.txt")
++        .read_text(encoding="utf-8")
++        .strip(),
++        (fresh_dir / "secrets" / "kanban_relay_password.txt").read_text(encoding="utf-8").strip(),
++        (fresh_dir / "secrets" / "valkey_acl.txt")
++        .read_text(encoding="utf-8")
++        .split(">", 1)[1]
++        .split()[0],
+     }
+     assert len(role_passwords) == 5
+ 
+@@ -451,15 +451,16 @@ def test_case_4_atomic_0600_secret_files_symlink_rejection_and_concurrency(
+     assert stat.S_IMODE((umask_dir / "secrets").stat().st_mode) == 0o700
+     expected_0600_files = [
+         umask_dir / ".env.production",
+-        umask_dir / ".env.api",
+-        umask_dir / ".env.migrate",
+-        umask_dir / ".env.relay",
+         umask_dir / "secrets" / "postgres_password.txt",
+         umask_dir / "secrets" / "kanban_app_password.txt",
+         umask_dir / "secrets" / "kanban_migrator_password.txt",
+         umask_dir / "secrets" / "kanban_relay_password.txt",
+         umask_dir / "secrets" / "agent_runtime_key.txt",
++        umask_dir / "secrets" / "mcp_gateway_key.txt",
+         umask_dir / "secrets" / "valkey_acl.txt",
++        umask_dir / "secrets" / "master_kek.txt",
++        umask_dir / "secrets" / "auth_pepper.txt",
++        umask_dir / "secrets" / "session_hmac_key.txt",
+     ]
+     for sec_file in expected_0600_files:
+         assert sec_file.is_file(), f"Missing secret file {sec_file}"
+@@ -467,24 +468,24 @@ def test_case_4_atomic_0600_secret_files_symlink_rejection_and_concurrency(
+             f"Expected 0600 mode on {sec_file}, got {oct(stat.S_IMODE(sec_file.stat().st_mode))}"
+         )
+ 
+-    # Symlinked secrets directory or split env file fails closed
++    # Symlinked secrets directory or secret file fails closed
+     sym_sec_bundle = tmp_path / "sym_secrets_bundle"
+     sym_sec_bundle.mkdir()
+     (sym_sec_bundle / "secrets").symlink_to(tmp_path / "victim_dir")
+     with pytest.raises(ValueError, match="symlinked directory"):
+         export_production_bundle(sym_sec_bundle)
+ 
+-    sym_api_bundle = tmp_path / "sym_api_bundle"
+-    sym_api_bundle.mkdir()
+-    (sym_api_bundle / ".env.api").symlink_to(tmp_path / "victim_api")
++    sym_key_bundle = tmp_path / "sym_key_bundle"
++    (sym_key_bundle / "secrets").mkdir(parents=True)
++    (sym_key_bundle / "secrets" / "master_kek.txt").symlink_to(tmp_path / "victim_key")
+     with pytest.raises(ValueError, match="symlinked path"):
+-        export_production_bundle(sym_api_bundle)
++        export_production_bundle(sym_key_bundle)
+ 
+     # Concurrent exports remain isolated and error-free
+     def _run_export(idx: int) -> bool:
+         out = tmp_path / f"concurrent_{idx}"
+         res = export_production_bundle(out, domain=f"node-{idx}.kanban.local")
+-        return res.compose_path.is_file() and (out / ".env.api").is_file()
++        return res.compose_path.is_file() and (out / "secrets" / "master_kek.txt").is_file()
+ 
+     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+         outcomes = list(pool.map(_run_export, range(8)))
+diff --git a/kanban/tests/ops/test_sec_opsio_010.py b/kanban/tests/ops/test_sec_opsio_010.py
+index 95780a96..a6d4a8c5 100644
+--- a/kanban/tests/ops/test_sec_opsio_010.py
++++ b/kanban/tests/ops/test_sec_opsio_010.py
+@@ -136,9 +136,14 @@ def test_category1_valid_rfc_domains_and_carryover_export(
+     env_map = _parse_env_file(summary.env_path)
+     assert env_map["KB_DOMAIN"] == valid_domain
+     assert env_map["KB_PUBLIC_ORIGIN"] == f"https://{valid_domain}"
+-    assert env_map["KB_MASTER_KEK_B64"] == kek_b64
+-    assert env_map["KB_AUTH_PEPPER_B64"] == pepper_b64
+-    assert env_map["KB_SESSION_HMAC_KEY_B64"] != old_sess_b64
++    assert "KB_MASTER_KEK_B64" not in env_map
++    assert (out_dir / "secrets" / "master_kek.txt").read_text(encoding="utf-8").strip() == kek_b64
++    assert (out_dir / "secrets" / "auth_pepper.txt").read_text(
++        encoding="utf-8"
++    ).strip() == pepper_b64
++    assert (out_dir / "secrets" / "session_hmac_key.txt").read_text(
++        encoding="utf-8"
++    ).strip() != old_sess_b64
+ 
+ 
+ # ---------------------------------------------------------------------------
+@@ -313,7 +318,7 @@ def test_category3_valkey_auth_healthcheck_and_mode_parity(tmp_path: Path) -> No
+     assert hc_test != ["CMD", "valkey-cli", "ping"]
+ 
+     # Verify the exact POSIX sed command in the emitted healthcheck extracts the
+-    # generated Valkey password cleanly and matches .env.production and .env.api.
++    # generated Valkey password cleanly and matches *_FILE ACL wiring (zero .env.* secrets).
+     acl_path = out_dir / "secrets" / "valkey_acl.txt"
+     acl_text = acl_path.read_text(encoding="utf-8")
+     assert acl_text.startswith("user default on >")
+@@ -328,11 +333,18 @@ def test_category3_valkey_auth_healthcheck_and_mode_parity(tmp_path: Path) -> No
+         text=True,
+         check=True,
+     ).stdout.rstrip("\r\n")
+-    prod_env = _parse_env_file(summary.env_path)
+-    api_env = _parse_env_file(out_dir / ".env.api")
+-    assert extracted_pw == prod_env["VALKEY_PASSWORD"]
+     assert len(extracted_pw) >= 32
+-    assert api_env["KANBAN_VALKEY_URL"] == f"valkey://default:{extracted_pw}@valkey:6379/0"
++    assert acl_text.strip() == f"user default on >{extracted_pw} ~* &* +@all"
++    for split_env in (".env.api", ".env.migrate", ".env.relay"):
++        assert not (out_dir / split_env).exists()
++    assert (
++        compose_cfg["services"]["kanban-api"]["environment"]["KANBAN_VALKEY_ACL_FILE"]
++        == "/run/secrets/valkey_acl"
++    )
++    assert (
++        compose_cfg["services"]["outbox-relay"]["environment"]["KANBAN_VALKEY_ACL_FILE"]
++        == "/run/secrets/valkey_acl"
++    )
+ 
+     # Re-exporting over the same valid directory succeeds and preserves valid structure
+     summary2 = export_production_bundle(out_dir, domain="valkey.kanban.example")
+@@ -392,7 +404,7 @@ def test_category4_atomic_0600_from_os_open_under_umask_0000_and_concurrency(
+     finally:
+         os.umask(old_umask)
+ 
+-    # 4 env files (.env.production, .env.api, .env.migrate, .env.relay) + 7 secrets/*.txt = 11 files
++    # 1 non-secret .env.production + 10 secrets/*.txt = 11 atomic 0600 files
+     assert len(birth_modes) == 11
+     for path_str, flags, req_mode, birth_mode in birth_modes:
+         assert (flags & expected_flags) == expected_flags, f"Missing atomic flags on {path_str}"
+@@ -405,15 +417,16 @@ def test_category4_atomic_0600_from_os_open_under_umask_0000_and_concurrency(
+     assert stat.S_IMODE((out_dir / "secrets").stat().st_mode) == 0o700
+     for target in (
+         out_dir / ".env.production",
+-        out_dir / ".env.api",
+-        out_dir / ".env.migrate",
+-        out_dir / ".env.relay",
+         out_dir / "secrets" / "postgres_password.txt",
+         out_dir / "secrets" / "kanban_app_password.txt",
+         out_dir / "secrets" / "kanban_migrator_password.txt",
+         out_dir / "secrets" / "kanban_relay_password.txt",
+         out_dir / "secrets" / "agent_runtime_key.txt",
++        out_dir / "secrets" / "mcp_gateway_key.txt",
+         out_dir / "secrets" / "valkey_acl.txt",
++        out_dir / "secrets" / "master_kek.txt",
++        out_dir / "secrets" / "auth_pepper.txt",
++        out_dir / "secrets" / "session_hmac_key.txt",
+     ):
+         assert stat.S_IMODE(target.stat().st_mode) == 0o600
+ 
+diff --git a/kanban/tests/sandbox/test_sandbox_worker_tcp.py b/kanban/tests/sandbox/test_sandbox_worker_tcp.py
+index 0200c7c5..78c22066 100644
+--- a/kanban/tests/sandbox/test_sandbox_worker_tcp.py
++++ b/kanban/tests/sandbox/test_sandbox_worker_tcp.py
+@@ -274,7 +274,7 @@ async def test_cli_tcp_addr_argument_and_invalid_addr(
+ def test_create_app_wires_remote_runner_when_addr_set(
+     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+ ) -> None:
+-    """KANBAN_SANDBOX_ADDR swaps in the remote runner and marks Tier B available."""
++    """KANBAN_SANDBOX_ADDR swaps in the remote runner and reflects endpoint reachability."""
+     (tmp_path / "index.html").write_text("<!doctype html>", encoding="utf-8")
+     settings = Settings(web_dist=tmp_path, deployment_mode="production")
+ 
+@@ -282,12 +282,57 @@ def test_create_app_wires_remote_runner_when_addr_set(
+     local_app = create_app(settings)
+     assert isinstance(local_app.state.tier_b_runner, TierBNsjailRunner)
+ 
++    # Unreachable TCP sandbox (e.g. default Compose without --profile sandbox): fail closed
++    # on Tier B execution while accurately reporting tier_b_sandbox_available = False.
+     monkeypatch.setenv(SANDBOX_ADDR_ENV_VAR, "script-sandbox:8123")
+     remote_app = create_app(settings)
+     assert isinstance(remote_app.state.tier_b_runner, RemoteSandboxTierBRunner)
+-    assert remote_app.state.tier_b_sandbox_available is True
++    assert remote_app.state.tier_b_sandbox_available is False
+     assert remote_app.state.tier_b_runner.endpoint.host == "script-sandbox"
+ 
++    # Reachable Unix socket sandbox: reports tier_b_sandbox_available = True.
++    import socket as stdlib_socket  # noqa: PLC0415
++
++    sock_path = tmp_path / "sandbox.sock"
++    with stdlib_socket.socket(stdlib_socket.AF_UNIX, stdlib_socket.SOCK_STREAM) as srv:
++        srv.bind(str(sock_path))
++        srv.listen(1)
++        monkeypatch.setenv(SANDBOX_ADDR_ENV_VAR, f"unix:{sock_path}")
++        reachable_app = create_app(settings)
++        assert isinstance(reachable_app.state.tier_b_runner, RemoteSandboxTierBRunner)
++        assert reachable_app.state.tier_b_sandbox_available is True
++
++    # Reachable TCP probe path (mocked connection so --disable-socket stays respected).
++    monkeypatch.setenv(SANDBOX_ADDR_ENV_VAR, "script-sandbox:8765")
++    with patch("kanban.app._probe_remote_sandbox_reachable", return_value=True):
++        tcp_reachable_app = create_app(settings)
++        assert tcp_reachable_app.state.tier_b_sandbox_available is True
++
+     monkeypatch.setenv(SANDBOX_ADDR_ENV_VAR, "bad addr")
+     with pytest.raises(ValueError, match="host:port"):
+         create_app(settings)
++
++
++def test_probe_remote_sandbox_reachable_edge_cases() -> None:
++    """Verify _probe_remote_sandbox_reachable handles live TCP and malformed endpoints."""
++    import socket as stdlib_socket  # noqa: PLC0415
++    from types import SimpleNamespace  # noqa: PLC0415
++
++    from kanban.app import _probe_remote_sandbox_reachable  # noqa: PLC0415
++
++    assert _probe_remote_sandbox_reachable(SimpleNamespace(kind="unix", path="")) is False
++    assert (
++        _probe_remote_sandbox_reachable(SimpleNamespace(kind="tcp", host="", port="bad")) is False
++    )
++    assert _probe_remote_sandbox_reachable(SimpleNamespace(kind="other")) is False
++
++    with stdlib_socket.socket(stdlib_socket.AF_INET, stdlib_socket.SOCK_STREAM) as srv:
++        srv.bind(("127.0.0.1", 0))
++        srv.listen(1)
++        port = srv.getsockname()[1]
++        assert (
++            _probe_remote_sandbox_reachable(
++                SimpleNamespace(kind="tcp", host="127.0.0.1", port=port)
++            )
++            is True
++        )
+diff --git a/kanban/tests/security/test_internal_route_isolation.py b/kanban/tests/security/test_internal_route_isolation.py
+index 29e71ab3..7f47254d 100644
+--- a/kanban/tests/security/test_internal_route_isolation.py
++++ b/kanban/tests/security/test_internal_route_isolation.py
+@@ -42,6 +42,8 @@ from kanban.tests.security.helpers import (
+ )
+ 
+ if TYPE_CHECKING:
++    from pathlib import Path
++
+     from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ 
+@@ -846,3 +848,165 @@ def test_case_4_service_auth_unit_and_x509_client_cert_branches(
+     assert (
+         verify_internal_service_auth(req_fb, allowed_principals=("mcp-gateway",)) == "mcp-gateway"
+     )
++
++
++def test_case_5_service_auth_bounded_secret_files(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Case 5: Secret file O_NOFOLLOW bounds, mode/UID checks, and zero leakage."""
++    from kanban.security.keys import KeyMaterialError  # noqa: PLC0415
++
++    for var in (
++        "KANBAN_KEYRING_FILE",
++        "KB_KEYRING_PATH",
++        "KANBAN_MASTER_KEK",
++        "KB_MASTER_KEK_B64",
++        "KANBAN_MASTER_KEK_FILE",
++        "KANBAN_SERVICE_KEY_FILE",
++    ):
++        monkeypatch.delenv(var, raising=False)
++
++    valid_key_b64 = _b64(b"\x33" * 32)
++    valid_svc_file = tmp_path / "svc_key.txt"
++    valid_svc_file.write_text(valid_key_b64 + "\n", encoding="utf-8")
++    valid_svc_file.chmod(0o400)
++    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(valid_svc_file))
++    assert derive_internal_service_key("mcp-gateway") == b"\x33" * 32
++
++    sym_svc = tmp_path / "svc_link.txt"
++    sym_svc.symlink_to(valid_svc_file)
++    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(sym_svc))
++    with pytest.raises(KeyMaterialError, match="symlink") as sym_exc:
++        derive_internal_service_key("mcp-gateway")
++    assert str(sym_svc) not in str(sym_exc.value)
++    assert sym_exc.value.__cause__ is None
++
++    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(tmp_path))
++    with pytest.raises(KeyMaterialError, match="regular file"):
++        derive_internal_service_key("mcp-gateway")
++
++    oversize = tmp_path / "oversize.txt"
++    oversize.write_text("A" * 5000, encoding="utf-8")
++    oversize.chmod(0o600)
++    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(oversize))
++    with pytest.raises(KeyMaterialError, match="exceeds 4096"):
++        derive_internal_service_key("mcp-gateway")
++
++    unsafe = tmp_path / "unsafe.txt"
++    unsafe.write_text(valid_key_b64, encoding="utf-8")
++    unsafe.chmod(0o666)
++    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(unsafe))
++    with pytest.raises(KeyMaterialError, match="unsafe permissions"):
++        derive_internal_service_key("mcp-gateway")
++
++    bad_val = tmp_path / "bad_val.txt"
++    bad_val.write_text("SECRET_FRAGMENT_NOT_BASE64!", encoding="utf-8")
++    bad_val.chmod(0o600)
++    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(bad_val))
++    with pytest.raises(KeyMaterialError) as bad_exc:
++        derive_internal_service_key("mcp-gateway")
++    assert "SECRET_FRAGMENT_NOT_BASE64" not in str(bad_exc.value)
++    assert bad_exc.value.__cause__ is None
++
++
++def test_case_5b_service_auth_kek_file_and_uid_check(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Case 5b: UID mismatch check and KANBAN_MASTER_KEK_FILE O_NOFOLLOW bounds."""
++    from kanban.security import keys as keys_mod  # noqa: PLC0415
++    from kanban.security.keys import KeyMaterialError  # noqa: PLC0415
++
++    for var in (
++        "KANBAN_KEYRING_FILE",
++        "KB_KEYRING_PATH",
++        "KANBAN_MASTER_KEK",
++        "KB_MASTER_KEK_B64",
++        "KANBAN_MASTER_KEK_FILE",
++        "KANBAN_SERVICE_KEY_FILE",
++    ):
++        monkeypatch.delenv(var, raising=False)
++
++    valid_svc_file = tmp_path / "svc_key.txt"
++    valid_svc_file.write_text(_b64(b"\x33" * 32) + "\n", encoding="utf-8")
++    valid_svc_file.chmod(0o400)
++
++    def _reject_uid(_st: object) -> None:
++        msg = "Key file owner mismatch"
++        raise KeyMaterialError(msg)
++
++    monkeypatch.setattr(keys_mod, "_validate_posix_uid", _reject_uid)
++    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(valid_svc_file))
++    with pytest.raises(KeyMaterialError, match="owner mismatch"):
++        derive_internal_service_key("mcp-gateway")
++    monkeypatch.undo()
++
++    monkeypatch.delenv("KANBAN_SERVICE_KEY_FILE", raising=False)
++    kek_sym = tmp_path / "kek_sym.txt"
++    kek_sym.symlink_to(valid_svc_file)
++    monkeypatch.setenv("KANBAN_MASTER_KEK_FILE", str(kek_sym))
++    with pytest.raises(KeyMaterialError, match="symlink") as kek_exc:
++        derive_internal_service_key("kanban-api")
++    assert str(kek_sym) not in str(kek_exc.value)
++    assert kek_exc.value.__cause__ is None
++
++
++def test_case_6_service_auth_query_signing_and_cert_matching() -> None:
++    """Case 6: Query-string signing tampering and tightened cert principal matching."""
++    km = KeyMaterial(master_kek=b"a" * 32, auth_pepper=b"b" * 32, session_hmac_key=b"c" * 32)
++    q_hdr = create_internal_service_auth_header(
++        principal="mcp-gateway",
++        method="GET",
++        path="/internal/v1/mcp/introspect?limit=10",
++        body_bytes=b"",
++        key_material=km,
++    )
++    req_q_ok = Request(
++        {
++            "type": "http",
++            "method": "GET",
++            "path": "/internal/v1/mcp/introspect",
++            "query_string": b"limit=10",
++            "headers": [(b"x-kb-internal-auth", q_hdr.encode("ascii"))],
++        }
++    )
++    assert (
++        verify_internal_service_auth(req_q_ok, allowed_principals=("mcp-gateway",), key_material=km)
++        == "mcp-gateway"
++    )
++    req_q_tampered = Request(
++        {
++            "type": "http",
++            "method": "GET",
++            "path": "/internal/v1/mcp/introspect",
++            "query_string": b"limit=999",
++            "headers": [(b"x-kb-internal-auth", q_hdr.encode("ascii"))],
++        }
++    )
++    with pytest.raises(ProblemException) as q_exc:
++        verify_internal_service_auth(
++            req_q_tampered, allowed_principals=("mcp-gateway",), key_material=km
++        )
++    assert q_exc.value.status == 401
++
++    for spoofed in (
++        {"cn": "mcp-gateway.attacker.com"},
++        {"san": ["https://attacker.example/sa/mcp-gateway"]},
++        {"san": ["evil:mcp-gateway"]},
++        {"cn": "mcp-gateway", "san": ["agent-runtime"]},
++    ):
++        req_spoof = Request(
++            {
++                "type": "http",
++                "method": "POST",
++                "path": "/internal/v1/mcp/introspect",
++                "headers": [],
++                "client_cert": spoofed,
++            }
++        )
++        with pytest.raises(ProblemException) as cert_exc:
++            verify_internal_service_auth(
++                req_spoof, allowed_principals=("mcp-gateway", "agent-runtime")
++            )
++        assert cert_exc.value.status == 401
+diff --git a/kanban/tests/standalone/test_compose_export.py b/kanban/tests/standalone/test_compose_export.py
+index 8b61cc2d..91042691 100644
+--- a/kanban/tests/standalone/test_compose_export.py
++++ b/kanban/tests/standalone/test_compose_export.py
+@@ -96,14 +96,18 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
+     assert agent_env == {
+         "KANBAN_API_BASE_URL": "http://kanban-api:8000",
+         "KANBAN_REPO_MIRROR_DIR": "/var/lib/kanban/data/git-mirrors",
+-        "KB_MASTER_KEK_B64": "${KB_MASTER_KEK_B64}",
++        "KANBAN_SERVICE_KEY_FILE": "/run/secrets/agent_runtime_key",
+     }
++    assert "agent_runtime_key" in set(services["agent-runtime"].get("secrets") or [])
+     assert "env_file" not in services["agent-runtime"]
+     for forbidden_secret in (
+         "POSTGRES_PASSWORD",
+         "KANBAN_APP_PASSWORD",
+         "KANBAN_MIGRATOR_PASSWORD",
+         "VALKEY_PASSWORD",
++        "KB_MASTER_KEK_B64",
++        "KANBAN_MASTER_KEK",
++        "KANBAN_MASTER_KEK_FILE",
+         "KB_AUTH_PEPPER_B64",
+         "KB_SESSION_HMAC_KEY_B64",
+     ):
+@@ -121,9 +125,20 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
+ 
+     assert "postgres" in services
+     assert set(services["postgres"]["networks"]) == {"data_net"}
++    assert services["postgres"]["environment"]["POSTGRES_PASSWORD_FILE"] == (
++        "/run/secrets/postgres_password"
++    )
++    assert "./init-db-roles.sh:/docker-entrypoint-initdb.d/01-kanban-roles.sh:ro" in (
++        services["postgres"].get("volumes") or []
++    )
++    assert (out_dir / "init-db-roles.sh").is_file()
+ 
+     assert "valkey" in services
+     assert set(services["valkey"]["networks"]) == {"data_net"}
++    assert "--aclfile" in services["valkey"]["command"]
++    assert "valkey_acl" in set(services["valkey"].get("secrets") or [])
++    assert "valkey_acl" in set(services["outbox-relay"].get("secrets") or [])
++    assert services["outbox-relay"]["depends_on"]["valkey"]["condition"] == "service_healthy"
+ 
+     # 2. Verify Caddyfile content
+     assert summary.caddyfile_path.is_file()
+@@ -169,7 +184,7 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
+     assert services["kanban-api"]["environment"]["KANBAN_SANDBOX_ADDR"] == "script-sandbox:8765"
+     assert services["script-sandbox"]["environment"]["KANBAN_SANDBOX_TCP_ADDR"] == "0.0.0.0:8765"
+ 
+-    # 3. Verify .env.production permissions and secret carryover / rotation
++    # 3. Verify .env.production holds non-secret metadata only and secrets/* hold *_FILE values
+     assert summary.env_path.is_file()
+     mode = stat.S_IMODE(summary.env_path.stat().st_mode)
+     assert mode == 0o600
+@@ -182,21 +197,29 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
+             env_vars[k.strip()] = v.strip()
+ 
+     assert env_vars["KB_DOMAIN"] == domain
+-    # Preserved secrets
+-    assert env_vars["KB_MASTER_KEK_B64"] == master_kek
+-    assert env_vars["KB_AUTH_PEPPER_B64"] == auth_pepper
+     assert env_vars["KB_TRUSTED_PROXIES"] == "172.28.0.0/16"
+-
+-    # Rotated session key: MUST be distinct from old_session_key!
+-    assert "KB_SESSION_HMAC_KEY_B64" in env_vars
+-    assert env_vars["KB_SESSION_HMAC_KEY_B64"] != old_session_key
+-    assert len(env_vars["KB_SESSION_HMAC_KEY_B64"]) >= 32
+-
+-    # Freshly generated database passwords
+-    assert "POSTGRES_PASSWORD" in env_vars
+-    assert "KANBAN_APP_PASSWORD" in env_vars
+-    assert "KANBAN_MIGRATOR_PASSWORD" in env_vars
+-    assert "VALKEY_PASSWORD" in env_vars
++    for plaintext_secret_key in (
++        "KB_MASTER_KEK_B64",
++        "KB_AUTH_PEPPER_B64",
++        "KB_SESSION_HMAC_KEY_B64",
++        "POSTGRES_PASSWORD",
++        "KANBAN_APP_PASSWORD",
++        "KANBAN_MIGRATOR_PASSWORD",
++        "KANBAN_RELAY_PASSWORD",
++        "VALKEY_PASSWORD",
++    ):
++        assert plaintext_secret_key not in env_vars
++
++    secrets_dir = out_dir / "secrets"
++    assert (secrets_dir / "master_kek.txt").read_text(encoding="utf-8").strip() == master_kek
++    assert (secrets_dir / "auth_pepper.txt").read_text(encoding="utf-8").strip() == auth_pepper
++    session_val = (secrets_dir / "session_hmac_key.txt").read_text(encoding="utf-8").strip()
++    assert session_val != old_session_key
++    assert len(session_val) >= 32
++    assert (
++        (secrets_dir / "valkey_acl.txt").read_text(encoding="utf-8").startswith("user default on >")
++    )
++    assert (secrets_dir / "agent_runtime_key.txt").read_text(encoding="utf-8").strip()
+ 
+ 
+ def test_compose_export_without_keyring(tmp_path: Path) -> None:
+@@ -214,10 +237,74 @@ def test_compose_export_without_keyring(tmp_path: Path) -> None:
+     assert mode == 0o600
+ 
+     env_content = summary.env_path.read_text(encoding="utf-8")
+-    assert "KB_MASTER_KEK_B64=" in env_content
+-    assert "KB_AUTH_PEPPER_B64=" in env_content
+-    assert "KB_SESSION_HMAC_KEY_B64=" in env_content
+     assert "KB_TRUSTED_PROXIES=172.28.0.0/16" in env_content
++    assert "KB_MASTER_KEK_B64=" not in env_content
++    for secret_name in (
++        "master_kek.txt",
++        "auth_pepper.txt",
++        "session_hmac_key.txt",
++        "postgres_password.txt",
++        "kanban_app_password.txt",
++        "kanban_migrator_password.txt",
++        "kanban_relay_password.txt",
++        "agent_runtime_key.txt",
++        "mcp_gateway_key.txt",
++        "valkey_acl.txt",
++    ):
++        assert (out_dir / "secrets" / secret_name).is_file()
++
++
++def test_compose_export_rejects_short_16_byte_root_key(tmp_path: Path) -> None:
++    """Root keys shorter than 32 bytes are rejected and fresh 32-byte keys minted."""
++    import pytest  # noqa: PLC0415
++
++    short_kr = tmp_path / "short_keyring.json"
++    short_kr.write_text(
++        json.dumps(
++            {
++                "MASTER_KEK": (base64.urlsafe_b64encode(b"\x11" * 16).decode("ascii").rstrip("=")),
++                "KB_AUTH_PEPPER": (
++                    base64.urlsafe_b64encode(b"\x22" * 32).decode("ascii").rstrip("=")
++                ),
++            }
++        ),
++        encoding="utf-8",
++    )
++    summary = export_production_bundle(
++        out_dir=tmp_path / "short_out",
++        keyring_path=short_kr,
++        domain="localhost",
++    )
++    assert summary.carried_over_secrets is False
++    minted_kek = (tmp_path / "short_out" / "secrets" / "master_kek.txt").read_text().strip()
++    assert len(base64.urlsafe_b64decode(minted_kek + "=" * (-len(minted_kek) % 4))) == 32
++
++    # Malformed non-base64url KEK also falls back cleanly
++    bad_b64_kr = tmp_path / "bad_b64_keyring.json"
++    bad_b64_kr.write_text(
++        json.dumps({"MASTER_KEK": "not!valid!b64", "KB_AUTH_PEPPER": "abc"}),
++        encoding="utf-8",
++    )
++    assert (
++        export_production_bundle(
++            out_dir=tmp_path / "bad_b64_out", keyring_path=bad_b64_kr
++        ).carried_over_secrets
++        is False
++    )
++
++    # Symlinked output directory and symlinked secrets directory fail closed
++    real_dir = tmp_path / "real_dir"
++    real_dir.mkdir()
++    sym_out = tmp_path / "sym_out"
++    sym_out.symlink_to(real_dir)
++    with pytest.raises(ValueError, match="symlinked directory"):
++        export_production_bundle(out_dir=sym_out)
++
++    sym_sec_out = tmp_path / "sym_sec_out"
++    sym_sec_out.mkdir()
++    (sym_sec_out / "secrets").symlink_to(real_dir)
++    with pytest.raises(ValueError, match="symlinked directory"):
++        export_production_bundle(out_dir=sym_sec_out)
+ 
+ 
+ def test_compose_export_nonexistent_or_corrupt_keyring(tmp_path: Path) -> None:
+diff --git a/kanban/tests/test_app.py b/kanban/tests/test_app.py
+index bd4a59f2..0f973f96 100644
+--- a/kanban/tests/test_app.py
++++ b/kanban/tests/test_app.py
+@@ -12,6 +12,7 @@ from starlette.routing import Mount
+ from starlette.testclient import TestClient
+ from starlette.websockets import WebSocketDisconnect
+ 
++from database.dsn import SecretFileError
+ from database.session import RLSRoleViolationError, RLSSessionFactory
+ from kanban.api.v1.oauth import OAuth2Error
+ from kanban.app import (
+@@ -21,6 +22,7 @@ from kanban.app import (
+     create_app,
+     lifespan,
+ )
++from kanban.security.keys import KeyMaterialError
+ from kanban.settings import Settings
+ 
+ if TYPE_CHECKING:
+@@ -164,8 +166,16 @@ def _make_mock_session_factory() -> MagicMock:
+ 
+ 
+ @pytest.mark.asyncio
+-async def test_app_lifespan_and_bootstrap_coverage(test_settings: Settings) -> None:
++async def test_app_lifespan_and_bootstrap_coverage(
++    test_settings: Settings, monkeypatch: pytest.MonkeyPatch
++) -> None:
+     """Test application lifespan context and bootstrap state coverage."""
++    monkeypatch.setattr(
++        "kanban.app.load_key_material",
++        lambda _s: MagicMock(
++            master_kek_kid="kid1", master_kek=b"0" * 32, session_hmac_key=b"1" * 32
++        ),
++    )
+     app = create_app(test_settings)
+ 
+     # Lifespan startup with realtime hub, owned engine, and background jobs enabled
+@@ -247,6 +257,21 @@ async def test_app_lifespan_and_bootstrap_coverage(test_settings: Settings) -> N
+         _mount_mcp_surfaces(app_err)
+ 
+ 
++def test_bootstrap_runtime_state_fails_closed_on_secret_errors(test_settings: Settings) -> None:
++    """_bootstrap_runtime_state fails closed loudly on KeyMaterialError and SecretFileError."""
++    for secret_err in (
++        KeyMaterialError("Key file for KANBAN_MASTER_KEK_FILE has unsafe permissions"),
++        SecretFileError("KANBAN_DB_PASSWORD_FILE: cannot open secret file (EACCES)"),
++    ):
++        app_secret_fail = create_app(test_settings)
++        app_secret_fail.state.settings = MagicMock(database_url="postgresql+asyncpg://localhost/db")
++        with (
++            patch("kanban.app.load_key_material", side_effect=secret_err),
++            pytest.raises(type(secret_err)),
++        ):
++            _bootstrap_runtime_state(app_secret_fail)
++
++
+ @pytest.mark.asyncio
+ async def test_oauth2_error_handler_and_endpoints(
+     test_settings: Settings,
+diff --git a/kanban/web/e2e/docs/feature-comparison-on-prem.spec.ts b/kanban/web/e2e/docs/feature-comparison-on-prem.spec.ts
+index 3e32335e..ad14ffe9 100644
+--- a/kanban/web/e2e/docs/feature-comparison-on-prem.spec.ts
++++ b/kanban/web/e2e/docs/feature-comparison-on-prem.spec.ts
+@@ -35,9 +35,30 @@ async function openFeatureComparison(page: Page, theme: 'light' | 'dark'): Promi
+   await expect(cells.nth(1)).toHaveText('✅');
+ }
+ 
++async function computeRowBadgeOffset(
++  page: Page,
++  projectName: string,
++): Promise<{ dx: number; dy: number }> {
++  const rowBox = await page.locator(ROW_SELECTOR).first().boundingBox();
++  const statusBox = await page.locator(`${ROW_SELECTOR} td:nth-child(2)`).first().boundingBox();
++  if (projectName === 'desktop' && rowBox && rowBox.x >= 32) {
++    return { dx: -28, dy: Math.max(0, Math.round((rowBox.height - 22) / 2)) };
++  }
++  if (rowBox && statusBox) {
++    // Place badge in the trailing gap before the 👍kanban status cell so it never occludes
++    // "On-Prem Multi-Container" text or overflows the mobile/tablet viewport.
++    return {
++      dx: Math.round(statusBox.x - rowBox.x - 14),
++      dy: -11,
++    };
++  }
++  return { dx: -28, dy: 0 };
++}
++
+ test.describe('Docs Center: On-Prem Multi-Container feature comparison row', () => {
+   test('light theme shows the supported status for the 👍kanban column', async ({ page }, testInfo) => {
+     await openFeatureComparison(page, 'light');
++    const badgeOffset = await computeRowBadgeOffset(page, testInfo.project.name);
+     await annotatedScreenshot(page, testInfo, {
+       name: '01-feature-comparison-on-prem-light',
+       annotations: [
+@@ -45,6 +66,7 @@ test.describe('Docs Center: On-Prem Multi-Container feature comparison row', ()
+           selector: ROW_SELECTOR,
+           label: 'On-Prem Multi-Container | ✅',
+           note: 'Promoted from unsupported to supported',
++          badgeOffset,
+         },
+       ],
+     });
+@@ -52,6 +74,7 @@ test.describe('Docs Center: On-Prem Multi-Container feature comparison row', ()
+ 
+   test('dark theme shows the supported status for the 👍kanban column', async ({ page }, testInfo) => {
+     await openFeatureComparison(page, 'dark');
++    const badgeOffset = await computeRowBadgeOffset(page, testInfo.project.name);
+     await annotatedScreenshot(page, testInfo, {
+       name: '02-feature-comparison-on-prem-dark',
+       annotations: [
+@@ -59,6 +82,7 @@ test.describe('Docs Center: On-Prem Multi-Container feature comparison row', ()
+           selector: ROW_SELECTOR,
+           label: 'On-Prem Multi-Container | ✅',
+           note: 'Dark theme',
++          badgeOffset,
+         },
+       ],
+     });
+diff --git a/kanban/web/src/features/docs-center/DocMarkdownViewer.css b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
+index e9c20b5e..9c6c1f4e 100644
+--- a/kanban/web/src/features/docs-center/DocMarkdownViewer.css
++++ b/kanban/web/src/features/docs-center/DocMarkdownViewer.css
+@@ -215,12 +215,12 @@
+   background: var(--bg-hover);
+   color: var(--fg-primary);
+   font-weight: 600;
+-  padding: 0.625rem 0.875rem;
++  padding: 0.5rem 0.625rem;
+   border-bottom: 1px solid var(--border-strong);
+ }
+ 
+ .kb-doc-td {
+-  padding: 0.625rem 0.875rem;
++  padding: 0.5rem 0.625rem;
+   border-bottom: 1px solid var(--border-subtle);
+   color: var(--fg-secondary);
+ }
+diff --git a/kanban/web/src/features/docs-center/DocsCenterPage.css b/kanban/web/src/features/docs-center/DocsCenterPage.css
+index 3b2c4d28..bfe2476b 100644
+--- a/kanban/web/src/features/docs-center/DocsCenterPage.css
++++ b/kanban/web/src/features/docs-center/DocsCenterPage.css
+@@ -8,7 +8,7 @@
+   background: var(--bg-canvas);
+   color: var(--fg-primary);
+   font-family: var(--font-sans);
+-  overflow-x: hidden;
++  overflow-x: clip;
+   max-width: 100vw;
+ }
+ 
+@@ -265,8 +265,9 @@
+   padding: 1.5rem 1rem var(--space-6);
+   overflow-y: auto;
+   position: sticky;
+-  top: 0;
+-  max-height: 100vh;
++  top: var(--topbar-h, 52px);
++  height: calc(100vh - var(--topbar-h, 52px));
++  max-height: calc(100vh - var(--topbar-h, 52px));
+ }
+ 
+ .kb-docs-cat-group {
+@@ -404,12 +405,12 @@
+ .kb-docs-main {
+   flex: 1;
+   min-width: 0;
+-  padding: 2.5rem 3rem;
++  padding: 2rem 2rem;
+   background: var(--bg-surface);
+ }
+ 
+ .kb-docs-content-wrapper {
+-  max-width: 820px;
++  max-width: 900px;
+   margin: 0 auto;
+ }
+ 
+@@ -484,12 +485,13 @@
+ }
+ 
+ .kb-docs-toc-rail {
+-  width: 240px;
++  width: 220px;
+   flex-shrink: 0;
+-  padding: 2.5rem 1.5rem var(--space-6) 1rem;
++  padding: 2rem 1.25rem var(--space-6) 1rem;
+   position: sticky;
+-  top: 0;
+-  max-height: 100vh;
++  top: var(--topbar-h, 52px);
++  height: calc(100vh - var(--topbar-h, 52px));
++  max-height: calc(100vh - var(--topbar-h, 52px));
+   overflow-y: auto;
+ }
+ 
+diff --git a/kanban/web/src/styles/base.css b/kanban/web/src/styles/base.css
+index 30539f6f..825721a4 100644
+--- a/kanban/web/src/styles/base.css
++++ b/kanban/web/src/styles/base.css
+@@ -2,7 +2,7 @@ html {
+   font-size: 100%;
+   box-sizing: border-box;
+   max-width: 100vw;
+-  overflow-x: hidden;
++  overflow-x: clip;
+ }
+ 
+ :root {
+@@ -26,7 +26,7 @@ html {
+ body {
+   margin: 0;
+   max-width: 100vw;
+-  overflow-x: hidden;
++  overflow-x: clip;
+   background: var(--bg-canvas);
+   color: var(--fg-primary);
+   font-family: var(--font-sans);
+diff --git a/tests/deploy/test_sec_infra_008.py b/tests/deploy/test_sec_infra_008.py
+index c85e369d..e2ca6ff2 100644
+--- a/tests/deploy/test_sec_infra_008.py
++++ b/tests/deploy/test_sec_infra_008.py
+@@ -91,12 +91,14 @@ def test_sec_infra_008_compose_role_separation_and_initdb(tmp_path: Path) -> Non
+         )
+ 
+         relay_svc = services["outbox-relay"]
+-        assert set(relay_svc["secrets"]) == {"kanban_relay_password"}
++        assert set(relay_svc["secrets"]) == {"kanban_relay_password", "valkey_acl"}
+         assert relay_svc["environment"]["KANBAN_DB_USER"] == "kanban_relay"
+         assert (
+             relay_svc["environment"]["KANBAN_DB_PASSWORD_FILE"]
+             == "/run/secrets/kanban_relay_password"
+         )
++        assert relay_svc["environment"]["KANBAN_VALKEY_ACL_FILE"] == "/run/secrets/valkey_acl"
++        assert relay_svc["depends_on"]["valkey"]["condition"] == "service_healthy"
+ 
+         pg_svc = services["postgres"]
+         assert set(pg_svc["secrets"]) == {
+diff --git a/tests/deploy/test_sec_infra_010.py b/tests/deploy/test_sec_infra_010.py
+index 172d93e6..6807f9d1 100644
+--- a/tests/deploy/test_sec_infra_010.py
++++ b/tests/deploy/test_sec_infra_010.py
+@@ -73,6 +73,11 @@ def test_sec_infra_010_valkey_acl_and_nonroot_services_configured() -> None:
+         assert "valkey_acl" in set(api_svc["secrets"])
+         assert api_svc["environment"]["KANBAN_VALKEY_ACL_FILE"] == "/run/secrets/valkey_acl"
+ 
++        relay_svc = services["outbox-relay"]
++        assert "valkey_acl" in set(relay_svc["secrets"])
++        assert relay_svc["environment"]["KANBAN_VALKEY_ACL_FILE"] == "/run/secrets/valkey_acl"
++        assert relay_svc["depends_on"]["valkey"]["condition"] == "service_healthy"
++
+ 
+ # -----------------------------------------------------------------------------
+ # Case 2: Exploit / Bypass Closure (SEC-INFRA-010 Negative Security Invariant)
+@@ -105,7 +110,7 @@ def test_sec_infra_010_blocks_executable_unbounded_tmpfs_and_unauth_valkey() ->
+                     f"{compose_path} {svc_name} tmpfs missing bounded size=<N>m: {entry_str}"
+                 )
+ 
+-            if svc_name not in {"valkey", "kanban-api"}:
++            if svc_name not in {"valkey", "kanban-api", "outbox-relay"}:
+                 assert "valkey_acl" not in set(svc_cfg.get("secrets") or [])
+ 
+ 

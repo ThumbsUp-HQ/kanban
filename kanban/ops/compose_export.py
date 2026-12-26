@@ -155,7 +155,15 @@ def _get_compose_template() -> str:
     environment:
       KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
       KB_TRUSTED_PROXIES: "${{KB_TRUSTED_PROXIES:-172.28.0.10/32,127.0.0.1/32}}"
+      KANBAN_DB_HOST: "postgres"
+      KANBAN_DB_PORT: "5432"
+      KANBAN_DB_NAME: "kanban"
+      KANBAN_DB_USER: "kanban_app"
+      KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_app_password"
       KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
+      KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
+      KANBAN_AUTH_PEPPER_FILE: "/run/secrets/auth_pepper"
+      KANBAN_SESSION_HMAC_KEY_FILE: "/run/secrets/session_hmac_key"
       # Remote script sandbox over the private internal sandbox_net (zero local fallback).
       KANBAN_SANDBOX_ADDR: "script-sandbox:8765"
       KB_DATA_DIR: "/var/lib/kanban/data"
@@ -181,10 +189,14 @@ def _get_compose_template() -> str:
         condition: service_healthy
       kanban-migrate:
         condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
     secrets:
+      - kanban_app_password
       - valkey_acl
-    env_file:
-      - .env.api
+      - master_kek
+      - auth_pepper
+      - session_hmac_key
 
   kanban-migrate:
     image: kanban:runtime-slim
@@ -199,14 +211,20 @@ def _get_compose_template() -> str:
     mem_limit: 256m
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
+    environment:
+      KANBAN_DB_HOST: "postgres"
+      KANBAN_DB_PORT: "5432"
+      KANBAN_DB_NAME: "kanban"
+      KANBAN_DB_USER: "kanban_migrator"
+      KANBAN_MIGRATOR_PASSWORD_FILE: "/run/secrets/kanban_migrator_password"
     command: ["alembic", "upgrade", "head"]
     networks:
       - data_net
     depends_on:
       postgres:
         condition: service_healthy
-    env_file:
-      - .env.migrate
+    secrets:
+      - kanban_migrator_password
 
   mcp-server:
     image: kanban:runtime-slim
@@ -318,14 +336,24 @@ def _get_compose_template() -> str:
     mem_limit: 256m
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
+    environment:
+      KANBAN_DB_HOST: "postgres"
+      KANBAN_DB_PORT: "5432"
+      KANBAN_DB_NAME: "kanban"
+      KANBAN_DB_USER: "kanban_relay"
+      KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_relay_password"
+      KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
     command: ["python", "-m", "database.outbox.relay"]
     networks:
       - data_net
     depends_on:
       kanban-migrate:
         condition: service_completed_successfully
-    env_file:
-      - .env.relay
+      valkey:
+        condition: service_healthy
+    secrets:
+      - kanban_relay_password
+      - valkey_acl
 
   postgres:
     image: {POSTGRES_IMAGE}
@@ -424,6 +452,12 @@ secrets:
     file: ./secrets/mcp_gateway_key.txt
   valkey_acl:
     file: ./secrets/valkey_acl.txt
+  master_kek:
+    file: ./secrets/master_kek.txt
+  auth_pepper:
+    file: ./secrets/auth_pepper.txt
+  session_hmac_key:
+    file: ./secrets/session_hmac_key.txt
 
 volumes:
   caddy_data:
@@ -814,9 +848,6 @@ def export_production_bundle(
     caddyfile_path = out_dir / "Caddyfile"
     init_roles_path = out_dir / "init-db-roles.sh"
     env_path = out_dir / ".env.production"
-    api_env_path = out_dir / ".env.api"
-    migrate_env_path = out_dir / ".env.migrate"
-    relay_env_path = out_dir / ".env.relay"
     secret_paths = (
         secrets_dir / "postgres_password.txt",
         secrets_dir / "kanban_app_password.txt",
@@ -825,6 +856,9 @@ def export_production_bundle(
         secrets_dir / "agent_runtime_key.txt",
         secrets_dir / "valkey_acl.txt",
         secrets_dir / "mcp_gateway_key.txt",
+        secrets_dir / "master_kek.txt",
+        secrets_dir / "auth_pepper.txt",
+        secrets_dir / "session_hmac_key.txt",
     )
     _assert_no_symlink_targets(
         (
@@ -832,9 +866,6 @@ def export_production_bundle(
             caddyfile_path,
             init_roles_path,
             env_path,
-            api_env_path,
-            migrate_env_path,
-            relay_env_path,
             *secret_paths,
         )
     )
@@ -851,49 +882,19 @@ def export_production_bundle(
     fresh_relay_password = _generate_secret_b64url()
     fresh_valkey_password = _generate_secret_b64url()
 
+    # Non-secret deployment metadata only; all credentials live in ./secrets/*.txt (*_FILE).
     env_lines = [
         f"KB_DOMAIN={validated_domain}",
         f"KB_PUBLIC_ORIGIN=https://{validated_domain}",
         "KB_TRUSTED_PROXIES=172.28.0.10/32,127.0.0.1/32",
-        f"KB_MASTER_KEK_B64={master_kek_b64}",
-        f"KB_AUTH_PEPPER_B64={pepper_b64}",
-        f"KB_SESSION_HMAC_KEY_B64={fresh_session_key_b64}",
         "POSTGRES_DB=kanban",
         "POSTGRES_USER=postgres",
-        f"POSTGRES_PASSWORD={fresh_pg_password}",
-        f"KANBAN_APP_PASSWORD={fresh_app_password}",
-        f"KANBAN_MIGRATOR_PASSWORD={fresh_migrator_password}",
-        f"KANBAN_RELAY_PASSWORD={fresh_relay_password}",
-        f"VALKEY_PASSWORD={fresh_valkey_password}",
     ]
     env_content = "\n".join(env_lines) + "\n"
 
     _write_env_file_atomic(env_path, env_content)
 
-    # Least-privilege per-service env files (0600) so auxiliary containers never mount
-    # monolithic .env.production or receive MASTER_KEK / AUTH_PEPPER / POSTGRES_PASSWORD.
-    api_env_content = (
-        f"KB_MASTER_KEK_B64={master_kek_b64}\n"
-        f"KB_AUTH_PEPPER_B64={pepper_b64}\n"
-        f"KB_SESSION_HMAC_KEY_B64={fresh_session_key_b64}\n"
-        f"KANBAN_DATABASE_URL=postgresql+asyncpg://kanban_app:{fresh_app_password}@postgres:5432/kanban\n"
-        f"KANBAN_VALKEY_URL=valkey://default:{fresh_valkey_password}@valkey:6379/0\n"
-    )
-    _write_env_file_atomic(api_env_path, api_env_content)
-
-    migrate_env_content = (
-        f"KANBAN_MIGRATOR_DATABASE_URL="
-        f"postgresql+asyncpg://kanban_migrator:{fresh_migrator_password}@postgres:5432/kanban\n"
-    )
-    _write_env_file_atomic(migrate_env_path, migrate_env_content)
-
-    relay_env_content = (
-        f"KANBAN_RELAY_DATABASE_URL="
-        f"postgresql+asyncpg://kanban_relay:{fresh_relay_password}@postgres:5432/kanban\n"
-    )
-    _write_env_file_atomic(relay_env_path, relay_env_content)
-
-    # Scoped secret files (0600) mounted into dedicated containers via Docker Compose secrets
+    # Scoped secret files (0600) mounted into dedicated containers via Docker Compose secrets.
     for secret_path, secret_value in zip(
         secret_paths,
         (
@@ -904,6 +905,9 @@ def export_production_bundle(
             agent_service_key_b64,
             None,
             mcp_gateway_key_b64,
+            master_kek_b64,
+            pepper_b64,
+            fresh_session_key_b64,
         ),
         strict=True,
     ):

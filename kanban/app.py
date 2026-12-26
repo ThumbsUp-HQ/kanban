@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import HTMLResponse, RedirectResponse
 
+from database.dsn import SecretFileError
 from database.outbox.broker import build_realtime_broker, sanitize_relay_error
 from database.outbox.relay import OutboxRelay, resolve_relay_database_dsn
 from database.seeds.achievement_catalog import (
@@ -80,7 +81,7 @@ from kanban.sandbox.remote_client import RemoteSandboxTierBRunner
 from kanban.security.client_ip import resolve_client_ip
 from kanban.security.envelope import StaticKekProvider
 from kanban.security.headers import SecurityHeadersMiddleware
-from kanban.security.keys import load_key_material
+from kanban.security.keys import KeyMaterialError, load_key_material
 from kanban.services.notifications import register_notifications_listener
 from kanban.services.realtime_outbox import register_realtime_outbox_listener
 from kanban.settings import Settings
@@ -254,6 +255,15 @@ def _bootstrap_runtime_state(app: FastAPI) -> AsyncEngine | None:
             owned_engine = engine
             if getattr(app.state, "enable_background_jobs", None) is None:
                 app.state.enable_background_jobs = True
+        except (KeyMaterialError, SecretFileError):
+            # Fail closed loudly on unreadable, malformed, or mis-owned *_FILE secrets.
+            # Containerized services run as UID 65532:65532 and require secret mounts owned
+            # by UID 65532 or UID 0 with mode 0600/0400/0440/0444 (no group/other write/exec).
+            logger.critical(
+                "Startup aborted: failed to load platform key material or secret file",
+                exc_info=True,
+            )
+            raise
         except Exception:
             logger.debug("Automatic runtime database/auth wiring skipped", exc_info=True)
             return None
@@ -765,15 +775,50 @@ def _setup_custom_openapi(app: FastAPI) -> None:
     setup_custom_openapi(app)
 
 
+def _probe_remote_sandbox_reachable(endpoint: object, *, timeout_s: float = 0.25) -> bool:
+    """Return True only when the configured remote Tier B sandbox endpoint accepts connections."""
+    import socket  # noqa: PLC0415
+
+    kind = getattr(endpoint, "kind", None)
+    try:
+        if kind == "unix":
+            sock_path = getattr(endpoint, "path", None)
+            if not isinstance(sock_path, str) or not sock_path:
+                return False
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(timeout_s)
+                sock.connect(sock_path)
+            return True
+        if kind == "tcp":
+            host = getattr(endpoint, "host", None)
+            port = getattr(endpoint, "port", None)
+            if not isinstance(host, str) or not isinstance(port, int):
+                return False
+            with socket.create_connection((host, port), timeout=timeout_s):
+                return True
+    except (OSError, RuntimeError):
+        return False
+    return False
+
+
 def _wire_remote_tier_b_runner(app: FastAPI) -> None:
     """Route Tier B to the isolated sandbox worker when KANBAN_SANDBOX_ADDR is set (KAN-868).
 
     The remote runner fails closed with 503 SANDBOX_UNAVAILABLE; there is zero local fallback.
+    ``tier_b_sandbox_available`` reflects actual endpoint reachability so default Compose
+    without ``--profile sandbox`` accurately reports Tier B unavailable.
     """
     remote_runner = RemoteSandboxTierBRunner.from_env()
     if remote_runner is not None:
         app.state.tier_b_runner = remote_runner
-        app.state.tier_b_sandbox_available = True
+        reachable = _probe_remote_sandbox_reachable(remote_runner.endpoint)
+        app.state.tier_b_sandbox_available = reachable
+        if not reachable:
+            logger.warning(
+                "Remote Tier B sandbox endpoint (%s) is unreachable; "
+                "tier_b_sandbox_available=False",
+                remote_runner.endpoint.kind,
+            )
 
 
 def create_app(  # noqa: PLR0915

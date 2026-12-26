@@ -73,6 +73,11 @@ def test_sec_infra_010_valkey_acl_and_nonroot_services_configured() -> None:
         assert "valkey_acl" in set(api_svc["secrets"])
         assert api_svc["environment"]["KANBAN_VALKEY_ACL_FILE"] == "/run/secrets/valkey_acl"
 
+        relay_svc = services["outbox-relay"]
+        assert "valkey_acl" in set(relay_svc["secrets"])
+        assert relay_svc["environment"]["KANBAN_VALKEY_ACL_FILE"] == "/run/secrets/valkey_acl"
+        assert relay_svc["depends_on"]["valkey"]["condition"] == "service_healthy"
+
 
 # -----------------------------------------------------------------------------
 # Case 2: Exploit / Bypass Closure (SEC-INFRA-010 Negative Security Invariant)
@@ -105,7 +110,7 @@ def test_sec_infra_010_blocks_executable_unbounded_tmpfs_and_unauth_valkey() -> 
                     f"{compose_path} {svc_name} tmpfs missing bounded size=<N>m: {entry_str}"
                 )
 
-            if svc_name not in {"valkey", "kanban-api"}:
+            if svc_name not in {"valkey", "kanban-api", "outbox-relay"}:
                 assert "valkey_acl" not in set(svc_cfg.get("secrets") or [])
 
 

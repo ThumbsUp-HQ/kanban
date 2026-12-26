@@ -14,6 +14,11 @@ import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
+from kanban.ops.compose_export import (
+    _assert_no_symlink_targets,
+    _get_init_db_roles_script,
+    _write_env_file_atomic,
+)
 from kanban.security.headers import build_csp_policy
 from kanban.security.keys import derive_subkey
 from kanban.settings import Settings
@@ -119,9 +124,20 @@ def _get_compose_template() -> str:
         condition: service_healthy
       kanban-migrate:
         condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
     environment:
       KB_PUBLIC_ORIGIN: "${{KB_PUBLIC_ORIGIN:-https://${{KB_DOMAIN:-localhost}}}}"
       KB_TRUSTED_PROXIES: "${{KB_TRUSTED_PROXIES:-172.28.0.0/16,127.0.0.1/32}}"
+      KANBAN_DB_HOST: "postgres"
+      KANBAN_DB_PORT: "5432"
+      KANBAN_DB_NAME: "kanban"
+      KANBAN_DB_USER: "kanban_app"
+      KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_app_password"
+      KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
+      KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
+      KANBAN_AUTH_PEPPER_FILE: "/run/secrets/auth_pepper"
+      KANBAN_SESSION_HMAC_KEY_FILE: "/run/secrets/session_hmac_key"
       # Remote script sandbox over the private internal sandbox_net (zero local fallback).
       KANBAN_SANDBOX_ADDR: "script-sandbox:8765"
       KB_DATA_DIR: "/var/lib/kanban/data"
@@ -129,8 +145,12 @@ def _get_compose_template() -> str:
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
       KB_BACKUP_DIR: "/var/lib/kanban/data/backups"
       KANBAN_IMPORTS_DIR: "/var/lib/kanban/data/imports"
-    env_file:
-      - .env.production
+    secrets:
+      - kanban_app_password
+      - valkey_acl
+      - master_kek
+      - auth_pepper
+      - session_hmac_key
 
   kanban-migrate:
     image: kanban:runtime-slim
@@ -145,14 +165,20 @@ def _get_compose_template() -> str:
     mem_limit: 256m
     tmpfs:
       - /tmp
+    environment:
+      KANBAN_DB_HOST: "postgres"
+      KANBAN_DB_PORT: "5432"
+      KANBAN_DB_NAME: "kanban"
+      KANBAN_DB_USER: "kanban_migrator"
+      KANBAN_MIGRATOR_PASSWORD_FILE: "/run/secrets/kanban_migrator_password"
     command: ["alembic", "upgrade", "head"]
     networks:
       - data_net
     depends_on:
       postgres:
         condition: service_healthy
-    env_file:
-      - .env.production
+    secrets:
+      - kanban_migrator_password
 
   mcp-server:
     image: kanban:runtime-slim
@@ -210,13 +236,15 @@ def _get_compose_template() -> str:
     environment:
       KANBAN_API_BASE_URL: "http://kanban-api:8000"
       KANBAN_REPO_MIRROR_DIR: "/var/lib/kanban/data/git-mirrors"
-      KB_MASTER_KEK_B64: "${{KB_MASTER_KEK_B64}}"
+      KANBAN_SERVICE_KEY_FILE: "/run/secrets/agent_runtime_key"
     command: ["kanban-agent", "run-gate-worker"]
     networks:
       - app_net
       - egress_llm_net
     depends_on:
       - kanban-api
+    secrets:
+      - agent_runtime_key
 
   script-sandbox:
     image: kanban:sandbox
@@ -267,14 +295,18 @@ def _get_compose_template() -> str:
     depends_on:
       kanban-migrate:
         condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
     environment:
       KANBAN_DB_HOST: "postgres"
       KANBAN_DB_PORT: "5432"
       KANBAN_DB_NAME: "${{POSTGRES_DB:-kanban}}"
       KANBAN_DB_USER: "kanban_relay"
-      KANBAN_RELAY_PASSWORD: "${{KANBAN_RELAY_PASSWORD}}"
-    env_file:
-      - .env.production
+      KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_relay_password"
+      KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"
+    secrets:
+      - kanban_relay_password
+      - valkey_acl
 
   postgres:
     image: {POSTGRES_IMAGE}
@@ -291,10 +323,16 @@ def _get_compose_template() -> str:
       - /var/run/postgresql
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./init-db-roles.sh:/docker-entrypoint-initdb.d/01-kanban-roles.sh:ro
     environment:
       POSTGRES_DB: "${{POSTGRES_DB:-kanban}}"
       POSTGRES_USER: "${{POSTGRES_USER:-postgres}}"
-      POSTGRES_PASSWORD: "${{POSTGRES_PASSWORD}}"
+      POSTGRES_PASSWORD_FILE: "/run/secrets/postgres_password"
+    secrets:
+      - postgres_password
+      - kanban_app_password
+      - kanban_migrator_password
+      - kanban_relay_password
     networks:
       - data_net
     healthcheck:
@@ -313,14 +351,22 @@ def _get_compose_template() -> str:
       - "no-new-privileges:true"
     pids_limit: 100
     mem_limit: 256m
+    # Enforce default-user password auth via /run/secrets/valkey_acl (no nopass).
+    command: ["valkey-server", "--aclfile", "/run/secrets/valkey_acl", "--save", "60", "1"]
     tmpfs:
       - /tmp
     volumes:
       - valkeydata:/data
+    secrets:
+      - valkey_acl
     networks:
       - data_net
     healthcheck:
-      test: ["CMD", "valkey-cli", "ping"]
+      test:
+        - "CMD-SHELL"
+        - >-
+          REDISCLI_AUTH="$(sed -n 's/.*>\\([^ ]*\\).*/\\1/p'
+          /run/secrets/valkey_acl | head -n1)" valkey-cli ping | grep -q PONG
       interval: 5s
       timeout: 5s
       retries: 5
@@ -341,8 +387,26 @@ networks:
     driver: bridge
 
 secrets:
+  postgres_password:
+    file: ./secrets/postgres_password.txt
+  kanban_app_password:
+    file: ./secrets/kanban_app_password.txt
+  kanban_migrator_password:
+    file: ./secrets/kanban_migrator_password.txt
+  kanban_relay_password:
+    file: ./secrets/kanban_relay_password.txt
+  agent_runtime_key:
+    file: ./secrets/agent_runtime_key.txt
   mcp_gateway_key:
     file: ./secrets/mcp_gateway_key.txt
+  valkey_acl:
+    file: ./secrets/valkey_acl.txt
+  master_kek:
+    file: ./secrets/master_kek.txt
+  auth_pepper:
+    file: ./secrets/auth_pepper.txt
+  session_hmac_key:
+    file: ./secrets/session_hmac_key.txt
 
 volumes:
   caddy_data:
@@ -559,7 +623,7 @@ def _generate_secret_b64url() -> str:
     return base64.urlsafe_b64encode(os.urandom(32)).decode("ascii").rstrip("=")
 
 
-_MIN_ROOT_KEY_BYTES: Final[int] = 16
+_MIN_ROOT_KEY_BYTES: Final[int] = 32
 
 
 def _decode_root_key(value: str) -> bytes | None:
@@ -585,21 +649,8 @@ def _load_standalone_keyring(keyring_path: Path) -> dict[str, Any] | None:
     return None
 
 
-def export_production_bundle(
-    out_dir: Path,
-    *,
-    keyring_path: Path | None = None,
-    domain: str = "localhost",
-) -> ComposeExportSummary:
-    """Export hardened 5-network multi-container production bundle."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    compose_path = out_dir / "docker-compose.yml"
-    compose_path.write_text(_get_compose_template(), encoding="utf-8")
-
-    caddyfile_path = out_dir / "Caddyfile"
-    caddyfile_path.write_text(_get_caddyfile_content(domain), encoding="utf-8")
-
+def _resolve_standalone_keys(keyring_path: Path | None) -> tuple[str, str, bool]:
+    """Carry over valid 32-byte KEK/pepper from standalone keyring or mint fresh 256-bit keys."""
     carried_over = False
     master_kek_b64 = ""
     pepper_b64 = ""
@@ -609,8 +660,8 @@ def export_production_bundle(
         if keyring_data:
             candidate_kek = str(keyring_data.get("MASTER_KEK", ""))
             candidate_pepper = str(keyring_data.get("KB_AUTH_PEPPER", ""))
-            # Fail closed on partial or malformed key material: the scoped mcp-gateway
-            # subkey is derived from MASTER_KEK, so only a decodable root key is carried over.
+            # Fail closed on partial or malformed key material: the scoped subkeys
+            # are derived from MASTER_KEK, so only a 32-byte decodable root key is carried over.
             if candidate_kek and candidate_pepper and _decode_root_key(candidate_kek) is not None:
                 master_kek_b64 = candidate_kek
                 pepper_b64 = candidate_pepper
@@ -618,55 +669,105 @@ def export_production_bundle(
             else:
                 logger.warning("Standalone keyring at %s is incomplete or malformed", keyring_path)
 
-    if not master_kek_b64:
-        master_kek_b64 = _generate_secret_b64url()
-    if not pepper_b64:
-        pepper_b64 = _generate_secret_b64url()
+    return (
+        master_kek_b64 or _generate_secret_b64url(),
+        pepper_b64 or _generate_secret_b64url(),
+        carried_over,
+    )
 
-    fresh_session_key_b64 = _generate_secret_b64url()
-    fresh_pg_password = _generate_secret_b64url()
-    fresh_app_password = _generate_secret_b64url()
-    fresh_migrator_password = _generate_secret_b64url()
-    fresh_relay_password = _generate_secret_b64url()
-    fresh_valkey_password = _generate_secret_b64url()
 
-    env_lines = [
-        f"KB_DOMAIN={domain}",
-        f"KB_PUBLIC_ORIGIN=https://{domain}",
-        f"KB_MASTER_KEK_B64={master_kek_b64}",
-        f"KB_AUTH_PEPPER_B64={pepper_b64}",
-        f"KB_SESSION_HMAC_KEY_B64={fresh_session_key_b64}",
-        "KB_TRUSTED_PROXIES=172.28.0.0/16",
-        "POSTGRES_DB=kanban",
-        "POSTGRES_USER=postgres",
-        f"POSTGRES_PASSWORD={fresh_pg_password}",
-        f"KANBAN_APP_PASSWORD={fresh_app_password}",
-        f"KANBAN_MIGRATOR_PASSWORD={fresh_migrator_password}",
-        f"KANBAN_RELAY_PASSWORD={fresh_relay_password}",
-        f"VALKEY_PASSWORD={fresh_valkey_password}",
-    ]
-    env_content = "\n".join(env_lines) + "\n"
-
-    env_path = out_dir / ".env.production"
-    env_path.write_text(env_content, encoding="utf-8")
-    env_path.chmod(ENV_FILE_MODE)
-
-    # Scoped mcp-gateway HKDF subkey (never the root MASTER_KEK) mounted as a Docker secret.
+def export_production_bundle(
+    out_dir: Path,
+    *,
+    keyring_path: Path | None = None,
+    domain: str = "localhost",
+) -> ComposeExportSummary:
+    """Export hardened 5-network multi-container production bundle."""
+    if out_dir.is_symlink():
+        msg = f"Refusing to write bundle to symlinked directory: {out_dir}"
+        raise ValueError(msg)
+    out_dir.mkdir(parents=True, exist_ok=True)
     secrets_dir = out_dir / "secrets"
+    if secrets_dir.is_symlink():
+        msg = f"Refusing to write secrets to symlinked directory: {secrets_dir}"
+        raise ValueError(msg)
     secrets_dir.mkdir(parents=True, exist_ok=True)
     secrets_dir.chmod(0o700)
+
+    compose_path = out_dir / "docker-compose.yml"
+    caddyfile_path = out_dir / "Caddyfile"
+    init_roles_path = out_dir / "init-db-roles.sh"
+    env_path = out_dir / ".env.production"
+    secret_paths = (
+        secrets_dir / "postgres_password.txt",
+        secrets_dir / "kanban_app_password.txt",
+        secrets_dir / "kanban_migrator_password.txt",
+        secrets_dir / "kanban_relay_password.txt",
+        secrets_dir / "agent_runtime_key.txt",
+        secrets_dir / "valkey_acl.txt",
+        secrets_dir / "mcp_gateway_key.txt",
+        secrets_dir / "master_kek.txt",
+        secrets_dir / "auth_pepper.txt",
+        secrets_dir / "session_hmac_key.txt",
+    )
+    _assert_no_symlink_targets(
+        (compose_path, caddyfile_path, init_roles_path, env_path, *secret_paths)
+    )
+
+    master_kek_b64, pepper_b64, carried_over = _resolve_standalone_keys(keyring_path)
     kek_bytes = _decode_root_key(master_kek_b64)
     if kek_bytes is None:  # pragma: no cover - fresh keys are always 32 bytes
         msg = "MASTER_KEK is not a valid base64url root key"
         raise ValueError(msg)
+    agent_service_key_b64 = (
+        base64.urlsafe_b64encode(derive_subkey(kek_bytes, "internal-service-v2/agent-runtime"))
+        .decode("ascii")
+        .rstrip("=")
+    )
     mcp_gateway_key_b64 = (
         base64.urlsafe_b64encode(derive_subkey(kek_bytes, "internal-service-v2/mcp-gateway"))
         .decode("ascii")
         .rstrip("=")
     )
-    mcp_key_path = secrets_dir / "mcp_gateway_key.txt"
-    mcp_key_path.write_text(f"{mcp_gateway_key_b64}\n", encoding="utf-8")
-    mcp_key_path.chmod(ENV_FILE_MODE)
+
+    compose_path.write_text(_get_compose_template(), encoding="utf-8")
+    caddyfile_path.write_text(_get_caddyfile_content(domain), encoding="utf-8")
+    init_roles_path.write_text(_get_init_db_roles_script(), encoding="utf-8")
+    init_roles_path.chmod(0o750)
+
+    fresh_session_key_b64 = _generate_secret_b64url()
+    fresh_valkey_password = _generate_secret_b64url()
+
+    # Non-secret deployment metadata only; all credentials live in ./secrets/*.txt (*_FILE).
+    env_content = (
+        "\n".join(
+            [
+                f"KB_DOMAIN={domain}",
+                f"KB_PUBLIC_ORIGIN=https://{domain}",
+                "KB_TRUSTED_PROXIES=172.28.0.0/16",
+                "POSTGRES_DB=kanban",
+                "POSTGRES_USER=postgres",
+            ]
+        )
+        + "\n"
+    )
+    _write_env_file_atomic(env_path, env_content)
+
+    # Scoped secret files (0600) mounted into dedicated containers via Docker Compose secrets.
+    secret_values = (
+        _generate_secret_b64url(),
+        _generate_secret_b64url(),
+        _generate_secret_b64url(),
+        _generate_secret_b64url(),
+        agent_service_key_b64,
+        f"user default on >{fresh_valkey_password} ~* &* +@all",
+        mcp_gateway_key_b64,
+        master_kek_b64,
+        pepper_b64,
+        fresh_session_key_b64,
+    )
+    for secret_path, secret_value in zip(secret_paths, secret_values, strict=True):
+        _write_env_file_atomic(secret_path, f"{secret_value}\n")
 
     return ComposeExportSummary(
         out_dir=out_dir,

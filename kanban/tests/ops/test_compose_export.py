@@ -167,7 +167,7 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
     assert services["kanban-api"]["environment"]["KANBAN_SANDBOX_ADDR"] == "script-sandbox:8765"
     assert services["script-sandbox"]["environment"]["KANBAN_SANDBOX_TCP_ADDR"] == "0.0.0.0:8765"
 
-    # 3. Verify .env.production permissions and secret carryover / rotation
+    # 3. Verify .env.production holds non-secret metadata only and secrets/* hold *_FILE values
     assert summary.env_path.is_file()
     mode = stat.S_IMODE(summary.env_path.stat().st_mode)
     assert mode == 0o600
@@ -180,20 +180,48 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
             env_vars[k.strip()] = v.strip()
 
     assert env_vars["KB_DOMAIN"] == domain
-    # Preserved secrets
-    assert env_vars["KB_MASTER_KEK_B64"] == master_kek
-    assert env_vars["KB_AUTH_PEPPER_B64"] == auth_pepper
+    for plaintext_secret_key in (
+        "KB_MASTER_KEK_B64",
+        "KB_AUTH_PEPPER_B64",
+        "KB_SESSION_HMAC_KEY_B64",
+        "POSTGRES_PASSWORD",
+        "KANBAN_APP_PASSWORD",
+        "KANBAN_MIGRATOR_PASSWORD",
+        "KANBAN_RELAY_PASSWORD",
+        "VALKEY_PASSWORD",
+    ):
+        assert plaintext_secret_key not in env_vars
+    for split_env in (".env.api", ".env.migrate", ".env.relay"):
+        assert not (out_dir / split_env).exists()
 
-    # Rotated session key: MUST be distinct from old_session_key!
-    assert "KB_SESSION_HMAC_KEY_B64" in env_vars
-    assert env_vars["KB_SESSION_HMAC_KEY_B64"] != old_session_key
-    assert len(env_vars["KB_SESSION_HMAC_KEY_B64"]) >= 32
+    # Preserved and rotated cryptographic keys live strictly in mode-0600 secrets/*.txt
+    secrets_dir = out_dir / "secrets"
+    assert (secrets_dir / "master_kek.txt").read_text(encoding="utf-8").strip() == master_kek
+    assert (secrets_dir / "auth_pepper.txt").read_text(encoding="utf-8").strip() == auth_pepper
+    session_key_val = (secrets_dir / "session_hmac_key.txt").read_text(encoding="utf-8").strip()
+    assert session_key_val != old_session_key
+    assert len(session_key_val) >= 32
 
-    # Freshly generated database passwords
-    assert "POSTGRES_PASSWORD" in env_vars
-    assert "KANBAN_APP_PASSWORD" in env_vars
-    assert "KANBAN_MIGRATOR_PASSWORD" in env_vars
-    assert "VALKEY_PASSWORD" in env_vars
+    for pw_file in (
+        "postgres_password.txt",
+        "kanban_app_password.txt",
+        "kanban_migrator_password.txt",
+        "kanban_relay_password.txt",
+        "valkey_acl.txt",
+        "master_kek.txt",
+        "auth_pepper.txt",
+        "session_hmac_key.txt",
+    ):
+        target_pw = secrets_dir / pw_file
+        assert target_pw.is_file()
+        assert stat.S_IMODE(target_pw.stat().st_mode) == 0o600
+        assert target_pw.read_text(encoding="utf-8").strip()
+
+    assert "valkey_acl" in set(services["outbox-relay"]["secrets"])
+    assert services["outbox-relay"]["environment"]["KANBAN_VALKEY_ACL_FILE"] == (
+        "/run/secrets/valkey_acl"
+    )
+    assert services["outbox-relay"]["depends_on"]["valkey"]["condition"] == "service_healthy"
 
 
 def test_compose_export_without_keyring(tmp_path: Path) -> None:
@@ -211,10 +239,19 @@ def test_compose_export_without_keyring(tmp_path: Path) -> None:
     assert mode == 0o600
 
     env_content = summary.env_path.read_text(encoding="utf-8")
-    assert "KB_MASTER_KEK_B64=" in env_content
-    assert "KB_AUTH_PEPPER_B64=" in env_content
-    assert "KB_SESSION_HMAC_KEY_B64=" in env_content
     assert "KB_PUBLIC_ORIGIN=https://fresh.kanban.local" in env_content
+    assert "KB_MASTER_KEK_B64=" not in env_content
+    for secret_name in (
+        "master_kek.txt",
+        "auth_pepper.txt",
+        "session_hmac_key.txt",
+        "postgres_password.txt",
+        "kanban_app_password.txt",
+        "kanban_migrator_password.txt",
+        "kanban_relay_password.txt",
+        "valkey_acl.txt",
+    ):
+        assert (out_dir / "secrets" / secret_name).is_file()
 
 
 def test_compose_export_pins_public_origin_and_manifest_csp(tmp_path: Path) -> None:

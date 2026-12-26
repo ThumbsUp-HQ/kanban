@@ -545,9 +545,11 @@ async def test_case_3_compose_export_secret_audit_and_network_topology(
         assert "data_net" not in service_networks.get("mcp-server", [])
         assert "data_net" not in service_networks.get("sandbox", [])
 
-        # Zero secrets verification
-        assert "${POSTGRES_PASSWORD}" in compose_yaml
-        assert "${MASTER_KEK}" in compose_yaml
+        # Zero secrets verification (*_FILE pointers only, never plaintext secrets)
+        assert "/run/secrets/postgres_password" in compose_yaml
+        assert "/run/secrets/master_kek" in compose_yaml
+        assert "KB_PUBLIC_ORIGIN" in compose_yaml
+        assert "profiles:\n      - sandbox" in compose_yaml
         assert "k" * 32 not in compose_yaml
         assert "p" * 32 not in compose_yaml
         assert "s" * 32 not in compose_yaml

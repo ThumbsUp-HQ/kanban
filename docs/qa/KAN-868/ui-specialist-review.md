@@ -1,8 +1,10 @@
 # UI, Docs Center & Visual Specialist Gate Review - KAN-868
 
+> **Round 2 Remediation Status (Pending Fresh Specialist Audit):** Docs Center layout, sticky sidebar/TOC positioning (`overflow-x: clip` in `kanban/web/src/styles/base.css` and `DocsCenterPage.css`), compact comparison table padding (`DocMarkdownViewer.css`), non-occluding annotation `badgeOffset` (`kanban/web/e2e/docs/feature-comparison-on-prem.spec.ts`), and all 6 refreshed Playwright screenshots (`docs/qa/KAN-868/screenshots/*.png`) have been updated on branch `swarm-b-868-fix-0c4512e0` (based on `main@9e692b67`). A fresh native `ui-designer` / `ux-architect` specialist audit is pending on this final committed Round 2 branch SHA prior to merge.
+
 - **Ticket:** `KAN-868` (`[KB-COMPOSE-MULTICONTAINER-COMPLETE] Wire 5-Network On-Prem Multi-Container Stack & Promote Matrix Row to ✅`)
 - **Requirement Traceability:** `DEP-COMPOSE-02`, `Spec-S2.4`, `STOR-01..08`, `CRYP-01..04`, `KAN-611`
-- **Audited Commit SHA:** `961d6fdbe9217a76dda6648d8b3872cdab5639e4`
+- **Prior Audited Commit SHA:** `961d6fdbe9217a76dda6648d8b3872cdab5639e4`
 - **Specialist Role:** `ui-designer` (Native Read-Only Custom Subagent)
 - **Audited UI, Documentation & Visual Proof Artifacts:**
   - `docs/FEATURE_COMPARISON.md`

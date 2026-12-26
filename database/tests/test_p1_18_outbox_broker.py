@@ -606,3 +606,178 @@ async def test_13_enqueue_with_project_and_object_ids(
         {"id": eid},
     )
     assert row.scalar_one() is not None
+
+
+async def _handle_fake_valkey_client(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    sent_commands: list[list[str]],
+) -> None:
+    try:
+        while hdr := await reader.readline():
+            argc = int(hdr[1:-2])
+            argv: list[str] = []
+            for _ in range(argc):
+                blen = int((await reader.readline())[1:-2])
+                argv.append((await reader.readexactly(blen)).decode("utf-8"))
+                await reader.readexactly(2)
+            sent_commands.append(argv)
+            cmd = argv[0]
+            if cmd in {"AUTH", "SELECT"}:
+                writer.write(b"+OK\r\n")
+            elif cmd == "XADD":
+                writer.write(b"$5\r\n100-1\r\n")
+            elif cmd == "PUBLISH":
+                writer.write(b":2\r\n")
+            elif cmd == "XREAD" and argv[-1] == "0":
+                writer.write(
+                    b"*1\r\n*2\r\n$6\r\nkb:out\r\n*1\r\n*2\r\n$5\r\n100-1\r\n"
+                    b"*2\r\n$5\r\nevent\r\n$2\r\n{}\r\n"
+                )
+            elif cmd == "XREAD":
+                writer.write(b"*-1\r\n")
+            else:
+                writer.write(b"-ERR unknown\r\n")
+            await writer.drain()
+    finally:
+        writer.close()
+
+
+def test_14_resp_valkey_stream_client_validation_and_redaction() -> None:
+    """Verify RespValkeyStreamClient rejects bad URLs and redacts secrets in repr."""
+    from database.outbox.valkey_broker import RespValkeyStreamClient  # noqa: PLC0415
+
+    with pytest.raises(ValueError, match="scheme"):
+        RespValkeyStreamClient("http://localhost:6379")
+    with pytest.raises(ValueError, match="hostname"):
+        RespValkeyStreamClient("redis://")
+    with pytest.raises(ValueError, match=r"(?i)port"):
+        RespValkeyStreamClient("valkey://localhost:99999")
+    with pytest.raises(ValueError, match=r"(?i)port"):
+        RespValkeyStreamClient("valkey://localhost:0")
+    with pytest.raises(ValueError, match="database index"):
+        RespValkeyStreamClient("valkey://localhost:6379/bad")
+
+    client = RespValkeyStreamClient(f"valkeys://alice:{'s3cr3t'}@valkey.internal:6380/2")
+    assert repr(client) == "RespValkeyStreamClient(valkeys://valkey.internal:6380/2)"
+    assert "s3cr3t" not in repr(client)
+
+
+async def test_15_resp_valkey_stream_client_roundtrip(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify RespValkeyStreamClient xadd, publish, xread, AUTH, and SELECT over stream."""
+    import tempfile  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    from database.outbox.valkey_broker import RespValkeyStreamClient, ValkeyStreamError  # noqa: PLC0415
+
+    sent_commands: list[list[str]] = []
+
+    async def _on_conn(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
+        await _handle_fake_valkey_client(r, w, sent_commands)
+
+    with tempfile.TemporaryDirectory(prefix="kb_") as tmp_dir:
+        sock_path = str(Path(tmp_dir) / "vk.sock")
+        server = await asyncio.start_unix_server(_on_conn, path=sock_path)
+        try:
+
+            async def _open_unix(
+                **_kw: object,
+            ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+                return await asyncio.open_unix_connection(sock_path)
+
+            monkeypatch.setattr(asyncio, "open_connection", _open_unix)
+            vk = RespValkeyStreamClient(f"redis://default:{'pw'}@valkey:6379/1")
+            assert await vk.xadd("kb:out", {"event": "{}"}) == "100-1"
+            assert await vk.publish("kb:rt:test", "{}") == 2
+            assert await vk.xread({"kb:out": "0"}, count=10, block_ms=50) == [
+                ("kb:out", [("100-1", {"event": "{}"})])
+            ]
+            assert await vk.xread({"kb:out": "100-1"}, count=10, block_ms=0) == []
+            assert await vk.xread({}) == []
+            with pytest.raises(ValkeyStreamError, match="unknown"):
+                await vk._cmd_conn.execute("NOPE")  # noqa: SLF001
+            await vk.aclose()
+        finally:
+            server.close()
+            await server.wait_closed()
+    assert ["AUTH", "default", "pw"] in sent_commands
+    assert ["SELECT", "1"] in sent_commands
+
+    # Verify _parse_xread_reply error and malformed-entry resilience + password-only AUTH
+    parse = RespValkeyStreamClient._parse_xread_reply  # noqa: SLF001
+    with pytest.raises(ValkeyStreamError, match="Unexpected XREAD"):
+        parse("bad")
+    assert parse([["bad"], ["s", "not-list"], ["s", [["bad-item"], ["1-0", ["k", "v"]]]]]) == [
+        ("s", [("1-0", {"k": "v"})])
+    ]
+
+    with pytest.raises(ValkeyStreamError, match="Valkey handshake failed"):
+        await RespValkeyStreamClient("redis://127.0.0.1:1").publish("c", "m")
+
+
+async def test_16_resp_valkey_parser_and_error_branches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify RESP2 edge-case parsing, password-only AUTH, and unexpected command replies."""
+    import tempfile  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    from database.outbox.valkey_broker import (  # noqa: PLC0415
+        _MAX_RESP_DEPTH,
+        RespValkeyStreamClient,
+        ValkeyStreamError,
+        _RespConnection,
+    )
+
+    def _mk_reader(raw: bytes) -> asyncio.StreamReader:
+        reader = asyncio.StreamReader()
+        reader.feed_data(raw)
+        reader.feed_eof()
+        return reader
+
+    assert await _RespConnection._read_resp(_mk_reader(b"$-1\r\n")) is None  # noqa: SLF001
+    for bad_frame in (b"", b"\r\n", b"?bad\r\n", b"$-2\r\n", b"$2\r\nhiXX", b"*-2\r\n"):
+        with pytest.raises(ValkeyStreamError):
+            await _RespConnection._read_resp(_mk_reader(bad_frame))  # noqa: SLF001
+    with pytest.raises(ValkeyStreamError, match="nesting depth"):
+        await _RespConnection._read_resp(_mk_reader(b"+OK\r\n"), depth=_MAX_RESP_DEPTH + 1)  # noqa: SLF001
+
+    async def _bad_reply_server(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
+        try:
+            while hdr := await r.readline():
+                argc = int(hdr[1:-2])
+                argv = []
+                for _ in range(argc):
+                    blen = int((await r.readline())[1:-2])
+                    argv.append((await r.readexactly(blen)).decode("utf-8"))
+                    await r.readexactly(2)
+                cmd = argv[0]
+                if cmd == "AUTH":
+                    assert argv == ["AUTH", "pw-only"]
+                    w.write(b"+OK\r\n")
+                elif cmd == "XADD":
+                    w.write(b":123\r\n")
+                elif cmd == "PUBLISH":
+                    w.write(b"$3\r\nstr\r\n")
+                await w.drain()
+        finally:
+            w.close()
+
+    with tempfile.TemporaryDirectory(prefix="kb_") as tmp_dir:
+        sock_path = str(Path(tmp_dir) / "vk2.sock")
+        server = await asyncio.start_unix_server(_bad_reply_server, path=sock_path)
+        try:
+
+            async def _open_unix(
+                **_kw: object,
+            ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+                return await asyncio.open_unix_connection(sock_path)
+
+            monkeypatch.setattr(asyncio, "open_connection", _open_unix)
+            vk = RespValkeyStreamClient(f"redis://:{'pw-only'}@valkey:6379/0")
+            with pytest.raises(ValkeyStreamError, match="Unexpected XADD"):
+                await vk.xadd("kb:out", {"a": "b"})
+            with pytest.raises(ValkeyStreamError, match="Unexpected PUBLISH"):
+                await vk.publish("kb:rt", "{}")
+            await vk.aclose()
+        finally:
+            server.close()
+            await server.wait_closed()
