@@ -1,0 +1,41 @@
+$ uv run kanban-ctl db check-migrations --static-only
+OK: All 136 migrations valid. Single head: p6_69_harden_system_settings_and_rls_gucs
+EXIT=0
+$ uv run ruff check kanban/security/lemmas/rls_prover.py kanban/security/lemmas/drt.py database/rls/catalog_inspector.py database/migrations/versions/p6_69_harden_system_settings_and_rls_gucs.py kanban/tests/security/lemmas/test_rls_equivalence_prover.py kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py
+All checks passed!
+EXIT=0
+$ uv run ruff format --check kanban/security/lemmas/rls_prover.py kanban/security/lemmas/drt.py database/rls/catalog_inspector.py database/migrations/versions/p6_69_harden_system_settings_and_rls_gucs.py kanban/tests/security/lemmas/test_rls_equivalence_prover.py kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py
+7 files already formatted
+EXIT=0
+$ uv run mypy kanban/security/lemmas/rls_prover.py kanban/security/lemmas/drt.py database/rls/catalog_inspector.py database/migrations/versions/p6_69_harden_system_settings_and_rls_gucs.py kanban/tests/security/lemmas/test_rls_equivalence_prover.py kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py
+Success: no issues found in 7 source files
+EXIT=0
+$ uv run lint-imports
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1694 files, 7701 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (106 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+EXIT=0
+$ uv run python -m scripts.check_no_dashes --all
+EXIT=0
+$ python3 scripts/ci/secret_scan_gate.py --full-history
+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+EXIT=0

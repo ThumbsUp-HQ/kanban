@@ -1,0 +1,39 @@
+$ KB_TEST_DB_PREFIX=kb_lemma_c2 uv run pytest -W error kanban/tests/security/lemmas/ database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py kanban/tests/api/test_fake_env_decoy.py kanban/tests/api/test_admin_system_settings_origins.py kanban/tests/cli/test_ctl_db_audit_rls.py database/tests/test_rls_credential_boundary.py database/tests/test_sec_dbrls_008.py database/tests/test_sec_dbrls_010.py agent/tests/test_sec_agent_003.py --cov=kanban.security.lemmas.rls_prover --cov=kanban.security.lemmas.drt --cov=database.rls.catalog_inspector --cov-branch --cov-report=term-missing
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-lemma-c2-134ed74d
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 128 items
+
+kanban/tests/security/lemmas/test_amep_attenuation.py ...                [  2%]
+kanban/tests/security/lemmas/test_dag_catalog_and_drt.py ......          [  7%]
+kanban/tests/security/lemmas/test_prover_and_smt2.py ..........          [ 14%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py ........     [ 21%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py ............ [ 30%]
+.................................................                        [ 68%]
+kanban/tests/security/lemmas/test_witness_and_guards.py .......          [ 74%]
+kanban/tests/security/lemmas/test_z3_smt2_parity.py ..                   [ 75%]
+database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py . [ 76%]
+                                                                         [ 76%]
+kanban/tests/api/test_fake_env_decoy.py .....                            [ 80%]
+kanban/tests/api/test_admin_system_settings_origins.py .                 [ 81%]
+kanban/tests/cli/test_ctl_db_audit_rls.py ...                            [ 83%]
+database/tests/test_rls_credential_boundary.py .....                     [ 87%]
+database/tests/test_sec_dbrls_008.py .....                               [ 91%]
+database/tests/test_sec_dbrls_010.py ....                                [ 94%]
+agent/tests/test_sec_agent_003.py .......                                [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                   Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------------
+database/rls/catalog_inspector.py        286      6    100      9    96%   294, 296, 301->303, 320->330, 326->324, 329, 340, 384, 425
+kanban/security/lemmas/drt.py            613     22     92      3    96%   351-354, 359-386, 391-396, 401, 411, 468-469, 603, 632, 656, 816, 1064-1065, 1536->1535
+kanban/security/lemmas/rls_prover.py     967     28    382     22    96%   510, 544-545, 621-622, 627-628, 772, 816, 818, 821, 831, 863, 884, 951, 984, 1021-1022, 1101, 1201, 1273-1274, 1314, 1317-1318, 1636, 2207, 2253, 2523->2559
+----------------------------------------------------------------------------------
+TOTAL                                   1866     56    574     34    96%
+============================= 128 passed in 47.68s =============================
+EXIT=0
