@@ -438,10 +438,10 @@ async def test_read_ticket_full_and_standard_compact_comments_and_workpad() -> N
             "permalink": f"/issues/KAN-1#c{i}",
             **({"parent_comment_id": "00000000-0000-0000-0000-000000000001"} if i == 2 else {}),
         }
-        for i in range(1, 8)
+        for i in range(1, 9)
     ]
 
-    # Standard LOD: 7 comments -> #c1, omitted(+2), #c4..#c7; #c1 capped at 3000, #c7 untruncated
+    # Standard LOD: 8 comments -> #c1, omitted(+3), #c5..#c8; #c1/#c5 capped, #c8 untruncated
     std_comments = format_compact_comments(raw_comments, Lod.STANDARD)
     assert len(std_comments) == 6
     assert std_comments[0]["ref"] == "#c1"
@@ -450,19 +450,19 @@ async def test_read_ticket_full_and_standard_compact_comments_and_workpad() -> N
     assert len(std_comments[0]["body"]) == 3000 + len("... [truncated; pass lod='full']")
     assert "id" not in std_comments[0]
     assert "permalink" not in std_comments[0]
-    assert std_comments[1] == {"omitted": "+2 middle comments; pass lod='full' for all"}
-    assert [c["ref"] for c in std_comments[2:]] == ["#c4", "#c5", "#c6", "#c7"]
-    assert std_comments[3]["body"].endswith("... [truncated; pass lod='full']")
+    assert std_comments[1] == {"omitted": "+3 middle comments; pass lod='full' for all"}
+    assert [c["ref"] for c in std_comments[2:]] == ["#c5", "#c6", "#c7", "#c8"]
+    assert std_comments[2]["body"].endswith("... [truncated; pass lod='full']")
 
-    # Latest comment (#c7) untruncated even if >3000 chars
+    # Latest comment (#c8) untruncated even if >3000 chars
     raw_long_tail = [*raw_comments[:-1], {**raw_comments[-1], "body_markdown": "y" * 3500}]
     std_long_tail = format_compact_comments(raw_long_tail, Lod.STANDARD)
-    assert std_long_tail[-1]["ref"] == "#c7"
+    assert std_long_tail[-1]["ref"] == "#c8"
     assert len(std_long_tail[-1]["body"]) == 3500
 
-    # Full LOD: all 7 untruncated, threaded reply_to preserved
+    # Full LOD: all 8 untruncated, threaded reply_to preserved
     full_comments = format_compact_comments(raw_comments, Lod.FULL)
-    assert len(full_comments) == 7
+    assert len(full_comments) == 8
     assert full_comments[1]["reply_to"] == "#c1"
     assert len(full_comments[0]["body"]) == 3500
 
@@ -479,9 +479,7 @@ async def test_read_ticket_full_and_standard_compact_comments_and_workpad() -> N
         {
             "id": "wp-1",
             "workspace_id": "w1",
-            "body_markdown": (
-                "My secret sk-proj-" + "1234567890abcdef1234567890abcdef1234567890"
-            ),
+            "body_markdown": ("My secret sk-proj-" + "1234567890abcdef1234567890abcdef1234567890"),
         },
         {"name": "Sprint 42"},
         {"name": "Auth Module"},
@@ -837,3 +835,23 @@ async def test_read_ticket_kan879_hydration_and_edge_branches() -> None:
         assert "summary" not in res["links"]["outbound"][0]["target"]
     finally:
         reset_current_mcp_context(token)
+
+    # Additional branch coverage: _format_comment_author, _load_links StopAsync, hydration misses
+    assert _format_comment_author("") == ""
+    assert _format_comment_author("@") == ""
+    assert _format_comment_author("11111111-1111-1111-1111-111111111111@acme.test") == ""
+    assert _format_comment_author({}) == ""
+    assert _format_comment_author({"handle": "   ", "display_name": "   "}) == ""
+    assert _format_parent({"restricted": False}) is None
+
+    mock_client.request.side_effect = StopAsyncIteration
+    assert await _load_links("KAN-1", ctx) is None
+
+    mock_client.request.side_effect = KbMcpError(McpErrorCode.NOT_FOUND, "missing")
+    assert await _load_cycle_name("cid", ctx) is None
+    assert await _load_module_names(["mid"], ctx) is None
+
+    mock_client.request.side_effect = None
+    mock_client.request.return_value = {"name": "   "}
+    assert await _load_cycle_name("cid", ctx) is None
+    assert await _load_module_names(["mid"], ctx) is None

@@ -258,7 +258,9 @@ async def test_case_3_boundary_validations(agent_test_env: AgentTestEnv) -> None
     assert res_missing_etag["isError"] is True
     err_no_etag = yaml.safe_load(res_missing_etag["content"][0]["text"])
     assert err_no_etag["error"]["code"] == "VALIDATION_FAILED"
-    assert "provide 64-character SHA-256 hex ETag" in str(err_no_etag["error"]["hint"])
+    assert "provide 12- to 64-character hex ETag from read_ticket" in str(
+        err_no_etag["error"]["hint"]
+    )
 
     # 4. due_date < start_date rejected
     res_dates = await _call_update_ticket(

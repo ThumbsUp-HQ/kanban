@@ -1052,3 +1052,59 @@ def test_lod_kan879_projection_and_security_branches() -> None:
     assert _hydrate_cycle_name({"name": uid}) is None
     assert _hydrate_module_names("bad") is None
     assert _hydrate_module_names([uid, {"name": "Core"}, {"name": uid}]) == ["Core"]
+    assert _project_links_field({"outbound": "bad", "inbound": "bad"}) is None
+    assert _project_links_field({"outbound": [{"link_type": "BLOCKS"}]}) == {
+        "outbound": [{"link_type": "BLOCKS"}]
+    }
+    assert _project_links_field({"inbound": [{"link_type": "BLOCKS"}]}) == {
+        "inbound": [{"link_type": "BLOCKS"}]
+    }
+    assert _project_parent_ref({"restricted": False}) is None
+    assert _project_child_issue({"key": "KAN-3", "summary": None, "state": None}) == {
+        "key": "KAN-3",
+        "summary": "",
+        "state": "",
+    }
+    std_dates = project_issue(
+        {
+            "key": "KAN-4",
+            "summary": "Dates",
+            "start_date": "2026-12-01",
+            "due_date": "2026-12-31",
+            "workpad": "   ",
+        },
+        Lod.STANDARD,
+    )
+    assert std_dates["start_date"] == "2026-12-01"
+    assert std_dates["due_date"] == "2026-12-31"
+    assert "workpad" not in std_dates
+
+    # Cover remaining _compact_access_manifest and _extract_provenance branches
+    assert _compact_access_manifest("not-a-dict") == "not-a-dict"
+    assert _compact_access_manifest(
+        {
+            "explicit_grant_count": 2,
+            "redacted_count": 1,
+            "inherited_scope": "workspace",
+            "users": [
+                "not-dict",
+                {"handle": "alice", "grant_source": "direct", "capabilities": ["read"]},
+                {},
+            ],
+            "caller_capabilities": ["read"],
+            "scope": "project",
+        }
+    ) == {
+        "explicit_grant_count": 2,
+        "redacted_count": 1,
+        "inherited_scope": "workspace",
+        "users": [{"handle": "@alice", "grant_source": "direct", "capabilities": ["read"]}],
+        "caller_capabilities": ["read"],
+        "scope": "project",
+    }
+    assert _extract_provenance({"provenance": None}) is None
+    assert _extract_provenance({"provenance": {}}) is None
+    assert (
+        _extract_provenance({"provenance": {"created_by": "   ", "creator_modified_by": "   "}})
+        is None
+    )

@@ -198,7 +198,7 @@ async def update_ticket(arguments: dict[str, Any]) -> dict[str, Any]:  # noqa: C
         raise KbMcpError(
             McpErrorCode.VALIDATION_FAILED,
             "if_match header is required when description_markdown is present",
-            hint="provide 64-character SHA-256 hex ETag",
+            hint="provide 12- to 64-character hex ETag from read_ticket",
         )
 
     if "fencing_token" in arguments and arguments["fencing_token"] is not None:
