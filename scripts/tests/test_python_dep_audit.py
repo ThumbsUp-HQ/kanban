@@ -1304,7 +1304,20 @@ def test_run_python_dep_audit_guards_and_sandbox_enforcement(tmp_path: Path) -> 
         )
 
     # Direct API call to run_python_dep_audit enforces resolve_sandbox_mode and rejects mismatch.
-    with pytest.raises(TrivyGateError, match="trusted-push"):
+    with pytest.raises(TrivyGateError, match="does not match"):
+        run_python_dep_audit(
+            PythonDepAuditConfig(
+                repo_root=ws,
+                lock_path=ws / "uv.lock",
+                requirements_path=None,
+                openvex_path=ws / "security" / "openvex.json",
+                osv_image=OSV_SCANNER_IMAGE,
+                sandbox_mode="trusted-push",
+                validate_lock_only=True,
+            ),
+            env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr", "GITHUB_EVENT_NAME": "push"},
+        )
+    with pytest.raises(TrivyGateError, match="does not match"):
         run_python_dep_audit(
             PythonDepAuditConfig(
                 repo_root=ws,

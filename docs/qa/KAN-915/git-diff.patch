@@ -29,10 +29,10 @@ index f382c575..eb595ec4 100644
          shell: bash
 diff --git a/scripts/ci/python_dep_audit.py b/scripts/ci/python_dep_audit.py
 new file mode 100644
-index 00000000..cdb98a9e
+index 00000000..c6f87cf2
 --- /dev/null
 +++ b/scripts/ci/python_dep_audit.py
-@@ -0,0 +1,1167 @@
+@@ -0,0 +1,1166 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Forgejo Python dependency supply-chain and OSV-Scanner vulnerability gate."""
@@ -1049,12 +1049,11 @@ index 00000000..cdb98a9e
 +    active_env = dict(os.environ if env is None else env)
 +    resolved_mode = resolve_sandbox_mode(active_env)
 +    if config.sandbox_mode != resolved_mode:
-+        resolve_sandbox_mode(
-+            {
-+                "CI_RUNNER_SANDBOX_MODE": config.sandbox_mode,
-+                "GITHUB_EVENT_NAME": active_env.get("GITHUB_EVENT_NAME", ""),
-+            }
++        msg = (
++            f"config.sandbox_mode {config.sandbox_mode!r} does not match "
++            f"resolved environment sandbox mode {resolved_mode!r}."
 +        )
++        raise TrivyGateError(msg)
 +
 +    resolved_root = config.repo_root.resolve()
 +    if not resolved_root.is_dir():
@@ -4153,10 +4152,10 @@ index 91eee980..c29f433a 100644
 +        )
 diff --git a/scripts/tests/test_python_dep_audit.py b/scripts/tests/test_python_dep_audit.py
 new file mode 100644
-index 00000000..9ef137cd
+index 00000000..843aac40
 --- /dev/null
 +++ b/scripts/tests/test_python_dep_audit.py
-@@ -0,0 +1,1366 @@
+@@ -0,0 +1,1379 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Unit, security, and CI parity tests for scripts/ci/python_dep_audit.py (KAN-915)."""
@@ -5463,7 +5462,20 @@ index 00000000..9ef137cd
 +        )
 +
 +    # Direct API call to run_python_dep_audit enforces resolve_sandbox_mode and rejects mismatch.
-+    with pytest.raises(TrivyGateError, match="trusted-push"):
++    with pytest.raises(TrivyGateError, match="does not match"):
++        run_python_dep_audit(
++            PythonDepAuditConfig(
++                repo_root=ws,
++                lock_path=ws / "uv.lock",
++                requirements_path=None,
++                openvex_path=ws / "security" / "openvex.json",
++                osv_image=OSV_SCANNER_IMAGE,
++                sandbox_mode="trusted-push",
++                validate_lock_only=True,
++            ),
++            env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr", "GITHUB_EVENT_NAME": "push"},
++        )
++    with pytest.raises(TrivyGateError, match="does not match"):
 +        run_python_dep_audit(
 +            PythonDepAuditConfig(
 +                repo_root=ws,

@@ -1014,12 +1014,11 @@ def run_python_dep_audit(
     active_env = dict(os.environ if env is None else env)
     resolved_mode = resolve_sandbox_mode(active_env)
     if config.sandbox_mode != resolved_mode:
-        resolve_sandbox_mode(
-            {
-                "CI_RUNNER_SANDBOX_MODE": config.sandbox_mode,
-                "GITHUB_EVENT_NAME": active_env.get("GITHUB_EVENT_NAME", ""),
-            }
+        msg = (
+            f"config.sandbox_mode {config.sandbox_mode!r} does not match "
+            f"resolved environment sandbox mode {resolved_mode!r}."
         )
+        raise TrivyGateError(msg)
 
     resolved_root = config.repo_root.resolve()
     if not resolved_root.is_dir():
