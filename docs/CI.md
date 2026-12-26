@@ -104,7 +104,7 @@ You can also target subsets during iteration (`uv run python -m scripts.ci.local
 
 For Forgejo runs, `scripts/ci/run_and_log.sh <logname> -- <command...>` runs the command as an argv vector (no `eval`), tees combined stdout and stderr, and exits with the command's exit code. Log names must match `^[a-z0-9-]+$` (otherwise exit `64`, nothing written). Per wrapped step it writes under `ci-logs/<job-id>/`: `<logname>.log` (output) and `<logname>.exit` (exit code).
 
-Every Forgejo job ends with `Upload logs to Dash` (`if: always()`): `scripts/ci/upload_dash_log.sh <job-id>` acquires an `flock` lock (via `kanban-ci-locks:/locks` in CI) around its GET-append-POST cycle to Dash (`/api/logs?provider=forgejo&owner=ThumbsUp-HQ&repo=kanban&sha=<sha>`). A missing `DASH_TOKEN` or a Dash outage never fails the job.
+Every Forgejo job ends with `Upload logs to Dash` (`if: always()`): `scripts/ci/upload_dash_log.sh <job-id>` validates `DASH_ENDPOINT` (`https://dash.hackedyour.info`, `--max-redirs 0` without `-L`), validates optional `CI_WORKFLOW_ID` (`^[a-zA-Z0-9._-]+$`, default `ci.yml`), scrubs all 7 Forgejo secrets (including multiline `COSIGN_PRIVATE_KEY` PEM blocks), and acquires an `flock` lock (via `kanban-ci-locks:/locks` in CI) around its GET-append-POST cycle to Dash (`/api/logs?provider=forgejo&owner=ThumbsUp-HQ&repo=kanban&workflow_id=<id>&sha=<sha>`). A missing `DASH_TOKEN` or a Dash outage never fails the job.
 
 ## Dash Verification
 
@@ -115,6 +115,35 @@ Follow the flow from <https://dash.hackedyour.info/llms.txt> with the Dash MCP t
 3. On failure, call Dash `logs` and read the uploaded log (look for the failing `=== ci-logs/<job>/<step>.log (exit N) ===` section) before changing code.
 
 A red `main` is an emergency: halt all other work and fix it before anything else (AGENTS.md, Broken Build Taboo).
+
+## Cutover Readiness & Stale Dash Pruning
+
+Run `scripts/ci/audit_ci_cutover.py` (stdlib-only, strict 4-host HTTPS allowlist with cross-host redirect blocking, `os.environ`-only credentials) to verify repository cutover hygiene, probe Dash/external endpoints, and prune retired stale Dash entries:
+
+```bash
+# 1. Offline cutover leak & canonical config scan (writes repo-contained JSON report)
+uv run python -m scripts.ci.audit_ci_cutover --offline --json-out docs/qa/<TICKET_ID>/cutover-audit-report.json
+
+# 2. Live read-only probe across Dash, Docker Hub, SonarQube Cloud, and GitHub Releases
+uv run python -m scripts.ci.audit_ci_cutover --probe-all --fail-on-stale
+
+# 3. 2-step confirmed prune of the retired stale Dash entry (requires DASH_TOKEN in env)
+uv run python -m scripts.ci.audit_ci_cutover --prune-stale-dash-repo AI/thumbs-up-kanban --confirm-prune
+```
+
+### 7-Secret Forgejo Cutover Readiness Checklist
+
+Configure all 7 secrets in Forgejo for `ThumbsUp-HQ/kanban` (restricted to `trusted-push` `main` and `v*` tag builds on `inferrence1`, never exposed to `ephemeral-pr-sandbox` PR jobs):
+
+| Secret Name | Scope & Purpose | Verification / Consumer |
+| :--- | :--- | :--- |
+| `DASH_TOKEN` | Dash API Bearer token (`api_token`) | `scripts/ci/upload_dash_log.sh`, `scripts/ci/audit_ci_cutover.py` |
+| `SONAR_TOKEN` | SonarQube Cloud token (`ThumbsUp-HQ_kanban`) | `scripts/ci/run_sonar_scan.py` (`coverage-gate` on `main`/`v*`) |
+| `DOCKERHUB_TOKEN` | Docker Hub push credential (`DOCKERHUB_USERNAME`) | `docker/login-action` in `docker-push` / `docker-release-push` |
+| `DOCKERHUB_README_TOKEN` | Docker Hub `Read, Write & Delete` PAT for overview sync | `scripts/ci/sync_dockerhub_readme.py` (`--verify-remote`) |
+| `COSIGN_PRIVATE_KEY` | Encrypted ECDSA-P256 private key matching `cosign.pub` | `scripts/ci/sign_with_cosign.py` (`--require-key` on `v*`) |
+| `COSIGN_PASSWORD` | Passphrase decrypting `COSIGN_PRIVATE_KEY` | `scripts/ci/sign_with_cosign.py` (`trusted-push` only) |
+| `GITHUB_RELEASE_TOKEN` | Fine-grained GitHub PAT (`Contents: Read and Write`) | `scripts/release/publish_github_release.py` (`publish-github-release`) |
 
 ## Local validation
 

@@ -8,6 +8,7 @@
 #   DASH_ENDPOINT   Base URL (default: https://dash.hackedyour.info, or DASH_URL).
 #   DASH_URL        Legacy alias for DASH_ENDPOINT.
 #   GITHUB_SHA      Commit SHA used to pin the log to this build (Dash `sha` parameter).
+#   CI_WORKFLOW_ID  Optional workflow ID override (default: ci.yml, ^[a-zA-Z0-9._-]+$).
 #   CI_LOG_DIR      Log dir to read (default ci-logs/<job-name>).
 #   CI_LOCK_DIR     Optional lock directory override (defaults to /locks if present,
 #                   else docker volume `-v kanban-ci-locks:/locks` in CI, else TMPDIR).
@@ -38,6 +39,18 @@ if [[ "${DASH_TOKEN}" =~ [[:cntrl:]\"] ]]; then
   exit 64
 fi
 
+dash_url="${DASH_ENDPOINT%/}"
+if [[ "$dash_url" =~ [[:cntrl:][:space:]@] ]] || ! [[ "$dash_url" =~ ^(https://dash\.hackedyour\.info|http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?)$ ]]; then
+  echo "upload_dash_log.sh: rejected invalid DASH_ENDPOINT (must be https://dash.hackedyour.info)" >&2
+  exit 64
+fi
+
+workflow_id="${CI_WORKFLOW_ID:-ci.yml}"
+if ! [[ "$workflow_id" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+  echo "upload_dash_log.sh: invalid CI_WORKFLOW_ID (must match ^[a-zA-Z0-9._-]+\$)" >&2
+  exit 64
+fi
+
 log_dir="${CI_LOG_DIR:-ci-logs/$job}"
 shopt -s nullglob
 logs=("$log_dir"/*.log)
@@ -48,8 +61,7 @@ fi
 
 safe_sha="${GITHUB_SHA:-default}"
 safe_sha="${safe_sha//[^a-zA-Z0-9._-]/_}"
-dash_url="$DASH_ENDPOINT"
-query="provider=forgejo&owner=ThumbsUp-HQ&repo=kanban&workflow_id=ci.yml"
+query="provider=forgejo&owner=ThumbsUp-HQ&repo=kanban&workflow_id=${workflow_id}"
 if [[ -n "${GITHUB_SHA:-}" ]]; then
   query="$query&sha=${safe_sha}"
 fi
@@ -66,12 +78,53 @@ _scrub_log_stream() {
   python3 -c '
 import os, re, sys
 text = sys.stdin.read()
-for var in ("DASH_TOKEN", "DOCKERHUB_TOKEN", "DOCKERHUB_USERNAME", "MASTER_KEK", "KB_AUTH_PEPPER", "KB_OPS_TOKEN", "GITHUB_TOKEN"):
+pem_begin = "-----BEGIN "
+pem_end = "-----END "
+pem_suffix = "PRIVATE KEY" + "-----"
+pem_re = re.compile(
+    pem_begin + r"[A-Z0-9 ]*" + pem_suffix + r"[\s\S]*?" + pem_end + r"[A-Z0-9 ]*" + pem_suffix
+)
+text = pem_re.sub("[REDACTED]", text)
+secret_vars = (
+    "COSIGN_PRIVATE_KEY",
+    "COSIGN_PASSWORD",
+    "DOCKERHUB_README_TOKEN",
+    "DOCKERHUB_TOKEN",
+    "DOCKERHUB_USERNAME",
+    "SONAR_TOKEN",
+    "GITHUB_RELEASE_TOKEN",
+    "GITHUB_TOKEN",
+    "DASH_TOKEN",
+    "MASTER_KEK",
+    "KB_AUTH_PEPPER",
+    "KB_OPS_TOKEN",
+)
+secrets = []
+for var in secret_vars:
     val = os.environ.get(var, "")
     if val:
-        text = text.replace(val, "[REDACTED]")
-text = re.sub(r"(?i)(authorization:\s*bearer\s+)[^\s\"]+", r"\1[REDACTED]", text)
-text = re.sub(r"\b(?:ghp|gho|ghu|ghs|glpat|xoxb|xoxp|AKIA)[A-Za-z0-9_=-]{8,}\b", "[REDACTED]", text)
+        secrets.append(val)
+        stripped = val.strip()
+        if stripped:
+            secrets.append(stripped)
+        lf_norm = val.replace("\r\n", "\n")
+        if lf_norm != val:
+            secrets.append(lf_norm)
+        escaped = lf_norm.replace("\n", "\\n")
+        if escaped != lf_norm:
+            secrets.append(escaped)
+for secret in sorted(set(secrets), key=len, reverse=True):
+    text = text.replace(secret, "[REDACTED]")
+text = re.sub(r"(?i)((?:authorization:\s*)?bearer\s+)[^\s\"]+", r"\1[REDACTED]", text)
+text = re.sub(
+    r"\b(?:ghp|gho|ghu|ghs|ghr|glpat|xoxb|xoxp|AKIA)[A-Za-z0-9_=-]{8,}\b"
+    r"|\bgithub_pat_[A-Za-z0-9_]{8,}\b"
+    r"|\bdckr_pat_[A-Za-z0-9_-]{8,}\b"
+    r"|\bsqu_[A-Za-z0-9_-]{8,}\b"
+    r"|\bkb_(?:pat|eat|agt|runner)_[A-Za-z0-9_-]{8,}\b",
+    "[REDACTED]",
+    text,
+)
 sys.stdout.write(text)
 '
 }
@@ -85,7 +138,7 @@ _read_append_post() {
   printf 'header = "Authorization: Bearer %s"\n' "$escaped_token" > "$curl_cfg"
 
   local existing
-  existing="$(curl -s --max-time 20 -K "$curl_cfg" \
+  existing="$(curl -s --max-time 20 --max-redirs 0 -K "$curl_cfg" \
     "${dash_url}/api/logs?${query}" 2>/dev/null \
     | python3 -c 'import json,sys
 try:
@@ -107,7 +160,7 @@ except Exception:
   } >> "$body"
 
   echo "Uploading $job logs to Dash..."
-  curl -s --max-time 60 -X POST "${dash_url}/api/logs?${query}" \
+  curl -s --max-time 60 --max-redirs 0 -X POST "${dash_url}/api/logs?${query}" \
     -K "$curl_cfg" \
     -H "Content-Type: text/plain" \
     --data-binary @"$body" >/dev/null || echo "Notice: Dash upload failed"
