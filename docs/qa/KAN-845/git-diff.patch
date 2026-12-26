@@ -1,0 +1,647 @@
+diff --git a/agent/harnesses/in_app_sdk.py b/agent/harnesses/in_app_sdk.py
+index a05e685e..c2a1b211 100644
+--- a/agent/harnesses/in_app_sdk.py
++++ b/agent/harnesses/in_app_sdk.py
+@@ -459,6 +459,22 @@ _MAX_VERDICT_LABELS: Final[int] = 10
+ _MAX_CONSECUTIVE_DUPLICATE_TURNS: Final[int] = 2
+ _MALFORMED_RETRY_MIN_REMAINING_MS: Final[int] = 10_000
+ _VERDICT_REPAIR_MIN_REMAINING_MS: Final[int] = 5_000
++_READ_ONLY_REPO_ACCESS_MODES: Final[frozenset[str]] = frozenset(
++    {"none", "read-only", "bare_git_tools", "ro_vfs_mount", "ro_snapshot"}
++)
++
++
++def _record_provider_malformed_retries(collector: Any, resp: object) -> None:  # noqa: ANN401
++    """Accumulate provider malformed_retries telemetry into collector.harness_metadata."""
++    if collector is None:
++        return
++    retries = getattr(resp, "malformed_retries", 0)
++    if isinstance(retries, int) and not isinstance(retries, bool) and retries > 0:
++        prev = collector.harness_metadata.get("provider_malformed_retries", 0)
++        base = prev if isinstance(prev, int) and not isinstance(prev, bool) else 0
++        collector.harness_metadata["provider_malformed_retries"] = base + retries
++
++
+ _RE_VERDICT_LABEL: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9:_-]{0,63}$")
+ _VERDICT_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(
+     {
+@@ -1598,6 +1614,7 @@ class InAppSdkHarness:
+         started_at_s: float | None = None,
+         is_rc_agent: bool | None = None,
+         think: bool | None = None,
++        read_only_gate: bool = True,
+     ) -> tuple[StrictVerdictSchema, str, int, int]:
+         """Bounded multi-turn loop; returns (verdict, raw_json, prompt_toks, completion_toks)."""
+         effective_is_rc = (
+@@ -1609,6 +1626,8 @@ class InAppSdkHarness:
+             StrictRcVerdictSchema if effective_is_rc else StrictVerdictSchema
+         )
+         metadata: dict[str, Any] = {"agent_slug": agent_slug, "transition_to": "Done"}
++        if read_only_gate:
++            metadata["read_only_gate"] = True
+         messages: list[ChatMessage] = [
+             ChatMessage(role="system", content=system_prompt),
+             ChatMessage(role="user", content=user_message),
+@@ -1705,7 +1724,10 @@ class InAppSdkHarness:
+                                 metadata={"synthetic": "malformed_provider_retry"},
+                             )
+                         continue
+-                    break
++                    if not retried_malformed:
++                        break
++                if collector is not None:
++                    collector.harness_metadata["llm_turn_count"] = llm_turn_count
+                 raise
+             except ProviderTimeout:
+                 elapsed_after_ms = (time.perf_counter() - t_loop_start) * 1000.0
+@@ -1718,6 +1740,7 @@ class InAppSdkHarness:
+             p_tok += resp.prompt_tokens
+             c_tok += resp.completion_tokens
+             last_measured_prompt_tokens = resp.prompt_tokens or last_measured_prompt_tokens
++            _record_provider_malformed_retries(collector, resp)
+             calls = resp.message.tool_calls
+             if collector is not None:
+                 collector.add_tokens(resp.prompt_tokens, resp.completion_tokens)
+@@ -2239,6 +2262,7 @@ class InAppSdkHarness:
+             llm_turn_count += 1
+             p_tok += final.prompt_tokens
+             c_tok += final.completion_tokens
++            _record_provider_malformed_retries(collector, final)
+             raw = final.raw_content or final.message.content
+             if collector is not None:
+                 collector.add_tokens(final.prompt_tokens, final.completion_tokens)
+@@ -2298,6 +2322,7 @@ class InAppSdkHarness:
+                     llm_turn_count += 1
+                     p_tok += repair_resp.prompt_tokens
+                     c_tok += repair_resp.completion_tokens
++                    _record_provider_malformed_retries(collector, repair_resp)
+                     repair_raw = repair_resp.raw_content or repair_resp.message.content
+                     if collector is not None:
+                         collector.add_tokens(
+@@ -2572,8 +2597,11 @@ class InAppSdkHarness:
+                     preloop_ms = (time.perf_counter() - preloop_t0) * 1000.0
+                     if not proof_res.valid:
+                         if reservation is not None and budget_enforcer is not None:
+-                            await budget_enforcer.settle(reservation, 0, session=self.session)
++                            active_reservation = reservation
+                             reservation = None
++                            await budget_enforcer.settle(
++                                active_reservation, 0, session=self.session
++                            )
+                         preloop_trace = ToolCallTrace(
+                             tool_name="pre_loop_proof_verify",
+                             args_redacted={
+@@ -2774,6 +2802,9 @@ class InAppSdkHarness:
+                         started_at_s=t_start,
+                         is_rc_agent=is_rc_agent,
+                         think=effective_think,
++                        read_only_gate=(
++                            repo_access_mode.strip().lower() in _READ_ONLY_REPO_ACCESS_MODES
++                        ),
+                     )
+             else:
+                 req = StructuredRequest(
+@@ -2858,8 +2889,11 @@ class InAppSdkHarness:
+ 
+             actual_tokens = p_tok + c_tok
+             if reservation is not None and budget_enforcer is not None:
+-                await budget_enforcer.settle(reservation, actual_tokens, session=self.session)
+-                reservation = None  # Settled cleanly
++                active_reservation = reservation
++                reservation = None  # Cleared atomically before await
++                await budget_enforcer.settle(
++                    active_reservation, actual_tokens, session=self.session
++                )
+ 
+             # Ensure verdict conforms to canonical kb-transition-verdict/v1 with verified nonce
+             raw_dict = json.loads(raw_json_s) if raw_json_s else {}
+@@ -2925,8 +2959,11 @@ class InAppSdkHarness:
+                     duration_ms=round((time.perf_counter() - t_start) * 1000.0),
+                 )
+             if reservation is not None and budget_enforcer is not None:
+-                await asyncio.shield(budget_enforcer.release(reservation, session=self.session))
++                active_reservation = reservation
+                 reservation = None
++                await asyncio.shield(
++                    budget_enforcer.release(active_reservation, session=self.session)
++                )
+             raise
+         except Exception as exc:
+             if ctx.transcript_collector is not None:
+@@ -2941,8 +2978,9 @@ class InAppSdkHarness:
+                     duration_ms=round((time.perf_counter() - t_start) * 1000.0),
+                 )
+             if reservation is not None and budget_enforcer is not None:
+-                await budget_enforcer.release(reservation, session=self.session)
++                active_reservation = reservation
+                 reservation = None
++                await budget_enforcer.release(active_reservation, session=self.session)
+             raise
+         else:
+             return verdict_bytes
+diff --git a/agent/providers/base.py b/agent/providers/base.py
+index 7e69c820..0e805808 100644
+--- a/agent/providers/base.py
++++ b/agent/providers/base.py
+@@ -496,6 +496,7 @@ class ChatTurnResponse(BaseModel):
+     total_latency_ms: float
+     prompt_tokens: int
+     completion_tokens: int
++    malformed_retries: int = Field(default=0, ge=0)
+ 
+ 
+ @runtime_checkable
+diff --git a/agent/providers/ollama.py b/agent/providers/ollama.py
+index 04f72352..5c978b10 100644
+--- a/agent/providers/ollama.py
++++ b/agent/providers/ollama.py
+@@ -255,18 +255,25 @@ def _parse_embeddings_data(embeddings_raw: object) -> list[list[float]]:
+ _HTTP_INTERNAL_ERROR = 500
+ _RETRYABLE_STATUSES: frozenset[int] = frozenset({502, 503, 504})
+ _RETRY_BACKOFFS_S: tuple[float, ...] = (0.2, 0.5)
++_MAX_GATE_MALFORMED_500_RETRIES: Final[int] = 1
++_MALFORMED_500_BACKOFF_S: Final[float] = 0.25
++_MAX_SCRUB_WINDOW_CHARS: Final[int] = _MAX_ERROR_BODY_CHARS * 16
+ _PARSER_ERROR_MARKERS: tuple[str, ...] = (
+     "xml syntax error",
+     "unexpected eof",
+     "error parsing tool call",
+     "unmarshal",
+     "invalid character",
++    "expected '{' in tool call",
++    "expected '{'",
++    "failed to parse tool",
++    "malformed tool",
+ )
+ 
+ 
+ def _safe_body(response: httpx.Response) -> str:
+-    """Return a truncated, secret-scrubbed error body."""
+-    return scrub_text(response.text[:_MAX_ERROR_BODY_CHARS])
++    """Return a truncated, secret-scrubbed error body (scrubbing bounded window first)."""
++    return scrub_text(response.text[:_MAX_SCRUB_WINDOW_CHARS])[:_MAX_ERROR_BODY_CHARS]
+ 
+ 
+ def _parse_tool_calls(raw: object, allowed: frozenset[str]) -> tuple[ChatToolCall, ...]:
+@@ -734,7 +741,7 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
+     ) -> int | None:
+         if response.status_code != _HTTP_INTERNAL_ERROR:
+             return None
+-        body = _safe_body(response)
++        body = self._scrub_body(response)
+         if not is_oom_error_body(body):
+             return None
+         active_ctx = payload.get("options", {}).get("num_ctx") or current_ctx
+@@ -750,13 +757,13 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
+         return next_ctx
+ 
+     def _scrub_body(self, response: httpx.Response) -> str:
+-        body = _safe_body(response)
++        raw = response.text[:_MAX_SCRUB_WINDOW_CHARS]
+         settings = getattr(self, "_settings", None)
+         if settings is not None and settings.api_key is not None:
+             secret = settings.api_key.get_secret_value()
+             if secret:
+-                body = body.replace(secret, "[REDACTED]")
+-        return body
++                raw = raw.replace(secret, "[REDACTED]")
++        return scrub_text(raw)[:_MAX_ERROR_BODY_CHARS]
+ 
+     def _handle_error_response(self, response: httpx.Response) -> None:
+         if _HTTP_REDIRECT_MIN <= response.status_code < _HTTP_REDIRECT_MAX:
+@@ -953,8 +960,12 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
+             payload["think"] = False
+ 
+         allowed = frozenset(t.name for t in req.tools)
++        is_read_only_gate = (
++            task_kind == "agent_gate" and req.metadata.get("read_only_gate") is not False
++        ) or (req.metadata.get("read_only_gate") is True)
+         t0 = time.perf_counter()
+         deadline_s = req.ttft_deadline_ms / 1000.0 if req.ttft_deadline_ms is not None else None
++        malformed_500_retries = 0
+         try:
+             budget = req.max_output_tokens
+             retried_length = False
+@@ -979,7 +990,32 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
+                     effective_num_ctx = stepped_ctx
+                     continue
+                 latency_ms = (time.perf_counter() - t0) * 1000.0
+-                self._handle_error_response(response)
++                try:
++                    self._handle_error_response(response)
++                except ProviderProtocolError as err:
++                    if (
++                        response.status_code == _HTTP_INTERNAL_ERROR
++                        and err.code == "MALFORMED_PROVIDER_OUTPUT"
++                        and is_read_only_gate
++                        and malformed_500_retries < _MAX_GATE_MALFORMED_500_RETRIES
++                    ):
++                        jittered_delay = _MALFORMED_500_BACKOFF_S * (
++                            0.75 + random.random() * 0.5  # noqa: S311
++                        )
++                        if deadline_s is not None and (deadline_s - (time.perf_counter() - t0)) <= (
++                            jittered_delay + 0.5
++                        ):
++                            raise
++                        logger.warning(
++                            "Ollama transient HTTP 500 malformed output on read-only gate turn; "
++                            "retrying once in %.3fs (model=%s)",
++                            jittered_delay,
++                            req.model,
++                        )
++                        await asyncio.sleep(jittered_delay)
++                        malformed_500_retries += 1
++                        continue
++                    raise
+                 try:
+                     data = response.json()
+                 except Exception as err:
+@@ -1039,6 +1075,7 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
+             total_latency_ms=latency_ms,
+             prompt_tokens=int(data.get("prompt_eval_count", 0)),
+             completion_tokens=int(data.get("eval_count", 0)),
++            malformed_retries=malformed_500_retries,
+         )
+ 
+     async def probe_tool_call(  # noqa: C901, PLR0912, PLR0915
+@@ -1112,7 +1149,8 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
+                         if response.status_code >= _HTTP_REDIRECT_MIN:
+                             await response.aread()
+                             if response.status_code == _HTTP_BAD_REQUEST:
+-                                body_lower = _safe_body(response).lower()
++                                scrubbed_body = self._scrub_body(response)
++                                body_lower = scrubbed_body.lower()
+                                 if (
+                                     "think" in payload
+                                     and "think" in body_lower
+@@ -1123,7 +1161,7 @@ class OllamaProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
+                                 if "tool" in body_lower or "does not support" in body_lower:
+                                     msg = (
+                                         f"Ollama model '{req.model}' does not support tool "
+-                                        f"calling: {_safe_body(response)}"
++                                        f"calling: {scrubbed_body}"
+                                     )
+                                     raise ProviderPolicyError(msg, code="TOOL_CALLING_UNSUPPORTED")
+                             self._handle_error_response(response)
+diff --git a/agent/tests/providers/test_ollama_schema_and_retry.py b/agent/tests/providers/test_ollama_schema_and_retry.py
+index c567a926..a0d4a077 100644
+--- a/agent/tests/providers/test_ollama_schema_and_retry.py
++++ b/agent/tests/providers/test_ollama_schema_and_retry.py
+@@ -5,21 +5,35 @@
+ from __future__ import annotations
+ 
+ import asyncio
++import ipaddress
+ import json
+ from typing import Any
+ 
+ import httpx
+ import pytest
+-from pydantic import BaseModel
++from pydantic import BaseModel, HttpUrl, SecretStr
+ 
+ from agent.harnesses.in_app_sdk import StrictVerdictSchema
+-from agent.providers.base import ChatMessage, ChatToolCall
++from agent.providers.base import (
++    ChatMessage,
++    ChatToolCall,
++    ChatTurnRequest,
++    ToolCallRequest,
++    ToolDefinition,
++)
+ from agent.providers.errors import (
+     ProviderHTTPError,
++    ProviderPolicyError,
+     ProviderProtocolError,
+     ProviderTimeout,
+ )
+-from agent.providers.ollama import OllamaProvider, _message_to_wire
++from agent.providers.ollama import (
++    _MAX_ERROR_BODY_CHARS,
++    OllamaProvider,
++    OllamaSettings,
++    _message_to_wire,
++    _safe_body,
++)
+ from agent.providers.schema_utils import clean_gemini_schema, clean_ollama_schema
+ from agent.tools.repo_path_guard import RepoToolPolicyError
+ from agent.tools.schemas import (
+@@ -217,3 +231,318 @@ def test_validate_tool_args_paths() -> None:
+         validate_tool_args("repo_tree", {"bad": 1})
+     with pytest.raises(RepoToolPolicyError):
+         validate_tool_args("repo_tree", [])  # type: ignore[arg-type]
++
++
++@pytest.mark.parametrize(
++    "error_body",
++    [
++        '{"error":"expected \'{\' in tool call"}',
++        '{"error":"expected \'{\'"}',
++        '{"error":"failed to parse tool call"}',
++        '{"error":"malformed tool arguments"}',
++    ],
++)
++async def test_tool_call_500_classified_as_malformed_not_availability(error_body: str) -> None:
++    """KAN-845: Ollama tool-call parser 500s classify as MALFORMED_PROVIDER_OUTPUT."""
++    calls: list[int] = []
++    prov = _provider([_resp(500, error_body)], calls)
++    resp = await _go(prov)
++    with pytest.raises(ProviderProtocolError) as ei:
++        prov._handle_error_response(resp)
++    assert ei.value.code == "MALFORMED_PROVIDER_OUTPUT"
++    assert len(calls) == 1
++
++
++@pytest.mark.parametrize(
++    "error_body",
++    [
++        '{"error":"CUDA out of memory"}',
++        '{"error":"llama runner process crashed: exit status 2"}',
++    ],
++)
++async def test_non_parser_500_stays_provider_http_error(error_body: str) -> None:
++    """KAN-845: Genuine OOM/crash 500s remain ProviderHTTPError(status=500)."""
++    calls: list[int] = []
++    prov = _provider([_resp(500, error_body)], calls)
++    resp = await _go(prov)
++    with pytest.raises(ProviderHTTPError) as ei:
++        prov._handle_error_response(resp)
++    assert ei.value.status == 500
++    assert len(calls) == 1
++
++
++async def test_pre_truncation_scrubbing_prevents_secret_straddling_512() -> None:
++    """KAN-845: Secrets straddling char 512 are scrubbed before 512-char truncation."""
++    dyn_kb = "kb_agt_eph_" + "x" * 32
++    dyn_api_key = "ol_secret_" + "y" * 32
++    padding = "A" * 500 + " "
++    body_kb = f"{padding}{dyn_kb} trailing"
++    body_api = f"{padding}{dyn_api_key} trailing"
++
++    assert len(padding) < _MAX_ERROR_BODY_CHARS < len(padding) + len(dyn_kb)
++
++    scrubbed_safe = _safe_body(_resp(500, body_kb))
++    assert len(scrubbed_safe) <= _MAX_ERROR_BODY_CHARS
++    assert "kb_agt_eph_" not in scrubbed_safe
++    assert dyn_kb not in scrubbed_safe
++
++    settings = OllamaSettings(
++        base_url=HttpUrl("http://127.0.0.1:11434"),
++        allowed_ollama_cidrs=(ipaddress.ip_network("127.0.0.0/8"),),
++        model_allowlist=("qwen3:30b",),
++        api_key=SecretStr(dyn_api_key),
++    )
++    prov = OllamaProvider(
++        settings,
++        transport=httpx.MockTransport(lambda _r: httpx.Response(400, text=f"tool {body_api}")),
++    )
++    scrubbed_member = prov._scrub_body(_resp(500, body_api))
++    assert len(scrubbed_member) <= _MAX_ERROR_BODY_CHARS
++    assert "ol_secret_" not in scrubbed_member
++    assert dyn_api_key not in scrubbed_member
++
++    scrubbed_member_kb = prov._scrub_body(_resp(500, body_kb))
++    assert "kb_agt_eph_" not in scrubbed_member_kb
++    assert dyn_kb not in scrubbed_member_kb
++
++    # probe_tool_call 400 path routes through _scrub_body (no straddling leak)
++    tool = ToolDefinition(
++        name="repo_tree",
++        description="tree",
++        parameters={"type": "object", "properties": {}},
++    )
++    with pytest.raises(ProviderPolicyError) as ei:
++        await prov.probe_tool_call(
++            ToolCallRequest(model="qwen3:30b", prompt="hi", tools=(tool,), num_ctx=8192)
++        )
++    assert "ol_secret_" not in str(ei.value)
++    assert dyn_api_key not in str(ei.value)
++
++
++def _make_gate_ollama_provider(
++    responses: list[httpx.Response],
++) -> tuple[OllamaProvider, list[httpx.Request]]:
++    requests_seen: list[httpx.Request] = []
++    queue = list(responses)
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        requests_seen.append(request)
++        return queue.pop(0)
++
++    settings = OllamaSettings(
++        base_url=HttpUrl("http://127.0.0.1:11434"),
++        allowed_ollama_cidrs=(ipaddress.ip_network("127.0.0.0/8"),),
++        model_allowlist=("qwen3:30b",),
++        num_ctx=32_768,
++    )
++    return OllamaProvider(settings, transport=httpx.MockTransport(handler)), requests_seen
++
++
++async def test_chat_turn_read_only_gate_single_retry_succeeds(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """KAN-845: Read-only gate turn retries once on 500 malformed tool-call JSON and succeeds."""
++    sleep_delays: list[float] = []
++
++    async def spy_sleep(delay: float) -> None:
++        sleep_delays.append(delay)
++
++    monkeypatch.setattr(asyncio, "sleep", spy_sleep)
++
++    tool = ToolDefinition(
++        name="repo_tree",
++        description="tree",
++        parameters={"type": "object", "properties": {}},
++    )
++    ok_payload = {
++        "model": "qwen3:30b",
++        "message": {"role": "assistant", "content": "done"},
++        "done": True,
++        "done_reason": "stop",
++        "prompt_eval_count": 12,
++        "eval_count": 4,
++    }
++    prov, seen = _make_gate_ollama_provider(
++        [
++            httpx.Response(500, json={"error": "expected '{' in tool call"}),
++            httpx.Response(200, json=ok_payload),
++        ]
++    )
++    resp = await prov.chat_turn(
++        ChatTurnRequest(
++            model="qwen3:30b",
++            messages=(ChatMessage(role="user", content="check"),),
++            tools=(tool,),
++            num_ctx=32_768,
++            ttft_deadline_ms=10_000,
++        )
++    )
++    assert len(seen) == 2
++    assert resp.malformed_retries == 1
++    assert resp.message.content == "done"
++    assert len(sleep_delays) == 1
++    assert 0.18 <= sleep_delays[0] <= 0.38
++
++
++async def test_chat_turn_read_only_gate_persistent_500_caps_at_one_retry() -> None:
++    """KAN-845: Persistent 500 malformed tool-call JSON executes at most 2 POSTs then raises."""
++    tool = ToolDefinition(
++        name="repo_tree",
++        description="tree",
++        parameters={"type": "object", "properties": {}},
++    )
++    prov, seen = _make_gate_ollama_provider(
++        [
++            httpx.Response(500, json={"error": "expected '{' in tool call"}),
++            httpx.Response(500, json={"error": "expected '{' in tool call"}),
++            httpx.Response(200, json={"message": {"role": "assistant", "content": "unreachable"}}),
++        ]
++    )
++    with pytest.raises(ProviderProtocolError) as ei:
++        await prov.chat_turn(
++            ChatTurnRequest(
++                model="qwen3:30b",
++                messages=(ChatMessage(role="user", content="check"),),
++                tools=(tool,),
++                num_ctx=32_768,
++                ttft_deadline_ms=10_000,
++            )
++        )
++    assert ei.value.code == "MALFORMED_PROVIDER_OUTPUT"
++    assert len(seen) == 2
++
++
++async def test_chat_turn_non_gate_or_opted_out_does_not_retry_500() -> None:
++    """KAN-845: Non-gate or read_only_gate=False turns do not retry malformed 500."""
++    tool = ToolDefinition(
++        name="repo_tree",
++        description="tree",
++        parameters={"type": "object", "properties": {}},
++    )
++    # 1. Explicit read_only_gate=False with tools
++    prov1, seen1 = _make_gate_ollama_provider(
++        [
++            httpx.Response(500, json={"error": "expected '{' in tool call"}),
++            httpx.Response(200, json={"message": {"role": "assistant", "content": "unreachable"}}),
++        ]
++    )
++    with pytest.raises(ProviderProtocolError) as ei1:
++        await prov1.chat_turn(
++            ChatTurnRequest(
++                model="qwen3:30b",
++                messages=(ChatMessage(role="user", content="check"),),
++                tools=(tool,),
++                num_ctx=32_768,
++                metadata={"read_only_gate": False},
++            )
++        )
++    assert ei1.value.code == "MALFORMED_PROVIDER_OUTPUT"
++    assert len(seen1) == 1
++
++    # 2. Structured synthesis (no tools, no read_only_gate=True)
++    prov2, seen2 = _make_gate_ollama_provider(
++        [
++            httpx.Response(500, json={"error": "expected '{' in tool call"}),
++        ]
++    )
++    with pytest.raises(ProviderProtocolError) as ei2:
++        await prov2.chat_turn(
++            ChatTurnRequest(
++                model="qwen3:30b",
++                messages=(ChatMessage(role="user", content="check"),),
++                tools=(),
++                num_ctx=32_768,
++            )
++        )
++    assert ei2.value.code == "MALFORMED_PROVIDER_OUTPUT"
++    assert len(seen2) == 1
++
++    # 3. Final verdict turn with no tools BUT read_only_gate=True DOES retry once
++    ok_payload = {
++        "model": "qwen3:30b",
++        "message": {"role": "assistant", "content": '{"decision":"approve"}'},
++        "done": True,
++        "done_reason": "stop",
++        "prompt_eval_count": 5,
++        "eval_count": 5,
++    }
++    prov3, seen3 = _make_gate_ollama_provider(
++        [
++            httpx.Response(500, json={"error": "expected '{' in tool call"}),
++            httpx.Response(200, json=ok_payload),
++        ]
++    )
++    resp3 = await prov3.chat_turn(
++        ChatTurnRequest(
++            model="qwen3:30b",
++            messages=(ChatMessage(role="user", content="verdict"),),
++            tools=(),
++            num_ctx=32_768,
++            metadata={"read_only_gate": True},
++        )
++    )
++    assert len(seen3) == 2
++    assert resp3.malformed_retries == 1
++
++
++async def test_chat_turn_tight_deadline_skips_retry_without_sleeping(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """KAN-845: Tight ttft_deadline_ms re-raises immediately without sleeping or re-POSTing."""
++    sleep_calls: list[float] = []
++
++    async def spy_sleep(delay: float) -> None:
++        sleep_calls.append(delay)
++
++    monkeypatch.setattr(asyncio, "sleep", spy_sleep)
++
++    tool = ToolDefinition(
++        name="repo_tree",
++        description="tree",
++        parameters={"type": "object", "properties": {}},
++    )
++    prov, seen = _make_gate_ollama_provider(
++        [
++            httpx.Response(500, json={"error": "expected '{' in tool call"}),
++            httpx.Response(200, json={"message": {"role": "assistant", "content": "unreachable"}}),
++        ]
++    )
++    with pytest.raises(ProviderProtocolError) as ei:
++        await prov.chat_turn(
++            ChatTurnRequest(
++                model="qwen3:30b",
++                messages=(ChatMessage(role="user", content="check"),),
++                tools=(tool,),
++                num_ctx=32_768,
++                ttft_deadline_ms=400,
++            )
++        )
++    assert ei.value.code == "MALFORMED_PROVIDER_OUTPUT"
++    assert len(seen) == 1
++    assert sleep_calls == []
++
++
++async def test_chat_turn_oom_500_does_not_use_malformed_retry() -> None:
++    """KAN-845: Non-parser 500s stay ProviderHTTPError(500) and are not malformed-retried."""
++    tool = ToolDefinition(
++        name="repo_tree",
++        description="tree",
++        parameters={"type": "object", "properties": {}},
++    )
++    prov, seen = _make_gate_ollama_provider(
++        [
++            httpx.Response(500, json={"error": "runner process crashed unexpectedly"}),
++        ]
++    )
++    with pytest.raises(ProviderHTTPError) as ei:
++        await prov.chat_turn(
++            ChatTurnRequest(
++                model="qwen3:30b",
++                messages=(ChatMessage(role="user", content="check"),),
++                tools=(tool,),
++                num_ctx=32_768,
++                ttft_deadline_ms=10_000,
++            )
++        )
++    assert ei.value.status == 500
++    assert len(seen) == 1
