@@ -401,7 +401,8 @@ async def test_auth_mfa_helper_and_guard_branches(monkeypatch: pytest.MonkeyPatc
     assert _get_auth_pepper(req) == b"p" * 32
     monkeypatch.delenv("KANBAN_AUTH_PEPPER", raising=False)
     monkeypatch.delenv("KB_AUTH_PEPPER", raising=False)
-    assert _get_auth_pepper(req) == b"p" * 32
+    with pytest.raises(KeyMaterialError, match="auth pepper is not configured"):
+        _get_auth_pepper(req)
 
     # 3. _enrolled_methods_from_session recovery-only branch
     mock_sess = AsyncMock()

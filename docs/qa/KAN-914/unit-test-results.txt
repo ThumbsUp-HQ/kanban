@@ -1,0 +1,13 @@
+$ KB_TEST_DB_PREFIX=kb_sec_auth uv run coverage run --branch --source=kanban/workflows,kanban/api/v1,kanban/auth -m pytest -W error kanban/tests/workflows/test_if_match_strong_etag.py kanban/tests/api/test_auth_mfa_fail_closed.py kanban/tests/workflows/test_transition_engine.py kanban/tests/api/test_sec_auth_008.py kanban/tests/api/test_sec_auth_009.py kanban/tests/api/test_sec_auth_014.py kanban/tests/api/test_sec_auth_016.py kanban/tests/api/test_sec_auth_020.py kanban/tests/auth/test_setup.py kanban/tests/auth/test_kan24_fido2_enrollment_and_guards.py kanban/tests/auth/test_webauthn.py kanban/tests/auth/test_totp.py -q && uv run coverage report --include="kanban/workflows/engine.py,kanban/api/v1/auth_mfa.py,kanban/api/v1/auth_webauthn.py,kanban/auth/setup.py" -m
+........................................................................ [ 61%]
+.............................................                            [100%]
+117 passed in 119.64s (0:01:59)
+Name                             Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------
+kanban/api/v1/auth_mfa.py          367      9    118      7    96%   280->282, 320, 438-439, 499->501, 606-607, 637, 640-643, 787->789
+kanban/api/v1/auth_webauthn.py     395      8    112      8    97%   163-164, 245->247, 263, 270, 272, 366, 532-533, 653->660, 669->671, 933->935
+kanban/auth/setup.py               212      6     54      3    97%   87-88, 98-99, 102-103
+kanban/workflows/engine.py         496    159    136     22    65%   151-168, 180-181, 187, 212-215, 289->293, 351, 431, 443, 501, 535, 599-609, 626, 652-653, 686, 713, 719, 750->804, 840->844, 846->855, 911->931, 913->931, 918->923, 950, 963-964, 1061->exit, 1069->exit, 1182, 1218-1684
+----------------------------------------------------------------------------
+TOTAL                             1470    182    420     40    86%
+EXIT=0

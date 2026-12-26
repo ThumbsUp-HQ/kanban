@@ -73,7 +73,7 @@ class MfaVerifyRequest(BaseModel):
 
 
 def _get_kek_provider(request: Request) -> KekProvider:
-    """Resolve or construct KekProvider from app state."""
+    """Resolve or construct KekProvider from app state, failing closed when unconfigured."""
     kek: KekProvider | None = getattr(request.app.state, "kek_provider", None)
     if kek is not None:
         return kek
@@ -91,23 +91,40 @@ def _get_kek_provider(request: Request) -> KekProvider:
         from kanban.security.keys import load_key_material  # noqa: PLC0415
 
         km = load_key_material()
-    except (KeyMaterialError, OSError, ValueError, KeyError) as exc:
-        logger.debug("Key material not available for KEK (%s); using default", exc)
-    else:
-        loaded = StaticKekProvider(
-            {km.master_kek_kid: km.master_kek},
-            current=km.master_kek_kid,
-        )
-        request.app.state.kek_provider = loaded
-        return loaded
+    except KeyMaterialError:
+        raise
+    except (OSError, ValueError, KeyError) as exc:
+        msg = "Platform KEK material is not configured"
+        raise KeyMaterialError(msg) from exc
 
-    fallback = StaticKekProvider({"kek-v1": b"k" * 32}, current="kek-v1")
-    request.app.state.kek_provider = fallback
-    return fallback
+    loaded = StaticKekProvider(
+        {km.master_kek_kid: km.master_kek},
+        current=km.master_kek_kid,
+    )
+    request.app.state.kek_provider = loaded
+    return loaded
+
+
+def _decode_env_key_b64(raw_val: str, label: str) -> bytes:
+    """Decode a base64 or base64url secret from environment configuration."""
+    import base64  # noqa: PLC0415
+
+    unpadded = raw_val.strip().rstrip("=")
+    padded = unpadded + "=" * (-len(unpadded) % 4)
+    alt = b"-_" if ("-" in unpadded or "_" in unpadded) else b"+/"
+    try:
+        raw = base64.b64decode(padded, altchars=alt, validate=True)
+    except Exception as exc:
+        msg = f"Configured {label} environment variable is not valid base64url"
+        raise KeyMaterialError(msg) from exc
+    if len(raw) < 16:  # noqa: PLR2004
+        msg = f"Configured {label} must be at least 16 bytes"
+        raise KeyMaterialError(msg)
+    return raw
 
 
 def _get_auth_pepper(request: Request) -> bytes:
-    """Resolve auth pepper bytes for key derivation."""
+    """Resolve auth pepper bytes for key derivation, failing closed when unconfigured."""
     key_material: KeyMaterial | None = getattr(request.app.state, "key_material", None)
     if key_material is not None:
         return key_material.auth_pepper
@@ -119,17 +136,18 @@ def _get_auth_pepper(request: Request) -> bytes:
     except (KeyMaterialError, OSError, ValueError, KeyError) as exc:
         logger.debug("Key material not available for pepper (%s); checking env", exc)
 
-    env_pepper = os.environ.get("KANBAN_AUTH_PEPPER") or os.environ.get("KB_AUTH_PEPPER")
+    env_pepper = (
+        os.environ.get("KANBAN_AUTH_PEPPER") or os.environ.get("KB_AUTH_PEPPER") or ""
+    ).strip()
     if env_pepper:
-        import base64  # noqa: PLC0415
+        return _decode_env_key_b64(env_pepper, "auth pepper")
 
-        return base64.urlsafe_b64decode(env_pepper + "==")
-
-    return b"p" * 32
+    msg = "Platform auth pepper is not configured"
+    raise KeyMaterialError(msg)
 
 
 def _get_session_hmac_key(request: Request) -> bytes:
-    """Resolve session HMAC key bytes for MFA rate-limit keying."""
+    """Resolve session HMAC key bytes for rate-limit keying, failing closed when unconfigured."""
     session_service: SessionService | None = getattr(request.app.state, "session_service", None)
     if session_service is not None:
         return session_service.session_hmac_key
@@ -145,15 +163,35 @@ def _get_session_hmac_key(request: Request) -> bytes:
     except (KeyMaterialError, OSError, ValueError, KeyError) as exc:
         logger.debug("Key material not available for session HMAC (%s); checking env", exc)
 
-    env_hmac = os.environ.get("KANBAN_SESSION_HMAC_KEY") or os.environ.get(
-        "KB_AUTH_SESSION_HMAC_KEY"
-    )
+    env_hmac = (
+        os.environ.get("KANBAN_SESSION_HMAC_KEY")
+        or os.environ.get("KB_AUTH_SESSION_HMAC_KEY")
+        or ""
+    ).strip()
     if env_hmac:
-        import base64  # noqa: PLC0415
+        return _decode_env_key_b64(env_hmac, "session HMAC key")
 
-        return base64.urlsafe_b64decode(env_hmac + "==")
+    msg = "Platform session HMAC key is not configured"
+    raise KeyMaterialError(msg)
 
-    return b"s" * 32
+
+async def _has_admin_role_binding(session: AsyncSession, principal: PrincipalContext) -> bool:
+    """Return True when principal holds an admin role directly or via group membership."""
+    if bool(getattr(principal, "is_server_admin", False)):
+        return True
+    admin_res = await session.execute(
+        text(
+            "SELECT 1 FROM role_bindings "
+            "WHERE ( "
+            "    principal_id = :p_id "
+            "    OR principal_id = ANY(app_effective_principal_set()) "
+            ") "
+            "  AND role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
+            "LIMIT 1"
+        ),
+        {"p_id": principal.principal_id},
+    )
+    return admin_res.scalar_one_or_none() is not None
 
 
 async def _enforce_mfa_verify_rate_limit(
@@ -645,18 +683,7 @@ async def delete_totp(
             text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
             {"lock_key": f"mfa_factor_delete:{principal.principal_id}"},
         )
-        is_admin = bool(getattr(principal, "is_server_admin", False))
-        if not is_admin:
-            admin_res = await session.execute(
-                text(
-                    "SELECT 1 FROM role_bindings "
-                    "WHERE principal_id = :p_id "
-                    "  AND role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
-                    "LIMIT 1"
-                ),
-                {"p_id": principal.principal_id},
-            )
-            is_admin = admin_res.scalar_one_or_none() is not None
+        is_admin = await _has_admin_role_binding(session, principal)
         if is_admin:
             status_res = await session.execute(
                 text("SELECT * FROM kb_auth.mfa_status(:p_id)"),

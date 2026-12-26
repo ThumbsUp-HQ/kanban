@@ -317,7 +317,8 @@ async def test_mode_parity_hmac_fallback_and_shared_verify_bucket(
 
     monkeypatch.delenv("KANBAN_SESSION_HMAC_KEY", raising=False)
     monkeypatch.delenv("KB_AUTH_SESSION_HMAC_KEY", raising=False)
-    assert _get_session_hmac_key(req) == b"s" * 32
+    with pytest.raises(KeyMaterialError, match="session HMAC key is not configured"):
+        _get_session_hmac_key(req)
 
     km_hmac = b"m" * 32
     app.state.key_material = KeyMaterial(

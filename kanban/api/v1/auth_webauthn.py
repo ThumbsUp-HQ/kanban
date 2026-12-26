@@ -21,7 +21,13 @@ from database.session import RLSContext
 from kanban.api.deps import PrincipalContext, get_principal  # Required at runtime
 from kanban.api.problems import ProblemException
 from kanban.api.request_id import format_log_actor, set_log_user
-from kanban.api.v1.auth_mfa import _get_auth_pepper
+from kanban.api.v1.auth_mfa import (
+    _get_auth_pepper,
+    _has_admin_role_binding,
+)
+from kanban.api.v1.auth_mfa import (
+    _get_session_hmac_key as _mfa_get_session_hmac_key,
+)
 from kanban.auth.mfa.policy import require_aal2
 from kanban.auth.mfa.recovery import RecoveryCodeService
 from kanban.auth.mfa.webauthn import WebauthnCloneDetectedError, WebauthnService
@@ -48,7 +54,6 @@ if TYPE_CHECKING:
 
     from database.session import RLSSessionFactory
     from kanban.auth.sessions.service import IssuedSession, SessionService
-    from kanban.security.keys import KeyMaterial
     from kanban.security.ratelimit.base import RateLimiter
 
 logger = logging.getLogger(__name__)
@@ -169,6 +174,11 @@ async def _resolve_request_webauthn_service(
     )
 
 
+def _get_session_hmac_key(request: Request) -> bytes:
+    """Resolve session HMAC key, delegating to fail-closed auth_mfa key custody."""
+    return _mfa_get_session_hmac_key(request)
+
+
 def _get_rate_limiter(request: Request) -> RateLimiter:
     """Resolve or construct rate limiter instance."""
     limiter: RateLimiter | None = getattr(request.app.state, "rate_limiter", None)
@@ -181,17 +191,6 @@ def _get_rate_limiter(request: Request) -> RateLimiter:
     built = build_rate_limiter(engine=engine)
     request.app.state.rate_limiter = built
     return built
-
-
-def _get_session_hmac_key(request: Request) -> bytes:
-    """Resolve session HMAC key from session_service or key_material."""
-    session_service: SessionService | None = getattr(request.app.state, "session_service", None)
-    if session_service is not None:
-        return session_service.session_hmac_key
-    key_material: KeyMaterial | None = getattr(request.app.state, "key_material", None)
-    if key_material is not None:
-        return key_material.session_hmac_key
-    return b"\x00" * 32
 
 
 async def _enforce_rate_limit(
@@ -1127,18 +1126,7 @@ async def delete_credential(
             actor_principal_id=principal.principal_id,
             workspace_id=principal.workspace_id,
         )
-        is_admin = bool(getattr(principal, "is_server_admin", False))
-        if not is_admin:
-            admin_res = await session.execute(
-                text(
-                    "SELECT 1 FROM role_bindings "
-                    "WHERE principal_id = :p_id "
-                    "  AND role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
-                    "LIMIT 1"
-                ),
-                {"p_id": principal.principal_id},
-            )
-            is_admin = admin_res.scalar_one_or_none() is not None
+        is_admin = await _has_admin_role_binding(session, principal)
 
         await service.delete_credential(
             session,

@@ -1,0 +1,826 @@
+diff --git a/kanban/api/v1/auth_mfa.py b/kanban/api/v1/auth_mfa.py
+index 9e592110..efcc8992 100644
+--- a/kanban/api/v1/auth_mfa.py
++++ b/kanban/api/v1/auth_mfa.py
+@@ -73,7 +73,7 @@ class MfaVerifyRequest(BaseModel):
+ 
+ 
+ def _get_kek_provider(request: Request) -> KekProvider:
+-    """Resolve or construct KekProvider from app state."""
++    """Resolve or construct KekProvider from app state, failing closed when unconfigured."""
+     kek: KekProvider | None = getattr(request.app.state, "kek_provider", None)
+     if kek is not None:
+         return kek
+@@ -91,23 +91,40 @@ def _get_kek_provider(request: Request) -> KekProvider:
+         from kanban.security.keys import load_key_material  # noqa: PLC0415
+ 
+         km = load_key_material()
+-    except (KeyMaterialError, OSError, ValueError, KeyError) as exc:
+-        logger.debug("Key material not available for KEK (%s); using default", exc)
+-    else:
+-        loaded = StaticKekProvider(
+-            {km.master_kek_kid: km.master_kek},
+-            current=km.master_kek_kid,
+-        )
+-        request.app.state.kek_provider = loaded
+-        return loaded
++    except KeyMaterialError:
++        raise
++    except (OSError, ValueError, KeyError) as exc:
++        msg = "Platform KEK material is not configured"
++        raise KeyMaterialError(msg) from exc
++
++    loaded = StaticKekProvider(
++        {km.master_kek_kid: km.master_kek},
++        current=km.master_kek_kid,
++    )
++    request.app.state.kek_provider = loaded
++    return loaded
+ 
+-    fallback = StaticKekProvider({"kek-v1": b"k" * 32}, current="kek-v1")
+-    request.app.state.kek_provider = fallback
+-    return fallback
++
++def _decode_env_key_b64(raw_val: str, label: str) -> bytes:
++    """Decode a base64 or base64url secret from environment configuration."""
++    import base64  # noqa: PLC0415
++
++    unpadded = raw_val.strip().rstrip("=")
++    padded = unpadded + "=" * (-len(unpadded) % 4)
++    alt = b"-_" if ("-" in unpadded or "_" in unpadded) else b"+/"
++    try:
++        raw = base64.b64decode(padded, altchars=alt, validate=True)
++    except Exception as exc:
++        msg = f"Configured {label} environment variable is not valid base64url"
++        raise KeyMaterialError(msg) from exc
++    if len(raw) < 16:  # noqa: PLR2004
++        msg = f"Configured {label} must be at least 16 bytes"
++        raise KeyMaterialError(msg)
++    return raw
+ 
+ 
+ def _get_auth_pepper(request: Request) -> bytes:
+-    """Resolve auth pepper bytes for key derivation."""
++    """Resolve auth pepper bytes for key derivation, failing closed when unconfigured."""
+     key_material: KeyMaterial | None = getattr(request.app.state, "key_material", None)
+     if key_material is not None:
+         return key_material.auth_pepper
+@@ -119,17 +136,18 @@ def _get_auth_pepper(request: Request) -> bytes:
+     except (KeyMaterialError, OSError, ValueError, KeyError) as exc:
+         logger.debug("Key material not available for pepper (%s); checking env", exc)
+ 
+-    env_pepper = os.environ.get("KANBAN_AUTH_PEPPER") or os.environ.get("KB_AUTH_PEPPER")
++    env_pepper = (
++        os.environ.get("KANBAN_AUTH_PEPPER") or os.environ.get("KB_AUTH_PEPPER") or ""
++    ).strip()
+     if env_pepper:
+-        import base64  # noqa: PLC0415
+-
+-        return base64.urlsafe_b64decode(env_pepper + "==")
++        return _decode_env_key_b64(env_pepper, "auth pepper")
+ 
+-    return b"p" * 32
++    msg = "Platform auth pepper is not configured"
++    raise KeyMaterialError(msg)
+ 
+ 
+ def _get_session_hmac_key(request: Request) -> bytes:
+-    """Resolve session HMAC key bytes for MFA rate-limit keying."""
++    """Resolve session HMAC key bytes for rate-limit keying, failing closed when unconfigured."""
+     session_service: SessionService | None = getattr(request.app.state, "session_service", None)
+     if session_service is not None:
+         return session_service.session_hmac_key
+@@ -145,15 +163,35 @@ def _get_session_hmac_key(request: Request) -> bytes:
+     except (KeyMaterialError, OSError, ValueError, KeyError) as exc:
+         logger.debug("Key material not available for session HMAC (%s); checking env", exc)
+ 
+-    env_hmac = os.environ.get("KANBAN_SESSION_HMAC_KEY") or os.environ.get(
+-        "KB_AUTH_SESSION_HMAC_KEY"
+-    )
++    env_hmac = (
++        os.environ.get("KANBAN_SESSION_HMAC_KEY")
++        or os.environ.get("KB_AUTH_SESSION_HMAC_KEY")
++        or ""
++    ).strip()
+     if env_hmac:
+-        import base64  # noqa: PLC0415
+-
+-        return base64.urlsafe_b64decode(env_hmac + "==")
+-
+-    return b"s" * 32
++        return _decode_env_key_b64(env_hmac, "session HMAC key")
++
++    msg = "Platform session HMAC key is not configured"
++    raise KeyMaterialError(msg)
++
++
++async def _has_admin_role_binding(session: AsyncSession, principal: PrincipalContext) -> bool:
++    """Return True when principal holds an admin role directly or via group membership."""
++    if bool(getattr(principal, "is_server_admin", False)):
++        return True
++    admin_res = await session.execute(
++        text(
++            "SELECT 1 FROM role_bindings "
++            "WHERE ( "
++            "    principal_id = :p_id "
++            "    OR principal_id = ANY(app_effective_principal_set()) "
++            ") "
++            "  AND role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
++            "LIMIT 1"
++        ),
++        {"p_id": principal.principal_id},
++    )
++    return admin_res.scalar_one_or_none() is not None
+ 
+ 
+ async def _enforce_mfa_verify_rate_limit(
+@@ -645,18 +683,7 @@ async def delete_totp(
+             text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
+             {"lock_key": f"mfa_factor_delete:{principal.principal_id}"},
+         )
+-        is_admin = bool(getattr(principal, "is_server_admin", False))
+-        if not is_admin:
+-            admin_res = await session.execute(
+-                text(
+-                    "SELECT 1 FROM role_bindings "
+-                    "WHERE principal_id = :p_id "
+-                    "  AND role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
+-                    "LIMIT 1"
+-                ),
+-                {"p_id": principal.principal_id},
+-            )
+-            is_admin = admin_res.scalar_one_or_none() is not None
++        is_admin = await _has_admin_role_binding(session, principal)
+         if is_admin:
+             status_res = await session.execute(
+                 text("SELECT * FROM kb_auth.mfa_status(:p_id)"),
+diff --git a/kanban/api/v1/auth_webauthn.py b/kanban/api/v1/auth_webauthn.py
+index f065e2e3..a3bc30be 100644
+--- a/kanban/api/v1/auth_webauthn.py
++++ b/kanban/api/v1/auth_webauthn.py
+@@ -21,7 +21,13 @@ from database.session import RLSContext
+ from kanban.api.deps import PrincipalContext, get_principal  # Required at runtime
+ from kanban.api.problems import ProblemException
+ from kanban.api.request_id import format_log_actor, set_log_user
+-from kanban.api.v1.auth_mfa import _get_auth_pepper
++from kanban.api.v1.auth_mfa import (
++    _get_auth_pepper,
++    _has_admin_role_binding,
++)
++from kanban.api.v1.auth_mfa import (
++    _get_session_hmac_key as _mfa_get_session_hmac_key,
++)
+ from kanban.auth.mfa.policy import require_aal2
+ from kanban.auth.mfa.recovery import RecoveryCodeService
+ from kanban.auth.mfa.webauthn import WebauthnCloneDetectedError, WebauthnService
+@@ -48,7 +54,6 @@ if TYPE_CHECKING:
+ 
+     from database.session import RLSSessionFactory
+     from kanban.auth.sessions.service import IssuedSession, SessionService
+-    from kanban.security.keys import KeyMaterial
+     from kanban.security.ratelimit.base import RateLimiter
+ 
+ logger = logging.getLogger(__name__)
+@@ -169,6 +174,11 @@ async def _resolve_request_webauthn_service(
+     )
+ 
+ 
++def _get_session_hmac_key(request: Request) -> bytes:
++    """Resolve session HMAC key, delegating to fail-closed auth_mfa key custody."""
++    return _mfa_get_session_hmac_key(request)
++
++
+ def _get_rate_limiter(request: Request) -> RateLimiter:
+     """Resolve or construct rate limiter instance."""
+     limiter: RateLimiter | None = getattr(request.app.state, "rate_limiter", None)
+@@ -183,17 +193,6 @@ def _get_rate_limiter(request: Request) -> RateLimiter:
+     return built
+ 
+ 
+-def _get_session_hmac_key(request: Request) -> bytes:
+-    """Resolve session HMAC key from session_service or key_material."""
+-    session_service: SessionService | None = getattr(request.app.state, "session_service", None)
+-    if session_service is not None:
+-        return session_service.session_hmac_key
+-    key_material: KeyMaterial | None = getattr(request.app.state, "key_material", None)
+-    if key_material is not None:
+-        return key_material.session_hmac_key
+-    return b"\x00" * 32
+-
+-
+ async def _enforce_rate_limit(
+     request: Request,
+     policy: RateLimitPolicy,
+@@ -1127,18 +1126,7 @@ async def delete_credential(
+             actor_principal_id=principal.principal_id,
+             workspace_id=principal.workspace_id,
+         )
+-        is_admin = bool(getattr(principal, "is_server_admin", False))
+-        if not is_admin:
+-            admin_res = await session.execute(
+-                text(
+-                    "SELECT 1 FROM role_bindings "
+-                    "WHERE principal_id = :p_id "
+-                    "  AND role IN ('SERVER_ADMIN', 'WORKSPACE_ADMIN', 'PROJECT_ADMIN') "
+-                    "LIMIT 1"
+-                ),
+-                {"p_id": principal.principal_id},
+-            )
+-            is_admin = admin_res.scalar_one_or_none() is not None
++        is_admin = await _has_admin_role_binding(session, principal)
+ 
+         await service.delete_credential(
+             session,
+diff --git a/kanban/auth/setup.py b/kanban/auth/setup.py
+index d051d8f1..05d72592 100644
+--- a/kanban/auth/setup.py
++++ b/kanban/auth/setup.py
+@@ -39,7 +39,7 @@ if TYPE_CHECKING:
+ logger = logging.getLogger(__name__)
+ 
+ SETUP_TOKEN_PREFIX: Final[str] = "kb_setup_"  # noqa: S105
+-SETUP_TOKEN_REGEX: Final[re.Pattern[str]] = re.compile(r"^kb_setup_[A-Za-z0-9_-]{43}$")
++SETUP_TOKEN_REGEX: Final[re.Pattern[str]] = re.compile(r"\Akb_setup_[A-Za-z0-9_-]{43}\Z")
+ # CASCADING CONTRACT [CRYP-02]: Frozen KB_AUTH_PEPPER HKDF purpose for first-boot setup tokens.
+ SETUP_SUBKEY_PURPOSE: Final[str] = "setup/claim-token"
+ DEFAULT_SETUP_TTL_SECONDS: Final[int] = 3600
+diff --git a/kanban/tests/api/test_auth_mfa_fail_closed.py b/kanban/tests/api/test_auth_mfa_fail_closed.py
+new file mode 100644
+index 00000000..559ac3cc
+--- /dev/null
++++ b/kanban/tests/api/test_auth_mfa_fail_closed.py
+@@ -0,0 +1,343 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Fail-closed key custody, group-admin LAST_FACTOR, and setup regex tests (KAN-914)."""
++
++from __future__ import annotations
++
++import base64
++import uuid
++from typing import TYPE_CHECKING
++from unittest.mock import MagicMock
++
++import pytest
++from fastapi import FastAPI
++from sqlalchemy import text
++from starlette.requests import Request
++
++from database.session import RLSContext, RLSSessionFactory
++from kanban.api.deps import PrincipalContext
++from kanban.api.problems import ProblemException
++from kanban.api.v1 import auth_mfa, auth_webauthn
++from kanban.auth.setup import SETUP_TOKEN_REGEX, generate_setup_token
++from kanban.security.envelope import StaticKekProvider
++from kanban.security.keys import KeyMaterial, KeyMaterialError
++from kanban.settings import Settings
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncEngine
++
++
++def _b64(raw: bytes) -> str:
++    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
++
++
++def _clear_key_env(monkeypatch: pytest.MonkeyPatch) -> None:
++    for env_name in (
++        "KANBAN_KEYRING_FILE",
++        "KB_KEYRING_PATH",
++        "KANBAN_MASTER_KEK",
++        "KANBAN_AUTH_PEPPER",
++        "KB_AUTH_PEPPER",
++        "KANBAN_SESSION_HMAC_KEY",
++        "KB_AUTH_SESSION_HMAC_KEY",
++        "KANBAN_MASTER_KEK_FILE",
++        "KANBAN_AUTH_PEPPER_FILE",
++        "KANBAN_SESSION_HMAC_KEY_FILE",
++    ):
++        monkeypatch.delenv(env_name, raising=False)
++
++
++def _bare_request() -> tuple[FastAPI, Request]:
++    app = FastAPI()
++    req = Request({"type": "http", "method": "POST", "path": "/api/v1/auth/mfa", "app": app})
++    return app, req
++
++
++def test_kek_provider_resolution_and_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
++    """_get_kek_provider resolves configured sources and fails closed without hardcoded fallback."""
++    _clear_key_env(monkeypatch)
++    app, req = _bare_request()
++
++    # 1. Unconfigured keyring raises KeyMaterialError (no b"k"*32 fallback)
++    monkeypatch.setattr(
++        "kanban.security.keys.load_key_material",
++        MagicMock(side_effect=KeyMaterialError("no keyring")),
++    )
++    with pytest.raises(KeyMaterialError, match="no keyring"):
++        auth_mfa._get_kek_provider(req)  # noqa: SLF001
++
++    # 2. Non-KeyMaterialError load failures wrap as KeyMaterialError
++    monkeypatch.setattr(
++        "kanban.security.keys.load_key_material",
++        MagicMock(side_effect=OSError("disk offline")),
++    )
++    with pytest.raises(KeyMaterialError, match="KEK material is not configured"):
++        auth_mfa._get_kek_provider(req)  # noqa: SLF001
++
++    # 3. Valid load_key_material caches StaticKekProvider on app.state
++    loaded_km = KeyMaterial(
++        master_kek=b"a" * 32,
++        master_kek_kid="loaded-kid",
++        auth_pepper=b"b" * 32,
++        session_hmac_key=b"c" * 32,
++    )
++    monkeypatch.setattr("kanban.security.keys.load_key_material", MagicMock(return_value=loaded_km))
++    resolved = auth_mfa._get_kek_provider(req)  # noqa: SLF001
++    assert resolved is app.state.kek_provider
++    assert auth_mfa._get_kek_provider(req) is resolved  # noqa: SLF001
++
++    # 4. app.state.key_material resolution
++    app2, req2 = _bare_request()
++    app2.state.key_material = loaded_km
++    resolved2 = auth_mfa._get_kek_provider(req2)  # noqa: SLF001
++    assert resolved2 is app2.state.kek_provider
++
++
++def test_auth_pepper_resolution_and_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
++    """_get_auth_pepper rejects missing or malformed config without b'p'*32 fallback."""
++    _clear_key_env(monkeypatch)
++    app, req = _bare_request()
++
++    monkeypatch.setattr(
++        "kanban.security.keys.load_key_material",
++        MagicMock(side_effect=KeyMaterialError("no keyring")),
++    )
++
++    # 1. Unconfigured -> KeyMaterialError
++    with pytest.raises(KeyMaterialError, match="auth pepper is not configured"):
++        auth_mfa._get_auth_pepper(req)  # noqa: SLF001
++
++    # 2. Invalid base64url env var -> KeyMaterialError
++    monkeypatch.setenv("KANBAN_AUTH_PEPPER", "!!!not-base64!!!")
++    with pytest.raises(KeyMaterialError, match="valid base64url"):
++        auth_mfa._get_auth_pepper(req)  # noqa: SLF001
++
++    # 3. Short decoded env var (<16 bytes) -> KeyMaterialError
++    monkeypatch.setenv("KANBAN_AUTH_PEPPER", _b64(b"short"))
++    with pytest.raises(KeyMaterialError, match="at least 16 bytes"):
++        auth_mfa._get_auth_pepper(req)  # noqa: SLF001
++
++    # 4. Valid KB_AUTH_PEPPER env var -> decoded bytes
++    monkeypatch.delenv("KANBAN_AUTH_PEPPER", raising=False)
++    monkeypatch.setenv("KB_AUTH_PEPPER", _b64(b"q" * 32))
++    assert auth_mfa._get_auth_pepper(req) == b"q" * 32  # noqa: SLF001
++
++    # 5. load_key_material and app.state.key_material precedence
++    km = KeyMaterial(
++        master_kek=b"a" * 32,
++        master_kek_kid="k1",
++        auth_pepper=b"r" * 32,
++        session_hmac_key=b"c" * 32,
++    )
++    monkeypatch.setattr("kanban.security.keys.load_key_material", MagicMock(return_value=km))
++    assert auth_mfa._get_auth_pepper(req) == b"r" * 32  # noqa: SLF001
++
++    app.state.key_material = KeyMaterial(
++        master_kek=b"a" * 32,
++        master_kek_kid="k1",
++        auth_pepper=b"t" * 32,
++        session_hmac_key=b"c" * 32,
++    )
++    assert auth_mfa._get_auth_pepper(req) == b"t" * 32  # noqa: SLF001
++
++
++@pytest.mark.parametrize(
++    "resolver",
++    [auth_mfa._get_session_hmac_key, auth_webauthn._get_session_hmac_key],  # noqa: SLF001
++)
++def test_session_hmac_key_fail_closed_across_mfa_and_webauthn(
++    monkeypatch: pytest.MonkeyPatch,
++    resolver: object,
++) -> None:
++    """Both auth_mfa and auth_webauthn fail closed without hardcoded fallback keys."""
++    _clear_key_env(monkeypatch)
++    app, req = _bare_request()
++
++    monkeypatch.setattr(
++        "kanban.security.keys.load_key_material",
++        MagicMock(side_effect=KeyMaterialError("no keyring")),
++    )
++
++    # 1. Unconfigured -> KeyMaterialError
++    with pytest.raises(KeyMaterialError, match="session HMAC key is not configured"):
++        resolver(req)  # type: ignore[operator]
++
++    # 2. Invalid base64url env var -> KeyMaterialError
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", "%%%bad%%%")
++    with pytest.raises(KeyMaterialError, match="valid base64url"):
++        resolver(req)  # type: ignore[operator]
++
++    # 3. Short env var (<16 bytes) -> KeyMaterialError
++    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", _b64(b"tiny"))
++    with pytest.raises(KeyMaterialError, match="at least 16 bytes"):
++        resolver(req)  # type: ignore[operator]
++
++    # 4. Valid env var fallback
++    monkeypatch.delenv("KANBAN_SESSION_HMAC_KEY", raising=False)
++    monkeypatch.setenv("KB_AUTH_SESSION_HMAC_KEY", _b64(b"z" * 32))
++    assert resolver(req) == b"z" * 32  # type: ignore[operator]
++
++    # 5. load_key_material, app.state.key_material, app.state.session_service precedence
++    km = KeyMaterial(
++        master_kek=b"a" * 32,
++        master_kek_kid="k1",
++        auth_pepper=b"b" * 32,
++        session_hmac_key=b"x" * 32,
++    )
++    monkeypatch.setattr("kanban.security.keys.load_key_material", MagicMock(return_value=km))
++    assert resolver(req) == b"x" * 32  # type: ignore[operator]
++
++    app.state.key_material = KeyMaterial(
++        master_kek=b"a" * 32,
++        master_kek_kid="k1",
++        auth_pepper=b"b" * 32,
++        session_hmac_key=b"y" * 32,
++    )
++    assert resolver(req) == b"y" * 32  # type: ignore[operator]
++
++    app.state.session_service = MagicMock(session_hmac_key=b"w" * 32)
++    assert resolver(req) == b"w" * 32  # type: ignore[operator]
++
++
++def test_setup_token_regex_rejects_trailing_and_embedded_newlines() -> None:
++    """SETUP_TOKEN_REGEX must enforce start/end anchors so trailing newlines never match."""
++    valid_token = generate_setup_token()
++    assert SETUP_TOKEN_REGEX.match(valid_token) is not None
++
++    for invalid_token in (
++        f"{valid_token}\n",
++        f"{valid_token}\r\n",
++        f"\n{valid_token}",
++        f"{valid_token[:-1]}\n",
++        f"kb_setup_{'A' * 42}",
++        f"kb_setup_{'A' * 44}",
++        f"other_prefix_{'A' * 43}",
++    ):
++        assert SETUP_TOKEN_REGEX.match(invalid_token) is None
++
++
++@pytest.mark.asyncio
++async def test_group_granted_admin_enforces_last_factor_on_totp_and_webauthn_delete(
++    pg_worker_db: AsyncEngine,
++) -> None:
++    """Group-granted admins must hit 409 LAST_FACTOR on delete_totp and delete_credential."""
++    factory = RLSSessionFactory(pg_worker_db)
++    app = FastAPI()
++    app.state.session_factory = factory
++    app.state.kek_provider = StaticKekProvider({"kek-v1": b"a" * 32}, current="kek-v1")
++    app.state.settings = Settings(
++        deployment_mode="standalone",
++        public_origin="http://localhost:8080",
++        webauthn_rp_id="localhost",
++        webauthn_rp_name="👍kanban",
++    )
++    req = Request({"type": "http", "app": app})
++
++    ws_id = uuid.uuid4()
++    user_id = uuid.uuid4()
++    group_id = uuid.uuid4()
++    cred_pk_id = uuid.uuid4()
++
++    ctx = RLSContext(principal_id=user_id, workspace_id=ws_id, aal_level=2)
++    async with factory.session(ctx) as s:
++        await s.execute(
++            text("INSERT INTO workspaces (id, slug, name) VALUES (:id, :slug, :name)"),
++            {"id": ws_id, "slug": f"ws-{ws_id.hex[:8]}", "name": "Group Admin MFA WS"},
++        )
++        await s.execute(
++            text(
++                "INSERT INTO principals (id, workspace_id, principal_type, display_name, status) "
++                "VALUES (:id, :ws_id, 'USER', 'Group Admin User', 'ACTIVE')"
++            ),
++            {"id": user_id, "ws_id": ws_id},
++        )
++        await s.execute(
++            text(
++                "INSERT INTO principals (id, workspace_id, principal_type, display_name, status) "
++                "VALUES (:id, :ws_id, 'GROUP', 'Workspace Admins', 'ACTIVE')"
++            ),
++            {"id": group_id, "ws_id": ws_id},
++        )
++        await s.execute(
++            text(
++                "INSERT INTO groups (id, principal_type, workspace_id, name) "
++                "VALUES (:id, 'GROUP', :ws_id, 'Workspace Admins')"
++            ),
++            {"id": group_id, "ws_id": ws_id},
++        )
++        await s.execute(
++            text(
++                "INSERT INTO principal_group_edges (member_id, group_id, workspace_id) "
++                "VALUES (:uid, :gid, :ws_id)"
++            ),
++            {"uid": user_id, "gid": group_id, "ws_id": ws_id},
++        )
++        # Admin role granted ONLY to the group, not directly to user_id
++        await s.execute(
++            text(
++                "INSERT INTO role_bindings (workspace_id, principal_id, role, scope_type) "
++                "VALUES (:ws_id, :gid, 'WORKSPACE_ADMIN', 'workspace')"
++            ),
++            {"ws_id": ws_id, "gid": group_id},
++        )
++        # Enroll and confirm 1 TOTP factor
++        await s.execute(
++            text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'kek-v1')"),
++            {"p_id": user_id, "blob": b"\x01" + b"\x00" * 28, "dek": b"\x01" + b"\x00" * 44},
++        )
++        pending = (
++            await s.execute(
++                text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"), {"p_id": user_id}
++            )
++        ).mappings().first()
++        assert pending is not None
++        await s.execute(text("SELECT kb_auth.totp_confirm(:fid, 100)"), {"fid": pending["id"]})
++
++    principal = PrincipalContext(
++        principal_id=user_id,
++        workspace_id=ws_id,
++        aal_level=2,
++        session_id=uuid.uuid4(),
++        is_server_admin=False,
++    )
++
++    # 1. Sole factor (TOTP) cannot be deleted by group-granted WORKSPACE_ADMIN -> 409 LAST_FACTOR
++    with pytest.raises(ProblemException) as totp_exc:
++        await auth_mfa.delete_totp(req, principal)
++    assert totp_exc.value.status == 409
++    assert totp_exc.value.code == "LAST_FACTOR"
++
++    # 2. Add a WebAuthn credential; now delete_totp succeeds, leaving 1 WebAuthn credential
++    async with factory.session(ctx) as s:
++        await s.execute(
++            text(
++                "INSERT INTO webauthn_credentials "
++                "(id, principal_id, credential_id, public_key, sign_count) "
++                "VALUES (:id, :p_id, :cred_id, :pub_key, 0)"
++            ),
++            {
++                "id": cred_pk_id,
++                "p_id": user_id,
++                "cred_id": uuid.uuid4().bytes,
++                "pub_key": b"\xa5\x01\x02",
++            },
++        )
++
++    del_totp_res = await auth_mfa.delete_totp(req, principal)
++    assert del_totp_res.status_code == 200
++
++    # 3. Sole remaining factor (WebAuthn) cannot be deleted by group-granted admin -> 409
++    with pytest.raises(ProblemException) as cred_exc:
++        await auth_webauthn.delete_credential(cred_pk_id, req, principal)
++    assert cred_exc.value.status == 409
++    assert cred_exc.value.code == "LAST_FACTOR"
++
++    # 4. Downgrade group role to WORKSPACE_MEMBER -> delete_credential now succeeds
++    async with factory.session(ctx) as s:
++        await s.execute(
++            text("UPDATE role_bindings SET role = 'WORKSPACE_MEMBER' WHERE principal_id = :gid"),
++            {"gid": group_id},
++        )
++
++    del_cred_res = await auth_webauthn.delete_credential(cred_pk_id, req, principal)
++    assert del_cred_res.status_code == 200
+diff --git a/kanban/tests/api/test_sec_auth_008.py b/kanban/tests/api/test_sec_auth_008.py
+index 67cabcac..5d4814e6 100644
+--- a/kanban/tests/api/test_sec_auth_008.py
++++ b/kanban/tests/api/test_sec_auth_008.py
+@@ -401,7 +401,8 @@ async def test_auth_mfa_helper_and_guard_branches(monkeypatch: pytest.MonkeyPatc
+     assert _get_auth_pepper(req) == b"p" * 32
+     monkeypatch.delenv("KANBAN_AUTH_PEPPER", raising=False)
+     monkeypatch.delenv("KB_AUTH_PEPPER", raising=False)
+-    assert _get_auth_pepper(req) == b"p" * 32
++    with pytest.raises(KeyMaterialError, match="auth pepper is not configured"):
++        _get_auth_pepper(req)
+ 
+     # 3. _enrolled_methods_from_session recovery-only branch
+     mock_sess = AsyncMock()
+diff --git a/kanban/tests/api/test_sec_auth_009.py b/kanban/tests/api/test_sec_auth_009.py
+index 7667ce16..f6fd9620 100644
+--- a/kanban/tests/api/test_sec_auth_009.py
++++ b/kanban/tests/api/test_sec_auth_009.py
+@@ -317,7 +317,8 @@ async def test_mode_parity_hmac_fallback_and_shared_verify_bucket(
+ 
+     monkeypatch.delenv("KANBAN_SESSION_HMAC_KEY", raising=False)
+     monkeypatch.delenv("KB_AUTH_SESSION_HMAC_KEY", raising=False)
+-    assert _get_session_hmac_key(req) == b"s" * 32
++    with pytest.raises(KeyMaterialError, match="session HMAC key is not configured"):
++        _get_session_hmac_key(req)
+ 
+     km_hmac = b"m" * 32
+     app.state.key_material = KeyMaterial(
+diff --git a/kanban/tests/api/test_sec_auth_020.py b/kanban/tests/api/test_sec_auth_020.py
+index 4ba29b26..7b4bda7e 100644
+--- a/kanban/tests/api/test_sec_auth_020.py
++++ b/kanban/tests/api/test_sec_auth_020.py
+@@ -535,7 +535,7 @@ async def test_mode_parity_pending_vs_websudo_and_fallback_branches(
+     assert res_nosid.json()["csrf_token"] == ""
+     assert "X-KB-AAL2-Expires-At" not in res_nosid.headers
+ 
+-    # 3c. Exercise _get_kek_provider fallback and _record_verify_activity error resilience
++    # 3c. Exercise _get_kek_provider fail-closed guard and _record_verify_activity resilience
+     bare_app = FastAPI()
+     req = Request(
+         {
+@@ -550,8 +550,8 @@ async def test_mode_parity_pending_vs_websudo_and_fallback_branches(
+         "kanban.security.keys.load_key_material",
+         MagicMock(side_effect=KeyMaterialError("no keyring")),
+     )
+-    kek_fallback = _get_kek_provider(req)
+-    assert kek_fallback is bare_app.state.kek_provider
++    with pytest.raises(KeyMaterialError, match="no keyring"):
++        _get_kek_provider(req)
+ 
+     monkeypatch.setattr(
+         "kanban.api.v1.auth_mfa.record_activity",
+diff --git a/kanban/tests/workflows/test_if_match_strong_etag.py b/kanban/tests/workflows/test_if_match_strong_etag.py
+new file mode 100644
+index 00000000..74529bbb
+--- /dev/null
++++ b/kanban/tests/workflows/test_if_match_strong_etag.py
+@@ -0,0 +1,123 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Regression tests for strong If-Match ETag enforcement on TransitionEngine (KAN-914)."""
++
++from __future__ import annotations
++
++import hashlib
++from typing import TYPE_CHECKING
++
++import pytest
++
++if TYPE_CHECKING:
++    import uuid
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++pytestmark = pytest.mark.committed_db
++
++
++@pytest.mark.parametrize(
++    "weak_header_template",
++    [
++        'W/"{etag}"',
++        'w/"{etag}"',
++        '  W/"{etag}"  ',
++        '  w/"{etag}"  ',
++        "W/",
++        "w/",
++    ],
++)
++async def test_execute_transition_rejects_weak_etag_if_match(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++    weak_header_template: str,
++) -> None:
++    """RFC 9110 Section 13.1.1: Weak W/ and w/ ETags must fail with 412 PRECONDITION_FAILED."""
++    del api_env
++    admin = await make_user("weak_etag_admin", workspace_role="WORKSPACE_ADMIN")
++    await make_project("WETAG", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    client = as_principal(admin)
++
++    desc = "Strong ETag transition test body"
++    create_resp = await client.post(
++        "/api/v1/projects/WETAG/issues",
++        json={"summary": "Weak ETag Guard", "description_markdown": desc},
++    )
++    assert create_resp.status_code == 201
++    issue_key = create_resp.json()["key"]
++    composite_hex = create_resp.headers["ETag"].strip('"')
++    desc_sha = hashlib.sha256(desc.encode("utf-8")).hexdigest()
++
++    for candidate_hex in (composite_hex, desc_sha):
++        weak_value = weak_header_template.format(etag=candidate_hex)
++        resp = await client.post(
++            f"/api/v1/issues/{issue_key}/transitions",
++            json={"to_state": "In Progress"},
++            headers={"If-Match": weak_value},
++        )
++        assert resp.status_code == 412
++        body = resp.json()
++        assert body["code"] == "PRECONDITION_FAILED"
++        assert "Weak ETags" in body["detail"]
++        assert body["current_etag"] == create_resp.headers["ETag"]
++
++
++async def test_execute_transition_accepts_strong_etag_and_omitted_if_match(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Strong composite/sha256 ETags and omitted If-Match succeed; mismatched strong ETag 412s."""
++    del api_env
++    admin = await make_user("strong_etag_admin", workspace_role="WORKSPACE_ADMIN")
++    await make_project("SETAG", created_by=admin, roles={admin: "PROJECT_ADMIN"})
++    client = as_principal(admin)
++
++    desc = "Strong ETag happy path body"
++    desc_sha = hashlib.sha256(desc.encode("utf-8")).hexdigest()
++    create_resp = await client.post(
++        "/api/v1/projects/SETAG/issues",
++        json={"summary": "Strong ETag Pass", "description_markdown": desc},
++    )
++    assert create_resp.status_code == 201
++    issue_key = create_resp.json()["key"]
++    strong_etag = create_resp.headers["ETag"]
++
++    # 1. Mismatched strong ETag -> 412 PRECONDITION_FAILED
++    bad_resp = await client.post(
++        f"/api/v1/issues/{issue_key}/transitions",
++        json={"to_state": "In Progress"},
++        headers={"If-Match": f'"{"0" * 64}"'},
++    )
++    assert bad_resp.status_code == 412
++    assert bad_resp.json()["code"] == "PRECONDITION_FAILED"
++
++    # 2. Matching strong composite ETag -> 200 OK
++    ok_composite = await client.post(
++        f"/api/v1/issues/{issue_key}/transitions",
++        json={"to_state": "In Progress"},
++        headers={"If-Match": strong_etag},
++    )
++    assert ok_composite.status_code == 200
++
++    # 3. Matching uppercase strong description_sha256 ETag -> 200 OK
++    ok_sha = await client.post(
++        f"/api/v1/issues/{issue_key}/transitions",
++        json={"to_state": "Done"},
++        headers={"If-Match": f'"{desc_sha.upper()}"'},
++    )
++    assert ok_sha.status_code == 200
++
++    # 4. Omitted If-Match -> 200 OK
++    ok_omitted = await client.post(
++        f"/api/v1/issues/{issue_key}/transitions",
++        json={"to_state": "In Progress"},
++    )
++    assert ok_omitted.status_code == 200
+diff --git a/kanban/tests/workflows/test_transition_engine.py b/kanban/tests/workflows/test_transition_engine.py
+index 84c04456..b4e70bf4 100644
+--- a/kanban/tests/workflows/test_transition_engine.py
++++ b/kanban/tests/workflows/test_transition_engine.py
+@@ -1251,13 +1251,22 @@ async def test_transition_if_match_and_etag(
+     assert resp_mismatch.status_code == 412
+     assert resp_mismatch.json()["code"] == "PRECONDITION_FAILED"
+ 
+-    # 2. Matching header with weak prefix -> 200
++    # 2. Weak W/ prefix on matching ETag -> 412 PRECONDITION_FAILED (RFC 9110 Section 13.1.1)
+     desc_sha = hashlib.sha256(b"Original description").hexdigest()
+-    resp_match = await client.post(
++    resp_weak = await client.post(
+         f"/api/v1/issues/{key}/transitions",
+         json={"to_state": "In Progress"},
+         headers={"if-match": f'W/"{desc_sha}"'},
+     )
++    assert resp_weak.status_code == 412
++    assert resp_weak.json()["code"] == "PRECONDITION_FAILED"
++
++    # 3. Matching strong header -> 200
++    resp_match = await client.post(
++        f"/api/v1/issues/{key}/transitions",
++        json={"to_state": "In Progress"},
++        headers={"if-match": f'"{desc_sha}"'},
++    )
+     assert resp_match.status_code == 200
+ 
+ 
+diff --git a/kanban/workflows/engine.py b/kanban/workflows/engine.py
+index 22c38b65..b90c4f8e 100644
+--- a/kanban/workflows/engine.py
++++ b/kanban/workflows/engine.py
+@@ -385,8 +385,14 @@ class TransitionEngine:
+ 
+         if if_match is not None:
+             raw_etag = if_match.strip()
+-            if raw_etag.startswith("W/"):
+-                raw_etag = raw_etag[2:].strip()
++            if raw_etag.startswith(("W/", "w/")):
++                raise ProblemException(
++                    code="PRECONDITION_FAILED",
++                    status=412,
++                    title="Precondition Failed",
++                    detail="Weak ETags are not permitted in If-Match headers",
++                    current_etag=current_etag,
++                )
+             client_hex = raw_etag.strip('"')
+             if client_hex.lower() not in (current_etag_hex.lower(), current_sha256_hex.lower()):
+                 raise ProblemException(

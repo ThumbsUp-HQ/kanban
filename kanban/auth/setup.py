@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 SETUP_TOKEN_PREFIX: Final[str] = "kb_setup_"  # noqa: S105
-SETUP_TOKEN_REGEX: Final[re.Pattern[str]] = re.compile(r"^kb_setup_[A-Za-z0-9_-]{43}$")
+SETUP_TOKEN_REGEX: Final[re.Pattern[str]] = re.compile(r"\Akb_setup_[A-Za-z0-9_-]{43}\Z")
 # CASCADING CONTRACT [CRYP-02]: Frozen KB_AUTH_PEPPER HKDF purpose for first-boot setup tokens.
 SETUP_SUBKEY_PURPOSE: Final[str] = "setup/claim-token"
 DEFAULT_SETUP_TTL_SECONDS: Final[int] = 3600
