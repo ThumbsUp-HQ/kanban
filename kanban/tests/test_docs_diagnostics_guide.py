@@ -1,6 +1,6 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""Unit tests for Admin Diagnostics and Link Inspector Studio Guide (KAN-351)."""
+"""Unit tests for System Health Checks and Troubleshooting guide (KAN-351 / KAN-903)."""
 
 from __future__ import annotations
 
@@ -16,9 +16,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_PATH = (
     REPO_ROOT / "kanban" / "web" / "src" / "features" / "docs-center" / "wikiManifest.ts"
 )
-WIKI_DIR = Path(os.environ.get("KANBAN_WIKI_PATH", "/home/adamoutler/kanban/thumbs-up-kanban.wiki"))
-CHAPTER_SLUG = "admin-diagnostics-and-link-inspector-studio"
-MARKDOWN_FILENAME = "Admin-Diagnostics-and-Link-Inspector-Studio.md"
+_LOCAL_WIKI = REPO_ROOT / "thumbs-up-kanban.wiki"
+_DEFAULT_WIKI = (
+    str(_LOCAL_WIKI) if _LOCAL_WIKI.is_dir() else "/home/adamoutler/kanban/thumbs-up-kanban.wiki"
+)
+WIKI_DIR = Path(os.environ.get("KANBAN_WIKI_PATH", _DEFAULT_WIKI))
+CHAPTER_SLUG = "system-health-and-troubleshooting"
+MARKDOWN_FILENAME = "System-Health-and-Troubleshooting.md"
 
 
 def load_chapter() -> tuple[str, dict[str, Any]]:
@@ -48,9 +52,9 @@ def test_diagnostics_guide_taxonomy() -> None:
     assert CHAPTER_SLUG in CHAPTER_TAXONOMY
     tax = CHAPTER_TAXONOMY[CHAPTER_SLUG]
     assert tax["category"] == "guide"
-    assert tax["track"] == "Step-by-Step Guides"
-    assert tax["subtrack"] == "Diagnostics & Maintenance"
-    assert tax["audience"] == "System Administrators & Core Maintainers"
+    assert tax["track"] == "Self-Hosting, SSO & Administration"
+    assert tax["subtrack"] == "Health Checks & Diagnostics"
+    assert tax["audience"] == "System Administrators & SREs"
 
 
 def test_diagnostics_guide_markdown_content() -> None:
@@ -58,13 +62,8 @@ def test_diagnostics_guide_markdown_content() -> None:
     content, meta = load_chapter()
 
     # Title verification
-    assert content.startswith(
-        "# [Guide] Admin Diagnostics and Link Inspector Studio Guide and Architecture Walkthrough"
-    )
-    assert (
-        meta["title"]
-        == "[Guide] Admin Diagnostics and Link Inspector Studio Guide and Architecture Walkthrough"
-    )
+    assert content.startswith("# System Health Checks, Troubleshooting, and Database Integrity")
+    assert meta["title"] == "System Health Checks, Troubleshooting, and Database Integrity"
     assert meta["category"] == "guide"
 
     # Core architecture concepts
