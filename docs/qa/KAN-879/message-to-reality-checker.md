@@ -1,3 +1,10 @@
+## Turn-1 Primary Source Files
+- `mcp/lod.py` (`L21-L360`): `SHORT_ETAG_LEN`, `short_etag()`, unified 3-tier `_project_issue_summary` / `_project_issue_standard` / `_project_issue_full`, `_project_child_issue`, `_project_links_field`, `_hydrate_cycle_name`, `_hydrate_module_names`.
+- `mcp/surfaces/agent/read_ticket.py` (`L30-L120`, `L307-L537`, `L580-L744`): slim `READ_TICKET_SCHEMA`, `normalize_read_ticket_args()`, `format_compact_comments()`, paginated `_load_comments()`, `_load_workpad_markdown()`, `_load_cycle_name()`, `_load_module_names()`, `asyncio.gather` in `read_ticket()`.
+- `mcp/surfaces/agent/__init__.py` (`L17-L76`): registers `pre_validate=normalize_read_ticket_args` on `read_ticket` `ToolSpec`.
+- `mcp/surfaces/agent/update_ticket.py` (`L26-L49`, `L190-L275`, `L416-L426`): widens `_ETAG_PATTERN` & `if_match` schema to `^[0-9a-f]{12,64}$`, updates hint, prefix-matches against `current_sha`.
+- `mcp/bench/token_benchmark.py` (`L15-L45`): raises `_MIN_TOKEN_REDUCTION_PCT = 85.0`.
+
 # Verification Summary for Reality Checker: KAN-879
 
 ## Scope Implemented

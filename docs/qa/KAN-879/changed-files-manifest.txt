@@ -1,4 +1,3 @@
-## Turn-1 Primary Source Files
 90b904a318ae157c6e8790458291b9f67ce308c5c47d756f861aed3718184cb3  mcp/bench/token_benchmark.py
 3e85d9fc82502e70007764be56cbfb98e2fb8ac662e72e0cf0cbc836bef2ca8b  mcp/lod.py
 0430ed9f24c723c6809962543ba8c368164cd3219b756eaefa4cd079529f67c1  mcp/surfaces/agent/__init__.py
@@ -13,6 +12,6 @@ fdff3335844c82dec8bb5b814287b3c93c3961758c29d7c3f621550ca82c09bd  mcp/tests/test
 f384c2a079cd0da0200fc8fc5313a52eefbd6835c23ee6252429e11a3828c91a  mcp/tests/test_token_benchmark.py
 6d9de4ae3972dd7b4abb935448311bd5c1d9520e890ae506194592c1f55b7e0a  docs/qa/KAN-879/build-check.txt
 39e948aca2521424bf45c1fc23669b4c7a96cb039cf2e3fa01d2e32745481ab6  docs/qa/KAN-879/git-diff.patch
-72e35044a63bd17d17f7aa7655555fdfb618847f481ff1c45082ea3aba3d96ad  docs/qa/KAN-879/message-to-reality-checker.md
+06c2b84aa1fb12f55a9a79f962c3ddf5aeef33c8c9619249dc7dbe24e82e6e27  docs/qa/KAN-879/message-to-reality-checker.md
 b6ea10473f5f942b35a9d3acc06f52cbf15d57f8e946315d359c8f2bbad909ba  docs/qa/KAN-879/read-ticket-lod-comparison.yaml
 8aebb5816d2e691ab6cdc777bdab8f7c3d877017f15f15c7d09b25cb06014b30  docs/qa/KAN-879/unit-test-results.txt
