@@ -1,9 +1,9 @@
 diff --git a/scripts/drain_cancelled_gate_queue.py b/scripts/drain_cancelled_gate_queue.py
 new file mode 100644
-index 000000000..8536ac84d
+index 000000000..7ed4d9427
 --- /dev/null
 +++ b/scripts/drain_cancelled_gate_queue.py
-@@ -0,0 +1,2496 @@
+@@ -0,0 +1,2513 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Serialized overnight drainer for [DONE]/[done] tickets staged in Cancelled.
@@ -1265,6 +1265,20 @@ index 000000000..8536ac84d
 +    "P": "\u2029",
 +}
 +_YAML_DQ_HEX_WIDTHS: Final[dict[str, int]] = {"x": 2, "u": 4, "U": 8}
++_UNICODE_MAX_CODEPOINT: Final[int] = 0x10FFFF
++
++
++def _decode_yaml_hex_escape(raw_hex: str) -> str:
++    """Decode YAML hex escape, rejecting non-hex, >U+10FFFF, and lone surrogates."""
++    try:
++        code_point = int(raw_hex, 16)
++    except ValueError as exc:
++        msg = f"Invalid hex escape in YAML double-quoted scalar: {raw_hex!r}"
++        raise McpTransportError(msg) from exc
++    if code_point > _UNICODE_MAX_CODEPOINT or _SURROGATE_MIN <= code_point <= _SURROGATE_MAX:
++        msg = f"Invalid or surrogate Unicode code point in YAML scalar: U+{code_point:04X}"
++        raise McpTransportError(msg)
++    return chr(code_point)
 +
 +
 +def _decode_double_quoted_yaml(raw: str) -> str:
@@ -1272,6 +1286,9 @@ index 000000000..8536ac84d
 +    try:
 +        decoded = json.loads(raw)
 +        if isinstance(decoded, str):
++            if _has_surrogates(decoded):
++                msg = "Invalid UTF-16 lone surrogate in YAML double-quoted scalar"
++                raise McpTransportError(msg)
 +            return decoded
 +    except json.JSONDecodeError:
 +        pass
@@ -1291,7 +1308,7 @@ index 000000000..8536ac84d
 +            idx += 2
 +        elif nxt in _YAML_DQ_HEX_WIDTHS and idx + 2 + _YAML_DQ_HEX_WIDTHS[nxt] <= length:
 +            width = _YAML_DQ_HEX_WIDTHS[nxt]
-+            out.append(chr(int(inner[idx + 2 : idx + 2 + width], 16)))
++            out.append(_decode_yaml_hex_escape(inner[idx + 2 : idx + 2 + width]))
 +            idx += 2 + width
 +        else:
 +            out.append(ch + nxt)
@@ -2502,10 +2519,10 @@ index 000000000..8536ac84d
 +    sys.exit(main())
 diff --git a/scripts/tests/test_drain_cancelled_gate_queue.py b/scripts/tests/test_drain_cancelled_gate_queue.py
 new file mode 100644
-index 000000000..8275c289e
+index 000000000..cc866bffe
 --- /dev/null
 +++ b/scripts/tests/test_drain_cancelled_gate_queue.py
-@@ -0,0 +1,2473 @@
+@@ -0,0 +1,2481 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Unit tests for scripts.drain_cancelled_gate_queue."""
@@ -4806,6 +4823,14 @@ index 000000000..8275c289e
 +    assert mod.parse_inline_safe_yaml(r'dq_esc: "a\ b\x41\u0042\U00000043\z"') == {
 +        "dq_esc": "a bABC\\z"
 +    }
++    for bad_dq_yaml in (
++        r'a: "\xZZ"',
++        r'a: "\UFFFFFFFF"',
++        r'a: "\x41\uD800"',
++        r'a: "\uD800"',
++    ):
++        with pytest.raises(mod.McpTransportError):
++            mod.parse_inline_safe_yaml(bad_dq_yaml)
 +
 +    with pytest.raises(mod.McpTransportError, match="Unterminated"):
 +        mod.parse_inline_safe_yaml("items: [{key: KAN-1\n")

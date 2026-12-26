@@ -1,6 +1,6 @@
 === COMMIT ===
 $ git rev-parse HEAD
-5ebfe4fd0225196c99157d394961d81e09e24d3d
+fdea359ae5128542486c38a30b1a68ff03fd693a
 === RUFF CHECK ===
 $ uv run ruff check scripts/drain_cancelled_gate_queue.py scripts/tests/test_drain_cancelled_gate_queue.py
 All checks passed!
