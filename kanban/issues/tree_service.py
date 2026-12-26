@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import deque
 from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import select, text
@@ -40,10 +41,11 @@ from kanban.security.permissions import Capability, require_capability
 from kanban.security.push_protection import enforce_secret_push_protection
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.board_rank import allocate_initial_board_rank
-from kanban.services.principals import resolve_single_workspace_principal
+from kanban.services.principals import ResolvedPrincipal, resolve_single_workspace_principal
 from kanban.services.projects import get_project_or_404
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from datetime import date
 
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -243,9 +245,9 @@ async def _resolve_parent(
 def _traverse_all_nodes(root: IssueTreeNode) -> list[IssueTreeNode]:
     """Collect all nodes in breadth-first traversal order."""
     nodes: list[IssueTreeNode] = []
-    queue: list[IssueTreeNode] = [root]
+    queue: deque[IssueTreeNode] = deque([root])
     while queue:
-        curr = queue.pop(0)
+        curr = queue.popleft()
         nodes.append(curr)
         queue.extend(curr.children)
     return nodes
@@ -285,6 +287,52 @@ def _resolve_single_label(
     )
 
 
+async def _get_eligible_principal_ids_for_project(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    candidate_ids: Sequence[uuid.UUID],
+) -> set[uuid.UUID]:
+    """Return the subset of candidate_ids that are active USER/AGENT with project VIEW."""
+    if not candidate_ids:
+        return set()
+    active_ids = set(
+        (
+            await session.execute(
+                select(Principal.id).where(
+                    Principal.id.in_(candidate_ids),
+                    Principal.workspace_id == workspace_id,
+                    Principal.status == "ACTIVE",
+                    Principal.principal_type.in_(["USER", "AGENT"]),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    # Delegate strictly to the canonical SECURITY DEFINER ERA capability helper
+    # so explicit DENY (direct or via PrincipalGroupClosure) always wins over
+    # workspace/project role_bindings.
+    view_ids = set(
+        (
+            await session.execute(
+                text(
+                    "SELECT pid FROM filter_principals_with_object_view("
+                    "  :project_id, CAST(:candidate_ids AS uuid[])"
+                    ") AS pid"
+                ),
+                {
+                    "project_id": project_id,
+                    "candidate_ids": list(candidate_ids),
+                },
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return active_ids & view_ids
+
+
 async def _is_principal_eligible_for_project(
     session: AsyncSession,
     workspace_or_caller: uuid.UUID | PrincipalContext,
@@ -297,36 +345,10 @@ async def _is_principal_eligible_for_project(
         if isinstance(workspace_or_caller, uuid.UUID)
         else workspace_or_caller.workspace_id
     )
-    p_row = (
-        await session.execute(
-            select(Principal.id).where(
-                Principal.id == principal_id,
-                Principal.workspace_id == workspace_id,
-                Principal.status == "ACTIVE",
-                Principal.principal_type.in_(["USER", "AGENT"]),
-            )
-        )
-    ).scalar_one_or_none()
-    if p_row is None:
-        return False
-
-    # Delegate strictly to the canonical SECURITY DEFINER ERA capability helper
-    # so explicit DENY (direct or via PrincipalGroupClosure) always wins over
-    # workspace/project role_bindings.
-    era_row = (
-        await session.execute(
-            text(
-                "SELECT 1 FROM filter_principals_with_object_view("
-                "  :project_id, ARRAY[:principal_id]::uuid[]"
-                ")"
-            ),
-            {
-                "project_id": project_id,
-                "principal_id": principal_id,
-            },
-        )
-    ).first()
-    return era_row is not None
+    eligible = await _get_eligible_principal_ids_for_project(
+        session, workspace_id, project_id, [principal_id]
+    )
+    return principal_id in eligible
 
 
 async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
@@ -622,6 +644,9 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
         return [lbl.id for lbl in resolved_objs]
 
     # Pre-validate all node fields (dates, summary bounds, assignees) before DB execution
+    resolved_cache: dict[str, ResolvedPrincipal | None] = {}
+    candidate_ids: list[uuid.UUID] = []
+    candidate_id_set: set[uuid.UUID] = set()
     resolved_nodes_data: list[dict[str, Any]] = []
     for node in all_nodes:
         _validate_dates(node.start_date, node.due_date)
@@ -642,9 +667,7 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                 detail=f"Issue cannot have more than {MAX_ASSIGNEES_PER_NODE} assignees",
             )
 
-        resolved_principals: list[uuid.UUID] = []
-        resolved_free_text: list[str] = []
-
+        node_assignee_entries: list[tuple[str, bool, uuid.UUID | None]] = []
         for raw_a in node.assignees:
             a_str = str(raw_a).strip()
             is_uuid_input = False
@@ -654,15 +677,47 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
             except ValueError:
                 pass
 
-            resolved = await resolve_single_workspace_principal(
-                session,
-                project.workspace_id,
-                a_str,
-                caller_principal_id=caller.principal_id,
-                project_id=project.id,
-            )
+            if a_str not in resolved_cache:
+                resolved_cache[a_str] = await resolve_single_workspace_principal(
+                    session,
+                    project.workspace_id,
+                    a_str,
+                    caller_principal_id=caller.principal_id,
+                    project_id=project.id,
+                )
+            resolved = resolved_cache[a_str]
             found_user_id = resolved.id if resolved is not None else None
+            if found_user_id is not None and found_user_id not in candidate_id_set:
+                candidate_id_set.add(found_user_id)
+                candidate_ids.append(found_user_id)
+            node_assignee_entries.append((a_str, is_uuid_input, found_user_id))
 
+        resolved_nodes_data.append(
+            {
+                "node": node,
+                "summary": clean_summary,
+                "description": clean_desc,
+                "state": st,
+                "priority": pr,
+                "cycle_id": cy,
+                "module_ids": mods,
+                "label_ids": lbls,
+                "assignee_entries": node_assignee_entries,
+            }
+        )
+
+    eligible_principal_ids = await _get_eligible_principal_ids_for_project(
+        session,
+        project.workspace_id,
+        project.id,
+        candidate_ids,
+    )
+
+    for item in resolved_nodes_data:
+        resolved_principals: list[uuid.UUID] = []
+        resolved_free_text: list[str] = []
+
+        for a_str, is_uuid_input, found_user_id in item["assignee_entries"]:
             # 3. If UUID, '@' prefix, 'me', or principal exists: verify canonical access
             if (
                 found_user_id is not None
@@ -670,9 +725,7 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                 or a_str.startswith("@")
                 or a_str.lower() == "me"
             ):
-                if found_user_id is None or not await _is_principal_eligible_for_project(
-                    session, project.workspace_id, project.id, found_user_id
-                ):
+                if found_user_id is None or found_user_id not in eligible_principal_ids:
                     msg_ineligible = (
                         f"The specified principal '{a_str}' is not eligible "
                         "for assignment in this project"
@@ -709,20 +762,8 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                 detail=f"Issue cannot have more than {MAX_FREE_TEXT_ASSIGNEES} free-text assignees",
             )
 
-        resolved_nodes_data.append(
-            {
-                "node": node,
-                "summary": clean_summary,
-                "description": clean_desc,
-                "state": st,
-                "priority": pr,
-                "cycle_id": cy,
-                "module_ids": mods,
-                "label_ids": lbls,
-                "principals": resolved_principals,
-                "free_texts": resolved_free_text,
-            }
-        )
+        item["principals"] = resolved_principals
+        item["free_texts"] = resolved_free_text
 
     # Map node objects to resolved data
     node_to_data = {id(item["node"]): item for item in resolved_nodes_data}
@@ -740,9 +781,9 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                 f"{project.identifier}-{parent_issue.sequence_id}" if parent_issue else None
             )
 
-            queue: list[tuple[IssueTreeNode, uuid.UUID | None, str | None, bool]] = [
-                (tree, initial_parent_id, initial_parent_key, True)
-            ]
+            queue: deque[tuple[IssueTreeNode, uuid.UUID | None, str | None, bool]] = deque(
+                [(tree, initial_parent_id, initial_parent_key, True)]
+            )
 
             total_nodes = len(resolved_nodes_data)
             seq_row = (
@@ -774,7 +815,7 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
 
             seq_idx = 0
             while queue:
-                curr_node, curr_parent_id, curr_parent_key, is_root = queue.pop(0)
+                curr_node, curr_parent_id, curr_parent_key, is_root = queue.popleft()
                 data = node_to_data[id(curr_node)]
 
                 seq_id = allocated_seqs[seq_idx]
