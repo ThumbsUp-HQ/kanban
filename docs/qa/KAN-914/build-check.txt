@@ -3,8 +3,8 @@ $ uv run ruff check kanban/workflows/engine.py kanban/api/v1/auth_mfa.py kanban/
 All checks passed!
 EXIT=0
 === MYPY ===
-$ uv run mypy kanban/workflows/engine.py kanban/api/v1/auth_mfa.py kanban/api/v1/auth_webauthn.py kanban/auth/setup.py kanban/tests/workflows/test_if_match_strong_etag.py kanban/tests/api/test_auth_mfa_fail_closed.py
-Success: no issues found in 6 source files
+$ uv run mypy kanban/workflows/engine.py kanban/api/v1/auth_mfa.py kanban/api/v1/auth_webauthn.py kanban/auth/setup.py kanban/tests/workflows/test_if_match_strong_etag.py kanban/tests/api/test_auth_mfa_fail_closed.py kanban/tests/api/test_sec_auth_008.py kanban/tests/api/test_sec_auth_009.py kanban/tests/api/test_sec_auth_020.py kanban/tests/workflows/test_transition_engine.py
+Success: no issues found in 10 source files
 EXIT=0
 === LINT_IMPORTS ===
 $ uv run lint-imports
@@ -32,7 +32,7 @@ mcp forbidden from importing database KEPT (106 ignored imports)
 Contracts: 2 kept, 0 broken.
 EXIT=0
 === CHECK_NO_DASHES ===
-$ uv run python -m scripts.check_no_dashes --all
+$ python3 scripts/check_no_dashes.py --all
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-sec-auth-06c6f949/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 EXIT=0
 === SECRET_SCAN_GATE ===

@@ -1,7 +1,7 @@
 476325172d3642220fa3dc29a1629398cf9cce04156aafa5e1e672427373c325  docs/qa/KAN-914/api-specialist-review.md
-0a5756fd8548804a52627e3dd809363719023a2db5cbd323f611238f902773f5  docs/qa/KAN-914/build-check.txt
-0cf98417a078f05bdd7b3320f03d1c436df81f6c0c6d07a9b98425035b637ac9  docs/qa/KAN-914/git-diff.patch
-eb00748e965fb4ba20eae3585123d9909b4ba4cc7f4eec0f03d302a741c99dde  docs/qa/KAN-914/message-to-reality-checker.md
+bea90742046d90555f76c59cf69d2d7ff2b15acbe49362b0114741cfd7de9745  docs/qa/KAN-914/build-check.txt
+8959f94a7d37203be44daa726e9cd7d4509cfb287638a7bed6b8883c789330d8  docs/qa/KAN-914/git-diff.patch
+e692dcef788de5fae7211f27d46951292c74de9ec7ec416d73b58f1e39c7daba  docs/qa/KAN-914/message-to-reality-checker.md
 15bfdb7197acf2885ac3a04a3ed44be68128597b3690744e79e314d385d9ae49  docs/qa/KAN-914/ui-specialist-review.md
 fd2e1e4947fc61469ac486e38167b1cf043e48a11c2a951433d6d2d81835c7da  docs/qa/KAN-914/unit-test-results.txt
 c87c24902588b8a864b514ca97eff63417006aadeb532313e644146a52a24c50  kanban/api/v1/auth_mfa.py
