@@ -34,4 +34,4 @@ All Round 3 Clean-Room Reality Checker findings (`C1`, `M1`, `M2`, `M3`, `M4`, `
 6. **M4 (Clean Proof Packet):**
    - Regenerated `docs/qa/KAN-910/git-diff.patch` strictly scoped to `scripts/drain_cancelled_gate_queue.py` and `scripts/tests/test_drain_cancelled_gate_queue.py` against merge-base `9e692b6773eb3064d8a6e31759545b2bf888eddf` (zero unrelated files).
    - Recorded `git rev-parse HEAD`, exact CLI commands, and `EXIT=0` in `unit-test-results.txt` and `build-check.txt`.
-   - Reset `api-specialist-review.md` to `Pending Round 6 backend-architect review`, kept `ui-specialist-review.md` as `N/A - Non-UI CLI Script Ticket`, and verified with `uv run kanban-ctl verify-qa-packets --ticket KAN-910 --refresh-manifests --check-line-ranges`.
+   - Attached `APPROVED` `KAN-910-r6-api-specialist-review.md` to `api-specialist-review.md`, kept `ui-specialist-review.md` as `N/A - Non-UI CLI Script Ticket`, and verified with `uv run kanban-ctl verify-qa-packets --ticket KAN-910 --refresh-manifests --check-line-ranges`.

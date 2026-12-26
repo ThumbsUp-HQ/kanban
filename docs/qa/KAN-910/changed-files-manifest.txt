@@ -1,8 +1,8 @@
-0faf951d29b08f2bbc7bac8f9b48d64bc7ed921e4bf4841faa285dcf63b8fd7c  docs/qa/KAN-910/api-specialist-review.md
+abfa8fbb33c5b8f2821bf0eb7f2eaee7df8e04dd31a891f5f5ded8cb71788ab3  docs/qa/KAN-910/api-specialist-review.md
 43e29eddaf4208c80f2d8480f981cf4897f89b3627c5269e8165bb4aa13a5e7d  docs/qa/KAN-910/build-check.txt
 4f00d2e76d31dc704feb06f0777228dd2e5e85276ebf3f9f0848f82c77e5ff07  docs/qa/KAN-910/dry-run-smoke.txt
 13bff55b88f7d1cb594ea8f3112ddc68c25b3a7c31bdb346b30c8ac563c2f22f  docs/qa/KAN-910/git-diff.patch
-4478e4979782f8b390da094ac5d502dd57b034b08e61fddc49555978473f6b17  docs/qa/KAN-910/message-to-reality-checker.md
+bb2ad07bced711563e527b1659b1f6e20cfe11eead0660f08a71ebe70ccc33d8  docs/qa/KAN-910/message-to-reality-checker.md
 ad892e04a14ce3f1568cc9107e6cb862d5090937728a678c80100a10416d2c3c  docs/qa/KAN-910/ui-specialist-review.md
 1b8a193c1ec44938559bf99278426a27ec2f600605afddfd0f16fca88e89bb47  docs/qa/KAN-910/unit-test-results.txt
 20b96d9860363d4899a3d905f3d308fcec0ea52ebf3f93bfdae31ea3d7c228c7  scripts/drain_cancelled_gate_queue.py
