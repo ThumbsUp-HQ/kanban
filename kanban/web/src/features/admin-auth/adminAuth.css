@@ -824,7 +824,7 @@
 
 .auth-badge-provider--ldap {
   background: var(--bg-hover);
-  color: var(--accent-primary);
+  color: var(--accent-text);
   border-color: var(--border-subtle);
 }
 

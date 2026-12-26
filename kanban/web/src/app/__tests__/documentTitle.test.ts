@@ -23,8 +23,8 @@ describe('documentTitle module', () => {
   });
 
   describe('BRAND_TITLE', () => {
-    it('equals "kanban"', () => {
-      expect(BRAND_TITLE).toBe('kanban');
+    it('equals "👍kanban" per AGENTS.md brand convention', () => {
+      expect(BRAND_TITLE).toBe('👍kanban');
     });
   });
 
@@ -75,26 +75,31 @@ describe('documentTitle module', () => {
     });
 
     it('appends BRAND_TITLE when not already present at the end', () => {
-      expect(formatDocumentTitle(['Login'])).toBe('Login - kanban');
-      expect(formatDocumentTitle(['Docs', 'System Overview'])).toBe('Docs - System Overview - kanban');
-    });
-
-    it('does not duplicate BRAND_TITLE if already present at the end', () => {
-      expect(formatDocumentTitle(['kanban'])).toBe('kanban');
-      expect(formatDocumentTitle(['Docs', 'kanban'])).toBe('Docs - kanban');
-      expect(formatDocumentTitle(['About', 'Kanban'])).toBe('About - Kanban');
-    });
-
-    it('strips leading thumbs from each part', () => {
-      expect(formatDocumentTitle(['👍 Work Items', '👍 Alpha Project'])).toBe(
-        'Work Items - Alpha Project - kanban',
+      expect(formatDocumentTitle(['Login'])).toBe('Login - 👍kanban');
+      expect(formatDocumentTitle(['Docs', 'System Overview'])).toBe(
+        'Docs - System Overview - 👍kanban',
       );
-      expect(formatDocumentTitle(['👍kanban'])).toBe('kanban');
+    });
+
+    it('normalizes trailing brand segment without duplicating BRAND_TITLE', () => {
+      expect(formatDocumentTitle(['kanban'])).toBe('👍kanban');
+      expect(formatDocumentTitle(['👍kanban'])).toBe('👍kanban');
+      expect(formatDocumentTitle(['Docs', 'kanban'])).toBe('Docs - 👍kanban');
+      expect(formatDocumentTitle(['About', 'Kanban'])).toBe('About - 👍kanban');
+    });
+
+    it('strips leading thumbs from prefix parts to prevent double thumbs', () => {
+      expect(formatDocumentTitle(['👍 Work Items', '👍 Alpha Project'])).toBe(
+        'Work Items - Alpha Project - 👍kanban',
+      );
+      expect(formatDocumentTitle(['Docs', '👍kanban: System Overview'])).toBe(
+        'Docs - kanban: System Overview - 👍kanban',
+      );
     });
 
     it('filters out null, undefined, and blank parts while joining remaining parts', () => {
       expect(formatDocumentTitle(['Work Items', null, '  ', undefined, 'Project X'])).toBe(
-        'Work Items - Project X - kanban',
+        'Work Items - Project X - 👍kanban',
       );
     });
   });
@@ -106,19 +111,31 @@ describe('documentTitle module', () => {
       const { unmount } = renderHook(() => {
         useDocumentTitle('Custom Page');
       });
-      expect(document.title).toBe('Custom Page - kanban');
+      expect(document.title).toBe('Custom Page - 👍kanban');
 
       unmount();
       expect(document.title).toBe('Initial Page Title');
     });
 
-    it('does not double-append brand title if title already ends with BRAND_TITLE', () => {
+    it('does not double-append brand title if title already ends with BRAND_TITLE or kanban', () => {
       document.title = 'Initial Title';
 
-      const { unmount } = renderHook(() => {
-        useDocumentTitle('Dashboard - kanban');
-      });
-      expect(document.title).toBe('Dashboard - kanban');
+      const { rerender, unmount } = renderHook(
+        ({ t }: { t: string }) => {
+          useDocumentTitle(t);
+        },
+        { initialProps: { t: 'Dashboard - 👍kanban' } },
+      );
+      expect(document.title).toBe('Dashboard - 👍kanban');
+
+      rerender({ t: 'Dashboard - kanban' });
+      expect(document.title).toBe('Dashboard - 👍kanban');
+
+      rerender({ t: '👍kanban' });
+      expect(document.title).toBe('👍kanban');
+
+      rerender({ t: '👍' });
+      expect(document.title).toBe('👍kanban');
 
       unmount();
       expect(document.title).toBe('Initial Title');
@@ -133,25 +150,25 @@ describe('documentTitle module', () => {
         },
         { initialProps: { title: undefined as string | null | undefined } },
       );
-      expect(document.title).toBe('kanban');
+      expect(document.title).toBe('👍kanban');
 
       rerender({ title: null });
-      expect(document.title).toBe('kanban');
+      expect(document.title).toBe('👍kanban');
 
       rerender({ title: 'New Title' });
-      expect(document.title).toBe('New Title - kanban');
+      expect(document.title).toBe('New Title - 👍kanban');
 
       unmount();
       expect(document.title).toBe('Previous Title');
     });
 
-    it('strips leading thumbs when formatting through useDocumentTitle', () => {
+    it('strips leading thumbs on prefix when formatting through useDocumentTitle', () => {
       document.title = 'Base Title';
 
       const { unmount } = renderHook(() => {
         useDocumentTitle('👍 Settings');
       });
-      expect(document.title).toBe('Settings - kanban');
+      expect(document.title).toBe('Settings - 👍kanban');
 
       unmount();
       expect(document.title).toBe('Base Title');
@@ -166,10 +183,10 @@ describe('documentTitle module', () => {
         },
         { initialProps: { title: 'First Section' } },
       );
-      expect(document.title).toBe('First Section - kanban');
+      expect(document.title).toBe('First Section - 👍kanban');
 
       rerender({ title: 'Second Section' });
-      expect(document.title).toBe('Second Section - kanban');
+      expect(document.title).toBe('Second Section - 👍kanban');
 
       unmount();
       expect(document.title).toBe('Base Title');

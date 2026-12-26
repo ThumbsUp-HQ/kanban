@@ -12,6 +12,7 @@ import React, {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { MediaViewport, type MediaBackdropKind } from './MediaViewport';
+import { useFocusTrap } from '../../features/drawer/useFocusTrap';
 import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
@@ -42,39 +43,33 @@ export function MediaLightbox({
   safeFilename,
   triggerRef,
 }: MediaLightboxProps): JSX.Element | null {
+  const lightboxRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 
-  // Focus management and Escape key dismissal
+  useFocusTrap(isOpen, lightboxRef, {
+    autoFocus: true,
+    initialFocusRef: closeButtonRef,
+    restoreFocus: false,
+    onEscape: onClose,
+  });
+
   useEffect(() => {
     if (!isOpen) {
       return;
     }
-
-    // Save previous active element to restore upon close
-    const previousActiveElement = triggerRef?.current ?? (document.activeElement as HTMLElement | null);
-
-    // Focus close button initially
-    requestAnimationFrame(() => {
-      closeButtonRef.current?.focus();
-    });
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        onClose();
+    const triggerEl = triggerRef?.current ?? null;
+    const fallbackOpener = document.activeElement as HTMLElement | null;
+    return () => {
+      const target = triggerEl ?? fallbackOpener;
+      if (target && target.isConnected && typeof target.focus === 'function') {
+        target.focus();
       }
     };
-
-    window.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      previousActiveElement?.focus();
-    };
-  }, [isOpen, onClose, triggerRef]);
+  }, [isOpen, triggerRef]);
 
   const backdropDismissProps = useBackdropDismiss(onClose, {
     enabled: isOpen,
+    backdropRef: lightboxRef,
     shouldDismiss: () => !isTopLevelOverlayOpen(),
   });
 
@@ -84,11 +79,15 @@ export function MediaLightbox({
 
   const lightboxContent = (
     <div
+      {...backdropDismissProps}
+      ref={(el) => {
+        lightboxRef.current = el;
+        backdropDismissProps.ref(el);
+      }}
       className="media-lightbox-overlay"
       role="dialog"
       aria-modal="true"
       aria-label="Media Lightbox"
-      {...backdropDismissProps}
     >
       <div className="media-lightbox-content">
         <button

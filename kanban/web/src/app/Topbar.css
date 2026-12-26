@@ -81,7 +81,8 @@
 }
 
 .kb-topbar-new-issue-btn:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow: 0 0 0 2px var(--focus-ring);
 }
 
@@ -131,10 +132,11 @@
   border-color: var(--focus-ring);
   background: var(--bg-secondary-hover);
   color: var(--fg-primary);
-  outline: none;
 }
 
 .kb-search-trigger:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow: 0 0 0 2px var(--focus-ring);
 }
 
@@ -254,6 +256,24 @@
 .kb-avatar-button:hover,
 .kb-avatar-button:focus-visible {
   border-color: var(--focus-ring);
+}
+
+.kb-avatar-button:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+@media (forced-colors: active) {
+  .kb-topbar-hamburger:focus-visible,
+  .kb-topbar-new-issue-btn:focus-visible,
+  .kb-search-trigger:focus-visible,
+  .kb-header-public-share-pill:focus-visible,
+  .kb-avatar-button:focus-visible,
+  .kb-theme-radio:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }
 
 .kb-avatar-button .user-avatar--lg,

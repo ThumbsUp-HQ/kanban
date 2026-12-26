@@ -110,6 +110,11 @@ export function HelpDrawer({ arg, onClose }: HelpDrawerProps): JSX.Element {
   const chapter: WikiChapter =
     getChapter(activeSlug) ?? WIKI_CHAPTERS[0] ?? fallbackChapter;
 
+  const prefersReducedMotion = (): boolean =>
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
   // Scroll to section when anchor is set or changes
   const scrollToAnchor = (anchorId: string, smooth = true): void => {
     setActiveAnchor(anchorId);
@@ -117,7 +122,8 @@ export function HelpDrawer({ arg, onClose }: HelpDrawerProps): JSX.Element {
     if (!bodyRef.current) return;
     const targetEl = resolveSectionElement(bodyRef.current, anchorId);
     if (targetEl) {
-      targetEl.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+      const behavior = smooth && !prefersReducedMotion() ? 'smooth' : 'auto';
+      targetEl.scrollIntoView({ behavior, block: 'start' });
     }
   };
 
@@ -133,7 +139,8 @@ export function HelpDrawer({ arg, onClose }: HelpDrawerProps): JSX.Element {
       if (cancelled || !bodyRef.current) return;
       const targetEl = resolveSectionElement(bodyRef.current, activeAnchor);
       if (targetEl) {
-        targetEl.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+        const behavior = smooth && !prefersReducedMotion() ? 'smooth' : 'auto';
+        targetEl.scrollIntoView({ behavior, block: 'start' });
       }
     };
 

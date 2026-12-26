@@ -226,7 +226,7 @@
 .link-item-key {
   font-family: var(--font-mono, monospace);
   font-weight: 600;
-  color: var(--accent-primary);
+  color: var(--accent-text);
 }
 
 .link-item-title {

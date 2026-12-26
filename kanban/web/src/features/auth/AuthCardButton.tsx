@@ -30,9 +30,7 @@ export function AuthCardButton({
 }: AuthCardButtonProps): JSX.Element {
   const isLdap = card.provider_kind === 'LDAP';
 
-  const accessibleName = isLdap
-    ? `Sign in with ${card.display_name}`
-    : `Continue with ${card.display_name}`;
+  const actionPrefix = isLdap ? 'Sign in with ' : 'Continue with ';
 
   const clampedDisplayName = clampText(card.display_name, 80);
   const clampedSubtext = clampText(card.button_subtext, 120);
@@ -52,7 +50,6 @@ export function AuthCardButton({
       type="button"
       className="auth-card-button"
       onClick={handleClick}
-      aria-label={accessibleName}
       aria-expanded={isLdap ? isLdapExpanded : undefined}
       aria-controls={isLdap && isLdapExpanded ? formId : undefined}
     >
@@ -61,18 +58,27 @@ export function AuthCardButton({
           {renderAuthIcon(card.icon_preset, 20)}
         </span>
         <div className="auth-card-text-wrap">
+          <span className="sr-only">{actionPrefix}</span>{' '}
           <span className="auth-card-display-name" title={card.display_name}>
             {clampedDisplayName}
           </span>
           {clampedSubtext ? (
-            <span className="auth-card-subtext" title={card.button_subtext ?? undefined}>
-              {clampedSubtext}
-            </span>
+            <>
+              {' '}
+              <span className="auth-card-subtext" title={card.button_subtext ?? undefined}>
+                {clampedSubtext}
+              </span>
+            </>
           ) : null}
         </div>
       </div>
       <div className="auth-card-meta">
-        {isPrimary ? <span className="auth-primary-badge">Primary</span> : null}
+        {isPrimary ? (
+          <>
+            {' '}
+            <span className="auth-primary-badge">Primary</span>
+          </>
+        ) : null}
         {isLdap ? (
           <span className="auth-card-chevron" aria-hidden="true">
             {isLdapExpanded ? '▾' : '▸'}

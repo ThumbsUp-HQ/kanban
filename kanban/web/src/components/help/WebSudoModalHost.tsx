@@ -6,6 +6,7 @@ import { QueryClientContext } from '@tanstack/react-query';
 import { apiClient, registerAal2StepUpHandler } from '../../api/client';
 import { SecondFactorStep } from '../../features/auth/SecondFactorStep';
 import type { MfaMethod } from '../../features/auth/authApi';
+import { useFocusTrap } from '../../features/drawer/useFocusTrap';
 import { StudioDocLink } from './StudioDocLink';
 import './ErrorHelpHint.css';
 
@@ -111,57 +112,12 @@ export function WebSudoModalHost(): JSX.Element | null {
     window.location.assign('/login');
   };
 
-  // Keyboard navigation: Escape key dismissal and Tab focus trapping (KAN-404)
-  useLayoutEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-
-    // Auto-focus first interactive element
-    modalRef.current
-      ?.querySelector<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      )
-      ?.focus();
-
-    const handleKeyDown = (e: KeyboardEvent): void => {
-      // Yield keyboard events (Escape, Tab focus) when HelpDrawer is open above modal (KAN-474)
-      if (document.querySelector('.kb-help-drawer')) {
-        return;
-      }
-
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        handleCancel();
-        return;
-      }
-
-      if (e.key === 'Tab') {
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-        const root = modalRef.current!;
-        const focusables = Array.from(
-          root.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-          ),
-        );
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last?.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first?.focus();
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen]);
+  // Keyboard navigation: Escape key dismissal, initial focus, focus restoration, and Tab focus trapping
+  useFocusTrap(isOpen, modalRef, {
+    autoFocus: true,
+    restoreFocus: true,
+    onEscape: handleCancel,
+  });
 
   if (!isOpen) {
     return null;

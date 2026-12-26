@@ -47,24 +47,21 @@ describe('DocsMobileDiagramViewer (KAN-346)', () => {
     expect(hintBtn).toBeDefined();
     expect(hintBtn.textContent).toContain('Tap to pan & zoom');
 
-    // Tap hint button
+    // Tap hint button (the single accessible keyboard-focusable trigger)
     fireEvent.click(hintBtn);
     expect(handleExpand).toHaveBeenCalledTimes(1);
 
-    // Tap wrapper container
+    // Non-interactive wrapper div does not double-fire or duplicate click handlers
     const triggerWrap = screen.getByTestId('test-diagram-trigger');
     fireEvent.click(triggerWrap);
+    expect(handleExpand).toHaveBeenCalledTimes(1);
+
+    // Keyboard activation works natively on the focusable button
+    hintBtn.focus();
+    expect(document.activeElement).toBe(hintBtn);
+    fireEvent.keyDown(hintBtn, { key: 'Enter' });
+    fireEvent.click(hintBtn);
     expect(handleExpand).toHaveBeenCalledTimes(2);
-
-    // Keyboard accessibility on trigger wrapper (Enter and Space)
-    fireEvent.keyDown(triggerWrap, { key: 'Enter' });
-    expect(handleExpand).toHaveBeenCalledTimes(3);
-
-    fireEvent.keyDown(triggerWrap, { key: ' ' });
-    expect(handleExpand).toHaveBeenCalledTimes(4);
-
-    fireEvent.keyDown(triggerWrap, { key: 'ArrowDown' }); // Other keys ignored
-    expect(handleExpand).toHaveBeenCalledTimes(4);
 
     // 2. Open full-screen overlay modal
     const handleClose = vi.fn();

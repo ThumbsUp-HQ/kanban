@@ -39,9 +39,9 @@ describe('AuthCardButton (KB-P3-35)', () => {
     expect(screen.getByText('Okta SSO')).toBeDefined();
     expect(screen.getByText('Single Sign-on for workforce')).toBeDefined();
     expect(screen.getByText('Primary')).toBeDefined();
-    expect(screen.getByLabelText('Continue with Okta SSO')).toBeDefined();
 
     const btn = screen.getByRole('button', { name: /Continue with Okta SSO/i });
+    expect(btn.getAttribute('aria-label')).toBeNull();
     fireEvent.click(btn);
 
     expect(assignMock).toHaveBeenCalledWith(

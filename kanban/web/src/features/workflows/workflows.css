@@ -226,7 +226,7 @@
 
 .workflow-state-badge-to {
   border-color: var(--accent-primary);
-  color: var(--accent-primary);
+  color: var(--accent-text);
 }
 
 .workflow-back-link {
@@ -235,7 +235,7 @@
   gap: 6px;
   font-size: 0.875rem;
   font-weight: 500;
-  color: var(--accent-primary);
+  color: var(--accent-text);
   text-decoration: none;
   margin-bottom: 4px;
 }
@@ -1140,7 +1140,7 @@
   padding: 2px 6px;
   border-radius: 4px;
   background-color: var(--bg-hover);
-  color: var(--accent-primary, #2563eb);
+  color: var(--accent-text);
   border: 1px solid var(--border-subtle);
 }
 
@@ -1216,7 +1216,7 @@
 
 .repo-badge-status-syncing {
   background-color: rgba(59, 130, 246, 0.1);
-  color: var(--accent-primary, #2563eb);
+  color: var(--accent-text);
   border-color: rgba(59, 130, 246, 0.3);
 }
 

@@ -3,11 +3,12 @@
  * Accessible modal displaying comprehensive keyboard navigation and action shortcuts.
  */
 
-import React, { useEffect, useRef, type JSX } from 'react';
+import React, { useRef, type JSX } from 'react';
 import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
 } from '../hooks/useBackdropDismiss';
+import { useFocusTrap } from '../features/drawer/useFocusTrap';
 import { getModKeyLabel } from './shortcuts';
 import './ShortcutsCheatSheetModal.css';
 
@@ -45,33 +46,12 @@ export function ShortcutsCheatSheetModal({
   onClose,
 }: ShortcutsCheatSheetModalProps): JSX.Element | null {
   const dialogRef = useRef<HTMLDivElement>(null);
-  const previousActiveElementRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
-    if (isOpen) {
-      previousActiveElementRef.current = document.activeElement as HTMLElement | null;
-      dialogRef.current?.focus();
-    } else if (previousActiveElementRef.current) {
-      previousActiveElementRef.current.focus();
-      previousActiveElementRef.current = null;
-    }
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    function handleKeyDown(e: KeyboardEvent): void {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    }
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onClose]);
+  useFocusTrap(isOpen, dialogRef, {
+    autoFocus: true,
+    restoreFocus: true,
+    onEscape: onClose,
+  });
 
   const backdropDismissProps = useBackdropDismiss(onClose, {
     enabled: isOpen,

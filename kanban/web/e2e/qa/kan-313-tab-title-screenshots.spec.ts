@@ -173,8 +173,8 @@ test.describe('KAN-313 Visual Proofs: Browser Tab Title & DOM Verification Acros
     await page.waitForLoadState('networkidle');
 
     // Title assertion
-    await expect(page).toHaveTitle('Work Items - Platform Core - kanban');
-    expect(await page.title()).toBe('Work Items - Platform Core - kanban');
+    await expect(page).toHaveTitle('Work Items - Platform Core - 👍kanban');
+    expect(await page.title()).toBe('Work Items - Platform Core - 👍kanban');
 
     await page.screenshot({
       path: resolve(SCREENSHOT_DIR, '01-desktop-board-title-light.png'),
@@ -196,8 +196,8 @@ test.describe('KAN-313 Visual Proofs: Browser Tab Title & DOM Verification Acros
     await page.waitForLoadState('networkidle');
 
     // Title assertion
-    await expect(page).toHaveTitle('Work Items - Platform Core - kanban');
-    expect(await page.title()).toBe('Work Items - Platform Core - kanban');
+    await expect(page).toHaveTitle('Work Items - Platform Core - 👍kanban');
+    expect(await page.title()).toBe('Work Items - Platform Core - 👍kanban');
 
     await page.screenshot({
       path: resolve(SCREENSHOT_DIR, '02-desktop-board-title-dark.png'),
@@ -240,8 +240,8 @@ test.describe('KAN-313 Visual Proofs: Browser Tab Title & DOM Verification Acros
     await page.waitForLoadState('networkidle');
 
     // Title assertion
-    await expect(page).toHaveTitle('Docs - kanban: Executive Architecture and System Overview - kanban');
-    expect(await page.title()).toBe('Docs - kanban: Executive Architecture and System Overview - kanban');
+    await expect(page).toHaveTitle('Docs - kanban: Executive Architecture and System Overview - 👍kanban');
+    expect(await page.title()).toBe('Docs - kanban: Executive Architecture and System Overview - 👍kanban');
 
     await page.screenshot({
       path: resolve(SCREENSHOT_DIR, '04-mobile-portrait-docs-center-title.png'),

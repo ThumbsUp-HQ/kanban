@@ -71,7 +71,7 @@
 
 .kb-help-drawer-badge.kb-badge-informational {
   background: var(--bg-accent-subtle);
-  color: var(--brand-primary);
+  color: var(--accent-text);
   border: 1px solid var(--border-accent-subtle);
 }
 
@@ -99,7 +99,7 @@
 
 .kb-help-drawer-open-btn {
   font-size: 0.8125rem;
-  color: var(--accent-primary);
+  color: var(--accent-text);
   background: transparent;
   border: 1px solid var(--border-subtle);
   padding: 0.375rem 0.625rem;
@@ -185,7 +185,7 @@
 
 .kb-help-drawer-toc-link:hover,
 .kb-help-drawer-toc-link.active {
-  color: var(--accent-primary);
+  color: var(--accent-text);
   font-weight: 500;
 }
 

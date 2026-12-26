@@ -60,7 +60,7 @@
 .kb-pdf-card__download {
   font-size: 0.82rem;
   font-weight: 500;
-  color: var(--accent-primary, #1d4ed8);
+  color: var(--accent-text);
   text-decoration: none;
   padding: 4px 10px;
   border-radius: 6px;

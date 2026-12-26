@@ -27,7 +27,7 @@ describe('LocalAdminDisclosure (KB-P3-35)', () => {
     fireEvent.click(trigger);
     expect(trigger.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByLabelText(/Local Administrator Username/i)).toBeDefined();
-    expect(screen.getByLabelText(/Password/i)).toBeDefined();
+    expect(screen.getByLabelText(/^Password$/i)).toBeDefined();
 
     // Collapse disclosure on second click
     fireEvent.click(trigger);
@@ -75,7 +75,7 @@ describe('LocalAdminDisclosure (KB-P3-35)', () => {
     fireEvent.click(trigger);
 
     const userInput = screen.getByLabelText<HTMLInputElement>(/Local Administrator Username/i);
-    const pwdInput = screen.getByLabelText<HTMLInputElement>(/Password/i);
+    const pwdInput = screen.getByLabelText<HTMLInputElement>(/^Password$/i);
 
     fireEvent.change(userInput, { target: { value: 'admin' } });
     fireEvent.change(pwdInput, { target: { value: 'SuperSecret1234!' } });
@@ -111,7 +111,7 @@ describe('LocalAdminDisclosure (KB-P3-35)', () => {
     fireEvent.change(screen.getByLabelText(/Local Administrator Username/i), {
       target: { value: 'admin' },
     });
-    fireEvent.change(screen.getByLabelText(/Password/i), {
+    fireEvent.change(screen.getByLabelText(/^Password$/i), {
       target: { value: 'ValidPass12345!' },
     });
 
@@ -143,7 +143,7 @@ describe('LocalAdminDisclosure (KB-P3-35)', () => {
     fireEvent.change(screen.getByLabelText(/Local Administrator Username/i), {
       target: { value: 'admin' },
     });
-    fireEvent.change(screen.getByLabelText(/Password/i), {
+    fireEvent.change(screen.getByLabelText(/^Password$/i), {
       target: { value: 'ValidPass12345!' },
     });
 
@@ -177,7 +177,7 @@ describe('LocalAdminDisclosure (KB-P3-35)', () => {
     fireEvent.change(screen.getByLabelText(/Local Administrator Username/i), {
       target: { value: 'admin' },
     });
-    fireEvent.change(screen.getByLabelText(/Password/i), {
+    fireEvent.change(screen.getByLabelText(/^Password$/i), {
       target: { value: 'pwd' },
     });
 
@@ -195,7 +195,7 @@ describe('LocalAdminDisclosure (KB-P3-35)', () => {
     fireEvent.click(
       screen.getByRole('button', { name: /Sign in with Local Admin \+ Passkey \/ TOTP/i }),
     );
-    const pwdInput = screen.getByLabelText<HTMLInputElement>(/Password/i);
+    const pwdInput = screen.getByLabelText<HTMLInputElement>(/^Password$/i);
     expect(pwdInput.type).toBe('password');
     const toggleBtn = screen.getByRole('button', { name: /Show/i });
     fireEvent.click(toggleBtn);

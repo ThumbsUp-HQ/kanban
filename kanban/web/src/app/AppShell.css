@@ -6,30 +6,12 @@
     "sidebar topbar"
     "sidebar main";
   height: 100vh;
+  height: 100dvh;
   width: 100vw;
   overflow: hidden;
   background: var(--bg-canvas, #141619);
   color: var(--fg-primary, #f8fafc);
   font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
-}
-
-/* Visually Hidden Skip Link */
-.kb-skip-link {
-  position: absolute;
-  top: -9999px;
-  left: 16px;
-  background: var(--accent-primary);
-  color: #ffffff;
-  padding: 8px 16px;
-  border-radius: var(--radius-md, 6px);
-  z-index: 10000;
-  text-decoration: none;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.kb-skip-link:focus {
-  top: 16px;
 }
 
 .kb-app-shell > .kb-sidebar {
@@ -1009,7 +991,7 @@
   font-weight: 800;
   line-height: 1;
   letter-spacing: -0.04em;
-  color: var(--kb-color-accent, var(--accent-primary, #2563eb));
+  color: var(--accent-text, #1d4ed8);
   margin-bottom: 16px;
 }
 

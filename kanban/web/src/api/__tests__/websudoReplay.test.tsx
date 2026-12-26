@@ -512,28 +512,28 @@ describe('WebSudoModalHost and Dirty Keepalive (KAN-404)', () => {
     });
 
     const modal = screen.getByTestId('websudo-stepup-modal');
-    const buttons = modal.querySelectorAll('button');
-    const firstBtn = buttons[0];
-    const lastBtn = buttons[buttons.length - 1];
-    if (!firstBtn || !lastBtn) {
-      throw new Error('Buttons not found in modal');
+    const focusables = modal.querySelectorAll<HTMLElement>('a[href], button');
+    const firstFocusable = focusables[0];
+    const lastFocusable = focusables[focusables.length - 1];
+    if (!firstFocusable || !lastFocusable) {
+      throw new Error('Focusable elements not found in modal');
     }
 
-    // Focus last button and press Tab -> should wrap to first
-    lastBtn.focus();
+    // Focus last element and press Tab -> should wrap to first focusable (StudioDocLink)
+    lastFocusable.focus();
     fireEvent.keyDown(window, { key: 'Tab' });
-    expect(document.activeElement).toBe(firstBtn);
+    expect(document.activeElement).toBe(firstFocusable);
 
-    // Focus first button and press Shift+Tab -> should wrap to last
-    firstBtn.focus();
+    // Focus first element and press Shift+Tab -> should wrap to last focusable
+    firstFocusable.focus();
     fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
-    expect(document.activeElement).toBe(lastBtn);
+    expect(document.activeElement).toBe(lastFocusable);
 
     // Non-boundary Tab presses should not wrap
-    firstBtn.focus();
+    firstFocusable.focus();
     fireEvent.keyDown(window, { key: 'Tab' });
-    // Tab without Shift when on non-last button does not wrap
-    lastBtn.focus();
+    // Tab without Shift when on non-last element does not wrap
+    lastFocusable.focus();
     fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
 
     // Press Escape -> should dismiss
@@ -920,10 +920,10 @@ describe('AdminStudioSubnav Sudo Pill (KAN-404)', () => {
     });
 
     const modal = screen.getByTestId('websudo-stepup-modal');
-    const buttons = modal.querySelectorAll('button');
-    const firstBtn = buttons[0];
-    const middleBtn = buttons[1];
-    const lastBtn = buttons[buttons.length - 1];
+    const focusables = modal.querySelectorAll<HTMLElement>('a[href], button');
+    const firstFocusable = focusables[0];
+    const middleBtn = focusables[1];
+    const lastFocusable = focusables[focusables.length - 1];
 
     // Non-Tab non-Escape key (line 133 false branch)
     fireEvent.keyDown(window, { key: 'ArrowDown' });
@@ -937,23 +937,23 @@ describe('AdminStudioSubnav Sudo Pill (KAN-404)', () => {
     middleBtn?.focus();
     fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
 
-    // Tab with Shift on last button (line 144 false branch)
-    lastBtn?.focus();
+    // Tab with Shift on last element (line 144 false branch)
+    lastFocusable?.focus();
     fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
 
-    // Tab without Shift on first button (line 147 false branch)
-    firstBtn?.focus();
+    // Tab without Shift on first element (line 147 false branch)
+    firstFocusable?.focus();
     fireEvent.keyDown(window, { key: 'Tab', shiftKey: false });
 
-    // Tab without Shift on last button -> wraps to first
-    lastBtn?.focus();
-    fireEvent.keyDown(lastBtn ?? window, { key: 'Tab', shiftKey: false });
-    expect(document.activeElement).toBe(firstBtn);
+    // Tab without Shift on last element -> wraps to first focusable
+    lastFocusable?.focus();
+    fireEvent.keyDown(lastFocusable ?? window, { key: 'Tab', shiftKey: false });
+    expect(document.activeElement).toBe(firstFocusable);
 
-    // Tab with Shift on first button -> wraps to last
-    firstBtn?.focus();
-    fireEvent.keyDown(firstBtn ?? window, { key: 'Tab', shiftKey: true });
-    expect(document.activeElement).toBe(lastBtn);
+    // Tab with Shift on first element -> wraps to last focusable
+    firstFocusable?.focus();
+    fireEvent.keyDown(firstFocusable ?? window, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(lastFocusable);
 
     // Complete step-up successfully to verify replay with x-kb-aal2-expires-at header
     fireEvent.click(screen.getByTestId('mock-mfa-success-btn'));

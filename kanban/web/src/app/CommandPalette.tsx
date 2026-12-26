@@ -29,6 +29,7 @@ import {
   isTopLevelOverlayOpen,
   useBackdropDismiss,
 } from '../hooks/useBackdropDismiss';
+import { useFocusTrap } from '../features/drawer/useFocusTrap';
 import './CommandPalette.css';
 
 export interface CommandOption {
@@ -119,7 +120,6 @@ export function CommandPalette({
   const [liveSearchResults, setLiveSearchResults] = useState<CommandOption[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const navigate = useNavigate();
   const themeContext = useTheme();
@@ -227,40 +227,25 @@ export function CommandPalette({
     isOpen,
   ]);
 
-  // Restore focus on close
-  useEffect(() => {
-    if (isOpen) {
-      previousFocusRef.current = document.activeElement as HTMLElement | null;
-      const timer = setTimeout(() => {
-        setQuery('');
-        setSelectedIndex(0);
-        inputRef.current?.focus();
-      }, 0);
-      return () => {
-        clearTimeout(timer);
-      };
-    } else if (previousFocusRef.current) {
-      previousFocusRef.current.focus();
-      previousFocusRef.current = null;
-    }
-  }, [isOpen]);
+  useFocusTrap(isOpen, dialogRef, {
+    autoFocus: true,
+    initialFocusRef: inputRef,
+    restoreFocus: true,
+    onEscape: onClose,
+  });
 
-  // Global Escape handler when palette is open
   useEffect(() => {
     if (!isOpen) {
       return;
     }
-    const handleGlobalEscape = (e: globalThis.KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleGlobalEscape);
+    const timer = setTimeout(() => {
+      setQuery('');
+      setSelectedIndex(0);
+    }, 0);
     return () => {
-      window.removeEventListener('keydown', handleGlobalEscape);
+      clearTimeout(timer);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   // Extract cached issues from TanStack cache if not provided via prop
   const issuesFromCache = useMemo<CachedIssue[]>(() => {
@@ -896,15 +881,15 @@ export function CommandPalette({
         );
       }
     } else if (e.key === 'Enter') {
+      const target = e.target as HTMLElement | null;
+      if (target?.classList.contains('kb-palette-close-btn')) {
+        return;
+      }
       e.preventDefault();
       const selected = filteredOptions[selectedIndex];
       if (selected) {
         executeOption(selected);
       }
-    } else if (e.key === 'Tab') {
-      // Focus trap within the dialog
-      e.preventDefault();
-      inputRef.current?.focus();
     }
   };
 

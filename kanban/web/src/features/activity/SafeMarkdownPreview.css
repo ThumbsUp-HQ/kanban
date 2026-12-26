@@ -61,7 +61,7 @@
 }
 
 .safe-md__link {
-  color: var(--accent-primary);
+  color: var(--accent-text);
   text-decoration: underline;
   overflow-wrap: anywhere;
 }

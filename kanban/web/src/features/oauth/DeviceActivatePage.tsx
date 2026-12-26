@@ -257,16 +257,17 @@ export function DeviceActivatePage(): JSX.Element {
   const isAdminTarget = info?.surface === 'admin' || (info?.resource ?? '').includes('/mcp/admin');
 
   return (
-    <main
-      id="main"
-      tabIndex={-1}
-      className="kb-device-activate-layout"
-      data-testid="device-activate-layout"
-    >
+    <>
       <a href="#main" className="kb-skip-link">
         Skip to content
       </a>
-      <div className="kb-device-activate-card">
+      <main
+        id="main"
+        tabIndex={-1}
+        className="kb-device-activate-layout"
+        data-testid="device-activate-layout"
+      >
+        <div className="kb-device-activate-card">
         <header className="kb-device-activate-header">
           <div className="kb-device-activate-header-top">
             <h1 className="kb-device-activate-title">Connect CLI Device</h1>
@@ -547,5 +548,6 @@ export function DeviceActivatePage(): JSX.Element {
         )}
       </div>
     </main>
+    </>
   );
 }

@@ -68,11 +68,21 @@
   border: 1px solid var(--border-subtle, #333842);
   border-radius: var(--radius-md, 6px);
   padding: var(--space-1, 4px) var(--space-3, 12px);
+  min-width: 24px;
+  min-height: 24px;
   cursor: pointer;
   font-size: 13px;
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .kb-layout-switcher-mobile-btn {
+    min-width: var(--tap-min, 44px);
+    min-height: var(--tap-min, 44px);
+  }
 }
 
 @media (max-width: 640px) {
@@ -81,7 +91,7 @@
   }
 
   .kb-layout-switcher-mobile-btn {
-    padding: 2px 6px;
+    padding: 4px 8px;
     font-size: 11px;
     gap: 4px;
   }

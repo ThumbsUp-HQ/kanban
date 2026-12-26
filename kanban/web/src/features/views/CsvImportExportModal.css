@@ -291,7 +291,7 @@
 }
 
 .kb-csv-stat-card--accent .kb-csv-stat-number {
-  color: var(--accent-primary, #3b82f6);
+  color: var(--accent-text);
 }
 
 .kb-csv-diff-table-wrap {
@@ -342,7 +342,7 @@
 
 .kb-csv-action-badge--update {
   background: var(--bg-accent-subtle, #e0f2fe);
-  color: var(--accent-primary, #0369a1);
+  color: var(--accent-text);
 }
 
 .kb-csv-action-badge--error {

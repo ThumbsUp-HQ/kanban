@@ -11,6 +11,7 @@ import {
   resolveChapterSlug,
   slugifyAnchor,
 } from './docsService';
+import * as wikiManifestMod from './wikiManifest';
 import {
   stripEmptyNamedAnchorsLinear,
   stripHtmlCommentsLinear,
@@ -22,6 +23,7 @@ export interface DocMarkdownViewerProps {
   className?: string | undefined;
   testId?: string | undefined;
   activeAnchor?: string | null | undefined;
+  eagerFirstImage?: boolean | undefined;
   onNavigateSection?: ((anchor: string) => void) | undefined;
   onNavigateDoc?: ((href: string) => void) | undefined;
 }
@@ -80,13 +82,68 @@ export function resolveSafeDocImageUrl(url: string): string | null {
   return null;
 }
 
+const DEFAULT_DOC_IMAGE_DIMENSIONS = { width: 1440, height: 900 } as const;
+
+export function resolveDocImageDimensions(safeSrc: string): { width: number; height: number } {
+  const rawDims = Reflect.get(wikiManifestMod, 'IMAGE_DIMENSIONS') as
+    | Record<string, { width: number; height: number }>
+    | undefined;
+  if (!rawDims || typeof rawDims !== 'object') {
+    return DEFAULT_DOC_IMAGE_DIMENSIONS;
+  }
+  const filename = safeSrc.split('/').pop() ?? '';
+  const candidate = rawDims[filename] ?? rawDims[safeSrc];
+  if (
+    candidate &&
+    typeof candidate.width === 'number' &&
+    candidate.width > 0 &&
+    typeof candidate.height === 'number' &&
+    candidate.height > 0
+  ) {
+    return { width: candidate.width, height: candidate.height };
+  }
+  return DEFAULT_DOC_IMAGE_DIMENSIONS;
+}
+
+export function renderWithBrandNoWrap(text: string, keyPrefix: string): ReactNode[] {
+  const brandPattern = /(👍\uFE0F?kanban)/gi;
+  if (!brandPattern.test(text)) {
+    return [text];
+  }
+  brandPattern.lastIndex = 0;
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  let partIdx = 0;
+  let match: RegExpExecArray | null;
+  while ((match = brandPattern.exec(text)) !== null) {
+    if (match.index > cursor) {
+      parts.push(text.slice(cursor, match.index));
+    }
+    parts.push(
+      <span key={`${keyPrefix}-brand-${String(partIdx++)}`} className="kb-brand-nowrap">
+        {match[0]}
+      </span>,
+    );
+    cursor = brandPattern.lastIndex;
+  }
+  if (cursor < text.length) {
+    parts.push(text.slice(cursor));
+  }
+  return parts;
+}
+
 export function renderInlineMarkdown(
   text: string,
   keyPrefix: string,
   onNavigateSection?: (anchor: string) => void,
   onNavigateDoc?: (href: string) => void,
+  imageCounter?: { count: number; eagerFirst?: boolean },
+  depth = 0,
 ): ReactNode[] {
   const cleanText = stripEmptyNamedAnchorsLinear(text);
+  if (depth > 4) {
+    return renderWithBrandNoWrap(cleanText, `${keyPrefix}-leaf`);
+  }
   const nodes: ReactNode[] = [];
   const pattern =
     /(!\[([^\]]*)\]\(((?:[^()]|\([^()]*\))*)\))|(`[^`]+`)|(\[((?:[^[\]]|\[[^[\]]*\])+)\]\(((?:[^()]|\([^()]*\))*)\))|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)/g;
@@ -96,7 +153,12 @@ export function renderInlineMarkdown(
 
   while ((match = pattern.exec(cleanText)) !== null) {
     if (match.index > lastIndex) {
-      nodes.push(cleanText.slice(lastIndex, match.index));
+      nodes.push(
+        ...renderWithBrandNoWrap(
+          cleanText.slice(lastIndex, match.index),
+          `${keyPrefix}-txt-${String(tokenIdx)}`,
+        ),
+      );
     }
 
     const [
@@ -118,13 +180,22 @@ export function renderInlineMarkdown(
       const safeSrc = resolveSafeDocImageUrl(imgSrc);
       if (safeSrc) {
         const altLabel = (imgAlt ?? '').trim();
+        const dims = resolveDocImageDimensions(safeSrc);
+        const isFirstEagerImage =
+          imageCounter?.eagerFirst === true && imageCounter.count === 0;
+        if (imageCounter) {
+          imageCounter.count += 1;
+        }
         nodes.push(
           <img
             key={`${keyPrefix}-img-${String(tokenIdx)}`}
             src={safeSrc}
             alt={altLabel.length > 0 ? altLabel : 'Documentation image'}
+            width={dims.width}
+            height={dims.height}
+            decoding="async"
+            loading={isFirstEagerImage ? 'eager' : 'lazy'}
             className="kb-doc-image"
-            loading="lazy"
             data-testid="doc-inline-image"
           />,
         );
@@ -138,6 +209,14 @@ export function renderInlineMarkdown(
         </code>,
       );
     } else if (linkMatch && linkText && linkUrl) {
+      const renderedLinkText = renderInlineMarkdown(
+        linkText,
+        `${keyPrefix}-linktxt-${String(tokenIdx)}`,
+        onNavigateSection,
+        onNavigateDoc,
+        imageCounter,
+        depth + 1,
+      );
       const safeHref = resolveSafeDocLinkHref(linkUrl);
       if (safeHref) {
         if (safeHref.startsWith('#') && onNavigateSection) {
@@ -151,7 +230,7 @@ export function renderInlineMarkdown(
                 onNavigateSection(safeHref.slice(1));
               }}
             >
-              {linkText}
+              {renderedLinkText}
             </a>,
           );
         } else if (safeHref.startsWith('/docs') && onNavigateDoc) {
@@ -165,7 +244,7 @@ export function renderInlineMarkdown(
                 onNavigateDoc(safeHref);
               }}
             >
-              {linkText}
+              {renderedLinkText}
             </a>,
           );
         } else {
@@ -177,17 +256,39 @@ export function renderInlineMarkdown(
               target={safeHref.startsWith('http') ? '_blank' : undefined}
               rel={safeHref.startsWith('http') ? 'noopener noreferrer' : undefined}
             >
-              {linkText}
+              {renderedLinkText}
             </a>,
           );
         }
       } else {
-        nodes.push(linkText);
+        nodes.push(...renderedLinkText);
       }
     } else if (boldText !== undefined) {
-      nodes.push(<strong key={`${keyPrefix}-b-${String(tokenIdx)}`}>{boldText}</strong>);
+      nodes.push(
+        <strong key={`${keyPrefix}-b-${String(tokenIdx)}`}>
+          {renderInlineMarkdown(
+            boldText,
+            `${keyPrefix}-btxt-${String(tokenIdx)}`,
+            onNavigateSection,
+            onNavigateDoc,
+            imageCounter,
+            depth + 1,
+          )}
+        </strong>,
+      );
     } else if (italicText !== undefined) {
-      nodes.push(<em key={`${keyPrefix}-i-${String(tokenIdx)}`}>{italicText}</em>);
+      nodes.push(
+        <em key={`${keyPrefix}-i-${String(tokenIdx)}`}>
+          {renderInlineMarkdown(
+            italicText,
+            `${keyPrefix}-itxt-${String(tokenIdx)}`,
+            onNavigateSection,
+            onNavigateDoc,
+            imageCounter,
+            depth + 1,
+          )}
+        </em>,
+      );
     }
 
     tokenIdx += 1;
@@ -195,7 +296,12 @@ export function renderInlineMarkdown(
   }
 
   if (lastIndex < cleanText.length) {
-    nodes.push(cleanText.slice(lastIndex));
+    nodes.push(
+      ...renderWithBrandNoWrap(
+        cleanText.slice(lastIndex),
+        `${keyPrefix}-tail`,
+      ),
+    );
   }
 
   return nodes;
@@ -323,6 +429,7 @@ function parseMarkdownTable(
   keyPrefix: string,
   onNavigateSection?: (anchor: string) => void,
   onNavigateDoc?: (href: string) => void,
+  imageCounter?: { count: number; eagerFirst?: boolean },
 ): JSX.Element | null {
   if (lines.length < 2) return null;
   /* v8 ignore next */
@@ -332,28 +439,88 @@ function parseMarkdownTable(
   const bodyLines = lines.slice(2); // skip separator line | :--- | :--- |
 
   const headers = splitTableCells(headerLine);
+  const headerSummary = headers
+    .map((h) => h.replace(/[`*_~[\]()]/g, '').trim())
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(', ');
+  const tableAriaLabel = headerSummary ? `Table: ${headerSummary}` : 'Documentation table';
+
+  const usedStatusTokens = new Map<string, StatusTokenEntry>();
+  const parsedRows = bodyLines.map((b) => {
+    const cells = splitTableCells(b);
+    cells.forEach((cell) => {
+      const trimmedCell = cell.trim();
+      if (Object.hasOwn(STATUS_TOKEN_METADATA, trimmedCell)) {
+        const meta = STATUS_TOKEN_METADATA[trimmedCell];
+        if (meta && !usedStatusTokens.has(trimmedCell)) {
+          usedStatusTokens.set(trimmedCell, meta);
+        }
+      }
+    });
+    return cells;
+  });
+
+  const hasLegend = usedStatusTokens.size > 0;
+  const isWideTable = headers.length >= 4;
 
   return (
-    <div key={keyPrefix} className="kb-doc-table-container">
-      <table className="kb-doc-table">
-        <thead>
-          <tr className="kb-doc-tr">
-            {headers.map((h, i) => (
-              <th key={`th-${String(i)}`} className="kb-doc-th" data-align={alignments[i]}>
-                {renderInlineMarkdown(
-                  h,
-                  `${keyPrefix}-th-${String(i)}`,
-                  onNavigateSection,
-                  onNavigateDoc,
-                )}
-              </th>
+    <div key={keyPrefix} className="kb-doc-table-wrap">
+      {hasLegend && (
+        <details className="kb-doc-status-legend" data-testid={`${keyPrefix}-status-legend`}>
+          <summary className="kb-doc-status-legend__summary">
+            Status symbol legend ({String(usedStatusTokens.size)} symbols)
+          </summary>
+          <dl className="kb-doc-status-legend__list">
+            {Array.from(usedStatusTokens.entries()).map(([tokenKey, meta]) => (
+              <div key={tokenKey} className="kb-doc-status-legend__item">
+                <dt className="kb-doc-status-legend__term">
+                  <span role="img" aria-label={meta.kind === 'emoji' ? tokenKey : meta.emoji}>
+                    {meta.kind === 'emoji' ? tokenKey : `${meta.emoji} ${meta.text}`}
+                  </span>
+                </dt>
+                <dd className="kb-doc-status-legend__desc">
+                  {renderWithBrandNoWrap(meta.description, `${keyPrefix}-leg-${tokenKey}`)}
+                </dd>
+              </div>
             ))}
-          </tr>
-        </thead>
-        <tbody>
-          {bodyLines.map((b, rowIdx) => {
-            const cells = splitTableCells(b);
-            return (
+          </dl>
+        </details>
+      )}
+      {isWideTable && (
+        <p className="kb-doc-table-scroll-cue" aria-hidden="true">
+          Scroll table horizontally &rarr;
+        </p>
+      )}
+      <div
+        className="kb-doc-table-container"
+        role="region"
+        aria-label={tableAriaLabel}
+        tabIndex={0}
+      >
+        <table className="kb-doc-table">
+          <thead>
+            <tr className="kb-doc-tr">
+              {headers.map((h, i) => (
+                <th
+                  key={`th-${String(i)}`}
+                  scope="col"
+                  className="kb-doc-th"
+                  data-align={alignments[i]}
+                >
+                  {renderInlineMarkdown(
+                    h,
+                    `${keyPrefix}-th-${String(i)}`,
+                    onNavigateSection,
+                    onNavigateDoc,
+                    imageCounter,
+                  )}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {parsedRows.map((cells, rowIdx) => (
               <tr key={`tr-${String(rowIdx)}`} className="kb-doc-tr">
                 {cells.map((cell, colIdx) => {
                   const trimmedCell = cell.trim();
@@ -374,6 +541,7 @@ function parseMarkdownTable(
                             role="img"
                             aria-label={statusMeta.description}
                             title={statusMeta.description}
+                            data-tooltip={statusMeta.description}
                           >
                             {trimmedCell}
                           </span>
@@ -381,6 +549,7 @@ function parseMarkdownTable(
                           <span
                             className="kb-doc-status-token kb-doc-status-token--fit"
                             title={statusMeta.description}
+                            data-tooltip={statusMeta.description}
                           >
                             <span role="img" aria-label={statusMeta.emoji}>
                               {statusMeta.emoji}
@@ -394,16 +563,17 @@ function parseMarkdownTable(
                           `${keyPrefix}-td-${String(rowIdx)}-${String(colIdx)}`,
                           onNavigateSection,
                           onNavigateDoc,
+                          imageCounter,
                         )
                       )}
                     </td>
                   );
                 })}
               </tr>
-            );
-          })}
-        </tbody>
-      </table>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -413,6 +583,7 @@ export function DocMarkdownViewer({
   className = 'kb-doc-viewer',
   testId = 'kb-doc-viewer',
   activeAnchor,
+  eagerFirstImage = false,
   onNavigateSection,
   onNavigateDoc,
 }: DocMarkdownViewerProps): JSX.Element {
@@ -439,6 +610,10 @@ export function DocMarkdownViewer({
   let isNumberedList = false;
   let textLines: string[] = [];
   let blockIdx = 0;
+  const imageCounter = {
+    count: testId === 'kb-doc-details-body' ? 1 : 0,
+    eagerFirst: eagerFirstImage && testId !== 'kb-doc-details-body',
+  };
 
   const flushTextLines = (): void => {
     if (textLines.length === 0) return;
@@ -455,6 +630,7 @@ export function DocMarkdownViewer({
             `p-${String(blockIdx)}-${String(pIdx)}`,
             onNavigateSection,
             onNavigateDoc,
+            imageCounter,
           )}
         </p>,
       );
@@ -468,6 +644,7 @@ export function DocMarkdownViewer({
       `tbl-${String(blockIdx++)}`,
       onNavigateSection,
       onNavigateDoc,
+      imageCounter,
     );
     if (tableEl) {
       blocks.push(tableEl);
@@ -503,7 +680,13 @@ export function DocMarkdownViewer({
       }
       return paragraphs.map((p, idx) => (
         <p key={`${keySeed}-p-${String(idx)}`}>
-          {renderInlineMarkdown(p, `${keySeed}-p-${String(idx)}`, onNavigateSection, onNavigateDoc)}
+          {renderInlineMarkdown(
+            p,
+            `${keySeed}-p-${String(idx)}`,
+            onNavigateSection,
+            onNavigateDoc,
+            imageCounter,
+          )}
         </p>
       ));
     };
@@ -586,6 +769,7 @@ export function DocMarkdownViewer({
                 `${prefix}-${String(idx)}`,
                 onNavigateSection,
                 onNavigateDoc,
+                imageCounter,
               )}
               {entry.children[0] &&
                 renderListTree(
@@ -754,13 +938,20 @@ export function DocMarkdownViewer({
       const altText = standaloneImgMatch[1].trim();
       const safeSrc = resolveSafeDocImageUrl(standaloneImgMatch[2]);
       if (safeSrc) {
+        const dims = resolveDocImageDimensions(safeSrc);
+        const isFirstEagerImage =
+          imageCounter.eagerFirst && imageCounter.count === 0;
+        imageCounter.count += 1;
         blocks.push(
           <figure key={`fig-${String(blockIdx++)}`} className="kb-doc-figure">
             <img
               src={safeSrc}
               alt={altText || 'Documentation media'}
+              width={dims.width}
+              height={dims.height}
+              decoding="async"
+              loading={isFirstEagerImage ? 'eager' : 'lazy'}
               className="kb-doc-image"
-              loading="lazy"
               data-testid="doc-image"
             />
             {altText && (
@@ -812,8 +1003,16 @@ export function DocMarkdownViewer({
           className={headingClassName}
           data-anchor-active={isHighlighted ? 'true' : undefined}
         >
-          {renderInlineMarkdown(rawTitle, keyPrefix, onNavigateSection, onNavigateDoc)}
-          {anchorControl}
+          {anchorControl ? (
+            <>
+              <span className="kb-doc-heading-text">
+                {renderInlineMarkdown(rawTitle, keyPrefix, onNavigateSection, onNavigateDoc)}
+              </span>
+              {anchorControl}
+            </>
+          ) : (
+            renderInlineMarkdown(rawTitle, keyPrefix, onNavigateSection, onNavigateDoc)
+          )}
         </HeadingTag>,
       );
       continue;

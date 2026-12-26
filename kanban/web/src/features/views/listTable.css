@@ -256,7 +256,7 @@
 }
 
 .list-row-key:hover {
-  color: var(--accent-primary);
+  color: var(--accent-text);
   text-decoration: underline;
 }
 
@@ -1145,7 +1145,7 @@
 .list-filter-reset-btn {
   background: transparent;
   border: none;
-  color: var(--accent-primary);
+  color: var(--accent-text);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;

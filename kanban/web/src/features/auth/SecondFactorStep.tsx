@@ -232,6 +232,10 @@ export function SecondFactorStep({
     }
   };
 
+  const enabledMethods = activeMethods.filter(
+    (method) => !(method === 'webauthn' && !supportsWebAuthn),
+  );
+
   return (
     <div className="auth-second-factor-step" data-testid="second-factor-step">
       <div className="auth-tablist" role="tablist" aria-label="Second factor methods">
@@ -243,26 +247,36 @@ export function SecondFactorStep({
           if (m === 'recovery') label = 'Recovery code';
 
           const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
-            let nextIndex: number | null = null;
+            if (enabledMethods.length === 0) return;
+            const currentEnabledIdx = enabledMethods.indexOf(m);
+            let nextEnabledIdx: number | null = null;
             if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
               e.preventDefault();
-              nextIndex = (index + 1) % activeMethods.length;
+              nextEnabledIdx =
+                currentEnabledIdx >= 0 ? (currentEnabledIdx + 1) % enabledMethods.length : 0;
             } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
               e.preventDefault();
-              nextIndex = (index - 1 + activeMethods.length) % activeMethods.length;
+              nextEnabledIdx =
+                currentEnabledIdx >= 0
+                  ? (currentEnabledIdx - 1 + enabledMethods.length) % enabledMethods.length
+                  : enabledMethods.length - 1;
             } else if (e.key === 'Home') {
               e.preventDefault();
-              nextIndex = 0;
+              nextEnabledIdx = 0;
             } else if (e.key === 'End') {
               e.preventDefault();
-              nextIndex = activeMethods.length - 1;
+              nextEnabledIdx = enabledMethods.length - 1;
             }
-            if (nextIndex !== null) {
-              const target = activeMethods[nextIndex];
+            if (nextEnabledIdx !== null) {
+              const target = enabledMethods[nextEnabledIdx];
               if (target) {
                 setSelectedMethod(target);
-                const buttons = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
-                buttons?.[nextIndex]?.focus();
+                const targetDomIdx = activeMethods.indexOf(target);
+                const buttons =
+                  e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+                if (targetDomIdx >= 0) {
+                  buttons?.[targetDomIdx]?.focus();
+                }
               }
             }
           };
@@ -271,10 +285,12 @@ export function SecondFactorStep({
           return (
             <button
               key={methodKey}
+              id={`mfa-tab-${methodKey}`}
               role="tab"
               type="button"
               className="auth-tab"
               aria-selected={isSelected}
+              aria-controls="mfa-active-tabpanel"
               aria-disabled={isPasskeyDisabled ? 'true' : undefined}
               disabled={isPasskeyDisabled}
               tabIndex={isSelected ? 0 : -1}
@@ -292,7 +308,12 @@ export function SecondFactorStep({
       </div>
 
       {selectedMethod === 'webauthn' && (
-        <div className="auth-tab-panel" role="tabpanel">
+        <div
+          id="mfa-active-tabpanel"
+          className="auth-tab-panel"
+          role="tabpanel"
+          aria-labelledby="mfa-tab-webauthn"
+        >
           {!supportsWebAuthn ? (
             <p className="auth-empty-state">
               This browser does not support passkeys. Use an authenticator code.
@@ -335,7 +356,12 @@ export function SecondFactorStep({
       )}
 
       {selectedMethod === 'totp' && (
-        <div className="auth-tab-panel" role="tabpanel">
+        <div
+          id="mfa-active-tabpanel"
+          className="auth-tab-panel"
+          role="tabpanel"
+          aria-labelledby="mfa-tab-totp"
+        >
           <form
             className="auth-form"
             onSubmit={(e) => {
@@ -378,7 +404,12 @@ export function SecondFactorStep({
       )}
 
       {selectedMethod === 'recovery' && (
-        <div className="auth-tab-panel" role="tabpanel">
+        <div
+          id="mfa-active-tabpanel"
+          className="auth-tab-panel"
+          role="tabpanel"
+          aria-labelledby="mfa-tab-recovery"
+        >
           <form
             className="auth-form"
             onSubmit={(e) => {

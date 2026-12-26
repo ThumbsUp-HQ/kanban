@@ -255,6 +255,11 @@
   padding-right: var(--space-3, 12px);
   background-color: var(--bg-surface, #ffffff);
   box-sizing: border-box;
+  transition: background-color 120ms ease;
+}
+
+.auth-disclosure-header:has(.auth-disclosure-trigger:hover) {
+  background-color: var(--bg-canvas, #f8fafc);
 }
 
 .auth-disclosure-trigger {
@@ -265,15 +270,12 @@
   padding: var(--space-3, 12px) var(--space-4, 16px);
   background: none;
   border: none;
+  border-radius: var(--radius-md, 6px);
   font-size: var(--text-body, 0.9375rem);
   font-weight: 500;
   color: var(--fg-primary, #0f172a);
   cursor: pointer;
   text-align: left;
-}
-
-.auth-disclosure-trigger:hover {
-  background-color: var(--bg-canvas, #f8fafc);
 }
 
 .auth-disclosure-trigger:focus-visible {
@@ -334,13 +336,18 @@
 }
 
 .auth-toggle-visibility-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
   background: none;
   border: none;
-  color: var(--accent-primary, #2563eb);
+  color: var(--accent-text, #1d4ed8);
   font-size: var(--text-xs, 0.75rem);
   font-weight: 600;
   cursor: pointer;
-  padding: 0 var(--space-1, 4px);
+  padding: 2px var(--space-2, 8px);
 }
 
 .auth-toggle-visibility-btn:focus-visible {
@@ -460,8 +467,8 @@
 }
 
 .auth-tab[aria-selected="true"] {
-  color: var(--accent-primary, #2563eb);
-  border-bottom-color: var(--accent-primary, #2563eb);
+  color: var(--accent-text, #1d4ed8);
+  border-bottom-color: var(--accent-text, #1d4ed8);
   font-weight: 600;
 }
 
@@ -499,6 +506,11 @@
 }
 
 .auth-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
   padding: 4px 10px;
   font-size: 0.75rem;
   font-weight: 500;
@@ -654,16 +666,17 @@
 .auth-fallback-btn {
   background: none;
   border: none;
-  color: var(--accent-primary, #2563eb);
+  color: var(--accent-text, #1d4ed8);
   font-size: 0.875rem;
   font-weight: 500;
   cursor: pointer;
   padding: 4px 8px;
+  min-height: 24px;
   text-decoration: underline;
 }
 
 .auth-fallback-btn:hover {
-  color: var(--accent-primary, #2563eb);
+  color: var(--accent-text, #1d4ed8);
   text-decoration: none;
   opacity: 0.85;
 }
@@ -697,7 +710,9 @@
 
   .auth-agent-footer-copy-btn,
   .auth-copy-btn,
+  .auth-toggle-visibility-btn,
   .auth-fallback-btn {
+    min-width: var(--tap-min, 44px);
     min-height: var(--tap-min, 44px);
     display: inline-flex;
     align-items: center;

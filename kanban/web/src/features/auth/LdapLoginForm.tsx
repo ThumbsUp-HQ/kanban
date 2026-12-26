@@ -109,7 +109,8 @@ export function LdapLoginForm({
               type="button"
               className="auth-toggle-visibility-btn"
               onClick={() => { setShowPassword((prev) => !prev); }}
-              aria-label={showPassword ? 'Hide' : 'Show'}
+              aria-pressed={showPassword}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
             >
               {showPassword ? 'Hide' : 'Show'}
             </button>
