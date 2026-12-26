@@ -224,10 +224,14 @@ async def test_remote_client_end_to_end_against_tcp_worker() -> None:
             assert out == b'{"computed":42}'
             assert len(launcher.calls) == 1
 
-            # Worker-side verdicts (timeout_ms above cap) surface as typed errors.
-            with pytest.raises(Exception, match="INVALID_LIMITS") as exc_info:
+            # Client-side timeout_ms cap matches worker MAX_TIER_B_TIMEOUT_MS (3_000 ms).
+            with pytest.raises(ValueError, match="timeout_ms"):
                 await runner.run("print('x')", b"{}", timeout_ms=9999)
-            assert getattr(exc_info.value, "error_code", None) == "INVALID_LIMITS"
+
+            # Worker-side verdicts (e.g. empty script_source) surface as typed errors.
+            with pytest.raises(Exception, match="INVALID_REQUEST") as exc_info:
+                await runner.run("", b"{}", timeout_ms=1500)
+            assert getattr(exc_info.value, "error_code", None) == "INVALID_REQUEST"
 
             # Worker with a failed userns probe reports SANDBOX_UNAVAILABLE -> 503.
             worker._probe_result = SandboxProbeResult(available=False, message="denied")
@@ -282,8 +286,23 @@ def test_create_app_wires_remote_runner_when_addr_set(
     local_app = create_app(settings)
     assert isinstance(local_app.state.tier_b_runner, TierBNsjailRunner)
 
-    # Unreachable TCP sandbox (e.g. default Compose without --profile sandbox): fail closed
-    # on Tier B execution while accurately reporting tier_b_sandbox_available = False.
+    # Non-loopback plaintext TCP fails closed in default production mode unless opted in.
+    monkeypatch.delenv("KB_DEPLOYMENT_MODE", raising=False)
+    monkeypatch.delenv("KANBAN_DEPLOYMENT_MODE", raising=False)
+    monkeypatch.delenv("KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP", raising=False)
+    monkeypatch.setenv(SANDBOX_ADDR_ENV_VAR, "script-sandbox:8123")
+    with pytest.raises(ValueError, match="production mode"):
+        create_app(settings)
+
+    # Loopback TCP works cleanly in default production mode; unreachable port reports False.
+    dead_loopback = f"127.0.0.1:{_free_port()}"
+    monkeypatch.setenv(SANDBOX_ADDR_ENV_VAR, dead_loopback)
+    loopback_app = create_app(settings)
+    assert isinstance(loopback_app.state.tier_b_runner, RemoteSandboxTierBRunner)
+    assert loopback_app.state.tier_b_sandbox_available is False
+
+    # Explicit opt-in permits internal Compose bridge TCP sandbox endpoint.
+    monkeypatch.setenv("KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP", "1")
     monkeypatch.setenv(SANDBOX_ADDR_ENV_VAR, "script-sandbox:8123")
     remote_app = create_app(settings)
     assert isinstance(remote_app.state.tier_b_runner, RemoteSandboxTierBRunner)

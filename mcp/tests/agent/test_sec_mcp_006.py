@@ -344,8 +344,13 @@ def test_case_3_environment_and_mode_compatibility_parity() -> None:
     enforce_connection_scope_on_tool_call("create_ticket", args_lower, pinned_scope)
     assert args_lower["project"] == "ALLOWED"
 
-    # Read tools and non-dict / empty list items handled gracefully without false errors
-    enforce_connection_scope_on_tool_call("read_ticket", {"identifier": "FOREIGN-1"}, pinned_scope)
+    # Read-scoped tools enforce project pinning; non-dict / empty list items pass cleanly
+    enforce_connection_scope_on_tool_call("read_ticket", {"identifier": "ALLOWED-1"}, pinned_scope)
+    with pytest.raises(KbMcpError) as exc_read_foreign:
+        enforce_connection_scope_on_tool_call(
+            "read_ticket", {"identifier": "FOREIGN-1"}, pinned_scope
+        )
+    assert exc_read_foreign.value.code == McpErrorCode.CONNECTION_SCOPE_VIOLATION
     enforce_connection_scope_on_tool_call(
         "create_ticket",
         {"project": "ALLOWED", "identifier": "", "children": ["ignored"], "links": ["ignored"]},

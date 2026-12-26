@@ -47,6 +47,8 @@ from kanban.sandbox.nsjail_runner import (
 from kanban.sandbox.probe import SandboxUnavailableError
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from kanban.sandbox.egress_proxy import EgressProxyPolicy
 
 logger = logging.getLogger(__name__)
@@ -59,7 +61,7 @@ MAX_REQUEST_FRAME_BYTES: Final[int] = 262_144  # 256 KiB
 MAX_RESPONSE_FRAME_BYTES: Final[int] = 131_072  # 128 KiB
 MAX_STDOUT_BYTES: Final[int] = 65_536  # 64 KiB
 MAX_TIER_B_TIMEOUT_MS: Final[int] = 3_000
-MAX_CLIENT_TIMEOUT_MS: Final[int] = 30_000
+MAX_CLIENT_TIMEOUT_MS: Final[int] = MAX_TIER_B_TIMEOUT_MS
 MAX_CLIENT_TIMEOUT_S: Final[float] = 300.0
 HEADER_STRUCT: Final[struct.Struct] = struct.Struct(">I")
 
@@ -81,8 +83,17 @@ _MSG_MALFORMED: Final[str] = "Sandbox worker returned a malformed response"
 _MSG_MALFORMED_ERROR: Final[str] = "Sandbox worker returned a malformed error reply"
 _MSG_REPORTED_UNAVAILABLE: Final[str] = "Sandbox worker reports sandbox unavailable"
 _UNIX_PREFIX: Final[str] = "unix:"
-_PROD_MODES: Final[frozenset[str]] = frozenset({"production", "production_multi_container"})
+_STANDALONE_MODES: Final[frozenset[str]] = frozenset({"standalone"})
 _TRUE_VALUES: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
+
+
+def _resolve_deployment_mode(env: Mapping[str, str]) -> str:
+    """Resolve effective deployment mode, defaulting unset/blank to 'production'."""
+    for env_key in ("KB_DEPLOYMENT_MODE", "KANBAN_DEPLOYMENT_MODE"):
+        raw = (env.get(env_key) or "").strip().lower()
+        if raw:
+            return raw
+    return "production"
 
 
 def _is_loopback_host(host: str | None) -> bool:
@@ -112,7 +123,7 @@ def _validate_unix_socket_owner(st: os.stat_result) -> None:
 
 
 def _validate_unix_socket_path(sock_path: str) -> None:
-    """Enforce lstat, non-symlink ancestors, socket type, owner, and mode checks."""
+    """Enforce lstat, non-symlink safe ancestors, socket type, owner, and mode checks."""
     p = Path(sock_path)
     for ancestor in reversed(p.parents):
         if str(ancestor) == "/":
@@ -121,6 +132,13 @@ def _validate_unix_socket_path(sock_path: str) -> None:
         if stat.S_ISLNK(anc_st.st_mode) or not stat.S_ISDIR(anc_st.st_mode):
             msg = "Sandbox Unix socket parent path must not be a symlink"
             raise OSError(errno.ELOOP, msg)
+        anc_mode = stat.S_IMODE(anc_st.st_mode)
+        if (anc_mode & 0o022) and not (anc_mode & stat.S_ISVTX):
+            msg = (
+                "Sandbox Unix socket parent directory is group- or world-writable "
+                "without sticky bit"
+            )
+            raise PermissionError(msg)
 
     st = os.lstat(sock_path)
     if stat.S_ISLNK(st.st_mode):
@@ -241,20 +259,12 @@ class RemoteSandboxTierBRunner:
                 raise ValueError(msg)
         self._endpoint = parse_sandbox_endpoint(addr)
         if self._endpoint.kind == "tcp" and not _is_loopback_host(self._endpoint.host):
-            mode = (
-                (
-                    os.environ.get("KB_DEPLOYMENT_MODE")
-                    or os.environ.get("KANBAN_DEPLOYMENT_MODE")
-                    or ""
-                )
-                .strip()
-                .lower()
-            )
+            mode = _resolve_deployment_mode(os.environ)
             opt_in = (
                 os.environ.get("KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP") or ""
             ).strip().lower() in _TRUE_VALUES
             if allow_non_loopback_tcp is False or (
-                allow_non_loopback_tcp is None and mode in _PROD_MODES and not opt_in
+                allow_non_loopback_tcp is None and mode not in _STANDALONE_MODES and not opt_in
             ):
                 msg = "Plaintext non-loopback TCP sandbox endpoint is disallowed in production mode"
                 raise ValueError(msg)
@@ -270,17 +280,11 @@ class RemoteSandboxTierBRunner:
         raw = env.get(SANDBOX_ADDR_ENV_VAR, "").strip()
         if not raw:
             return None
-        mode = (
-            (env.get("KB_DEPLOYMENT_MODE") or env.get("KANBAN_DEPLOYMENT_MODE") or "")
-            .strip()
-            .lower()
-        )
+        mode = _resolve_deployment_mode(env)
         opt_in = (
             env.get("KANBAN_SANDBOX_ALLOW_PLAINTEXT_TCP") or ""
         ).strip().lower() in _TRUE_VALUES
-        allow_tcp: bool | None = None
-        if mode in _PROD_MODES and not opt_in:
-            allow_tcp = False
+        allow_tcp: bool | None = bool(mode in _STANDALONE_MODES or opt_in)
         return cls(raw, allow_non_loopback_tcp=allow_tcp)
 
     @property

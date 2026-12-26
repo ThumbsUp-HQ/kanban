@@ -64,7 +64,7 @@ def short_etag(raw_etag_or_sha: str | None) -> str:
     if _has_control_or_surrogate(raw_str):
         return ""
     cleaned = raw_str.strip().strip('"')
-    if cleaned.startswith("W/"):
+    if cleaned.startswith(("W/", "w/")):
         cleaned = cleaned[2:].strip().strip('"')
     cleaned = cleaned.lower()
     if not cleaned:
@@ -72,21 +72,36 @@ def short_etag(raw_etag_or_sha: str | None) -> str:
     return cleaned[:SHORT_ETAG_LEN]
 
 
+def _normalize_strong_caller_etag(prov_obj: object) -> str | None:
+    """Validate caller-supplied strong ETag (rejecting weak W/, controls, and surrogates)."""
+    if not isinstance(prov_obj, str) or not prov_obj or _has_control_or_surrogate(prov_obj):
+        return None
+    stripped = prov_obj.strip()
+    if stripped.startswith(("W/", "w/")):
+        return None
+    unquoted = stripped.strip('"')
+    if unquoted.startswith(("W/", "w/")):
+        return None
+    lowered = unquoted.lower()
+    return lowered if _ETAG_HEX_RE.fullmatch(lowered) else None
+
+
+def _normalize_current_etag(curr_obj: object) -> str | None:
+    """Normalize current server ETag/SHA-256 (rejecting controls, surrogates, and non-hex)."""
+    if not isinstance(curr_obj, str) or not curr_obj or _has_control_or_surrogate(curr_obj):
+        return None
+    cleaned = curr_obj.strip().strip('"')
+    if cleaned.startswith(("W/", "w/")):
+        cleaned = cleaned[2:].strip().strip('"')
+    lowered = cleaned.lower()
+    return lowered if _ETAG_HEX_RE.fullmatch(lowered) else None
+
+
 def verify_short_or_full_etag(provided_etag: str, current_sha: str) -> bool:
-    """Return True if provided 12..64 hex ETag matches a prefix of current_sha."""
-    if not provided_etag or not current_sha:
-        return False
-    clean_provided = str(provided_etag).strip().strip('"')
-    if clean_provided.startswith("W/"):
-        clean_provided = clean_provided[2:].strip().strip('"')
-    clean_provided = clean_provided.lower()
-    if not _ETAG_HEX_RE.fullmatch(clean_provided):
-        return False
-    clean_current = str(current_sha).strip().strip('"')
-    if clean_current.startswith("W/"):
-        clean_current = clean_current[2:].strip().strip('"')
-    clean_current = clean_current.lower()
-    if not clean_current:
+    """Return True if strong 12..64 hex provided_etag matches a prefix of current_sha."""
+    clean_provided = _normalize_strong_caller_etag(provided_etag)
+    clean_current = _normalize_current_etag(current_sha)
+    if clean_provided is None or clean_current is None:
         return False
     return clean_current.startswith(clean_provided)
 

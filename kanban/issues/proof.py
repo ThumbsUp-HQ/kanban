@@ -47,9 +47,17 @@ _ARTIFACT_PAT: Final[re.Pattern[str]] = re.compile(ARTIFACT_PATH_REGEX)
 _REPORT_PAT: Final[re.Pattern[str]] = re.compile(REPORT_PATH_REGEX)
 _TICKET_KEY_PAT: Final[re.Pattern[str]] = re.compile(r"\A[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}\Z")
 _STRUCTURED_GRADE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:(?i:grade|overall\s+quality\s+rating|rating)\*{0,2}\s*[:=]\s*\*{0,2}\s*([A-F][+-]?)(?![A-Za-z0-9+-])"
-    r"|^\s*[-*]?\s*\*{0,2}(?i:grade)\*{0,2}\s+([A-F][+-]?)(?![A-Za-z0-9+-]))",
+    r"(?:(?i:grade|overall\s+quality\s+rating|rating)[*_`\[\]\(\)]{0,3}[ \t]*"
+    r"[:=][ \t*_`\[\]\(\)]*([A-F][+-]?)(?![A-Za-z0-9+-])"
+    r"|\|[ \t]*[*_`\[\]\(\)]{0,3}(?i:grade|overall\s+quality\s+rating|rating)"
+    r"[*_`\[\]\(\)]{0,3}[ \t]*\|[ \t*_`\[\(]*([A-F][+-]?)(?![A-Za-z0-9+-])"
+    r"|^[ \t]*[-*]?[ \t]*[*_`\[\(]{0,3}(?i:grade)[*_`\[\]\(\)]{0,3}"
+    r"[ \t]+(?:[*_`\[\(]+[ \t]*)?([A-F][+-]?)(?![A-Za-z0-9+-]))",
     re.MULTILINE,
+)
+_FAIL_CONTRA_RE: Final[re.Pattern[str]] = re.compile(
+    r"\bFAIL(?!(?:-closed|-safe)(?![A-Za-z0-9_-]))\b",
+    re.IGNORECASE,
 )
 _STRUCTURED_READY_RE: Final[re.Pattern[str]] = re.compile(
     r"(?m)(?:(?i:verdict|production\s+readiness|deployment\s+status|status)"
@@ -250,12 +258,15 @@ def _validate_raw_path_chars(item: str, *, label: str = "Artifact path") -> None
 
 
 def _validate_raw_path_entry(item: object, *, label: str = "Artifact path") -> str:
-    """Validate a raw path entry against traversal, delimiters, and control/percent chars."""
+    """Validate a raw path entry against traversal, delimiters, spaces, and control/% chars."""
     if not isinstance(item, str):
         msg = f"{label} must be a string"
         raise TypeError(msg)
     if not item or not item.strip():
         msg = f"{label} cannot be empty"
+        raise ValueError(msg)
+    if item != item.strip():
+        msg = f"{label} '{item}' cannot contain leading or trailing whitespace"
         raise ValueError(msg)
     _validate_raw_path_chars(item, label=label)
     for bad_seq, bad_label in (
@@ -287,6 +298,12 @@ def _hydrate_qa_dir(raw_qa_dir: object, clean_key: str) -> str:
     if not isinstance(raw_qa_dir, str):
         msg = "qa_dir must be a string"
         raise TypeError(msg)
+    if not raw_qa_dir or not raw_qa_dir.strip():
+        msg = "qa_dir cannot be empty"
+        raise ValueError(msg)
+    if raw_qa_dir != raw_qa_dir.strip():
+        msg = f"qa_dir '{raw_qa_dir}' cannot contain leading or trailing whitespace"
+        raise ValueError(msg)
     _validate_raw_path_entry(raw_qa_dir.removesuffix("/"), label="qa_dir")
     if not _QA_DIR_PAT.match(raw_qa_dir):
         msg = f"qa_dir '{raw_qa_dir}' does not match canonical docs/qa/<KEY>/ format"
@@ -333,10 +350,13 @@ def hydrate_verification_proof(
     if not isinstance(key_obj, str):
         msg = "canonical_ticket_key must be a string"
         raise TypeError(msg)
-    clean_key = key_obj.strip()
-    if not clean_key:
+    if not key_obj or not key_obj.strip():
         msg = "canonical_ticket_key must be non-empty"
         raise ValueError(msg)
+    if key_obj != key_obj.strip():
+        msg = "canonical_ticket_key cannot contain leading or trailing whitespace"
+        raise ValueError(msg)
+    clean_key = key_obj
     _validate_raw_path_chars(clean_key, label="canonical_ticket_key")
     if not _TICKET_KEY_PAT.fullmatch(clean_key):
         msg = f"canonical_ticket_key '{clean_key}' must match canonical KEY-123 format"
@@ -346,11 +366,13 @@ def hydrate_verification_proof(
     hydrated["qa_dir"] = _hydrate_qa_dir(hydrated.get("qa_dir"), clean_key)
 
     raw_artifacts = hydrated.get("artifacts")
-    if isinstance(raw_artifacts, list):
-        hydrated["artifacts"] = [
-            item if item.startswith("docs/qa/") else f"docs/qa/{clean_key}/{item}"
-            for item in (_validate_raw_artifact_entry(r) for r in raw_artifacts)
-        ]
+    if not isinstance(raw_artifacts, list):
+        msg = "artifacts must be a list of strings"
+        raise TypeError(msg)
+    hydrated["artifacts"] = [
+        item if item.startswith("docs/qa/") else f"docs/qa/{clean_key}/{item}"
+        for item in (_validate_raw_artifact_entry(r) for r in raw_artifacts)
+    ]
 
     if hydrated.get("reality_checker") is not None:
         hydrated["reality_checker"] = _hydrate_reality_checker_proof(
@@ -395,6 +417,17 @@ def _normalize_h2_heading(h2_text: str) -> str:
     return h2_text[idx:].strip()
 
 
+def _extract_opening_fence(text: str) -> str | None:
+    """Return exact opening fence run ('```...' or '~~~...', len >= 3), or None."""
+    if not text.startswith(("```", "~~~")):
+        return None
+    fence_ch = text[0]
+    run_len = len(text) - len(text.lstrip(fence_ch))
+    if fence_ch == "`" and "`" in text[run_len:]:
+        return None
+    return fence_ch * run_len
+
+
 def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
     markdown: str,
     *,
@@ -432,7 +465,9 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
 
     for raw_line in lines:
         line = "".join(
-            ch for ch in unicodedata.normalize("NFKC", raw_line) if unicodedata.category(ch) != "Cf"
+            ch
+            for ch in unicodedata.normalize("NFKD", raw_line)
+            if unicodedata.category(ch) not in ("Cf", "Mn")
         )
 
         # Strip fenced code blocks before HTML comments so comments inside code fences
@@ -456,9 +491,9 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
                 continue
 
         # Start of fenced code block before any HTML comment on this line
-        lstrip_line = line.lstrip()
-        if lstrip_line.startswith(("```", "~~~")):
-            in_code_block = lstrip_line[:3]
+        opening_fence = _extract_opening_fence(line.lstrip())
+        if opening_fence is not None:
+            in_code_block = opening_fence
             continue
 
         # Strip intra-line HTML comments
@@ -477,8 +512,9 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
             continue
 
         # Fenced code block following an inline HTML comment on the same line
-        if stripped.startswith(("```", "~~~")):
-            in_code_block = stripped[:3]
+        post_comment_fence = _extract_opening_fence(stripped)
+        if post_comment_fence is not None:
+            in_code_block = post_comment_fence
             continue
 
         # Check H1 header
@@ -531,10 +567,12 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
 
     contradiction_markers: Final[list[str]] = [
         "NEEDS WORK",
+        "NEEDS-WORK",
         "NEEDS_WORK",
         "NEEDSWORK",
         "FAILED",
         "NOT READY",
+        "NOT-READY",
         "NOT_READY",
         "NOTREADY",
         "REJECT",
@@ -543,20 +581,26 @@ def validate_reality_checker_report(  # noqa: C901, PLR0912, PLR0915
         "BLOCKED",
     ]
     for marker in contradiction_markers:
-        pat = rf"\b{re.escape(marker)}\b"
+        if " " in marker:
+            pat = rf"\b{r'\s+'.join(re.escape(part) for part in marker.split())}\b"
+        else:
+            pat = rf"\b{re.escape(marker)}\b"
         if re.search(pat, combined_check, re.IGNORECASE):
             msg = (
                 f"Contradiction marker '{marker}' found in certification or deployment "
                 "readiness assessment"
             )
             raise ValueError(msg)
-    if re.search(r"\bFAIL(?!-)\b", combined_check, re.IGNORECASE):
+    if _FAIL_CONTRA_RE.search(combined_check):
         msg = (
             "Contradiction marker 'FAIL' found in certification or deployment readiness assessment"
         )
         raise ValueError(msg)
 
-    grades_found = [m.group(1) or m.group(2) for m in _STRUCTURED_GRADE_RE.finditer(combined_check)]
+    grades_found = [
+        next(g for g in m.groups() if g is not None)
+        for m in _STRUCTURED_GRADE_RE.finditer(combined_check)
+    ]
     non_passing_grades = [g for g in grades_found if g not in PASSING_PROOF_GRADES]
     has_passing_grade = any(g in PASSING_PROOF_GRADES for g in grades_found)
     has_ready_status = bool(_STRUCTURED_READY_RE.search(combined_check))

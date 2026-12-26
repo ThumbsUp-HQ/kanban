@@ -1226,9 +1226,11 @@ def test_kan880_dsl_parser_and_normalizer_edge_branches() -> None:
     with pytest.raises(KbMcpError):
         assert_no_surrogates(["bad\ud800"])
 
-    ast_ctrl = parse_search_query_dsl('state:"a\\"b" \x01\x7f "exact phrase"')
-    assert ast_ctrl.states == ('a"b',)
-    assert ast_ctrl.text == '"exact phrase"'
+    ast_ws = parse_search_query_dsl('state:"a\\"b"\t\n"exact phrase"')
+    assert ast_ws.states == ('a"b',)
+    assert ast_ws.text == '"exact phrase"'
+    with pytest.raises(KbMcpError):
+        parse_search_query_dsl('state:"a\\"b" \x01\x7f "exact phrase"')
 
     for bad_q in (
         123,

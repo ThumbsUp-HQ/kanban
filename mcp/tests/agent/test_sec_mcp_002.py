@@ -381,7 +381,10 @@ async def test_case_2b_boundary_allowlists_block_forbidden_human_keys() -> None:
         )
         assert bad_call.status_code == 200
         err_doc = yaml.safe_load(bad_call.json()["result"]["content"][0]["text"])
-        assert err_doc["error"]["code"] == "KEY_SCOPE_VIOLATION"
+        assert err_doc["error"]["code"] in (
+            "CONNECTION_SCOPE_VIOLATION",
+            "KEY_SCOPE_VIOLATION",
+        )
 
 
 # ---------------------------------------------------------------------------
