@@ -136,8 +136,8 @@ _CI_RUN_PATH_RE: Final[re.Pattern[str]] = re.compile(
 )
 _RC_CONTRADICTION_RE: Final[re.Pattern[str]] = re.compile(
     r"(?i)\b(?:"
-    r"NEEDS(?:\s+|[_-])*WORK"
-    r"|NOT(?:\s+|[_-])*READY"
+    r"NEEDS[\s_-]*WORK"
+    r"|NOT[\s_-]*READY"
     r"|FAILED"
     r"|REJECT(?:ED)?"
     r"|HOLD"
@@ -153,9 +153,9 @@ _PROOF_GRADE_RE: Final[re.Pattern[str]] = re.compile(
 )
 _EXTENDED_GRADE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:(?i:grade|overall[ \t]+quality[ \t]+rating|rating)"
-    r"[\*_`]*[ \t]*(?:[:=][ \t]*|\|[ \t]*)[\*_`\[\( \t]*([A-F][+-]?)(?![A-Za-z0-9+-])"
-    r"|^[ \t]*(?:[-*][ \t]+)?[\*_`]*(?i:grade)[\*_`]*[ \t]+[\*_`\[\( \t]*"
-    r"([A-F][+-]?)(?![A-Za-z0-9+-]))",
+    r"[\*_`]*[ \t]*(?:[:=]|\|)[\*_`\[\( \t]*([A-F][+-]?)(?![A-Za-z0-9+-])"
+    r"|^[ \t]*(?:[-*][ \t]+)?[\*_`]*(?i:grade)[\*_`]*[ \t]+"
+    r"(?:[\*_`\[\(]+[ \t]*)?([A-F][+-]?)(?![A-Za-z0-9+-]))",
     re.MULTILINE,
 )
 _STRUCTURED_READY_RE: Final[re.Pattern[str]] = re.compile(

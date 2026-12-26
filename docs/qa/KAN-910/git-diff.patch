@@ -1,6 +1,6 @@
 diff --git a/scripts/drain_cancelled_gate_queue.py b/scripts/drain_cancelled_gate_queue.py
 new file mode 100644
-index 00000000..218ec4b0
+index 00000000..02a0b80f
 --- /dev/null
 +++ b/scripts/drain_cancelled_gate_queue.py
 @@ -0,0 +1,2000 @@
@@ -142,8 +142,8 @@ index 00000000..218ec4b0
 +)
 +_RC_CONTRADICTION_RE: Final[re.Pattern[str]] = re.compile(
 +    r"(?i)\b(?:"
-+    r"NEEDS(?:\s+|[_-])*WORK"
-+    r"|NOT(?:\s+|[_-])*READY"
++    r"NEEDS[\s_-]*WORK"
++    r"|NOT[\s_-]*READY"
 +    r"|FAILED"
 +    r"|REJECT(?:ED)?"
 +    r"|HOLD"
@@ -159,9 +159,9 @@ index 00000000..218ec4b0
 +)
 +_EXTENDED_GRADE_RE: Final[re.Pattern[str]] = re.compile(
 +    r"(?:(?i:grade|overall[ \t]+quality[ \t]+rating|rating)"
-+    r"[\*_`]*[ \t]*(?:[:=][ \t]*|\|[ \t]*)[\*_`\[\( \t]*([A-F][+-]?)(?![A-Za-z0-9+-])"
-+    r"|^[ \t]*(?:[-*][ \t]+)?[\*_`]*(?i:grade)[\*_`]*[ \t]+[\*_`\[\( \t]*"
-+    r"([A-F][+-]?)(?![A-Za-z0-9+-]))",
++    r"[\*_`]*[ \t]*(?:[:=]|\|)[\*_`\[\( \t]*([A-F][+-]?)(?![A-Za-z0-9+-])"
++    r"|^[ \t]*(?:[-*][ \t]+)?[\*_`]*(?i:grade)[\*_`]*[ \t]+"
++    r"(?:[\*_`\[\(]+[ \t]*)?([A-F][+-]?)(?![A-Za-z0-9+-]))",
 +    re.MULTILINE,
 +)
 +_STRUCTURED_READY_RE: Final[re.Pattern[str]] = re.compile(
@@ -2006,10 +2006,10 @@ index 00000000..218ec4b0
 +    sys.exit(main())
 diff --git a/scripts/tests/test_drain_cancelled_gate_queue.py b/scripts/tests/test_drain_cancelled_gate_queue.py
 new file mode 100644
-index 00000000..d6bd61c5
+index 00000000..c29f433a
 --- /dev/null
 +++ b/scripts/tests/test_drain_cancelled_gate_queue.py
-@@ -0,0 +1,1554 @@
+@@ -0,0 +1,1570 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Unit tests for scripts.drain_cancelled_gate_queue."""
@@ -2025,6 +2025,7 @@ index 00000000..d6bd61c5
 +import stat
 +import sys
 +import threading
++import time
 +import urllib.error
 +import urllib.request
 +from pathlib import Path
@@ -2302,6 +2303,21 @@ index 00000000..d6bd61c5
 +    with pytest.raises(ValueError, match="READY"):
 +        validate_reality_checker_report(no_ready_doc, require_ready=True)
 +    assert mod.is_valid_rc_report_body(no_ready_doc) is False
++
++    # CWE-1333 ReDoS regression: linear time on repeated whitespace/delimiter non-matches
++    for redos_payload in (
++        "NEEDS" + " " * 60 + "X",
++        "NOT" + " " * 60 + "X",
++        "NEEDS" + "_-" * 30 + "X",
++        "Grade:" + " " * 60 + "Z",
++        "Grade" + " " * 60 + "Z",
++    ):
++        t0 = time.monotonic()
++        assert mod.parse_ready_rc_report(_VALID_RC_REPORT + f"\n{redos_payload}\n") == {
++            "verdict": "READY",
++            "grade": "A",
++        }
++        assert time.monotonic() - t0 < 0.5, f"Regex stalled on {redos_payload!r}"
 +
 +
 +def test_nested_rc_ignored_and_ci_url_hardening(tmp_path: Path) -> None:

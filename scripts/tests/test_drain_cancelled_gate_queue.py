@@ -13,6 +13,7 @@ import json
 import stat
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -290,6 +291,21 @@ Deployment notes only.
     with pytest.raises(ValueError, match="READY"):
         validate_reality_checker_report(no_ready_doc, require_ready=True)
     assert mod.is_valid_rc_report_body(no_ready_doc) is False
+
+    # CWE-1333 ReDoS regression: linear time on repeated whitespace/delimiter non-matches
+    for redos_payload in (
+        "NEEDS" + " " * 60 + "X",
+        "NOT" + " " * 60 + "X",
+        "NEEDS" + "_-" * 30 + "X",
+        "Grade:" + " " * 60 + "Z",
+        "Grade" + " " * 60 + "Z",
+    ):
+        t0 = time.monotonic()
+        assert mod.parse_ready_rc_report(_VALID_RC_REPORT + f"\n{redos_payload}\n") == {
+            "verdict": "READY",
+            "grade": "A",
+        }
+        assert time.monotonic() - t0 < 0.5, f"Regex stalled on {redos_payload!r}"
 
 
 def test_nested_rc_ignored_and_ci_url_hardening(tmp_path: Path) -> None:
