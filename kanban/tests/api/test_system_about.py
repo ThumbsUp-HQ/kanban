@@ -458,18 +458,25 @@ def test_resolve_git_commit_count(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
 
 
 def test_resolve_platform_version(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify resolve_platform_version formats 0.<release>.<commits> (KAN-312)."""
-    # 1. Explicit KB_VERSION override
+    """Verify resolve_platform_version honors KB_VERSION, exact git tag, and fallback (KAN-312)."""
+    # 1. Explicit KB_VERSION override wins over exact git tag
+    monkeypatch.setattr("kanban.ops.build_info._resolve_exact_git_tag", lambda **_kw: "0.1.0")
     monkeypatch.setenv("KB_VERSION", "0.9.999")
     assert resolve_platform_version() == "0.9.999"
 
-    # 2. Custom release version and commit count
+    # 2. Exact git tag overrides fallback when KB_VERSION is unset or empty
     monkeypatch.delenv("KB_VERSION", raising=False)
+    assert resolve_platform_version() == "0.1.0"
+    monkeypatch.setenv("KB_VERSION", "")
+    assert resolve_platform_version() == "0.1.0"
+
+    # 3. Untagged / non-SemVer fallback formats 0.<release>.<commits>
+    monkeypatch.delenv("KB_VERSION", raising=False)
+    monkeypatch.setattr("kanban.ops.build_info._resolve_exact_git_tag", lambda **_kw: None)
     monkeypatch.setenv("KB_RELEASE_VERSION", "3")
     monkeypatch.setenv("KB_GIT_COMMIT_COUNT", "150")
     assert resolve_platform_version() == "0.3.150"
 
-    # 3. Default release version (2) with commit count
     monkeypatch.delenv("KB_RELEASE_VERSION", raising=False)
     monkeypatch.setenv("KB_GIT_COMMIT_COUNT", "777")
     assert resolve_platform_version() == "0.2.777"

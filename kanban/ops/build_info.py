@@ -144,10 +144,15 @@ def _resolve_exact_git_tag(cwd: Path | None = None) -> str | None:
     if res.returncode != 0:
         return None
 
-    tag = res.stdout.strip()
-    if not _GIT_RELEASE_TAG_RE.fullmatch(tag):
+    raw_tag = res.stdout.rstrip("\r\n")
+    if (
+        not raw_tag
+        or len(raw_tag) > MAX_SEMVER_LEN
+        or _has_control_or_surrogate(raw_tag)
+        or not _GIT_RELEASE_TAG_RE.fullmatch(raw_tag)
+    ):
         return None
-    return normalize_semver_tag(tag)
+    return normalize_semver_tag(raw_tag)
 
 
 def resolve_platform_version(cwd: Path | None = None) -> str:

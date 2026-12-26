@@ -1,0 +1,1748 @@
+diff --git a/.forgejo/workflows/ci.yml b/.forgejo/workflows/ci.yml
+index 150ceed2..e21d868c 100644
+--- a/.forgejo/workflows/ci.yml
++++ b/.forgejo/workflows/ci.yml
+@@ -2,6 +2,8 @@ name: build-test-push
+ 
+ on:
+   push:
++    tags-ignore:
++      - "v*"
+   pull_request:
+ 
+ permissions:
+@@ -614,6 +616,7 @@ jobs:
+         env:
+           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
++          DOCKERHUB_README_TOKEN: ${{ secrets.DOCKERHUB_README_TOKEN }}
+         run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py --allow-insufficient-scope
+ 
+       - name: Upload logs to Dash
+diff --git a/.forgejo/workflows/release.yml b/.forgejo/workflows/release.yml
+index cf653a7e..7d03ebfb 100644
+--- a/.forgejo/workflows/release.yml
++++ b/.forgejo/workflows/release.yml
+@@ -4,6 +4,12 @@ on:
+   push:
+     tags:
+       - "v*"
++  workflow_dispatch:
++    inputs:
++      tag:
++        description: "Existing SemVer Git tag to build and publish (e.g. v0.1.0)"
++        required: true
++        type: string
+ 
+ permissions:
+   contents: read
+@@ -13,7 +19,7 @@ env:
+   CI_RUNNER_SANDBOX_MODE: trusted-push
+ 
+ concurrency:
+-  group: release-${{ github.ref }}
++  group: release-${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+   cancel-in-progress: false
+ 
+ jobs:
+@@ -26,12 +32,13 @@ jobs:
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
++          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+           fetch-depth: 0
+ 
+       - name: Validate SemVer release tag
+         shell: bash
+         env:
+-          RELEASE_TAG_REF: ${{ github.ref }}
++          RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+         run: |
+           scripts/ci/run_and_log.sh validate-tag -- \
+             python3 -m scripts.release.compute_release_tags --ref "${RELEASE_TAG_REF}" --json
+@@ -62,6 +69,9 @@ jobs:
+     steps:
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++        with:
++          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
++          fetch-depth: 0
+ 
+       - name: License gate (cached ci-base)
+         shell: bash
+@@ -90,6 +100,9 @@ jobs:
+     steps:
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++        with:
++          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
++          fetch-depth: 0
+ 
+       - name: Run fast non-DB Python unit tests (cached ci-base)
+         shell: bash
+@@ -132,6 +145,9 @@ jobs:
+     steps:
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++        with:
++          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
++          fetch-depth: 0
+ 
+       - name: Run web typecheck, lint, OpenAPI schema check, and Vite/SBOM build (cached ci-base)
+         shell: bash
+@@ -161,6 +177,9 @@ jobs:
+     steps:
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++        with:
++          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
++          fetch-depth: 0
+ 
+       - name: Run web Vitest unit tests with coverage (cached ci-base)
+         shell: bash
+@@ -187,6 +206,9 @@ jobs:
+     steps:
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++        with:
++          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
++          fetch-depth: 0
+ 
+       - name: Start test database
+         shell: bash
+@@ -228,6 +250,7 @@ jobs:
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
++          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+           fetch-depth: 0
+ 
+       - name: Plan SemVer multi-target Docker Hub tags
+@@ -235,7 +258,7 @@ jobs:
+         shell: bash
+         env:
+           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+-          RELEASE_TAG_REF: ${{ github.ref }}
++          RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+         run: |
+           scripts/ci/run_and_log.sh compute-tags -- \
+             python3 -m scripts.release.compute_release_tags \
+@@ -248,6 +271,7 @@ jobs:
+         shell: bash
+         run: |
+           {
++            echo "git_commit=$(git rev-parse HEAD)"
+             echo "git_commit_count=$(git rev-list --count HEAD)"
+             echo "build_timestamp=$(git show -s --format=%cI HEAD)"
+           } >> "${GITHUB_OUTPUT}"
+@@ -271,7 +295,7 @@ jobs:
+           tags: ${{ steps.tag_plan.outputs.standalone_tags }}
+           build-args: |
+             KB_VERSION=${{ steps.tag_plan.outputs.version }}
+-            KB_GIT_COMMIT=${{ github.sha }}
++            KB_GIT_COMMIT=${{ steps.build_meta.outputs.git_commit }}
+             KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
+             KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
+ 
+@@ -285,7 +309,7 @@ jobs:
+           tags: ${{ steps.tag_plan.outputs.runtime_slim_tags }}
+           build-args: |
+             KB_VERSION=${{ steps.tag_plan.outputs.version }}
+-            KB_GIT_COMMIT=${{ github.sha }}
++            KB_GIT_COMMIT=${{ steps.build_meta.outputs.git_commit }}
+             KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
+             KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
+ 
+@@ -299,7 +323,7 @@ jobs:
+           tags: ${{ steps.tag_plan.outputs.agent_runner_tags }}
+           build-args: |
+             KB_VERSION=${{ steps.tag_plan.outputs.version }}
+-            KB_GIT_COMMIT=${{ github.sha }}
++            KB_GIT_COMMIT=${{ steps.build_meta.outputs.git_commit }}
+             KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
+             KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
+ 
+@@ -313,7 +337,7 @@ jobs:
+           tags: ${{ steps.tag_plan.outputs.sandbox_tags }}
+           build-args: |
+             KB_VERSION=${{ steps.tag_plan.outputs.version }}
+-            KB_GIT_COMMIT=${{ github.sha }}
++            KB_GIT_COMMIT=${{ steps.build_meta.outputs.git_commit }}
+             KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
+             KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
+ 
+@@ -342,7 +366,8 @@ jobs:
+         env:
+           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+-        run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py --allow-insufficient-scope
++          DOCKERHUB_README_TOKEN: ${{ secrets.DOCKERHUB_README_TOKEN }}
++        run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py
+ 
+       - name: Upload logs to Dash
+         if: always()
+@@ -361,13 +386,14 @@ jobs:
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
++          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+           fetch-depth: 0
+ 
+       - name: Stage validated release tag plan
+         shell: bash
+         env:
+           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+-          RELEASE_TAG_REF: ${{ github.ref }}
++          RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+         run: |
+           scripts/ci/run_and_log.sh stage-tag-plan -- \
+             python3 -m scripts.release.compute_release_tags \
+@@ -407,13 +433,14 @@ jobs:
+         shell: bash
+         env:
+           GITHUB_RELEASE_TOKEN: ${{ secrets.GITHUB_RELEASE_TOKEN }}
+-          RELEASE_TAG_REF: ${{ github.ref }}
++          RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+         run: |
++          TARGET_COMMITISH="$(git rev-parse HEAD)"
+           scripts/ci/run_and_log.sh publish-release -- \
+             python3 -m scripts.release.publish_github_release \
+               --tag "${RELEASE_TAG_REF}" \
+               --from-dir .release-artifacts \
+-              --target-commitish "${GITHUB_SHA}" \
++              --target-commitish "${TARGET_COMMITISH}" \
+               --allow-idempotent-retry
+ 
+       - name: Upload logs to Dash
+diff --git a/docs/CI.md b/docs/CI.md
+index dd8b101a..04c43ecf 100644
+--- a/docs/CI.md
++++ b/docs/CI.md
+@@ -2,7 +2,7 @@
+ 
+ Continuous integration and container publishing run exclusively on self-hosted Forgejo, while GitHub serves as a public source-code mirror with **zero custom GitHub Actions CI/CD workflows** (locked down to GitHub-managed security scanners only):
+ 
+-1. **Self-Hosted Forgejo CI (`.forgejo/workflows/ci.yml`):** Runs on the project Forgejo runner `inferrence1`. Triggers: `push` (all branches) and `pull_request` (never `pull_request_target`). Launches 11 independent verification jobs at `t = 0` (`no needs:` dependencies, including `secret-history-gate`), gates `docker-build` on `secret-history-gate`, aggregates coverage via shared `-v kanban-ci-cov:/ci-cov` (`coverage-gate`), serializes shared caches with `flock` via `-v kanban-ci-locks:/locks`, and runs `docker-push` fan-in on `main`, uploading step logs to Dash (`dash.hackedyour.info`).
++1. **Self-Hosted Forgejo CI (`.forgejo/workflows/ci.yml`):** Runs on the project Forgejo runner `inferrence1`. Triggers: `push` (all branches, with `tags-ignore: ["v*"]` so SemVer release tags do not contend with `.forgejo/workflows/release.yml`) and `pull_request` (never `pull_request_target`). Launches 11 independent verification jobs at `t = 0` (`no needs:` dependencies, including `secret-history-gate`), gates `docker-build` on `secret-history-gate`, aggregates coverage via shared `-v kanban-ci-cov:/ci-cov` (`coverage-gate`), serializes shared caches with `flock` via `-v kanban-ci-locks:/locks`, and runs `docker-push` fan-in on `main`, uploading step logs to Dash (`dash.hackedyour.info`).
+ 2. **Public GitHub Security-Only Mirror (`https://github.com/ThumbsUp-HQ/kanban` - Zero Custom CI Workflows):** `.github/workflows/` and `.github/actions/` are prohibited (enforced by `kanban/tests/ci/test_github_workflows.py` and `scripts/tests/test_ci_workflow.py`). GitHub Actions is restricted to `allowed_actions: selected` (`github_owned_allowed: true`, `verified_allowed: false`, `sha_pinning_required: true`, read-only default token, external fork PR approval required, zero secrets/runners) solely to power GitHub-managed CodeQL Default Setup (`extended`), Dependabot alerts/security updates (`.github/dependabot.yml`), Secret Scanning + Push Protection, and Private Vulnerability Reporting (verified by `scripts/ci/verify_github_security_policy.sh`).
+ 3. **Out-of-Repo Deployment & Mirror Tooling (`TOOLS.md`):** Environment-specific or sensitive deployment triggers and mirror helpers are kept outside version control and Docker build contexts in gitignored `./TOOLS.md` (and `/.local/`), referenced in `AGENTS.md`.
+ 
+@@ -140,16 +140,18 @@ Resolve the new tag to a commit SHA (peel annotated tags: use the `^{}` line fro
+ 
+ ## Tag-Driven Release Pipeline (`.forgejo/workflows/release.yml`)
+ 
+-Annotated SemVer Git tags (`vX.Y.Z` and `vX.Y.Z-rc.N`) pushed to Forgejo trigger `.forgejo/workflows/release.yml` (`on: push: tags: ['v*']`) on `inferrence1` while `.github/workflows/` stays empty (`KAN-627`):
++Annotated SemVer Git tags (`vX.Y.Z` and `vX.Y.Z-rc.N`) pushed to Forgejo trigger `.forgejo/workflows/release.yml` (`on: push: tags: ['v*']`) on `inferrence1` while `.github/workflows/` stays empty (`KAN-627`). Operators can also invoke `workflow_dispatch` with `inputs.tag` (e.g., `v0.1.0`) to backfill or re-promote an existing SemVer tag; all 8 jobs pin `actions/checkout` to `refs/tags/<tag>` with `fetch-depth: 0` and resolve `KB_GIT_COMMIT` and `--target-commitish` via `git rev-parse HEAD` rather than `github.sha`:
+ 
+ 1. **Verification Prerequisites (`t = 0`):** `lint-type` (including strict SemVer tag validation via `scripts/release/compute_release_tags.py`), `license-gate`, `py-unit-fast`, `web-check-build`, `web-unit`, and `release-db-gate` must all pass before any artifact or container image is published.
+ 2. **Multi-Target SemVer Docker Hub Publishing (`docker-release-push`):** `scripts/release/compute_release_tags.py` validates tags against `^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.[1-9]\d*)?$` and computes tags across all 4 `Dockerfile` stages (`standalone`, `runtime-slim`, `agent-runner`, `sandbox`), passing `KB_VERSION`, `KB_GIT_COMMIT`, `KB_GIT_COMMIT_COUNT`, and `KB_BUILD_TIMESTAMP`:
+    - Pre-releases (`v1.2.0-rc.1`) publish only `<ver>` and `<ver>-<stage>` (`prerelease=True`) and never mutate `:latest` or floating stage tags.
+    - Stable releases (`v1.2.0`) publish exact, minor (`1.2`), and major (`1`, omitted for `0.x`) tags plus floating `latest`, `runtime-slim`, `agent-runner`, and `sandbox` only when the pushed tag is `>=` the highest existing SemVer tag in Git history (blocking `:latest` downgrades when cutting older-branch hotfixes).
++   - When `updates_latest == 'true'`, `docker-release-push` runs `scripts/ci/sync_dockerhub_readme.py` (preferring `DOCKERHUB_README_TOKEN` with `Read, Write & Delete` permissions and falling back to `DOCKERHUB_TOKEN`), failing closed without `--allow-insufficient-scope` and verifying `full_description` via post-PATCH readback (`--verify-remote` and `--require-tags <csv>` are also available for standalone verification).
+ 3. **Immutable GitHub Release Bundle (`publish-github-release`):** `scripts/release/publish_github_release.py` uses Python stdlib (`urllib.request`, `tarfile`, `hashlib`) to build deterministic release artifacts:
+    - `thumbs-up-kanban-<vX.Y.Z>-sbom.cdx.json` (CycloneDX 1.5 SBOM stamped with `KB_VERSION`)
+    - `thumbs-up-kanban-<vX.Y.Z>-openapi.json` (sorted-key OpenAPI 3.1 JSON + `x-openapi-bundle-hash`)
+    - `thumbs-up-kanban-<vX.Y.Z>-compose-bundle.tar.gz` (normalized `mtime=0`, `uid=0`, `gid=0` archive of `deploy/compose/`, `deploy/caddy/Caddyfile`, `deploy/seccomp/`, and `docs/PROMOTION_AND_BACKUP.md` with zero symlinks and zero `deploy/secrets` files)
+    - `SHA256SUMS.txt` (SHA-256 digests of the 3 attached release assets)
++   - `SHA256SUMS.txt.sigstore.json` (Cosign bundle uploaded when present in `--from-dir .release-artifacts`, and backfilled idempotently under `--allow-idempotent-retry` when `SHA256SUMS.txt` matches byte-for-byte)
+    - ASCII-hyphen-only release notes listing categorized commits since the previous SemVer tag, multi-target `docker pull` commands, Alembic head revision ID, and `sha256sum -c SHA256SUMS.txt` verification commands.
+    - Reads `GITHUB_RELEASE_TOKEN` strictly from `os.environ`, restricts requests to `https://api.github.com` and `https://uploads.github.com`, scrubs tokens/Bearer headers from errors, and fails closed if a non-draft release already exists with mismatched `SHA256SUMS.txt` (even under `--allow-idempotent-retry`). Local offline staging is supported via `--dry-run --output-dir <path>`.
+diff --git a/kanban/ops/build_info.py b/kanban/ops/build_info.py
+index 5f8317e7..aa0091ca 100644
+--- a/kanban/ops/build_info.py
++++ b/kanban/ops/build_info.py
+@@ -144,10 +144,15 @@ def _resolve_exact_git_tag(cwd: Path | None = None) -> str | None:
+     if res.returncode != 0:
+         return None
+ 
+-    tag = res.stdout.strip()
+-    if not _GIT_RELEASE_TAG_RE.fullmatch(tag):
++    raw_tag = res.stdout.rstrip("\r\n")
++    if (
++        not raw_tag
++        or len(raw_tag) > MAX_SEMVER_LEN
++        or _has_control_or_surrogate(raw_tag)
++        or not _GIT_RELEASE_TAG_RE.fullmatch(raw_tag)
++    ):
+         return None
+-    return normalize_semver_tag(tag)
++    return normalize_semver_tag(raw_tag)
+ 
+ 
+ def resolve_platform_version(cwd: Path | None = None) -> str:
+diff --git a/kanban/tests/api/test_system_about.py b/kanban/tests/api/test_system_about.py
+index 80bf2477..03833c54 100644
+--- a/kanban/tests/api/test_system_about.py
++++ b/kanban/tests/api/test_system_about.py
+@@ -458,18 +458,25 @@ def test_resolve_git_commit_count(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
+ 
+ 
+ def test_resolve_platform_version(monkeypatch: pytest.MonkeyPatch) -> None:
+-    """Verify resolve_platform_version formats 0.<release>.<commits> (KAN-312)."""
+-    # 1. Explicit KB_VERSION override
++    """Verify resolve_platform_version honors KB_VERSION, exact git tag, and fallback (KAN-312)."""
++    # 1. Explicit KB_VERSION override wins over exact git tag
++    monkeypatch.setattr("kanban.ops.build_info._resolve_exact_git_tag", lambda **_kw: "0.1.0")
+     monkeypatch.setenv("KB_VERSION", "0.9.999")
+     assert resolve_platform_version() == "0.9.999"
+ 
+-    # 2. Custom release version and commit count
++    # 2. Exact git tag overrides fallback when KB_VERSION is unset or empty
+     monkeypatch.delenv("KB_VERSION", raising=False)
++    assert resolve_platform_version() == "0.1.0"
++    monkeypatch.setenv("KB_VERSION", "")
++    assert resolve_platform_version() == "0.1.0"
++
++    # 3. Untagged / non-SemVer fallback formats 0.<release>.<commits>
++    monkeypatch.delenv("KB_VERSION", raising=False)
++    monkeypatch.setattr("kanban.ops.build_info._resolve_exact_git_tag", lambda **_kw: None)
+     monkeypatch.setenv("KB_RELEASE_VERSION", "3")
+     monkeypatch.setenv("KB_GIT_COMMIT_COUNT", "150")
+     assert resolve_platform_version() == "0.3.150"
+ 
+-    # 3. Default release version (2) with commit count
+     monkeypatch.delenv("KB_RELEASE_VERSION", raising=False)
+     monkeypatch.setenv("KB_GIT_COMMIT_COUNT", "777")
+     assert resolve_platform_version() == "0.2.777"
+diff --git a/kanban/tests/ops/test_sbom.py b/kanban/tests/ops/test_sbom.py
+index 98245eed..3fc86821 100644
+--- a/kanban/tests/ops/test_sbom.py
++++ b/kanban/tests/ops/test_sbom.py
+@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
+ if TYPE_CHECKING:
+     import pytest
+ 
+-from kanban.ops.build_info import resolve_platform_version
++from kanban.ops.build_info import normalize_semver_tag, resolve_platform_version
+ from kanban.ops.sbom import (
+     ALLOW_SET,
+     DENY_PREFIXES,
+@@ -51,7 +51,7 @@ def test_platform_metadata_constants() -> None:
+     assert PLATFORM_SLUG == "thumbs-up-kanban"
+     assert "Agile team" in PLATFORM_TAGLINE
+     assert resolve_platform_version() == PLATFORM_VERSION
+-    assert PLATFORM_VERSION.startswith("0.2.")
++    assert normalize_semver_tag(PLATFORM_VERSION) == PLATFORM_VERSION
+     assert PLATFORM_LICENSE_SPDX == "Apache-2.0"
+     assert "MIT" in ALLOW_SET
+     assert "GPL" in DENY_PREFIXES
+@@ -389,6 +389,16 @@ def test_generate_cyclonedx_1_5() -> None:
+     assert u_comp["scope"] == "optional"
+ 
+ 
++def test_generate_cyclonedx_1_5_exact_tag_v010(monkeypatch: pytest.MonkeyPatch) -> None:
++    """Verify generate_cyclonedx_1_5 emits 0.1.0 when HEAD sits on exact tag v0.1.0."""
++    monkeypatch.delenv("KB_VERSION", raising=False)
++    monkeypatch.setattr("kanban.ops.build_info._resolve_exact_git_tag", lambda **_kw: "0.1.0")
++    cdx = generate_cyclonedx_1_5([], serial_number="urn:uuid:test-sbom-v010")
++    assert cdx["metadata"]["tools"][0]["version"] == "0.1.0"
++    assert cdx["metadata"]["component"]["version"] == "0.1.0"
++    assert cdx["metadata"]["component"]["purl"] == "pkg:generic/thumbs-up-kanban@0.1.0"
++
++
+ def test_load_allowlist_invalid_items(tmp_path: Path) -> None:
+     """Verify load_allowlist skips invalid or incomplete items."""
+     toml_path = tmp_path / "allowlist_edge.toml"
+diff --git a/kanban/tests/util/test_build_info_semver.py b/kanban/tests/util/test_build_info_semver.py
+index b4490590..c49ae9b1 100644
+--- a/kanban/tests/util/test_build_info_semver.py
++++ b/kanban/tests/util/test_build_info_semver.py
+@@ -343,3 +343,113 @@ def test_build_info_bundle_hash_resolvers(
+     info_min = get_build_info(openapi_doc=None)
+     assert info_min.openapi_bundle_hash is None
+     assert info_min.version == "1.0.0"
++
++
++def test_hermetic_git_repo_exact_tag_v010_and_get_build_info(
++    monkeypatch: pytest.MonkeyPatch,
++    tmp_path: Path,
++) -> None:
++    """Positive: real tmp_path Git repo on exact tag v0.1.0 resolves 0.1.0 cleanly."""
++    repo = tmp_path / "tagged-repo"
++    repo.mkdir()
++    git_env = {
++        **os.environ,
++        "GIT_AUTHOR_NAME": "Test User",
++        "GIT_AUTHOR_EMAIL": "test@example.com",
++        "GIT_COMMITTER_NAME": "Test User",
++        "GIT_COMMITTER_EMAIL": "test@example.com",
++    }
++    subprocess.run(["git", "init"], cwd=repo, env=git_env, check=True, capture_output=True)
++    (repo / "README.md").write_text("release v0.1.0\n", encoding="utf-8")
++    subprocess.run(
++        ["git", "add", "README.md"],
++        cwd=repo,
++        env=git_env,
++        check=True,
++        capture_output=True,
++    )
++    subprocess.run(
++        ["git", "commit", "-m", "chore: release v0.1.0"],
++        cwd=repo,
++        env=git_env,
++        check=True,
++        capture_output=True,
++    )
++    subprocess.run(
++        ["git", "tag", "-a", "v0.1.0", "-m", "v0.1.0"],
++        cwd=repo,
++        env=git_env,
++        check=True,
++        capture_output=True,
++    )
++
++    monkeypatch.delenv("KB_VERSION", raising=False)
++    monkeypatch.delenv("KB_GIT_COMMIT", raising=False)
++    monkeypatch.delenv("GIT_SHA", raising=False)
++    monkeypatch.delenv("KB_GIT_COMMIT_COUNT", raising=False)
++    assert resolve_platform_version(cwd=repo) == "0.1.0"
++    assert resolve_git_commit_count(cwd=repo) == 1
++    assert resolve_git_commit(cwd=repo) != "unknown"
++
++    monkeypatch.setenv("KB_VERSION", "")
++    assert resolve_platform_version(cwd=repo) == "0.1.0"
++
++    # Malformed KB_VERSION stays fail-closed even when HEAD sits on exact v0.1.0 tag
++    monkeypatch.setenv("KB_VERSION", "not-a-semver")
++    with pytest.raises(ValueError, match="Invalid SemVer"):
++        resolve_platform_version(cwd=repo)
++
++    # get_build_info() propagates 0.1.0 when HEAD resolves to exact tag v0.1.0
++    monkeypatch.delenv("KB_VERSION", raising=False)
++    monkeypatch.setattr("kanban.ops.build_info._resolve_exact_git_tag", lambda **_kw: "0.1.0")
++    info = get_build_info(openapi_doc=None)
++    assert info.version == "0.1.0"
++    assert info.openapi_version == "0.1.0"
++
++
++@pytest.mark.parametrize(
++    "hostile_stdout",
++    [
++        "",
++        "\n",
++        "v0.1.0;rm\n",
++        "../v0.1.0\n",
++        "v0.1.0\nv0.2.0\n",
++        "v0.1.0\rv0.2.0\n",
++        "v0.1.0\x00\n",
++        "v0.1.0\ud800\n",
++        " v0.1.0\n",
++        "v0.1.0 \n",
++        "v1.2.3-rc." + ("1" * 60) + "\n",
++    ],
++)
++def test_hostile_and_overlong_git_tags_return_none_without_crashing(
++    monkeypatch: pytest.MonkeyPatch,
++    hostile_stdout: str,
++) -> None:
++    """Security: hostile, control-char, or >64-char git tags fall back without raising."""
++    monkeypatch.delenv("KB_VERSION", raising=False)
++    monkeypatch.setenv("KB_RELEASE_VERSION", "2")
++    monkeypatch.setenv("KB_GIT_COMMIT_COUNT", "99")
++
++    def _mock_describe(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
++        assert "describe" in cmd
++        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=hostile_stdout, stderr="")
++
++    monkeypatch.setattr(subprocess, "run", _mock_describe)
++    assert resolve_platform_version() == "0.2.99"
++
++
++def test_git_describe_timeout_expired_falls_back_cleanly(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Boundary: TimeoutExpired during git describe falls back to 0.<release>.<commits>."""
++    monkeypatch.delenv("KB_VERSION", raising=False)
++    monkeypatch.setenv("KB_RELEASE_VERSION", "2")
++    monkeypatch.setenv("KB_GIT_COMMIT_COUNT", "42")
++
++    def _raise_timeout(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
++        raise subprocess.TimeoutExpired(cmd=cmd, timeout=5)
++
++    monkeypatch.setattr(subprocess, "run", _raise_timeout)
++    assert resolve_platform_version() == "0.2.42"
+diff --git a/scripts/ci/sync_dockerhub_readme.py b/scripts/ci/sync_dockerhub_readme.py
+index 9ad1ca8d..19661241 100644
+--- a/scripts/ci/sync_dockerhub_readme.py
++++ b/scripts/ci/sync_dockerhub_readme.py
+@@ -1,6 +1,6 @@
+ # Copyright 2026 Kanban Platform Contributors
+ # Apache-2.0 License. See LICENSE for details.
+-"""Sync Docker Hub repository short description and overview README via Hub API v2."""
++"""Sync and verify Docker Hub repository overview README and tags via Hub API v2."""
+ 
+ from __future__ import annotations
+ 
+@@ -10,6 +10,7 @@ import os
+ import re
+ import sys
+ import urllib.error
++import urllib.parse
+ import urllib.request
+ from dataclasses import dataclass
+ from pathlib import Path
+@@ -26,11 +27,14 @@ DEFAULT_REPOSITORY_NAME: Final[str] = "thumbs-up-kanban"
+ MAX_README_BYTES: Final[int] = 24_000
+ MAX_SHORT_DESCRIPTION_CHARS: Final[int] = 100
+ DEFAULT_TIMEOUT_SECONDS: Final[float] = 30.0
++_HTTP_FORBIDDEN: Final[int] = 403
++_HTTP_NOT_FOUND: Final[int] = 404
+ DOCKERHUB_LOGIN_URL: Final[str] = "https://hub.docker.com/v2/users/login/"
+ DOCKERHUB_REPO_URL_TEMPLATE: Final[str] = (
+     "https://hub.docker.com/v2/repositories/{namespace}/{repository}/"
+ )
+ _SLUG_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
++_TAG_SLUG_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
+ _BEARER_RE: Final[re.Pattern[str]] = re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
+ 
+ 
+@@ -39,7 +43,7 @@ class DockerHubValidationError(ValueError):
+ 
+ 
+ class DockerHubSyncError(RuntimeError):
+-    """Raised when Docker Hub API authentication or metadata update fails."""
++    """Raised when Docker Hub API authentication, metadata update, or verification fails."""
+ 
+     def __init__(self, message: str, *, status_code: int | None = None, body: str = "") -> None:
+         """Initialize sync error with optional HTTP status code and scrubbed body."""
+@@ -48,16 +52,37 @@ class DockerHubSyncError(RuntimeError):
+         self.body = body
+ 
+ 
++@dataclass(frozen=True, slots=True)
++class SyncClientOptions:
++    """Shared timeout and secret-scrubbing configuration for Docker Hub API calls."""
++
++    timeout: float = DEFAULT_TIMEOUT_SECONDS
++    secrets: tuple[str, ...] = ()
++
++
+ @dataclass(frozen=True, slots=True)
+ class _HttpRequestSpec:
+     url: str
+     method: str
+-    payload: dict[str, str]
++    payload: dict[str, str] | None
+     headers: dict[str, str]
+     timeout: float
+     secrets: tuple[str, ...]
+ 
+ 
++@dataclass(frozen=True, slots=True)
++class _SyncRunContext:
++    args: argparse.Namespace
++    readme_text: str
++    readme_bytes: int
++    namespace: str
++    repository: str
++    required_tags: tuple[str, ...]
++    username: str
++    token: str
++    all_tokens: tuple[str, ...]
++
++
+ def scrub_secrets(text: str, secrets: Iterable[str]) -> str:
+     """Redact any secret tokens, JWTs, or Bearer headers from error output."""
+     cleaned = _BEARER_RE.sub(r"\1[REDACTED]", text)
+@@ -98,21 +123,43 @@ def _validate_slug(value: str, label: str) -> str:
+     return normalized
+ 
+ 
++def _parse_required_tags(raw_tags: str | None) -> tuple[str, ...]:
++    if raw_tags is None:
++        return ()
++    parsed: list[str] = []
++    for item in raw_tags.split(","):
++        cleaned = item.strip()
++        if not cleaned:
++            continue
++        if not _TAG_SLUG_RE.fullmatch(cleaned):
++            msg = f"Invalid Docker Hub tag name {cleaned!r}: must match {_TAG_SLUG_RE.pattern}."
++            raise DockerHubValidationError(msg)
++        if cleaned not in parsed:
++            parsed.append(cleaned)
++    if not parsed:
++        msg = "--require-tags must specify at least one valid tag name."
++        raise DockerHubValidationError(msg)
++    return tuple(parsed)
++
++
+ def _http_json(spec: _HttpRequestSpec) -> dict[str, object]:
+     """Execute a JSON HTTP request via urllib.request with strict timeout and scrubbing."""
+-    if not spec.url.startswith("https://hub.docker.com/"):
++    parsed_url = urllib.parse.urlsplit(spec.url)
++    if parsed_url.scheme != "https" or (parsed_url.hostname or "").lower() != "hub.docker.com":
+         msg = "Refusing non-Docker-Hub HTTPS URL."
+         raise DockerHubSyncError(msg)
+-    body = json.dumps(spec.payload).encode("utf-8")
++
++    headers: dict[str, str] = {"Accept": "application/json", **spec.headers}
++    body: bytes | None = None
++    if spec.payload is not None:
++        body = json.dumps(spec.payload).encode("utf-8")
++        headers = {"Content-Type": "application/json", **headers}
++
+     req = urllib.request.Request(  # noqa: S310
+         spec.url,
+         data=body,
+         method=spec.method,
+-        headers={
+-            "Content-Type": "application/json",
+-            "Accept": "application/json",
+-            **spec.headers,
+-        },
++        headers=headers,
+     )
+     try:
+         with urllib.request.urlopen(req, timeout=spec.timeout) as resp:  # noqa: S310
+@@ -143,17 +190,19 @@ def login_dockerhub(
+     *,
+     username: str,
+     token: str,
+-    timeout: float = DEFAULT_TIMEOUT_SECONDS,
++    options: SyncClientOptions | None = None,
+ ) -> str:
+     """Authenticate to Docker Hub API v2 and return a short-lived JWT."""
++    opts = options or SyncClientOptions()
++    all_secrets = tuple(s for s in (token, *opts.secrets) if s)
+     data = _http_json(
+         _HttpRequestSpec(
+             url=DOCKERHUB_LOGIN_URL,
+             method="POST",
+             payload={"username": username, "password": token},
+             headers={},
+-            timeout=timeout,
+-            secrets=(token,),
++            timeout=opts.timeout,
++            secrets=all_secrets,
+         )
+     )
+     jwt = data.get("token")
+@@ -169,11 +218,13 @@ def patch_repository_readme(
+     jwt: str,
+     short_description: str,
+     readme_text: str,
+-    timeout: float = DEFAULT_TIMEOUT_SECONDS,
++    options: SyncClientOptions | None = None,
+ ) -> None:
+     """Update repository description and full_description on Docker Hub."""
++    opts = options or SyncClientOptions()
+     namespace, repository = repo_slug.split("/", 1)
+     url = DOCKERHUB_REPO_URL_TEMPLATE.format(namespace=namespace, repository=repository)
++    all_secrets = tuple(s for s in (jwt, *opts.secrets) if s)
+     _http_json(
+         _HttpRequestSpec(
+             url=url,
+@@ -183,15 +234,82 @@ def patch_repository_readme(
+                 "full_description": readme_text,
+             },
+             headers={"Authorization": f"Bearer {jwt}"},
+-            timeout=timeout,
+-            secrets=(jwt,),
++            timeout=opts.timeout,
++            secrets=all_secrets,
+         )
+     )
+ 
+ 
++def verify_repository_overview(
++    *,
++    repo_slug: str,
++    jwt: str | None = None,
++    expected_readme_text: str | None = None,
++    required_tags: Sequence[str] = (),
++    options: SyncClientOptions | None = None,
++) -> dict[str, object]:
++    """Read back Docker Hub repository overview and required tags, failing closed if missing."""
++    opts = options or SyncClientOptions()
++    namespace, repository = repo_slug.split("/", 1)
++    repo_url = DOCKERHUB_REPO_URL_TEMPLATE.format(namespace=namespace, repository=repository)
++    headers = {"Authorization": f"Bearer {jwt}"} if jwt else {}
++    all_secrets = tuple(s for s in (jwt or "", *opts.secrets) if s)
++
++    repo_data = _http_json(
++        _HttpRequestSpec(
++            url=repo_url,
++            method="GET",
++            payload=None,
++            headers=headers,
++            timeout=opts.timeout,
++            secrets=all_secrets,
++        )
++    )
++    full_desc = repo_data.get("full_description")
++    if not isinstance(full_desc, str) or not full_desc.strip():
++        msg = f"Docker Hub repository {repo_slug} has an empty full_description."
++        raise DockerHubSyncError(msg)
++    if expected_readme_text is not None and full_desc.strip() != expected_readme_text.strip():
++        msg = (
++            f"Docker Hub repository {repo_slug} full_description readback did not match "
++            "synced README."
++        )
++        raise DockerHubSyncError(msg)
++
++    missing_tags: list[str] = []
++    for tag in required_tags:
++        encoded_tag = urllib.parse.quote(tag, safe="")
++        tag_url = f"{repo_url}tags/{encoded_tag}/"
++        try:
++            _http_json(
++                _HttpRequestSpec(
++                    url=tag_url,
++                    method="GET",
++                    payload=None,
++                    headers=headers,
++                    timeout=opts.timeout,
++                    secrets=all_secrets,
++                )
++            )
++        except DockerHubSyncError as exc:
++            if exc.status_code == _HTTP_NOT_FOUND:
++                missing_tags.append(tag)
++            else:
++                raise
++
++    if missing_tags:
++        msg = (
++            f"Docker Hub repository {repo_slug} is missing required tag(s): "
++            f"{', '.join(missing_tags)}."
++        )
++        raise DockerHubSyncError(msg)
++
++    return repo_data
++
++
+ def _build_parser() -> argparse.ArgumentParser:
+     parser = argparse.ArgumentParser(
+-        description="Validate and sync Docker Hub repository overview README via Hub API v2."
++        description="Validate, sync, and verify Docker Hub repository overview via Hub API v2."
+     )
+     parser.add_argument(
+         "--readme",
+@@ -225,6 +343,19 @@ def _build_parser() -> argparse.ArgumentParser:
+         action="store_true",
+         help="Validate README and short description locally without calling Docker Hub.",
+     )
++    parser.add_argument(
++        "--verify-remote",
++        action="store_true",
++        help=(
++            "Read back remote Docker Hub overview and optional --require-tags without patching; "
++            "fails closed if full_description is empty or any required tag is missing."
++        ),
++    )
++    parser.add_argument(
++        "--require-tags",
++        default=None,
++        help="Comma-separated list of Docker Hub tags required to exist on the remote repo.",
++    )
+     parser.add_argument(
+         "--allow-insufficient-scope",
+         action="store_true",
+@@ -236,17 +367,24 @@ def _build_parser() -> argparse.ArgumentParser:
+     return parser
+ 
+ 
+-def _validate_cli_inputs(args: argparse.Namespace) -> tuple[str, int, str]:
++def _validate_cli_inputs(
++    args: argparse.Namespace,
++    *,
++    require_readme: bool,
++) -> tuple[str, int, str, tuple[str, ...]]:
+     if args.timeout <= 0:
+         msg = "--timeout must be positive."
+         raise DockerHubValidationError(msg)
++    repository = _validate_slug(args.repository, "repository")
++    required_tags = _parse_required_tags(args.require_tags)
++    if not require_readme:
++        return "", 0, repository, required_tags
+     if not args.readme.is_file():
+         msg = f"README file not found: {args.readme}"
+         raise DockerHubValidationError(msg)
+     readme_text = args.readme.read_text(encoding="utf-8")
+     readme_bytes = validate_payload(readme_text, args.short_description)
+-    repository = _validate_slug(args.repository, "repository")
+-    return readme_text, readme_bytes, repository
++    return readme_text, readme_bytes, repository, required_tags
+ 
+ 
+ def _handle_sync_exception(
+@@ -255,81 +393,152 @@ def _handle_sync_exception(
+     args: argparse.Namespace,
+     readme_bytes: int,
+     username: str,
+-    token: str,
++    secrets: tuple[str, ...],
+ ) -> int:
+     if (
+         isinstance(exc, DockerHubSyncError)
+         and args.allow_insufficient_scope
+-        and exc.status_code == 403  # noqa: PLR2004
++        and exc.status_code == _HTTP_FORBIDDEN
+         and "insufficient scope" in exc.body.lower()
+     ):
+         sys.stderr.write(
+             f"Warning: Validated {args.readme} ({readme_bytes}/{MAX_README_BYTES} UTF-8 bytes) "
+             f"and authenticated to Docker Hub as '{username}', but token lacks repository "
+             "metadata edit scope (HTTP 403 insufficient scope). Grant Read+Write+Delete on "
+-            "DOCKERHUB_TOKEN to enable automatic overview sync.\n"
++            "DOCKERHUB_README_TOKEN (or DOCKERHUB_TOKEN) to enable automatic overview sync.\n"
+         )
+         return 0
+-    sys.stderr.write(f"Error: {scrub_secrets(str(exc), (token,))}\n")
++    sys.stderr.write(f"Error: {scrub_secrets(str(exc), secrets)}\n")
+     return 1
+ 
+ 
+-def _execute_sync(args: argparse.Namespace) -> int:
+-    try:
+-        readme_text, readme_bytes, repository = _validate_cli_inputs(args)
+-    except DockerHubValidationError as exc:
+-        sys.stderr.write(f"Error: {exc}\n")
+-        return 2
+-
++def _resolve_tokens() -> tuple[str, str, tuple[str, ...]]:
+     username = os.environ.get("DOCKERHUB_USERNAME", "").strip()
+-    token = os.environ.get("DOCKERHUB_TOKEN", "").strip()
+-    raw_namespace = (
+-        args.namespace.strip() or os.environ.get("DOCKERHUB_NAMESPACE", "").strip() or username
+-    )
++    readme_token = os.environ.get("DOCKERHUB_README_TOKEN", "").strip()
++    hub_token = os.environ.get("DOCKERHUB_TOKEN", "").strip()
++    token = readme_token or hub_token
++    all_tokens = tuple(t for t in (readme_token, hub_token) if t)
++    return username, token, all_tokens
+ 
+-    if args.dry_run:
+-        ns_display = raw_namespace or "<unset>"
+-        sys.stdout.write(
+-            f"[dry-run] Validated {args.readme} ({readme_bytes}/{MAX_README_BYTES} UTF-8 bytes) "
+-            f"and short description ({len(args.short_description)}/{MAX_SHORT_DESCRIPTION_CHARS} "
+-            f"chars) for {ns_display}/{repository}.\n"
++
++def _run_verify_remote(ctx: _SyncRunContext) -> int:
++    if not ctx.namespace:
++        sys.stderr.write(
++            "Error: --namespace, DOCKERHUB_NAMESPACE, or DOCKERHUB_USERNAME must be set.\n"
+         )
+-        return 0
++        return 2
++    jwt = ""
++    opts = SyncClientOptions(timeout=ctx.args.timeout, secrets=ctx.all_tokens)
++    try:
++        clean_ns = _validate_slug(ctx.namespace, "namespace")
++        if ctx.username and ctx.token:
++            jwt = login_dockerhub(username=ctx.username, token=ctx.token, options=opts)
++        verify_repository_overview(
++            repo_slug=f"{clean_ns}/{ctx.repository}",
++            jwt=jwt or None,
++            expected_readme_text=None,
++            required_tags=ctx.required_tags,
++            options=opts,
++        )
++    except (DockerHubValidationError, DockerHubSyncError) as exc:
++        return _handle_sync_exception(
++            exc,
++            args=ctx.args,
++            readme_bytes=0,
++            username=ctx.username,
++            secrets=(*ctx.all_tokens, jwt),
++        )
++    tags_note = f", verified tags: {', '.join(ctx.required_tags)}" if ctx.required_tags else ""
++    sys.stdout.write(
++        f"Verified Docker Hub overview for {clean_ns}/{ctx.repository} "
++        f"(full_description non-empty{tags_note}).\n"
++    )
++    return 0
++
+ 
+-    if not username or not token:
++def _run_patch_and_verify(ctx: _SyncRunContext) -> int:
++    if not ctx.username or not ctx.token:
+         sys.stderr.write(
+-            "Error: DOCKERHUB_USERNAME and DOCKERHUB_TOKEN must be set in environment.\n"
++            "Error: DOCKERHUB_USERNAME and DOCKERHUB_README_TOKEN (or DOCKERHUB_TOKEN) "
++            "must be set in environment.\n"
+         )
+         return 2
+ 
++    jwt = ""
++    opts = SyncClientOptions(timeout=ctx.args.timeout, secrets=ctx.all_tokens)
+     try:
+-        namespace = _validate_slug(raw_namespace, "namespace")
+-        jwt = login_dockerhub(username=username, token=token, timeout=args.timeout)
++        namespace = _validate_slug(ctx.namespace, "namespace")
++        jwt = login_dockerhub(username=ctx.username, token=ctx.token, options=opts)
+         patch_repository_readme(
+-            repo_slug=f"{namespace}/{repository}",
++            repo_slug=f"{namespace}/{ctx.repository}",
+             jwt=jwt,
+-            short_description=args.short_description,
+-            readme_text=readme_text,
+-            timeout=args.timeout,
++            short_description=ctx.args.short_description,
++            readme_text=ctx.readme_text,
++            options=opts,
++        )
++        verify_repository_overview(
++            repo_slug=f"{namespace}/{ctx.repository}",
++            jwt=jwt,
++            expected_readme_text=ctx.readme_text,
++            required_tags=ctx.required_tags,
++            options=opts,
+         )
+     except (DockerHubValidationError, DockerHubSyncError) as exc:
+         return _handle_sync_exception(
+             exc,
+-            args=args,
+-            readme_bytes=readme_bytes,
+-            username=username,
+-            token=token,
++            args=ctx.args,
++            readme_bytes=ctx.readme_bytes,
++            username=ctx.username,
++            secrets=(*ctx.all_tokens, jwt),
+         )
+ 
++    short_len = len(ctx.args.short_description)
+     sys.stdout.write(
+-        f"Synced Docker Hub overview for {namespace}/{repository} "
+-        f"({readme_bytes} UTF-8 bytes, short description {len(args.short_description)} chars).\n"
++        f"Synced and verified Docker Hub overview for {namespace}/{ctx.repository} "
++        f"({ctx.readme_bytes} UTF-8 bytes, short description {short_len} chars).\n"
+     )
+     return 0
+ 
+ 
++def _execute_sync(args: argparse.Namespace) -> int:
++    try:
++        readme_text, readme_bytes, repository, required_tags = _validate_cli_inputs(
++            args,
++            require_readme=not args.verify_remote,
++        )
++    except DockerHubValidationError as exc:
++        sys.stderr.write(f"Error: {exc}\n")
++        return 2
++
++    username, token, all_tokens = _resolve_tokens()
++    raw_namespace = (
++        args.namespace.strip() or os.environ.get("DOCKERHUB_NAMESPACE", "").strip() or username
++    )
++    if args.dry_run:
++        ns_display = raw_namespace or "<unset>"
++        sys.stdout.write(
++            f"[dry-run] Validated {args.readme} ({readme_bytes}/{MAX_README_BYTES} UTF-8 bytes) "
++            f"and short description ({len(args.short_description)}/{MAX_SHORT_DESCRIPTION_CHARS} "
++            f"chars) for {ns_display}/{repository}.\n"
++        )
++        return 0
++
++    ctx = _SyncRunContext(
++        args=args,
++        readme_text=readme_text,
++        readme_bytes=readme_bytes,
++        namespace=raw_namespace,
++        repository=repository,
++        required_tags=required_tags,
++        username=username,
++        token=token,
++        all_tokens=all_tokens,
++    )
++    return _run_verify_remote(ctx) if args.verify_remote else _run_patch_and_verify(ctx)
++
++
+ def main(argv: Sequence[str] | None = None) -> int:
+-    """CLI entrypoint for Docker Hub README validation and synchronization."""
++    """CLI entrypoint for Docker Hub README validation, sync, and remote verification."""
+     args = _build_parser().parse_args(list(argv) if argv is not None else None)
+     return _execute_sync(args)
+ 
+diff --git a/scripts/release/publish_github_release.py b/scripts/release/publish_github_release.py
+index 276775c6..3b7affa5 100644
+--- a/scripts/release/publish_github_release.py
++++ b/scripts/release/publish_github_release.py
+@@ -99,16 +99,20 @@ class ReleaseArtifacts:
+     alembic_head: str
+     checksums: dict[str, str]
+     release_notes: str
++    sigstore_bundle_path: Path | None = None
+ 
+     @property
+     def upload_paths(self) -> tuple[Path, ...]:
+-        """Return the exact 4 release assets uploaded to GitHub Releases."""
+-        return (
++        """Return the deterministic release assets uploaded to GitHub Releases."""
++        base = (
+             self.sbom_path,
+             self.openapi_path,
+             self.compose_bundle_path,
+             self.checksums_path,
+         )
++        if self.sigstore_bundle_path is not None:
++            return (*base, self.sigstore_bundle_path)
++        return base
+ 
+ 
+ @dataclass(frozen=True, slots=True)
+@@ -668,6 +672,25 @@ def build_release_artifacts(  # noqa: PLR0913
+     )
+ 
+ 
++def _load_optional_sigstore_bundle(staging_dir: Path) -> Path | None:
++    """Validate and return optional SHA256SUMS.txt.sigstore.json from staging_dir."""
++    sigstore_bundle_path = staging_dir / "SHA256SUMS.txt.sigstore.json"
++    if sigstore_bundle_path.is_symlink():
++        msg = f"Refusing symlink Sigstore bundle: {sigstore_bundle_path}"
++        raise ReleaseBundleError(msg)
++    if not sigstore_bundle_path.is_file():
++        return None
++    try:
++        parsed_bundle = json.loads(sigstore_bundle_path.read_text(encoding="utf-8"))
++    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
++        msg = f"Invalid Sigstore bundle JSON in {sigstore_bundle_path}: {exc}"
++        raise ReleaseBundleError(msg) from exc
++    if not isinstance(parsed_bundle, dict) or not parsed_bundle:
++        msg = f"Sigstore bundle must be a non-empty JSON object: {sigstore_bundle_path}"
++        raise ReleaseBundleError(msg)
++    return sigstore_bundle_path
++
++
+ def load_staged_artifacts(raw_tag: str, *, staging_dir: Path) -> ReleaseArtifacts:
+     """Load and verify previously staged release artifacts from disk."""
+     parsed_tag = parse_semver_tag(raw_tag)
+@@ -705,6 +728,8 @@ def load_staged_artifacts(raw_tag: str, *, staging_dir: Path) -> ReleaseArtifact
+     openapi_bundle_hash = str(info.get("x-openapi-bundle-hash", ""))
+     notes_text = _sanitize_ascii_dashes(notes_path.read_text(encoding="utf-8"))
+ 
++    resolved_sigstore = _load_optional_sigstore_bundle(staging_dir)
++
+     return ReleaseArtifacts(
+         tag=parsed_tag.raw,
+         version=parsed_tag.version,
+@@ -718,6 +743,7 @@ def load_staged_artifacts(raw_tag: str, *, staging_dir: Path) -> ReleaseArtifact
+         alembic_head="staged",
+         checksums=checksums,
+         release_notes=notes_text,
++        sigstore_bundle_path=resolved_sigstore,
+     )
+ 
+ 
+@@ -980,7 +1006,7 @@ def publish_release(  # noqa: PLR0913
+     allow_idempotent_retry: bool = False,
+     timeout: float = DEFAULT_TIMEOUT_SECONDS,
+ ) -> dict[str, Any]:
+-    """Create or safely reconcile a GitHub Release and upload all 4 deterministic assets."""
++    """Create or safely reconcile a GitHub Release and upload all deterministic assets."""
+     if not token or not token.strip():
+         msg = "GITHUB_RELEASE_TOKEN environment variable is required for release publishing."
+         raise ReleasePublishError(msg)
+diff --git a/scripts/tests/test_ci_workflow.py b/scripts/tests/test_ci_workflow.py
+index eee5f140..709a8376 100644
+--- a/scripts/tests/test_ci_workflow.py
++++ b/scripts/tests/test_ci_workflow.py
+@@ -104,11 +104,12 @@ ALLOWED_SECRETS = {
+     "DASH_TOKEN",
+     "DOCKERHUB_USERNAME",
+     "DOCKERHUB_TOKEN",
++    "DOCKERHUB_README_TOKEN",
+     "SONAR_TOKEN",
+     "COSIGN_PRIVATE_KEY",
+     "COSIGN_PASSWORD",
+ }
+-DOCKERHUB_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"}
++DOCKERHUB_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN", "DOCKERHUB_README_TOKEN"}
+ COSIGN_SECRETS = {"COSIGN_PRIVATE_KEY", "COSIGN_PASSWORD"}
+ RELEASE_ALLOWED_SECRETS = ALLOWED_SECRETS | {"GITHUB_RELEASE_TOKEN"}
+ 
+@@ -264,12 +265,12 @@ def test_forgejo_concurrency_cancels_superseded_runs(forgejo_workflow: dict[str,
+ 
+ 
+ def test_forgejo_triggers_exclude_pull_request_target(forgejo_workflow: dict[str, Any]) -> None:
+-    """Security: no pull_request_target (it would expose secrets to forks)."""
++    """Security: no pull_request_target and push ignores v* release tags."""
+     raw = cast("dict[Any, Any]", forgejo_workflow)
+     triggers = raw.get("on", raw.get(True))
+     assert triggers is not None
+     assert "pull_request_target" not in triggers
+-    assert "push" in triggers
++    assert triggers["push"] == {"tags-ignore": ["v*"]}
+     assert "pull_request" in triggers
+ 
+ 
+@@ -365,24 +366,37 @@ def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
+     assert "pull_request" not in triggers
+     assert "pull_request_target" not in triggers
+     assert triggers["push"]["tags"] == ["v*"]
++    assert "workflow_dispatch" in triggers
+     assert raw.get("permissions") == {"contents": "read"}
+ 
+     text = FORGEJO_RELEASE_WORKFLOW.read_text(encoding="utf-8")
+     refs = {part.split("}}")[0].strip() for part in text.split("secrets.")[1:]}
+     assert refs <= RELEASE_ALLOWED_SECRETS
+-    assert refs >= COSIGN_SECRETS
++    assert refs >= COSIGN_SECRETS | {"DOCKERHUB_README_TOKEN"}
++
++    expected_ref_expr = (
++        "${{ github.event_name == 'workflow_dispatch' && "
++        "format('refs/tags/{0}', inputs.tag) || github.ref }}"
++    )
++    assert raw["concurrency"]["group"] == f"release-{expected_ref_expr}"
+ 
+     for line in text.splitlines():
+         if "uses:" in line:
+             assert re.search(r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$", line.strip()), line
+ 
+     jobs = cast("dict[str, dict[str, Any]]", raw["jobs"])
++    assert len(jobs) == 8
+     all_runs: list[str] = []
+     for name, job in jobs.items():
+         assert job["runs-on"] == ["inferrence1"], name
+         assert 0 < job["timeout-minutes"] <= 20, name
+         assert "permissions" not in job, name
+         assert job["env"]["CI_JOB_NAME"] == name
++        checkout = next(
++            s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")
++        )
++        assert checkout["with"]["ref"] == expected_ref_expr, name
++        assert checkout["with"]["fetch-depth"] == 0, name
+         dash = job["steps"][-1]
+         assert dash["name"] == "Upload logs to Dash", name
+         assert dash["if"] == "always()", name
+@@ -391,6 +405,7 @@ def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
+             if "uses" in step:
+                 assert USES_PATTERN.match(step["uses"]), step["uses"]
+             assert "secrets." not in str(step.get("run", "")), (name, step["name"])
++            assert "inputs.tag" not in str(step.get("run", "")), (name, step["name"])
+             all_runs.append(str(step.get("run", "")))
+ 
+     combined_run = "\n".join(all_runs)
+@@ -399,6 +414,7 @@ def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
+     assert "--blob" in combined_run
+     assert "SHA256SUMS.txt.sigstore.json" in combined_run
+     assert "--require-key" in combined_run
++    assert "--allow-insufficient-scope" not in combined_run
+ 
+ 
+ def test_forgejo_omits_unsupported_upload_artifact(
+diff --git a/scripts/tests/test_release_pipeline.py b/scripts/tests/test_release_pipeline.py
+index 219010d3..7f050910 100644
+--- a/scripts/tests/test_release_pipeline.py
++++ b/scripts/tests/test_release_pipeline.py
+@@ -538,6 +538,79 @@ def test_publish_release_idempotency_guards(
+ # --- 4. Forgejo Release Workflow Contract Tests ---
+ 
+ 
++def _assert_release_job_security(
++    job_name: str,
++    job: dict[str, Any],
++    expected_ref_expr: str,
++) -> None:
++    """Assert security, runner, checkout ref-pinning, and Dash upload invariants for one job."""
++    assert "permissions" not in job, job_name
++    assert job["runs-on"] == ["inferrence1"], job_name
++    assert 0 < job["timeout-minutes"] <= 20, job_name
++    assert job["env"]["CI_JOB_NAME"] == job_name
++
++    steps = cast("list[dict[str, Any]]", job["steps"])
++    checkout_steps = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
++    assert len(checkout_steps) == 1, job_name
++    assert checkout_steps[0]["with"]["ref"] == expected_ref_expr, job_name
++    assert checkout_steps[0]["with"]["fetch-depth"] == 0, job_name
++
++    for step in steps:
++        if "uses" in step:
++            assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", step["uses"]), step["uses"]
++        step_run = str(step.get("run", ""))
++        assert "${{ secrets." not in step_run, (job_name, step.get("name"))
++        assert "inputs.tag" not in step_run, (job_name, step.get("name"))
++        assert not str(step.get("uses", "")).startswith("actions/upload-artifact@"), job_name
++
++    dash_step = steps[-1]
++    assert dash_step["name"] == "Upload logs to Dash", job_name
++    assert dash_step["if"] == "always()", job_name
++    assert dash_step["env"] == {"DASH_TOKEN": "${{ secrets.DASH_TOKEN }}"}, job_name
++    assert dash_step["run"] == f"scripts/ci/upload_dash_log.sh {job_name}", job_name
++
++
++def _assert_docker_and_publish_jobs(jobs: dict[str, dict[str, Any]]) -> None:
++    """Assert Docker multi-target provenance args, README sync, and GitHub release publish."""
++    docker_job = jobs["docker-release-push"]
++    build_meta_step = next(s for s in docker_job["steps"] if s.get("id") == "build_meta")
++    assert "git rev-parse HEAD" in build_meta_step["run"]
++
++    push_steps = [
++        s
++        for s in docker_job["steps"]
++        if str(s.get("uses", "")).startswith("docker/build-push-action@")
++    ]
++    assert len(push_steps) == 4
++    targets = {s["with"]["target"] for s in push_steps}
++    assert targets == {"standalone", "runtime-slim", "agent-runner", "sandbox"}
++    for step in push_steps:
++        assert step["with"]["push"] is True
++        build_args = str(step["with"]["build-args"])
++        assert "KB_GIT_COMMIT=${{ steps.build_meta.outputs.git_commit }}" in build_args
++        assert "github.sha" not in build_args
++        assert "GITHUB_SHA" not in build_args
++        for arg_name in (
++            "KB_VERSION=",
++            "KB_GIT_COMMIT=",
++            "KB_GIT_COMMIT_COUNT=",
++            "KB_BUILD_TIMESTAMP=",
++        ):
++            assert arg_name in build_args
++
++    sync_step = next(s for s in docker_job["steps"] if s.get("name") == "Sync Docker Hub README")
++    assert sync_step["env"]["DOCKERHUB_README_TOKEN"] == "${{ secrets.DOCKERHUB_README_TOKEN }}"
++    assert "--allow-insufficient-scope" not in sync_step["run"]
++
++    publish_job = jobs["publish-github-release"]
++    publish_step = next(
++        s for s in publish_job["steps"] if s.get("name") == "Publish immutable GitHub Release"
++    )
++    assert "git rev-parse HEAD" in publish_step["run"]
++    assert "GITHUB_SHA" not in publish_step["run"]
++    assert "github.sha" not in publish_step["run"]
++
++
+ def test_forgejo_release_workflow_security_and_structure() -> None:
+     """Workflow Contract: validates release.yml triggers, SHA pins, secrets, and Dash upload."""
+     assert RELEASE_WORKFLOW.is_file(), f"Missing {RELEASE_WORKFLOW}"
+@@ -548,58 +621,39 @@ def test_forgejo_release_workflow_security_and_structure() -> None:
+     parsed = cast("dict[str, Any]", yaml.safe_load(raw_text))
+     raw_map = cast("dict[Any, Any]", parsed)
+     triggers = cast("dict[str, Any]", raw_map.get("on", raw_map.get(True)))
+-    assert triggers == {"push": {"tags": ["v*"]}}
++    assert triggers["push"] == {"tags": ["v*"]}
++    assert triggers["workflow_dispatch"] == {
++        "inputs": {
++            "tag": {
++                "description": "Existing SemVer Git tag to build and publish (e.g. v0.1.0)",
++                "required": True,
++                "type": "string",
++            }
++        }
++    }
++    expected_ref_expr = (
++        "${{ github.event_name == 'workflow_dispatch' && "
++        "format('refs/tags/{0}', inputs.tag) || github.ref }}"
++    )
++    assert parsed["concurrency"] == {
++        "group": f"release-{expected_ref_expr}",
++        "cancel-in-progress": False,
++    }
+     assert parsed.get("permissions") == {"contents": "read"}
+ 
+     jobs = cast("dict[str, dict[str, Any]]", parsed["jobs"])
++    assert len(jobs) == 8
+     assert "docker-release-push" in jobs
+     assert "publish-github-release" in jobs
+ 
+     for job_name, job in jobs.items():
+-        assert "permissions" not in job, job_name
+-        assert job["runs-on"] == ["inferrence1"], job_name
+-        assert 0 < job["timeout-minutes"] <= 20, job_name
+-        assert job["env"]["CI_JOB_NAME"] == job_name
+-
+-        steps = cast("list[dict[str, Any]]", job["steps"])
+-        for step in steps:
+-            if "uses" in step:
+-                assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", step["uses"]), step["uses"]
+-            assert "${{ secrets." not in str(step.get("run", "")), (
+-                job_name,
+-                step.get("name"),
+-            )
+-            assert not str(step.get("uses", "")).startswith("actions/upload-artifact@"), job_name
+-
+-        dash_step = steps[-1]
+-        assert dash_step["name"] == "Upload logs to Dash", job_name
+-        assert dash_step["if"] == "always()", job_name
+-        assert dash_step["env"] == {"DASH_TOKEN": "${{ secrets.DASH_TOKEN }}"}, job_name
+-        assert dash_step["run"] == f"scripts/ci/upload_dash_log.sh {job_name}", job_name
++        _assert_release_job_security(job_name, job, expected_ref_expr)
+ 
+     for line in raw_text.splitlines():
+         if "uses:" in line:
+             assert SHA_PIN_LINE_RE.search(line.strip()), line
+ 
+-    docker_job = jobs["docker-release-push"]
+-    push_steps = [
+-        s
+-        for s in docker_job["steps"]
+-        if str(s.get("uses", "")).startswith("docker/build-push-action@")
+-    ]
+-    assert len(push_steps) == 4
+-    targets = {s["with"]["target"] for s in push_steps}
+-    assert targets == {"standalone", "runtime-slim", "agent-runner", "sandbox"}
+-    for step in push_steps:
+-        assert step["with"]["push"] is True
+-        build_args = str(step["with"]["build-args"])
+-        for arg_name in (
+-            "KB_VERSION=",
+-            "KB_GIT_COMMIT=",
+-            "KB_GIT_COMMIT_COUNT=",
+-            "KB_BUILD_TIMESTAMP=",
+-        ):
+-            assert arg_name in build_args
++    _assert_docker_and_publish_jobs(jobs)
+ 
+     if GITHUB_WORKFLOWS_DIR.exists():
+         assert not [p for p in GITHUB_WORKFLOWS_DIR.iterdir() if p.is_file()]
+@@ -608,6 +662,8 @@ def test_forgejo_release_workflow_security_and_structure() -> None:
+     assert "\u2013" not in ci_docs_text
+     assert "publish_github_release.py" in ci_docs_text
+     assert "compute_release_tags.py" in ci_docs_text
++    assert "DOCKERHUB_README_TOKEN" in ci_docs_text
++    assert "workflow_dispatch" in ci_docs_text
+ 
+ 
+ def test_release_notes_categorize_commits_and_sanitize_dashes(
+@@ -972,3 +1028,112 @@ def test_release_package_lazy_exports_and_runpy_clean() -> None:
+     assert release_pkg.ReleasePublishError is pub_mod.ReleasePublishError
+     with pytest.raises(AttributeError, match="has no attribute"):
+         _ = release_pkg.__getattr__("DOES_NOT_EXIST")
++
++
++def test_sigstore_bundle_upload_and_idempotent_backfill(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Positive & Security: uploads SHA256SUMS.txt.sigstore.json and backfills idempotently."""
++    staging, sums_p = _create_staged_fixture(tmp_path, tag="v0.1.0")
++    bundle_p = staging / "SHA256SUMS.txt.sigstore.json"
++    bundle_p.write_text(
++        json.dumps({"mediaType": "application/vnd.dev.sigstore.bundle+json;version=0.3"}),
++        encoding="utf-8",
++    )
++
++    artifacts = pub_mod.load_staged_artifacts("v0.1.0", staging_dir=staging)
++    assert artifacts.sigstore_bundle_path == bundle_p
++    assert len(artifacts.upload_paths) == 5
++    assert artifacts.upload_paths[-1] == bundle_p
++
++    auth_val = "test-release-credential-sigstore-01"
++
++    # 1. Fresh release uploads all 5 assets including SHA256SUMS.txt.sigstore.json
++    uploaded_names: list[str] = []
++
++    def _mock_fresh(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
++        _ = timeout
++        method = req.get_method()
++        url = req.full_url
++        if method == "GET" and url.endswith("/tags/v0.1.0"):
++            raise _http_error(url, 404, b'{"message":"Not Found"}')
++        if method == "POST" and url.endswith("/releases"):
++            return _FakeResponse(
++                201,
++                json.dumps(
++                    {
++                        "id": 101,
++                        "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v0.1.0",
++                        "upload_url": (
++                            "https://uploads.github.com/repos/ThumbsUp-HQ/kanban/releases/101/assets{?name}"
++                        ),
++                    }
++                ).encode("utf-8"),
++            )
++        if method == "POST" and urllib.parse.urlsplit(url).hostname == "uploads.github.com":
++            uploaded_names.append(
++                urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["name"][0]
++            )
++            return _FakeResponse(201, b'{"id":1}')
++        unexpected = f"Unexpected call {method} {url}"
++        raise AssertionError(unexpected)
++
++    monkeypatch.setattr(urllib.request, "urlopen", _mock_fresh)
++    res_fresh = pub_mod.publish_release(artifacts, prerelease=False, token=auth_val)
++    assert "SHA256SUMS.txt.sigstore.json" in res_fresh["uploaded_assets"]
++    assert len(uploaded_names) == 5
++
++    # 2. Idempotent backfill when 4 core assets exist & SHA256SUMS.txt matches byte-for-byte
++    existing_4 = {
++        "id": 101,
++        "draft": False,
++        "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v0.1.0",
++        "upload_url": (
++            "https://uploads.github.com/repos/ThumbsUp-HQ/kanban/releases/101/assets{?name}"
++        ),
++        "assets": [
++            {"id": 11, "name": "SHA256SUMS.txt"},
++            {"id": 12, "name": "thumbs-up-kanban-v0.1.0-sbom.cdx.json"},
++            {"id": 13, "name": "thumbs-up-kanban-v0.1.0-openapi.json"},
++            {"id": 14, "name": "thumbs-up-kanban-v0.1.0-compose-bundle.tar.gz"},
++        ],
++    }
++
++    def _mock_backfill(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
++        _ = timeout
++        if req.get_method() == "GET" and req.full_url.endswith("/tags/v0.1.0"):
++            return _FakeResponse(200, json.dumps(existing_4).encode("utf-8"))
++        if req.get_method() == "GET" and req.full_url.endswith("/releases/assets/11"):
++            return _FakeResponse(200, sums_p.read_bytes())
++        if (
++            req.get_method() == "POST"
++            and urllib.parse.urlsplit(req.full_url).hostname == "uploads.github.com"
++        ):
++            return _FakeResponse(201, b'{"id":15}')
++        unexpected = f"Unexpected call {req.get_method()} {req.full_url}"
++        raise AssertionError(unexpected)
++
++    monkeypatch.setattr(urllib.request, "urlopen", _mock_backfill)
++    res_backfill = pub_mod.publish_release(
++        artifacts,
++        prerelease=False,
++        token=auth_val,
++        allow_idempotent_retry=True,
++    )
++    assert res_backfill["uploaded_assets"] == ["SHA256SUMS.txt.sigstore.json"]
++    assert len(res_backfill["skipped_existing_assets"]) == 4
++
++    # 3. Malformed / empty / symlinked Sigstore bundle fails closed
++    bundle_p.write_text("{bad json", encoding="utf-8")
++    with pytest.raises(pub_mod.ReleaseBundleError, match="Invalid Sigstore bundle JSON"):
++        pub_mod.load_staged_artifacts("v0.1.0", staging_dir=staging)
++
++    bundle_p.write_text("{}", encoding="utf-8")
++    with pytest.raises(pub_mod.ReleaseBundleError, match="non-empty JSON object"):
++        pub_mod.load_staged_artifacts("v0.1.0", staging_dir=staging)
++
++    bundle_p.unlink()
++    bundle_p.symlink_to(sums_p)
++    with pytest.raises(pub_mod.ReleaseBundleError, match="symlink"):
++        pub_mod.load_staged_artifacts("v0.1.0", staging_dir=staging)
+diff --git a/scripts/tests/test_sync_dockerhub_readme.py b/scripts/tests/test_sync_dockerhub_readme.py
+index 1387c664..829a4b06 100644
+--- a/scripts/tests/test_sync_dockerhub_readme.py
++++ b/scripts/tests/test_sync_dockerhub_readme.py
+@@ -22,6 +22,7 @@ DOCKERHUB_README = REPO_ROOT / "deploy" / "dockerhub" / "README.md"
+ ROOT_README = REPO_ROOT / "README.md"
+ GITHUB_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+ FORGEJO_WORKFLOW = REPO_ROOT / ".forgejo" / "workflows" / "ci.yml"
++FORGEJO_RELEASE_WORKFLOW = REPO_ROOT / ".forgejo" / "workflows" / "release.yml"
+ 
+ _MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
+ _COMPOSE_BLOCK_RE = re.compile(r"```yaml\n(.*?)```", re.DOTALL)
+@@ -114,11 +115,24 @@ def test_ci_workflows_wire_sync_dockerhub_readme_safely() -> None:
+     assert fg_sync["env"] == {
+         "DOCKERHUB_USERNAME": "${{ secrets.DOCKERHUB_USERNAME }}",
+         "DOCKERHUB_TOKEN": "${{ secrets.DOCKERHUB_TOKEN }}",
++        "DOCKERHUB_README_TOKEN": "${{ secrets.DOCKERHUB_README_TOKEN }}",
+     }
+     assert "sync_dockerhub_readme.py" in fg_sync["run"]
+     assert "secrets." not in fg_sync["run"]
+     assert fg_steps[-1]["name"] == "Upload logs to Dash"
+ 
++    rel = yaml.safe_load(FORGEJO_RELEASE_WORKFLOW.read_text(encoding="utf-8"))
++    rel_steps = rel["jobs"]["docker-release-push"]["steps"]
++    rel_sync = next(s for s in rel_steps if s.get("name") == "Sync Docker Hub README")
++    assert rel_sync["env"] == {
++        "DOCKERHUB_USERNAME": "${{ secrets.DOCKERHUB_USERNAME }}",
++        "DOCKERHUB_TOKEN": "${{ secrets.DOCKERHUB_TOKEN }}",
++        "DOCKERHUB_README_TOKEN": "${{ secrets.DOCKERHUB_README_TOKEN }}",
++    }
++    assert "sync_dockerhub_readme.py" in rel_sync["run"]
++    assert "--allow-insufficient-scope" not in rel_sync["run"]
++    assert "secrets." not in rel_sync["run"]
++
+ 
+ # --- sync_dockerhub_readme.py Unit Tests ---
+ 
+@@ -174,17 +188,28 @@ def test_main_live_sync_success(
+     capsys: pytest.CaptureFixture[str],
+     tmp_path: Path,
+ ) -> None:
+-    """Verify full login POST + repository PATCH flow with mocked urllib.request."""
++    """Verify login POST + repository PATCH + GET readback flow with mocked urllib.request."""
+     readme = tmp_path / "README.md"
+     readme.write_text("# Live README\n", encoding="utf-8")
+-    calls: list[tuple[str, str, dict[str, Any], dict[str, str], float]] = []
++    calls: list[tuple[str, str, dict[str, Any] | None, dict[str, str], float]] = []
+ 
+     def _fake_urlopen(req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
++        method = req.get_method()
++        headers = {k.lower(): v for k, v in req.header_items()}
++        if method == "GET":
++            assert req.data is None
++            assert "content-type" not in headers
++            calls.append((method, req.full_url, None, headers, timeout))
++            return _FakeResponse(
++                {
++                    "description": sync_dockerhub_readme.DEFAULT_SHORT_DESCRIPTION,
++                    "full_description": "# Live README\n",
++                }
++            )
+         assert req.data is not None
+         assert isinstance(req.data, bytes)
+         body = json.loads(req.data.decode("utf-8"))
+-        headers = {k.lower(): v for k, v in req.header_items()}
+-        calls.append((req.get_method(), req.full_url, body, headers, timeout))
++        calls.append((method, req.full_url, body, headers, timeout))
+         if req.full_url.endswith("/users/login/"):
+             return _FakeResponse({"token": "jwt-secret-value"})
+         return _FakeResponse("")
+@@ -192,11 +217,12 @@ def test_main_live_sync_success(
+     monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+     monkeypatch.setenv("DOCKERHUB_USERNAME", "thumbsupuser")
+     monkeypatch.setenv("DOCKERHUB_TOKEN", "dckr_pat_supersecret")
++    monkeypatch.delenv("DOCKERHUB_README_TOKEN", raising=False)
+     monkeypatch.delenv("DOCKERHUB_NAMESPACE", raising=False)
+ 
+     rc = sync_dockerhub_readme.main(["--readme", str(readme), "--timeout", "12"])
+     assert rc == 0
+-    assert len(calls) == 2
++    assert len(calls) == 3
+ 
+     login_method, login_url, login_body, _, login_timeout = calls[0]
+     assert login_method == "POST"
+@@ -207,13 +233,22 @@ def test_main_live_sync_success(
+     patch_method, patch_url, patch_body, patch_headers, patch_timeout = calls[1]
+     assert patch_method == "PATCH"
+     assert patch_url == "https://hub.docker.com/v2/repositories/thumbsupuser/thumbs-up-kanban/"
++    assert patch_body is not None
+     assert patch_body["full_description"] == "# Live README\n"
+     assert patch_body["description"] == sync_dockerhub_readme.DEFAULT_SHORT_DESCRIPTION
+     assert patch_headers["authorization"] == "Bearer jwt-secret-value"
+     assert patch_timeout == 12.0
+ 
++    get_method, get_url, get_body, get_headers, get_timeout = calls[2]
++    assert get_method == "GET"
++    assert get_url == "https://hub.docker.com/v2/repositories/thumbsupuser/thumbs-up-kanban/"
++    assert get_body is None
++    assert "content-type" not in get_headers
++    assert get_headers["authorization"] == "Bearer jwt-secret-value"
++    assert get_timeout == 12.0
++
+     out = capsys.readouterr().out
+-    assert "Synced Docker Hub overview for thumbsupuser/thumbs-up-kanban" in out
++    assert "Synced and verified Docker Hub overview for thumbsupuser/thumbs-up-kanban" in out
+     assert "dckr_pat_supersecret" not in out
+     assert "jwt-secret-value" not in out
+ 
+@@ -395,3 +430,227 @@ def test_both_readmes_getting_started_and_llms_txt_onboarding() -> None:
+         sync_dockerhub_readme.DEFAULT_SHORT_DESCRIPTION,
+     )
+     assert 0 < validated_bytes <= sync_dockerhub_readme.MAX_README_BYTES
++
++
++def test_dockerhub_readme_token_precedence_and_scrubbing_before_truncation(
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++    tmp_path: Path,
++) -> None:
++    """Verify DOCKERHUB_README_TOKEN precedence and secret scrubbing before 400-char truncation."""
++    readme = tmp_path / "README.md"
++    readme.write_text("# Token Precedence\n", encoding="utf-8")
++    seen_passwords: list[str] = []
++
++    def _mock_ok(req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
++        assert timeout > 0
++        if req.full_url.endswith("/users/login/"):
++            assert isinstance(req.data, bytes)
++            seen_passwords.append(json.loads(req.data.decode("utf-8"))["password"])
++            return _FakeResponse({"token": "jwt-tok-alpha"})
++        if req.get_method() == "GET":
++            return _FakeResponse({"full_description": "# Token Precedence\n"})
++        return _FakeResponse("")
++
++    monkeypatch.setattr(urllib.request, "urlopen", _mock_ok)
++    monkeypatch.setenv("DOCKERHUB_USERNAME", "thumbsupuser")
++    monkeypatch.setenv("DOCKERHUB_TOKEN", "dckr_pat_push_token")
++    monkeypatch.setenv("DOCKERHUB_README_TOKEN", "dckr_pat_readme_token")
++
++    assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 0
++    assert seen_passwords == ["dckr_pat_readme_token"]
++    capsys.readouterr()
++
++    # Empty DOCKERHUB_README_TOKEN falls back to DOCKERHUB_TOKEN
++    seen_passwords.clear()
++    monkeypatch.setenv("DOCKERHUB_README_TOKEN", "   ")
++    assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 0
++    assert seen_passwords == ["dckr_pat_push_token"]
++    capsys.readouterr()
++
++    # Scrubbing runs before [:400] truncation and covers BOTH tokens and raw jwt
++    monkeypatch.setenv("DOCKERHUB_README_TOKEN", "dckr_pat_readme_secret_xyz")
++    monkeypatch.setenv("DOCKERHUB_TOKEN", "dckr_pat_push_secret_abc")
++    long_payload = (
++        ("Z" * 395) + " dckr_pat_readme_secret_xyz dckr_pat_push_secret_abc jwt-raw-secret-123"
++    ).encode("utf-8")
++
++    def _mock_long_err(req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
++        assert timeout > 0
++        if req.full_url.endswith("/users/login/"):
++            return _FakeResponse({"token": "jwt-raw-secret-123"})
++        raise urllib.error.HTTPError(
++            url=req.full_url,
++            code=500,
++            msg="Internal Server Error",
++            hdrs=None,  # type: ignore[arg-type]
++            fp=io.BytesIO(long_payload),
++        )
++
++    monkeypatch.setattr(urllib.request, "urlopen", _mock_long_err)
++    assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
++    err = capsys.readouterr().err
++    assert "dckr_pat_readme_secret_xyz" not in err
++    assert "dckr_pat_push_secret_abc" not in err
++    assert "jwt-raw-secret-123" not in err
++
++
++def test_post_patch_readback_fails_closed_on_empty_or_mismatch(
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++    tmp_path: Path,
++) -> None:
++    """Verify post-PATCH GET readback fails closed if full_description is empty or mismatched."""
++    readme = tmp_path / "README.md"
++    readme.write_text("# Expected Content\n", encoding="utf-8")
++    monkeypatch.setenv("DOCKERHUB_USERNAME", "thumbsupuser")
++    monkeypatch.setenv("DOCKERHUB_TOKEN", "dckr_pat_tok")
++    monkeypatch.delenv("DOCKERHUB_README_TOKEN", raising=False)
++
++    def _empty_readback(req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
++        assert timeout > 0
++        if req.full_url.endswith("/users/login/"):
++            return _FakeResponse({"token": "jwt-tok"})
++        if req.get_method() == "GET":
++            return _FakeResponse({"full_description": "   "})
++        return _FakeResponse("")
++
++    monkeypatch.setattr(urllib.request, "urlopen", _empty_readback)
++    assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
++    assert "empty full_description" in capsys.readouterr().err
++
++    def _mismatch_readback(req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
++        assert timeout > 0
++        if req.full_url.endswith("/users/login/"):
++            return _FakeResponse({"token": "jwt-tok"})
++        if req.get_method() == "GET":
++            return _FakeResponse({"full_description": "# Stale Content\n"})
++        return _FakeResponse("")
++
++    monkeypatch.setattr(urllib.request, "urlopen", _mismatch_readback)
++    assert sync_dockerhub_readme.main(["--readme", str(readme)]) == 1
++    assert "did not match" in capsys.readouterr().err
++
++
++def test_verify_remote_and_require_tags(
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Verify --verify-remote and --require-tags enforce GET without Content-Type."""
++    monkeypatch.delenv("DOCKERHUB_USERNAME", raising=False)
++    monkeypatch.delenv("DOCKERHUB_NAMESPACE", raising=False)
++    monkeypatch.delenv("DOCKERHUB_TOKEN", raising=False)
++    monkeypatch.delenv("DOCKERHUB_README_TOKEN", raising=False)
++
++    # Missing namespace exits 2
++    assert sync_dockerhub_readme.main(["--verify-remote"]) == 2
++    assert "--namespace" in capsys.readouterr().err
++
++    # Invalid --require-tags exits 2
++    assert (
++        sync_dockerhub_readme.main(
++            ["--verify-remote", "--namespace", "adamoutler", "--require-tags", "../bad"]
++        )
++        == 2
++    )
++    assert "Invalid Docker Hub tag" in capsys.readouterr().err
++
++    assert (
++        sync_dockerhub_readme.main(
++            ["--verify-remote", "--namespace", "adamoutler", "--require-tags", " , "]
++        )
++        == 2
++    )
++    assert "--require-tags" in capsys.readouterr().err
++
++    seen_get_urls: list[str] = []
++
++    def _remote_ok(req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
++        assert timeout > 0
++        assert req.get_method() == "GET"
++        assert req.data is None
++        headers = {k.lower(): v for k, v in req.header_items()}
++        assert "content-type" not in headers
++        seen_get_urls.append(req.full_url)
++        if req.full_url.endswith("/thumbs-up-kanban/"):
++            return _FakeResponse({"full_description": "# Remote Overview\n"})
++        return _FakeResponse({"name": "tag-ok"})
++
++    monkeypatch.setattr(urllib.request, "urlopen", _remote_ok)
++    rc_ok = sync_dockerhub_readme.main(
++        ["--verify-remote", "--namespace", "adamoutler", "--require-tags", "0.1.0,latest"]
++    )
++    assert rc_ok == 0
++    assert seen_get_urls == [
++        "https://hub.docker.com/v2/repositories/adamoutler/thumbs-up-kanban/",
++        "https://hub.docker.com/v2/repositories/adamoutler/thumbs-up-kanban/tags/0.1.0/",
++        "https://hub.docker.com/v2/repositories/adamoutler/thumbs-up-kanban/tags/latest/",
++    ]
++    assert "verified tags: 0.1.0, latest" in capsys.readouterr().out
++
++    # Missing tag (404) fails closed with exit 1
++    def _missing_tag(req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
++        assert timeout > 0
++        if req.full_url.endswith("/thumbs-up-kanban/"):
++            return _FakeResponse({"full_description": "# Remote Overview\n"})
++        if req.full_url.endswith("/tags/missing-tag/"):
++            raise urllib.error.HTTPError(
++                url=req.full_url,
++                code=404,
++                msg="Not Found",
++                hdrs=None,  # type: ignore[arg-type]
++                fp=io.BytesIO(b'{"detail":"Object not found"}'),
++            )
++        return _FakeResponse({"name": "0.1.0"})
++
++    monkeypatch.setattr(urllib.request, "urlopen", _missing_tag)
++    rc_miss = sync_dockerhub_readme.main(
++        [
++            "--verify-remote",
++            "--namespace",
++            "adamoutler",
++            "--require-tags",
++            "0.1.0,missing-tag",
++        ]
++    )
++    assert rc_miss == 1
++    assert "missing required tag(s): missing-tag" in capsys.readouterr().err
++
++    # Authenticated --verify-remote also works and non-404 tag errors fail closed
++    monkeypatch.setenv("DOCKERHUB_USERNAME", "adamoutler")
++    monkeypatch.setenv("DOCKERHUB_README_TOKEN", "dckr_pat_verify_secret")
++
++    def _tag_500(req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
++        assert timeout > 0
++        if req.full_url.endswith("/users/login/"):
++            return _FakeResponse({"token": "jwt-verify"})
++        if req.full_url.endswith("/thumbs-up-kanban/"):
++            return _FakeResponse({"full_description": "# Remote Overview\n"})
++        raise urllib.error.HTTPError(
++            url=req.full_url,
++            code=500,
++            msg="Server Error",
++            hdrs=None,  # type: ignore[arg-type]
++            fp=io.BytesIO(b"upstream error dckr_pat_verify_secret jwt-verify"),
++        )
++
++    monkeypatch.setattr(urllib.request, "urlopen", _tag_500)
++    rc_500 = sync_dockerhub_readme.main(["--verify-remote", "--require-tags", "0.1.0"])
++    assert rc_500 == 1
++    err_500 = capsys.readouterr().err
++    assert "HTTP 500" in err_500
++    assert "dckr_pat_verify_secret" not in err_500
++    assert "jwt-verify" not in err_500
++
++    # SSRF host check rejects non-hub.docker.com lookalike hosts
++    with pytest.raises(sync_dockerhub_readme.DockerHubSyncError, match="non-Docker-Hub"):
++        sync_dockerhub_readme._http_json(  # noqa: SLF001
++            sync_dockerhub_readme._HttpRequestSpec(  # noqa: SLF001
++                url="https://hub.docker.com.evil.example/v2/repositories/a/b/",
++                method="GET",
++                payload=None,
++                headers={},
++                timeout=5.0,
++                secrets=(),
++            )
++        )

@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 if TYPE_CHECKING:
     import pytest
 
-from kanban.ops.build_info import resolve_platform_version
+from kanban.ops.build_info import normalize_semver_tag, resolve_platform_version
 from kanban.ops.sbom import (
     ALLOW_SET,
     DENY_PREFIXES,
@@ -51,7 +51,7 @@ def test_platform_metadata_constants() -> None:
     assert PLATFORM_SLUG == "thumbs-up-kanban"
     assert "Agile team" in PLATFORM_TAGLINE
     assert resolve_platform_version() == PLATFORM_VERSION
-    assert PLATFORM_VERSION.startswith("0.2.")
+    assert normalize_semver_tag(PLATFORM_VERSION) == PLATFORM_VERSION
     assert PLATFORM_LICENSE_SPDX == "Apache-2.0"
     assert "MIT" in ALLOW_SET
     assert "GPL" in DENY_PREFIXES
@@ -387,6 +387,16 @@ def test_generate_cyclonedx_1_5() -> None:
     u_comp = next(c for c in components if c["name"] == "unknown-lib")
     assert u_comp["licenses"][0]["license"]["name"] == "Unknown"
     assert u_comp["scope"] == "optional"
+
+
+def test_generate_cyclonedx_1_5_exact_tag_v010(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify generate_cyclonedx_1_5 emits 0.1.0 when HEAD sits on exact tag v0.1.0."""
+    monkeypatch.delenv("KB_VERSION", raising=False)
+    monkeypatch.setattr("kanban.ops.build_info._resolve_exact_git_tag", lambda **_kw: "0.1.0")
+    cdx = generate_cyclonedx_1_5([], serial_number="urn:uuid:test-sbom-v010")
+    assert cdx["metadata"]["tools"][0]["version"] == "0.1.0"
+    assert cdx["metadata"]["component"]["version"] == "0.1.0"
+    assert cdx["metadata"]["component"]["purl"] == "pkg:generic/thumbs-up-kanban@0.1.0"
 
 
 def test_load_allowlist_invalid_items(tmp_path: Path) -> None:

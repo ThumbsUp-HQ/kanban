@@ -99,16 +99,20 @@ class ReleaseArtifacts:
     alembic_head: str
     checksums: dict[str, str]
     release_notes: str
+    sigstore_bundle_path: Path | None = None
 
     @property
     def upload_paths(self) -> tuple[Path, ...]:
-        """Return the exact 4 release assets uploaded to GitHub Releases."""
-        return (
+        """Return the deterministic release assets uploaded to GitHub Releases."""
+        base = (
             self.sbom_path,
             self.openapi_path,
             self.compose_bundle_path,
             self.checksums_path,
         )
+        if self.sigstore_bundle_path is not None:
+            return (*base, self.sigstore_bundle_path)
+        return base
 
 
 @dataclass(frozen=True, slots=True)
@@ -668,6 +672,25 @@ def build_release_artifacts(  # noqa: PLR0913
     )
 
 
+def _load_optional_sigstore_bundle(staging_dir: Path) -> Path | None:
+    """Validate and return optional SHA256SUMS.txt.sigstore.json from staging_dir."""
+    sigstore_bundle_path = staging_dir / "SHA256SUMS.txt.sigstore.json"
+    if sigstore_bundle_path.is_symlink():
+        msg = f"Refusing symlink Sigstore bundle: {sigstore_bundle_path}"
+        raise ReleaseBundleError(msg)
+    if not sigstore_bundle_path.is_file():
+        return None
+    try:
+        parsed_bundle = json.loads(sigstore_bundle_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        msg = f"Invalid Sigstore bundle JSON in {sigstore_bundle_path}: {exc}"
+        raise ReleaseBundleError(msg) from exc
+    if not isinstance(parsed_bundle, dict) or not parsed_bundle:
+        msg = f"Sigstore bundle must be a non-empty JSON object: {sigstore_bundle_path}"
+        raise ReleaseBundleError(msg)
+    return sigstore_bundle_path
+
+
 def load_staged_artifacts(raw_tag: str, *, staging_dir: Path) -> ReleaseArtifacts:
     """Load and verify previously staged release artifacts from disk."""
     parsed_tag = parse_semver_tag(raw_tag)
@@ -705,6 +728,8 @@ def load_staged_artifacts(raw_tag: str, *, staging_dir: Path) -> ReleaseArtifact
     openapi_bundle_hash = str(info.get("x-openapi-bundle-hash", ""))
     notes_text = _sanitize_ascii_dashes(notes_path.read_text(encoding="utf-8"))
 
+    resolved_sigstore = _load_optional_sigstore_bundle(staging_dir)
+
     return ReleaseArtifacts(
         tag=parsed_tag.raw,
         version=parsed_tag.version,
@@ -718,6 +743,7 @@ def load_staged_artifacts(raw_tag: str, *, staging_dir: Path) -> ReleaseArtifact
         alembic_head="staged",
         checksums=checksums,
         release_notes=notes_text,
+        sigstore_bundle_path=resolved_sigstore,
     )
 
 
@@ -980,7 +1006,7 @@ def publish_release(  # noqa: PLR0913
     allow_idempotent_retry: bool = False,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
-    """Create or safely reconcile a GitHub Release and upload all 4 deterministic assets."""
+    """Create or safely reconcile a GitHub Release and upload all deterministic assets."""
     if not token or not token.strip():
         msg = "GITHUB_RELEASE_TOKEN environment variable is required for release publishing."
         raise ReleasePublishError(msg)

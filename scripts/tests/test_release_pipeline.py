@@ -538,50 +538,44 @@ def test_publish_release_idempotency_guards(
 # --- 4. Forgejo Release Workflow Contract Tests ---
 
 
-def test_forgejo_release_workflow_security_and_structure() -> None:
-    """Workflow Contract: validates release.yml triggers, SHA pins, secrets, and Dash upload."""
-    assert RELEASE_WORKFLOW.is_file(), f"Missing {RELEASE_WORKFLOW}"
-    raw_text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
-    assert "\u2014" not in raw_text
-    assert "\u2013" not in raw_text
+def _assert_release_job_security(
+    job_name: str,
+    job: dict[str, Any],
+    expected_ref_expr: str,
+) -> None:
+    """Assert security, runner, checkout ref-pinning, and Dash upload invariants for one job."""
+    assert "permissions" not in job, job_name
+    assert job["runs-on"] == ["inferrence1"], job_name
+    assert 0 < job["timeout-minutes"] <= 20, job_name
+    assert job["env"]["CI_JOB_NAME"] == job_name
 
-    parsed = cast("dict[str, Any]", yaml.safe_load(raw_text))
-    raw_map = cast("dict[Any, Any]", parsed)
-    triggers = cast("dict[str, Any]", raw_map.get("on", raw_map.get(True)))
-    assert triggers == {"push": {"tags": ["v*"]}}
-    assert parsed.get("permissions") == {"contents": "read"}
+    steps = cast("list[dict[str, Any]]", job["steps"])
+    checkout_steps = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
+    assert len(checkout_steps) == 1, job_name
+    assert checkout_steps[0]["with"]["ref"] == expected_ref_expr, job_name
+    assert checkout_steps[0]["with"]["fetch-depth"] == 0, job_name
 
-    jobs = cast("dict[str, dict[str, Any]]", parsed["jobs"])
-    assert "docker-release-push" in jobs
-    assert "publish-github-release" in jobs
+    for step in steps:
+        if "uses" in step:
+            assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", step["uses"]), step["uses"]
+        step_run = str(step.get("run", ""))
+        assert "${{ secrets." not in step_run, (job_name, step.get("name"))
+        assert "inputs.tag" not in step_run, (job_name, step.get("name"))
+        assert not str(step.get("uses", "")).startswith("actions/upload-artifact@"), job_name
 
-    for job_name, job in jobs.items():
-        assert "permissions" not in job, job_name
-        assert job["runs-on"] == ["inferrence1"], job_name
-        assert 0 < job["timeout-minutes"] <= 20, job_name
-        assert job["env"]["CI_JOB_NAME"] == job_name
+    dash_step = steps[-1]
+    assert dash_step["name"] == "Upload logs to Dash", job_name
+    assert dash_step["if"] == "always()", job_name
+    assert dash_step["env"] == {"DASH_TOKEN": "${{ secrets.DASH_TOKEN }}"}, job_name
+    assert dash_step["run"] == f"scripts/ci/upload_dash_log.sh {job_name}", job_name
 
-        steps = cast("list[dict[str, Any]]", job["steps"])
-        for step in steps:
-            if "uses" in step:
-                assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", step["uses"]), step["uses"]
-            assert "${{ secrets." not in str(step.get("run", "")), (
-                job_name,
-                step.get("name"),
-            )
-            assert not str(step.get("uses", "")).startswith("actions/upload-artifact@"), job_name
 
-        dash_step = steps[-1]
-        assert dash_step["name"] == "Upload logs to Dash", job_name
-        assert dash_step["if"] == "always()", job_name
-        assert dash_step["env"] == {"DASH_TOKEN": "${{ secrets.DASH_TOKEN }}"}, job_name
-        assert dash_step["run"] == f"scripts/ci/upload_dash_log.sh {job_name}", job_name
-
-    for line in raw_text.splitlines():
-        if "uses:" in line:
-            assert SHA_PIN_LINE_RE.search(line.strip()), line
-
+def _assert_docker_and_publish_jobs(jobs: dict[str, dict[str, Any]]) -> None:
+    """Assert Docker multi-target provenance args, README sync, and GitHub release publish."""
     docker_job = jobs["docker-release-push"]
+    build_meta_step = next(s for s in docker_job["steps"] if s.get("id") == "build_meta")
+    assert "git rev-parse HEAD" in build_meta_step["run"]
+
     push_steps = [
         s
         for s in docker_job["steps"]
@@ -593,6 +587,9 @@ def test_forgejo_release_workflow_security_and_structure() -> None:
     for step in push_steps:
         assert step["with"]["push"] is True
         build_args = str(step["with"]["build-args"])
+        assert "KB_GIT_COMMIT=${{ steps.build_meta.outputs.git_commit }}" in build_args
+        assert "github.sha" not in build_args
+        assert "GITHUB_SHA" not in build_args
         for arg_name in (
             "KB_VERSION=",
             "KB_GIT_COMMIT=",
@@ -601,6 +598,63 @@ def test_forgejo_release_workflow_security_and_structure() -> None:
         ):
             assert arg_name in build_args
 
+    sync_step = next(s for s in docker_job["steps"] if s.get("name") == "Sync Docker Hub README")
+    assert sync_step["env"]["DOCKERHUB_README_TOKEN"] == "${{ secrets.DOCKERHUB_README_TOKEN }}"
+    assert "--allow-insufficient-scope" not in sync_step["run"]
+
+    publish_job = jobs["publish-github-release"]
+    publish_step = next(
+        s for s in publish_job["steps"] if s.get("name") == "Publish immutable GitHub Release"
+    )
+    assert "git rev-parse HEAD" in publish_step["run"]
+    assert "GITHUB_SHA" not in publish_step["run"]
+    assert "github.sha" not in publish_step["run"]
+
+
+def test_forgejo_release_workflow_security_and_structure() -> None:
+    """Workflow Contract: validates release.yml triggers, SHA pins, secrets, and Dash upload."""
+    assert RELEASE_WORKFLOW.is_file(), f"Missing {RELEASE_WORKFLOW}"
+    raw_text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    assert "\u2014" not in raw_text
+    assert "\u2013" not in raw_text
+
+    parsed = cast("dict[str, Any]", yaml.safe_load(raw_text))
+    raw_map = cast("dict[Any, Any]", parsed)
+    triggers = cast("dict[str, Any]", raw_map.get("on", raw_map.get(True)))
+    assert triggers["push"] == {"tags": ["v*"]}
+    assert triggers["workflow_dispatch"] == {
+        "inputs": {
+            "tag": {
+                "description": "Existing SemVer Git tag to build and publish (e.g. v0.1.0)",
+                "required": True,
+                "type": "string",
+            }
+        }
+    }
+    expected_ref_expr = (
+        "${{ github.event_name == 'workflow_dispatch' && "
+        "format('refs/tags/{0}', inputs.tag) || github.ref }}"
+    )
+    assert parsed["concurrency"] == {
+        "group": f"release-{expected_ref_expr}",
+        "cancel-in-progress": False,
+    }
+    assert parsed.get("permissions") == {"contents": "read"}
+
+    jobs = cast("dict[str, dict[str, Any]]", parsed["jobs"])
+    assert len(jobs) == 8
+    assert "docker-release-push" in jobs
+    assert "publish-github-release" in jobs
+
+    for job_name, job in jobs.items():
+        _assert_release_job_security(job_name, job, expected_ref_expr)
+
+    for line in raw_text.splitlines():
+        if "uses:" in line:
+            assert SHA_PIN_LINE_RE.search(line.strip()), line
+
+    _assert_docker_and_publish_jobs(jobs)
+
     if GITHUB_WORKFLOWS_DIR.exists():
         assert not [p for p in GITHUB_WORKFLOWS_DIR.iterdir() if p.is_file()]
     ci_docs_text = CI_DOCS.read_text(encoding="utf-8")
@@ -608,6 +662,8 @@ def test_forgejo_release_workflow_security_and_structure() -> None:
     assert "\u2013" not in ci_docs_text
     assert "publish_github_release.py" in ci_docs_text
     assert "compute_release_tags.py" in ci_docs_text
+    assert "DOCKERHUB_README_TOKEN" in ci_docs_text
+    assert "workflow_dispatch" in ci_docs_text
 
 
 def test_release_notes_categorize_commits_and_sanitize_dashes(
@@ -972,3 +1028,112 @@ def test_release_package_lazy_exports_and_runpy_clean() -> None:
     assert release_pkg.ReleasePublishError is pub_mod.ReleasePublishError
     with pytest.raises(AttributeError, match="has no attribute"):
         _ = release_pkg.__getattr__("DOES_NOT_EXIST")
+
+
+def test_sigstore_bundle_upload_and_idempotent_backfill(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Positive & Security: uploads SHA256SUMS.txt.sigstore.json and backfills idempotently."""
+    staging, sums_p = _create_staged_fixture(tmp_path, tag="v0.1.0")
+    bundle_p = staging / "SHA256SUMS.txt.sigstore.json"
+    bundle_p.write_text(
+        json.dumps({"mediaType": "application/vnd.dev.sigstore.bundle+json;version=0.3"}),
+        encoding="utf-8",
+    )
+
+    artifacts = pub_mod.load_staged_artifacts("v0.1.0", staging_dir=staging)
+    assert artifacts.sigstore_bundle_path == bundle_p
+    assert len(artifacts.upload_paths) == 5
+    assert artifacts.upload_paths[-1] == bundle_p
+
+    auth_val = "test-release-credential-sigstore-01"
+
+    # 1. Fresh release uploads all 5 assets including SHA256SUMS.txt.sigstore.json
+    uploaded_names: list[str] = []
+
+    def _mock_fresh(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
+        _ = timeout
+        method = req.get_method()
+        url = req.full_url
+        if method == "GET" and url.endswith("/tags/v0.1.0"):
+            raise _http_error(url, 404, b'{"message":"Not Found"}')
+        if method == "POST" and url.endswith("/releases"):
+            return _FakeResponse(
+                201,
+                json.dumps(
+                    {
+                        "id": 101,
+                        "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v0.1.0",
+                        "upload_url": (
+                            "https://uploads.github.com/repos/ThumbsUp-HQ/kanban/releases/101/assets{?name}"
+                        ),
+                    }
+                ).encode("utf-8"),
+            )
+        if method == "POST" and urllib.parse.urlsplit(url).hostname == "uploads.github.com":
+            uploaded_names.append(
+                urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["name"][0]
+            )
+            return _FakeResponse(201, b'{"id":1}')
+        unexpected = f"Unexpected call {method} {url}"
+        raise AssertionError(unexpected)
+
+    monkeypatch.setattr(urllib.request, "urlopen", _mock_fresh)
+    res_fresh = pub_mod.publish_release(artifacts, prerelease=False, token=auth_val)
+    assert "SHA256SUMS.txt.sigstore.json" in res_fresh["uploaded_assets"]
+    assert len(uploaded_names) == 5
+
+    # 2. Idempotent backfill when 4 core assets exist & SHA256SUMS.txt matches byte-for-byte
+    existing_4 = {
+        "id": 101,
+        "draft": False,
+        "html_url": "https://github.com/ThumbsUp-HQ/kanban/releases/tag/v0.1.0",
+        "upload_url": (
+            "https://uploads.github.com/repos/ThumbsUp-HQ/kanban/releases/101/assets{?name}"
+        ),
+        "assets": [
+            {"id": 11, "name": "SHA256SUMS.txt"},
+            {"id": 12, "name": "thumbs-up-kanban-v0.1.0-sbom.cdx.json"},
+            {"id": 13, "name": "thumbs-up-kanban-v0.1.0-openapi.json"},
+            {"id": 14, "name": "thumbs-up-kanban-v0.1.0-compose-bundle.tar.gz"},
+        ],
+    }
+
+    def _mock_backfill(req: urllib.request.Request, timeout: float = 30.0) -> _FakeResponse:
+        _ = timeout
+        if req.get_method() == "GET" and req.full_url.endswith("/tags/v0.1.0"):
+            return _FakeResponse(200, json.dumps(existing_4).encode("utf-8"))
+        if req.get_method() == "GET" and req.full_url.endswith("/releases/assets/11"):
+            return _FakeResponse(200, sums_p.read_bytes())
+        if (
+            req.get_method() == "POST"
+            and urllib.parse.urlsplit(req.full_url).hostname == "uploads.github.com"
+        ):
+            return _FakeResponse(201, b'{"id":15}')
+        unexpected = f"Unexpected call {req.get_method()} {req.full_url}"
+        raise AssertionError(unexpected)
+
+    monkeypatch.setattr(urllib.request, "urlopen", _mock_backfill)
+    res_backfill = pub_mod.publish_release(
+        artifacts,
+        prerelease=False,
+        token=auth_val,
+        allow_idempotent_retry=True,
+    )
+    assert res_backfill["uploaded_assets"] == ["SHA256SUMS.txt.sigstore.json"]
+    assert len(res_backfill["skipped_existing_assets"]) == 4
+
+    # 3. Malformed / empty / symlinked Sigstore bundle fails closed
+    bundle_p.write_text("{bad json", encoding="utf-8")
+    with pytest.raises(pub_mod.ReleaseBundleError, match="Invalid Sigstore bundle JSON"):
+        pub_mod.load_staged_artifacts("v0.1.0", staging_dir=staging)
+
+    bundle_p.write_text("{}", encoding="utf-8")
+    with pytest.raises(pub_mod.ReleaseBundleError, match="non-empty JSON object"):
+        pub_mod.load_staged_artifacts("v0.1.0", staging_dir=staging)
+
+    bundle_p.unlink()
+    bundle_p.symlink_to(sums_p)
+    with pytest.raises(pub_mod.ReleaseBundleError, match="symlink"):
+        pub_mod.load_staged_artifacts("v0.1.0", staging_dir=staging)

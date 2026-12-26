@@ -104,11 +104,12 @@ ALLOWED_SECRETS = {
     "DASH_TOKEN",
     "DOCKERHUB_USERNAME",
     "DOCKERHUB_TOKEN",
+    "DOCKERHUB_README_TOKEN",
     "SONAR_TOKEN",
     "COSIGN_PRIVATE_KEY",
     "COSIGN_PASSWORD",
 }
-DOCKERHUB_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"}
+DOCKERHUB_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN", "DOCKERHUB_README_TOKEN"}
 COSIGN_SECRETS = {"COSIGN_PRIVATE_KEY", "COSIGN_PASSWORD"}
 RELEASE_ALLOWED_SECRETS = ALLOWED_SECRETS | {"GITHUB_RELEASE_TOKEN"}
 
@@ -264,12 +265,12 @@ def test_forgejo_concurrency_cancels_superseded_runs(forgejo_workflow: dict[str,
 
 
 def test_forgejo_triggers_exclude_pull_request_target(forgejo_workflow: dict[str, Any]) -> None:
-    """Security: no pull_request_target (it would expose secrets to forks)."""
+    """Security: no pull_request_target and push ignores v* release tags."""
     raw = cast("dict[Any, Any]", forgejo_workflow)
     triggers = raw.get("on", raw.get(True))
     assert triggers is not None
     assert "pull_request_target" not in triggers
-    assert "push" in triggers
+    assert triggers["push"] == {"tags-ignore": ["v*"]}
     assert "pull_request" in triggers
 
 
@@ -365,24 +366,37 @@ def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
     assert "pull_request" not in triggers
     assert "pull_request_target" not in triggers
     assert triggers["push"]["tags"] == ["v*"]
+    assert "workflow_dispatch" in triggers
     assert raw.get("permissions") == {"contents": "read"}
 
     text = FORGEJO_RELEASE_WORKFLOW.read_text(encoding="utf-8")
     refs = {part.split("}}")[0].strip() for part in text.split("secrets.")[1:]}
     assert refs <= RELEASE_ALLOWED_SECRETS
-    assert refs >= COSIGN_SECRETS
+    assert refs >= COSIGN_SECRETS | {"DOCKERHUB_README_TOKEN"}
+
+    expected_ref_expr = (
+        "${{ github.event_name == 'workflow_dispatch' && "
+        "format('refs/tags/{0}', inputs.tag) || github.ref }}"
+    )
+    assert raw["concurrency"]["group"] == f"release-{expected_ref_expr}"
 
     for line in text.splitlines():
         if "uses:" in line:
             assert re.search(r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$", line.strip()), line
 
     jobs = cast("dict[str, dict[str, Any]]", raw["jobs"])
+    assert len(jobs) == 8
     all_runs: list[str] = []
     for name, job in jobs.items():
         assert job["runs-on"] == ["inferrence1"], name
         assert 0 < job["timeout-minutes"] <= 20, name
         assert "permissions" not in job, name
         assert job["env"]["CI_JOB_NAME"] == name
+        checkout = next(
+            s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")
+        )
+        assert checkout["with"]["ref"] == expected_ref_expr, name
+        assert checkout["with"]["fetch-depth"] == 0, name
         dash = job["steps"][-1]
         assert dash["name"] == "Upload logs to Dash", name
         assert dash["if"] == "always()", name
@@ -391,6 +405,7 @@ def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
             if "uses" in step:
                 assert USES_PATTERN.match(step["uses"]), step["uses"]
             assert "secrets." not in str(step.get("run", "")), (name, step["name"])
+            assert "inputs.tag" not in str(step.get("run", "")), (name, step["name"])
             all_runs.append(str(step.get("run", "")))
 
     combined_run = "\n".join(all_runs)
@@ -399,6 +414,7 @@ def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
     assert "--blob" in combined_run
     assert "SHA256SUMS.txt.sigstore.json" in combined_run
     assert "--require-key" in combined_run
+    assert "--allow-insufficient-scope" not in combined_run
 
 
 def test_forgejo_omits_unsupported_upload_artifact(

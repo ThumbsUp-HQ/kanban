@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing SemVer Git tag to build and publish (e.g. v0.1.0)"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -13,7 +19,7 @@ env:
   CI_RUNNER_SANDBOX_MODE: trusted-push
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -26,12 +32,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
 
       - name: Validate SemVer release tag
         shell: bash
         env:
-          RELEASE_TAG_REF: ${{ github.ref }}
+          RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
         run: |
           scripts/ci/run_and_log.sh validate-tag -- \
             python3 -m scripts.release.compute_release_tags --ref "${RELEASE_TAG_REF}" --json
@@ -62,6 +69,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          fetch-depth: 0
 
       - name: License gate (cached ci-base)
         shell: bash
@@ -90,6 +100,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          fetch-depth: 0
 
       - name: Run fast non-DB Python unit tests (cached ci-base)
         shell: bash
@@ -132,6 +145,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          fetch-depth: 0
 
       - name: Run web typecheck, lint, OpenAPI schema check, and Vite/SBOM build (cached ci-base)
         shell: bash
@@ -161,6 +177,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          fetch-depth: 0
 
       - name: Run web Vitest unit tests with coverage (cached ci-base)
         shell: bash
@@ -187,6 +206,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          fetch-depth: 0
 
       - name: Start test database
         shell: bash
@@ -228,6 +250,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
 
       - name: Plan SemVer multi-target Docker Hub tags
@@ -235,7 +258,7 @@ jobs:
         shell: bash
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          RELEASE_TAG_REF: ${{ github.ref }}
+          RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
         run: |
           scripts/ci/run_and_log.sh compute-tags -- \
             python3 -m scripts.release.compute_release_tags \
@@ -248,6 +271,7 @@ jobs:
         shell: bash
         run: |
           {
+            echo "git_commit=$(git rev-parse HEAD)"
             echo "git_commit_count=$(git rev-list --count HEAD)"
             echo "build_timestamp=$(git show -s --format=%cI HEAD)"
           } >> "${GITHUB_OUTPUT}"
@@ -271,7 +295,7 @@ jobs:
           tags: ${{ steps.tag_plan.outputs.standalone_tags }}
           build-args: |
             KB_VERSION=${{ steps.tag_plan.outputs.version }}
-            KB_GIT_COMMIT=${{ github.sha }}
+            KB_GIT_COMMIT=${{ steps.build_meta.outputs.git_commit }}
             KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
             KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
 
@@ -285,7 +309,7 @@ jobs:
           tags: ${{ steps.tag_plan.outputs.runtime_slim_tags }}
           build-args: |
             KB_VERSION=${{ steps.tag_plan.outputs.version }}
-            KB_GIT_COMMIT=${{ github.sha }}
+            KB_GIT_COMMIT=${{ steps.build_meta.outputs.git_commit }}
             KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
             KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
 
@@ -299,7 +323,7 @@ jobs:
           tags: ${{ steps.tag_plan.outputs.agent_runner_tags }}
           build-args: |
             KB_VERSION=${{ steps.tag_plan.outputs.version }}
-            KB_GIT_COMMIT=${{ github.sha }}
+            KB_GIT_COMMIT=${{ steps.build_meta.outputs.git_commit }}
             KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
             KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
 
@@ -313,7 +337,7 @@ jobs:
           tags: ${{ steps.tag_plan.outputs.sandbox_tags }}
           build-args: |
             KB_VERSION=${{ steps.tag_plan.outputs.version }}
-            KB_GIT_COMMIT=${{ github.sha }}
+            KB_GIT_COMMIT=${{ steps.build_meta.outputs.git_commit }}
             KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
             KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
 
@@ -342,7 +366,8 @@ jobs:
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py --allow-insufficient-scope
+          DOCKERHUB_README_TOKEN: ${{ secrets.DOCKERHUB_README_TOKEN }}
+        run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py
 
       - name: Upload logs to Dash
         if: always()
@@ -361,13 +386,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
 
       - name: Stage validated release tag plan
         shell: bash
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          RELEASE_TAG_REF: ${{ github.ref }}
+          RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
         run: |
           scripts/ci/run_and_log.sh stage-tag-plan -- \
             python3 -m scripts.release.compute_release_tags \
@@ -407,13 +433,14 @@ jobs:
         shell: bash
         env:
           GITHUB_RELEASE_TOKEN: ${{ secrets.GITHUB_RELEASE_TOKEN }}
-          RELEASE_TAG_REF: ${{ github.ref }}
+          RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
         run: |
+          TARGET_COMMITISH="$(git rev-parse HEAD)"
           scripts/ci/run_and_log.sh publish-release -- \
             python3 -m scripts.release.publish_github_release \
               --tag "${RELEASE_TAG_REF}" \
               --from-dir .release-artifacts \
-              --target-commitish "${GITHUB_SHA}" \
+              --target-commitish "${TARGET_COMMITISH}" \
               --allow-idempotent-retry
 
       - name: Upload logs to Dash

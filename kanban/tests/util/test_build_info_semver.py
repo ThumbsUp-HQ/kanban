@@ -343,3 +343,113 @@ def test_build_info_bundle_hash_resolvers(
     info_min = get_build_info(openapi_doc=None)
     assert info_min.openapi_bundle_hash is None
     assert info_min.version == "1.0.0"
+
+
+def test_hermetic_git_repo_exact_tag_v010_and_get_build_info(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Positive: real tmp_path Git repo on exact tag v0.1.0 resolves 0.1.0 cleanly."""
+    repo = tmp_path / "tagged-repo"
+    repo.mkdir()
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test User",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test User",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+    subprocess.run(["git", "init"], cwd=repo, env=git_env, check=True, capture_output=True)
+    (repo / "README.md").write_text("release v0.1.0\n", encoding="utf-8")
+    subprocess.run(
+        ["git", "add", "README.md"],
+        cwd=repo,
+        env=git_env,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "commit", "-m", "chore: release v0.1.0"],
+        cwd=repo,
+        env=git_env,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "tag", "-a", "v0.1.0", "-m", "v0.1.0"],
+        cwd=repo,
+        env=git_env,
+        check=True,
+        capture_output=True,
+    )
+
+    monkeypatch.delenv("KB_VERSION", raising=False)
+    monkeypatch.delenv("KB_GIT_COMMIT", raising=False)
+    monkeypatch.delenv("GIT_SHA", raising=False)
+    monkeypatch.delenv("KB_GIT_COMMIT_COUNT", raising=False)
+    assert resolve_platform_version(cwd=repo) == "0.1.0"
+    assert resolve_git_commit_count(cwd=repo) == 1
+    assert resolve_git_commit(cwd=repo) != "unknown"
+
+    monkeypatch.setenv("KB_VERSION", "")
+    assert resolve_platform_version(cwd=repo) == "0.1.0"
+
+    # Malformed KB_VERSION stays fail-closed even when HEAD sits on exact v0.1.0 tag
+    monkeypatch.setenv("KB_VERSION", "not-a-semver")
+    with pytest.raises(ValueError, match="Invalid SemVer"):
+        resolve_platform_version(cwd=repo)
+
+    # get_build_info() propagates 0.1.0 when HEAD resolves to exact tag v0.1.0
+    monkeypatch.delenv("KB_VERSION", raising=False)
+    monkeypatch.setattr("kanban.ops.build_info._resolve_exact_git_tag", lambda **_kw: "0.1.0")
+    info = get_build_info(openapi_doc=None)
+    assert info.version == "0.1.0"
+    assert info.openapi_version == "0.1.0"
+
+
+@pytest.mark.parametrize(
+    "hostile_stdout",
+    [
+        "",
+        "\n",
+        "v0.1.0;rm\n",
+        "../v0.1.0\n",
+        "v0.1.0\nv0.2.0\n",
+        "v0.1.0\rv0.2.0\n",
+        "v0.1.0\x00\n",
+        "v0.1.0\ud800\n",
+        " v0.1.0\n",
+        "v0.1.0 \n",
+        "v1.2.3-rc." + ("1" * 60) + "\n",
+    ],
+)
+def test_hostile_and_overlong_git_tags_return_none_without_crashing(
+    monkeypatch: pytest.MonkeyPatch,
+    hostile_stdout: str,
+) -> None:
+    """Security: hostile, control-char, or >64-char git tags fall back without raising."""
+    monkeypatch.delenv("KB_VERSION", raising=False)
+    monkeypatch.setenv("KB_RELEASE_VERSION", "2")
+    monkeypatch.setenv("KB_GIT_COMMIT_COUNT", "99")
+
+    def _mock_describe(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert "describe" in cmd
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=hostile_stdout, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", _mock_describe)
+    assert resolve_platform_version() == "0.2.99"
+
+
+def test_git_describe_timeout_expired_falls_back_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Boundary: TimeoutExpired during git describe falls back to 0.<release>.<commits>."""
+    monkeypatch.delenv("KB_VERSION", raising=False)
+    monkeypatch.setenv("KB_RELEASE_VERSION", "2")
+    monkeypatch.setenv("KB_GIT_COMMIT_COUNT", "42")
+
+    def _raise_timeout(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=5)
+
+    monkeypatch.setattr(subprocess, "run", _raise_timeout)
+    assert resolve_platform_version() == "0.2.42"
