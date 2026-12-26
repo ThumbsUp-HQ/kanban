@@ -101,8 +101,9 @@ BACKOFF_BASE_SECONDS: Final[float] = 1.0
 BACKOFF_CAP_SECONDS: Final[float] = 30.0
 MAX_RETRY_AFTER_SECONDS: Final[float] = 60.0
 MAX_ARTIFACTS: Final[int] = 50
-MAX_SESSION_ID_LEN: Final[int] = 256
+MAX_SESSION_ID_LEN: Final[int] = 1024
 SEARCH_PAGE_LIMIT: Final[int] = 50
+MAX_SEARCH_PAGES: Final[int] = 100
 STATE_FILE_MODE: Final[int] = 0o600
 STATE_DIR_MODE: Final[int] = 0o700
 HTTP_NOT_FOUND: Final[int] = 404
@@ -143,7 +144,7 @@ _RC_CONTRADICTION_RE: Final[re.Pattern[str]] = re.compile(
     r"|REJECT(?:ED)?"
     r"|HOLD"
     r"|BLOCKED"
-    r"|FAIL(?!(?:-(?:closed|safe)\b))"
+    r"|FAIL(?!(?:-(?:closed|safe)(?![A-Za-z0-9_-])))"
     r")\b"
 )
 _PROOF_GRADE_RE: Final[re.Pattern[str]] = re.compile(
@@ -476,7 +477,7 @@ def _normalize_h2_heading(h2_text: str) -> str:
     idx = 0
     while idx < len(h2_text):
         cat = unicodedata.category(h2_text[idx])
-        if cat[0] in {"S", "C", "Z", "M"} or h2_text[idx].isspace():
+        if cat[0] in {"S", "C", "Z"} or h2_text[idx].isspace():
             idx += 1
             continue
         break
@@ -677,7 +678,8 @@ def _collect_ticket_qa_files(
 ) -> tuple[list[str], dict[str, Path]]:
     """Walk ticket_dir without following symlinks; collect safe artifact paths & top files."""
     real_dir = Path(os.path.realpath(ticket_dir))
-    artifacts: list[str] = []
+    top_level_artifacts: list[str] = []
+    nested_artifacts: list[str] = []
     top_level_files: dict[str, Path] = {}
 
     for root, dirs, files in os.walk(ticket_dir, followlinks=False):
@@ -692,10 +694,14 @@ def _collect_ticket_qa_files(
             rel = file_path.relative_to(ticket_dir).as_posix()
             if not _is_safe_artifact_relpath(rel):
                 continue
-            if len(artifacts) < MAX_ARTIFACTS:
-                artifacts.append(f"docs/qa/{ticket_key}/{rel}")
-            if "/" not in rel and rel in _PROOF_SCAN_ORDER:
-                top_level_files[rel] = file_path
+            artifact_entry = f"docs/qa/{ticket_key}/{rel}"
+            if "/" not in rel:
+                top_level_artifacts.append(artifact_entry)
+                if rel in _PROOF_SCAN_ORDER:
+                    top_level_files[rel] = file_path
+            else:
+                nested_artifacts.append(artifact_entry)
+    artifacts = [*top_level_artifacts, *nested_artifacts][:MAX_ARTIFACTS]
     return (artifacts, top_level_files)
 
 
@@ -970,20 +976,33 @@ def _find_unquoted_colon(text: str) -> int:
 
 
 _MIN_QUOTED_LEN: Final[int] = 2
-_BLOCK_SCALAR_INDICATORS: Final[frozenset[str]] = frozenset({"|", "|-", "|+", ">", ">-", ">+"})
+_BLOCK_SCALAR_RE: Final[re.Pattern[str]] = re.compile(
+    r"\A([|>])(?:([1-9])([-+])?|([-+])([1-9])|([-+]))?\Z"
+)
 _YamlToken = tuple[int, str, str | None]
+
+
+def _parse_block_scalar_indicator(text: str) -> tuple[str, int | None, str] | None:
+    """Parse YAML block scalar header (e.g. '|', '|-', '|2-', '>-2', '>+')."""
+    match = _BLOCK_SCALAR_RE.fullmatch(text)
+    if match is None:
+        return None
+    style = match.group(1)
+    indent_raw = match.group(2) or match.group(5)
+    chomp = match.group(3) or match.group(4) or match.group(6) or ""
+    return (style, int(indent_raw) if indent_raw is not None else None, chomp)
 
 
 def _detect_block_scalar_header(indent: int, stripped: str) -> tuple[int, str] | None:
     """Return (parent_indent, indicator) if stripped opens a | / > YAML block scalar."""
     if stripped.startswith("- "):
         rest = stripped[1:].lstrip()
-        if rest in _BLOCK_SCALAR_INDICATORS:
+        if _parse_block_scalar_indicator(rest) is not None:
             return (indent, rest)
         c_idx = _find_unquoted_colon(rest)
         if c_idx != -1:
             val_part = rest[c_idx + 1 :].strip()
-            if val_part in _BLOCK_SCALAR_INDICATORS:
+            if _parse_block_scalar_indicator(val_part) is not None:
                 key_indent = indent + (len(stripped) - len(rest))
                 return (key_indent, val_part)
         return None
@@ -991,7 +1010,7 @@ def _detect_block_scalar_header(indent: int, stripped: str) -> tuple[int, str] |
     c_idx = _find_unquoted_colon(stripped)
     if c_idx != -1:
         val_part = stripped[c_idx + 1 :].strip()
-        if val_part in _BLOCK_SCALAR_INDICATORS:
+        if _parse_block_scalar_indicator(val_part) is not None:
             return (indent, val_part)
     return None
 
@@ -1038,6 +1057,23 @@ def _find_block_scalar_indent(
     return (None, probe)
 
 
+def _resolve_block_scalar_spec(
+    raw_lines: list[str],
+    start_idx: int,
+    parent_indent: int,
+    indicator: str,
+) -> tuple[str, str, int | None, int]:
+    """Resolve (style, chomp, block_indent, probe_idx) for a YAML block scalar."""
+    parsed_ind = _parse_block_scalar_indicator(indicator)
+    style = parsed_ind[0] if parsed_ind is not None else indicator[0]
+    explicit_indent = parsed_ind[1] if parsed_ind is not None else None
+    chomp = parsed_ind[2] if parsed_ind is not None else ""
+    if explicit_indent is not None:
+        return (style, chomp, parent_indent + explicit_indent, start_idx)
+    block_indent, probe = _find_block_scalar_indent(raw_lines, start_idx, parent_indent)
+    return (style, chomp, block_indent, probe)
+
+
 def _consume_raw_block_scalar(
     raw_lines: list[str],
     start_idx: int,
@@ -1045,7 +1081,9 @@ def _consume_raw_block_scalar(
     indicator: str,
 ) -> tuple[str, int]:
     """Consume raw indented lines under a YAML block scalar before comment/blank stripping."""
-    block_indent, probe = _find_block_scalar_indent(raw_lines, start_idx, parent_indent)
+    style, chomp, block_indent, probe = _resolve_block_scalar_spec(
+        raw_lines, start_idx, parent_indent, indicator
+    )
     if block_indent is None:
         return ("", probe)
 
@@ -1063,20 +1101,116 @@ def _consume_raw_block_scalar(
         collected.append(raw[block_indent:])
         idx += 1
 
-    if not indicator.endswith("+"):
+    if chomp != "+":
         while collected and collected[-1] == "":
             collected.pop()
 
-    if indicator.startswith("|"):
+    if style == "|":
         text = "\n".join(collected)
-        if indicator.endswith("+") and collected:
+        if chomp != "-" and collected:
             text += "\n"
         return (text, idx)
-    return (_fold_block_lines(collected), idx)
+    folded = _fold_block_lines(collected)
+    if chomp == "+" and collected:
+        folded += "\n"
+    return (folded, idx)
+
+
+def _scan_flow_quote_state(
+    text: str,
+    *,
+    depth: int = 0,
+    in_single: bool = False,
+    in_double: bool = False,
+    escaped: bool = False,
+) -> tuple[int, bool, bool, bool]:
+    """Track YAML flow bracket depth and quote/escape state across a text segment."""
+    for ch in text:
+        handled, in_single, in_double, escaped = _advance_quote_state(
+            ch, in_single=in_single, in_double=in_double, escaped=escaped
+        )
+        if not handled and not in_single and not in_double:
+            if ch in {"[", "{"}:
+                depth += 1
+            elif ch in {"]", "}"}:
+                depth -= 1
+    return (depth, in_single, in_double, escaped)
+
+
+def _extract_yaml_value_segment(stripped: str) -> str | None:
+    """Return the value segment of a mapping/sequence line if it starts a flow/quote value."""
+    if stripped.startswith("- "):
+        rest = stripped[1:].lstrip()
+        c_idx = _find_unquoted_colon(rest)
+        return rest[c_idx + 1 :].lstrip() if c_idx != -1 else rest
+    c_idx = _find_unquoted_colon(stripped)
+    if c_idx != -1:
+        return stripped[c_idx + 1 :].lstrip()
+    if stripped.startswith(("[", "{", "'", '"')):
+        return stripped
+    return None
+
+
+def _ends_with_unescaped_backslash(text: str) -> bool:
+    """Return True if text ends with an odd number of trailing backslashes."""
+    count = 0
+    for ch in reversed(text):
+        if ch == "\\":
+            count += 1
+        else:
+            break
+    return (count % 2) == 1
+
+
+def _consume_continued_yaml_line(
+    raw_lines: list[str],
+    start_idx: int,
+    first_no_comment: str,
+    stripped: str,
+) -> tuple[str, int]:
+    """Join multi-line wrapped YAML flow collections and quoted scalars."""
+    val_seg = _extract_yaml_value_segment(stripped)
+    if val_seg is None or not val_seg.startswith(("[", "{", "'", '"')):
+        return (stripped, start_idx)
+    depth, in_single, in_double, escaped = _scan_flow_quote_state(val_seg)
+    if depth <= 0 and not in_single and not in_double:
+        return (stripped, start_idx)
+
+    # Preserve exact unstripped prefix up to trailing whitespace if inside a quote.
+    buf = first_no_comment.lstrip(" ").rstrip("\r\n")
+    idx = start_idx
+    pending_blanks = 0
+    while idx < len(raw_lines) and (depth > 0 or in_single or in_double):
+        nxt_raw = raw_lines[idx]
+        idx += 1
+        if nxt_raw.strip() == "":
+            pending_blanks += 1
+            continue
+        nxt = nxt_raw if (in_single or in_double) else _strip_yaml_comment(nxt_raw)
+        nxt_trim = nxt.lstrip(" \t")
+        if in_double and _ends_with_unescaped_backslash(buf) and pending_blanks == 0:
+            buf = buf[:-1] + nxt_trim
+            escaped = False
+        elif pending_blanks > 0:
+            buf = buf.rstrip(" \t") + ("\n" * pending_blanks) + nxt_trim
+            pending_blanks = 0
+        else:
+            buf = buf.rstrip(" \t") + " " + nxt_trim
+        depth, in_single, in_double, escaped = _scan_flow_quote_state(
+            nxt_trim,
+            depth=depth,
+            in_single=in_single,
+            in_double=in_double,
+            escaped=escaped,
+        )
+    if depth != 0 or in_single or in_double:
+        msg = "Unterminated multi-line YAML flow collection or quoted scalar"
+        raise McpTransportError(msg)
+    return (_strip_yaml_comment(buf).strip(), idx)
 
 
 def _tokenize_yaml_lines(text: str) -> list[_YamlToken]:
-    """Tokenize YAML lines, preserving raw Markdown/comments inside | / > block scalars."""
+    """Tokenize YAML lines, preserving block scalars and joining wrapped flow/quoted values."""
     raw_lines = text.splitlines()
     tokens: list[_YamlToken] = []
     idx = 0
@@ -1096,12 +1230,87 @@ def _tokenize_yaml_lines(text: str) -> list[_YamlToken]:
             tokens.append((indent, stripped, block_val))
             idx = next_idx
         else:
-            tokens.append((indent, stripped, None))
-            idx += 1
+            joined, next_idx = _consume_continued_yaml_line(
+                raw_lines, idx + 1, no_comment, stripped
+            )
+            tokens.append((indent, joined, None))
+            idx = next_idx
     return tokens
 
 
-def _parse_yaml_scalar(raw: str, *, depth: int) -> Any:  # noqa: ANN401, C901, PLR0911, PLR0912
+_YAML_DQ_ESCAPES: Final[dict[str, str]] = {
+    '"': '"',
+    "\\": "\\",
+    "/": "/",
+    " ": " ",
+    "\t": "\t",
+    "0": "\x00",
+    "a": "\x07",
+    "b": "\x08",
+    "t": "\t",
+    "n": "\n",
+    "v": "\x0b",
+    "f": "\x0c",
+    "r": "\r",
+    "e": "\x1b",
+    "N": "\x85",
+    "_": "\xa0",
+    "L": "\u2028",
+    "P": "\u2029",
+}
+_YAML_DQ_HEX_WIDTHS: Final[dict[str, int]] = {"x": 2, "u": 4, "U": 8}
+_UNICODE_MAX_CODEPOINT: Final[int] = 0x10FFFF
+
+
+def _decode_yaml_hex_escape(raw_hex: str) -> str:
+    """Decode YAML hex escape, rejecting non-hex, >U+10FFFF, and lone surrogates."""
+    try:
+        code_point = int(raw_hex, 16)
+    except ValueError as exc:
+        msg = f"Invalid hex escape in YAML double-quoted scalar: {raw_hex!r}"
+        raise McpTransportError(msg) from exc
+    if code_point > _UNICODE_MAX_CODEPOINT or _SURROGATE_MIN <= code_point <= _SURROGATE_MAX:
+        msg = f"Invalid or surrogate Unicode code point in YAML scalar: U+{code_point:04X}"
+        raise McpTransportError(msg)
+    return chr(code_point)
+
+
+def _decode_double_quoted_yaml(raw: str) -> str:
+    """Decode double-quoted YAML scalar including PyYAML space and hex escapes."""
+    try:
+        decoded = json.loads(raw)
+        if isinstance(decoded, str):
+            if _has_surrogates(decoded):
+                msg = "Invalid UTF-16 lone surrogate in YAML double-quoted scalar"
+                raise McpTransportError(msg)
+            return decoded
+    except json.JSONDecodeError:
+        pass
+    inner = raw[1:-1]
+    out: list[str] = []
+    idx = 0
+    length = len(inner)
+    while idx < length:
+        ch = inner[idx]
+        if ch != "\\" or idx + 1 >= length:
+            out.append(ch)
+            idx += 1
+            continue
+        nxt = inner[idx + 1]
+        if nxt in _YAML_DQ_ESCAPES:
+            out.append(_YAML_DQ_ESCAPES[nxt])
+            idx += 2
+        elif nxt in _YAML_DQ_HEX_WIDTHS and idx + 2 + _YAML_DQ_HEX_WIDTHS[nxt] <= length:
+            width = _YAML_DQ_HEX_WIDTHS[nxt]
+            out.append(_decode_yaml_hex_escape(inner[idx + 2 : idx + 2 + width]))
+            idx += 2 + width
+        else:
+            out.append(ch + nxt)
+            idx += 2
+    return "".join(out)
+
+
+def _parse_yaml_scalar(raw: str, *, depth: int) -> Any:  # noqa: ANN401, C901, PLR0911
     """Parse a YAML scalar, flow list, or flow mapping."""
     if depth > _MAX_YAML_DEPTH:
         msg = "YAML nesting exceeded maximum depth"
@@ -1116,10 +1325,7 @@ def _parse_yaml_scalar(raw: str, *, depth: int) -> Any:  # noqa: ANN401, C901, P
     if val.startswith("'") and val.endswith("'") and len(val) >= _MIN_QUOTED_LEN:
         return val[1:-1].replace("''", "'")
     if val.startswith('"') and val.endswith('"') and len(val) >= _MIN_QUOTED_LEN:
-        try:
-            return json.loads(val)
-        except json.JSONDecodeError:
-            return val[1:-1]
+        return _decode_double_quoted_yaml(val)
     if val.startswith("[") and val.endswith("]"):
         inner = val[1:-1].strip()
         return [_parse_yaml_scalar(part, depth=depth + 1) for part in _split_flow_items(inner)]
@@ -1210,7 +1416,7 @@ def _parse_yaml_seq(
             else:
                 items.append(None)
             continue
-        if rest in _BLOCK_SCALAR_INDICATORS and block_val is not None:
+        if _parse_block_scalar_indicator(rest) is not None and block_val is not None:
             items.append(block_val)
             continue
         c_idx = _find_unquoted_colon(rest)
@@ -1639,8 +1845,13 @@ def _fetch_cancelled_candidates(
     seen_keys: set[str] = set()
     seen_cursors: set[str] = set()
     cursor: str | None = None
+    pages = 0
 
     while True:
+        pages += 1
+        if pages > MAX_SEARCH_PAGES:
+            msg = f"Pagination exceeded {MAX_SEARCH_PAGES} pages in search_tickets"
+            raise McpTransportError(msg)
         args: dict[str, Any] = {
             "project": project,
             "states": ["Cancelled"],
@@ -1679,18 +1890,25 @@ def _wait_for_no_pending_gates(
     poll_seconds: int,
     sleep_fn: Callable[[float], None],
 ) -> None:
-    """Enforce concurrency = 1 by failing closed on schema errors and waiting for 0 pending."""
+    """Enforce concurrency = 1 by checking global pending gates first (project fallback)."""
+    use_project_scope = False
     for _ in range(_MAX_PENDING_POLLS):
-        res = client.call_tool(
-            "search_tickets",
-            {
-                "project": project,
-                "gate_status": "pending",
-                "include_closed": True,
-                "lod": "low",
-                "limit": 10,
-            },
-        )
+        args: dict[str, Any] = {
+            "gate_status": "pending",
+            "include_closed": True,
+            "lod": "low",
+            "limit": 10,
+        }
+        if use_project_scope:
+            args["project"] = project
+        try:
+            res = client.call_tool("search_tickets", args)
+        except McpToolError:
+            if use_project_scope:
+                raise
+            use_project_scope = True
+            args["project"] = project
+            res = client.call_tool("search_tickets", args)
         _assert_structured_response(res, "search_tickets")
         raw_total, items = _parse_search_items(res, context="pending-gate ")
         if raw_total == 0 and len(items) == 0:
@@ -1709,7 +1927,12 @@ def _is_ticket_pending_in_search(
     """Return True if ticket_key appears in search_tickets(gate_status='pending')."""
     seen_cursors: set[str] = set()
     cursor: str | None = None
+    pages = 0
     while True:
+        pages += 1
+        if pages > MAX_SEARCH_PAGES:
+            msg = f"Pagination exceeded {MAX_SEARCH_PAGES} pages in search_tickets"
+            raise McpTransportError(msg)
         args: dict[str, Any] = {
             "project": project,
             "gate_status": "pending",
@@ -1787,16 +2010,25 @@ def _is_non_passing_grade(raw_grade: object) -> bool:
     return bool(grade_norm) and grade_norm not in PASSING_RC_GRADES
 
 
+def _is_non_passing_verdict(raw: object) -> bool:
+    """Return True when a verdict/decision field is non-empty and not in passing allowlist."""
+    if raw is None:
+        return False
+    norm = str(raw).strip().lower()
+    return bool(norm) and norm not in _PASSING_GATE_VERDICTS
+
+
 def _has_rejected_gate_verdict(
     payload: dict[str, Any],
     *,
     expected_execution_id: str | None = None,
 ) -> bool:
-    """Return True if payload indicates NEEDS_WORK, reject, or failed gate verdict."""
+    """Fail closed if any verdict/decision is non-empty and outside _PASSING_GATE_VERDICTS."""
     top_verdict = str(payload.get("verdict") or "").strip().lower()
     has_feedback = "comment" in payload or "findings" in payload
     top_rejected = (
-        top_verdict in _REJECTED_GATE_STATES
+        _is_non_passing_verdict(payload.get("verdict"))
+        or _is_non_passing_verdict(payload.get("decision"))
         or payload.get("passed") is False
         or _is_non_passing_grade(payload.get("grade"))
         or (has_feedback and top_verdict not in _PASSING_GATE_VERDICTS)
@@ -1808,7 +2040,8 @@ def _has_rejected_gate_verdict(
     if isinstance(gate, str):
         return gate.strip().lower() in _REJECTED_GATE_STATES
     if isinstance(gate, dict) and (
-        str(gate.get("verdict") or "").strip().lower() in _REJECTED_GATE_STATES
+        _is_non_passing_verdict(gate.get("verdict"))
+        or _is_non_passing_verdict(gate.get("decision"))
         or str(gate.get("status") or "").strip().lower() in _REJECTED_GATE_STATES
         or gate.get("passed") is False
         or _is_non_passing_grade(gate.get("grade"))
@@ -1820,9 +2053,11 @@ def _has_rejected_gate_verdict(
             latest_exec_id = str(latest.get("execution_id") or "").strip()
             if latest_exec_id != expected_execution_id:
                 return False
-        decision = str(latest.get("decision") or "").strip().lower()
-        latest_verdict = str(latest.get("verdict") or "").strip().lower()
-        if decision in _REJECTED_GATE_STATES or latest_verdict in _REJECTED_GATE_STATES:
+        if (
+            _is_non_passing_verdict(latest.get("decision"))
+            or _is_non_passing_verdict(latest.get("verdict"))
+            or _is_non_passing_grade(latest.get("grade"))
+        ):
             return True
     return False
 
@@ -2018,7 +2253,19 @@ def _process_single_ticket(
     if not _transition_ticket_to_in_progress(client, ticket_key, config, state, sleep_fn):
         return "bounced"
 
-    fresh = client.call_tool("read_ticket", {"identifier": ticket_key, "lod": "low"})
+    try:
+        fresh = client.call_tool("read_ticket", {"identifier": ticket_key, "lod": "low"})
+    except McpToolError as exc:
+        _save_ticket_outcome(
+            state,
+            config.state_path,
+            ticket_key,
+            entry,
+            status="bounced",
+            retries=retries + 1,
+            last_error=client.redact(str(exc)),
+        )
+        return "bounced"
     _assert_structured_response(fresh, "read_ticket")
     current_summary = _extract_summary(fresh)
     new_summary = strip_leading_prefix(current_summary, config.prefixes)

@@ -1,18 +1,38 @@
-=== HERMETIC LOOPBACK HTTP MOCK SERVER CLI --dry-run SMOKE ===
-$ KANBAN_SMOKE_TOKEN=[REDACTED] python3 -W error scripts/drain_cancelled_gate_queue.py --base-url http://127.0.0.1:41459/mcp/agent --project KAN --token-env KANBAN_SMOKE_TOKEN --qa-root <hermetic_tmp>/qa --state-file <hermetic_tmp>/state.json --dry-run
+=== HERMETIC LOOPBACK HTTP MOCK SERVER CLI --dry-run SMOKE (REAL mcss1. + dump_yaml) ===
+SESSION_ID_PREFIX=mcss1. SESSION_ID_LEN=282
+DUMP_YAML_BYTES=1411 DUMP_YAML_LINES=3
+$ KANBAN_SMOKE_TOKEN=[REDACTED] python3 -W error scripts/drain_cancelled_gate_queue.py --base-url http://127.0.0.1:41881/mcp/agent --project KAN --token-env KANBAN_SMOKE_TOKEN --qa-root <hermetic_tmp>/qa --state-file <hermetic_tmp>/state.json --dry-run
 {
   "mode": "dry-run",
   "project": "KAN",
-  "total_candidates": 2,
+  "total_candidates": 4,
   "done": 0,
   "bounced": 0,
-  "skipped": 1,
+  "skipped": 3,
   "plan": [
     {
-      "key": "KAN-890",
-      "sequence": 890,
-      "summary": "[done] Earlier queued ticket",
-      "stripped_summary": "Earlier queued ticket",
+      "key": "KAN-907",
+      "sequence": 907,
+      "summary": "[DONE] #0 Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity",
+      "stripped_summary": "#0 Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity",
+      "has_rc_report": false,
+      "action": "skip",
+      "reason": "missing_reality_checker_report"
+    },
+    {
+      "key": "KAN-908",
+      "sequence": 908,
+      "summary": "[DONE] #1 Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity",
+      "stripped_summary": "#1 Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity",
+      "has_rc_report": false,
+      "action": "skip",
+      "reason": "missing_reality_checker_report"
+    },
+    {
+      "key": "KAN-909",
+      "sequence": 909,
+      "summary": "[DONE] #2 Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity",
+      "stripped_summary": "#2 Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity",
       "has_rc_report": false,
       "action": "skip",
       "reason": "missing_reality_checker_report"
@@ -20,8 +40,8 @@ $ KANBAN_SMOKE_TOKEN=[REDACTED] python3 -W error scripts/drain_cancelled_gate_qu
     {
       "key": "KAN-910",
       "sequence": 910,
-      "summary": "[DONE] Hardened overnight gate queue drainer",
-      "stripped_summary": "Hardened overnight gate queue drainer",
+      "summary": "[DONE] #3 Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity",
+      "stripped_summary": "#3 Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity Verify strict security boundary and YAML wire fidelity",
       "has_rc_report": true,
       "action": "drain",
       "reason": ""
@@ -32,6 +52,5 @@ EXIT=0
 STATE_FILE_CREATED=False
 === LOOPBACK SERVER TRACE ===
 POST /mcp/agent method=initialize proto=2025-06-18 sid=<none> auth=Bearer [REDACTED]
-POST /mcp/agent method=notifications/initialized proto=2025-06-18 sid=sid-smoke-loopback-01 auth=Bearer [REDACTED]
-POST /mcp/agent method=tools/call proto=2025-06-18 sid=sid-smoke-loopback-01 auth=Bearer [REDACTED]
-POST /mcp/agent method=tools/call proto=2025-06-18 sid=sid-smoke-loopback-01 auth=Bearer [REDACTED]
+POST /mcp/agent method=notifications/initialized proto=2025-06-18 sid=<len=282 prefix=mcss1.> auth=Bearer [REDACTED]
+POST /mcp/agent method=tools/call proto=2025-06-18 sid=<len=282 prefix=mcss1.> auth=Bearer [REDACTED]
