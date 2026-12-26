@@ -483,11 +483,11 @@ async def test_manage_access_policies_lemma_actions_positive_lods_and_acl_roundt
             assert len(data["lemmas"]) == 5
             assert all(n["tier"] == "theorem" for n in data["lemmas"])
         elif lod == "standard":
-            assert len(data["lemmas"]) == 32
+            assert len(data["lemmas"]) == 39
             assert "by_domain" in data
         else:
             assert data["schema_version"] == "kb-lemma-report/v1"
-            assert len(data["lemmas"]) == 32
+            assert len(data["lemmas"]) == 39
 
     # 2. verify_lemmas across summary, standard, full (subset + full)
     is_err_v, yaml_v, verified_summary = await _rpc_call_tool(

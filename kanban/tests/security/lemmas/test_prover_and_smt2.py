@@ -683,10 +683,10 @@ def test_smt2_exporter_well_formed_qf_bv_scripts_across_full_catalog() -> None:
     assert "(bvor bv2 (_ bv1 2))" in synthetic_smt
     assert "zero_extend 1" in expr_to_smt2(SymInSet(bv1, fs2))
 
-    # Full 32-lemma canonical catalog export verification
+    # Full 39-lemma canonical catalog export verification
     dag = build_canonical_lemma_dag()
     scripts = export_catalog_smt2(dag)
-    assert len(scripts) == 32
+    assert len(scripts) == 39
 
     for lemma_id, script in scripts.items():
         spec = dag.get(lemma_id)

@@ -598,7 +598,7 @@ def test_validate_lemmas_cli_offline_positive_smt2_and_amep_violations(
     # Full-catalog default run without --lemma-id or --fixture
     rc_all, out_all, _ = _run_cli(["validate-lemmas", "--drt-samples", "16", "--permutations", "1"])
     assert rc_all == ExitCode.OK.value
-    assert "32/32 PROVEN" in out_all
+    assert "39/39 PROVEN" in out_all
     rc_json, out_json, _ = _run_cli(
         [
             "validate-lemmas",

@@ -8,6 +8,7 @@ bitvectors, bounded enumerations, and canonical small-model finite entity sets
 from __future__ import annotations
 
 import hashlib
+import re
 import struct
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
 __all__ = [
     "MAX_BITVEC_WIDTH",
     "MAX_UNIVERSE_SIZE",
+    "SMTLIB2_RESERVED_IDENTIFIERS",
     "BitVecConst",
     "BitVecVar",
     "BoolConst",
@@ -59,6 +61,88 @@ MAX_UNIVERSE_SIZE: Final[int] = 8
 
 ExprSort = Literal["bool", "bv"]
 
+_IDENTIFIER_RE: Final[re.Pattern[str]] = re.compile(r"\A[A-Za-z][A-Za-z0-9_]{0,127}\Z")
+
+SMTLIB2_RESERVED_IDENTIFIERS: Final[frozenset[str]] = frozenset(
+    {
+        # SMT-LIB v2.6 general reserved words
+        "BINARY",
+        "DECIMAL",
+        "HEXADECIMAL",
+        "NUMERAL",
+        "STRING",
+        "_",
+        "as",
+        "let",
+        "exists",
+        "forall",
+        "match",
+        "par",
+        # SMT-LIB v2.6 command names (alphanumeric subset)
+        "assert",
+        "echo",
+        "exit",
+        "pop",
+        "push",
+        "reset",
+        # SMT-LIB v2.6 Core & QF_BV sorts, constants, and operators
+        "Array",
+        "BitVec",
+        "Bool",
+        "Int",
+        "Real",
+        "RegLan",
+        "String",
+        "and",
+        "bvadd",
+        "bvand",
+        "bvashr",
+        "bvcomp",
+        "bvlshr",
+        "bvmul",
+        "bvnand",
+        "bvneg",
+        "bvnor",
+        "bvnot",
+        "bvor",
+        "bvsdiv",
+        "bvsge",
+        "bvsgt",
+        "bvshl",
+        "bvsle",
+        "bvslt",
+        "bvsmod",
+        "bvsrem",
+        "bvsub",
+        "bvudiv",
+        "bvuge",
+        "bvugt",
+        "bvule",
+        "bvult",
+        "bvurem",
+        "bvxnor",
+        "bvxor",
+        "concat",
+        "distinct",
+        "extract",
+        "false",
+        "implies",
+        "ite",
+        "not",
+        "or",
+        "repeat",
+        "rotate_left",
+        "rotate_right",
+        "sat",
+        "sign_extend",
+        "true",
+        "unknown",
+        "unsat",
+        "xor",
+        "zero_extend",
+    }
+)
+
 
 def length_prefixed_bytes(*parts: bytes | str) -> bytes:
     """Encode variable-length byte/UTF-8 parts with big-endian uint32 length framing.
@@ -80,8 +164,13 @@ def length_prefixed_sha256(*parts: bytes | str) -> str:
 
 
 def _validate_identifier(name: str) -> None:
-    if not name or not name.replace("_", "").isalnum() or name[0].isdigit():
-        msg = f"Invalid symbolic variable identifier: {name!r}"
+    raw_name: object = name
+    if (
+        not isinstance(raw_name, str)
+        or _IDENTIFIER_RE.fullmatch(raw_name) is None
+        or raw_name in SMTLIB2_RESERVED_IDENTIFIERS
+    ):
+        msg = f"Invalid symbolic variable identifier: {raw_name!r}"
         raise ValueError(msg)
 
 
@@ -283,6 +372,9 @@ def finset_const(elements: Iterable[int], *, universe: int = 4) -> BitVecConst:
     _validate_width(universe, max_width=MAX_UNIVERSE_SIZE)
     mask = 0
     for idx in elements:
+        if isinstance(idx, bool) or not isinstance(idx, int):
+            msg = f"FinSet element index must be int, got {idx!r}"
+            raise TypeError(msg)
         if idx < 0 or idx >= universe:
             msg = f"Element index {idx} outside universe 0..{universe - 1}"
             raise ValueError(msg)
@@ -827,24 +919,67 @@ def domain_constraints_for_vars(variables: Mapping[str, VariableDecl]) -> list[S
     return guards
 
 
+def _resolve_int_in_bounds(raw: object, *, name: str, upper_inclusive: int) -> int:
+    """Validate that raw is a strict non-boolean integer within 0..upper_inclusive."""
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        msg = f"Expected integer/decoded value for {name!r}, got {raw!r}"
+        raise TypeError(msg)
+    if raw < 0 or raw > upper_inclusive:
+        msg = f"Value {raw} out of range 0..{upper_inclusive} for {name!r}"
+        raise ValueError(msg)
+    return raw
+
+
+def _resolve_entity_value(var: EntityVar, raw: object) -> int:
+    """Resolve an EntityVar assignment ('e0'..'e{U-1}' or int in 0..U-1) with strict bounds."""
+    if isinstance(raw, str):
+        suffix = raw[1:] if raw.startswith("e") else ""
+        if (
+            not suffix
+            or not suffix.isascii()
+            or not suffix.isdigit()
+            or (len(suffix) > 1 and suffix.startswith("0"))
+        ):
+            msg = f"Invalid EntityVar atom {raw!r} for {var.name!r} (universe={var.universe})"
+            raise ValueError(msg)
+        idx = int(suffix)
+        if idx < 0 or idx >= var.universe:
+            msg = f"EntityVar atom {raw!r} out of range 0..{var.universe - 1} for {var.name!r}"
+            raise ValueError(msg)
+        return idx
+    return _resolve_int_in_bounds(raw, name=var.name, upper_inclusive=var.universe - 1)
+
+
+def _resolve_finset_value(var: FinSetVar, raw: object) -> int:
+    """Resolve a FinSetVar assignment (tuple/set/frozenset of indices or mask) strictly."""
+    if isinstance(raw, (tuple, frozenset, set)):
+        mask = 0
+        for idx in raw:
+            if isinstance(idx, bool) or not isinstance(idx, int):
+                msg = f"FinSetVar {var.name!r} element must be int, got {idx!r}"
+                raise TypeError(msg)
+            if idx < 0 or idx >= var.universe:
+                msg = f"FinSetVar {var.name!r} element {idx} out of range 0..{var.universe - 1}"
+                raise ValueError(msg)
+            mask |= 1 << idx
+        return mask
+    return _resolve_int_in_bounds(raw, name=var.name, upper_inclusive=(1 << var.bit_width) - 1)
+
+
 def _resolve_bv_value(
     var: BitVecVar | EnumVar | EntityVar | FinSetVar,
     raw: object,
 ) -> int:
     """Resolve an assignment dictionary entry into its unsigned integer bit-pattern."""
-    if isinstance(var, EnumVar) and isinstance(raw, str):
-        return var.index_of(raw)
-    if isinstance(var, EntityVar) and isinstance(raw, str) and raw.startswith("e"):
-        return int(raw[1:])
-    if isinstance(var, FinSetVar) and isinstance(raw, (tuple, frozenset)):
-        mask = 0
-        for idx in raw:
-            mask |= 1 << idx
-        return mask
-    if isinstance(raw, bool) or not isinstance(raw, int):
-        msg = f"Expected integer/decoded value for {var.name!r}, got {raw!r}"
-        raise TypeError(msg)
-    return raw & ((1 << var.bit_width) - 1)
+    if isinstance(var, EnumVar):
+        if isinstance(raw, str):
+            return var.index_of(raw)
+        return _resolve_int_in_bounds(raw, name=var.name, upper_inclusive=len(var.choices) - 1)
+    if isinstance(var, EntityVar):
+        return _resolve_entity_value(var, raw)
+    if isinstance(var, FinSetVar):
+        return _resolve_finset_value(var, raw)
+    return _resolve_int_in_bounds(raw, name=var.name, upper_inclusive=(1 << var.bit_width) - 1)
 
 
 def eval_expr(  # noqa: C901, PLR0911, PLR0912

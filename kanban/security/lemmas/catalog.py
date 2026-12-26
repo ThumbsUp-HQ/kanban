@@ -1,10 +1,10 @@
 """Authoritative 4-tier QF_BV security lemma and theorem catalog for Kanban.
 
 Covers all 8 Entrypoint Tiers (E1..E8) and all 6 Asset Domains (A1..A6) across:
-- Tier 0 `[sources]`: 9 trust-boundary origin and GUC typing lemmas,
-- Tier 1 `[reuse]`: 12 compositional authorization, RLS, escalation, and scrub lemmas,
-- Tier 2 `[invariant]`: 6 inductive state-transition invariants, and
-- Tier 3 `[theorem]`: 5 top-level platform security theorems,
+- Tier 0 `[sources]`: 9 trust-boundary origin and GUC typing lemmas (all canary-backed),
+- Tier 1 `[reuse]`: 17 compositional authorization, RLS, MCP/KAN-906, and RPC lemmas,
+- Tier 2 `[invariant]`: 8 inductive state-transition and p6_60..p6_68 migration invariants, and
+- Tier 3 `[theorem]`: 5 top-level multi-stage platform security theorems,
 each paired with mutation-kill canaries verifying defect sensitivity.
 """
 
@@ -57,6 +57,26 @@ __all__ = [
 ]
 
 
+def _bv_succ_eq(prev_bv: SymExpr, next_bv: SymExpr) -> SymExpr:
+    """Exact overflow-safe unsigned successor predicate `next_bv == prev_bv + 1` in pure QF_BV.
+
+    Uses the disjoint carry-ripple identity `(~prev & next) == 2^k AND (prev & ~next) == 2^k - 1`
+    for `k in 0..width-1`, rejecting wraparound at `prev == 2^width - 1`.
+    """
+    width = prev_bv.bit_width
+    up_bits = SymBitAnd(SymBitNot(prev_bv), next_bv)
+    down_bits = SymBitAnd(prev_bv, SymBitNot(next_bv))
+    return sym_or(
+        *(
+            sym_and(
+                SymEq(up_bits, BitVecConst(1 << k, width)),
+                SymEq(down_bits, BitVecConst((1 << k) - 1, width)),
+            )
+            for k in range(width)
+        )
+    )
+
+
 def _build_sources_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
     """Build Tier 0 [sources] trust-boundary origin and domain typing guards."""
     # 1. E1 Edge Header Origin
@@ -75,7 +95,7 @@ def _build_sources_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
             "blocks /internal/* routes; :8444 requires mTLS PoP."
         ),
         assumptions=(
-            SymImplies(
+            SymIff(
                 edge_forwarded,
                 sym_and(
                     internal_hdrs_stripped,
@@ -84,12 +104,33 @@ def _build_sources_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                 ),
             ),
         ),
-        obligation=SymImplies(
-            sym_and(edge_forwarded, port_443),
-            sym_and(internal_hdrs_stripped, SymNot(is_internal_path)),
+        obligation=sym_and(
+            SymImplies(
+                sym_and(edge_forwarded, port_443),
+                sym_and(internal_hdrs_stripped, SymNot(is_internal_path)),
+            ),
+            SymImplies(
+                sym_and(edge_forwarded, SymNot(port_443)),
+                sym_and(internal_hdrs_stripped, mtls_verified),
+            ),
         ),
         entrypoints=("E1",),
         assets=("A1", "A3"),
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_EDGE_UNSTRIPPED_INTERNAL_HEADERS",
+                description="Forwarding :443 ingress without stripping spoofed internal headers",
+                defective_assumptions=(
+                    SymIff(
+                        edge_forwarded,
+                        sym_and(
+                            SymImplies(port_443, SymNot(is_internal_path)),
+                            SymImplies(SymNot(port_443), mtls_verified),
+                        ),
+                    ),
+                ),
+            ),
+        ),
     )
 
     # 2. E2 Cryptographic Principal Origin
@@ -122,10 +163,33 @@ def _build_sources_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         ),
         obligation=SymImplies(
             sym_and(principal_accepted, SymNot(is_mfa_route)),
-            sym_and(cred_verified, SymNot(mfa_pending), SymUle(BitVecConst(1, 2), aal_level)),
+            sym_and(
+                cred_verified,
+                SymNot(mfa_pending),
+                SymUle(BitVecConst(1, 2), aal_level),
+                SymUle(aal_level, BitVecConst(2, 2)),
+            ),
         ),
         entrypoints=("E2",),
         assets=("A3",),
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_MFA_PENDING_ACCESSES_NON_MFA_ROUTE",
+                description="Permitting mfa_pending pre-auth token to access non-MFA API routes",
+                defective_assumptions=(
+                    SymIff(
+                        principal_accepted,
+                        sym_and(
+                            cred_verified,
+                            sym_or(
+                                SymEq(aal_level, BitVecConst(1, 2)),
+                                SymEq(aal_level, BitVecConst(2, 2)),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
     )
 
     # 3. E3 Internal Service HMAC Origin
@@ -153,6 +217,18 @@ def _build_sources_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         ),
         entrypoints=("E3",),
         assets=("A1", "A4"),
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_STALE_INTERNAL_HMAC_REPLAY_ACCEPTED",
+                description="Accepting /internal/* request with clock skew > 300 seconds",
+                defective_assumptions=(
+                    SymIff(
+                        internal_accepted,
+                        sym_and(hmac_ok, SymUle(skew_sec, BitVecConst(450, 9))),
+                    ),
+                ),
+            ),
+        ),
     )
 
     # 4. E4 Realtime & Runner PoP Origin
@@ -181,10 +257,26 @@ def _build_sources_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         ),
         entrypoints=("E4",),
         assets=("A2", "A4"),
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_WS_ORIGIN_SKIPPED_OR_CAP_OFF_BY_ONE",
+                description=(
+                    "Accepting WebSocket upgrade without Origin check or at 16 active conns"
+                ),
+                defective_assumptions=(
+                    SymIff(
+                        ws_accepted,
+                        sym_and(session_valid, SymUle(active_conns, BitVecConst(16, 6))),
+                    ),
+                ),
+            ),
+        ),
     )
 
-    # 5. E5 MCP Surface & Session Origin
-    surface = EnumVar("surface", tuple(sorted(SURFACE_ALLOWED_SCOPES)))
+    # 5. E5 MCP Surface & Session Origin (tightened across all 3 surfaces + key_surface binding)
+    surfaces_tuple = tuple(sorted(SURFACE_ALLOWED_SCOPES))
+    surface = EnumVar("surface", surfaces_tuple)
+    key_surface = EnumVar("key_surface", surfaces_tuple)
     is_jsonrpc_batch = BoolVar("is_jsonrpc_batch")
     body_within_1mib = BoolVar("body_within_1mib")
     session_fp_matches = BoolVar("session_fp_matches")
@@ -195,24 +287,47 @@ def _build_sources_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         domain=LemmaDomain.AGENT_MCP_ATTENUATION,
         title="E5 MCP Surface Isolation, Non-Batch JSON-RPC, and Session Binding",
         description=(
-            "MCP requests target an isolated surface registry (agent, docs, admin), "
-            "reject JSON-RPC batches and >1 MiB bodies, and verify session fingerprints."
+            "MCP requests target an isolated surface registry matching credential "
+            "surface (agent, docs, admin), reject JSON-RPC batches and >1 MiB bodies, "
+            "and verify stateless HMAC session fingerprints."
         ),
         assumptions=(
             SymIff(
                 mcp_frame_accepted,
-                sym_and(SymNot(is_jsonrpc_batch), body_within_1mib, session_fp_matches),
+                sym_and(
+                    SymEq(surface, key_surface),
+                    SymNot(is_jsonrpc_batch),
+                    body_within_1mib,
+                    session_fp_matches,
+                ),
             ),
         ),
         obligation=SymImplies(
-            sym_and(mcp_frame_accepted, SymEq(surface, enum_const(surface, "agent"))),
-            sym_and(SymNot(is_jsonrpc_batch), body_within_1mib, session_fp_matches),
+            mcp_frame_accepted,
+            sym_and(
+                SymEq(surface, key_surface),
+                SymNot(is_jsonrpc_batch),
+                body_within_1mib,
+                session_fp_matches,
+            ),
         ),
         entrypoints=("E5",),
         assets=("A4",),
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_MCP_CROSS_SURFACE_OR_BATCH_ACCEPTED",
+                description="Accepting MCP frame when credential surface != endpoint surface",
+                defective_assumptions=(
+                    SymIff(
+                        mcp_frame_accepted,
+                        sym_and(SymNot(is_jsonrpc_batch), body_within_1mib, session_fp_matches),
+                    ),
+                ),
+            ),
+        ),
     )
 
-    # 6. E6 Sandbox Namespace & Depth Origin
+    # 6. E6 Sandbox Namespace & Depth Origin (tightened: netns_isolated + <= 10 GET reqs in goal)
     netns_isolated = BoolVar("netns_isolated")
     token_inside_sandbox = BoolVar("token_inside_sandbox")
     proxy_method_get = BoolVar("proxy_method_get")
@@ -243,13 +358,32 @@ def _build_sources_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         obligation=SymImplies(
             proxy_forwarded,
             sym_and(
+                netns_isolated,
                 SymNot(token_inside_sandbox),
                 proxy_method_get,
                 SymEq(proxy_stamped_depth, BitVecConst(1, 4)),
+                SymUle(proxy_reqs, BitVecConst(10, 5)),
             ),
         ),
         entrypoints=("E6",),
         assets=("A1", "A4", "A5"),
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_SANDBOX_UNISOLATED_NETNS_OR_EXCESS_REQS",
+                description="Forwarding sandbox egress without netns isolation or > 10 requests",
+                defective_assumptions=(
+                    SymIff(
+                        proxy_forwarded,
+                        sym_and(
+                            SymNot(token_inside_sandbox),
+                            proxy_method_get,
+                            SymEq(proxy_stamped_depth, BitVecConst(1, 4)),
+                            SymUle(proxy_reqs, BitVecConst(15, 5)),
+                        ),
+                    ),
+                ),
+            ),
+        ),
     )
 
     # 7. E7 Untampered Bytes & Unicode Origin
@@ -268,12 +402,22 @@ def _build_sources_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         assumptions=(
             SymIff(ingest_admitted, sym_and(SymNot(has_lone_surrogate), within_byte_cap)),
         ),
-        obligation=SymImplies(has_lone_surrogate, SymNot(ingest_admitted)),
+        obligation=SymImplies(
+            sym_or(has_lone_surrogate, SymNot(within_byte_cap)),
+            SymNot(ingest_admitted),
+        ),
         entrypoints=("E7",),
         assets=("A5",),
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_LONE_SURROGATE_ADMITTED_PRE_UTF8",
+                description="Admitting UTF-16 lone surrogate payload when within byte cap",
+                defective_assumptions=(SymIff(ingest_admitted, within_byte_cap),),
+            ),
+        ),
     )
 
-    # 8. E8 Operator CLI & HKDF Domain Origin
+    # 8. E8 Operator CLI & HKDF Domain Origin (tightened: keyring + all 3 HKDF inequalities)
     keyring_0600_nonsymlink = BoolVar("keyring_0600_nonsymlink")
     secret_in_argv = BoolVar("secret_in_argv")
     p_kek = EntityVar("p_kek", universe=4)
@@ -303,15 +447,34 @@ def _build_sources_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         ),
         obligation=SymImplies(
             cli_boot_ok,
-            sym_and(SymNot(secret_in_argv), SymNot(SymEq(p_kek, p_pepper))),
+            sym_and(
+                keyring_0600_nonsymlink,
+                SymNot(secret_in_argv),
+                SymNot(SymEq(p_kek, p_pepper)),
+                SymNot(SymEq(p_kek, p_session)),
+                SymNot(SymEq(p_pepper, p_session)),
+            ),
         ),
         entrypoints=("E8",),
         assets=("A1",),
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_SYMLINK_KEYRING_OR_SHARED_SESSION_KEY",
+                description="Booting with world-readable/symlink keyring or p_kek == p_session",
+                defective_assumptions=(
+                    SymIff(
+                        cli_boot_ok,
+                        sym_and(SymNot(secret_in_argv), SymNot(SymEq(p_kek, p_pepper))),
+                    ),
+                ),
+            ),
+        ),
     )
 
-    # 9. Database GUC Transaction Origin
+    # 9. Database GUC Transaction Origin (tightened: rls_bound + force_rls_active in goal)
     in_explicit_tx = BoolVar("in_explicit_tx")
     rls_bound = BoolVar("rls_bound")
+    force_rls_active = BoolVar("force_rls_active")
     rolsuper = BoolVar("rolsuper")
     rolbypassrls = BoolVar("rolbypassrls")
     guc_mask_10 = BitVecVar("guc_mask_10", width=10)
@@ -320,10 +483,10 @@ def _build_sources_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         lemma_id="SRC_DB_GUC_TRANSACTION_ORIGIN",
         tier=LemmaTier.SOURCES,
         domain=LemmaDomain.POSTGRES_RLS,
-        title="Database Transaction-Local 10-GUC Binding and Non-Bypass Role Guard",
+        title="Database Transaction-Local 10-GUC Binding and FORCE RLS Non-Bypass Guard",
         description=(
             "RLSSessionFactory blocks ORM execution unless all 10 app.* GUCs are "
-            "bound via SET LOCAL inside an active transaction on a NOBYPASSRLS role."
+            "bound via SET LOCAL inside an active FORCE RLS transaction on a NOBYPASSRLS role."
         ),
         assumptions=(
             SymIff(
@@ -331,6 +494,7 @@ def _build_sources_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                 sym_and(
                     in_explicit_tx,
                     rls_bound,
+                    force_rls_active,
                     SymNot(rolsuper),
                     SymNot(rolbypassrls),
                     SymEq(guc_mask_10, BitVecConst(0x3FF, 10)),
@@ -341,6 +505,8 @@ def _build_sources_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
             orm_query_allowed,
             sym_and(
                 in_explicit_tx,
+                rls_bound,
+                force_rls_active,
                 SymNot(rolsuper),
                 SymNot(rolbypassrls),
                 SymEq(guc_mask_10, BitVecConst(0x3FF, 10)),
@@ -348,9 +514,352 @@ def _build_sources_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         ),
         entrypoints=("E2", "E5"),
         assets=("A5", "A6"),
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_UNBOUND_RLS_SESSION_EXECUTES_ORM",
+                description=(
+                    "Allowing ORM query execution when rls_bound or force_rls_active is off"
+                ),
+                defective_assumptions=(
+                    SymIff(
+                        orm_query_allowed,
+                        sym_and(
+                            in_explicit_tx,
+                            SymNot(rolsuper),
+                            SymNot(rolbypassrls),
+                            SymEq(guc_mask_10, BitVecConst(0x3FF, 10)),
+                        ),
+                    ),
+                ),
+            ),
+        ),
     )
 
     return [src_e1, src_e2, src_e3, src_e4, src_e5, src_e6, src_e7, src_e8, src_db]
+
+
+def _build_kan906_and_p6_reuse_lemmas() -> list[LemmaSpec]:
+    """Build Tier 1 [reuse] lemmas covering KAN-906 (scoping/DSL, dsn, proof) and p6_63..68."""
+    # 13. LEM_MCP_NESTED_KEY_AND_DSL_CONFINEMENT (KAN-906 mcp/scoping.py + query_dsl.py)
+    key_allow_set = FinSetVar("key_allow_set", universe=2)
+    top_proj = EntityVar("top_proj", universe=2)
+    child_proj = EntityVar("child_proj", universe=2)
+    link_proj = EntityVar("link_proj", universe=2)
+    dsl_proj = EntityVar("dsl_proj", universe=2)
+    has_children = BoolVar("has_children")
+    has_links = BoolVar("has_links")
+    has_dsl_proj = BoolVar("has_dsl_proj")
+    ephemeral_empty_allowlist = BoolVar("ephemeral_empty_allowlist")
+    dsl_has_ctrl_or_surrogate = BoolVar("dsl_has_ctrl_or_surrogate")
+    scoped_call_admitted = BoolVar("scoped_call_admitted")
+    lem_kan906_mcp = LemmaSpec(
+        lemma_id="LEM_MCP_NESTED_KEY_AND_DSL_CONFINEMENT",
+        tier=LemmaTier.REUSE,
+        domain=LemmaDomain.AGENT_MCP_ATTENUATION,
+        title="KAN-906 Nested children[]/links[]/DSL Project-Key Confinement and Control Gate",
+        description=(
+            "CredentialBoundary and MCP scoping enforce project_key_allowlist across "
+            "top-level args, nested children[], inline links[], and search_tickets DSL, "
+            "failing closed on empty ephemeral allowlists and raw control/surrogate chars."
+        ),
+        assumptions=(
+            SymIff(
+                scoped_call_admitted,
+                sym_and(
+                    SymNot(ephemeral_empty_allowlist),
+                    SymNot(dsl_has_ctrl_or_surrogate),
+                    SymInSet(top_proj, key_allow_set),
+                    SymImplies(has_children, SymInSet(child_proj, key_allow_set)),
+                    SymImplies(has_links, SymInSet(link_proj, key_allow_set)),
+                    SymImplies(has_dsl_proj, SymInSet(dsl_proj, key_allow_set)),
+                ),
+            ),
+        ),
+        obligation=sym_and(
+            SymImplies(
+                scoped_call_admitted,
+                sym_and(
+                    SymNot(ephemeral_empty_allowlist),
+                    SymNot(dsl_has_ctrl_or_surrogate),
+                    SymInSet(top_proj, key_allow_set),
+                    SymImplies(has_children, SymInSet(child_proj, key_allow_set)),
+                    SymImplies(has_links, SymInSet(link_proj, key_allow_set)),
+                    SymImplies(has_dsl_proj, SymInSet(dsl_proj, key_allow_set)),
+                ),
+            ),
+            SymImplies(
+                sym_or(ephemeral_empty_allowlist, dsl_has_ctrl_or_surrogate),
+                SymNot(scoped_call_admitted),
+            ),
+        ),
+        depends_on=(
+            "SRC_E5_MCP_SURFACE_AND_SESSION_ORIGIN",
+            "LEM_MCP_CONNECTION_SCOPE_NARROWING",
+        ),
+        entrypoints=("E5",),
+        assets=("A4", "A5"),
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_CHILDREN_OR_DSL_FOREIGN_PROJECT_BYPASS",
+                description="Omitting nested children[] or search_tickets DSL project key check",
+                defective_assumptions=(
+                    SymIff(
+                        scoped_call_admitted,
+                        sym_and(
+                            SymNot(dsl_has_ctrl_or_surrogate),
+                            SymInSet(top_proj, key_allow_set),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    # 14. LEM_DSN_SECRET_FILE_AND_HOST_HYGIENE (KAN-906 database/dsn.py)
+    mode_is_0600_or_0400 = BoolVar("mode_is_0600_or_0400")
+    is_regular_nonsymlink = BoolVar("is_regular_nonsymlink")
+    owner_matches_euid = BoolVar("owner_matches_euid")
+    has_unicode_line_sep = BoolVar("has_unicode_line_sep")
+    host_has_port_or_pct = BoolVar("host_has_port_or_pct")
+    dsn_resolved = BoolVar("dsn_resolved")
+    lem_kan906_dsn = LemmaSpec(
+        lemma_id="LEM_DSN_SECRET_FILE_AND_HOST_HYGIENE",
+        tier=LemmaTier.REUSE,
+        domain=LemmaDomain.HOSTILE_CONTENT_SECRETS,
+        title="KAN-906 Secret-File 0600/0400 Ownership, Unicode Line-Sep, and Host Validation",
+        description=(
+            "database/dsn.py *_FILE readers enforce regular non-symlink {0600, 0400} "
+            "files owned by effective UID, reject U+0085/U+2028/U+2029 in single-line "
+            "secrets, and reject :port or % smuggling in KANBAN_DB_HOST."
+        ),
+        assumptions=(
+            SymIff(
+                dsn_resolved,
+                sym_and(
+                    mode_is_0600_or_0400,
+                    is_regular_nonsymlink,
+                    owner_matches_euid,
+                    SymNot(has_unicode_line_sep),
+                    SymNot(host_has_port_or_pct),
+                ),
+            ),
+        ),
+        obligation=SymImplies(
+            dsn_resolved,
+            sym_and(
+                mode_is_0600_or_0400,
+                is_regular_nonsymlink,
+                owner_matches_euid,
+                SymNot(has_unicode_line_sep),
+                SymNot(host_has_port_or_pct),
+            ),
+        ),
+        depends_on=(
+            "SRC_E7_UNTAMPERED_BYTES_AND_UNICODE_ORIGIN",
+            "SRC_E8_OPERATOR_CLI_AND_HKDF_DOMAIN_ORIGIN",
+        ),
+        entrypoints=("E7", "E8"),
+        assets=("A1", "A6"),
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_DSN_GROUP_READABLE_OR_HOST_PORT_SMUGGLE",
+                description="Accepting 0640 secret file or :port smuggling in KANBAN_DB_HOST",
+                defective_assumptions=(
+                    SymIff(
+                        dsn_resolved,
+                        sym_and(is_regular_nonsymlink, owner_matches_euid),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    # 15. LEM_RC_PROOF_CONTRADICTION_AND_FENCE_INTEGRITY (KAN-906 kanban/issues/proof.py)
+    open_fence_len = BitVecVar("open_fence_len", width=3)
+    close_fence_len = BitVecVar("close_fence_len", width=3)
+    fence_closed = BoolVar("fence_closed")
+    verdict_is_ready = BoolVar("verdict_is_ready")
+    grade_is_passing = BoolVar("grade_is_passing")
+    has_contradiction_marker = BoolVar("has_contradiction_marker")
+    artifacts_trimmed_list = BoolVar("artifacts_trimmed_list")
+    proof_certified_ready = BoolVar("proof_certified_ready")
+    lem_kan906_proof = LemmaSpec(
+        lemma_id="LEM_RC_PROOF_CONTRADICTION_AND_FENCE_INTEGRITY",
+        tier=LemmaTier.REUSE,
+        domain=LemmaDomain.AGENT_MCP_ATTENUATION,
+        title="KAN-906 Reality Checker Exact Fence-Length Matching and Contradiction Rejection",
+        description=(
+            "validate_reality_checker_report closes Markdown fences only when closing "
+            "backtick/tilde count >= opening count (>= 3), requires trimmed list "
+            "artifacts and passing grade, and rejects NOT-READY/NEEDS-WORK/FAIL-* markers."
+        ),
+        assumptions=(
+            SymUle(BitVecConst(3, 3), open_fence_len),
+            SymIff(fence_closed, SymUle(open_fence_len, close_fence_len)),
+            SymIff(
+                proof_certified_ready,
+                sym_and(
+                    verdict_is_ready,
+                    grade_is_passing,
+                    SymNot(has_contradiction_marker),
+                    artifacts_trimmed_list,
+                ),
+            ),
+        ),
+        obligation=sym_and(
+            SymImplies(
+                SymUlt(close_fence_len, open_fence_len),
+                SymNot(fence_closed),
+            ),
+            SymImplies(
+                proof_certified_ready,
+                sym_and(
+                    verdict_is_ready,
+                    grade_is_passing,
+                    SymNot(has_contradiction_marker),
+                    artifacts_trimmed_list,
+                ),
+            ),
+        ),
+        depends_on=("SRC_E7_UNTAMPERED_BYTES_AND_UNICODE_ORIGIN",),
+        entrypoints=("E2", "E5", "E7"),
+        assets=("A4", "A5"),
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_FOUR_BACKTICK_FENCE_PREMATURE_CLOSE",
+                description=(
+                    "Closing 4-backtick outer fence on 3-backtick inner marker or FAIL-GATE"
+                ),
+                defective_assumptions=(
+                    SymUle(BitVecConst(3, 3), open_fence_len),
+                    SymIff(fence_closed, SymUle(BitVecConst(3, 3), close_fence_len)),
+                    SymIff(proof_certified_ready, sym_and(verdict_is_ready, grade_is_passing)),
+                ),
+            ),
+        ),
+    )
+
+    # 16. LEM_P6_63_64_MANIFEST_RPC_GUEST_CONFINEMENT (p6_63 + p6_64)
+    sess_ws_rpc = EntityVar("sess_ws_rpc", universe=4)
+    obj_ws_rpc = EntityVar("obj_ws_rpc", universe=4)
+    caller_p = EntityVar("caller_p", universe=4)
+    binding_p = EntityVar("binding_p", universe=4)
+    caller_has_obj_view = BoolVar("caller_has_obj_view")
+    non_guest_on_target_proj = BoolVar("non_guest_on_target_proj")
+    has_role_on_other_proj = BoolVar("has_role_on_other_proj")
+    custom_null_system_role = BoolVar("custom_null_system_role")
+    rpc_row_returned = BoolVar("rpc_row_returned")
+    lem_p6_63_64 = LemmaSpec(
+        lemma_id="LEM_P6_63_64_MANIFEST_RPC_GUEST_CONFINEMENT",
+        tier=LemmaTier.REUSE,
+        domain=LemmaDomain.POSTGRES_RLS,
+        title="p6_63..p6_64 AccessManifest Role-Bindings RPC Per-Project Guest Confinement",
+        description=(
+            "list_objects_manifest_role_bindings(UUID[]) enforces active workspace + "
+            "object VIEW, scopes guest checks per project so mixed-project arrays never "
+            "leak peer bindings, and rejects custom system_role IS NULL guest elevation."
+        ),
+        assumptions=(
+            SymImplies(custom_null_system_role, SymNot(non_guest_on_target_proj)),
+            SymIff(
+                rpc_row_returned,
+                sym_and(
+                    SymEq(obj_ws_rpc, sess_ws_rpc),
+                    caller_has_obj_view,
+                    sym_or(non_guest_on_target_proj, SymEq(binding_p, caller_p)),
+                ),
+            ),
+        ),
+        obligation=sym_and(
+            SymImplies(
+                rpc_row_returned,
+                sym_and(SymEq(obj_ws_rpc, sess_ws_rpc), caller_has_obj_view),
+            ),
+            SymImplies(
+                sym_and(
+                    rpc_row_returned,
+                    SymNot(non_guest_on_target_proj),
+                    sym_or(has_role_on_other_proj, custom_null_system_role),
+                ),
+                SymEq(binding_p, caller_p),
+            ),
+        ),
+        depends_on=(
+            "SRC_DB_GUC_TRANSACTION_ORIGIN",
+            "LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY",
+        ),
+        entrypoints=("E2", "E5"),
+        assets=("A5", "A6"),
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_MIXED_ARRAY_GUEST_PEER_BINDING_LEAK",
+                description="Allowing role on Project A to disclose peer bindings on Project B",
+                defective_assumptions=(
+                    SymIff(
+                        rpc_row_returned,
+                        sym_and(
+                            SymEq(obj_ws_rpc, sess_ws_rpc),
+                            caller_has_obj_view,
+                            sym_or(
+                                non_guest_on_target_proj,
+                                has_role_on_other_proj,
+                                SymEq(binding_p, caller_p),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    # 17. LEM_P6_68_SYSTEM_SETTINGS_DECOY_SALT_AAL2 (p6_68 + p6_69 hardening contract)
+    is_privileged_owner = BoolVar("is_privileged_owner")
+    is_server_admin = BoolVar("is_server_admin")
+    aal_is_2_settings = BoolVar("aal_is_2_settings")
+    decoy_salt_disclosed = BoolVar("decoy_salt_disclosed")
+    settings_upsert_ok = BoolVar("settings_upsert_ok")
+    settings_auth_ok = sym_or(is_privileged_owner, sym_and(is_server_admin, aal_is_2_settings))
+    lem_p6_68 = LemmaSpec(
+        lemma_id="LEM_P6_68_SYSTEM_SETTINGS_DECOY_SALT_AAL2",
+        tier=LemmaTier.REUSE,
+        domain=LemmaDomain.AUTH_AAL2,
+        title="p6_68 System Settings Decoy Salt Redaction and AAL2 Upsert Guard",
+        description=(
+            "kb_auth.system_settings_get withholds fake_env_decoy_salt from unprivileged "
+            "or AAL1 sessions, and kb_auth.system_settings_upsert requires AAL2 server "
+            "admin or privileged owner authority."
+        ),
+        assumptions=(
+            SymImplies(decoy_salt_disclosed, settings_auth_ok),
+            SymIff(settings_upsert_ok, settings_auth_ok),
+        ),
+        obligation=SymImplies(
+            sym_and(
+                SymNot(is_privileged_owner),
+                sym_or(SymNot(is_server_admin), SymNot(aal_is_2_settings)),
+            ),
+            sym_and(SymNot(decoy_salt_disclosed), SymNot(settings_upsert_ok)),
+        ),
+        depends_on=(
+            "SRC_DB_GUC_TRANSACTION_ORIGIN",
+            "LEM_ADMIN_ROUTE_AAL2_TOTALITY",
+        ),
+        entrypoints=("E2", "E8"),
+        assets=("A1", "A3", "A6"),
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_DECOY_SALT_EXPOSED_TO_AAL1_READER",
+                description="Returning fake_env_decoy_salt or permitting upsert on AAL1 session",
+                defective_assumptions=(
+                    decoy_salt_disclosed,
+                    SymNot(is_privileged_owner),
+                    SymNot(aal_is_2_settings),
+                ),
+            ),
+        ),
+    )
+
+    return [lem_kan906_mcp, lem_kan906_dsn, lem_kan906_proof, lem_p6_63_64, lem_p6_68]
 
 
 def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
@@ -398,7 +907,7 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         ),
     )
 
-    # 2. LEM_ADMIN_ROUTE_AAL2_TOTALITY
+    # 2. LEM_ADMIN_ROUTE_AAL2_TOTALITY (tightened: has_aal2_prov + minted_aal_is_2 in goal)
     is_admin_route = BoolVar("is_admin_route")
     has_aal2_dep = BoolVar("has_aal2_dep")
     aal_is_2 = BoolVar("aal_is_2")
@@ -407,18 +916,20 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
     is_mcp_cred = BoolVar("is_mcp_cred")
     surface = EnumVar("surface", tuple(sorted(SURFACE_ALLOWED_SCOPES)))
     has_aal2_prov = BoolVar("has_aal2_prov")
+    minted_aal_is_2 = BoolVar("minted_aal_is_2")
     admin_allowed = BoolVar("admin_allowed")
     lem_admin_aal2 = LemmaSpec(
         lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
         tier=LemmaTier.REUSE,
         domain=LemmaDomain.AUTH_AAL2,
-        title="100% Admin Route AAL2 Freshness (<=900s) and Admin Surface Provenance",
+        title="100% Admin Route AAL2 Freshness (<=900s) and Minted-AAL2 Surface Provenance",
         description=(
             "Every /api/v1/admin/* request requires require_admin_aal2, aal_level==2 "
-            "within 900s, admin role, and admin-surface AAL2 provenance for MCP keys."
+            "within 900s, admin role, and minted-at-AAL2 admin-surface provenance for MCP keys."
         ),
         assumptions=(
             SymImplies(is_admin_route, has_aal2_dep),
+            SymImplies(has_aal2_prov, minted_aal_is_2),
             SymIff(
                 admin_allowed,
                 sym_and(
@@ -429,7 +940,11 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                     is_admin_role,
                     SymImplies(
                         is_mcp_cred,
-                        sym_and(SymEq(surface, enum_const(surface, "admin")), has_aal2_prov),
+                        sym_and(
+                            SymEq(surface, enum_const(surface, "admin")),
+                            has_aal2_prov,
+                            minted_aal_is_2,
+                        ),
                     ),
                 ),
             ),
@@ -437,11 +952,19 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         obligation=SymImplies(
             admin_allowed,
             sym_and(
+                is_admin_route,
                 has_aal2_dep,
                 aal_is_2,
                 SymUle(aal2_age_15s, BitVecConst(60, 8)),
                 is_admin_role,
-                SymImplies(is_mcp_cred, SymEq(surface, enum_const(surface, "admin"))),
+                SymImplies(
+                    is_mcp_cred,
+                    sym_and(
+                        SymEq(surface, enum_const(surface, "admin")),
+                        has_aal2_prov,
+                        minted_aal_is_2,
+                    ),
+                ),
             ),
         ),
         depends_on=("SRC_E1_EDGE_HEADER_ORIGIN", "SRC_E2_CRYPTO_PRINCIPAL_ORIGIN"),
@@ -461,6 +984,27 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                             aal_is_2,
                             SymUle(aal2_age_15s, BitVecConst(60, 8)),
                             is_admin_role,
+                        ),
+                    ),
+                ),
+            ),
+            MutationCanary(
+                canary_id="CAN_ADMIN_API_KEY_MINTED_AT_AAL1_PROMOTED",
+                description="Implicitly promoting surface=='admin' API key minted at AAL1",
+                defective_assumptions=(
+                    SymImplies(is_admin_route, has_aal2_dep),
+                    SymIff(
+                        admin_allowed,
+                        sym_and(
+                            is_admin_route,
+                            has_aal2_dep,
+                            aal_is_2,
+                            SymUle(aal2_age_15s, BitVecConst(60, 8)),
+                            is_admin_role,
+                            SymImplies(
+                                is_mcp_cred,
+                                SymEq(surface, enum_const(surface, "admin")),
+                            ),
                         ),
                     ),
                 ),
@@ -564,7 +1108,7 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         ),
     )
 
-    # 5. LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE
+    # 5. LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE (tightened: HTTP_200, HTTP_403, ~can_see)
     eff_caps = BitVecVar("eff_caps", width=8)
     req_caps = BitVecVar("req_caps", width=8)
     obj_exists = BoolVar("obj_exists")
@@ -579,10 +1123,10 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         lemma_id="LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE",
         tier=LemmaTier.REUSE,
         domain=LemmaDomain.OBO_RBAC,
-        title="S3.4 Uniform 404 Anti-Enumeration and 25.0ms Timing Floor",
+        title="S3.4 Uniform 404 Anti-Enumeration, 200 Capability Gate, and 25.0ms Timing Floor",
         description=(
             "Missing, RLS-hidden, and VIEW-denied objects all return HTTP 404 padded "
-            "to >= 25ms; HTTP 403 is emitted exclusively when VIEW is held."
+            "to >= 25ms; HTTP 403 requires VIEW without req_caps; HTTP 200 requires both."
         ),
         assumptions=(
             SymUle(BitVecConst(25, 8), elapsed_ms),
@@ -594,11 +1138,15 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         ),
         obligation=sym_and(
             SymImplies(
-                SymEq(outcome, enum_const(outcome, "HTTP_403")),
-                sym_and(obj_exists, rls_visible, has_view),
+                SymEq(outcome, enum_const(outcome, "HTTP_200")),
+                sym_and(obj_exists, rls_visible, has_view, has_req),
             ),
             SymImplies(
-                SymNot(has_view),
+                SymEq(outcome, enum_const(outcome, "HTTP_403")),
+                sym_and(obj_exists, rls_visible, has_view, SymNot(has_req)),
+            ),
+            SymImplies(
+                SymNot(can_see),
                 sym_and(
                     SymEq(outcome, enum_const(outcome, "HTTP_404")),
                     SymUle(BitVecConst(25, 8), elapsed_ms),
@@ -615,6 +1163,15 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                 defective_assumptions=(
                     SymUle(BitVecConst(25, 8), elapsed_ms),
                     SymEq(outcome, enum_const(outcome, "HTTP_403")),
+                ),
+            ),
+            MutationCanary(
+                canary_id="CAN_200_WITHOUT_REQUIRED_CAPABILITY",
+                description="Returning HTTP 200 when VIEW is held without required mutation bit",
+                defective_assumptions=(
+                    SymUle(BitVecConst(25, 8), elapsed_ms),
+                    SymImplies(SymNot(can_see), SymEq(outcome, enum_const(outcome, "HTTP_404"))),
+                    SymImplies(can_see, SymEq(outcome, enum_const(outcome, "HTTP_200"))),
                 ),
             ),
         ),
@@ -743,7 +1300,7 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         ),
     )
 
-    # 8. LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT
+    # 8. LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT (tightened across all inbound_depth >= 1)
     inbound_depth = BitVecVar("inbound_depth", width=4)
     dup_hdr = BoolVar("dup_hdr")
     nondigit_hdr = BoolVar("nondigit_hdr")
@@ -767,12 +1324,22 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                 ),
             ),
         ),
-        obligation=SymImplies(
-            sym_and(
-                targets_script_or_mcp,
-                sym_or(dup_hdr, nondigit_hdr, SymEq(inbound_depth, BitVecConst(1, 4))),
+        obligation=sym_and(
+            SymImplies(
+                sym_and(
+                    targets_script_or_mcp,
+                    sym_or(dup_hdr, nondigit_hdr, SymUle(BitVecConst(1, 4), inbound_depth)),
+                ),
+                blocked_409,
             ),
-            blocked_409,
+            SymImplies(
+                sym_and(targets_script_or_mcp, SymNot(blocked_409)),
+                sym_and(
+                    SymNot(dup_hdr),
+                    SymNot(nondigit_hdr),
+                    SymEq(inbound_depth, BitVecConst(0, 4)),
+                ),
+            ),
         ),
         depends_on=("SRC_E6_SANDBOX_NAMESPACE_AND_DEPTH_ORIGIN",),
         entrypoints=("E2", "E5", "E6"),
@@ -792,10 +1359,23 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                     ),
                 ),
             ),
+            MutationCanary(
+                canary_id="CAN_DEPTH_EXACT_1_ALLOWS_DEPTH_2",
+                description="Exact depth == 1 equality check allowing inbound_depth >= 2 bypass",
+                defective_assumptions=(
+                    SymIff(
+                        blocked_409,
+                        sym_and(
+                            targets_script_or_mcp,
+                            sym_or(dup_hdr, nondigit_hdr, SymEq(inbound_depth, BitVecConst(1, 4))),
+                        ),
+                    ),
+                ),
+            ),
         ),
     )
 
-    # 9. LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL
+    # 9. LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL (tightened across all scopes & modes)
     scopes_sorted = ("PROJECT", "WORKSPACE", "SERVER")
     modes_sorted = ("INVOKING_USER", "PROJECT_ADMIN_SP", "SERVER_ADMIN_SP")
     t_scope = EnumVar("target_scope", scopes_sorted)
@@ -842,6 +1422,20 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                 )
             )
 
+    is_escalated_single = sym_or(
+        SymEq(t_scope, enum_const(t_scope, "WORKSPACE")),
+        sym_and(
+            SymEq(t_scope, enum_const(t_scope, "PROJECT")),
+            SymEq(c_mode, enum_const(c_mode, "PROJECT_ADMIN_SP")),
+        ),
+    )
+    is_invalid_server_sp_combo = sym_and(
+        SymEq(c_mode, enum_const(c_mode, "SERVER_ADMIN_SP")),
+        sym_or(
+            SymEq(t_scope, enum_const(t_scope, "PROJECT")),
+            SymEq(t_scope, enum_const(t_scope, "WORKSPACE")),
+        ),
+    )
     lem_s132 = LemmaSpec(
         lemma_id="LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL",
         tier=LemmaTier.REUSE,
@@ -849,7 +1443,8 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         title="S13.2 Custom-Field Escalation Matrix and 3-Principal SERVER Dual Control",
         description=(
             "Custom field script escalation enforces REQUIRED_APPROVER_TIERS, HMAC "
-            "manifest binding, 3 distinct principals on SERVER tier, and zero SERVER cache."
+            "manifest binding, SoD on PROJECT_ADMIN_SP/WORKSPACE, 3 distinct principals "
+            "on SERVER tier, and zero SERVER cache."
         ),
         assumptions=(
             SymIff(exec_authorized, sym_or(*valid_combo_clauses)),
@@ -859,6 +1454,9 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
             SymImplies(
                 sym_and(exec_authorized, SymEq(t_scope, enum_const(t_scope, "SERVER"))),
                 sym_and(
+                    approval_ok,
+                    hmac_ok_s132,
+                    manifest_ok,
                     has_approver_2,
                     SymNot(SymEq(requester, approver_1)),
                     SymNot(SymEq(requester, approver_2)),
@@ -867,12 +1465,15 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                 ),
             ),
             SymImplies(
+                sym_and(exec_authorized, is_escalated_single),
                 sym_and(
-                    SymEq(t_scope, enum_const(t_scope, "PROJECT")),
-                    SymEq(c_mode, enum_const(c_mode, "SERVER_ADMIN_SP")),
+                    approval_ok,
+                    hmac_ok_s132,
+                    manifest_ok,
+                    SymNot(SymEq(requester, approver_1)),
                 ),
-                SymNot(exec_authorized),
             ),
+            SymImplies(is_invalid_server_sp_combo, SymNot(exec_authorized)),
         ),
         depends_on=("SRC_E8_OPERATOR_CLI_AND_HKDF_DOMAIN_ORIGIN",),
         entrypoints=("E2", "E6"),
@@ -889,6 +1490,16 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                     has_approver_2,
                     exec_authorized,
                     SymNot(cache_allowed),
+                ),
+            ),
+            MutationCanary(
+                canary_id="CAN_WORKSPACE_SELF_APPROVAL_OR_UNVERIFIED_HMAC",
+                description="Permitting requester == approver_1 or bad HMAC on WORKSPACE scope",
+                defective_assumptions=(
+                    SymEq(t_scope, enum_const(t_scope, "WORKSPACE")),
+                    SymEq(c_mode, enum_const(c_mode, "INVOKING_USER")),
+                    SymEq(requester, approver_1),
+                    exec_authorized,
                 ),
             ),
         ),
@@ -975,7 +1586,9 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         obligation=SymImplies(
             content_accepted,
             sym_and(
+                SymUlt(step_unicode, step_hidden),
                 SymUlt(step_hidden, step_nh3),
+                SymUlt(step_nh3, step_links),
                 SymNot(svg_has_dtd),
                 SymNot(svg_ext_href),
                 SymUle(svg_use_depth, BitVecConst(5, 4)),
@@ -1060,12 +1673,193 @@ def _build_reuse_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         lem_rls,
         lem_sanitize,
         lem_scrub,
+        *_build_kan906_and_p6_reuse_lemmas(),
     ]
+
+
+def _build_p6_invariant_lemmas() -> list[LemmaSpec]:
+    """Build Tier 2 [invariant] lemmas covering p6_60..p6_62 and p6_65..p6_67 migrations."""
+    # 7. INV_P6_60_62_ATTACHMENT_CAS_AND_VIEW_SYMMETRY (p6_60, p6_61, p6_62)
+    att_refs = BitVecVar("att_refs", width=4)
+    avatar_refs = BitVecVar("avatar_refs", width=4)
+    owner_live = BoolVar("owner_live")
+    cas_blob_unlinked = BoolVar("cas_blob_unlinked")
+    owner_deleted = BoolVar("owner_deleted")
+    caller_caps_att = BitVecVar("caller_caps_att", width=8)
+    is_issue_owner = BoolVar("is_issue_owner")
+    is_public_share = BoolVar("is_public_share")
+    att_insert_ok = BoolVar("att_insert_ok")
+    pub_share_caps = BitVecVar("pub_share_caps", width=8)
+
+    view_bit = BitVecConst(int(Capability.VIEW), 8)
+    view_edit_mask = BitVecConst(int(Capability.VIEW | Capability.EDIT), 8)
+    view_comment_mask = BitVecConst(int(Capability.VIEW | Capability.COMMENT), 8)
+    inv_p6_60_62 = LemmaSpec(
+        lemma_id="INV_P6_60_62_ATTACHMENT_CAS_AND_VIEW_SYMMETRY",
+        tier=LemmaTier.INVARIANT,
+        domain=LemmaDomain.OBJECT_GRAPH_LEDGER,
+        title="p6_60..p6_62 Attachment Owner RESTRICT, Avatar CAS Conservation, and VIEW Symmetry",
+        description=(
+            "Attachments enforce ON DELETE RESTRICT owner conservation, CAS purge "
+            "retains blobs referenced by user_preferences.avatar_storage_key, public "
+            "shares clamp to VIEW, and attachment RLS requires VIEW alongside EDIT/COMMENT."
+        ),
+        assumptions=(
+            SymImplies(SymUlt(BitVecConst(0, 4), att_refs), owner_live),
+            SymImplies(owner_deleted, SymNot(owner_live)),
+            SymIff(
+                cas_blob_unlinked,
+                sym_and(
+                    SymEq(att_refs, BitVecConst(0, 4)),
+                    SymEq(avatar_refs, BitVecConst(0, 4)),
+                ),
+            ),
+            SymImplies(is_public_share, SymSubmask(pub_share_caps, view_bit)),
+            SymIff(
+                att_insert_ok,
+                sym_or(
+                    SymSubmask(view_edit_mask, caller_caps_att),
+                    sym_and(is_issue_owner, SymSubmask(view_comment_mask, caller_caps_att)),
+                ),
+            ),
+        ),
+        obligation=sym_and(
+            SymImplies(
+                sym_or(
+                    SymUlt(BitVecConst(0, 4), att_refs),
+                    SymUlt(BitVecConst(0, 4), avatar_refs),
+                ),
+                SymNot(cas_blob_unlinked),
+            ),
+            SymImplies(SymUlt(BitVecConst(0, 4), att_refs), SymNot(owner_deleted)),
+            SymImplies(att_insert_ok, SymSubmask(view_bit, caller_caps_att)),
+            SymImplies(is_public_share, SymSubmask(pub_share_caps, view_bit)),
+        ),
+        depends_on=(
+            "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE",
+            "LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY",
+        ),
+        entrypoints=("E2", "E5", "E8"),
+        assets=("A5", "A6"),
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_CAS_PURGE_UNLINKS_ACTIVE_USER_AVATAR",
+                description="Unlinking CAS blob when attachment count is 0 while avatar_refs > 0",
+                defective_assumptions=(
+                    SymIff(cas_blob_unlinked, SymEq(att_refs, BitVecConst(0, 4))),
+                    SymImplies(is_public_share, SymSubmask(pub_share_caps, view_bit)),
+                    SymIff(att_insert_ok, SymSubmask(view_edit_mask, caller_caps_att)),
+                ),
+            ),
+            MutationCanary(
+                canary_id="CAN_ATTACHMENT_INSERT_WITHOUT_VIEW_BIT",
+                description=(
+                    "Permitting attachment insert with EDIT=4 when VIEW=1 is explicitly denied"
+                ),
+                defective_assumptions=(
+                    SymIff(
+                        cas_blob_unlinked,
+                        sym_and(
+                            SymEq(att_refs, BitVecConst(0, 4)),
+                            SymEq(avatar_refs, BitVecConst(0, 4)),
+                        ),
+                    ),
+                    SymIff(
+                        att_insert_ok,
+                        SymSubmask(BitVecConst(int(Capability.EDIT), 8), caller_caps_att),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    # 8. INV_P6_65_67_GATE_60M_TTL_AND_FIXTURE_ISOLATION (p6_65, p6_66, p6_67)
+    gate_timeout_min = BitVecVar("gate_timeout_min", width=7)
+    verdict_reserve_min = BitVecVar("verdict_reserve_min", width=4)
+    ephem_ttl_min = BitVecVar("ephem_ttl_min", width=7)
+    is_benchmark_fixture = BoolVar("is_benchmark_fixture")
+    explicit_fixture_opt_in = BoolVar("explicit_fixture_opt_in")
+    gate_and_token_valid = BoolVar("gate_and_token_valid")
+    included_in_prod_rollup = BoolVar("included_in_prod_rollup")
+    inv_p6_65_67 = LemmaSpec(
+        lemma_id="INV_P6_65_67_GATE_60M_TTL_AND_FIXTURE_ISOLATION",
+        tier=LemmaTier.INVARIANT,
+        domain=LemmaDomain.AGENT_MCP_ATTENUATION,
+        title=(
+            "p6_65..p6_67 60m Gate Ceiling, 5m Verdict Reserve, 3600s Ephemeral TTL, and Fixtures"
+        ),
+        description=(
+            "Gate timeouts enforce 1..60m ceiling with 5m verdict reserve, ephemeral "
+            "MCP tokens enforce 0 < ttl <= 3600s, and benchmark fixture projects stay "
+            "excluded from production rollups without explicit opt-in."
+        ),
+        assumptions=(
+            SymIff(
+                gate_and_token_valid,
+                sym_and(
+                    SymUle(BitVecConst(1, 7), gate_timeout_min),
+                    SymUle(gate_timeout_min, BitVecConst(60, 7)),
+                    SymImplies(
+                        SymUle(BitVecConst(10, 7), gate_timeout_min),
+                        SymUle(BitVecConst(5, 4), verdict_reserve_min),
+                    ),
+                    SymUlt(BitVecConst(0, 7), ephem_ttl_min),
+                    SymUle(ephem_ttl_min, BitVecConst(60, 7)),
+                ),
+            ),
+            SymImplies(
+                included_in_prod_rollup,
+                SymImplies(is_benchmark_fixture, explicit_fixture_opt_in),
+            ),
+        ),
+        obligation=sym_and(
+            SymImplies(
+                gate_and_token_valid,
+                sym_and(
+                    SymUle(BitVecConst(1, 7), gate_timeout_min),
+                    SymUle(gate_timeout_min, BitVecConst(60, 7)),
+                    SymUlt(BitVecConst(0, 7), ephem_ttl_min),
+                    SymUle(ephem_ttl_min, BitVecConst(60, 7)),
+                ),
+            ),
+            SymImplies(
+                sym_and(is_benchmark_fixture, SymNot(explicit_fixture_opt_in)),
+                SymNot(included_in_prod_rollup),
+            ),
+        ),
+        depends_on=("INV_AMEP_DELEGATION_ATTENUATION_CHAIN",),
+        entrypoints=("E3", "E5", "E8"),
+        assets=("A4", "A5"),
+        mutation_canaries=(
+            MutationCanary(
+                canary_id="CAN_EPHEMERAL_TTL_OVER_3600S_OR_ZERO",
+                description="Allowing ephemeral token TTL == 0 or > 60 minutes (3600s)",
+                defective_assumptions=(
+                    SymIff(
+                        gate_and_token_valid,
+                        sym_and(
+                            SymUle(BitVecConst(1, 7), gate_timeout_min),
+                            SymUle(gate_timeout_min, BitVecConst(60, 7)),
+                            SymUle(ephem_ttl_min, BitVecConst(90, 7)),
+                        ),
+                    ),
+                    SymImplies(
+                        included_in_prod_rollup,
+                        SymImplies(is_benchmark_fixture, explicit_fixture_opt_in),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    return [inv_p6_60_62, inv_p6_65_67]
 
 
 def _build_invariant_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
     """Build Tier 2 [invariant] inductive state-transition security lemmas."""
-    # 1. INV_AAL2_FRESHNESS_AND_LOCKOUT_SAFETY
+    from kanban.security.lemmas import attenuation as _attenuation  # noqa: PLC0415
+
+    # 1. INV_AAL2_FRESHNESS_AND_LOCKOUT_SAFETY (tightened: idle > 900s OR abs > 14400s + lockout)
     idle_15s = BitVecVar("idle_15s", width=8)
     abs_15m = BitVecVar("abs_15m", width=6)
     aal2_active = BoolVar("aal2_active")
@@ -1093,8 +1887,20 @@ def _build_invariant_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
             SymImplies(card_disable_committed, SymUle(BitVecConst(1, 4), cards_after)),
         ),
         obligation=sym_and(
-            SymImplies(SymUlt(BitVecConst(60, 8), idle_15s), SymNot(aal2_active)),
-            SymImplies(card_disable_committed, SymNot(SymEq(cards_after, BitVecConst(0, 4)))),
+            SymImplies(
+                sym_or(
+                    SymUlt(BitVecConst(60, 8), idle_15s),
+                    SymUlt(BitVecConst(16, 6), abs_15m),
+                ),
+                SymNot(aal2_active),
+            ),
+            SymImplies(
+                card_disable_committed,
+                sym_and(
+                    SymUle(BitVecConst(1, 4), cards_before),
+                    SymNot(SymEq(cards_after, BitVecConst(0, 4))),
+                ),
+            ),
         ),
         depends_on=("SRC_E2_CRYPTO_PRINCIPAL_ORIGIN", "LEM_ADMIN_ROUTE_AAL2_TOTALITY"),
         entrypoints=("E2",),
@@ -1108,10 +1914,24 @@ def _build_invariant_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                     SymEq(cards_after, BitVecConst(0, 4)),
                 ),
             ),
+            MutationCanary(
+                canary_id="CAN_ABSOLUTE_14400S_WINDOW_IGNORED",
+                description="Allowing AAL2 session to remain active past 14400s absolute window",
+                defective_assumptions=(
+                    SymIff(aal2_active, SymUle(idle_15s, BitVecConst(60, 8))),
+                    SymUle(BitVecConst(1, 4), cards_before),
+                    SymImplies(card_disable_committed, SymUle(BitVecConst(1, 4), cards_after)),
+                ),
+            ),
         ),
     )
 
-    # 2. INV_AMEP_DELEGATION_ATTENUATION_CHAIN
+    # 2. INV_AMEP_DELEGATION_ATTENUATION_CHAIN (tightened with reflected AMEP ephemeral limits)
+    max_depth_const = int(_attenuation.MAX_DELEGATION_DEPTH)
+    max_calls_const = int(_attenuation.MAX_EPHEMERAL_CALLS)
+    max_tools_const = int(_attenuation.MAX_EPHEMERAL_TOOLS)
+    max_ttl_min_const = max(1, int(_attenuation.MAX_EPHEMERAL_TTL_NS // 60_000_000_000))
+
     root_ws = FinSetVar("root_ws", universe=4)
     mid_ws = FinSetVar("mid_ws", universe=4)
     leaf_ws = FinSetVar("leaf_ws", universe=4)
@@ -1121,20 +1941,25 @@ def _build_invariant_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
     root_caps = BitVecVar("root_caps", width=8)
     mid_caps = BitVecVar("mid_caps", width=8)
     leaf_caps = BitVecVar("leaf_caps", width=8)
-    root_exp = BitVecVar("root_exp", width=8)
-    mid_exp = BitVecVar("mid_exp", width=8)
-    leaf_exp = BitVecVar("leaf_exp", width=8)
+    root_exp = BitVecVar("root_exp", width=5)
+    mid_exp = BitVecVar("mid_exp", width=5)
+    leaf_exp = BitVecVar("leaf_exp", width=5)
     leaf_calls = BitVecVar("leaf_calls", width=6)
     leaf_depth = BitVecVar("leaf_depth", width=4)
+    leaf_tools = BitVecVar("leaf_tools", width=4)
+    leaf_ttl_min = BitVecVar("leaf_ttl_min", width=6)
+    is_ephemeral_leaf = BoolVar("is_ephemeral_leaf")
     chain_valid = BoolVar("chain_valid")
+    ephem_view_mask = BitVecConst(int(Capability.VIEW), 8)
     inv_amep_chain = LemmaSpec(
         lemma_id="INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
         tier=LemmaTier.INVARIANT,
         domain=LemmaDomain.AGENT_MCP_ATTENUATION,
-        title="AMEP I1..I5 Transitive Multi-Hop Delegation Subset Attenuation",
+        title="AMEP I1..I5 Transitive Multi-Hop Delegation Subset & Ephemeral VIEW Attenuation",
         description=(
             "Every delegation hop strictly narrows workspaces, projects, capability "
-            "bits, and expiry while bounding ephemeral calls <= 25 and depth <= 4."
+            "bits, and expiry while clamping ephemeral leaves to VIEW, 1..4 tools, "
+            "<= 25 calls, <= 3600s TTL, and depth <= 4."
         ),
         assumptions=(
             SymIff(
@@ -1148,8 +1973,18 @@ def _build_invariant_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                     SymSubmask(leaf_caps, mid_caps),
                     SymUle(mid_exp, root_exp),
                     SymUle(leaf_exp, mid_exp),
-                    SymUle(leaf_calls, BitVecConst(25, 6)),
-                    SymUle(leaf_depth, BitVecConst(4, 4)),
+                    SymUle(leaf_calls, BitVecConst(max_calls_const, 6)),
+                    SymUle(leaf_depth, BitVecConst(max_depth_const, 4)),
+                    SymImplies(
+                        is_ephemeral_leaf,
+                        sym_and(
+                            SymSubmask(leaf_caps, ephem_view_mask),
+                            SymUle(BitVecConst(1, 4), leaf_tools),
+                            SymUle(leaf_tools, BitVecConst(max_tools_const, 4)),
+                            SymUlt(BitVecConst(0, 6), leaf_ttl_min),
+                            SymUle(leaf_ttl_min, BitVecConst(max_ttl_min_const, 6)),
+                        ),
+                    ),
                 ),
             ),
         ),
@@ -1160,8 +1995,17 @@ def _build_invariant_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                 SymSubset(leaf_proj, root_proj),
                 SymSubmask(leaf_caps, root_caps),
                 SymUle(leaf_exp, root_exp),
-                SymUle(leaf_calls, BitVecConst(25, 6)),
-                SymUle(leaf_depth, BitVecConst(4, 4)),
+                SymUle(leaf_calls, BitVecConst(max_calls_const, 6)),
+                SymUle(leaf_depth, BitVecConst(max_depth_const, 4)),
+                SymImplies(
+                    is_ephemeral_leaf,
+                    sym_and(
+                        SymSubmask(leaf_caps, ephem_view_mask),
+                        SymUle(BitVecConst(1, 4), leaf_tools),
+                        SymUle(leaf_tools, BitVecConst(max_tools_const, 4)),
+                        SymUle(leaf_ttl_min, BitVecConst(max_ttl_min_const, 6)),
+                    ),
+                ),
             ),
         ),
         depends_on=(
@@ -1178,6 +2022,20 @@ def _build_invariant_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                 defective_assumptions=(
                     chain_valid,
                     SymUlt(root_exp, leaf_exp),
+                ),
+            ),
+            MutationCanary(
+                canary_id="CAN_EPHEMERAL_LEAF_AMPLIFIES_BEYOND_VIEW",
+                description="Ephemeral leaf carrying EDIT/DELETE bits or > 4 allowed tools",
+                defective_assumptions=(
+                    chain_valid,
+                    is_ephemeral_leaf,
+                    SymSubset(leaf_ws, root_ws),
+                    SymSubset(leaf_proj, root_proj),
+                    SymSubmask(leaf_caps, root_caps),
+                    SymUle(leaf_exp, root_exp),
+                    SymUle(leaf_calls, BitVecConst(max_calls_const, 6)),
+                    SymUle(leaf_depth, BitVecConst(max_depth_const, 4)),
                 ),
             ),
         ),
@@ -1312,8 +2170,8 @@ def _build_invariant_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
         ),
     )
 
-    # 6. INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION
-    prev_seq = BitVecVar("prev_seq", width=7)
+    # 6. INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION (exact next_seq == prev_seq + 1)
+    prev_seq = BitVecVar("prev_seq", width=8)
     next_seq = BitVecVar("next_seq", width=8)
     payload_kib = BitVecVar("payload_kib", width=6)
     dek_shredded = BoolVar("dek_shredded")
@@ -1322,31 +2180,35 @@ def _build_invariant_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
     link_audited = BoolVar("link_audited")
     link_silently_dropped = BoolVar("link_silently_dropped")
     ledger_step_valid = BoolVar("ledger_step_valid")
+    seq_is_exact_successor = _bv_succ_eq(prev_seq, next_seq)
     inv_ledger = LemmaSpec(
         lemma_id="INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION",
         tier=LemmaTier.INVARIANT,
         domain=LemmaDomain.OBJECT_GRAPH_LEDGER,
-        title="Activity SHA-256 Chain Continuity Under Crypto-Shred and UOG Link Conservation",
+        title="Activity SHA-256 Chain Exact +1 Continuity Under Crypto-Shred & UOG Conservation",
         description=(
-            "Activity chain sequences advance without gaps (<= 16 KiB payload), DEK "
-            "crypto-shredding preserves outer row hashes, and broken links never drop silently."
+            "Activity chain sequences advance strictly by next_seq == prev_seq + 1 "
+            "(<= 16 KiB payload), DEK crypto-shredding preserves outer row hashes, "
+            "and broken links never drop silently."
         ),
         assumptions=(
             SymIff(
                 ledger_step_valid,
                 sym_and(
-                    SymUlt(BitVecConst(0, 8), next_seq),
+                    seq_is_exact_successor,
                     SymUle(payload_kib, BitVecConst(16, 6)),
                     outer_chain_intact,
                     SymImplies(link_severed, sym_and(link_audited, SymNot(link_silently_dropped))),
                 ),
             ),
             SymImplies(dek_shredded, outer_chain_intact),
-            SymUle(prev_seq, BitVecConst(120, 7)),
+            SymUle(prev_seq, BitVecConst(250, 8)),
         ),
         obligation=SymImplies(
             ledger_step_valid,
             sym_and(
+                seq_is_exact_successor,
+                SymUlt(prev_seq, next_seq),
                 SymUle(payload_kib, BitVecConst(16, 6)),
                 outer_chain_intact,
                 SymImplies(link_severed, sym_and(link_audited, SymNot(link_silently_dropped))),
@@ -1368,14 +2230,41 @@ def _build_invariant_lemmas() -> list[LemmaSpec]:  # noqa: PLR0915
                     link_silently_dropped,
                 ),
             ),
+            MutationCanary(
+                canary_id="CAN_ACTIVITY_SEQUENCE_GAP_SKIPPED",
+                description="Permitting gap next_seq > prev_seq + 1 in activity ledger sequence",
+                defective_assumptions=(
+                    SymIff(
+                        ledger_step_valid,
+                        sym_and(
+                            SymUlt(prev_seq, next_seq),
+                            SymUle(payload_kib, BitVecConst(16, 6)),
+                            outer_chain_intact,
+                            SymImplies(
+                                link_severed,
+                                sym_and(link_audited, SymNot(link_silently_dropped)),
+                            ),
+                        ),
+                    ),
+                    SymUle(prev_seq, BitVecConst(250, 8)),
+                ),
+            ),
         ),
     )
 
-    return [inv_aal2, inv_amep_chain, inv_amep_revoke, inv_tamper, inv_fencing, inv_ledger]
+    return [
+        inv_aal2,
+        inv_amep_chain,
+        inv_amep_revoke,
+        inv_tamper,
+        inv_fencing,
+        inv_ledger,
+        *_build_p6_invariant_lemmas(),
+    ]
 
 
-def _build_theorems() -> list[LemmaSpec]:
-    """Build Tier 3 [theorem] top-level platform security guarantees."""
+def _build_theorems() -> list[LemmaSpec]:  # noqa: PLR0915
+    """Build Tier 3 [theorem] top-level compositional platform security guarantees."""
     # 1. THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK
     caller_ws = EntityVar("caller_ws", universe=4)
     obj_ws = EntityVar("obj_ws", universe=4)
@@ -1384,17 +2273,12 @@ def _build_theorems() -> list[LemmaSpec]:
     eff_caps = BitVecVar("eff_caps", width=8)
     rls_restrictive_ok = BoolVar("rls_restrictive_ok")
     py_sql_equiv = BoolVar("py_sql_equiv")
+    rls_row_visible = BoolVar("rls_row_visible")
+    app_view_granted = BoolVar("app_view_granted")
     data_disclosed = BoolVar("data_disclosed")
     status_is_403 = BoolVar("status_is_403")
     view_held = SymNot(
         SymEq(SymBitAnd(eff_caps, BitVecConst(int(Capability.VIEW), 8)), BitVecConst(0, 8))
-    )
-    tenant_and_proj_ok = sym_and(
-        rls_restrictive_ok,
-        py_sql_equiv,
-        SymEq(caller_ws, obj_ws),
-        SymInSet(obj_proj, allowed_projs),
-        view_held,
     )
     thm_tenant = LemmaSpec(
         lemma_id="THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
@@ -1402,22 +2286,32 @@ def _build_theorems() -> list[LemmaSpec]:
         domain=LemmaDomain.POSTGRES_RLS,
         title="Theorem 1: Zero Cross-Tenant Data Disclosure or Status/Timing Enumeration",
         description=(
-            "No request or DB session can read, mutate, or 403-enumerate any object "
+            "No request, RPC, or DB session can read, mutate, or 403-enumerate any object "
             "outside the caller's workspace, allowed project set, and VIEW capability."
         ),
         assumptions=(
-            SymImplies(data_disclosed, tenant_and_proj_ok),
-            SymImplies(status_is_403, tenant_and_proj_ok),
-        ),
-        obligation=sym_and(
-            SymImplies(
-                sym_or(
-                    SymNot(SymEq(caller_ws, obj_ws)),
-                    SymNot(SymInSet(obj_proj, allowed_projs)),
-                    SymNot(view_held),
+            SymIff(rls_row_visible, sym_and(rls_restrictive_ok, SymEq(caller_ws, obj_ws))),
+            SymIff(
+                app_view_granted,
+                sym_and(
+                    rls_row_visible,
+                    py_sql_equiv,
+                    SymInSet(obj_proj, allowed_projs),
+                    view_held,
                 ),
-                sym_and(SymNot(data_disclosed), SymNot(status_is_403)),
             ),
+            SymImplies(data_disclosed, app_view_granted),
+            SymImplies(status_is_403, app_view_granted),
+        ),
+        obligation=SymImplies(
+            sym_or(
+                SymNot(rls_restrictive_ok),
+                SymNot(py_sql_equiv),
+                SymNot(SymEq(caller_ws, obj_ws)),
+                SymNot(SymInSet(obj_proj, allowed_projs)),
+                SymNot(view_held),
+            ),
+            sym_and(SymNot(data_disclosed), SymNot(status_is_403)),
         ),
         depends_on=(
             "SRC_E2_CRYPTO_PRINCIPAL_ORIGIN",
@@ -1426,6 +2320,7 @@ def _build_theorems() -> list[LemmaSpec]:
             "LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
             "LEM_S34_ANTI_ENUM_404_AND_TIMING_EQUIVALENCE",
             "LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY",
+            "LEM_P6_63_64_MANIFEST_RPC_GUEST_CONFINEMENT",
         ),
         entrypoints=("E2", "E4", "E5", "E7"),
         assets=("A5", "A6"),
@@ -1443,10 +2338,13 @@ def _build_theorems() -> list[LemmaSpec]:
 
     # 2. THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY
     fresh_aal2 = BoolVar("fresh_aal2")
+    minted_aal2_ok = BoolVar("minted_aal2_ok")
     tier_admin_role = BoolVar("tier_admin_role")
+    admin_gate_passed = BoolVar("admin_gate_passed")
     manifest_hmac_valid = BoolVar("manifest_hmac_valid")
     is_server_escalation = BoolVar("is_server_escalation")
     three_distinct_principals = BoolVar("three_distinct_principals")
+    escalation_gate_passed = BoolVar("escalation_gate_passed")
     privileged_op_executed = BoolVar("privileged_op_executed")
     thm_admin = LemmaSpec(
         lemma_id="THM_ADMIN_AND_ESCALATION_AAL2_INTEGRITY",
@@ -1454,23 +2352,26 @@ def _build_theorems() -> list[LemmaSpec]:
         domain=LemmaDomain.AUTH_AAL2,
         title="Theorem 2: Admin Studio and Script Escalation AAL2 & Dual-Control Integrity",
         description=(
-            "No /api/v1/admin/* mutation or escalated custom-field script executes "
-            "without fresh AAL2, untampered manifest HMAC, and SERVER 3-party dual control."
+            "No /api/v1/admin/* mutation, decoy-salt query, or escalated custom-field "
+            "script executes without fresh minted-AAL2 provenance, untampered manifest "
+            "HMAC, and SERVER 3-party dual control."
         ),
         assumptions=(
-            SymImplies(
-                privileged_op_executed,
+            SymIff(admin_gate_passed, sym_and(fresh_aal2, minted_aal2_ok, tier_admin_role)),
+            SymIff(
+                escalation_gate_passed,
                 sym_and(
-                    fresh_aal2,
-                    tier_admin_role,
                     manifest_hmac_valid,
                     SymImplies(is_server_escalation, three_distinct_principals),
                 ),
             ),
+            SymImplies(privileged_op_executed, sym_and(admin_gate_passed, escalation_gate_passed)),
         ),
         obligation=SymImplies(
             sym_or(
                 SymNot(fresh_aal2),
+                SymNot(minted_aal2_ok),
+                SymNot(tier_admin_role),
                 SymNot(manifest_hmac_valid),
                 sym_and(is_server_escalation, SymNot(three_distinct_principals)),
             ),
@@ -1481,6 +2382,7 @@ def _build_theorems() -> list[LemmaSpec]:
             "SRC_E8_OPERATOR_CLI_AND_HKDF_DOMAIN_ORIGIN",
             "LEM_ADMIN_ROUTE_AAL2_TOTALITY",
             "LEM_S132_ESCALATION_MATRIX_AND_DUAL_CONTROL",
+            "LEM_P6_68_SYSTEM_SETTINGS_DECOY_SALT_AAL2",
             "INV_AAL2_FRESHNESS_AND_LOCKOUT_SAFETY",
             "INV_CUSTOM_FIELD_TAMPER_AUTO_REVOCATION",
         ),
@@ -1502,8 +2404,10 @@ def _build_theorems() -> list[LemmaSpec]:
     parent_caps = BitVecVar("parent_caps", width=8)
     agent_caps = BitVecVar("agent_caps", width=8)
     delegated_caps = BitVecVar("delegated_caps", width=8)
+    nested_scope_ok = BoolVar("nested_scope_ok")
     ancestor_revoked = BoolVar("ancestor_revoked")
     recursion_depth = BitVecVar("recursion_depth", width=4)
+    hop_attenuated = BoolVar("hop_attenuated")
     subagent_action_ran = BoolVar("subagent_action_ran")
     thm_agent = LemmaSpec(
         lemma_id="THM_AGENT_DELEGATION_CONFINEMENT_AND_REVOCATION",
@@ -1512,13 +2416,21 @@ def _build_theorems() -> list[LemmaSpec]:
         title="Theorem 3: Sub-Agent & Sandbox Monotonic Attenuation and Revocation Liveness",
         description=(
             "No MCP client, sub-agent, or sandboxed script can amplify capabilities, "
-            "recurse past depth 1, or execute after ancestor credential revocation."
+            "escape nested project_key_allowlist bounds, recurse past depth 1, or "
+            "execute after ancestor credential revocation."
         ),
         assumptions=(
+            SymIff(
+                hop_attenuated,
+                sym_and(
+                    SymSubmask(delegated_caps, SymBitAnd(parent_caps, agent_caps)),
+                    nested_scope_ok,
+                ),
+            ),
             SymImplies(
                 subagent_action_ran,
                 sym_and(
-                    SymSubmask(delegated_caps, SymBitAnd(parent_caps, agent_caps)),
+                    hop_attenuated,
                     SymNot(ancestor_revoked),
                     SymEq(recursion_depth, BitVecConst(0, 4)),
                 ),
@@ -1530,10 +2442,15 @@ def _build_theorems() -> list[LemmaSpec]:
                 sym_and(
                     SymSubmask(delegated_caps, parent_caps),
                     SymSubmask(delegated_caps, agent_caps),
+                    nested_scope_ok,
                 ),
             ),
             SymImplies(
-                sym_or(ancestor_revoked, SymUle(BitVecConst(1, 4), recursion_depth)),
+                sym_or(
+                    SymNot(nested_scope_ok),
+                    ancestor_revoked,
+                    SymUle(BitVecConst(1, 4), recursion_depth),
+                ),
                 SymNot(subagent_action_ran),
             ),
         ),
@@ -1543,9 +2460,12 @@ def _build_theorems() -> list[LemmaSpec]:
             "SRC_E6_SANDBOX_NAMESPACE_AND_DEPTH_ORIGIN",
             "LEM_MCP_CONNECTION_SCOPE_NARROWING",
             "LEM_MCP_SURFACE_AND_TOOL_CONFINEMENT",
+            "LEM_MCP_NESTED_KEY_AND_DSL_CONFINEMENT",
+            "LEM_RC_PROOF_CONTRADICTION_AND_FENCE_INTEGRITY",
             "LEM_AMEP_SCRIPT_DEPTH_AND_EGRESS_CONFINEMENT",
             "INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
             "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS",
+            "INV_P6_65_67_GATE_60M_TTL_AND_FIXTURE_ISOLATION",
         ),
         entrypoints=("E3", "E4", "E5", "E6"),
         assets=("A4", "A5"),
@@ -1565,36 +2485,38 @@ def _build_theorems() -> list[LemmaSpec]:
     fencing_matches = BoolVar("fencing_matches")
     no_foreign_lease = BoolVar("no_foreign_lease")
     deny_bits_clear = BoolVar("deny_bits_clear")
+    cas_refs_conserved = BoolVar("cas_refs_conserved")
+    lease_gate_ok = BoolVar("lease_gate_ok")
     hash_chain_verified = BoolVar("hash_chain_verified")
     invalid_links_audited = BoolVar("invalid_links_audited")
+    ledger_gate_ok = BoolVar("ledger_gate_ok")
     graph_tx_committed = BoolVar("graph_tx_committed")
     thm_graph = LemmaSpec(
         lemma_id="THM_CONCURRENT_GRAPH_AND_LEDGER_INTEGRITY",
         tier=LemmaTier.THEOREM,
         domain=LemmaDomain.OBJECT_GRAPH_LEDGER,
-        title="Theorem 4: Serializable Lease Fencing, UOG Conservation, and Ledger Integrity",
+        title="Theorem 4: Serializable Lease Fencing, CAS/UOG Conservation, and Ledger Integrity",
         description=(
             "Concurrent mutations enforce fencing safety, explicit-deny precedence, "
-            "zero silent broken-link loss, and unbroken per-workspace SHA-256 chains."
+            "avatar/attachment CAS conservation, zero silent broken-link loss, and "
+            "unbroken +1 per-workspace SHA-256 chains."
         ),
         assumptions=(
-            SymImplies(
-                graph_tx_committed,
-                sym_and(
-                    fencing_matches,
-                    no_foreign_lease,
-                    deny_bits_clear,
-                    hash_chain_verified,
-                    invalid_links_audited,
-                ),
+            SymIff(lease_gate_ok, sym_and(fencing_matches, no_foreign_lease, deny_bits_clear)),
+            SymIff(
+                ledger_gate_ok,
+                sym_and(hash_chain_verified, invalid_links_audited, cas_refs_conserved),
             ),
+            SymImplies(graph_tx_committed, sym_and(lease_gate_ok, ledger_gate_ok)),
         ),
         obligation=SymImplies(
             sym_or(
                 SymNot(fencing_matches),
                 SymNot(no_foreign_lease),
+                SymNot(deny_bits_clear),
                 SymNot(hash_chain_verified),
                 SymNot(invalid_links_audited),
+                SymNot(cas_refs_conserved),
             ),
             SymNot(graph_tx_committed),
         ),
@@ -1602,6 +2524,7 @@ def _build_theorems() -> list[LemmaSpec]:
             "LEM_RBAC_EXPLICIT_DENY_PRECEDENCE",
             "INV_ISSUE_LEASE_FENCING_MONOTONICITY",
             "INV_ACTIVITY_HASH_CHAIN_AND_UOG_CONSERVATION",
+            "INV_P6_60_62_ATTACHMENT_CAS_AND_VIEW_SYMMETRY",
         ),
         entrypoints=("E2", "E5"),
         assets=("A5", "A6"),
@@ -1621,35 +2544,41 @@ def _build_theorems() -> list[LemmaSpec]:
     no_surrogates = BoolVar("no_surrogates")
     hidden_dom_pruned_pre_nh3 = BoolVar("hidden_dom_pruned_pre_nh3")
     svg_acyclic_bounded = BoolVar("svg_acyclic_bounded")
+    dsn_file_hygiene_ok = BoolVar("dsn_file_hygiene_ok")
+    ingest_stage_safe = BoolVar("ingest_stage_safe")
     zero_persisted_secrets = BoolVar("zero_persisted_secrets")
     zero_egress_secrets = BoolVar("zero_egress_secrets")
+    egress_stage_safe = BoolVar("egress_stage_safe")
     pipeline_dispatched = BoolVar("pipeline_dispatched")
     thm_content = LemmaSpec(
         lemma_id="THM_HOSTILE_CONTENT_AND_SECRET_NON_EXFILTRATION",
         tier=LemmaTier.THEOREM,
         domain=LemmaDomain.HOSTILE_CONTENT_SECRETS,
-        title="Theorem 5: Hostile Input Disarmament and Zero Secret Exfiltration",
+        title="Theorem 5: Hostile Input Disarmament, DSN Hygiene, and Zero Secret Exfiltration",
         description=(
-            "No persisted or outbound LLM/CLI/receipt payload carries UTF-16 surrogates, "
-            "hidden-DOM prompt injections, SVG bombs, or unscrubbed platform secrets."
+            "No boot config, persisted row, or outbound LLM/CLI/receipt payload carries "
+            "UTF-16 surrogates, hidden-DOM prompt injections, SVG bombs, unsafe DSN files, "
+            "or unscrubbed platform secrets."
         ),
         assumptions=(
-            SymImplies(
-                pipeline_dispatched,
+            SymIff(
+                ingest_stage_safe,
                 sym_and(
                     no_surrogates,
                     hidden_dom_pruned_pre_nh3,
                     svg_acyclic_bounded,
-                    zero_persisted_secrets,
-                    zero_egress_secrets,
+                    dsn_file_hygiene_ok,
                 ),
             ),
+            SymIff(egress_stage_safe, sym_and(zero_persisted_secrets, zero_egress_secrets)),
+            SymImplies(pipeline_dispatched, sym_and(ingest_stage_safe, egress_stage_safe)),
         ),
         obligation=SymImplies(
             sym_or(
                 SymNot(no_surrogates),
                 SymNot(hidden_dom_pruned_pre_nh3),
                 SymNot(svg_acyclic_bounded),
+                SymNot(dsn_file_hygiene_ok),
                 SymNot(zero_persisted_secrets),
                 SymNot(zero_egress_secrets),
             ),
@@ -1659,6 +2588,7 @@ def _build_theorems() -> list[LemmaSpec]:
             "SRC_E7_UNTAMPERED_BYTES_AND_UNICODE_ORIGIN",
             "LEM_SANITIZATION_ORDER_AND_SVG_DAG_SAFETY",
             "LEM_SECRET_PUSH_AND_EGRESS_SCRUB_TOTALITY",
+            "LEM_DSN_SECRET_FILE_AND_HOST_HYGIENE",
         ),
         entrypoints=("E2", "E5", "E6", "E7", "E8"),
         assets=("A1", "A2", "A4", "A5"),
@@ -1678,7 +2608,7 @@ def _build_theorems() -> list[LemmaSpec]:
 
 
 def get_canonical_lemma_specs() -> tuple[LemmaSpec, ...]:
-    """Return the complete ordered tuple of 32 canonical platform LemmaSpecs."""
+    """Return the complete ordered tuple of 39 canonical platform LemmaSpecs."""
     return (
         *_build_sources_lemmas(),
         *_build_reuse_lemmas(),
