@@ -1,0 +1,8 @@
+5e2f9d7cd55ca44f94bb1b79b1af19311274b8d76391354dc9ca63e95bb8d721  docs/qa/KAN-910/api-specialist-review.md
+aaf188b9d61da64218083d8f12f5c738f14a80685b01891827fa790a06536cfc  docs/qa/KAN-910/build-check.txt
+1255c28df6ad83a0f13c7a5645fe1d5babd3612613e366b19165844f12a86c73  docs/qa/KAN-910/git-diff.patch
+1ae9696a0703e8713be3cb7588916dc35a3f7cc8ea974583b9df2d23e0ad0e98  docs/qa/KAN-910/message-to-reality-checker.md
+ad892e04a14ce3f1568cc9107e6cb862d5090937728a678c80100a10416d2c3c  docs/qa/KAN-910/ui-specialist-review.md
+ebcfbf4ce48f9289beb6c73fc73b45d8288e709938787f9b340c566fcfb250ac  docs/qa/KAN-910/unit-test-results.txt
+c72135430062ec63dca0612539e7bd8522f693cb4df9815a89cfd4952c13c127  scripts/drain_cancelled_gate_queue.py
+efbf5ac5497bf26fc6c10fdf19930c668f6be27f7f53d6d23be6946c1f32baf7  scripts/tests/test_drain_cancelled_gate_queue.py
