@@ -266,7 +266,9 @@ def _validate_plane_bundle_tree(bundle_dir: Path, *, base_dir: Path) -> None:
                         f"Symlinked entry '{entry.name}' is not permitted in import bundle."
                     )
                 real_entry = os.path.realpath(entry.path)
-                if not real_entry.startswith(real_base + os.sep):
+                if not real_entry.startswith(real_base + os.sep) or not Path(
+                    real_entry
+                ).resolve().is_relative_to(base_dir):
                     _raise_traversal(
                         "Resolved import bundle entry escapes allowed imports directory."
                     )

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import logging
 import os
@@ -37,9 +38,28 @@ from kanban.security.keys import KeyMaterial, derive_subkey
 from kanban.security.url_utils import extract_url_hostname, url_matches_host
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from starlette.requests import Request
+
+
+@contextlib.contextmanager
+def _capture_logger(
+    caplog: pytest.LogCaptureFixture,
+    logger_name: str,
+    level: int,
+) -> Iterator[None]:
+    """Attach caplog handler directly so capture works even when kanban.propagate is False."""
+    target = logging.getLogger(logger_name)
+    prev_level = target.level
+    target.setLevel(level)
+    target.addHandler(caplog.handler)
+    try:
+        yield
+    finally:
+        target.removeHandler(caplog.handler)
+        target.setLevel(prev_level)
 
 
 class _RecordingResolver(IdentityResolver):
@@ -484,7 +504,6 @@ async def test_oidc_flow_error_logs_omit_slug_and_redirect_uri(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """OidcFlow warning logs omit raw slug and redirect_uri while sanitizing origin/errors."""
-    caplog.set_level(logging.WARNING, logger="kanban.auth.oidc.flow")
     km = KeyMaterial(
         master_kek=b"k" * 32,
         master_kek_kid="kek-v1",
@@ -548,6 +567,7 @@ async def test_oidc_flow_error_logs_omit_slug_and_redirect_uri(
             public_origin="https://app.example.com/ignored?secret=1",
         )
         with (
+            _capture_logger(caplog, "kanban.auth.oidc.flow", logging.WARNING),
             mock.patch(
                 "kanban.auth.oidc.flow.get_for_login",
                 new_callable=mock.AsyncMock,
@@ -588,7 +608,6 @@ async def test_custom_fields_and_runner_hub_sanitize_logs(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Custom fields executor and RunnerWssHub sanitize logged keys and exception types."""
-    caplog.set_level(logging.DEBUG)
 
     class Issue:
         id = uuid.uuid4()
@@ -605,7 +624,8 @@ async def test_custom_fields_and_runner_hub_sanitize_logs(
     fake_session.get = mock.AsyncMock(side_effect=AttributeError("sensitive_secret=leak"))
     fake_session.execute = mock.AsyncMock(side_effect=AttributeError("another_secret=leak"))
 
-    ctx = await build_issue_context(fake_session, Issue(), "KAN-1\r\nFORGED")
+    with _capture_logger(caplog, "kanban.custom_fields.executor", logging.DEBUG):
+        ctx = await build_issue_context(fake_session, Issue(), "KAN-1\r\nFORGED")
     assert ctx["key"] == "KAN-1\r\nFORGED"
     assert "sensitive_secret" not in caplog.text
     assert "another_secret" not in caplog.text
@@ -634,7 +654,8 @@ async def test_custom_fields_and_runner_hub_sanitize_logs(
     )
     hub._runners[r1] = runner_info  # noqa: SLF001
     hub._job_to_runner[job_id] = r2  # noqa: SLF001
-    assert hub.unregister_runner(r1) is True
+    with _capture_logger(caplog, "kanban.runners.hub", logging.WARNING):
+        assert hub.unregister_runner(r1) is True
     assert str(r1) in caplog.text
     assert job_id in caplog.text
     assert str(r2) in caplog.text
