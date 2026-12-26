@@ -1018,3 +1018,33 @@ def test_ci_doc_has_required_sections() -> None:
         "SONAR_TOKEN",
     ):
         assert token in text, token
+
+
+def test_forgejo_license_gate_wires_python_dep_audit_and_cleanup(
+    forgejo_jobs: dict[str, dict[str, Any]],
+) -> None:
+    """Positive & Security: license-gate exports requirements, runs OSV audit, and cleans up."""
+    steps = forgejo_jobs["license-gate"]["steps"]
+    names = [str(s.get("name", "")) for s in steps]
+    lic_idx = names.index("License gate (cached ci-base)")
+    audit_idx = names.index("Python dependency vulnerability audit (OSV-Scanner)")
+    cleanup_idx = names.index("Cleanup py-dep-audit temporary directory")
+    dash_idx = names.index("Upload logs to Dash")
+
+    assert lic_idx < audit_idx < cleanup_idx < dash_idx
+    assert dash_idx == len(steps) - 1
+
+    lic_run = str(steps[lic_idx]["run"])
+    assert (
+        "uv export --frozen --no-dev --no-emit-workspace --format=requirements-txt "
+        "--no-header --no-annotate -o .ci-tmp/py-dep-audit/requirements.txt"
+    ) in lic_run
+
+    audit_run = str(steps[audit_idx]["run"])
+    assert "scripts/ci/run_and_log.sh py-dep-audit --" in audit_run
+    assert "python3 scripts/ci/python_dep_audit.py" in audit_run
+    assert "--requirements .ci-tmp/py-dep-audit/requirements.txt" in audit_run
+
+    cleanup_step = steps[cleanup_idx]
+    assert cleanup_step["if"] == "always()"
+    assert "rm -rf .ci-tmp/py-dep-audit" in str(cleanup_step["run"])

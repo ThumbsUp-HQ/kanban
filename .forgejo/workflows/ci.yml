@@ -60,8 +60,22 @@ jobs:
             scripts/ci/with_ci_base.sh '
               uv sync --locked --no-build-isolation &&
               pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
-              make license
+              make license &&
+              mkdir -p .ci-tmp/py-dep-audit &&
+              uv export --frozen --no-dev --no-emit-workspace --format=requirements-txt --no-header --no-annotate -o .ci-tmp/py-dep-audit/requirements.txt
             '
+
+      - name: Python dependency vulnerability audit (OSV-Scanner)
+        shell: bash
+        run: |
+          scripts/ci/run_and_log.sh py-dep-audit -- \
+            python3 scripts/ci/python_dep_audit.py \
+              --requirements .ci-tmp/py-dep-audit/requirements.txt
+
+      - name: Cleanup py-dep-audit temporary directory
+        if: always()
+        shell: bash
+        run: rm -rf .ci-tmp/py-dep-audit
 
       - name: Upload logs to Dash
         if: always()
