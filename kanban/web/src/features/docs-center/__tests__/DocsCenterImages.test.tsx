@@ -206,7 +206,7 @@ And the access visibility inspector:
     });
 
     it('negative: asserts no broken img tags or unmapped paths exist in core board wiki chapters', () => {
-      const coreSlugs = ['enterprise-whitespace-and-kanban-board', 'ticket-screen-and-work-item-features'];
+      const coreSlugs = ['boards-views-and-swimlanes', 'tickets-subtasks-and-activity'];
       const targetChapters = WIKI_CHAPTERS.filter((ch) => coreSlugs.includes(ch.slug));
       expect(targetChapters.length).toBe(2);
 

@@ -95,15 +95,15 @@ describe('DocsCenter & Help System (KAN-16)', () => {
         anchor: 'custom-fields',
       });
       expect(parseDocHref('/docs/role-and-permission-matrix')).toEqual({
-        slug: 'role-and-permission-matrix',
+        slug: 'roles-permissions-and-guest-access',
         anchor: undefined,
       });
       expect(parseDocHref('/docs/role-and-permission-matrix#workspace-admin')).toEqual({
-        slug: 'role-and-permission-matrix',
+        slug: 'roles-permissions-and-guest-access',
         anchor: 'workspace-admin',
       });
       expect(parseDocHref('/help/guide-custom-fields#sandbox-limits')).toEqual({
-        slug: 'guide-custom-fields',
+        slug: 'custom-fields-and-calculated-metrics',
         anchor: 'sandbox-limits',
       });
       expect(parseDocHref('/docs')).toEqual({
@@ -123,7 +123,7 @@ describe('DocsCenter & Help System (KAN-16)', () => {
         anchor: 'quick-start',
       });
       expect(parseDocHref('/help/roles')).toEqual({
-        slug: 'role-and-permission-matrix',
+        slug: 'roles-permissions-and-guest-access',
         anchor: undefined,
       });
       expect(parseDocHref('/docs/unknown-nonexistent-chapter')).toEqual({
@@ -134,17 +134,17 @@ describe('DocsCenter & Help System (KAN-16)', () => {
 
     it('resolves valid, alias, and fallback chapter slugs', () => {
       expect(resolveChapterSlug('home')).toBe('home');
-      expect(resolveChapterSlug('roles')).toBe('role-and-permission-matrix');
-      expect(resolveChapterSlug('custom-fields')).toBe('guide-custom-fields');
-      expect(resolveChapterSlug('auth')).toBe('multi-card-authentication-studio');
-      expect(resolveChapterSlug('mcp')).toBe('mcp-tools-reference');
-      expect(resolveChapterSlug('mcp-server')).toBe('three-surface-mcp-server-architecture');
-      expect(resolveChapterSlug('api')).toBe('rest-api-architecture-and-openapi-guide');
+      expect(resolveChapterSlug('roles')).toBe('roles-permissions-and-guest-access');
+      expect(resolveChapterSlug('custom-fields')).toBe('custom-fields-and-calculated-metrics');
+      expect(resolveChapterSlug('auth')).toBe('sso-ldap-passkeys-and-2fa');
+      expect(resolveChapterSlug('mcp')).toBe('mcp-tools-and-commands');
+      expect(resolveChapterSlug('mcp-server')).toBe('connecting-coding-agents-via-mcp');
+      expect(resolveChapterSlug('api')).toBe('rest-api-and-openapi-guide');
       expect(resolveChapterSlug('workflows')).toBe(
-        'scripted-workflows-and-transition-helpers',
+        'automating-workflows-and-qa-gates',
       );
-      expect(resolveChapterSlug('ai')).toBe('multi-provider-ai-engine-and-runners');
-      expect(resolveChapterSlug('standalone')).toBe('production-promotion-and-backup-runbook');
+      expect(resolveChapterSlug('ai')).toBe('using-ai-agents-and-runners');
+      expect(resolveChapterSlug('standalone')).toBe('self-hosting-docker-and-backups');
       expect(resolveChapterSlug('non-existent-slug')).toBe('non-existent-slug');
     });
 
@@ -918,35 +918,38 @@ Here is **bold text**, *italic text*, \`inline code\`, and a [TOC Anchor](#my-an
 
       // Sidebar should display Guide chapters
       const sidebar = screen.getByTestId('docs-categories-sidebar');
-      expect(sidebar.textContent).toContain('Step-by-Step Guides');
-      // When filtered to guides, should NOT contain Track 4 Engineering & Security Architecture
-      expect(sidebar.textContent).not.toContain('Functional Architecture');
+      expect(sidebar.textContent).toContain('Getting Started & Switching');
+      // When filtered to guides, should NOT contain Security, API & Architecture
+      expect(sidebar.textContent).not.toContain('Security, API & Architecture');
 
       // Filter by "Architectural"
       act(() => {
         fireEvent.click(filterArch);
       });
       expect(filterArch.getAttribute('aria-selected')).toBe('true');
-      expect(sidebar.textContent).toContain('Track 4: Engineering & Security Architecture');
-      expect(sidebar.textContent).toContain('System Topology and Multi-Container Architecture');
-      expect(sidebar.textContent).not.toContain('Track 1: Step-by-Step Guides');
+      expect(sidebar.textContent).toContain('Security, API & Architecture');
+      expect(sidebar.textContent).toContain('Multi-Container Architecture and 5-Network Isolation');
+      expect(sidebar.textContent).not.toContain('Getting Started & Switching');
 
       // Filter by "Informational"
       act(() => {
         fireEvent.click(filterInfo);
       });
       expect(filterInfo.getAttribute('aria-selected')).toBe('true');
-      expect(sidebar.textContent).toContain('Track 2: Feature & Field Reference');
-      expect(sidebar.textContent).not.toContain('Track 4: Engineering & Security Architecture');
+      expect(sidebar.textContent).toContain('Boards, Sprints & Docs');
+      expect(sidebar.textContent).toContain('REST API, Webhooks, and OpenAPI Guide');
+      expect(sidebar.textContent).not.toContain(
+        'Multi-Container Architecture and 5-Network Isolation',
+      );
 
       // Return to "All"
       act(() => {
         fireEvent.click(filterAll);
       });
       expect(filterAll.getAttribute('aria-selected')).toBe('true');
-      expect(sidebar.textContent).toContain('Track 1: Step-by-Step Guides');
-      expect(sidebar.textContent).toContain('Track 2: Feature & Field Reference');
-      expect(sidebar.textContent).toContain('Track 4: Engineering & Security Architecture');
+      expect(sidebar.textContent).toContain('Getting Started & Switching');
+      expect(sidebar.textContent).toContain('Boards, Sprints & Docs');
+      expect(sidebar.textContent).toContain('Security, API & Architecture');
     });
 
     it('displays category badge pills in chapter meta bar, sidebar, and search results', async () => {
@@ -1185,12 +1188,12 @@ Here is **bold text**, *italic text*, \`inline code\`, and a [TOC Anchor](#my-an
   });
 
   describe('Release Candidate Polish & Accessibility (KAN-16 RC1)', () => {
-    it('places Home at Chapter 1 of 29 with informational category and Overview track', () => {
+    it('places Home at Chapter 1 of 32 with informational category and Overview track', () => {
       expect(WIKI_CHAPTERS[0]?.slug).toBe('home');
       expect(WIKI_CHAPTERS[0]?.order).toBe(1);
       expect(WIKI_CHAPTERS[0]?.category).toBe('informational');
       expect(WIKI_CHAPTERS[0]?.track).toBe('Overview');
-      expect(WIKI_CHAPTERS.length).toBe(34);
+      expect(WIKI_CHAPTERS.length).toBe(32);
     });
 
     it('exercises resolveSafeDocImageUrl branches directly', () => {
@@ -1394,7 +1397,12 @@ Paragraph with inline ![Inline Icon](./images/01-first-boot-setup.png) media, ![
       );
 
       await waitFor(() => {
-        expect(screen.getByText('Multi-Card Authentication Studio')).toBeDefined();
+        expect(
+          screen.getByRole('heading', {
+            level: 2,
+            name: 'Single Sign-On (SSO), Active Directory / LDAP, Passkeys, and 2FA',
+          }),
+        ).toBeDefined();
       });
 
       // Unmount / close restores focus to invoking trigger
@@ -1464,11 +1472,11 @@ Paragraph with inline ![Inline Icon](./images/01-first-boot-setup.png) media, ![
       expect(homeLink).not.toBeNull();
       expect(homeLink?.textContent).toContain('[Informational]');
 
-      // Sidebar link text strips redundant category prefix (KAN-16)
-      const guideLink = sidebar.querySelector('a[href="/docs/guide-custom-fields"]');
+      // Sidebar link text stays clean and prefix-free (KAN-16 / KAN-904)
+      const guideLink = sidebar.querySelector('a[href="/docs/custom-fields-and-calculated-metrics"]');
       expect(guideLink).not.toBeNull();
       const guideText = guideLink?.querySelector('.kb-docs-nav-link-text');
-      expect(guideText?.textContent).toBe('How to Use Custom Fields');
+      expect(guideText?.textContent).toBe('Custom Fields, Formulas, and Computed Badges');
       expect(guideText?.textContent).not.toContain('[Guide]');
       expect(guideLink?.textContent).toContain('[Guide]');
     });
@@ -1704,13 +1712,9 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
       expect(window.HTMLElement.prototype.scrollIntoView).toHaveBeenCalled();
     });
 
-    it('renders Engineering Appendix <details> block and nested-bracket bare wiki links in DocsCenterPage', () => {
-      expect(resolveSafeDocLinkHref('Architecture-Delta-and-Missing-Features')).toBe(
-        '/docs/architecture-delta-and-missing-features',
-      );
-      expect(resolveSafeDocLinkHref('Architecture-Delta-and-Missing-Features.md')).toBe(
-        '/docs/architecture-delta-and-missing-features',
-      );
+    it('renders <details> blocks, nested-bracket bare wiki links, and Home cross-chapter navigation in DocsCenterPage', () => {
+      expect(resolveSafeDocLinkHref('Getting-Started')).toBe('/docs/getting-started');
+      expect(resolveSafeDocLinkHref('Getting-Started.md')).toBe('/docs/getting-started');
       expect(resolveSafeDocLinkHref('Feature-Comparison#security-identity-audit-deployment')).toBe(
         '/docs/feature-comparison#security-identity-audit-deployment',
       );
@@ -1723,15 +1727,13 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
       const { unmount } = render(
         <DocMarkdownViewer
           content={
-            '<details><summary>Inline Appendix</summary>\n\n- [[Arch] Delta](Architecture-Delta-and-Missing-Features.md)\n</details>\n\n<details>\n<summary></summary>\n</details>'
+            '<details><summary>Inline Appendix</summary>\n\n- [[Guide] Getting Started](Getting-Started.md)\n</details>\n\n<details>\n<summary></summary>\n</details>'
           }
           onNavigateDoc={vi.fn()}
         />,
       );
-      const standaloneLink = screen.getByRole('link', { name: '[Arch] Delta' });
-      expect(standaloneLink.getAttribute('href')).toBe(
-        '/docs/architecture-delta-and-missing-features',
-      );
+      const standaloneLink = screen.getByRole('link', { name: '[Guide] Getting Started' });
+      expect(standaloneLink.getAttribute('href')).toBe('/docs/getting-started');
       unmount();
 
       render(
@@ -1743,24 +1745,19 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
       );
 
       const viewer = screen.getByTestId('docs-markdown-viewer');
-      const appendixLink = within(viewer).getByRole('link', {
-        name: /Architecture Specification Delta & Gap Analysis/i,
-      });
-      expect(appendixLink.getAttribute('href')).toBe(
-        '/docs/architecture-delta-and-missing-features',
-      );
-      expect(appendixLink.closest('details')).not.toBeNull();
+      const gettingStartedLink = within(viewer).getAllByRole('link', {
+        name: /Getting Started/i,
+      })[0];
+      expect(gettingStartedLink).toBeDefined();
+      expect(gettingStartedLink?.getAttribute('href')).toBe('/docs/getting-started');
 
-      const matrixLink = within(viewer).getByRole('link', {
-        name: /User Task & Architecture QA Verification Matrix/i,
-      });
-      expect(matrixLink.getAttribute('href')).toBe('/docs/user-tasks-and-qa-matrix');
-
-      fireEvent.click(appendixLink);
+      if (gettingStartedLink) {
+        fireEvent.click(gettingStartedLink);
+      }
       expect(
         screen.getByRole('heading', {
           level: 1,
-          name: /Architecture Specification Delta & Gap Analysis/i,
+          name: /Getting Started with 👍kanban/i,
         }),
       ).toBeDefined();
 
@@ -1771,13 +1768,15 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
         </MemoryRouter>,
       );
       const drawerMarkdown = screen.getByTestId('help-drawer-markdown');
-      const drawerAppendixLink = within(drawerMarkdown).getByRole('link', {
-        name: /User Task & Architecture QA Verification Matrix/i,
-      });
-      fireEvent.click(drawerAppendixLink);
+      const drawerGettingStartedLink = within(drawerMarkdown).getAllByRole('link', {
+        name: /Getting Started/i,
+      })[0];
+      if (drawerGettingStartedLink) {
+        fireEvent.click(drawerGettingStartedLink);
+      }
       expect(
         screen.getByRole('dialog', {
-          name: /User Task & Architecture QA Verification Matrix/i,
+          name: /Getting Started with 👍kanban/i,
         }),
       ).toBeDefined();
     });
@@ -1838,8 +1837,9 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
     });
 
     it('covers DocsCenterPage mobile chapters drawer, last chapter, search click outside and selection', () => {
+      const lastSlug = WIKI_CHAPTERS[WIKI_CHAPTERS.length - 1]?.slug ?? 'home';
       const { unmount } = render(
-        <MemoryRouter initialEntries={['/docs/configuration-value-reference']}>
+        <MemoryRouter initialEntries={[`/docs/${lastSlug}`]}>
           <Routes>
             <Route path="/docs/:slug" element={<DocsCenterPage />} />
           </Routes>
@@ -2020,7 +2020,7 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
 
       for (const href of slice3Hrefs) {
         const parsed = parseDocHref(href);
-        expect(parsed.slug).toBe('three-surface-mcp-server-architecture');
+        expect(parsed.slug).toBe('connecting-coding-agents-via-mcp');
         expect(parsed.anchor).toBeDefined();
         const el = resolveSectionElement(container, parsed.anchor ?? '');
         expect(el).not.toBeNull();
@@ -2095,7 +2095,7 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
 
     it('resolves /docs/universal-object-graph-and-link-auditor#state-deletion to state-deletion-and-dependency-remapping heading (KAN-506)', () => {
       const parsed = parseDocHref('/docs/universal-object-graph-and-link-auditor#state-deletion');
-      expect(parsed.slug).toBe('universal-object-graph-and-link-auditor');
+      expect(parsed.slug).toBe('object-graph-and-link-auditing-architecture');
       expect(parsed.anchor).toBe('state-deletion');
 
       const chapter = WIKI_CHAPTERS.find((c) => c.slug === parsed.slug);
@@ -2117,61 +2117,61 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
       const waveB4bTargets = [
         {
           href: '/docs/enterprise-whitespace-and-kanban-board#saved-views',
-          expectedSlug: 'enterprise-whitespace-and-kanban-board',
+          expectedSlug: 'boards-views-and-swimlanes',
           expectedTargetId: 'saved-views-and-custom-presets',
           expectedHeadingText: 'Saved Views and Custom Presets',
         },
         {
           href: '/docs/enterprise-whitespace-and-kanban-board#table-view-and-column-customization',
-          expectedSlug: 'enterprise-whitespace-and-kanban-board',
-          expectedTargetId: 'table-view-layouttable',
+          expectedSlug: 'boards-views-and-swimlanes',
+          expectedTargetId: 'table-view-and-column-customization',
           expectedHeadingText: 'Table View',
         },
         {
           href: '/docs/ticket-screen-and-work-item-features#csv-and-zip-import-and-export',
-          expectedSlug: 'ticket-screen-and-work-item-features',
+          expectedSlug: 'tickets-subtasks-and-activity',
           expectedTargetId: 'csv-and-password-protected-zip-aes-256-import-and-export',
           expectedHeadingText: 'CSV and Password-Protected ZIP (AES-256) Import and Export',
         },
         {
           href: '/docs/ticket-screen-and-work-item-features#search-and-filtering',
-          expectedSlug: 'ticket-screen-and-work-item-features',
+          expectedSlug: 'tickets-subtasks-and-activity',
           expectedTargetId: 'overview',
           expectedHeadingText: 'Overview',
         },
         {
           href: '/docs/ticket-screen-and-work-item-features#quick-create-work-item-modal-c',
-          expectedSlug: 'ticket-screen-and-work-item-features',
+          expectedSlug: 'tickets-subtasks-and-activity',
           expectedTargetId: 'quick-create-work-item-modal-c',
           expectedHeadingText: 'Quick-Create Work Item Modal',
         },
         {
           href: '/docs/ticket-screen-and-work-item-features#the-960px-ticket-peek-drawer-peek',
-          expectedSlug: 'ticket-screen-and-work-item-features',
+          expectedSlug: 'tickets-subtasks-and-activity',
           expectedTargetId: 'the-960px-ticket-peek-drawer-peek',
           expectedHeadingText: 'The 960px Ticket Peek Drawer',
         },
         {
           href: '/docs/ticket-screen-and-work-item-features#duplication-and-copying',
-          expectedSlug: 'ticket-screen-and-work-item-features',
+          expectedSlug: 'tickets-subtasks-and-activity',
           expectedTargetId: 'postgresql-issue-copy-and-deep-subtree-duplication-procedure',
           expectedHeadingText: 'PostgreSQL Issue Copy and Deep Subtree Duplication Procedure',
         },
         {
           href: '/docs/ticket-screen-and-work-item-features#activity-stream-and-audit-ledger',
-          expectedSlug: 'ticket-screen-and-work-item-features',
+          expectedSlug: 'tickets-subtasks-and-activity',
           expectedTargetId: '4-tab-activity-feed-and-audit-history',
           expectedHeadingText: '4-Tab Activity Feed and Audit History',
         },
         {
           href: '/docs/zero-trust-security-and-access-visibility#effective-resource-access-era-evaluation',
-          expectedSlug: 'zero-trust-security-and-access-visibility',
+          expectedSlug: 'database-row-level-security-and-access-model',
           expectedTargetId: 'effective-resource-access-era-evaluation',
           expectedHeadingText: 'Effective Resource Access (ERA) Evaluation',
         },
         {
           href: '/docs/zero-trust-security-and-access-visibility#universal-access-control-model',
-          expectedSlug: 'zero-trust-security-and-access-visibility',
+          expectedSlug: 'database-row-level-security-and-access-model',
           expectedTargetId: 'universal-access-control-model',
           expectedHeadingText: 'Universal Access Control Model',
         },

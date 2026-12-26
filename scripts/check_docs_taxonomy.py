@@ -12,12 +12,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from scripts.sync_wiki_bundle import _WIKI_SLUG_ALIAS_PAIRS
+    from scripts.sync_wiki_bundle import _WIKI_SLUG_ALIAS_PAIRS, build_config_chapter
 else:
     try:
-        from scripts.sync_wiki_bundle import _WIKI_SLUG_ALIAS_PAIRS
+        from scripts.sync_wiki_bundle import _WIKI_SLUG_ALIAS_PAIRS, build_config_chapter
     except ModuleNotFoundError:  # pragma: no cover - direct script execution fallback
-        from sync_wiki_bundle import _WIKI_SLUG_ALIAS_PAIRS
+        from sync_wiki_bundle import _WIKI_SLUG_ALIAS_PAIRS, build_config_chapter
 
 DEFAULT_WIKI_DIR = (
     "thumbs-up-kanban.wiki"
@@ -252,7 +252,7 @@ def build_manifest_chapter_anchors_map(manifest_path: Path) -> dict[str, set[str
 def check_wiki_chapters_taxonomy(
     wiki_dir: Path,
     *,
-    forbid_title_prefixes: bool = False,
+    forbid_title_prefixes: bool = True,
 ) -> list[str]:
     """Assert every wiki chapter has a non-empty H1 and optionally forbid bracketed prefixes."""
     violations: list[str] = []
@@ -314,7 +314,7 @@ def _validate_manifest_sections(
 def _validate_manifest_chapter(
     ch: dict[str, Any],
     *,
-    forbid_title_prefixes: bool = False,
+    forbid_title_prefixes: bool = True,
 ) -> list[str]:
     """Validate metadata fields, title classification, and section anchor parity for one chapter."""
     violations: list[str] = []
@@ -322,9 +322,7 @@ def _validate_manifest_chapter(
     title = str(ch.get("title", "")).strip()
     category = str(ch.get("category", ""))
 
-    if not title or (
-        not forbid_title_prefixes and not TITLE_PREFIX_PATTERN.sub("", title).strip()
-    ):
+    if not title or (not forbid_title_prefixes and not TITLE_PREFIX_PATTERN.sub("", title).strip()):
         violations.append(f"Chapter '{slug}': Missing non-empty title")
     elif forbid_title_prefixes and TITLE_PREFIX_PATTERN.match(title):
         violations.append(
@@ -357,7 +355,7 @@ def _validate_manifest_chapter(
 def check_manifest_taxonomy(
     manifest_path: Path,
     *,
-    forbid_title_prefixes: bool = False,
+    forbid_title_prefixes: bool = True,
 ) -> list[str]:
     """Assert every WIKI_CHAPTERS entry has valid classification title, metadata, and sections."""
     chapters, _, violations = load_manifest_data(manifest_path)
@@ -412,6 +410,12 @@ def build_wiki_chapter_anchors_map(
         slug = md_file.stem.lower()
         file_content = md_file.read_text(encoding="utf-8")
         chapter_anchors[slug] = extract_wiki_anchors(file_content)
+
+    if "configuration-value-reference" not in chapter_anchors:
+        synthetic_cfg = build_config_chapter(len(chapter_anchors) + 1)
+        chapter_anchors["configuration-value-reference"] = extract_wiki_anchors(
+            str(synthetic_cfg.get("content", ""))
+        )
 
     effective_aliases = (
         {k.lower().strip(): v.lower().strip() for k, v in _WIKI_SLUG_ALIAS_PAIRS}
@@ -740,7 +744,7 @@ def run_taxonomy_audit(
     web_src_dir: Path,
     problems_path: Path | None = None,
     *,
-    forbid_title_prefixes: bool = False,
+    forbid_title_prefixes: bool = True,
 ) -> tuple[int, list[str]]:
     """Run hermetic manifest + code #header-anchor audit and optional wiki sync checks."""
     all_violations: list[str] = []
@@ -805,11 +809,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--forbid-title-prefixes",
         action="store_true",
+        default=True,
+        help="Reject bracketed [Guide]/[Informational]/[Architectural] H1 prefixes (default).",
+    )
+    parser.add_argument(
+        "--allow-title-prefixes",
+        action="store_true",
         default=False,
-        help="Reject bracketed [Guide]/[Informational]/[Architectural] H1 and title prefixes.",
+        help="Allow legacy bracketed [Guide]/[Informational]/[Architectural] H1/title prefixes.",
     )
 
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
+    forbid_prefixes = bool(args.forbid_title_prefixes and not args.allow_title_prefixes)
 
     manifest_path = Path(args.manifest_file).resolve()
     web_src_path = Path(args.web_src).resolve()
@@ -843,7 +854,7 @@ def main(argv: list[str] | None = None) -> int:
         manifest_path,
         web_src_path,
         problems_path=problems_path,
-        forbid_title_prefixes=args.forbid_title_prefixes,
+        forbid_title_prefixes=forbid_prefixes,
     )
 
     if count == 0:

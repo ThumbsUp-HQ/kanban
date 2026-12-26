@@ -8,7 +8,7 @@ Validates that:
 2. 100% of administrative routes (/api/v1/admin/*) enforce require_admin_aal2.
 3. 100% of internal service routes (/internal/*) enforce verify_internal_service_auth.
 4. Complete Asset Matrix (A1..A6) and Entry Point Catalog (E1..E8) are documented in
-   docs/SECURITY.md and thumbs-up-kanban.wiki/Security-and-STRIDE-Threat-Matrix.md.
+   docs/SECURITY.md and thumbs-up-kanban.wiki/Security-Architecture-and-Threat-Model.md.
 5. Negative and boundary cases (unclassified routes, unguarded admin routes) fail closed.
 """
 
@@ -264,12 +264,12 @@ def test_docs_and_wiki_contain_all_asset_and_entrypoint_tiers() -> None:
         assert f"E{entry_idx}" in content, f"docs/SECURITY.md missing entry tag E{entry_idx}"
 
     wiki_candidates = [
-        Path("/home/adamoutler/kanban/thumbs-up-kanban.wiki/Security-and-STRIDE-Threat-Matrix.md"),
-        repo_root / "thumbs-up-kanban.wiki" / "Security-and-STRIDE-Threat-Matrix.md",
+        repo_root / "thumbs-up-kanban.wiki" / "Security-Architecture-and-Threat-Model.md",
         repo_root / "kanban" / "web" / "src" / "features" / "docs-center" / "wikiManifest.ts",
+        Path("/home/adamoutler/kanban/thumbs-up-kanban.wiki/Security-and-STRIDE-Threat-Matrix.md"),
     ]
     wiki_file = next((p for p in wiki_candidates if p.is_file()), None)
-    assert wiki_file is not None, "Wiki Security-and-STRIDE-Threat-Matrix.md missing"
+    assert wiki_file is not None, "Wiki Security-Architecture-and-Threat-Model.md missing"
 
     wiki_content = wiki_file.read_text(encoding="utf-8")
     for asset_idx in range(1, 7):

@@ -122,7 +122,7 @@ class TestCheckWikiChaptersTaxonomy:
         (tmp_path / "Home.md").write_text("# Home Overview\nContent", encoding="utf-8")
         (tmp_path / "_Sidebar.md").write_text("- Sidebar", encoding="utf-8")
 
-        violations = check_wiki_chapters_taxonomy(tmp_path)
+        violations = check_wiki_chapters_taxonomy(tmp_path, forbid_title_prefixes=False)
         assert not violations
 
     def test_empty_directory_reports_violation(self, tmp_path: Path) -> None:
@@ -138,7 +138,7 @@ class TestCheckWikiChaptersTaxonomy:
         )
         (tmp_path / "Empty-H1.md").write_text("#   \nBody", encoding="utf-8")
         (tmp_path / "Prefix-Only.md").write_text("# [Guide]   \nBody", encoding="utf-8")
-        violations = check_wiki_chapters_taxonomy(tmp_path)
+        violations = check_wiki_chapters_taxonomy(tmp_path, forbid_title_prefixes=False)
         assert len(violations) == 3
         assert all("Missing H1 title heading" in v for v in violations)
 
@@ -172,7 +172,7 @@ class TestCheckManifestTaxonomy:
         """Assert manifest without WIKI_CHAPTERS array is reported."""
         manifest = tmp_path / "manifest.ts"
         manifest.write_text("export const SOMETHING_ELSE = 123;", encoding="utf-8")
-        violations = check_manifest_taxonomy(manifest)
+        violations = check_manifest_taxonomy(manifest, forbid_title_prefixes=False)
         assert len(violations) == 1
         assert "Failed to locate WIKI_CHAPTERS" in violations[0]
 
@@ -182,7 +182,7 @@ class TestCheckManifestTaxonomy:
         manifest.write_text(
             "export const WIKI_CHAPTERS: WikiChapter[] = [ { invalid json } ];", encoding="utf-8"
         )
-        violations = check_manifest_taxonomy(manifest)
+        violations = check_manifest_taxonomy(manifest, forbid_title_prefixes=False)
         assert len(violations) == 1
         assert "Failed to parse WIKI_CHAPTERS JSON" in violations[0]
 
@@ -226,7 +226,7 @@ class TestCheckManifestTaxonomy:
         manifest.write_text(
             f"export const WIKI_CHAPTERS: WikiChapter[] = {valid_json};", encoding="utf-8"
         )
-        violations = check_manifest_taxonomy(manifest)
+        violations = check_manifest_taxonomy(manifest, forbid_title_prefixes=False)
         assert any("Missing non-empty title" in v for v in violations)
         assert any("Invalid category" in v for v in violations)
         assert any("Missing required 'track'" in v for v in violations)
@@ -257,7 +257,7 @@ class TestCheckManifestTaxonomy:
         manifest.write_text(
             f"export const WIKI_CHAPTERS: WikiChapter[] = {invalid_home};", encoding="utf-8"
         )
-        violations = check_manifest_taxonomy(manifest)
+        violations = check_manifest_taxonomy(manifest, forbid_title_prefixes=False)
         assert any("category must be one of" in v for v in violations)
         assert any("Missing required 'track'" in v for v in violations)
         assert any("Missing required 'audience'" in v for v in violations)
@@ -623,6 +623,7 @@ class TestAuditIntegrationAndCLI:
                     str(prefixed_dir),
                     "--problems-file",
                     "",
+                    "--allow-title-prefixes",
                 ]
             )
             == 0
@@ -638,7 +639,6 @@ class TestAuditIntegrationAndCLI:
                     str(prefixed_dir),
                     "--problems-file",
                     "",
-                    "--forbid-title-prefixes",
                 ]
             )
             == 1
@@ -710,7 +710,7 @@ class TestAuditIntegrationAndCLI:
         if wiki_dir.is_dir():
             wiki_file = wiki_dir / "Feature-Comparison.md"
             wiki_lines = wiki_file.read_text(encoding="utf-8").splitlines()
-            assert wiki_lines[0] == "# [Informational] Feature Comparison Matrix (50 Features)"
+            assert wiki_lines[0] == "# Comparing 👍kanban against the others"
             assert wiki_lines[1:] == spec_lines[1:]
 
     def test_project_settings_14_tab_help_anchors_synced(self) -> None:

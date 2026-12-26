@@ -19,6 +19,7 @@ DEFAULT_WIKI_DIR = (
     else str(_REPO_ROOT_ANCHOR / "thumbs-up-kanban.wiki")
 )
 _WIKI_SLUG_ALIAS_PAIRS: Final[tuple[tuple[str, str], ...]] = (
+    # Legacy short aliases (chain through legacy slugs to new user-first slugs)
     ("custom-fields", "guide-custom-fields"),
     ("roles", "role-and-permission-matrix"),
     ("permissions", "role-and-permission-matrix"),
@@ -54,6 +55,86 @@ _WIKI_SLUG_ALIAS_PAIRS: Final[tuple[tuple[str, str], ...]] = (
     ("push-protection", "agent-lease-fencing-workpads-and-push-protection"),
     ("rbac", "role-and-permission-matrix"),
     ("auth-studio", "multi-card-authentication-studio"),
+    # Stage 1..5 legacy wiki slug -> user-first slug redirects
+    ("migration-and-cutover-runbook", "importing-from-jira-linear-github-and-plane"),
+    (
+        "multi-source-migration-and-key-alias-redirects",
+        "importing-from-jira-linear-github-and-plane",
+    ),
+    ("enterprise-whitespace-and-kanban-board", "boards-views-and-swimlanes"),
+    ("ticket-screen-and-work-item-features", "tickets-subtasks-and-activity"),
+    ("hierarchical-docs-and-stickies-with-smart-promotion", "sticky-notes-and-project-docs"),
+    (
+        "blinking-cursor-sparkle-completion-engine",
+        "markdown-editor-diagrams-and-ai-autocomplete",
+    ),
+    ("guide-custom-fields", "custom-fields-and-calculated-metrics"),
+    ("statistical-flow-telemetry-and-lean-analytics", "delivery-analytics-and-forecasting"),
+    ("three-surface-mcp-server-architecture", "connecting-coding-agents-via-mcp"),
+    ("multi-provider-ai-engine-and-runners", "using-ai-agents-and-runners"),
+    ("scripted-workflows-and-transition-helpers", "automating-workflows-and-qa-gates"),
+    ("mcp-tools-reference", "mcp-tools-and-commands"),
+    (
+        "agent-lease-fencing-workpads-and-push-protection",
+        "how-agent-leases-and-secret-scanning-work",
+    ),
+    ("production-promotion-and-backup-runbook", "self-hosting-docker-and-backups"),
+    ("multi-card-authentication-studio", "sso-ldap-passkeys-and-2fa"),
+    ("role-and-permission-matrix", "roles-permissions-and-guest-access"),
+    ("studio-configuration-reference", "workspace-project-and-admin-settings"),
+    ("admin-diagnostics-and-link-inspector-studio", "system-health-and-troubleshooting"),
+    ("rest-api-architecture-and-openapi-guide", "rest-api-and-openapi-guide"),
+    ("zero-trust-security-and-access-visibility", "database-row-level-security-and-access-model"),
+    ("security-and-stride-threat-matrix", "security-architecture-and-threat-model"),
+    ("zero-trust-service-auth-and-workload-oidc", "workload-oidc-and-service-authentication"),
+    (
+        "system-topology-and-multi-container-architecture",
+        "multi-container-and-5-network-architecture",
+    ),
+    ("universal-object-graph-and-link-auditor", "object-graph-and-link-auditing-architecture"),
+    ("real-time-web-and-websocket-architecture", "real-time-updates-and-websockets"),
+    ("canonical-markdown-and-safe-media-pipeline", "markdown-sanitization-and-media-security"),
+    ("admin-custom-scripted-fields-and-sandbox", "sandboxed-custom-scripts-and-json-limits"),
+    ("custom-scripts-and-json-security-architecture", "sandboxed-custom-scripts-and-json-limits"),
+    # Pruned maintainer-audit slugs -> closest user-facing guides
+    ("architecture-delta-and-missing-features", "cycles-sprints-and-modules"),
+    ("user-tasks-and-qa-matrix", "tickets-subtasks-and-activity"),
+    ("clean-db-testing-and-governance-gates", "system-health-and-troubleshooting"),
+    # Short human-friendly aliases
+    ("quickstart", "getting-started"),
+    ("import", "importing-from-jira-linear-github-and-plane"),
+    ("compare", "feature-comparison"),
+    ("boards", "boards-views-and-swimlanes"),
+    ("views", "boards-views-and-swimlanes"),
+    ("tickets", "tickets-subtasks-and-activity"),
+    ("cycles", "cycles-sprints-and-modules"),
+    ("sprints", "cycles-sprints-and-modules"),
+    ("modules", "cycles-sprints-and-modules"),
+    ("stickies", "sticky-notes-and-project-docs"),
+    ("docs", "sticky-notes-and-project-docs"),
+    ("markdown", "markdown-editor-diagrams-and-ai-autocomplete"),
+    ("sparkle", "markdown-editor-diagrams-and-ai-autocomplete"),
+    ("shortcuts", "keyboard-shortcuts-and-command-palette"),
+    ("command-palette", "keyboard-shortcuts-and-command-palette"),
+    ("mcp-tools", "mcp-tools-and-commands"),
+    ("qa-gates", "automating-workflows-and-qa-gates"),
+    ("backups", "self-hosting-docker-and-backups"),
+    ("docker", "self-hosting-docker-and-backups"),
+    ("sso", "sso-ldap-passkeys-and-2fa"),
+    ("ldap", "sso-ldap-passkeys-and-2fa"),
+    ("passkeys", "sso-ldap-passkeys-and-2fa"),
+    ("2fa", "sso-ldap-passkeys-and-2fa"),
+    ("settings", "workspace-project-and-admin-settings"),
+    ("health", "system-health-and-troubleshooting"),
+    ("rls", "database-row-level-security-and-access-model"),
+    ("security", "security-architecture-and-threat-model"),
+    ("threat-model", "security-architecture-and-threat-model"),
+    ("oidc", "workload-oidc-and-service-authentication"),
+    ("topology", "multi-container-and-5-network-architecture"),
+    ("realtime", "real-time-updates-and-websockets"),
+    ("websockets", "real-time-updates-and-websockets"),
+    ("media", "markdown-sanitization-and-media-security"),
+    ("sandbox", "sandboxed-custom-scripts-and-json-limits"),
 )
 DEFAULT_OUT_FILE = "kanban/web/src/features/docs-center/wikiManifest.ts"
 DEFAULT_PUBLIC_DIR = "kanban/web/public"
@@ -66,207 +147,196 @@ CHAPTER_TAXONOMY: dict[str, dict[str, str]] = {
         "subtrack": "Overview",
         "audience": "All Roles & Stakeholders",
     },
-    # Track 1: Step-by-Step Guides
-    "production-promotion-and-backup-runbook": {
+    # Stage 1: Getting Started & Switching
+    "getting-started": {
         "category": "guide",
-        "track": "Step-by-Step Guides",
-        "subtrack": "Deployment & Backups",
-        "audience": "DevOps & Platform Operators",
+        "track": "Getting Started & Switching",
+        "subtrack": "Quickstart",
+        "audience": "Evaluators, Engineers & Team Leads",
     },
-    "migration-and-cutover-runbook": {
+    "importing-from-jira-linear-github-and-plane": {
         "category": "guide",
-        "track": "Step-by-Step Guides",
+        "track": "Getting Started & Switching",
         "subtrack": "Data Migration",
-        "audience": "Enterprise Administrators",
-    },
-    "guide-custom-fields": {
-        "category": "guide",
-        "track": "Step-by-Step Guides",
-        "subtrack": "Custom Fields",
-        "audience": "Project & Workspace Admins",
-    },
-    "scripted-workflows-and-transition-helpers": {
-        "category": "guide",
-        "track": "Step-by-Step Guides",
-        "subtrack": "Workflow Automation",
-        "audience": "Engineers & Workflow Designers",
-    },
-    "multi-card-authentication-studio": {
-        "category": "guide",
-        "track": "Step-by-Step Guides",
-        "subtrack": "Authentication & Identity",
-        "audience": "Security & Identity Administrators",
-    },
-    "multi-provider-ai-engine-and-runners": {
-        "category": "guide",
-        "track": "Step-by-Step Guides",
-        "subtrack": "AI & Distributed Runners",
-        "audience": "DevOps & Platform Architects",
-    },
-    "three-surface-mcp-server-architecture": {
-        "category": "guide",
-        "track": "Step-by-Step Guides",
-        "subtrack": "MCP & OAuth Clients",
-        "audience": "Autonomous Agent Developers",
-    },
-    "admin-diagnostics-and-link-inspector-studio": {
-        "category": "guide",
-        "track": "Step-by-Step Guides",
-        "subtrack": "Diagnostics & Maintenance",
-        "audience": "System Administrators & Core Maintainers",
-    },
-    "multi-source-migration-and-key-alias-redirects": {
-        "category": "guide",
-        "track": "Step-by-Step Guides",
-        "subtrack": "Data Migration",
-        "audience": "Enterprise Administrators & DevOps Engineers",
-    },
-    # Track 2: Feature & Field Reference
-    "studio-configuration-reference": {
-        "category": "informational",
-        "track": "Feature & Field Reference",
-        "subtrack": "Studio Configuration",
-        "audience": "Workspace & Project Administrators",
-    },
-    "enterprise-whitespace-and-kanban-board": {
-        "category": "informational",
-        "track": "Feature & Field Reference",
-        "subtrack": "Board & Visual Design",
-        "audience": "End Users & Product Leads",
-    },
-    "ticket-screen-and-work-item-features": {
-        "category": "informational",
-        "track": "Feature & Field Reference",
-        "subtrack": "Issue Studio & Peek Drawer",
-        "audience": "Software Engineers & Contributors",
-    },
-    "hierarchical-docs-and-stickies-with-smart-promotion": {
-        "category": "informational",
-        "track": "Feature & Field Reference",
-        "subtrack": "Knowledge Management",
-        "audience": "Technical Writers & Product Managers",
-    },
-    "blinking-cursor-sparkle-completion-engine": {
-        "category": "informational",
-        "track": "Feature & Field Reference",
-        "subtrack": "Inline AI Completion",
-        "audience": "Authors & Engineers",
-    },
-    "mcp-tools-reference": {
-        "category": "informational",
-        "track": "Feature & Field Reference",
-        "subtrack": "Protocol Reference",
-        "audience": "AI Integrators & Developers",
-    },
-    "rest-api-architecture-and-openapi-guide": {
-        "category": "informational",
-        "track": "Feature & Field Reference",
-        "subtrack": "API & SDK Reference",
-        "audience": "Frontend & Backend Developers",
-    },
-    "statistical-flow-telemetry-and-lean-analytics": {
-        "category": "informational",
-        "track": "Feature & Field Reference",
-        "subtrack": "Flow Telemetry & Analytics",
-        "audience": "Engineering Leads, Product Managers & Scrum Masters",
-    },
-    # Track 3: Security & Adoption Overview
-    "role-and-permission-matrix": {
-        "category": "informational",
-        "track": "Security & Adoption Overview",
-        "subtrack": "Access Control & Governance",
-        "audience": "Security Officers & Compliance Auditors",
-    },
-    "zero-trust-security-and-access-visibility": {
-        "category": "informational",
-        "track": "Security & Adoption Overview",
-        "subtrack": "Zero-Trust Architecture",
-        "audience": "Security Architects & Hardening Engineers",
-    },
-    "security-and-stride-threat-matrix": {
-        "category": "informational",
-        "track": "Security & Adoption Overview",
-        "subtrack": "Zero-Trust Architecture",
-        "audience": "Security Officers & Compliance Auditors",
+        "audience": "Enterprise Administrators & Engineering Leads",
     },
     "feature-comparison": {
         "category": "informational",
-        "track": "Security & Adoption Overview",
-        "subtrack": "Market & Capability Analysis",
+        "track": "Getting Started & Switching",
+        "subtrack": "Capability & Cost Matrix",
         "audience": "Technology Evaluators & Leadership",
     },
-    # Track 4: Engineering & Security Architecture
-    "system-topology-and-multi-container-architecture": {
-        "category": "architectural",
-        "track": "Engineering & Security Architecture",
-        "subtrack": "Functional Architecture",
-        "audience": "Infrastructure & Systems Architects",
+    # Stage 2: Boards, Sprints & Docs
+    "boards-views-and-swimlanes": {
+        "category": "informational",
+        "track": "Boards, Sprints & Docs",
+        "subtrack": "Boards & Project Views",
+        "audience": "All Team Members & Product Leads",
     },
-    "universal-object-graph-and-link-auditor": {
-        "category": "architectural",
-        "track": "Engineering & Security Architecture",
-        "subtrack": "Functional Architecture",
-        "audience": "Database Engineers & Core Architects",
+    "tickets-subtasks-and-activity": {
+        "category": "informational",
+        "track": "Boards, Sprints & Docs",
+        "subtrack": "Tickets & Collaboration",
+        "audience": "Engineers, Contributors & PMs",
     },
-    "real-time-web-and-websocket-architecture": {
-        "category": "architectural",
-        "track": "Engineering & Security Architecture",
-        "subtrack": "Functional Architecture",
-        "audience": "Realtime Systems & Network Engineers",
+    "cycles-sprints-and-modules": {
+        "category": "guide",
+        "track": "Boards, Sprints & Docs",
+        "subtrack": "Sprints & Roadmaps",
+        "audience": "Engineering Leads, Scrum Masters & PMs",
     },
-    "canonical-markdown-and-safe-media-pipeline": {
-        "category": "architectural",
-        "track": "Engineering & Security Architecture",
-        "subtrack": "Functional Architecture",
-        "audience": "Security Engineers & Content Architects",
+    "sticky-notes-and-project-docs": {
+        "category": "informational",
+        "track": "Boards, Sprints & Docs",
+        "subtrack": "Stickies & Nested Docs",
+        "audience": "Product Managers & Technical Writers",
     },
-    "clean-db-testing-and-governance-gates": {
-        "category": "architectural",
-        "track": "Engineering & Security Architecture",
-        "subtrack": "Functional Architecture",
-        "audience": "QA Engineers & Test Automation Leads",
+    "markdown-editor-diagrams-and-ai-autocomplete": {
+        "category": "informational",
+        "track": "Boards, Sprints & Docs",
+        "subtrack": "Editor, Mermaid & AI Assist",
+        "audience": "Authors & Engineers",
     },
-    "admin-custom-scripted-fields-and-sandbox": {
-        "category": "architectural",
-        "track": "Engineering & Security Architecture",
-        "subtrack": "Security Architecture",
-        "audience": "Security Architects & Sandbox Engineers",
+    "custom-fields-and-calculated-metrics": {
+        "category": "guide",
+        "track": "Boards, Sprints & Docs",
+        "subtrack": "Custom Fields & Formulas",
+        "audience": "Project & Workspace Admins",
     },
-    "custom-scripts-and-json-security-architecture": {
-        "category": "architectural",
-        "track": "Engineering & Security Architecture",
-        "subtrack": "Security Architecture",
-        "audience": "Application Security Engineers",
+    "delivery-analytics-and-forecasting": {
+        "category": "informational",
+        "track": "Boards, Sprints & Docs",
+        "subtrack": "Flow Analytics & Forecasting",
+        "audience": "Engineering Leads, PMs & Scrum Masters",
     },
-    "zero-trust-service-auth-and-workload-oidc": {
-        "category": "architectural",
-        "track": "Engineering & Security Architecture",
-        "subtrack": "Security Architecture",
-        "audience": "Security Architects & Application Engineers",
+    "keyboard-shortcuts-and-command-palette": {
+        "category": "informational",
+        "track": "Boards, Sprints & Docs",
+        "subtrack": "Keyboard & Command Palette",
+        "audience": "Power Users & Engineers",
     },
-    "agent-lease-fencing-workpads-and-push-protection": {
-        "category": "architectural",
-        "track": "Engineering & Security Architecture",
-        "subtrack": "Agent Systems Architecture",
-        "audience": "AI Platform Architects & Autonomous Agent Developers",
+    # Stage 3: AI & Coding Agents
+    "connecting-coding-agents-via-mcp": {
+        "category": "guide",
+        "track": "AI & Coding Agents",
+        "subtrack": "MCP & Client Setup",
+        "audience": "Developers & Coding Agent Users",
     },
-    "architecture-delta-and-missing-features": {
-        "category": "architectural",
-        "track": "Engineering & Security Architecture",
-        "subtrack": "Engineering Appendix",
-        "audience": "Core Contributors & Maintainers",
+    "using-ai-agents-and-runners": {
+        "category": "guide",
+        "track": "AI & Coding Agents",
+        "subtrack": "AI Providers & Runners",
+        "audience": "Platform Operators & Engineering Leads",
     },
-    "user-tasks-and-qa-matrix": {
-        "category": "architectural",
-        "track": "Engineering & Security Architecture",
-        "subtrack": "Engineering Appendix",
-        "audience": "Forensic QA & Certification Auditors",
+    "automating-workflows-and-qa-gates": {
+        "category": "guide",
+        "track": "AI & Coding Agents",
+        "subtrack": "Workflows & QA Gates",
+        "audience": "Engineers & Workflow Designers",
+    },
+    "mcp-tools-and-commands": {
+        "category": "informational",
+        "track": "AI & Coding Agents",
+        "subtrack": "MCP Command Reference",
+        "audience": "AI Integrators & Coding Agents",
+    },
+    # Stage 4: Self-Hosting, SSO & Administration
+    "self-hosting-docker-and-backups": {
+        "category": "guide",
+        "track": "Self-Hosting, SSO & Administration",
+        "subtrack": "Deployment & Backups",
+        "audience": "DevOps & Self-Hosters",
+    },
+    "sso-ldap-passkeys-and-2fa": {
+        "category": "guide",
+        "track": "Self-Hosting, SSO & Administration",
+        "subtrack": "SSO, LDAP & MFA",
+        "audience": "Security & Identity Administrators",
+    },
+    "roles-permissions-and-guest-access": {
+        "category": "informational",
+        "track": "Self-Hosting, SSO & Administration",
+        "subtrack": "Roles & Permissions",
+        "audience": "Workspace Admins & Security Officers",
+    },
+    "workspace-project-and-admin-settings": {
+        "category": "informational",
+        "track": "Self-Hosting, SSO & Administration",
+        "subtrack": "Workspace & Project Settings",
+        "audience": "Workspace & Project Administrators",
+    },
+    "system-health-and-troubleshooting": {
+        "category": "guide",
+        "track": "Self-Hosting, SSO & Administration",
+        "subtrack": "Health Checks & Diagnostics",
+        "audience": "System Administrators & SREs",
     },
     "configuration-value-reference": {
         "category": "informational",
-        "track": "Feature & Field Reference",
-        "subtrack": "Studio Configuration",
-        "audience": "System Administrators",
+        "track": "Self-Hosting, SSO & Administration",
+        "subtrack": "Environment, Volumes & Ports",
+        "audience": "Self-Hosters & System Administrators",
+    },
+    # Stage 5: Security, API & Architecture
+    "rest-api-and-openapi-guide": {
+        "category": "informational",
+        "track": "Security, API & Architecture",
+        "subtrack": "REST API & Webhooks",
+        "audience": "Integrators & Backend Developers",
+    },
+    "database-row-level-security-and-access-model": {
+        "category": "architectural",
+        "track": "Security, API & Architecture",
+        "subtrack": "Row-Level Security & Access",
+        "audience": "Security Architects & CISOs",
+    },
+    "security-architecture-and-threat-model": {
+        "category": "architectural",
+        "track": "Security, API & Architecture",
+        "subtrack": "Network & STRIDE Threat Model",
+        "audience": "Security Officers & Compliance Auditors",
+    },
+    "workload-oidc-and-service-authentication": {
+        "category": "architectural",
+        "track": "Security, API & Architecture",
+        "subtrack": "Workload OIDC & Service Auth",
+        "audience": "Platform Security Engineers",
+    },
+    "how-agent-leases-and-secret-scanning-work": {
+        "category": "architectural",
+        "track": "Security, API & Architecture",
+        "subtrack": "Agent Leases & Secret Push-Protection",
+        "audience": "AI Platform & Security Architects",
+    },
+    "multi-container-and-5-network-architecture": {
+        "category": "architectural",
+        "track": "Security, API & Architecture",
+        "subtrack": "5-Network Container Topology",
+        "audience": "Infrastructure & Systems Architects",
+    },
+    "object-graph-and-link-auditing-architecture": {
+        "category": "architectural",
+        "track": "Security, API & Architecture",
+        "subtrack": "Universal Object Graph & Auditing",
+        "audience": "Database Engineers & Core Architects",
+    },
+    "real-time-updates-and-websockets": {
+        "category": "architectural",
+        "track": "Security, API & Architecture",
+        "subtrack": "WebSockets & Realtime Sync",
+        "audience": "Realtime Systems & Network Engineers",
+    },
+    "markdown-sanitization-and-media-security": {
+        "category": "architectural",
+        "track": "Security, API & Architecture",
+        "subtrack": "Markdown Sanitization & Media Proxy",
+        "audience": "Application Security Engineers",
+    },
+    "sandboxed-custom-scripts-and-json-limits": {
+        "category": "architectural",
+        "track": "Security, API & Architecture",
+        "subtrack": "Script Sandboxes & JSON Caps",
+        "audience": "Security Architects & Sandbox Engineers",
     },
 }
 
@@ -406,9 +476,56 @@ def extract_sections_and_summary(content: str) -> tuple[list[dict[str, Any]], st
 
 
 def build_configuration_reference() -> dict[str, list[dict[str, str]]]:
-    """Build structured configuration value reference tables."""
+    """Build structured configuration value, Docker volume, and port reference tables."""
     return {
         "environment_variables": [
+            {
+                "key": "KB_PUBLIC_ORIGIN",
+                "type": "string (origin URL)",
+                "default": (
+                    "http://localhost:8080 (standalone) / https://kanban.example.com (prod)"
+                ),
+                "description": (
+                    "Canonical public origin for OIDC callbacks, CSP connect-src, "
+                    "WebSocket origin checks, and WebAuthn rp_id auto-derivation."
+                ),
+            },
+            {
+                "key": "KB_EXTRA_PUBLIC_ORIGINS",
+                "type": "string (CSV or JSON array)",
+                "default": "(empty)",
+                "description": (
+                    "Optional comma-separated extra authorized HTTPS origins for "
+                    "multi-domain SAN hosting."
+                ),
+            },
+            {
+                "key": "KB_TRUSTED_PROXIES",
+                "type": "string (CSV CIDRs)",
+                "default": '"" (empty / disabled)',
+                "description": (
+                    "Trusted reverse-proxy CIDRs permitted to supply X-Forwarded-Proto "
+                    "and X-Forwarded-Host headers (e.g. 172.28.0.10/32,127.0.0.1/32)."
+                ),
+            },
+            {
+                "key": "KB_WEBAUTHN_RP_ID",
+                "type": "string (ASCII FQDN)",
+                "default": "(auto-derived from KB_PUBLIC_ORIGIN)",
+                "description": (
+                    "Optional WebAuthn Relying Party domain override. Leave unset in "
+                    "single-domain setups; changing invalidates existing passkeys (URI-04)."
+                ),
+            },
+            {
+                "key": "KB_DATA_DIR",
+                "type": "string (filesystem path)",
+                "default": "/var/lib/kanban/data",
+                "description": (
+                    "Canonical persistent storage root (STOR-01) for attachments, "
+                    "git-mirrors, backups, imports, and secrets/keyring.json."
+                ),
+            },
             {
                 "key": "DATABASE_URL",
                 "type": "string (URL)",
@@ -467,6 +584,126 @@ def build_configuration_reference() -> dict[str, list[dict[str, str]]]:
                 "description": (
                     "Default Ollama context window (num_ctx) when omitted from provider settings."
                 ),
+            },
+            {
+                "key": "KB_AIR_GAP_MODE",
+                "type": "boolean",
+                "default": "false",
+                "description": (
+                    "Fail-closed air-gap mode blocking cloud AI calls and external webhooks."
+                ),
+            },
+        ],
+        "docker_volumes": [
+            {
+                "contract": "STOR-01",
+                "container_path": "/var/lib/kanban/data",
+                "compose_volume": "kanban_data",
+                "env_override": "KB_DATA_DIR",
+                "description": (
+                    "Standalone persistent data root (embedded PG, blobs, backups, keyring)."
+                ),
+            },
+            {
+                "contract": "STOR-02",
+                "container_path": "/var/lib/kanban/data/attachments",
+                "compose_volume": "attachments_data",
+                "env_override": "KANBAN_ATTACHMENT_DIR",
+                "description": "Content-addressed ticket attachments, project icons, and avatars.",
+            },
+            {
+                "contract": "STOR-03",
+                "container_path": "/var/lib/kanban/data/git-mirrors",
+                "compose_volume": "git_mirrors_data",
+                "env_override": "KANBAN_REPO_MIRROR_DIR",
+                "description": (
+                    "Shared bare Git mirrors mounted :ro by agent-runtime for QA gates."
+                ),
+            },
+            {
+                "contract": "STOR-04",
+                "container_path": "/var/lib/kanban/data/backups",
+                "compose_volume": "backups_data",
+                "env_override": "KB_BACKUP_DIR",
+                "description": (
+                    "Encrypted .kbbak/.kbkp server snapshots and schedule retention files."
+                ),
+            },
+            {
+                "contract": "STOR-05",
+                "container_path": "/var/lib/kanban/data/imports",
+                "compose_volume": "imports_data",
+                "env_override": "KANBAN_IMPORTS_DIR",
+                "description": "Staged Jira, Linear, GitHub, and Plane migration bundles.",
+            },
+            {
+                "contract": "STOR-06",
+                "container_path": "/var/lib/kanban/data/secrets/keyring.json",
+                "compose_volume": "kanban_data",
+                "env_override": "KANBAN_KEYRING_FILE",
+                "description": (
+                    "Root keyring (MASTER_KEK, KB_AUTH_PEPPER, SESSION_HMAC_KEY; mode 0600)."
+                ),
+            },
+            {
+                "contract": "STOR-07",
+                "container_path": "/run/kanban",
+                "compose_volume": "(tmpfs, size=16m)",
+                "env_override": "KB_RUN_DIR",
+                "description": (
+                    "Ephemeral runtime setup token and local IPC sockets (never stateful)."
+                ),
+            },
+            {
+                "contract": "STOR-08",
+                "container_path": "/var/lib/kanban-runner",
+                "compose_volume": "(host runner state)",
+                "env_override": "KB_RUNNER_STATE_DIR",
+                "description": "Remote mTLS agent-runner daemon certificates and enrollment state.",
+            },
+        ],
+        "network_ports": [
+            {
+                "port": "8080/tcp",
+                "mode": "Standalone container",
+                "exposure": "127.0.0.1:8080:8080 (behind reverse proxy)",
+                "description": "All-in-one Web UI, REST API, WebSocket /ws, SSE /sse, and /mcp/*.",
+            },
+            {
+                "port": "80/tcp, 443/tcp+udp",
+                "mode": "Production Compose (Caddy)",
+                "exposure": "edge_net public ingress",
+                "description": (
+                    "HTTPS + HTTP/3 ingress with automatic Let's Encrypt TLS termination."
+                ),
+            },
+            {
+                "port": "8444/tcp",
+                "mode": "Production Compose (Caddy)",
+                "exposure": "edge_net mTLS runner ingress",
+                "description": (
+                    "Mutual TLS WebSocket endpoint (/api/v1/agent-runners/ws) for runners."
+                ),
+            },
+            {
+                "port": "8000/tcp",
+                "mode": "Production Compose (internal)",
+                "exposure": "app_net only (kanban-api, mcp-server)",
+                "description": "Internal Uvicorn HTTP/WebSocket ports behind Caddy reverse proxy.",
+            },
+            {
+                "port": "5432/tcp",
+                "mode": "Production Compose (internal)",
+                "exposure": "data_net only (postgres)",
+                "description": (
+                    "PostgreSQL 16 + pgvector DB tier (unreachable from edge_net/sandbox_net)."
+                ),
+            },
+            {
+                "port": "6379/tcp",
+                "mode": "Production Compose (internal)",
+                "exposure": "data_net only (valkey)",
+                "description": "Valkey rate-limiter and pub/sub cache with ACL auth.",
             },
         ],
         "custom_field_tiers": [
@@ -530,10 +767,21 @@ def build_configuration_reference() -> dict[str, list[dict[str, str]]]:
 
 
 def build_config_chapter(order_idx: int) -> dict[str, Any]:
-    """Generate the synthetic Configuration Value Reference chapter."""
+    """Generate the Environment Variables, Docker Volumes, and Ports Reference chapter."""
     config_refs = build_configuration_reference()
     config_sections = [
+        {
+            "id": "minimal-production-env-template",
+            "title": "Minimal Production .env Template",
+            "level": 2,
+        },
         {"id": "environment-variables", "title": "Environment Variables", "level": 2},
+        {
+            "id": "persistent-docker-volumes-and-paths",
+            "title": "Persistent Docker Volumes and Paths",
+            "level": 2,
+        },
+        {"id": "network-ports", "title": "Network Ports", "level": 2},
         {
             "id": "custom-field-execution-tiers",
             "title": "Custom Field Execution Tiers",
@@ -547,9 +795,27 @@ def build_config_chapter(order_idx: int) -> dict[str, Any]:
     ]
 
     lines = [
-        "# [Informational] Configuration Value Reference",
+        "# Environment Variables, Docker Volumes, and Ports Reference",
         "",
-        "Authoritative reference guide for system environment variables and execution tiers.",
+        (
+            "Copy-paste cheat sheet of every `KB_*` and `KANBAN_*` environment variable, "
+            "persistent `/var/lib/kanban/data` volume path, and container port."
+        ),
+        "",
+        "## Minimal Production .env Template",
+        "",
+        "```dotenv",
+        "KB_DOMAIN=kanban.example.com",
+        "KB_PUBLIC_ORIGIN=https://kanban.example.com",
+        "KB_TRUSTED_PROXIES=172.28.0.10/32,127.0.0.1/32",
+        "KB_DATA_DIR=/var/lib/kanban/data",
+        "KB_AIR_GAP_MODE=false",
+        "AI_PROVIDER=gemini",
+        "KANBAN_OLLAMA_NUM_CTX=65536",
+        "KB_TRASH_RETENTION_DAYS=30",
+        "KB_ENABLE_ISSUE_EXPORT=true",
+        "KB_ENABLE_ISSUE_IMPORT=true",
+        "```",
         "",
         "## Environment Variables",
         "",
@@ -559,6 +825,33 @@ def build_config_chapter(order_idx: int) -> dict[str, Any]:
     lines.extend(
         f"| `{item['key']}` | {item['type']} | `{item['default']}` | {item['description']} |"
         for item in config_refs["environment_variables"]
+    )
+    lines.extend(
+        [
+            "",
+            "## Persistent Docker Volumes and Paths",
+            "",
+            "| Contract | Container Path | Compose Volume | Env Override | Purpose |",
+            "| :--- | :--- | :--- | :--- | :--- |",
+        ]
+    )
+    lines.extend(
+        f"| `{v['contract']}` | `{v['container_path']}` | `{v['compose_volume']}` | "
+        f"`{v['env_override']}` | {v['description']} |"
+        for v in config_refs["docker_volumes"]
+    )
+    lines.extend(
+        [
+            "",
+            "## Network Ports",
+            "",
+            "| Port | Mode | Exposure | Purpose |",
+            "| :--- | :--- | :--- | :--- |",
+        ]
+    )
+    lines.extend(
+        f"| `{p['port']}` | {p['mode']} | {p['exposure']} | {p['description']} |"
+        for p in config_refs["network_ports"]
     )
     lines.extend(
         [
@@ -592,13 +885,16 @@ def build_config_chapter(order_idx: int) -> dict[str, Any]:
     meta = CHAPTER_TAXONOMY["configuration-value-reference"]
     return {
         "slug": "configuration-value-reference",
-        "title": "[Informational] Configuration Value Reference",
+        "title": "Environment Variables, Docker Volumes, and Ports Reference",
         "category": meta["category"],
         "track": meta["track"],
         "subtrack": meta["subtrack"],
         "audience": meta["audience"],
         "order": order_idx,
-        "summary": "Reference guide for system environment variables and execution tiers.",
+        "summary": (
+            "Copy-paste reference for KB_*/KANBAN_* environment variables, "
+            "persistent /var/lib/kanban/data volumes, and network ports."
+        ),
         "sections": config_sections,
         "content": content,
     }

@@ -230,8 +230,8 @@ def test_taxonomy_alias_resolution_and_bounded_cycles(
     slug_map = {c["slug"]: c for c in chapters}
     sso = slug_map["sso-ldap-passkeys-and-2fa"]
     assert sso["category"] == "guide"
-    assert sso["track"] == "Step-by-Step Guides"
-    assert sso["subtrack"] == "Authentication & Identity"
+    assert sso["track"] == "Self-Hosting, SSO & Administration"
+    assert sso["subtrack"] == "SSO, LDAP & MFA"
     assert sso["audience"] == "Security & Identity Administrators"
     assert sso["order"] == 2
 
@@ -239,7 +239,7 @@ def test_taxonomy_alias_resolution_and_bounded_cycles(
     monkeypatch.setattr(
         sync_wiki_bundle,
         "_WIKI_SLUG_ALIAS_PAIRS",
-        (("custom-alias", "guide-custom-fields"),),
+        (("custom-alias", "custom-fields-and-calculated-metrics"),),
     )
     fwd_wiki = tmp_path / "fwd_wiki"
     fwd_wiki.mkdir()
@@ -247,7 +247,7 @@ def test_taxonomy_alias_resolution_and_bounded_cycles(
     fwd_chapters = sync_wiki_bundle.load_chapters_from_wiki(fwd_wiki, {})
     assert fwd_chapters[0]["slug"] == "custom-alias"
     assert fwd_chapters[0]["category"] == "guide"
-    assert fwd_chapters[0]["subtrack"] == "Custom Fields"
+    assert fwd_chapters[0]["subtrack"] == "Custom Fields & Formulas"
 
 
 def test_path_safety_and_missing_images_branches(

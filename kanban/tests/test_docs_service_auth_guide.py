@@ -16,9 +16,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_PATH = (
     REPO_ROOT / "kanban" / "web" / "src" / "features" / "docs-center" / "wikiManifest.ts"
 )
-WIKI_DIR = Path(os.environ.get("KANBAN_WIKI_PATH", "/home/adamoutler/kanban/thumbs-up-kanban.wiki"))
-CHAPTER_SLUG = "zero-trust-service-auth-and-workload-oidc"
-MARKDOWN_FILENAME = "Zero-Trust-Service-Auth-and-Workload-OIDC.md"
+_LOCAL_WIKI = REPO_ROOT / "thumbs-up-kanban.wiki"
+_DEFAULT_WIKI = (
+    str(_LOCAL_WIKI) if _LOCAL_WIKI.is_dir() else "/home/adamoutler/kanban/thumbs-up-kanban.wiki"
+)
+WIKI_DIR = Path(os.environ.get("KANBAN_WIKI_PATH", _DEFAULT_WIKI))
+CHAPTER_SLUG = "workload-oidc-and-service-authentication"
+MARKDOWN_FILENAME = "Workload-OIDC-and-Service-Authentication.md"
 
 
 def load_chapter() -> tuple[str, dict[str, Any]]:
@@ -48,9 +52,9 @@ def test_service_auth_guide_taxonomy() -> None:
     assert CHAPTER_SLUG in CHAPTER_TAXONOMY
     tax = CHAPTER_TAXONOMY[CHAPTER_SLUG]
     assert tax["category"] == "architectural"
-    assert tax["track"] == "Engineering & Security Architecture"
-    assert tax["subtrack"] == "Security Architecture"
-    assert tax["audience"] == "Security Architects & Application Engineers"
+    assert tax["track"] == "Security, API & Architecture"
+    assert tax["subtrack"] == "Workload OIDC & Service Auth"
+    assert tax["audience"] == "Platform Security Engineers"
 
 
 def test_service_auth_guide_markdown_content() -> None:
@@ -58,10 +62,7 @@ def test_service_auth_guide_markdown_content() -> None:
     content, meta = load_chapter()
 
     # Title verification
-    expected_title = (
-        "[Architectural] Zero-Trust Service Auth, "
-        "Headless Workload OIDC, and CredentialBoundary Enforcement Guide"
-    )
+    expected_title = "Passwordless CI/CD OIDC and Service Authentication"
     assert content.startswith(f"# {expected_title}")
     assert meta["title"] == expected_title
     assert meta["category"] == "architectural"
