@@ -16,5 +16,5 @@
 | Batch Stickies Hydration & Limit Cap | Implemented (`<= 25` SQL queries, `limit <= 500`) | `git-diff.patch`, `unit-test-results.txt` |
 | Targeted Pytest Suite (`-W error`, `--branch`) | PASS (`11 passed` + `8 passed` related) | `unit-test-results.txt` |
 | Static & Hygiene Gates (`ruff`, `mypy`, `lint-imports`, dashes, secrets) | PASS (`EXIT=0` for all gates) | `build-check.txt` |
-| Specialist Reviews (API route query-param gate) | Pending | `api-specialist-review.md`, `ui-specialist-review.md` |
+| Specialist Reviews (API route query-param gate) | Attached and APPROVED | `api-specialist-review.md`, `ui-specialist-review.md` |
 | Integrity Manifest (`sha256sum`) | Verified via `verify-qa-packets` | `changed-files-manifest.txt` |

@@ -18,4 +18,4 @@
 
 - **Optimization:** Eliminated nested N+1 assignee resolution in `create_issue_tree` using per-call `resolved_cache: dict[str, ResolvedPrincipal | None]`, deduplicated `candidate_ids` across all nodes, 1 batched active `Principal` query + 1 batched `filter_principals_with_object_view(:project_id, CAST(:candidate_ids AS uuid[]))` query, traversal-ordered `ASSIGNEE_NOT_ELIGIBLE` (`extra={"hint": a_str}`) validation, and `collections.deque.popleft()` at both BFS queues.
 - **Query Count Proof:** `queries_resolve(10 nodes, same 5 assignees) == queries_resolve(1 node, same 5 assignees)`, pre-write SQL count identical across 10-node and 1-node trees, `filter_principals_with_object_view` calls `== 1` (`<= 1`), and active `Principal` batch calls `== 1`.
-- **QA Artifacts:** `unit-test-results.txt`, `build-check.txt`, `git-diff.patch`, `changed-files-manifest.txt`, `ui-specialist-review.md` (`N/A - Non-UI`), `api-specialist-review.md` (`Pending`).
+- **QA Artifacts:** `unit-test-results.txt`, `build-check.txt`, `git-diff.patch`, `changed-files-manifest.txt`, `ui-specialist-review.md` (`N/A - Non-UI`), `api-specialist-review.md` (`Attached and APPROVED`).

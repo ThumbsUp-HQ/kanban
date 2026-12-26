@@ -3,7 +3,7 @@
 - **Branch / Commit Base:** `1f4a241c`
 - **Pinned Scanner Digest:** `ghcr.io/google/osv-scanner@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612` (`v2.8.1` / `latest`, `Apache-2.0`, verified from `ghcr.io/v2/google/osv-scanner/manifests/latest` and `manifests/v2.8.1`)
 - **UI Specialist Review:** `N/A` (Non-UI CI Script Ticket)
-- **API/CI Specialist Review:** `Pending`
+- **API/CI Specialist Review:** `Attached and APPROVED`
 
 ## Round-2 Remediation Summary
 1. `_extract_pkg_findings` (`scripts/ci/python_dep_audit.py#L654-L690`) now validates `id`, `package.name`, `package.version`, and `package.ecosystem` with explicit `isinstance(..., str)` checks so JSON `null` (`None`) or non-string values fail closed with `PythonDepAuditError` instead of coercing to `"None"`. Negative tests added in `scripts/tests/test_python_dep_audit.py`.

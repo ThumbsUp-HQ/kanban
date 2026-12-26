@@ -1,7 +1,7 @@
-d7682407956ec6bc50d07f0b092ee594192e81aabb4c1a2a04dad42378fae669  docs/qa/KAN-917/api-specialist-review.md
+a0efb7dcbf38db6a6137f3ea76d14ad962ba5fc3adffb670c2c7599f35a540a8  docs/qa/KAN-917/api-specialist-review.md
 8570645a0faa6e9f5dfcd0a9747b603f8d208f8b8db3ae141c4c953963e43e0d  docs/qa/KAN-917/build-check.txt
 19d63b42853f5cd256110d317c55729102dc8926edb630d9381ca180cd4e79c6  docs/qa/KAN-917/git-diff.patch
-814912de8770aa71b93af764c7694bfe748325666546df3f911fba3e9662ab1c  docs/qa/KAN-917/message-to-reality-checker.md
+25ffe0781d5efe6c1cff7c41857c8a1641735dcc327600c021bfc17007ae8a78  docs/qa/KAN-917/message-to-reality-checker.md
 aab0a5e2ea58bab7d739511f2eaf3abab522c1d791d98d06faffbd6d2da7337c  docs/qa/KAN-917/ui-specialist-review.md
 a1e7f105d392ed1ec1a39d2afc63d478a5fc78730a8cf81d104edad5c8480269  docs/qa/KAN-917/unit-test-results.txt
 7aace7a138a4154686defe97ac6494a52e1f880e57def3e9723b1033c0a41bc1  kanban/issues/tree_service.py
