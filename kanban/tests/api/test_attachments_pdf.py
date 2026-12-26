@@ -90,7 +90,10 @@ async def test_pdf_upload_roundtrip_and_headers(
     assert (
         direct_res.headers["content-disposition"] == 'attachment; filename="architecture-spec.pdf"'
     )
-    assert direct_res.headers["content-security-policy"] == "default-src 'none'; sandbox"
+    assert (
+        direct_res.headers["content-security-policy"]
+        == "default-src 'none'; sandbox; frame-ancestors 'none'"
+    )
     assert direct_res.headers["x-content-type-options"] == "nosniff"
     assert direct_res.headers["cross-origin-resource-policy"] == "same-origin"
     assert direct_res.content == SAMPLE_VALID_PDF
@@ -101,7 +104,10 @@ async def test_pdf_upload_roundtrip_and_headers(
     assert (
         signed_res.headers["content-disposition"] == 'attachment; filename="architecture-spec.pdf"'
     )
-    assert signed_res.headers["content-security-policy"] == "default-src 'none'; sandbox"
+    assert (
+        signed_res.headers["content-security-policy"]
+        == "default-src 'none'; sandbox; frame-ancestors 'none'"
+    )
     assert signed_res.headers["x-content-type-options"] == "nosniff"
     assert signed_res.content == SAMPLE_VALID_PDF
 

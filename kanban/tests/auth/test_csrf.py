@@ -459,7 +459,10 @@ async def test_csrf_fallback_cookie_and_scope_branches(hmac_key: bytes) -> None:
     req_fb = Request(
         {
             "type": "http",
+            "scheme": "http",
+            "client": ("127.0.0.1", 12345),
             "headers": [
+                (b"host", b"localhost"),
                 (b"cookie", f"{FALLBACK_CSRF_COOKIE_NAME}=fb_val".encode()),
                 (b"x-csrf-token", b"fb_val"),
             ],
@@ -470,13 +473,29 @@ async def test_csrf_fallback_cookie_and_scope_branches(hmac_key: bytes) -> None:
     req_fb_no_match = Request(
         {
             "type": "http",
+            "scheme": "http",
+            "client": ("127.0.0.1", 12345),
             "headers": [
+                (b"host", b"localhost"),
                 (b"cookie", f"{FALLBACK_CSRF_COOKIE_NAME}=fb_val".encode()),
                 (b"x-csrf-token", b"other_val"),
             ],
         }
     )
     assert extract_csrf_cookie(req_fb_no_match) == "fb_val"
+
+    req_fb_bare = Request(
+        {
+            "type": "http",
+            "scheme": "https",
+            "client": ("198.51.100.1", 12345),
+            "headers": [
+                (b"host", b"public.example.com"),
+                (b"cookie", f"{FALLBACK_CSRF_COOKIE_NAME}=fb_val".encode()),
+            ],
+        }
+    )
+    assert extract_csrf_cookie(req_fb_bare) is None
 
     # 3. Non-http scope in CsrfMiddleware
     app = FastAPI()

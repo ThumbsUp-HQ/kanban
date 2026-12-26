@@ -1475,15 +1475,25 @@ async def test_pre_scope_semantic_aliases_and_pre_validate_security_ordering() -
     assert err_bound["isError"] is True
     assert "KEY_SCOPE_VIOLATION" in err_bound["content"][0]["text"]
 
-    # 3. Read-only tools (read_ticket, search_tickets, search) are NEVER taint-blocked
+    # 3. In-scope read-only tools (read_ticket, search_tickets) succeed; foreign read is blocked
     res_ro = await agent_handler._dispatch_method(
         "tools/call",
         7,
-        {"name": "read_ticket", "arguments": {"ticket_key": "FOREIGN-1"}},
+        {"name": "read_ticket", "arguments": {"ticket_key": "KAN-1"}},
         connection_scope=pinned_scope,
     )
     assert json.loads(bytes(res_ro.body))["result"]["isError"] is False
-    assert seen_calls[-1] == ("read_ticket", {"identifier": "FOREIGN-1"})
+    assert seen_calls[-1] == ("read_ticket", {"identifier": "KAN-1"})
+
+    res_ro_foreign = await agent_handler._dispatch_method(
+        "tools/call",
+        700,
+        {"name": "read_ticket", "arguments": {"ticket_key": "FOREIGN-1"}},
+        connection_scope=pinned_scope,
+    )
+    err_ro_foreign = json.loads(bytes(res_ro_foreign.body))["result"]
+    assert err_ro_foreign["isError"] is True
+    assert "CONNECTION_SCOPE_VIOLATION" in err_ro_foreign["content"][0]["text"]
 
     res_st = await agent_handler._dispatch_method(
         "tools/call",

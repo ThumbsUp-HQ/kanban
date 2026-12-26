@@ -183,59 +183,45 @@ describe('KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Reme
   });
 
   it('emits width, height, decoding="async", eager first image, lazy subsequent images, and reads optional IMAGE_DIMENSIONS', () => {
-    const manifestRecord = wikiManifestMod as Record<string, unknown>;
-    const origDims = manifestRecord.IMAGE_DIMENSIONS;
+    const knownDims = wikiManifestMod.IMAGE_DIMENSIONS['04-standalone-status-panel.png'];
+    expect(knownDims).toBeDefined();
+    expect(resolveDocImageDimensions('/docs-images/04-standalone-status-panel.png')).toEqual(
+      knownDims,
+    );
+    expect(resolveDocImageDimensions('/docs-images/unknown-shot.png')).toEqual({
+      width: 1440,
+      height: 900,
+    });
 
-    try {
-      manifestRecord.IMAGE_DIMENSIONS = {
-        '01-first-boot-setup.png': { width: 1280, height: 800 },
-      };
+    const md = [
+      '# Sample Guide',
+      '',
+      '![First Hero](images/04-standalone-status-panel.png)',
+      '',
+      'Paragraph with ![Inline Second](images/unknown-shot.png) screenshot.',
+      '',
+      '<details><summary>More</summary>',
+      '',
+      '![Collapsed Image](images/03-admin-auth-studio.png)',
+      '',
+      '</details>',
+    ].join('\n');
 
-      expect(resolveDocImageDimensions('/docs-images/01-first-boot-setup.png')).toEqual({
-        width: 1280,
-        height: 800,
-      });
-      expect(resolveDocImageDimensions('/docs-images/unknown-shot.png')).toEqual({
-        width: 1440,
-        height: 900,
-      });
+    const { container } = render(<DocMarkdownViewer content={md} eagerFirstImage />);
+    const imgs = container.querySelectorAll<HTMLImageElement>('img.kb-doc-image');
+    expect(imgs.length).toBe(3);
 
-      const md = [
-        '# Sample Guide',
-        '',
-        '![First Hero](images/01-first-boot-setup.png)',
-        '',
-        'Paragraph with ![Inline Second](images/02-multi-card-login.png) screenshot.',
-        '',
-        '<details><summary>More</summary>',
-        '',
-        '![Collapsed Image](images/03-admin-auth-studio.png)',
-        '',
-        '</details>',
-      ].join('\n');
+    expect(imgs[0]?.getAttribute('width')).toBe(String(knownDims?.width));
+    expect(imgs[0]?.getAttribute('height')).toBe(String(knownDims?.height));
+    expect(imgs[0]?.getAttribute('decoding')).toBe('async');
+    expect(imgs[0]?.getAttribute('loading')).toBe('eager');
 
-      const { container } = render(<DocMarkdownViewer content={md} eagerFirstImage />);
-      const imgs = container.querySelectorAll<HTMLImageElement>('img.kb-doc-image');
-      expect(imgs.length).toBe(3);
+    expect(imgs[1]?.getAttribute('width')).toBe('1440');
+    expect(imgs[1]?.getAttribute('height')).toBe('900');
+    expect(imgs[1]?.getAttribute('decoding')).toBe('async');
+    expect(imgs[1]?.getAttribute('loading')).toBe('lazy');
 
-      expect(imgs[0]?.getAttribute('width')).toBe('1280');
-      expect(imgs[0]?.getAttribute('height')).toBe('800');
-      expect(imgs[0]?.getAttribute('decoding')).toBe('async');
-      expect(imgs[0]?.getAttribute('loading')).toBe('eager');
-
-      expect(imgs[1]?.getAttribute('width')).toBe('1440');
-      expect(imgs[1]?.getAttribute('height')).toBe('900');
-      expect(imgs[1]?.getAttribute('decoding')).toBe('async');
-      expect(imgs[1]?.getAttribute('loading')).toBe('lazy');
-
-      expect(imgs[2]?.getAttribute('loading')).toBe('lazy');
-    } finally {
-      if (origDims === undefined) {
-        Reflect.deleteProperty(manifestRecord, 'IMAGE_DIMENSIONS');
-      } else {
-        manifestRecord.IMAGE_DIMENSIONS = origDims;
-      }
-    }
+    expect(imgs[2]?.getAttribute('loading')).toBe('lazy');
   });
 
   it('adds scope="col", focusable region wrapper, single status legend tab stop, and zero per-cell tab-stop bloat on docs tables', () => {

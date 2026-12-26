@@ -89,7 +89,10 @@ async def test_case_1_authorized_same_workspace_avatar_and_private_cache(
     assert get_res.status_code == 200
     assert get_res.headers["cache-control"] == "private, max-age=3600"
     assert "public" not in get_res.headers["cache-control"].lower()
-    assert get_res.headers["content-security-policy"] == "default-src 'none'; sandbox"
+    assert (
+        get_res.headers["content-security-policy"]
+        == "default-src 'none'; sandbox; frame-ancestors 'none'"
+    )
     assert get_res.headers["x-content-type-options"] == "nosniff"
     assert get_res.headers["cross-origin-resource-policy"] == "same-origin"
     etag = get_res.headers["etag"]

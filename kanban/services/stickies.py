@@ -381,9 +381,7 @@ def _passes_scope_confinement(
     if project_id is None and is_project_scoped:
         return False
     return not (
-        project_id is not None
-        and callable(allows_project_fn)
-        and not allows_project_fn(project_id)
+        project_id is not None and callable(allows_project_fn) and not allows_project_fn(project_id)
     )
 
 
@@ -531,9 +529,7 @@ async def _build_sticky_responses_batch(
     sticky_ids = [sticky.id for sticky, _ in rows]
     promoted_doc_ids = list(
         dict.fromkeys(
-            sticky.promoted_to_doc_id
-            for sticky, _ in rows
-            if sticky.promoted_to_doc_id is not None
+            sticky.promoted_to_doc_id for sticky, _ in rows if sticky.promoted_to_doc_id is not None
         )
     )
     batch = await hydrate_access_manifest_batch(

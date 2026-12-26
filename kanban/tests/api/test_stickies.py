@@ -1053,9 +1053,7 @@ async def test_list_stickies_security_parity_and_limit_bounds(  # noqa: PLR0915
     obo_single = (await obo_client.get(f"/api/v1/stickies/{s_open}")).json()
     assert obo_by_id[s_open]["access_manifest"] == obo_single["access_manifest"]
 
-    obo_ws_ids = {
-        item["id"] for item in (await obo_client.get("/api/v1/stickies")).json()["items"]
-    }
+    obo_ws_ids = {item["id"] for item in (await obo_client.get("/api/v1/stickies")).json()["items"]}
     assert s_deny_agent not in obo_ws_ids
     assert s_open in obo_ws_ids
 

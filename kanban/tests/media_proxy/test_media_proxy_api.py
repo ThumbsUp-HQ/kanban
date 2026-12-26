@@ -192,7 +192,10 @@ async def test_case_1_positive_cookieless_proxy(
     assert response.headers["content-type"] == "image/png"
     assert response.headers["content-length"] == str(len(valid_png_body))
     assert response.headers["x-content-type-options"] == "nosniff"
-    assert response.headers["content-security-policy"] == "default-src 'none'; sandbox"
+    assert (
+        response.headers["content-security-policy"]
+        == "default-src 'none'; sandbox; frame-ancestors 'none'"
+    )
     assert response.headers["cross-origin-resource-policy"] == "same-origin"
     assert response.headers["referrer-policy"] == "no-referrer"
     assert "set-cookie" not in response.headers

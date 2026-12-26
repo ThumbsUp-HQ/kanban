@@ -15,7 +15,7 @@ from sqlalchemy import text
 from kanban.api.deps import PrincipalContext
 from kanban.auth.origin_policy import reset_origin_policy_cache
 from kanban.auth.sessions.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, generate_csrf_token
-from kanban.security.lemmas.primitives import CredentialBoundary
+from kanban.security.lemmas.primitives import Capability, CredentialBoundary
 from kanban.settings import get_settings
 
 if TYPE_CHECKING:
@@ -157,7 +157,7 @@ async def test_system_settings_rbac_interactive_session_and_validation(
         # 4. Non-interactive MCP key, OAuth token, and session_id=None rejected on PATCH
         mcp_boundary = CredentialBoundary(
             surface="admin",
-            capability_mask=(1 << 20) - 1,
+            capability_mask=int(Capability.ALL),
             has_aal2_provenance=True,
         )
         await _enroll_totp_and_elevate(

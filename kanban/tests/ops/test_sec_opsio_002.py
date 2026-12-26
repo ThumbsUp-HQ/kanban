@@ -289,11 +289,14 @@ async def test_case_3_mode_parity_keyring_rotation_tamper_and_env_cache(
     with pytest.raises(KeyMaterialError, match="No valid key material"):
         sign_skill_asset(asset, settings=Settings(deployment_mode="production"))
 
-    # Default unconfigured pytest fallback caches too
+    # Default unconfigured pytest fallback fails closed in standalone/prod, caches in dev mode
     _clear_kek_env(monkeypatch)
+    with pytest.raises(KeyMaterialError, match="MASTER_KEK is required"):
+        sign_skill_asset(asset, settings=Settings(data_dir=tmp_path / "ephem"))
+    monkeypatch.setenv("KB_DEPLOYMENT_MODE", "development")
     with patch.object(llms_txt, "derive_subkey", wraps=derive_subkey) as spy_ephem_hkdf:
-        d1 = sign_skill_asset(asset, settings=Settings(data_dir=tmp_path / "ephem"))
-        d2 = sign_skill_asset(asset, settings=Settings(data_dir=tmp_path / "ephem"))
+        d1 = sign_skill_asset(asset)
+        d2 = sign_skill_asset(asset)
         assert d1 == d2
         assert spy_ephem_hkdf.call_count == 1
 

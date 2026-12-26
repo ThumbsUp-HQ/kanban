@@ -2303,9 +2303,24 @@ def test_real_dump_yaml_flow_wrapped_search_and_full_ticket_round_trip() -> None
         r'a: "\UFFFFFFFF"',
         r'a: "\x41\uD800"',
         r'a: "\uD800"',
+        r'a: "\x-1"',
+        r'a: "\x+1"',
+        r'a: "\x 1"',
+        r'a: "\u1_23"',
     ):
         with pytest.raises(mod.McpTransportError):
             mod.parse_inline_safe_yaml(bad_dq_yaml)
+
+    nfkd_md = f"# {mod.CANONICAL_RC_H1_TEXT}\n\n## R\u00e9\u0301ality Checker Decision\nbody\n"
+    assert mod._extract_rc_sections(nfkd_md) is None  # noqa: SLF001
+    nfkd_sections = mod._extract_rc_sections(  # noqa: SLF001
+        f"# {mod.CANONICAL_RC_H1_TEXT}\n"
+        + "\n".join(
+            f"## {h.replace('e', 'e\u0301', 1)}\nbody" if i == 0 else f"## {h}\nbody"
+            for i, h in enumerate(mod.CANONICAL_RC_H2_HEADERS)
+        )
+    )
+    assert nfkd_sections is not None
 
     with pytest.raises(mod.McpTransportError, match="Unterminated"):
         mod.parse_inline_safe_yaml("items: [{key: KAN-1\n")

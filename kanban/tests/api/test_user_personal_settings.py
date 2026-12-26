@@ -123,7 +123,10 @@ async def test_user_personal_settings_profile_and_avatar_lifecycle(  # noqa: PLR
     avatar_get = await client.get(avatar_url)
     assert avatar_get.status_code == 200
     assert avatar_get.headers["content-type"] == "image/png"
-    assert avatar_get.headers["content-security-policy"] == "default-src 'none'; sandbox"
+    assert (
+        avatar_get.headers["content-security-policy"]
+        == "default-src 'none'; sandbox; frame-ancestors 'none'"
+    )
     assert avatar_get.headers["x-content-type-options"] == "nosniff"
     assert avatar_get.headers["cross-origin-resource-policy"] == "same-origin"
     assert "etag" in avatar_get.headers
@@ -305,8 +308,14 @@ async def test_admin_totp_last_factor_guard(
     api_env: ApiEnv,
     make_user: Callable[..., Awaitable[SeededUser]],
     as_principal: Callable[..., httpx.AsyncClient],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test admin cannot delete active TOTP factor if zero WebAuthn factors remain."""
+    import base64  # noqa: PLC0415
+
+    monkeypatch.setenv("KANBAN_MASTER_KEK", base64.b64encode(b"\x11" * 32).decode("ascii"))
+    monkeypatch.setenv("KANBAN_AUTH_PEPPER", base64.b64encode(b"\x22" * 32).decode("ascii"))
+    monkeypatch.setenv("KANBAN_SESSION_HMAC_KEY", base64.b64encode(b"\x33" * 32).decode("ascii"))
     admin = await make_user("superadmin", workspace_role="SERVER_ADMIN")
     current_session_id = uuid.uuid4()
     client = as_principal(admin, aal_level=2)

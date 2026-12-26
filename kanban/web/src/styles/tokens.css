@@ -58,6 +58,7 @@
   --safe-area-right: env(safe-area-inset-right, 0px);
   --board-mobile-col-w: min(88%, 360px);
   --board-mobile-card-pad: 14px;
+  --docs-header-h: 5rem;
 
   /* Canonical Typography Hierarchy (KAN-596) */
   --type-page-title: 1.5rem;

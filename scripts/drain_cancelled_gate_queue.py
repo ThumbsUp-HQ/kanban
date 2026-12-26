@@ -524,7 +524,9 @@ def _extract_rc_sections(markdown: str) -> dict[str, list[str]] | None:  # noqa:
 
     for raw_line in markdown.splitlines():
         line = "".join(
-            ch for ch in unicodedata.normalize("NFKC", raw_line) if unicodedata.category(ch) != "Cf"
+            ch
+            for ch in unicodedata.normalize("NFKD", raw_line)
+            if unicodedata.category(ch) not in ("Cf", "Mn")
         )
         if in_code_block is not None:
             if _is_closing_fence(line, in_code_block):
@@ -1264,12 +1266,15 @@ _UNICODE_MAX_CODEPOINT: Final[int] = 0x10FFFF
 
 def _decode_yaml_hex_escape(raw_hex: str) -> str:
     """Decode YAML hex escape, rejecting non-hex, >U+10FFFF, and lone surrogates."""
-    try:
-        code_point = int(raw_hex, 16)
-    except ValueError as exc:
+    if not re.fullmatch(r"[0-9A-Fa-f]+", raw_hex):
         msg = f"Invalid hex escape in YAML double-quoted scalar: {raw_hex!r}"
-        raise McpTransportError(msg) from exc
-    if code_point > _UNICODE_MAX_CODEPOINT or _SURROGATE_MIN <= code_point <= _SURROGATE_MAX:
+        raise McpTransportError(msg)
+    code_point = int(raw_hex, 16)
+    if (
+        code_point < 0
+        or code_point > _UNICODE_MAX_CODEPOINT
+        or _SURROGATE_MIN <= code_point <= _SURROGATE_MAX
+    ):
         msg = f"Invalid or surrogate Unicode code point in YAML scalar: U+{code_point:04X}"
         raise McpTransportError(msg)
     return chr(code_point)

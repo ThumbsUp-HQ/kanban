@@ -453,7 +453,10 @@ async def test_case_1_authorized_issue_and_page_attachments_succeed(
         resp = await api_env.client.get(f"/api/v1/public/shares/{tok}/attachments/{aid}")
         assert resp.status_code == 200, f"Expected 200 for {aid} on {tok}: {resp.text}"
         assert resp.content == _TINY_PNG
-        assert resp.headers.get("content-security-policy") == "default-src 'none'; sandbox"
+        assert (
+            resp.headers.get("content-security-policy")
+            == "default-src 'none'; sandbox; frame-ancestors 'none'"
+        )
         _assert_public_headers(resp)
 
 

@@ -197,7 +197,10 @@ async def test_case_2_svg_upload_and_sec_fetch_dest_shield(
     )
     contract_recorder.record("svg_content_fetch_dest_image", resp_image.request, resp_image)
     assert resp_image.status_code == 200
-    assert resp_image.headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
+    assert (
+        resp_image.headers["Content-Security-Policy"]
+        == "default-src 'none'; sandbox; frame-ancestors 'none'"
+    )
     assert resp_image.headers["X-Content-Type-Options"] == "nosniff"
     assert "inline" in resp_image.headers["Content-Disposition"]
     assert b"<script" not in resp_image.content
@@ -210,13 +213,19 @@ async def test_case_2_svg_upload_and_sec_fetch_dest_shield(
     )
     contract_recorder.record("svg_content_fetch_dest_document", resp_doc.request, resp_doc)
     assert resp_doc.status_code == 200
-    assert resp_doc.headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
+    assert (
+        resp_doc.headers["Content-Security-Policy"]
+        == "default-src 'none'; sandbox; frame-ancestors 'none'"
+    )
     assert "attachment" in resp_doc.headers["Content-Disposition"]
 
     # Fetch with no Sec-Fetch-Dest header -> attachment + CSP sandbox
     resp_no_dest = await client.get(att["signed_url"])
     assert resp_no_dest.status_code == 200
-    assert resp_no_dest.headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
+    assert (
+        resp_no_dest.headers["Content-Security-Policy"]
+        == "default-src 'none'; sandbox; frame-ancestors 'none'"
+    )
     assert "attachment" in resp_no_dest.headers["Content-Disposition"]
 
 
@@ -867,7 +876,10 @@ async def test_case_12_kan561_done_issue_comment_svg_upload_and_archived_acls(
         headers={"Sec-Fetch-Dest": "image"},
     )
     assert direct_resp.status_code == 200
-    assert direct_resp.headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
+    assert (
+        direct_resp.headers["Content-Security-Policy"]
+        == "default-src 'none'; sandbox; frame-ancestors 'none'"
+    )
     assert direct_resp.headers["Vary"] == "Sec-Fetch-Dest"
     assert direct_resp.headers["X-Content-Type-Options"] == "nosniff"
     assert direct_resp.headers["Cross-Origin-Resource-Policy"] == "same-origin"
@@ -1038,7 +1050,10 @@ async def test_case_14_kan561_attachments_acl_and_serving_branches(
 
     pdf_direct = await admin_client.get(f"/api/v1/attachments/{pdf_json['id']}")
     assert pdf_direct.status_code == 200
-    assert pdf_direct.headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
+    assert (
+        pdf_direct.headers["Content-Security-Policy"]
+        == "default-src 'none'; sandbox; frame-ancestors 'none'"
+    )
     assert "attachment" in pdf_direct.headers["Content-Disposition"]
 
     pdf_signed = await admin_client.get(pdf_json["signed_url"])

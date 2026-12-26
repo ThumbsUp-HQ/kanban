@@ -643,11 +643,15 @@ export async function scanAccessibleNamesAndAria(page: Page): Promise<AriaViolat
       const placeholder = ((el as HTMLInputElement).placeholder || '').trim();
       const value = ((el as HTMLInputElement).value || '').trim();
       const imgAlt = el.querySelector('img')?.getAttribute('alt')?.trim() ?? '';
+      const escapedForId =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(el.id)
+          : el.id.replace(/([^\w-])/g, '\\$1');
       const hasAssociatedLabel =
         Boolean(el.closest('label')?.textContent.trim()) ||
         Boolean(
           el.id &&
-            document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent.trim(),
+            document.querySelector(`label[for="${escapedForId}"]`)?.textContent.trim(),
         );
 
       const hasName = Boolean(

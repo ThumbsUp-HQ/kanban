@@ -349,9 +349,7 @@ async def test_group_granted_admin_enforces_last_factor_on_totp_and_webauthn_del
     # Seed bootstrap workspace/user/group/MFA rows under migrator/superuser session
     user = await make_user(f"grp_{admin_role.lower()}_{'nested' if nested_group else 'direct'}")
     ws_id = user.workspace_id
-    project_id = (
-        await make_project("GRPMFA", created_by=user) if scope_type == "project" else None
-    )
+    project_id = await make_project("GRPMFA", created_by=user) if scope_type == "project" else None
     parent_group_id = uuid.uuid4()
     child_group_id = uuid.uuid4() if nested_group else None
     cred_pk_id = uuid.uuid4()

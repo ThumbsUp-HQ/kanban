@@ -209,7 +209,10 @@ async def test_workspace_icon_authz_and_raster_processing(
     res_get_png = await c_member.get(ws_body["icon_url"])
     assert res_get_png.status_code == 200
     assert res_get_png.headers["cache-control"] == "private, max-age=3600"
-    assert res_get_png.headers["content-security-policy"] == "default-src 'none'; sandbox"
+    assert (
+        res_get_png.headers["content-security-policy"]
+        == "default-src 'none'; sandbox; frame-ancestors 'none'"
+    )
     assert res_get_png.headers["x-content-type-options"] == "nosniff"
     assert res_get_png.headers["cross-origin-resource-policy"] == "same-origin"
     assert res_get_png.headers["vary"] == "Sec-Fetch-Dest"

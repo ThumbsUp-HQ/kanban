@@ -31,7 +31,7 @@ From `docs/qa/KAN-914/unit-test-results.txt` (`125 passed in 124.28s`, `-W error
 | `kanban/api/v1/auth_webauthn.py` | `#L177-L181`, `#L1100-L1139` | Delegate `_get_session_hmac_key` and enforce group-admin `LAST_FACTOR` in `delete_credential` |
 | `kanban/auth/setup.py` | `#L41-L45`, `#L151-L155` | `\A...\Z` anchored `SETUP_TOKEN_REGEX` and aligned `generate_setup_token` docstring |
 | `kanban/tests/workflows/test_if_match_strong_etag.py` | `#L23-L70`, `#L71-L125`, `#L126-L165` | Weak `W/`/`w/`, strong/omitted, and empty/wildcard/mixed `If-Match` HTTP tests |
-| `kanban/tests/api/test_auth_mfa_fail_closed.py` | `#L61-L100`, `#L101-L156`, `#L157-L222`, `#L223-L252`, `#L253-L323`, `#L324-L404`, `#L405-L480` | Fail-closed key custody, corrupt keyring re-raise, setup regex, `kanban_app` `FORCE RLS` check, and HTTP direct/nested group-admin `LAST_FACTOR` tests |
+| `kanban/tests/api/test_auth_mfa_fail_closed.py` | `#L61-L100`, `#L101-L156`, `#L157-L222`, `#L223-L252`, `#L253-L323`, `#L324-L404`, `#L405-L478` | Fail-closed key custody, corrupt keyring re-raise, setup regex, `kanban_app` `FORCE RLS` check, and HTTP direct/nested group-admin `LAST_FACTOR` tests |
 
 ## Additional Source Ranges
 

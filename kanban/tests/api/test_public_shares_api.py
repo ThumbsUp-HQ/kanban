@@ -927,7 +927,10 @@ async def test_public_endpoints_policy_toggles_scoping_and_attachments(  # noqa:
     r_icon = await api_env.client.get(f"/api/v1/public/shares/{tok_min}/icon")
     assert r_icon.status_code == 200
     _assert_public_headers(r_icon)
-    assert r_icon.headers.get("content-security-policy") == "default-src 'none'; sandbox"
+    assert (
+        r_icon.headers.get("content-security-policy")
+        == "default-src 'none'; sandbox; frame-ancestors 'none'"
+    )
     assert r_icon.headers.get("x-content-type-options") == "nosniff"
     assert r_icon.content == _TINY_PNG
 
@@ -1071,7 +1074,10 @@ async def test_public_endpoints_policy_toggles_scoping_and_attachments(  # noqa:
     r_att = await api_env.client.get(f"/api/v1/public/shares/{tok_full}/attachments/{att_id}")
     assert r_att.status_code == 200
     _assert_public_headers(r_att)
-    assert r_att.headers.get("content-security-policy") == "default-src 'none'; sandbox"
+    assert (
+        r_att.headers.get("content-security-policy")
+        == "default-src 'none'; sandbox; frame-ancestors 'none'"
+    )
     assert r_att.headers.get("x-content-type-options") == "nosniff"
     assert r_att.content == _TINY_PNG
 
@@ -1567,7 +1573,10 @@ async def test_public_shares_edge_cases_filters_attachments_rate_limit_and_empty
     r_svg = await api_env.client.get(f"/api/v1/public/shares/{tok_s1}/attachments/{a_svg}")
     assert r_svg.status_code == 200
     assert "attachment;" in (r_svg.headers.get("content-disposition") or "")
-    assert r_svg.headers.get("content-security-policy") == "default-src 'none'; sandbox"
+    assert (
+        r_svg.headers.get("content-security-policy")
+        == "default-src 'none'; sandbox; frame-ancestors 'none'"
+    )
 
     assert (
         await api_env.client.get(f"/api/v1/public/shares/{tok_s1}/attachments/{a_miss}")

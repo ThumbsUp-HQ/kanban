@@ -982,7 +982,7 @@ def create_app(  # noqa: PLR0915
             sanitize_log_text(exc.error),
             exc.status_code,
             request.method,
-            sanitize_log_text(request.url.path),
+            sanitize_log_text(str(request.url.path)),
             sanitize_log_text(exc.description),
             extra={"request_id": req_id, "log_user": actor, "status_code": exc.status_code},
         )

@@ -1106,7 +1106,8 @@ async def hydrate_access_manifest_batch(
             text(
                 "SELECT object_id, principal_id, workspace_id, "
                 "allow_mask, deny_mask, effective_mask "
-                "FROM list_objects_effective_access(CAST(:obj_ids AS uuid[]))"
+                "FROM list_objects_effective_access(CAST(:obj_ids AS uuid[])) "
+                "ORDER BY object_id, principal_id"
             ),
             {"obj_ids": unique_obj_ids},
         )
@@ -1169,6 +1170,8 @@ def _assemble_concrete_viewers(
             users.append(_create_manifest_user_from_handle(princ, handle, eff_mask, m_ctx))
         elif princ.principal_type in ("AGENT", "SERVICE_PRINCIPAL"):
             agents.append(_create_manifest_agent(princ, eff_mask, m_ctx))
+    users.sort(key=lambda u: str(u.principal_id))
+    agents.sort(key=lambda a: str(a.principal_id))
     return users, agents, redacted_concrete_viewers
 
 

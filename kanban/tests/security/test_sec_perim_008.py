@@ -403,13 +403,28 @@ async def test_case_3_env_precedence_and_mode_compatibility_parity(
     # 5. OAuth CORS preflight and popup COOP parity under trusted proxy
     s_opt, hdrs_opt, _ = await _run_raw_asgi(
         app_env,
+        route=("OPTIONS", "/oauth/token"),
+        client=("172.28.0.5", 41006),
+        headers=[
+            (b"host", b"public.example.com"),
+            (b"x-forwarded-proto", b"https"),
+            (b"origin", b"https://claude.ai"),
+            (b"access-control-request-method", b"POST"),
+        ],
+    )
+    assert s_opt == 204
+    assert hdrs_opt.get("access-control-allow-origin") is not None
+
+    s_opt_auth, hdrs_opt_auth, _ = await _run_raw_asgi(
+        app_env,
         route=("OPTIONS", "/oauth/authorize"),
         client=("172.28.0.5", 41006),
         headers=[(b"host", b"public.example.com"), (b"x-forwarded-proto", b"https")],
     )
-    assert s_opt == 204
-    assert hdrs_opt.get("cross-origin-opener-policy") == "unsafe-none"
-    assert hdrs_opt.get("cross-origin-resource-policy") == "cross-origin"
+    assert s_opt_auth == 405
+    assert "access-control-allow-origin" not in hdrs_opt_auth
+    assert hdrs_opt_auth.get("cross-origin-opener-policy") == "unsafe-none"
+    assert hdrs_opt_auth.get("cross-origin-resource-policy") == "same-origin"
 
 
 # ==============================================================================
