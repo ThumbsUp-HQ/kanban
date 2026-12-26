@@ -3,11 +3,7 @@
 
 from __future__ import annotations
 
-import errno
-import os
 import re
-import stat
-import struct
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
@@ -20,6 +16,35 @@ from agent.qa_validator.schemas import (
     DeterministicCheckResult,
     TicketSpecInput,
 )
+from kanban.ops.qa_packet_verifier import (
+    CODE_BUNDLE_TOO_LARGE as _CODE_BUNDLE_TOO_LARGE,
+)
+from kanban.ops.qa_packet_verifier import (
+    CODE_SYMLINK_ESCAPE as _CODE_SYMLINK_ESCAPE,
+)
+from kanban.ops.qa_packet_verifier import (
+    MIN_UI_SCREENSHOTS as _MIN_SCREENSHOTS,
+)
+from kanban.ops.qa_packet_verifier import (
+    PNG_HEADER,
+    QAPacketContainmentError,
+    check_build_output,
+    check_core_artifacts_entries,
+    check_unit_tests_output,
+    collect_packet_files,
+)
+from kanban.ops.qa_packet_verifier import (
+    inspect_png_file as _shared_inspect_png_file,
+)
+from kanban.ops.qa_packet_verifier import (
+    is_specialist_approved as _is_specialist_approved,
+)
+from kanban.ops.qa_packet_verifier import (
+    open_regular_file_nofollow as _shared_open_regular_file_nofollow,
+)
+from kanban.ops.qa_packet_verifier import (
+    read_regular_text_bounded as _shared_read_regular_text_bounded,
+)
 from kanban.security.scrubber import outbound_secret_scrubber
 
 if TYPE_CHECKING:
@@ -28,6 +53,7 @@ if TYPE_CHECKING:
 __all__ = [
     "MAX_BUNDLE_BYTES",
     "MAX_FILE_BYTES",
+    "PNG_HEADER",
     "ProofBundle",
     "ProofFileEntry",
     "ProofInspectionError",
@@ -38,59 +64,9 @@ __all__ = [
 
 MAX_FILE_BYTES: Final[int] = 2 * 1024 * 1024  # 2 MiB per file
 MAX_BUNDLE_BYTES: Final[int] = 16 * 1024 * 1024  # 16 MiB total bundle
-PNG_HEADER: Final[bytes] = b"\x89PNG\r\n\x1a\n"
-
-_CODE_SYMLINK_ESCAPE: Final[str] = "PROOF_SYMLINK_ESCAPE"
-_CODE_INVALID_ENTRY: Final[str] = "PROOF_INVALID_ENTRY"
-_CODE_BUNDLE_TOO_LARGE: Final[str] = "PROOF_BUNDLE_TOO_LARGE"
-
-_PNG_SIGNATURE_BYTES: Final[int] = 8
-_CHUNK_LEN_BYTES: Final[int] = 12
-_IHDR_START: Final[int] = 12
-_IHDR_END: Final[int] = 16
-_DIMS_START: Final[int] = 16
-_DIMS_END: Final[int] = 24
 
 _MIN_FRONTMATTER_PARTS: Final[int] = 2
-_MIN_SCREENSHOTS: Final[int] = 3
 _READ_CHUNK_BYTES: Final[int] = 65_536
-
-_RE_NEGATED_APPROVAL_VERDICT: Final[re.Pattern[str]] = re.compile(
-    r"(?im)(?:^|[\s*>|])(?:\*{1,2})?(?:verdict|status|decision|sign[- ]?off)(?:\*{1,2})?\s*:\s*"
-    r"(?:\*{1,2}|`)?(?:not\s+approved|unapproved|never\s+approved|disapproved|"
-    r"needs[_ ]work|rejected)\b"
-)
-_RE_NEGATED_APPROVAL_STANDALONE: Final[re.Pattern[str]] = re.compile(
-    r"(?im)^\s*(?:[-*]\s*)?(?:\*{1,2}|`)?(?:not\s+approved|unapproved|never\s+approved|"
-    r"disapproved|needs[_ ]work|rejected)(?:\*{1,2}|`)?\s*$"
-)
-_RE_EXPLICIT_NOT_APPROVED: Final[re.Pattern[str]] = re.compile(
-    r"(?i)\b(?:not|never|no\s+longer)\s+approved\b|\bdisapproved\b"
-)
-_RE_NEGATION_PREFIX: Final[re.Pattern[str]] = re.compile(
-    r"(?:^|[\s(>\"'`:/\-*_])(?:not|never|no(?:\s+longer)?|non)\s*[-*_` ]?\s*$",
-    re.IGNORECASE,
-)
-_RE_POSITIVE_APPROVED: Final[re.Pattern[str]] = re.compile(
-    r"(?i)(?<!not\s)(?<!non\s)(?<!non-)\b(?<!un)(?<!dis)approved\b"
-)
-
-
-def _is_specialist_approved(review_text: str) -> bool:
-    """Return True only when review_text grants unambiguous non-negated approval."""
-    if (
-        _RE_NEGATED_APPROVAL_VERDICT.search(review_text)
-        or _RE_NEGATED_APPROVAL_STANDALONE.search(review_text)
-        or _RE_EXPLICIT_NOT_APPROVED.search(review_text)
-    ):
-        return False
-
-    for match in _RE_POSITIVE_APPROVED.finditer(review_text):
-        prefix = review_text[max(0, match.start() - 24) : match.start()]
-        if _RE_NEGATION_PREFIX.search(prefix):
-            continue
-        return True
-    return False
 
 
 class ProofInspectionError(ProviderPolicyError):
@@ -131,26 +107,9 @@ class ProofBundle:
 def inspect_png_file(path: Path) -> tuple[int, int]:
     """Inspect PNG file header and return (width, height) without decoding image."""
     try:
-        raw = path.read_bytes()
-    except OSError as err:
-        msg = f"Failed to read PNG file {path.name}: {err}"
-        raise ValueError(msg) from err
-
-    if len(raw) < _PNG_SIGNATURE_BYTES or not raw.startswith(PNG_HEADER):
-        msg = f"Invalid PNG signature in {path.name}"
-        raise ValueError(msg)
-    if len(raw) < _CHUNK_LEN_BYTES:
-        msg = f"Truncated PNG chunk length in {path.name}"
-        raise ValueError(msg)
-    chunk_type = raw[_IHDR_START:_IHDR_END]
-    if chunk_type != b"IHDR":
-        msg = f"Expected IHDR chunk in {path.name}, got {chunk_type!r}"
-        raise ValueError(msg)
-    if len(raw) < _DIMS_END:
-        msg = f"Truncated IHDR data in {path.name}"
-        raise ValueError(msg)
-    width, height = struct.unpack(">II", raw[_DIMS_START:_DIMS_END])
-    return width, height
+        return _shared_inspect_png_file(path, max_bytes=MAX_FILE_BYTES)
+    except QAPacketContainmentError as err:
+        raise ProofInspectionError(err.code, err.detail) from err
 
 
 def _extract_frontmatter_and_body(raw_text: str) -> tuple[dict[str, Any], str]:
@@ -215,69 +174,19 @@ def _extract_dods(frontmatter_dict: dict[str, Any], body_markdown: str) -> tuple
 def _open_regular_file_nofollow(file_path: Path) -> int:
     """Validate non-symlink regular file via lstat and open with O_NOFOLLOW + O_NONBLOCK."""
     try:
-        lstat_res = os.lstat(file_path)
-    except FileNotFoundError:
-        msg = f"Ticket file does not exist: {file_path}"
-        raise FileNotFoundError(msg) from None
-
-    if stat.S_ISLNK(lstat_res.st_mode):
-        msg = f"Ticket path must not be a symlink: {file_path}"
-        raise ProofInspectionError(_CODE_SYMLINK_ESCAPE, msg)
-    if stat.S_ISDIR(lstat_res.st_mode):
-        msg = f"Ticket path is a directory, expected file: {file_path}"
-        raise IsADirectoryError(msg)
-    if not stat.S_ISREG(lstat_res.st_mode):
-        msg = f"Ticket path is not a regular file: {file_path}"
-        raise ProofInspectionError(_CODE_INVALID_ENTRY, msg)
-
-    open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    try:
-        return os.open(file_path, open_flags)
-    except OSError as err:
-        if err.errno == errno.ELOOP:
-            msg = f"Ticket path must not be a symlink: {file_path}"
-            raise ProofInspectionError(_CODE_SYMLINK_ESCAPE, msg) from err
-        if err.errno == errno.EISDIR:
-            msg = f"Ticket path is a directory, expected file: {file_path}"
-            raise IsADirectoryError(msg) from err
-        if err.errno == errno.ENOENT:
-            msg = f"Ticket file does not exist: {file_path}"
-            raise FileNotFoundError(msg) from err
-        msg = f"Failed to open ticket file safely: {file_path} ({err})"
-        raise ProofInspectionError(_CODE_INVALID_ENTRY, msg) from err
+        return _shared_open_regular_file_nofollow(file_path)
+    except QAPacketContainmentError as err:
+        raise ProofInspectionError(err.code, err.detail) from err
 
 
 def _read_regular_file_bounded(file_path: Path, max_bytes: int) -> str:
     """Safely open regular file without following symlinks and read bounded UTF-8 bytes."""
-    fd = _open_regular_file_nofollow(file_path)
     try:
-        st = os.fstat(fd)
-        if stat.S_ISDIR(st.st_mode):
-            msg = f"Ticket path is a directory, expected file: {file_path}"
-            raise IsADirectoryError(msg)
-        if not stat.S_ISREG(st.st_mode):
-            msg = f"Ticket path is not a regular file: {file_path}"
-            raise ProofInspectionError(_CODE_INVALID_ENTRY, msg)
-        if st.st_size > max_bytes:
-            msg = f"Ticket file size {st.st_size} exceeds {max_bytes} bytes"
-            raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
-
-        chunks: list[bytes] = []
-        total_read = 0
-        while True:
-            to_read = min(_READ_CHUNK_BYTES, max_bytes + 1 - total_read)
-            chunk = os.read(fd, to_read)
-            if not chunk:
-                break
-            chunks.append(chunk)
-            total_read += len(chunk)
-            if total_read > max_bytes:
-                msg = f"Ticket file size {total_read} exceeds {max_bytes} bytes"
-                raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
-    finally:
-        os.close(fd)
-
-    return b"".join(chunks).decode("utf-8")
+        return _shared_read_regular_text_bounded(
+            file_path, max_bytes=max_bytes, chunk_bytes=_READ_CHUNK_BYTES
+        )
+    except QAPacketContainmentError as err:
+        raise ProofInspectionError(err.code, err.detail) from err
 
 
 def parse_ticket_file(ticket_path: Path) -> TicketSpecInput:
@@ -332,28 +241,8 @@ def _check_core_artifacts(
     files: dict[str, ProofFileEntry],
 ) -> DeterministicCheckResult:
     """Check 1: CORE_ARTIFACTS_PRESENT."""
-    missing: list[str] = []
-    if "git-diff.patch" not in files or files["git-diff.patch"].size_bytes == 0:
-        missing.append("git-diff.patch")
-    if "unit-test-results.txt" not in files or files["unit-test-results.txt"].size_bytes == 0:
-        missing.append("unit-test-results.txt")
-    has_build = ("build-check.txt" in files and files["build-check.txt"].size_bytes > 0) or (
-        "build-or-typecheck.txt" in files and files["build-or-typecheck.txt"].size_bytes > 0
-    )
-    if not has_build:
-        missing.append("build-check.txt (or build-or-typecheck.txt)")
-
-    if missing:
-        return DeterministicCheckResult(
-            check_id="CORE_ARTIFACTS_PRESENT",
-            passed=False,
-            detail=f"Missing or empty core artifacts: {', '.join(missing)}",
-        )
-    return DeterministicCheckResult(
-        check_id="CORE_ARTIFACTS_PRESENT",
-        passed=True,
-        detail="Core artifacts git-diff.patch, unit-test-results.txt, and build-check.txt present.",
-    )
+    res = check_core_artifacts_entries({k: v.size_bytes for k, v in files.items()})
+    return DeterministicCheckResult(check_id=res.check_id, passed=res.passed, detail=res.detail)
 
 
 def _check_unit_tests(
@@ -361,52 +250,8 @@ def _check_unit_tests(
 ) -> DeterministicCheckResult:
     """Check 2: UNIT_TESTS_EXIT_ZERO."""
     entry = files.get("unit-test-results.txt")
-    if not entry or not entry.content:
-        return DeterministicCheckResult(
-            check_id="UNIT_TESTS_EXIT_ZERO",
-            passed=False,
-            detail="unit-test-results.txt is missing or empty.",
-        )
-    content = entry.content
-
-    fail_patterns = [
-        r"\b[1-9]\d*\s+failed\b",
-        r"\b[1-9]\d*\s+failures\b",
-        r"= FAILURES =",
-        r"= ERRORS =",
-        r"\bFAIL:\s+",
-        r"exit\s*=\s*[1-9]\d*",
-        r"exit code:\s*[1-9]\d*",
-        r"exit status\s*[1-9]\d*",
-    ]
-    for pat in fail_patterns:
-        match = re.search(pat, content, re.IGNORECASE)
-        if match:
-            return DeterministicCheckResult(
-                check_id="UNIT_TESTS_EXIT_ZERO",
-                passed=False,
-                detail=f"Unit test output contains failure marker: '{match.group(0)}'",
-            )
-
-    pass_patterns = [
-        r"\b\d+\s+passed\b",
-        r"\bpassed in\b",
-        r"\btests passed\b",
-        r"\bOK\b",
-    ]
-    has_pass = any(re.search(p, content, re.IGNORECASE) for p in pass_patterns)
-    if not has_pass:
-        return DeterministicCheckResult(
-            check_id="UNIT_TESTS_EXIT_ZERO",
-            passed=False,
-            detail="unit-test-results.txt does not contain a recognized passing summary marker.",
-        )
-
-    return DeterministicCheckResult(
-        check_id="UNIT_TESTS_EXIT_ZERO",
-        passed=True,
-        detail="Unit tests executed cleanly with zero failures and verified passing summary.",
-    )
+    res = check_unit_tests_output(entry.content if entry else None)
+    return DeterministicCheckResult(check_id=res.check_id, passed=res.passed, detail=res.detail)
 
 
 def _check_build_clean(
@@ -414,40 +259,8 @@ def _check_build_clean(
 ) -> DeterministicCheckResult:
     """Check 3: BUILD_CHECK_CLEAN."""
     entry = files.get("build-check.txt") or files.get("build-or-typecheck.txt")
-    if not entry or not entry.content:
-        return DeterministicCheckResult(
-            check_id="BUILD_CHECK_CLEAN",
-            passed=False,
-            detail="build-check.txt (or build-or-typecheck.txt) is missing or empty.",
-        )
-    content = entry.content
-
-    error_patterns = [
-        r"exit\s*=\s*[1-9]\d*",
-        r"exit code:\s*[1-9]\d*",
-        r"exit status\s*[1-9]\d*",
-        r"Traceback \(most recent call last\):",
-        r"\bSyntaxError\b",
-        r"\bTypeError\b",
-        r"\bImportError\b",
-        r"\bModuleNotFoundError\b",
-        r"\bFAILED\b",
-        r"\bFailed:\s*[1-9]\d*",
-    ]
-    for pat in error_patterns:
-        match = re.search(pat, content)
-        if match:
-            return DeterministicCheckResult(
-                check_id="BUILD_CHECK_CLEAN",
-                passed=False,
-                detail=f"Build check output contains error marker: '{match.group(0)}'",
-            )
-
-    return DeterministicCheckResult(
-        check_id="BUILD_CHECK_CLEAN",
-        passed=True,
-        detail="Build, typecheck, and linter checks executed cleanly with zero error exit markers.",
-    )
+    res = check_build_output(entry.content if entry else None)
+    return DeterministicCheckResult(check_id=res.check_id, passed=res.passed, detail=res.detail)
 
 
 def _check_ui_screenshots(
@@ -702,29 +515,13 @@ def _check_no_raw_secrets(
     )
 
 
-def _verify_entry_security(
-    entry: Path,
-    resolved_proof_dir: Path,
-) -> None:
-    """Verify an entry does not violate containment or device restrictions."""
-    if entry.is_fifo() or entry.is_socket() or entry.is_block_device() or entry.is_char_device():
-        msg = f"Forbidden special device entry: {entry.name}"
-        raise ProofInspectionError(_CODE_INVALID_ENTRY, msg)
-
-    try:
-        resolved_target = entry.resolve(strict=True)
-        if not resolved_target.is_relative_to(resolved_proof_dir):
-            msg = f"Symlink {entry.name} escapes proof directory to {resolved_target}"
-            raise ProofInspectionError(_CODE_SYMLINK_ESCAPE, msg)
-    except (ValueError, RuntimeError) as err:
-        msg = f"Symlink escape verification failed for {entry.name}: {err}"
-        raise ProofInspectionError(_CODE_SYMLINK_ESCAPE, msg) from err
-
-
 def inspect_proof_directory(ticket_file: Path, proof_dir: Path) -> ProofBundle:
     """Inspect proof directory and ticket file passively without executing commands."""
     ticket = parse_ticket_file(ticket_file)
 
+    if proof_dir.is_symlink():
+        msg = f"Proof directory must not be a symlink: {proof_dir}"
+        raise ProofInspectionError(_CODE_SYMLINK_ESCAPE, msg)
     if not proof_dir.exists():
         msg = f"Proof directory does not exist: {proof_dir}"
         raise FileNotFoundError(msg)
@@ -734,15 +531,15 @@ def inspect_proof_directory(ticket_file: Path, proof_dir: Path) -> ProofBundle:
 
     resolved_proof_dir = proof_dir.resolve(strict=True)
 
+    try:
+        collected_files = collect_packet_files(resolved_proof_dir)
+    except QAPacketContainmentError as err:
+        raise ProofInspectionError(err.code, err.detail) from err
+
     total_bundle_bytes = 0
     raw_files: dict[str, ProofFileEntry] = {}
 
-    for entry in sorted(resolved_proof_dir.rglob("*")):
-        if entry.is_dir():
-            continue
-
-        _verify_entry_security(entry, resolved_proof_dir)
-
+    for rel_path, entry in collected_files.items():
         st = entry.stat()
         if st.st_size > MAX_FILE_BYTES:
             msg = f"File {entry.name} size {st.st_size} exceeds {MAX_FILE_BYTES} bytes"
@@ -753,7 +550,6 @@ def inspect_proof_directory(ticket_file: Path, proof_dir: Path) -> ProofBundle:
             msg = f"Bundle total size {total_bundle_bytes} exceeds {MAX_BUNDLE_BYTES} bytes"
             raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
 
-        rel_path = str(entry.relative_to(resolved_proof_dir))
         is_png = rel_path.lower().endswith(".png")
 
         png_dim: tuple[int, int] | None = None
@@ -761,7 +557,12 @@ def inspect_proof_directory(ticket_file: Path, proof_dir: Path) -> ProofBundle:
         if is_png:
             png_dim = inspect_png_file(entry)
         else:
-            content = entry.read_text(encoding="utf-8", errors="replace")
+            try:
+                content = _shared_read_regular_text_bounded(
+                    entry, max_bytes=MAX_FILE_BYTES, errors="replace"
+                )
+            except QAPacketContainmentError as err:
+                raise ProofInspectionError(err.code, err.detail) from err
 
         raw_files[rel_path] = ProofFileEntry(
             rel_path=rel_path,

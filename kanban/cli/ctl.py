@@ -23,6 +23,7 @@ from kanban.cli.ops import (
     register_ops_subparsers,
 )
 from kanban.cli.verify_cutover import register_cutover_subparsers
+from kanban.cli.verify_qa_packets import register_verify_qa_packets_subparser
 from kanban.logging import configure_logging
 from kanban.ops.verify_install import run_install_verification
 from kanban.security.keys import load_key_material
@@ -115,6 +116,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     register_db_subparsers(subparsers)
     register_lemmas_subparsers(subparsers)
     register_verify_install_subparser(subparsers)
+    register_verify_qa_packets_subparser(subparsers)
 
     try:
         args = parser.parse_args(raw_argv)
