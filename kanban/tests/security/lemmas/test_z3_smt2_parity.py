@@ -35,7 +35,7 @@ def test_z3_proves_all_32_canonical_lemmas_and_non_vacuity() -> None:
     robdd_results = {res.lemma_id: res for res in report.results}
     smt2_scripts = export_catalog_smt2(dag)
 
-    assert len(smt2_scripts) == 32
+    assert len(smt2_scripts) == 39
 
     for lemma_id, script in smt2_scripts.items():
         spec = dag.get(lemma_id)
@@ -68,7 +68,7 @@ def test_z3_kills_all_23_mutation_canaries() -> None:
         for base_spec in dag.topological_specs()
         for canary in base_spec.mutation_canaries
     ]
-    assert len(canaries) == 23
+    assert len(canaries) == 47
 
     for base_spec, canary in canaries:
         mutated_spec = LemmaSpec(

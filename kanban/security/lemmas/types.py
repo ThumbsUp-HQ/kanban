@@ -6,7 +6,12 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final
 
-from kanban.security.lemmas.ast import SymExpr, canonical_expr_bytes, length_prefixed_sha256
+from kanban.security.lemmas.ast import (
+    SymExpr,
+    canonical_expr_bytes,
+    length_prefixed_bytes,
+    length_prefixed_sha256,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -134,6 +139,30 @@ class MutationCanary:
             raise ValueError(msg)
 
 
+def _canonical_canary_bytes(canary: MutationCanary) -> bytes:
+    """Serialize a MutationCanary with injective length-prefixed framing."""
+    parts: list[bytes | str] = [
+        "MutationCanary",
+        canary.canary_id,
+        canary.description,
+    ]
+    if canary.defective_assumptions is None:
+        parts.append("0")
+    else:
+        parts.extend(
+            (
+                "1",
+                str(len(canary.defective_assumptions)),
+                *(canonical_expr_bytes(a) for a in canary.defective_assumptions),
+            )
+        )
+    if canary.defective_obligation is None:
+        parts.append("0")
+    else:
+        parts.extend(("1", canonical_expr_bytes(canary.defective_obligation)))
+    return length_prefixed_bytes(*parts)
+
+
 def compute_spec_sha256(  # noqa: PLR0913
     *,
     lemma_id: str,
@@ -142,10 +171,12 @@ def compute_spec_sha256(  # noqa: PLR0913
     assumptions: tuple[SymExpr, ...],
     obligation: SymExpr,
     depends_on: tuple[str, ...],
+    drt_oracle_id: str | None = None,
+    mutation_canaries: tuple[MutationCanary, ...] = (),
 ) -> str:
     """Compute canonical length-prefixed SHA-256 digest of a lemma's logical spec."""
     parts: list[bytes | str] = [
-        "kb-lemma-spec/v1",
+        "kb-lemma-spec/v2",
         lemma_id,
         tier.value,
         domain.value,
@@ -155,6 +186,12 @@ def compute_spec_sha256(  # noqa: PLR0913
         str(len(depends_on)),
         *sorted(depends_on),
     ]
+    if drt_oracle_id is None:
+        parts.append("0")
+    else:
+        parts.extend(("1", drt_oracle_id))
+    parts.append(str(len(mutation_canaries)))
+    parts.extend(_canonical_canary_bytes(canary) for canary in mutation_canaries)
     return length_prefixed_sha256(*parts)
 
 
@@ -190,6 +227,8 @@ class LemmaSpec:
                 assumptions=self.assumptions,
                 obligation=self.obligation,
                 depends_on=self.depends_on,
+                drt_oracle_id=self.drt_oracle_id,
+                mutation_canaries=self.mutation_canaries,
             )
             object.__setattr__(self, "spec_sha256", digest)
 

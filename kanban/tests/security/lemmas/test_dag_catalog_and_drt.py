@@ -41,9 +41,9 @@ if TYPE_CHECKING:
 
 
 def test_canonical_32_lemma_catalog_proves_under_250ms_with_witnesses_and_canaries() -> None:
-    """Verify 100% of the 32-lemma 4-tier catalog proves PROVEN in < 250ms with CV <= 0.15."""
+    """Verify 100% of the 39-lemma 4-tier catalog proves PROVEN in < 250ms with CV <= 0.15."""
     specs = get_canonical_lemma_specs()
-    assert len(specs) == 32
+    assert len(specs) == 39
 
     tiers_present = {s.tier for s in specs}
     assert tiers_present == {
@@ -56,7 +56,7 @@ def test_canonical_32_lemma_catalog_proves_under_250ms_with_witnesses_and_canari
     assert domains_present == set(LemmaDomain)
 
     dag = build_canonical_lemma_dag()
-    assert len(dag) == 32
+    assert len(dag) == 39
     assert len(dag.catalog_merkle_root) == 64
     assert len(dag.reflected_constants_sha256) == 64
 
@@ -64,8 +64,8 @@ def test_canonical_32_lemma_catalog_proves_under_250ms_with_witnesses_and_canari
     report = dag.prove_all(prover)
 
     assert report.all_proven is True
-    assert report.summary_counts["PROVEN"] == 32
-    assert report.summary_counts["total"] == 32
+    assert report.summary_counts["PROVEN"] == 39
+    assert report.summary_counts["total"] == 39
     assert report.summary_counts["COUNTEREXAMPLE"] == 0
     assert report.summary_counts["STALE_DEPENDENCY"] == 0
     assert report.summary_counts["VACUOUS_ASSUMPTIONS"] == 0
@@ -84,31 +84,37 @@ def test_canonical_32_lemma_catalog_proves_under_250ms_with_witnesses_and_canari
         if res.complexity.max_bdd_nodes >= MIN_NODES_FOR_CV_GATE:
             assert res.complexity.node_count_cv <= 0.15
 
-        if spec.tier in (LemmaTier.INVARIANT, LemmaTier.THEOREM):
-            assert res.complexity.permutations_checked == 8
+        assert res.complexity.permutations_checked == 8
 
         assert res.canaries_killed == len(spec.mutation_canaries)
         total_canaries_killed += res.canaries_killed
 
-    assert total_canaries_killed >= 20
+    assert total_canaries_killed >= 40
 
     report_dict = report.to_dict()
     assert report_dict["schema_version"] == "kb-lemma-report/v1"
     assert report_dict["all_proven"] is True
-    assert len(report_dict["lemmas"]) == 32
+    assert len(report_dict["lemmas"]) == 39
 
 
 def test_untraced_full_catalog_proof_and_256_sample_drt_under_250ms() -> None:
-    """Verify full K=8 + 23-canary catalog proof + 256-sample DRT finishes in < 250ms."""
+    """Verify full K=8 + 47-canary catalog proof + 256-sample DRT finishes in < 250ms."""
     dag = build_canonical_lemma_dag()
     previous_trace = sys.gettrace()
+    cov_tool_id = sys.monitoring.COVERAGE_ID
+    has_cov_tool = sys.monitoring.get_tool(cov_tool_id) is not None
+    prev_cov_events = sys.monitoring.get_events(cov_tool_id) if has_cov_tool else 0
     sys.settrace(None)
+    if has_cov_tool and prev_cov_events:
+        sys.monitoring.set_events(cov_tool_id, 0)
     try:
         t0 = time.perf_counter()
         proof_report = dag.prove_all(FiniteDomainProver(permutations=8), verify_canaries=True)
         drt_report = run_drt_suite(dag, seed=DEFAULT_DRT_SEED, samples_per_lemma=256)
         combined_ms = (time.perf_counter() - t0) * 1000.0
     finally:
+        if has_cov_tool and prev_cov_events:
+            sys.monitoring.set_events(cov_tool_id, prev_cov_events)
         sys.settrace(previous_trace)
 
     assert proof_report.all_proven is True

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import math
 import random
 import statistics
 import time
@@ -52,7 +51,6 @@ from kanban.security.lemmas.types import (
     CounterexampleModel,
     LemmaProofResult,
     LemmaSpec,
-    LemmaTier,
     ProofVerdict,
 )
 
@@ -68,6 +66,7 @@ __all__ = [
     "FiniteDomainProver",
     "LemmaVerificationInternalError",
     "MutationCanarySurvivedError",
+    "extract_obligation_antecedents",
 ]
 
 MAX_BDD_NODES_PER_LEMMA: Final[int] = 16_384
@@ -76,6 +75,7 @@ DEFAULT_PERMUTATIONS: Final[int] = 8
 DEFAULT_COMPLEXITY_CV_CEILING: Final[float] = 0.15
 MIN_NODES_FOR_CV_GATE: Final[int] = 32
 _FIRST_VAR_NODE: Final[int] = 2
+_TERMINAL_SENTINEL_LEVEL: Final[int] = 1_000_000_000
 
 
 class _ComplexityBudgetExceededError(Exception):
@@ -93,14 +93,19 @@ class LemmaVerificationInternalError(RuntimeError):
 class _RobddArena:
     """Hash-consed Reduced Ordered Binary Decision Diagram arena."""
 
-    __slots__ = ("_ite_memo", "_max_nodes", "_nodes", "_unique")
+    __slots__ = ("_and_memo", "_iff_memo", "_max_nodes", "_nodes", "_not_memo", "_unique")
 
     def __init__(self, *, max_nodes: int = MAX_BDD_NODES_PER_LEMMA) -> None:
         self._max_nodes = min(max_nodes, GLOBAL_MAX_BDD_NODES)
-        # Terminal 0 = FALSE, Terminal 1 = TRUE
-        self._nodes: list[tuple[int, int, int]] = [(-1, 0, 0), (-1, 1, 1)]
-        self._unique: dict[tuple[int, int, int], int] = {}
-        self._ite_memo: dict[tuple[int, int, int], int] = {}
+        # Terminal 0 = FALSE, Terminal 1 = TRUE (sentinel level > all variable levels)
+        self._nodes: list[tuple[int, int, int]] = [
+            (_TERMINAL_SENTINEL_LEVEL, 0, 0),
+            (_TERMINAL_SENTINEL_LEVEL, 1, 1),
+        ]
+        self._unique: dict[int, int] = {}
+        self._and_memo: dict[int, int] = {}
+        self._iff_memo: dict[int, int] = {}
+        self._not_memo: dict[int, int] = {0: 1, 1: 0}
 
     @property
     def node_count(self) -> int:
@@ -128,79 +133,144 @@ class _RobddArena:
         """Create or lookup a canonical reduced ROBDD node."""
         if low == high:
             return low
-        key = (level, low, high)
-        existing = self._unique.get(key)
+        ukey = (level << 32) | (low << 16) | high
+        existing = self._unique.get(ukey)
         if existing is not None:
             return existing
         if len(self._nodes) >= self._max_nodes:
             raise _ComplexityBudgetExceededError
         node_id = len(self._nodes)
-        self._nodes.append(key)
-        self._unique[key] = node_id
+        self._nodes.append((level, low, high))
+        self._unique[ukey] = node_id
         return node_id
 
     def var_node(self, level: int) -> int:
         """Return ROBDD node testing variable at given level."""
         return self.mk_node(level, 0, 1)
 
-    def ite(self, f: int, g: int, h: int) -> int:
-        """Compute canonical If-Then-Else: (f AND g) OR (NOT f AND h)."""
-        if f == 1:
-            return g
-        if f == 0:
-            return h
-        if g == 1 and h == 0:
-            return f
-        if g == h:
-            return g
+    def bdd_not(self, a: int) -> int:
+        """Negate ROBDD node with per-node memoization."""
+        cached = self._not_memo.get(a)
+        if cached is not None:
+            return cached
+        level, low, high = self._nodes[a]
+        nl = self.bdd_not(low)
+        nh = self.bdd_not(high)
+        res = self.mk_node(level, nl, nh)
+        self._not_memo[a] = res
+        self._not_memo[res] = a
+        return res
 
-        memo_key = (f, g, h)
-        cached = self._ite_memo.get(memo_key)
+    def bdd_and(self, a: int, b: int) -> int:  # noqa: C901, PLR0912
+        """Conjoin two ROBDD nodes with commutative integer-key memoization."""
+        if a == 0 or b == 0:
+            return 0
+        if a == 1:
+            return b
+        if b in (1, a):
+            return a
+        if a > b:
+            a, b = b, a
+        mkey = (a << 16) | b
+        memo = self._and_memo
+        cached = memo.get(mkey)
         if cached is not None:
             return cached
 
         nodes = self._nodes
-        fn = nodes[f]
-        gn = nodes[g]
-        hn = nodes[h]
-        top = math.inf
-        if f >= _FIRST_VAR_NODE:
-            top = fn[0]
-        if g >= _FIRST_VAR_NODE and gn[0] < top:
-            top = gn[0]
-        if h >= _FIRST_VAR_NODE and hn[0] < top:
-            top = hn[0]
-        top_level = int(top)
+        an = nodes[a]
+        bn = nodes[b]
+        al = an[0]
+        bl = bn[0]
+        if al == bl:
+            top = al
+            rl = self.bdd_and(an[1], bn[1])
+            rh = self.bdd_and(an[2], bn[2])
+        elif al < bl:
+            top = al
+            rl = self.bdd_and(an[1], b)
+            rh = self.bdd_and(an[2], b)
+        else:
+            top = bl
+            rl = self.bdd_and(a, bn[1])
+            rh = self.bdd_and(a, bn[2])
 
-        f_low, f_high = (fn[1], fn[2]) if fn[0] == top_level else (f, f)
-        g_low, g_high = (gn[1], gn[2]) if gn[0] == top_level else (g, g)
-        h_low, h_high = (hn[1], hn[2]) if hn[0] == top_level else (h, h)
-
-        res_low = self.ite(f_low, g_low, h_low)
-        res_high = self.ite(f_high, g_high, h_high)
-        res = self.mk_node(top_level, res_low, res_high)
-        self._ite_memo[memo_key] = res
+        if rl == rh:
+            res = rl
+        else:
+            ukey = (top << 32) | (rl << 16) | rh
+            unique = self._unique
+            existing = unique.get(ukey)
+            if existing is not None:
+                res = existing
+            else:
+                if len(nodes) >= self._max_nodes:
+                    raise _ComplexityBudgetExceededError
+                res = len(nodes)
+                nodes.append((top, rl, rh))
+                unique[ukey] = res
+        memo[mkey] = res
         return res
 
-    def bdd_not(self, a: int) -> int:
-        """Negate ROBDD node."""
-        return self.ite(a, 0, 1)
-
-    def bdd_and(self, a: int, b: int) -> int:
-        """Conjoin two ROBDD nodes."""
-        return self.ite(a, b, 0)
-
     def bdd_or(self, a: int, b: int) -> int:
-        """Disjoin two ROBDD nodes."""
-        return self.ite(a, 1, b)
-
-    def bdd_iff(self, a: int, b: int) -> int:
-        """Bi-implication of two ROBDD nodes."""
-        return self.ite(a, b, self.bdd_not(b))
+        """Disjoin two ROBDD nodes via De Morgan over cached bdd_not/bdd_and."""
+        if a == 1 or b == 1:
+            return 1
+        if a == 0:
+            return b
+        if b in (0, a):
+            return a
+        return self.bdd_not(self.bdd_and(self.bdd_not(a), self.bdd_not(b)))
 
     def bdd_implies(self, a: int, b: int) -> int:
         """Implication (a => b) of two ROBDD nodes."""
-        return self.ite(a, b, 1)
+        if a == 0 or b in (1, a):
+            return 1
+        if a == 1:
+            return b
+        return self.bdd_not(self.bdd_and(a, self.bdd_not(b)))
+
+    def bdd_iff(self, a: int, b: int) -> int:  # noqa: PLR0911
+        """Bi-implication of two ROBDD nodes with commutative memoization."""
+        if a == b:
+            return 1
+        if a == 1:
+            return b
+        if b == 1:
+            return a
+        if a == 0:
+            return self.bdd_not(b)
+        if b == 0:
+            return self.bdd_not(a)
+        if a > b:
+            a, b = b, a
+        mkey = (a << 16) | b
+        memo = self._iff_memo
+        cached = memo.get(mkey)
+        if cached is not None:
+            return cached
+
+        nodes = self._nodes
+        an = nodes[a]
+        bn = nodes[b]
+        al = an[0]
+        bl = bn[0]
+        if al == bl:
+            top = al
+            rl = self.bdd_iff(an[1], bn[1])
+            rh = self.bdd_iff(an[2], bn[2])
+        elif al < bl:
+            top = al
+            rl = self.bdd_iff(an[1], b)
+            rh = self.bdd_iff(an[2], b)
+        else:
+            top = bl
+            rl = self.bdd_iff(a, bn[1])
+            rh = self.bdd_iff(a, bn[2])
+
+        res = self.mk_node(top, rl, rh)
+        memo[mkey] = res
+        return res
 
     def extract_sat_bits(self, root: int) -> dict[int, bool]:
         """Extract one deterministic satisfying path from root to terminal 1."""
@@ -340,28 +410,93 @@ def _order_components_by_width(
     return ordered
 
 
+def _collect_defined_bv_names(exprs: Sequence[SymExpr]) -> set[str]:
+    """Identify bitvector variables functionally defined via SymEq(var, compound_expr)."""
+    defined: set[str] = set()
+    worklist = list(exprs)
+    while worklist:
+        node = worklist.pop()
+        if isinstance(node, SymAnd):
+            worklist.extend(node.operands)
+        elif isinstance(node, SymImplies):
+            worklist.append(node.consequent)
+        elif isinstance(node, SymEq) and node.left.sort == "bv":
+            if isinstance(node.left, (BitVecVar, EnumVar, EntityVar, FinSetVar)) and not isinstance(
+                node.right, (BitVecVar, EnumVar, EntityVar, FinSetVar, BitVecConst)
+            ):
+                defined.add(node.left.name)
+            elif isinstance(
+                node.right, (BitVecVar, EnumVar, EntityVar, FinSetVar)
+            ) and not isinstance(
+                node.left, (BitVecVar, EnumVar, EntityVar, FinSetVar, BitVecConst)
+            ):
+                defined.add(node.right.name)
+    return defined
+
+
 def _interleave_component_bits(
     comp: Sequence[_BvDecl],
     rng: random.Random | None,
+    defined_bv_names: set[str],
 ) -> list[tuple[str, int]]:
     """Interleave LSB-to-MSB bit slices within a single connected bitvector component."""
-    non_finset = sorted(
-        (v for v in comp if not isinstance(v, FinSetVar)),
+    in_non_finset = sorted(
+        (v for v in comp if not isinstance(v, FinSetVar) and v.name not in defined_bv_names),
         key=lambda v: (v.bit_width, v.name),
     )
-    finset = sorted(
-        (v for v in comp if isinstance(v, FinSetVar)),
+    out_non_finset = sorted(
+        (v for v in comp if not isinstance(v, FinSetVar) and v.name in defined_bv_names),
+        key=lambda v: (v.bit_width, v.name),
+    )
+    in_finset = sorted(
+        (v for v in comp if isinstance(v, FinSetVar) and v.name not in defined_bv_names),
+        key=lambda v: (v.bit_width, v.name),
+    )
+    out_finset = sorted(
+        (v for v in comp if isinstance(v, FinSetVar) and v.name in defined_bv_names),
         key=lambda v: (v.bit_width, v.name),
     )
     if rng is not None:
-        rng.shuffle(non_finset)
-        rng.shuffle(finset)
-    comp_ordered = [*non_finset, *finset]
+        rng.shuffle(in_non_finset)
+        rng.shuffle(out_non_finset)
+        rng.shuffle(in_finset)
+        rng.shuffle(out_finset)
+    comp_ordered = [*in_non_finset, *out_non_finset, *in_finset, *out_finset]
     comp_width = max(v.bit_width for v in comp_ordered)
     pairs: list[tuple[str, int]] = []
     for bit_idx in range(comp_width):
         pairs.extend((v.name, bit_idx) for v in comp_ordered if bit_idx < v.bit_width)
     return pairs
+
+
+class _OrderPartition:
+    """Precomputed structural variable partition shared across all K permutations of a lemma."""
+
+    __slots__ = (
+        "defined_bv_names",
+        "input_bools",
+        "output_bools",
+        "raw_components",
+        "trigger_bools",
+    )
+
+    def __init__(
+        self,
+        variables: Mapping[str, VariableDecl],
+        exprs: Sequence[SymExpr],
+    ) -> None:
+        bv_by_name: dict[str, _BvDecl] = {}
+        bool_vars: list[BoolVar] = []
+        for name, var in variables.items():
+            if isinstance(var, BoolVar):
+                bool_vars.append(var)
+            else:
+                bv_by_name[name] = var
+        self.raw_components = _group_bv_components(bv_by_name, exprs) if bv_by_name else []
+        self.defined_bv_names = _collect_defined_bv_names(exprs) if bv_by_name else set()
+        self.trigger_bools, self.input_bools, self.output_bools = _partition_bool_names(
+            bool_vars, exprs
+        )
 
 
 def _build_interleaved_order(
@@ -370,6 +505,7 @@ def _build_interleaved_order(
     exprs: Sequence[SymExpr] = (),
     seed_bytes: bytes | None = None,
     custom_bit_order: Sequence[tuple[str, int]] | None = None,
+    partition: _OrderPartition | None = None,
 ) -> dict[tuple[str, int], int]:
     """Assign ROBDD variable levels using component-local bit-slice interleaving.
 
@@ -381,27 +517,22 @@ def _build_interleaved_order(
     if custom_bit_order is not None:
         return {pair: idx for idx, pair in enumerate(custom_bit_order)}
 
-    bv_by_name: dict[str, _BvDecl] = {}
-    bool_vars: list[BoolVar] = []
-    for name, var in variables.items():
-        if isinstance(var, BoolVar):
-            bool_vars.append(var)
-        else:
-            bv_by_name[name] = var
+    part = partition if partition is not None else _OrderPartition(variables, exprs)
 
     rng: random.Random | None = None
     if seed_bytes is not None:
         seed_int = int.from_bytes(seed_bytes[:8], "big")
         rng = random.Random(seed_int)  # noqa: S311
 
-    raw_components = _group_bv_components(bv_by_name, exprs) if bv_by_name else []
-    components = _order_components_by_width(raw_components, rng)
+    components = _order_components_by_width(part.raw_components, rng)
 
     ordered_pairs: list[tuple[str, int]] = []
     for comp in components:
-        ordered_pairs.extend(_interleave_component_bits(comp, rng))
+        ordered_pairs.extend(_interleave_component_bits(comp, rng, part.defined_bv_names))
 
-    trigger_bools, input_bools, output_bools = _partition_bool_names(bool_vars, exprs)
+    trigger_bools = list(part.trigger_bools)
+    input_bools = list(part.input_bools)
+    output_bools = list(part.output_bools)
     if rng is not None:
         rng.shuffle(trigger_bools)
         rng.shuffle(input_bools)
@@ -414,9 +545,9 @@ def _build_interleaved_order(
 
 
 class _BitBlaster:
-    """Compiles SymExpr trees into ROBDD boolean and bitvector nodes."""
+    """Compiles SymExpr trees into ROBDD boolean and bitvector nodes with DAG memoization."""
 
-    __slots__ = ("_arena", "_level_map", "_vars")
+    __slots__ = ("_arena", "_bool_cache", "_bv_cache", "_level_map", "_vars")
 
     def __init__(
         self,
@@ -427,8 +558,19 @@ class _BitBlaster:
         self._arena = arena
         self._vars = variables
         self._level_map = level_map
+        self._bool_cache: dict[SymExpr, int] = {}
+        self._bv_cache: dict[SymExpr, tuple[int, ...]] = {}
 
-    def compile_bool(self, expr: SymExpr) -> int:  # noqa: C901, PLR0911, PLR0912
+    def compile_bool(self, expr: SymExpr) -> int:
+        """Compile a boolean SymExpr into a single ROBDD node ID (memoized)."""
+        cached = self._bool_cache.get(expr)
+        if cached is not None:
+            return cached
+        res = self._compile_bool_uncached(expr)
+        self._bool_cache[expr] = res
+        return res
+
+    def _compile_bool_uncached(self, expr: SymExpr) -> int:  # noqa: C901, PLR0911, PLR0912
         """Compile a boolean SymExpr into a single ROBDD node ID."""
         arena = self._arena
         match expr:
@@ -498,6 +640,15 @@ class _BitBlaster:
                 raise TypeError(msg)
 
     def compile_bv(self, expr: SymExpr) -> tuple[int, ...]:
+        """Compile a bitvector SymExpr into an LSB-first tuple of ROBDD node IDs (memoized)."""
+        cached = self._bv_cache.get(expr)
+        if cached is not None:
+            return cached
+        res = self._compile_bv_uncached(expr)
+        self._bv_cache[expr] = res
+        return res
+
+    def _compile_bv_uncached(self, expr: SymExpr) -> tuple[int, ...]:
         """Compile a bitvector SymExpr into an LSB-first tuple of ROBDD node IDs."""
         arena = self._arena
         match expr:
@@ -570,6 +721,114 @@ def _format_assignment_summary(assignments: Mapping[str, AssignmentValue]) -> st
     return ", ".join(parts)
 
 
+def extract_obligation_antecedents(obligation: SymExpr) -> tuple[SymExpr, ...]:
+    """Extract top-level SymImplies antecedents (recursing into top-level SymAnd conjuncts)."""
+    if isinstance(obligation, SymImplies):
+        return (obligation.antecedent,)
+    if isinstance(obligation, SymAnd):
+        collected: list[SymExpr] = []
+        for operand in obligation.operands:
+            collected.extend(extract_obligation_antecedents(operand))
+        return tuple(collected)
+    return ()
+
+
+def _verify_antecedent_non_vacuity(  # noqa: PLR0913
+    *,
+    spec: LemmaSpec,
+    arena: _RobddArena,
+    blaster: _BitBlaster,
+    assumptions_bdd: int,
+    all_assumptions: Sequence[SymExpr],
+    level_map: Mapping[tuple[str, int], int],
+    variables: Mapping[str, VariableDecl],
+) -> tuple[bool, dict[str, AssignmentValue] | None, int]:
+    """Check SAT(all_assumptions AND antecedent) for every top-level SymImplies conjunct."""
+    antecedents = extract_obligation_antecedents(spec.obligation)
+    if not antecedents:
+        witness_bits = arena.extract_sat_bits(assumptions_bdd)
+        witness = _decode_assignment(witness_bits, level_map, variables)
+        if not all(bool(eval_expr(g, witness)) for g in all_assumptions):
+            msg = f"Internal ROBDD non-vacuity witness mismatch on {spec.lemma_id}"
+            raise LemmaVerificationInternalError(msg)
+        return True, witness, arena.reachable_node_count(assumptions_bdd)
+
+    first_witness: dict[str, AssignmentValue] | None = None
+    joint_bdd = assumptions_bdd
+    for ant_expr in antecedents:
+        ant_bdd = blaster.compile_bool(ant_expr)
+        trig_bdd = arena.bdd_and(assumptions_bdd, ant_bdd)
+        if trig_bdd == 0:
+            return False, None, arena.reachable_node_count(assumptions_bdd, ant_bdd)
+        trig_bits = arena.extract_sat_bits(trig_bdd)
+        trig_witness = _decode_assignment(trig_bits, level_map, variables)
+        if not (
+            all(bool(eval_expr(g, trig_witness)) for g in all_assumptions)
+            and bool(eval_expr(ant_expr, trig_witness))
+        ):
+            msg = f"Internal ROBDD antecedent non-vacuity witness mismatch on {spec.lemma_id}"
+            raise LemmaVerificationInternalError(msg)
+        if first_witness is None:
+            first_witness = trig_witness
+        joint_bdd = arena.bdd_and(joint_bdd, ant_bdd)
+
+    if joint_bdd != 0:
+        joint_witness = _decode_assignment(arena.extract_sat_bits(joint_bdd), level_map, variables)
+        if all(bool(eval_expr(g, joint_witness)) for g in (*all_assumptions, *antecedents)):
+            return True, joint_witness, arena.reachable_node_count(joint_bdd)
+
+    return True, first_witness, arena.reachable_node_count(assumptions_bdd)
+
+
+def _verify_mutation_canaries(
+    spec: LemmaSpec,
+    *,
+    max_nodes: int,
+) -> int:
+    """Compile and cross-verify every MutationCanary via independent eval_expr checks."""
+    killed = 0
+    canary_cap = max(max_nodes, MAX_BDD_NODES_PER_LEMMA)
+    for canary in spec.mutation_canaries:
+        c_assumps_raw = (
+            canary.defective_assumptions
+            if canary.defective_assumptions is not None
+            else spec.assumptions
+        )
+        c_oblig = (
+            canary.defective_obligation
+            if canary.defective_obligation is not None
+            else spec.obligation
+        )
+        canary_vars = collect_variables(*c_assumps_raw, c_oblig)
+        canary_guards = (*domain_constraints_for_vars(canary_vars), *c_assumps_raw)
+        c_map = _build_interleaved_order(canary_vars, exprs=(*canary_guards, c_oblig))
+        c_arena = _RobddArena(max_nodes=canary_cap)
+        c_blaster = _BitBlaster(c_arena, canary_vars, c_map)
+        c_assump = 1
+        for g in canary_guards:
+            c_assump = c_arena.bdd_and(c_assump, c_blaster.compile_bool(g))
+        c_refute = c_arena.bdd_and(c_assump, c_arena.bdd_not(c_blaster.compile_bool(c_oblig)))
+        if c_refute == 0:
+            msg = (
+                f"Mutation canary {canary.canary_id!r} on {spec.lemma_id!r} "
+                f"survived without counterexample ({canary.description})"
+            )
+            raise MutationCanarySurvivedError(msg)
+        c_cex_bits = c_arena.extract_sat_bits(c_refute)
+        c_cex_map = _decode_assignment(c_cex_bits, c_map, canary_vars)
+        if not (
+            all(bool(eval_expr(g, c_cex_map)) for g in canary_guards)
+            and not bool(eval_expr(c_oblig, c_cex_map))
+        ):
+            msg = (
+                f"Internal ROBDD canary counterexample mismatch on "
+                f"{spec.lemma_id!r} ({canary.canary_id!r})"
+            )
+            raise LemmaVerificationInternalError(msg)
+        killed += 1
+    return killed
+
+
 class FiniteDomainProver:
     """Deterministic zero-dependency QF_BV ROBDD prover with stability & canary gates."""
 
@@ -585,7 +844,7 @@ class FiniteDomainProver:
         self._permutations = max(1, permutations)
         self._cv_ceiling = cv_ceiling
 
-    def prove_lemma(  # noqa: C901, PLR0912, PLR0915
+    def prove_lemma(  # noqa: C901, PLR0915
         self,
         spec: LemmaSpec,
         *,
@@ -602,22 +861,27 @@ class FiniteDomainProver:
         all_assumptions = (*domain_guards, *spec.assumptions)
 
         perm_count = (
-            permutations_override
+            max(1, permutations_override)
             if permutations_override is not None
-            else (
-                self._permutations
-                if spec.tier in (LemmaTier.INVARIANT, LemmaTier.THEOREM)
-                else min(2, self._permutations)
-            )
+            else self._permutations
         )
         if custom_bit_order is not None:
             perm_count = 1
 
         all_exprs = (*all_assumptions, spec.obligation)
+        order_partition = (
+            _OrderPartition(variables, all_exprs) if custom_bit_order is None else None
+        )
+        node_counts: list[int] = []
+        perms_attempted = 0
         try:
-            # Permutation 0: Canonical interleaved-bit proof + non-vacuity check
+            # Permutation 0: Canonical interleaved-bit proof + antecedent non-vacuity check
+            perms_attempted = 1
             level_map_0 = _build_interleaved_order(
-                variables, exprs=all_exprs, custom_bit_order=custom_bit_order
+                variables,
+                exprs=all_exprs,
+                custom_bit_order=custom_bit_order,
+                partition=order_partition,
             )
             arena_0 = _RobddArena(max_nodes=self._max_nodes)
             blaster_0 = _BitBlaster(arena_0, variables, level_map_0)
@@ -628,8 +892,9 @@ class FiniteDomainProver:
                 if assumptions_bdd == 0:
                     break
 
-            # 1. Mandatory Non-Vacuity Gate (SAT(Assumptions))
+            # 1. Mandatory Assumption Non-Vacuity Gate (SAT(Assumptions))
             if assumptions_bdd == 0:
+                vac_nodes = arena_0.reachable_node_count(assumptions_bdd)
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 return LemmaProofResult(
                     lemma_id=spec.lemma_id,
@@ -642,9 +907,9 @@ class FiniteDomainProver:
                     counterexample=None,
                     complexity=ComplexityMetrics(
                         permutations_checked=1,
-                        seed_node_counts=(arena_0.node_count,),
-                        max_bdd_nodes=arena_0.node_count,
-                        mean_bdd_nodes=float(arena_0.node_count),
+                        seed_node_counts=(vac_nodes,),
+                        max_bdd_nodes=vac_nodes,
+                        mean_bdd_nodes=float(vac_nodes),
                         node_count_cv=0.0,
                         solve_time_ms=elapsed_ms,
                         stable=True,
@@ -653,17 +918,18 @@ class FiniteDomainProver:
                     canaries_total=len(spec.mutation_canaries),
                 )
 
-            witness_bits = arena_0.extract_sat_bits(assumptions_bdd)
-            non_vacuous_witness = _decode_assignment(witness_bits, level_map_0, variables)
-            if not all(bool(eval_expr(g, non_vacuous_witness)) for g in all_assumptions):
-                msg = f"Internal ROBDD non-vacuity witness mismatch on {spec.lemma_id}"
-                raise LemmaVerificationInternalError(msg)
-
             # 2. Refutation Proof: UNSAT(Assumptions AND NOT Obligation)
             obligation_bdd = blaster_0.compile_bool(spec.obligation)
+            live_0 = arena_0.reachable_node_count(assumptions_bdd, obligation_bdd)
             negated_goal_bdd = arena_0.bdd_and(assumptions_bdd, arena_0.bdd_not(obligation_bdd))
 
             if negated_goal_bdd != 0:
+                base_witness_bits = arena_0.extract_sat_bits(assumptions_bdd)
+                base_witness = _decode_assignment(base_witness_bits, level_map_0, variables)
+                if not all(bool(eval_expr(g, base_witness)) for g in all_assumptions):
+                    msg = f"Internal ROBDD non-vacuity witness mismatch on {spec.lemma_id}"
+                    raise LemmaVerificationInternalError(msg)
+
                 cex_bits = arena_0.extract_sat_bits(negated_goal_bdd)
                 cex_map = _decode_assignment(cex_bits, level_map_0, variables)
                 if not (
@@ -681,16 +947,50 @@ class FiniteDomainProver:
                     spec_sha256=spec.spec_sha256,
                     merkle_sha256=effective_merkle,
                     verdict=ProofVerdict.COUNTEREXAMPLE,
-                    non_vacuous_witness=non_vacuous_witness,
+                    non_vacuous_witness=base_witness,
                     counterexample=CounterexampleModel(
                         assignments=cex_map,
                         decoded_summary=_format_assignment_summary(cex_map),
                     ),
                     complexity=ComplexityMetrics(
                         permutations_checked=1,
-                        seed_node_counts=(arena_0.node_count,),
-                        max_bdd_nodes=arena_0.node_count,
-                        mean_bdd_nodes=float(arena_0.node_count),
+                        seed_node_counts=(live_0,),
+                        max_bdd_nodes=live_0,
+                        mean_bdd_nodes=float(live_0),
+                        node_count_cv=0.0,
+                        solve_time_ms=elapsed_ms,
+                        stable=True,
+                    ),
+                    canaries_killed=0,
+                    canaries_total=len(spec.mutation_canaries),
+                )
+
+            # 2b. Antecedent-Trigger Non-Vacuity Gate: SAT(all_assumptions AND antecedent)
+            non_vac_ok, non_vacuous_witness, vac_reach_nodes = _verify_antecedent_non_vacuity(
+                spec=spec,
+                arena=arena_0,
+                blaster=blaster_0,
+                assumptions_bdd=assumptions_bdd,
+                all_assumptions=all_assumptions,
+                level_map=level_map_0,
+                variables=variables,
+            )
+            if not non_vac_ok:
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                return LemmaProofResult(
+                    lemma_id=spec.lemma_id,
+                    tier=spec.tier,
+                    domain=spec.domain,
+                    spec_sha256=spec.spec_sha256,
+                    merkle_sha256=effective_merkle,
+                    verdict=ProofVerdict.VACUOUS_ASSUMPTIONS,
+                    non_vacuous_witness=None,
+                    counterexample=None,
+                    complexity=ComplexityMetrics(
+                        permutations_checked=1,
+                        seed_node_counts=(vac_reach_nodes,),
+                        max_bdd_nodes=vac_reach_nodes,
+                        mean_bdd_nodes=float(vac_reach_nodes),
                         node_count_cv=0.0,
                         solve_time_ms=elapsed_ms,
                         stable=True,
@@ -700,15 +1000,18 @@ class FiniteDomainProver:
                 )
 
             # 3. Seed-Permutation Stability Check (Dafny measure-complexity)
-            live_0 = arena_0.reachable_node_count(assumptions_bdd, obligation_bdd)
-            node_counts: list[int] = [live_0]
+            node_counts.append(live_0)
             spec_key = spec.spec_sha256.encode("ascii")
             for perm_idx in range(1, perm_count):
+                perms_attempted = perm_idx + 1
                 seed_digest = hmac.new(
                     spec_key, f"perm-{perm_idx}".encode("ascii"), hashlib.sha256
                 ).digest()
                 level_map_k = _build_interleaved_order(
-                    variables, exprs=all_exprs, seed_bytes=seed_digest
+                    variables,
+                    exprs=all_exprs,
+                    seed_bytes=seed_digest,
+                    partition=order_partition,
                 )
                 arena_k = _RobddArena(max_nodes=self._max_nodes)
                 blaster_k = _BitBlaster(arena_k, variables, level_map_k)
@@ -729,40 +1032,19 @@ class FiniteDomainProver:
                     raise LemmaVerificationInternalError(msg)
                 node_counts.append(arena_k.reachable_node_count(assump_k, oblig_k))
 
-            # 4. Mandatory Mutation-Kill Canaries
-            canaries_killed = 0
-            if verify_canaries and spec.mutation_canaries:
-                for canary in spec.mutation_canaries:
-                    c_assumps_raw = (
-                        canary.defective_assumptions
-                        if canary.defective_assumptions is not None
-                        else spec.assumptions
-                    )
-                    c_oblig = (
-                        canary.defective_obligation
-                        if canary.defective_obligation is not None
-                        else spec.obligation
-                    )
-                    canary_vars = collect_variables(*c_assumps_raw, c_oblig)
-                    canary_guards = (*domain_constraints_for_vars(canary_vars), *c_assumps_raw)
-                    c_map = _build_interleaved_order(canary_vars, exprs=(*canary_guards, c_oblig))
-                    c_arena = _RobddArena(max_nodes=self._max_nodes)
-                    c_blaster = _BitBlaster(c_arena, canary_vars, c_map)
-                    c_assump = 1
-                    for g in canary_guards:
-                        c_assump = c_arena.bdd_and(c_assump, c_blaster.compile_bool(g))
-                    c_refute = c_arena.bdd_and(
-                        c_assump, c_arena.bdd_not(c_blaster.compile_bool(c_oblig))
-                    )
-                    if c_refute == 0:
-                        msg = (
-                            f"Mutation canary {canary.canary_id!r} on {spec.lemma_id!r} "
-                            f"survived without counterexample ({canary.description})"
-                        )
-                        raise MutationCanarySurvivedError(msg)
-                    canaries_killed += 1
+            # 4. Mandatory Mutation-Kill Canaries (cross-verified via eval_expr)
+            canaries_killed = (
+                _verify_mutation_canaries(spec, max_nodes=self._max_nodes)
+                if (verify_canaries and spec.mutation_canaries)
+                else 0
+            )
 
         except _ComplexityBudgetExceededError:
+            recorded_counts = (*node_counts, self._max_nodes)
+            exceed_max = max(recorded_counts)
+            exceed_mean = statistics.fmean(recorded_counts)
+            exceed_stdev = statistics.pstdev(recorded_counts) if len(recorded_counts) > 1 else 0.0
+            exceed_cv = (exceed_stdev / exceed_mean) if exceed_mean > 0.0 else 0.0
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             return LemmaProofResult(
                 lemma_id=spec.lemma_id,
@@ -774,11 +1056,11 @@ class FiniteDomainProver:
                 non_vacuous_witness=None,
                 counterexample=None,
                 complexity=ComplexityMetrics(
-                    permutations_checked=1,
-                    seed_node_counts=(self._max_nodes,),
-                    max_bdd_nodes=self._max_nodes,
-                    mean_bdd_nodes=float(self._max_nodes),
-                    node_count_cv=0.0,
+                    permutations_checked=max(1, perms_attempted),
+                    seed_node_counts=recorded_counts,
+                    max_bdd_nodes=exceed_max,
+                    mean_bdd_nodes=exceed_mean,
+                    node_count_cv=exceed_cv,
                     solve_time_ms=elapsed_ms,
                     stable=False,
                 ),

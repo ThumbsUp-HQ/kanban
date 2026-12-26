@@ -1175,7 +1175,7 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
         )
         assert res_empty_smt2.status_code == 200
         assert res_empty_smt2.json()["smt2_bundle"] is not None
-        assert len(res_empty_smt2.json()["smt2_bundle"]) == 32
+        assert len(res_empty_smt2.json()["smt2_bundle"]) == 39
 
         # 10. Test direct record_lemma_receipt validations and object_id filtering
         async with factory.session(

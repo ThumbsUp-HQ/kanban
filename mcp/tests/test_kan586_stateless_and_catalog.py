@@ -44,8 +44,8 @@ def test_tool_catalog_completeness_across_all_three_surfaces() -> None:
             assert isinstance(cap, Capability)
 
     assert SCOPE_REQUIREMENTS["update_workpad"] == frozenset({"agent:write"})
-    assert TOOL_REQUIRED_CAPABILITIES["update_workpad"] == Capability.EDIT
-    assert get_required_tool_capability("update_workpad") == Capability.EDIT
+    assert "update_workpad" not in TOOL_REQUIRED_CAPABILITIES
+    assert get_required_tool_capability("update_workpad") == Capability.ADMIN
 
 
 def test_stateless_hmac_session_recovery_tombstone_and_surface_binding() -> None:

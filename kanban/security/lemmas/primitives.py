@@ -9,6 +9,9 @@ fail-closed behavior without violating unidirectional import-linter boundaries.
 from __future__ import annotations
 
 import ipaddress
+import posixpath
+import re
+import urllib.parse
 import uuid
 from dataclasses import dataclass
 from enum import IntFlag
@@ -147,7 +150,6 @@ MUTATING_SCOPED_TOOLS: Final[frozenset[str]] = frozenset(
         "manage_stickies",
         "upsert_doc",
         "architect_project",
-        "update_workpad",
         "add_comment",
         "link_objects",
         "link_knowledge",
@@ -172,7 +174,6 @@ TOOL_REQUIRED_CAPABILITIES: Final[dict[str, Capability]] = {
     "complete_work": Capability.TRANSITION,
     "add_comment": Capability.COMMENT,
     "link_objects": Capability.LINK,
-    "update_workpad": Capability.EDIT,
     "test_agent_write": Capability.EDIT,
     # Docs surface tools
     "ping_docs": Capability.VIEW,
@@ -188,7 +189,18 @@ TOOL_REQUIRED_CAPABILITIES: Final[dict[str, Capability]] = {
     "manage_stickies": Capability.EDIT,
     "promote_sticky_to_doc": Capability.EDIT,
     "link_knowledge": Capability.LINK,
-    # Admin surface tools
+    # Admin surface tools (12 official /mcp/admin tools + test fixture)
+    "configure_workspace": Capability.ADMIN,
+    "manage_auth_cards": Capability.ADMIN,
+    "manage_principals_and_groups": Capability.ADMIN,
+    "manage_access_policies": Capability.ADMIN,
+    "architect_project": Capability.ADMIN,
+    "manage_cycles_and_modules": Capability.ADMIN,
+    "manage_custom_fields_and_scripts": Capability.ADMIN,
+    "manage_workflow_interceptors": Capability.ADMIN,
+    "manage_ai_and_agent_runners": Capability.ADMIN,
+    "override_ticket_provenance": Capability.ADMIN,
+    "audit_and_purge_object_links": Capability.ADMIN,
     "destructive_lifecycle": Capability.DELETE,
     "test_admin_destructive": Capability.DELETE,
 }
@@ -266,8 +278,9 @@ def capabilities_to_names(caps: Capability) -> list[str]:
 
 def get_required_tool_capability(tool_name: str, action: str | None = None) -> Capability:
     """Return the Capability bit required to dispatch the specified MCP tool/action."""
-    if tool_name in TOOL_REQUIRED_CAPABILITIES:
-        return TOOL_REQUIRED_CAPABILITIES[tool_name]
+    base_cap = TOOL_REQUIRED_CAPABILITIES.get(tool_name)
+    if base_cap is not None and base_cap != Capability.ADMIN:
+        return base_cap
 
     if action:
         act = str(action).strip().lower()
@@ -276,7 +289,7 @@ def get_required_tool_capability(tool_name: str, action: str | None = None) -> C
         if act.startswith(ADMIN_WRITE_PREFIXES) or act in ADMIN_WRITE_ACTIONS:
             return Capability.ADMIN
 
-    return Capability.ADMIN
+    return base_cap if base_cap is not None else Capability.ADMIN
 
 
 def compute_effective_capabilities(
@@ -468,6 +481,109 @@ def _normalize_key_frozenset(raw: object) -> frozenset[str]:
     return frozenset(str(k).strip().upper() for k in raw if str(k).strip())
 
 
+_MULTI_SLASH_RE: Final[re.Pattern[str]] = re.compile(r"/+")
+_FAIL_CLOSED_PROJECT_TIERS: Final[frozenset[str]] = frozenset(
+    {"project", "ephemeral", "validation"}
+)
+_DOCS_MUTABLE_PREFIXES: Final[tuple[str, ...]] = (
+    "/api/v1/docs",
+    "/api/v1/pages",
+    "/api/v1/stickies",
+)
+_SAFE_READ_METHODS: Final[frozenset[str]] = frozenset({"GET", "HEAD", "OPTIONS"})
+_MIN_AAL_LEVEL: Final[int] = 1
+_AAL2_LEVEL: Final[int] = 2
+_MAX_AAL_LEVEL: Final[int] = 3
+
+
+def _has_ascii_control(text: str) -> bool:
+    """Return True if string contains NUL, C0 control (<0x20), DEL (0x7F), or C1 (0x80..0x9F)."""
+    return any(ord(ch) < 0x20 or (0x7F <= ord(ch) <= 0x9F) for ch in text)  # noqa: PLR2004
+
+
+def _normalize_http_request_path(raw_path: str) -> str | None:
+    """Percent-decode, collapse slashes, and resolve dot-segments; None on control chars."""
+    if _has_ascii_control(raw_path):
+        return None
+    curr = raw_path
+    for _ in range(3):
+        unquoted = urllib.parse.unquote(curr)
+        if _has_ascii_control(unquoted):
+            return None
+        if unquoted == curr:
+            break
+        curr = unquoted
+    slash_norm = _MULTI_SLASH_RE.sub("/", curr.replace("\\", "/"))
+    if not slash_norm.startswith("/"):
+        slash_norm = f"/{slash_norm}"
+    resolved = posixpath.normpath(slash_norm)
+    return "/" if resolved in ("", ".") else _MULTI_SLASH_RE.sub("/", resolved)
+
+
+def _matches_segment_prefix(norm_path: str, prefix: str) -> bool:
+    """Return True iff norm_path equals prefix or resides under prefix/ on a segment boundary."""
+    return norm_path == prefix or norm_path.startswith(f"{prefix}/")
+
+
+def _resolve_introspection_minted_aal(intro: object) -> int | None:
+    """Extract optional minted_aal_level (or aal_level) from an introspection payload."""
+    raw_aal = getattr(intro, "minted_aal_level", None)
+    if raw_aal is None:
+        raw_aal = getattr(intro, "aal_level", None)
+    if raw_aal is None:
+        return None
+    if isinstance(raw_aal, bool) or not isinstance(raw_aal, int):
+        return _MIN_AAL_LEVEL
+    if raw_aal < _MIN_AAL_LEVEL:
+        return _MIN_AAL_LEVEL
+    return min(raw_aal, _MAX_AAL_LEVEL)
+
+
+def _validate_capability_mask_int(raw_mask: object) -> int:
+    """Validate and normalize capability_mask as a plain int in 0..255."""
+    if isinstance(raw_mask, bool) or not isinstance(raw_mask, int):
+        msg = f"capability_mask must be an int in 0..255, got {raw_mask!r}"
+        raise TypeError(msg)
+    mask_int = int(raw_mask)
+    if mask_int < 0 or mask_int > int(Capability.ALL):
+        msg = f"capability_mask must be in 0..255, got {mask_int}"
+        raise ValueError(msg)
+    return mask_int
+
+
+def _validate_minted_aal_int(raw_aal: object) -> int | None:
+    """Validate optional minted_aal_level as an integer in 1..3."""
+    if raw_aal is None:
+        return None
+    if isinstance(raw_aal, bool) or not isinstance(raw_aal, int):
+        msg = f"minted_aal_level must be an int or None, got {raw_aal!r}"
+        raise TypeError(msg)
+    if raw_aal < _MIN_AAL_LEVEL or raw_aal > _MAX_AAL_LEVEL:
+        msg = f"minted_aal_level must be in 1..3, got {raw_aal}"
+        raise ValueError(msg)
+    return raw_aal
+
+
+def _extract_introspection_project_set(intro: object) -> set[uuid.UUID]:
+    """Collect project UUIDs from introspection fields without failing on non-UUID keys."""
+    proj_set: set[uuid.UUID] = set()
+    allowed_proj_ids = getattr(intro, "allowed_project_ids", None)
+    allowed_projs_legacy = getattr(intro, "allowed_projects", None)
+    if allowed_proj_ids:
+        proj_set.update(uuid.UUID(str(p)) for p in allowed_proj_ids)
+    elif allowed_projs_legacy:
+        for item in allowed_projs_legacy:
+            parsed = as_uuid_or_none(item)
+            if parsed is not None:
+                proj_set.add(parsed)
+    raw_project_id = getattr(intro, "project_id", None)
+    if raw_project_id:
+        parsed_proj = as_uuid_or_none(raw_project_id)
+        if parsed_proj is not None:
+            proj_set.add(parsed_proj)
+    return proj_set
+
+
 @dataclass(frozen=True, slots=True)
 class CredentialBoundary:
     """Unified immutable boundary enforcing scoping, surface, CIDR, and capability invariants."""
@@ -482,9 +598,18 @@ class CredentialBoundary:
     execution_id: uuid.UUID | None = None
     has_aal2_provenance: bool = False
     project_key_allowlist: frozenset[str] | Any = frozenset()
+    minted_aal_level: int | None = None
 
     def __post_init__(self) -> None:
-        """Normalize attributes upon construction."""
+        """Normalize and validate attributes upon construction."""
+        mask_int = _validate_capability_mask_int(self.capability_mask)
+        if type(self.capability_mask) is not int:
+            object.__setattr__(self, "capability_mask", mask_int)
+
+        minted_aal = _validate_minted_aal_int(self.minted_aal_level)
+        if minted_aal is not None and minted_aal < _AAL2_LEVEL and self.has_aal2_provenance:
+            object.__setattr__(self, "has_aal2_provenance", False)
+
         if self.scope_tier == "server":
             object.__setattr__(self, "scope_tier", "global")
 
@@ -519,9 +644,7 @@ class CredentialBoundary:
     @classmethod
     def from_introspection(cls, intro: SupportsIntrospection | Any) -> CredentialBoundary:  # noqa: ANN401
         """Construct an immutable CredentialBoundary from an active introspection result."""
-        scope_tier = intro.scope_tier or "workspace"
-        if scope_tier == "server":
-            scope_tier = "global"
+        scope_tier = "global" if intro.scope_tier == "server" else (intro.scope_tier or "workspace")
 
         ws_set: set[uuid.UUID] = set()
         allowed_ws_ids = getattr(intro, "allowed_workspace_ids", None)
@@ -530,31 +653,24 @@ class CredentialBoundary:
         if intro.workspace_id and scope_tier in ("workspace", "project"):
             ws_set.add(uuid.UUID(str(intro.workspace_id)))
 
-        proj_set: set[uuid.UUID] = set()
-        allowed_proj_ids = getattr(intro, "allowed_project_ids", None)
-        allowed_projs_legacy = getattr(intro, "allowed_projects", None)
-        if allowed_proj_ids:
-            proj_set.update(uuid.UUID(str(p)) for p in allowed_proj_ids)
-        elif allowed_projs_legacy:
-            for item in allowed_projs_legacy:
-                parsed = as_uuid_or_none(item)
-                if parsed is not None:
-                    proj_set.add(parsed)
-        if intro.project_id:
-            parsed_proj = as_uuid_or_none(intro.project_id)
-            if parsed_proj is not None:
-                proj_set.add(parsed_proj)
-
-        raw_proj_keys = getattr(intro, "allowed_project_keys", None)
-        proj_key_set = _normalize_key_frozenset(raw_proj_keys)
+        proj_set = _extract_introspection_project_set(intro)
+        proj_key_set = _normalize_key_frozenset(getattr(intro, "allowed_project_keys", None))
 
         cap_mask = intro.capability_mask if intro.capability_mask is not None else 255
         allowed_tools = frozenset(intro.allowed_tools) if intro.allowed_tools is not None else None
         allowed_cidrs = tuple(str(c) for c in (intro.allowed_cidrs or ()))
 
-        has_aal2_provenance = (
-            intro.surface == "admin" and intro.token_kind == "api_key"  # noqa: S105
-        )
+        minted_aal = _resolve_introspection_minted_aal(intro)
+        aal2_eligible = minted_aal is None or minted_aal >= _AAL2_LEVEL
+        explicit_prov = getattr(intro, "has_aal2_provenance", None)
+        if isinstance(explicit_prov, bool):
+            has_aal2_provenance = explicit_prov and aal2_eligible
+        else:
+            has_aal2_provenance = (
+                intro.surface == "admin"
+                and intro.token_kind == "api_key"  # noqa: S105
+                and aal2_eligible
+            )
 
         raw_surface = intro.surface or "agent"
         surface_val: Literal["agent", "docs", "admin"] = (
@@ -582,6 +698,7 @@ class CredentialBoundary:
             execution_id=intro.execution_id,
             has_aal2_provenance=has_aal2_provenance,
             project_key_allowlist=proj_key_set,
+            minted_aal_level=minted_aal,
         )
 
     def allows_workspace(self, workspace_id: uuid.UUID | str | None) -> bool:
@@ -604,7 +721,7 @@ class CredentialBoundary:
             return self.allows_project_key(str(project_id))
         if self.project_allowlist:
             return target_uuid in self.project_allowlist
-        return self.scope_tier != "project"
+        return self.scope_tier not in _FAIL_CLOSED_PROJECT_TIERS
 
     def allows_project_key(self, project_key: str | None) -> bool:
         """Check whether a canonical human project key is permitted under this boundary."""
@@ -615,11 +732,11 @@ class CredentialBoundary:
             return False
         if self.project_key_allowlist:
             return normalized in self.project_key_allowlist
-        if self.scope_tier == "ephemeral" and len(self.project_allowlist) <= 1:
+        if self.scope_tier == "ephemeral" and len(self.project_allowlist) == 1:
             return True
         if self.project_allowlist:
             return False
-        return self.scope_tier != "project"
+        return self.scope_tier not in _FAIL_CLOSED_PROJECT_TIERS
 
     def allows_ip(self, client_ip: str | None) -> bool:
         """Check whether the client IP address is allowed under the CIDR allowlist.
@@ -692,10 +809,18 @@ class CredentialBoundary:
                 detail=f"Workspace '{workspace_id}' is outside allowed workspaces.",
             )
 
-        path = request.url.path
+        raw_path = request.url.path
+        norm_path = _normalize_http_request_path(raw_path)
+        if norm_path is None:
+            raise ProblemException(
+                code="INVALID_REQUEST_PATH",
+                status=400,
+                title="Invalid Request Path",
+                detail="Request path contains forbidden control characters.",
+            )
         method = request.method.upper()
 
-        if path.startswith("/api/v1/admin") and self.surface != "admin":
+        if _matches_segment_prefix(norm_path, "/api/v1/admin") and self.surface != "admin":
             raise ProblemException(
                 code="AAL2_REQUIRED",
                 status=403,
@@ -706,8 +831,10 @@ class CredentialBoundary:
                 ),
             )
 
-        if self.surface == "docs" and method in ("POST", "PUT", "PATCH", "DELETE"):
-            is_doc_path = path.startswith(("/api/v1/docs", "/api/v1/pages", "/api/v1/stickies"))
+        if self.surface == "docs" and method not in _SAFE_READ_METHODS:
+            is_doc_path = any(
+                _matches_segment_prefix(norm_path, prefix) for prefix in _DOCS_MUTABLE_PREFIXES
+            )
             if not is_doc_path:
                 raise ProblemException(
                     code="INSUFFICIENT_SCOPE",
@@ -715,6 +842,6 @@ class CredentialBoundary:
                     title="Insufficient Scope",
                     detail=(
                         f"Docs surface credential cannot invoke mutation endpoints "
-                        f"on non-doc resources ({path})."
+                        f"on non-doc resources ({norm_path})."
                     ),
                 )

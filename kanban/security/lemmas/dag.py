@@ -16,15 +16,8 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
+from kanban.security.lemmas import primitives as _primitives
 from kanban.security.lemmas.ast import length_prefixed_sha256
-from kanban.security.lemmas.primitives import (
-    MUTATING_SCOPED_TOOLS,
-    REQUIRED_APPROVER_TIERS,
-    SCOPE_CAPABILITY_MAP,
-    SURFACE_ALLOWED_SCOPES,
-    SURFACE_KEY_PREFIXES,
-    TOOL_REQUIRED_CAPABILITIES,
-)
 from kanban.security.lemmas.prover import FiniteDomainProver
 from kanban.security.lemmas.types import (
     ComplexityMetrics,
@@ -52,30 +45,65 @@ class LemmaDAGError(ValueError):
 
 def compute_reflected_constants_sha256() -> str:
     """Hash live Python security constant tables into a single length-prefixed SHA-256."""
-    parts: list[str] = ["kb-reflected-policy-constants/v1"]
+    from kanban.security.lemmas import attenuation as _attenuation  # noqa: PLC0415
 
-    parts.append("SCOPE_CAPABILITY_MAP")
-    for scope_key, cap in sorted(SCOPE_CAPABILITY_MAP.items()):
+    parts: list[str] = ["kb-reflected-policy-constants/v2"]
+
+    parts.extend(("SCOPE_CAPABILITY_MAP", str(len(_primitives.SCOPE_CAPABILITY_MAP))))
+    for scope_key, cap in sorted(_primitives.SCOPE_CAPABILITY_MAP.items()):
         parts.extend((scope_key, str(int(cap))))
 
-    parts.append("SURFACE_KEY_PREFIXES")
-    for surf, prefix in sorted(SURFACE_KEY_PREFIXES.items()):
+    parts.extend(("SURFACE_KEY_PREFIXES", str(len(_primitives.SURFACE_KEY_PREFIXES))))
+    for surf, prefix in sorted(_primitives.SURFACE_KEY_PREFIXES.items()):
         parts.extend((surf, prefix))
 
-    parts.append("SURFACE_ALLOWED_SCOPES")
-    for surf, scopes in sorted(SURFACE_ALLOWED_SCOPES.items()):
-        parts.extend((surf, ",".join(sorted(scopes))))
+    parts.extend(("SURFACE_ALLOWED_SCOPES", str(len(_primitives.SURFACE_ALLOWED_SCOPES))))
+    for surf, scopes in sorted(_primitives.SURFACE_ALLOWED_SCOPES.items()):
+        parts.extend((surf, str(len(scopes)), *sorted(scopes)))
 
-    parts.append("REQUIRED_APPROVER_TIERS")
-    for (target_scope, cred_mode), approver_tier in sorted(REQUIRED_APPROVER_TIERS.items()):
-        parts.extend((target_scope, cred_mode, approver_tier or "NONE"))
+    parts.extend(("ALLOWED_SURFACES", str(len(_primitives.ALLOWED_SURFACES))))
+    parts.extend(sorted(_primitives.ALLOWED_SURFACES))
 
-    parts.append("TOOL_REQUIRED_CAPABILITIES")
-    for tool_name, req_cap in sorted(TOOL_REQUIRED_CAPABILITIES.items()):
+    parts.extend(("REQUIRED_APPROVER_TIERS", str(len(_primitives.REQUIRED_APPROVER_TIERS))))
+    for (target_scope, cred_mode), approver_tier in sorted(
+        _primitives.REQUIRED_APPROVER_TIERS.items()
+    ):
+        parts.extend((target_scope, cred_mode, "0" if approver_tier is None else "1"))
+        if approver_tier is not None:
+            parts.append(approver_tier)
+
+    parts.extend(("TOOL_REQUIRED_CAPABILITIES", str(len(_primitives.TOOL_REQUIRED_CAPABILITIES))))
+    for tool_name, req_cap in sorted(_primitives.TOOL_REQUIRED_CAPABILITIES.items()):
         parts.extend((tool_name, str(int(req_cap))))
 
-    parts.append("MUTATING_SCOPED_TOOLS")
-    parts.extend(sorted(MUTATING_SCOPED_TOOLS))
+    parts.extend(("MUTATING_SCOPED_TOOLS", str(len(_primitives.MUTATING_SCOPED_TOOLS))))
+    parts.extend(sorted(_primitives.MUTATING_SCOPED_TOOLS))
+
+    parts.extend(("ADMIN_DESTRUCTIVE_ACTIONS", str(len(_primitives.ADMIN_DESTRUCTIVE_ACTIONS))))
+    parts.extend(sorted(_primitives.ADMIN_DESTRUCTIVE_ACTIONS))
+
+    parts.extend(("ADMIN_WRITE_PREFIXES", str(len(_primitives.ADMIN_WRITE_PREFIXES))))
+    parts.extend(_primitives.ADMIN_WRITE_PREFIXES)
+
+    parts.extend(("ADMIN_WRITE_ACTIONS", str(len(_primitives.ADMIN_WRITE_ACTIONS))))
+    parts.extend(sorted(_primitives.ADMIN_WRITE_ACTIONS))
+
+    parts.extend(("ALLOWED_EPHEMERAL_TOOLS", str(len(_attenuation.ALLOWED_EPHEMERAL_TOOLS))))
+    parts.extend(sorted(_attenuation.ALLOWED_EPHEMERAL_TOOLS))
+
+    parts.extend(
+        (
+            "AMEP_SCALAR_LIMITS",
+            "MAX_DELEGATION_DEPTH",
+            str(int(_attenuation.MAX_DELEGATION_DEPTH)),
+            "MAX_EPHEMERAL_CALLS",
+            str(int(_attenuation.MAX_EPHEMERAL_CALLS)),
+            "MAX_EPHEMERAL_TTL_NS",
+            str(int(_attenuation.MAX_EPHEMERAL_TTL_NS)),
+            "MAX_EPHEMERAL_TOOLS",
+            str(int(_attenuation.MAX_EPHEMERAL_TOOLS)),
+        )
+    )
 
     return length_prefixed_sha256(*parts)
 
@@ -274,14 +302,35 @@ class LemmaDAG:
                 new_specs.append(existing)
         return LemmaDAG(new_specs)
 
+    def _validate_strict_expected_keys(
+        self,
+        expected_spec_hashes: Mapping[str, str] | None,
+    ) -> None:
+        if expected_spec_hashes is None:
+            msg = "strict_expected_keys=True requires expected_spec_hashes"
+            raise LemmaDAGError(msg)
+        dag_keys = set(self._specs)
+        provided_keys = set(expected_spec_hashes)
+        missing_keys = sorted(dag_keys - provided_keys)
+        unexpected_keys = sorted(provided_keys - dag_keys)
+        if missing_keys or unexpected_keys:
+            msg = (
+                "expected_spec_hashes key mismatch under strict_expected_keys=True: "
+                f"missing={missing_keys}, unexpected={unexpected_keys}"
+            )
+            raise LemmaDAGError(msg)
+
     def prove_all(
         self,
         prover: FiniteDomainProver | None = None,
         *,
         verify_canaries: bool = True,
         expected_spec_hashes: Mapping[str, str] | None = None,
+        strict_expected_keys: bool = False,
     ) -> CatalogProofReport:
         """Prove all lemmas in topological order, propagating upstream staleness."""
+        if strict_expected_keys:
+            self._validate_strict_expected_keys(expected_spec_hashes)
         t0 = time.perf_counter()
         engine = prover if prover is not None else FiniteDomainProver()
         results_by_id: dict[str, LemmaProofResult] = {}

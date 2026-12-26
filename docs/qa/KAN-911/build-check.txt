@@ -1,0 +1,45 @@
+$ uv run ruff check kanban/security/lemmas/ast.py kanban/security/lemmas/catalog.py kanban/security/lemmas/dag.py kanban/security/lemmas/primitives.py kanban/security/lemmas/prover.py kanban/security/lemmas/smt2.py kanban/security/lemmas/types.py kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py kanban/tests/security/lemmas/test_dag_catalog_and_drt.py kanban/tests/security/lemmas/test_prover_and_smt2.py kanban/tests/security/lemmas/test_z3_smt2_parity.py mcp/tests/test_kan586_stateless_and_catalog.py mcp/tests/surfaces/test_manage_access_policies_lemmas.py agent/tests/cli/test_validate_lemmas.py kanban/tests/api/admin/test_admin_lemmas.py
+All checks passed!
+EXIT=0
+
+$ uv run ruff format --check kanban/security/lemmas/ast.py kanban/security/lemmas/catalog.py kanban/security/lemmas/dag.py kanban/security/lemmas/primitives.py kanban/security/lemmas/prover.py kanban/security/lemmas/smt2.py kanban/security/lemmas/types.py kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py kanban/tests/security/lemmas/test_dag_catalog_and_drt.py kanban/tests/security/lemmas/test_prover_and_smt2.py kanban/tests/security/lemmas/test_z3_smt2_parity.py mcp/tests/test_kan586_stateless_and_catalog.py mcp/tests/surfaces/test_manage_access_policies_lemmas.py agent/tests/cli/test_validate_lemmas.py kanban/tests/api/admin/test_admin_lemmas.py
+15 files already formatted
+EXIT=0
+
+$ uv run mypy kanban/security/lemmas/ast.py kanban/security/lemmas/catalog.py kanban/security/lemmas/dag.py kanban/security/lemmas/primitives.py kanban/security/lemmas/prover.py kanban/security/lemmas/smt2.py kanban/security/lemmas/types.py kanban/tests/security/lemmas/test_wave_c1_prover_catalog_smt2.py kanban/tests/security/lemmas/test_dag_catalog_and_drt.py kanban/tests/security/lemmas/test_prover_and_smt2.py kanban/tests/security/lemmas/test_z3_smt2_parity.py mcp/tests/test_kan586_stateless_and_catalog.py mcp/tests/surfaces/test_manage_access_policies_lemmas.py agent/tests/cli/test_validate_lemmas.py kanban/tests/api/admin/test_admin_lemmas.py
+Success: no issues found in 15 source files
+EXIT=0
+
+$ uv run lint-imports
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1692 files, 7699 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (106 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+EXIT=0
+
+$ uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-lemma-c1-6c0d677e/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0
+
+$ uv run python scripts/ci/secret_scan_gate.py --full-history
+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+EXIT=0
+
