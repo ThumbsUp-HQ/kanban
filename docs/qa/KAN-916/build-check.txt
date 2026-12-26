@@ -1,0 +1,35 @@
+$ PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/ruff check kanban/services/stickies.py kanban/api/v1/stickies.py kanban/tests/api/test_stickies.py
+All checks passed!
+EXIT=0
+$ PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/mypy kanban/services/stickies.py kanban/api/v1/stickies.py kanban/tests/api/test_stickies.py
+Success: no issues found in 3 source files
+EXIT=0
+$ PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/lint-imports
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1691 files, 7692 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (106 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+EXIT=0
+$ PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/python scripts/check_no_dashes.py kanban/services/stickies.py kanban/api/v1/stickies.py kanban/tests/api/test_stickies.py docs/qa/KAN-916/api-specialist-review.md docs/qa/KAN-916/ui-specialist-review.md docs/qa/KAN-916/message-to-reality-checker.md
+EXIT=0
+$ PYTHONPATH=. /home/adamoutler/kanban/.venv/bin/python scripts/ci/secret_scan_gate.py --staged
+SECRET GATE PASSED (staged diff): 0 un-allowlisted secrets detected.
+EXIT=0

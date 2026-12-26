@@ -38,6 +38,7 @@ async def list_project_stickies(
     session: Session,
     *,
     include_promoted: Annotated[bool, Query()] = True,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
 ) -> list[StickyResponse]:
     """List stickies for a project ordered by sort rank.
 
@@ -45,7 +46,7 @@ async def list_project_stickies(
     """
     async with timing_floor(floor_ms=25.0):
         return await svc.list_project_stickies(
-            session, caller, project_ref, include_promoted=include_promoted
+            session, caller, project_ref, include_promoted=include_promoted, limit=limit
         )
 
 

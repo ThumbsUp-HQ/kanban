@@ -1,0 +1,9 @@
+6041d18d84b09be8ca133012dca89247e0737b21442572b1abae1fa81519810f  docs/qa/KAN-916/api-specialist-review.md
+12473036efd267986e69f1e7a0d4b1db1c849c20c1a506e85820ada2b2e30ede  docs/qa/KAN-916/build-check.txt
+32c94a985b19dca33015a39da9c5d9a442b9e883f41025d3ce7708709917ab38  docs/qa/KAN-916/git-diff.patch
+a767416f8c6a4e4f555e336a22346ac6ab4b3c9ca9c6713eec8ba4519eec0351  docs/qa/KAN-916/message-to-reality-checker.md
+42a7fdff7ae3d6cb77c8d0136316ceb36eba6bd856f9c4b5f244ca315f3caac8  docs/qa/KAN-916/ui-specialist-review.md
+9b82404a13cd67b6ba536d3ce1b10ec2753269d2c72012fe6ba596ed0ccd1fef  docs/qa/KAN-916/unit-test-results.txt
+447e371a2402846dc40024f7ea710c4a5fcc1c9c60b27b183c884f76c2612b88  kanban/api/v1/stickies.py
+cf871fe4aff65a7dcd282893fde07e7ca079462c82c89e3fd75b30a2124c508b  kanban/services/stickies.py
+364ec927b2aa3709376b867bee9dbfc80665f4bef1d7e8dae39c2749948b83b4  kanban/tests/api/test_stickies.py

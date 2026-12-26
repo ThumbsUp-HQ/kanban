@@ -1,0 +1,1039 @@
+diff --git a/kanban/api/v1/stickies.py b/kanban/api/v1/stickies.py
+index aec6a9ed..dbc7344a 100644
+--- a/kanban/api/v1/stickies.py
++++ b/kanban/api/v1/stickies.py
+@@ -38,6 +38,7 @@ async def list_project_stickies(
+     session: Session,
+     *,
+     include_promoted: Annotated[bool, Query()] = True,
++    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+ ) -> list[StickyResponse]:
+     """List stickies for a project ordered by sort rank.
+ 
+@@ -45,7 +46,7 @@ async def list_project_stickies(
+     """
+     async with timing_floor(floor_ms=25.0):
+         return await svc.list_project_stickies(
+-            session, caller, project_ref, include_promoted=include_promoted
++            session, caller, project_ref, include_promoted=include_promoted, limit=limit
+         )
+ 
+ 
+diff --git a/kanban/services/stickies.py b/kanban/services/stickies.py
+index ad026f67..535564ca 100644
+--- a/kanban/services/stickies.py
++++ b/kanban/services/stickies.py
+@@ -24,6 +24,7 @@ from database.models import (
+     ResourceAclEntry,
+     Sticky,
+ )
++from kanban.api.deps import PrincipalContext, resolve_active_workspace_id
+ from kanban.api.problems import ProblemException, not_found
+ from kanban.api.v1.schemas.stickies import (
+     PromotedDocSummary,
+@@ -36,11 +37,18 @@ from kanban.api.v1.schemas.stickies import (
+ from kanban.attachments.reference_guard import guard_and_bind_attachment_references
+ from kanban.attachments.service import reparent_attachment
+ from kanban.content.normalize import is_hostile_paste, normalize_inspect, normalize_to_markdown
+-from kanban.security.access_manifest import build_access_manifest
++from kanban.security.access_manifest import (
++    AccessManifest,
++    HydratedManifestBatch,
++    assemble_access_manifest_for_object,
++    build_access_manifest,
++    hydrate_access_manifest_batch,
++)
+ from kanban.security.permissions import (
+     Capability,
+     capabilities_to_names,
+     evaluate_capabilities,
++    parse_token_scope_mask,
+     require_capability,
+ )
+ from kanban.security.push_protection import PushProtectionMode, enforce_secret_push_protection
+@@ -52,11 +60,12 @@ from kanban.services.projects import get_project_or_404
+ from kanban.services.sticky_heuristic import evaluate_sticky_promotion
+ 
+ if TYPE_CHECKING:
+-    from collections.abc import Sequence
++    from collections.abc import Mapping, Sequence
+ 
++    from sqlalchemy.engine import Row
+     from sqlalchemy.ext.asyncio import AsyncSession
+ 
+-    from kanban.api.deps import PrincipalContext
++    from database.models import Principal
+ 
+ __all__ = [
+     "create_sticky",
+@@ -75,6 +84,8 @@ _MAX_TITLE_LENGTH: Final[int] = 120
+ _CURSOR_PARTS_COUNT: Final[int] = 2
+ _MIN_PAGE_LIMIT: Final[int] = 1
+ _MAX_PAGE_LIMIT: Final[int] = 100
++_DEFAULT_PROJECT_STICKIES_LIMIT: Final[int] = 200
++_MAX_PROJECT_STICKIES: Final[int] = 500
+ 
+ _ZERO_WIDTH_CHARS: Final[re.Pattern[str]] = re.compile(r"[\u200b-\u200f\ufeff]")
+ _SLUG_NON_ALPHANUM: Final[re.Pattern[str]] = re.compile(r"[^\w-]")
+@@ -279,30 +290,21 @@ async def _resolve_promoted_doc_summary(
+     return PromotedDocSummary(restricted=True)
+ 
+ 
+-async def _build_sticky_response(
+-    session: AsyncSession,
+-    caller: PrincipalContext,
++def _assemble_sticky_response(
+     sticky: Sticky,
+     obj_rec: ObjectRecord,
++    *,
++    manifest: AccessManifest,
++    caps: Capability,
++    promoted_to_doc: PromotedDocSummary | None,
+ ) -> tuple[StickyResponse, str]:
+-    """Construct a full StickyResponse with access manifest, capabilities and doc summary."""
++    """Assemble StickyResponse and ETag from pre-resolved manifest, capabilities, and doc."""
+     etag = _format_etag(sticky.body_sha256)
+-    manifest = await build_access_manifest(session, caller, sticky.id)
+-    caps = await evaluate_capabilities(session, caller, sticky.id)
+     assessment = evaluate_sticky_promotion(
+         sticky.body_markdown,
+         sticky.promotion_snoozed_at_length,
+         sticky.promoted_to_doc_id,
+     )
+-
+-    promoted_to_doc: PromotedDocSummary | None = None
+-    is_promoted_stub = sticky.promoted_to_doc_id is not None
+-
+-    if is_promoted_stub and sticky.promoted_to_doc_id is not None:
+-        promoted_to_doc = await _resolve_promoted_doc_summary(
+-            session, caller, sticky.promoted_to_doc_id
+-        )
+-
+     body_md = scrub_text(sticky.body_markdown) if sticky.body_markdown else sticky.body_markdown
+     resp = StickyResponse(
+         id=sticky.id,
+@@ -315,7 +317,7 @@ async def _build_sticky_response(
+         promotion_recommended=assessment.recommended,
+         promotion_snoozed_at_length=sticky.promotion_snoozed_at_length,
+         promoted_to_doc_id=sticky.promoted_to_doc_id,
+-        is_promoted_stub=is_promoted_stub,
++        is_promoted_stub=sticky.promoted_to_doc_id is not None,
+         promoted_to_doc=promoted_to_doc,
+         triggers=assessment.triggers,
+         etag=etag,
+@@ -327,6 +329,287 @@ async def _build_sticky_response(
+     return resp, etag
+ 
+ 
++async def _build_sticky_response(
++    session: AsyncSession,
++    caller: PrincipalContext,
++    sticky: Sticky,
++    obj_rec: ObjectRecord,
++) -> tuple[StickyResponse, str]:
++    """Construct a full StickyResponse with access manifest, capabilities and doc summary."""
++    manifest = await build_access_manifest(session, caller, sticky.id)
++    caps = await evaluate_capabilities(session, caller, sticky.id)
++    promoted_to_doc: PromotedDocSummary | None = None
++    if sticky.promoted_to_doc_id is not None:
++        promoted_to_doc = await _resolve_promoted_doc_summary(
++            session, caller, sticky.promoted_to_doc_id
++        )
++    return _assemble_sticky_response(
++        sticky,
++        obj_rec,
++        manifest=manifest,
++        caps=caps,
++        promoted_to_doc=promoted_to_doc,
++    )
++
++
++def _boundary_allows_workspace(caller: PrincipalContext, active_ws_id: uuid.UUID) -> bool:
++    """Return True unless caller has a workspace-restricted CredentialBoundary excluding active."""
++    boundary = caller.credential_boundary
++    if boundary is None:
++        return True
++    ws_allowlist = getattr(boundary, "workspace_allowlist", None)
++    allows_ws_fn = getattr(boundary, "allows_workspace", None)
++    return not (ws_allowlist and callable(allows_ws_fn) and not allows_ws_fn(active_ws_id))
++
++
++def _passes_scope_confinement(
++    caller: PrincipalContext,
++    project_id: uuid.UUID | None,
++) -> bool:
++    """Enforce ephemeral project confinement and credential boundary project allowlists."""
++    if caller.ephemeral_project_id is not None and project_id != caller.ephemeral_project_id:
++        return False
++    boundary = caller.credential_boundary
++    if boundary is None:
++        return True
++    allows_project_fn = getattr(boundary, "allows_project", None)
++    is_project_scoped = (
++        getattr(boundary, "scope_tier", None) == "project"
++        or bool(getattr(boundary, "project_allowlist", None))
++        or bool(getattr(boundary, "allowed_project_ids", None))
++    )
++    if project_id is None and is_project_scoped:
++        return False
++    return not (
++        project_id is not None
++        and callable(allows_project_fn)
++        and not allows_project_fn(project_id)
++    )
++
++
++async def _is_batch_principal_active(
++    session: AsyncSession,
++    principal_id: uuid.UUID,
++    active_ws_id: uuid.UUID,
++    principals_by_id: Mapping[uuid.UUID, Principal],
++) -> bool:
++    """Check whether principal_id is ACTIVE in active_ws_id using batch cache with SQL fallback."""
++    princ = principals_by_id.get(principal_id)
++    if princ is not None:
++        if princ.status != "ACTIVE":
++            return False
++        if princ.workspace_id == active_ws_id:
++            return True
++    return bool(
++        await session.scalar(
++            text("SELECT public.app_is_active_principal_in_workspace(:pid, :ws_id)"),
++            {"pid": principal_id, "ws_id": active_ws_id},
++        )
++    )
++
++
++def _batch_evaluate_sticky_capabilities(  # noqa: PLR0913
++    caller: PrincipalContext,
++    sticky: Sticky,
++    batch: HydratedManifestBatch,
++    *,
++    human_all_pids: set[uuid.UUID],
++    agent_all_pids: set[uuid.UUID],
++    effective_token_mask: Capability,
++) -> Capability:
++    """Evaluate caller capabilities for one sticky from hydrated ERA, closure, and boundary."""
++    if effective_token_mask == Capability.NONE:
++        return Capability.NONE
++    if not _passes_scope_confinement(caller, sticky.project_id):
++        return Capability.NONE
++
++    human_allow = 0
++    human_deny = 0
++    agent_allow = 0
++    agent_deny = 0
++    for era_row in batch.raw_era_by_object.get(sticky.id, ()):
++        if era_row.principal_id in human_all_pids:
++            human_allow |= era_row.allow_mask
++            human_deny |= era_row.deny_mask
++        if era_row.principal_id in agent_all_pids:
++            agent_allow |= era_row.allow_mask
++            agent_deny |= era_row.deny_mask
++
++    human_mask = Capability((human_allow & (~human_deny)) & int(Capability.ALL))
++    if caller.agent_principal_id is None:
++        base_caps = Capability(human_mask & effective_token_mask)
++    else:
++        agent_mask = Capability((agent_allow & (~agent_deny)) & int(Capability.ALL))
++        base_caps = Capability(human_mask & agent_mask & effective_token_mask)
++
++    if caller.credential_boundary is not None:
++        return Capability(base_caps & caller.credential_boundary.capability_mask)
++    return base_caps
++
++
++async def _batch_resolve_promoted_doc_summaries(
++    session: AsyncSession,
++    caller: PrincipalContext,
++    promoted_doc_ids: Sequence[uuid.UUID],
++) -> dict[uuid.UUID, PromotedDocSummary]:
++    """Batch-fetch readable promoted Docs and their root Pages in 2 total SQL queries."""
++    if not promoted_doc_ids:
++        return {}
++
++    doc_rows = (
++        await session.execute(
++            select(Doc, ObjectRecord.canonical_key)
++            .join(ObjectRecord, ObjectRecord.id == Doc.id)
++            .where(
++                Doc.id.in_(promoted_doc_ids),
++                ObjectRecord.deleted_at.is_(None),
++            )
++        )
++    ).all()
++    docs_by_id: dict[uuid.UUID, tuple[Doc, str | None]] = {
++        doc_entity.id: (doc_entity, doc_ckey)
++        for doc_entity, doc_ckey in doc_rows
++        if _passes_scope_confinement(caller, doc_entity.project_id)
++    }
++
++    readable_doc_ids = list(docs_by_id.keys())
++    root_pages_by_doc_id: dict[uuid.UUID, tuple[uuid.UUID, str | None]] = {}
++    if readable_doc_ids:
++        page_rows = (
++            await session.execute(
++                select(Page.doc_id, Page.id, ObjectRecord.canonical_key)
++                .join(ObjectRecord, ObjectRecord.id == Page.id)
++                .where(
++                    Page.doc_id.in_(readable_doc_ids),
++                    ObjectRecord.deleted_at.is_(None),
++                )
++                .order_by(
++                    Page.doc_id.asc(),
++                    Page.parent_page_id.is_(None).desc(),
++                    Page.sort_rank.collate("C").asc(),
++                    Page.id.asc(),
++                )
++            )
++        ).all()
++        for p_doc_id, p_id, p_ckey in page_rows:
++            if p_doc_id not in root_pages_by_doc_id:
++                root_pages_by_doc_id[p_doc_id] = (p_id, p_ckey)
++
++    summaries: dict[uuid.UUID, PromotedDocSummary] = {}
++    for doc_id in promoted_doc_ids:
++        doc_entry = docs_by_id.get(doc_id)
++        if doc_entry is None:
++            summaries[doc_id] = PromotedDocSummary(restricted=True)
++            continue
++        doc_entity, doc_ckey = doc_entry
++        page_entry = root_pages_by_doc_id.get(doc_id)
++        summaries[doc_id] = PromotedDocSummary(
++            id=doc_entity.id,
++            canonical_key=doc_ckey,
++            title=doc_entity.title,
++            restricted=False,
++            root_page_id=page_entry[0] if page_entry else None,
++            root_page_canonical_key=page_entry[1] if page_entry else None,
++        )
++    return summaries
++
++
++async def _build_sticky_responses_batch(
++    session: AsyncSession,
++    caller: PrincipalContext,
++    rows: Sequence[Row[tuple[Sticky, ObjectRecord]] | tuple[Sticky, ObjectRecord]],
++) -> list[StickyResponse]:
++    """Batch-hydrate AccessManifests, capabilities, and promoted Docs for sticky listings."""
++    if not rows:
++        return []
++
++    active_ws_id = resolve_active_workspace_id(session, caller)
++    token_mask = parse_token_scope_mask(caller.token_scopes)
++    if token_mask == Capability.NONE or not _boundary_allows_workspace(caller, active_ws_id):
++        return []
++
++    sticky_ids = [sticky.id for sticky, _ in rows]
++    promoted_doc_ids = list(
++        dict.fromkeys(
++            sticky.promoted_to_doc_id
++            for sticky, _ in rows
++            if sticky.promoted_to_doc_id is not None
++        )
++    )
++    batch = await hydrate_access_manifest_batch(
++        session,
++        caller,
++        sticky_ids,
++        extra_scope_ids=promoted_doc_ids,
++    )
++
++    human_active = await _is_batch_principal_active(
++        session, caller.principal_id, active_ws_id, batch.principals_by_id
++    )
++    agent_active = (
++        await _is_batch_principal_active(
++            session, caller.agent_principal_id, active_ws_id, batch.principals_by_id
++        )
++        if human_active and caller.agent_principal_id is not None
++        else human_active
++    )
++    if not (human_active and agent_active):
++        return []
++
++    human_all_pids = {caller.principal_id} | batch.ancestors_by_member.get(
++        caller.principal_id, set()
++    )
++    agent_all_pids = (
++        {caller.agent_principal_id}
++        | batch.ancestors_by_member.get(caller.agent_principal_id, set())
++        if caller.agent_principal_id is not None
++        else set()
++    )
++
++    visible_rows: list[tuple[Sticky, ObjectRecord, Capability]] = []
++    for sticky, obj_rec in rows:
++        caps = _batch_evaluate_sticky_capabilities(
++            caller,
++            sticky,
++            batch,
++            human_all_pids=human_all_pids,
++            agent_all_pids=agent_all_pids,
++            effective_token_mask=token_mask,
++        )
++        if Capability.VIEW in caps:
++            visible_rows.append((sticky, obj_rec, caps))
++
++    if not visible_rows:
++        return []
++
++    visible_doc_ids = list(
++        dict.fromkeys(
++            sticky.promoted_to_doc_id
++            for sticky, _, _ in visible_rows
++            if sticky.promoted_to_doc_id is not None
++        )
++    )
++    doc_summaries = await _batch_resolve_promoted_doc_summaries(session, caller, visible_doc_ids)
++
++    results: list[StickyResponse] = []
++    for sticky, obj_rec, caps in visible_rows:
++        manifest = assemble_access_manifest_for_object(sticky.id, caller, caps, batch)
++        promoted_to_doc = (
++            doc_summaries[sticky.promoted_to_doc_id]
++            if sticky.promoted_to_doc_id is not None
++            else None
++        )
++        resp, _ = _assemble_sticky_response(
++            sticky,
++            obj_rec,
++            manifest=manifest,
++            caps=caps,
++            promoted_to_doc=promoted_to_doc,
++        )
++        results.append(resp)
++    return results
++
++
+ async def ensure_sticky_feature_enabled(
+     session: AsyncSession,
+     sticky: Sticky,
+@@ -463,8 +746,17 @@ async def list_project_stickies(
+     project_ref: str,
+     *,
+     include_promoted: bool = True,
++    limit: int = _DEFAULT_PROJECT_STICKIES_LIMIT,
+ ) -> list[StickyResponse]:
+     """List stickies for a project ordered by sort_rank COLLATE 'C'."""
++    if limit < _MIN_PAGE_LIMIT or limit > _MAX_PROJECT_STICKIES:
++        raise ProblemException(
++            code="INVALID_LIMIT",
++            status=422,
++            title="Invalid Limit",
++            detail=f"Limit must be between {_MIN_PAGE_LIMIT} and {_MAX_PROJECT_STICKIES}",
++        )
++
+     project = await get_project_or_404(session, caller, project_ref)
+     await require_capability(session, caller, project.id, Capability.VIEW)
+     await require_project_feature(session, project, "project_stickies", label="Project stickies")
+@@ -481,16 +773,9 @@ async def list_project_stickies(
+     if not include_promoted:
+         stmt = stmt.where(Sticky.promoted_to_doc_id.is_(None))
+ 
+-    stmt = stmt.order_by(Sticky.sort_rank.collate("C").asc(), Sticky.id.asc())
++    stmt = stmt.order_by(Sticky.sort_rank.collate("C").asc(), Sticky.id.asc()).limit(limit)
+     rows = (await session.execute(stmt)).all()
+-
+-    results: list[StickyResponse] = []
+-    for sticky, obj_rec in rows:
+-        caps = await evaluate_capabilities(session, caller, sticky.id)
+-        if Capability.VIEW in caps:
+-            resp, _ = await _build_sticky_response(session, caller, sticky, obj_rec)
+-            results.append(resp)
+-    return results
++    return await _build_sticky_responses_batch(session, caller, rows)
+ 
+ 
+ async def list_workspace_stickies(
+@@ -538,13 +823,7 @@ async def list_workspace_stickies(
+ 
+     has_more = len(rows) > limit
+     target_rows = rows[:limit]
+-
+-    items: list[StickyResponse] = []
+-    for sticky, obj_rec in target_rows:
+-        caps = await evaluate_capabilities(session, caller, sticky.id)
+-        if Capability.VIEW in caps:
+-            resp, _ = await _build_sticky_response(session, caller, sticky, obj_rec)
+-            items.append(resp)
++    items = await _build_sticky_responses_batch(session, caller, target_rows)
+ 
+     next_cursor = None
+     if has_more and target_rows:
+diff --git a/kanban/tests/api/test_stickies.py b/kanban/tests/api/test_stickies.py
+index 9082ac75..9d8c3cf5 100644
+--- a/kanban/tests/api/test_stickies.py
++++ b/kanban/tests/api/test_stickies.py
+@@ -6,20 +6,36 @@ from __future__ import annotations
+ 
+ import base64
+ import uuid
+-from typing import TYPE_CHECKING
++from typing import TYPE_CHECKING, Any, cast
+ 
+ import pytest
+-from sqlalchemy import select, text
++from sqlalchemy import event, select, text
+ 
+-from database.models import Doc, ObjectLink, Page, ResourceAclEntry
++from database.models import Doc, ObjectLink, ObjectRecord, Page, ResourceAclEntry, Sticky
++from kanban.api.deps import PrincipalContext
+ from kanban.api.problems import ProblemException
+-from kanban.services.stickies import _decode_cursor, _derive_title, _format_etag
++from kanban.security.boundary import CredentialBoundary
++from kanban.security.permissions import Capability
++from kanban.services.stickies import (
++    _batch_evaluate_sticky_capabilities,
++    _batch_resolve_promoted_doc_summaries,
++    _build_sticky_responses_batch,
++    _decode_cursor,
++    _derive_title,
++    _format_etag,
++    _passes_scope_confinement,
++)
++from kanban.services.stickies import (
++    list_project_stickies as svc_list_project_stickies,
++)
+ from kanban.tests.security.helpers import (
+     add_acl_entry,
+     add_group_member,
+     add_role_binding,
++    create_agent,
+     create_group,
+     create_project,
++    create_user,
+     rebuild_era,
+ )
+ 
+@@ -747,3 +763,530 @@ def test_stickies_service_internal_helpers() -> None:
+     with pytest.raises(ProblemException) as exc_info:
+         _decode_cursor(one_part_b64)
+     assert exc_info.value.code == "INVALID_CURSOR"
++
++
++def _measure_queries(api_env: ApiEnv) -> tuple[list[str], Callable[[], None]]:
++    """Attach a temporary SQLAlchemy before_cursor_execute listener to count statements."""
++    executed_sql: list[str] = []
++
++    def _on_before_cursor_execute(
++        _conn: object,
++        _cursor: object,
++        statement: str,
++        _parameters: object,
++        _context: object,
++        _executemany: object,
++    ) -> None:
++        executed_sql.append(statement)
++
++    app_transport = cast("Any", api_env.client._transport)  # noqa: SLF001
++    sync_engine = app_transport.app.state.session_factory.engine.sync_engine
++    event.listen(sync_engine, "before_cursor_execute", _on_before_cursor_execute)
++
++    def _detach() -> None:
++        event.remove(sync_engine, "before_cursor_execute", _on_before_cursor_execute)
++
++    return executed_sql, _detach
++
++
++async def test_list_stickies_batch_constant_query_count_project_and_workspace(  # noqa: PLR0915
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Prove O(1) SQL statement count across N=2 and N=10 with >= 3 promoted stickies."""
++    admin = await make_user("stk_qcnt_admin", workspace_role="WORKSPACE_ADMIN")
++    client = as_principal(admin)
++    proj_id = await _setup_project(api_env, admin, identifier="QCNT")
++
++    # Phase 1: N=2 stickies (both promoted so Doc + Page batch queries run at N=2 too)
++    for idx in range(2):
++        create_resp = await client.post(
++            f"/api/v1/projects/{proj_id}/stickies",
++            json={"body_markdown": f"# Sticky {idx}\nBody {idx}", "sort_rank": f"a{idx}"},
++        )
++        assert create_resp.status_code == 201
++        sid = create_resp.json()["id"]
++        prom_resp = await client.post(
++            f"/api/v1/stickies/{sid}/promote-to-doc",
++            json={"title": f"Promoted Doc {idx}"},
++        )
++        assert prom_resp.status_code == 201
++
++    sql_proj_2, detach_proj_2 = _measure_queries(api_env)
++    try:
++        resp_proj_2 = await client.get(f"/api/v1/projects/{proj_id}/stickies")
++    finally:
++        detach_proj_2()
++    assert resp_proj_2.status_code == 200
++    assert len(resp_proj_2.json()) == 2
++
++    sql_ws_2, detach_ws_2 = _measure_queries(api_env)
++    try:
++        resp_ws_2 = await client.get("/api/v1/stickies", params={"limit": 50})
++    finally:
++        detach_ws_2()
++    assert resp_ws_2.status_code == 200
++    assert len(resp_ws_2.json()["items"]) == 2
++
++    # Phase 2: Grow to N=10 stickies with 4 promoted stickies total (>= 3 promoted)
++    for idx in range(2, 10):
++        create_resp = await client.post(
++            f"/api/v1/projects/{proj_id}/stickies",
++            json={"body_markdown": f"# Sticky {idx}\nBody {idx}", "sort_rank": f"a{idx}"},
++        )
++        assert create_resp.status_code == 201
++        if idx < 4:
++            sid = create_resp.json()["id"]
++            prom_resp = await client.post(
++                f"/api/v1/stickies/{sid}/promote-to-doc",
++                json={"title": f"Promoted Doc {idx}"},
++            )
++            assert prom_resp.status_code == 201
++
++    sql_proj_10, detach_proj_10 = _measure_queries(api_env)
++    try:
++        resp_proj_10 = await client.get(f"/api/v1/projects/{proj_id}/stickies")
++    finally:
++        detach_proj_10()
++    assert resp_proj_10.status_code == 200
++    proj_10_items = resp_proj_10.json()
++    assert len(proj_10_items) == 10
++    assert [item["sort_rank"] for item in proj_10_items] == [f"a{i}" for i in range(10)]
++    promoted_proj_items = [item for item in proj_10_items if item["is_promoted_stub"]]
++    assert len(promoted_proj_items) == 4
++    for p_item in promoted_proj_items:
++        assert p_item["promoted_to_doc"]["restricted"] is False
++        assert p_item["promoted_to_doc"]["root_page_id"] is not None
++
++    sql_ws_10, detach_ws_10 = _measure_queries(api_env)
++    try:
++        resp_ws_10 = await client.get("/api/v1/stickies", params={"limit": 50})
++    finally:
++        detach_ws_10()
++    assert resp_ws_10.status_code == 200
++    ws_10_items = resp_ws_10.json()["items"]
++    assert len(ws_10_items) == 10
++
++    assert len(sql_proj_10) <= 25, f"Expected <= 25 project queries, got {len(sql_proj_10)}"
++    assert len(sql_ws_10) <= 25, f"Expected <= 25 workspace queries, got {len(sql_ws_10)}"
++    assert abs(len(sql_proj_10) - len(sql_proj_2)) == 0, (
++        f"Project listing queries grew with N: N=2 -> {len(sql_proj_2)}, N=10 -> {len(sql_proj_10)}"
++    )
++    assert abs(len(sql_ws_10) - len(sql_ws_2)) == 0, (
++        f"Workspace listing queries grew with N: N=2 -> {len(sql_ws_2)}, N=10 -> {len(sql_ws_10)}"
++    )
++    assert sum("app_eval_principal_era_mask" in stmt for stmt in sql_proj_10) <= 1
++    assert sum("app_eval_principal_era_mask" in stmt for stmt in sql_ws_10) == 0
++
++
++async def test_list_stickies_security_parity_and_limit_bounds(  # noqa: PLR0915
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Verify DENY, OBO agent, restricted Doc, ephemeral/boundary parity, and limit <= 500."""
++    admin = await make_user("stk_sec_admin", workspace_role="WORKSPACE_ADMIN")
++    member = await make_user("stk_sec_member", workspace_role="WORKSPACE_MEMBER")
++    bob = await make_user("stk_sec_bob", workspace_role="WORKSPACE_MEMBER")
++    agent_id = await create_agent(api_env.seed, api_env.workspace_id, "Sticky OBO Agent")
++
++    proj_a = await _setup_project(api_env, admin, identifier="SECA")
++    proj_b = await _setup_project(api_env, admin, identifier="SECB")
++
++    for pid in (member.id, bob.id, agent_id):
++        await add_role_binding(
++            api_env.seed,
++            api_env.workspace_id,
++            pid,
++            "MEMBER",
++            scope_type="project",
++            project_id=proj_a,
++        )
++    deny_group_id = await create_group(api_env.seed, api_env.workspace_id, "DenyStickiesGroup")
++    await add_group_member(api_env.seed, api_env.workspace_id, deny_group_id, bob.id)
++    await api_env.seed.commit()
++
++    admin_client = as_principal(admin)
++
++    async def _mk_sticky(proj: uuid.UUID, rank: str, body: str) -> str:
++        r = await admin_client.post(
++            f"/api/v1/projects/{proj}/stickies",
++            json={"body_markdown": body, "sort_rank": rank},
++        )
++        assert r.status_code == 201
++        return cast("str", r.json()["id"])
++
++    s_open = await _mk_sticky(proj_a, "a0", "Open sticky")
++    s_deny_member = await _mk_sticky(proj_a, "a1", "Member denied sticky")
++    s_deny_group = await _mk_sticky(proj_a, "a2", "Group denied sticky")
++    s_deny_agent = await _mk_sticky(proj_a, "a3", "Agent denied sticky")
++    s_prom_restr = await _mk_sticky(proj_a, "a4", "Promoted restricted doc sticky")
++    s_prom_open = await _mk_sticky(proj_a, "a5", "Promoted open doc sticky")
++    s_proj_b = await _mk_sticky(proj_b, "b0", "Project B sticky")
++
++    prom_restr = await admin_client.post(
++        f"/api/v1/stickies/{s_prom_restr}/promote-to-doc",
++        json={"title": "Secret Target Doc"},
++    )
++    assert prom_restr.status_code == 201
++    restr_doc_id = uuid.UUID(prom_restr.json()["promoted_to_doc_id"])
++
++    prom_open = await admin_client.post(
++        f"/api/v1/stickies/{s_prom_open}/promote-to-doc",
++        json={"title": "Shared Target Doc"},
++    )
++    assert prom_open.status_code == 201
++
++    prom_b = await admin_client.post(
++        f"/api/v1/stickies/{s_proj_b}/promote-to-doc",
++        json={"title": "Project B Doc"},
++    )
++    assert prom_b.status_code == 201
++
++    await add_acl_entry(
++        api_env.seed,
++        api_env.workspace_id,
++        uuid.UUID(s_deny_member),
++        member.id,
++        effect="DENY",
++        capability_mask=int(Capability.VIEW),
++        created_by_id=admin.id,
++    )
++    await add_acl_entry(
++        api_env.seed,
++        api_env.workspace_id,
++        uuid.UUID(s_deny_group),
++        deny_group_id,
++        effect="DENY",
++        capability_mask=int(Capability.VIEW),
++        created_by_id=admin.id,
++    )
++    await add_acl_entry(
++        api_env.seed,
++        api_env.workspace_id,
++        uuid.UUID(s_deny_agent),
++        agent_id,
++        effect="DENY",
++        capability_mask=int(Capability.VIEW),
++        created_by_id=admin.id,
++    )
++    await add_acl_entry(
++        api_env.seed,
++        api_env.workspace_id,
++        restr_doc_id,
++        member.id,
++        effect="DENY",
++        capability_mask=int(Capability.VIEW),
++        created_by_id=admin.id,
++    )
++    await add_acl_entry(
++        api_env.seed,
++        api_env.workspace_id,
++        restr_doc_id,
++        agent_id,
++        effect="DENY",
++        capability_mask=int(Capability.VIEW),
++        created_by_id=admin.id,
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    # 1. Member DENY + restricted Doc parity (list vs single GET)
++    mem_client = as_principal(member)
++    mem_proj_resp = await mem_client.get(f"/api/v1/projects/{proj_a}/stickies")
++    assert mem_proj_resp.status_code == 200
++    mem_proj_by_id = {item["id"]: item for item in mem_proj_resp.json()}
++    assert s_deny_member not in mem_proj_by_id
++    assert s_open in mem_proj_by_id
++    assert mem_proj_by_id[s_prom_restr]["promoted_to_doc"] == {
++        "id": None,
++        "canonical_key": None,
++        "title": None,
++        "restricted": True,
++        "root_page_id": None,
++        "root_page_canonical_key": None,
++    }
++    assert mem_proj_by_id[s_prom_open]["promoted_to_doc"]["restricted"] is False
++
++    single_open = (await mem_client.get(f"/api/v1/stickies/{s_open}")).json()
++    assert mem_proj_by_id[s_open]["capabilities"] == single_open["capabilities"]
++    assert mem_proj_by_id[s_open]["access_manifest"] == single_open["access_manifest"]
++
++    mem_ws_resp = await mem_client.get("/api/v1/stickies", params={"limit": 50})
++    assert mem_ws_resp.status_code == 200
++    mem_ws_by_id = {item["id"]: item for item in mem_ws_resp.json()["items"]}
++    assert s_deny_member not in mem_ws_by_id
++    assert mem_ws_by_id[s_prom_restr]["promoted_to_doc"]["restricted"] is True
++
++    # 2. Group DENY check for bob
++    bob_client = as_principal(bob)
++    bob_proj_ids = {
++        item["id"] for item in (await bob_client.get(f"/api/v1/projects/{proj_a}/stickies")).json()
++    }
++    assert s_deny_group not in bob_proj_ids
++    assert s_open in bob_proj_ids
++
++    # 3. OBO delegated agent parity
++    obo_client = as_principal(member, agent_principal_id=agent_id, scopes=("agent:read",))
++    obo_proj_resp = await obo_client.get(f"/api/v1/projects/{proj_a}/stickies")
++    assert obo_proj_resp.status_code == 200
++    obo_by_id = {item["id"]: item for item in obo_proj_resp.json()}
++    assert s_deny_member not in obo_by_id
++    assert s_deny_agent not in obo_by_id
++    assert obo_by_id[s_open]["capabilities"] == ["VIEW"]
++    assert obo_by_id[s_prom_restr]["promoted_to_doc"]["restricted"] is True
++    obo_single = (await obo_client.get(f"/api/v1/stickies/{s_open}")).json()
++    assert obo_by_id[s_open]["access_manifest"] == obo_single["access_manifest"]
++
++    obo_ws_ids = {
++        item["id"] for item in (await obo_client.get("/api/v1/stickies")).json()["items"]
++    }
++    assert s_deny_agent not in obo_ws_ids
++    assert s_open in obo_ws_ids
++
++    # 4. Ephemeral confinement & CredentialBoundary parity
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++        ephemeral_project_id=proj_a,
++    )
++    eph_ws = await api_env.client.get("/api/v1/stickies", params={"limit": 50})
++    assert eph_ws.status_code == 200
++    eph_ws_proj_ids = {item["project_id"] for item in eph_ws.json()["items"]}
++    assert eph_ws_proj_ids == {str(proj_a)}
++    assert (await api_env.client.get(f"/api/v1/projects/{proj_b}/stickies")).status_code == 404
++
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++        credential_boundary=CredentialBoundary(
++            scope_tier="project",
++            surface="docs",
++            workspace_allowlist=frozenset({api_env.workspace_id}),
++            project_allowlist=frozenset({proj_a}),
++            capability_mask=int(Capability.VIEW),
++        ),
++    )
++    bnd_proj = await api_env.client.get(f"/api/v1/projects/{proj_a}/stickies")
++    assert bnd_proj.status_code == 200
++    assert all(item["capabilities"] == ["VIEW"] for item in bnd_proj.json())
++    bnd_ws = await api_env.client.get("/api/v1/stickies", params={"limit": 50})
++    assert bnd_ws.status_code == 200
++    assert {item["project_id"] for item in bnd_ws.json()["items"]} == {str(proj_a)}
++
++    # 5. Bounded limit on GET /projects/{project_ref}/stickies & empty unpromoted batch
++    as_principal(admin)
++    assert (
++        await admin_client.get(f"/api/v1/projects/{proj_a}/stickies", params={"limit": 501})
++    ).status_code == 422
++    assert (
++        await admin_client.get(f"/api/v1/projects/{proj_a}/stickies", params={"limit": 0})
++    ).status_code == 422
++    lim1_resp = await admin_client.get(f"/api/v1/projects/{proj_a}/stickies", params={"limit": 1})
++    assert lim1_resp.status_code == 200
++    assert len(lim1_resp.json()) == 1
++    assert lim1_resp.json()[0]["id"] == s_open
++
++    empty_unprom = await admin_client.get(
++        f"/api/v1/projects/{proj_b}/stickies", params={"include_promoted": False}
++    )
++    assert empty_unprom.status_code == 200
++    assert empty_unprom.json() == []
++
++
++async def test_list_stickies_batch_service_edge_branches(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Exercise limit, confinement, workspace boundary, and active-principal fallbacks."""
++    admin = await make_user("stk_edge_admin", workspace_role="WORKSPACE_ADMIN")
++    suspended = await make_user("stk_suspended", workspace_role="WORKSPACE_MEMBER")
++    client = as_principal(admin)
++    proj_id = await _setup_project(api_env, admin, identifier="EDG")
++
++    create_resp = await client.post(
++        f"/api/v1/projects/{proj_id}/stickies",
++        json={"body_markdown": "Edge note", "sort_rank": "a0"},
++    )
++    assert create_resp.status_code == 201
++    sticky_id = uuid.UUID(create_resp.json()["id"])
++
++    row = (
++        await api_env.seed.execute(
++            select(Sticky, ObjectRecord)
++            .join(ObjectRecord, ObjectRecord.id == Sticky.id)
++            .where(Sticky.id == sticky_id)
++        )
++    ).one()
++    sticky_ent, _ = row
++
++    admin_ctx = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++    )
++
++    # 1. Service-layer limit bounds check
++    with pytest.raises(ProblemException) as exc_info:
++        await svc_list_project_stickies(api_env.seed, admin_ctx, str(proj_id), limit=501)
++    assert exc_info.value.code == "INVALID_LIMIT"
++
++    # 2. Empty token_scopes -> []
++    no_scope_ctx = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=(),
++    )
++    assert await _build_sticky_responses_batch(api_env.seed, no_scope_ctx, [row]) == []
++
++    # 3. Workspace-disallowed CredentialBoundary -> []
++    wrong_ws_ctx = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++        credential_boundary=CredentialBoundary(
++            scope_tier="workspace",
++            surface="docs",
++            workspace_allowlist=frozenset({uuid.uuid4()}),
++        ),
++    )
++    assert await _build_sticky_responses_batch(api_env.seed, wrong_ws_ctx, [row]) == []
++
++    # 4. Workspace-level sticky (project_id=None) fails project-scoped boundary confinement
++    proj_bnd_ctx = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++        credential_boundary=CredentialBoundary(
++            scope_tier="project",
++            surface="docs",
++            workspace_allowlist=frozenset({api_env.workspace_id}),
++            project_allowlist=frozenset({proj_id}),
++        ),
++    )
++    assert _passes_scope_confinement(proj_bnd_ctx, None) is False
++    assert _passes_scope_confinement(proj_bnd_ctx, uuid.uuid4()) is False
++    assert _passes_scope_confinement(proj_bnd_ctx, sticky_ent.project_id) is True
++
++    # 5. Disabled principal -> _is_batch_principal_active returns False -> []
++    await api_env.seed.execute(
++        text("UPDATE principals SET status = 'DISABLED' WHERE id = :pid"),
++        {"pid": suspended.id},
++    )
++    await api_env.seed.commit()
++    susp_ctx = PrincipalContext(
++        principal_id=suspended.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++    )
++    assert await _build_sticky_responses_batch(api_env.seed, susp_ctx, [row]) == []
++
++    # 6. Direct _batch_evaluate_sticky_capabilities with NONE mask & ephemeral confinement on batch
++    from kanban.security.access_manifest import HydratedManifestBatch  # noqa: PLC0415
++
++    empty_batch = HydratedManifestBatch(caller_ws_id=api_env.workspace_id)
++    assert (
++        _batch_evaluate_sticky_capabilities(
++            admin_ctx,
++            sticky_ent,
++            empty_batch,
++            human_all_pids={admin.id},
++            agent_all_pids=set(),
++            effective_token_mask=Capability.NONE,
++        )
++        == Capability.NONE
++    )
++    eph_other_ctx = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++        ephemeral_project_id=uuid.uuid4(),
++    )
++    assert await _build_sticky_responses_batch(api_env.seed, eph_other_ctx, [row]) == []
++
++    # 7. Restricted-only promoted doc & multi-page doc root-page selection
++    await _assert_promoted_doc_and_cross_ws_server_admin(api_env, client, admin, proj_id, sticky_id)
++
++
++async def _assert_promoted_doc_and_cross_ws_server_admin(
++    api_env: ApiEnv,
++    client: httpx.AsyncClient,
++    admin: SeededUser,
++    proj_id: uuid.UUID,
++    sticky_id: uuid.UUID,
++) -> None:
++    """Verify multi-page promoted doc root selection, restricted doc branch, and SERVER_ADMIN."""
++    admin_ctx = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++    )
++    eph_other_ctx = PrincipalContext(
++        principal_id=admin.id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++        ephemeral_project_id=uuid.uuid4(),
++    )
++    prom_res = await client.post(
++        f"/api/v1/stickies/{sticky_id}/promote-to-doc",
++        json={"title": "Edge Multi Page Doc"},
++    )
++    assert prom_res.status_code == 201
++    edge_doc_id = uuid.UUID(prom_res.json()["promoted_to_doc_id"])
++    stk2_resp = await client.post(
++        f"/api/v1/projects/{proj_id}/stickies",
++        json={"body_markdown": "Child page note", "sort_rank": "a1"},
++    )
++    assert stk2_resp.status_code == 201
++    stk2_id = stk2_resp.json()["id"]
++    assert (
++        await client.post(
++            f"/api/v1/stickies/{stk2_id}/promote-to-doc",
++            json={"title": "Child Page", "parent_doc_id": str(edge_doc_id)},
++        )
++    ).status_code == 201
++
++    # Multi-page doc summary hits p_doc_id in root_pages_by_doc_id branch
++    multi_summaries = await _batch_resolve_promoted_doc_summaries(
++        api_env.seed, admin_ctx, [edge_doc_id]
++    )
++    assert multi_summaries[edge_doc_id].restricted is False
++    # All-restricted doc summaries hits readable_doc_ids == [] branch
++    restr_summaries = await _batch_resolve_promoted_doc_summaries(
++        api_env.seed, eph_other_ctx, [edge_doc_id]
++    )
++    assert restr_summaries[edge_doc_id].restricted is True
++
++    # 8. Cross-workspace SERVER_ADMIN fallback via HTTP (RLS hides home Principal row)
++    other_ws_id = uuid.uuid4()
++    await api_env.seed.execute(
++        text("INSERT INTO workspaces (id, slug, name) VALUES (:id, :slug, 'Other WS')"),
++        {"id": other_ws_id, "slug": f"other-{other_ws_id.hex[:8]}"},
++    )
++    srv_admin_id = await create_user(
++        api_env.seed, other_ws_id, handle="@cross_srv", display_name="Cross Server Admin"
++    )
++    await add_role_binding(
++        api_env.seed,
++        other_ws_id,
++        srv_admin_id,
++        role="SERVER_ADMIN",
++        scope_type="server",
++    )
++    await rebuild_era(api_env.seed, api_env.workspace_id)
++    await api_env.seed.commit()
++
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=srv_admin_id,
++        workspace_id=api_env.workspace_id,
++        token_scopes=("session",),
++    )
++    cross_http = await api_env.client.get(f"/api/v1/projects/{proj_id}/stickies")
++    assert cross_http.status_code == 200
++    cross_items = cross_http.json()
++    assert len(cross_items) == 2
++    assert "ADMIN" in cross_items[0]["capabilities"]
