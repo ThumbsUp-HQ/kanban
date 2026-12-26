@@ -1,13 +1,14 @@
 # Copyright 2026 Kanban Platform Contributors
 # Apache-2.0 License. See LICENSE for details.
-"""PostgreSQL 4-verdict `pgrls` catalog & SQL-vs-Python capability equivalence prover (KAN-855).
+"""PostgreSQL 4-verdict `pgrls` catalog & SQL-vs-Python capability prover (KAN-855, KAN-912).
 
 Security and Layering Contract:
-- This module imports `database.rls` and `kanban.security.permissions`, so it MUST NOT be
-  re-exported from `kanban/security/lemmas/__init__.py` (preserving `mcp -/-> database` in
-  `import-linter`).
+- This module imports `kanban.security.rls_bridge` and `kanban.security.permissions`, so it
+  MUST NOT be re-exported from `kanban/security/lemmas/__init__.py` (preserving
+  `mcp -/-> database` in `import-linter` and zero `database`/`mcp` AST imports in `lemmas/`).
 - Evaluates every non-exempt `public` table/partition into a 4-valued verdict:
-  `PROVEN`, `LEAK`, `POSSIBLE`, or `UNKNOWN`.
+  `PROVEN`, `LEAK`, `POSSIBLE`, or `UNKNOWN` using a strict SQL-boolean recursive-descent
+  AST parser (`OR` lowest -> `AND` -> `NOT` -> parens/atoms).
 - Executes `SAVEPOINT`-isolated live equivalence probes under `SET LOCAL ROLE kanban_app`
   (`FORCE ROW LEVEL SECURITY` active) verifying `LEM_PYTHON_SQL_CAPABILITY_EQUIVALENCE`
   with zero persistent database mutations.
@@ -20,7 +21,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Final, Protocol
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 
 from sqlalchemy import text
 
@@ -30,7 +31,7 @@ from kanban.security.permissions import evaluate_capabilities
 from kanban.security.rls_bridge import RLSContext, bind_rls_context, inspect_rls_catalog
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -116,6 +117,8 @@ class _ExposedViewProto(Protocol):
     def security_invoker(self) -> bool: ...
     @property
     def app_accessible(self) -> bool: ...
+    @property
+    def relkind(self) -> str: ...
 
 
 class _CatalogSnapshotProto(Protocol):
@@ -140,16 +143,63 @@ __all__ = [
 ]
 
 PGRLS_REPORT_SCHEMA_VERSION: Final[str] = "kb-pgrls-audit/v1"
-_APP_TARGET_ROLES: Final[frozenset[str]] = frozenset({"public", "kanban_app", "app_rls_reader"})
+_APP_TARGET_ROLES: Final[frozenset[str]] = frozenset(
+    {"public", "kanban_app", "app_rls_reader", "kanban_relay"}
+)
 _ISOLATED_OWNER_ROLES: Final[frozenset[str]] = frozenset({"kb_auth_owner", "kb_infra_owner"})
 _PRIVILEGED_VIEW_OWNERS: Final[frozenset[str]] = frozenset(
     {"kb_auth_owner", "kb_infra_owner", "kanban_migrator", "kanban_relay"}
 )
 _CAPABILITY_GATED_OBJECT_TABLES: Final[frozenset[str]] = frozenset(
-    {"objects", "projects", "issues", "docs", "pages", "stickies", "views"}
+    {"objects", "projects", "issues", "docs", "pages", "stickies", "views", "attachments"}
 )
+_ALLOWED_ATTACHMENT_CAPABILITY_MASKS: Final[frozenset[int]] = frozenset({1, 3, 5, 64, 128})
+_PRIVILEGED_NULL_WS_ROLES: Final[frozenset[str]] = frozenset({"SERVER_ADMIN", "WORKSPACE_ADMIN"})
+_ALL_REQUIRED_DB_ROLES: Final[tuple[str, ...]] = (
+    "kanban_app",
+    "app_rls_reader",
+    "kanban_relay",
+    "kb_auth_owner",
+    "kb_infra_owner",
+    "kanban_migrator",
+)
+_NON_BYPASS_DB_ROLES: Final[frozenset[str]] = frozenset(
+    {"kanban_app", "app_rls_reader", "kanban_relay", "kb_auth_owner", "kb_infra_owner"}
+)
+_ALLOWED_ROLE_MEMBERSHIPS: Final[dict[str, frozenset[str]]] = {
+    "kanban_app": frozenset({"app_rls_reader"}),
+    "app_rls_reader": frozenset(),
+    "kanban_relay": frozenset(),
+    "kb_auth_owner": frozenset(),
+    "kb_infra_owner": frozenset(),
+}
+_FORBIDDEN_MIGRATOR_MEMBERSHIPS: Final[frozenset[str]] = frozenset(
+    {"pg_execute_server_program", "pg_read_server_files", "pg_write_server_files"}
+)
+_WRITE_PRIVILEGES: Final[frozenset[str]] = frozenset({"INSERT", "UPDATE", "DELETE"})
 _CRUD_COMMANDS: Final[tuple[str, ...]] = ("SELECT", "INSERT", "UPDATE", "DELETE")
-_WHITESPACE_RE: Final[re.Pattern[str]] = re.compile(r"\s+")
+_MAX_PARTITION_ANCESTOR_DEPTH: Final[int] = 16
+_UNBOUND_PROBE_TABLES: Final[tuple[str, ...]] = (
+    "workspaces",
+    "objects",
+    "projects",
+    "issues",
+    "docs",
+    "pages",
+    "stickies",
+    "views",
+    "attachments",
+    "notifications",
+)
+_ATTACHMENT_OWNER_CAP_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:public\.)?app_attachment_owner_has_capability\s*\("
+    r"[^,]+,[^,]+,[^,]+,\s*(-?\d+)\s*(?:,|\))",
+    re.IGNORECASE,
+)
+_ATTACHMENT_OBJ_CAP_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:public\.)?app_has_object_capability\s*\([^,]+,\s*(-?\d+)\s*\)",
+    re.IGNORECASE,
+)
 
 
 class RlsVerdict(StrEnum):
@@ -303,186 +353,811 @@ class RlsEquivalenceReport:
         return "\n".join(lines) + "\n"
 
 
-def _normalize_sql_expr(expr: str | None) -> str:
-    if expr is None:
-        return ""
-    lowered = expr.lower().replace("public.", "")
-    return _WHITESPACE_RE.sub(" ", lowered).strip()
+# =============================================================================
+# Strict SQL-Boolean Lexer & Recursive-Descent Parser
+# Precedence: OR (lowest) -> AND -> NOT -> Postfix/Parens/Atoms (highest)
+# =============================================================================
+
+_TokenKind = Literal["LPAREN", "RPAREN", "STRING", "WORD", "NUMBER", "OP"]
 
 
-_SPECIAL_TABLE_SUBSTRINGS: Final[dict[str, str]] = {
-    "workspaces": "id = app_current_workspace_id()",
-    "comment_reactions": "ic.workspace_id = app_current_workspace_id()",
-    "local_admin_credentials": "principal_id = any (app_effective_principal_set())",
-}
+@dataclass(frozen=True, slots=True)
+class _SqlToken:
+    kind: _TokenKind
+    value: str
 
 
-def _strip_outer_parens(expr: str) -> str:
-    cur = expr.strip()
-    while len(cur) >= 2 and cur[0] == "(" and cur[-1] == ")":  # noqa: PLR2004
-        depth = 0
-        in_quote = False
-        wraps_all = True
-        for idx, ch in enumerate(cur):
-            if ch == "'":
-                in_quote = not in_quote
-            elif not in_quote:
-                if ch == "(":
-                    depth += 1
-                elif ch == ")":
-                    depth -= 1
-                    if depth == 0 and idx < len(cur) - 1:
-                        wraps_all = False
-                        break
-        if not wraps_all:
-            break
-        cur = cur[1:-1].strip()
-    return cur
+class _SqlPredicateParseError(ValueError):
+    """Raised when a SQL RLS policy predicate contains comments or malformed syntax."""
 
 
-def _split_top_level_op(expr: str, op: str) -> list[str]:
-    stripped = _strip_outer_parens(expr)
-    token = f" {op} "
-    parts: list[str] = []
-    depth = 0
-    in_quote = False
-    last = 0
-    idx = 0
-    limit = len(stripped)
+@dataclass(frozen=True, slots=True)
+class _BoolOr:
+    items: tuple[_BoolNode, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _BoolAnd:
+    items: tuple[_BoolNode, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _BoolNot:
+    operand: _BoolNode
+
+
+@dataclass(frozen=True, slots=True)
+class _BoolAtom:
+    tokens: tuple[_SqlToken, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _BoolRejected:
+    reason: str
+
+
+_BoolNode = _BoolOr | _BoolAnd | _BoolNot | _BoolAtom | _BoolRejected
+
+_TWO_CHAR_OPS: Final[frozenset[str]] = frozenset({"::", "<>", "!=", "<=", ">="})
+_SINGLE_CHAR_OPS: Final[frozenset[str]] = frozenset(
+    {"=", "<", ">", ",", ".", "[", "]", "+", "-", "*", "/"}
+)
+_COMPARISON_WORDS: Final[frozenset[str]] = frozenset(
+    {"is", "in", "exists", "between", "like", "ilike"}
+)
+_COMPARISON_OPS: Final[frozenset[str]] = frozenset({"=", "<>", "!=", "<", ">", "<=", ">="})
+_FORBIDDEN_GUARD_FUNCS: Final[frozenset[str]] = frozenset(
+    {"coalesce", "case", "nullif", "greatest", "least"}
+)
+
+
+def _scan_sql_string_literal(
+    raw: str,
+    start_idx: int,
+    prev_tokens: Sequence[_SqlToken],
+) -> tuple[_SqlToken, int]:
+    if prev_tokens and prev_tokens[-1].kind == "WORD" and prev_tokens[-1].value in ("e", "b", "x"):
+        msg = "escaped/prefixed string literal forbidden in RLS policy predicate"
+        raise _SqlPredicateParseError(msg)
+    buf: list[str] = []
+    idx = start_idx + 1
+    limit = len(raw)
     while idx < limit:
-        ch = stripped[idx]
-        if ch == "'":
-            in_quote = not in_quote
-        elif not in_quote:
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-            elif depth == 0 and stripped.startswith(token, idx):
-                parts.append(stripped[last:idx].strip())
-                idx += len(token)
-                last = idx
+        if raw[idx] == "'":
+            if idx + 1 < limit and raw[idx + 1] == "'":
+                buf.append("'")
+                idx += 2
                 continue
+            return _SqlToken("STRING", "".join(buf)), idx + 1
+        buf.append(raw[idx])
         idx += 1
-    parts.append(stripped[last:].strip())
-    return parts
+    msg = "unterminated string literal"
+    raise _SqlPredicateParseError(msg)
 
 
-def _nullable_leaf_holds(
-    leaf: str,
-    *,
-    is_with_check: bool,
-    has_nonnull_ws_guard: bool,
-) -> bool:
-    if "workspace_id = app_current_workspace_id()" in leaf:
-        return True
-    if "workspace_id is null" not in leaf:
+def _scan_sql_number_or_word(raw: str, start_idx: int) -> tuple[_SqlToken, int]:
+    limit = len(raw)
+    idx = start_idx
+    if raw[idx].isdigit():
+        while idx < limit and raw[idx].isdigit():
+            idx += 1
+        if idx < limit and (raw[idx].isalpha() or raw[idx] == "_"):
+            msg = "invalid numeric identifier"
+            raise _SqlPredicateParseError(msg)
+        return _SqlToken("NUMBER", raw[start_idx:idx]), idx
+    while idx < limit and (raw[idx].isalnum() or raw[idx] == "_"):
+        idx += 1
+    return _SqlToken("WORD", raw[start_idx:idx].lower()), idx
+
+
+def _tokenize_sql_bool(raw: str) -> tuple[_SqlToken, ...]:
+    """Tokenize a PostgreSQL `pg_policies` expression, rejecting comments and hostile escapes."""
+    tokens: list[_SqlToken] = []
+    idx = 0
+    limit = len(raw)
+    while idx < limit:
+        ch = raw[idx]
+        if ord(ch) < 0x20 and ch not in ("\t", "\n", "\r"):  # noqa: PLR2004
+            msg = "control character in SQL predicate"
+            raise _SqlPredicateParseError(msg)
+        if ch.isspace():
+            idx += 1
+            continue
+        if raw.startswith(("--", "/*", "*/"), idx):
+            msg = "SQL comment forbidden in RLS policy predicate"
+            raise _SqlPredicateParseError(msg)
+        if ch in ("(", ")"):
+            tokens.append(_SqlToken("LPAREN" if ch == "(" else "RPAREN", ch))
+            idx += 1
+            continue
+        if ch == "'":
+            str_tok, idx = _scan_sql_string_literal(raw, idx, tokens)
+            tokens.append(str_tok)
+            continue
+        if idx + 1 < limit and raw[idx : idx + 2] in _TWO_CHAR_OPS:
+            tokens.append(_SqlToken("OP", raw[idx : idx + 2]))
+            idx += 2
+            continue
+        if ch in _SINGLE_CHAR_OPS:
+            tokens.append(_SqlToken("OP", ch))
+            idx += 1
+            continue
+        if ch.isalnum() or ch == "_":
+            tok, idx = _scan_sql_number_or_word(raw, idx)
+            tokens.append(tok)
+            continue
+        msg = f"unsupported SQL token character {ch!r}"
+        raise _SqlPredicateParseError(msg)
+    return tuple(tokens)
+
+
+def _find_matching_rparen(tokens: Sequence[_SqlToken], open_idx: int) -> int:
+    depth = 0
+    for idx in range(open_idx, len(tokens)):
+        if tokens[idx].kind == "LPAREN":
+            depth += 1
+        elif tokens[idx].kind == "RPAREN":
+            depth -= 1
+            if depth == 0:
+                return idx
+    msg = "unbalanced opening parenthesis"
+    raise _SqlPredicateParseError(msg)
+
+
+def _slice_looks_boolean(inner: Sequence[_SqlToken]) -> bool:
+    """Return True if token slice represents a boolean predicate rather than a scalar operand."""
+    if not inner:
         return False
-    if is_with_check:
-        return "app_principal_has_role(" in leaf
+    if len(inner) == 1 and inner[0].kind == "WORD" and inner[0].value in ("true", "false", "null"):
+        return True
+    depth = 0
+    for tok in inner:
+        if tok.kind == "LPAREN":
+            depth += 1
+        elif tok.kind == "RPAREN":
+            depth -= 1
+        elif depth == 0:
+            if tok.kind == "WORD" and (
+                tok.value in ("and", "or", "not") or tok.value in _COMPARISON_WORDS
+            ):
+                return True
+            if tok.kind == "OP" and tok.value in _COMPARISON_OPS:
+                return True
     return (
-        has_nonnull_ws_guard
-        or "scope_kind = 'system'" in leaf
-        or "scope_tier = 'global'" in leaf
-        or "app_principal_has_role(" in leaf
+        len(inner) >= 3  # noqa: PLR2004
+        and inner[0].kind == "WORD"
+        and inner[0].value.startswith(("app_", "kb_", "cardinality", "pg_"))
     )
 
 
-def _leaf_predicate_holds(
-    table: _TableSnapshotProto,
-    leaf: str,
-    *,
-    is_with_check: bool,
-    has_nonnull_ws_guard: bool,
-) -> bool:
-    if not leaf or leaf in ("true", "1 = 1", "1=1"):
+class _SqlBoolParser:
+    """Recursive-descent SQL boolean expression parser (`OR` -> `AND` -> `NOT` -> primary)."""
+
+    __slots__ = ("_pos", "_tokens")
+
+    def __init__(self, tokens: Sequence[_SqlToken]) -> None:
+        self._tokens = tuple(tokens)
+        self._pos = 0
+
+    def parse(self) -> _BoolNode:
+        if not self._tokens:
+            msg = "empty SQL predicate"
+            raise _SqlPredicateParseError(msg)
+        node = self._parse_or()
+        if self._pos != len(self._tokens):
+            msg = f"unexpected trailing token {self._tokens[self._pos]!r}"
+            raise _SqlPredicateParseError(msg)
+        return node
+
+    def _match_word(self, expected: str) -> bool:
+        if (
+            self._pos < len(self._tokens)
+            and self._tokens[self._pos].kind == "WORD"
+            and self._tokens[self._pos].value == expected
+        ):
+            self._pos += 1
+            return True
         return False
-    if is_with_check and leaf == "false":
+
+    def _parse_or(self) -> _BoolNode:
+        items: list[_BoolNode] = [self._parse_and()]
+        while self._match_word("or"):
+            items.append(self._parse_and())
+        return items[0] if len(items) == 1 else _BoolOr(tuple(items))
+
+    def _parse_and(self) -> _BoolNode:
+        items: list[_BoolNode] = [self._parse_not()]
+        while self._match_word("and"):
+            items.append(self._parse_not())
+        return items[0] if len(items) == 1 else _BoolAnd(tuple(items))
+
+    def _parse_not(self) -> _BoolNode:
+        if self._match_word("not"):
+            return _BoolNot(self._parse_not())
+        return self._parse_primary()
+
+    @staticmethod
+    def _step_top_level_atom_word(
+        word: str,
+        case_depth: int,
+        *,
+        between_pending: bool,
+    ) -> tuple[int, bool, bool]:
+        if word == "case":
+            return case_depth + 1, between_pending, False
+        if word == "end" and case_depth > 0:
+            return case_depth - 1, between_pending, False
+        if case_depth > 0:
+            return case_depth, between_pending, False
+        if word == "between":
+            return case_depth, True, False
+        if word == "and" and between_pending:
+            return case_depth, False, False
+        return case_depth, between_pending, word in ("and", "or")
+
+    def _consume_atom_tokens(self) -> tuple[_SqlToken, ...]:
+        start = self._pos
+        paren_depth = 0
+        case_depth = 0
+        between_pending = False
+        while self._pos < len(self._tokens):
+            tok = self._tokens[self._pos]
+            if tok.kind == "LPAREN":
+                paren_depth += 1
+            elif tok.kind == "RPAREN":
+                if paren_depth == 0:
+                    break
+                paren_depth -= 1
+            elif paren_depth == 0 and tok.kind == "WORD":
+                case_depth, between_pending, should_break = self._step_top_level_atom_word(
+                    tok.value,
+                    case_depth,
+                    between_pending=between_pending,
+                )
+                if should_break:
+                    break
+            self._pos += 1
+        if paren_depth != 0 or case_depth != 0 or self._pos == start:
+            msg = "unterminated or empty SQL atom"
+            raise _SqlPredicateParseError(msg)
+        return self._tokens[start : self._pos]
+
+    def _parse_primary(self) -> _BoolNode:
+        if self._pos >= len(self._tokens):
+            msg = "unexpected end of SQL predicate"
+            raise _SqlPredicateParseError(msg)
+
+        if self._tokens[self._pos].kind == "LPAREN":
+            close_idx = _find_matching_rparen(self._tokens, self._pos)
+            inner_slice = self._tokens[self._pos + 1 : close_idx]
+            if not inner_slice:
+                msg = "empty parenthesized expression"
+                raise _SqlPredicateParseError(msg)
+            first_inner = inner_slice[0]
+            if not (first_inner.kind == "WORD" and first_inner.value == "select"):
+                after_tok = (
+                    self._tokens[close_idx + 1] if close_idx + 1 < len(self._tokens) else None
+                )
+                if (
+                    after_tok is None
+                    or after_tok.kind == "RPAREN"
+                    or (after_tok.kind == "WORD" and after_tok.value in ("and", "or"))
+                ):
+                    inner_node = _SqlBoolParser(inner_slice).parse()
+                    self._pos = close_idx + 1
+                    return inner_node
+                if _slice_looks_boolean(inner_slice):
+                    self._consume_atom_tokens()
+                    return _BoolRejected("postfix operator on boolean subexpression")
+
+        atom_tokens = self._consume_atom_tokens()
+        return _BoolAtom(atom_tokens)
+
+
+def _strip_public_prefix(tokens: Sequence[_SqlToken]) -> tuple[_SqlToken, ...]:
+    """Strip explicit `public.` schema qualifiers while keeping all table qualifiers intact."""
+    out: list[_SqlToken] = []
+    idx = 0
+    limit = len(tokens)
+    while idx < limit:
+        if (
+            idx + 2 < limit
+            and tokens[idx].kind == "WORD"
+            and tokens[idx].value == "public"
+            and tokens[idx + 1].kind == "OP"
+            and tokens[idx + 1].value == "."
+            and tokens[idx + 2].kind == "WORD"
+        ):
+            idx += 2
+            continue
+        out.append(tokens[idx])
+        idx += 1
+    return tuple(out)
+
+
+def _is_exact_qualified_col(
+    tokens: Sequence[_SqlToken],
+    *,
+    allowed_qualifier: str,
+    col_name: str,
+) -> bool:
+    if len(tokens) == 1:
+        return tokens[0].kind == "WORD" and tokens[0].value == col_name
+    if len(tokens) == 3:  # noqa: PLR2004
+        return (
+            tokens[0].kind == "WORD"
+            and tokens[0].value == allowed_qualifier
+            and tokens[1].kind == "OP"
+            and tokens[1].value == "."
+            and tokens[2].kind == "WORD"
+            and tokens[2].value == col_name
+        )
+    return False
+
+
+def _is_zero_arg_func_call(tokens: Sequence[_SqlToken], func_name: str) -> bool:
+    return (
+        len(tokens) == 3  # noqa: PLR2004
+        and tokens[0].kind == "WORD"
+        and tokens[0].value == func_name
+        and tokens[1].kind == "LPAREN"
+        and tokens[2].kind == "RPAREN"
+    )
+
+
+def _atom_is_exact_col_eq_func(
+    raw_tokens: Sequence[_SqlToken],
+    *,
+    allowed_qualifier: str,
+    col_name: str,
+    func_name: str,
+) -> bool:
+    """Verify exact `[<table_name>.]<col_name> = [public.]<func_name>()` (or reversed)."""
+    tokens = _strip_public_prefix(raw_tokens)
+    eq_positions = [i for i, t in enumerate(tokens) if t.kind == "OP" and t.value == "="]
+    if len(eq_positions) != 1:
+        return False
+    eq_idx = eq_positions[0]
+    lhs = tokens[:eq_idx]
+    rhs = tokens[eq_idx + 1 :]
+    return (
+        _is_exact_qualified_col(lhs, allowed_qualifier=allowed_qualifier, col_name=col_name)
+        and _is_zero_arg_func_call(rhs, func_name)
+    ) or (
+        _is_zero_arg_func_call(lhs, func_name)
+        and _is_exact_qualified_col(rhs, allowed_qualifier=allowed_qualifier, col_name=col_name)
+    )
+
+
+def _atom_is_tautology(raw_tokens: Sequence[_SqlToken]) -> bool:
+    tokens = tuple(raw_tokens)
+    if len(tokens) == 1 and tokens[0].kind == "WORD" and tokens[0].value == "true":
         return True
+    return (
+        len(tokens) == 3  # noqa: PLR2004
+        and tokens[1].kind == "OP"
+        and tokens[1].value == "="
+        and tokens[0].kind in ("NUMBER", "STRING")
+        and tokens[0] == tokens[2]
+    )
 
-    special_needle = _SPECIAL_TABLE_SUBSTRINGS.get(table.table_name)
-    if special_needle is not None:
-        return special_needle in leaf
 
-    if not table.has_workspace_id:
-        is_read_only = all(
-            p not in table.kanban_app_privileges for p in ("INSERT", "UPDATE", "DELETE")
+def _atom_is_literal_false(raw_tokens: Sequence[_SqlToken]) -> bool:
+    return len(raw_tokens) == 1 and raw_tokens[0].kind == "WORD" and raw_tokens[0].value == "false"
+
+
+def _atom_has_forbidden_func(raw_tokens: Sequence[_SqlToken]) -> bool:
+    return any(t.kind == "WORD" and t.value in _FORBIDDEN_GUARD_FUNCS for t in raw_tokens)
+
+
+def _atom_is_ws_func_is_not_null(raw_tokens: Sequence[_SqlToken]) -> bool:
+    tokens = _strip_public_prefix(raw_tokens)
+    return (
+        len(tokens) == 6  # noqa: PLR2004
+        and _is_zero_arg_func_call(tokens[:3], "app_current_workspace_id")
+        and tokens[3] == _SqlToken("WORD", "is")
+        and tokens[4] == _SqlToken("WORD", "not")
+        and tokens[5] == _SqlToken("WORD", "null")
+    )
+
+
+def _atom_is_col_is_null(
+    raw_tokens: Sequence[_SqlToken],
+    *,
+    allowed_qualifier: str,
+    col_name: str,
+) -> bool:
+    tokens = _strip_public_prefix(raw_tokens)
+    if len(tokens) < 3:  # noqa: PLR2004
+        return False
+    return (
+        _is_exact_qualified_col(tokens[:-2], allowed_qualifier=allowed_qualifier, col_name=col_name)
+        and tokens[-2] == _SqlToken("WORD", "is")
+        and tokens[-1] == _SqlToken("WORD", "null")
+    )
+
+
+def _strip_trailing_text_cast(tokens: Sequence[_SqlToken]) -> tuple[_SqlToken, ...]:
+    if (
+        len(tokens) >= 2  # noqa: PLR2004
+        and tokens[-2] == _SqlToken("OP", "::")
+        and tokens[-1].kind == "WORD"
+        and tokens[-1].value in ("text", "varchar", "uuid")
+    ):
+        return tuple(tokens[:-2])
+    return tuple(tokens)
+
+
+def _atom_is_col_eq_string(
+    raw_tokens: Sequence[_SqlToken],
+    *,
+    allowed_qualifier: str,
+    col_name: str,
+    expected_literal: str,
+) -> bool:
+    tokens = _strip_public_prefix(raw_tokens)
+    eq_positions = [i for i, t in enumerate(tokens) if t.kind == "OP" and t.value == "="]
+    if len(eq_positions) != 1:
+        return False
+    eq_idx = eq_positions[0]
+    lhs = tokens[:eq_idx]
+    rhs = _strip_trailing_text_cast(tokens[eq_idx + 1 :])
+    return (
+        _is_exact_qualified_col(lhs, allowed_qualifier=allowed_qualifier, col_name=col_name)
+        and len(rhs) == 1
+        and rhs[0] == _SqlToken("STRING", expected_literal)
+    )
+
+
+def _find_top_level_comma(tokens: Sequence[_SqlToken]) -> int:
+    depth = 0
+    for idx, tok in enumerate(tokens):
+        if tok.kind in ("LPAREN", "OP") and tok.value in ("(", "["):
+            depth += 1
+        elif tok.kind in ("RPAREN", "OP") and tok.value in (")", "]"):
+            depth -= 1
+        elif depth == 0 and tok == _SqlToken("OP", ","):
+            return idx
+    return -1
+
+
+def _parse_sql_role_array_literals(arr_part: Sequence[_SqlToken]) -> tuple[str, ...] | None:
+    if (
+        len(arr_part) < 4  # noqa: PLR2004
+        or arr_part[0] != _SqlToken("WORD", "array")
+        or arr_part[1] != _SqlToken("OP", "[")
+        or arr_part[-1] != _SqlToken("OP", "]")
+    ):
+        return None
+    segments: list[list[_SqlToken]] = [[]]
+    for tok in arr_part[2:-1]:
+        if tok == _SqlToken("OP", ","):
+            segments.append([])
+        else:
+            segments[-1].append(tok)
+    roles_seen: list[str] = []
+    for seg in segments:
+        cleaned = _strip_trailing_text_cast(seg)
+        if not seg or len(cleaned) != 1 or cleaned[0].kind != "STRING":
+            return None
+        roles_seen.append(cleaned[0].value.strip().upper())
+    return tuple(roles_seen)
+
+
+def _atom_is_privileged_null_ws_role_guard(raw_tokens: Sequence[_SqlToken]) -> bool:
+    """Verify `app_principal_has_role(NULL[::uuid], ARRAY['SERVER_ADMIN'[, 'WORKSPACE_ADMIN']])`."""
+    if _atom_has_forbidden_func(raw_tokens):
+        return False
+    tokens = _strip_public_prefix(raw_tokens)
+    is_role_call = (
+        len(tokens) >= 7  # noqa: PLR2004
+        and tokens[0] == _SqlToken("WORD", "app_principal_has_role")
+        and tokens[1] == _SqlToken("LPAREN", "(")
+        and tokens[-1] == _SqlToken("RPAREN", ")")
+    )
+    if not is_role_call:
+        return False
+    inner = tokens[2:-1]
+    comma_idx = _find_top_level_comma(inner)
+    if comma_idx <= 0:
+        return False
+    first_arg = _strip_trailing_text_cast(inner[:comma_idx])
+    if first_arg != (_SqlToken("WORD", "null"),):
+        return False
+    roles_seen = _parse_sql_role_array_literals(inner[comma_idx + 1 :])
+    return (
+        roles_seen is not None
+        and bool(roles_seen)
+        and all(r in _PRIVILEGED_NULL_WS_ROLES for r in roles_seen)
+    )
+
+
+def _atom_is_local_admin_principal_guard(
+    raw_tokens: Sequence[_SqlToken],
+    *,
+    table_name: str,
+) -> bool:
+    """Verify `principal_id = ANY (app_effective_principal_set())`."""
+    tokens = _strip_public_prefix(raw_tokens)
+    eq_positions = [i for i, t in enumerate(tokens) if t.kind == "OP" and t.value == "="]
+    if len(eq_positions) != 1:
+        return False
+    eq_idx = eq_positions[0]
+    lhs = tokens[:eq_idx]
+    rhs = tokens[eq_idx + 1 :]
+    if not _is_exact_qualified_col(lhs, allowed_qualifier=table_name, col_name="principal_id"):
+        return False
+    return (
+        len(rhs) == 6  # noqa: PLR2004
+        and rhs[0] == _SqlToken("WORD", "any")
+        and rhs[1] == _SqlToken("LPAREN", "(")
+        and _is_zero_arg_func_call(rhs[2:5], "app_effective_principal_set")
+        and rhs[5] == _SqlToken("RPAREN", ")")
+    )
+
+
+def _atom_is_col_eq_col(
+    raw_tokens: Sequence[_SqlToken],
+    *,
+    left_qual: str,
+    left_col: str,
+    right_qual: str,
+    right_col: str,
+) -> bool:
+    tokens = _strip_public_prefix(raw_tokens)
+    eq_positions = [i for i, t in enumerate(tokens) if t.kind == "OP" and t.value == "="]
+    if len(eq_positions) != 1:
+        return False
+    eq_idx = eq_positions[0]
+    lhs = tokens[:eq_idx]
+    rhs = tokens[eq_idx + 1 :]
+    return (
+        _is_exact_qualified_col(lhs, allowed_qualifier=left_qual, col_name=left_col)
+        and _is_exact_qualified_col(rhs, allowed_qualifier=right_qual, col_name=right_col)
+    ) or (
+        _is_exact_qualified_col(lhs, allowed_qualifier=right_qual, col_name=right_col)
+        and _is_exact_qualified_col(rhs, allowed_qualifier=left_qual, col_name=left_col)
+    )
+
+
+def _comment_reactions_where_holds(node: _BoolNode) -> tuple[bool, bool]:
+    """Return `(has_join_eq, has_ws_eq)` structurally across `EXISTS (... WHERE ...)` AST."""
+    if isinstance(node, (_BoolNot, _BoolRejected)):
+        return False, False
+    if isinstance(node, _BoolAtom):
+        if _atom_has_forbidden_func(node.tokens):
+            return False, False
+        is_join = _atom_is_col_eq_col(
+            node.tokens,
+            left_qual="ic",
+            left_col="id",
+            right_qual="comment_reactions",
+            right_col="comment_id",
         )
-        return is_read_only and "app_current_workspace_id() is not null" in leaf
-
-    if table.workspace_id_nullable:
-        return _nullable_leaf_holds(
-            leaf,
-            is_with_check=is_with_check,
-            has_nonnull_ws_guard=has_nonnull_ws_guard,
+        is_ws = _atom_is_exact_col_eq_func(
+            node.tokens,
+            allowed_qualifier="ic",
+            col_name="workspace_id",
+            func_name="app_current_workspace_id",
         )
-    return "workspace_id = app_current_workspace_id()" in leaf
+        return is_join, is_ws
+    if isinstance(node, _BoolAnd):
+        join_ok = False
+        ws_ok = False
+        for item in node.items:
+            j_sub, w_sub = _comment_reactions_where_holds(item)
+            join_ok = join_ok or j_sub
+            ws_ok = ws_ok or w_sub
+        return join_ok, ws_ok
+    # _BoolOr: every disjunct must establish BOTH join equality and workspace guard
+    results = [_comment_reactions_where_holds(item) for item in node.items]
+    return all(j for j, _ in results), all(w for _, w in results)
 
 
-def _nullable_conjunction_holds(
-    conjuncts: list[str],
+_MIN_EXISTS_TAIL_TOKENS: Final[int] = 5
+
+
+def _extract_issue_comments_where_tokens(inner: Sequence[_SqlToken]) -> Sequence[_SqlToken]:
+    if len(inner) < 7 or inner[0] != _SqlToken("WORD", "select"):  # noqa: PLR2004
+        return ()
+    tail = inner[2:]
+    if (
+        len(tail) < _MIN_EXISTS_TAIL_TOKENS
+        or tail[0] != _SqlToken("WORD", "from")
+        or tail[1] != _SqlToken("WORD", "issue_comments")
+    ):
+        return ()
+    alias_offset = 3 if tail[2] == _SqlToken("WORD", "as") else 2
+    if (
+        len(tail) <= alias_offset + 1
+        or tail[alias_offset] != _SqlToken("WORD", "ic")
+        or tail[alias_offset + 1] != _SqlToken("WORD", "where")
+    ):
+        return ()
+    return tail[alias_offset + 2 :]
+
+
+def _atom_is_comment_reactions_guard(raw_tokens: Sequence[_SqlToken]) -> bool:
+    """Verify `EXISTS (SELECT 1 FROM issue_comments ic WHERE ic.id = ... AND ...)`."""
+    tokens = _strip_public_prefix(raw_tokens)
+    is_exists = (
+        len(tokens) >= 10  # noqa: PLR2004
+        and tokens[0] == _SqlToken("WORD", "exists")
+        and tokens[1] == _SqlToken("LPAREN", "(")
+        and tokens[-1] == _SqlToken("RPAREN", ")")
+    )
+    if not is_exists:
+        return False
+    where_tokens = _extract_issue_comments_where_tokens(tokens[2:-1])
+    if not where_tokens:
+        return False
+    try:
+        where_ast = _SqlBoolParser(where_tokens).parse()
+    except _SqlPredicateParseError:
+        return False
+    join_ok, ws_ok = _comment_reactions_where_holds(where_ast)
+    return join_ok and ws_ok
+
+
+def _table_has_any_write_privs(table: _TableSnapshotProto) -> bool:
+    relay_privs: tuple[str, ...] = getattr(table, "kanban_relay_privileges", ())
+    all_privs = (
+        set(table.kanban_app_privileges) | set(table.app_rls_reader_privileges) | set(relay_privs)
+    )
+    return bool(all_privs & _WRITE_PRIVILEGES)
+
+
+def _eval_special_table_workspace_atom(
+    table_name: str,
+    tokens: Sequence[_SqlToken],
+) -> bool | None:
+    if table_name == "workspaces":
+        return _atom_is_exact_col_eq_func(
+            tokens,
+            allowed_qualifier="workspaces",
+            col_name="id",
+            func_name="app_current_workspace_id",
+        )
+    if table_name == "comment_reactions":
+        return _atom_is_comment_reactions_guard(tokens)
+    if table_name == "local_admin_credentials":
+        return _atom_is_local_admin_principal_guard(tokens, table_name=table_name)
+    return None
+
+
+def _eval_atom_workspace_guard(
+    table: _TableSnapshotProto,
+    atom: _BoolAtom,
     *,
     is_with_check: bool,
     ws_nonnull: bool,
+    priv_role_held: bool = False,
 ) -> bool:
-    has_null_or_global = any(
-        "workspace_id is null" in c or "scope_kind = 'system'" in c or "scope_tier = 'global'" in c
-        for c in conjuncts
-    )
-    if not has_null_or_global:
+    tokens = atom.tokens
+    if not tokens or _atom_is_tautology(tokens) or _atom_has_forbidden_func(tokens):
         return False
-    has_role_guard = any("app_principal_has_role(" in c for c in conjuncts)
-    if is_with_check:
-        return has_role_guard
-    has_sys_tag = any(
-        "scope_kind = 'system'" in c or "scope_tier = 'global'" in c for c in conjuncts
+    if is_with_check and _atom_is_literal_false(tokens):
+        return True
+
+    special = _eval_special_table_workspace_atom(table.table_name, tokens)
+    if special is not None:
+        return special
+
+    if not table.has_workspace_id:
+        return (not _table_has_any_write_privs(table)) and _atom_is_ws_func_is_not_null(tokens)
+
+    tname = table.table_name
+    if _atom_is_exact_col_eq_func(
+        tokens,
+        allowed_qualifier=tname,
+        col_name="workspace_id",
+        func_name="app_current_workspace_id",
+    ):
+        return True
+
+    return (
+        table.workspace_id_nullable
+        and _atom_is_col_is_null(tokens, allowed_qualifier=tname, col_name="workspace_id")
+        and (priv_role_held or (not is_with_check and tname == "oauth_clients" and ws_nonnull))
     )
-    return ws_nonnull or has_sys_tag or has_role_guard
 
 
-def _eval_predicate_tree(
+def _nullable_conjunction_ast_holds(
     table: _TableSnapshotProto,
-    expr: str,
+    conjuncts: Sequence[_BoolNode],
     *,
     is_with_check: bool,
-    has_nonnull_ws_guard: bool = False,
+    ws_nonnull: bool,
+    priv_role_held: bool,
 ) -> bool:
-    stripped = _strip_outer_parens(expr)
-    if not stripped:
+    tname = table.table_name
+    atoms = [c for c in conjuncts if isinstance(c, _BoolAtom)]
+    if any(isinstance(c, _BoolRejected) for c in conjuncts):
         return False
-    conjuncts = _split_top_level_op(stripped, "and")
-    if len(conjuncts) > 1:
-        ws_nonnull = has_nonnull_ws_guard or any(
-            "app_current_workspace_id() is not null" in c for c in conjuncts
+    has_ws_null = any(
+        _atom_is_col_is_null(a.tokens, allowed_qualifier=tname, col_name="workspace_id")
+        for a in atoms
+    )
+    has_sys_tag = any(
+        _atom_is_col_eq_string(
+            a.tokens,
+            allowed_qualifier=tname,
+            col_name="scope_kind",
+            expected_literal="system",
         )
-        if any(_strip_outer_parens(c) in ("1 = 1", "1=1") for c in conjuncts):
-            return False
-        if table.workspace_id_nullable and _nullable_conjunction_holds(
-            conjuncts, is_with_check=is_with_check, ws_nonnull=ws_nonnull
-        ):
-            return True
-        return any(
-            _eval_predicate_tree(
-                table, c, is_with_check=is_with_check, has_nonnull_ws_guard=ws_nonnull
-            )
-            for c in conjuncts
+        or _atom_is_col_eq_string(
+            a.tokens,
+            allowed_qualifier=tname,
+            col_name="scope_tier",
+            expected_literal="global",
         )
-    disjuncts = _split_top_level_op(stripped, "or")
-    if len(disjuncts) > 1:
+        for a in atoms
+    )
+    if not (has_ws_null or has_sys_tag):
+        return False
+    if is_with_check:
+        return priv_role_held
+    return priv_role_held or (
+        ws_nonnull and has_ws_null and has_sys_tag and tname == "default_workflow_hooks"
+    )
+
+
+def _eval_bool_ast(
+    table: _TableSnapshotProto,
+    node: _BoolNode,
+    *,
+    is_with_check: bool,
+    ws_nonnull: bool = False,
+    priv_role_held: bool = False,
+) -> bool:
+    if isinstance(node, (_BoolNot, _BoolRejected)):
+        return False
+    if isinstance(node, _BoolAtom):
+        return _eval_atom_workspace_guard(
+            table,
+            node,
+            is_with_check=is_with_check,
+            ws_nonnull=ws_nonnull,
+            priv_role_held=priv_role_held,
+        )
+    if isinstance(node, _BoolOr):
         return all(
-            _eval_predicate_tree(
+            _eval_bool_ast(
                 table,
-                d,
+                branch,
                 is_with_check=is_with_check,
-                has_nonnull_ws_guard=has_nonnull_ws_guard,
+                ws_nonnull=ws_nonnull,
+                priv_role_held=priv_role_held,
             )
-            for d in disjuncts
+            for branch in node.items
         )
-    return _leaf_predicate_holds(
+    # _BoolAnd: distribute established `ws_nonnull` and `priv_role_held` facts to sibling conjuncts
+    if any(isinstance(c, _BoolAtom) and _atom_is_tautology(c.tokens) for c in node.items):
+        return False
+    eff_ws_nonnull = ws_nonnull or any(
+        isinstance(c, _BoolAtom) and _atom_is_ws_func_is_not_null(c.tokens) for c in node.items
+    )
+    eff_priv_role = priv_role_held or any(
+        isinstance(c, _BoolAtom) and _atom_is_privileged_null_ws_role_guard(c.tokens)
+        for c in node.items
+    )
+    if table.workspace_id_nullable and _nullable_conjunction_ast_holds(
         table,
-        stripped,
+        node.items,
         is_with_check=is_with_check,
-        has_nonnull_ws_guard=has_nonnull_ws_guard,
+        ws_nonnull=eff_ws_nonnull,
+        priv_role_held=eff_priv_role,
+    ):
+        return True
+    return any(
+        _eval_bool_ast(
+            table,
+            conj,
+            is_with_check=is_with_check,
+            ws_nonnull=eff_ws_nonnull,
+            priv_role_held=eff_priv_role,
+        )
+        for conj in node.items
     )
 
 
@@ -493,10 +1168,27 @@ def _is_recognized_workspace_predicate(
     is_with_check: bool,
 ) -> bool:
     """Return True iff SQL policy expression enforces a recognized tenant/principal guard."""
-    norm = _normalize_sql_expr(expr)
-    if not norm or norm == "true":
+    if expr is None or not expr.strip():
         return False
-    return _eval_predicate_tree(table, norm, is_with_check=is_with_check)
+    try:
+        tokens = _tokenize_sql_bool(expr)
+        if not tokens:
+            return False
+        ast_root = _SqlBoolParser(tokens).parse()
+    except _SqlPredicateParseError:
+        return False
+    return _eval_bool_ast(table, ast_root, is_with_check=is_with_check)
+
+
+def _is_tautological_sql_expr(expr: str | None) -> bool:
+    if expr is None or not expr.strip():
+        return True
+    try:
+        tokens = _tokenize_sql_bool(expr)
+        ast_root = _SqlBoolParser(tokens).parse()
+    except _SqlPredicateParseError:
+        return False
+    return isinstance(ast_root, _BoolAtom) and _atom_is_tautology(ast_root.tokens)
 
 
 def _policy_applies_to_cmd(policy: _PolicyEntryProto, cmd: str) -> bool:
@@ -505,17 +1197,20 @@ def _policy_applies_to_cmd(policy: _PolicyEntryProto, cmd: str) -> bool:
 
 def _has_valid_restrictive_guard(
     table: _TableSnapshotProto,
-    restrictive_policies: list[_PolicyEntryProto],
+    restrictive_policies: Sequence[_PolicyEntryProto],
 ) -> bool:
     needs_app = bool(table.kanban_app_privileges)
     needs_reader = bool(table.app_rls_reader_privileges)
+    relay_privs: tuple[str, ...] = getattr(table, "kanban_relay_privileges", ())
+    needs_relay = bool(relay_privs)
     for pol in restrictive_policies:
         if pol.cmd != "ALL":
             continue
         pol_roles = set(pol.roles)
         covers_app = (not needs_app) or bool(pol_roles & {"public", "kanban_app"})
         covers_rdr = (not needs_reader) or bool(pol_roles & {"public", "app_rls_reader"})
-        if not (covers_app and covers_rdr):
+        covers_rel = (not needs_relay) or bool(pol_roles & {"public", "kanban_relay"})
+        if not (covers_app and covers_rdr and covers_rel):
             continue
         qual_ok = _is_recognized_workspace_predicate(table, pol.qual, is_with_check=False)
         eff_wc = pol.with_check if pol.with_check is not None else pol.qual
@@ -525,13 +1220,48 @@ def _has_valid_restrictive_guard(
     return False
 
 
+def _ancestor_has_restrictive_guard(
+    table: _TableSnapshotProto,
+    tables_by_name: Mapping[str, _TableSnapshotProto],
+) -> bool:
+    """Walk parent/grandparent partition hierarchy verifying ancestor restrictive RLS guard."""
+    visited: set[str] = {table.table_name}
+    cur_parent_name = table.parent_table
+    steps = 0
+    while cur_parent_name and steps < _MAX_PARTITION_ANCESTOR_DEPTH:
+        if cur_parent_name in visited:
+            return False
+        visited.add(cur_parent_name)
+        steps += 1
+        anc = tables_by_name.get(cur_parent_name)
+        if anc is None:
+            return False
+        if not anc.row_security_enabled or not anc.force_row_security:
+            return False
+        anc_app_pols = [p for p in anc.policies if set(p.roles) & _APP_TARGET_ROLES]
+        anc_rest = [p for p in anc_app_pols if not p.permissive]
+        if _has_valid_restrictive_guard(anc, anc_rest):
+            return True
+        if anc.is_partition and not anc_app_pols and anc.parent_table:
+            cur_parent_name = anc.parent_table
+            continue
+        return False
+    return False
+
+
 def _audit_update_symmetry(
     table: _TableSnapshotProto,
     app_policies: list[_PolicyEntryProto],
     *,
     has_restrictive: bool,
 ) -> tuple[bool, RlsVerdict, list[str]]:
-    if "UPDATE" not in table.kanban_app_privileges:
+    relay_privs: tuple[str, ...] = getattr(table, "kanban_relay_privileges", ())
+    has_update_priv = (
+        "UPDATE" in table.kanban_app_privileges
+        or "UPDATE" in table.app_rls_reader_privileges
+        or "UPDATE" in relay_privs
+    )
+    if not has_update_priv:
         return True, RlsVerdict.PROVEN, []
     symmetric = True
     verdict = RlsVerdict.PROVEN
@@ -540,10 +1270,9 @@ def _audit_update_symmetry(
         if pol.cmd not in ("UPDATE", "ALL"):
             continue
         eff_wc = pol.with_check if pol.with_check is not None else pol.qual
-        norm_wc = _normalize_sql_expr(eff_wc)
         qual_has_ws = _is_recognized_workspace_predicate(table, pol.qual, is_with_check=False)
         wc_has_ws = _is_recognized_workspace_predicate(table, eff_wc, is_with_check=True)
-        tautological_wc = not norm_wc or norm_wc in ("true", "1 = 1", "1=1")
+        tautological_wc = _is_tautological_sql_expr(eff_wc)
         if (
             tautological_wc
             or (qual_has_ws and not wc_has_ws)
@@ -553,6 +1282,48 @@ def _audit_update_symmetry(
             verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
             reasons.append(f"asymmetric or unguarded UPDATE WITH CHECK on policy {pol.policy_name}")
     return symmetric, verdict, reasons
+
+
+def _policy_expr_calls_capability_helper(table_name: str, expr: str | None) -> bool:
+    if expr is None or not expr.strip():
+        return False
+    try:
+        tokens = _strip_public_prefix(_tokenize_sql_bool(expr))
+    except _SqlPredicateParseError:
+        return False
+    allowed_funcs = (
+        {"app_has_object_capability", "app_attachment_owner_has_capability"}
+        if table_name == "attachments"
+        else {"app_has_object_capability"}
+    )
+    for idx, tok in enumerate(tokens[:-1]):
+        if tok.kind == "WORD" and tok.value in allowed_funcs and tokens[idx + 1].kind == "LPAREN":
+            return True
+    return False
+
+
+def _audit_attachments_view_bit_symmetry(
+    permissive_policies: Sequence[_PolicyEntryProto],
+) -> tuple[bool, RlsVerdict, list[str]]:
+    """Enforce p6_62 `5`/`3` VIEW-bit symmetry across all `attachments` RLS policies."""
+    widened = False
+    verdict = RlsVerdict.PROVEN
+    reasons: list[str] = []
+    for pol in permissive_policies:
+        for label, expr in (("USING", pol.qual), ("WITH CHECK", pol.with_check)):
+            if not expr:
+                continue
+            masks_found = [int(m.group(1)) for m in _ATTACHMENT_OWNER_CAP_RE.finditer(expr)]
+            masks_found.extend(int(m.group(1)) for m in _ATTACHMENT_OBJ_CAP_RE.finditer(expr))
+            for mask_val in masks_found:
+                if mask_val not in _ALLOWED_ATTACHMENT_CAPABILITY_MASKS:
+                    widened = True
+                    verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+                    reasons.append(
+                        f"attachments policy {pol.policy_name} ({label}) uses capability mask "
+                        f"{mask_val} lacking VIEW-bit symmetry (expected 1, 3, 5, 64, or 128)"
+                    )
+    return widened, verdict, reasons
 
 
 def _audit_capability_gated_select_policies(
@@ -567,13 +1338,20 @@ def _audit_capability_gated_select_policies(
     for pol in permissive_policies:
         if pol.cmd not in ("SELECT", "ALL"):
             continue
-        if "app_has_object_capability(" not in _normalize_sql_expr(pol.qual):
+        if not _policy_expr_calls_capability_helper(table.table_name, pol.qual):
             widened = True
             verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
             reasons.append(
                 f"capability-gated object table {table.table_name} has PERMISSIVE SELECT policy "
-                f"{pol.policy_name} bypassing app_has_object_capability"
+                f"{pol.policy_name} bypassing capability check"
             )
+    if table.table_name == "attachments":
+        att_widened, att_verdict, att_reasons = _audit_attachments_view_bit_symmetry(
+            permissive_policies
+        )
+        widened = widened or att_widened
+        verdict = _worst_verdict(verdict, att_verdict)
+        reasons.extend(att_reasons)
     return widened, verdict, reasons
 
 
@@ -596,7 +1374,7 @@ def _audit_unrestricted_permissive_policies(
             )
         for pol in cmd_perms:
             expr_to_check = pol.with_check if cmd == "INSERT" else pol.qual
-            if _normalize_sql_expr(expr_to_check) == "true":
+            if _is_tautological_sql_expr(expr_to_check):
                 permissive_or_widening = True
                 verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
                 reasons.append(
@@ -610,7 +1388,10 @@ def _audit_unrestricted_permissive_policies(
                 reasons.append(f"unrecognized predicate on policy {pol.policy_name} ({cmd})")
 
     if verdict == RlsVerdict.PROVEN:
-        has_privs = bool(table.kanban_app_privileges or table.app_rls_reader_privileges)
+        relay_privs: tuple[str, ...] = getattr(table, "kanban_relay_privileges", ())
+        has_privs = bool(
+            table.kanban_app_privileges or table.app_rls_reader_privileges or relay_privs
+        )
         if not app_policies and has_privs:
             verdict = _worst_verdict(verdict, RlsVerdict.UNKNOWN)
             reasons.append("app privileges granted with zero RLS policies")
@@ -634,6 +1415,14 @@ def _evaluate_single_table(
         verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
         reasons.append("missing ENABLE or FORCE ROW LEVEL SECURITY")
 
+    reader_writes = sorted(set(table.app_rls_reader_privileges) & _WRITE_PRIVILEGES)
+    if reader_writes:
+        verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+        reasons.append(
+            f"read-only role app_rls_reader holds forbidden write privilege(s): {reader_writes}"
+        )
+
+    relay_privs: tuple[str, ...] = getattr(table, "kanban_relay_privileges", ())
     app_policies = [p for p in effective_policies if set(p.roles) & _APP_TARGET_ROLES]
     restrictive_policies = [p for p in app_policies if not p.permissive]
     permissive_policies = [p for p in app_policies if p.permissive]
@@ -641,7 +1430,7 @@ def _evaluate_single_table(
 
     # PostgreSQL leaf partitions do not inherit parent RLS policies on direct SELECT;
     # 0 direct policies + ENABLE/FORCE RLS enforces kernel default-deny on direct partition queries.
-    if table.is_partition and not app_policies and parent_has_restrictive:
+    if table.is_partition and not app_policies and parent_has_restrictive and not reader_writes:
         return RlsTableProof(
             table_name=table.table_name,
             verdict=verdict,
@@ -661,6 +1450,7 @@ def _evaluate_single_table(
         table.owner_role in _ISOLATED_OWNER_ROLES
         and not table.kanban_app_privileges
         and not table.app_rls_reader_privileges
+        and not relay_privs
     )
     if is_isolated_owner:
         if permissive_policies and not has_restrictive:
@@ -719,38 +1509,82 @@ def _evaluate_single_table(
     )
 
 
-_ALLOWED_ROLE_MEMBERSHIPS: Final[dict[str, frozenset[str]]] = {
-    # kanban_app may drop privileges to read-only app_rls_reader via SET LOCAL ROLE
-    # (e.g. Sparkle RAG retrieval); app_rls_reader itself must hold zero memberships.
-    "kanban_app": frozenset({"app_rls_reader"}),
-    "app_rls_reader": frozenset(),
-}
-
-
 def _audit_role_snapshots(snapshot: _CatalogSnapshotProto) -> tuple[RlsVerdict, list[str]]:
     verdict = RlsVerdict.PROVEN
     role_violations: list[str] = []
     roles_by_name = {r.role_name: r for r in snapshot.roles}
-    for required_role in ("kanban_app", "app_rls_reader"):
+    for required_role in _ALL_REQUIRED_DB_ROLES:
         r_snap = roles_by_name.get(required_role)
         if r_snap is None:
-            role_violations.append(f"missing required non-bypass role {required_role}")
+            role_violations.append(f"missing required database role {required_role}")
             verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
             continue
-        if r_snap.is_superuser or r_snap.can_bypass_rls or r_snap.can_create_role:
-            role_violations.append(
-                f"role {required_role} possesses forbidden superuser/bypassrls/createrole flag"
+
+        can_create_db = bool(getattr(r_snap, "can_create_db", False))
+        if required_role in _NON_BYPASS_DB_ROLES:
+            if (
+                r_snap.is_superuser
+                or r_snap.can_bypass_rls
+                or r_snap.can_create_role
+                or can_create_db
+            ):
+                role_violations.append(
+                    f"role {required_role} possesses forbidden superuser/bypassrls/"
+                    "createrole/createdb flag"
+                )
+                verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+            unexpected_memberships = sorted(
+                set(r_snap.member_of) - _ALLOWED_ROLE_MEMBERSHIPS[required_role]
             )
-            verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
-        unexpected_memberships = sorted(
-            set(r_snap.member_of) - _ALLOWED_ROLE_MEMBERSHIPS[required_role]
-        )
-        if unexpected_memberships:
-            role_violations.append(
-                f"role {required_role} inherits unexpected memberships: {unexpected_memberships}"
-            )
-            verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+            if unexpected_memberships:
+                role_violations.append(
+                    f"role {required_role} inherits unexpected memberships: "
+                    f"{unexpected_memberships}"
+                )
+                verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+        else:
+            # kanban_migrator: must never hold SUPERUSER, CREATEDB, or host-filesystem roles
+            if r_snap.is_superuser or can_create_db:
+                role_violations.append(
+                    f"role {required_role} possesses forbidden superuser/createdb flag"
+                )
+                verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+            host_roles = sorted(set(r_snap.member_of) & _FORBIDDEN_MIGRATOR_MEMBERSHIPS)
+            if host_roles:
+                role_violations.append(
+                    f"role {required_role} inherits forbidden host-access roles: {host_roles}"
+                )
+                verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
     return verdict, role_violations
+
+
+def _audit_secdef_secret_exposure(fn: _SecDefSnapshotProto, sig: str) -> list[str]:
+    secret_cols: tuple[str, ...] = tuple(getattr(fn, "secret_return_columns", ()))
+    if not secret_cols:
+        return []
+    has_guard = bool(getattr(fn, "prosrc_has_auth_guard", False))
+    if has_guard:
+        return []
+    exec_roles = set(getattr(fn, "execute_roles", ()))
+    if fn.public_can_execute:
+        exec_roles.add("public")
+
+    violations: list[str] = []
+    ro_or_pub = sorted(exec_roles & {"public", "app_rls_reader", "kanban_relay"})
+    if ro_or_pub:
+        violations.append(
+            f"{sig}: unguarded secret-returning RPC ({', '.join(secret_cols)}) "
+            f"granted EXECUTE to {ro_or_pub}"
+        )
+    if "kanban_app" in exec_roles:
+        exposes_raw_secret = any(not col.endswith("_hash") for col in secret_cols)
+        unkeyed_dump = not fn.identity_args.strip()
+        if exposes_raw_secret or unkeyed_dump:
+            violations.append(
+                f"{sig}: unguarded secret-returning RPC ({', '.join(secret_cols)}) "
+                "granted EXECUTE to kanban_app"
+            )
+    return violations
 
 
 def _audit_secdef_and_views(
@@ -763,16 +1597,19 @@ def _audit_secdef_and_views(
         sig = f"{fn.schema_name}.{fn.func_name}({fn.identity_args})"
         if not fn.pinned_search_path:
             secdef_violations.append(f"{sig}: missing safe pinned search_path")
-            verdict = _worst_verdict(verdict, RlsVerdict.POSSIBLE)
+            verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
         if fn.public_can_execute:
             secdef_violations.append(f"{sig}: PUBLIC retains EXECUTE privilege")
-            verdict = _worst_verdict(verdict, RlsVerdict.POSSIBLE)
+            verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
+        secret_violations = _audit_secdef_secret_exposure(fn, sig)
+        if secret_violations:
+            secdef_violations.extend(secret_violations)
+            verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
 
     for vw in snapshot.views:
         if not vw.app_accessible:
             continue
-        relkind = getattr(vw, "relkind", "v")
-        if relkind == "m":
+        if vw.relkind == "m":
             view_violations.append(
                 f"{vw.schema_name}.{vw.view_name}: exposed materialized view bypasses RLS"
             )
@@ -808,15 +1645,11 @@ def evaluate_catalog_snapshot(snapshot: _CatalogSnapshotProto) -> RlsEquivalence
         if tbl.is_exempt:
             counts["EXEMPT"] += 1
             continue
-        parent_restrictive = False
-        if tbl.is_partition and tbl.parent_table and tbl.parent_table in tables_by_name:
-            parent_tbl = tables_by_name[tbl.parent_table]
-            parent_app_rest = [
-                p
-                for p in parent_tbl.policies
-                if not p.permissive and (set(p.roles) & _APP_TARGET_ROLES)
-            ]
-            parent_restrictive = _has_valid_restrictive_guard(parent_tbl, parent_app_rest)
+        parent_restrictive = (
+            _ancestor_has_restrictive_guard(tbl, tables_by_name)
+            if tbl.is_partition and tbl.parent_table
+            else False
+        )
         proof = _evaluate_single_table(
             tbl,
             tbl.policies,
@@ -866,6 +1699,7 @@ async def _seed_probe_fixture(session: AsyncSession) -> dict[str, uuid.UUID]:
         "issue_a1": uuid.uuid4(),
         "issue_a2": uuid.uuid4(),
         "priv_view_a1": uuid.uuid4(),
+        "att_a1": uuid.uuid4(),
     }
 
     for key, slug_suffix in (("ws_a", "a"), ("ws_b", "b")):
@@ -987,6 +1821,31 @@ async def _seed_probe_fixture(session: AsyncSession) -> dict[str, uuid.UUID]:
             },
         )
 
+    # Attachment owned by issue_a1 for attachments RLS equivalence probes
+    att_hash = f"{tag}{'a' * 54}"[:64]
+    storage_key = f"sha256/{att_hash[:2]}/{att_hash[2:4]}/{att_hash}"
+    await session.execute(
+        text(
+            "INSERT INTO attachments ("
+            "  id, workspace_id, project_id, issue_id, owner_object_id, owner_object_type, "
+            "  uploaded_by_id, original_filename, content_type, byte_size, blob_sha256, "
+            "  storage_key"
+            ") VALUES ("
+            "  :id, :ws, :pid, :iss, :iss, 'issue'::object_kind, "
+            "  :adm, 'probe.png', 'image/png', 68, decode(:sha, 'hex'), :sk"
+            ")"
+        ),
+        {
+            "id": ids["att_a1"],
+            "ws": ids["ws_a"],
+            "pid": ids["proj_a1"],
+            "iss": ids["issue_a1"],
+            "adm": ids["admin_a"],
+            "sha": att_hash,
+            "sk": storage_key,
+        },
+    )
+
     # Project-scoped private saved view owned by admin_a
     await session.execute(
         text("SELECT register_object('view'::object_kind, :ws, :pid, :ck, :nm, :adm, :id)"),
@@ -1013,6 +1872,16 @@ async def _seed_probe_fixture(session: AsyncSession) -> dict[str, uuid.UUID]:
             "pid": ids["proj_a1"],
             "adm": ids["admin_a"],
         },
+    )
+
+    # Seed decoy salt row inside SAVEPOINT to verify non-admin / app_rls_reader salt redaction
+    await session.execute(
+        text(
+            "SELECT * FROM kb_auth.system_settings_upsert("
+            "  true, true, 'deny', '[]'::jsonb, NULL, true, :salt"
+            ")"
+        ),
+        {"salt": "f" * 64},
     )
 
     # Role bindings
@@ -1108,6 +1977,200 @@ async def _probe_single_visibility(  # noqa: PLR0913
     )
 
 
+async def _run_extended_security_probes(
+    session: AsyncSession,
+    ids: Mapping[str, uuid.UUID],
+) -> list[RlsEquivalenceProbeResult]:
+    """Run extended KAN-912 SAVEPOINT probes (attachments, empty scopes, GUC casts, decoy)."""
+    extra: list[RlsEquivalenceProbeResult] = []
+
+    # 9. Attachments RLS owner VIEW parity (member_a sees att_a1; denied_a blocked by DENY VIEW)
+    await bind_rls_context(
+        session,
+        RLSContext(
+            principal_id=ids["member_a"],
+            workspace_id=ids["ws_a"],
+            token_scopes=("session",),
+        ),
+    )
+    att_allow_cnt = int(
+        (
+            await session.execute(
+                text("SELECT count(*) FROM public.attachments WHERE id = :aid"),
+                {"aid": ids["att_a1"]},
+            )
+        ).scalar_one()
+    )
+    await bind_rls_context(
+        session,
+        RLSContext(
+            principal_id=ids["denied_a"],
+            workspace_id=ids["ws_a"],
+            token_scopes=("session",),
+        ),
+    )
+    att_deny_cnt = int(
+        (
+            await session.execute(
+                text("SELECT count(*) FROM public.attachments WHERE id = :aid"),
+                {"aid": ids["att_a1"]},
+            )
+        ).scalar_one()
+    )
+    extra.append(
+        RlsEquivalenceProbeResult(
+            probe_name="attachments_owner_capability_and_deny_parity",
+            passed=(att_allow_cnt == 1 and att_deny_cnt == 0),
+            sql_visible=(att_allow_cnt == 1 and att_deny_cnt == 0),
+            python_has_view=True,
+            detail=f"member_att_cnt={att_allow_cnt} denied_att_cnt={att_deny_cnt}",
+        )
+    )
+
+    # 10. Empty/invalid token scopes fail closed in both SQL and Python (OBO & unknown scope)
+    obo_empty_rls = RLSContext(
+        principal_id=ids["member_a"],
+        workspace_id=ids["ws_a"],
+        agent_principal_id=ids["agent_a"],
+        token_scopes=(),
+    )
+    obo_empty_pctx = PrincipalContext(
+        principal_id=ids["member_a"],
+        workspace_id=ids["ws_a"],
+        agent_principal_id=ids["agent_a"],
+        token_scopes=(),
+    )
+    extra.append(
+        await _probe_single_visibility(
+            session,
+            probe_name="obo_empty_token_scopes_fail_closed",
+            table_name="issues",
+            object_id=ids["issue_a1"],
+            rls_ctx=obo_empty_rls,
+            p_ctx=obo_empty_pctx,
+            expected=False,
+        )
+    )
+
+    unknown_rls = RLSContext(
+        principal_id=ids["member_a"],
+        workspace_id=ids["ws_a"],
+        token_scopes=("unknown:scope",),
+    )
+    unknown_pctx = PrincipalContext(
+        principal_id=ids["member_a"],
+        workspace_id=ids["ws_a"],
+        token_scopes=("unknown:scope",),
+    )
+    extra.append(
+        await _probe_single_visibility(
+            session,
+            probe_name="unknown_token_scope_fail_closed",
+            table_name="issues",
+            object_id=ids["issue_a1"],
+            rls_ctx=unknown_rls,
+            p_ctx=unknown_pctx,
+            expected=False,
+        )
+    )
+
+    # 11. Malformed GUC cast values fail closed without raising 22P02
+    malformed_checks: dict[str, bool] = {}
+    for guc_name, bad_val in (
+        ("app.credential_capability_mask", "not-an-int"),
+        ("app.ephemeral_project_id", "not-a-uuid"),
+        ("app.credential_projects", "not-a-uuid"),
+        ("app.agent_principal_id", "not-a-uuid"),
+    ):
+        await bind_rls_context(
+            session,
+            RLSContext(
+                principal_id=ids["member_a"],
+                workspace_id=ids["ws_a"],
+                token_scopes=("session",),
+            ),
+        )
+        await session.execute(
+            text("SELECT set_config(:guc, :val, true)"),
+            {"guc": guc_name, "val": bad_val},
+        )
+        malformed_checks[guc_name] = bool(
+            (
+                await session.execute(
+                    text("SELECT public.app_has_object_capability(:oid, 1)"),
+                    {"oid": ids["issue_a1"]},
+                )
+            ).scalar_one()
+        )
+    casts_fail_closed = all(not allowed for allowed in malformed_checks.values())
+    extra.append(
+        RlsEquivalenceProbeResult(
+            probe_name="malformed_rls_guc_casts_fail_closed",
+            passed=casts_fail_closed,
+            sql_visible=not casts_fail_closed,
+            python_has_view=False,
+            detail=f"malformed_guc_results={malformed_checks}",
+        )
+    )
+
+    # 12. Decoy salt redacted for non-admin kanban_app and app_rls_reader, visible to AAL2 SA
+    await bind_rls_context(
+        session,
+        RLSContext(
+            principal_id=ids["member_a"],
+            workspace_id=ids["ws_a"],
+            token_scopes=("session",),
+            aal_level=2,
+        ),
+    )
+    non_admin_salt = str(
+        (
+            await session.execute(
+                text("SELECT fake_env_decoy_salt FROM kb_auth.system_settings_get()")
+            )
+        ).scalar_one()
+    )
+    await bind_rls_context(
+        session,
+        RLSContext(
+            principal_id=ids["server_admin_b"],
+            workspace_id=ids["ws_b"],
+            token_scopes=("session",),
+            aal_level=2,
+        ),
+    )
+    sa_aal2_salt = str(
+        (
+            await session.execute(
+                text("SELECT fake_env_decoy_salt FROM kb_auth.system_settings_get()")
+            )
+        ).scalar_one()
+    )
+    await session.execute(text("SET LOCAL ROLE app_rls_reader"))
+    rdr_salt = str(
+        (
+            await session.execute(
+                text("SELECT fake_env_decoy_salt FROM kb_auth.system_settings_get()")
+            )
+        ).scalar_one()
+    )
+    await session.execute(text("SET LOCAL ROLE kanban_app"))
+    salt_ok = non_admin_salt == "" and rdr_salt == "" and sa_aal2_salt == ("f" * 64)
+    extra.append(
+        RlsEquivalenceProbeResult(
+            probe_name="system_settings_decoy_salt_aal2_and_reader_redaction",
+            passed=salt_ok,
+            sql_visible=not salt_ok,
+            python_has_view=False,
+            detail=(
+                f"non_admin_len={len(non_admin_salt)} "
+                f"reader_len={len(rdr_salt)} sa_aal2_len={len(sa_aal2_salt)}"
+            ),
+        )
+    )
+    return extra
+
+
 async def _run_savepoint_equivalence_probes(
     session: AsyncSession,
 ) -> tuple[tuple[RlsEquivalenceProbeResult, ...], bool]:
@@ -1133,7 +2196,7 @@ async def _run_savepoint_equivalence_probes(
             # Drop session privileges to non-bypass kanban_app role (KANBA-162 invariant)
             await session.execute(text("SET LOCAL ROLE kanban_app"))
 
-            # 0. Unbound / empty app.workspace_id fail-closed check
+            # 0. Unbound / empty app.workspace_id fail-closed check across 10 tenant tables
             session.info["_binding_in_progress"] = True
             try:
                 await session.execute(
@@ -1153,7 +2216,7 @@ async def _run_savepoint_equivalence_probes(
                 session.info.pop("_binding_in_progress", None)
 
             leaked_counts: dict[str, int] = {}
-            for tbl in ("workspaces", "objects", "issues", "views", "notifications"):
+            for tbl in _UNBOUND_PROBE_TABLES:
                 cnt = int(
                     (
                         await session.execute(
@@ -1404,6 +2467,9 @@ async def _run_savepoint_equivalence_probes(
                     detail=f"sql_edit={sql_edit} python_edit={py_edit}",
                 )
             )
+
+            # 9..12. Extended KAN-912 security probes
+            results.extend(await _run_extended_security_probes(session, ids))
         finally:
             await sp.rollback()
 
@@ -1445,7 +2511,7 @@ async def verify_rls_catalog_equivalence(
                     unbound_workspace_leak_detected=True,
                     reasons=(*tp.reasons, "rows visible under unbound app.workspace_id"),
                 )
-                if tp.table_name in ("workspaces", "objects", "issues", "views", "notifications")
+                if tp.table_name in _UNBOUND_PROBE_TABLES
                 else tp
                 for tp in updated_tables
             ]

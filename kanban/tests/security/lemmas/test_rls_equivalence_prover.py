@@ -197,7 +197,7 @@ async def test_negative_savepoint_mutation_traps_a_b_c_d(
         rep_d = await verify_rls_catalog_equivalence(db_session, run_equivalence_probes=False)
         await sp.rollback()
 
-    assert rep_d.overall_verdict == RlsVerdict.POSSIBLE
+    assert rep_d.overall_verdict == RlsVerdict.LEAK
     assert rep_d.all_proven is False
     assert any("trap_unpinned_secdef" in v for v in rep_d.secdef_violations)
     assert "❌ secdef_violation:" in rep_d.format_lines()
@@ -322,7 +322,7 @@ def test_evaluate_catalog_snapshot_edge_branches() -> None:
     )
     rep_roles = evaluate_catalog_snapshot(bad_role_snap)
     assert rep_roles.overall_verdict == RlsVerdict.LEAK
-    assert len(rep_roles.role_violations) == 3
+    assert len(rep_roles.role_violations) == 7
     assert len(rep_roles.exposed_view_violations) == 3
     fmt = rep_roles.format_lines()
     assert "❌ role_violation:" in fmt
