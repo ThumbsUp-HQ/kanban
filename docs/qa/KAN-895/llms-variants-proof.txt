@@ -1,0 +1,13 @@
+# KAN-895 Deterministic 4-Level Casting Proof
+
+CANONICAL_RC_SHA256=49211fa7ae65a94a4afd97639e010a26d26d0ee21d40cbac746e60a40c33ce92
+RECONFIGURE_HANDOFF_NOTICE=Point me at `/llms.txt` at any time to reconfigure your automation level (Levels 1-4), skills, planning specialists, or closing gates.
+
+[level_1_manual] llms_bytes=1687 setup_bytes=1696 stage4_bytes=1641 notice_in_llms=True notice_in_setup=True notice_in_stage4=True skills=[] rc_sha_equal=N/A_DISABLED
+[level_2_exec] llms_bytes=3002 setup_bytes=1694 stage4_bytes=1641 notice_in_llms=True notice_in_setup=True notice_in_stage4=True skills=['kanban-agent-manager'] rc_sha_equal=N/A_DISABLED
+[level_3_plan_exec] llms_bytes=3535 setup_bytes=1699 stage4_bytes=1641 notice_in_llms=True notice_in_setup=True notice_in_stage4=True skills=['kanban-ticket', 'kanban-agent-manager'] rc_sha_equal=N/A_DISABLED
+[level_4_factory] llms_bytes=8329 setup_bytes=1675 stage4_bytes=1641 notice_in_llms=True notice_in_setup=True notice_in_stage4=True skills=['kanban-workflow-setup', 'kanban-ticket', 'kanban-agent-manager', 'reality-checker'] rc_sha_equal=True
+
+Cache key structure: (key_id, asset.slug, asset.sha256) in _SKILL_SIGNATURE_CACHE
+level_3_plan_exec(planning_subagents=none): slug=kanban-ticket sha256=5db422f879adba316b35ffb5cc3f00a698cba010d5c8a6f1b9712ed936c672ce
+level_3_plan_exec(planning_subagents=none): slug=kanban-agent-manager sha256=b487f489de2281d10952e9088a2156773837856d4b5e2447fdb4b2c751e12a75

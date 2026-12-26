@@ -1,0 +1,1 @@
+N/A - Non-API Frontend & Built-In Docs Ticket (Pure AgentOnboardingPromptCard 4-level selector, comparison table, Customize Level panel, prompt builder, and built-in wiki docs sync with zero backend API, MCP, or database changes).

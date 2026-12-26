@@ -1,3 +1,4 @@
+92297dcf11c1c13d02a1da42412aa7adddc7cf6fd4cf63e57176489997a6f4da  docs/qa/KAN-896/api-specialist-review.md
 e0307f9f04268ef487442b0fc91911e1bfc13c96ad0e370f9e82c23f8cebcbd0  docs/qa/KAN-896/build-check.txt
 66651d0530f9d267ad5b6ab71d5bc0766a2c04c5e472703ba2fa987ff3311b1f  docs/qa/KAN-896/git-diff.patch
 7761ceb71b68c86af7ddbb6158d84adc4215a24d2bccfde3d29c5e452e255099  docs/qa/KAN-896/message-to-reality-checker.md
@@ -5,9 +6,10 @@ e0307f9f04268ef487442b0fc91911e1bfc13c96ad0e370f9e82c23f8cebcbd0  docs/qa/KAN-89
 24e5c06f769f9a516a567fc7dc663b838034f63e1ab038823c0c916d62578ffa  docs/qa/KAN-896/screenshots/desktop-1440x900-light-cards-table.png
 d77e2bdc33ba0f338dbce6ba232a2bda6019545d2038068d2a55777c7b0b43e4  docs/qa/KAN-896/screenshots/mobile-390x844-dark.png
 e39d2655322531246b0acf75d93824b80da7c4de17aa5aac3b6316fad22de076  docs/qa/KAN-896/screenshots/mobile-390x844-light.png
+7f1e78fe163c0b6ae004cdd670923c5a77b387f457ab45daafd116cef397c27e  docs/qa/KAN-896/ui-specialist-review.md
 cea3dd3b9220b8cdbd8668c7ebc28243a0a9cc78562bef62b19621a404be0dfd  docs/qa/KAN-896/unit-test-results.txt
 a4c17a848dd5fe37aa354c5482a6df9b24cca9d2db435b3d9a09ecf79dd98516  docs/qa/KAN-896/wiki-diff.patch
-52a79d355eecadb67a260241533542d15c4572e5ccc1a09b489473adc7578f1f  kanban/web/src/features/docs-center/wikiManifest.ts
+98a6582f05f7228c0d5eb52adfa9250f99f1b2f500d1cec1980b087a77f00da4  kanban/web/src/features/docs-center/wikiManifest.ts
 35e261f073384623ad0dd6532c19da3df630d6785642bbea6b54d00e16f50224  kanban/web/src/features/settings/AgentOnboardingPromptCard.css
 0ed754b68ca719a26ed637ab1131903989b35e86db07da081d98132333175603  kanban/web/src/features/settings/AgentOnboardingPromptCard.tsx
 e442b2a0100be22c7df4b869a1a7e18282a84d7c2d7cb7d18745e1bdec825569  kanban/web/src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx

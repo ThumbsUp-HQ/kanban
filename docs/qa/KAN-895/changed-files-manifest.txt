@@ -2,7 +2,8 @@
 edb6beb22361c6e6bde1088563a49f6b1a739d476f4cb6f66e8e9d720f7b4005  docs/qa/KAN-895/api-specialist-review.md
 60938dc76bc5a6f8d22aa44443c0cf7ea68c62b8b6d5da2c3bbe93b47b978817  docs/qa/KAN-895/build-check.txt
 a98a79964cd7543690c0d764e4ad8cecf471835dfb8406a68c2046b6d6722d16  docs/qa/KAN-895/git-diff.patch
-aea6df3e32ed4316577b9c378d0bd6229013c70b4c121516a851eb28488ed86d  docs/qa/KAN-895/message-to-reality-checker.md
+8ec7cf240a79a65b0434af8bd2ae41a6dee77060abcbf0e374761e78bff4789d  docs/qa/KAN-895/llms-variants-proof.txt
+3f3b087b4e92b971a85771e8d872c8de1ae4c9550aa36a9015fb461bd2462754  docs/qa/KAN-895/message-to-reality-checker.md
 1ace03908765c25149a5e3dee99191f996d599306325cf1fad17628585c1c6b2  docs/qa/KAN-895/ui-specialist-review.md
 0bc6a378445a5c6cac8520f0de296ba17baa924536f95cd67a692223d5409f96  docs/qa/KAN-895/unit-test-results.txt
 c4ab18a9b0d0b060b2e649e38e4f2a22d64cccb1fbbdec409bf539731f111cde  kanban/api/v1/system.py

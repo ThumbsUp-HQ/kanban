@@ -8,27 +8,16 @@
 
 | File | Scope / Line Ranges | Purpose |
 | :--- | :--- | :--- |
-| `database/migrations/versions/p6_68_fake_env_decoy_settings.py` | `L1-L28` | Alembic migration chained linearly onto `p6_67_project_benchmark_fixture_flag`. |
-| `database/migrations/sql/p6_68_fake_env_decoy_settings.up.sql` | `L1-L170` | Add `fake_env_decoy_enabled` + `fake_env_decoy_salt` and update `kb_auth.system_settings_{get,upsert}` under `kb_auth_owner`. |
-| `database/migrations/sql/p6_68_fake_env_decoy_settings.down.sql` | `L1-L159` | Restore 5-param `p6_59` RPCs and drop columns cleanly under `kb_auth_owner`. |
+| `kanban/app.py` | `L489-L565`, `L598-L605`, `L805-L818`, `L960-L970` | `_start_fake_env_generator_thread` & `_mount_fake_env_decoy_route`, non-blocking lifespan spawn before `yield`, `app.state` defaults, and `/.env` mounted ahead of `PrecompressedSPAStaticApp`. |
+| `kanban/api/v1/admin/system_settings.py` | `L80-L105`, `L232-L342` | AAL2 `SERVER_ADMIN` toggle exposing `fake_env_decoy_enabled`, minting 64-hex CSPRNG salt on enable, refreshing `app.state`, and keeping `fake_env_decoy_salt` out of API responses and audit logs. |
+| `kanban/ops/fake_env_decoy.py` | `L1-L135` | Hermetic HMAC-SHA256 decoy generator (`<= 4096` bytes, RFC 5737 IPs, `.invalid` hosts, zero `os`/fs/settings/keyring). |
+| `kanban/web_static.py` | `L89-L105`, `L140-L160` | Reject dot-prefixed segments in `_is_safe_path` and `_resolve_spa_fallback` (`/.git/config`, `/%2egit/config` -> `404`). |
+| `database/migrations/sql/p6_68_fake_env_decoy_settings.up.sql` | `L1-L120` | Add `fake_env_decoy_enabled` + `fake_env_decoy_salt` and update `kb_auth.system_settings_{get,upsert}` under `kb_auth_owner`. |
+| `database/migrations/sql/p6_68_fake_env_decoy_settings.down.sql` | `L1-L120` | Restore 5-param `p6_59` RPCs and drop columns cleanly under `kb_auth_owner`. |
 | `database/models/system_settings.py` | `L1-L88` | Expose `fake_env_decoy_enabled` and `fake_env_decoy_salt` on `SystemSettings` ORM model. |
-| `database/tests/migrations/test_p6_68_fake_env_decoy_settings_migration.py` | `L1-L150` | Migration lifecycle (`upgrade -> downgrade -> upgrade`), ownership, and RBAC test. |
-| `kanban/ops/fake_env_decoy.py` | `L1-L135` | Hermetic HMAC-SHA256 decoy generator (<= 4096 bytes, RFC 5737 IPs, `.invalid` hosts, zero `os`/fs/settings/keyring). |
-| `kanban/auth/origin_policy.py` | `L1-L1011` | Hydrate `fake_env_decoy_enabled` and `repr=False` `fake_env_decoy_salt` in `OriginPolicySnapshot` / cache. |
-| `kanban/api/v1/admin/system_settings.py` | `L1-L342` | Expose `fake_env_decoy_enabled` (never salt), mint 64-hex CSPRNG salt on enable, refresh `app.state`. |
-| `kanban/api/v1/admin/diagnostics.py` | `L1-L1640` | Expose `fake_env_decoy_enabled` on `OriginPolicyDiagnosticsInfo` (never salt). |
-| `kanban/web_static.py` | `L1-L563` | Reject dot-prefixed segments in `_is_safe_path` and `_resolve_spa_fallback` (`/.git/config`, `/%2egit/config` -> 404). |
-| `kanban/app.py` | `L1-L973` | Init `app.state` defaults, spawn `fake-env-generator` daemon thread at end of `lifespan`, mount `/.env` before SPA. |
-| `kanban/AGENTS.md` | `L1-L90` | Document `/.env` decoy endpoint and dot-segment static 404 protection (zero Unicode dashes). |
-| `kanban/tests/api/test_fake_env_decoy.py` | `L1-L393` | Hermetic AST, RFC 5737 / `.invalid`, rate-limit, lifespan non-blocking, and AAL2 Admin API tests. |
-| `kanban/tests/test_web_static.py` | `L1-L412` | Verify `/.git/config`, `/.git/HEAD`, `/%2egit/config`, `/%2egit/HEAD`, and `/.env` return 404. |
-| `kanban/web/openapi.json` | `L1-L60020` | Synced OpenAPI spec for `fake_env_decoy_enabled`. |
-| `kanban/web/src/api/schema.gen.ts` | `L1-L38584` | Regenerated TypeScript API schema types. |
-| `kanban/web/src/features/admin/OriginSecurityPolicyPanel.tsx` | `L1-L540` | Add optional `fake_env_decoy_enabled` field on `OriginPolicySnapshotPayload`. |
-| `kanban/web/src/features/admin/AdminDiagnosticsStudio.tsx` | `L1-L1185` | Rename `tab-security` to `Security & Hardening` and add `Scanner & Probe Defenses` toggle section. |
-| `kanban/web/src/features/admin/AdminDiagnosticsStudio.css` | `L1-L679` | Accessible `>=44x44px` hit target, `:focus-visible` ring, and status alert styles. |
-| `kanban/web/src/features/admin/AdminDiagnosticsStudio.test.tsx` | `L1-L1551` | Vitest tests for toggle, PATCH saving, AAL2 step-up cancellation, error handling, and readonly mode. |
-| `kanban/web/e2e/kan866-fake-env-decoy.spec.ts` | `L1-L392` | Playwright E2E and screenshot proofs across `1440x900`, `390x844`, reload persistence, and `Tab` focus. |
+| `kanban/tests/api/test_fake_env_decoy.py` | `L1-L120` | Hermetic AST, RFC 5737 / `.invalid`, rate-limit, lifespan non-blocking, and AAL2 Admin API tests. |
+| `kanban/web/src/features/admin/AdminDiagnosticsStudio.tsx` | `L740-L855` | `Security & Hardening` tab and `Scanner & Probe Defenses` `#fake-env-decoy-toggle` UI. |
+| `kanban/web/src/features/admin/AdminDiagnosticsStudio.css` | `L570-L679` | Accessible `>=44x44px` hit target, `:focus-visible` ring, and status alert styles. |
 
 ## Definition of Done to Forensic Proof Mapping
 
