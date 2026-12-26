@@ -1,0 +1,4037 @@
+diff --git a/agent/qa_validator/bundle_inspector.py b/agent/qa_validator/bundle_inspector.py
+index 31b1623a..4699b2a5 100644
+--- a/agent/qa_validator/bundle_inspector.py
++++ b/agent/qa_validator/bundle_inspector.py
+@@ -3,11 +3,7 @@
+ 
+ from __future__ import annotations
+ 
+-import errno
+-import os
+ import re
+-import stat
+-import struct
+ from dataclasses import dataclass
+ from typing import TYPE_CHECKING, Any, Final
+ 
+@@ -20,6 +16,35 @@ from agent.qa_validator.schemas import (
+     DeterministicCheckResult,
+     TicketSpecInput,
+ )
++from kanban.ops.qa_packet_verifier import (
++    CODE_BUNDLE_TOO_LARGE as _CODE_BUNDLE_TOO_LARGE,
++)
++from kanban.ops.qa_packet_verifier import (
++    CODE_SYMLINK_ESCAPE as _CODE_SYMLINK_ESCAPE,
++)
++from kanban.ops.qa_packet_verifier import (
++    MIN_UI_SCREENSHOTS as _MIN_SCREENSHOTS,
++)
++from kanban.ops.qa_packet_verifier import (
++    PNG_HEADER,
++    QAPacketContainmentError,
++    check_build_output,
++    check_core_artifacts_entries,
++    check_unit_tests_output,
++    collect_packet_files,
++)
++from kanban.ops.qa_packet_verifier import (
++    inspect_png_file as _shared_inspect_png_file,
++)
++from kanban.ops.qa_packet_verifier import (
++    is_specialist_approved as _is_specialist_approved,
++)
++from kanban.ops.qa_packet_verifier import (
++    open_regular_file_nofollow as _shared_open_regular_file_nofollow,
++)
++from kanban.ops.qa_packet_verifier import (
++    read_regular_text_bounded as _shared_read_regular_text_bounded,
++)
+ from kanban.security.scrubber import outbound_secret_scrubber
+ 
+ if TYPE_CHECKING:
+@@ -28,6 +53,7 @@ if TYPE_CHECKING:
+ __all__ = [
+     "MAX_BUNDLE_BYTES",
+     "MAX_FILE_BYTES",
++    "PNG_HEADER",
+     "ProofBundle",
+     "ProofFileEntry",
+     "ProofInspectionError",
+@@ -38,60 +64,10 @@ __all__ = [
+ 
+ MAX_FILE_BYTES: Final[int] = 2 * 1024 * 1024  # 2 MiB per file
+ MAX_BUNDLE_BYTES: Final[int] = 16 * 1024 * 1024  # 16 MiB total bundle
+-PNG_HEADER: Final[bytes] = b"\x89PNG\r\n\x1a\n"
+-
+-_CODE_SYMLINK_ESCAPE: Final[str] = "PROOF_SYMLINK_ESCAPE"
+-_CODE_INVALID_ENTRY: Final[str] = "PROOF_INVALID_ENTRY"
+-_CODE_BUNDLE_TOO_LARGE: Final[str] = "PROOF_BUNDLE_TOO_LARGE"
+-
+-_PNG_SIGNATURE_BYTES: Final[int] = 8
+-_CHUNK_LEN_BYTES: Final[int] = 12
+-_IHDR_START: Final[int] = 12
+-_IHDR_END: Final[int] = 16
+-_DIMS_START: Final[int] = 16
+-_DIMS_END: Final[int] = 24
+ 
+ _MIN_FRONTMATTER_PARTS: Final[int] = 2
+-_MIN_SCREENSHOTS: Final[int] = 3
+ _READ_CHUNK_BYTES: Final[int] = 65_536
+ 
+-_RE_NEGATED_APPROVAL_VERDICT: Final[re.Pattern[str]] = re.compile(
+-    r"(?im)(?:^|[\s*>|])(?:\*{1,2})?(?:verdict|status|decision|sign[- ]?off)(?:\*{1,2})?\s*:\s*"
+-    r"(?:\*{1,2}|`)?(?:not\s+approved|unapproved|never\s+approved|disapproved|"
+-    r"needs[_ ]work|rejected)\b"
+-)
+-_RE_NEGATED_APPROVAL_STANDALONE: Final[re.Pattern[str]] = re.compile(
+-    r"(?im)^\s*(?:[-*]\s*)?(?:\*{1,2}|`)?(?:not\s+approved|unapproved|never\s+approved|"
+-    r"disapproved|needs[_ ]work|rejected)(?:\*{1,2}|`)?\s*$"
+-)
+-_RE_EXPLICIT_NOT_APPROVED: Final[re.Pattern[str]] = re.compile(
+-    r"(?i)\b(?:not|never|no\s+longer)\s+approved\b|\bdisapproved\b"
+-)
+-_RE_NEGATION_PREFIX: Final[re.Pattern[str]] = re.compile(
+-    r"(?:^|[\s(>\"'`:/\-*_])(?:not|never|no(?:\s+longer)?|non)\s*[-*_` ]?\s*$",
+-    re.IGNORECASE,
+-)
+-_RE_POSITIVE_APPROVED: Final[re.Pattern[str]] = re.compile(
+-    r"(?i)(?<!not\s)(?<!non\s)(?<!non-)\b(?<!un)(?<!dis)approved\b"
+-)
+-
+-
+-def _is_specialist_approved(review_text: str) -> bool:
+-    """Return True only when review_text grants unambiguous non-negated approval."""
+-    if (
+-        _RE_NEGATED_APPROVAL_VERDICT.search(review_text)
+-        or _RE_NEGATED_APPROVAL_STANDALONE.search(review_text)
+-        or _RE_EXPLICIT_NOT_APPROVED.search(review_text)
+-    ):
+-        return False
+-
+-    for match in _RE_POSITIVE_APPROVED.finditer(review_text):
+-        prefix = review_text[max(0, match.start() - 24) : match.start()]
+-        if _RE_NEGATION_PREFIX.search(prefix):
+-            continue
+-        return True
+-    return False
+-
+ 
+ class ProofInspectionError(ProviderPolicyError):
+     """Raised when proof bundle inspection fails security or containment constraints."""
+@@ -131,26 +107,9 @@ class ProofBundle:
+ def inspect_png_file(path: Path) -> tuple[int, int]:
+     """Inspect PNG file header and return (width, height) without decoding image."""
+     try:
+-        raw = path.read_bytes()
+-    except OSError as err:
+-        msg = f"Failed to read PNG file {path.name}: {err}"
+-        raise ValueError(msg) from err
+-
+-    if len(raw) < _PNG_SIGNATURE_BYTES or not raw.startswith(PNG_HEADER):
+-        msg = f"Invalid PNG signature in {path.name}"
+-        raise ValueError(msg)
+-    if len(raw) < _CHUNK_LEN_BYTES:
+-        msg = f"Truncated PNG chunk length in {path.name}"
+-        raise ValueError(msg)
+-    chunk_type = raw[_IHDR_START:_IHDR_END]
+-    if chunk_type != b"IHDR":
+-        msg = f"Expected IHDR chunk in {path.name}, got {chunk_type!r}"
+-        raise ValueError(msg)
+-    if len(raw) < _DIMS_END:
+-        msg = f"Truncated IHDR data in {path.name}"
+-        raise ValueError(msg)
+-    width, height = struct.unpack(">II", raw[_DIMS_START:_DIMS_END])
+-    return width, height
++        return _shared_inspect_png_file(path, max_bytes=MAX_FILE_BYTES)
++    except QAPacketContainmentError as err:
++        raise ProofInspectionError(err.code, err.detail) from err
+ 
+ 
+ def _extract_frontmatter_and_body(raw_text: str) -> tuple[dict[str, Any], str]:
+@@ -215,69 +174,19 @@ def _extract_dods(frontmatter_dict: dict[str, Any], body_markdown: str) -> tuple
+ def _open_regular_file_nofollow(file_path: Path) -> int:
+     """Validate non-symlink regular file via lstat and open with O_NOFOLLOW + O_NONBLOCK."""
+     try:
+-        lstat_res = os.lstat(file_path)
+-    except FileNotFoundError:
+-        msg = f"Ticket file does not exist: {file_path}"
+-        raise FileNotFoundError(msg) from None
+-
+-    if stat.S_ISLNK(lstat_res.st_mode):
+-        msg = f"Ticket path must not be a symlink: {file_path}"
+-        raise ProofInspectionError(_CODE_SYMLINK_ESCAPE, msg)
+-    if stat.S_ISDIR(lstat_res.st_mode):
+-        msg = f"Ticket path is a directory, expected file: {file_path}"
+-        raise IsADirectoryError(msg)
+-    if not stat.S_ISREG(lstat_res.st_mode):
+-        msg = f"Ticket path is not a regular file: {file_path}"
+-        raise ProofInspectionError(_CODE_INVALID_ENTRY, msg)
+-
+-    open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+-    try:
+-        return os.open(file_path, open_flags)
+-    except OSError as err:
+-        if err.errno == errno.ELOOP:
+-            msg = f"Ticket path must not be a symlink: {file_path}"
+-            raise ProofInspectionError(_CODE_SYMLINK_ESCAPE, msg) from err
+-        if err.errno == errno.EISDIR:
+-            msg = f"Ticket path is a directory, expected file: {file_path}"
+-            raise IsADirectoryError(msg) from err
+-        if err.errno == errno.ENOENT:
+-            msg = f"Ticket file does not exist: {file_path}"
+-            raise FileNotFoundError(msg) from err
+-        msg = f"Failed to open ticket file safely: {file_path} ({err})"
+-        raise ProofInspectionError(_CODE_INVALID_ENTRY, msg) from err
++        return _shared_open_regular_file_nofollow(file_path)
++    except QAPacketContainmentError as err:
++        raise ProofInspectionError(err.code, err.detail) from err
+ 
+ 
+ def _read_regular_file_bounded(file_path: Path, max_bytes: int) -> str:
+     """Safely open regular file without following symlinks and read bounded UTF-8 bytes."""
+-    fd = _open_regular_file_nofollow(file_path)
+     try:
+-        st = os.fstat(fd)
+-        if stat.S_ISDIR(st.st_mode):
+-            msg = f"Ticket path is a directory, expected file: {file_path}"
+-            raise IsADirectoryError(msg)
+-        if not stat.S_ISREG(st.st_mode):
+-            msg = f"Ticket path is not a regular file: {file_path}"
+-            raise ProofInspectionError(_CODE_INVALID_ENTRY, msg)
+-        if st.st_size > max_bytes:
+-            msg = f"Ticket file size {st.st_size} exceeds {max_bytes} bytes"
+-            raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
+-
+-        chunks: list[bytes] = []
+-        total_read = 0
+-        while True:
+-            to_read = min(_READ_CHUNK_BYTES, max_bytes + 1 - total_read)
+-            chunk = os.read(fd, to_read)
+-            if not chunk:
+-                break
+-            chunks.append(chunk)
+-            total_read += len(chunk)
+-            if total_read > max_bytes:
+-                msg = f"Ticket file size {total_read} exceeds {max_bytes} bytes"
+-                raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
+-    finally:
+-        os.close(fd)
+-
+-    return b"".join(chunks).decode("utf-8")
++        return _shared_read_regular_text_bounded(
++            file_path, max_bytes=max_bytes, chunk_bytes=_READ_CHUNK_BYTES
++        )
++    except QAPacketContainmentError as err:
++        raise ProofInspectionError(err.code, err.detail) from err
+ 
+ 
+ def parse_ticket_file(ticket_path: Path) -> TicketSpecInput:
+@@ -332,28 +241,8 @@ def _check_core_artifacts(
+     files: dict[str, ProofFileEntry],
+ ) -> DeterministicCheckResult:
+     """Check 1: CORE_ARTIFACTS_PRESENT."""
+-    missing: list[str] = []
+-    if "git-diff.patch" not in files or files["git-diff.patch"].size_bytes == 0:
+-        missing.append("git-diff.patch")
+-    if "unit-test-results.txt" not in files or files["unit-test-results.txt"].size_bytes == 0:
+-        missing.append("unit-test-results.txt")
+-    has_build = ("build-check.txt" in files and files["build-check.txt"].size_bytes > 0) or (
+-        "build-or-typecheck.txt" in files and files["build-or-typecheck.txt"].size_bytes > 0
+-    )
+-    if not has_build:
+-        missing.append("build-check.txt (or build-or-typecheck.txt)")
+-
+-    if missing:
+-        return DeterministicCheckResult(
+-            check_id="CORE_ARTIFACTS_PRESENT",
+-            passed=False,
+-            detail=f"Missing or empty core artifacts: {', '.join(missing)}",
+-        )
+-    return DeterministicCheckResult(
+-        check_id="CORE_ARTIFACTS_PRESENT",
+-        passed=True,
+-        detail="Core artifacts git-diff.patch, unit-test-results.txt, and build-check.txt present.",
+-    )
++    res = check_core_artifacts_entries({k: v.size_bytes for k, v in files.items()})
++    return DeterministicCheckResult(check_id=res.check_id, passed=res.passed, detail=res.detail)
+ 
+ 
+ def _check_unit_tests(
+@@ -361,52 +250,8 @@ def _check_unit_tests(
+ ) -> DeterministicCheckResult:
+     """Check 2: UNIT_TESTS_EXIT_ZERO."""
+     entry = files.get("unit-test-results.txt")
+-    if not entry or not entry.content:
+-        return DeterministicCheckResult(
+-            check_id="UNIT_TESTS_EXIT_ZERO",
+-            passed=False,
+-            detail="unit-test-results.txt is missing or empty.",
+-        )
+-    content = entry.content
+-
+-    fail_patterns = [
+-        r"\b[1-9]\d*\s+failed\b",
+-        r"\b[1-9]\d*\s+failures\b",
+-        r"= FAILURES =",
+-        r"= ERRORS =",
+-        r"\bFAIL:\s+",
+-        r"exit\s*=\s*[1-9]\d*",
+-        r"exit code:\s*[1-9]\d*",
+-        r"exit status\s*[1-9]\d*",
+-    ]
+-    for pat in fail_patterns:
+-        match = re.search(pat, content, re.IGNORECASE)
+-        if match:
+-            return DeterministicCheckResult(
+-                check_id="UNIT_TESTS_EXIT_ZERO",
+-                passed=False,
+-                detail=f"Unit test output contains failure marker: '{match.group(0)}'",
+-            )
+-
+-    pass_patterns = [
+-        r"\b\d+\s+passed\b",
+-        r"\bpassed in\b",
+-        r"\btests passed\b",
+-        r"\bOK\b",
+-    ]
+-    has_pass = any(re.search(p, content, re.IGNORECASE) for p in pass_patterns)
+-    if not has_pass:
+-        return DeterministicCheckResult(
+-            check_id="UNIT_TESTS_EXIT_ZERO",
+-            passed=False,
+-            detail="unit-test-results.txt does not contain a recognized passing summary marker.",
+-        )
+-
+-    return DeterministicCheckResult(
+-        check_id="UNIT_TESTS_EXIT_ZERO",
+-        passed=True,
+-        detail="Unit tests executed cleanly with zero failures and verified passing summary.",
+-    )
++    res = check_unit_tests_output(entry.content if entry else None)
++    return DeterministicCheckResult(check_id=res.check_id, passed=res.passed, detail=res.detail)
+ 
+ 
+ def _check_build_clean(
+@@ -414,40 +259,8 @@ def _check_build_clean(
+ ) -> DeterministicCheckResult:
+     """Check 3: BUILD_CHECK_CLEAN."""
+     entry = files.get("build-check.txt") or files.get("build-or-typecheck.txt")
+-    if not entry or not entry.content:
+-        return DeterministicCheckResult(
+-            check_id="BUILD_CHECK_CLEAN",
+-            passed=False,
+-            detail="build-check.txt (or build-or-typecheck.txt) is missing or empty.",
+-        )
+-    content = entry.content
+-
+-    error_patterns = [
+-        r"exit\s*=\s*[1-9]\d*",
+-        r"exit code:\s*[1-9]\d*",
+-        r"exit status\s*[1-9]\d*",
+-        r"Traceback \(most recent call last\):",
+-        r"\bSyntaxError\b",
+-        r"\bTypeError\b",
+-        r"\bImportError\b",
+-        r"\bModuleNotFoundError\b",
+-        r"\bFAILED\b",
+-        r"\bFailed:\s*[1-9]\d*",
+-    ]
+-    for pat in error_patterns:
+-        match = re.search(pat, content)
+-        if match:
+-            return DeterministicCheckResult(
+-                check_id="BUILD_CHECK_CLEAN",
+-                passed=False,
+-                detail=f"Build check output contains error marker: '{match.group(0)}'",
+-            )
+-
+-    return DeterministicCheckResult(
+-        check_id="BUILD_CHECK_CLEAN",
+-        passed=True,
+-        detail="Build, typecheck, and linter checks executed cleanly with zero error exit markers.",
+-    )
++    res = check_build_output(entry.content if entry else None)
++    return DeterministicCheckResult(check_id=res.check_id, passed=res.passed, detail=res.detail)
+ 
+ 
+ def _check_ui_screenshots(
+@@ -702,29 +515,13 @@ def _check_no_raw_secrets(
+     )
+ 
+ 
+-def _verify_entry_security(
+-    entry: Path,
+-    resolved_proof_dir: Path,
+-) -> None:
+-    """Verify an entry does not violate containment or device restrictions."""
+-    if entry.is_fifo() or entry.is_socket() or entry.is_block_device() or entry.is_char_device():
+-        msg = f"Forbidden special device entry: {entry.name}"
+-        raise ProofInspectionError(_CODE_INVALID_ENTRY, msg)
+-
+-    try:
+-        resolved_target = entry.resolve(strict=True)
+-        if not resolved_target.is_relative_to(resolved_proof_dir):
+-            msg = f"Symlink {entry.name} escapes proof directory to {resolved_target}"
+-            raise ProofInspectionError(_CODE_SYMLINK_ESCAPE, msg)
+-    except (ValueError, RuntimeError) as err:
+-        msg = f"Symlink escape verification failed for {entry.name}: {err}"
+-        raise ProofInspectionError(_CODE_SYMLINK_ESCAPE, msg) from err
+-
+-
+ def inspect_proof_directory(ticket_file: Path, proof_dir: Path) -> ProofBundle:
+     """Inspect proof directory and ticket file passively without executing commands."""
+     ticket = parse_ticket_file(ticket_file)
+ 
++    if proof_dir.is_symlink():
++        msg = f"Proof directory must not be a symlink: {proof_dir}"
++        raise ProofInspectionError(_CODE_SYMLINK_ESCAPE, msg)
+     if not proof_dir.exists():
+         msg = f"Proof directory does not exist: {proof_dir}"
+         raise FileNotFoundError(msg)
+@@ -734,15 +531,15 @@ def inspect_proof_directory(ticket_file: Path, proof_dir: Path) -> ProofBundle:
+ 
+     resolved_proof_dir = proof_dir.resolve(strict=True)
+ 
++    try:
++        collected_files = collect_packet_files(resolved_proof_dir)
++    except QAPacketContainmentError as err:
++        raise ProofInspectionError(err.code, err.detail) from err
++
+     total_bundle_bytes = 0
+     raw_files: dict[str, ProofFileEntry] = {}
+ 
+-    for entry in sorted(resolved_proof_dir.rglob("*")):
+-        if entry.is_dir():
+-            continue
+-
+-        _verify_entry_security(entry, resolved_proof_dir)
+-
++    for rel_path, entry in collected_files.items():
+         st = entry.stat()
+         if st.st_size > MAX_FILE_BYTES:
+             msg = f"File {entry.name} size {st.st_size} exceeds {MAX_FILE_BYTES} bytes"
+@@ -753,7 +550,6 @@ def inspect_proof_directory(ticket_file: Path, proof_dir: Path) -> ProofBundle:
+             msg = f"Bundle total size {total_bundle_bytes} exceeds {MAX_BUNDLE_BYTES} bytes"
+             raise ProofInspectionError(_CODE_BUNDLE_TOO_LARGE, msg)
+ 
+-        rel_path = str(entry.relative_to(resolved_proof_dir))
+         is_png = rel_path.lower().endswith(".png")
+ 
+         png_dim: tuple[int, int] | None = None
+@@ -761,7 +557,12 @@ def inspect_proof_directory(ticket_file: Path, proof_dir: Path) -> ProofBundle:
+         if is_png:
+             png_dim = inspect_png_file(entry)
+         else:
+-            content = entry.read_text(encoding="utf-8", errors="replace")
++            try:
++                content = _shared_read_regular_text_bounded(
++                    entry, max_bytes=MAX_FILE_BYTES, errors="replace"
++                )
++            except QAPacketContainmentError as err:
++                raise ProofInspectionError(err.code, err.detail) from err
+ 
+         raw_files[rel_path] = ProofFileEntry(
+             rel_path=rel_path,
+diff --git a/kanban/cli/ctl.py b/kanban/cli/ctl.py
+index 76ff7c33..2334461b 100644
+--- a/kanban/cli/ctl.py
++++ b/kanban/cli/ctl.py
+@@ -23,6 +23,7 @@ from kanban.cli.ops import (
+     register_ops_subparsers,
+ )
+ from kanban.cli.verify_cutover import register_cutover_subparsers
++from kanban.cli.verify_qa_packets import register_verify_qa_packets_subparser
+ from kanban.logging import configure_logging
+ from kanban.ops.verify_install import run_install_verification
+ from kanban.security.keys import load_key_material
+@@ -115,6 +116,7 @@ def main(argv: Sequence[str] | None = None) -> int:
+     register_db_subparsers(subparsers)
+     register_lemmas_subparsers(subparsers)
+     register_verify_install_subparser(subparsers)
++    register_verify_qa_packets_subparser(subparsers)
+ 
+     try:
+         args = parser.parse_args(raw_argv)
+diff --git a/kanban/cli/verify_qa_packets.py b/kanban/cli/verify_qa_packets.py
+new file mode 100644
+index 00000000..7ac2723e
+--- /dev/null
++++ b/kanban/cli/verify_qa_packets.py
+@@ -0,0 +1,392 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""CLI command handler for ``kanban-ctl verify-qa-packets`` (KAN-846)."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import os
++import stat
++import sys
++import tempfile
++from pathlib import Path
++from typing import TYPE_CHECKING, Final, TextIO
++
++from kanban.ops.qa_packet_verifier import (
++    CODE_INVALID_ENTRY,
++    CODE_SYMLINK_ESCAPE,
++    QAPacketContainmentError,
++    QAPacketUsageError,
++    WaveVerificationReport,
++    discover_all_ticket_keys,
++    discover_changed_ticket_keys,
++    validate_ticket_key,
++    verify_wave_packets,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Sequence
++
++__all__ = [
++    "EXIT_FAIL",
++    "EXIT_OK",
++    "EXIT_USAGE_OR_CONTAINMENT",
++    "format_ascii_table",
++    "register_verify_qa_packets_subparser",
++    "run_verify_qa_packets",
++]
++
++EXIT_OK: Final[int] = 0
++EXIT_FAIL: Final[int] = 1
++EXIT_USAGE_OR_CONTAINMENT: Final[int] = 2
++
++_ASCII_PRINTABLE_MIN: Final[int] = 0x20
++_ASCII_PRINTABLE_MAX: Final[int] = 0x7E
++_MIN_TICKET_COL_WIDTH: Final[int] = 8
++_MIN_STATUS_COL_WIDTH: Final[int] = 6
++_MIN_FAILED_COL_WIDTH: Final[int] = 13
++_MAX_DETAIL_WIDTH: Final[int] = 96
++
++
++def _parse_ticket_args(
++    positional: Sequence[str],
++    flag_values: Sequence[str] | None,
++) -> list[str]:
++    """Parse, deduplicate, and validate explicit ticket keys."""
++    raw_items: list[str] = list(positional)
++    if flag_values:
++        for group in flag_values:
++            raw_items.extend(part.strip() for part in group.split(",") if part.strip())
++
++    validated: list[str] = []
++    seen: set[str] = set()
++    for item in raw_items:
++        key = validate_ticket_key(item)
++        if key not in seen:
++            seen.add(key)
++            validated.append(key)
++    return validated
++
++
++def _sanitize_ascii_cell(text: str, *, max_len: int | None = None) -> str:
++    """Normalize text for plain ASCII table cells (zero ANSI escapes, zero Unicode dashes)."""
++    cleaned = (
++        text.replace("\u2014", "-")
++        .replace("\u2013", "-")
++        .replace("\r", " ")
++        .replace("\n", " ")
++        .replace("|", "/")
++    )
++    ascii_only = "".join(
++        ch if _ASCII_PRINTABLE_MIN <= ord(ch) <= _ASCII_PRINTABLE_MAX else "?" for ch in cleaned
++    )
++    if max_len is not None and len(ascii_only) > max_len:
++        return ascii_only[: max_len - 3] + "..."
++    return ascii_only
++
++
++def format_ascii_table(report: WaveVerificationReport) -> str:
++    """Render plain ASCII verification table using only '-' and '|' delimiters."""
++    rows: list[tuple[str, str, str, str]] = []
++    for pkt in report.packets:
++        status = "PASS" if pkt.ok else "FAIL"
++        failed_str = ",".join(pkt.failures) if pkt.failures else "-"
++        if pkt.ok:
++            detail_raw = (
++                "manifest refreshed"
++                if pkt.manifest_refreshed
++                else f"{len(pkt.checks)} checks passed"
++            )
++        else:
++            first_fail = next((c for c in pkt.checks if not c.passed), None)
++            detail_raw = first_fail.detail if first_fail is not None else "verification failed"
++        rows.append(
++            (
++                _sanitize_ascii_cell(pkt.ticket),
++                status,
++                _sanitize_ascii_cell(failed_str),
++                _sanitize_ascii_cell(detail_raw, max_len=_MAX_DETAIL_WIDTH),
++            )
++        )
++
++    w_ticket = max([_MIN_TICKET_COL_WIDTH, *(len(r[0]) for r in rows)])
++    w_status = max([_MIN_STATUS_COL_WIDTH, *(len(r[1]) for r in rows)])
++    w_failed = max([_MIN_FAILED_COL_WIDTH, *(len(r[2]) for r in rows)])
++    w_detail = max([len("DETAIL"), *(len(r[3]) for r in rows)])
++
++    sep = (
++        "+"
++        + "-" * (w_ticket + 2)
++        + "+"
++        + "-" * (w_status + 2)
++        + "+"
++        + "-" * (w_failed + 2)
++        + "+"
++        + "-" * (w_detail + 2)
++        + "+"
++    )
++    header = (
++        f"| {'TICKET':<{w_ticket}} | {'STATUS':<{w_status}} "
++        f"| {'FAILED CHECKS':<{w_failed}} | {'DETAIL':<{w_detail}} |"
++    )
++
++    lines: list[str] = [sep, header, sep]
++    for ticket_col, status_col, failed_col, detail_col in rows:
++        lines.append(
++            f"| {ticket_col:<{w_ticket}} | {status_col:<{w_status}} "
++            f"| {failed_col:<{w_failed}} | {detail_col:<{w_detail}} |"
++        )
++    if not rows:
++        lines.append(
++            f"| {'(none)':<{w_ticket}} | {'EMPTY':<{w_status}} "
++            f"| {'-':<{w_failed}} | {'0 packets matched':<{w_detail}} |"
++        )
++    lines.append(sep)
++    summary = report.summary
++    lines.append(
++        f"Summary: total={summary['total']} passed={summary['passed']} "
++        f"failed={summary['failed']} refreshed_manifests={summary['refreshed_manifests']} "
++        f"ok={report.ok}"
++    )
++    return "\n".join(lines) + "\n"
++
++
++def _atomic_write_json_out(target: Path, json_text: str) -> None:
++    """Write JSON report atomically, rejecting symlinks and non-regular destinations."""
++    raw = str(target)
++    if "\x00" in raw:
++        msg = "Output path must not contain NUL bytes"
++        raise QAPacketUsageError(msg)
++
++    abs_target = target.absolute()
++    for candidate in (abs_target, *abs_target.parents):
++        if candidate.is_symlink():
++            msg = f"Refusing symlink in --json-out path: {candidate}"
++            raise QAPacketContainmentError(CODE_SYMLINK_ESCAPE, msg)
++
++    if abs_target.exists():
++        st = os.lstat(abs_target)
++        if not stat.S_ISREG(st.st_mode):
++            msg = f"Refusing to overwrite non-regular --json-out path: {abs_target}"
++            raise QAPacketContainmentError(CODE_INVALID_ENTRY, msg)
++
++    abs_target.parent.mkdir(parents=True, exist_ok=True)
++    tmp_path: Path | None = None
++    try:
++        with tempfile.NamedTemporaryFile(
++            mode="w",
++            encoding="utf-8",
++            dir=abs_target.parent,
++            prefix=".qa_verify_",
++            suffix=".tmp",
++            delete=False,
++        ) as tmp_fh:
++            tmp_path = Path(tmp_fh.name)
++            tmp_fh.write(json_text)
++            tmp_fh.flush()
++            os.fsync(tmp_fh.fileno())
++        tmp_path.chmod(0o644)
++        tmp_path.replace(abs_target)
++    finally:
++        if tmp_path is not None and tmp_path.exists():
++            tmp_path.unlink(missing_ok=True)
++
++
++def _select_tickets(  # noqa: PLR0913
++    *,
++    positional_tickets: Sequence[str],
++    flag_tickets: Sequence[str] | None,
++    changed: bool,
++    all_bundles: bool,
++    repo_root: Path,
++    qa_root: Path,
++) -> list[str]:
++    explicit_tickets = _parse_ticket_args(positional_tickets, flag_tickets)
++    if all_bundles and (changed or explicit_tickets):
++        msg = "--all-bundles cannot be combined with --changed or explicit ticket keys"
++        raise QAPacketUsageError(msg)
++    if changed and explicit_tickets:
++        msg = "--changed cannot be combined with explicit ticket keys"
++        raise QAPacketUsageError(msg)
++    if explicit_tickets:
++        return explicit_tickets
++    if all_bundles:
++        return discover_all_ticket_keys(repo_root, qa_root)
++    return discover_changed_ticket_keys(repo_root, qa_root)
++
++
++def _emit_report(
++    *,
++    report: WaveVerificationReport,
++    json_out: str | None,
++    out_stream: TextIO,
++    err_stream: TextIO,
++) -> None:
++    json_text = json.dumps(report.to_dict(), indent=2) + "\n"
++    if json_out == "-":
++        out_stream.write(json_text)
++    elif json_out:
++        _atomic_write_json_out(Path(json_out), json_text)
++        out_stream.write(format_ascii_table(report))
++        err_stream.write(f"Wrote QA verification report JSON to {json_out}\n")
++    else:
++        out_stream.write(format_ascii_table(report))
++
++
++def run_verify_qa_packets(  # noqa: PLR0913
++    *,
++    positional_tickets: Sequence[str] = (),
++    flag_tickets: Sequence[str] | None = None,
++    changed: bool = False,
++    all_bundles: bool = False,
++    allow_empty: bool = False,
++    repo_root: Path | None = None,
++    qa_root: Path | None = None,
++    refresh_manifests: bool = False,
++    check_line_ranges: bool = True,
++    json_out: str | None = None,
++    stdout: TextIO | None = None,
++    stderr: TextIO | None = None,
++) -> int:
++    """Execute ``verify-qa-packets`` discovery, verification, and output formatting."""
++    out_stream = sys.stdout if stdout is None else stdout
++    err_stream = sys.stderr if stderr is None else stderr
++
++    resolved_repo_root = Path.cwd() if repo_root is None else repo_root
++    resolved_qa_root = (resolved_repo_root / "docs" / "qa") if qa_root is None else qa_root
++
++    try:
++        selected_tickets = _select_tickets(
++            positional_tickets=positional_tickets,
++            flag_tickets=flag_tickets,
++            changed=changed,
++            all_bundles=all_bundles,
++            repo_root=resolved_repo_root,
++            qa_root=resolved_qa_root,
++        )
++
++        if not selected_tickets and not allow_empty:
++            empty_report = WaveVerificationReport(
++                schema_version=1,
++                ok=False,
++                summary={"total": 0, "passed": 0, "failed": 0, "refreshed_manifests": 0},
++                packets=(),
++            )
++            if json_out == "-":
++                out_stream.write(json.dumps(empty_report.to_dict(), indent=2) + "\n")
++            elif json_out:
++                _atomic_write_json_out(
++                    Path(json_out), json.dumps(empty_report.to_dict(), indent=2) + "\n"
++                )
++            err_stream.write(
++                "Error: 0 QA packets matched selection "
++                "(pass --allow-empty to allow empty selection).\n"
++            )
++            return EXIT_USAGE_OR_CONTAINMENT
++
++        report = verify_wave_packets(
++            repo_root=resolved_repo_root,
++            qa_root=resolved_qa_root,
++            tickets=selected_tickets,
++            refresh_manifests=refresh_manifests,
++            check_line_ranges=check_line_ranges,
++        )
++        _emit_report(
++            report=report,
++            json_out=json_out,
++            out_stream=out_stream,
++            err_stream=err_stream,
++        )
++    except (QAPacketContainmentError, QAPacketUsageError) as err:
++        err_stream.write(f"Error: {err}\n")
++        return EXIT_USAGE_OR_CONTAINMENT
++    except OSError as err:
++        err_stream.write(f"I/O Error: {err}\n")
++        return EXIT_USAGE_OR_CONTAINMENT
++
++    return EXIT_OK if report.ok else EXIT_FAIL
++
++
++def _handle_verify_qa_packets(args: argparse.Namespace) -> int:
++    """Handle ``kanban-ctl verify-qa-packets`` CLI invocation."""
++    return run_verify_qa_packets(
++        positional_tickets=args.tickets_pos,
++        flag_tickets=args.tickets,
++        changed=bool(args.changed),
++        all_bundles=bool(args.all_bundles),
++        allow_empty=bool(args.allow_empty),
++        repo_root=Path(args.repo_root) if args.repo_root is not None else None,
++        qa_root=Path(args.qa_root) if args.qa_root is not None else None,
++        refresh_manifests=bool(args.refresh_manifests),
++        check_line_ranges=bool(args.check_line_ranges),
++        json_out=args.json_out,
++    )
++
++
++def register_verify_qa_packets_subparser(
++    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
++) -> None:
++    """Register the ``verify-qa-packets`` subcommand on ``kanban-ctl``."""
++    parser = subparsers.add_parser(
++        "verify-qa-packets",
++        help="Verify wave QA proof packets and optionally refresh changed-files-manifest.txt",
++    )
++    parser.add_argument(
++        "tickets_pos",
++        nargs="*",
++        metavar="TICKETS",
++        help="Optional ticket keys to verify (e.g. KAN-831 KAN-832)",
++    )
++    parser.add_argument(
++        "--tickets",
++        action="append",
++        default=None,
++        help="Comma-separated or repeatable ticket keys (e.g. --tickets KAN-831,KAN-832)",
++    )
++    parser.add_argument(
++        "--changed",
++        action="store_true",
++        default=False,
++        help="Auto-discover modified/untracked docs/qa/<KEY>/ bundles via git (default)",
++    )
++    parser.add_argument(
++        "--all-bundles",
++        action="store_true",
++        default=False,
++        help="Verify all docs/qa/<KEY>/ proof bundles",
++    )
++    parser.add_argument(
++        "--allow-empty",
++        action="store_true",
++        default=False,
++        help="Exit 0 instead of 2 when 0 packets match",
++    )
++    parser.add_argument(
++        "--repo-root",
++        default=None,
++        help="Repository root directory (default: current working directory)",
++    )
++    parser.add_argument(
++        "--qa-root",
++        default=None,
++        help="QA packets root directory confined inside --repo-root (default: <repo-root>/docs/qa)",
++    )
++    parser.add_argument(
++        "--refresh-manifests",
++        action="store_true",
++        default=False,
++        help="Atomically recompute and write changed-files-manifest.txt for verified packets",
++    )
++    parser.add_argument(
++        "--check-line-ranges",
++        action=argparse.BooleanOptionalAction,
++        default=True,
++        help="Verify Turn-1 Primary Source Files L<start>-L<end> line ranges (default: enabled)",
++    )
++    parser.add_argument(
++        "--json-out",
++        default=None,
++        help="Write structured JSON report to file path or '-' for stdout",
++    )
++    parser.set_defaults(func=_handle_verify_qa_packets)
+diff --git a/kanban/ops/qa_packet_verifier.py b/kanban/ops/qa_packet_verifier.py
+new file mode 100644
+index 00000000..659ac104
+--- /dev/null
++++ b/kanban/ops/qa_packet_verifier.py
+@@ -0,0 +1,1979 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Deterministic QA proof-packet verifier and atomic manifest refresh primitives.
++
++Shared by ``kanban-ctl verify-qa-packets`` and ``agent.qa_validator.bundle_inspector``
++so containment, symlink-walk, bounded file reading, PNG IHDR checks, specialist review
++verdicts, and zero-echo secret scanning share a single audited implementation.
++"""
++
++from __future__ import annotations
++
++import errno
++import fnmatch
++import hashlib
++import os
++import re
++import shutil
++import stat
++import struct
++import subprocess
++import tempfile
++from dataclasses import asdict, dataclass
++from pathlib import Path
++from typing import TYPE_CHECKING, Any, Final
++
++from kanban.security.scrubber import outbound_secret_scrubber
++
++if TYPE_CHECKING:
++    from collections.abc import Sequence
++
++__all__ = [
++    "CODE_BUNDLE_TOO_LARGE",
++    "CODE_INVALID_ENTRY",
++    "CODE_PATH_ESCAPE",
++    "CODE_SECRET_PATH_DENIED",
++    "CODE_SYMLINK_ESCAPE",
++    "DEFAULT_MAX_FILE_BYTES",
++    "FORBIDDEN_DASHES",
++    "FORBIDDEN_PLACEHOLDER_PHRASES",
++    "MAX_REPO_PATH_BYTES",
++    "MIN_UI_SCREENSHOTS",
++    "PNG_HEADER",
++    "SECRET_PATH_PATTERNS",
++    "TICKET_KEY_RE",
++    "PacketCheckResult",
++    "PacketVerificationReport",
++    "PlaceholderFinding",
++    "PrimarySourceEntry",
++    "QAPacketContainmentError",
++    "QAPacketUsageError",
++    "WaveVerificationReport",
++    "ZeroEchoSecretFinding",
++    "build_manifest_text",
++    "check_build_output",
++    "check_core_artifacts_entries",
++    "check_no_symlink_segments",
++    "check_unit_tests_output",
++    "collect_packet_files",
++    "discover_all_ticket_keys",
++    "discover_changed_ticket_keys",
++    "inspect_png_bytes",
++    "inspect_png_file",
++    "is_secret_repo_path",
++    "is_specialist_approved",
++    "open_regular_file_nofollow",
++    "parse_turn1_primary_source_files",
++    "read_regular_bytes_bounded",
++    "read_regular_text_bounded",
++    "refresh_manifest_atomically",
++    "resolve_contained_repo_path",
++    "scan_placeholders",
++    "scan_text_for_zero_echo_secrets",
++    "validate_ticket_key",
++    "verify_wave_packets",
++]
++
++DEFAULT_MAX_FILE_BYTES: Final[int] = 16_777_216  # 16 MiB
++READ_CHUNK_BYTES: Final[int] = 65_536
++MAX_REPO_PATH_BYTES: Final[int] = 512
++MIN_UI_SCREENSHOTS: Final[int] = 3
++
++PNG_HEADER: Final[bytes] = b"\x89PNG\r\n\x1a\n"
++_PNG_SIGNATURE_BYTES: Final[int] = 8
++_CHUNK_LEN_BYTES: Final[int] = 12
++_IHDR_START: Final[int] = 12
++_IHDR_END: Final[int] = 16
++_DIMS_START: Final[int] = 16
++_DIMS_END: Final[int] = 24
++
++_ASCII_CTRL_LIMIT: Final[int] = 0x20
++_ASCII_DEL: Final[int] = 0x7F
++_SURROGATE_LO: Final[int] = 0xD800
++_SURROGATE_HI: Final[int] = 0xDFFF
++_SHA256_PREFIX_LEN: Final[int] = 8
++_MIN_PORT_GIT_STATUS_LEN: Final[int] = 4
++
++CODE_SYMLINK_ESCAPE: Final[str] = "PROOF_SYMLINK_ESCAPE"
++CODE_PATH_ESCAPE: Final[str] = "PROOF_PATH_ESCAPE"
++CODE_INVALID_ENTRY: Final[str] = "PROOF_INVALID_ENTRY"
++CODE_BUNDLE_TOO_LARGE: Final[str] = "PROOF_BUNDLE_TOO_LARGE"
++CODE_SECRET_PATH_DENIED: Final[str] = "PROOF_SECRET_PATH_DENIED"  # noqa: S105
++
++TICKET_KEY_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}$")
++
++FORBIDDEN_DASHES: Final[dict[str, str]] = {
++    "\u2014": "U+2014",
++    "\u2013": "U+2013",
++}
++
++FORBIDDEN_PLACEHOLDER_PHRASES: Final[tuple[str, ...]] = (
++    "to be " + "attached",
++    "will be " + "attached",
++    "pending " + "coordinator",
++    "todo: " + "attach",
++)
++
++SECRET_PATH_PATTERNS: Final[tuple[str, ...]] = (
++    ".env",
++    ".env.*",
++    "*.env",
++    "*.pem",
++    "*.key",
++    "*.p12",
++    "*.pfx",
++    "*.jks",
++    "*id_rsa*",
++    "*id_ed25519*",
++    "*id_ecdsa*",
++    ".git",
++    ".git/*",
++    ".netrc",
++    ".npmrc",
++    ".pypirc",
++    ".ssh",
++    ".ssh/*",
++    "*/.ssh/*",
++    ".aws",
++    ".aws/*",
++    "*/.aws/*",
++    ".kube",
++    ".kube/*",
++    "*/.kube/*",
++    "*.tfvars",
++    "*.tfstate*",
++    "*credentials*",
++    "*.keystore",
++    "secrets.*",
++)
++
++_RE_NEGATED_APPROVAL_VERDICT: Final[re.Pattern[str]] = re.compile(
++    r"(?im)(?:^|[\s*>|])(?:\*{1,2})?(?:verdict|status|decision|sign[- ]?off)(?:\*{1,2})?\s*:\s*"
++    r"(?:\*{1,2}|`)?(?:not\s+approved|unapproved|never\s+approved|disapproved|"
++    r"needs[_ ]work|rejected)\b"
++)
++_RE_NEGATED_APPROVAL_STANDALONE: Final[re.Pattern[str]] = re.compile(
++    r"(?im)^\s*(?:[-*]\s*)?(?:\*{1,2}|`)?(?:not\s+approved|unapproved|never\s+approved|"
++    r"disapproved|needs[_ ]work|rejected)(?:\*{1,2}|`)?\s*$"
++)
++_RE_EXPLICIT_NOT_APPROVED: Final[re.Pattern[str]] = re.compile(
++    r"(?i)\b(?:not|never|no\s+longer)\s+approved\b|\bdisapproved\b"
++)
++_RE_NEGATION_PREFIX: Final[re.Pattern[str]] = re.compile(
++    r"(?:^|[\s(>\"'`:/\-*_])(?:not|never|no(?:\s+longer)?|non)\s*[-*_` ]?\s*$",
++    re.IGNORECASE,
++)
++_RE_POSITIVE_APPROVED: Final[re.Pattern[str]] = re.compile(
++    r"(?i)(?<!not\s)(?<!non\s)(?<!non-)\b(?<!un)(?<!dis)approved\b"
++)
++_RE_NA_NON_UI: Final[re.Pattern[str]] = re.compile(r"(?i)\bN/A\s*-\s*Non-UI\b")
++_RE_NA_GENERIC: Final[re.Pattern[str]] = re.compile(r"(?i)\bN/A\b")
++
++_RE_HEADING_TURN1: Final[re.Pattern[str]] = re.compile(
++    r"^##\s+Turn-1\s+Primary\s+Source\s+Files\b", re.IGNORECASE
++)
++_RE_ANY_TOP_HEADING: Final[re.Pattern[str]] = re.compile(r"^#{1,2}\s+\S")
++_RE_LINE_RANGE: Final[re.Pattern[str]] = re.compile(r"\bL(\d+)-L(\d+)\b")
++_RE_MANIFEST_LINE: Final[re.Pattern[str]] = re.compile(r"^([0-9a-f]{64})  (.+)$")
++_RE_DIFF_FILE_HEADER: Final[re.Pattern[str]] = re.compile(
++    r"^(?:diff --git a/(.+?) b/(.+)|(?:\+\+\+|---) [ab]/(.+))$"
++)
++
++
++# Secret regexes assembled via concatenation so this file never self-triggers GH013/scrubber
++def _compile_split(*parts: str) -> re.Pattern[str]:
++    """Compile regex from split parts so source diffs never self-trigger secret detectors."""
++    return re.compile("".join(parts))
++
++
++_PEM_BEGIN_MARKER: Final[str] = "-" * 5 + "BEGIN "
++_PEM_END_MARKER: Final[str] = "-" * 5
++_RE_PEM_HEADER: Final[re.Pattern[str]] = _compile_split(
++    _PEM_BEGIN_MARKER,
++    r"(?:[A-Z0-9 -]{0,32})?",
++    "PRIVATE ",
++    "KEY",
++    r"(?: BLOCK)?",
++    _PEM_END_MARKER,
++)
++_RE_EXPLICIT_GITHUB: Final[re.Pattern[str]] = _compile_split(
++    r"\b(?:(?:",
++    "gh",
++    "p|",
++    "gh",
++    "o|",
++    "gh",
++    "u|",
++    "gh",
++    "s|",
++    "gh",
++    "r)_[A-Za-z0-9]{36,255}|",
++    "github_",
++    r"pat_[A-Za-z0-9_]{22,255})\b",
++)
++_RE_EXPLICIT_GITLAB: Final[re.Pattern[str]] = _compile_split(
++    r"\b", "gl", r"pat-[A-Za-z0-9_-]{20,255}\b"
++)
++_RE_EXPLICIT_AWS: Final[re.Pattern[str]] = _compile_split(
++    r"\b(?:", "AK", "IA|", "AS", r"IA)[A-Z0-9]{16}\b"
++)
++_RE_EXPLICIT_GOOGLE: Final[re.Pattern[str]] = _compile_split(r"\b", "AI", r"za[0-9A-Za-z_-]{35}\b")
++_RE_EXPLICIT_STRIPE: Final[re.Pattern[str]] = _compile_split(
++    r"\b(?:", "sk", "|", "rk", r")_(?:live|test)_[0-9A-Za-z]{24,255}\b"
++)
++_RE_EXPLICIT_API_KEY: Final[re.Pattern[str]] = _compile_split(
++    r"(?<![A-Za-z0-9_-])",
++    "sk",
++    r"-(?:proj-|ant-api\d{2}-|live-|test-)?([A-Za-z0-9_-]{20,256})(?![A-Za-z0-9_-])",
++)
++_RE_EXPLICIT_SLACK: Final[re.Pattern[str]] = _compile_split(
++    r"\b", "xo", r"x[baprs]-[0-9a-zA-Z-]{10,72}\b"
++)
++_RE_EXPLICIT_KANBAN: Final[re.Pattern[str]] = _compile_split(
++    r"\b",
++    "kb_",
++    r"(?:agt_eph|agt_val|agt|adm|doc|pat|setup|eat|runner|rnr_enroll)_",
++    r"[A-Za-z0-9_-]{16,128}(?![A-Za-z0-9_-])",
++)
++_RE_EXPLICIT_AGE: Final[re.Pattern[str]] = _compile_split(
++    r"\b", "AGE-SECRET-", r"KEY-1[A-Z0-9]{50,70}\b"
++)
++
++_UNIT_FAIL_PATTERNS: Final[tuple[str, ...]] = (
++    r"\b[1-9]\d*\s+failed\b",
++    r"\b[1-9]\d*\s+failures\b",
++    r"= FAILURES =",
++    r"= ERRORS =",
++    r"\bFAIL:\s+",
++    r"exit\s*=\s*[1-9]\d*",
++    r"exit code:\s*[1-9]\d*",
++    r"exit status\s*[1-9]\d*",
++)
++_UNIT_PASS_PATTERNS: Final[tuple[str, ...]] = (
++    r"\b\d+\s+passed\b",
++    r"\bpassed in\b",
++    r"\btests passed\b",
++    r"\bOK\b",
++)
++_BUILD_ERROR_PATTERNS: Final[tuple[str, ...]] = (
++    r"exit\s*=\s*[1-9]\d*",
++    r"exit code:\s*[1-9]\d*",
++    r"exit status\s*[1-9]\d*",
++    r"Traceback \(most recent call last\):",
++    r"\bSyntaxError\b",
++    r"\bTypeError\b",
++    r"\bImportError\b",
++    r"\bModuleNotFoundError\b",
++    r"\bFAILED\b",
++    r"\bFailed:\s*[1-9]\d*",
++)
++
++
++class QAPacketContainmentError(Exception):
++    """Raised when proof verification encounters a symlink, escape, or invalid file entry."""
++
++    def __init__(self, code: str, detail: str) -> None:
++        """Initialize containment error with machine-readable code and detail."""
++        super().__init__(f"{code}: {detail}")
++        self.code = code
++        self.detail = detail
++
++
++class QAPacketUsageError(Exception):
++    """Raised when CLI arguments, ticket selection, or repository context are invalid."""
++
++    def __init__(self, detail: str) -> None:
++        """Initialize usage error with actionable operator detail."""
++        super().__init__(detail)
++        self.detail = detail
++
++
++@dataclass(frozen=True, slots=True)
++class PacketCheckResult:
++    """Deterministic verification outcome for a single packet rule."""
++
++    check_id: str
++    passed: bool
++    detail: str
++
++
++@dataclass(frozen=True, slots=True)
++class ZeroEchoSecretFinding:
++    """Zero-echo secret finding containing only location, rule, and 8-hex digest prefix."""
++
++    rel_path: str
++    line_number: int
++    rule_id: str
++    sha256_prefix_8: str
++
++
++@dataclass(frozen=True, slots=True)
++class PlaceholderFinding:
++    """Placeholder text match inside a non-diff proof artifact."""
++
++    rel_path: str
++    line_number: int
++    phrase: str
++
++
++@dataclass(frozen=True, slots=True)
++class PrimarySourceEntry:
++    """Parsed entry from ``## Turn-1 Primary Source Files``."""
++
++    rel_path: str
++    line_ranges: tuple[tuple[int, int], ...] = ()
++
++
++@dataclass(frozen=True, slots=True)
++class PacketVerificationReport:
++    """Verification report for one ``docs/qa/<TICKET>/`` proof packet."""
++
++    ticket: str
++    packet_dir: str
++    ok: bool
++    manifest_refreshed: bool
++    primary_source_files: tuple[str, ...]
++    checks: tuple[PacketCheckResult, ...]
++    failures: tuple[str, ...]
++    secret_findings: tuple[ZeroEchoSecretFinding, ...]
++    placeholder_findings: tuple[PlaceholderFinding, ...]
++
++    def to_dict(self) -> dict[str, Any]:
++        """Serialize packet verification report to a JSON-compatible dictionary."""
++        return {
++            "ticket": self.ticket,
++            "packet_dir": self.packet_dir,
++            "ok": self.ok,
++            "manifest_refreshed": self.manifest_refreshed,
++            "primary_source_files": list(self.primary_source_files),
++            "checks": [asdict(c) for c in self.checks],
++            "failures": list(self.failures),
++            "secret_findings": [asdict(s) for s in self.secret_findings],
++            "placeholder_findings": [asdict(p) for p in self.placeholder_findings],
++        }
++
++
++@dataclass(frozen=True, slots=True)
++class WaveVerificationReport:
++    """Aggregated verification report across all selected QA proof packets."""
++
++    schema_version: int
++    ok: bool
++    summary: dict[str, int]
++    packets: tuple[PacketVerificationReport, ...]
++
++    def to_dict(self) -> dict[str, Any]:
++        """Serialize wave verification report to a JSON-compatible dictionary."""
++        return {
++            "schema_version": self.schema_version,
++            "ok": self.ok,
++            "summary": dict(self.summary),
++            "packets": [p.to_dict() for p in self.packets],
++        }
++
++
++def validate_ticket_key(ticket: str) -> str:
++    """Validate and return a ticket key matching ``^[A-Z][A-Z0-9]{1,9}-[0-9]{1,18}$``."""
++    stripped = ticket.strip()
++    if not TICKET_KEY_RE.fullmatch(stripped):
++        msg = f"Invalid ticket key {ticket!r}: must match ^[A-Z][A-Z0-9]{{1,9}}-[0-9]{{1,18}}$"
++        raise QAPacketUsageError(msg)
++    return stripped
++
++
++def is_secret_repo_path(relpath: str) -> bool:
++    """Check whether a repository path references sensitive configuration or keys.
++
++    Mirrors ``agent.tools.repo_path_guard.is_secret_repo_path`` without importing ``agent``.
++    """
++    if not relpath:
++        return False
++
++    lowered = relpath.strip().lower()
++    if lowered == ".git" or lowered.startswith((".git/", ".git\\")):
++        return True
++
++    segments = lowered.replace("\\", "/").split("/")
++    basename = segments[-1] if segments else ""
++
++    for pattern in SECRET_PATH_PATTERNS:
++        pat_lower = pattern.lower()
++        if fnmatch.fnmatchcase(lowered, pat_lower):
++            return True
++        if basename and fnmatch.fnmatchcase(basename, pat_lower):
++            return True
++        for segment in segments:
++            if segment and fnmatch.fnmatchcase(segment, pat_lower):
++                return True
++
++    return False
++
++
++def _validate_raw_path_text(raw: str | Path, *, label: str = "path") -> str:
++    text = str(raw)
++    if not text.strip():
++        msg = f"Empty path supplied for {label}"
++        raise QAPacketContainmentError(CODE_PATH_ESCAPE, msg)
++    for ch in text:
++        code = ord(ch)
++        if code < _ASCII_CTRL_LIMIT or code == _ASCII_DEL:
++            msg = f"Control character rejected in {label}"
++            raise QAPacketContainmentError(CODE_PATH_ESCAPE, msg)
++        if _SURROGATE_LO <= code <= _SURROGATE_HI:
++            msg = f"UTF-16 lone surrogate rejected in {label}"
++            raise QAPacketContainmentError(CODE_PATH_ESCAPE, msg)
++    if "\\" in text:
++        msg = f"Backslash path separators are forbidden in {label}"
++        raise QAPacketContainmentError(CODE_PATH_ESCAPE, msg)
++    return text
++
++
++def _validate_base_dir(base_dir: Path, *, label: str) -> None:
++    try:
++        base_stat = os.lstat(base_dir)
++    except FileNotFoundError:
++        msg = f"Base directory does not exist ({label}): {base_dir}"
++        raise QAPacketContainmentError(CODE_PATH_ESCAPE, msg) from None
++    if stat.S_ISLNK(base_stat.st_mode):
++        msg = f"Base directory must not be a symlink ({label}): {base_dir}"
++        raise QAPacketContainmentError(CODE_SYMLINK_ESCAPE, msg)
++    if not stat.S_ISDIR(base_stat.st_mode):
++        msg = f"Base path is not a directory ({label}): {base_dir}"
++        raise QAPacketContainmentError(CODE_INVALID_ENTRY, msg)
++
++
++def check_no_symlink_segments(
++    target: Path,
++    *,
++    base_dir: Path | None = None,
++    require_directory_parents: bool = True,
++    label: str = "path",
++) -> None:
++    """Verify via ``os.lstat()`` that neither ``target`` nor intermediate segments are symlinks."""
++    if base_dir is None:
++        try:
++            st = os.lstat(target)
++        except FileNotFoundError:
++            return
++        if stat.S_ISLNK(st.st_mode):
++            msg = f"Path must not be a symlink ({label}): {target}"
++            raise QAPacketContainmentError(CODE_SYMLINK_ESCAPE, msg)
++        return
++
++    _validate_base_dir(base_dir, label=label)
++    try:
++        rel_parts = target.relative_to(base_dir).parts
++    except ValueError as err:
++        msg = f"Path escapes base directory ({label}): {target}"
++        raise QAPacketContainmentError(CODE_PATH_ESCAPE, msg) from err
++
++    cur = base_dir
++    for idx, part in enumerate(rel_parts):
++        cur = cur / part
++        try:
++            st = os.lstat(cur)
++        except FileNotFoundError:
++            break
++        if stat.S_ISLNK(st.st_mode):
++            msg = f"Symlink refused at segment {cur} ({label})"
++            raise QAPacketContainmentError(CODE_SYMLINK_ESCAPE, msg)
++        is_intermediate = idx < len(rel_parts) - 1
++        if is_intermediate and require_directory_parents and not stat.S_ISDIR(st.st_mode):
++            msg = f"Intermediate segment is not a directory ({label}): {cur}"
++            raise QAPacketContainmentError(CODE_INVALID_ENTRY, msg)
++
++
++def _validate_repo_root(repo_root: Path) -> Path:
++    try:
++        root_lstat = os.lstat(repo_root)
++    except FileNotFoundError as err:
++        msg = f"Repository root does not exist: {repo_root}"
++        raise QAPacketContainmentError(CODE_PATH_ESCAPE, msg) from err
++    if stat.S_ISLNK(root_lstat.st_mode):
++        msg = f"Repository root must not be a symlink: {repo_root}"
++        raise QAPacketContainmentError(CODE_SYMLINK_ESCAPE, msg)
++    if not stat.S_ISDIR(root_lstat.st_mode):
++        msg = f"Repository root is not a directory: {repo_root}"
++        raise QAPacketContainmentError(CODE_INVALID_ENTRY, msg)
++    return repo_root.resolve(strict=True)
++
++
++def _extract_rel_parts_within_root(
++    repo_root: Path,
++    resolved_root: Path,
++    raw_text: str,
++    *,
++    allow_root: bool,
++    label: str,
++) -> list[str]:
++    raw_obj = Path(raw_text)
++    if ".." in raw_obj.parts:
++        msg = f"Parent traversal '..' rejected in {label}: {raw_text}"
++        raise QAPacketContainmentError(CODE_PATH_ESCAPE, msg)
++
++    if raw_obj.is_absolute():
++        if raw_obj.is_relative_to(repo_root):
++            rel_obj = raw_obj.relative_to(repo_root)
++        elif raw_obj.is_relative_to(resolved_root):
++            rel_obj = raw_obj.relative_to(resolved_root)
++        else:
++            msg = f"{label} escapes repository root {repo_root}: {raw_text}"
++            raise QAPacketContainmentError(CODE_PATH_ESCAPE, msg)
++    else:
++        rel_obj = raw_obj
++
++    clean_parts = [part for part in rel_obj.parts if part not in ("", ".")]
++    if not clean_parts and not allow_root:
++        msg = f"{label} cannot refer to repository root directly"
++        raise QAPacketContainmentError(CODE_PATH_ESCAPE, msg)
++    return clean_parts
++
++
++def resolve_contained_repo_path(  # noqa: PLR0913
++    repo_root: Path,
++    raw_path: str | Path,
++    *,
++    allow_root: bool = False,
++    must_exist: bool = True,
++    reject_secret_path: bool = True,
++    label: str = "path",
++) -> tuple[Path, str]:
++    """Resolve a path strictly inside ``repo_root`` with full intermediate ``lstat`` walk."""
++    text = _validate_raw_path_text(raw_path, label=label)
++    resolved_root = _validate_repo_root(repo_root)
++    clean_parts = _extract_rel_parts_within_root(
++        repo_root,
++        resolved_root,
++        text,
++        allow_root=allow_root,
++        label=label,
++    )
++
++    lexical_target = resolved_root.joinpath(*clean_parts) if clean_parts else resolved_root
++    check_no_symlink_segments(lexical_target, base_dir=resolved_root, label=label)
++
++    try:
++        resolved_target = lexical_target.resolve(strict=must_exist)
++    except FileNotFoundError:
++        raise
++    except (OSError, RuntimeError) as err:
++        msg = f"Failed to resolve {label} {text}: {err}"
++        raise QAPacketContainmentError(CODE_PATH_ESCAPE, msg) from err
++
++    if not resolved_target.is_relative_to(resolved_root):
++        msg = f"{label} escapes repository root {resolved_root}: {text}"
++        raise QAPacketContainmentError(CODE_SYMLINK_ESCAPE, msg)
++    if not allow_root and resolved_target == resolved_root:
++        msg = f"{label} cannot refer to repository root directly"
++        raise QAPacketContainmentError(CODE_PATH_ESCAPE, msg)
++
++    rel_posix = resolved_target.relative_to(resolved_root).as_posix()
++    rel_posix = "" if rel_posix == "." else rel_posix
++    if reject_secret_path and rel_posix and is_secret_repo_path(rel_posix):
++        msg = f"Secret repository path rejected ({label}): {rel_posix}"
++        raise QAPacketContainmentError(CODE_SECRET_PATH_DENIED, msg)
++
++    return resolved_target, rel_posix
++
++
++def open_regular_file_nofollow(file_path: Path) -> int:
++    """Validate non-symlink regular file via ``lstat`` and open with ``O_NOFOLLOW | O_NONBLOCK``."""
++    try:
++        lstat_res = os.lstat(file_path)
++    except FileNotFoundError:
++        msg = f"File does not exist: {file_path}"
++        raise FileNotFoundError(msg) from None
++
++    if stat.S_ISLNK(lstat_res.st_mode):
++        msg = f"Path must not be a symlink: {file_path}"
++        raise QAPacketContainmentError(CODE_SYMLINK_ESCAPE, msg)
++    if stat.S_ISDIR(lstat_res.st_mode):
++        msg = f"Path is a directory, expected regular file: {file_path}"
++        raise IsADirectoryError(msg)
++    if not stat.S_ISREG(lstat_res.st_mode):
++        msg = f"Path is not a regular file: {file_path}"
++        raise QAPacketContainmentError(CODE_INVALID_ENTRY, msg)
++
++    open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
++    try:
++        return os.open(file_path, open_flags)
++    except OSError as err:
++        if err.errno == errno.ELOOP:
++            msg = f"Path must not be a symlink: {file_path}"
++            raise QAPacketContainmentError(CODE_SYMLINK_ESCAPE, msg) from err
++        if err.errno == errno.EISDIR:
++            msg = f"Path is a directory, expected regular file: {file_path}"
++            raise IsADirectoryError(msg) from err
++        if err.errno == errno.ENOENT:
++            msg = f"File does not exist: {file_path}"
++            raise FileNotFoundError(msg) from err
++        msg = f"Failed to open regular file safely: {file_path} ({err})"
++        raise QAPacketContainmentError(CODE_INVALID_ENTRY, msg) from err
++
++
++def read_regular_bytes_bounded(
++    file_path: Path,
++    max_bytes: int = DEFAULT_MAX_FILE_BYTES,
++    *,
++    chunk_bytes: int = READ_CHUNK_BYTES,
++) -> bytes:
++    """Safely open a regular file with ``O_NOFOLLOW``, verify ``fstat``, and read bounded bytes."""
++    fd = open_regular_file_nofollow(file_path)
++    try:
++        st = os.fstat(fd)
++        if stat.S_ISDIR(st.st_mode):
++            msg = f"Path is a directory, expected regular file: {file_path}"
++            raise IsADirectoryError(msg)
++        if not stat.S_ISREG(st.st_mode):
++            msg = f"Path is not a regular file: {file_path}"
++            raise QAPacketContainmentError(CODE_INVALID_ENTRY, msg)
++        if st.st_size > max_bytes:
++            msg = f"File {file_path.name} size {st.st_size} exceeds {max_bytes} bytes"
++            raise QAPacketContainmentError(CODE_BUNDLE_TOO_LARGE, msg)
++
++        chunks: list[bytes] = []
++        total_read = 0
++        while True:
++            to_read = min(chunk_bytes, max_bytes + 1 - total_read)
++            chunk = os.read(fd, to_read)
++            if not chunk:
++                break
++            chunks.append(chunk)
++            total_read += len(chunk)
++            if total_read > max_bytes:
++                msg = f"File {file_path.name} size {total_read} exceeds {max_bytes} bytes"
++                raise QAPacketContainmentError(CODE_BUNDLE_TOO_LARGE, msg)
++    finally:
++        os.close(fd)
++
++    return b"".join(chunks)
++
++
++def read_regular_text_bounded(
++    file_path: Path,
++    max_bytes: int = DEFAULT_MAX_FILE_BYTES,
++    *,
++    errors: str = "strict",
++    chunk_bytes: int = READ_CHUNK_BYTES,
++) -> str:
++    """Read UTF-8 text from a regular file using ``O_NOFOLLOW`` and bounded size enforcement."""
++    return read_regular_bytes_bounded(
++        file_path, max_bytes=max_bytes, chunk_bytes=chunk_bytes
++    ).decode("utf-8", errors=errors)
++
++
++def inspect_png_bytes(raw: bytes, name: str = "image.png") -> tuple[int, int]:
++    """Validate PNG signature and IHDR header bytes and return ``(width, height)``."""
++    if len(raw) < _PNG_SIGNATURE_BYTES or not raw.startswith(PNG_HEADER):
++        msg = f"Invalid PNG signature in {name}"
++        raise ValueError(msg)
++    if len(raw) < _CHUNK_LEN_BYTES:
++        msg = f"Truncated PNG chunk length in {name}"
++        raise ValueError(msg)
++    chunk_type = raw[_IHDR_START:_IHDR_END]
++    if chunk_type != b"IHDR":
++        msg = f"Expected IHDR chunk in {name}, got {chunk_type!r}"
++        raise ValueError(msg)
++    if len(raw) < _DIMS_END:
++        msg = f"Truncated IHDR data in {name}"
++        raise ValueError(msg)
++    width, height = struct.unpack(">II", raw[_DIMS_START:_DIMS_END])
++    return int(width), int(height)
++
++
++def inspect_png_file(
++    path: Path,
++    max_bytes: int = DEFAULT_MAX_FILE_BYTES,
++) -> tuple[int, int]:
++    """Inspect PNG file safely without following symlinks and return ``(width, height)``."""
++    try:
++        raw = read_regular_bytes_bounded(path, max_bytes=max_bytes)
++    except OSError as err:
++        msg = f"Failed to read PNG file {path.name}: {err}"
++        raise ValueError(msg) from err
++    return inspect_png_bytes(raw, name=path.name)
++
++
++def _verify_collected_regular_entry(
++    entry_path: Path,
++    *,
++    resolved_packet_dir: Path,
++    resolved_repo_root: Path | None,
++) -> tuple[str, Path]:
++    resolved_entry = entry_path.resolve(strict=True)
++    if not resolved_entry.is_relative_to(resolved_packet_dir):
++        msg = f"Entry escapes packet directory: {entry_path.name}"
++        raise QAPacketContainmentError(CODE_SYMLINK_ESCAPE, msg)
++    if resolved_repo_root is not None:
++        if not resolved_entry.is_relative_to(resolved_repo_root):
++            msg = f"Entry escapes repository root: {entry_path.name}"
++            raise QAPacketContainmentError(CODE_SYMLINK_ESCAPE, msg)
++        repo_rel = resolved_entry.relative_to(resolved_repo_root).as_posix()
++        if is_secret_repo_path(repo_rel):
++            msg = f"Secret repository path refused inside packet: {repo_rel}"
++            raise QAPacketContainmentError(CODE_SECRET_PATH_DENIED, msg)
++    return resolved_entry.relative_to(resolved_packet_dir).as_posix(), resolved_entry
++
++
++def collect_packet_files(
++    packet_dir: Path,
++    *,
++    resolved_repo_root: Path | None = None,
++) -> dict[str, Path]:
++    """Walk ``packet_dir`` without following symlinks and map packet-relative paths."""
++    check_no_symlink_segments(
++        packet_dir,
++        base_dir=resolved_repo_root,
++        label="packet_dir",
++    )
++    resolved_packet_dir = packet_dir.resolve(strict=True)
++    if not resolved_packet_dir.is_dir():
++        msg = f"Packet path is not a directory: {packet_dir}"
++        raise QAPacketContainmentError(CODE_INVALID_ENTRY, msg)
++
++    collected: dict[str, Path] = {}
++
++    def _walk(current_dir: Path) -> None:
++        with os.scandir(current_dir) as it:
++            entries = sorted(it, key=lambda e: e.name)
++        for entry in entries:
++            entry_path = Path(entry.path)
++            st = os.lstat(entry_path)
++            if stat.S_ISLNK(st.st_mode):
++                msg = f"Symlink refused inside packet directory: {entry_path}"
++                raise QAPacketContainmentError(CODE_SYMLINK_ESCAPE, msg)
++            if stat.S_ISDIR(st.st_mode):
++                _walk(entry_path)
++                continue
++            if not stat.S_ISREG(st.st_mode):
++                msg = f"Forbidden special device entry: {entry.name}"
++                raise QAPacketContainmentError(CODE_INVALID_ENTRY, msg)
++            rel_key, resolved_entry = _verify_collected_regular_entry(
++                entry_path,
++                resolved_packet_dir=resolved_packet_dir,
++                resolved_repo_root=resolved_repo_root,
++            )
++            collected[rel_key] = resolved_entry
++
++    _walk(resolved_packet_dir)
++    return collected
++
++
++def is_specialist_approved(review_text: str) -> bool:
++    """Return True only when ``review_text`` grants unambiguous non-negated approval."""
++    if (
++        _RE_NEGATED_APPROVAL_VERDICT.search(review_text)
++        or _RE_NEGATED_APPROVAL_STANDALONE.search(review_text)
++        or _RE_EXPLICIT_NOT_APPROVED.search(review_text)
++    ):
++        return False
++
++    for match in _RE_POSITIVE_APPROVED.finditer(review_text):
++        prefix = review_text[max(0, match.start() - 24) : match.start()]
++        if _RE_NEGATION_PREFIX.search(prefix):
++            continue
++        return True
++    return False
++
++
++def has_negated_specialist_verdict(review_text: str) -> bool:
++    """Return True if review contains an explicit rejection or negated approval."""
++    return bool(
++        _RE_NEGATED_APPROVAL_VERDICT.search(review_text)
++        or _RE_NEGATED_APPROVAL_STANDALONE.search(review_text)
++        or _RE_EXPLICIT_NOT_APPROVED.search(review_text)
++    )
++
++
++def check_core_artifacts_entries(
++    file_sizes: dict[str, int],
++    *,
++    require_manifest_and_message: bool = False,
++) -> PacketCheckResult:
++    """Check presence and non-zero size of core QA proof bundle artifacts."""
++    missing: list[str] = []
++    if file_sizes.get("git-diff.patch", 0) <= 0:
++        missing.append("git-diff.patch")
++    if file_sizes.get("unit-test-results.txt", 0) <= 0:
++        missing.append("unit-test-results.txt")
++    has_build = (
++        file_sizes.get("build-check.txt", 0) > 0 or file_sizes.get("build-or-typecheck.txt", 0) > 0
++    )
++    if not has_build:
++        missing.append("build-check.txt (or build-or-typecheck.txt)")
++    if require_manifest_and_message:
++        if file_sizes.get("message-to-reality-checker.md", 0) <= 0:
++            missing.append("message-to-reality-checker.md")
++        if file_sizes.get("changed-files-manifest.txt", 0) <= 0:
++            missing.append("changed-files-manifest.txt")
++        if file_sizes.get("api-specialist-review.md", 0) <= 0:
++            missing.append("api-specialist-review.md")
++        if file_sizes.get("ui-specialist-review.md", 0) <= 0:
++            missing.append("ui-specialist-review.md")
++
++    if missing:
++        return PacketCheckResult(
++            check_id="CORE_ARTIFACTS_PRESENT",
++            passed=False,
++            detail=f"Missing or empty core artifacts: {', '.join(missing)}",
++        )
++    return PacketCheckResult(
++        check_id="CORE_ARTIFACTS_PRESENT",
++        passed=True,
++        detail="Core artifacts git-diff.patch, unit-test-results.txt, and build-check.txt present.",
++    )
++
++
++def check_unit_tests_output(content: str | None) -> PacketCheckResult:
++    """Check ``unit-test-results.txt`` contains passing summary and zero failure markers."""
++    if not content:
++        return PacketCheckResult(
++            check_id="UNIT_TESTS_EXIT_ZERO",
++            passed=False,
++            detail="unit-test-results.txt is missing or empty.",
++        )
++
++    for pat in _UNIT_FAIL_PATTERNS:
++        match = re.search(pat, content, re.IGNORECASE)
++        if match:
++            return PacketCheckResult(
++                check_id="UNIT_TESTS_EXIT_ZERO",
++                passed=False,
++                detail=f"Unit test output contains failure marker: '{match.group(0)}'",
++            )
++
++    if not any(re.search(pat, content, re.IGNORECASE) for pat in _UNIT_PASS_PATTERNS):
++        return PacketCheckResult(
++            check_id="UNIT_TESTS_EXIT_ZERO",
++            passed=False,
++            detail="unit-test-results.txt does not contain a recognized passing summary marker.",
++        )
++
++    return PacketCheckResult(
++        check_id="UNIT_TESTS_EXIT_ZERO",
++        passed=True,
++        detail="Unit tests executed cleanly with zero failures and verified passing summary.",
++    )
++
++
++def check_build_output(content: str | None) -> PacketCheckResult:
++    """Check ``build-check.txt`` / ``build-or-typecheck.txt`` has zero error markers."""
++    if not content:
++        return PacketCheckResult(
++            check_id="BUILD_CHECK_CLEAN",
++            passed=False,
++            detail="build-check.txt (or build-or-typecheck.txt) is missing or empty.",
++        )
++
++    for pat in _BUILD_ERROR_PATTERNS:
++        match = re.search(pat, content)
++        if match:
++            return PacketCheckResult(
++                check_id="BUILD_CHECK_CLEAN",
++                passed=False,
++                detail=f"Build check output contains error marker: '{match.group(0)}'",
++            )
++
++    return PacketCheckResult(
++        check_id="BUILD_CHECK_CLEAN",
++        passed=True,
++        detail="Build, typecheck, and linter checks executed cleanly with zero error exit markers.",
++    )
++
++
++def _strip_dot_slash_prefix(raw: str) -> str:
++    """Strip leading './' or '/' prefixes without stripping leading '.' from dotfiles."""
++    cleaned = raw.strip()
++    while cleaned.startswith("./"):
++        cleaned = cleaned[2:]
++    return cleaned.lstrip("/")
++
++
++def _extract_primary_path_from_table_row(line: str) -> str | None:
++    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
++    if not cells:
++        return None
++    first = cells[0].strip("` ").strip()
++    if not first or first.lower() in {"file", "file path", "path"}:
++        return None
++    if set(first) <= {"-", ":"}:
++        return None
++    return first
++
++
++def _extract_primary_path_from_list_item(line: str) -> str | None:
++    stripped = line.lstrip()
++    if not (stripped.startswith(("- ", "* "))):
++        return None
++    body = stripped[2:].strip()
++    if body.startswith("`"):
++        end_bt = body.find("`", 1)
++        if end_bt > 1:
++            return body[1:end_bt].strip()
++    token = body.split()[0].rstrip(":,)") if body else ""
++    return token or None
++
++
++def parse_turn1_primary_source_files(message_markdown: str) -> list[PrimarySourceEntry]:
++    """Parse non-``docs/qa/`` paths and ``L<start>-L<end>`` ranges from Turn-1 section."""
++    lines = message_markdown.splitlines()
++    in_section = False
++    entries_by_path: dict[str, list[tuple[int, int]]] = {}
++
++    for line in lines:
++        if not in_section:
++            if _RE_HEADING_TURN1.match(line.strip()):
++                in_section = True
++            continue
++        if _RE_ANY_TOP_HEADING.match(line.strip()):
++            break
++
++        stripped = line.strip()
++        if not stripped:
++            continue
++
++        raw_path: str | None = None
++        if stripped.startswith("|"):
++            raw_path = _extract_primary_path_from_table_row(stripped)
++        elif stripped.startswith(("- ", "* ")):
++            raw_path = _extract_primary_path_from_list_item(stripped)
++
++        if not raw_path:
++            continue
++
++        # Strip optional trailing ':L1-L10' suffix if written inline
++        path_only = re.sub(r":L\d+-L\d+.*$", "", raw_path).strip()
++        norm_path = _strip_dot_slash_prefix(path_only)
++        if not norm_path or norm_path.startswith("docs/qa/"):
++            continue
++
++        ranges = [(int(m.group(1)), int(m.group(2))) for m in _RE_LINE_RANGE.finditer(stripped)]
++        bucket = entries_by_path.setdefault(norm_path, [])
++        bucket.extend(ranges)
++
++    return [
++        PrimarySourceEntry(rel_path=path, line_ranges=tuple(ranges))
++        for path, ranges in entries_by_path.items()
++    ]
++
++
++def scan_placeholders(
++    text_files: dict[str, str],
++) -> list[PlaceholderFinding]:
++    """Scan proof artifacts (excluding ``git-diff.patch``) for forbidden placeholder text."""
++    findings: list[PlaceholderFinding] = []
++    for rel_path, content in sorted(text_files.items()):
++        if rel_path == "git-diff.patch":
++            continue
++        is_target = rel_path in {
++            "message-to-reality-checker.md",
++            "unit-test-results.txt",
++            "build-check.txt",
++            "build-or-typecheck.txt",
++        } or rel_path.endswith("-specialist-review.md")
++        if not is_target:
++            continue
++
++        for line_idx, line in enumerate(content.splitlines(), start=1):
++            lowered = line.lower()
++            findings.extend(
++                PlaceholderFinding(
++                    rel_path=rel_path,
++                    line_number=line_idx,
++                    phrase=phrase,
++                )
++                for phrase in FORBIDDEN_PLACEHOLDER_PHRASES
++                if phrase in lowered
++            )
++    return findings
++
++
++def _digest8(secret_value: str) -> str:
++    return hashlib.sha256(secret_value.encode("utf-8", errors="replace")).hexdigest()[
++        :_SHA256_PREFIX_LEN
++    ]
++
++
++def _scan_explicit_regexes(
++    rel_path: str,
++    text: str,
++    covered_spans: list[tuple[int, int]],
++) -> list[ZeroEchoSecretFinding]:
++    findings: list[ZeroEchoSecretFinding] = []
++    seen_keys: set[tuple[int, str]] = set()
++
++    detectors: tuple[tuple[str, re.Pattern[str]], ...] = (
++        ("GITHUB_TOKEN", _RE_EXPLICIT_GITHUB),
++        ("GITLAB_TOKEN", _RE_EXPLICIT_GITLAB),
++        ("AWS_ACCESS_KEY", _RE_EXPLICIT_AWS),
++        ("GOOGLE_KEY", _RE_EXPLICIT_GOOGLE),
++        ("STRIPE_KEY", _RE_EXPLICIT_STRIPE),
++        ("SLACK_TOKEN", _RE_EXPLICIT_SLACK),
++        ("KANBAN_KEY", _RE_EXPLICIT_KANBAN),
++        ("AGE_SECRET_KEY", _RE_EXPLICIT_AGE),
++        ("PRIVATE_KEY", _RE_PEM_HEADER),
++    )
++
++    def _is_covered(start: int, end: int) -> bool:
++        return any(not (end <= cov_s or start >= cov_e) for cov_s, cov_e in covered_spans)
++
++    for rule_id, pattern in detectors:
++        for match in pattern.finditer(text):
++            if _is_covered(match.start(), match.end()):
++                continue
++            digest8 = _digest8(match.group(0))
++            line_num = text.count("\n", 0, match.start()) + 1
++            dedup = (line_num, digest8)
++            if dedup not in seen_keys:
++                seen_keys.add(dedup)
++                covered_spans.append((match.start(), match.end()))
++                findings.append(
++                    ZeroEchoSecretFinding(
++                        rel_path=rel_path,
++                        line_number=line_num,
++                        rule_id=rule_id,
++                        sha256_prefix_8=digest8,
++                    )
++                )
++
++    for match in _RE_EXPLICIT_API_KEY.finditer(text):
++        if _is_covered(match.start(), match.end()):
++            continue
++        body = match.group(1)
++        has_digit = any(ch.isdigit() for ch in body)
++        mixed_case = any(ch.isupper() for ch in body) and any(ch.islower() for ch in body)
++        if not (has_digit or mixed_case):
++            continue
++        digest8 = _digest8(match.group(0))
++        line_num = text.count("\n", 0, match.start()) + 1
++        dedup = (line_num, digest8)
++        if dedup not in seen_keys:
++            seen_keys.add(dedup)
++            covered_spans.append((match.start(), match.end()))
++            findings.append(
++                ZeroEchoSecretFinding(
++                    rel_path=rel_path,
++                    line_number=line_num,
++                    rule_id="API_KEY",
++                    sha256_prefix_8=digest8,
++                )
++            )
++
++    return findings
++
++
++def scan_text_for_zero_echo_secrets(
++    rel_path: str,
++    text: str,
++) -> list[ZeroEchoSecretFinding]:
++    """Scan ``text`` with ``outbound_secret_scrubber`` and regexes without echoing secrets."""
++    if not text:
++        return []
++
++    findings: list[ZeroEchoSecretFinding] = []
++    covered_spans: list[tuple[int, int]] = []
++    seen_line_digest: set[tuple[int, str]] = set()
++
++    scrub_res = outbound_secret_scrubber(text)
++    if scrub_res.redacted:
++        for f in scrub_res.findings:
++            line_num = text.count("\n", 0, f.start) + 1
++            digest8 = _digest8(text[f.start : f.end])
++            covered_spans.append((f.start, f.end))
++            dedup = (line_num, digest8)
++            if dedup not in seen_line_digest:
++                seen_line_digest.add(dedup)
++                findings.append(
++                    ZeroEchoSecretFinding(
++                        rel_path=rel_path,
++                        line_number=line_num,
++                        rule_id=f.kind.value,
++                        sha256_prefix_8=digest8,
++                    )
++                )
++
++    explicit = _scan_explicit_regexes(rel_path, text, covered_spans)
++    for ef in explicit:
++        dedup = (ef.line_number, ef.sha256_prefix_8)
++        if dedup not in seen_line_digest:
++            seen_line_digest.add(dedup)
++            findings.append(ef)
++
++    findings.sort(key=lambda item: (item.line_number, item.rule_id, item.sha256_prefix_8))
++    return findings
++
++
++def build_manifest_text(
++    repo_root: Path,
++    file_paths: Sequence[Path],
++    *,
++    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
++) -> tuple[str, dict[str, str]]:
++    """Compute canonical ``<64-hex-sha256>  <repo_relpath>`` lines across ``file_paths``."""
++    resolved_root = repo_root.resolve(strict=True)
++    hashes_by_rel: dict[str, str] = {}
++
++    for target in file_paths:
++        resolved_target, rel_posix = resolve_contained_repo_path(
++            resolved_root,
++            target,
++            must_exist=True,
++            reject_secret_path=True,
++            label="manifest_entry",
++        )
++        raw = read_regular_bytes_bounded(resolved_target, max_bytes=max_file_bytes)
++        hashes_by_rel[rel_posix] = hashlib.sha256(raw).hexdigest()
++
++    ordered = sorted(hashes_by_rel.items(), key=lambda kv: kv[0])
++    lines = [f"{digest}  {relpath}" for relpath, digest in ordered]
++    return ("\n".join(lines) + "\n") if lines else "", hashes_by_rel
++
++
++def refresh_manifest_atomically(
++    packet_dir: Path,
++    manifest_text: str,
++) -> Path:
++    """Write ``changed-files-manifest.txt`` atomically via temp file + ``chmod 0o644`` + replace."""
++    manifest_path = packet_dir / "changed-files-manifest.txt"
++    check_no_symlink_segments(manifest_path, base_dir=packet_dir, label="changed-files-manifest")
++
++    tmp_path: Path | None = None
++    try:
++        with tempfile.NamedTemporaryFile(
++            mode="w",
++            encoding="utf-8",
++            dir=packet_dir,
++            prefix=".changed-files-manifest.",
++            suffix=".tmp",
++            delete=False,
++        ) as tmp_fh:
++            tmp_path = Path(tmp_fh.name)
++            tmp_fh.write(manifest_text)
++            tmp_fh.flush()
++            os.fsync(tmp_fh.fileno())
++        tmp_path.chmod(0o644)
++        tmp_path.replace(manifest_path)
++    finally:
++        if tmp_path is not None and tmp_path.exists():
++            tmp_path.unlink(missing_ok=True)
++
++    return manifest_path
++
++
++def _parse_manifest_entries(manifest_text: str) -> tuple[dict[str, str] | None, str | None]:
++    parsed: dict[str, str] = {}
++    for line_no, raw_line in enumerate(manifest_text.splitlines(), start=1):
++        if not raw_line.strip():
++            continue
++        match = _RE_MANIFEST_LINE.fullmatch(raw_line)
++        if not match:
++            return None, f"Malformed manifest line {line_no}"
++        digest, relpath = match.group(1), match.group(2)
++        if relpath in parsed:
++            return None, f"Duplicate manifest entry {relpath!r} on line {line_no}"
++        parsed[relpath] = digest
++    return parsed, None
++
++
++def _is_frontend_ui_path(rel_path: str) -> bool:
++    norm = _strip_dot_slash_prefix(rel_path)
++    return norm.startswith("kanban/web/") or norm.endswith((".tsx", ".css"))
++
++
++def _is_api_or_mcp_path(rel_path: str) -> bool:
++    norm = _strip_dot_slash_prefix(rel_path)
++    return norm.startswith(("kanban/api/", "mcp/"))
++
++
++def _extract_diff_touched_paths(patch_text: str) -> set[str]:
++    touched: set[str] = set()
++    for line in patch_text.splitlines():
++        m = _RE_DIFF_FILE_HEADER.match(line)
++        if not m:
++            continue
++        for grp in m.groups():
++            if grp and grp != "/dev/null":
++                touched.add(_strip_dot_slash_prefix(grp))
++    return touched
++
++
++def _check_markdown_no_dashes(md_files: dict[str, str]) -> PacketCheckResult:
++    violations: list[str] = []
++    for rel_path, content in sorted(md_files.items()):
++        for line_no, line in enumerate(content.splitlines(), start=1):
++            for ch in line:
++                if ch in FORBIDDEN_DASHES:
++                    violations.append(f"{rel_path}:{line_no} ({FORBIDDEN_DASHES[ch]})")
++                    break
++    if violations:
++        return PacketCheckResult(
++            check_id="UNICODE_DASH_FREE",
++            passed=False,
++            detail=f"Unicode em/en-dashes forbidden in markdown: {', '.join(violations[:5])}",
++        )
++    return PacketCheckResult(
++        check_id="UNICODE_DASH_FREE",
++        passed=True,
++        detail="Zero Unicode em/en-dashes found in packet markdown files.",
++    )
++
++
++def _validate_screenshot_pngs(
++    png_paths: dict[str, Path],
++    *,
++    max_file_bytes: int,
++) -> PacketCheckResult:
++    screenshot_pngs = {
++        k: p for k, p in png_paths.items() if k.startswith("screenshots/") or "/screenshots/" in k
++    }
++    valid_count = 0
++    invalid_reasons: list[str] = []
++    for rel_key, png_path in sorted(screenshot_pngs.items()):
++        try:
++            w, h = inspect_png_file(png_path, max_bytes=max_file_bytes)
++        except ValueError as err:
++            invalid_reasons.append(f"{rel_key}: {err}")
++        else:
++            if w > 0 and h > 0:
++                valid_count += 1
++            else:
++                invalid_reasons.append(f"{rel_key}: zero PNG dimensions ({w}x{h})")
++
++    if invalid_reasons:
++        return PacketCheckResult(
++            check_id="UI_SPECIALIST_GATE",
++            passed=False,
++            detail=f"Invalid PNG screenshot(s): {'; '.join(invalid_reasons[:3])}",
++        )
++    if valid_count < MIN_UI_SCREENSHOTS:
++        return PacketCheckResult(
++            check_id="UI_SPECIALIST_GATE",
++            passed=False,
++            detail=(
++                f"Frontend UI files touched; requires >= {MIN_UI_SCREENSHOTS} "
++                f"valid IHDR PNG screenshots, found {valid_count}."
++            ),
++        )
++    return PacketCheckResult(
++        check_id="UI_SPECIALIST_GATE",
++        passed=True,
++        detail=f"UI specialist review APPROVED with {valid_count} valid IHDR PNG screenshots.",
++    )
++
++
++def _check_ui_review_and_screenshots(
++    ui_review_text: str | None,
++    png_paths: dict[str, Path],
++    *,
++    frontend_touched: bool,
++    max_file_bytes: int,
++) -> PacketCheckResult:
++    if not ui_review_text:
++        return PacketCheckResult(
++            check_id="UI_SPECIALIST_GATE",
++            passed=False,
++            detail="ui-specialist-review.md is missing or empty.",
++        )
++
++    if has_negated_specialist_verdict(ui_review_text):
++        return PacketCheckResult(
++            check_id="UI_SPECIALIST_GATE",
++            passed=False,
++            detail="ui-specialist-review.md contains negated or rejected verdict.",
++        )
++
++    approved = is_specialist_approved(ui_review_text)
++    has_na = bool(_RE_NA_NON_UI.search(ui_review_text))
++
++    if not frontend_touched:
++        if approved or has_na:
++            return PacketCheckResult(
++                check_id="UI_SPECIALIST_GATE",
++                passed=True,
++                detail=(
++                    "UI specialist review satisfied "
++                    "(APPROVED or N/A - Non-UI with zero frontend files touched)."
++                ),
++            )
++        return PacketCheckResult(
++            check_id="UI_SPECIALIST_GATE",
++            passed=False,
++            detail="ui-specialist-review.md must declare APPROVED or N/A - Non-UI.",
++        )
++
++    if not approved:
++        return PacketCheckResult(
++            check_id="UI_SPECIALIST_GATE",
++            passed=False,
++            detail=(
++                "Frontend UI files touched; "
++                "ui-specialist-review.md lacks explicit APPROVED verdict."
++            ),
++        )
++
++    return _validate_screenshot_pngs(png_paths, max_file_bytes=max_file_bytes)
++
++
++def _check_api_review(
++    api_review_text: str | None,
++    *,
++    api_touched: bool,
++) -> PacketCheckResult:
++    if not api_review_text:
++        return PacketCheckResult(
++            check_id="API_SPECIALIST_GATE",
++            passed=False,
++            detail="api-specialist-review.md is missing or empty.",
++        )
++
++    if has_negated_specialist_verdict(api_review_text):
++        return PacketCheckResult(
++            check_id="API_SPECIALIST_GATE",
++            passed=False,
++            detail="api-specialist-review.md contains negated or rejected verdict.",
++        )
++
++    approved = is_specialist_approved(api_review_text)
++    has_na = bool(_RE_NA_GENERIC.search(api_review_text))
++    if api_touched and not approved:
++        return PacketCheckResult(
++            check_id="API_SPECIALIST_GATE",
++            passed=False,
++            detail=(
++                "API/MCP files touched; api-specialist-review.md lacks explicit APPROVED verdict."
++            ),
++        )
++    if not (approved or has_na):
++        return PacketCheckResult(
++            check_id="API_SPECIALIST_GATE",
++            passed=False,
++            detail="api-specialist-review.md lacks APPROVED verdict or N/A declaration.",
++        )
++
++    return PacketCheckResult(
++        check_id="API_SPECIALIST_GATE",
++        passed=True,
++        detail="API specialist review satisfied.",
++    )
++
++
++def _check_single_primary_source(
++    repo_root: Path,
++    entry: PrimarySourceEntry,
++    *,
++    check_line_ranges: bool,
++    max_file_bytes: int,
++) -> tuple[Path | None, str | None, list[str]]:
++    try:
++        target, _rel = resolve_contained_repo_path(
++            repo_root,
++            entry.rel_path,
++            must_exist=True,
++            reject_secret_path=True,
++            label="primary_source_file",
++        )
++        text = read_regular_text_bounded(target, max_bytes=max_file_bytes, errors="replace")
++    except FileNotFoundError:
++        return None, entry.rel_path, []
++    except IsADirectoryError:
++        return None, f"{entry.rel_path} (is a directory)", []
++
++    stale_ranges: list[str] = []
++    if check_line_ranges and entry.line_ranges:
++        actual_lines = len(text.splitlines())
++        stale_ranges.extend(
++            f"{entry.rel_path}:L{start}-L{end} (actual lines={actual_lines})"
++            for start, end in entry.line_ranges
++            if start < 1 or start > end or end > actual_lines
++        )
++    return target, None, stale_ranges
++
++
++def _validate_primary_sources(
++    repo_root: Path,
++    entries: list[PrimarySourceEntry],
++    *,
++    check_line_ranges: bool,
++    max_file_bytes: int,
++) -> tuple[list[Path], PacketCheckResult, PacketCheckResult]:
++    if not entries:
++        missing_res = PacketCheckResult(
++            check_id="MISSING_PRIMARY_SOURCE_FILE",
++            passed=False,
++            detail="## Turn-1 Primary Source Files must list >= 1 non-docs/qa/ repository file.",
++        )
++        range_res = PacketCheckResult(
++            check_id="STALE_LINE_RANGE",
++            passed=True,
++            detail="Skipped line-range verification (no primary source files listed).",
++        )
++        return [], missing_res, range_res
++
++    resolved_paths: list[Path] = []
++    missing_files: list[str] = []
++    stale_ranges: list[str] = []
++
++    for entry in entries:
++        target, missing, entry_stale = _check_single_primary_source(
++            repo_root,
++            entry,
++            check_line_ranges=check_line_ranges,
++            max_file_bytes=max_file_bytes,
++        )
++        if missing is not None:
++            missing_files.append(missing)
++        elif target is not None:
++            resolved_paths.append(target)
++        stale_ranges.extend(entry_stale)
++
++    missing_res = (
++        PacketCheckResult(
++            check_id="MISSING_PRIMARY_SOURCE_FILE",
++            passed=False,
++            detail=f"Missing primary source file(s): {', '.join(missing_files)}",
++        )
++        if missing_files
++        else PacketCheckResult(
++            check_id="MISSING_PRIMARY_SOURCE_FILE",
++            passed=True,
++            detail=f"Verified {len(resolved_paths)} primary source file(s) exist.",
++        )
++    )
++
++    if stale_ranges:
++        range_res = PacketCheckResult(
++            check_id="STALE_LINE_RANGE",
++            passed=False,
++            detail=f"Stale or invalid line range(s): {', '.join(stale_ranges)}",
++        )
++    else:
++        detail = (
++            "All Turn-1 primary source line ranges verified within bounds."
++            if check_line_ranges
++            else "Line-range verification disabled (--no-check-line-ranges)."
++        )
++        range_res = PacketCheckResult(
++            check_id="STALE_LINE_RANGE",
++            passed=True,
++            detail=detail,
++        )
++
++    return resolved_paths, missing_res, range_res
++
++
++def _diff_manifest_maps(
++    parsed: dict[str, str],
++    expected: dict[str, str],
++) -> list[str]:
++    drifts: list[str] = []
++    for relpath, digest in sorted(expected.items()):
++        actual_digest = parsed.get(relpath)
++        if actual_digest is None:
++            drifts.append(f"missing:{relpath}")
++        elif actual_digest != digest:
++            drifts.append(f"hash_mismatch:{relpath}")
++    drifts.extend(f"unexpected:{relpath}" for relpath in sorted(parsed) if relpath not in expected)
++    return drifts
++
++
++def _verify_or_refresh_manifest(  # noqa: PLR0913
++    *,
++    resolved_root: Path,
++    packet_dir: Path,
++    packet_files: dict[str, Path],
++    primary_paths: list[Path],
++    primary_ok: bool,
++    refresh_manifests: bool,
++    max_file_bytes: int,
++) -> tuple[bool, PacketCheckResult]:
++    manifest_target_paths: list[Path] = list(primary_paths) + [
++        p for rel, p in sorted(packet_files.items()) if rel != "changed-files-manifest.txt"
++    ]
++
++    if refresh_manifests:
++        if not primary_ok:
++            return False, PacketCheckResult(
++                check_id="MANIFEST_SHA256_MISMATCH",
++                passed=False,
++                detail=(
++                    "Cannot refresh changed-files-manifest.txt "
++                    "while primary source files are missing."
++                ),
++            )
++        manifest_text, _ = build_manifest_text(
++            resolved_root,
++            manifest_target_paths,
++            max_file_bytes=max_file_bytes,
++        )
++        refresh_manifest_atomically(packet_dir, manifest_text)
++        packet_files["changed-files-manifest.txt"] = packet_dir / "changed-files-manifest.txt"
++        return True, PacketCheckResult(
++            check_id="MANIFEST_SHA256_MISMATCH",
++            passed=True,
++            detail=(
++                "Atomically refreshed changed-files-manifest.txt "
++                f"({len(manifest_target_paths)} entries)."
++            ),
++        )
++
++    manifest_path = packet_files.get("changed-files-manifest.txt")
++    if manifest_path is None:
++        return False, PacketCheckResult(
++            check_id="MANIFEST_SHA256_MISMATCH",
++            passed=False,
++            detail="changed-files-manifest.txt is missing.",
++        )
++
++    manifest_raw = read_regular_text_bounded(
++        manifest_path, max_bytes=max_file_bytes, errors="replace"
++    )
++    parsed, parse_err = _parse_manifest_entries(manifest_raw)
++    if parsed is None:
++        return False, PacketCheckResult(
++            check_id="MANIFEST_SHA256_MISMATCH",
++            passed=False,
++            detail=f"changed-files-manifest.txt parse error: {parse_err}",
++        )
++
++    _, expected = build_manifest_text(
++        resolved_root,
++        manifest_target_paths,
++        max_file_bytes=max_file_bytes,
++    )
++    drifts = _diff_manifest_maps(parsed, expected)
++    if drifts:
++        return False, PacketCheckResult(
++            check_id="MANIFEST_SHA256_MISMATCH",
++            passed=False,
++            detail=f"Manifest SHA-256 drift detected: {', '.join(drifts[:5])}",
++        )
++
++    return False, PacketCheckResult(
++        check_id="MANIFEST_SHA256_MISMATCH",
++        passed=True,
++        detail=f"Verified {len(expected)} SHA-256 entries in changed-files-manifest.txt.",
++    )
++
++
++def _load_packet_contents(
++    packet_files: dict[str, Path],
++    *,
++    max_file_bytes: int,
++) -> tuple[dict[str, int], dict[str, str], dict[str, Path]]:
++    file_sizes: dict[str, int] = {}
++    text_contents: dict[str, str] = {}
++    png_paths: dict[str, Path] = {}
++    for rel_key, fpath in packet_files.items():
++        if rel_key.lower().endswith(".png"):
++            raw_bytes = read_regular_bytes_bounded(fpath, max_bytes=max_file_bytes)
++            file_sizes[rel_key] = len(raw_bytes)
++            png_paths[rel_key] = fpath
++        else:
++            txt = read_regular_text_bounded(fpath, max_bytes=max_file_bytes, errors="replace")
++            file_sizes[rel_key] = len(txt.encode("utf-8", errors="replace"))
++            text_contents[rel_key] = txt
++    return file_sizes, text_contents, png_paths
++
++
++def _evaluate_packet_contents(  # noqa: PLR0913
++    *,
++    resolved_root: Path,
++    resolved_packet_dir: Path,
++    packet_files: dict[str, Path],
++    refresh_manifests: bool,
++    check_line_ranges: bool,
++    max_file_bytes: int,
++) -> tuple[
++    bool,
++    list[PrimarySourceEntry],
++    tuple[PacketCheckResult, ...],
++    tuple[ZeroEchoSecretFinding, ...],
++    tuple[PlaceholderFinding, ...],
++]:
++    file_sizes, text_contents, png_paths = _load_packet_contents(
++        packet_files, max_file_bytes=max_file_bytes
++    )
++
++    msg_text = text_contents.get("message-to-reality-checker.md", "")
++    primary_entries = parse_turn1_primary_source_files(msg_text) if msg_text else []
++    primary_paths, primary_exists_check, line_range_check = _validate_primary_sources(
++        resolved_root,
++        primary_entries,
++        check_line_ranges=check_line_ranges,
++        max_file_bytes=max_file_bytes,
++    )
++
++    manifest_refreshed, manifest_check = _verify_or_refresh_manifest(
++        resolved_root=resolved_root,
++        packet_dir=resolved_packet_dir,
++        packet_files=packet_files,
++        primary_paths=primary_paths,
++        primary_ok=primary_exists_check.passed,
++        refresh_manifests=refresh_manifests,
++        max_file_bytes=max_file_bytes,
++    )
++    if manifest_refreshed:
++        refreshed_manifest = read_regular_text_bounded(
++            packet_files["changed-files-manifest.txt"],
++            max_bytes=max_file_bytes,
++            errors="replace",
++        )
++        file_sizes["changed-files-manifest.txt"] = len(refreshed_manifest.encode("utf-8"))
++        text_contents["changed-files-manifest.txt"] = refreshed_manifest
++
++    diff_text = text_contents.get("git-diff.patch", "")
++    all_touched = {e.rel_path for e in primary_entries} | _extract_diff_touched_paths(diff_text)
++    frontend_touched = any(_is_frontend_ui_path(p) for p in all_touched)
++    api_touched = any(_is_api_or_mcp_path(p) for p in all_touched)
++
++    md_files = {k: v for k, v in text_contents.items() if k.lower().endswith(".md")}
++    placeholder_findings = scan_placeholders(text_contents)
++    placeholder_check = _build_placeholder_check(placeholder_findings)
++
++    secret_findings: list[ZeroEchoSecretFinding] = []
++    for rel_key, content in sorted(text_contents.items()):
++        secret_findings.extend(scan_text_for_zero_echo_secrets(rel_key, content))
++    secret_check = _build_secret_check(secret_findings)
++
++    checks = (
++        check_core_artifacts_entries(file_sizes, require_manifest_and_message=True),
++        check_unit_tests_output(text_contents.get("unit-test-results.txt")),
++        check_build_output(
++            text_contents.get("build-check.txt") or text_contents.get("build-or-typecheck.txt")
++        ),
++        _check_markdown_no_dashes(md_files),
++        _check_api_review(text_contents.get("api-specialist-review.md"), api_touched=api_touched),
++        _check_ui_review_and_screenshots(
++            text_contents.get("ui-specialist-review.md"),
++            png_paths,
++            frontend_touched=frontend_touched,
++            max_file_bytes=max_file_bytes,
++        ),
++        primary_exists_check,
++        line_range_check,
++        placeholder_check,
++        secret_check,
++        manifest_check,
++    )
++    return (
++        manifest_refreshed,
++        primary_entries,
++        checks,
++        tuple(secret_findings),
++        tuple(placeholder_findings),
++    )
++
++
++def _build_placeholder_check(findings: list[PlaceholderFinding]) -> PacketCheckResult:
++    if not findings:
++        return PacketCheckResult(
++            check_id="PLACEHOLDER_TEXT_FOUND",
++            passed=True,
++            detail="Zero forbidden placeholder strings detected.",
++        )
++    first_ph = findings[0]
++    return PacketCheckResult(
++        check_id="PLACEHOLDER_TEXT_FOUND",
++        passed=False,
++        detail=(
++            f"Placeholder text found in {len(findings)} location(s), "
++            f"e.g. {first_ph.rel_path}:{first_ph.line_number} ({first_ph.phrase!r})"
++        ),
++    )
++
++
++def _build_secret_check(findings: list[ZeroEchoSecretFinding]) -> PacketCheckResult:
++    if not findings:
++        return PacketCheckResult(
++            check_id="SECRET_TOKEN_DETECTED",
++            passed=True,
++            detail="Zero secrets or tokens detected across packet text files.",
++        )
++    summary_refs = ", ".join(
++        f"{sf.rel_path}:{sf.line_number}[{sf.rule_id}:{sf.sha256_prefix_8}]" for sf in findings[:5]
++    )
++    return PacketCheckResult(
++        check_id="SECRET_TOKEN_DETECTED",
++        passed=False,
++        detail=f"Detected {len(findings)} potential secret(s): {summary_refs}",
++    )
++
++
++def verify_single_packet(  # noqa: PLR0913
++    *,
++    repo_root: Path,
++    qa_root: Path,
++    ticket: str,
++    refresh_manifests: bool = False,
++    check_line_ranges: bool = True,
++    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
++) -> PacketVerificationReport:
++    """Verify a single ``docs/qa/<TICKET>/`` proof packet against all deterministic rules."""
++    ticket_key = validate_ticket_key(ticket)
++    resolved_root, _ = resolve_contained_repo_path(
++        repo_root,
++        repo_root,
++        allow_root=True,
++        must_exist=True,
++        reject_secret_path=False,
++        label="repo_root",
++    )
++    resolved_qa_root, _ = resolve_contained_repo_path(
++        resolved_root,
++        qa_root,
++        allow_root=False,
++        must_exist=False,
++        reject_secret_path=True,
++        label="qa_root",
++    )
++
++    if resolved_qa_root.exists() and not resolved_qa_root.is_dir():
++        msg = f"QA root path is not a directory: {resolved_qa_root}"
++        raise QAPacketContainmentError(CODE_INVALID_ENTRY, msg)
++
++    packet_rel_from_root = (resolved_qa_root / ticket_key).relative_to(resolved_root)
++    if not resolved_qa_root.exists():
++        missing_check = PacketCheckResult(
++            check_id="CORE_ARTIFACTS_PRESENT",
++            passed=False,
++            detail=f"Proof packet directory does not exist: {packet_rel_from_root.as_posix()}",
++        )
++        return PacketVerificationReport(
++            ticket=ticket_key,
++            packet_dir=packet_rel_from_root.as_posix(),
++            ok=False,
++            manifest_refreshed=False,
++            primary_source_files=(),
++            checks=(missing_check,),
++            failures=(missing_check.check_id,),
++            secret_findings=(),
++            placeholder_findings=(),
++        )
++
++    try:
++        resolved_packet_dir, packet_rel_posix = resolve_contained_repo_path(
++            resolved_root,
++            packet_rel_from_root,
++            must_exist=True,
++            reject_secret_path=True,
++            label="packet_dir",
++        )
++    except FileNotFoundError:
++        missing_check = PacketCheckResult(
++            check_id="CORE_ARTIFACTS_PRESENT",
++            passed=False,
++            detail=f"Proof packet directory does not exist: {packet_rel_from_root.as_posix()}",
++        )
++        return PacketVerificationReport(
++            ticket=ticket_key,
++            packet_dir=packet_rel_from_root.as_posix(),
++            ok=False,
++            manifest_refreshed=False,
++            primary_source_files=(),
++            checks=(missing_check,),
++            failures=(missing_check.check_id,),
++            secret_findings=(),
++            placeholder_findings=(),
++        )
++
++    packet_files = collect_packet_files(resolved_packet_dir, resolved_repo_root=resolved_root)
++    (
++        manifest_refreshed,
++        primary_entries,
++        checks,
++        secret_findings,
++        placeholder_findings,
++    ) = _evaluate_packet_contents(
++        resolved_root=resolved_root,
++        resolved_packet_dir=resolved_packet_dir,
++        packet_files=packet_files,
++        refresh_manifests=refresh_manifests,
++        check_line_ranges=check_line_ranges,
++        max_file_bytes=max_file_bytes,
++    )
++    failures = tuple(c.check_id for c in checks if not c.passed)
++    return PacketVerificationReport(
++        ticket=ticket_key,
++        packet_dir=packet_rel_posix,
++        ok=len(failures) == 0,
++        manifest_refreshed=manifest_refreshed,
++        primary_source_files=tuple(e.rel_path for e in primary_entries),
++        checks=checks,
++        failures=failures,
++        secret_findings=secret_findings,
++        placeholder_findings=placeholder_findings,
++    )
++
++
++def _extract_keys_from_git_porcelain(
++    stdout_bytes: bytes,
++    *,
++    resolved_qa_root: Path,
++    qa_rel: str,
++) -> list[str]:
++    tokens = stdout_bytes.split(b"\x00")
++    keys: list[str] = []
++    seen: set[str] = set()
++    qa_prefix = f"{qa_rel.rstrip('/')}/"
++    idx = 0
++    while idx < len(tokens):
++        raw_entry = tokens[idx]
++        idx += 1
++        if not raw_entry:
++            continue
++        entry = raw_entry.decode("utf-8", errors="replace")
++        if len(entry) < _MIN_PORT_GIT_STATUS_LEN:
++            continue
++        xy = entry[:2]
++        path_str = entry[3:]
++        if "R" in xy or "C" in xy:
++            idx += 1
++        if not path_str.startswith(qa_prefix):
++            continue
++        key = path_str[len(qa_prefix) :].split("/", 1)[0].strip()
++        if not TICKET_KEY_RE.fullmatch(key):
++            continue
++        candidate_dir = resolved_qa_root / key
++        if candidate_dir.is_symlink():
++            msg = f"Symlink refused for QA packet directory: {candidate_dir}"
++            raise QAPacketContainmentError(CODE_SYMLINK_ESCAPE, msg)
++        if not candidate_dir.exists() and "D" in xy:
++            continue
++        if key not in seen:
++            seen.add(key)
++            keys.append(key)
++    return keys
++
++
++def discover_changed_ticket_keys(
++    repo_root: Path,
++    qa_root: Path,
++) -> list[str]:
++    """Auto-discover modified or untracked ``docs/qa/<KEY>/`` ticket keys via ``git status``."""
++    resolved_root, _ = resolve_contained_repo_path(
++        repo_root,
++        repo_root,
++        allow_root=True,
++        must_exist=True,
++        reject_secret_path=False,
++        label="repo_root",
++    )
++    try:
++        resolved_qa_root, qa_rel = resolve_contained_repo_path(
++            resolved_root,
++            qa_root,
++            allow_root=False,
++            must_exist=True,
++            reject_secret_path=True,
++            label="qa_root",
++        )
++    except FileNotFoundError:
++        return []
++
++    git_bin = shutil.which("git")
++    if not git_bin:
++        msg = "git executable not found in PATH for --changed discovery"
++        raise QAPacketUsageError(msg)
++
++    proc = subprocess.run(  # noqa: S603
++        [git_bin, "-C", str(resolved_root), "status", "--porcelain=v1", "-z", "--", qa_rel],
++        capture_output=True,
++        check=False,
++        timeout=15,
++    )
++    if proc.returncode != 0:
++        err_text = proc.stderr.decode("utf-8", errors="replace").strip()
++        msg = f"git status failed in {resolved_root}: {err_text or f'exit {proc.returncode}'}"
++        raise QAPacketUsageError(msg)
++
++    return _extract_keys_from_git_porcelain(
++        proc.stdout,
++        resolved_qa_root=resolved_qa_root,
++        qa_rel=qa_rel,
++    )
++
++
++def discover_all_ticket_keys(
++    repo_root: Path,
++    qa_root: Path,
++) -> list[str]:
++    """Discover all ``<KEY>`` packet directories inside ``qa_root``."""
++    resolved_root, _ = resolve_contained_repo_path(
++        repo_root,
++        repo_root,
++        allow_root=True,
++        must_exist=True,
++        reject_secret_path=False,
++        label="repo_root",
++    )
++    try:
++        resolved_qa_root, _ = resolve_contained_repo_path(
++            resolved_root,
++            qa_root,
++            allow_root=False,
++            must_exist=True,
++            reject_secret_path=True,
++            label="qa_root",
++        )
++    except FileNotFoundError:
++        return []
++
++    keys: list[str] = []
++    with os.scandir(resolved_qa_root) as it:
++        entries = sorted(it, key=lambda e: e.name)
++    for entry in entries:
++        if not TICKET_KEY_RE.fullmatch(entry.name):
++            continue
++        entry_path = Path(entry.path)
++        st = os.lstat(entry_path)
++        if stat.S_ISLNK(st.st_mode):
++            msg = f"Symlink refused for QA packet directory: {entry_path}"
++            raise QAPacketContainmentError(CODE_SYMLINK_ESCAPE, msg)
++        if stat.S_ISDIR(st.st_mode):
++            keys.append(entry.name)
++    return keys
++
++
++def verify_wave_packets(  # noqa: PLR0913
++    *,
++    repo_root: Path,
++    qa_root: Path,
++    tickets: Sequence[str],
++    refresh_manifests: bool = False,
++    check_line_ranges: bool = True,
++    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
++) -> WaveVerificationReport:
++    """Verify a list of ticket keys and return an aggregated ``WaveVerificationReport``."""
++    validated_keys: list[str] = []
++    seen: set[str] = set()
++    for raw_ticket in tickets:
++        key = validate_ticket_key(raw_ticket)
++        if key not in seen:
++            seen.add(key)
++            validated_keys.append(key)
++
++    packets = tuple(
++        verify_single_packet(
++            repo_root=repo_root,
++            qa_root=qa_root,
++            ticket=key,
++            refresh_manifests=refresh_manifests,
++            check_line_ranges=check_line_ranges,
++            max_file_bytes=max_file_bytes,
++        )
++        for key in validated_keys
++    )
++    passed_count = sum(1 for p in packets if p.ok)
++    failed_count = len(packets) - passed_count
++    refreshed_count = sum(1 for p in packets if p.manifest_refreshed)
++    return WaveVerificationReport(
++        schema_version=1,
++        ok=failed_count == 0,
++        summary={
++            "total": len(packets),
++            "passed": passed_count,
++            "failed": failed_count,
++            "refreshed_manifests": refreshed_count,
++        },
++        packets=packets,
++    )
+diff --git a/kanban/tests/cli/test_verify_qa_packets.py b/kanban/tests/cli/test_verify_qa_packets.py
+new file mode 100644
+index 00000000..f3a95a0a
+--- /dev/null
++++ b/kanban/tests/cli/test_verify_qa_packets.py
+@@ -0,0 +1,1193 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Tests for ``kanban-ctl verify-qa-packets`` and ``kanban.ops.qa_packet_verifier`` (KAN-846)."""
++
++from __future__ import annotations
++
++import errno
++import hashlib
++import io
++import json
++import os
++import shutil
++import stat
++import struct
++import subprocess
++import zlib
++from types import SimpleNamespace
++from typing import TYPE_CHECKING
++from unittest.mock import patch
++
++import pytest
++
++from kanban.cli.ctl import main as ctl_main
++from kanban.cli.verify_qa_packets import (
++    EXIT_FAIL,
++    EXIT_OK,
++    EXIT_USAGE_OR_CONTAINMENT,
++    run_verify_qa_packets,
++)
++from kanban.ops.qa_packet_verifier import (
++    CODE_BUNDLE_TOO_LARGE,
++    CODE_INVALID_ENTRY,
++    CODE_PATH_ESCAPE,
++    CODE_SECRET_PATH_DENIED,
++    CODE_SYMLINK_ESCAPE,
++    QAPacketContainmentError,
++    QAPacketUsageError,
++    check_no_symlink_segments,
++    discover_all_ticket_keys,
++    discover_changed_ticket_keys,
++    inspect_png_bytes,
++    is_secret_repo_path,
++    read_regular_bytes_bounded,
++    refresh_manifest_atomically,
++    resolve_contained_repo_path,
++    verify_single_packet,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Sequence
++    from pathlib import Path
++
++
++def _make_png(path: Path, width: int = 120, height: int = 80) -> None:
++    """Write a valid minimal PNG with IHDR, IDAT, and IEND chunks."""
++    path.parent.mkdir(parents=True, exist_ok=True)
++    header = b"\x89PNG\r\n\x1a\n"
++    ihdr_data = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
++    ihdr_crc = struct.pack(">I", zlib.crc32(b"IHDR" + ihdr_data) & 0xFFFFFFFF)
++    ihdr_chunk = struct.pack(">I", len(ihdr_data)) + b"IHDR" + ihdr_data + ihdr_crc
++    scanlines = b"".join(b"\x00" + b"\x10\x20\x30" * width for _ in range(height))
++    compressed = zlib.compress(scanlines)
++    idat_crc = struct.pack(">I", zlib.crc32(b"IDAT" + compressed) & 0xFFFFFFFF)
++    idat_chunk = struct.pack(">I", len(compressed)) + b"IDAT" + compressed + idat_crc
++    iend_crc = struct.pack(">I", zlib.crc32(b"IEND") & 0xFFFFFFFF)
++    iend_chunk = struct.pack(">I", 0) + b"IEND" + iend_crc
++    path.write_bytes(header + ihdr_chunk + idat_chunk + iend_chunk)
++
++
++def _create_valid_packet(  # noqa: PLR0913
++    repo_root: Path,
++    ticket: str = "KAN-901",
++    *,
++    primary_rel: str = "kanban/ops/sample_mod.py",
++    primary_lines: Sequence[str] = ("line1", "line2", "line3", "line4"),
++    line_range: str = "L1-L4",
++    ui_mode: bool = False,
++) -> Path:
++    """Scaffold a valid repository + QA packet tree inside ``repo_root``."""
++    src_file = repo_root / primary_rel
++    src_file.parent.mkdir(parents=True, exist_ok=True)
++    src_file.write_text("\n".join(primary_lines) + "\n", encoding="utf-8")
++
++    packet_dir = repo_root / "docs" / "qa" / ticket
++    packet_dir.mkdir(parents=True, exist_ok=True)
++    (packet_dir / "git-diff.patch").write_text(
++        f"diff --git a/{primary_rel} b/{primary_rel}\n+ok\n",
++        encoding="utf-8",
++    )
++    (packet_dir / "unit-test-results.txt").write_text(
++        "14 passed in 0.25s\n",
++        encoding="utf-8",
++    )
++    (packet_dir / "build-check.txt").write_text(
++        "ruff check: All checks passed!\nmypy: Success: no issues found\n",
++        encoding="utf-8",
++    )
++    (packet_dir / "api-specialist-review.md").write_text(
++        "# API Specialist Review\n\nVerdict: APPROVED\n",
++        encoding="utf-8",
++    )
++    if ui_mode:
++        (packet_dir / "ui-specialist-review.md").write_text(
++            "# UI Specialist Review\n\nVerdict: APPROVED\n",
++            encoding="utf-8",
++        )
++        for name in ("desktop.png", "tablet.png", "mobile.png"):
++            _make_png(packet_dir / "screenshots" / name)
++    else:
++        (packet_dir / "ui-specialist-review.md").write_text(
++            "# UI Specialist Review\n\nN/A - Non-UI Ticket\n",
++            encoding="utf-8",
++        )
++
++    (packet_dir / "message-to-reality-checker.md").write_text(
++        "## Turn-1 Primary Source Files\n\n"
++        "| File | Exact HEAD Line Range | Role |\n"
++        "| :--- | :--- | :--- |\n"
++        f"| `{primary_rel}` | `{line_range}` | Implementation |\n\n"
++        "## Summary\nAll checks verified.\n",
++        encoding="utf-8",
++    )
++    return packet_dir
++
++
++def _run_git(repo_root: Path, *args: str) -> None:
++    git_bin = shutil.which("git")
++    assert git_bin is not None
++    subprocess.run(
++        [git_bin, "-C", str(repo_root), *args],
++        check=True,
++        capture_output=True,
++        text=True,
++    )
++
++
++def test_refresh_manifests_and_verify_roundtrip_human_and_json(tmp_path: Path) -> None:
++    """Refresh manifests atomically (0o644), then verify pass in JSON and ASCII table modes."""
++    _create_valid_packet(tmp_path, "KAN-901")
++
++    # 1. Without manifest -> fails with MANIFEST_SHA256_MISMATCH (exit 1)
++    out_fail = io.StringIO()
++    err_fail = io.StringIO()
++    rc_fail = run_verify_qa_packets(
++        positional_tickets=["KAN-901"],
++        repo_root=tmp_path,
++        json_out="-",
++        stdout=out_fail,
++        stderr=err_fail,
++    )
++    assert rc_fail == EXIT_FAIL
++    payload_fail = json.loads(out_fail.getvalue())
++    assert payload_fail["schema_version"] == 1
++    assert payload_fail["ok"] is False
++    assert "MANIFEST_SHA256_MISMATCH" in payload_fail["packets"][0]["failures"]
++
++    # 2. Refresh manifests -> exit 0, mode 0o644, zero leftover tmp files
++    out_refresh = io.StringIO()
++    err_refresh = io.StringIO()
++    rc_refresh = run_verify_qa_packets(
++        flag_tickets=["KAN-901"],
++        repo_root=tmp_path,
++        refresh_manifests=True,
++        json_out="-",
++        stdout=out_refresh,
++        stderr=err_refresh,
++    )
++    assert rc_refresh == EXIT_OK
++    payload_refresh = json.loads(out_refresh.getvalue())
++    assert payload_refresh["ok"] is True
++    assert payload_refresh["summary"] == {
++        "total": 1,
++        "passed": 1,
++        "failed": 0,
++        "refreshed_manifests": 1,
++    }
++    manifest_file = tmp_path / "docs" / "qa" / "KAN-901" / "changed-files-manifest.txt"
++    assert manifest_file.is_file()
++    assert stat.S_IMODE(manifest_file.stat().st_mode) == 0o644
++    tmp_leftovers = list((tmp_path / "docs" / "qa" / "KAN-901").glob("*.tmp"))
++    assert tmp_leftovers == []
++
++    # 3. Verify subsequent pass in plain ASCII table mode + --json-out file
++    json_dest = tmp_path / "reports" / "wave.json"
++    out_ascii = io.StringIO()
++    err_ascii = io.StringIO()
++    rc_ok = run_verify_qa_packets(
++        positional_tickets=["KAN-901"],
++        repo_root=tmp_path,
++        json_out=str(json_dest),
++        stdout=out_ascii,
++        stderr=err_ascii,
++    )
++    assert rc_ok == EXIT_OK
++    ascii_text = out_ascii.getvalue()
++    assert "\x1b" not in ascii_text
++    assert "\u2014" not in ascii_text
++    assert "\u2013" not in ascii_text
++    assert "|" in ascii_text
++    assert "-" in ascii_text
++    assert "KAN-901" in ascii_text
++    assert "PASS" in ascii_text
++    assert json.loads(json_dest.read_text(encoding="utf-8"))["ok"] is True
++
++    # 4. Mutate primary file -> MANIFEST_SHA256_MISMATCH
++    (tmp_path / "kanban" / "ops" / "sample_mod.py").write_text(
++        "line1\nline2\nline3\nmutated\n",
++        encoding="utf-8",
++    )
++    out_drift = io.StringIO()
++    rc_drift = run_verify_qa_packets(
++        positional_tickets=["KAN-901"],
++        repo_root=tmp_path,
++        json_out="-",
++        stdout=out_drift,
++        stderr=io.StringIO(),
++    )
++    assert rc_drift == EXIT_FAIL
++    assert "MANIFEST_SHA256_MISMATCH" in json.loads(out_drift.getvalue())["packets"][0]["failures"]
++
++
++def test_git_changed_and_all_bundles_discovery_and_empty_flags(tmp_path: Path) -> None:
++    """Verify --changed default discovery, --all-bundles, --allow-empty, and CLI conflicts."""
++    _run_git(tmp_path, "init")
++    _run_git(tmp_path, "config", "user.email", "qa@example.com")
++    _run_git(tmp_path, "config", "user.name", "QA Bot")
++
++    # Empty repo -> exit 2 without --allow-empty, exit 0 with --allow-empty
++    rc_empty_fail = run_verify_qa_packets(
++        repo_root=tmp_path,
++        json_out="-",
++        stdout=io.StringIO(),
++        stderr=io.StringIO(),
++    )
++    assert rc_empty_fail == EXIT_USAGE_OR_CONTAINMENT
++
++    out_empty_ok = io.StringIO()
++    rc_empty_ok = run_verify_qa_packets(
++        repo_root=tmp_path,
++        allow_empty=True,
++        stdout=out_empty_ok,
++        stderr=io.StringIO(),
++    )
++    assert rc_empty_ok == EXIT_OK
++    assert "EMPTY" in out_empty_ok.getvalue()
++
++    # Commit KAN-901, leave KAN-902 untracked
++    _create_valid_packet(tmp_path, "KAN-901")
++    assert (
++        run_verify_qa_packets(
++            positional_tickets=["KAN-901"],
++            repo_root=tmp_path,
++            refresh_manifests=True,
++            stdout=io.StringIO(),
++            stderr=io.StringIO(),
++        )
++        == EXIT_OK
++    )
++    _run_git(tmp_path, "add", ".")
++    _run_git(tmp_path, "commit", "-m", "commit KAN-901")
++
++    _create_valid_packet(tmp_path, "KAN-902", primary_rel="kanban/ops/mod902.py")
++    assert (
++        run_verify_qa_packets(
++            positional_tickets=["KAN-902"],
++            repo_root=tmp_path,
++            refresh_manifests=True,
++            stdout=io.StringIO(),
++            stderr=io.StringIO(),
++        )
++        == EXIT_OK
++    )
++
++    # Default mode (--changed) discovers ONLY KAN-902
++    out_changed = io.StringIO()
++    rc_changed = run_verify_qa_packets(
++        repo_root=tmp_path,
++        json_out="-",
++        stdout=out_changed,
++        stderr=io.StringIO(),
++    )
++    assert rc_changed == EXIT_OK
++    changed_payload = json.loads(out_changed.getvalue())
++    assert [p["ticket"] for p in changed_payload["packets"]] == ["KAN-902"]
++
++    # --all-bundles discovers both KAN-901 and KAN-902
++    out_all = io.StringIO()
++    rc_all = run_verify_qa_packets(
++        all_bundles=True,
++        repo_root=tmp_path,
++        json_out="-",
++        stdout=out_all,
++        stderr=io.StringIO(),
++    )
++    assert rc_all == EXIT_OK
++    assert [p["ticket"] for p in json.loads(out_all.getvalue())["packets"]] == [
++        "KAN-901",
++        "KAN-902",
++    ]
++
++    # Conflicting flags and invalid ticket regex -> exit 2
++    assert (
++        run_verify_qa_packets(
++            all_bundles=True,
++            changed=True,
++            repo_root=tmp_path,
++            stdout=io.StringIO(),
++            stderr=io.StringIO(),
++        )
++        == EXIT_USAGE_OR_CONTAINMENT
++    )
++    assert (
++        run_verify_qa_packets(
++            changed=True,
++            positional_tickets=["KAN-901"],
++            repo_root=tmp_path,
++            stdout=io.StringIO(),
++            stderr=io.StringIO(),
++        )
++        == EXIT_USAGE_OR_CONTAINMENT
++    )
++    assert (
++        run_verify_qa_packets(
++            positional_tickets=["invalid-key"],
++            repo_root=tmp_path,
++            stdout=io.StringIO(),
++            stderr=io.StringIO(),
++        )
++        == EXIT_USAGE_OR_CONTAINMENT
++    )
++
++
++def test_symlink_escape_every_segment_and_fifo_containment(tmp_path: Path) -> None:
++    """Reject intermediate directory symlinks, file symlinks, escapes, and FIFOs (exit 2)."""
++    outside = tmp_path / "outside"
++    outside.mkdir()
++    (outside / "secret.txt").write_text("outside secret", encoding="utf-8")
++
++    # 1. Intermediate segment `docs` is a symlink -> PROOF_SYMLINK_ESCAPE (exit 2)
++    repo1 = tmp_path / "repo1"
++    repo1.mkdir()
++    (repo1 / "docs").symlink_to(outside)
++    rc1 = run_verify_qa_packets(
++        positional_tickets=["KAN-901"],
++        repo_root=repo1,
++        stdout=io.StringIO(),
++        stderr=io.StringIO(),
++    )
++    assert rc1 == EXIT_USAGE_OR_CONTAINMENT
++
++    # 2. Intermediate segment `docs/qa` is a symlink -> PROOF_SYMLINK_ESCAPE (exit 2)
++    repo2 = tmp_path / "repo2"
++    (repo2 / "docs").mkdir(parents=True)
++    (repo2 / "docs" / "qa").symlink_to(outside)
++    with pytest.raises(QAPacketContainmentError) as exc2:
++        verify_single_packet(
++            repo_root=repo2,
++            qa_root=repo2 / "docs" / "qa",
++            ticket="KAN-901",
++        )
++    assert exc2.value.code == CODE_SYMLINK_ESCAPE
++
++    # 3. `docs/qa/KAN-901/screenshots` is a symlink -> PROOF_SYMLINK_ESCAPE (exit 2)
++    repo3 = tmp_path / "repo3"
++    pkt3 = _create_valid_packet(repo3, "KAN-901")
++    (pkt3 / "screenshots").symlink_to(outside)
++    with pytest.raises(QAPacketContainmentError) as exc3:
++        verify_single_packet(
++            repo_root=repo3,
++            qa_root=repo3 / "docs" / "qa",
++            ticket="KAN-901",
++        )
++    assert exc3.value.code == CODE_SYMLINK_ESCAPE
++
++    # 4. Target file inside packet is a symlink -> PROOF_SYMLINK_ESCAPE (exit 2)
++    repo4 = tmp_path / "repo4"
++    pkt4 = _create_valid_packet(repo4, "KAN-901")
++    (pkt4 / "extra.txt").symlink_to(outside / "secret.txt")
++    rc4 = run_verify_qa_packets(
++        positional_tickets=["KAN-901"],
++        repo_root=repo4,
++        stdout=io.StringIO(),
++        stderr=io.StringIO(),
++    )
++    assert rc4 == EXIT_USAGE_OR_CONTAINMENT
++
++    # 5. --qa-root outside --repo-root -> PROOF_PATH_ESCAPE (exit 2)
++    with pytest.raises(QAPacketContainmentError) as exc5:
++        verify_single_packet(
++            repo_root=repo4,
++            qa_root=outside,
++            ticket="KAN-901",
++        )
++    assert exc5.value.code == CODE_PATH_ESCAPE
++
++    # 6. FIFO inside packet is rejected immediately without blocking -> PROOF_INVALID_ENTRY
++    repo5 = tmp_path / "repo5"
++    pkt5 = _create_valid_packet(repo5, "KAN-901")
++    fifo_path = pkt5 / "hang.fifo"
++    os.mkfifo(fifo_path)
++    with pytest.raises(QAPacketContainmentError) as exc6:
++        verify_single_packet(
++            repo_root=repo5,
++            qa_root=repo5 / "docs" / "qa",
++            ticket="KAN-901",
++        )
++    assert exc6.value.code == CODE_INVALID_ENTRY
++
++    # 7. File exceeding size limit triggers PROOF_BUNDLE_TOO_LARGE
++    big_file = outside / "big.txt"
++    big_file.write_bytes(b"a" * 32)
++    with pytest.raises(QAPacketContainmentError) as exc7:
++        read_regular_bytes_bounded(big_file, max_bytes=16)
++    assert exc7.value.code == CODE_BUNDLE_TOO_LARGE
++
++    # 8. --json-out through symlink rejected -> exit 2
++    sym_out = tmp_path / "sym_out.json"
++    sym_out.symlink_to(outside / "secret.txt")
++    rc8 = run_verify_qa_packets(
++        positional_tickets=["KAN-901"],
++        repo_root=repo4,
++        json_out=str(sym_out),
++        stdout=io.StringIO(),
++        stderr=io.StringIO(),
++    )
++    assert rc8 == EXIT_USAGE_OR_CONTAINMENT
++
++
++def test_secret_repo_path_parity_and_rejection(tmp_path: Path) -> None:
++    """Verify is_secret_repo_path behavior and rejection in Turn-1 primary sources."""
++    expected_secret = (
++        ".env",
++        ".env.production",
++        "config/app.env",
++        "certs/server.pem",
++        "certs/private.key",
++        ".ssh/id_rsa",
++        ".git/config",
++        "secrets.yaml",
++        "aws_credentials.json",
++    )
++    expected_safe = (
++        "kanban/ops/qa_packet_verifier.py",
++        "docs/qa/KAN-846/git-diff.patch",
++    )
++    for sample in expected_secret:
++        assert is_secret_repo_path(sample) is True
++    for sample in expected_safe:
++        assert is_secret_repo_path(sample) is False
++
++    pkt = _create_valid_packet(tmp_path, "KAN-901")
++    (tmp_path / ".env").write_text("FOO=bar\n", encoding="utf-8")
++    (pkt / "message-to-reality-checker.md").write_text(
++        "## Turn-1 Primary Source Files\n\n- `.env`\n",
++        encoding="utf-8",
++    )
++    with pytest.raises(QAPacketContainmentError) as exc:
++        verify_single_packet(repo_root=tmp_path, qa_root=tmp_path / "docs" / "qa", ticket="KAN-901")
++    assert exc.value.code == CODE_SECRET_PATH_DENIED
++
++
++def test_zero_echo_secret_detector_never_leaks_matched_secret(tmp_path: Path) -> None:
++    """Detect all secret formats while never echoing raw matched secrets to stdout/stderr/JSON."""
++    pem_hdr = "-" * 5 + "BEGIN " + "RSA PRIVATE " + "KEY" + "-" * 5
++    pem_ftr = "-" * 5 + "END " + "RSA PRIVATE " + "KEY" + "-" * 5
++    synthetic_secrets = [
++        ("gh" + "p_" + "a" * 36, "git-diff.patch"),
++        ("github_" + "pat_" + "A1b2" * 6, "unit-test-results.txt"),
++        ("gl" + "pat-" + "xY9_" * 5, "git-diff.patch"),
++        ("AK" + "IA" + "0123456789ABCDEF", "git-diff.patch"),
++        ("AI" + "za" + "B" * 35, "unit-test-results.txt"),
++        ("sk" + "_live_" + "C1d2" * 6, "git-diff.patch"),
++        ("sk" + "-proj-" + "a1B2" * 6, "git-diff.patch"),
++        ("xo" + "xb-" + "1234567890abcdef", "message-to-reality-checker.md"),
++        ("kb_" + "agt_" + "Z9y8" * 5, "git-diff.patch"),
++        ("AGE-SECRET-" + "KEY-1" + "Q" * 58, "git-diff.patch"),
++        (f"{pem_hdr}\nMIIEowIBAAKCAQEAtestbody\n{pem_ftr}", "git-diff.patch"),
++    ]
++
++    for idx, (raw_secret, target_name) in enumerate(synthetic_secrets, start=1):
++        repo = tmp_path / f"sec_{idx}"
++        pkt = _create_valid_packet(repo, "KAN-910")
++        assert (
++            run_verify_qa_packets(
++                positional_tickets=["KAN-910"],
++                repo_root=repo,
++                refresh_manifests=True,
++                stdout=io.StringIO(),
++                stderr=io.StringIO(),
++            )
++            == EXIT_OK
++        )
++        target_file = pkt / target_name
++        existing = target_file.read_text(encoding="utf-8")
++        target_file.write_text(f"{existing}\nleak_line={raw_secret}\n", encoding="utf-8")
++        rc_refresh_leak = run_verify_qa_packets(
++            positional_tickets=["KAN-910"],
++            repo_root=repo,
++            refresh_manifests=True,
++            stdout=io.StringIO(),
++            stderr=io.StringIO(),
++        )
++        assert rc_refresh_leak == EXIT_FAIL
++
++        out_json = io.StringIO()
++        err_json = io.StringIO()
++        rc_json = run_verify_qa_packets(
++            positional_tickets=["KAN-910"],
++            repo_root=repo,
++            json_out="-",
++            stdout=out_json,
++            stderr=err_json,
++        )
++        assert rc_json == EXIT_FAIL
++        json_text = out_json.getvalue()
++        err_text = err_json.getvalue()
++        assert raw_secret not in json_text
++        assert raw_secret not in err_text
++        parsed = json.loads(json_text)
++        pkt_res = parsed["packets"][0]
++        assert "SECRET_TOKEN_DETECTED" in pkt_res["failures"]
++        findings = pkt_res["secret_findings"]
++        assert len(findings) >= 1
++        expected_hash8 = hashlib.sha256(raw_secret.encode("utf-8")).hexdigest()[:8]
++        assert any(
++            f["rel_path"] == target_name and len(f["sha256_prefix_8"]) == 8 for f in findings
++        )
++        if not raw_secret.startswith("-" * 5):
++            assert any(f["sha256_prefix_8"] == expected_hash8 for f in findings)
++
++        out_human = io.StringIO()
++        err_human = io.StringIO()
++        rc_human = run_verify_qa_packets(
++            positional_tickets=["KAN-910"],
++            repo_root=repo,
++            stdout=out_human,
++            stderr=err_human,
++        )
++        assert rc_human == EXIT_FAIL
++        assert raw_secret not in out_human.getvalue()
++        assert raw_secret not in err_human.getvalue()
++
++
++def test_line_ranges_placeholders_dashes_and_ui_gate_checks(tmp_path: Path) -> None:
++    """Verify line-range bounds, placeholder exclusion, Unicode dashes, and UI screenshots."""
++    # 1. Stale line range fails with --check-line-ranges and passes with --no-check-line-ranges
++    repo1 = tmp_path / "r1"
++    _create_valid_packet(repo1, "KAN-920", line_range="L1-L99")
++    assert (
++        run_verify_qa_packets(
++            positional_tickets=["KAN-920"],
++            repo_root=repo1,
++            refresh_manifests=True,
++            stdout=io.StringIO(),
++            stderr=io.StringIO(),
++        )
++        == EXIT_FAIL
++    )
++    assert (
++        run_verify_qa_packets(
++            positional_tickets=["KAN-920"],
++            repo_root=repo1,
++            check_line_ranges=False,
++            stdout=io.StringIO(),
++            stderr=io.StringIO(),
++        )
++        == EXIT_OK
++    )
++
++    # 2. Placeholder text rejected in message/review/test/build, allowed in git-diff.patch
++    repo2 = tmp_path / "r2"
++    pkt2 = _create_valid_packet(repo2, "KAN-921")
++    patch_p = pkt2 / "git-diff.patch"
++    patch_p.write_text(
++        patch_p.read_text(encoding="utf-8") + "+# " + ("pending " + "coordinator") + "\n",
++        encoding="utf-8",
++    )
++    assert (
++        run_verify_qa_packets(
++            positional_tickets=["KAN-921"],
++            repo_root=repo2,
++            refresh_manifests=True,
++            stdout=io.StringIO(),
++            stderr=io.StringIO(),
++        )
++        == EXIT_OK
++    )
++    for phrase in (
++        "to be " + "attached",
++        "will be " + "attached",
++        "pending " + "coordinator",
++        "todo: " + "attach",
++    ):
++        (pkt2 / "message-to-reality-checker.md").write_text(
++            f"## Turn-1 Primary Source Files\n\n- `kanban/ops/sample_mod.py`\n\nNote: {phrase}\n",
++            encoding="utf-8",
++        )
++        out_ph = io.StringIO()
++        rc_ph = run_verify_qa_packets(
++            positional_tickets=["KAN-921"],
++            repo_root=repo2,
++            refresh_manifests=True,
++            json_out="-",
++            stdout=out_ph,
++            stderr=io.StringIO(),
++        )
++        assert rc_ph == EXIT_FAIL
++        assert "PLACEHOLDER_TEXT_FOUND" in json.loads(out_ph.getvalue())["packets"][0]["failures"]
++
++    # 3. Unicode em-dash in markdown fails UNICODE_DASH_FREE
++    repo3 = tmp_path / "r3"
++    pkt3 = _create_valid_packet(repo3, "KAN-922")
++    (pkt3 / "api-specialist-review.md").write_text(
++        "Verdict: APPROVED \u2014 clean\n",
++        encoding="utf-8",
++    )
++    out_dash = io.StringIO()
++    rc_dash = run_verify_qa_packets(
++        positional_tickets=["KAN-922"],
++        repo_root=repo3,
++        refresh_manifests=True,
++        json_out="-",
++        stdout=out_dash,
++        stderr=io.StringIO(),
++    )
++    assert rc_dash == EXIT_FAIL
++    assert "UNICODE_DASH_FREE" in json.loads(out_dash.getvalue())["packets"][0]["failures"]
++
++    # 4. UI ticket touching kanban/web/ requires APPROVED + >=3 valid IHDR PNG screenshots
++    repo4 = tmp_path / "r4"
++    pkt4 = _create_valid_packet(
++        repo4,
++        "KAN-923",
++        primary_rel="kanban/web/src/App.tsx",
++        ui_mode=False,
++    )
++    out_ui_fail = io.StringIO()
++    rc_ui_fail = run_verify_qa_packets(
++        positional_tickets=["KAN-923"],
++        repo_root=repo4,
++        refresh_manifests=True,
++        json_out="-",
++        stdout=out_ui_fail,
++        stderr=io.StringIO(),
++    )
++    assert rc_ui_fail == EXIT_FAIL
++    assert "UI_SPECIALIST_GATE" in json.loads(out_ui_fail.getvalue())["packets"][0]["failures"]
++
++    # Now provide APPROVED + 3 valid IHDR PNGs -> pass
++    (pkt4 / "ui-specialist-review.md").write_text("Verdict: APPROVED\n", encoding="utf-8")
++    for name in ("desktop.png", "tablet.png", "mobile.png"):
++        _make_png(pkt4 / "screenshots" / name)
++    assert (
++        run_verify_qa_packets(
++            positional_tickets=["KAN-923"],
++            repo_root=repo4,
++            refresh_manifests=True,
++            stdout=io.StringIO(),
++            stderr=io.StringIO(),
++        )
++        == EXIT_OK
++    )
++
++
++def test_ctl_entrypoint_verify_qa_packets(
++    tmp_path: Path, capsys: pytest.CaptureFixture[str]
++) -> None:
++    """Verify ``kanban-ctl verify-qa-packets`` root dispatcher wiring and --help."""
++    assert ctl_main(["verify-qa-packets", "--help"]) == 0
++    _ = capsys.readouterr()
++
++    _create_valid_packet(tmp_path, "KAN-930")
++    rc = ctl_main(
++        [
++            "verify-qa-packets",
++            "--repo-root",
++            str(tmp_path),
++            "--qa-root",
++            str(tmp_path / "docs" / "qa"),
++            "--tickets",
++            "KAN-930",
++            "--refresh-manifests",
++            "--json-out",
++            "-",
++        ]
++    )
++    assert rc == 0
++    captured = capsys.readouterr()
++    data = json.loads(captured.out)
++    assert data["ok"] is True
++    assert data["packets"][0]["ticket"] == "KAN-930"
++
++
++def test_containment_fd_and_edge_branches(tmp_path: Path) -> None:
++    """Cover containment, fd/fstat TOCTOU, PNG, manifest, and git edge branches."""
++    assert is_secret_repo_path("") is False
++
++    repo = tmp_path / "repo"
++    _create_valid_packet(repo, "KAN-940")
++    sample_file = repo / "kanban" / "ops" / "sample_mod.py"
++
++    # Raw path validation rejections
++    for bad in ("", "bad\x00path", "bad\ud800path", "bad\\path", "../escape", "."):
++        with pytest.raises(QAPacketContainmentError) as exc_bad:
++            resolve_contained_repo_path(repo, bad)
++        assert exc_bad.value.code == CODE_PATH_ESCAPE
++
++    # Repo root validation errors
++    with pytest.raises(QAPacketContainmentError):
++        resolve_contained_repo_path(tmp_path / "missing_root", "a.txt")
++    sym_root = tmp_path / "sym_root"
++    sym_root.symlink_to(repo)
++    with pytest.raises(QAPacketContainmentError) as exc_sr:
++        resolve_contained_repo_path(sym_root, "a.txt")
++    assert exc_sr.value.code == CODE_SYMLINK_ESCAPE
++    file_root = tmp_path / "file_root"
++    file_root.write_text("x", encoding="utf-8")
++    with pytest.raises(QAPacketContainmentError) as exc_fr:
++        resolve_contained_repo_path(file_root, "a.txt")
++    assert exc_fr.value.code == CODE_INVALID_ENTRY
++
++    # Absolute path inside vs outside repo_root
++    resolved_sample, rel_sample = resolve_contained_repo_path(repo, sample_file)
++    assert resolved_sample == sample_file.resolve()
++    assert rel_sample == "kanban/ops/sample_mod.py"
++    with pytest.raises(QAPacketContainmentError):
++        resolve_contained_repo_path(repo, tmp_path / "outside.txt")
++
++    # check_no_symlink_segments error branches
++    check_no_symlink_segments(tmp_path / "does_not_exist.txt")
++    sym_file = tmp_path / "sym_file.txt"
++    sym_file.symlink_to(sample_file)
++    with pytest.raises(QAPacketContainmentError) as exc_sf:
++        check_no_symlink_segments(sym_file)
++    assert exc_sf.value.code == CODE_SYMLINK_ESCAPE
++    with pytest.raises(QAPacketContainmentError):
++        check_no_symlink_segments(sample_file, base_dir=tmp_path / "no_base")
++    with pytest.raises(QAPacketContainmentError):
++        check_no_symlink_segments(sample_file, base_dir=sym_root)
++    with pytest.raises(QAPacketContainmentError):
++        check_no_symlink_segments(sample_file, base_dir=file_root)
++    with pytest.raises(QAPacketContainmentError):
++        check_no_symlink_segments(tmp_path / "out.txt", base_dir=repo)
++    # Intermediate segment is regular file instead of directory
++    with pytest.raises(QAPacketContainmentError) as exc_int:
++        check_no_symlink_segments(file_root / "child.txt", base_dir=tmp_path)
++    assert exc_int.value.code == CODE_INVALID_ENTRY
++
++    # PNG inspection failure branches
++    with pytest.raises(ValueError, match="Invalid PNG signature"):
++        inspect_png_bytes(b"bad", "bad.png")
++    with pytest.raises(ValueError, match="Truncated PNG chunk length"):
++        inspect_png_bytes(b"\x89PNG\r\n\x1a\n\x00\x00", "bad.png")
++    with pytest.raises(ValueError, match="Expected IHDR chunk"):
++        inspect_png_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIDAT1234567890123", "bad.png")
++    with pytest.raises(ValueError, match="Truncated IHDR data"):
++        inspect_png_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00", "bad.png")
++
++
++def test_fd_toctou_and_mid_read_branches(tmp_path: Path) -> None:
++    """Cover open/fstat/read TOCTOU and mid-read overflow branches."""
++    repo = tmp_path / "repo"
++    pkt = _create_valid_packet(repo, "KAN-941")
++    sample_file = repo / "kanban" / "ops" / "sample_mod.py"
++    with pytest.raises(FileNotFoundError):
++        read_regular_bytes_bounded(repo / "missing.txt")
++    with pytest.raises(IsADirectoryError):
++        read_regular_bytes_bounded(pkt)
++    for err_no, exc_cls in (
++        (errno.ELOOP, QAPacketContainmentError),
++        (errno.EISDIR, IsADirectoryError),
++        (errno.ENOENT, FileNotFoundError),
++        (errno.EACCES, QAPacketContainmentError),
++    ):
++        with (
++            patch("kanban.ops.qa_packet_verifier.os.open", side_effect=OSError(err_no, "sim")),
++            pytest.raises(exc_cls),
++        ):
++            read_regular_bytes_bounded(sample_file)
++
++    with (
++        patch(
++            "kanban.ops.qa_packet_verifier.os.fstat",
++            return_value=SimpleNamespace(st_mode=stat.S_IFDIR, st_size=0),
++        ),
++        pytest.raises(IsADirectoryError),
++    ):
++        read_regular_bytes_bounded(sample_file)
++    with (
++        patch(
++            "kanban.ops.qa_packet_verifier.os.fstat",
++            return_value=SimpleNamespace(st_mode=stat.S_IFIFO, st_size=0),
++        ),
++        pytest.raises(QAPacketContainmentError),
++    ):
++        read_regular_bytes_bounded(sample_file)
++    with (
++        patch(
++            "kanban.ops.qa_packet_verifier.os.fstat",
++            return_value=SimpleNamespace(st_mode=stat.S_IFREG, st_size=4),
++        ),
++        patch("kanban.ops.qa_packet_verifier.os.read", side_effect=[b"1234", b"5678", b"9"]),
++        pytest.raises(QAPacketContainmentError) as exc_grow,
++    ):
++        read_regular_bytes_bounded(sample_file, max_bytes=8, chunk_bytes=4)
++    assert exc_grow.value.code == CODE_BUNDLE_TOO_LARGE
++
++
++def test_specialist_manifest_and_cli_error_branches(tmp_path: Path) -> None:
++    """Cover manifest parsing, specialist negation, UI zero-dim PNGs, and CLI output errors."""
++    repo = tmp_path / "repo"
++    pkt = _create_valid_packet(
++        repo,
++        "KAN-950",
++        primary_rel="kanban/web/src/App.tsx",
++        ui_mode=True,
++    )
++    # Zero-dimension PNG + negated API review + malformed manifest
++    _make_png(pkt / "screenshots" / "desktop.png", width=0, height=100)
++    (pkt / "api-specialist-review.md").write_text("Verdict: NOT APPROVED\n", encoding="utf-8")
++    (pkt / "changed-files-manifest.txt").write_text("bad-manifest-line\n", encoding="utf-8")
++
++    rep = verify_single_packet(repo_root=repo, qa_root=repo / "docs" / "qa", ticket="KAN-950")
++    assert rep.ok is False
++    assert "API_SPECIALIST_GATE" in rep.failures
++    assert "UI_SPECIALIST_GATE" in rep.failures
++    assert "MANIFEST_SHA256_MISMATCH" in rep.failures
++
++    # Missing UI/API reviews and API-touched without APPROVED
++    (pkt / "api-specialist-review.md").unlink()
++    (pkt / "ui-specialist-review.md").write_text("Verdict: REJECTED\n", encoding="utf-8")
++    rep_neg = verify_single_packet(repo_root=repo, qa_root=repo / "docs" / "qa", ticket="KAN-950")
++    assert "API_SPECIALIST_GATE" in rep_neg.failures
++    assert "UI_SPECIALIST_GATE" in rep_neg.failures
++
++    # Duplicate manifest entry + unexpected manifest entry + missing manifest entry
++    (pkt / "api-specialist-review.md").write_text("Verdict: APPROVED\n", encoding="utf-8")
++    (pkt / "ui-specialist-review.md").write_text("Verdict: APPROVED\n", encoding="utf-8")
++    _make_png(pkt / "screenshots" / "desktop.png", width=120, height=80)
++    assert (
++        run_verify_qa_packets(
++            positional_tickets=["KAN-950"],
++            repo_root=repo,
++            refresh_manifests=True,
++            stdout=io.StringIO(),
++            stderr=io.StringIO(),
++        )
++        == EXIT_OK
++    )
++    manifest_p = pkt / "changed-files-manifest.txt"
++    orig_m = manifest_p.read_text(encoding="utf-8")
++    lines_m = orig_m.splitlines()
++    manifest_p.write_text(f"{orig_m}{lines_m[0]}\n", encoding="utf-8")
++    rep_dup = verify_single_packet(repo_root=repo, qa_root=repo / "docs" / "qa", ticket="KAN-950")
++    assert "MANIFEST_SHA256_MISMATCH" in rep_dup.failures
++
++    manifest_p.write_text("\n".join(lines_m[1:]) + "\n", encoding="utf-8")
++    rep_miss_m = verify_single_packet(
++        repo_root=repo, qa_root=repo / "docs" / "qa", ticket="KAN-950"
++    )
++    assert "MANIFEST_SHA256_MISMATCH" in rep_miss_m.failures
++
++    manifest_p.write_text(f"{orig_m}{'0' * 64}  extra/ghost.py\n", encoding="utf-8")
++    rep_extra = verify_single_packet(repo_root=repo, qa_root=repo / "docs" / "qa", ticket="KAN-950")
++    assert "MANIFEST_SHA256_MISMATCH" in rep_extra.failures
++
++    # Missing Turn-1 primary sources and missing packet directory
++    (pkt / "message-to-reality-checker.md").write_text("# No Turn-1 section\n", encoding="utf-8")
++    rep_no_t1 = verify_single_packet(
++        repo_root=repo,
++        qa_root=repo / "docs" / "qa",
++        ticket="KAN-950",
++        refresh_manifests=True,
++    )
++    assert "MISSING_PRIMARY_SOURCE_FILE" in rep_no_t1.failures
++    assert "MANIFEST_SHA256_MISMATCH" in rep_no_t1.failures
++
++    rep_missing_pkt = verify_single_packet(
++        repo_root=repo, qa_root=repo / "docs" / "qa", ticket="KAN-999"
++    )
++    assert rep_missing_pkt.ok is False
++
++    # refresh_manifest_atomically cleans temp file on Path.replace failure
++    with (
++        patch("pathlib.Path.replace", side_effect=OSError("replace fail")),
++        pytest.raises(OSError, match="replace fail"),
++    ):
++        refresh_manifest_atomically(pkt, "abc\n")
++    assert list(pkt.glob(".changed-files-manifest.*.tmp")) == []
++
++
++def test_cli_output_errors_and_discovery_edge_branches(tmp_path: Path) -> None:
++    """Cover CLI empty/--json-out errors, truncation, and git discovery edge cases."""
++    repo = tmp_path / "repo"
++    long_name = "kanban/ops/" + ("very_long_missing_module_name_" * 4) + ".py"
++    pkt = _create_valid_packet(repo, "KAN-951")
++    assert (
++        run_verify_qa_packets(
++            positional_tickets=["KAN-951"],
++            repo_root=repo,
++            refresh_manifests=True,
++            stdout=io.StringIO(),
++            stderr=io.StringIO(),
++        )
++        == EXIT_OK
++    )
++    (pkt / "message-to-reality-checker.md").write_text(
++        f"## Turn-1 Primary Source Files\n\n- `{long_name}`\n",
++        encoding="utf-8",
++    )
++
++    # CLI empty + --json-out file path, NUL byte, directory target, and long detail truncation
++    empty_repo = tmp_path / "empty_repo"
++    empty_repo.mkdir()
++    _run_git(empty_repo, "init")
++    empty_json = tmp_path / "empty_out.json"
++    assert (
++        run_verify_qa_packets(
++            repo_root=empty_repo,
++            json_out=str(empty_json),
++            stdout=io.StringIO(),
++            stderr=io.StringIO(),
++        )
++        == EXIT_USAGE_OR_CONTAINMENT
++    )
++    assert json.loads(empty_json.read_text(encoding="utf-8"))["ok"] is False
++
++    # NUL byte in --json-out -> exit 2
++    assert (
++        run_verify_qa_packets(
++            positional_tickets=["KAN-951"],
++            repo_root=repo,
++            json_out="bad\x00.json",
++            stdout=io.StringIO(),
++            stderr=io.StringIO(),
++        )
++        == EXIT_USAGE_OR_CONTAINMENT
++    )
++    # Non-regular --json-out (directory) -> exit 2
++    assert (
++        run_verify_qa_packets(
++            positional_tickets=["KAN-951"],
++            repo_root=repo,
++            json_out=str(pkt),
++            stdout=io.StringIO(),
++            stderr=io.StringIO(),
++        )
++        == EXIT_USAGE_OR_CONTAINMENT
++    )
++    # Human mode on failing packet with long detail exercises _sanitize_ascii_cell truncation
++    out_trunc = io.StringIO()
++    assert (
++        run_verify_qa_packets(
++            positional_tickets=["KAN-951"],
++            repo_root=repo,
++            stdout=out_trunc,
++            stderr=io.StringIO(),
++        )
++        == EXIT_FAIL
++    )
++    assert "..." in out_trunc.getvalue()
++
++    # Replace failure inside _atomic_write_json_out triggers OSError -> exit 2 and temp cleanup
++    out_json_fail = tmp_path / "out_fail.json"
++    with patch("pathlib.Path.replace", side_effect=OSError("atomic fail")):
++        assert (
++            run_verify_qa_packets(
++                positional_tickets=["KAN-951"],
++                repo_root=repo,
++                json_out=str(out_json_fail),
++                stdout=io.StringIO(),
++                stderr=io.StringIO(),
++            )
++            == EXIT_USAGE_OR_CONTAINMENT
++        )
++    assert list(tmp_path.glob(".qa_verify_*.tmp")) == []
++
++    # Repeat flag_tickets and ctl_main with default cwd/args and non-existent qa_root
++    no_qa_repo = tmp_path / "no_qa_repo"
++    no_qa_repo.mkdir()
++    rep_no_qa = verify_single_packet(
++        repo_root=no_qa_repo, qa_root=no_qa_repo / "docs" / "qa", ticket="KAN-952"
++    )
++    assert rep_no_qa.ok is False
++
++    # qa_root being a regular file triggers CODE_INVALID_ENTRY
++    file_qa = tmp_path / "file_qa_repo"
++    (file_qa / "docs").mkdir(parents=True)
++    (file_qa / "docs" / "qa").write_text("not a dir", encoding="utf-8")
++    with pytest.raises(QAPacketContainmentError) as exc_qa_file:
++        verify_single_packet(repo_root=file_qa, qa_root=file_qa / "docs" / "qa", ticket="KAN-952")
++    assert exc_qa_file.value.code == CODE_INVALID_ENTRY
++
++
++def test_verifier_parser_and_review_edge_cases(tmp_path: Path) -> None:
++    """Cover Turn-1 parser edge lines, non-secret sk- tokens, and review fallback checks."""
++    repo = tmp_path / "repo"
++    pkt = _create_valid_packet(repo, "KAN-960")
++    # Non-secret lowercase sk- string + empty text scan + non-API/non-UI review missing N/A
++    (pkt / "git-diff.patch").write_text(
++        "diff --git a/kanban/ops/sample_mod.py b/kanban/ops/sample_mod.py\n"
++        "+css_class = 'sk-alllowercaseidentifieronly'\n",
++        encoding="utf-8",
++    )
++    (pkt / "api-specialist-review.md").write_text("Just a neutral comment.\n", encoding="utf-8")
++    (pkt / "ui-specialist-review.md").write_text("Just a neutral comment.\n", encoding="utf-8")
++    (pkt / "message-to-reality-checker.md").write_text(
++        "## Turn-1 Primary Source Files\n\n"
++        "| File | Exact HEAD Line Range |\n"
++        "| :--- | :--- |\n"
++        "| `docs/qa/KAN-960/git-diff.patch` | `L1-L2` |\n"
++        "- `kanban/ops/sample_mod.py` (`L1-L4`)\n"
++        "- kanban/ops\n\n"
++        "## Notes\n",
++        encoding="utf-8",
++    )
++    rep = verify_single_packet(repo_root=repo, qa_root=repo / "docs" / "qa", ticket="KAN-960")
++    assert "SECRET_TOKEN_DETECTED" not in rep.failures
++    assert "API_SPECIALIST_GATE" in rep.failures
++    assert "UI_SPECIALIST_GATE" in rep.failures
++    assert "MISSING_PRIMARY_SOURCE_FILE" in rep.failures
++
++    # Missing ui-specialist-review.md and <3 PNG screenshots when UI file touched
++    (pkt / "ui-specialist-review.md").unlink()
++    rep_no_ui = verify_single_packet(repo_root=repo, qa_root=repo / "docs" / "qa", ticket="KAN-960")
++    assert "UI_SPECIALIST_GATE" in rep_no_ui.failures
++    assert "CORE_ARTIFACTS_PRESENT" in rep_no_ui.failures
++
++    # UI file touched + APPROVED + only 1 PNG -> fails MIN_UI_SCREENSHOTS
++    (repo / "kanban" / "web").mkdir(parents=True)
++    (repo / "kanban" / "web" / "Page.tsx").write_text("export const A = 1;\n", encoding="utf-8")
++    (pkt / "ui-specialist-review.md").write_text("Verdict: APPROVED\n", encoding="utf-8")
++    _make_png(pkt / "screenshots" / "desktop.png")
++    (pkt / "message-to-reality-checker.md").write_text(
++        "## Turn-1 Primary Source Files\n\n- `kanban/web/Page.tsx`\n",
++        encoding="utf-8",
++    )
++    rep_one_png = verify_single_packet(
++        repo_root=repo, qa_root=repo / "docs" / "qa", ticket="KAN-960"
++    )
++    assert "UI_SPECIALIST_GATE" in rep_one_png.failures
++
++    # Missing build-check / unit-test-results / message-to-reality-checker
++    (pkt / "build-check.txt").unlink()
++    (pkt / "unit-test-results.txt").unlink()
++    (pkt / "message-to-reality-checker.md").unlink()
++    rep_empty_core = verify_single_packet(
++        repo_root=repo, qa_root=repo / "docs" / "qa", ticket="KAN-960"
++    )
++    assert "CORE_ARTIFACTS_PRESENT" in rep_empty_core.failures
++    assert "UNIT_TESTS_EXIT_ZERO" in rep_empty_core.failures
++    assert "BUILD_CHECK_CLEAN" in rep_empty_core.failures
++
++    # ctl_main default cwd invocation with --allow-empty (no explicit tickets)
++    empty_git = tmp_path / "empty_git"
++    empty_git.mkdir()
++    _run_git(empty_git, "init")
++    assert ctl_main(["verify-qa-packets", "--repo-root", str(empty_git), "--allow-empty"]) == 0
++
++
++def test_discovery_edge_branches(tmp_path: Path) -> None:
++    """Cover git porcelain discovery, symlinked packet dirs, and missing git errors."""
++    empty_repo = tmp_path / "empty_repo"
++    empty_repo.mkdir()
++    _run_git(empty_repo, "init")
++
++    assert discover_changed_ticket_keys(empty_repo, empty_repo / "docs" / "qa") == []
++    assert discover_all_ticket_keys(empty_repo, empty_repo / "docs" / "qa") == []
++    (empty_repo / "docs" / "qa" / "not-a-ticket").mkdir(parents=True)
++    with (
++        patch("kanban.ops.qa_packet_verifier.shutil.which", return_value=None),
++        pytest.raises(QAPacketUsageError),
++    ):
++        discover_changed_ticket_keys(empty_repo, empty_repo / "docs" / "qa")
++    with (
++        patch(
++            "kanban.ops.qa_packet_verifier.subprocess.run",
++            return_value=SimpleNamespace(returncode=128, stdout=b"", stderr=b"fatal"),
++        ),
++        pytest.raises(QAPacketUsageError),
++    ):
++        discover_changed_ticket_keys(empty_repo, empty_repo / "docs" / "qa")
++
++    rename_stdout = (
++        b"R  docs/qa/KAN-800/a.txt\x00docs/qa/KAN-799/a.txt\x00"
++        b" D docs/qa/KAN-801/gone.txt\x00"
++        b"M  other/file.txt\x00"
++    )
++    (empty_repo / "docs" / "qa" / "KAN-800").mkdir(parents=True)
++    with patch(
++        "kanban.ops.qa_packet_verifier.subprocess.run",
++        return_value=SimpleNamespace(returncode=0, stdout=rename_stdout, stderr=b""),
++    ):
++        assert discover_changed_ticket_keys(empty_repo, empty_repo / "docs" / "qa") == ["KAN-800"]
++
++    assert discover_all_ticket_keys(empty_repo, empty_repo / "docs" / "qa") == ["KAN-800"]
++
++    # Duplicate keys, short token, non-ticket dir, and symlink dir in git porcelain discovery
++    dup_stdout = (
++        b"XY\x00"
++        b"?? docs/qa/not-ticket/a.txt\x00"
++        b"M  docs/qa/KAN-800/a.txt\x00"
++        b"M  docs/qa/KAN-800/b.txt\x00"
++    )
++    with patch(
++        "kanban.ops.qa_packet_verifier.subprocess.run",
++        return_value=SimpleNamespace(returncode=0, stdout=dup_stdout, stderr=b""),
++    ):
++        assert discover_changed_ticket_keys(empty_repo, empty_repo / "docs" / "qa") == ["KAN-800"]
++
++    (empty_repo / "docs" / "qa" / "KAN-777").symlink_to(tmp_path)
++    with (
++        patch(
++            "kanban.ops.qa_packet_verifier.subprocess.run",
++            return_value=SimpleNamespace(
++                returncode=0, stdout=b"?? docs/qa/KAN-777/a.txt\x00", stderr=b""
++            ),
++        ),
++        pytest.raises(QAPacketContainmentError) as exc_chg_sym,
++    ):
++        discover_changed_ticket_keys(empty_repo, empty_repo / "docs" / "qa")
++    assert exc_chg_sym.value.code == CODE_SYMLINK_ESCAPE
++
++    with pytest.raises(QAPacketContainmentError) as exc_all_sym:
++        discover_all_ticket_keys(empty_repo, empty_repo / "docs" / "qa")
++    assert exc_all_sym.value.code == CODE_SYMLINK_ESCAPE
++
++
++def test_additional_verifier_coverage_branches(tmp_path: Path) -> None:
++    """Cover remaining packet verifier helper branches for >=95% branch+stmt coverage."""
++    from kanban.ops.qa_packet_verifier import (  # noqa: PLC0415
++        collect_packet_files,
++        inspect_png_file,
++        parse_turn1_primary_source_files,
++        scan_text_for_zero_echo_secrets,
++    )
++
++    assert scan_text_for_zero_echo_secrets("empty.txt", "") == []
++    parsed_misc = parse_turn1_primary_source_files(
++        "## Turn-1 Primary Source Files\n\n"
++        "| |\n"
++        "-   \n"
++        "Random prose line\n"
++        "- `kanban/ops/a.py`\n"
++        "## Next\n"
++    )
++    assert [e.rel_path for e in parsed_misc] == ["kanban/ops/a.py"]
++
++    with pytest.raises(ValueError, match="Failed to read PNG file"):
++        inspect_png_file(tmp_path / "missing.png")
++
++    repo = tmp_path / "repo_cov"
++    pkt = _create_valid_packet(repo, "KAN-970")
++    # Secret file inside packet dir rejected
++    (pkt / ".env").write_text("SECRET=1\n", encoding="utf-8")
++    with pytest.raises(QAPacketContainmentError) as exc_sec:
++        collect_packet_files(pkt, resolved_repo_root=repo.resolve())
++    assert exc_sec.value.code == CODE_SECRET_PATH_DENIED
++    (pkt / ".env").unlink()
++
++    # Non-directory passed to collect_packet_files rejected
++    reg_file = repo / "reg.txt"
++    reg_file.write_text("hi", encoding="utf-8")
++    with pytest.raises(QAPacketContainmentError) as exc_nd:
++        collect_packet_files(reg_file)
++    assert exc_nd.value.code == CODE_INVALID_ENTRY
++
++    # Primary source path is a directory -> MISSING_PRIMARY_SOURCE_FILE
++    (repo / "kanban" / "ops" / "subdir").mkdir(parents=True)
++    (pkt / "message-to-reality-checker.md").write_text(
++        "## Turn-1 Primary Source Files\n\n- `kanban/ops/subdir`\n",
++        encoding="utf-8",
++    )
++    (pkt / "unit-test-results.txt").write_text("1 failed\n", encoding="utf-8")
++    (pkt / "build-check.txt").write_text("SyntaxError: oops\n", encoding="utf-8")
++    rep = verify_single_packet(repo_root=repo, qa_root=repo / "docs" / "qa", ticket="KAN-970")
++    assert "MISSING_PRIMARY_SOURCE_FILE" in rep.failures
++    assert "UNIT_TESTS_EXIT_ZERO" in rep.failures
++    assert "BUILD_CHECK_CLEAN" in rep.failures
++
++    # Non-regular FIFO passed as --json-out -> exit 2
++    fifo_out = tmp_path / "out.fifo"
++    os.mkfifo(fifo_out)
++    assert (
++        run_verify_qa_packets(
++            positional_tickets=["KAN-970"],
++            repo_root=repo,
++            json_out=str(fifo_out),
++            stdout=io.StringIO(),
++            stderr=io.StringIO(),
++        )
++        == EXIT_USAGE_OR_CONTAINMENT
++    )
