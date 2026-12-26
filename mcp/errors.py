@@ -118,12 +118,56 @@ class KbMcpError(Exception):
         self.did_you_mean: Final[list[str] | None] = did_you_mean
         self.closest_match: Final[list[dict[str, Any]] | None] = closest_match
 
+    def _is_redundant_hint(self) -> bool:
+        """Return True when hint duplicates message or merely repeats valid_options."""
+        if not self.hint:
+            return False
+        hint_norm = self.hint.strip()
+        if hint_norm == self.message.strip():
+            return True
+        if not self.valid_options:
+            return False
+        opts_strs = [str(opt) for opt in self.valid_options]
+        markers = (
+            str(self.valid_options),
+            str(opts_strs),
+            ", ".join(opts_strs),
+            " or ".join(repr(x) for x in opts_strs),
+            " or ".join(opts_strs),
+        )
+        for marker in markers:
+            if not marker:
+                continue
+            if hint_norm == marker:
+                return True
+            if marker in hint_norm:
+                prefix, suffix = hint_norm.split(marker, 1)
+                prefix_low = prefix.strip().lower()
+                if not suffix.strip() and (
+                    prefix_low
+                    in (
+                        "valid options:",
+                        "allowed target states:",
+                        "supported actions:",
+                        "allowed parameters:",
+                        "valid values:",
+                        "allowed values:",
+                        "options:",
+                    )
+                    or prefix_low.endswith(
+                        ("valid options:", "allowed target states:", "supported actions:")
+                    )
+                ):
+                    return True
+        return False
+
     def to_yaml(self) -> str:
         """Serialize error payload containing code, message, optional hint, candidates, blockers."""
         payload: dict[str, Any] = {
             "code": self.code.value,
             "message": self.message,
         }
+        effective_hint = None if self._is_redundant_hint() else self.hint
         optional_fields: tuple[tuple[str, Any], ...] = (
             ("field", self.field),
             ("valid_options", self.valid_options),
@@ -131,9 +175,7 @@ class KbMcpError(Exception):
             ("closest_match", self.closest_match),
             ("allowed_tools", self.allowed_tools),
             ("budget", self.budget),
-            ("hint", self.hint),
-            ("fix_hint", self.fix_hint),
-            ("cli_example", self.cli_example),
+            ("hint", effective_hint),
             ("candidates", self.candidates),
             ("blockers", self.blockers),
         )

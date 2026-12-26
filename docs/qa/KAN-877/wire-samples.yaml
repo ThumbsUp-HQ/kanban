@@ -1,0 +1,38 @@
+# KAN-877 Wire Output Samples
+# 1. dump_yaml(width=1000) & single-line ': ' single-quoting & multiline '|' block:
+long_summary: prefix_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx_suffix
+colon_summary: 'feat: add pre-validation alias normalizer'
+description_markdown: |-
+  Heading: Section 1
+  Body: Multiline preserved
+
+# 2. KbMcpError.to_yaml() wire deduplication (fix_hint & cli_example omitted on wire):
+error: {code: NOT_FOUND, message: ticket not found, field: identifier, hint: Verify identifier in target project.}
+
+# 3. KbMcpError.to_yaml() redundant valid_options hint omitted:
+error:
+  code: VALIDATION_FAILED
+  message: Unknown parameter 'foo' for tool 'update_ticket'
+  field: foo
+  valid_options: [identifier, summary]
+
+# 4. Compact surface initialize.instructions & UTF-8 byte lengths:
+# surface=agent bytes=573
+surface: agent
+bytes: 573
+instructions: |-
+  Keys: KAN, KAN-1, @user. Pass 'help' (e.g. identifier='help', project='help') for options. Omit project/parent in children[].
+  Tools: search_tickets(query?,project?,lod?), read_ticket(identifier,lod?), create_ticket(project,summary,parent?,children?), update_ticket(identifier,if_match?,summary?,description_markdown?), begin_work(identifier,plan_markdown), transition_ticket(identifier,to_state), complete_work(identifier|identifiers,summary_markdown?), add_comment(identifier,body_markdown), link_objects(source,target,link_type), update_workpad(identifier,body_markdown).
+
+# surface=docs bytes=239
+surface: docs
+bytes: 239
+instructions: |-
+  Docs/Pages/Stickies. Pass id='help' for options.
+  Tools: search(id?|query?,type?,project?,lod?), create(type,title,content?,project?,parent?,color?,links?), update(id,type?,title?,content?,original_text?,replacement_text?,if_match?,links?).
+
+# surface=admin bytes=221
+surface: admin
+bytes: 221
+instructions: Admin surface (AAL2 required for /api/v1/admin/*). Pass action='help' on any tool for schema/options. Destructive ops use 2-stage confirmation via destructive_lifecycle(action='request_delete'|'execute_delete'|'restore').
+

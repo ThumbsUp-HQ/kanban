@@ -187,8 +187,9 @@ async def test_case_2_rls_security_identical_404(agent_test_env: AgentTestEnv) -
     parsed = yaml.safe_load(text_sec)
     assert parsed["error"]["code"] == "NOT_FOUND"
     assert parsed["error"]["message"] == "ticket not found"
-    assert "fix_hint" in parsed["error"]
-    assert "cli_example" in parsed["error"]
+    assert "hint" in parsed["error"]
+    assert "fix_hint" not in parsed["error"]
+    assert "cli_example" not in parsed["error"]
 
 
 @pytest.mark.asyncio

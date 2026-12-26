@@ -180,3 +180,20 @@ def test_free_text_secret_scrubbing_in_yaml_and_dict() -> None:
     # 3. Normal Markdown formatting preserved
     assert "# Security Audit Findings" in dumped
     assert "**bold** and `code` formatting" in dumped
+
+
+def test_wide_line_wrap_1000_and_colon_space_single_quoting() -> None:
+    """Verify width=1000 avoids premature wrapping and ': ' strings single-quote safely."""
+    long_line = "prefix_" + ("x" * 240) + "_suffix"
+    rendered_long = dump_yaml({"summary": long_line})
+    assert rendered_long == f"summary: {long_line}\n"
+
+    colon_str = "feat: add support for it's YAML quoting"
+    rendered_colon = dump_yaml({"summary": colon_str})
+    assert rendered_colon == "summary: 'feat: add support for it''s YAML quoting'\n"
+    assert yaml.safe_load(rendered_colon)["summary"] == colon_str
+
+    multiline_colon = "Line 1: heading\nLine 2: details"
+    rendered_multi = dump_yaml({"description_markdown": multiline_colon})
+    assert "description_markdown: |" in rendered_multi
+    assert yaml.safe_load(rendered_multi)["description_markdown"] == multiline_colon

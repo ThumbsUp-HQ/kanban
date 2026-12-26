@@ -1,0 +1,69 @@
+$ KB_TEST_PGHOST=/tmp/kb-pgsock-b877 uv run coverage run -m pytest -W error mcp/tests/ -q
+........................................................................ [ 95%]
+.........................                                                [100%]
+601 passed in 212.27s (0:03:32)
+
+$ uv run coverage report -m --include="mcp/yaml_out.py,mcp/errors.py,mcp/registry.py,mcp/protocol.py,mcp/surfaces/agent/complete_work.py,mcp/surfaces/agent/__init__.py"
+Name                                  Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------
+mcp/errors.py                           113      2     18      2    97%   140, 142
+mcp/protocol.py                        1060     24    490     28    97%   488, 622->619, 658->648, 664->exit, 688->exit, 690->exit, 701, 727, 787->exit, 923, 927-933, 971, 1092, 1124, 1157, 1232-1233, 1342, 1358->1374, 1465->1470, 1467->1470, 1595->1601, 1775->1812, 1882-1887, 1932-1938, 2029-2030, 2199->2324, 2211, 2574, 2612->exit, 2676, 2692->2694
+mcp/registry.py                          43      0      4      0   100%
+mcp/surfaces/agent/__init__.py           26      0      0      0   100%
+mcp/surfaces/agent/complete_work.py     191      3     92      1    99%   165-166, 312
+mcp/yaml_out.py                          84      0     42      0   100%
+---------------------------------------------------------------------------------
+TOTAL                                  1517     29    646     31    97%
+
+$ uv run pytest -p no:database.testing.pg_harness -W error mcp/tests/test_yaml_out.py mcp/tests/test_progressive_disclosure_errors.py mcp/tests/test_protocol.py -v
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-877-a544cb90/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-877-a544cb90
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 40 items
+
+mcp/tests/test_yaml_out.py::test_strip_empty_nested_structures PASSED    [  2%]
+mcp/tests/test_yaml_out.py::test_strip_empty_top_level_empties PASSED    [  5%]
+mcp/tests/test_yaml_out.py::test_flow_style_for_scalar_lists_and_small_dicts PASSED [  7%]
+mcp/tests/test_yaml_out.py::test_multiline_markdown_renders_as_literal_block PASSED [ 10%]
+mcp/tests/test_yaml_out.py::test_dump_set_raises_type_error PASSED       [ 12%]
+mcp/tests/test_yaml_out.py::test_dump_custom_class_raises_type_error PASSED [ 15%]
+mcp/tests/test_yaml_out.py::test_dump_empty_cases PASSED                 [ 17%]
+mcp/tests/test_yaml_out.py::test_free_text_secret_scrubbing_in_yaml_and_dict PASSED [ 20%]
+mcp/tests/test_yaml_out.py::test_wide_line_wrap_1000_and_colon_space_single_quoting PASSED [ 22%]
+mcp/tests/test_progressive_disclosure_errors.py::test_format_flag_val_and_cli_example PASSED [ 25%]
+mcp/tests/test_progressive_disclosure_errors.py::test_kb_mcp_error_to_yaml_and_fields PASSED [ 27%]
+mcp/tests/test_progressive_disclosure_errors.py::test_protocol_pre_dispatch_unknown_param_semantic_alias PASSED [ 30%]
+mcp/tests/test_progressive_disclosure_errors.py::test_protocol_pre_dispatch_unknown_param_fuzzy_difflib PASSED [ 32%]
+mcp/tests/test_progressive_disclosure_errors.py::test_protocol_pre_dispatch_missing_required_parameter PASSED [ 35%]
+mcp/tests/test_progressive_disclosure_errors.py::test_protocol_pre_dispatch_invalid_enum_value PASSED [ 37%]
+mcp/tests/test_progressive_disclosure_errors.py::test_protocol_pre_dispatch_type_and_pattern_validations PASSED [ 40%]
+mcp/tests/test_progressive_disclosure_errors.py::test_protocol_tool_not_found_progressive_disclosure PASSED [ 42%]
+mcp/tests/test_progressive_disclosure_errors.py::test_enrich_progressive_disclosure_domain_errors PASSED [ 45%]
+mcp/tests/test_progressive_disclosure_errors.py::test_docs_apply_patch_progressive_disclosure PASSED [ 47%]
+mcp/tests/test_progressive_disclosure_errors.py::test_admin_map_cycle_error_progressive_disclosure PASSED [ 50%]
+mcp/tests/test_progressive_disclosure_errors.py::test_jit_help_bypass_pre_dispatch PASSED [ 52%]
+mcp/tests/test_progressive_disclosure_errors.py::test_protocol_pre_dispatch_special_cases PASSED [ 55%]
+mcp/tests/test_progressive_disclosure_errors.py::test_protocol_pre_dispatch_object_type_and_enum_fuzzy PASSED [ 57%]
+mcp/tests/test_progressive_disclosure_errors.py::test_docs_update_sticky_diff_patch_and_links_coverage PASSED [ 60%]
+mcp/tests/test_progressive_disclosure_errors.py::test_not_found_regression_progressive_disclosure PASSED [ 62%]
+mcp/tests/test_progressive_disclosure_errors.py::test_kb_mcp_error_to_yaml_omits_redundant_hints PASSED [ 65%]
+mcp/tests/test_protocol.py::test_case_1_positive_initialize_and_tools_list PASSED [ 67%]
+mcp/tests/test_protocol.py::test_case_3_protocol_negatives PASSED        [ 70%]
+mcp/tests/test_protocol.py::test_disallowed_origin_rejection PASSED      [ 72%]
+mcp/tests/test_protocol.py::test_case_4_session_store_capacity_and_idle_ttl PASSED [ 75%]
+mcp/tests/test_protocol.py::test_case_6_transcript_redaction_unit PASSED [ 77%]
+mcp/tests/test_protocol.py::test_protocol_additional_edge_cases PASSED   [ 80%]
+mcp/tests/test_protocol.py::test_method_not_allowed_and_tool_result_types PASSED [ 82%]
+mcp/tests/test_protocol.py::test_protocol_helper_branches PASSED         [ 85%]
+mcp/tests/test_protocol.py::test_protocol_advanced_dispatch_branches PASSED [ 87%]
+mcp/tests/test_protocol.py::test_protocol_schema_validation_special_branches PASSED [ 90%]
+mcp/tests/test_protocol.py::test_protocol_initialize_and_admin_scope_branches PASSED [ 92%]
+mcp/tests/test_protocol.py::test_case_13_protocol_coverage_exhaustion PASSED [ 95%]
+mcp/tests/test_protocol.py::test_mcp_protocol_version_negotiation_and_http_methods PASSED [ 97%]
+mcp/tests/test_protocol.py::test_pre_scope_semantic_aliases_and_pre_validate_security_ordering PASSED [100%]
+
+============================== 40 passed in 0.31s ==============================

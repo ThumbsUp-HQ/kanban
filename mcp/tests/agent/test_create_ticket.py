@@ -609,7 +609,8 @@ async def test_create_ticket_child_inheritance_hints(agent_test_env: AgentTestEn
     assert err_proj["hint"] == (
         "Omit 'project' inside children[]; child issues automatically inherit the root project."
     )
-    assert "kanban-cli-agent create_ticket" in str(err_proj.get("cli_example", ""))
+    assert "fix_hint" not in err_proj
+    assert "cli_example" not in err_proj
 
     # 2. Child with parent -> specific inheritance hint
     res_parent = await _call_create_ticket(
@@ -628,7 +629,8 @@ async def test_create_ticket_child_inheritance_hints(agent_test_env: AgentTestEn
     assert err_parent["hint"] == (
         "Omit 'parent' inside children[]; each child's parent is its enclosing node in children[]."
     )
-    assert "kanban-cli-agent create_ticket" in str(err_parent.get("cli_example", ""))
+    assert "fix_hint" not in err_parent
+    assert "cli_example" not in err_parent
 
     # 3. Child with unknown key -> allowed child parameters hint
     res_unknown = await _call_create_ticket(

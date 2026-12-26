@@ -112,9 +112,11 @@ class InlineSafeDumper(yaml.SafeDumper):
 
 
 def _represent_str(dumper: yaml.SafeDumper, data: str) -> yaml.Node:
-    """Represent strings with newlines using literal block style |."""
+    """Represent multiline strings with | and single-line ': ' strings with single quotes."""
     if "\n" in data:
         return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="|")
+    if ": " in data:
+        return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="'")
     return dumper.represent_scalar("tag:yaml.org,2002:str", data)
 
 
@@ -181,5 +183,5 @@ def dump_yaml(
         Dumper=InlineSafeDumper,
         sort_keys=False,
         allow_unicode=True,
-        width=120,
+        width=1000,
     )

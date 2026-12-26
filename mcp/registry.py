@@ -35,6 +35,7 @@ class ToolSpec:
     input_schema: dict[str, Any]
     surface: Surface
     handler: Callable[[dict[str, Any]], Awaitable[Any] | Any]
+    pre_validate: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 
 
 class ToolRegistry:
