@@ -101,7 +101,16 @@ function asRecord(value: unknown): Record<string, unknown> | null {
  * untrusted network fields to prevent log injection.
  */
 export function sanitizeLogField(value: string): string {
-  return value.replace(/[\r\n]/g, ' ').replace(/[^\x20-\x7e]/g, '');
+  const chars: string[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code === 0x0a || code === 0x0d) {
+      chars.push(' ');
+    } else if (code >= 0x20 && code <= 0x7e) {
+      chars.push(String.fromCharCode(code));
+    }
+  }
+  return chars.join('');
 }
 
 export interface RealtimeSessionState {

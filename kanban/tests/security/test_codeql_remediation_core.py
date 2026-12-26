@@ -30,7 +30,7 @@ from kanban.api.v1.admin.imports import (
 from kanban.auth.identity import ExternalIdentityAssertion, IdentityResolver, ResolvedLogin
 from kanban.auth.oidc.flow import OidcFlow
 from kanban.custom_fields.executor import build_issue_context
-from kanban.logging import sanitize_log_arg
+from kanban.logging import KanbanLogFormatter, sanitize_log_arg
 from kanban.runners.hub import ConnectedRunner, RunnerWssHub
 from kanban.security.envelope import StaticKekProvider, seal_card_secret
 from kanban.security.keys import KeyMaterial, derive_subkey
@@ -151,32 +151,51 @@ def test_url_matches_host_strict_and_spoof_resistance() -> None:
 
 
 def test_sanitize_log_arg_strips_crlf_ansi_and_secrets() -> None:
-    """sanitize_log_arg neutralizes CRLF, ANSI escapes, and secrets."""
+    """sanitize_log_arg neutralizes CRLF/ANSI/controls; KanbanLogFormatter scrubs secrets."""
     assert sanitize_log_arg(None) == ""
+    assert sanitize_log_arg("") == ""
     assert sanitize_log_arg(42) == "42"
 
-    injected = "card-slug\r\nFAKE LOG ENTRY\x1b[31mred\x1b[0m\u2028next"
+    injected = "card-slug\r\nFAKE LOG ENTRY\x1b[31mred\x1b[0m\u2028next\x00"
     cleaned = sanitize_log_arg(injected)
     assert "\r" not in cleaned
     assert "\n" not in cleaned
     assert "\x1b" not in cleaned
+    assert "\x00" not in cleaned
     assert "card-slug" in cleaned
 
-    secret_val = "kb_setup_abcdefghijklmnopqrstuvwxyz123456\npassword=my_secret_pass"
-    scrubbed_token = sanitize_log_arg("kb_setup_abcdefghijklmnopqrstuvwxyz123456\r\nnext")
-    assert "\r" not in scrubbed_token
-    assert "\n" not in scrubbed_token
-    assert "abcdefghijklmnopqrstuvwxyz" not in scrubbed_token
-    assert "[REDACTED:SETUP_TOKEN]" in scrubbed_token
+    # Formatter scrubs secrets when sanitized args are emitted via logging
+    synthetic_setup = "kb_setup_" + "abcdefghijklmnopqrstuvwxyz123456"
+    sanitized_arg = sanitize_log_arg(f"{synthetic_setup}\r\nnext")
+    assert "\r" not in sanitized_arg
+    assert "\n" not in sanitized_arg
+    rec = logging.LogRecord(
+        name="kanban.test",
+        level=logging.WARNING,
+        pathname=__file__,
+        lineno=1,
+        msg="Rejected token %s",
+        args=(sanitized_arg,),
+        exc_info=None,
+    )
+    formatted = KanbanLogFormatter().format(rec)
+    assert "abcdefghijklmnopqrstuvwxyz" not in formatted
+    assert "[REDACTED:SETUP_TOKEN]" in formatted
 
-    scrubbed_kv = sanitize_log_arg("prefix password=my_secret_pass\nnext")
-    assert "\n" not in scrubbed_kv
-    assert "my_secret_pass" not in scrubbed_kv
-    assert "[REDACTED:SECRET]" in scrubbed_kv
-
-    scrubbed_multi = sanitize_log_arg(secret_val)
-    assert "\n" not in scrubbed_multi
-    assert "abcdefghijklmnopqrstuvwxyz" not in scrubbed_multi
+    kv_arg = sanitize_log_arg("prefix password=my_secret_pass\nnext")
+    assert "\n" not in kv_arg
+    kv_rec = logging.LogRecord(
+        name="kanban.test",
+        level=logging.WARNING,
+        pathname=__file__,
+        lineno=1,
+        msg="Rejected input %s",
+        args=(kv_arg,),
+        exc_info=None,
+    )
+    formatted_kv = KanbanLogFormatter().format(kv_rec)
+    assert "my_secret_pass" not in formatted_kv
+    assert "[REDACTED:SECRET]" in formatted_kv
 
 
 @pytest.mark.asyncio

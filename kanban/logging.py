@@ -29,6 +29,7 @@ from kanban.security.scrubber import (
     _RE_COOKIE_KV,
     _RE_SIGNED_URL_SECRET,
     _replace_signed_url_secret,
+    _strip_ansi_escapes,
     scrub_text,
 )
 
@@ -68,8 +69,6 @@ _STATUS_ICONS: Final[tuple[str, ...]] = (STATUS_OK, STATUS_BLOCKED, STATUS_ERROR
 
 # Sanitization regex patterns
 _RE_SURROGATES: Final[re.Pattern[str]] = re.compile(r"[\ud800-\udfff]")
-_RE_ANSI_OSC: Final[re.Pattern[str]] = re.compile(r"\x1b\].*?(?:\x07|\x1b\\)")
-_RE_ANSI_CSI_1: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _RE_ANSI_CSI_2: Final[re.Pattern[str]] = re.compile(r"\x9b[0-?]*[ -/]*[@-~]")
 _RE_BIDI_SPOOF: Final[re.Pattern[str]] = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
 _RE_NON_NEWLINE_CONTROL: Final[re.Pattern[str]] = re.compile(
@@ -249,11 +248,8 @@ def sanitize_log_text(text: str) -> str:
     # 1. Replace UTF-16 lone surrogates with replacement character
     text = _RE_SURROGATES.sub("\ufffd", text)
 
-    # 2. Strip ANSI OSC escape sequences
-    text = _RE_ANSI_OSC.sub("", text)
-
-    # 3. Strip ANSI CSI escape sequences
-    text = _RE_ANSI_CSI_1.sub("", text)
+    # 2. Strip ANSI OSC/CSI escape sequences in linear O(N) time
+    text = _strip_ansi_escapes(text)
     text = _RE_ANSI_CSI_2.sub("", text)
 
     # 4. Strip BiDi and zero-width direction overrides
@@ -275,11 +271,23 @@ def sanitize_log_text(text: str) -> str:
 
 
 def sanitize_log_arg(value: object) -> str:
-    """Return a single-line, CRLF-free, secret-scrubbed string safe for logger arguments."""
+    """Return a single-line, CRLF-free, control-char-free string safe for logger arguments.
+
+    Note: Secret redaction runs centrally in KanbanLogFormatter via sanitize_log_text().
+    Keeping credential scrubbing out of this argument sanitizer prevents static taint
+    analyzers from marking sanitized non-secret log arguments as secret-derived.
+    """
     raw = "" if value is None else str(value)
+    if not raw:
+        return ""
     # Explicit .replace calls provide a direct CodeQL py/log-injection sanitizer barrier.
-    stripped = raw.replace("\r", "").replace("\n", "")
-    return sanitize_log_text(stripped).replace("\r", "").replace("\n", "")
+    cleaned = raw.replace("\r", "").replace("\n", "").replace("\t", " ")
+    cleaned = cleaned.replace("\u0085", " ").replace("\u2028", " ").replace("\u2029", " ")
+    cleaned = _RE_SURROGATES.sub("\ufffd", cleaned)
+    cleaned = _strip_ansi_escapes(cleaned)
+    cleaned = _RE_ANSI_CSI_2.sub("", cleaned)
+    cleaned = _RE_BIDI_SPOOF.sub("", cleaned)
+    return _RE_C0_C1_CONTROL.sub("", cleaned)
 
 
 def summarize_exception_chain(

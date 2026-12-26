@@ -224,22 +224,38 @@ const SECTION_ANCHOR_ALIASES: Readonly<Record<string, string>> = {
   'activity-stream-and-audit-ledger': '4-tab-activity-feed-and-audit-history',
 };
 
+function findElementByIdInRoot(root: ParentNode, id: string): Element | null {
+  if (!id) {
+    return null;
+  }
+  if ('getElementById' in root && typeof root.getElementById === 'function') {
+    return (root as Document | ShadowRoot).getElementById(id);
+  }
+  const candidates = root.querySelectorAll('[id]');
+  for (const el of candidates) {
+    if (el.id === id) {
+      return el;
+    }
+  }
+  return null;
+}
+
 export function resolveSectionElement(root: ParentNode, rawAnchor: string): Element | null {
   const cleanId = slugifyAnchor(rawAnchor);
-  const direct = root.querySelector(`[id="${cleanId}"]`);
+  const direct = findElementByIdInRoot(root, cleanId);
   if (direct) {
     return direct;
   }
   const aliasedId = SECTION_ANCHOR_ALIASES[cleanId];
   if (aliasedId !== undefined) {
-    const aliased = root.querySelector(`[id="${aliasedId}"]`);
+    const aliased = findElementByIdInRoot(root, aliasedId);
     if (aliased) {
       return aliased;
     }
   }
   const canonicalId = cleanId.replace(/^[0-9]+-/, '').replace(/-{2,}/g, '-');
   return canonicalId.length > 0 && canonicalId !== cleanId
-    ? root.querySelector(`[id="${canonicalId}"]`)
+    ? findElementByIdInRoot(root, canonicalId)
     : null;
 }
 

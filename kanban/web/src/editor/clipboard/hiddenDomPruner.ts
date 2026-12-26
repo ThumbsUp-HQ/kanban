@@ -193,7 +193,7 @@ const PRUNE_PURIFY_CONFIG = {
   FORBID_TAGS: NON_CONTENT_TAG_LIST,
   ADD_FORBID_CONTENTS: NON_CONTENT_TAG_LIST,
   ADD_ATTR: ['hidden', 'aria-hidden'],
-  ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|attachment):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
+  ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|attachment):|[^a-z]|[a-z+.-]+(?:[^a-z+.:\-]|$))/i,
 };
 
 function isBenignCharsetMeta(el: Element): boolean {
