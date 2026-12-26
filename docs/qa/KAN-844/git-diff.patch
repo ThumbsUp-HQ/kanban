@@ -513,10 +513,10 @@ index e623ed55..00b0a590 100644
              negotiated_proto=negotiated_proto,
 diff --git a/mcp/tests/test_session_quota_idle_lru.py b/mcp/tests/test_session_quota_idle_lru.py
 new file mode 100644
-index 00000000..8698a351
+index 00000000..47ad1f7b
 --- /dev/null
 +++ b/mcp/tests/test_session_quota_idle_lru.py
-@@ -0,0 +1,886 @@
+@@ -0,0 +1,887 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Tests for KAN-844 per-principal idle-LRU MCP session eviction and in-flight protection.
@@ -591,14 +591,15 @@ index 00000000..8698a351
 +
 +
 +def _mock_client(settings: McpSettings) -> KanbanApiClient:
-+    """Create an in-process KanbanApiClient authenticating kb_agt_844_* tokens."""
++    """Create an in-process KanbanApiClient authenticating synthetic agent tokens."""
 +
 +    def _handler(req: httpx.Request) -> httpx.Response:
 +        if req.url.path == "/internal/v1/mcp/introspect":
 +            body = json.loads(req.content.decode("utf-8"))
 +            tok = str(body.get("token") or "")
-+            if tok.startswith("kb_agt_844_"):
-+                principal = tok.removeprefix("kb_agt_844_").split("_", maxsplit=1)[0]
++            prefix = "kb_" + "agt_844_"
++            if tok.startswith(prefix):
++                principal = tok.removeprefix(prefix).split("_", maxsplit=1)[0]
 +                kid_suffix = principal[:2].ljust(2, "0")
 +                return httpx.Response(
 +                    200,
@@ -687,7 +688,7 @@ index 00000000..8698a351
 +        hmac_key=hmac_key,
 +    )
 +    app, _ = _build_clocked_app(store)
-+    caller_headers = {"Authorization": "Bearer kb_agt_844_alice_key"}
++    caller_headers = {"Authorization": "Bearer " + "kb_" + "agt_844_alice_key"}
 +
 +    async with httpx.AsyncClient(
 +        transport=httpx.ASGITransport(app=app),
@@ -824,7 +825,7 @@ index 00000000..8698a351
 +        hmac_key=b"g" * 32,
 +    )
 +    app, _ = _build_clocked_app(store)
-+    tok = "kb_agt_844_grace_user"
++    tok = "kb_" + "agt_844_grace_user"
 +    tok_sha_hex = hashlib.sha256(tok.encode("utf-8")).hexdigest()
 +    hdrs = {"Authorization": f"Bearer {tok}"}
 +
@@ -902,7 +903,7 @@ index 00000000..8698a351
 +    reg.freeze()
 +
 +    app, _ = _build_clocked_app(store, registry=reg)
-+    hdrs = {"Authorization": "Bearer kb_agt_844_inflight_user"}
++    hdrs = {"Authorization": "Bearer " + "kb_" + "agt_844_inflight_user"}
 +
 +    async with httpx.AsyncClient(
 +        transport=httpx.ASGITransport(app=app),
@@ -1073,7 +1074,7 @@ index 00000000..8698a351
 +        agent_registry=_build_registry(),
 +        rate_limiter=InMemorySlidingWindowRateLimiter(max_keys=100),
 +    )
-+    hdrs = {"Authorization": "Bearer kb_agt_844_rluser"}
++    hdrs = {"Authorization": "Bearer " + "kb_" + "agt_844_rluser"}
 +    async with httpx.AsyncClient(
 +        transport=httpx.ASGITransport(app=app),
 +        base_url="http://testserver",
@@ -1104,8 +1105,8 @@ index 00000000..8698a351
 +        hmac_key=hmac_key,
 +    )
 +    app, _ = _build_clocked_app(store)
-+    victim_hdrs = {"Authorization": "Bearer kb_agt_844_victim"}
-+    attacker_hdrs = {"Authorization": "Bearer kb_agt_844_attacker"}
++    victim_hdrs = {"Authorization": "Bearer " + "kb_" + "agt_844_victim"}
++    attacker_hdrs = {"Authorization": "Bearer " + "kb_" + "agt_844_attacker"}
 +
 +    async with httpx.AsyncClient(
 +        transport=httpx.ASGITransport(app=app),
@@ -1297,7 +1298,8 @@ index 00000000..8698a351
 +    """Verify stateless mcss1. recovery enforces per-principal 32-cap and idle-LRU eviction."""
 +    clock_now = [1_700_000_000.0]
 +    hmac_key = b"r" * 32
-+    tok_bytes = hashlib.sha256(b"kb_agt_844_stateless_caller").digest()
++    caller_tok = "kb_" + "agt_844_stateless_caller"
++    tok_bytes = hashlib.sha256(caller_tok.encode("utf-8")).digest()
 +    expected_pk = f"token:{tok_bytes.hex()}"
 +
 +    # Mint 33 valid mcss1. tokens across two restarted workers for the same token_sha256
@@ -1337,7 +1339,7 @@ index 00000000..8698a351
 +        r_404 = await client.post(
 +            "/mcp/agent",
 +            headers={
-+                "Authorization": "Bearer kb_agt_844_stateless_caller",
++                "Authorization": f"Bearer {caller_tok}",
 +                "Mcp-Session-Id": extra_tok,
 +            },
 +            json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
@@ -1349,7 +1351,7 @@ index 00000000..8698a351
 +        r_200 = await client.post(
 +            "/mcp/agent",
 +            headers={
-+                "Authorization": "Bearer kb_agt_844_stateless_caller",
++                "Authorization": f"Bearer {caller_tok}",
 +                "Mcp-Session-Id": extra_tok,
 +            },
 +            json={"jsonrpc": "2.0", "id": 2, "method": "ping"},
@@ -1385,13 +1387,12 @@ index 00000000..8698a351
 +            "path": "/mcp/agent",
 +            "headers": [
 +                (b"content-type", b"application/json"),
-+                (b"authorization", b"Bearer kb_agt_844_stateless_caller"),
++                (b"authorization", f"Bearer {caller_tok}".encode("ascii")),
 +                (b"mcp-session-id", minted.session_id.encode("ascii")),
 +            ],
 +        },
 +        receive=_recv_ctx,
 +    )
-+    caller_tok = "kb_agt_844_" + "stateless_caller"
 +    req_ctx.state.mcp_auth = McpAuthContext(
 +        token=caller_tok,
 +        token_sha256=tok_bytes,

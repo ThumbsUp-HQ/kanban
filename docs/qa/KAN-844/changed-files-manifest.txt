@@ -1,9 +1,9 @@
-912c06568c1353e050e06243841c5b8c62352ed88ecffeec314dd1544a71faee  mcp/protocol.py
-d469ff8c421c5aa9339c6367b1e717fc52fbda2541a66e9e8736a5adc05004ec  mcp/tests/test_session_quota_idle_lru.py
+bd5aceb95e0153e85dc8331e21106c0fc8a2915f843d83352d5f22c06eb2af87  docs/qa/KAN-844/api-specialist-review.md
 3e0aa38974023686ab72fc46958996bb2dc296eee9cf12c148d7c9dd9d1b9f96  docs/qa/KAN-844/build-check.txt
 3e2a31ca66b2d53f4450ebad80cadb6761c2b0a9e35d3d76519f8b64668ab1c0  docs/qa/KAN-844/contract-sample.json
-9bf451c93962a3e4c401a80ff5960eb56744493be31e9fd0664a59e3e9eff08e  docs/qa/KAN-844/git-diff.patch
-19815c7fb4b28e60a2a9ad462aa829314ea5b15270c476043d8608dffb849820  docs/qa/KAN-844/message-to-reality-checker.md
-297e18aef5aa9759ea67289f567dd42d51a847fd8d0dcc4b0e099fb187c3b300  docs/qa/KAN-844/unit-test-results.txt
-bd5aceb95e0153e85dc8331e21106c0fc8a2915f843d83352d5f22c06eb2af87  docs/qa/KAN-844/api-specialist-review.md
+04b82c4ffd4340f74e0f5cf326eaa9e57f4b5803e781b84daa50eec3f30d34c8  docs/qa/KAN-844/git-diff.patch
+c1dc7d0356ee8a79a500d7e7af05cd9a8918181b9f05db0c2d2e438fbcec80b4  docs/qa/KAN-844/message-to-reality-checker.md
 d75e92e5f7644a4ffea99d83fd06dab599a4ac86e14fd2a3584e6d47fac08c97  docs/qa/KAN-844/ui-specialist-review.md
+297e18aef5aa9759ea67289f567dd42d51a847fd8d0dcc4b0e099fb187c3b300  docs/qa/KAN-844/unit-test-results.txt
+912c06568c1353e050e06243841c5b8c62352ed88ecffeec314dd1544a71faee  mcp/protocol.py
+9466fac2bfc4aa9eee6f66df92fbf8d2e5b573c861544d3ca0835a0599bf5073  mcp/tests/test_session_quota_idle_lru.py
