@@ -487,9 +487,9 @@ def test_build_osv_scan_cmd_hardening_and_dind_volumes_from(
         use_volumes_from=True,
     )
     assert "--volumes-from" in dind_cmd
-    assert "runner-42" in dind_cmd
+    assert "runner-42:ro" in dind_cmd
     assert f"requirements.txt:{req_path.resolve()}" in dind_cmd
-    assert not any(arg.endswith(":ro") for arg in dind_cmd)
+    assert not any(arg == "runner-42" for arg in dind_cmd)
 
 
 def test_openvex_exact_filtering_and_offline_json_modes(
@@ -631,23 +631,30 @@ def test_openvex_exact_filtering_and_offline_json_modes(
         parse_osv_json_findings("{bad")
     with pytest.raises(PythonDepAuditError, match="containing a 'results' list"):
         parse_osv_json_findings("{}")
-    with pytest.raises(PythonDepAuditError, match="missing required id"):
-        parse_osv_json_findings(
-            json.dumps(
-                {
-                    "results": [
-                        {
-                            "packages": [
-                                {
-                                    "package": {"name": "urllib3", "version": "2.5.0"},
-                                    "vulnerabilities": [{"id": ""}],
-                                }
-                            ]
-                        }
-                    ]
-                }
+    for bad_pkg, bad_vuln in (
+        ({"name": "urllib3", "version": "2.5.0"}, {"id": ""}),
+        ({"name": "urllib3", "version": "2.5.0"}, {"id": None}),
+        ({"name": None, "version": "2.5.0"}, {"id": "CVE-2026-1"}),
+        ({"name": "urllib3", "version": None}, {"id": "CVE-2026-1"}),
+        ({"name": 123, "version": "2.5.0"}, {"id": "CVE-2026-1"}),
+    ):
+        with pytest.raises(PythonDepAuditError, match="missing required id"):
+            parse_osv_json_findings(
+                json.dumps(
+                    {
+                        "results": [
+                            {
+                                "packages": [
+                                    {
+                                        "package": bad_pkg,
+                                        "vulnerabilities": [bad_vuln],
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                )
             )
-        )
     assert (
         parse_osv_json_findings(
             json.dumps(

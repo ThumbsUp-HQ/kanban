@@ -47,6 +47,7 @@ CONTAINER_WORKSPACE_DIR: Final[str] = "/workspace"
 CONTAINER_TMPFS_SPEC: Final[str] = "/tmp:rw,noexec,nosuid,size=64m"  # noqa: S108
 CONTAINER_HOME_ENV: Final[str] = "HOME=/tmp"
 MAX_INPUT_BYTES: Final[int] = 16 * 1024 * 1024
+DEFAULT_SUBPROCESS_TIMEOUT_SECONDS: Final[int] = 300
 
 _SURROGATE_LOW: Final[int] = 0xD800
 _SURROGATE_HIGH: Final[int] = 0xDFFF
@@ -558,7 +559,7 @@ def build_osv_scan_cmd(
     if use_volumes_from:
         workdir = str(resolved_root)
         container_req = str(resolved_req)
-        cmd.extend(["--volumes-from", socket.gethostname(), "-w", workdir])
+        cmd.extend(["--volumes-from", f"{socket.gethostname()}:ro", "-w", workdir])
     else:
         cmd.extend(
             [
@@ -655,20 +656,24 @@ def _extract_pkg_findings(pkg_entry: Mapping[str, Any]) -> list[OsvFinding]:
     vulns = pkg_entry.get("vulnerabilities", [])
     if not isinstance(pkg_meta, dict) or not isinstance(vulns, list):
         return []
-    pkg_name = str(pkg_meta.get("name", "")).strip()
-    pkg_ver = str(pkg_meta.get("version", "")).strip()
-    ecosystem = str(pkg_meta.get("ecosystem", "")).strip()
+    raw_name = pkg_meta.get("name")
+    raw_ver = pkg_meta.get("version")
+    raw_eco = pkg_meta.get("ecosystem")
+    ecosystem = raw_eco.strip() if isinstance(raw_eco, str) else ""
+    pkg_name = raw_name.strip() if isinstance(raw_name, str) else ""
+    pkg_ver = raw_ver.strip() if isinstance(raw_ver, str) else ""
     extracted: list[OsvFinding] = []
     for vuln in vulns:
         if not isinstance(vuln, dict):
             continue
-        vuln_id = str(vuln.get("id", "")).strip()
+        raw_id = vuln.get("id")
+        vuln_id = raw_id.strip() if isinstance(raw_id, str) else ""
         if not vuln_id or not pkg_name or not pkg_ver:
             msg = "OSV-Scanner finding is missing required id, package.name, or package.version."
             raise PythonDepAuditError(msg)
         aliases_raw = vuln.get("aliases", [])
         aliases = (
-            tuple(str(a).strip() for a in aliases_raw if isinstance(a, str) and a.strip())
+            tuple(a.strip() for a in aliases_raw if isinstance(a, str) and a.strip())
             if isinstance(aliases_raw, list)
             else ()
         )
@@ -739,6 +744,7 @@ def _default_runner(
         env=dict(env),
         capture_output=True,
         text=True,
+        timeout=DEFAULT_SUBPROCESS_TIMEOUT_SECONDS,
         check=check,
     )
 

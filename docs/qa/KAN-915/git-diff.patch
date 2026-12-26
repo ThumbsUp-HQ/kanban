@@ -29,10 +29,10 @@ index f382c575..eb595ec4 100644
          shell: bash
 diff --git a/scripts/ci/python_dep_audit.py b/scripts/ci/python_dep_audit.py
 new file mode 100644
-index 00000000..04d3e542
+index 00000000..52116d36
 --- /dev/null
 +++ b/scripts/ci/python_dep_audit.py
-@@ -0,0 +1,936 @@
+@@ -0,0 +1,942 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Forgejo Python dependency supply-chain and OSV-Scanner vulnerability gate."""
@@ -82,6 +82,7 @@ index 00000000..04d3e542
 +CONTAINER_TMPFS_SPEC: Final[str] = "/tmp:rw,noexec,nosuid,size=64m"  # noqa: S108
 +CONTAINER_HOME_ENV: Final[str] = "HOME=/tmp"
 +MAX_INPUT_BYTES: Final[int] = 16 * 1024 * 1024
++DEFAULT_SUBPROCESS_TIMEOUT_SECONDS: Final[int] = 300
 +
 +_SURROGATE_LOW: Final[int] = 0xD800
 +_SURROGATE_HIGH: Final[int] = 0xDFFF
@@ -593,7 +594,7 @@ index 00000000..04d3e542
 +    if use_volumes_from:
 +        workdir = str(resolved_root)
 +        container_req = str(resolved_req)
-+        cmd.extend(["--volumes-from", socket.gethostname(), "-w", workdir])
++        cmd.extend(["--volumes-from", f"{socket.gethostname()}:ro", "-w", workdir])
 +    else:
 +        cmd.extend(
 +            [
@@ -690,20 +691,24 @@ index 00000000..04d3e542
 +    vulns = pkg_entry.get("vulnerabilities", [])
 +    if not isinstance(pkg_meta, dict) or not isinstance(vulns, list):
 +        return []
-+    pkg_name = str(pkg_meta.get("name", "")).strip()
-+    pkg_ver = str(pkg_meta.get("version", "")).strip()
-+    ecosystem = str(pkg_meta.get("ecosystem", "")).strip()
++    raw_name = pkg_meta.get("name")
++    raw_ver = pkg_meta.get("version")
++    raw_eco = pkg_meta.get("ecosystem")
++    ecosystem = raw_eco.strip() if isinstance(raw_eco, str) else ""
++    pkg_name = raw_name.strip() if isinstance(raw_name, str) else ""
++    pkg_ver = raw_ver.strip() if isinstance(raw_ver, str) else ""
 +    extracted: list[OsvFinding] = []
 +    for vuln in vulns:
 +        if not isinstance(vuln, dict):
 +            continue
-+        vuln_id = str(vuln.get("id", "")).strip()
++        raw_id = vuln.get("id")
++        vuln_id = raw_id.strip() if isinstance(raw_id, str) else ""
 +        if not vuln_id or not pkg_name or not pkg_ver:
 +            msg = "OSV-Scanner finding is missing required id, package.name, or package.version."
 +            raise PythonDepAuditError(msg)
 +        aliases_raw = vuln.get("aliases", [])
 +        aliases = (
-+            tuple(str(a).strip() for a in aliases_raw if isinstance(a, str) and a.strip())
++            tuple(a.strip() for a in aliases_raw if isinstance(a, str) and a.strip())
 +            if isinstance(aliases_raw, list)
 +            else ()
 +        )
@@ -774,6 +779,7 @@ index 00000000..04d3e542
 +        env=dict(env),
 +        capture_output=True,
 +        text=True,
++        timeout=DEFAULT_SUBPROCESS_TIMEOUT_SECONDS,
 +        check=check,
 +    )
 +
@@ -1009,10 +1015,10 @@ index 7e73f743..5f559e10 100644
 +    assert "rm -rf .ci-tmp/py-dep-audit" in str(cleanup_step["run"])
 diff --git a/scripts/tests/test_python_dep_audit.py b/scripts/tests/test_python_dep_audit.py
 new file mode 100644
-index 00000000..69780af9
+index 00000000..78f5cc51
 --- /dev/null
 +++ b/scripts/tests/test_python_dep_audit.py
-@@ -0,0 +1,834 @@
+@@ -0,0 +1,841 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Unit, security, and CI parity tests for scripts/ci/python_dep_audit.py (KAN-915)."""
@@ -1502,9 +1508,9 @@ index 00000000..69780af9
 +        use_volumes_from=True,
 +    )
 +    assert "--volumes-from" in dind_cmd
-+    assert "runner-42" in dind_cmd
++    assert "runner-42:ro" in dind_cmd
 +    assert f"requirements.txt:{req_path.resolve()}" in dind_cmd
-+    assert not any(arg.endswith(":ro") for arg in dind_cmd)
++    assert not any(arg == "runner-42" for arg in dind_cmd)
 +
 +
 +def test_openvex_exact_filtering_and_offline_json_modes(
@@ -1646,23 +1652,30 @@ index 00000000..69780af9
 +        parse_osv_json_findings("{bad")
 +    with pytest.raises(PythonDepAuditError, match="containing a 'results' list"):
 +        parse_osv_json_findings("{}")
-+    with pytest.raises(PythonDepAuditError, match="missing required id"):
-+        parse_osv_json_findings(
-+            json.dumps(
-+                {
-+                    "results": [
-+                        {
-+                            "packages": [
-+                                {
-+                                    "package": {"name": "urllib3", "version": "2.5.0"},
-+                                    "vulnerabilities": [{"id": ""}],
-+                                }
-+                            ]
-+                        }
-+                    ]
-+                }
++    for bad_pkg, bad_vuln in (
++        ({"name": "urllib3", "version": "2.5.0"}, {"id": ""}),
++        ({"name": "urllib3", "version": "2.5.0"}, {"id": None}),
++        ({"name": None, "version": "2.5.0"}, {"id": "CVE-2026-1"}),
++        ({"name": "urllib3", "version": None}, {"id": "CVE-2026-1"}),
++        ({"name": 123, "version": "2.5.0"}, {"id": "CVE-2026-1"}),
++    ):
++        with pytest.raises(PythonDepAuditError, match="missing required id"):
++            parse_osv_json_findings(
++                json.dumps(
++                    {
++                        "results": [
++                            {
++                                "packages": [
++                                    {
++                                        "package": bad_pkg,
++                                        "vulnerabilities": [bad_vuln],
++                                    }
++                                ]
++                            }
++                        ]
++                    }
++                )
 +            )
-+        )
 +    assert (
 +        parse_osv_json_findings(
 +            json.dumps(

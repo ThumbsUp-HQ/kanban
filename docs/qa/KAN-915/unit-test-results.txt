@@ -14,10 +14,10 @@ _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
 Name                             Stmts   Miss Branch BrPart  Cover   Missing
 ----------------------------------------------------------------------------
-scripts/ci/python_dep_audit.py     545      4    202      6    99%   21, 605->607, 608->612, 791->793, 826-827, 936
+scripts/ci/python_dep_audit.py     550      4    202      6    99%   21, 606->608, 609->613, 797->799, 832-833, 942
 ----------------------------------------------------------------------------
-TOTAL                              545      4    202      6    99%
-============================== 7 passed in 1.09s ===============================
+TOTAL                              550      4    202      6    99%
+============================== 7 passed in 1.11s ===============================
 EXIT=0
 
 $ uv run pytest -W error scripts/tests/test_ci_workflow.py scripts/tests/test_trivy_gate.py
@@ -32,5 +32,5 @@ collected 34 items
 scripts/tests/test_ci_workflow.py ........................               [ 70%]
 scripts/tests/test_trivy_gate.py ..........                              [100%]
 
-============================== 34 passed in 2.45s ==============================
+============================== 34 passed in 2.49s ==============================
 EXIT=0
