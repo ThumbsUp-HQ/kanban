@@ -1,0 +1,19 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-queue-112fb068
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 14 items
+
+scripts/tests/test_drain_cancelled_gate_queue.py ..............          [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                                    Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------------
+scripts/drain_cancelled_gate_queue.py     634     21    208     22    95%   306-307, 325-326, 340, 367-368, 371->373, 376->381, 407, 410, 411->413, 474-476, 515->501, 517->501, 520, 574, 682-683, 741, 744, 747, 802->804, 822, 835->843, 840->842, 877->883, 1088
+-----------------------------------------------------------------------------------
+TOTAL                                     634     21    208     22    95%
+============================== 14 passed in 0.37s ==============================

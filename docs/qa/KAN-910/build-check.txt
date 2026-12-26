@@ -1,0 +1,8 @@
+=== RUFF ===
+All checks passed!
+=== MYPY ===
+Success: no issues found in 2 source files
+=== CHECK_NO_DASHES ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-queue-112fb068/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+=== SECRET_SCAN_GATE ===
+SECRET GATE PASSED (staged diff): 0 un-allowlisted secrets detected.
