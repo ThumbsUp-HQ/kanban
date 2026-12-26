@@ -1,5 +1,8 @@
-$ uv run ruff check scripts/ci/python_dep_audit.py scripts/tests/test_python_dep_audit.py scripts/tests/test_ci_workflow.py && uv run ruff format --check scripts/ci/python_dep_audit.py scripts/tests/test_python_dep_audit.py scripts/tests/test_ci_workflow.py
+$ uv run ruff check scripts/ci/python_dep_audit.py scripts/tests/test_python_dep_audit.py scripts/tests/test_ci_workflow.py
 All checks passed!
+EXIT=0
+
+$ uv run ruff format --check scripts/ci/python_dep_audit.py scripts/tests/test_python_dep_audit.py scripts/tests/test_ci_workflow.py
 3 files already formatted
 EXIT=0
 
@@ -7,23 +10,43 @@ $ uv run mypy scripts/ci/python_dep_audit.py scripts/tests/test_python_dep_audit
 Success: no issues found in 3 source files
 EXIT=0
 
-$ uv run python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-ci-dep-017a298f/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+$ python3 scripts/check_no_dashes.py --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-915-r2-e07d6741/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0
+
+$ python3 scripts/ci/secret_scan_gate.py --full-history
+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
 EXIT=0
 
 $ make license
 uv run python -m scripts.license_gate
-SUMMARY python=120 node=1 violations=0
-EXIT=0
-
-$ command -v actionlint && actionlint .forgejo/workflows/ci.yml || echo 'actionlint not installed (skipped)'
-actionlint not installed (skipped)
-EXIT=0
+ERROR: license-checker exited with return code 254: 
+make: *** [Makefile:23: license] Error 3
+EXIT=2
 
 $ python3 scripts/ci/python_dep_audit.py --validate-lock-only
 uv.lock and OpenVEX validation passed (122 external packages)
 EXIT=0
 
-$ uv run python scripts/ci/secret_scan_gate.py --staged
-SECRET GATE PASSED (staged diff): 0 un-allowlisted secrets detected.
+$ docker buildx imagetools inspect ghcr.io/google/osv-scanner:v2.8.1
+Name:      ghcr.io/google/osv-scanner:v2.8.1
+MediaType: application/vnd.oci.image.index.v1+json
+Digest:    sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612
+           
+Manifests: 
+  Name:        ghcr.io/google/osv-scanner:v2.8.1@sha256:1084f5dbd0581d266834c9aa2dcb0c02b7908f12e2c2d7c5e0fde52308c2aa82
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    linux/amd64
+               
+  Name:        ghcr.io/google/osv-scanner:v2.8.1@sha256:d54c8b417adc0332f8e4c56ce5022c334ff2a977b91390f8d3e8af3caeb162bf
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    linux/arm64
 EXIT=0
+
+$ uv --version && uv export --frozen --no-dev --no-emit-workspace --format=requirements-txt --no-header -o .ci-tmp/py-dep-audit/requirements.txt >/dev/null && python3 scripts/ci/python_dep_audit.py --requirements .ci-tmp/py-dep-audit/requirements.txt
+uv 0.5.4
+OSV-Scanner Python dependency audit passed (0 unwaived, 1 waived via OpenVEX)
+EXIT=0
+
+Note: Host uv is 0.5.4 (does not support --no-annotate); CI image deploy/ci/Dockerfile.ci-base pins uv 0.13.7 which supports --no-annotate. Live make license exited 2 in this isolated worktree because kanban/web/node_modules is not installed (no pnpm install run).
+Note: Dash CI status not queried (no DASH_TOKEN present in worker environment).
