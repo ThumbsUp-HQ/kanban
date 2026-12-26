@@ -786,6 +786,15 @@ def _validate_pinned_issue_ref(raw_ref: object, scope: ConnectionScope) -> None:
             _raise_pinned_scope_violation(scope, target_proj)
 
 
+def _append_ws_part_from_target_kind(node: Mapping[str, Any], ws_targets: list[str]) -> None:
+    """Extract ws_part from target_kind='project' target='ws/KEY' if present."""
+    tk_proj = _extract_target_kind_project(node)
+    if tk_proj is not None:
+        ws_part, _ = _split_ws_project_ref(tk_proj)
+        if ws_part is not None:
+            ws_targets.append(ws_part)
+
+
 def _collect_single_node_ws_targets(node: Mapping[str, Any], ws_targets: list[str]) -> None:
     """Collect explicit workspace/workspace_id and ws/KEY prefixes from a single mapping."""
     for ws_key in ("workspace", "workspace_id"):
@@ -798,11 +807,12 @@ def _collect_single_node_ws_targets(node: Mapping[str, Any], ws_targets: list[st
             ws_part, _ = _split_ws_project_ref(str(proj_val).strip())
             if ws_part is not None:
                 ws_targets.append(ws_part)
-    tk_proj = _extract_target_kind_project(node)
-    if tk_proj is not None:
-        ws_part, _ = _split_ws_project_ref(tk_proj)
-        if ws_part is not None:
-            ws_targets.append(ws_part)
+    _append_ws_part_from_target_kind(node, ws_targets)
+    links = node.get("links")
+    if isinstance(links, (list, tuple)):
+        for link in links:
+            if isinstance(link, dict):
+                _append_ws_part_from_target_kind(link, ws_targets)
 
 
 def _enforce_workspace_node_targets(

@@ -1062,7 +1062,7 @@ index f956b574..5b2b0bb8 100644
      _validate_enum_arg(
          args.get("lod"),
 diff --git a/mcp/scoping.py b/mcp/scoping.py
-index 07b93406..c916c94d 100644
+index 07b93406..c72271ea 100644
 --- a/mcp/scoping.py
 +++ b/mcp/scoping.py
 @@ -45,10 +45,33 @@ __all__ = [
@@ -1483,11 +1483,20 @@ index 07b93406..c916c94d 100644
          return
      if lowered.startswith("issue:"):
          cleaned = cleaned[len("issue:") :].strip()
-@@ -548,21 +786,73 @@ def _validate_pinned_issue_ref(raw_ref: object, scope: ConnectionScope) -> None:
+@@ -548,21 +786,83 @@ def _validate_pinned_issue_ref(raw_ref: object, scope: ConnectionScope) -> None:
              _raise_pinned_scope_violation(scope, target_proj)
  
  
 -def _enforce_children_targets(children: object, scope: ConnectionScope) -> None:
++def _append_ws_part_from_target_kind(node: Mapping[str, Any], ws_targets: list[str]) -> None:
++    """Extract ws_part from target_kind='project' target='ws/KEY' if present."""
++    tk_proj = _extract_target_kind_project(node)
++    if tk_proj is not None:
++        ws_part, _ = _split_ws_project_ref(tk_proj)
++        if ws_part is not None:
++            ws_targets.append(ws_part)
++
++
 +def _collect_single_node_ws_targets(node: Mapping[str, Any], ws_targets: list[str]) -> None:
 +    """Collect explicit workspace/workspace_id and ws/KEY prefixes from a single mapping."""
 +    for ws_key in ("workspace", "workspace_id"):
@@ -1500,11 +1509,12 @@ index 07b93406..c916c94d 100644
 +            ws_part, _ = _split_ws_project_ref(str(proj_val).strip())
 +            if ws_part is not None:
 +                ws_targets.append(ws_part)
-+    tk_proj = _extract_target_kind_project(node)
-+    if tk_proj is not None:
-+        ws_part, _ = _split_ws_project_ref(tk_proj)
-+        if ws_part is not None:
-+            ws_targets.append(ws_part)
++    _append_ws_part_from_target_kind(node, ws_targets)
++    links = node.get("links")
++    if isinstance(links, (list, tuple)):
++        for link in links:
++            if isinstance(link, dict):
++                _append_ws_part_from_target_kind(link, ws_targets)
 +
 +
 +def _enforce_workspace_node_targets(
@@ -1566,7 +1576,7 @@ index 07b93406..c916c94d 100644
  
  
  def _enforce_nested_targets(
-@@ -570,6 +860,7 @@ def _enforce_nested_targets(
+@@ -570,6 +870,7 @@ def _enforce_nested_targets(
      scope: ConnectionScope,
      *,
      skip_fields: frozenset[str] = frozenset(),
@@ -1574,7 +1584,7 @@ index 07b93406..c916c94d 100644
  ) -> None:
      """Validate all target-bearing fields, batch lists, children, and link targets."""
      for field in _TARGET_SCALAR_FIELDS:
-@@ -580,18 +871,17 @@ def _enforce_nested_targets(
+@@ -580,18 +881,17 @@ def _enforce_nested_targets(
          for item in items:
              _validate_pinned_issue_ref(item, scope)
  
@@ -1599,7 +1609,7 @@ index 07b93406..c916c94d 100644
  
  
  def _extract_search_tickets_dsl_targets(
-@@ -610,25 +900,12 @@ def _validate_search_tickets_pinned_scope(
+@@ -610,25 +910,12 @@ def _validate_search_tickets_pinned_scope(
  ) -> None:
      """Block foreign project:, workspace:, or parent: qualifiers inside search_tickets DSL."""
      dsl_ws, dsl_proj, dsl_parent = _extract_search_tickets_dsl_targets(arguments)
@@ -1630,7 +1640,7 @@ index 07b93406..c916c94d 100644
      if dsl_parent and dsl_parent.strip().lower() != "none":
          _validate_pinned_issue_ref(dsl_parent, scope)
  
-@@ -640,11 +917,17 @@ def _apply_pinned_project_arg(
+@@ -640,11 +927,17 @@ def _apply_pinned_project_arg(
      tool_spec: object | None,
      input_schema: dict[str, Any] | None,
  ) -> None:
@@ -1651,7 +1661,7 @@ index 07b93406..c916c94d 100644
          if _tool_accepts_project(tool_name, tool_spec, input_schema):
              arguments["project"] = scope.project_key
      elif _tool_accepts_project(tool_name, tool_spec, input_schema):
-@@ -658,30 +941,37 @@ def enforce_connection_scope_on_tool_call(
+@@ -658,30 +951,37 @@ def enforce_connection_scope_on_tool_call(
      tool_spec: object | None = None,
      input_schema: dict[str, Any] | None = None,
  ) -> None:
@@ -1698,7 +1708,7 @@ index 07b93406..c916c94d 100644
  
  
  def _check_boundary_allowed_tools(boundary: CredentialBoundary, tool_name: str) -> None:
-@@ -785,14 +1075,33 @@ def _append_issue_project_prefix(raw_ref: object, targets: list[str]) -> None:
+@@ -785,14 +1085,33 @@ def _append_issue_project_prefix(raw_ref: object, targets: list[str]) -> None:
          targets.append(match.group(1).upper())
  
  
@@ -1734,7 +1744,7 @@ index 07b93406..c916c94d 100644
      for ident_key in _BOUNDARY_TARGET_FIELDS:
          if skip_source and ident_key == "source":
              continue
-@@ -800,11 +1109,7 @@ def _extract_dict_node_targets(
+@@ -800,11 +1119,7 @@ def _extract_dict_node_targets(
          items = ident if isinstance(ident, (list, tuple)) else (ident,)
          for item in items:
              _append_issue_project_prefix(item, targets)
@@ -1747,7 +1757,7 @@ index 07b93406..c916c94d 100644
  
  
  def _extract_children_project_targets(
-@@ -829,12 +1134,6 @@ def _extract_project_targets(
+@@ -829,12 +1144,6 @@ def _extract_project_targets(
      """Collect explicit project references and issue-key project prefixes from tool arguments."""
      targets: list[str] = []
      _extract_dict_node_targets(arguments, targets, skip_source=(tool_name == "link_knowledge"))
@@ -1760,7 +1770,7 @@ index 07b93406..c916c94d 100644
      _extract_children_project_targets(arguments.get("children"), targets)
      if tool_name == "search_tickets":
          _dsl_ws, dsl_proj, dsl_parent = _extract_search_tickets_dsl_targets(arguments)
-@@ -845,13 +1144,25 @@ def _extract_project_targets(
+@@ -845,13 +1154,25 @@ def _extract_project_targets(
      return targets
  
  
@@ -1991,7 +2001,7 @@ index 2d49bb6a..e26fa73f 100644
  
      # 4. hydrate_verification_proof TypeError / ValueError guards
 diff --git a/mcp/tests/test_audit_sec_mcp_hardening.py b/mcp/tests/test_audit_sec_mcp_hardening.py
-index ee96e675..b3d98e89 100644
+index ee96e675..16be9a16 100644
 --- a/mcp/tests/test_audit_sec_mcp_hardening.py
 +++ b/mcp/tests/test_audit_sec_mcp_hardening.py
 @@ -16,6 +16,7 @@ import pytest
@@ -2062,7 +2072,7 @@ index ee96e675..b3d98e89 100644
  
  
  # ---------------------------------------------------------------------------
-@@ -768,6 +791,453 @@ async def test_jwks_cache_rejects_non_finite_ttl_and_cooldown() -> None:
+@@ -768,6 +791,485 @@ async def test_jwks_cache_rejects_non_finite_ttl_and_cooldown() -> None:
  
      for bad_val in (float("nan"), float("inf"), float("-inf"), True):
          with pytest.raises(ValueError, match="ttl_s"):
@@ -2290,6 +2300,22 @@ index ee96e675..b3d98e89 100644
 +        ("create_ticket", {"workspace_id": str(ws_b), "title": "x"}),
 +        ("create_ticket", {"project": "evil-ws/KAN", "title": "x"}),
 +        ("create_ticket", {"children": [{"summary": "c", "workspace": "evil-ws"}]}),
++        (
++            "create_ticket",
++            {"project": "KAN", "links": [{"target_kind": "PROJECT", "target": "evil-ws/KAN"}]},
++        ),
++        (
++            "create_ticket",
++            {
++                "project": "KAN",
++                "children": [
++                    {
++                        "summary": "c",
++                        "links": [{"target_kind": "PROJECT", "target": "evil-ws/KAN"}],
++                    }
++                ],
++            },
++        ),
 +        ("search_tickets", {"query": "workspace:evil-ws"}),
 +        ("search_tickets", {"query": "p:evil-ws/KAN"}),
 +        ("create_ticket", deep_child),
@@ -2328,6 +2354,22 @@ index ee96e675..b3d98e89 100644
 +        (
 +            "create_ticket",
 +            {"links": [{"target_kind": "PROJECT", "target": "FOREIGN"}]},
++        ),
++        (
++            "create_ticket",
++            {"project": "KAN", "links": [{"target_kind": "PROJECT", "target": "evil-ws/KAN"}]},
++        ),
++        (
++            "create_ticket",
++            {
++                "project": "KAN",
++                "children": [
++                    {
++                        "summary": "c",
++                        "links": [{"target_kind": "PROJECT", "target": "evil-ws/KAN"}],
++                    }
++                ],
++            },
 +        ),
 +        ("create_ticket", deep_child),
 +    ):

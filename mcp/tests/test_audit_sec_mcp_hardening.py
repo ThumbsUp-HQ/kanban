@@ -1013,6 +1013,22 @@ def test_round2_scoping_read_tools_workspace_mode_and_children() -> None:
         ("create_ticket", {"workspace_id": str(ws_b), "title": "x"}),
         ("create_ticket", {"project": "evil-ws/KAN", "title": "x"}),
         ("create_ticket", {"children": [{"summary": "c", "workspace": "evil-ws"}]}),
+        (
+            "create_ticket",
+            {"project": "KAN", "links": [{"target_kind": "PROJECT", "target": "evil-ws/KAN"}]},
+        ),
+        (
+            "create_ticket",
+            {
+                "project": "KAN",
+                "children": [
+                    {
+                        "summary": "c",
+                        "links": [{"target_kind": "PROJECT", "target": "evil-ws/KAN"}],
+                    }
+                ],
+            },
+        ),
         ("search_tickets", {"query": "workspace:evil-ws"}),
         ("search_tickets", {"query": "p:evil-ws/KAN"}),
         ("create_ticket", deep_child),
@@ -1051,6 +1067,22 @@ def test_round2_scoping_read_tools_workspace_mode_and_children() -> None:
         (
             "create_ticket",
             {"links": [{"target_kind": "PROJECT", "target": "FOREIGN"}]},
+        ),
+        (
+            "create_ticket",
+            {"project": "KAN", "links": [{"target_kind": "PROJECT", "target": "evil-ws/KAN"}]},
+        ),
+        (
+            "create_ticket",
+            {
+                "project": "KAN",
+                "children": [
+                    {
+                        "summary": "c",
+                        "links": [{"target_kind": "PROJECT", "target": "evil-ws/KAN"}],
+                    }
+                ],
+            },
         ),
         ("create_ticket", deep_child),
     ):

@@ -303,3 +303,17 @@ mcp/surfaces/agent/update_ticket.py     521     13    290     19  95.81%   280->
 ----------------------------------------------------------------------------------
 TOTAL                                  3224     79   1620     78  96.59%
 EXIT=0
+
+=== Round 3 delta verification (mcp/scoping.py links[] ws_part) ===
+$ uv run coverage run --branch --include="mcp/*" -m pytest -W error -q mcp/tests/test_audit_sec_mcp_hardening.py mcp/tests/test_connection_scoping.py mcp/tests/test_mcp_capability_mask_and_cidr.py mcp/tests/test_lod_help.py mcp/tests/test_workload_jwt_auth.py mcp/tests/test_multi_container_hmac_wiring.py mcp/tests/agent/test_update_ticket.py mcp/tests/agent/test_search_tickets.py mcp/tests/agent/test_workflow_tools.py mcp/tests/agent/test_sec_mcp_002.py mcp/tests/agent/test_sec_mcp_006.py mcp/tests/agent/test_sec_mcp_008.py mcp/tests/agent/test_sec_mcp_009.py
+........................................................................ [ 82%]
+...............................                                          [100%]
+175 passed in 67.67s (0:01:07)
+EXIT=0
+$ uv run coverage report -m --precision=2 --include="mcp/scoping.py"
+Name             Stmts   Miss Branch BrPart   Cover   Missing
+-------------------------------------------------------------
+mcp/scoping.py     588     14    338     21  96.22%   292-296, 389, 598, 701->703, 752, 770, 814->813, 831->exit, 832->831, 916, 935->931, 970, 994, 996->exit, 1030, 1074, 1078->1080, 1094, 1136, 1168->1167, 1243
+-------------------------------------------------------------
+TOTAL              588     14    338     21  96.22%
+EXIT=0

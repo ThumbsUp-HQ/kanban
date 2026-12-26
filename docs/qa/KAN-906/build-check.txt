@@ -40,3 +40,20 @@ EXIT=0
 $ uv run python scripts/ci/secret_scan_gate.py --full-history
 SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
 EXIT=0
+
+=== Round 3 delta build check ===
+$ uv run ruff check mcp/scoping.py mcp/tests/test_audit_sec_mcp_hardening.py
+All checks passed!
+EXIT=0
+$ uv run ruff format --check mcp/scoping.py mcp/tests/test_audit_sec_mcp_hardening.py
+2 files already formatted
+EXIT=0
+$ uv run mypy mcp/scoping.py mcp/tests/test_audit_sec_mcp_hardening.py
+Success: no issues found in 2 source files
+EXIT=0
+$ uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-sec-mcp-r2-001ade74/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0
+$ uv run python scripts/ci/secret_scan_gate.py --full-history
+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+EXIT=0
