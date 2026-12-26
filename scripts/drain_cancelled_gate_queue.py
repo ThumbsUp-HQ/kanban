@@ -76,7 +76,7 @@ __all__ = [
     "validate_token_env",
 ]
 
-DEFAULT_BASE_URL: Final[str] = "https://k.hackedyour.info/mcp/agent"
+DEFAULT_BASE_URL: Final[str] = "http://127.0.0.1:8080/mcp/agent"
 DEFAULT_PROJECT: Final[str] = "KAN"
 DEFAULT_PREFIXES: Final[tuple[str, ...]] = ("[DONE]", "[done]")
 DEFAULT_MAX_RETRIES: Final[int] = 3
@@ -101,6 +101,7 @@ BACKOFF_BASE_SECONDS: Final[float] = 1.0
 BACKOFF_CAP_SECONDS: Final[float] = 30.0
 MAX_RETRY_AFTER_SECONDS: Final[float] = 60.0
 MAX_ARTIFACTS: Final[int] = 50
+MAX_SESSION_ID_LEN: Final[int] = 256
 SEARCH_PAGE_LIMIT: Final[int] = 50
 STATE_FILE_MODE: Final[int] = 0o600
 STATE_DIR_MODE: Final[int] = 0o700
@@ -181,6 +182,9 @@ _REJECTED_GATE_STATES: Final[frozenset[str]] = frozenset(
         "fail",
         "failed",
         "needs_work",
+        "needs work",
+        "cancelled",
+        "timeout",
         "timed_out",
         "error",
         "block",
@@ -188,6 +192,7 @@ _REJECTED_GATE_STATES: Final[frozenset[str]] = frozenset(
         "hold",
     }
 )
+_PASSING_GATE_VERDICTS: Final[frozenset[str]] = frozenset({"approve", "approved", "ready", "pass"})
 _MAX_PENDING_POLLS: Final[int] = 2880
 _MAX_YAML_DEPTH: Final[int] = 32
 _SYS_RANDOM: Final[secrets.SystemRandom] = secrets.SystemRandom()
@@ -1419,6 +1424,24 @@ class McpHttpClient:
             raise McpTransportError(msg)
         return parsed
 
+    @staticmethod
+    def _validate_session_id(sid_raw: object) -> str | None:
+        """Validate server-returned Mcp-Session-Id header length and character set."""
+        if sid_raw is None:
+            return None
+        if not isinstance(sid_raw, str):
+            msg = "Invalid Mcp-Session-Id header: control or surrogate character rejected"
+            raise McpTransportError(msg)
+        if not sid_raw:
+            return None
+        if len(sid_raw) > MAX_SESSION_ID_LEN:
+            msg = f"Invalid Mcp-Session-Id header: exceeds maximum length of {MAX_SESSION_ID_LEN}"
+            raise McpTransportError(msg)
+        if _has_surrogates(sid_raw) or any(_is_forbidden_control_code(ord(ch)) for ch in sid_raw):
+            msg = "Invalid Mcp-Session-Id header: control or surrogate character rejected"
+            raise McpTransportError(msg)
+        return sid_raw
+
     def _send_rpc(self, payload: dict[str, Any], label: str) -> dict[str, Any]:
         """Send a JSON-RPC request or notification with 429/503 retries and redaction."""
         body = json.dumps(payload).encode("utf-8")
@@ -1444,9 +1467,9 @@ class McpHttpClient:
             )
             try:
                 with self.opener.open(req, timeout=self.timeout) as resp:
-                    sid = resp.headers.get("Mcp-Session-Id")
-                    if sid:
-                        self.session_id = sid
+                    validated_sid = self._validate_session_id(resp.headers.get("Mcp-Session-Id"))
+                    if validated_sid is not None:
+                        self.session_id = validated_sid
                     content_type = str(resp.headers.get("Content-Type", "")).lower()
                     raw_bytes = resp.read(self.max_response_bytes + 1)
             except urllib.error.HTTPError as exc:
@@ -1756,15 +1779,28 @@ def _is_gate_pending_ticket(issue: dict[str, Any]) -> bool:
     return str(issue.get("status", "")).strip().lower() == "pending_gate"
 
 
+def _is_non_passing_grade(raw_grade: object) -> bool:
+    """Return True when a grade field is present, non-empty, and not in A+/A/A-."""
+    if raw_grade is None:
+        return False
+    grade_norm = str(raw_grade).strip().upper()
+    return bool(grade_norm) and grade_norm not in PASSING_RC_GRADES
+
+
 def _has_rejected_gate_verdict(
     payload: dict[str, Any],
     *,
     expected_execution_id: str | None = None,
 ) -> bool:
     """Return True if payload indicates NEEDS_WORK, reject, or failed gate verdict."""
+    top_verdict = str(payload.get("verdict") or "").strip().lower()
+    has_feedback = "comment" in payload or "findings" in payload
     top_rejected = (
-        str(payload.get("verdict", "")).strip().upper() == "NEEDS_WORK"
-        or str(payload.get("gate_status", "")).strip().lower() in _REJECTED_GATE_STATES
+        top_verdict in _REJECTED_GATE_STATES
+        or payload.get("passed") is False
+        or _is_non_passing_grade(payload.get("grade"))
+        or (has_feedback and top_verdict not in _PASSING_GATE_VERDICTS)
+        or str(payload.get("gate_status") or "").strip().lower() in _REJECTED_GATE_STATES
     )
     if top_rejected:
         return True
@@ -1772,9 +1808,10 @@ def _has_rejected_gate_verdict(
     if isinstance(gate, str):
         return gate.strip().lower() in _REJECTED_GATE_STATES
     if isinstance(gate, dict) and (
-        str(gate.get("verdict", "")).strip().upper() == "NEEDS_WORK"
-        or str(gate.get("status", "")).strip().lower() in _REJECTED_GATE_STATES
+        str(gate.get("verdict") or "").strip().lower() in _REJECTED_GATE_STATES
+        or str(gate.get("status") or "").strip().lower() in _REJECTED_GATE_STATES
         or gate.get("passed") is False
+        or _is_non_passing_grade(gate.get("grade"))
     ):
         return True
     latest = payload.get("latest_gate_verdict")
@@ -1783,11 +1820,9 @@ def _has_rejected_gate_verdict(
             latest_exec_id = str(latest.get("execution_id") or "").strip()
             if latest_exec_id != expected_execution_id:
                 return False
-        decision = str(latest.get("decision", "")).strip().lower()
-        if (
-            decision in _REJECTED_GATE_STATES
-            or str(latest.get("verdict", "")).strip().upper() == "NEEDS_WORK"
-        ):
+        decision = str(latest.get("decision") or "").strip().lower()
+        latest_verdict = str(latest.get("verdict") or "").strip().lower()
+        if decision in _REJECTED_GATE_STATES or latest_verdict in _REJECTED_GATE_STATES:
             return True
     return False
 
@@ -1909,10 +1944,22 @@ def _transition_ticket_to_in_progress(
     """Transition Cancelled -> In Progress and return True if ready to proceed."""
     entry = dict(state["tickets"].get(ticket_key, {}))
     retries = int(entry.get("retries", 0))
-    trans_res = client.call_tool(
-        "transition_ticket",
-        {"identifier": ticket_key, "to_state": "In Progress"},
-    )
+    try:
+        trans_res = client.call_tool(
+            "transition_ticket",
+            {"identifier": ticket_key, "to_state": "In Progress"},
+        )
+    except McpToolError as exc:
+        _save_ticket_outcome(
+            state,
+            config.state_path,
+            ticket_key,
+            entry,
+            status="bounced",
+            retries=retries + 1,
+            last_error=client.redact(str(exc)),
+        )
+        return False
     _assert_structured_response(trans_res, "transition_ticket")
     _save_ticket_outcome(
         state, config.state_path, ticket_key, entry, status="in_progress", retries=retries
@@ -1976,10 +2023,23 @@ def _process_single_ticket(
     current_summary = _extract_summary(fresh)
     new_summary = strip_leading_prefix(current_summary, config.prefixes)
     if new_summary and new_summary != current_summary:
-        client.call_tool(
-            "update_ticket",
-            {"identifier": ticket_key, "summary": new_summary},
-        )
+        try:
+            update_res = client.call_tool(
+                "update_ticket",
+                {"identifier": ticket_key, "summary": new_summary},
+            )
+        except McpToolError as exc:
+            _save_ticket_outcome(
+                state,
+                config.state_path,
+                ticket_key,
+                entry,
+                status="bounced",
+                retries=retries + 1,
+                last_error=client.redact(str(exc)),
+            )
+            return "bounced"
+        _assert_structured_response(update_res, "update_ticket")
 
     complete_args = _build_complete_work_args(ticket_key=ticket_key, qa_root=config.qa_root)
     try:
