@@ -75,8 +75,13 @@ def test_validate_openvex_baseline_and_cli_mode(capsys: pytest.CaptureFixture[st
     assert doc["@context"] == OPENVEX_CONTEXT
     assert isinstance(doc["author"], str)
     assert doc["author"]
-    assert doc["version"] == 1
-    assert doc["statements"] == []
+    assert doc["version"] >= 2
+    assert isinstance(doc["statements"], list)
+    assert any(
+        stmt.get("vulnerability", {}).get("name") == "CVE-2026-137940"
+        and stmt.get("status") == "not_affected"
+        for stmt in doc["statements"]
+    )
 
     rc = main(["--repo-root", str(REPO_ROOT), "--validate-openvex"])
     assert rc == 0

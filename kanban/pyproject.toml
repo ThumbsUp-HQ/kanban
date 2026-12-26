@@ -19,6 +19,8 @@ dependencies = [
     "kanban-database",
     "markdown-it-py==4.3.0",
     "nh3==0.3.7",
+    # CVE-2026-137940 (PIL.ImageMath) has no PyPI release > 13.0.0 yet; see security/openvex.json
+    # and kanban/tests/security/test_pillow_imagemath_forbidden.py. Bump once Pillow > 13.0.0 ships.
     "pillow==13.0.0",
     "pyasn1==0.6.5",
     "pydantic-settings==2.16.2",

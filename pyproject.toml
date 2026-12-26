@@ -16,6 +16,9 @@ Homepage = "https://github.com/ThumbsUp-HQ/kanban"
 Repository = "https://github.com/ThumbsUp-HQ/kanban"
 Issues = "https://github.com/ThumbsUp-HQ/kanban/issues"
 
+[tool.uv]
+constraint-dependencies = ["filelock>=4.3.0"]
+
 [tool.uv.workspace]
 members = ["database", "kanban", "mcp", "agent"]
 
