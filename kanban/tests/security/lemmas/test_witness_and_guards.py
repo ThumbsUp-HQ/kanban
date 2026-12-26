@@ -158,12 +158,15 @@ def test_mint_assert_bound_and_all_fields() -> None:
         request_id="req-12345678",
         now_mono_ns=15_000,
     )
-    # Minimal info-only session stub works structurally.
-    w.assert_bound(
-        principal_id=pid,
-        session=_InfoOnlySession({"rls_tx_epoch": 99}),
-        now_mono_ns=10_000,
-    )
+    # Info-only session lacking callable in_transaction() fails closed under KAN-913.
+    bad_info_sess: Any = _InfoOnlySession({"rls_tx_epoch": 99})
+    with pytest.raises(WitnessBindingError, match="in_transaction"):
+        w.assert_bound(
+            principal_id=pid,
+            agent_principal_id=aid,
+            session=bad_info_sess,
+            now_mono_ns=10_000,
+        )
     # String rls_tx_epoch seals and verifies symmetrically.
     w_str = _make_edit_witness(
         principal_id=pid,
@@ -453,16 +456,16 @@ def test_witness_binding_mismatches_and_combine() -> None:
         ttl_ns=400,
     )
     conj_amb = combine_witnesses(w_adm, w, now_mono_ns=1_150)
-    assert conj_amb.object_id == oid
+    assert conj_amb.object_id is None
     assert conj_amb.capability_mask == int(Capability.VIEW | Capability.EDIT)
-    assert conj_amb.rls_tx_epoch == 12
-    assert conj_amb.fencing_token == 7
+    assert conj_amb.rls_tx_epoch is None
+    assert conj_amb.fencing_token is None
 
     conj_amb2 = combine_witnesses(w, w_adm, now_mono_ns=1_150)
     assert conj_amb2.capability_mask == int(Capability.VIEW | Capability.EDIT)
 
     # Ambient attenuation ceiling MUST intersect (never union-widen) on ambient+ambient
-    # and ambient+object compositions (BLOCKING-1 regression).
+    # and ambient+object compositions (BLOCKING-1 regression), without promoting None.
     w_del: LemmaWitness[AttenuatedDelegationProven] = _mint_witness(
         lemma_id="INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
         principal_id=pid,
@@ -480,12 +483,11 @@ def test_witness_binding_mismatches_and_combine() -> None:
     assert conj_amb_amb.capability_mask == int(Capability.VIEW)
 
     conj_amb_obj = combine_witnesses(w_del, w, now_mono_ns=1_150)
-    assert conj_amb_obj.object_id == oid
+    assert conj_amb_obj.object_id is None
     assert conj_amb_obj.capability_mask == int(Capability.VIEW)
     with pytest.raises(WitnessBindingError, match="capability"):
         conj_amb_obj.assert_bound(
             principal_id=pid,
-            object_id=oid,
             required_mask=int(Capability.EDIT),
             now_mono_ns=1_150,
         )
@@ -874,16 +876,22 @@ async def test_fastapi_guards_s34_anti_enum_and_admin_audit(
     @app.get("/api/v1/admin/items/{object_id}")
     async def _admin_item_combined(
         object_id: uuid.UUID,
-        w_admin: Annotated[LemmaWitness[AdminAal2Proven], Depends(require_admin_aal2_witness)],
+        w_admin: Annotated[LemmaWitness[AdminAal2Proven], Depends(require_admin_aal2_tx_witness)],
         w_edit: Annotated[
             LemmaWitness[EditProven],
             Depends(require_capability_witness(Capability.EDIT)),
         ],
     ) -> dict[str, Any]:
+        w_edit.assert_bound(
+            principal_id=active_principal["p"].principal_id,
+            object_id=object_id,
+            required_mask=int(Capability.EDIT),
+            session=db_session,
+        )
         conj = combine_witnesses(w_admin, w_edit)
         conj.assert_bound(
             principal_id=active_principal["p"].principal_id,
-            object_id=object_id,
+            workspace_id=w_edit.workspace_id,
             required_mask=int(Capability.EDIT),
             session=db_session,
         )

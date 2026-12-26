@@ -1,0 +1,4684 @@
+diff --git a/agent/cli_commands/validate_lemmas.py b/agent/cli_commands/validate_lemmas.py
+index 1366460e..fc3d4af9 100644
+--- a/agent/cli_commands/validate_lemmas.py
++++ b/agent/cli_commands/validate_lemmas.py
+@@ -797,6 +797,16 @@ async def handle_validate_lemmas(  # noqa: C901, PLR0911, PLR0912, PLR0915
+                 )
+             )
+ 
++        all_suite_ok = proof_report.all_proven and drt_report.all_passed and not amep_failures
++        first_failed_drt = next((r.lemma_id for r in drt_report.results if not r.passed), None)
++        amep_failed_lemma = (
++            "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS"
++            if first_amep_code == "DELEGATION_CHAIN_REVOKED"
++            else "INV_AMEP_DELEGATION_ATTENUATION_CHAIN"
++        )
++        suite_failed_lemma = (
++            None if all_suite_ok else (first_failed or first_failed_drt or amep_failed_lemma)
++        )
+         suite_receipt = build_lemma_proof_receipt(
+             theorem_id=requested_ids[0]
+             if len(requested_ids) == 1
+@@ -804,13 +814,9 @@ async def handle_validate_lemmas(  # noqa: C901, PLR0911, PLR0912, PLR0915
+             discharged_lemmas=tuple(
+                 r.lemma_id for r in proof_report.results if r.verdict == "PROVEN"
+             ),
+-            failed_lemma=first_failed,
++            failed_lemma=suite_failed_lemma,
+             spec_tree_sha256=catalog_root_sha,
+-            verdict=(
+-                "PROVEN"
+-                if (proof_report.all_proven and drt_report.all_passed and not amep_failures)
+-                else "COUNTEREXAMPLE"
+-            ),
++            verdict="PROVEN" if all_suite_ok else "COUNTEREXAMPLE",
+             request_id="cli-validate-lemmas",
+         )
+ 
+diff --git a/kanban/security/lemmas/attenuation.py b/kanban/security/lemmas/attenuation.py
+index 041eed60..4f69626c 100644
+--- a/kanban/security/lemmas/attenuation.py
++++ b/kanban/security/lemmas/attenuation.py
+@@ -11,11 +11,11 @@ from __future__ import annotations
+ import hashlib
+ import re
+ import time
+-import uuid  # noqa: TC003  # Required at runtime for dataclass field annotations
++import uuid
+ from dataclasses import dataclass
+-from typing import TYPE_CHECKING, Final, Literal, NoReturn
++from typing import TYPE_CHECKING, Final, Literal, NoReturn, cast
+ 
+-from kanban.security.lemmas.primitives import Capability
++from kanban.security.lemmas.primitives import ALLOWED_SURFACES, Capability
+ from kanban.security.lemmas.witness import (
+     DEFAULT_WITNESS_TTL_NS,
+     AttenuatedDelegationProven,
+@@ -28,14 +28,18 @@ if TYPE_CHECKING:
+ 
+ __all__ = [
+     "ALLOWED_EPHEMERAL_TOOLS",
++    "CREDENTIAL_STEP_KINDS",
+     "MAX_DELEGATION_DEPTH",
+     "MAX_EPHEMERAL_CALLS",
+     "MAX_EPHEMERAL_TOOLS",
+     "MAX_EPHEMERAL_TTL_NS",
++    "SURFACE_ALLOWED_EPHEMERAL_TOOLS",
++    "SURFACE_ALLOWED_TOOLS",
+     "DelegationAttenuationError",
+     "DelegationRevokedError",
+     "DelegationStep",
+     "DelegationStepKind",
++    "DelegationSurface",
+     "fingerprint_token_12",
+     "verify_attenuation_chain",
+ ]
+@@ -47,10 +51,74 @@ MAX_EPHEMERAL_TOOLS: Final[int] = 4
+ _MAX_CAPABILITY_MASK: Final[int] = 0xFF
+ _FINGERPRINT_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{12}$")
+ 
++DelegationSurface = Literal["agent", "docs", "admin"]
++
+ ALLOWED_EPHEMERAL_TOOLS: Final[frozenset[str]] = frozenset(
+     {"search_tickets", "read_ticket", "search_knowledge", "read_doc", "search"}
+ )
+ 
++SURFACE_ALLOWED_EPHEMERAL_TOOLS: Final[dict[str, frozenset[str]]] = {
++    "agent": frozenset({"search_tickets", "read_ticket"}),
++    "docs": frozenset({"search_knowledge", "read_doc", "search"}),
++    "admin": frozenset(),
++}
++
++SURFACE_ALLOWED_TOOLS: Final[dict[str, frozenset[str]]] = {
++    "agent": frozenset(
++        {
++            "ping_agent",
++            "kanban_validation_ping",
++            "search_tickets",
++            "read_ticket",
++            "create_ticket",
++            "update_ticket",
++            "begin_work",
++            "transition_ticket",
++            "complete_work",
++            "add_comment",
++            "link_objects",
++            "update_workpad",
++            "test_agent_write",
++        }
++    ),
++    "docs": frozenset(
++        {
++            "ping_docs",
++            "search",
++            "create",
++            "update",
++            "search_docs",
++            "search_knowledge",
++            "read_doc",
++            "create_doc",
++            "update_doc",
++            "upsert_doc",
++            "manage_stickies",
++            "promote_sticky_to_doc",
++            "link_knowledge",
++        }
++    ),
++    "admin": frozenset(
++        {
++            "ping_admin",
++            "configure_workspace",
++            "manage_auth_cards",
++            "manage_principals_and_groups",
++            "manage_access_policies",
++            "architect_project",
++            "manage_cycles_and_modules",
++            "manage_custom_fields_and_scripts",
++            "manage_workflow_interceptors",
++            "audit_links",
++            "override_ticket_provenance",
++            "audit_and_purge_object_links",
++            "manage_ai_and_agent_runners",
++            "destructive_lifecycle",
++            "test_admin_destructive",
++        }
++    ),
++}
++
+ DelegationStepKind = Literal[
+     "session",
+     "oauth_grant",
+@@ -64,6 +132,30 @@ DelegationStepKind = Literal[
+     "tool_call",
+ ]
+ 
++_ALLOWED_STEP_KINDS: Final[frozenset[str]] = frozenset(
++    {
++        "session",
++        "oauth_grant",
++        "oauth_token",
++        "workload_policy",
++        "workload_token",
++        "mcp_api_key",
++        "connection_scope",
++        "workflow_execution",
++        "ephemeral_token",
++        "tool_call",
++    }
++)
++
++CREDENTIAL_STEP_KINDS: Final[frozenset[str]] = frozenset(
++    {
++        "oauth_token",
++        "workload_token",
++        "mcp_api_key",
++        "ephemeral_token",
++    }
++)
++
+ 
+ class DelegationAttenuationError(RuntimeError):
+     """Raised when a delegation chain violates AMEP_I1..AMEP_I5."""
+@@ -139,7 +231,7 @@ def _raise_rev(
+     )
+ 
+ 
+-@dataclass(frozen=True, slots=True)
++@dataclass(frozen=True, slots=True, init=False)
+ class DelegationStep:
+     """Secret-free representation of one hop in a delegated credential chain."""
+ 
+@@ -157,9 +249,52 @@ class DelegationStep:
+     depth: int = 0
+     max_depth: int = MAX_DELEGATION_DEPTH
+     active: bool = True
+-    surface: str | None = None
++    surface: DelegationSurface | None = None
+     issued_at_mono_ns: int | None = None
+ 
++    def __init__(  # noqa: PLR0913, PLR0917
++        self,
++        step_kind: DelegationStepKind,
++        credential_id: uuid.UUID | None,
++        token_fingerprint_12: str | None,
++        principal_id: uuid.UUID,
++        agent_principal_id: uuid.UUID | None = None,
++        workspace_allowlist: frozenset[uuid.UUID] | None = None,
++        project_allowlist: frozenset[uuid.UUID] | None = None,
++        capability_mask: int = int(Capability.ALL),
++        allowed_tools: frozenset[str] | None = None,
++        remaining_calls: int | None = None,
++        expires_at_mono_ns: int | None = None,
++        depth: int = 0,
++        max_depth: int = MAX_DELEGATION_DEPTH,
++        active: bool = True,  # noqa: FBT001, FBT002
++        surface: DelegationSurface | str | None = None,
++        issued_at_mono_ns: int | None = None,
++    ) -> None:
++        """Initialize and validate a DelegationStep with constrained surface and container types."""
++        raw_kind: object = step_kind
++        if not isinstance(raw_kind, str) or raw_kind not in _ALLOWED_STEP_KINDS:
++            msg = f"Invalid step_kind: {raw_kind!r}."
++            raise ValueError(msg)
++        validated_surface = _validate_step_surface(surface)
++        object.__setattr__(self, "step_kind", raw_kind)
++        object.__setattr__(self, "credential_id", credential_id)
++        object.__setattr__(self, "token_fingerprint_12", token_fingerprint_12)
++        object.__setattr__(self, "principal_id", principal_id)
++        object.__setattr__(self, "agent_principal_id", agent_principal_id)
++        object.__setattr__(self, "workspace_allowlist", workspace_allowlist)
++        object.__setattr__(self, "project_allowlist", project_allowlist)
++        object.__setattr__(self, "capability_mask", capability_mask)
++        object.__setattr__(self, "allowed_tools", allowed_tools)
++        object.__setattr__(self, "remaining_calls", remaining_calls)
++        object.__setattr__(self, "expires_at_mono_ns", expires_at_mono_ns)
++        object.__setattr__(self, "depth", depth)
++        object.__setattr__(self, "max_depth", max_depth)
++        object.__setattr__(self, "active", active)
++        object.__setattr__(self, "surface", validated_surface)
++        object.__setattr__(self, "issued_at_mono_ns", issued_at_mono_ns)
++        self.__post_init__()
++
+     def __post_init__(self) -> None:
+         """Reject raw secrets in token_fingerprint_12 and malformed container/numeric inputs."""
+         fp: object = self.token_fingerprint_12
+@@ -167,6 +302,10 @@ class DelegationStep:
+             # Never interpolate the rejected value into exception text.
+             msg = "token_fingerprint_12 must be 12 lowercase hex characters."
+             raise ValueError(msg)
++        raw_active: object = self.active
++        if not isinstance(raw_active, bool):
++            msg = "active must be a boolean."
++            raise TypeError(msg)
+         containers: tuple[tuple[str, object], ...] = (
+             ("workspace_allowlist", self.workspace_allowlist),
+             ("project_allowlist", self.project_allowlist),
+@@ -198,26 +337,97 @@ class DelegationStep:
+                 raise TypeError(msg)
+ 
+ 
+-def _validate_single_step(step: DelegationStep, idx: int, now_ns: int) -> None:
+-    """Validate AMEP_I3..AMEP_I6 invariants for an individual delegation step."""
++def _validate_step_surface(surface: object) -> DelegationSurface | None:
++    """Validate DelegationStep.surface is None or one of 'agent', 'docs', 'admin'."""
++    if surface is None:
++        return None
++    if not isinstance(surface, str):
++        msg = "surface must be a string or None."
++        raise TypeError(msg)
++    if surface not in ALLOWED_SURFACES:
++        msg = f"surface must be one of {sorted(ALLOWED_SURFACES)} or None, got {surface!r}."
++        raise ValueError(msg)
++    return cast("DelegationSurface", surface)
++
++
++def _validate_surface_tools(step: DelegationStep, idx: int) -> None:
++    """Enforce per-surface tool allowlist boundaries on surface-bound delegation steps."""
++    if step.surface is None:
++        return
++    if step.step_kind in ("workflow_execution", "ephemeral_token"):
++        if step.surface == "admin":
++            _raise_att(
++                "AMEP_I2",
++                f"{step.step_kind} steps are forbidden on the 'admin' surface.",
++                step_index=idx,
++            )
++        if step.allowed_tools is not None:
++            allowed_dual = SURFACE_ALLOWED_TOOLS[step.surface] | ALLOWED_EPHEMERAL_TOOLS
++            if not step.allowed_tools.issubset(allowed_dual):
++                _raise_att(
++                    "AMEP_I4",
++                    f"allowed_tools contains tools forbidden on surface {step.surface!r}.",
++                    step_index=idx,
++                )
++            if step.step_kind == "ephemeral_token" and step.allowed_tools.isdisjoint(
++                SURFACE_ALLOWED_EPHEMERAL_TOOLS[step.surface]
++            ):
++                _raise_att(
++                    "AMEP_I4",
++                    f"Ephemeral token allowed_tools lacks any valid {step.surface!r} surface tool.",
++                    step_index=idx,
++                )
++        return
++    if step.allowed_tools is not None and not step.allowed_tools.issubset(
++        SURFACE_ALLOWED_TOOLS[step.surface]
++    ):
++        _raise_att(
++            "AMEP_I4",
++            f"allowed_tools contains tools outside surface {step.surface!r} allowlist.",
++            step_index=idx,
++        )
++
++
++def _validate_single_step_core(step: DelegationStep, idx: int, now_ns: int) -> None:
++    """Validate liveness, credential fingerprint, mask, and timing bounds for one step."""
+     if not step.active:
+         _raise_rev(
+             "Delegation chain contains an inactive or revoked link.",
+             step_index=idx,
+             token_fingerprint_12=step.token_fingerprint_12,
+         )
++    if step.step_kind in CREDENTIAL_STEP_KINDS and step.token_fingerprint_12 is None:
++        _raise_att(
++            "AMEP_I2",
++            f"Credential step {step.step_kind!r} requires a non-None token_fingerprint_12.",
++            step_index=idx,
++        )
+     if not (0 <= step.capability_mask <= _MAX_CAPABILITY_MASK):
+         _raise_att("AMEP_I3", "capability_mask must be in [0, 255].", step_index=idx)
+     if step.expires_at_mono_ns is not None and step.expires_at_mono_ns <= now_ns:
+         _raise_att("AMEP_I5", "Delegation step has expired.", step_index=idx)
++    if step.issued_at_mono_ns is not None:
++        if step.issued_at_mono_ns > now_ns:
++            _raise_att(
++                "AMEP_I5",
++                "Delegation step issued_at_mono_ns cannot be in the future.",
++                step_index=idx,
++            )
++        if (
++            step.expires_at_mono_ns is not None
++            and step.issued_at_mono_ns >= step.expires_at_mono_ns
++        ):
++            _raise_att(
++                "AMEP_I5",
++                "Delegation step issued_at_mono_ns must precede expires_at_mono_ns.",
++                step_index=idx,
++            )
+     if step.remaining_calls is not None and step.remaining_calls < 0:
+         _raise_att("AMEP_I5", "remaining_calls must be non-negative.", step_index=idx)
+-    if step.step_kind == "ephemeral_token":
+-        _validate_ephemeral_step(step, idx, now_ns)
+ 
+ 
+-def _validate_ephemeral_step(step: DelegationStep, idx: int, now_ns: int) -> None:
+-    """Validate ephemeral read-only caps on tools, mask, call budget, and TTL."""
++def _validate_ephemeral_step(step: DelegationStep, idx: int) -> None:
++    """Validate ephemeral read-only caps on tools, mask, call budget, issued_at, and TTL."""
+     if (step.capability_mask & ~int(Capability.VIEW)) != 0:
+         _raise_att("AMEP_I3", "Ephemeral tokens may only carry VIEW capability.", step_index=idx)
+     if (
+@@ -242,8 +452,13 @@ def _validate_ephemeral_step(step: DelegationStep, idx: int, now_ns: int) -> Non
+             "Ephemeral token expires_at_mono_ns is required.",
+             step_index=idx,
+         )
+-    ttl_base = min(now_ns, step.issued_at_mono_ns) if step.issued_at_mono_ns is not None else now_ns
+-    if (step.expires_at_mono_ns - ttl_base) > MAX_EPHEMERAL_TTL_NS:
++    if step.issued_at_mono_ns is None:
++        _raise_att(
++            "AMEP_I5",
++            "Ephemeral token issued_at_mono_ns is required.",
++            step_index=idx,
++        )
++    if (step.expires_at_mono_ns - step.issued_at_mono_ns) > MAX_EPHEMERAL_TTL_NS:
+         _raise_att(
+             "AMEP_I5",
+             "Ephemeral token TTL exceeds maximum 3600 seconds.",
+@@ -251,7 +466,7 @@ def _validate_ephemeral_step(step: DelegationStep, idx: int, now_ns: int) -> Non
+         )
+ 
+ 
+-def _validate_pair_narrowing(
++def _validate_pair_narrowing(  # noqa: C901
+     parent: DelegationStep,
+     child: DelegationStep,
+     child_idx: int,
+@@ -280,6 +495,16 @@ def _validate_pair_narrowing(
+         )
+     if parent.surface is not None and child.surface != parent.surface:
+         _raise_att("AMEP_I2", "Delegation surface cannot switch mid-chain.", step_index=child_idx)
++    if (
++        parent.surface is None
++        and child.surface == "admin"
++        and (parent.step_kind != "session" or parent.depth != 0)
++    ):
++        _raise_att(
++            "AMEP_I2",
++            "Non-session or non-root unsurfaced parent cannot escalate to 'admin' surface.",
++            step_index=child_idx,
++        )
+     if not _is_subset_optional(parent.workspace_allowlist, child.workspace_allowlist):
+         _raise_att(
+             "AMEP_I2",
+@@ -330,6 +555,33 @@ def _validate_pair_narrowing(
+         )
+ 
+ 
++def _resolve_chain_workspace(
++    leaf: DelegationStep,
++    leaf_idx: int,
++    workspace_id: uuid.UUID | None,
++) -> uuid.UUID | None:
++    """Validate optional caller workspace_id against leaf.workspace_allowlist."""
++    if workspace_id is not None:
++        raw_ws: object = workspace_id
++        if not isinstance(raw_ws, uuid.UUID):
++            _raise_att(
++                "AMEP_I2",
++                "workspace_id must be a uuid.UUID or None.",
++                step_index=leaf_idx,
++            )
++        norm_ws = raw_ws if type(raw_ws) is uuid.UUID else uuid.UUID(bytes=raw_ws.bytes)
++        if leaf.workspace_allowlist is not None and norm_ws not in leaf.workspace_allowlist:
++            _raise_att(
++                "AMEP_I2",
++                "Requested workspace_id is outside leaf workspace_allowlist.",
++                step_index=leaf_idx,
++            )
++        return norm_ws
++    if leaf.workspace_allowlist and len(leaf.workspace_allowlist) == 1:
++        return next(iter(leaf.workspace_allowlist))
++    return None
++
++
+ def verify_attenuation_chain(
+     steps: Sequence[DelegationStep],
+     *,
+@@ -341,7 +593,7 @@ def verify_attenuation_chain(
+     """Verify AMEP I1..I6 across steps and mint LemmaWitness[AttenuatedDelegationProven]."""
+     if not steps:
+         _raise_att("AMEP_I1", "Delegation chain must contain at least one root step.")
+-    now_ns = time.monotonic_ns() if now_mono_ns is None else now_mono_ns
++    now_ns: object = time.monotonic_ns() if now_mono_ns is None else now_mono_ns
+     if isinstance(now_ns, bool) or not isinstance(now_ns, int):
+         _raise_att("AMEP_I5", "now_mono_ns must be an integer.")
+ 
+@@ -354,17 +606,19 @@ def verify_attenuation_chain(
+         )
+ 
+     for idx, step in enumerate(steps):
+-        _validate_single_step(step, idx, now_ns)
++        _validate_single_step_core(step, idx, now_ns)
+         if idx > 0:
+             _validate_pair_narrowing(steps[idx - 1], step, idx, root.max_depth)
++        if step.step_kind == "ephemeral_token":
++            _validate_ephemeral_step(step, idx)
++        _validate_surface_tools(step, idx)
+ 
+     leaf = steps[-1]
++    resolved_ws = _resolve_chain_workspace(leaf, len(steps) - 1, workspace_id)
+     ttl_ns = DEFAULT_WITNESS_TTL_NS
+     if leaf.expires_at_mono_ns is not None:
+         ttl_ns = min(DEFAULT_WITNESS_TTL_NS, leaf.expires_at_mono_ns - now_ns)
+-    resolved_ws = workspace_id
+-    if resolved_ws is None and leaf.workspace_allowlist and len(leaf.workspace_allowlist) == 1:
+-        resolved_ws = next(iter(leaf.workspace_allowlist))
++
+     return _mint_witness(
+         lemma_id="INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
+         principal_id=leaf.principal_id,
+@@ -376,4 +630,10 @@ def verify_attenuation_chain(
+         request_id=request_id,
+         issued_at_mono_ns=now_ns,
+         ttl_ns=ttl_ns,
++        delegation_depth=leaf.depth,
++        surface=leaf.surface,
++        project_allowlist=leaf.project_allowlist,
++        allowed_tools=leaf.allowed_tools,
++        remaining_calls=leaf.remaining_calls,
++        token_fingerprint_12=leaf.token_fingerprint_12,
+     )
+diff --git a/kanban/security/lemmas/guards.py b/kanban/security/lemmas/guards.py
+index ffa09ea4..1b72ec6f 100644
+--- a/kanban/security/lemmas/guards.py
++++ b/kanban/security/lemmas/guards.py
+@@ -10,8 +10,9 @@ NOTE: This module has zero direct `database` imports (it transitively reaches
+ 
+ from __future__ import annotations
+ 
++import re
+ import uuid
+-from typing import TYPE_CHECKING, Annotated, Any, Literal, overload
++from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, overload
+ 
+ from fastapi import Depends
+ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002  # Required at runtime for FastAPI
+@@ -29,7 +30,11 @@ from kanban.api.problems import ProblemException, not_found
+ from kanban.api.request_id import _REQUEST_ID_CTX
+ from kanban.api.timing import timing_floor
+ from kanban.auth.mfa.policy import require_admin_aal2
+-from kanban.security.lemmas.primitives import ORDERED_CAPABILITIES, Capability
++from kanban.security.lemmas.primitives import (
++    ORDERED_CAPABILITIES,
++    Capability,
++    parse_token_scope_mask,
++)
+ from kanban.security.lemmas.witness import (
+     AdminAal2Proven,
+     AdminProven,
+@@ -58,6 +63,13 @@ __all__ = [
+     "require_capability_witness",
+ ]
+ 
++_NON_NEG_INT_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9]{1,20}\Z")
++_FENCING_HEADER_NAMES: Final[tuple[str, ...]] = (
++    "x-kanban-fencing-token",
++    "x-kb-fencing-token",
++)
++_JSON_BODY_METHODS: Final[frozenset[str]] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
++
+ 
+ def _resolve_witness_request_id(
+     session: SupportsSessionInfo | None = None,
+@@ -83,20 +95,61 @@ def _resolve_witness_request_id(
+     return req_id
+ 
+ 
++def _enforce_boundary_workspace(principal: PrincipalContext, workspace_id: uuid.UUID) -> None:
++    """Verify principal.credential_boundary permits target workspace_id when present."""
++    if (
++        principal.credential_boundary is not None
++        and not principal.credential_boundary.allows_workspace(workspace_id)
++    ):
++        raise ProblemException(
++            code="CREDENTIAL_SCOPE_VIOLATION",
++            status=403,
++            title="Credential Scope Violation",
++            detail=f"Workspace '{workspace_id}' is outside allowed workspaces.",
++        )
++
++
++def _compute_admin_witness_capability_mask(principal: PrincipalContext) -> int:
++    """Compute ambient admin witness mask clamped by token_scopes and credential_boundary."""
++    cap_mask = int(Capability.ALL) & int(parse_token_scope_mask(principal.token_scopes))
++    if principal.credential_boundary is not None:
++        cap_mask &= int(principal.credential_boundary.capability_mask)
++    return cap_mask
++
++
+ async def _resolve_admin_witness_workspace_id(
+-    request: Request,
++    request: Request | None,
+     principal: PrincipalContext,
+ ) -> uuid.UUID:
+     """Resolve active workspace_id for ambient admin witnesses, honoring X-KB-Scope-Workspace."""
+-    app_state = getattr(getattr(request, "app", None), "state", None)
++    app_state = getattr(getattr(request, "app", None), "state", None) if request else None
+     session_factory = getattr(app_state, "session_factory", None)
+-    if session_factory is not None:
+-        return await resolve_scoped_workspace_id(request, principal, session_factory)
+-    req_state = getattr(request, "state", None)
++    if request is not None and session_factory is not None:
++        resolved = await resolve_scoped_workspace_id(request, principal, session_factory)
++        _enforce_boundary_workspace(principal, resolved)
++        return resolved
++
++    resolved_ws = principal.workspace_id
++    req_state = getattr(request, "state", None) if request is not None else None
+     scoped_ws = getattr(req_state, "scoped_workspace_id", None)
+     if isinstance(scoped_ws, uuid.UUID):
+-        return scoped_ws
+-    return principal.workspace_id
++        resolved_ws = scoped_ws
++    elif request is not None:
++        headers = getattr(request, "headers", None)
++        raw_hdr = headers.get("x-kb-scope-workspace") if headers is not None else None
++        if isinstance(raw_hdr, str) and raw_hdr.strip():
++            try:
++                resolved_ws = uuid.UUID(raw_hdr.strip())
++            except ValueError as exc:
++                raise ProblemException(
++                    code="VALIDATION_FAILED",
++                    status=400,
++                    title="Invalid Workspace Scope Header",
++                    detail="X-KB-Scope-Workspace header must be a valid workspace UUID.",
++                ) from exc
++
++    _enforce_boundary_workspace(principal, resolved_ws)
++    return resolved_ws
+ 
+ 
+ def _format_missing_capability_detail(missing_mask: Capability) -> str:
+@@ -117,30 +170,209 @@ def _format_missing_capability_detail(missing_mask: Capability) -> str:
+     return f"Missing required capability: {cap_names} ({role_hint})."
+ 
+ 
++def _has_json_mutation_content_type(request: Request) -> bool:
++    """Return True when request is a mutating HTTP method carrying application/json."""
++    headers = getattr(request, "headers", None)
++    if headers is None:
++        return False
++    ctype = str(headers.get("content-type", "")).lower()
++    method = str(getattr(request, "method", "GET")).upper()
++    return method in _JSON_BODY_METHODS and "application/json" in ctype
++
++
++async def _read_optional_json_dict(request: Request | None) -> dict[str, Any] | None:
++    """Read request JSON body as a dictionary when present and parseable."""
++    if request is None:
++        return None
++    req_state = getattr(request, "state", None)
++    if req_state is not None and hasattr(req_state, "_witness_cached_json"):
++        cached: object = req_state._witness_cached_json  # noqa: SLF001
++        return cached if isinstance(cached, dict) else None
++    json_fn = getattr(request, "json", None)
++    if not callable(json_fn):
++        return None
++    try:
++        body = await json_fn()
++    except Exception:  # noqa: BLE001
++        parsed: dict[str, Any] | None = None
++    else:
++        parsed = body if isinstance(body, dict) else None
++    if req_state is not None:
++        req_state._witness_cached_json = parsed  # noqa: SLF001
++    return parsed
++
++
++def _collect_query_values(query_params: object, key: str) -> list[object]:
++    """Extract all non-empty values for key from Starlette QueryParams or a plain dict."""
++    if query_params is None:
++        return []
++    getlist_fn = getattr(query_params, "getlist", None)
++    if callable(getlist_fn):
++        return [v for v in getlist_fn(key) if v is not None and v != ""]
++    if isinstance(query_params, dict):
++        val = query_params.get(key)
++        return [val] if val is not None and val != "" else []
++    get_fn = getattr(query_params, "get", None)
++    if callable(get_fn):
++        val = get_fn(key)
++        return [val] if val is not None and val != "" else []
++    return []
++
++
++async def _collect_object_id_candidates(
++    request: Request,
++    *,
++    object_param: str,
++    body_attr: str | None,
++) -> list[object]:
++    """Gather all non-empty target object ID inputs across path, query, and JSON body."""
++    candidates: list[object] = []
++    path_params = getattr(request, "path_params", None)
++    if isinstance(path_params, dict):
++        path_val = path_params.get(object_param)
++        if path_val is not None and path_val != "":
++            candidates.append(path_val)
++
++    candidates.extend(_collect_query_values(getattr(request, "query_params", None), object_param))
++
++    if body_attr is not None or _has_json_mutation_content_type(request):
++        body = await _read_optional_json_dict(request)
++        if body is not None:
++            attr_keys = (
++                (body_attr, object_param)
++                if body_attr is not None and body_attr != object_param
++                else ((body_attr or object_param),)
++            )
++            for key in attr_keys:
++                b_val = body.get(key)
++                if b_val is not None and b_val != "":
++                    candidates.append(b_val)
++    return candidates
++
++
++def _parse_single_object_uuid(raw_val: object) -> uuid.UUID | None:
++    """Parse one candidate UUID value, returning None if malformed."""
++    if isinstance(raw_val, uuid.UUID):
++        return raw_val if type(raw_val) is uuid.UUID else uuid.UUID(bytes=raw_val.bytes)
++    if isinstance(raw_val, bool) or not isinstance(raw_val, str) or not raw_val.strip():
++        return None
++    try:
++        return uuid.UUID(raw_val.strip())
++    except ValueError:
++        return None
++
++
+ async def _extract_target_object_id(
+     request: Request,
+     *,
+     object_param: str,
+     body_attr: str | None,
+ ) -> uuid.UUID:
+-    """Extract and parse target object UUID from path, query, or JSON body (404 on miss)."""
+-    raw_val: object = request.path_params.get(object_param)
+-    if raw_val is None or raw_val == "":
+-        raw_val = request.query_params.get(object_param)
+-    if (raw_val is None or raw_val == "") and body_attr is not None:
+-        try:
+-            body = await request.json()
+-        except Exception:  # noqa: BLE001
+-            raw_val = None
+-        else:
+-            if isinstance(body, dict):
+-                raw_val = body.get(body_attr)
+-    if raw_val is None or not str(raw_val).strip():
++    """Extract target object UUID across path, query, and JSON body, rejecting conflicts."""
++    candidates = await _collect_object_id_candidates(
++        request,
++        object_param=object_param,
++        body_attr=body_attr,
++    )
++    if not candidates:
+         not_found()
+-    try:
+-        return uuid.UUID(str(raw_val).strip())
+-    except ValueError:
++
++    parsed = [_parse_single_object_uuid(c) for c in candidates]
++    valid_uuids = [u for u in parsed if u is not None]
++    had_error = len(valid_uuids) != len(candidates)
++
++    if len(candidates) > 1 and (had_error or len(set(valid_uuids)) > 1):
++        raise ProblemException(
++            code="VALIDATION_FAILED",
++            status=422,
++            title="Validation Failed",
++            detail="Conflicting target object identifiers supplied across path, query, or body.",
++            field=body_attr or object_param,
++        )
++    if had_error or not valid_uuids:
+         not_found()
++    return valid_uuids[0]
++
++
++def _parse_fencing_scalar(raw: object) -> int:
++    """Parse a single non-negative integer fencing_token value or raise 422 VALIDATION_FAILED."""
++    if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
++        return raw
++    if isinstance(raw, str):
++        cleaned = raw.strip()
++        if _NON_NEG_INT_RE.fullmatch(cleaned) is not None:
++            return int(cleaned)
++    raise ProblemException(
++        code="VALIDATION_FAILED",
++        status=422,
++        title="Validation Failed",
++        detail="fencing_token must be a non-negative integer.",
++        field="fencing_token",
++    )
++
++
++def _collect_header_fencing_tokens(headers: object) -> list[int]:
++    """Extract and parse fencing_token header values from Starlette Headers or a mapping."""
++    if headers is None:
++        return []
++    out: list[int] = []
++    getlist_hdr = getattr(headers, "getlist", None)
++    if callable(getlist_hdr):
++        for hdr_name in _FENCING_HEADER_NAMES:
++            out.extend(
++                _parse_fencing_scalar(raw_h)
++                for raw_h in getlist_hdr(hdr_name)
++                if raw_h is not None and str(raw_h).strip() != ""
++            )
++        return out
++    get_hdr = getattr(headers, "get", None)
++    if callable(get_hdr):
++        for hdr_name in _FENCING_HEADER_NAMES:
++            raw_h = get_hdr(hdr_name)
++            if raw_h is not None and str(raw_h).strip() != "":
++                out.append(_parse_fencing_scalar(raw_h))
++    return out
++
++
++async def _extract_fencing_token(
++    request: Request | None,
++    *,
++    fencing_param: str = "fencing_token",
++    inspect_body: bool = False,
++) -> int | None:
++    """Extract and reconcile optional fencing_token across headers, query, state, and JSON body."""
++    if request is None:
++        return None
++    tokens: list[int] = []
++
++    req_state = getattr(request, "state", None)
++    state_tok = getattr(req_state, "fencing_token", None) if req_state is not None else None
++    if state_tok is not None:
++        tokens.append(_parse_fencing_scalar(state_tok))
++
++    tokens.extend(_collect_header_fencing_tokens(getattr(request, "headers", None)))
++    tokens.extend(
++        _parse_fencing_scalar(q_val)
++        for q_val in _collect_query_values(getattr(request, "query_params", None), fencing_param)
++    )
++
++    if inspect_body or _has_json_mutation_content_type(request):
++        body = await _read_optional_json_dict(request)
++        if body is not None and body.get(fencing_param) is not None:
++            tokens.append(_parse_fencing_scalar(body[fencing_param]))
++
++    if not tokens:
++        return None
++    first = tokens[0]
++    if any(t != first for t in tokens[1:]):
++        raise ProblemException(
++            code="VALIDATION_FAILED",
++            status=422,
++            title="Validation Failed",
++            detail="Conflicting fencing_token values provided across request inputs.",
++            field="fencing_token",
++        )
++    return first
+ 
+ 
+ async def require_admin_aal2_witness(
+@@ -152,20 +384,21 @@ async def require_admin_aal2_witness(
+     Declares Depends(require_admin_aal2) directly so assert_admin_routes_protected(app)
+     recognizes every route guarded by this dependency and WebSudo step-up contracts hold.
+     """
+-    active_ws_id = await _resolve_admin_witness_workspace_id(request, principal)
+-    cap_mask = int(Capability.ALL)
+-    if principal.credential_boundary is not None:
+-        cap_mask &= int(principal.credential_boundary.capability_mask)
+-    return _mint_witness(
+-        lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
+-        principal_id=principal.principal_id,
+-        agent_principal_id=principal.agent_principal_id,
+-        workspace_id=active_ws_id,
+-        object_id=None,
+-        capability_mask=cap_mask,
+-        rls_tx_epoch=None,
+-        request_id=_resolve_witness_request_id(None, request=request),
+-    )
++    async with timing_floor(floor_ms=25.0):
++        active_ws_id = await _resolve_admin_witness_workspace_id(request, principal)
++        fencing_tok = await _extract_fencing_token(request)
++        cap_mask = _compute_admin_witness_capability_mask(principal)
++        return _mint_witness(
++            lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
++            principal_id=principal.principal_id,
++            agent_principal_id=principal.agent_principal_id,
++            workspace_id=active_ws_id,
++            object_id=None,
++            capability_mask=cap_mask,
++            fencing_token=fencing_tok,
++            rls_tx_epoch=None,
++            request_id=_resolve_witness_request_id(None, request=request),
++        )
+ 
+ 
+ async def require_admin_aal2_tx_witness(
+@@ -174,24 +407,26 @@ async def require_admin_aal2_tx_witness(
+     session: Annotated[AsyncSession, Depends(get_rls_session)],
+ ) -> LemmaWitness[AdminAal2Proven]:
+     """Mint an rls_tx_epoch-bound LemmaWitness[AdminAal2Proven] after require_admin_aal2 passes."""
+-    tx_epoch = session.info.get("rls_tx_epoch")
+-    if isinstance(tx_epoch, bool) or tx_epoch is None:
+-        msg = "Active RLS transaction is missing rls_tx_epoch binding."
+-        raise UnboundRLSSessionError(msg)
+-    cap_mask = int(Capability.ALL)
+-    if principal.credential_boundary is not None:
+-        cap_mask &= int(principal.credential_boundary.capability_mask)
+-    active_ws_id = resolve_active_workspace_id(session, principal)
+-    return _mint_witness(
+-        lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
+-        principal_id=principal.principal_id,
+-        agent_principal_id=principal.agent_principal_id,
+-        workspace_id=active_ws_id,
+-        object_id=None,
+-        capability_mask=cap_mask,
+-        rls_tx_epoch=tx_epoch,
+-        request_id=_resolve_witness_request_id(session, request=request),
+-    )
++    async with timing_floor(floor_ms=25.0):
++        tx_epoch = session.info.get("rls_tx_epoch")
++        if isinstance(tx_epoch, bool) or tx_epoch is None:
++            msg = "Active RLS transaction is missing rls_tx_epoch binding."
++            raise UnboundRLSSessionError(msg)
++        active_ws_id = resolve_active_workspace_id(session, principal)
++        _enforce_boundary_workspace(principal, active_ws_id)
++        fencing_tok = await _extract_fencing_token(request)
++        cap_mask = _compute_admin_witness_capability_mask(principal)
++        return _mint_witness(
++            lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
++            principal_id=principal.principal_id,
++            agent_principal_id=principal.agent_principal_id,
++            workspace_id=active_ws_id,
++            object_id=None,
++            capability_mask=cap_mask,
++            fencing_token=fencing_tok,
++            rls_tx_epoch=tx_epoch,
++            request_id=_resolve_witness_request_id(session, request=request),
++        )
+ 
+ 
+ @overload
+@@ -200,6 +435,7 @@ def require_capability_witness(
+     *,
+     object_param: str = "object_id",
+     body_attr: str | None = None,
++    fencing_param: str = "fencing_token",
+ ) -> Callable[..., Coroutine[Any, Any, LemmaWitness[ViewProven]]]: ...
+ 
+ 
+@@ -209,6 +445,7 @@ def require_capability_witness(
+     *,
+     object_param: str = "object_id",
+     body_attr: str | None = None,
++    fencing_param: str = "fencing_token",
+ ) -> Callable[..., Coroutine[Any, Any, LemmaWitness[CommentProven]]]: ...
+ 
+ 
+@@ -218,6 +455,7 @@ def require_capability_witness(
+     *,
+     object_param: str = "object_id",
+     body_attr: str | None = None,
++    fencing_param: str = "fencing_token",
+ ) -> Callable[..., Coroutine[Any, Any, LemmaWitness[EditProven]]]: ...
+ 
+ 
+@@ -227,6 +465,7 @@ def require_capability_witness(
+     *,
+     object_param: str = "object_id",
+     body_attr: str | None = None,
++    fencing_param: str = "fencing_token",
+ ) -> Callable[..., Coroutine[Any, Any, LemmaWitness[TransitionProven]]]: ...
+ 
+ 
+@@ -236,6 +475,7 @@ def require_capability_witness(
+     *,
+     object_param: str = "object_id",
+     body_attr: str | None = None,
++    fencing_param: str = "fencing_token",
+ ) -> Callable[..., Coroutine[Any, Any, LemmaWitness[LinkProven]]]: ...
+ 
+ 
+@@ -245,6 +485,7 @@ def require_capability_witness(
+     *,
+     object_param: str = "object_id",
+     body_attr: str | None = None,
++    fencing_param: str = "fencing_token",
+ ) -> Callable[..., Coroutine[Any, Any, LemmaWitness[ShareProven]]]: ...
+ 
+ 
+@@ -254,6 +495,7 @@ def require_capability_witness(
+     *,
+     object_param: str = "object_id",
+     body_attr: str | None = None,
++    fencing_param: str = "fencing_token",
+ ) -> Callable[..., Coroutine[Any, Any, LemmaWitness[AdminProven]]]: ...
+ 
+ 
+@@ -263,6 +505,7 @@ def require_capability_witness(
+     *,
+     object_param: str = "object_id",
+     body_attr: str | None = None,
++    fencing_param: str = "fencing_token",
+ ) -> Callable[..., Coroutine[Any, Any, LemmaWitness[DeleteProven]]]: ...
+ 
+ 
+@@ -272,6 +515,7 @@ def require_capability_witness(
+     *,
+     object_param: str = "object_id",
+     body_attr: str | None = None,
++    fencing_param: str = "fencing_token",
+ ) -> Callable[..., Coroutine[Any, Any, LemmaWitness[ProofTag]]]: ...
+ 
+ 
+@@ -280,6 +524,7 @@ def require_capability_witness(
+     *,
+     object_param: str = "object_id",
+     body_attr: str | None = None,
++    fencing_param: str = "fencing_token",
+ ) -> Callable[..., Coroutine[Any, Any, LemmaWitness[Any]]]:
+     """Return a FastAPI Depends() callable enforcing S3.4 25.0ms 404/403 and minting a witness."""
+ 
+@@ -294,6 +539,11 @@ def require_capability_witness(
+                 object_param=object_param,
+                 body_attr=body_attr,
+             )
++            fencing_tok = await _extract_fencing_token(
++                request,
++                fencing_param=fencing_param,
++                inspect_body=body_attr is not None,
++            )
+             caps = await evaluate_capabilities(session, principal, target_id)
+             if Capability.VIEW not in caps:
+                 not_found()
+@@ -317,6 +567,7 @@ def require_capability_witness(
+                 workspace_id=active_ws_id,
+                 object_id=target_id,
+                 capability_mask=int(caps),
++                fencing_token=fencing_tok,
+                 rls_tx_epoch=tx_epoch,
+                 request_id=_resolve_witness_request_id(session, request=request),
+             )
+diff --git a/kanban/security/lemmas/receipts.py b/kanban/security/lemmas/receipts.py
+index 09331eec..78c9d19e 100644
+--- a/kanban/security/lemmas/receipts.py
++++ b/kanban/security/lemmas/receipts.py
+@@ -9,22 +9,29 @@ Layering Contract:
+ - Order of operations is strictly fail-closed:
+   1. Recursive lone-surrogate scan (extended to Mapping keys/values, Sequence, set/frozenset)
+      BEFORE scrubbing (since scrub_transcript_text strips surrogates silently).
+-  2. Sensitive mapping-key pre-redaction (closing dict key/value Cookie/Auth split bypasses)
+-     plus scrub_transcript_payload() with extra_secrets/verdict_nonce.
+-  3. Post-scrub residual secret detector forbidding kb_*, shr_*, JWT, PEM, Cookie, __Host-*,
+-     and caller-supplied secrets (including short <6-char tokens).
+-  4. Canonical deterministic receipt_sha256 with domain prefix b"kanban/lemma-receipt/v1\\x00"
+-     and optional CRYP-01 keyed HMAC binding workspace_id.
+-  5. Strict <= 4096 UTF-8 byte cap enforced after scrubbing (never truncates JSON).
++  2. Strict pre-scrub NUL/control-char validation on `workspace_id`, `receipt_key_id`, and
++     `receipt_id` (since scrub_transcript_text strips NUL bytes silently).
++  3. Sensitive mapping-key pre-redaction (closing dict key/value Cookie/Auth split bypasses)
++     plus scrub_transcript_payload() with raw and URL/base64-encoded extra_secrets/verdict_nonce.
++  4. Post-scrub residual secret detector forbidding kb_*, shr_*, JWT, PEM, Cookie, __Host-*,
++     and raw, URL-encoded, or Base64/Base64URL-encoded caller-supplied secrets.
++  5. Canonical deterministic receipt_sha256 with domain prefix b"kanban/lemma-receipt/v1\\x00"
++     and length-prefixed CRYP-01 keyed HMAC binding workspace_id and receipt_key_id.
++  6. Strict <= 4096 UTF-8 byte cap enforced after scrubbing (never truncates JSON).
+ """
+ 
+ from __future__ import annotations
+ 
++import base64
++import binascii
+ import hashlib
+ import hmac
+ import json
++import math
+ import re
+ import time
++import unicodedata
++import urllib.parse
+ import uuid
+ from collections.abc import Mapping, Sequence
+ from dataclasses import dataclass
+@@ -34,6 +41,7 @@ from typing import Any, Final, Literal
+ from pydantic import BaseModel, ConfigDict, Field
+ 
+ from kanban.security.keys import derive_subkey
++from kanban.security.lemmas.ast import length_prefixed_bytes
+ from kanban.security.scrubber import (
+     contains_lone_surrogates,
+     outbound_secret_scrubber,
+@@ -57,31 +65,118 @@ __all__ = [
+ 
+ RECEIPT_SCHEMA_VERSION: Final[str] = "kb-lemma-receipt/v1"
+ MAX_RECEIPT_BYTES: Final[int] = 4096
++_MAX_CAPABILITY_MASK: Final[int] = 255
++_MIN_SCRUB_VARIANT_LEN: Final[int] = 6
+ RECEIPT_HMAC_DOMAIN: Final[bytes] = b"kb-lemma-receipt-hmac/v1\x00"
+ _RECEIPT_HASH_PREFIX: Final[bytes] = LEMMA_RECEIPT_HKDF_INFO + b"\x00"
+ FINGERPRINT_12_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{12}$")
+ 
++_SAFE_RECEIPT_TOKEN_KEYS: Final[frozenset[str]] = frozenset(
++    {
++        "fencing_token",
++        "credential_fingerprint_12",
++        "token_fingerprint_12",
++    }
++)
++
+ _SENSITIVE_KEY_NAMES: Final[frozenset[str]] = frozenset(
+     {
+         "cookie",
++        "cookies",
+         "set-cookie",
++        "set_cookie",
+         "authorization",
+         "proxy-authorization",
++        "proxy_authorization",
++        "www-authenticate",
++        "www_authenticate",
+         "__host-kb_session",
++        "host_kb_session",
+         "kb_session",
++        "__host-kb_csrf",
++        "host_kb_csrf",
++        "kb_csrf",
++        "session_id",
+         "session_token",
++        "csrf_token",
++        "x_csrf_token",
++        "xsrf_token",
++        "x_xsrf_token",
+         "access_token",
+         "refresh_token",
++        "id_token",
++        "auth_token",
++        "bearer_token",
++        "bearer",
++        "oauth_token",
++        "workload_token",
++        "subject_token",
++        "x_kb_subject_token",
++        "ephemeral_token",
++        "setup_token",
++        "share_token",
++        "validation_token",
++        "runner_token",
++        "enroll_token",
++        "token",
++        "jwt",
++        "pat",
+         "client_secret",
++        "webhook_secret",
++        "shared_secret",
++        "totp_secret",
++        "hmac_secret",
++        "signing_secret",
+         "api_key",
++        "x_api_key",
++        "apikey",
++        "x_apikey",
+         "verdict_nonce",
+-        "ephemeral_token",
++        "nonce",
+         "password",
++        "passwd",
++        "pwd",
++        "passphrase",
+         "secret",
+         "private_key",
++        "secret_key",
++        "signing_key",
++        "encryption_key",
++        "hmac_key",
++        "master_kek",
++        "auth_pepper",
++        "session_hmac_key",
++        "pepper",
++        "kek",
++        "dek",
++        "x_kb_internal_auth",
++        "x_kanban_internal_signature",
++        "recovery_code",
++        "recovery_codes",
++        "otp",
++        "totp",
++        "credentials",
+     }
+ )
+ 
++_SENSITIVE_KEY_SUFFIXES: Final[tuple[str, ...]] = (
++    "_secret",
++    "_password",
++    "_passwd",
++    "_passphrase",
++    "_private_key",
++    "_api_key",
++    "_apikey",
++    "_access_token",
++    "_refresh_token",
++    "_session_token",
++    "_bearer_token",
++    "_auth_token",
++    "_cookie",
++    "_kek",
++    "_pepper",
++)
++
+ _RESIDUAL_SECRET_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
+     ("kanban_key", re.compile(r"\bkb_[a-z0-9_]+_[A-Za-z0-9_-]{8,}")),
+     ("share_token", re.compile(r"(?<![A-Za-z0-9_-])shr_[A-Za-z0-9_-]{8,}")),
+@@ -99,6 +194,13 @@ _RESIDUAL_SECRET_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
+ )
+ 
+ _HEX64_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
++_PCT_UPPER_RE: Final[re.Pattern[str]] = re.compile(r"%[0-9A-F]{2}")
++_B64URL_SPAN_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9+/_-]{4,}={0,2}")
++_B64STD_SPAN_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9+/]{4,}={0,2}")
++_UUID_CANONICAL_RE: Final[re.Pattern[str]] = re.compile(
++    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
++)
++
+ ReceiptVerdict = Literal[
+     "PROVEN",
+     "COUNTEREXAMPLE",
+@@ -155,10 +257,12 @@ class LemmaProofReceipt:
+     receipt_key_id: str | None = None
+     complete_sharing_verified: bool | None = None
+     public_share_active: bool | None = None
++    issued_at_unix_s: int | None = None
++    reflected_constants_sha256: str | None = None
+ 
+     def to_dict(self) -> dict[str, Any]:
+         """Serialize receipt to a deterministic JSON-compatible dictionary."""
+-        return {
++        out: dict[str, Any] = {
+             "schema_version": self.schema_version,
+             "receipt_id": self.receipt_id,
+             "receipt_sha256": self.receipt_sha256,
+@@ -183,6 +287,11 @@ class LemmaProofReceipt:
+             "complete_sharing_verified": self.complete_sharing_verified,
+             "public_share_active": self.public_share_active,
+         }
++        if self.issued_at_unix_s is not None:
++            out["issued_at_unix_s"] = self.issued_at_unix_s
++        if self.reflected_constants_sha256 is not None:
++            out["reflected_constants_sha256"] = self.reflected_constants_sha256
++        return out
+ 
+ 
+ class LemmaProofReceiptOut(BaseModel):
+@@ -213,6 +322,8 @@ class LemmaProofReceiptOut(BaseModel):
+     receipt_key_id: str | None = None
+     complete_sharing_verified: bool | None = None
+     public_share_active: bool | None = None
++    issued_at_unix_s: int | None = None
++    reflected_constants_sha256: str | None = None
+ 
+     @classmethod
+     def from_receipt(cls, receipt: LemmaProofReceipt) -> LemmaProofReceiptOut:
+@@ -235,13 +346,37 @@ def _has_lone_surrogates_deep(value: Any) -> bool:  # noqa: ANN401
+     return False
+ 
+ 
++def _has_forbidden_control_chars(value: str) -> bool:
++    """Return True if value contains NUL, ASCII C0/DEL, C1, or Unicode line/format controls."""
++    for ch in value:
++        code = ord(ch)
++        if code < 0x20 or code == 0x7F or 0x80 <= code <= 0x9F:  # noqa: PLR2004
++            return True
++        if ch in ("\u2028", "\u2029") or unicodedata.category(ch) in ("Cc", "Cf"):
++            return True
++    return False
++
++
++def _is_sensitive_key_name(raw_key: str) -> bool:
++    """Return True when a dictionary key matches a known credential, cookie, or secret name."""
++    lowered = raw_key.strip().lower()
++    if lowered in _SENSITIVE_KEY_NAMES:
++        return True
++    normalized = re.sub(r"[-.\s]+", "_", lowered).lstrip("_")
++    if normalized in _SAFE_RECEIPT_TOKEN_KEYS:
++        return False
++    if normalized in _SENSITIVE_KEY_NAMES:
++        return True
++    return normalized.endswith(_SENSITIVE_KEY_SUFFIXES)
++
++
+ def _pre_redact_sensitive_keys(value: Any) -> Any:  # noqa: ANN401
+     """Pre-redact mapping values under sensitive key names before string scrubbing."""
+     if isinstance(value, Mapping):
+         out: dict[str, Any] = {}
+         for k, v in value.items():
+             key_str = str(k)
+-            if key_str.strip().lower() in _SENSITIVE_KEY_NAMES:
++            if _is_sensitive_key_name(key_str):
+                 out[key_str] = "[REDACTED:SENSITIVE_KEY]"
+             else:
+                 out[key_str] = _pre_redact_sensitive_keys(v)
+@@ -259,6 +394,147 @@ _CODE_TOO_LARGE: Final[str] = "RECEIPT_TOO_LARGE"
+ _CODE_INVALID_FIELD: Final[str] = "INVALID_RECEIPT_FIELD"
+ 
+ 
++def _encoded_secret_variants(raw_secret: str) -> tuple[str, ...]:
++    """Generate deterministic URL-encoded and Base64/Base64URL variants for a caller secret."""
++    variants: dict[str, None] = {raw_secret: None}
++
++    quoted = urllib.parse.quote(raw_secret, safe="")
++    variants[quoted] = None
++    if "%" in quoted:
++        variants[_PCT_UPPER_RE.sub(lambda m: m.group(0).lower(), quoted)] = None
++        dbl = urllib.parse.quote(quoted, safe="")
++        variants[dbl] = None
++        variants[_PCT_UPPER_RE.sub(lambda m: m.group(0).lower(), dbl)] = None
++
++    quoted_plus = urllib.parse.quote_plus(raw_secret, safe="")
++    variants[quoted_plus] = None
++    if "%" in quoted_plus:
++        variants[_PCT_UPPER_RE.sub(lambda m: m.group(0).lower(), quoted_plus)] = None
++
++    raw_bytes = raw_secret.encode("utf-8", errors="strict")
++    pct_all_upper = "".join(f"%{b:02X}" for b in raw_bytes)
++    variants[pct_all_upper] = None
++    variants[pct_all_upper.lower()] = None
++
++    for candidate_bytes in (raw_bytes, quoted.encode("ascii")):
++        b64_std = base64.b64encode(candidate_bytes).decode("ascii")
++        b64_url = base64.urlsafe_b64encode(candidate_bytes).decode("ascii")
++        variants[b64_std] = None
++        variants[b64_std.rstrip("=")] = None
++        variants[b64_url] = None
++        variants[b64_url.rstrip("=")] = None
++
++    if len(raw_bytes) >= _MIN_SCRUB_VARIANT_LEN:
++        for pad_len in (0, 1, 2):
++            padded = (b"\x00" * pad_len) + raw_bytes
++            for enc_fn in (base64.b64encode, base64.urlsafe_b64encode):
++                enc = enc_fn(padded).decode("ascii").rstrip("=")
++                start_chars = 4 if pad_len > 0 else 0
++                rem = len(padded) % 3
++                end_trim = (4 - (rem + 1)) if rem != 0 else 0
++                inner = enc[start_chars : len(enc) - end_trim if end_trim else len(enc)]
++                if len(inner) >= _MIN_SCRUB_VARIANT_LEN:
++                    variants[inner] = None
++
++    return tuple(variants.keys())
++
++
++def _expand_scrub_secrets(
++    extra_secrets: Sequence[str],
++    verdict_nonce: str | None,
++) -> tuple[str, ...]:
++    """Expand caller secrets of scrub-eligible length (>= 6 chars) with encoded variants."""
++    expanded: dict[str, None] = {}
++    for raw in (*extra_secrets, verdict_nonce or ""):
++        if raw and len(raw) >= _MIN_SCRUB_VARIANT_LEN:
++            for variant in _encoded_secret_variants(raw):
++                if len(variant) >= _MIN_SCRUB_VARIANT_LEN:
++                    expanded[variant] = None
++    return tuple(expanded.keys())
++
++
++def _b64_slice_contains_secret(
++    stripped_slice: str,
++    caller_secrets: Sequence[str],
++    secret_bytes_list: Sequence[bytes],
++    *,
++    urlsafe: bool,
++) -> bool:
++    """Decode one quantum-aligned base64 slice and check raw or percent-encoded secret bytes."""
++    if len(stripped_slice) < 4 or len(stripped_slice) % 4 == 1:  # noqa: PLR2004
++        return False
++    padded = stripped_slice + ("=" * ((4 - (len(stripped_slice) % 4)) % 4))
++    decoder = base64.urlsafe_b64decode if urlsafe else base64.b64decode
++    try:
++        decoded = decoder(padded.encode("ascii"))
++    except (binascii.Error, ValueError):
++        return False
++    if any(sec_b in decoded for sec_b in secret_bytes_list):
++        return True
++    latin_text = decoded.decode("latin-1")
++    if "%" in latin_text or "+" in latin_text:
++        unq = urllib.parse.unquote(latin_text)
++        unq_plus = urllib.parse.unquote_plus(latin_text)
++        if any(sec in unq or sec in unq_plus for sec in caller_secrets):
++            return True
++    return False
++
++
++def _b64_token_contains_secret(
++    token: str,
++    caller_secrets: Sequence[str],
++    secret_bytes_list: Sequence[bytes],
++    *,
++    urlsafe: bool,
++) -> bool:
++    """Check all 4 Base64 quantum offsets across token so arbitrary prefixes cannot hide secrets."""
++    if _HEX64_RE.fullmatch(token) is not None or _UUID_CANONICAL_RE.fullmatch(token) is not None:
++        return False
++    stripped = token.rstrip("=")
++    return any(
++        _b64_slice_contains_secret(
++            stripped[offset:],
++            caller_secrets,
++            secret_bytes_list,
++            urlsafe=urlsafe,
++        )
++        for offset in range(min(4, len(stripped)))
++    )
++
++
++def _assert_no_caller_secret_leak(
++    serialized_json: str,
++    caller_secrets: Sequence[str],
++) -> None:
++    """Reject raw, URL-encoded, or Base64/Base64URL-encoded caller secrets in serialized_json."""
++    unquoted_1 = urllib.parse.unquote(serialized_json)
++    unquoted_2 = urllib.parse.unquote(unquoted_1)
++    unquoted_plus = urllib.parse.unquote_plus(serialized_json)
++
++    secret_bytes_list = [s.encode("utf-8", errors="strict") for s in caller_secrets]
++    for raw in caller_secrets:
++        for variant in _encoded_secret_variants(raw):
++            if variant in serialized_json:
++                msg = "Receipt payload rejected due to residual caller secret substring"
++                raise ReceiptValidationError(_CODE_SECRET, msg)
++        if raw in unquoted_1 or raw in unquoted_2 or raw in unquoted_plus:
++            msg = "Receipt payload rejected due to URL-encoded caller secret substring"
++            raise ReceiptValidationError(_CODE_SECRET, msg)
++
++    for match in _B64URL_SPAN_RE.finditer(serialized_json):
++        if _b64_token_contains_secret(
++            match.group(0), caller_secrets, secret_bytes_list, urlsafe=True
++        ):
++            msg = "Receipt payload rejected due to Base64URL-encoded caller secret substring"
++            raise ReceiptValidationError(_CODE_SECRET, msg)
++    for match in _B64STD_SPAN_RE.finditer(serialized_json):
++        if _b64_token_contains_secret(
++            match.group(0), caller_secrets, secret_bytes_list, urlsafe=False
++        ):
++            msg = "Receipt payload rejected due to Base64-encoded caller secret substring"
++            raise ReceiptValidationError(_CODE_SECRET, msg)
++
++
+ def _assert_no_residual_secrets(
+     serialized_json: str,
+     *,
+@@ -273,10 +549,9 @@ def _assert_no_residual_secrets(
+     if outbound_secret_scrubber(serialized_json).redacted:
+         msg = "Receipt payload rejected due to residual outbound secret pattern"
+         raise ReceiptValidationError(_CODE_SECRET, msg)
+-    for raw in (*extra_secrets, verdict_nonce or ""):
+-        if raw and raw in serialized_json:
+-            msg = "Receipt payload rejected due to residual caller secret substring"
+-            raise ReceiptValidationError(_CODE_SECRET, msg)
++    caller_secrets = [s for s in (*extra_secrets, verdict_nonce or "") if s]
++    if caller_secrets:
++        _assert_no_caller_secret_leak(serialized_json, caller_secrets)
+ 
+ 
+ def redact_sensitive_payload(
+@@ -286,21 +561,29 @@ def redact_sensitive_payload(
+     extra_secrets: Sequence[str] = (),
+ ) -> Any:  # noqa: ANN401
+     """Reject lone surrogates, pre-redact sensitive dict keys, and scrub payload values."""
+-    if _has_lone_surrogates_deep(value):
++    if _has_lone_surrogates_deep(value) or _has_lone_surrogates_deep(
++        (verdict_nonce, extra_secrets)
++    ):
+         msg = "Receipt input contains forbidden UTF-16 lone surrogate code point"
+         raise ReceiptValidationError(_CODE_SURROGATE, msg)
+     pre_redacted = _pre_redact_sensitive_keys(value)
++    expanded_secrets = _expand_scrub_secrets(extra_secrets, verdict_nonce)
+     return scrub_transcript_payload(
+         pre_redacted,
+         verdict_nonce=verdict_nonce,
+-        extra_secrets=extra_secrets,
++        extra_secrets=expanded_secrets,
+     )
+ 
+ 
+ def _canonical_body_bytes(receipt_dict: Mapping[str, Any]) -> bytes:
+     """Encode receipt payload deterministically excluding derived hash/MAC fields."""
+     excluded = {"receipt_sha256", "receipt_hmac_sha256", "receipt_key_id"}
+-    body = {k: v for k, v in receipt_dict.items() if k not in excluded}
++    opt_none = {"issued_at_unix_s", "reflected_constants_sha256"}
++    body = {
++        k: v
++        for k, v in receipt_dict.items()
++        if k not in excluded and not (k in opt_none and v is None)
++    }
+     return json.dumps(
+         body, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+     ).encode("utf-8")
+@@ -318,27 +601,44 @@ def _compute_receipt_hmac(
+     workspace_id: str | None,
+     receipt_key_id: str | None = None,
+ ) -> str:
+-    """Compute CRYP-01 HKDF-derived HMAC-SHA256 binding workspace scope, key ID, and digest."""
++    """Compute CRYP-01 HKDF-derived HMAC-SHA256 using injective length-prefixed framing."""
+     # CASCADING CONTRACT [CRYP-01]: Frozen MASTER_KEK HKDF purpose "lemma-receipt/v1"
+     # (info = b"kanban/lemma-receipt/v1").
+     subkey = derive_subkey(master_kek, LEMMA_RECEIPT_HKDF_PURPOSE)
+-    ws_bytes = (workspace_id or "").encode("utf-8", errors="strict")
+-    kid_bytes = (receipt_key_id or "").encode("utf-8", errors="strict")
+-    msg = (
+-        RECEIPT_HMAC_DOMAIN
+-        + ws_bytes
+-        + b"\x00"
+-        + kid_bytes
+-        + b"\x00"
+-        + bytes.fromhex(receipt_sha256)
++    ws_tag = (
++        b"\x00" if workspace_id is None else b"\x01" + workspace_id.encode("utf-8", errors="strict")
++    )
++    kid_tag = (
++        b"\x00"
++        if receipt_key_id is None
++        else b"\x01" + receipt_key_id.encode("utf-8", errors="strict")
++    )
++    msg = length_prefixed_bytes(
++        RECEIPT_HMAC_DOMAIN,
++        ws_tag,
++        kid_tag,
++        bytes.fromhex(receipt_sha256),
+     )
+     return hmac.new(subkey, msg, hashlib.sha256).hexdigest()
+ 
+ 
+-def _normalize_optional_uuid_str(val: uuid.UUID | str | None) -> str | None:
++def _validate_clean_identifier_str(val: object, field_name: str) -> None:
++    """Reject empty/whitespace strings or NUL/control characters on critical receipt fields."""
++    if not isinstance(val, str) or not val.strip() or _has_forbidden_control_chars(val):
++        msg = f"{field_name} must be a non-empty string without NUL or control characters"
++        raise ReceiptValidationError(_CODE_INVALID_FIELD, msg)
++
++
++def _normalize_optional_uuid_str(val: object, *, field_name: str) -> str | None:
+     if val is None:
+         return None
+-    return str(val)
++    if isinstance(val, uuid.UUID):
++        return str(val)
++    if not isinstance(val, str):
++        msg = f"{field_name} must be a UUID, string, or None"
++        raise ReceiptValidationError(_CODE_INVALID_FIELD, msg)
++    _validate_clean_identifier_str(val, field_name)
++    return val
+ 
+ 
+ def _scrub_scalar_str(
+@@ -357,24 +657,39 @@ def _scrub_scalar_str(
+     return str(cleaned)
+ 
+ 
+-def _validate_receipt_scalars(  # noqa: PLR0913
++def _validate_receipt_scalars(  # noqa: C901, PLR0913
+     *,
++    receipt_id: object,
++    theorem_id: object,
+     verdict: object,
++    failed_lemma: object,
+     capability_mask: object,
+     delegation_depth: object,
+     fencing_token: object,
+     duration_us: object,
+     credential_fingerprint_12: object,
++    issued_at_unix_s: object = None,
++    reflected_constants_sha256: object = None,
+ ) -> None:
++    _validate_clean_identifier_str(receipt_id, "receipt_id")
++    if not isinstance(theorem_id, str) or not theorem_id.strip():
++        msg = "theorem_id must be a non-empty string"
++        raise ReceiptValidationError(_CODE_INVALID_FIELD, msg)
+     if not isinstance(verdict, str) or verdict not in _VALID_VERDICTS:
+         msg = f"Unsupported receipt verdict: {verdict!r}"
+         raise ReceiptValidationError(_CODE_INVALID_FIELD, msg)
++    if failed_lemma is not None and (not isinstance(failed_lemma, str) or not failed_lemma.strip()):
++        msg = "failed_lemma must be a non-empty string or None"
++        raise ReceiptValidationError(_CODE_INVALID_FIELD, msg)
++    if (verdict == "PROVEN") != (failed_lemma is None):
++        msg = "verdict == 'PROVEN' iff failed_lemma is None invariant violated"
++        raise ReceiptValidationError(_CODE_INVALID_FIELD, msg)
+     if (
+         not isinstance(capability_mask, int)
+         or isinstance(capability_mask, bool)
+-        or capability_mask < 0
++        or not (0 <= capability_mask <= _MAX_CAPABILITY_MASK)
+     ):
+-        msg = "capability_mask must be a non-negative integer"
++        msg = "capability_mask must be an integer in [0, 255]"
+         raise ReceiptValidationError(_CODE_INVALID_FIELD, msg)
+     if (
+         not isinstance(delegation_depth, int)
+@@ -397,6 +712,31 @@ def _validate_receipt_scalars(  # noqa: PLR0913
+     ):
+         msg = "credential_fingerprint_12 must be exactly 12 lowercase hex characters"
+         raise ReceiptValidationError(_CODE_INVALID_FIELD, msg)
++    if issued_at_unix_s is not None and (
++        not isinstance(issued_at_unix_s, int)
++        or isinstance(issued_at_unix_s, bool)
++        or issued_at_unix_s < 0
++    ):
++        msg = "issued_at_unix_s must be a non-negative integer or None"
++        raise ReceiptValidationError(_CODE_INVALID_FIELD, msg)
++    if reflected_constants_sha256 is not None and (
++        not isinstance(reflected_constants_sha256, str)
++        or _HEX64_RE.fullmatch(reflected_constants_sha256) is None
++    ):
++        msg = "reflected_constants_sha256 must be a 64-character lowercase hex digest or None"
++        raise ReceiptValidationError(_CODE_INVALID_FIELD, msg)
++
++
++def _resolve_validated_receipt_id(receipt_id: object) -> str:
++    """Resolve explicit or generated receipt_id and validate against empty/control chars."""
++    if receipt_id is None:
++        return str(uuid.uuid4())
++    if not isinstance(receipt_id, (uuid.UUID, str)):
++        msg = "receipt_id must be a UUID, string, or None"
++        raise ReceiptValidationError(_CODE_INVALID_FIELD, msg)
++    resolved = str(receipt_id)
++    _validate_clean_identifier_str(resolved, "receipt_id")
++    return resolved
+ 
+ 
+ def build_lemma_proof_receipt(  # noqa: PLR0913
+@@ -422,35 +762,74 @@ def build_lemma_proof_receipt(  # noqa: PLR0913
+     master_kek_kid: str | None = None,
+     complete_sharing_verified: bool | None = None,
+     public_share_active: bool | None = None,
++    issued_at_unix_s: int | None = None,
++    reflected_constants_sha256: str | None = None,
+     verdict_nonce: str | None = None,
+     extra_secrets: Sequence[str] = (),
+ ) -> LemmaProofReceipt:
+     """Build a scrubbed, bounded (<= 4096B), hash-verified LemmaProofReceipt."""
+     t0 = time.perf_counter_ns()
+-    if _HEX64_RE.fullmatch(spec_tree_sha256) is None:
++    if _has_lone_surrogates_deep(
++        (
++            theorem_id,
++            discharged_lemmas,
++            spec_tree_sha256,
++            verdict,
++            request_id,
++            failed_lemma,
++            principal_id,
++            agent_principal_id,
++            workspace_id,
++            object_id,
++            capabilities,
++            receipt_id,
++            master_kek_kid,
++            reflected_constants_sha256,
++            verdict_nonce,
++            extra_secrets,
++        )
++    ):
++        msg = "Receipt input contains forbidden UTF-16 lone surrogate code point"
++        raise ReceiptValidationError(_CODE_SURROGATE, msg)
++
++    raw_spec: object = spec_tree_sha256
++    if not isinstance(raw_spec, str) or _HEX64_RE.fullmatch(raw_spec) is None:
+         msg = "spec_tree_sha256 must be a 64-character lowercase hex digest"
+         raise ReceiptValidationError(_CODE_INVALID_FIELD, msg)
++
++    resolved_receipt_id = _resolve_validated_receipt_id(receipt_id)
++    norm_ws_id = _normalize_optional_uuid_str(workspace_id, field_name="workspace_id")
++    if master_kek_kid is not None:
++        _validate_clean_identifier_str(master_kek_kid, "receipt_key_id")
++
+     _validate_receipt_scalars(
++        receipt_id=resolved_receipt_id,
++        theorem_id=theorem_id,
+         verdict=verdict,
++        failed_lemma=failed_lemma,
+         capability_mask=capability_mask,
+         delegation_depth=delegation_depth,
+         fencing_token=fencing_token,
+         duration_us=0 if duration_us is None else duration_us,
+         credential_fingerprint_12=credential_fingerprint_12,
++        issued_at_unix_s=issued_at_unix_s,
++        reflected_constants_sha256=reflected_constants_sha256,
+     )
+ 
+     raw_fields: dict[str, Any] = {
+         "schema_version": RECEIPT_SCHEMA_VERSION,
+-        "receipt_id": str(receipt_id) if receipt_id is not None else str(uuid.uuid4()),
++        "receipt_id": resolved_receipt_id,
+         "request_id": request_id,
+         "theorem_id": theorem_id,
+         "discharged_lemmas": [str(item) for item in discharged_lemmas],
+         "failed_lemma": failed_lemma,
+-        "spec_tree_sha256": spec_tree_sha256,
+-        "principal_id": _normalize_optional_uuid_str(principal_id),
+-        "agent_principal_id": _normalize_optional_uuid_str(agent_principal_id),
+-        "workspace_id": _normalize_optional_uuid_str(workspace_id),
+-        "object_id": _normalize_optional_uuid_str(object_id),
++        "spec_tree_sha256": raw_spec,
++        "principal_id": _normalize_optional_uuid_str(principal_id, field_name="principal_id"),
++        "agent_principal_id": _normalize_optional_uuid_str(
++            agent_principal_id, field_name="agent_principal_id"
++        ),
++        "workspace_id": norm_ws_id,
++        "object_id": _normalize_optional_uuid_str(object_id, field_name="object_id"),
+         "capability_mask": capability_mask,
+         "capabilities": [str(cap) for cap in capabilities],
+         "fencing_token": fencing_token,
+@@ -460,24 +839,35 @@ def build_lemma_proof_receipt(  # noqa: PLR0913
+         "complete_sharing_verified": complete_sharing_verified,
+         "public_share_active": public_share_active,
+     }
+-    if _has_lone_surrogates_deep((verdict_nonce, extra_secrets)):
+-        msg = "Receipt input contains forbidden UTF-16 lone surrogate code point"
+-        raise ReceiptValidationError(_CODE_SURROGATE, msg)
++    if issued_at_unix_s is not None:
++        raw_fields["issued_at_unix_s"] = issued_at_unix_s
++    if reflected_constants_sha256 is not None:
++        raw_fields["reflected_constants_sha256"] = reflected_constants_sha256
+ 
+-    scrubbed = redact_sensitive_payload(
++    scrubbed: dict[str, Any] = redact_sensitive_payload(
+         raw_fields,
+         verdict_nonce=verdict_nonce,
+         extra_secrets=extra_secrets,
+     )
+-    if not isinstance(scrubbed, dict):
+-        msg = "Scrubbed receipt payload must be a JSON object"
+-        raise ReceiptValidationError(_CODE_INVALID_FIELD, msg)
+-
+     elapsed_us = (
+         duration_us if duration_us is not None else max(0, (time.perf_counter_ns() - t0) // 1000)
+     )
+     scrubbed["duration_us"] = elapsed_us
+ 
++    _validate_receipt_scalars(
++        receipt_id=scrubbed.get("receipt_id"),
++        theorem_id=scrubbed.get("theorem_id"),
++        verdict=scrubbed.get("verdict"),
++        failed_lemma=scrubbed.get("failed_lemma"),
++        capability_mask=scrubbed.get("capability_mask"),
++        delegation_depth=scrubbed.get("delegation_depth"),
++        fencing_token=scrubbed.get("fencing_token"),
++        duration_us=elapsed_us,
++        credential_fingerprint_12=scrubbed.get("credential_fingerprint_12"),
++        issued_at_unix_s=scrubbed.get("issued_at_unix_s"),
++        reflected_constants_sha256=scrubbed.get("reflected_constants_sha256"),
++    )
++
+     receipt_sha256 = _compute_receipt_sha256(scrubbed)
+     scrubbed["receipt_sha256"] = receipt_sha256
+ 
+@@ -489,6 +879,8 @@ def build_lemma_proof_receipt(  # noqa: PLR0913
+             verdict_nonce=verdict_nonce,
+             extra_secrets=extra_secrets,
+         )
++        if effective_kid is not None:
++            _validate_clean_identifier_str(effective_kid, "receipt_key_id")
+         receipt_hmac = _compute_receipt_hmac(
+             master_kek=master_kek,
+             receipt_sha256=receipt_sha256,
+@@ -535,6 +927,8 @@ def build_lemma_proof_receipt(  # noqa: PLR0913
+         receipt_key_id=effective_kid,
+         complete_sharing_verified=scrubbed["complete_sharing_verified"],
+         public_share_active=scrubbed["public_share_active"],
++        issued_at_unix_s=scrubbed.get("issued_at_unix_s"),
++        reflected_constants_sha256=scrubbed.get("reflected_constants_sha256"),
+     )
+ 
+ 
+@@ -549,9 +943,13 @@ def _verify_receipt_hmac(
+     kid_val = receipt_data.get("receipt_key_id")
+     if not isinstance(raw_hmac, str) or _HEX64_RE.fullmatch(raw_hmac) is None:
+         return False
+-    if ws_val is not None and not isinstance(ws_val, str):
++    if ws_val is not None and (
++        not isinstance(ws_val, str) or not ws_val.strip() or _has_forbidden_control_chars(ws_val)
++    ):
+         return False
+-    if kid_val is not None and not isinstance(kid_val, str):
++    if kid_val is not None and (
++        not isinstance(kid_val, str) or not kid_val.strip() or _has_forbidden_control_chars(kid_val)
++    ):
+         return False
+     expected_hmac = _compute_receipt_hmac(
+         master_kek=master_kek,
+@@ -581,6 +979,7 @@ _OPTIONAL_STR_KEYS: Final[tuple[str, ...]] = (
+     "object_id",
+     "receipt_hmac_sha256",
+     "receipt_key_id",
++    "reflected_constants_sha256",
+ )
+ _OPTIONAL_BOOL_KEYS: Final[tuple[str, ...]] = (
+     "complete_sharing_verified",
+@@ -593,6 +992,7 @@ _ALLOWED_RECEIPT_KEYS: Final[frozenset[str]] = frozenset(
+         "spec_tree_sha256",
+         "fencing_token",
+         "credential_fingerprint_12",
++        "issued_at_unix_s",
+         *_REQUIRED_RECEIPT_KEYS,
+         *_OPTIONAL_STR_KEYS,
+         *_OPTIONAL_BOOL_KEYS,
+@@ -600,7 +1000,7 @@ _ALLOWED_RECEIPT_KEYS: Final[frozenset[str]] = frozenset(
+ )
+ 
+ 
+-def _has_valid_receipt_envelope(
++def _has_valid_receipt_envelope(  # noqa: PLR0911
+     receipt_data: object,
+     expected_workspace_id: uuid.UUID | str | None,
+ ) -> tuple[Mapping[str, Any], str] | None:
+@@ -613,17 +1013,31 @@ def _has_valid_receipt_envelope(
+         return None
+     raw_sha = receipt_data.get("receipt_sha256")
+     spec_sha = receipt_data.get("spec_tree_sha256")
+-    receipt_id = receipt_data.get("receipt_id")
+-    theorem_id = receipt_data.get("theorem_id")
+     discharged = receipt_data.get("discharged_lemmas")
+     caps = receipt_data.get("capabilities")
+     fp12 = receipt_data.get("credential_fingerprint_12")
+     fp_ok = fp12 is None or (
+         isinstance(fp12, str) and FINGERPRINT_12_RE.fullmatch(fp12) is not None
+     )
+-    ws_ok = expected_workspace_id is None or receipt_data.get("workspace_id") == str(
+-        expected_workspace_id
+-    )
++    ws_val = receipt_data.get("workspace_id")
++    kid_val = receipt_data.get("receipt_key_id")
++    hmac_val = receipt_data.get("receipt_hmac_sha256")
++    if ws_val is not None and (
++        not isinstance(ws_val, str) or not ws_val.strip() or _has_forbidden_control_chars(ws_val)
++    ):
++        return None
++    if kid_val is not None and (
++        not isinstance(kid_val, str) or not kid_val.strip() or _has_forbidden_control_chars(kid_val)
++    ):
++        return None
++    if kid_val is not None and hmac_val is None:
++        return None
++    if hmac_val is not None and (
++        not isinstance(hmac_val, str) or _HEX64_RE.fullmatch(hmac_val) is None
++    ):
++        return None
++
++    ws_ok = expected_workspace_id is None or ws_val == str(expected_workspace_id)
+     opt_types_ok = all(
+         receipt_data.get(k) is None or isinstance(receipt_data.get(k), str)
+         for k in _OPTIONAL_STR_KEYS
+@@ -631,12 +1045,8 @@ def _has_valid_receipt_envelope(
+         receipt_data.get(k) is None or isinstance(receipt_data.get(k), bool)
+         for k in _OPTIONAL_BOOL_KEYS
+     )
+-    strings_ok = (
+-        isinstance(receipt_id, str)
+-        and bool(receipt_id)
+-        and isinstance(theorem_id, str)
+-        and bool(theorem_id)
+-        and isinstance(discharged, (list, tuple))
++    lists_ok = (
++        isinstance(discharged, (list, tuple))
+         and all(isinstance(x, str) for x in discharged)
+         and isinstance(caps, (list, tuple))
+         and all(isinstance(x, str) for x in caps)
+@@ -651,35 +1061,159 @@ def _has_valid_receipt_envelope(
+         and fp_ok
+         and ws_ok
+         and opt_types_ok
+-        and strings_ok
++        and lists_ok
+     )
+     if not valid_meta or not isinstance(raw_sha, str):
+         return None
+     try:
+         _validate_receipt_scalars(
++            receipt_id=receipt_data.get("receipt_id"),
++            theorem_id=receipt_data.get("theorem_id"),
+             verdict=receipt_data.get("verdict"),
++            failed_lemma=receipt_data.get("failed_lemma"),
+             capability_mask=receipt_data.get("capability_mask"),
+             delegation_depth=receipt_data.get("delegation_depth"),
+             fencing_token=receipt_data.get("fencing_token"),
+             duration_us=receipt_data.get("duration_us"),
+             credential_fingerprint_12=fp12,
++            issued_at_unix_s=receipt_data.get("issued_at_unix_s"),
++            reflected_constants_sha256=receipt_data.get("reflected_constants_sha256"),
+         )
+     except ReceiptValidationError:
+         return None
+     return receipt_data, raw_sha
+ 
+ 
+-def verify_lemma_proof_receipt(
++def _is_valid_finite_non_neg_number(val: object) -> bool:
++    """Return True when val is a finite non-boolean int or float >= 0."""
++    return (
++        not isinstance(val, bool)
++        and isinstance(val, (int, float))
++        and math.isfinite(val)
++        and val >= 0
++    )
++
++
++def _verify_receipt_freshness(
++    mapping_data: Mapping[str, Any],
++    *,
++    max_age_s: float | None,
++    now_unix_s: float | None,
++) -> bool:
++    """Verify issued_at_unix_s falls within [now - max_age_s, now] when max_age_s is set."""
++    if max_age_s is None:
++        return True
++    raw_max: object = max_age_s
++    if not _is_valid_finite_non_neg_number(raw_max):
++        return False
++    issued_at = mapping_data.get("issued_at_unix_s")
++    if isinstance(issued_at, bool) or not isinstance(issued_at, int) or issued_at < 0:
++        return False
++    if now_unix_s is None:
++        eff_now = time.time()
++    else:
++        raw_now: object = now_unix_s
++        if (
++            isinstance(raw_now, bool)
++            or not isinstance(raw_now, (int, float))
++            or not math.isfinite(raw_now)
++        ):
++            return False
++        eff_now = float(raw_now)
++    age = eff_now - float(issued_at)
++    return 0.0 <= age <= float(max_age_s)
++
++
++def _verify_ttl_and_reflected_constants(
++    mapping_data: Mapping[str, Any],
++    *,
++    max_age_s: float | None,
++    now_unix_s: float | None,
++    expected_reflected_constants_sha256: str | None,
++    verify_reflected_constants: bool,
++) -> bool:
++    """Verify optional TTL freshness window and reflected_constants_sha256 catalog digest."""
++    raw_verify_rc: object = verify_reflected_constants
++    if not isinstance(raw_verify_rc, bool):
++        return False
++    if not _verify_receipt_freshness(
++        mapping_data,
++        max_age_s=max_age_s,
++        now_unix_s=now_unix_s,
++    ):
++        return False
++
++    target_rc: object = expected_reflected_constants_sha256
++    if target_rc is None and raw_verify_rc:
++        target_rc = get_cached_catalog_digest_meta()[1]
++    if target_rc is not None:
++        if not isinstance(target_rc, str) or _HEX64_RE.fullmatch(target_rc) is None:
++            return False
++        actual_rc = mapping_data.get("reflected_constants_sha256")
++        if not isinstance(actual_rc, str) or not hmac.compare_digest(actual_rc, target_rc):
++            return False
++    return True
++
++
++def _resolve_effective_hmac_requirement(
++    mapping_data: Mapping[str, Any],
++    *,
++    master_kek: bytes | None,
++    require_hmac: bool | None,
++) -> bool | None:
++    """Resolve effective HMAC enforcement flag, returning None on invalid/missing key config."""
++    raw_req_hmac: object = require_hmac
++    if raw_req_hmac is not None and not isinstance(raw_req_hmac, bool):
++        return None
++    has_hmac_fields = (
++        mapping_data.get("receipt_hmac_sha256") is not None
++        or mapping_data.get("receipt_key_id") is not None
++    )
++    if master_kek is not None:
++        eff_require_hmac = True
++    elif raw_req_hmac is None:
++        eff_require_hmac = has_hmac_fields
++    else:
++        eff_require_hmac = raw_req_hmac
++    if eff_require_hmac and master_kek is None:
++        return None
++    return eff_require_hmac
++
++
++def verify_lemma_proof_receipt(  # noqa: PLR0911, PLR0913
+     receipt_data: object,
+     *,
+     master_kek: bytes | None = None,
+     expected_workspace_id: uuid.UUID | str | None = None,
++    require_hmac: bool | None = None,
++    max_age_s: float | None = None,
++    now_unix_s: float | None = None,
++    expected_reflected_constants_sha256: str | None = None,
++    verify_reflected_constants: bool = False,
++    extra_secrets: Sequence[str] = (),
++    verdict_nonce: str | None = None,
+ ) -> bool:
+-    """Verify schema, size cap, secret hygiene, SHA-256 integrity, and optional CRYP-01 HMAC."""
++    """Verify schema, size cap, secret hygiene, SHA-256, TTL/constants, and CRYP-01 HMAC."""
+     envelope = _has_valid_receipt_envelope(receipt_data, expected_workspace_id)
+     if envelope is None:
+         return False
+     mapping_data, raw_sha = envelope
++    eff_require_hmac = _resolve_effective_hmac_requirement(
++        mapping_data,
++        master_kek=master_kek,
++        require_hmac=require_hmac,
++    )
++    if eff_require_hmac is None:
++        return False
++
++    if not _verify_ttl_and_reflected_constants(
++        mapping_data,
++        max_age_s=max_age_s,
++        now_unix_s=now_unix_s,
++        expected_reflected_constants_sha256=expected_reflected_constants_sha256,
++        verify_reflected_constants=verify_reflected_constants,
++    ):
++        return False
+ 
+     try:
+         serialized = json.dumps(
+@@ -691,11 +1225,16 @@ def verify_lemma_proof_receipt(
+         )
+         if len(serialized.encode("utf-8")) > MAX_RECEIPT_BYTES:
+             return False
+-        _assert_no_residual_secrets(serialized)
++        _assert_no_residual_secrets(
++            serialized,
++            extra_secrets=extra_secrets,
++            verdict_nonce=verdict_nonce,
++        )
+         expected_sha = _compute_receipt_sha256(mapping_data)
+         if not hmac.compare_digest(raw_sha, expected_sha):
+             return False
+-        if master_kek is not None:
++        if eff_require_hmac:
++            assert master_kek is not None  # noqa: S101
+             return _verify_receipt_hmac(mapping_data, raw_sha=raw_sha, master_kek=master_kek)
+     except (TypeError, ValueError, ReceiptValidationError):
+         return False
+diff --git a/kanban/security/lemmas/witness.py b/kanban/security/lemmas/witness.py
+index cc5cfcba..7c0a0ded 100644
+--- a/kanban/security/lemmas/witness.py
++++ b/kanban/security/lemmas/witness.py
+@@ -11,9 +11,12 @@ from __future__ import annotations
+ 
+ import hashlib
+ import hmac
++import re
+ import secrets
++import threading
+ import time
+ import uuid  # Required at runtime for dataclass field validation
++from collections import OrderedDict
+ from dataclasses import InitVar, dataclass, field
+ from functools import lru_cache
+ from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn, Protocol, final
+@@ -49,12 +52,21 @@ __all__ = [
+ DEFAULT_WITNESS_TTL_NS: Final[int] = 5_000_000_000
+ MAX_WITNESS_TTL_NS: Final[int] = 5_000_000_000
+ _MAX_CAPABILITY_MASK: Final[int] = 0xFF
++_MAX_CONJ_DEPTH: Final[int] = 16
++_MAX_TRACKED_NONCES: Final[int] = 65_536
++_NONCE_LEN: Final[int] = 16
++_ALLOWED_WITNESS_SURFACES: Final[frozenset[str]] = frozenset({"agent", "docs", "admin"})
++_WITNESS_FP12_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{12}$")
+ 
+-# Module-private forging capability and process integrity key.
+-# Neither object is ever stored on or referenced by any LemmaWitness instance.
++WitnessSurface = Literal["agent", "docs", "admin"]
++
++# Module-private forging capability, process integrity key, and one-shot replay ledger.
++# Neither sentinel nor key is ever stored on or referenced by any LemmaWitness instance.
+ _MINT_CAPABILITY: Final[object] = object()
+ _UNSET_GUARD: Final[object] = object()
+ _PROCESS_WITNESS_KEY: Final[bytes] = secrets.token_bytes(32)
++_CONSUMED_NONCES_LOCK: Final[threading.Lock] = threading.Lock()
++_CONSUMED_WITNESS_NONCES: Final[OrderedDict[bytes, int]] = OrderedDict()
+ 
+ 
+ class WitnessForgeryError(RuntimeError):
+@@ -73,6 +85,10 @@ class SupportsSessionInfo(Protocol):
+         """Return session metadata mapping holding rls_tx_epoch."""
+         ...
+ 
++    def in_transaction(self) -> bool:
++        """Return True when the session currently holds an active transaction."""
++        ...
++
+ 
+ class ProofTag(Protocol):
+     """Base phantom proof tag protocol carried statically by LemmaWitness[L]."""
+@@ -198,59 +214,127 @@ def _canonical_spec_hashes() -> Mapping[str, str]:
+     return {spec.lemma_id: spec.spec_sha256 for spec in get_canonical_lemma_specs()}
+ 
+ 
+-def _encode_optional_uuid(value: uuid.UUID | None) -> bytes:
+-    return b"" if value is None else value.bytes
++def _compare_str_digest(left: object, right: object) -> bool:
++    """Compare two UTF-8 strings in constant time without raising TypeError on non-ASCII text."""
++    if not isinstance(left, str) or not isinstance(right, str):
++        return False
++    try:
++        return hmac.compare_digest(left.encode(), right.encode())
++    except UnicodeEncodeError:
++        return False
++
++
++def _split_conj_operands(inner: str) -> tuple[str, str] | None:
++    """Split top-level 'L1,L2' inside CONJ(...) respecting balanced nested parentheses."""
++    if not inner:
++        return None
++    depth = 0
++    comma_idx = -1
++    for idx, ch in enumerate(inner):
++        if ch == "(":
++            depth += 1
++        elif ch == ")":
++            depth -= 1
++            if depth < 0:
++                return None
++        elif ch == "," and depth == 0:
++            if comma_idx != -1:
++                return None
++            comma_idx = idx
++    if depth != 0 or comma_idx <= 0 or comma_idx >= len(inner) - 1:
++        return None
++    return inner[:comma_idx], inner[comma_idx + 1 :]
++
++
++def _expected_spec_sha256_for_lemma_id(lemma_id: str, *, _depth: int = 0) -> str | None:
++    """Resolve canonical spec_sha256 for registered atomic lemmas or valid CONJ(L1,L2) trees."""
++    if _depth > _MAX_CONJ_DEPTH or not lemma_id:
++        return None
++    canonical = _canonical_spec_hashes().get(lemma_id)
++    if canonical is not None:
++        return canonical
++    if lemma_id.startswith("CONJ(") and lemma_id.endswith(")"):
++        parts = _split_conj_operands(lemma_id[5:-1])
++        if parts is None:
++            return None
++        left_sha = _expected_spec_sha256_for_lemma_id(parts[0], _depth=_depth + 1)
++        right_sha = _expected_spec_sha256_for_lemma_id(parts[1], _depth=_depth + 1)
++        if left_sha is None or right_sha is None:
++            return None
++        return length_prefixed_sha256(
++            b"CONJ",
++            left_sha.encode("ascii"),
++            right_sha.encode("ascii"),
++        )
++    return None
+ 
+ 
+-def _encode_optional_int(value: int | None) -> bytes:
+-    return b"N" if value is None else f"I:{value}".encode("ascii")
++def _normalize_uuid(val: object) -> uuid.UUID | None:
++    """Coerce UUID subclasses (e.g. asyncpg pgproto.UUID) to exact stdlib uuid.UUID."""
++    if val is None:
++        return None
++    if type(val) is uuid.UUID:
++        return val
++    if not isinstance(val, uuid.UUID):
++        msg = "Expected uuid.UUID instance or None."
++        raise WitnessForgeryError(msg)
++    return uuid.UUID(bytes=val.bytes)
+ 
+ 
+-def _encode_optional_epoch(value: int | str | None) -> bytes:
+-    if value is None:
+-        return b"N"
+-    if isinstance(value, int) and not isinstance(value, bool):
+-        return f"I:{value}".encode("ascii")
+-    return f"S:{value}".encode()
++def _encode_attenuation_sets(
++    project_allowlist: frozenset[uuid.UUID] | None,
++    allowed_tools: frozenset[str] | None,
++) -> tuple[bytes, bytes]:
++    """Encode optional project and tool allowlists deterministically for seal hashing."""
++    proj_bytes = (
++        b"N"
++        if project_allowlist is None
++        else b"U:" + length_prefixed_bytes(*sorted(u.bytes for u in project_allowlist))
++    )
++    tool_bytes = (
++        b"N"
++        if allowed_tools is None
++        else b"T:" + length_prefixed_bytes(*(s.encode() for s in sorted(allowed_tools)))
++    )
++    return proj_bytes, tool_bytes
+ 
+ 
+-def _normalize_uuid(val: uuid.UUID | None) -> uuid.UUID | None:
+-    """Coerce UUID subclasses (e.g. asyncpg pgproto.UUID) to exact stdlib uuid.UUID."""
+-    if val is None or type(val) is uuid.UUID:
+-        return val
+-    return uuid.UUID(bytes=val.bytes)
++def _compute_witness_seal(w: LemmaWitness[Any], nonce: bytes) -> bytes:
++    """Compute ephemeral process-keyed BLAKE2b seal over bound witness and attenuation fields."""
++    epoch = w.rls_tx_epoch
++    if epoch is None:
++        epoch_bytes = b"N"
++    elif isinstance(epoch, int) and not isinstance(epoch, bool):
++        epoch_bytes = f"I:{epoch}".encode("ascii")
++    else:
++        epoch_bytes = b"S:" + str(epoch).encode()
+ 
++    proj_bytes = b"N"
++    tool_bytes = b"N"
++    if w.project_allowlist is not None or w.allowed_tools is not None:
++        proj_bytes, tool_bytes = _encode_attenuation_sets(w.project_allowlist, w.allowed_tools)
+ 
+-def _compute_witness_seal(  # noqa: PLR0913
+-    *,
+-    lemma_id: str,
+-    spec_sha256: str,
+-    principal_id: uuid.UUID,
+-    agent_principal_id: uuid.UUID | None,
+-    workspace_id: uuid.UUID | None,
+-    object_id: uuid.UUID | None,
+-    capability_mask: int,
+-    fencing_token: int | None,
+-    rls_tx_epoch: int | str | None,
+-    request_id: str,
+-    issued_at_mono_ns: int,
+-    ttl_ns: int,
+-) -> bytes:
+-    """Compute ephemeral process-keyed BLAKE2b seal over all bound witness fields."""
+     payload = length_prefixed_bytes(
+-        b"KB_WITNESS_V1",
+-        lemma_id.encode(),
+-        spec_sha256.encode(),
+-        principal_id.bytes,
+-        _encode_optional_uuid(agent_principal_id),
+-        _encode_optional_uuid(workspace_id),
+-        _encode_optional_uuid(object_id),
+-        f"{capability_mask}".encode("ascii"),
+-        _encode_optional_int(fencing_token),
+-        _encode_optional_epoch(rls_tx_epoch),
+-        request_id.encode(),
+-        f"{issued_at_mono_ns}".encode("ascii"),
+-        f"{ttl_ns}".encode("ascii"),
++        b"KB_WITNESS_V2",
++        w.lemma_id.encode(),
++        w.spec_sha256.encode(),
++        w.principal_id.bytes,
++        b"" if w.agent_principal_id is None else w.agent_principal_id.bytes,
++        b"" if w.workspace_id is None else w.workspace_id.bytes,
++        b"" if w.object_id is None else w.object_id.bytes,
++        f"{w.capability_mask}".encode("ascii"),
++        b"N" if w.fencing_token is None else f"I:{w.fencing_token}".encode("ascii"),
++        epoch_bytes,
++        w.request_id.encode(),
++        f"{w.issued_at_mono_ns}".encode("ascii"),
++        f"{w.ttl_ns}".encode("ascii"),
++        b"N" if w.delegation_depth is None else f"I:{w.delegation_depth}".encode("ascii"),
++        b"N" if w.surface is None else b"S:" + w.surface.encode(),
++        proj_bytes,
++        tool_bytes,
++        b"N" if w.remaining_calls is None else f"I:{w.remaining_calls}".encode("ascii"),
++        b"N" if w.token_fingerprint_12 is None else b"S:" + w.token_fingerprint_12.encode(),
++        nonce,
+     )
+     return hashlib.blake2b(payload, key=_PROCESS_WITNESS_KEY, digest_size=32).digest()
+ 
+@@ -258,10 +342,156 @@ def _compute_witness_seal(  # noqa: PLR0913
+ def _resolve_now_mono_ns(now_mono_ns: int | None) -> int:
+     if now_mono_ns is None:
+         return time.monotonic_ns()
+-    if isinstance(now_mono_ns, bool) or not isinstance(now_mono_ns, int):
++    raw_now: object = now_mono_ns
++    if isinstance(raw_now, bool) or not isinstance(raw_now, int):
+         msg = "now_mono_ns must be an integer nanosecond timestamp."
+         raise WitnessBindingError(msg)
+-    return now_mono_ns
++    return raw_now
++
++
++def _consume_witness_nonce(nonce: bytes, *, now_ns: int, expires_ns: int) -> None:
++    """Atomically record a consumed one-shot witness nonce and reject replay attempts."""
++    with _CONSUMED_NONCES_LOCK:
++        if nonce in _CONSUMED_WITNESS_NONCES:
++            msg = "Witness has already been consumed (replay rejected)."
++            raise WitnessBindingError(msg)
++        if len(_CONSUMED_WITNESS_NONCES) >= _MAX_TRACKED_NONCES:
++            expired = [k for k, exp in _CONSUMED_WITNESS_NONCES.items() if exp < now_ns]
++            for k in expired:
++                _CONSUMED_WITNESS_NONCES.pop(k, None)
++            if len(_CONSUMED_WITNESS_NONCES) >= _MAX_TRACKED_NONCES:
++                msg = "Consumed witness nonce replay ledger capacity exceeded."
++                raise WitnessBindingError(msg)
++        _CONSUMED_WITNESS_NONCES[nonce] = expires_ns
++
++
++def _validate_witness_epoch_and_fencing(w: LemmaWitness[Any]) -> None:
++    """Validate optional rls_tx_epoch and fencing_token types on LemmaWitness."""
++    raw_epoch: object = w.rls_tx_epoch
++    if raw_epoch is not None and (
++        isinstance(raw_epoch, bool) or not isinstance(raw_epoch, (int, str))
++    ):
++        msg = "Witness rls_tx_epoch must be an integer, string, or None."
++        raise WitnessForgeryError(msg)
++    if isinstance(raw_epoch, str):
++        try:
++            raw_epoch.encode()
++        except UnicodeEncodeError as exc:
++            msg = "Witness string rls_tx_epoch contains invalid UTF-8 surrogate."
++            raise WitnessForgeryError(msg) from exc
++    raw_fencing: object = w.fencing_token
++    if raw_fencing is not None and (
++        isinstance(raw_fencing, bool) or not isinstance(raw_fencing, int) or raw_fencing < 0
++    ):
++        msg = "Witness fencing_token must be a non-negative integer or None."
++        raise WitnessForgeryError(msg)
++
++
++def _validate_witness_core_fields(w: LemmaWitness[Any]) -> None:
++    """Validate mandatory identity, digest, scalar, and UTF-8 invariants on LemmaWitness."""
++    raw_lid: object = w.lemma_id
++    raw_spec: object = w.spec_sha256
++    if not isinstance(raw_lid, str) or not isinstance(raw_spec, str):
++        msg = "Witness lemma_id and spec_sha256 must be strings."
++        raise WitnessForgeryError(msg)
++    expected_spec = _expected_spec_sha256_for_lemma_id(raw_lid)
++    if expected_spec is None:
++        msg = f"Cannot mint witness for unknown lemma_id {raw_lid!r}."
++        raise WitnessForgeryError(msg)
++    if not _compare_str_digest(raw_spec, expected_spec):
++        msg = f"Witness spec_sha256 does not match canonical digest for {raw_lid!r}."
++        raise WitnessForgeryError(msg)
++    raw_req: object = w.request_id
++    if not isinstance(raw_req, str):
++        msg = "Witness request_id must be a string."
++        raise WitnessForgeryError(msg)
++    try:
++        raw_req.encode()
++    except UnicodeEncodeError as exc:
++        msg = "Witness request_id contains invalid UTF-8 surrogate."
++        raise WitnessForgeryError(msg) from exc
++    raw_ttl: object = w.ttl_ns
++    if (
++        isinstance(raw_ttl, bool)
++        or not isinstance(raw_ttl, int)
++        or not (0 < raw_ttl <= MAX_WITNESS_TTL_NS)
++    ):
++        msg = f"Witness ttl_ns must be in (0, {MAX_WITNESS_TTL_NS}]."
++        raise WitnessForgeryError(msg)
++    raw_mask: object = w.capability_mask
++    if (
++        isinstance(raw_mask, bool)
++        or not isinstance(raw_mask, int)
++        or not (0 <= raw_mask <= _MAX_CAPABILITY_MASK)
++    ):
++        msg = "Witness capability_mask must be an integer in [0, 255]."
++        raise WitnessForgeryError(msg)
++    raw_issued: object = w.issued_at_mono_ns
++    if isinstance(raw_issued, bool) or not isinstance(raw_issued, int):
++        msg = "Witness issued_at_mono_ns must be an integer."
++        raise WitnessForgeryError(msg)
++    _validate_witness_epoch_and_fencing(w)
++    raw_pid: object = w.principal_id
++    if raw_pid is None:
++        msg = "Witness principal_id cannot be None."
++        raise WitnessForgeryError(msg)
++
++
++def _validate_attenuation_metadata(w: LemmaWitness[Any]) -> frozenset[uuid.UUID] | None:  # noqa: C901, PLR0912
++    """Validate optional attenuation fields on LemmaWitness and normalize project UUIDs."""
++    raw_depth: object = w.delegation_depth
++    if raw_depth is not None and (
++        isinstance(raw_depth, bool) or not isinstance(raw_depth, int) or raw_depth < 0
++    ):
++        msg = "Witness delegation_depth must be a non-negative integer or None."
++        raise WitnessForgeryError(msg)
++    raw_surf: object = w.surface
++    if raw_surf is not None and (
++        not isinstance(raw_surf, str) or raw_surf not in _ALLOWED_WITNESS_SURFACES
++    ):
++        msg = "Witness surface must be 'agent', 'docs', 'admin', or None."
++        raise WitnessForgeryError(msg)
++    norm_projects: frozenset[uuid.UUID] | None = None
++    raw_proj: object = w.project_allowlist
++    if raw_proj is not None:
++        if isinstance(raw_proj, (str, bytes)) or not isinstance(raw_proj, frozenset):
++            msg = "Witness project_allowlist must be a frozenset of UUIDs or None."
++            raise WitnessForgeryError(msg)
++        normalized_items: list[uuid.UUID] = []
++        for item in raw_proj:
++            coerced = _normalize_uuid(item)
++            if coerced is None:
++                msg = "Witness project_allowlist cannot contain None."
++                raise WitnessForgeryError(msg)
++            normalized_items.append(coerced)
++        norm_projects = frozenset(normalized_items)
++    raw_tools: object = w.allowed_tools
++    if raw_tools is not None:
++        if isinstance(raw_tools, (str, bytes)) or not isinstance(raw_tools, frozenset):
++            msg = "Witness allowed_tools must be a frozenset of tool names or None."
++            raise WitnessForgeryError(msg)
++        for tool in raw_tools:
++            if not isinstance(tool, str):
++                msg = "Witness allowed_tools entries must be strings."
++                raise WitnessForgeryError(msg)
++            try:
++                tool.encode()
++            except UnicodeEncodeError as exc:
++                msg = "Witness allowed_tools contains invalid UTF-8."
++                raise WitnessForgeryError(msg) from exc
++    raw_calls: object = w.remaining_calls
++    if raw_calls is not None and (
++        isinstance(raw_calls, bool) or not isinstance(raw_calls, int) or raw_calls < 0
++    ):
++        msg = "Witness remaining_calls must be a non-negative integer or None."
++        raise WitnessForgeryError(msg)
++    raw_fp: object = w.token_fingerprint_12
++    if raw_fp is not None and (
++        not isinstance(raw_fp, str) or _WITNESS_FP12_RE.fullmatch(raw_fp) is None
++    ):
++        msg = "Witness token_fingerprint_12 must be 12 lowercase hex characters or None."
++        raise WitnessForgeryError(msg)
++    return norm_projects
+ 
+ 
+ @final
+@@ -281,7 +511,14 @@ class LemmaWitness[L: ProofTag]:
+     issued_at_mono_ns: int
+     ttl_ns: int
+     agent_principal_id: uuid.UUID | None = None
++    delegation_depth: int | None = None
++    surface: WitnessSurface | None = None
++    project_allowlist: frozenset[uuid.UUID] | None = None
++    allowed_tools: frozenset[str] | None = None
++    remaining_calls: int | None = None
++    token_fingerprint_12: str | None = None
+     mint_guard: InitVar[object] = _UNSET_GUARD
++    _nonce: bytes = field(init=False, repr=False, compare=False, hash=False)
+     _seal: bytes = field(init=False, repr=False, compare=False, hash=False)
+ 
+     def __init_subclass__(cls, **kwargs: Any) -> NoReturn:  # noqa: ANN401
+@@ -295,48 +532,16 @@ class LemmaWitness[L: ProofTag]:
+         if mint_guard is not _MINT_CAPABILITY:
+             msg = "Direct construction or replacement of LemmaWitness is forbidden."
+             raise WitnessForgeryError(msg)
+-        if isinstance(self.ttl_ns, bool) or not (0 < self.ttl_ns <= MAX_WITNESS_TTL_NS):
+-            msg = f"Witness ttl_ns must be in (0, {MAX_WITNESS_TTL_NS}]."
+-            raise WitnessForgeryError(msg)
+-        if isinstance(self.capability_mask, bool) or not (
+-            0 <= self.capability_mask <= _MAX_CAPABILITY_MASK
+-        ):
+-            msg = "Witness capability_mask must be an integer in [0, 255]."
+-            raise WitnessForgeryError(msg)
+-        if isinstance(self.issued_at_mono_ns, bool) or not isinstance(self.issued_at_mono_ns, int):
+-            msg = "Witness issued_at_mono_ns must be an integer."
+-            raise WitnessForgeryError(msg)
+-        raw_epoch: object = self.rls_tx_epoch
+-        if raw_epoch is not None and (
+-            isinstance(raw_epoch, bool) or not isinstance(raw_epoch, (int, str))
+-        ):
+-            msg = "Witness rls_tx_epoch must be an integer, string, or None."
+-            raise WitnessForgeryError(msg)
+-        raw_fencing: object = self.fencing_token
+-        if raw_fencing is not None and (
+-            isinstance(raw_fencing, bool) or not isinstance(raw_fencing, int) or raw_fencing < 0
+-        ):
+-            msg = "Witness fencing_token must be a non-negative integer or None."
+-            raise WitnessForgeryError(msg)
++        _validate_witness_core_fields(self)
++        norm_projects = _validate_attenuation_metadata(self)
+         object.__setattr__(self, "principal_id", _normalize_uuid(self.principal_id))
+         object.__setattr__(self, "agent_principal_id", _normalize_uuid(self.agent_principal_id))
+         object.__setattr__(self, "workspace_id", _normalize_uuid(self.workspace_id))
+         object.__setattr__(self, "object_id", _normalize_uuid(self.object_id))
+-        seal = _compute_witness_seal(
+-            lemma_id=self.lemma_id,
+-            spec_sha256=self.spec_sha256,
+-            principal_id=self.principal_id,
+-            agent_principal_id=self.agent_principal_id,
+-            workspace_id=self.workspace_id,
+-            object_id=self.object_id,
+-            capability_mask=self.capability_mask,
+-            fencing_token=self.fencing_token,
+-            rls_tx_epoch=self.rls_tx_epoch,
+-            request_id=self.request_id,
+-            issued_at_mono_ns=self.issued_at_mono_ns,
+-            ttl_ns=self.ttl_ns,
+-        )
+-        object.__setattr__(self, "_seal", seal)
++        object.__setattr__(self, "project_allowlist", norm_projects)
++        nonce = secrets.token_bytes(_NONCE_LEN)
++        object.__setattr__(self, "_nonce", nonce)
++        object.__setattr__(self, "_seal", _compute_witness_seal(self, nonce))
+ 
+     def __copy__(self) -> NoReturn:
+         """Forbid shallow copying of LemmaWitness."""
+@@ -374,22 +579,13 @@ class LemmaWitness[L: ProofTag]:
+     def verify_integrity(self) -> None:
+         """Verify process-keyed BLAKE2b integrity seal against object.__new__/slot tampering."""
+         try:
+-            expected = _compute_witness_seal(
+-                lemma_id=self.lemma_id,
+-                spec_sha256=self.spec_sha256,
+-                principal_id=self.principal_id,
+-                agent_principal_id=self.agent_principal_id,
+-                workspace_id=self.workspace_id,
+-                object_id=self.object_id,
+-                capability_mask=self.capability_mask,
+-                fencing_token=self.fencing_token,
+-                rls_tx_epoch=self.rls_tx_epoch,
+-                request_id=self.request_id,
+-                issued_at_mono_ns=self.issued_at_mono_ns,
+-                ttl_ns=self.ttl_ns,
+-            )
++            nonce_obj: object = self._nonce
++            if not isinstance(nonce_obj, bytes) or len(nonce_obj) != _NONCE_LEN:
++                msg = "Uninitialized or tampered LemmaWitness nonce detected."
++                raise WitnessForgeryError(msg)
++            expected = _compute_witness_seal(self, nonce_obj)
+             seal: object = self._seal
+-        except (AttributeError, TypeError) as exc:
++        except (AttributeError, TypeError, UnicodeEncodeError) as exc:
+             msg = "Uninitialized or tampered LemmaWitness detected."
+             raise WitnessForgeryError(msg) from exc
+         if not isinstance(seal, bytes) or not hmac.compare_digest(seal, expected):
+@@ -397,12 +593,16 @@ class LemmaWitness[L: ProofTag]:
+             raise WitnessForgeryError(msg)
+ 
+     def _assert_session_epoch(self, session: SupportsSessionInfo) -> None:
+-        """Verify live transaction rls_tx_epoch matches witness binding."""
++        """Verify live transaction liveness and rls_tx_epoch match witness binding."""
+         if self.rls_tx_epoch is None:
+             msg = "Witness is not bound to an rls_tx_epoch."
+             raise WitnessBindingError(msg)
+         in_tx_fn = getattr(session, "in_transaction", None)
+-        if callable(in_tx_fn) and not in_tx_fn():
++        if not callable(in_tx_fn):
++            msg = "Session must expose a callable in_transaction() for rls_tx_epoch verification."
++            raise WitnessBindingError(msg)
++        in_tx: object = in_tx_fn()
++        if not isinstance(in_tx, bool) or not in_tx:
+             msg = "Session has no active transaction for witness rls_tx_epoch verification."
+             raise WitnessBindingError(msg)
+         live_epoch = session.info.get("rls_tx_epoch")
+@@ -413,7 +613,7 @@ class LemmaWitness[L: ProofTag]:
+             msg = "Witness rls_tx_epoch does not match active transaction epoch."
+             raise WitnessBindingError(msg)
+ 
+-    def _assert_scope_and_mask(
++    def _assert_scope_and_mask(  # noqa: C901, PLR0912, PLR0913
+         self,
+         *,
+         workspace_id: uuid.UUID | None,
+@@ -421,30 +621,72 @@ class LemmaWitness[L: ProofTag]:
+         required_mask: int,
+         expected_fencing_token: int | None,
+         request_id: str | None,
++        project_id: uuid.UUID | None,
++        tool_name: str | None,
++        expected_surface: str | None,
+     ) -> None:
+-        """Verify workspace, object, capability mask, fencing token, and request bindings."""
+-        if workspace_id is not None and self.workspace_id != workspace_id:
+-            msg = "Witness workspace_id mismatch."
+-            raise WitnessBindingError(msg)
+-        if object_id is not None and self.object_id != object_id:
+-            msg = "Witness object_id mismatch."
+-            raise WitnessBindingError(msg)
+-        if isinstance(required_mask, bool) or not (0 <= required_mask <= _MAX_CAPABILITY_MASK):
++        """Verify workspace, object, capability mask, fencing token, request, and attenuation."""
++        if workspace_id is not None:
++            norm_ws = (
++                workspace_id
++                if type(workspace_id) is uuid.UUID
++                else _normalize_strict_uuid(workspace_id, "workspace_id")
++            )
++            if self.workspace_id != norm_ws:
++                msg = "Witness workspace_id mismatch."
++                raise WitnessBindingError(msg)
++        if object_id is not None:
++            norm_oid = (
++                object_id
++                if type(object_id) is uuid.UUID
++                else _normalize_strict_uuid(object_id, "object_id")
++            )
++            if self.object_id != norm_oid:
++                msg = "Witness object_id mismatch."
++                raise WitnessBindingError(msg)
++        raw_req_mask: object = required_mask
++        if (
++            isinstance(raw_req_mask, bool)
++            or not isinstance(raw_req_mask, int)
++            or not (0 <= raw_req_mask <= _MAX_CAPABILITY_MASK)
++        ):
+             msg = "required_mask must be an integer in [0, 255]."
+             raise WitnessBindingError(msg)
+-        if (self.capability_mask & required_mask) != required_mask:
++        if (self.capability_mask & raw_req_mask) != raw_req_mask:
+             msg = "Witness capability_mask lacks required capability bits."
+             raise WitnessBindingError(msg)
+-        if expected_fencing_token is not None and (
+-            self.fencing_token is None or self.fencing_token != expected_fencing_token
++        if expected_fencing_token is not None:
++            raw_exp_ft: object = expected_fencing_token
++            if isinstance(raw_exp_ft, bool) or not isinstance(raw_exp_ft, int) or raw_exp_ft < 0:
++                msg = "expected_fencing_token must be a non-negative integer."
++                raise WitnessBindingError(msg)
++            if self.fencing_token is None or self.fencing_token != raw_exp_ft:
++                msg = "Witness fencing_token mismatch."
++                raise WitnessBindingError(msg)
++        if request_id is not None and not _compare_str_digest(self.request_id, request_id):
++            msg = "Witness request_id mismatch."
++            raise WitnessBindingError(msg)
++        if project_id is not None:
++            norm_proj = (
++                project_id
++                if type(project_id) is uuid.UUID
++                else _normalize_strict_uuid(project_id, "project_id")
++            )
++            if self.project_allowlist is not None and norm_proj not in self.project_allowlist:
++                msg = "Witness project_allowlist excludes target project_id."
++                raise WitnessBindingError(msg)
++        if (
++            tool_name is not None
++            and self.allowed_tools is not None
++            and tool_name not in self.allowed_tools
+         ):
+-            msg = "Witness fencing_token mismatch."
++            msg = "Witness allowed_tools excludes requested tool."
+             raise WitnessBindingError(msg)
+-        if request_id is not None and not hmac.compare_digest(self.request_id, request_id):
+-            msg = "Witness request_id mismatch."
++        if expected_surface is not None and not _compare_str_digest(self.surface, expected_surface):
++            msg = "Witness surface mismatch."
+             raise WitnessBindingError(msg)
+ 
+-    def assert_bound(  # noqa: PLR0913
++    def assert_bound(  # noqa: C901, PLR0913
+         self,
+         *,
+         principal_id: uuid.UUID,
+@@ -456,13 +698,20 @@ class LemmaWitness[L: ProofTag]:
+         request_id: str | None = None,
+         now_mono_ns: int | None = None,
+         agent_principal_id: uuid.UUID | None = None,
+-        require_agent_match: bool = False,
++        require_agent_match: bool = True,
++        expected_lemma_id: str | None = None,
++        expected_spec_sha256: str | None = None,
++        consume_nonce: bool = False,
++        project_id: uuid.UUID | None = None,
++        tool_name: str | None = None,
++        expected_surface: str | None = None,
+     ) -> None:
+-        """Assert witness integrity, freshness, identity, scope, mask, fencing, and epoch.
+-
+-        Note: agent_principal_id matching is opt-in; pass agent_principal_id=... or
+-        require_agent_match=True for strict OBO-agent pinning.
+-        """
++        """Assert witness integrity, freshness, replay state, identity, scope, mask, and epoch."""
++        raw_consume: object = consume_nonce
++        raw_req_agent: object = require_agent_match
++        if not isinstance(raw_consume, bool) or not isinstance(raw_req_agent, bool):
++            msg = "consume_nonce and require_agent_match must be booleans."
++            raise WitnessBindingError(msg)
+         self.verify_integrity()
+         now = _resolve_now_mono_ns(now_mono_ns)
+         if now < self.issued_at_mono_ns:
+@@ -471,23 +720,65 @@ class LemmaWitness[L: ProofTag]:
+         if (now - self.issued_at_mono_ns) > self.ttl_ns:
+             msg = "Witness TTL has expired."
+             raise WitnessBindingError(msg)
+-        if self.principal_id != principal_id:
++        if _CONSUMED_WITNESS_NONCES and self._nonce in _CONSUMED_WITNESS_NONCES:
++            msg = "Witness has already been consumed (replay rejected)."
++            raise WitnessBindingError(msg)
++        norm_pid = (
++            principal_id
++            if type(principal_id) is uuid.UUID
++            else _normalize_strict_uuid(principal_id, "principal_id")
++        )
++        if self.principal_id != norm_pid:
+             msg = "Witness principal_id mismatch."
+             raise WitnessBindingError(msg)
+-        if (require_agent_match or agent_principal_id is not None) and (
+-            self.agent_principal_id != agent_principal_id
+-        ):
++        norm_aid = (
++            None
++            if agent_principal_id is None
++            else (
++                agent_principal_id
++                if type(agent_principal_id) is uuid.UUID
++                else _normalize_strict_uuid(agent_principal_id, "agent_principal_id")
++            )
++        )
++        if (raw_req_agent or norm_aid is not None) and self.agent_principal_id != norm_aid:
+             msg = "Witness agent_principal_id mismatch."
+             raise WitnessBindingError(msg)
++        if expected_lemma_id is not None and not _compare_str_digest(
++            self.lemma_id, expected_lemma_id
++        ):
++            msg = "Witness lemma_id mismatch."
++            raise WitnessBindingError(msg)
++        if expected_spec_sha256 is not None and not _compare_str_digest(
++            self.spec_sha256, expected_spec_sha256
++        ):
++            msg = "Witness spec_sha256 mismatch."
++            raise WitnessBindingError(msg)
+         self._assert_scope_and_mask(
+             workspace_id=workspace_id,
+             object_id=object_id,
+             required_mask=required_mask,
+             expected_fencing_token=expected_fencing_token,
+             request_id=request_id,
++            project_id=project_id,
++            tool_name=tool_name,
++            expected_surface=expected_surface,
+         )
+         if session is not None:
+             self._assert_session_epoch(session)
++        if raw_consume:
++            _consume_witness_nonce(
++                self._nonce,
++                now_ns=now,
++                expires_ns=self.issued_at_mono_ns + self.ttl_ns,
++            )
++
++
++def _normalize_strict_uuid(val: object, field_name: str) -> uuid.UUID:
++    """Validate and normalize a required UUID argument inside assert_bound."""
++    if not isinstance(val, uuid.UUID):
++        msg = f"{field_name} must be a uuid.UUID."
++        raise WitnessBindingError(msg)
++    return val if type(val) is uuid.UUID else uuid.UUID(bytes=val.bytes)
+ 
+ 
+ def _mint_witness(  # noqa: PLR0913
+@@ -504,38 +795,124 @@ def _mint_witness(  # noqa: PLR0913
+     issued_at_mono_ns: int | None = None,
+     spec_sha256: str | None = None,
+     agent_principal_id: uuid.UUID | None = None,
++    delegation_depth: int | None = None,
++    surface: WitnessSurface | None = None,
++    project_allowlist: frozenset[uuid.UUID] | None = None,
++    allowed_tools: frozenset[str] | None = None,
++    remaining_calls: int | None = None,
++    token_fingerprint_12: str | None = None,
+ ) -> LemmaWitness[Any]:
+     """Package-internal witness mint helper passing the unexposed _MINT_CAPABILITY sentinel."""
+-    resolved_spec = (
+-        spec_sha256 if spec_sha256 is not None else _canonical_spec_hashes().get(lemma_id, "")
+-    )
+-    if not resolved_spec:
+-        msg = f"Cannot mint witness for unknown lemma_id {lemma_id!r} without spec_sha256."
++    raw_lid: object = lemma_id
++    if not isinstance(raw_lid, str):
++        msg = "lemma_id must be a string."
++        raise WitnessForgeryError(msg)
++    canonical_spec = _expected_spec_sha256_for_lemma_id(raw_lid)
++    if canonical_spec is None:
++        msg = f"Cannot mint witness for unknown lemma_id {raw_lid!r}."
++        raise WitnessForgeryError(msg)
++    if spec_sha256 is not None and not _compare_str_digest(spec_sha256, canonical_spec):
++        msg = f"spec_sha256 does not match canonical catalog digest for {raw_lid!r}."
+         raise WitnessForgeryError(msg)
+     issued = time.monotonic_ns() if issued_at_mono_ns is None else issued_at_mono_ns
++    raw_mask: object = capability_mask
++    coerced_mask: Any = (
++        int(raw_mask) if isinstance(raw_mask, int) and not isinstance(raw_mask, bool) else raw_mask
++    )
+     return LemmaWitness(
+-        lemma_id=lemma_id,
+-        spec_sha256=resolved_spec,
++        lemma_id=raw_lid,
++        spec_sha256=canonical_spec,
+         principal_id=principal_id,
+         workspace_id=workspace_id,
+         object_id=object_id,
+-        capability_mask=int(capability_mask),
++        capability_mask=coerced_mask,
+         fencing_token=fencing_token,
+         rls_tx_epoch=rls_tx_epoch,
+         request_id=request_id,
+         issued_at_mono_ns=issued,
+         ttl_ns=ttl_ns,
+         agent_principal_id=agent_principal_id,
++        delegation_depth=delegation_depth,
++        surface=surface,
++        project_allowlist=project_allowlist,
++        allowed_tools=allowed_tools,
++        remaining_calls=remaining_calls,
++        token_fingerprint_12=token_fingerprint_12,
+         mint_guard=_MINT_CAPABILITY,
+     )
+ 
+ 
+-def _resolve_compatible_value(left: Any, right: Any, field_name: str) -> Any:  # noqa: ANN401
+-    """Narrow two optional values, rejecting non-None conflicts."""
+-    if left is not None and right is not None and (type(left) is not type(right) or left != right):
+-        msg = f"Cannot combine witnesses with conflicting {field_name}."
++def _resolve_non_promoting_value(left: Any, right: Any, field_name: str) -> Any:  # noqa: ANN401
++    """Meet two optional bindings: reject non-None conflicts and never promote None to concrete."""
++    if left is not None and right is not None:
++        if type(left) is not type(right) or left != right:
++            msg = f"Cannot combine witnesses with conflicting {field_name}."
++            raise WitnessBindingError(msg)
++        return left
++    return None
++
++
++def _intersect_optional_sets[T](
++    left: frozenset[T] | None,
++    right: frozenset[T] | None,
++) -> frozenset[T] | None:
++    """Intersect two optional allowlists where None denotes no allowlist constraint."""
++    if left is None:
++        return right
++    if right is None:
++        return left
++    return left & right
++
++
++def _combine_attenuation_fields(
++    w1: LemmaWitness[Any],
++    w2: LemmaWitness[Any],
++) -> tuple[
++    int | None,
++    WitnessSurface | None,
++    frozenset[uuid.UUID] | None,
++    frozenset[str] | None,
++    int | None,
++    str | None,
++]:
++    """Narrow attenuation metadata monotonically across two combined witnesses."""
++    if (
++        w1.surface is not None
++        and w2.surface is not None
++        and not _compare_str_digest(w1.surface, w2.surface)
++    ):
++        msg = "Cannot combine witnesses with conflicting surface."
++        raise WitnessBindingError(msg)
++    surface: WitnessSurface | None = w1.surface if w1.surface is not None else w2.surface
++
++    if (
++        w1.token_fingerprint_12 is not None
++        and w2.token_fingerprint_12 is not None
++        and not _compare_str_digest(w1.token_fingerprint_12, w2.token_fingerprint_12)
++    ):
++        msg = "Cannot combine witnesses with conflicting token_fingerprint_12."
+         raise WitnessBindingError(msg)
+-    return left if left is not None else right
++    fp12 = (
++        w1.token_fingerprint_12 if w1.token_fingerprint_12 is not None else w2.token_fingerprint_12
++    )
++
++    if w1.delegation_depth is None:
++        depth = w2.delegation_depth
++    elif w2.delegation_depth is None:
++        depth = w1.delegation_depth
++    else:
++        depth = max(w1.delegation_depth, w2.delegation_depth)
++
++    if w1.remaining_calls is None:
++        rem_calls = w2.remaining_calls
++    elif w2.remaining_calls is None:
++        rem_calls = w1.remaining_calls
++    else:
++        rem_calls = min(w1.remaining_calls, w2.remaining_calls)
++
++    proj_allow = _intersect_optional_sets(w1.project_allowlist, w2.project_allowlist)
++    tools_allow = _intersect_optional_sets(w1.allowed_tools, w2.allowed_tools)
++    return depth, surface, proj_allow, tools_allow, rem_calls, fp12
+ 
+ 
+ def combine_witnesses[L1: ProofTag, L2: ProofTag](
+@@ -546,8 +923,27 @@ def combine_witnesses[L1: ProofTag, L2: ProofTag](
+ ) -> LemmaWitness[Conj[L1, L2]]:
+     """Combine two compatible live witnesses into a Conj[L1, L2] witness without widening."""
+     now = _resolve_now_mono_ns(now_mono_ns)
+-    w1.assert_bound(principal_id=w1.principal_id, now_mono_ns=now)
+-    w2.assert_bound(principal_id=w2.principal_id, now_mono_ns=now)
++    w1.assert_bound(
++        principal_id=w1.principal_id,
++        agent_principal_id=w1.agent_principal_id,
++        now_mono_ns=now,
++    )
++    w2.assert_bound(
++        principal_id=w2.principal_id,
++        agent_principal_id=w2.agent_principal_id,
++        now_mono_ns=now,
++    )
++
++    exp_spec_1 = _expected_spec_sha256_for_lemma_id(w1.lemma_id)
++    exp_spec_2 = _expected_spec_sha256_for_lemma_id(w2.lemma_id)
++    if (
++        exp_spec_1 is None
++        or not _compare_str_digest(w1.spec_sha256, exp_spec_1)
++        or exp_spec_2 is None
++        or not _compare_str_digest(w2.spec_sha256, exp_spec_2)
++    ):
++        msg = "Cannot combine witnesses with non-canonical or stale catalog spec_sha256."
++        raise WitnessBindingError(msg)
+ 
+     if w1.principal_id != w2.principal_id:
+         msg = "Cannot combine witnesses with conflicting principal_id."
+@@ -555,14 +951,17 @@ def combine_witnesses[L1: ProofTag, L2: ProofTag](
+     if w1.agent_principal_id != w2.agent_principal_id:
+         msg = "Cannot combine witnesses with conflicting agent_principal_id."
+         raise WitnessBindingError(msg)
+-    if not hmac.compare_digest(w1.request_id, w2.request_id):
++    if not _compare_str_digest(w1.request_id, w2.request_id):
+         msg = "Cannot combine witnesses with conflicting request_id."
+         raise WitnessBindingError(msg)
+ 
+-    workspace_id = _resolve_compatible_value(w1.workspace_id, w2.workspace_id, "workspace_id")
+-    object_id = _resolve_compatible_value(w1.object_id, w2.object_id, "object_id")
+-    rls_tx_epoch = _resolve_compatible_value(w1.rls_tx_epoch, w2.rls_tx_epoch, "rls_tx_epoch")
+-    fencing_token = _resolve_compatible_value(w1.fencing_token, w2.fencing_token, "fencing_token")
++    workspace_id = _resolve_non_promoting_value(w1.workspace_id, w2.workspace_id, "workspace_id")
++    object_id = _resolve_non_promoting_value(w1.object_id, w2.object_id, "object_id")
++    rls_tx_epoch = _resolve_non_promoting_value(w1.rls_tx_epoch, w2.rls_tx_epoch, "rls_tx_epoch")
++    fencing_token = _resolve_non_promoting_value(
++        w1.fencing_token, w2.fencing_token, "fencing_token"
++    )
++    depth, surface, proj_allow, tools_allow, rem_calls, fp12 = _combine_attenuation_fields(w1, w2)
+ 
+     combined_issued = max(w1.issued_at_mono_ns, w2.issued_at_mono_ns)
+     combined_exp = min(w1.issued_at_mono_ns + w1.ttl_ns, w2.issued_at_mono_ns + w2.ttl_ns)
+@@ -594,4 +993,10 @@ def combine_witnesses[L1: ProofTag, L2: ProofTag](
+         request_id=w1.request_id,
+         issued_at_mono_ns=combined_issued,
+         ttl_ns=combined_ttl,
++        delegation_depth=depth,
++        surface=surface,
++        project_allowlist=proj_allow,
++        allowed_tools=tools_allow,
++        remaining_calls=rem_calls,
++        token_fingerprint_12=fp12,
+     )
+diff --git a/kanban/tests/api/admin/test_admin_lemmas.py b/kanban/tests/api/admin/test_admin_lemmas.py
+index e0dacb85..b010c50e 100644
+--- a/kanban/tests/api/admin/test_admin_lemmas.py
++++ b/kanban/tests/api/admin/test_admin_lemmas.py
+@@ -302,7 +302,8 @@ def test_lemma_receipt_scrubbing_surrogates_hmac_size_and_perf() -> None:
+         len(json.dumps(r_dict, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+         <= MAX_RECEIPT_BYTES
+     )
+-    assert verify_lemma_proof_receipt(r_dict) is True
++    assert verify_lemma_proof_receipt(r_dict) is False
++    assert verify_lemma_proof_receipt(r_dict, require_hmac=False) is True
+     assert verify_lemma_proof_receipt(r_dict, master_kek=kek, expected_workspace_id=ws_id) is True
+     assert (
+         verify_lemma_proof_receipt(r_dict, master_kek=kek, expected_workspace_id=other_ws_id)
+@@ -1454,6 +1455,7 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
+                 event_type=ActivityEventType.LEMMA_VERIFICATION_EXECUTED,
+                 workspace_id=ws_id,
+                 actor_principal_id=ids["sa"],
++                master_kek=kek_check,
+             )
+             stripped_payload = signed_rec.to_dict()
+             stripped_payload["receipt_hmac_sha256"] = None
+diff --git a/kanban/tests/security/lemmas/test_amep_attenuation.py b/kanban/tests/security/lemmas/test_amep_attenuation.py
+index 2ae39cad..bcf9fed4 100644
+--- a/kanban/tests/security/lemmas/test_amep_attenuation.py
++++ b/kanban/tests/security/lemmas/test_amep_attenuation.py
+@@ -209,6 +209,7 @@ def test_4_hop_single_step_and_fingerprint_hygiene() -> None:
+         capability_mask=int(Capability.VIEW),
+         allowed_tools=frozenset({"search"}),
+         remaining_calls=5,
++        issued_at_mono_ns=now_ns,
+         expires_at_mono_ns=now_ns + 60_000_000_000,
+         depth=1,
+         max_depth=2,
+diff --git a/kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py b/kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py
+new file mode 100644
+index 00000000..cf62d8c1
+--- /dev/null
++++ b/kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py
+@@ -0,0 +1,1661 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: PLR0915
++"""Wave C3 security hardening tests for attenuation, guards, receipts, and witness (KAN-913)."""
++
++from __future__ import annotations
++
++import ast
++import base64
++import time
++import urllib.parse
++import uuid
++from pathlib import Path
++from typing import TYPE_CHECKING, Annotated, Any
++
++import httpx
++import pytest
++from fastapi import Depends, FastAPI
++from hypothesis import HealthCheck, given, settings
++from hypothesis import strategies as st
++
++import kanban.security.lemmas as lemmas_pkg
++import kanban.security.lemmas.witness as witness_mod
++from database.rls.context import next_rls_tx_epoch
++from kanban.api.deps import PrincipalContext, get_principal, get_rls_session
++from kanban.api.problems import ProblemException, problem_exception_handler
++from kanban.auth.mfa.policy import require_admin_aal2
++from kanban.security.boundary import CredentialBoundary
++from kanban.security.lemmas.attenuation import (
++    ALLOWED_EPHEMERAL_TOOLS,
++    CREDENTIAL_STEP_KINDS,
++    MAX_DELEGATION_DEPTH,
++    MAX_EPHEMERAL_CALLS,
++    MAX_EPHEMERAL_TTL_NS,
++    SURFACE_ALLOWED_TOOLS,
++    DelegationAttenuationError,
++    DelegationRevokedError,
++    DelegationStep,
++    fingerprint_token_12,
++    verify_attenuation_chain,
++)
++from kanban.security.lemmas.guards import (
++    _collect_header_fencing_tokens,
++    _collect_query_values,
++    _extract_fencing_token,
++    _extract_target_object_id,
++    _resolve_admin_witness_workspace_id,
++    require_admin_aal2_tx_witness,
++    require_admin_aal2_witness,
++    require_capability_witness,
++)
++from kanban.security.lemmas.primitives import Capability
++from kanban.security.lemmas.receipts import (
++    LemmaProofReceiptOut,
++    ReceiptValidationError,
++    _compute_receipt_hmac,
++    _compute_receipt_sha256,
++    _verify_receipt_hmac,
++    build_lemma_proof_receipt,
++    get_cached_catalog_digest_meta,
++    redact_sensitive_payload,
++    verify_lemma_proof_receipt,
++)
++from kanban.security.lemmas.witness import (
++    MAX_WITNESS_TTL_NS,
++    AdminAal2Proven,
++    AttenuatedDelegationProven,
++    EditProven,
++    LemmaWitness,
++    ViewProven,
++    WitnessBindingError,
++    WitnessForgeryError,
++    _expected_spec_sha256_for_lemma_id,
++    _mint_witness,
++    combine_witnesses,
++)
++from kanban.tests.security.helpers import (
++    add_role_binding,
++    create_project,
++    create_registered_object,
++    create_user,
++    create_workspace,
++    rebuild_era,
++)
++
++if TYPE_CHECKING:
++    from sqlalchemy.ext.asyncio import AsyncSession
++
++_LEMMAS_DIR = Path(lemmas_pkg.__file__).resolve().parent
++
++
++def _syn(*parts: str) -> str:
++    """Assemble synthetic credential/nonce strings at runtime without literal tokens."""
++    return "".join(parts)
++
++
++class _UuidSubclass(uuid.UUID):
++    """UUID subclass mimicking asyncpg pgproto.UUID coercion behavior."""
++
++
++class _TxSession:
++    """Structural SupportsSessionInfo test double with boolean in_transaction()."""
++
++    def __init__(self, info: dict[str, object], *, in_tx: bool = True) -> None:
++        self._info = info
++        self._in_tx = in_tx
++
++    @property
++    def info(self) -> dict[str, object]:
++        return self._info
++
++    def in_transaction(self) -> bool:
++        return self._in_tx
++
++
++class _NonBoolInTxSession:
++    """Session stub whose in_transaction() returns a non-boolean truthy value."""
++
++    def __init__(self, info: dict[str, object]) -> None:
++        self._info = info
++
++    @property
++    def info(self) -> dict[str, object]:
++        return self._info
++
++    def in_transaction(self) -> str:
++        return "truthy-string"
++
++
++class _NoInTxSession:
++    """Session stub omitting callable in_transaction()."""
++
++    def __init__(self, info: dict[str, object]) -> None:
++        self._info = info
++
++    @property
++    def info(self) -> dict[str, object]:
++        return self._info
++
++
++def _assert_ast_excludes_roots(
++    tree: ast.AST,
++    *,
++    mod_name: str,
++    forbidden_roots: set[str],
++    forbid_services: bool = False,
++    forbidden_substrings: tuple[str, ...] = (),
++) -> None:
++    """Assert AST Import and ImportFrom nodes exclude forbidden module roots/prefixes."""
++    targets: list[str] = []
++    for node in ast.walk(tree):
++        if isinstance(node, ast.Import):
++            targets.extend(alias.name for alias in node.names)
++        elif isinstance(node, ast.ImportFrom) and node.module:
++            targets.append(node.module)
++    for target in targets:
++        root = target.split(".", 1)[0]
++        assert root not in forbidden_roots, f"{mod_name} imports {target}"
++        if forbid_services:
++            assert not target.startswith("kanban.services"), f"{mod_name} imports {target}"
++        for sub in forbidden_substrings:
++            assert sub not in target, f"{mod_name} imports {target}"
++
++
++def test_zero_database_imports_across_attenuation_receipts_witness_and_guards() -> None:
++    """Enforce zero database/sqlalchemy/mcp/services AST imports in pure lemma modules."""
++    forbidden_roots = {"database", "sqlalchemy", "mcp"}
++    for mod_name in ("attenuation.py", "receipts.py", "witness.py"):
++        tree = ast.parse((_LEMMAS_DIR / mod_name).read_text(encoding="utf-8"), filename=mod_name)
++        _assert_ast_excludes_roots(
++            tree,
++            mod_name=mod_name,
++            forbidden_roots=forbidden_roots,
++            forbid_services=True,
++        )
++
++    # guards.py must have zero direct `database` imports and remain unexported in __init__.py
++    guards_tree = ast.parse((_LEMMAS_DIR / "guards.py").read_text(encoding="utf-8"))
++    _assert_ast_excludes_roots(guards_tree, mod_name="guards.py", forbidden_roots={"database"})
++
++    init_tree = ast.parse((_LEMMAS_DIR / "__init__.py").read_text(encoding="utf-8"))
++    _assert_ast_excludes_roots(
++        init_tree,
++        mod_name="__init__.py",
++        forbidden_roots=set(),
++        forbidden_substrings=("guards",),
++    )
++    assert "guards" not in lemmas_pkg.__all__
++    assert "require_capability_witness" not in lemmas_pkg.__all__
++
++
++# ---------------------------------------------------------------------------
++# 1. AMEP Attenuation Hardening & Hypothesis Multi-Hop Property Suite
++# ---------------------------------------------------------------------------
++
++_WS_POOL = tuple(uuid.UUID(int=0x100 + i) for i in range(4))
++_PROJ_POOL = tuple(uuid.UUID(int=0x200 + i) for i in range(4))
++_AGENT_TOOLS_TUPLE = tuple(sorted(SURFACE_ALLOWED_TOOLS["agent"]))
++_DOCS_TOOLS_TUPLE = tuple(sorted(SURFACE_ALLOWED_TOOLS["docs"]))
++_ADMIN_TOOLS_TUPLE = tuple(sorted(SURFACE_ALLOWED_TOOLS["admin"]))
++
++
++def _apply_widening_mutation(
++    steps: list[DelegationStep],
++    *,
++    widen_kind: str,
++    surface: str,
++) -> None:
++    """Apply a single monotonic-narrowing violation to steps[-2:] in place."""
++    parent = steps[-2]
++    leaf = steps[-1]
++    base_kwargs: dict[str, Any] = {k: getattr(leaf, k) for k in leaf.__slots__}
++    if widen_kind == "mask":
++        steps[-2] = DelegationStep(
++            **{
++                **{k: getattr(parent, k) for k in parent.__slots__},
++                "capability_mask": parent.capability_mask & ~int(Capability.DELETE),
++            }
++        )
++        base_kwargs["capability_mask"] = leaf.capability_mask | int(Capability.DELETE)
++    elif widen_kind == "expiry":
++        assert parent.expires_at_mono_ns is not None
++        base_kwargs["expires_at_mono_ns"] = parent.expires_at_mono_ns + 1
++    elif widen_kind == "calls":
++        assert parent.remaining_calls is not None
++        base_kwargs["remaining_calls"] = parent.remaining_calls + 1
++    elif widen_kind == "ws":
++        base_kwargs["workspace_allowlist"] = frozenset({uuid.UUID(int=0x999)})
++    elif widen_kind == "surface":
++        other_surf = "docs" if (parent.surface or surface) != "docs" else "agent"
++        steps[-2] = DelegationStep(
++            **{
++                **{k: getattr(parent, k) for k in parent.__slots__},
++                "surface": surface,
++                "allowed_tools": None,
++            }
++        )
++        base_kwargs["surface"] = other_surf
++        base_kwargs["allowed_tools"] = None
++    steps[-1] = DelegationStep(**base_kwargs)
++
++
++@given(
++    spec=st.tuples(
++        st.integers(min_value=1, max_value=5),
++        st.sampled_from(("agent", "docs", "admin")),
++        st.lists(st.integers(min_value=1, max_value=255), min_size=5, max_size=5),
++        st.lists(
++            st.integers(min_value=1_000_000_000, max_value=600_000_000_000),
++            min_size=5,
++            max_size=5,
++        ),
++        st.lists(st.integers(min_value=0, max_value=5), min_size=5, max_size=5),
++        st.sampled_from(("none", "mask", "expiry", "calls", "ws", "surface", "revoked")),
++    )
++)
++@settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
++def test_hypothesis_multihop_attenuation_monotonicity(
++    spec: tuple[int, str, list[int], list[int], list[int], str],
++) -> None:
++    """Property test: valid 1..5-hop chains mint bound witnesses; any widening fails closed."""
++    hop_count, surface, masks, ttl_deltas, call_deltas, widen_kind = spec
++    now_ns = 50_000_000_000
++    pid = uuid.UUID(int=1)
++    aid = uuid.UUID(int=2)
++    surface_pool = {
++        "agent": _AGENT_TOOLS_TUPLE,
++        "docs": _DOCS_TOOLS_TUPLE,
++        "admin": _ADMIN_TOOLS_TUPLE,
++    }[surface]
++
++    cur_mask = 0xFF
++    cur_exp = now_ns + sum(ttl_deltas)
++    cur_calls = 25
++    steps: list[DelegationStep] = []
++    for idx in range(hop_count):
++        cur_mask = (cur_mask & masks[idx]) | int(Capability.VIEW)
++        if idx > 0:
++            cur_exp -= ttl_deltas[idx - 1] // 2
++            cur_calls = max(1, cur_calls - call_deltas[idx])
++        ws_slice = frozenset(_WS_POOL[: max(1, 4 - idx)])
++        proj_slice = frozenset(_PROJ_POOL[: max(1, 4 - idx)])
++        tool_slice = frozenset(surface_pool[: max(1, min(len(surface_pool), 5 - idx))])
++        kind = "session" if idx == 0 else ("mcp_api_key" if idx == 1 else "connection_scope")
++        fp = fingerprint_token_12(f"tok-{idx}".encode()) if kind in CREDENTIAL_STEP_KINDS else None
++        steps.append(
++            DelegationStep(
++                step_kind=kind,  # type: ignore[arg-type]
++                credential_id=uuid.UUID(int=10 + idx),
++                token_fingerprint_12=fp,
++                principal_id=pid,
++                agent_principal_id=None if idx == 0 else aid,
++                workspace_allowlist=ws_slice,
++                project_allowlist=proj_slice,
++                capability_mask=cur_mask,
++                allowed_tools=None if idx == 0 else tool_slice,
++                remaining_calls=cur_calls,
++                issued_at_mono_ns=now_ns,
++                expires_at_mono_ns=cur_exp,
++                depth=idx,
++                max_depth=MAX_DELEGATION_DEPTH,
++                active=True,
++                surface=None if idx == 0 else surface,
++            )
++        )
++
++    if widen_kind == "none" or (hop_count == 1 and widen_kind != "revoked"):
++        target_ws = next(iter(steps[-1].workspace_allowlist or ()))
++        w = verify_attenuation_chain(steps, now_mono_ns=now_ns, workspace_id=target_ws)
++        assert w.delegation_depth == steps[-1].depth
++        assert w.surface == steps[-1].surface
++        assert w.project_allowlist == steps[-1].project_allowlist
++        assert w.allowed_tools == steps[-1].allowed_tools
++        assert w.remaining_calls == steps[-1].remaining_calls
++        assert w.token_fingerprint_12 == steps[-1].token_fingerprint_12
++        return
++
++    if widen_kind == "revoked":
++        last = steps[-1]
++        steps[-1] = DelegationStep(
++            **{**{k: getattr(last, k) for k in last.__slots__}, "active": False}
++        )
++        with pytest.raises(DelegationRevokedError):
++            verify_attenuation_chain(steps, now_mono_ns=now_ns)
++        return
++
++    _apply_widening_mutation(steps, widen_kind=widen_kind, surface=surface)
++    with pytest.raises(DelegationAttenuationError):
++        verify_attenuation_chain(steps, now_mono_ns=now_ns)
++
++
++def test_attenuation_ephemeral_issued_at_surface_tools_fingerprints_and_ws_binding() -> None:
++    """Verify Spec C3 item 1 fail-closed checks on attenuation.py."""
++    now_ns = 20_000_000_000_000
++    pid = uuid.uuid4()
++    aid = uuid.uuid4()
++    ws_a = uuid.uuid4()
++    ws_b = uuid.uuid4()
++    proj = uuid.uuid4()
++    fp = fingerprint_token_12("eph-material")
++
++    # 1. Invalid step_kind, surface, and active types fail closed on construction
++    with pytest.raises(ValueError, match="Invalid step_kind"):
++        DelegationStep(
++            step_kind="bogus_kind",  # type: ignore[arg-type]
++            credential_id=None,
++            token_fingerprint_12=None,
++            principal_id=pid,
++        )
++    with pytest.raises(ValueError, match="surface must be one of"):
++        DelegationStep(
++            step_kind="session",
++            credential_id=None,
++            token_fingerprint_12=None,
++            principal_id=pid,
++            surface="internal",
++        )
++    with pytest.raises(TypeError, match="surface must be a string"):
++        DelegationStep(
++            step_kind="session",
++            credential_id=None,
++            token_fingerprint_12=None,
++            principal_id=pid,
++            surface=123,  # type: ignore[arg-type]
++        )
++    with pytest.raises(TypeError, match="active must be a boolean"):
++        DelegationStep(
++            step_kind="session",
++            credential_id=None,
++            token_fingerprint_12=None,
++            principal_id=pid,
++            active=1,  # type: ignore[arg-type]
++        )
++
++    root_exec = DelegationStep(
++        step_kind="workflow_execution",
++        credential_id=uuid.uuid4(),
++        token_fingerprint_12=None,
++        principal_id=pid,
++        agent_principal_id=aid,
++        workspace_allowlist=frozenset({ws_a}),
++        project_allowlist=frozenset({proj}),
++        capability_mask=int(Capability.VIEW),
++        allowed_tools=ALLOWED_EPHEMERAL_TOOLS,
++        remaining_calls=MAX_EPHEMERAL_CALLS,
++        issued_at_mono_ns=now_ns - 10_000_000_000,
++        expires_at_mono_ns=now_ns + 7_200_000_000_000,
++        depth=0,
++        max_depth=4,
++        surface="agent",
++    )
++
++    # 2. Ephemeral issued_at_mono_ns: missing, future, >= expires_at, and renewal > 3600s rejected
++    for bad_issued, bad_expires in (
++        (None, now_ns + 60_000_000_000),
++        (now_ns + 1, now_ns + 60_000_000_000),
++        (now_ns, now_ns),
++        (now_ns - 5, now_ns - 10),
++        (now_ns - 1_800_000_000_000, now_ns + 1_800_000_000_001),  # 3600s + 1ns total lifetime!
++    ):
++        eph_bad = DelegationStep(
++            step_kind="ephemeral_token",
++            credential_id=uuid.uuid4(),
++            token_fingerprint_12=fp,
++            principal_id=pid,
++            agent_principal_id=aid,
++            workspace_allowlist=frozenset({ws_a}),
++            project_allowlist=frozenset({proj}),
++            capability_mask=int(Capability.VIEW),
++            allowed_tools=frozenset({"read_ticket"}),
++            remaining_calls=5,
++            issued_at_mono_ns=bad_issued,
++            expires_at_mono_ns=bad_expires,
++            depth=1,
++            max_depth=4,
++            surface="agent",
++        )
++        with pytest.raises(DelegationAttenuationError) as exc_eph:
++            verify_attenuation_chain((root_exec, eph_bad), now_mono_ns=now_ns)
++        assert exc_eph.value.invariant_id == "AMEP_I5"
++
++    # Non-ephemeral future issued_at and issued_at >= expires_at also rejected
++    for non_eph_issued, non_eph_exp in ((now_ns + 5, now_ns + 100), (now_ns - 5, now_ns + 100)):
++        if non_eph_issued > now_ns:
++            bad_root = DelegationStep(
++                step_kind="session",
++                credential_id=None,
++                token_fingerprint_12=None,
++                principal_id=pid,
++                issued_at_mono_ns=non_eph_issued,
++                expires_at_mono_ns=non_eph_exp,
++            )
++            with pytest.raises(DelegationAttenuationError) as exc_ne:
++                verify_attenuation_chain((bad_root,), now_mono_ns=now_ns)
++            assert exc_ne.value.invariant_id == "AMEP_I5"
++
++    # Non-expired future expires_at with issued_at >= expires_at? No, if issued_at <= now < expires,
++    # issued_at < expires holds; test issued_at == expires_at when expires_at > now via root:
++    # (already covered by issued_at > now, and expires_at <= now).
++
++    # Exact 3600s ephemeral lifetime boundary succeeds and binds attenuation metadata
++    eph_exact = DelegationStep(
++        step_kind="ephemeral_token",
++        credential_id=uuid.uuid4(),
++        token_fingerprint_12=fp,
++        principal_id=pid,
++        agent_principal_id=aid,
++        workspace_allowlist=frozenset({ws_a}),
++        project_allowlist=frozenset({proj}),
++        capability_mask=int(Capability.VIEW),
++        allowed_tools=frozenset({"read_ticket"}),
++        remaining_calls=5,
++        issued_at_mono_ns=now_ns - 600_000_000_000,
++        expires_at_mono_ns=now_ns - 600_000_000_000 + MAX_EPHEMERAL_TTL_NS,
++        depth=1,
++        max_depth=4,
++        surface="agent",
++    )
++    w_ok = verify_attenuation_chain(
++        (root_exec, eph_exact),
++        now_mono_ns=now_ns,
++        workspace_id=_UuidSubclass(bytes=ws_a.bytes),
++    )
++    assert type(w_ok.workspace_id) is uuid.UUID
++    assert w_ok.workspace_id == ws_a
++    assert w_ok.delegation_depth == 1
++    assert w_ok.surface == "agent"
++    assert w_ok.project_allowlist == frozenset({proj})
++    assert w_ok.allowed_tools == frozenset({"read_ticket"})
++    assert w_ok.remaining_calls == 5
++    assert w_ok.token_fingerprint_12 == fp
++    w_ok.assert_bound(
++        principal_id=pid,
++        agent_principal_id=aid,
++        workspace_id=ws_a,
++        project_id=proj,
++        tool_name="read_ticket",
++        expected_surface="agent",
++        now_mono_ns=now_ns,
++    )
++    with pytest.raises(WitnessBindingError, match="project_allowlist"):
++        w_ok.assert_bound(
++            principal_id=pid, agent_principal_id=aid, project_id=uuid.uuid4(), now_mono_ns=now_ns
++        )
++    with pytest.raises(WitnessBindingError, match="allowed_tools"):
++        w_ok.assert_bound(
++            principal_id=pid,
++            agent_principal_id=aid,
++            tool_name="create_ticket",
++            now_mono_ns=now_ns,
++        )
++    with pytest.raises(WitnessBindingError, match="surface"):
++        w_ok.assert_bound(
++            principal_id=pid,
++            agent_principal_id=aid,
++            expected_surface="docs",
++            now_mono_ns=now_ns,
++        )
++
++    # 3. Caller workspace_id outside leaf.workspace_allowlist or non-UUID fails closed (AMEP_I2)
++    with pytest.raises(DelegationAttenuationError) as exc_ws:
++        verify_attenuation_chain((root_exec, eph_exact), now_mono_ns=now_ns, workspace_id=ws_b)
++    assert exc_ws.value.invariant_id == "AMEP_I2"
++    with pytest.raises(DelegationAttenuationError) as exc_ws_type:
++        verify_attenuation_chain(
++            (root_exec, eph_exact),
++            now_mono_ns=now_ns,
++            workspace_id="not-a-uuid",  # type: ignore[arg-type]
++        )
++    assert exc_ws_type.value.invariant_id == "AMEP_I2"
++
++    # 4. Credential steps require non-None token_fingerprint_12
++    for cred_kind in CREDENTIAL_STEP_KINDS:
++        step_no_fp = DelegationStep(
++            step_kind=cred_kind,  # type: ignore[arg-type]
++            credential_id=uuid.uuid4(),
++            token_fingerprint_12=None,
++            principal_id=pid,
++            capability_mask=int(Capability.VIEW),
++            allowed_tools=frozenset({"read_ticket"}),
++            remaining_calls=5,
++            issued_at_mono_ns=now_ns,
++            expires_at_mono_ns=now_ns + 60_000_000_000,
++            depth=0,
++            surface="agent",
++        )
++        with pytest.raises(DelegationAttenuationError) as exc_fp:
++            verify_attenuation_chain((step_no_fp,), now_mono_ns=now_ns)
++        assert exc_fp.value.invariant_id == "AMEP_I2"
++
++    # 5. Surface-specific tool allowlists and parent.surface is None -> 'admin' confinement
++    root_sess = DelegationStep(
++        step_kind="session",
++        credential_id=None,
++        token_fingerprint_12=None,
++        principal_id=pid,
++        depth=0,
++        surface=None,
++    )
++    adm_key = DelegationStep(
++        step_kind="mcp_api_key",
++        credential_id=uuid.uuid4(),
++        token_fingerprint_12=fp,
++        principal_id=pid,
++        allowed_tools=frozenset({"configure_workspace"}),
++        depth=1,
++        surface="admin",
++    )
++    assert verify_attenuation_chain((root_sess, adm_key), now_mono_ns=now_ns).surface == "admin"
++
++    # Non-session unsurfaced parents and depth>=1 session CANNOT escalate None -> 'admin'
++    non_session_kinds: tuple[Any, ...] = (
++        "oauth_grant",
++        "workload_policy",
++        "workflow_execution",
++        "connection_scope",
++    )
++    for bad_parent_kind in non_session_kinds:
++        unsurf_p = DelegationStep(
++            step_kind=bad_parent_kind,
++            credential_id=None,
++            token_fingerprint_12=None,
++            principal_id=pid,
++            depth=0,
++            surface=None,
++        )
++        with pytest.raises(DelegationAttenuationError) as exc_adm:
++            verify_attenuation_chain((unsurf_p, adm_key), now_mono_ns=now_ns)
++        assert exc_adm.value.invariant_id == "AMEP_I2"
++
++    mid_sess = DelegationStep(
++        step_kind="session",
++        credential_id=None,
++        token_fingerprint_12=None,
++        principal_id=pid,
++        depth=1,
++        surface=None,
++    )
++    adm_key_d2 = DelegationStep(
++        step_kind="mcp_api_key",
++        credential_id=uuid.uuid4(),
++        token_fingerprint_12=fp,
++        principal_id=pid,
++        depth=2,
++        surface="admin",
++    )
++    with pytest.raises(DelegationAttenuationError) as exc_mid_adm:
++        verify_attenuation_chain((root_sess, mid_sess, adm_key_d2), now_mono_ns=now_ns)
++    assert exc_mid_adm.value.invariant_id == "AMEP_I2"
++
++    # Wrong-surface tools rejected across mcp_api_key, workflow_execution, and ephemeral_token
++    for bad_surf, bad_tool in (
++        ("agent", "read_doc"),
++        ("docs", "create_ticket"),
++        ("admin", "search_tickets"),
++    ):
++        bad_key = DelegationStep(
++            step_kind="mcp_api_key",
++            credential_id=uuid.uuid4(),
++            token_fingerprint_12=fp,
++            principal_id=pid,
++            allowed_tools=frozenset({bad_tool}),
++            depth=0,
++            surface=bad_surf,
++        )
++        with pytest.raises(DelegationAttenuationError) as exc_st:
++            verify_attenuation_chain((bad_key,), now_mono_ns=now_ns)
++        assert exc_st.value.invariant_id == "AMEP_I4"
++
++    wf_admin = DelegationStep(
++        step_kind="workflow_execution",
++        credential_id=None,
++        token_fingerprint_12=None,
++        principal_id=pid,
++        depth=0,
++        surface="admin",
++    )
++    with pytest.raises(DelegationAttenuationError) as exc_wfa:
++        verify_attenuation_chain((wf_admin,), now_mono_ns=now_ns)
++    assert exc_wfa.value.invariant_id == "AMEP_I2"
++
++    wf_no_tools = DelegationStep(
++        step_kind="workflow_execution",
++        credential_id=None,
++        token_fingerprint_12=None,
++        principal_id=pid,
++        allowed_tools=None,
++        depth=0,
++        surface="agent",
++    )
++    assert verify_attenuation_chain((wf_no_tools,), now_mono_ns=now_ns).surface == "agent"
++
++    wf_bad_tool = DelegationStep(
++        step_kind="workflow_execution",
++        credential_id=None,
++        token_fingerprint_12=None,
++        principal_id=pid,
++        allowed_tools=frozenset({"destructive_lifecycle"}),
++        depth=0,
++        surface="agent",
++    )
++    with pytest.raises(DelegationAttenuationError) as exc_wft:
++        verify_attenuation_chain((wf_bad_tool,), now_mono_ns=now_ns)
++    assert exc_wft.value.invariant_id == "AMEP_I4"
++
++    eph_disjoint_docs = DelegationStep(
++        step_kind="ephemeral_token",
++        credential_id=uuid.uuid4(),
++        token_fingerprint_12=fp,
++        principal_id=pid,
++        capability_mask=int(Capability.VIEW),
++        allowed_tools=frozenset({"read_ticket"}),
++        remaining_calls=3,
++        issued_at_mono_ns=now_ns,
++        expires_at_mono_ns=now_ns + 10_000_000_000,
++        depth=0,
++        surface="docs",
++    )
++    with pytest.raises(DelegationAttenuationError) as exc_disj:
++        verify_attenuation_chain((eph_disjoint_docs,), now_mono_ns=now_ns)
++    assert exc_disj.value.invariant_id == "AMEP_I4"
++
++
++# ---------------------------------------------------------------------------
++# 2. FastAPI Witness Guards: admin:read clamping, conflicts, fencing, timing
++# ---------------------------------------------------------------------------
++
++
++@pytest.mark.asyncio
++async def test_guards_admin_scope_clamping_timing_floor_conflicts_and_fencing(
++    db_session: AsyncSession,
++) -> None:
++    """Verify Spec C3 item 2 hardening across all FastAPI witness guards."""
++    ws_a = await create_workspace(db_session, name="C3 Guard WS A")
++    ws_b = await create_workspace(db_session, name="C3 Guard WS B")
++    admin_u = await create_user(db_session, ws_a, handle="@c3_adm", display_name="C3 Admin")
++    proj_a = await create_project(db_session, ws_a, identifier="C3A", created_by_id=admin_u)
++    await add_role_binding(
++        db_session, ws_a, admin_u, role="WORKSPACE_ADMIN", scope_type="workspace"
++    )
++    await add_role_binding(
++        db_session, ws_a, admin_u, role="PROJECT_ADMIN", scope_type="project", project_id=proj_a
++    )
++    iss_1 = await create_registered_object(
++        db_session, ws_a, kind="issue", key="C3A-1", project_id=proj_a, created_by_id=admin_u
++    )
++    iss_2 = await create_registered_object(
++        db_session, ws_a, kind="issue", key="C3A-2", project_id=proj_a, created_by_id=admin_u
++    )
++    await rebuild_era(db_session, ws_a)
++    db_session.info["rls_tx_epoch"] = next_rls_tx_epoch()
++    db_session.info["workspace_id"] = ws_a
++
++    state_holder: dict[str, PrincipalContext] = {
++        "p": PrincipalContext(
++            principal_id=admin_u,
++            workspace_id=ws_a,
++            token_scopes=("admin:read",),
++            aal_level=2,
++        )
++    }
++
++    app = FastAPI()
++    app.add_exception_handler(ProblemException, problem_exception_handler)  # type: ignore[arg-type]
++    app.dependency_overrides[get_principal] = lambda: state_holder["p"]
++    app.dependency_overrides[require_admin_aal2] = lambda: state_holder["p"]
++    app.dependency_overrides[get_rls_session] = lambda: db_session
++
++    @app.get("/api/v1/admin/read-check")
++    async def _adm_amb(
++        w: Annotated[LemmaWitness[AdminAal2Proven], Depends(require_admin_aal2_witness)],
++    ) -> dict[str, Any]:
++        return {"mask": w.capability_mask, "fencing": w.fencing_token, "ws": str(w.workspace_id)}
++
++    @app.get("/api/v1/admin/tx-check")
++    async def _adm_tx(
++        w: Annotated[LemmaWitness[AdminAal2Proven], Depends(require_admin_aal2_tx_witness)],
++    ) -> dict[str, Any]:
++        return {"mask": w.capability_mask, "fencing": w.fencing_token, "ws": str(w.workspace_id)}
++
++    @app.post("/objects/{object_id}")
++    async def _mut_obj(
++        object_id: uuid.UUID,
++        w: Annotated[
++            LemmaWitness[EditProven],
++            Depends(require_capability_witness(Capability.EDIT, body_attr="target_id")),
++        ],
++    ) -> dict[str, Any]:
++        w.assert_bound(
++            principal_id=admin_u,
++            workspace_id=ws_a,
++            object_id=object_id,
++            required_mask=int(Capability.EDIT),
++            expected_fencing_token=w.fencing_token,
++            session=db_session,
++        )
++        return {"oid": str(w.object_id), "fencing": w.fencing_token}
++
++    transport = httpx.ASGITransport(app=app)
++    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
++        # 1. admin:read clamps capability_mask to VIEW (1) with >= 25.0ms timing floor!
++        t0 = time.monotonic()
++        r_amb = await client.get(
++            "/api/v1/admin/read-check",
++            headers={"X-Kanban-Fencing-Token": "14"},
++        )
++        elapsed_amb_ms = (time.monotonic() - t0) * 1000.0
++        assert r_amb.status_code == 200
++        assert r_amb.json()["mask"] == int(Capability.VIEW)
++        assert r_amb.json()["fencing"] == 14
++        assert elapsed_amb_ms >= 24.0
++
++        t1 = time.monotonic()
++        r_tx = await client.get("/api/v1/admin/tx-check?fencing_token=21")
++        elapsed_tx_ms = (time.monotonic() - t1) * 1000.0
++        assert r_tx.status_code == 200
++        assert r_tx.json()["mask"] == int(Capability.VIEW)
++        assert r_tx.json()["fencing"] == 21
++        assert elapsed_tx_ms >= 24.0
++
++        # Empty token_scopes=() fails closed to Capability.NONE (0); admin:write clamps out DELETE
++        state_holder["p"] = PrincipalContext(
++            principal_id=admin_u, workspace_id=ws_a, token_scopes=(), aal_level=2
++        )
++        assert (await client.get("/api/v1/admin/read-check")).json()["mask"] == 0
++        state_holder["p"] = PrincipalContext(
++            principal_id=admin_u, workspace_id=ws_a, token_scopes=("admin:write",), aal_level=2
++        )
++        assert (await client.get("/api/v1/admin/tx-check")).json()["mask"] == 127
++
++        # 2. credential_boundary.allows_workspace enforced in both admin witness guards
++        state_holder["p"] = PrincipalContext(
++            principal_id=admin_u,
++            workspace_id=ws_a,
++            token_scopes=("session",),
++            aal_level=2,
++            credential_boundary=CredentialBoundary(
++                scope_tier="workspace",
++                surface="admin",
++                workspace_allowlist=frozenset({ws_a}),
++                capability_mask=255,
++                has_aal2_provenance=True,
++            ),
++        )
++        r_bad_ws_hdr = await client.get(
++            "/api/v1/admin/read-check",
++            headers={"X-KB-Scope-Workspace": str(ws_b)},
++        )
++        assert r_bad_ws_hdr.status_code == 403
++        assert r_bad_ws_hdr.json()["code"] == "CREDENTIAL_SCOPE_VIOLATION"
++
++        r_malformed_ws_hdr = await client.get(
++            "/api/v1/admin/read-check",
++            headers={"X-KB-Scope-Workspace": "not-a-uuid"},
++        )
++        assert r_malformed_ws_hdr.status_code == 400
++
++        db_session.info["workspace_id"] = ws_b
++        try:
++            r_tx_bad_ws = await client.get("/api/v1/admin/tx-check")
++            assert r_tx_bad_ws.status_code == 403
++            assert r_tx_bad_ws.json()["code"] == "CREDENTIAL_SCOPE_VIOLATION"
++        finally:
++            db_session.info["workspace_id"] = ws_a
++
++        scoped_req: Any = type(
++            "_ScopedReq",
++            (),
++            {
++                "app": type("_App", (), {"state": type("_AppSt", (), {})()})(),
++                "state": type("_St", (), {"scoped_workspace_id": ws_b})(),
++                "headers": {},
++            },
++        )()
++        with pytest.raises(ProblemException) as exc_bws:
++            await _resolve_admin_witness_workspace_id(scoped_req, state_holder["p"])
++        assert exc_bws.value.status == 403
++        assert (await _resolve_admin_witness_workspace_id(None, state_holder["p"])) == ws_a
++
++        # 3. Conflicting path/query/body object IDs rejected 422; matching IDs & fencing succeed
++        state_holder["p"] = PrincipalContext(
++            principal_id=admin_u, workspace_id=ws_a, token_scopes=("session",), aal_level=2
++        )
++        r_conflict_q = await client.post(
++            f"/objects/{iss_1}?object_id={iss_2}",
++            json={"target_id": str(iss_1)},
++        )
++        assert r_conflict_q.status_code == 422
++        assert r_conflict_q.json()["code"] == "VALIDATION_FAILED"
++
++        r_conflict_body = await client.post(
++            f"/objects/{iss_1}",
++            json={"target_id": str(iss_2)},
++        )
++        assert r_conflict_body.status_code == 422
++
++        r_conflict_obj_key = await client.post(
++            f"/objects/{iss_1}",
++            json={"object_id": str(iss_2)},
++        )
++        assert r_conflict_obj_key.status_code == 422
++
++        r_conflict_malformed = await client.post(
++            f"/objects/{iss_1}",
++            json={"target_id": "not-a-uuid"},
++        )
++        assert r_conflict_malformed.status_code == 422
++
++        r_conflict_fencing = await client.post(
++            f"/objects/{iss_1}",
++            headers={"X-Kanban-Fencing-Token": "5"},
++            json={"target_id": str(iss_1), "fencing_token": 6},
++        )
++        assert r_conflict_fencing.status_code == 422
++
++        for bad_ft in (-1, True, "abc"):
++            r_bad_ft = await client.post(
++                f"/objects/{iss_1}",
++                json={"target_id": str(iss_1), "fencing_token": bad_ft},
++            )
++            assert r_bad_ft.status_code == 422
++
++        r_consistent = await client.post(
++            f"/objects/{iss_1}?object_id={iss_1}&fencing_token=33",
++            headers={"X-KB-Fencing-Token": "33"},
++            json={"target_id": str(iss_1), "fencing_token": 33},
++        )
++        assert r_consistent.status_code == 200
++        assert r_consistent.json() == {"oid": str(iss_1), "fencing": 33}
++
++    # Direct helper edge cases
++    class _GetOnlyQuery:
++        def get(self, key: str) -> str | None:
++            return str(iss_1) if key == "object_id" else None
++
++    custom_req: Any = type(
++        "_CustomReq",
++        (),
++        {
++            "path_params": {"object_id": _UuidSubclass(bytes=iss_1.bytes)},
++            "query_params": _GetOnlyQuery(),
++            "headers": {"x-kanban-fencing-token": "12"},
++            "state": type("_St", (), {"fencing_token": 12})(),
++            "method": "POST",
++        },
++    )()
++    extracted_id = await _extract_target_object_id(
++        custom_req,
++        object_param="object_id",
++        body_attr=None,
++    )
++    assert type(extracted_id) is uuid.UUID
++    assert extracted_id == iss_1
++    assert await _extract_fencing_token(custom_req) == 12
++    assert _collect_query_values(None, "object_id") == []
++    assert _collect_header_fencing_tokens(object()) == []
++
++    none_q_req: Any = type(
++        "_NoneQReq",
++        (),
++        {
++            "path_params": {"object_id": str(iss_1)},
++            "query_params": object(),
++            "headers": {"content-type": "application/json"},
++            "method": "POST",
++        },
++    )()
++    assert (
++        await _extract_target_object_id(
++            none_q_req,
++            object_param="object_id",
++            body_attr=None,
++        )
++        == iss_1
++    )
++    bool_body_req: Any = type(
++        "_BoolBodyReq",
++        (),
++        {
++            "path_params": {},
++            "query_params": {},
++            "state": type("_St", (), {"_witness_cached_json": {"target_id": True}})(),
++        },
++    )()
++    with pytest.raises(ProblemException) as exc_404:
++        await _extract_target_object_id(
++            bool_body_req,
++            object_param="object_id",
++            body_attr="target_id",
++        )
++    assert exc_404.value.status == 404
++
++
++# ---------------------------------------------------------------------------
++# 3. Witness Hardening: non-ASCII, strict agent, None-promotion, replay, CONJ
++# ---------------------------------------------------------------------------
++
++
++def test_witness_non_ascii_strict_agent_replay_conj_and_none_promotion() -> None:
++    """Verify Spec C3 item 3 hardening across witness.py."""
++    pid = uuid.uuid4()
++    aid = uuid.uuid4()
++    ws_id = uuid.uuid4()
++    oid = uuid.uuid4()
++    proj_id = uuid.uuid4()
++    fp_main = fingerprint_token_12("tok-main")
++    fp_other = fingerprint_token_12("tok-other")
++    unicode_req = "req-caf\u00e9-\u65e5\u672c\u8a9e-\U0001f512"
++
++    # 1. Non-ASCII request_id compares cleanly in assert_bound and combine_witnesses (no TypeError)
++    w_uni: LemmaWitness[EditProven] = _mint_witness(
++        lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
++        principal_id=_UuidSubclass(bytes=pid.bytes),
++        agent_principal_id=_UuidSubclass(bytes=aid.bytes),
++        workspace_id=ws_id,
++        object_id=oid,
++        capability_mask=int(Capability.VIEW | Capability.EDIT),
++        fencing_token=9,
++        rls_tx_epoch=77,
++        request_id=unicode_req,
++        issued_at_mono_ns=5_000,
++        ttl_ns=1_000,
++        delegation_depth=2,
++        surface="agent",
++        project_allowlist=frozenset({_UuidSubclass(bytes=proj_id.bytes)}),
++        allowed_tools=frozenset({"read_ticket", "update_ticket"}),
++        remaining_calls=12,
++        token_fingerprint_12=fp_main,
++    )
++    w_uni.assert_bound(
++        principal_id=_UuidSubclass(bytes=pid.bytes),
++        agent_principal_id=_UuidSubclass(bytes=aid.bytes),
++        workspace_id=_UuidSubclass(bytes=ws_id.bytes),
++        object_id=_UuidSubclass(bytes=oid.bytes),
++        project_id=_UuidSubclass(bytes=proj_id.bytes),
++        required_mask=int(Capability.EDIT),
++        expected_fencing_token=9,
++        session=_TxSession({"rls_tx_epoch": 77}),
++        request_id=unicode_req,
++        expected_lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
++        expected_spec_sha256=w_uni.spec_sha256,
++        now_mono_ns=5_100,
++    )
++    with pytest.raises(WitnessBindingError, match="request_id"):
++        w_uni.assert_bound(
++            principal_id=pid,
++            agent_principal_id=aid,
++            request_id="req-ascii-different",
++            now_mono_ns=5_100,
++        )
++    with pytest.raises(WitnessBindingError, match="request_id"):
++        w_uni.assert_bound(
++            principal_id=pid,
++            agent_principal_id=aid,
++            request_id="bad\ud800surrogate",
++            now_mono_ns=5_100,
++        )
++
++    # 2. Strict agent_principal_id matching by default (OBO witness fails when agent omitted!)
++    with pytest.raises(WitnessBindingError, match="agent_principal_id"):
++        w_uni.assert_bound(principal_id=pid, now_mono_ns=5_100)
++    w_uni.assert_bound(principal_id=pid, require_agent_match=False, now_mono_ns=5_100)
++    with pytest.raises(WitnessBindingError, match="agent_principal_id"):
++        w_uni.assert_bound(
++            principal_id=pid,
++            agent_principal_id=uuid.uuid4(),
++            require_agent_match=False,
++            now_mono_ns=5_100,
++        )
++
++    # 3. expected_lemma_id, expected_spec_sha256, non-UUID arguments, and boolean flags
++    with pytest.raises(WitnessBindingError, match="lemma_id"):
++        w_uni.assert_bound(
++            principal_id=pid,
++            agent_principal_id=aid,
++            expected_lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
++            now_mono_ns=5_100,
++        )
++    with pytest.raises(WitnessBindingError, match="spec_sha256"):
++        w_uni.assert_bound(
++            principal_id=pid,
++            agent_principal_id=aid,
++            expected_spec_sha256="0" * 64,
++            now_mono_ns=5_100,
++        )
++    bad_bool: Any = 1
++    with pytest.raises(WitnessBindingError, match="booleans"):
++        w_uni.assert_bound(
++            principal_id=pid,
++            agent_principal_id=aid,
++            consume_nonce=bad_bool,
++            now_mono_ns=5_100,
++        )
++    with pytest.raises(WitnessBindingError, match="expected_fencing_token"):
++        w_uni.assert_bound(
++            principal_id=pid,
++            agent_principal_id=aid,
++            expected_fencing_token=True,
++            now_mono_ns=5_100,
++        )
++    bad_uuid: Any = "not-uuid"
++    for bad_field in ("principal_id", "workspace_id", "object_id", "project_id"):
++        kwargs_uuid: dict[str, Any] = {
++            "principal_id": pid,
++            "agent_principal_id": aid,
++            "now_mono_ns": 5_100,
++            bad_field: bad_uuid,
++        }
++        with pytest.raises(WitnessBindingError, match="must be a uuid"):
++            w_uni.assert_bound(**kwargs_uuid)
++
++    # 4. session.in_transaction required callable returning True
++    no_tx_sess: Any = _NoInTxSession({"rls_tx_epoch": 77})
++    with pytest.raises(WitnessBindingError, match="callable in_transaction"):
++        w_uni.assert_bound(
++            principal_id=pid,
++            agent_principal_id=aid,
++            session=no_tx_sess,
++            now_mono_ns=5_100,
++        )
++    non_bool_sess: Any = _NonBoolInTxSession({"rls_tx_epoch": 77})
++    with pytest.raises(WitnessBindingError, match="no active transaction"):
++        w_uni.assert_bound(
++            principal_id=pid,
++            agent_principal_id=aid,
++            session=non_bool_sess,
++            now_mono_ns=5_100,
++        )
++
++    # 5. One-shot consume_nonce replay protection (including slot-cloning resistance)
++    w_once = _mint_witness(
++        lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
++        principal_id=pid,
++        workspace_id=ws_id,
++        object_id=None,
++        capability_mask=int(Capability.ALL),
++        request_id=unicode_req,
++        issued_at_mono_ns=5_000,
++        ttl_ns=1_000,
++    )
++    slot_clone = object.__new__(LemmaWitness)
++    for slot_name in w_once.__slots__:
++        object.__setattr__(slot_clone, slot_name, getattr(w_once, slot_name))
++
++    w_once.assert_bound(principal_id=pid, now_mono_ns=5_100, consume_nonce=True)
++    with pytest.raises(WitnessBindingError, match="already been consumed"):
++        w_once.assert_bound(principal_id=pid, now_mono_ns=5_100, consume_nonce=False)
++    with pytest.raises(WitnessBindingError, match="already been consumed"):
++        w_once.assert_bound(principal_id=pid, now_mono_ns=5_100, consume_nonce=True)
++    with pytest.raises(WitnessBindingError, match="already been consumed"):
++        slot_clone.assert_bound(principal_id=pid, now_mono_ns=5_100)
++
++    # 6. combine_witnesses forbids None-promotion on rls_tx_epoch, workspace_id, object_id, fencing
++    w_unbound: LemmaWitness[AdminAal2Proven] = _mint_witness(
++        lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
++        principal_id=pid,
++        agent_principal_id=aid,
++        workspace_id=None,
++        object_id=None,
++        capability_mask=int(Capability.ALL),
++        fencing_token=None,
++        rls_tx_epoch=None,
++        request_id=unicode_req,
++        issued_at_mono_ns=5_000,
++        ttl_ns=1_000,
++    )
++    for conj_pair in ((w_unbound, w_uni), (w_uni, w_unbound)):
++        conj_np = combine_witnesses(conj_pair[0], conj_pair[1], now_mono_ns=5_100)
++        assert conj_np.workspace_id is None
++        assert conj_np.object_id is None
++        assert conj_np.rls_tx_epoch is None
++        assert conj_np.fencing_token is None
++        assert conj_np.surface == "agent"
++        assert conj_np.delegation_depth == 2
++        assert conj_np.remaining_calls == 12
++        assert conj_np.project_allowlist == frozenset({proj_id})
++        assert conj_np.allowed_tools == frozenset({"read_ticket", "update_ticket"})
++        assert conj_np.token_fingerprint_12 == fp_main
++        with pytest.raises(WitnessBindingError, match="workspace_id"):
++            conj_np.assert_bound(
++                principal_id=pid, agent_principal_id=aid, workspace_id=ws_id, now_mono_ns=5_100
++            )
++        with pytest.raises(WitnessBindingError, match="object_id"):
++            conj_np.assert_bound(
++                principal_id=pid, agent_principal_id=aid, object_id=oid, now_mono_ns=5_100
++            )
++        with pytest.raises(WitnessBindingError, match="not bound to an rls_tx_epoch"):
++            conj_np.assert_bound(
++                principal_id=pid,
++                agent_principal_id=aid,
++                session=_TxSession({"rls_tx_epoch": 77}),
++                now_mono_ns=5_100,
++            )
++        with pytest.raises(WitnessBindingError, match="fencing_token"):
++            conj_np.assert_bound(
++                principal_id=pid,
++                agent_principal_id=aid,
++                expected_fencing_token=9,
++                now_mono_ns=5_100,
++            )
++
++    # Nested CONJ(CONJ(A,B),C) preserves matching concrete bindings & narrows attenuation sets
++    w_del: LemmaWitness[AttenuatedDelegationProven] = _mint_witness(
++        lemma_id="INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
++        principal_id=pid,
++        agent_principal_id=aid,
++        workspace_id=ws_id,
++        object_id=oid,
++        capability_mask=int(Capability.VIEW),
++        fencing_token=9,
++        rls_tx_epoch=77,
++        request_id=unicode_req,
++        issued_at_mono_ns=5_000,
++        ttl_ns=1_000,
++        delegation_depth=3,
++        surface="agent",
++        project_allowlist=frozenset({proj_id, uuid.uuid4()}),
++        allowed_tools=frozenset({"read_ticket"}),
++        remaining_calls=4,
++        token_fingerprint_12=fp_main,
++    )
++    conj_12 = combine_witnesses(w_uni, w_del, now_mono_ns=5_100)
++    w_view: LemmaWitness[ViewProven] = _mint_witness(
++        lemma_id="LEM_OBO_AND_BOUNDARY_MONOTONIC_CLAMP",
++        principal_id=pid,
++        agent_principal_id=aid,
++        workspace_id=ws_id,
++        object_id=oid,
++        capability_mask=int(Capability.VIEW),
++        fencing_token=9,
++        rls_tx_epoch=77,
++        request_id=unicode_req,
++        issued_at_mono_ns=5_000,
++        ttl_ns=1_000,
++    )
++    conj_nested = combine_witnesses(conj_12, w_view, now_mono_ns=5_100)
++    assert conj_nested.workspace_id == ws_id
++    assert conj_nested.object_id == oid
++    assert conj_nested.rls_tx_epoch == 77
++    assert conj_nested.fencing_token == 9
++    assert conj_nested.delegation_depth == 3
++    assert conj_nested.remaining_calls == 4
++    assert conj_nested.allowed_tools == frozenset({"read_ticket"})
++    assert conj_nested.project_allowlist == frozenset({proj_id})
++
++    # Conflicting surface or token_fingerprint_12 in combine_witnesses fails closed
++    w_docs = _mint_witness(
++        lemma_id="INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
++        principal_id=pid,
++        agent_principal_id=aid,
++        workspace_id=ws_id,
++        object_id=None,
++        capability_mask=1,
++        request_id=unicode_req,
++        issued_at_mono_ns=5_000,
++        ttl_ns=1_000,
++        surface="docs",
++    )
++    with pytest.raises(WitnessBindingError, match="conflicting surface"):
++        combine_witnesses(w_uni, w_docs, now_mono_ns=5_100)
++
++    w_diff_fp = _mint_witness(
++        lemma_id="INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
++        principal_id=pid,
++        agent_principal_id=aid,
++        workspace_id=ws_id,
++        object_id=None,
++        capability_mask=1,
++        request_id=unicode_req,
++        issued_at_mono_ns=5_000,
++        ttl_ns=1_000,
++        token_fingerprint_12=fp_other,
++    )
++    with pytest.raises(WitnessBindingError, match="conflicting token_fingerprint_12"):
++        combine_witnesses(w_uni, w_diff_fp, now_mono_ns=5_100)
++
++    # 7. _mint_witness rejects unregistered lemma_id (even with spec_sha256!) & bad CONJ(...)
++    for bad_lid in (
++        "UNREGISTERED_CUSTOM_LEMMA",
++        "CONJ()",
++        "CONJ(LEM_ADMIN_ROUTE_AAL2_TOTALITY)",
++        "CONJ(LEM_ADMIN_ROUTE_AAL2_TOTALITY,UNKNOWN_RIGHT)",
++        "CONJ(LEM_ADMIN_ROUTE_AAL2_TOTALITY,LEM_ADMIN_ROUTE_AAL2_TOTALITY,EXTRA)",
++        "CONJ()bad,LEM_ADMIN_ROUTE_AAL2_TOTALITY)",
++        "CONJ((LEM_ADMIN_ROUTE_AAL2_TOTALITY,LEM_ADMIN_ROUTE_AAL2_TOTALITY)",
++    ):
++        with pytest.raises(WitnessForgeryError):
++            _mint_witness(
++                lemma_id=bad_lid,
++                spec_sha256="a" * 64,
++                principal_id=pid,
++                workspace_id=None,
++                object_id=None,
++                capability_mask=1,
++                request_id="r",
++            )
++    assert _expected_spec_sha256_for_lemma_id("LEM_ADMIN_ROUTE_AAL2_TOTALITY", _depth=20) is None
++    with pytest.raises(WitnessForgeryError, match="canonical catalog digest"):
++        _mint_witness(
++            lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
++            spec_sha256="0" * 64,
++            principal_id=pid,
++            workspace_id=None,
++            object_id=None,
++            capability_mask=1,
++            request_id="r",
++        )
++
++    for bad_kwargs in (
++        {"lemma_id": 123},
++        {"request_id": 123},
++        {"request_id": "surr\ud800"},
++        {"rls_tx_epoch": "surr\ud800"},
++        {"principal_id": None},
++        {"principal_id": "not-a-uuid"},
++        {"delegation_depth": -1},
++        {"surface": "invalid"},
++        {"project_allowlist": "not-frozenset"},
++        {"project_allowlist": frozenset({None})},
++        {"allowed_tools": "not-frozenset"},
++        {"allowed_tools": frozenset({123})},
++        {"allowed_tools": frozenset({"bad\ud800"})},
++        {"remaining_calls": -1},
++        {"token_fingerprint_12": "NOTHEX"},
++    ):
++        merged: dict[str, Any] = {
++            "lemma_id": "LEM_ADMIN_ROUTE_AAL2_TOTALITY",
++            "principal_id": pid,
++            "workspace_id": None,
++            "object_id": None,
++            "capability_mask": 1,
++            "request_id": "r",
++            **bad_kwargs,
++        }
++        with pytest.raises(WitnessForgeryError):
++            _mint_witness(**merged)
++
++
++def test_witness_nonce_replay_ledger_eviction_and_capacity(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify replay ledger prunes expired entries and fails closed when saturated by live ones."""
++    monkeypatch.setattr(witness_mod, "_MAX_TRACKED_NONCES", 2)
++    witness_mod._CONSUMED_WITNESS_NONCES.clear()  # noqa: SLF001
++    try:
++        pid = uuid.uuid4()
++        w1 = _mint_witness(
++            lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
++            principal_id=pid,
++            workspace_id=None,
++            object_id=None,
++            capability_mask=1,
++            request_id="r1",
++            issued_at_mono_ns=1_000,
++            ttl_ns=100,
++        )
++        w2 = _mint_witness(
++            lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
++            principal_id=pid,
++            workspace_id=None,
++            object_id=None,
++            capability_mask=1,
++            request_id="r2",
++            issued_at_mono_ns=2_000,
++            ttl_ns=MAX_WITNESS_TTL_NS,
++        )
++        w3 = _mint_witness(
++            lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
++            principal_id=pid,
++            workspace_id=None,
++            object_id=None,
++            capability_mask=1,
++            request_id="r3",
++            issued_at_mono_ns=2_000,
++            ttl_ns=MAX_WITNESS_TTL_NS,
++        )
++        w4 = _mint_witness(
++            lemma_id="LEM_ADMIN_ROUTE_AAL2_TOTALITY",
++            principal_id=pid,
++            workspace_id=None,
++            object_id=None,
++            capability_mask=1,
++            request_id="r4",
++            issued_at_mono_ns=2_000,
++            ttl_ns=MAX_WITNESS_TTL_NS,
++        )
++        w1.assert_bound(principal_id=pid, now_mono_ns=1_050, consume_nonce=True)
++        w2.assert_bound(principal_id=pid, now_mono_ns=2_050, consume_nonce=True)
++        w3.assert_bound(principal_id=pid, now_mono_ns=2_050, consume_nonce=True)
++        with pytest.raises(WitnessBindingError, match="capacity exceeded"):
++            w4.assert_bound(principal_id=pid, now_mono_ns=2_050, consume_nonce=True)
++    finally:
++        witness_mod._CONSUMED_WITNESS_NONCES.clear()  # noqa: SLF001
++
++
++# ---------------------------------------------------------------------------
++# 4. Receipt Hardening: HMAC length-prefix/fail-closed, TTL, mask<=255, secrets
++# ---------------------------------------------------------------------------
++
++
++def test_receipts_hmac_length_prefix_ttl_constants_invariants_and_encoded_secrets() -> None:
++    """Verify Spec C3 item 4 hardening across receipts.py."""
++    root_sha, reflected_sha, _ = get_cached_catalog_digest_meta()
++    kek = bytes(range(32))
++    ws_id = uuid.uuid4()
++    now_s = int(time.time())
++
++    # 1. Length-prefixed HMAC defeats boundary-shift / None-vs-empty collisions
++    dig_a = "a" * 64
++    hmac_shift_1 = _compute_receipt_hmac(
++        master_kek=kek, receipt_sha256=dig_a, workspace_id="ws-a", receipt_key_id="bc"
++    )
++    hmac_shift_2 = _compute_receipt_hmac(
++        master_kek=kek, receipt_sha256=dig_a, workspace_id="ws-ab", receipt_key_id="c"
++    )
++    assert hmac_shift_1 != hmac_shift_2
++
++    hmac_none = _compute_receipt_hmac(
++        master_kek=kek, receipt_sha256=dig_a, workspace_id=None, receipt_key_id=None
++    )
++    hmac_empty = _compute_receipt_hmac(
++        master_kek=kek, receipt_sha256=dig_a, workspace_id="", receipt_key_id=""
++    )
++    assert hmac_none != hmac_empty
++
++    assert (
++        _verify_receipt_hmac(
++            {"receipt_hmac_sha256": "a" * 64, "workspace_id": "ws\x00bad"},
++            raw_sha=dig_a,
++            master_kek=kek,
++        )
++        is False
++    )
++    assert (
++        _verify_receipt_hmac(
++            {
++                "receipt_hmac_sha256": "a" * 64,
++                "workspace_id": str(ws_id),
++                "receipt_key_id": "k\x00",
++            },
++            raw_sha=dig_a,
++            master_kek=kek,
++        )
++        is False
++    )
++
++    # 2. Signed receipt fails closed when master_kek=None (default require_hmac=True)
++    signed = build_lemma_proof_receipt(
++        theorem_id="THM_ZERO_CROSS_TENANT_AND_ENUMERATION_LEAK",
++        discharged_lemmas=("LEM_RLS_RESTRICTIVE_ISOLATION_AND_SYMMETRY",),
++        spec_tree_sha256=root_sha,
++        verdict="PROVEN",
++        failed_lemma=None,
++        workspace_id=ws_id,
++        capability_mask=255,
++        master_kek=kek,
++        master_kek_kid="kid-prod-1",
++        issued_at_unix_s=now_s,
++        reflected_constants_sha256=reflected_sha,
++    )
++    s_dict = signed.to_dict()
++    assert LemmaProofReceiptOut.from_receipt(signed).issued_at_unix_s == now_s
++    assert verify_lemma_proof_receipt(s_dict) is False
++    assert verify_lemma_proof_receipt(s_dict, master_kek=None) is False
++    bad_req_hmac: Any = "yes"
++    assert verify_lemma_proof_receipt(s_dict, require_hmac=bad_req_hmac) is False
++    assert (
++        verify_lemma_proof_receipt(
++            s_dict,
++            master_kek=kek,
++            expected_workspace_id=ws_id,
++            max_age_s=60,
++            now_unix_s=now_s + 30,
++            verify_reflected_constants=True,
++        )
++        is True
++    )
++    assert (
++        verify_lemma_proof_receipt(
++            s_dict,
++            master_kek=kek,
++            max_age_s=120,
++            expected_reflected_constants_sha256=reflected_sha,
++        )
++        is True
++    )
++
++    # Unsigned receipt with require_hmac=True or forged receipt_key_id-only fails closed
++    unsigned = build_lemma_proof_receipt(
++        theorem_id="THM_UNSIGNED",
++        discharged_lemmas=("LEM_A",),
++        spec_tree_sha256=root_sha,
++        verdict="PROVEN",
++    )
++    u_dict = unsigned.to_dict()
++    assert verify_lemma_proof_receipt(u_dict) is True
++    assert verify_lemma_proof_receipt(u_dict, require_hmac=True) is False
++    kid_only = {**u_dict, "receipt_key_id": "kid-orphan"}
++    kid_only["receipt_sha256"] = _compute_receipt_sha256(kid_only)
++    assert verify_lemma_proof_receipt(kid_only) is False
++    assert verify_lemma_proof_receipt(kid_only, require_hmac=False) is False
++
++    # 3. TTL max_age_s & reflected_constants_sha256 failure branches
++    assert verify_lemma_proof_receipt(u_dict, max_age_s=60, now_unix_s=now_s) is False
++    assert (
++        verify_lemma_proof_receipt(s_dict, master_kek=kek, max_age_s=60, now_unix_s=now_s + 61)
++        is False
++    )
++    assert (
++        verify_lemma_proof_receipt(s_dict, master_kek=kek, max_age_s=60, now_unix_s=now_s - 1)
++        is False
++    )
++    for bad_age in (-1, True, float("nan"), "60"):
++        bad_age_any: Any = bad_age
++        assert (
++            verify_lemma_proof_receipt(
++                s_dict,
++                master_kek=kek,
++                max_age_s=bad_age_any,
++                now_unix_s=now_s,
++            )
++            is False
++        )
++    for bad_now in (True, float("inf"), "now"):
++        bad_now_any: Any = bad_now
++        assert (
++            verify_lemma_proof_receipt(
++                s_dict,
++                master_kek=kek,
++                max_age_s=60,
++                now_unix_s=bad_now_any,
++            )
++            is False
++        )
++    bad_vrc: Any = "yes"
++    assert (
++        verify_lemma_proof_receipt(s_dict, master_kek=kek, verify_reflected_constants=bad_vrc)
++        is False
++    )
++    assert verify_lemma_proof_receipt(u_dict, verify_reflected_constants=True) is False
++    assert (
++        verify_lemma_proof_receipt(
++            s_dict, master_kek=kek, expected_reflected_constants_sha256="f" * 64
++        )
++        is False
++    )
++    assert (
++        verify_lemma_proof_receipt(
++            s_dict, master_kek=kek, expected_reflected_constants_sha256="not-hex"
++        )
++        is False
++    )
++
++    # 4. capability_mask <= 255, non-empty receipt_id, PROVEN iff failed_lemma is None,
++    #    and NUL/control chars in receipt_key_id/workspace_id rejected at build AND verify time!
++    invalid_build_cases: list[dict[str, Any]] = [
++        {"capability_mask": 256},
++        {"receipt_id": ""},
++        {"receipt_id": "   "},
++        {"receipt_id": "id\x00nul"},
++        {"receipt_id": 12345},
++        {"theorem_id": "   "},
++        {"verdict": "PROVEN", "failed_lemma": "LEM_SHOULD_BE_NONE"},
++        {"verdict": "COUNTEREXAMPLE", "failed_lemma": None},
++        {"verdict": "UNVERIFIED", "failed_lemma": "   "},
++        {"workspace_id": "ws\x00injected"},
++        {"workspace_id": "ws\r\ninjected"},
++        {"workspace_id": "ws\x85c1"},
++        {"workspace_id": "ws\u202ebidi"},
++        {"workspace_id": "   "},
++        {"workspace_id": 999},
++        {"master_kek": kek, "master_kek_kid": "kid\x00shift"},
++        {"master_kek": kek, "master_kek_kid": "kid\nnewline"},
++        {"master_kek": kek, "master_kek_kid": ""},
++        {"issued_at_unix_s": -1},
++        {"issued_at_unix_s": True},
++        {"reflected_constants_sha256": "not-64-hex"},
++        {"spec_tree_sha256": 12345},
++    ]
++    for case_patch in invalid_build_cases:
++        call_kwargs: dict[str, Any] = {
++            "theorem_id": "THM_VALID",
++            "discharged_lemmas": ("LEM_A",),
++            "spec_tree_sha256": root_sha,
++            "verdict": "PROVEN",
++            **case_patch,
++        }
++        with pytest.raises(ReceiptValidationError):
++            build_lemma_proof_receipt(**call_kwargs)
++
++    for tamper_patch in (
++        {"capability_mask": 256},
++        {"receipt_id": "   "},
++        {"verdict": "PROVEN", "failed_lemma": "LEM_X"},
++        {"verdict": "COUNTEREXAMPLE", "failed_lemma": None},
++        {"workspace_id": "ws\x00nul"},
++        {"receipt_key_id": "kid\x00nul", "receipt_hmac_sha256": "a" * 64},
++        {"receipt_hmac_sha256": "not-64-hex"},
++        {"issued_at_unix_s": -5},
++        {"reflected_constants_sha256": "bad"},
++    ):
++        tampered = {**u_dict, **tamper_patch}
++        tampered["receipt_sha256"] = _compute_receipt_sha256(tampered)
++        assert verify_lemma_proof_receipt(tampered, require_hmac=False) is False
++
++    cex_rec = build_lemma_proof_receipt(
++        theorem_id="THM_CEX",
++        discharged_lemmas=(),
++        failed_lemma="INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
++        spec_tree_sha256=root_sha,
++        verdict="COUNTEREXAMPLE",
++    )
++    assert verify_lemma_proof_receipt(cex_rec.to_dict()) is True
++
++    # 5. Expanded _SENSITIVE_KEY_NAMES pre-redaction preserves safe receipt token keys
++    nested_payload = {
++        "X-API-Key": _syn("custom-", "key-value"),
++        "x-kb-subject-token": _syn("sub-", "tok-val"),
++        "csrf-token": _syn("csrf-", "val-99"),
++        "__Host-kb_csrf": _syn("host-", "csrf-val"),
++        "master_kek": _syn("raw-", "kek-material"),
++        "auth_pepper": _syn("raw-", "pepper-material"),
++        "db_password": _syn("super-", "secret-pw"),
++        "oauth_client_secret": _syn("oauth-", "sec-1"),
++        "fencing_token": 42,
++        "credential_fingerprint_12": fingerprint_token_12("fp-safe"),
++    }
++    redacted = redact_sensitive_payload(nested_payload)
++    assert redacted["X-API-Key"] == "[REDACTED:SENSITIVE_KEY]"
++    assert redacted["x-kb-subject-token"] == "[REDACTED:SENSITIVE_KEY]"
++    assert redacted["csrf-token"] == "[REDACTED:SENSITIVE_KEY]"
++    assert redacted["__Host-kb_csrf"] == "[REDACTED:SENSITIVE_KEY]"
++    assert redacted["master_kek"] == "[REDACTED:SENSITIVE_KEY]"
++    assert redacted["auth_pepper"] == "[REDACTED:SENSITIVE_KEY]"
++    assert redacted["db_password"] == "[REDACTED:SENSITIVE_KEY]"
++    assert redacted["oauth_client_secret"] == "[REDACTED:SENSITIVE_KEY]"
++    assert redacted["fencing_token"] == 42
++    assert redacted["credential_fingerprint_12"] == fingerprint_token_12("fp-safe")
++
++    # 6. URL-encoded and Base64/Base64URL-encoded verdict_nonce and extra_secrets detection
++    long_nonce = _syn("nonce/", "alpha+beta=99?x y")
++    long_extra = _syn("extra_", "secret/token+v1=ok")
++    encoded_samples = (
++        urllib.parse.quote(long_nonce, safe=""),
++        urllib.parse.quote(long_nonce, safe="").lower(),
++        urllib.parse.quote(urllib.parse.quote(long_nonce, safe=""), safe=""),
++        urllib.parse.quote_plus(long_nonce, safe=""),
++        base64.b64encode(long_nonce.encode()).decode("ascii"),
++        base64.b64encode(long_nonce.encode()).decode("ascii").rstrip("="),
++        base64.urlsafe_b64encode(long_extra.encode()).decode("ascii").rstrip("="),
++    )
++    for sample in encoded_samples:
++        rec_scrubbed = build_lemma_proof_receipt(
++            theorem_id="THM_ENCODED_SCRUB",
++            discharged_lemmas=("LEM_A",),
++            spec_tree_sha256=root_sha,
++            verdict="PROVEN",
++            request_id=f"req:{sample}",
++            verdict_nonce=long_nonce,
++            extra_secrets=(long_extra,),
++        )
++        assert sample not in str(rec_scrubbed.request_id)
++        assert "[REDACTED:" in str(rec_scrubbed.request_id)
++
++    # Short (< 6 char) secret or embedded unaligned base64/percent-hex secret fails closed!
++    short_nonce = _syn("v", "n", "-7?")
++    pct_hex_short = "".join(f"%{b:02x}" for b in short_nonce.encode("utf-8"))
++    b64_short = base64.b64encode(short_nonce.encode("utf-8")).decode("ascii").rstrip("=")
++    b64url_embedded = (
++        base64.urlsafe_b64encode(f"hdr:{short_nonce}:end".encode()).decode("ascii").rstrip("=")
++    )
++    b64_url_wrapped = (
++        base64.b64encode(urllib.parse.quote(short_nonce, safe="").encode("ascii"))
++        .decode("ascii")
++        .rstrip("=")
++    )
++
++    for smuggled in (pct_hex_short, b64_short, b64url_embedded, b64_url_wrapped):
++        with pytest.raises(ReceiptValidationError) as exc_enc:
++            build_lemma_proof_receipt(
++                theorem_id="THM_SMUGGLED",
++                discharged_lemmas=("LEM_A",),
++                spec_tree_sha256=root_sha,
++                verdict="PROVEN",
++                request_id=f"smuggle-{smuggled}",
++                verdict_nonce=short_nonce,
++            )
++        assert exc_enc.value.code == "RECEIPT_SECRET_FORBIDDEN"
++
++        forged_enc = {**u_dict, "request_id": f"smuggle-{smuggled}"}
++        forged_enc["receipt_sha256"] = _compute_receipt_sha256(forged_enc)
++        assert verify_lemma_proof_receipt(forged_enc, verdict_nonce=short_nonce) is False
++
++    # 7. Pydantic LemmaProofReceiptOut wire serialization roundtrip & null-downgrade tamper fail
++    pyd_unauthenticated = LemmaProofReceiptOut.from_receipt(unsigned).model_dump()
++    assert pyd_unauthenticated["issued_at_unix_s"] is None
++    assert pyd_unauthenticated["reflected_constants_sha256"] is None
++    assert verify_lemma_proof_receipt(pyd_unauthenticated) is True
++
++    pyd_signed = LemmaProofReceiptOut.from_receipt(signed).model_dump()
++    assert (
++        verify_lemma_proof_receipt(
++            pyd_signed,
++            master_kek=kek,
++            max_age_s=60.0,
++            now_unix_s=float(now_s + 20),
++            verify_reflected_constants=True,
++        )
++        is True
++    )
++    assert (
++        verify_lemma_proof_receipt({**pyd_signed, "issued_at_unix_s": None}, master_kek=kek)
++        is False
++    )
++    assert (
++        verify_lemma_proof_receipt(
++            {**pyd_signed, "reflected_constants_sha256": None},
++            master_kek=kek,
++        )
++        is False
++    )
+diff --git a/kanban/tests/security/lemmas/test_witness_and_guards.py b/kanban/tests/security/lemmas/test_witness_and_guards.py
+index bdee1aca..680b6ca1 100644
+--- a/kanban/tests/security/lemmas/test_witness_and_guards.py
++++ b/kanban/tests/security/lemmas/test_witness_and_guards.py
+@@ -158,12 +158,15 @@ def test_mint_assert_bound_and_all_fields() -> None:
+         request_id="req-12345678",
+         now_mono_ns=15_000,
+     )
+-    # Minimal info-only session stub works structurally.
+-    w.assert_bound(
+-        principal_id=pid,
+-        session=_InfoOnlySession({"rls_tx_epoch": 99}),
+-        now_mono_ns=10_000,
+-    )
++    # Info-only session lacking callable in_transaction() fails closed under KAN-913.
++    bad_info_sess: Any = _InfoOnlySession({"rls_tx_epoch": 99})
++    with pytest.raises(WitnessBindingError, match="in_transaction"):
++        w.assert_bound(
++            principal_id=pid,
++            agent_principal_id=aid,
++            session=bad_info_sess,
++            now_mono_ns=10_000,
++        )
+     # String rls_tx_epoch seals and verifies symmetrically.
+     w_str = _make_edit_witness(
+         principal_id=pid,
+@@ -453,16 +456,16 @@ def test_witness_binding_mismatches_and_combine() -> None:
+         ttl_ns=400,
+     )
+     conj_amb = combine_witnesses(w_adm, w, now_mono_ns=1_150)
+-    assert conj_amb.object_id == oid
++    assert conj_amb.object_id is None
+     assert conj_amb.capability_mask == int(Capability.VIEW | Capability.EDIT)
+-    assert conj_amb.rls_tx_epoch == 12
+-    assert conj_amb.fencing_token == 7
++    assert conj_amb.rls_tx_epoch is None
++    assert conj_amb.fencing_token is None
+ 
+     conj_amb2 = combine_witnesses(w, w_adm, now_mono_ns=1_150)
+     assert conj_amb2.capability_mask == int(Capability.VIEW | Capability.EDIT)
+ 
+     # Ambient attenuation ceiling MUST intersect (never union-widen) on ambient+ambient
+-    # and ambient+object compositions (BLOCKING-1 regression).
++    # and ambient+object compositions (BLOCKING-1 regression), without promoting None.
+     w_del: LemmaWitness[AttenuatedDelegationProven] = _mint_witness(
+         lemma_id="INV_AMEP_DELEGATION_ATTENUATION_CHAIN",
+         principal_id=pid,
+@@ -480,12 +483,11 @@ def test_witness_binding_mismatches_and_combine() -> None:
+     assert conj_amb_amb.capability_mask == int(Capability.VIEW)
+ 
+     conj_amb_obj = combine_witnesses(w_del, w, now_mono_ns=1_150)
+-    assert conj_amb_obj.object_id == oid
++    assert conj_amb_obj.object_id is None
+     assert conj_amb_obj.capability_mask == int(Capability.VIEW)
+     with pytest.raises(WitnessBindingError, match="capability"):
+         conj_amb_obj.assert_bound(
+             principal_id=pid,
+-            object_id=oid,
+             required_mask=int(Capability.EDIT),
+             now_mono_ns=1_150,
+         )
+@@ -874,16 +876,22 @@ async def test_fastapi_guards_s34_anti_enum_and_admin_audit(
+     @app.get("/api/v1/admin/items/{object_id}")
+     async def _admin_item_combined(
+         object_id: uuid.UUID,
+-        w_admin: Annotated[LemmaWitness[AdminAal2Proven], Depends(require_admin_aal2_witness)],
++        w_admin: Annotated[LemmaWitness[AdminAal2Proven], Depends(require_admin_aal2_tx_witness)],
+         w_edit: Annotated[
+             LemmaWitness[EditProven],
+             Depends(require_capability_witness(Capability.EDIT)),
+         ],
+     ) -> dict[str, Any]:
++        w_edit.assert_bound(
++            principal_id=active_principal["p"].principal_id,
++            object_id=object_id,
++            required_mask=int(Capability.EDIT),
++            session=db_session,
++        )
+         conj = combine_witnesses(w_admin, w_edit)
+         conj.assert_bound(
+             principal_id=active_principal["p"].principal_id,
+-            object_id=object_id,
++            workspace_id=w_edit.workspace_id,
+             required_mask=int(Capability.EDIT),
+             session=db_session,
+         )

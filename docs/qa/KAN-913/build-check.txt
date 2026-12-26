@@ -1,0 +1,48 @@
+$ uv run ruff check kanban/security/lemmas/attenuation.py kanban/security/lemmas/guards.py kanban/security/lemmas/receipts.py kanban/security/lemmas/witness.py agent/cli_commands/validate_lemmas.py kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py kanban/tests/security/lemmas/test_amep_attenuation.py kanban/tests/security/lemmas/test_witness_and_guards.py kanban/tests/api/admin/test_admin_lemmas.py
+All checks passed!
+EXIT=0
+
+$ uv run ruff format --check kanban/security/lemmas/attenuation.py kanban/security/lemmas/guards.py kanban/security/lemmas/receipts.py kanban/security/lemmas/witness.py agent/cli_commands/validate_lemmas.py kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py kanban/tests/security/lemmas/test_amep_attenuation.py kanban/tests/security/lemmas/test_witness_and_guards.py kanban/tests/api/admin/test_admin_lemmas.py
+9 files already formatted
+EXIT=0
+
+$ uv run mypy kanban/security/lemmas/attenuation.py kanban/security/lemmas/guards.py kanban/security/lemmas/receipts.py kanban/security/lemmas/witness.py agent/cli_commands/validate_lemmas.py kanban/security/ephemeral_mcp_tokens.py kanban/security/mcp_keys.py kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py kanban/tests/security/lemmas/test_amep_attenuation.py kanban/tests/security/lemmas/test_witness_and_guards.py kanban/tests/api/admin/test_admin_lemmas.py
+Success: no issues found in 11 source files
+EXIT=0
+
+$ uv run lint-imports
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1692 files, 7701 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (106 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+EXIT=0
+
+$ python3 scripts/check_no_dashes.py --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-lemma-c3-1b5be8c3/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0
+
+$ python3 scripts/ci/secret_scan_gate.py --staged
+SECRET GATE PASSED (staged diff): 0 un-allowlisted secrets detected.
+EXIT=0
+
+$ python3 scripts/ci/secret_scan_gate.py --full-history
+SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+EXIT=0

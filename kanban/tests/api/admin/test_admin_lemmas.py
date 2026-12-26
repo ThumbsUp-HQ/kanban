@@ -302,7 +302,8 @@ def test_lemma_receipt_scrubbing_surrogates_hmac_size_and_perf() -> None:
         len(json.dumps(r_dict, sort_keys=True, separators=(",", ":")).encode("utf-8"))
         <= MAX_RECEIPT_BYTES
     )
-    assert verify_lemma_proof_receipt(r_dict) is True
+    assert verify_lemma_proof_receipt(r_dict) is False
+    assert verify_lemma_proof_receipt(r_dict, require_hmac=False) is True
     assert verify_lemma_proof_receipt(r_dict, master_kek=kek, expected_workspace_id=ws_id) is True
     assert (
         verify_lemma_proof_receipt(r_dict, master_kek=kek, expected_workspace_id=other_ws_id)
@@ -1454,6 +1455,7 @@ async def test_admin_lemmas_api_aal2_rbac_redaction_ledger_and_manifest(
                 event_type=ActivityEventType.LEMMA_VERIFICATION_EXECUTED,
                 workspace_id=ws_id,
                 actor_principal_id=ids["sa"],
+                master_kek=kek_check,
             )
             stripped_payload = signed_rec.to_dict()
             stripped_payload["receipt_hmac_sha256"] = None

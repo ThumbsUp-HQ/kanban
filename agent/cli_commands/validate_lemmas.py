@@ -797,6 +797,16 @@ async def handle_validate_lemmas(  # noqa: C901, PLR0911, PLR0912, PLR0915
                 )
             )
 
+        all_suite_ok = proof_report.all_proven and drt_report.all_passed and not amep_failures
+        first_failed_drt = next((r.lemma_id for r in drt_report.results if not r.passed), None)
+        amep_failed_lemma = (
+            "INV_AMEP_ROOT_AUTHORITY_REVOCATION_LIVENESS"
+            if first_amep_code == "DELEGATION_CHAIN_REVOKED"
+            else "INV_AMEP_DELEGATION_ATTENUATION_CHAIN"
+        )
+        suite_failed_lemma = (
+            None if all_suite_ok else (first_failed or first_failed_drt or amep_failed_lemma)
+        )
         suite_receipt = build_lemma_proof_receipt(
             theorem_id=requested_ids[0]
             if len(requested_ids) == 1
@@ -804,13 +814,9 @@ async def handle_validate_lemmas(  # noqa: C901, PLR0911, PLR0912, PLR0915
             discharged_lemmas=tuple(
                 r.lemma_id for r in proof_report.results if r.verdict == "PROVEN"
             ),
-            failed_lemma=first_failed,
+            failed_lemma=suite_failed_lemma,
             spec_tree_sha256=catalog_root_sha,
-            verdict=(
-                "PROVEN"
-                if (proof_report.all_proven and drt_report.all_passed and not amep_failures)
-                else "COUNTEREXAMPLE"
-            ),
+            verdict="PROVEN" if all_suite_ok else "COUNTEREXAMPLE",
             request_id="cli-validate-lemmas",
         )
 
