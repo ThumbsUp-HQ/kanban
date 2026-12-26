@@ -8,7 +8,7 @@
 [![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2563eb?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/blob/main/LICENSE)
 
-Self-hosted Kanban boards, nested project docs, sticky notes, and AI agent workflows backed by embedded PostgreSQL 16 + `pgvector`. Includes Google/OIDC SSO, Active Directory (LDAPS), hardware Passkeys, database-enforced row privacy, tamper-evident audit logs, 25 low-token MCP tools across 3 isolated surfaces (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), and read-only Git QA gates under Apache-2.0 with zero SaaS AI or SSO paywalls.
+Self-hosted Kanban boards, nested project docs, sticky notes, and AI agent workflows backed by embedded PostgreSQL 16 + `pgvector`. Includes Google/OIDC SSO, Active Directory (LDAPS), hardware Passkeys, database-enforced row privacy, tamper-evident audit logs, 24 low-token MCP tools across 3 isolated surfaces (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), and read-only Git QA gates under Apache-2.0 with zero SaaS AI or SSO paywalls.
 
 > **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
 
@@ -32,7 +32,7 @@ Self-hosted Kanban boards, nested project docs, sticky notes, and AI agent workf
 ## Why Teams Run 👍kanban
 
 - **Boards, 5 Views & Stickies-to-Docs:** Switch any backlog across Board, List, inline Table, Calendar, and dependency Timeline. Capture rough notes on color-coded Stickies and promote them into nested Markdown Docs with permissions copied automatically.
-- **Coding Agents Without Token Bloat or AI Taxes:** Connect Claude Code, Cursor, Gemini CLI, Antigravity, or Codex over `/mcp/agent` (10 focused tools), `/mcp/docs` (3 tools), and `/mcp/admin` (12 tools) using compact YAML (`summary`, `standard`, `full`) instead of 100-endpoint JSON wrappers. Bring your own OpenAI or Gemini key or run 100% offline Ollama, and verify work automatically with read-only Git QA gates (`⏳🤖` -> `✅🤖` / `🛑🤖`).
+- **Coding Agents Without Token Bloat or AI Taxes:** Connect Claude Code, Cursor, Gemini CLI, Antigravity, or Codex over `/mcp/agent` (9 focused tools), `/mcp/docs` (3 tools), and `/mcp/admin` (12 tools) using compact YAML (`summary`, `standard`, `full`) instead of 100-endpoint JSON wrappers. Bring your own OpenAI or Gemini key or run 100% offline Ollama, and verify work automatically with read-only Git QA gates (`⏳🤖` -> `✅🤖` / `🛑🤖`).
 - **Enterprise SSO, Passkeys & Database Privacy Included Free:** Google/OIDC SSO, Active Directory (LDAPS), Passkeys, TOTP, admin step-up MFA, immutable SHA-256 audit logs, and PostgreSQL row-level isolation with the live `🛡️` Access Inspector all ship in core Apache-2.0.
 
 ---

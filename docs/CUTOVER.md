@@ -1,6 +1,6 @@
 # Cutover Runbook: Lossless Migration from Legacy Trackers to 👍kanban
 
-This runbook specifies the operator procedures for executing the live, lossless cutover from an existing bootstrap tracker (`https://kanban.hackedyour.info/kanban/`, or legacy Jira/issue-board exports) to self-hosted 👍kanban (`thumbs-up-kanban`).
+This runbook specifies the operator procedures for executing the live, lossless cutover from an existing bootstrap tracker (`https://legacy-tracker.example.com/kanban/`, such as the historical `KANBA` bootstrap board or legacy Jira/issue-board exports) to self-hosted 👍kanban (`thumbs-up-kanban`).
 
 All steps in this runbook enforce strict continuity for issue keys (`KANBA-*`), workflow states, priorities, cycles, modules, comments, attachments, and typed object links with cryptographic hash-chain verification and a deterministic rollback window under 5 minutes.
 
@@ -22,7 +22,7 @@ Notify all team members and agents of the migration maintenance window. Put the 
 
 ```bash
 # Set source tracker API credentials and base environment (using legacy snapshot importer `import plane`)
-export SOURCE_BASE_URL="https://kanban.hackedyour.info/kanban/"
+export SOURCE_BASE_URL="https://legacy-tracker.example.com/kanban/"
 export SOURCE_WORKSPACE_SLUG="kanban"
 export SOURCE_PROJECT_IDENTIFIER="KANBA"
 export SOURCE_API_KEY="<OPERATOR_SOURCE_API_KEY>"
@@ -171,7 +171,7 @@ uv run kanban-ctl auth create-token \
   --role "AGENT"
 
 # 3. Mark legacy tracker as read-only / archived
-# Update legacy frontend notice banner: "Archived. Read-only. Please use https://kanban.hackedyour.info"
+# Update legacy frontend notice banner: "Archived. Read-only. Please use https://kanban.example.com"
 ```
 
 ---

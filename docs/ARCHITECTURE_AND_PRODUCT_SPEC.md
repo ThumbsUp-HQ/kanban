@@ -5,7 +5,7 @@
 - **Repository Modules:** `[kanban, database, mcp, agent]`
 - **Priority Hierarchy:** **Priority #0: Security & Access Transparency** | **Priority #1: Native Agent-First Ergonomics & Scriptable Workflows** | **Priority #2: Generous Breathable Whitespace & Emoji Hover-Elaboration UX**
 - **Deployment Modes:** Hardened Multi-Container Stack (`docker-compose.yml` + PostgreSQL 16+ + Valkey 8 + Caddy 2) **AND** Zero-Config Single-Container Standalone (`docker run -p 8080:8080 thumbs-up-kanban:latest` with embedded Unix-socket PG16 & `⚠️` Standalone banner)
-- **Bootstrap Tracking Board:** `https://kanban.hackedyour.info/kanban/` (`workspace: kanban`, `project: KANBA`)
+- **Bootstrap Tracking Board:** Historical bootstrap cutover source (`workspace: kanban`, `project: KANBA`, migrated via `kanban-ctl import`)
 - **Engineering & QA Standard:** **`>= 95%` Automated Unit Test Coverage** (fast per-test clean DB + pluggable AI fixtures + local CLI agent validation), Mandatory UI Specialist Gate, Dual API+UI Specialist Gate, Local `reality-checker` Forensic QA Gate, and Dash CI/CD Verification
 
 ---
@@ -42,14 +42,14 @@
 | **1. Clear security features (`shared_with` visible)** | Section 3.1 - 3.5 | Unified `principals` + Postgres `FORCE ROW LEVEL SECURITY` + `effective_resource_access` closure + anti-enumeration `access_manifest` + `🛡️` Header Emoji Pill & Effective Access Inspector. |
 | **2. OpenAI / Ollama / Gemini + CLI/Remote Agent support** | Section 10, Section 14 | Vendor-neutral `LLMProvider` (`openai` ZDR, `ollama` LAN/air-gap, `gemini` `google-genai`) + `AgentDefinition` registry (`in_app_sdk`, zero-shell `cli_pipe` for `agy -p`/`codex exec -s read-only -`, and outbound WSS `remote_runner`). |
 | **3. Project structure `[kanban, database, mcp, agent]` + Containers & Web Server** | Section 2.1 - 2.5 | `uv` workspace with `import-linter` walls; Caddy 2.8+ edge + Uvicorn ASGI + pre-compressed `.br`/`.gz` SPA; supports both hardened multi-container `docker-compose.yml` AND zero-config `docker run -p 8080:8080` standalone with embedded Unix-socket PG16. |
-| **4. Initial Kanban `https://kanban.hackedyour.info/kanban/`** | Section 1.3, Section 15.5 | External bootstrap tracking board during initial build, followed by deterministic lossless import (`KANBA-*` key continuity, comments, and QA proof bundles) into self-hosted dogfooding. |
+| **4. Initial Bootstrap Kanban (`KANBA-*` Cutover)** | Section 1.3, Section 15.5 | External bootstrap tracking board during initial build (`https://legacy-tracker.example.com/kanban/`), followed by deterministic lossless import (`KANBA-*` key continuity, comments, and QA proof bundles) into self-hosted dogfooding. |
 | **5 & 10. Auto-select mode, auto-convert HTML/Rich -> Markdown; Markdown-only DB; Mermaid, Pictures & SVG** | Section 5.1 - 5.4, Section 12.2 | Zero mode-dropdown clutter; auto-detects & converts pasted HTML/Rich Text/Markdown/Plain Text into **100% canonical UTF-8 Markdown in PostgreSQL**; renders `beautiful-mermaid` Worker diagrams, RLS Pictures, and scrubbed SVGs safely via `<img>`/`blob:` under strict CSP. |
 | **6. OAuth / LDAP + Local Admin; multiple cards, enable/disable/reorder** | Section 4.1 - 4.3 | `auth_provider_cards` with AES-256-GCM wrapped DEKs, PKCE `S256`, LDAPS ephemeral bind, Argon2id + WebAuthn, zero implicit email auto-linking, `COLLATE "C"` card ordering, and `LOCKOUT_PREVENTED` triggers. |
 | **7. Sparkle (`✨`) blinks at cursor + right-click completes** | Section 9.1 - 9.3 | ProseMirror `coordsAtPos` zero-reflow portal + `Decoration.widget` ghost text + 6-row surgical `contextmenu` matrix (preserving spellcheck & Copy/Paste) + `<150ms` RLS-filtered FIM pipeline. |
 | **8. Kanban ticket features (`8a` - `8q`)** | Section 7.1 - 7.2, Section 12.2 | All 17 features (`Summary`, hybrid `Assignees` + free-text `🏷️`, per-project `Priority`, Admin-override `Created by` `🔄`, `Dates`, conditional `Modules` omitted when unused + defaults, `Cycle`, DAG `Parent`, `Labels`, 4-tab `Activity`, `Comments`, `Subscribe`, `Link`, `Copy`, `Full Screen`, rule-explained `Archive`, blast-radius `Delete`). |
 | **9 & 15. Global Enterprise UX + Breathable Whitespace & Emoji Hover-Elaboration** | Section 6.1 - 6.4, Section 7.1 | Generous breathable whitespace (`52px` topbar, `46px` rows, `324px` columns, `16px x 18px` cards, `960px` drawer with `40px` margins) + standardized `<EmojiHint>` rich hover/focus tooltips replacing noisy repetitive text labels. |
 | **11. Docs in Docs tab; Stickies on Project tab + smart promotion** | Section 8.1 - 8.2 | `Pages`/`Docs` `ltree` hierarchy in Docs tab; Project Overview `Stickies` grid with complexity heuristics (`>600` chars / `>10` lines / `>=2` headings / tables / code), snooze, and 1-click ACL-preserving Doc promotion (`💡📄`). |
-| **12. MCP (`agent`, `docs`, `admin`; 100% admin tasks via refined intent tools)** | Section 11.1 - 11.4 | `/mcp/agent` (8 tools), `/mcp/docs` (6 tools), `/mcp/admin` (12 orthogonal intent tools covering 100% of admin, workflow-interceptor, and runner tasks + 2-stage `request_delete` -> `execute_delete`). |
+| **12. MCP (`agent`, `docs`, `admin`; 100% admin tasks via refined intent tools)** | Section 11.1 - 11.4 | `/mcp/agent` (9 tools), `/mcp/docs` (3 tools), `/mcp/admin` (12 orthogonal intent tools covering 100% of admin, workflow-interceptor, and runner tasks + 2-stage `request_delete` -> `execute_delete`; 24 tools total). |
 | **13. Universal Object Graph (`a` - `i`) + Invalid Link Audit & Delete (`13j`)** | Section 12.1 - 12.3 | Shared-PK UUIDv7 `objects` spine + composite type-pinned FKs (`ON DELETE RESTRICT`) + `object_links` snapshots + `audit_object_links()` 6-reason detector + `invalid_object_link_audits` ledger + `purge_invalid_object_links()`. |
 | **14. Admin-only Custom Scripts + Output Format + Tiered Escalation** | Section 13.1 - 13.3 | Admin-only `custom_field_definitions`, strict `output_format_metadata`, `manifest_sha256` AAL2 cryptographic escalation (`PROJECT` -> `WORKSPACE` -> `SERVER`; `INVOKING_USER` vs Admin SP), Wasmtime + `nsjail` + Token-Injecting Egress Proxy. |
 | **Scripted Workflows & Remote/CLI Agent Transition Helpers** | Section 14.1 - 14.4 | Sync Wasm validators/mutators (`<25ms`) + Two-Phase Async Agent Transition Gates (`⏳🤖` -> `✅🤖`/`🛑🤖`) supporting `gemini`, `ollama`, `${context} \| agy -p`, and `${context} \| codex exec -s read-only -` via zero-shell `execve` `stdin` pipes, `:ro` repo mounts, and scoped MCP ticket lookup. |
@@ -90,7 +90,7 @@ Autonomous coding agents (`Gemini CLI / Antigravity`, `Claude Code`, `OpenAI Cod
 1. **Superior Spatial Muscle Memory with Generous Whitespace:** Surpasses Jira and Vibe Kanban with a clean navigation rail, breathable `324px` board lanes, `960px` right-docked Ticket Drawer (`640px` spacious prose + `320px` properties rail), and zero-remount Full Screen expansion - replacing verbose text clutter with crisp semantic emojis (`🛡️`, `🔥`, `🤖`, `⏳🤖`, `✨`) backed by rich hover/focus elaboration tooltips.
 2. **Sub-16ms Optimistic Interactions + Non-Blocking Gate States:** Drag-and-drop (`@atlaskit/pragmatic-drag-and-drop` + Base-62 `COLLATE "C"` fractional ranks) updates locally in `<12ms`. Transitions intercepted by an async agent gate (`agy -p`, `codex exec -s read-only -`, `gemini`, `ollama`) enter a non-blocking provisional `⏳🤖` state rather than freezing the UI with a spinner, snapping back smoothly (`240ms`) with a `🛑🤖` veto badge and comment if rejected.
 3. **Five Native Views, 2D Swimlanes, WIP Limits & Full Keyboard Parity:** Native `List`, `Board`, `Table`, `Calendar`, and `Timeline (Gantt)` layouts; orthogonal `Group By` x `Sub-Group By` swimlanes; Soft/Hard column WIP limits; and complete single-key shortcuts (`Cmd/Ctrl+K`, `C`, `J/K/H/L`, `S`, `P`, `A`, `I`, `L`, `M`, `D`, `X`).
-4. **Bootstrap Cutover (`https://kanban.hackedyour.info/kanban/`):** Initial build tickets will be tracked on the bootstrap board (after spec approval) and migrated losslessly (`kanban-ctl import ...`) with `100%` `KANBA-*` key, comment, and QA proof preservation once self-hosting cutover is reached.
+4. **Bootstrap Cutover (`KANBA-*` Key Continuity):** Initial build tickets tracked on the legacy bootstrap board (`https://legacy-tracker.example.com/kanban/`) migrate losslessly (`kanban-ctl import ...`) with `100%` `KANBA-*` key, comment, and QA proof preservation once self-hosting cutover is reached.
 
 ---
 
@@ -99,7 +99,7 @@ Autonomous coding agents (`Gemini CLI / Antigravity`, `Claude Code`, `OpenAI Cod
 Addressing **GitHub Issue #1** ("World-Class Kanban Platform: Security-First, Agent-First"), `👍kanban` provides full enterprise competitive parity and superiority over legacy tools (Jira, Plane, Vibe Kanban) across four uncompromising pillars:
 
 #### Pillar 1: Native Agent-First Architecture
-- **Three Intent-Driven MCP Surfaces:** Replaces monolithic, context-collapsing CRUD-wrapper tools with `/mcp/agent` (8 orthogonal execution tools), `/mcp/docs` (6 knowledge management tools), and `/mcp/admin` (12 administrative tools with two-stage deletion confirmation). Total schema payload is slashed from 45,000+ tokens to <= 1,800 tokens.
+- **Three Intent-Driven MCP Surfaces (24 Tools Total):** Replaces monolithic, context-collapsing CRUD-wrapper tools with `/mcp/agent` (9 orthogonal execution tools), `/mcp/docs` (3 consolidated knowledge & sticky tools), and `/mcp/admin` (12 administrative tools with two-stage deletion confirmation). The `/mcp/agent` schema payload stays strictly under `<= 2,450` tokens (~1,759 tokens measured) and `/mcp/docs` under `<= 1,350` tokens.
 - **Level of Detail (LOD) Token Budgets:** Every entity supports `summary`, `standard`, and `full` LOD projections. Summary responses stay strictly under 1,000 tokens (< 4,000 characters) to prevent context exhaustion in autonomous coding agents.
 - **Agent Ecosystem Support:** Native out-of-the-box integration for Claude Code, OpenAI Codex, and Gemini CLI / Antigravity via zero-shell stdin CLI pipes (`agy -p`, `codex exec -s read-only -`), vendor-neutral LLM engines (`openai`, `ollama`, `gemini`), and outbound mTLS remote runners (`:ro` repository mounts).
 
@@ -407,11 +407,11 @@ Per architectural directive, **100% of prose across `issues`, `comments`, `docs`
 
 When content is pasted (`handlePaste` in `kanban/web/src/editor/clipboard/autoConvertPaste.ts`) or submitted via REST/MCP, a 5-branch classifier converts it cleanly while showing a subtle auto-dismissing `🧼` pill (`"Converted pasted HTML to clean Markdown - Cmd+Z to paste plain text"`):
 
-1. **Image / `.svg` Binary Paste (`clipboardData.files`):** Uploads via `/api/v1/projects/{id}/attachments`, strips raster EXIF GPS/camera metadata (or scrubs `.svg` XML), and inserts `![diagram](attachment://att_0196...)`.
+1. **Image / `.svg` Binary Paste (`clipboardData.files`):** Uploads via `/api/v1/projects/{id}/attachments`, strips raster EXIF GPS/camera metadata (or scrubs `.svg` XML), and inserts an inline `attachment://att_0196...` Markdown image reference (`![diagram]` + `(attachment://att_0196...)`).
 2. **IDE Syntax-Highlighted Code Wrapper Bypass (`vscode-editor-data` or single `<pre>/<div>` inline-color spans with zero semantic tags):** Ignores noisy HTML styling spans and wraps `text/plain` directly in a language-tagged fenced code block.
 3. **HTML / Rich Text Paste (`text/html` from browsers, Docs, Confluence, Word, Jira):**
    - **Step A - Hidden-DOM Paste-Jacking Pruner (Runs BEFORE stripping `style`):** Walks the inert `<template>` fragment and **deletes** any subtree carrying `hidden`, `aria-hidden="true"`, `display:none`, `visibility:hidden`, `opacity:0`, `font-size:0`, `clip:rect(0,0,0,0)`, off-screen negative positioning (`left: -9999px`), or near-zero foreground/background contrast (`< 1.15`), defeating invisible prompt-injection payloads hidden inside copied web pages!
-   - **Step B - `DOMPurify` + Semantic `hast-util-to-mdast` -> `remark-gfm`:** Converts semantic headings, tables, checklists, links (`https://`, `mailto:`, `#`, `/`), images, and code blocks into canonical GFM Markdown (`-` bullets, `|` tables, ```` ``` ```` fences).
+   - **Step B - `DOMPurify` + Semantic `hast-util-to-mdast` -> `remark-gfm`:** Converts semantic headings, tables, checklists, links (`https` URLs, `mailto:`, `#`, `/`), images, and code blocks into canonical GFM Markdown (`-` bullets, `|` tables, ```` ``` ```` fences).
 4. **Raw Markdown in `text/plain`:** Detected via structural Markdown density (`>= 2` block tokens or fenced code/Mermaid/GFM table) -> parsed directly into ProseMirror blocks so raw Markdown pasted from an LLM or terminal renders immediately rather than escaping `*` and `#`!
 5. **Byte-Exact Round-Trip Guarantee (`sourceSlice`):** Every ProseMirror block node carries `attrs.sourceSlice { from, to }`. Opening a CLI/agent-authored ticket in the web UI and fixing a typo in paragraph 3 **only** re-serializes paragraph 3, preserving untouched Markdown tables, reference links, and code blocks byte-for-byte.
 
@@ -432,7 +432,7 @@ Fenced ```` ```mermaid ```` blocks (`flowchart`, `sequenceDiagram`, `stateDiagra
 | Media Type | Server-Side & Browser Hardening Pipeline | Interactive Web UI (`<MediaViewport>`) |
 | :--- | :--- | :--- |
 | **Uploaded Raster Pictures (`PNG`, `JPEG`, `WebP`, `AVIF`, `GIF`)** | Magic-byte sniff (rejecting extension spoofing); decompression-bomb guard (`MAX_IMAGE_PIXELS = 40,000,000`, `<= 25 MB`); re-encode/strip all EXIF/XMP/IPTC metadata (GPS coordinates, serial numbers); served via short-lived (`TTL = 300s`) RLS-checked URLs with `X-Content-Type-Options: nosniff`. | Responsive aspect-ratio skeleton (zero layout shift), click-to-open Lightbox (`10% - 800%` cursor-centered wheel/pinch zoom, drag pan), `Alt` badge, and Download button. |
-| **External Markdown Images (`https://...`)** | Never fetched directly by user browsers (blocking IP/cookie tracking & LAN SSRF). Rewritten to `/api/v1/media-proxy?u=...` supporting Dual-Auth (signed `sig` + `exp` HMAC query OR authenticated session/Bearer principal): blocks RFC1918 / loopback / link-local `169.254.0.0/16` / IPv6 ULA **after DNS resolution** with socket IP pinning, `<= 3` SSRF-pinned redirects, `<= 10 MB` cap, and optional `KANBAN_MEDIA_PROXY_ALLOWED_HOSTS` split-horizon allowlist. In `📴 air_gap_mode`, returns a 67-byte transparent PNG with `X-Kanban-Media-Status: air-gap-placeholder` for clean offline rendering. | Shows subtle `🌐` external-image badge (`Hover: "Proxied anonymously via 👍kanban Media Shield"`), plus non-blocking fallback UI on upstream/SSRF failure. |
+| **External Markdown Images (`https://images.example.com/...`)** | Never fetched directly by user browsers (blocking IP/cookie tracking & LAN SSRF). Rewritten to `/api/v1/media-proxy?u=...` supporting Dual-Auth (signed `sig` + `exp` HMAC query OR authenticated session/Bearer principal): blocks RFC1918 / loopback / link-local `169.254.0.0/16` / IPv6 ULA **after DNS resolution** with socket IP pinning, `<= 3` SSRF-pinned redirects, `<= 10 MB` cap, and optional `KANBAN_MEDIA_PROXY_ALLOWED_HOSTS` split-horizon allowlist. In `📴 air_gap_mode`, returns a 67-byte transparent PNG with `X-Kanban-Media-Status: air-gap-placeholder` for clean offline rendering. | Shows subtle `🌐` external-image badge (`Hover: "Proxied anonymously via 👍kanban Media Shield"`), plus non-blocking fallback UI on upstream/SSRF failure. |
 | **Uploaded `.svg` Attachments & Fenced ```` ```svg ```` Blocks** | **Dual-Layer Scrub:** Server Rust `roxmltree` + client `DOMPurify` (`USE_PROFILES: { svg: true, svgFilters: false }`) allowlists pure vector geometry (`svg`, `g`, `path`, `rect`, `circle`, `line`, `polyline`, `polygon`, `text`, `tspan`, `defs`, `linearGradient`, `clipPath`, `marker`) and **strips** `<script>`, `<foreignObject>`, `<iframe>`, `<image>`, `<style>`, SMIL `<animate*>`, `on*` handlers, and external `href`s. `<use href="#id">` is validated as an acyclic local DAG (`depth <= 4`, expansion `<= 500` nodes).<br>**Direct-URL Navigation Shield:** `/attachments/*.svg` sets `Content-Security-Policy: default-src 'none'; sandbox` + `X-Content-Type-Options: nosniff` + `Content-Disposition: attachment` whenever `Sec-Fetch-Dest != "image"`, making direct-tab SVG XSS impossible. | Rendered strictly via `<img src="blob:...">` inside `<MediaViewport>` (`max-height: 520px`) with pan/zoom, `🌓` Light/Dark checkerboard backdrop toggle (for dark-stroke SVGs in dark mode), Copy Raw Source, and Download `.svg`. |
 
 #### Production `Content-Security-Policy` Header
@@ -610,7 +610,7 @@ Clicking any issue opens the spacious `960px` right-docked Drawer (`640px` left 
 | **8j** | **Activity Record** | Partitioned append-only SHA-256 hash-chained `activity_records` with 4 filter tabs: `All`, `Comments`, `History`, and `🤖 Agent / Workflow Gates`. |
 | **8k** | **Comments** | Canonical `body_markdown` (`#5` auto-convert + Mermaid/Pictures/SVG), threaded replies, reactions, copyable `#comment-<uuid>` permalinks, and access-checked `@mention` autocomplete (warns before mentioning a user without access, never auto-widening ACLs silently). |
 | **8l** | **Subscribe to Issue** | 1-click `[🔔 Subscribe]` (`issue_subscriptions`); auto-subscribes creator, verified assignees, and `@mentioned` viewers with single-event mute. |
-| **8m** | **Link to Issue & Graph** | `[🔗]` copies canonical URL (`Cmd+Shift+C` copies `[KAN-142](url)`) **and** creates typed `object_links` (`BLOCKS`, `BLOCKED_BY`, `RELATES_TO`, `DUPLICATES`, `VERIFIED_BY_DOC`, `DERIVED_FROM_STICKY`). |
+| **8m** | **Link to Issue & Graph** | `[🔗]` copies canonical URL (`Cmd+Shift+C` copies `[KAN-142](https://kanban.example.com/projects/KAN/issues/KAN-142)`) **and** creates typed `object_links` (`BLOCKS`, `BLOCKED_BY`, `RELATES_TO`, `DUPLICATES`, `VERIFIED_BY_DOC`, `DERIVED_FROM_STICKY`). |
 | **8n** | **Make a Copy** | Clones Summary (`[Copy] ...`), `description_markdown`, Priority, Labels, Modules, and Custom Field inputs into a fresh `sequence_id` with an interactive checklist (`Include sub-issues`, `Include attachments`, `Link as RELATES_TO`), setting `Created by` to the cloner. |
 | **8o** | **Full Screen** | Zero-remount transition between Drawer (`?peek=KAN-142`) and dedicated route (`/projects/KAN/issues/KAN-142`) via `[↗]` or `Cmd+Shift+F`. |
 | **8p** | **Archive** | Guarded archive rule: enabled **only** when `state.group IN ('completed', 'cancelled')`; otherwise disabled with explicit inline reason (`"Only completed or canceled work items can be archived"`). Supports per-project auto-archive after $N$ days. |
@@ -721,9 +721,9 @@ Instead of conventional `70-120+` 1:1 CRUD wrappers, `mcp/` mounts **three isola
 
 | Surface | Key Prefix | Tool Count | Schema Budget | Target Persona & Hard Boundary |
 | :--- | :--- | :---: | :---: | :--- |
-| **`/mcp/agent`** | `kb_agt_*` | **8** | `~1,850` tokens | Execution & QA sub-agents (`OBO` intersection, zero delete/admin tools). *(Ephemeral `kb_agt_eph_*` tokens issued to transition helpers expose only read-only tools).* |
-| **`/mcp/docs`** | `kb_doc_*` | **6** | `~1,350` tokens | Knowledge, Sticky-to-Doc promotion & semantic spec search. |
-| **`/mcp/admin`** | `kb_adm_*` | **12** | `~3,100` tokens | **100% of Project, Workspace, Workflow-Gate, Agent-Runner & Server Admin operations** via intent tools + 2-stage destructive confirmation. |
+| **`/mcp/agent`** | `kb_agt_*` | **9** | `<= 2,450` tokens | Execution & QA sub-agents (`OBO` intersection, zero delete/admin tools; `workpad` folded into `update_ticket`). *(Ephemeral `kb_agt_eph_*` tokens issued to transition helpers expose only read-only tools).* |
+| **`/mcp/docs`** | `kb_doc_*` | **3** | `<= 1,350` tokens | Consolidated knowledge search, creation, surgical diff-patching & Sticky-to-Doc promotion (`search`, `create`, `update`). |
+| **`/mcp/admin`** | `kb_adm_*` | **12** | `~6,167` tokens | **100% of Project, Workspace, Workflow-Gate, Agent-Runner & Server Admin operations** via intent tools + 2-stage destructive confirmation. |
 
 **Hierarchical Scopable Keys (`Global`, `Per-Workspace`, `Per-Project`, `Per-User`) & Dynamic Connection Scoping:**
 1. **Four-Tier Scopable Credentials (`mcp_api_keys` & `oauth_grants`):**
@@ -744,27 +744,25 @@ Instead of conventional `70-120+` 1:1 CRUD wrappers, `mcp/` mounts **three isola
 
 ---
 
-### 11.2 `/mcp/agent` Surface (8 High-Signal Execution Tools)
+### 11.2 `/mcp/agent` Surface (9 High-Signal Execution Tools)
 
-1. **`search_tickets`**: Hybrid lexical + `pgvector` semantic filter across projects, states, assignees, cycles, modules, labels, blockers, and gate status (`lod="summary"` default).
-2. **`read_ticket`**: Loads canonical `description_markdown`, `access_manifest`, custom field values, object links, activity/comments, and latest workflow gate verdicts (`standard` | `full`).
-3. **`create_ticket`**: Creates single or parent+sub-issue trees using human names (`project="KAN"`, `priority="high"`, `assignees=["@adam", "Vendor QA"]`, `modules=[...]`).
-4. **`update_ticket`**: Intent-based atomic patch for summary, canonical Markdown description (`append` or `replace`), assignees, priority, dates, cycle, modules, parent, labels, and custom fields.
-5. **`begin_work`**: Single-call workflow starter - assigns caller, transitions to active `started` state, attaches active cycle, and posts opening plan comment.
-6. **`transition_ticket`**: Moves ticket across workflow states with comment + structured `verification_proof` packet; cleanly reports `status: pending_agent_gate` (`execution_id`, `active_agent`) when an async transition helper holds the move for inspection!
-7. **`complete_work`**: Terminal QA-gated closure verifying open child blockers, recording `reality-checker` verdict artifact links, transitioning to `completed`, and posting closing summary.
-8. **`link_objects` & `add_comment`**: Posts Markdown/Mermaid comments and manages typed `object_links` (`BLOCKS`, `RELATES_TO`, `DUPLICATES`, `VERIFIED_BY_DOC`) without raw UUID lookups.
+1. **`search_tickets`**: Compact 3-parameter Query DSL (`query`, `limit`, `cursor`) supporting hybrid lexical + `pgvector` semantic search and qualifiers (`project:`/`p:`, `state:`, `-state:`, `stage:`, `priority:`/`pri:`, `assignee:`, `label:`, `cycle:`, `module:`, `gate:`, `parent:`, `is:closed|open|blocked|unblocked|fixture`, `mode:lexical|hybrid`, `help`).
+2. **`read_ticket`**: Loads canonical `description_markdown`, `workpad`, `access_manifest`, custom field values, object links, activity/comments, and latest workflow gate verdicts (`identifier`, optional `lod="summary" | "standard" | "full"`).
+3. **`create_ticket`**: Creates single or parent+sub-issue trees using human names (`project="KAN"`, `summary="..."`, `description`, `state`, `priority`, `assignees`, `labels`, `cycle`, `parent`, `children`).
+4. **`update_ticket`**: Intent-based atomic patch for `summary`, canonical Markdown `description`, surgical snippet patching (`original_text`, `replacement_text`, `append`, `append_after_snippet`, `etag`), silent per-issue `workpad` (replacing the retired standalone `update_workpad` tool), `assignees_add`/`assignees_remove`, `priority`, `cycle`, `labels_add`/`labels_remove`, and `parent`.
+5. **`begin_work`**: Single- or batch-call workflow starter (`identifier` string or array up to 25 keys, optional `plan`) - acquires/renews a 15-minute lease, assigns caller, transitions to active `started` state, binds active cycle, and records the opening plan.
+6. **`transition_ticket`**: Moves ticket across workflow states (`identifier`, `to_state`, optional `comment`) with a `45s` (`45,000 ms`) proxy-safe synchronous gate wait; cleanly reports `status: pending_agent_gate` (`execution_id`, `active_agent`) if an async transition helper continues inspecting past the wait window.
+7. **`complete_work`**: Terminal QA-gated closure (`identifier` single or batch array up to 25 keys, optional `summary`, `verification_proof`, `to_state`), waiting up to `45s` (`45,000 ms`) proxy-safely for attached `reality-checker` gates, verifying open child blockers, transitioning to `Done`, and releasing the lease.
+8. **`add_comment`**: Posts canonical Markdown/Mermaid comments (`identifier`, `body`).
+9. **`link_objects`**: Adds or removes typed `object_links` (`source`, `target`, `link_type`, optional `action="add" | "remove"`) without raw UUID lookups.
 
 ---
 
-### 11.3 `/mcp/docs` Surface (6 Knowledge & Sticky Tools)
+### 11.3 `/mcp/docs` Surface (3 Consolidated Knowledge & Sticky Tools)
 
-1. **`search_knowledge`**: Permission-filtered hybrid search across `Docs`, `Pages`, and `Stickies` with heading-anchored Markdown snippets.
-2. **`read_doc`**: Reads a `Doc`/`Page` (`ltree` breadcrumbs + `access_manifest`) or `Sticky` in canonical Markdown (`summary` | `standard` | `full`).
-3. **`upsert_doc`**: Creates or updates hierarchical `Docs`/`Pages` (`mode="replace" | "append" | "section_patch"`).
-4. **`manage_stickies`**: Lists, creates, recolors, or edits Project `Stickies` and returns live `promotion_recommended` complexity signals.
-5. **`promote_sticky_to_doc`**: Atomically converts a complex Sticky into a permanent `Doc` preserving ACLs and linking `PROMOTED_TO_DOC`.
-6. **`link_knowledge`**: Connects `Docs`/`Stickies` to `Issues`, `Cycles`, `Modules`, or `Projects`.
+1. **`search`**: Reads by `id` (or `id="help"`), lists project Docs/Pages/Stickies, or runs permission-filtered hybrid/lexical search (`id`, `query`, `type`, `project`, `mode`, `lod`, `include_tree`, `limit`, `cursor`).
+2. **`create`**: Creates a hierarchical `DOC` (or nested child Page via `parent`) or color-coded Project `STICKY` with optional inline graph `links` (`type`, `title`, `project`, `content`, `parent`, `color`, `links`).
+3. **`update`**: Updates Markdown `content` or metadata, performs ETag-guarded surgical snippet diff-patching (`original_text`, `replacement_text`, `if_match`), updates `links`, or promotes a Sticky into an ACL-preserving Doc (`type="DOC"`).
 
 ---
 
@@ -990,7 +988,7 @@ sequenceDiagram
 ### 14.2 Unified `agent_definitions` & Workflow Transition Hook DDL (`database/`)
 
 Every agent in `agent/` is registered in `agent_definitions` and supports **three execution harnesses** under one uniform contract:
-1. **`in_app_sdk`**: Native in-process `GeminiProvider`, `OllamaProvider`, or `OpenAIProvider` tool-calling loop with 5 read-only repo tools (`repo_tree`, `repo_read_file`, `repo_grep`, `repo_git_log`, `repo_git_diff`) + in-process MCP ticket/doc tools.
+1. **`in_app_sdk`**: Native in-process `GeminiProvider`, `OllamaProvider`, or `OpenAIProvider` tool-calling loop with 6 read-only repo tools (`repo_tree`, `repo_read_file`, `repo_view_image`, `repo_grep`, `repo_git_log`, `repo_git_diff`) + in-process MCP ticket/doc tools, supporting gate deadlines up to `3,600,000 ms` (`60m`, `MAX_GATE_TIMEOUT_MS`) with a `300,000 ms` (`5m`, `MAX_FINAL_VERDICT_RESERVE_MS` in `agent/harnesses/in_app_sdk.py`) final verdict reserve so multi-turn audits always retain budget for the tool-disabled final verdict turn.
 2. **`cli_pipe`**: Local sandboxed CLI harness (`agy -p`, `codex exec -s read-only -`, `claude -p`, `gemini -p`) receiving `${context}` YAML over `FD 0 (stdin)` inside a `:ro`-mounted `nsjail` workspace.
 3. **`remote_runner`**: Remote `kanban-agent-runner` daemon connected outbound over mTLS TLS 1.3 `WSS` (e.g., an air-gapped GPU `ollama` box or CI server with local `:ro` source checkouts).
 
@@ -1011,7 +1009,7 @@ CREATE TABLE agent_definitions (
     repo_access_mode        TEXT NOT NULL DEFAULT 'none' CHECK (repo_access_mode IN ('none', 'bare_git_tools', 'ro_vfs_mount')),
     mcp_allowed_tools       TEXT[] NOT NULL DEFAULT ARRAY['search_tickets','read_ticket','search_knowledge','read_doc'],
     system_instructions_md  TEXT NOT NULL DEFAULT '',
-    timeout_ms              INTEGER NOT NULL DEFAULT 60000 CHECK (timeout_ms BETWEEN 1000 AND 300000),
+    timeout_ms              INTEGER NOT NULL DEFAULT 60000 CHECK (timeout_ms BETWEEN 1000 AND 3600000),
     UNIQUE (workspace_id, slug)
 );
 
@@ -1064,8 +1062,8 @@ execution_id: "0196ed40-7b2a-7000-8000-112233445566"
 transition: { project: KAN, issue: KAN-142, from_state: In Review, to_state: Done, actor: "@adam" }
 repo_context: { mount_path: /workspace/repo, access: read-only, head_commit: 94a1f02c8e }
 mcp_access:
-  agent_url: https://kanban.internal/mcp/agent
-  docs_url: https://kanban.internal/mcp/docs
+  agent_url: https://kanban.example.com/mcp/agent
+  docs_url: https://kanban.example.com/mcp/docs
   ephemeral_bearer_env: KANBAN_EPHEMERAL_MCP_TOKEN # Scoped strictly to Invoker ∩ Agent ∩ Project (READ-ONLY)
 ticket_snapshot:
   delimiter: "<<<UNTRUSTED_TICKET_DATA_9f8a7c12>>>"
@@ -1208,9 +1206,9 @@ Every ticket executed on this repository enforces five non-bypassable gates:
 2. **Phase 1 - Universal Object Graph, Canonical Markdown DDL, `FORCE RLS` & Link Auditor (`database/`):** All 9 object classes (`*_markdown` + `STORED` `sha256` + `tsvector`), `principals`, `effective_resource_access`, `activity_records` hash chain, and `audit_object_links()` / `purge_invalid_object_links()`.
 3. **Phase 2 - Multi-Card Auth Studio & Sanitization/Media Shield (`kanban/`):** Envelope-encrypted `OIDC`/`OAuth2`/`LDAPS`/`Local Admin` cards, `LOCKOUT_PREVENTED`, Rust `nh3` + hidden-DOM pruner, SVG scrubber, and `/api/v1/media-proxy`.
 4. **Phase 3 - Breathable Whitespace UI, `<EmojiHint>`, Enterprise Board/Ticket & Safe Mermaid/Pictures/SVG (`kanban/web`):** Spatial tokens, 21-emoji `<EmojiHint>` system, 5 board views, `960px` Drawer + Full Screen (`8a`-`8q`), `beautiful-mermaid` Worker, `<MediaViewport>`, and `Docs` + `Stickies` (`💡📄`).
-5. **Phase 4 - Three-Surface Intent MCP Server (`mcp/`):** `/mcp/agent` (8 tools), `/mcp/docs` (6 tools), `/mcp/admin` (12 tools + 2-stage `destructive_lifecycle`), OAuth 2.1 + PKCE, `EntityResolver`, and `InlineSafeDumper` YAML.
-6. **Phase 5 - Multi-Provider AI, `<150ms` `✨` Sparkle, Custom Scripted Fields & Scripted/CLI Transition Helpers (`agent/` + `kanban/`):** `OpenAI`/`Ollama`/`Gemini` adapters, Sparkle right-click engine, Tier A `Wasmtime` + Tier B `nsjail`, `${context} | agy -p` / `codex exec -s read-only -` & remote `WSS` workflow gates, and `kanban-agent validate-*` local CLI testbench.
-7. **Phase 6 - Cutover Import from `https://kanban.hackedyour.info/kanban/`:** Lossless `KANBA-*` migration, Link Auditor zero-invalid check, and full self-hosted dogfooding.
+5. **Phase 4 - Three-Surface Intent MCP Server (`mcp/`):** `/mcp/agent` (9 tools), `/mcp/docs` (3 tools), `/mcp/admin` (12 tools + 2-stage `destructive_lifecycle`), OAuth 2.1 + PKCE, `EntityResolver`, and `InlineSafeDumper` YAML.
+6. **Phase 5 - Multi-Provider AI, `<150ms` `✨` Sparkle, Custom Scripted Fields & Scripted/CLI Transition Helpers (`agent/` + `kanban/`):** `OpenAI`/`Ollama`/`Gemini` adapters, Sparkle right-click engine, Tier A `Wasmtime` + Tier B `nsjail` / `RemoteSandboxTierBRunner`, `${context} | agy -p` / `codex exec -s read-only -` & remote `WSS` workflow gates, and `kanban-agent validate-*` local CLI testbench.
+7. **Phase 6 - Cutover Import from Bootstrap Tracker (`KANBA-*`):** Lossless `KANBA-*` migration (`https://legacy-tracker.example.com/kanban/`), Link Auditor zero-invalid check, and full self-hosted dogfooding.
 
 ### Low-Context Transition Gate Flow (KAN-539)
 

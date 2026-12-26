@@ -255,8 +255,22 @@ def test_feature_comparison_tables_and_shipped_status() -> None:
 
     section6_rows = extract_section6_non_goal_rows(content)
     assert len(section6_rows) == 7, f"Expected 7 Section 6 non-goal rows, got {len(section6_rows)}"
-    sec6_names = [name for name, _ in section6_rows]
-    assert "Telemetry & Usage Data Collection" in sec6_names
+    sec6_by_name = dict(section6_rows)
+    assert "Telemetry & Usage Data Collection" in sec6_by_name
+    # Symmetric rubric: both 👍kanban (col 0) and OpenAI Symphony (col 5) ship zero outbound
+    # product analytics SDKs (❌), whereas Vibe Kanban (col 4) ships optional PostHog/Sentry (⚠️).
+    assert sec6_by_name["Telemetry & Usage Data Collection"] == [
+        "❌",
+        "✅",
+        "✅",
+        "✅",
+        "⚠️",
+        "❌",
+        "✅",
+        "✅",
+    ]
+    assert "wss://<authority>" in content
+    assert "KB_PUBLIC_ORIGIN" in content
 
     table_violations = validate_feature_comparison_tables(content)
     assert not table_violations, f"Table validation failed: {table_violations}"
@@ -385,7 +399,14 @@ def test_mcp_tool_counts_and_architecture_delta_parity() -> None:
         text = delta_path.read_text(encoding="utf-8")
         # Ensure delta docs do not claim hybrid search is unexecuted or locked to lexical
         assert 'locking executed_mode="lexical"' not in text
-        assert "24-25" in text or "24" in text
+        assert "24" in text
+
+    fc_text = DOCS_FC_PATH.read_text(encoding="utf-8")
+    readme_text = README_PATH.read_text(encoding="utf-8")
+    assert "/mcp/agent` with 9 tools" in fc_text
+    assert "24 intent-driven tools" in readme_text
+    assert "24 tools / 3 surfaces" in readme_text
+    assert "(`9` agent + `3` docs + `12` admin = `24` tools)" in readme_text
 
 
 def test_codebase_metrics_parity() -> None:
@@ -398,7 +419,7 @@ def test_codebase_metrics_parity() -> None:
     sql_up_files = list((ROOT_DIR / "database" / "migrations" / "sql").glob("*.up.sql"))
     versions_dir = ROOT_DIR / "database" / "migrations" / "versions"
     alembic_files = [f for f in versions_dir.glob("*.py") if not f.name.endswith("__init__.py")]
-    assert len(sql_up_files) >= 96, f"Expected >=96 SQL up files, got {len(sql_up_files)}"
+    assert len(sql_up_files) == 135, f"Expected 135 SQL up files, got {len(sql_up_files)}"
     assert len(alembic_files) == len(sql_up_files), (
         f"Expected {len(sql_up_files)} Alembic versions, got {len(alembic_files)}"
     )
@@ -420,7 +441,7 @@ def test_codebase_metrics_parity() -> None:
 
     readme_text = README_PATH.read_text(encoding="utf-8")
     assert "101 SQLAlchemy 2.0 models" in readme_text
-    assert "131 Alembic single-head migrations" in readme_text
+    assert "135 Alembic single-head migrations" in readme_text
     assert "332" in readme_text
     assert "439" in readme_text
     assert "469" in readme_text

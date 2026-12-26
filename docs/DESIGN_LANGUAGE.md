@@ -35,7 +35,7 @@ Tier 3 overlays always pair with `--border-overlay` and `--shadow-overlay` for c
 ## 4. Menus, Popovers & GFM Alerts
 
 - **Menus & Popovers:** `CommandPalette`, `Topbar` avatar menu, `InPlaceSwitcherDropdown`, `FieldHelpHint`, and `EmojiHint` render on `--surface-overlay` with `--border-overlay` and `--shadow-overlay`, grouped section headers (`--type-overline`), `44px` coarse-pointer touch targets (`--tap-min`), and `<kbd>` shortcut chips.
-- **GFM Alerts (`SafeMarkdownPreview.tsx` & `DocMarkdownViewer.tsx`):** Blockquotes starting with `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, or `[!CAUTION]` render as `<Callout>` (`info`, `tip`, `important`, `warning`, `danger`). Invisible Unicode characters are stripped before marker matching, link syntax such as `[!NOTE](javascript:...)` is rejected, code fences (including 4-backtick nested fences and `~~~` tilde fences) never leak alerts, and HTML comments are stripped.
+- **GFM Alerts (`SafeMarkdownPreview.tsx` & `DocMarkdownViewer.tsx`):** Blockquotes starting with `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, or `[!CAUTION]` render as `<Callout>` (`info`, `tip`, `important`, `warning`, `danger`). Invisible Unicode characters are stripped before marker matching, link syntax such as `[!NOTE]` followed by `(javascript:...)` is rejected, code fences (including 4-backtick nested fences and `~~~` tilde fences) never leak alerts, and HTML comments are stripped.
 
 ## 5. Strict CSP (`style-src 'self'`) & WCAG 2.2 AA Contrast
 

@@ -174,7 +174,7 @@ Switch the same backlog across **Board**, **List**, **Table** (inline editing), 
 | ![2D swimlane board grouped by State and Priority with Urgent and High filters](kanban/web/public/docs-images/29-filter-and-2d-swimlanes.png) | ![Fullscreen work item view with Activity tabs, comment composer, and Custom Fields rail](kanban/web/public/docs-images/39-fullscreen-issue-view.png) | ![Promote Sticky to Document modal preserving explicit ACL grants with Markdown and Mermaid preview](kanban/web/public/docs-images/40-ai-sticky-doc-promotion-modal.png) |
 
 ### 2. Coding Agents Without Token Bloat or Per-Seat AI Fees
-Typical MCP wrappers dump 50 to 120+ raw REST endpoints (30,000+ schema tokens) into your coding agent. 👍kanban splits **25 intent-driven tools** across **3 isolated surfaces** (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), returning compact YAML (`>=78%` fewer tokens than raw JSON) with `summary`, `standard`, and `full` detail tiers. Bring your own OpenAI or Gemini key or run 100% offline with Ollama, and attach background read-only Git QA gates that check unfinished tickets and bounce incomplete work back to `In Progress` before `Done`.
+Typical MCP wrappers dump 50 to 120+ raw REST endpoints (30,000+ schema tokens) into your coding agent. 👍kanban splits **24 intent-driven tools** across **3 isolated surfaces** (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), returning compact YAML (`>=78%` fewer tokens than raw JSON) with `summary`, `standard`, and `full` detail tiers. Bring your own OpenAI or Gemini key or run 100% offline with Ollama, and attach background read-only Git QA gates that check unfinished tickets and bounce incomplete work back to `In Progress` before `Done`.
 
 | 1-Click MCP Snippets for Every Agent | Automated Read-Only "Done" QA Gate |
 | :---: | :---: |
@@ -211,7 +211,7 @@ Read the full step-by-step recipes in **[Importing from Jira, Linear, GitHub Iss
 | **License & Self-Hosting** | ✅ Apache-2.0 | ❌ SaaS only | ❌ SaaS only | ⚠️ AGPLv3 CE / Paid | ⚠️ Proprietary | ✅ Apache-2.0 |
 | **OIDC, LDAPS & Passkeys** | ✅ Free in core | 💸 Guard add-on | 💰 Enterprise SSO | 💰 Paid tiers | 💰 Enterprise SSO | ❌ Local single-user |
 | **DB Tenant Isolation & Audit Log** | ✅ Postgres RLS + SHA-256 | 💰 Guard audit logs | 💰 Enterprise only | 💰 Paid tiers | 💰 Enterprise only | ❌ Local SQLite |
-| **Low-Token Agent MCP** | ✅ 25 tools / 3 surfaces | 🆓🔌 Rovo MCP | ✅ Remote MCP | 🆓🔌 External (`~30`) | 🆓🔌 52 tools default | ✅ Built-in `--mcp` |
+| **Low-Token Agent MCP** | ✅ 24 tools / 3 surfaces | 🆓🔌 Rovo MCP | ✅ Remote MCP | 🆓🔌 External (`~30`) | 🆓🔌 52 tools default | ✅ Built-in `--mcp` |
 | **BYOK + Air-Gap Local AI** | ✅ OpenAI/Gemini + Ollama | 💰 + 💸 Rovo credits | 💰 Business+ AI | 💰 Air-gap Enterprise | ⚠️ Copilot capped/paid | ✅ Local agent CLIs |
 | **Read-Only "Done" QA Gates** | ✅ Built-in (`⏳🤖` hold) | ❌ Paid rules | ❌ Webhooks | ❌ Paid workflows | 💸 Actions / Rulesets | ⚠️ RW worktrees |
 | **5 Views + Stickies-to-Docs** | ✅ 5 Views + Stickies->Docs | ⚠️ Split Confluence | ⚠️ 250-doc free cap | ⚠️ Adv. Wiki paid | ⚠️ 3 Views | ⚠️ Remote only |
@@ -243,7 +243,7 @@ flowchart LR
     Humans["Humans (React 19 SPA)"] -->|"HTTPS / WS / SSE"| WebAPI["kanban/ (FastAPI, Auth, Views, Sandboxes)"]
     Agents["MCP Clients & CLI Runners"] -->|"Streamable HTTP 2025-06-18"| MCP["mcp/ (/mcp/agent, /mcp/docs, /mcp/admin)"]
     MCP -->|"Service & OBO Context"| WebAPI
-    AgentRT["agent/ (OpenAI, Gemini, Ollama, cli_pipe, Sparkle)"] -->|"25 Intent YAML Tools"| MCP
+    AgentRT["agent/ (OpenAI, Gemini, Ollama, cli_pipe, Sparkle)"] -->|"24 Intent YAML Tools"| MCP
     WebAPI -->|"Bound RLS Session (kanban_app)"| DB["database/ (PG16 + pgvector, FORCE RLS, UOG)"]
     WebAPI -->|"Tier A / Tier B"| Sandbox["Wasmtime & nsjail (:ro Repo Mounts)"]
 ```
@@ -252,9 +252,9 @@ In the 5-network multi-container Compose stack (`docker-compose.yml`), `mcp-serv
 
 | Package | Responsibility | Key Invariants |
 | :--- | :--- | :--- |
-| **`database/`** | 101 SQLAlchemy 2.0 models, 131 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
+| **`database/`** | 101 SQLAlchemy 2.0 models, 135 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
 | **`kanban/`** | FastAPI app (`332` paths, `439` operations, `469` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
-| **`mcp/`** | 3 isolated Streamable HTTP surfaces (`10` agent + `3` docs + `12` admin = `25` tools), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` detail-tier (LOD) YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
+| **`mcp/`** | 3 isolated Streamable HTTP surfaces (`9` agent + `3` docs + `12` admin = `24` tools), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` detail-tier (LOD) YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
 | **`agent/`** | LLM `ProviderRouter` (`openai`, `gemini`, `ollama`, `fixture`), Inline Editor AI Autocomplete (Sparkle `1.5s` cloud / `3s` Ollama), stdin-pipe CLI & mTLS `remote_runner` | `AirGapGuard` fail-closed egress, direct stdin-pipe `execve`, `kanban-agent validate-*` offline test workbench |
 
 ---
@@ -265,7 +265,7 @@ Primary source control and continuous integration run on our self-hosted **[Forg
 
 [![Python 3.12+ | FastAPI](https://img.shields.io/badge/Python-3.12%2B%20%7C%20FastAPI-009688?style=flat-square&labelColor=111827)](./pyproject.toml)
 [![PostgreSQL 16 | FORCE RLS](https://img.shields.io/badge/PostgreSQL%2016-FORCE%20RLS-336791?style=flat-square&labelColor=111827)](./docs/SECURITY.md)
-[![MCP 2025-06-18 | 3 Surfaces | 25 Tools](https://img.shields.io/badge/MCP%202025--06--18-3%20Surfaces%20%7C%2025%20Tools-6f42c1?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/wiki/Connecting-Coding-Agents-via-MCP)
+[![MCP 2025-06-18 | 3 Surfaces | 24 Tools](https://img.shields.io/badge/MCP%202025--06--18-3%20Surfaces%20%7C%2024%20Tools-6f42c1?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/wiki/Connecting-Coding-Agents-via-MCP)
 [![Dash CI: 12-Job Verified Logs](https://img.shields.io/badge/Dash%20CI-12--Job%20Verified%20Logs-16a34a?style=flat-square&labelColor=111827)](https://dash.hackedyour.info)
 [![STRIDE & FORCE RLS Security Gate](https://img.shields.io/badge/Security%20Gate-STRIDE%20%26%20FORCE%20RLS-15803d?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
 [![<20ms RLS SLA Perf Budgets](https://img.shields.io/badge/Perf%20Budgets-%3C20ms%20RLS%20SLA-0f766e?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)

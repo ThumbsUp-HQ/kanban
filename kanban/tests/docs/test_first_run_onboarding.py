@@ -213,7 +213,7 @@ def test_client_server_setup_regex_parity_and_zero_unicode_dashes() -> None:
 
 
 def test_ci_build_arg_parity_and_sync_short_description() -> None:
-    """CI Build-Arg Parity: docker-push passes git provenance args and sync reports 25-tool MCP."""
+    """CI Build-Arg Parity: docker-push passes git provenance args and sync reports 24-tool MCP."""
     ci_cfg = cast("dict[str, Any]", yaml.safe_load(FORGEJO_CI.read_text(encoding="utf-8")))
     push_steps = cast("list[dict[str, Any]]", ci_cfg["jobs"]["docker-push"]["steps"])
 
@@ -227,6 +227,6 @@ def test_ci_build_arg_parity_and_sync_short_description() -> None:
     assert "KB_BUILD_TIMESTAMP=" in build_args
 
     desc = sync_dockerhub_readme.DEFAULT_SHORT_DESCRIPTION
-    assert "25-tool MCP" in desc
-    assert "24-tool MCP" not in desc
+    assert "24-tool MCP" in desc
+    assert "25-tool MCP" not in desc
     assert len(desc) <= sync_dockerhub_readme.MAX_SHORT_DESCRIPTION_CHARS

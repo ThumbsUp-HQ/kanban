@@ -1,14 +1,9 @@
-Ticket: KAN-886
-Wiki Repository: ssh://192.168.1.100:2223/ThumbsUp-HQ/kanban.wiki.git (/home/adamoutler/kanban/thumbs-up-kanban.wiki)
-Pushed Commit SHA: 2f0692a923835b25596d7ffca818c579785466f6
-Parity Status: 1:1 PARITY EXACT
+# KAN-886 External Wiki Sync Proof (Round 2 Symmetric Telemetry Remediation)
 
-SHA-256 Verification:
-c847e977c50521cf6422174742b8d15367a89b929e943d0abd6da4557c79beb5  docs/FEATURE_COMPARISON.md
-c847e977c50521cf6422174742b8d15367a89b929e943d0abd6da4557c79beb5  /home/adamoutler/kanban/thumbs-up-kanban.wiki/Feature-Comparison.md
-
-Verified Section 6 Non-Goal Row #7 (docs/FEATURE_COMPARISON.md:155 & Feature-Comparison.md:155):
-| Telemetry & Usage Data Collection | ❌ | ✅ | ✅ | ✅ | ⚠️ | ⚠️ | ✅ | ✅ |
-
-Verified Section 6 Companion Routing Row #7 (docs/FEATURE_COMPARISON.md:168 & Feature-Comparison.md:168):
-| **7. Telemetry & Usage Data Collection** | 🔗 Companion | **FOSS:** OpenTelemetry Collector (`Apache-2.0`), Prometheus + Grafana (`Apache-2.0` / `AGPLv3`), Umami (`MIT`), Plausible CE (`AGPLv3`). **Commercial:** Datadog, PostHog Cloud, Sentry SaaS | Keep `👍kanban` zero-telemetry (`connect-src 'self' wss:` and `KB_AIR_GAP_MODE=true`); collect infrastructure metrics at your reverse proxy or container host via OpenTelemetry/Prometheus, or self-host Umami/Plausible behind your own domain if web analytics are required. |
+- External Wiki Repository: /home/adamoutler/kanban/thumbs-up-kanban.wiki
+- Prior Wiki Commit: 2f0692a923835b25596d7ffca818c579785466f6
+- Remote Push Status: Pending post-merge wiki commit & push by merge-ci (per Wave B worktree protocol; diff attached at docs/qa/KAN-886/wiki-diff.patch and docs/qa/KAN-909/wiki-diff.patch).
+- docs/FEATURE_COMPARISON.md SHA-256: d9fbf5a72311bfcdf0d02983d6c55603841b82e3906c3081f4ff88a8f6cc972e
+- thumbs-up-kanban.wiki/Feature-Comparison.md SHA-256: d9fbf5a72311bfcdf0d02983d6c55603841b82e3906c3081f4ff88a8f6cc972e (100% byte-identical)
+- Verified Section 6 Row #7: | Telemetry & Usage Data Collection | ❌ | ✅ | ✅ | ✅ | ⚠️ | ❌ | ✅ | ✅ |
+- Verified Routing Row #7 & Symmetric FAQ Competitor Telemetry Bullet: present in docs, wiki, and wikiManifest.ts

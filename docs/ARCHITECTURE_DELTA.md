@@ -34,7 +34,7 @@ Overall Implementation Status:
 | **Section 8** | Hierarchical Docs, Pages & Project Stickies | `database/models/knowledge.py`, `features/docs/` | **COMPLETE (100%)** | **VERIFIED** | ltree hierarchy, 6-color stickies, debounced complexity heuristics, lossless ACL promotion. |
 | **Section 9** | Blinking Cursor Sparkle (`✨`) Completion | `agent/sparkle/`, `editor/sparkle/` | **COMPLETE (100%)** | **VERIFIED** | Caret portal state machine, 6-row right-click disambiguation matrix, outbound secret scrubber. |
 | **Section 10** | Multi-Provider AI Engine & Harnesses | `agent/providers/`, `agent/runners/` | **COMPLETE (100%)** | **VERIFIED** | OpenAI, Ollama, Gemini, CLI pipe (`codex exec -s read-only -`), remote WSS runner. |
-| **Section 11** | Three-Surface Intent-Driven MCP Server | `mcp/surfaces/agent/`, `docs/`, `admin/` | **COMPLETE (100%)** | **VERIFIED** | 24-25 total tools (9 core agent + 1 workpad tool, 3 consolidated docs tools: search, create, update, 12 admin with action-aware scope checks), OpenAPI sync verified (275 paths, 366 operations, 384 schemas). |
+| **Section 11** | Three-Surface Intent-Driven MCP Server | `mcp/surfaces/agent/`, `docs/`, `admin/` | **COMPLETE (100%)** | **VERIFIED** | 24 total tools (9 agent tools with `workpad` folded into `update_ticket`, 3 consolidated docs tools: `search`, `create`, `update`, 12 admin with action-aware scope checks), OpenAPI sync verified (332 paths, 439 operations, 469 schemas). |
 | **Section 12** | Universal Object Graph DDL & Link Auditor | `database/models/spine.py`, `base.py` | **COMPLETE (100%)** | **VERIFIED** | 9 entity kinds, 13 link kinds, 6-class invalid link auditor, audited purger. |
 | **Section 13** | Custom Scripted Fields & Sandbox | `kanban/custom_fields/`, `kanban/sandbox/` | **COMPLETE (100%)** | **VERIFIED** | Admin-only definition gate, Wasmtime (Tier A), nsjail (Tier B sandbox), cryptographic AAL2 escalation. |
 | **Section 14** | Scripted Workflows & Transition Helpers | `database/models/workflow.py`, `kanban/issues/` | **COMPLETE (100%)** | **VERIFIED** | Sync validators, sync mutators, async agent gates with pending_agent_gate hold, E2E rework loop. |
@@ -278,12 +278,12 @@ Overall Implementation Status:
   - Authentication: OAuth 2.1 + PKCE `S256` or scoped API keys (`kb_agt_*`, `kb_doc_*`, `kb_adm_*`).
   - Progressive disclosure: `action="help"` or `identifier="help"`.
   - `InlineSafeDumper` YAML output with 3 LOD tiers (`summary`, `standard`, `full`), empty stripping and secret redaction.
-  - 24-25 Total Tools (3 isolated surfaces):
-    - `/mcp/agent` (9 core tools + 1 workpad tool = 10 tools): `search_tickets`, `read_ticket`, `create_ticket`, `update_ticket`, `begin_work`, `transition_ticket`, `complete_work`, `add_comment`, `link_objects`, `update_workpad`.
+  - 24 Total Tools (3 isolated surfaces):
+    - `/mcp/agent` (9 tools; standalone `update_workpad` retired into `update_ticket(workpad=...)`): `search_tickets` (3-param Query DSL), `read_ticket`, `create_ticket`, `update_ticket`, `begin_work`, `transition_ticket`, `complete_work` (`45s` proxy-safe gate wait), `add_comment`, `link_objects`.
     - `/mcp/docs` (3 consolidated tools): `search`, `create`, `update` (with surgical diff-patching and ETag concurrency).
     - `/mcp/admin` (12 tools): `configure_workspace`, `manage_auth_cards`, `manage_principals_and_groups`, `manage_access_policies`, `architect_project`, `manage_cycles_and_modules`, `manage_custom_fields_and_scripts`, `manage_workflow_interceptors`, `manage_ai_and_agent_runners`, `override_ticket_provenance`, `audit_and_purge_object_links`, `destructive_lifecycle` (2-stage confirmation).
 - **Implementation Evidence:**
-  - Surfaces: `mcp/surfaces/agent/` (10 tools), `mcp/surfaces/docs/` (3 tools), `mcp/surfaces/admin/` (12 tools).
+  - Surfaces: `mcp/surfaces/agent/` (9 tools), `mcp/surfaces/docs/` (3 tools), `mcp/surfaces/admin/` (12 tools).
   - Scope Enforcement: All 12 `/mcp/admin` tools are registered in `mcp/auth.py` `SCOPE_REQUIREMENTS` with action-aware scope evaluation (`admin:read` for inspection, `admin:write` for mutations, `admin:destructive` for purge/delete actions).
   - Aliases: `project` is aliased to `project_key` in `manage_ai_and_agent_runners` and `architect_project`.
   - Serialization: `mcp/yaml_out.py` (`InlineSafeDumper`), `mcp/errors.py` (50 canonical error codes).
@@ -474,7 +474,7 @@ Overall Implementation Status:
 2. **Export Workflow Models in Database Package:**
    Update `database/models/__init__.py` to import and re-export `WorkflowTransitionHook`, `WorkflowTransitionExecution`, and `WorkflowHookInvocation` from `database/models/workflow.py`.
 3. **Reconcile Stale MCP Unit Tests:**
-   Update `mcp/tests/test_protocol.py` and `mcp/tests/agent/test_search_tickets.py` to recognize the 9 agent tools (plus `update_workpad`), and update `mcp/tests/admin/test_manage_cycles_and_modules.py` to reflect the Tool 6 repo binding contract.
+   Update `mcp/tests/test_protocol.py` and `mcp/tests/agent/test_search_tickets.py` to recognize the 9 `/mcp/agent` tools (with `workpad` folded into `update_ticket`), and update `mcp/tests/admin/test_manage_cycles_and_modules.py` to reflect the Tool 6 repo binding contract.
 
 ### Phase 1: Search & AI Provider Extensions (P1)
 1. **Dense Vector Hybrid Search Pipeline (Completed):**

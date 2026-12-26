@@ -1,0 +1,824 @@
+diff --git a/Automating-Workflows-and-QA-Gates.md b/Automating-Workflows-and-QA-Gates.md
+index 706f1c2..e3a72ba 100644
+--- a/Automating-Workflows-and-QA-Gates.md
++++ b/Automating-Workflows-and-QA-Gates.md
+@@ -56,7 +56,7 @@ Configure column rules, timeouts, and repository mirrors visually in **Project S
+ ![Workflow Transition Studio Rules and Order](images/15-workflow-transition-studio.png)
+ 
+ ### Studio Capabilities
+-- **Project Default Gate Timeout:** Set a project-wide deadline (`1,000` to `600,000` ms, up to 10 minutes, with quick presets `60s`, `3m`, `5m`, `10m`) inherited by hooks unless overridden per hook.
++- **Project Default Gate Timeout:** Set a project-wide deadline (`1,000` to `3,600,000` ms, up to 60 minutes, with quick presets `1m`, `5m`, `10m`, `20m`, `30m`, `60m`) inherited by hooks unless overridden per hook.
+ - **Transition Rule Cards:** Attach multiple hooks to any column move (such as `* Any State -> Done`, `In Progress -> In Review`, or `In Review -> Done`) and reorder them by dragging.
+ - **Scoped Field Mutations:** Explicitly check which fields (`labels`, `priority`, `assignees`, `start_date`, `due_date`, `cycle`, or `custom_fields.<slug>`) a mutator is allowed to edit.
+ 
+@@ -68,7 +68,7 @@ Configure column rules, timeouts, and repository mirrors visually in **Project S
+ 2. **Pick a Transition Rule:** Locate the rule card for your column move (or click **+ Add Transition Rule**).
+ 3. **Click + Add Hook:** Open the **Attach Workflow Helper Hook** dialog.
+ 4. **Name & Choose Hook Kind:** Enter a Hook Name (for example `reality-checker-done-gate`), choose `sync_validator`, `sync_mutator`, or `agent_interceptor`, and select `fail_closed` or `fail_open_warn`.
+-5. **Select Wasm Module or AI Agent:** Pick an approved Wasm module or registered Agent Definition. The dialog pulls the agent's timeout (`1,000` to `600,000` ms, up to 10 minutes) and lets you allow specific mutable fields.
++5. **Select Wasm Module or AI Agent:** Pick an approved Wasm module or registered Agent Definition. The dialog pulls the agent's timeout (`1,000` to `3,600,000` ms, up to 60 minutes) and lets you allow specific mutable fields.
+ 6. **Click Attach Hook** to save it to the pipeline.
+ 7. **Test in Dry-Run:** Click **Dry-Run Against Sample Ticket**, pick a sample fixture or live ticket, and click **Run Dry-Run** to inspect hook timings (`1.2ms`, `3.4ms`), logs, and verdicts before enabling it on live sprints.
+ 
+@@ -115,7 +115,7 @@ AI reviewers need to verify actual code, diffs, and screenshots without risking
+ 
+ ### Binding a Repository Mirror
+ 1. Scroll to **Git Repository Bindings** on `/projects/<PROJECT_KEY>/settings/workflows` (or call `POST /api/v1/projects/{project}/repo-bindings`) and click **+ Bind Git Repository**.
+-2. Enter a **Repository Identifier / Slug** (for example `core-engine`), **Remote Git URL** (`https://...` or `git@...`; private/loopback/metadata IPs are blocked by SSRF rules), **Default Branch / Ref** (`main`), **Access Mode** (`bare_git_tools` or `ro_vfs_mount`), and optional credential (`workspace-pat` or `ssh-key`).
++2. Enter a **Repository Identifier / Slug** (for example `core-engine`), **Remote Git URL** (`https://git.example.com/org/repo.git` or `git@...`; private/loopback/metadata IPs are blocked by SSRF rules), **Default Branch / Ref** (`main`), **Access Mode** (`bare_git_tools` or `ro_vfs_mount`), and optional credential (`workspace-pat` or `ssh-key`).
+ 3. Click **Bind Repository**, then click **Refresh Mirror** (`POST /api/v1/repo-bindings/{binding_id}/refresh`) to verify the latest commit SHA.
+ 4. Before every AI gate run, `MirrorManager` refreshes the bare mirror at `<KANBAN_REPO_MIRROR_DIR>/<workspace_id>/<binding_id>.git` with `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null`, pinning the review to `repo_context.head_commit`.
+ 
+@@ -132,7 +132,7 @@ When an `agent_interceptor` runs with `bare_git_tools` or `ro_vfs_mount`, it rec
+ | `repo_git_log` | Commit log leading to pinned commit (`path`, `max_commits` 1..50). | Read-only |
+ | `repo_git_diff` | Unified diff from `base_ref` to pinned commit. | Secret blocks stripped |
+ 
+-During execution, `InAppSdkHarness` caps tool usage at `MAX_TURNS_LIMIT = 7` turns, `MAX_TOOL_CALLS_LIMIT = 28` calls, and `81,920` bytes (`80 KiB`) total text output, followed by a final verdict turn with tools disabled.
++During execution, `InAppSdkHarness` caps tool usage at `MAX_TURNS_LIMIT = 7` turns, `MAX_TOOL_CALLS_LIMIT = 28` calls, and `81,920` bytes (`80 KiB`) total text output, reserving up to `300,000` ms (`5m`, `MAX_FINAL_VERDICT_RESERVE_MS`) before the outer gate deadline for a final verdict turn with tools disabled.
+ 
+ ### Clean-Room Evidence Rules & Error vs. Veto Semantics
+ - **Placeholder Resolution:** `HARDENED_GATE_PREAMBLE` resolves placeholders like `<TICKET_ID>` or `<ISSUE_KEY>` directly to `transition.issue` (for example `docs/qa/<transition.issue>/`).
+@@ -148,9 +148,9 @@ During execution, `InAppSdkHarness` caps tool usage at `MAX_TURNS_LIMIT = 7` tur
+ 
+ Set up an automated clean-room QA gate over your Git repo in four steps:
+ 
+-1. **Step 1 - Connect an AI Provider (`/admin/ai`):** Register OpenAI, Google Gemini, or local Ollama, click **Probe Models**, and set a cutoff timeout (`1,000` to `600,000` ms; for Ollama, confirm `Context Window (num_ctx)` under Advanced Settings).
++1. **Step 1 - Connect an AI Provider (`/admin/ai`):** Register OpenAI, Google Gemini, or local Ollama, click **Probe Models**, and set a cutoff timeout (`1,000` to `3,600,000` ms; for Ollama, confirm `Context Window (num_ctx)` under Advanced Settings).
+ 2. **Step 2 - Bind a Read-Only Git Mirror (`/projects/<KEY>/settings/workflows`):** Add your repository under **Git Repository Bindings** (`bare_git_tools` or `ro_vfs_mount`) and click **Refresh Mirror**.
+-3. **Step 3 - Register & Validate Your QA Agent (`/admin/agents`):** Create `@reality-checker` with `in_app_sdk`, select your probed model and `bare_git_tools`, pick read-only MCP tools (`search_tickets`, `read_ticket`, `search_knowledge`, `read_doc`), set `timeout_ms` (default `60,000` ms, up to `600,000` ms), and click **Test Validation**.
++3. **Step 3 - Register & Validate Your QA Agent (`/admin/agents`):** Create `@reality-checker` with `in_app_sdk`, select your probed model and `bare_git_tools`, pick read-only MCP tools (`search_tickets`, `read_ticket`, `search_knowledge`, `read_doc`), set `timeout_ms` (default `60,000` ms, up to `3,600,000` ms), and click **Test Validation**.
+ 4. **Step 4 - Attach `* Any State -> Done` (`+ Workflow` on Done column):** Select `From State: * Any State`, `To State: Done`, `Hook Kind: agent_interceptor`, your `@reality-checker` agent, and `Failure Policy: Fail-Closed`.
+ 
+ ![Edit @reality-checker Agent Definition with Probed Models](images/64-agent-qa-done-definition.png)
+@@ -183,11 +183,11 @@ Compare what happens on a real board when tickets try to enter **Done**:
+ <details>
+ <summary>Full 7-step walkthrough: Reality-Checker Done Gate with self-hosted Ollama (nemotron-3-super:latest)</summary>
+ 
+-1. **Probe Self-Hosted Ollama (`/admin/ai`):** Register your local or LAN Ollama host (such as `http://127.0.0.1:11434` or `http://ollama.internal:11434`), click **Probe Models**, allowlist `nemotron-3-super:latest`, and set a `60000` ms+ cutoff timeout.
++1. **Probe Self-Hosted Ollama (`/admin/ai`):** Register your local or LAN Ollama host (such as `http://127.0.0.1:11434` or `http://ollama.example.com:11434`), click **Probe Models**, allowlist `nemotron-3-super:latest`, and set a `60000` ms+ cutoff timeout.
+ 
+ ![Step 1: Ollama Provider Probed with nemotron-3-super:latest](images/rc-ollama-01-provider-probe.png)
+ 
+-2. **Define `@reality-checker` (`/admin/agents`):** Select `in_app_sdk`, `ollama`, `nemotron-3-super:latest`, and `60000` ms+ timeout (supported up to `600,000` ms).
++2. **Define `@reality-checker` (`/admin/agents`):** Select `in_app_sdk`, `ollama`, `nemotron-3-super:latest`, and `60000` ms+ timeout (supported up to `3,600,000` ms).
+ 
+ ![Step 2: Reality-Checker Agent Definition](images/rc-ollama-02-agent-definition.png)
+ 
+diff --git a/Configuration-Value-Reference.md b/Configuration-Value-Reference.md
+new file mode 100644
+index 0000000..6c895af
+--- /dev/null
++++ b/Configuration-Value-Reference.md
+@@ -0,0 +1,87 @@
++# Environment Variables, Docker Volumes, and Ports Reference
++
++Copy-paste cheat sheet of every `KB_*` and `KANBAN_*` environment variable, persistent `/var/lib/kanban/data` volume path, and container port.
++
++## Minimal Production .env Template
++
++```dotenv
++KB_DOMAIN=kanban.example.com
++KB_PUBLIC_ORIGIN=https://kanban.example.com
++KB_TRUSTED_PROXIES=172.28.0.10/32,127.0.0.1/32
++KB_DATA_DIR=/var/lib/kanban/data
++KB_AIR_GAP_MODE=false
++AI_PROVIDER=gemini
++KANBAN_OLLAMA_NUM_CTX=65536
++KB_TRASH_RETENTION_DAYS=30
++KB_ENABLE_ISSUE_EXPORT=true
++KB_ENABLE_ISSUE_IMPORT=true
++```
++
++## Environment Variables
++
++| Key | Type | Default | Description |
++| :--- | :--- | :--- | :--- |
++| `KB_PUBLIC_ORIGIN` | string (origin URL) | `http://localhost:8080 (standalone) / https://kanban.example.com (prod)` | Canonical public origin for OIDC callbacks, CSP connect-src, WebSocket origin checks, and WebAuthn rp_id auto-derivation. |
++| `KB_EXTRA_PUBLIC_ORIGINS` | string (CSV or JSON array) | `(empty)` | Optional comma-separated extra authorized HTTPS origins for multi-domain SAN hosting. |
++| `KB_TRUSTED_PROXIES` | string (CSV CIDRs) | `"" (empty / disabled)` | Trusted reverse-proxy CIDRs permitted to supply X-Forwarded-Proto and X-Forwarded-Host headers (e.g. 172.28.0.10/32,127.0.0.1/32). |
++| `KB_WEBAUTHN_RP_ID` | string (ASCII FQDN) | `(auto-derived from KB_PUBLIC_ORIGIN)` | Optional WebAuthn Relying Party domain override. Leave unset in single-domain setups; changing invalidates existing passkeys (URI-04). |
++| `KB_DATA_DIR` | string (filesystem path) | `/var/lib/kanban/data` | Canonical persistent storage root (STOR-01) for attachments, git-mirrors, backups, imports, and secrets/keyring.json. |
++| `DATABASE_URL` | string (URL) | `postgresql://<db_user>:[REDACTED:CONNECTION_URI]@localhost:5432/kanban` | PostgreSQL connection string with UTF-8 and RLS support. |
++| `KANBAN_STANDALONE_MODE` | boolean | `false` | Single-container standalone flag. Gates nsjail sandboxes. |
++| `KANBAN_SECRET_KEY` | string (min 32 chars) | `(required)` | Cryptographic key for signing session cookies and tokens. |
++| `AI_PROVIDER` | enum (openai, gemini, ollama, custom) | `gemini` | Default active AI engine provider for sparkle completions. |
++| `RUNNER_MTLS_CERT_PATH` | string (filesystem path) | `/etc/kanban/certs/client.crt` | Client cert for outbound mTLS remote repository runners. |
++| `KANBAN_REPO_MIRROR_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Primary root directory for read-only project bare Git mirrors. |
++| `KANBAN_GIT_MIRRORS_DIR` | string (filesystem path) | `/var/lib/kanban/data/git-mirrors` | Fallback alias directory for bare Git mirror storage. |
++| `KANBAN_ALLOW_FILE_PROTOCOL_MIRRORS` | enum (0, 1) | `0` | Permit local file:// bare mirrors in gate worker tests (set 1 only in test harnesses). |
++| `KANBAN_OLLAMA_NUM_CTX` | integer (2048..262144) | `65536` | Default Ollama context window (num_ctx) when omitted from provider settings. |
++| `KB_AIR_GAP_MODE` | boolean | `false` | Fail-closed air-gap mode blocking cloud AI calls and external webhooks. |
++| `KB_MCP_MODE` | enum (in_process, internal_hmac) | `in_process (standalone) / internal_hmac (compose)` | MCP transport auth mode; internal_hmac signs app_net calls with role-bound HMAC and verifies OAuth JWTs via public JWKS without holding MASTER_KEK. |
++| `KANBAN_SANDBOX_ADDR` | string (host:port or unix:/path) | `script-sandbox:9050 (compose)` | Remote Tier B sandbox IPC endpoint for RemoteSandboxTierBRunner over isolated sandbox_net (fails closed with 503 SANDBOX_UNAVAILABLE). |
++| `KANBAN_DB_PASSWORD_FILE` | string (secret file path) | `/run/secrets/kanban_db_password (compose)` | Docker secret file supplying kanban_app PostgreSQL password via database/dsn.py. |
++| `KANBAN_MIGRATOR_PASSWORD_FILE` | string (secret file path) | `/run/secrets/kanban_migrator_password (compose)` | Docker secret file supplying kanban_migrator DDL password for migrations. |
++| `KANBAN_MASTER_KEK_FILE` | string (secret file path) | `/run/secrets/kanban_master_kek (compose)` | Docker secret file supplying root MASTER_KEK without cleartext env vars. |
++| `KANBAN_VALKEY_PASSWORD_FILE` | string (secret file path) | `/run/secrets/kanban_valkey_password (compose)` | Docker secret file supplying Valkey 8 ACL password on data_net. |
++
++## Persistent Docker Volumes and Paths
++
++| Contract | Container Path | Compose Volume | Env Override | Purpose |
++| :--- | :--- | :--- | :--- | :--- |
++| `STOR-01` | `/var/lib/kanban/data` | `kanban_data` | `KB_DATA_DIR` | Standalone persistent data root (embedded PG, blobs, backups, keyring). |
++| `STOR-02` | `/var/lib/kanban/data/attachments` | `attachments_data` | `KANBAN_ATTACHMENT_DIR` | Content-addressed ticket attachments, project icons, and avatars. |
++| `STOR-03` | `/var/lib/kanban/data/git-mirrors` | `git_mirrors_data` | `KANBAN_REPO_MIRROR_DIR` | Shared bare Git mirrors mounted :ro by agent-runtime for QA gates. |
++| `STOR-04` | `/var/lib/kanban/data/backups` | `backups_data` | `KB_BACKUP_DIR` | Encrypted .kbbak/.kbkp server snapshots and schedule retention files. |
++| `STOR-05` | `/var/lib/kanban/data/imports` | `imports_data` | `KANBAN_IMPORTS_DIR` | Staged Jira, Linear, GitHub, and Plane migration bundles. |
++| `STOR-06` | `/var/lib/kanban/data/secrets/keyring.json` | `kanban_data` | `KANBAN_KEYRING_FILE` | Root keyring (MASTER_KEK, KB_AUTH_PEPPER, SESSION_HMAC_KEY; mode 0600). |
++| `STOR-07` | `/run/kanban` | `(tmpfs, size=16m)` | `KB_RUN_DIR` | Ephemeral runtime setup token and local IPC sockets (never stateful). |
++| `STOR-08` | `/var/lib/kanban-runner` | `(host runner state)` | `KB_RUNNER_STATE_DIR` | Remote mTLS agent-runner daemon certificates and enrollment state. |
++
++## Network Ports
++
++| Port | Mode | Exposure | Purpose |
++| :--- | :--- | :--- | :--- |
++| `8080/tcp` | Standalone container | 127.0.0.1:8080:8080 (behind reverse proxy) | All-in-one Web UI, REST API, WebSocket /ws, SSE /sse, and /mcp/*. |
++| `80/tcp, 443/tcp+udp` | Production Compose (Caddy) | edge_net public ingress | HTTPS + HTTP/3 ingress with automatic Let's Encrypt TLS termination. |
++| `8444/tcp` | Production Compose (Caddy) | edge_net mTLS runner ingress | Mutual TLS WebSocket endpoint (/api/v1/agent-runners/ws) for runners. |
++| `8000/tcp` | Production Compose (internal) | app_net only (kanban-api, mcp-server) | Internal Uvicorn HTTP/WebSocket ports behind Caddy reverse proxy. |
++| `5432/tcp` | Production Compose (internal) | data_net only (postgres) | PostgreSQL 16 + pgvector DB tier (unreachable from edge_net/sandbox_net). |
++| `6379/tcp` | Production Compose (internal) | data_net only (valkey) | Valkey rate-limiter and pub/sub cache with ACL auth. |
++
++## Custom Field Execution Tiers
++
++| Tier | Latency Budget | Standalone Mode | Multi-Container Compose | Best Used For |
++| :--- | :--- | :--- | :--- | :--- |
++| **scalar** | <1ms | Supported | Supported | Static metadata, manual attributes, default strings. |
++| **formula** | <5ms | Supported | Supported | In-process Python AST math, date arithmetic, conditionals. |
++| **wasm** | <25ms | Supported | Supported | Compiled C, Rust, or AssemblyScript wasmtime runtime. |
++| **nsjail** | <250ms | Gated (Fail-closed) | Supported | Isolated Linux namespace sandbox container. |
++
++## System Roles and Capabilities
++
++| Role | Scope | Description |
++| :--- | :--- | :--- |
++| **SERVER_ADMIN** | Server | Full administrative authority over authentication and runners. |
++| **WORKSPACE_ADMIN** | Workspace | Workspace policy, user provisioning, and group management. |
++| **PROJECT_ADMIN** | Project | Project workflows, transition helpers, and custom fields. |
++| **MEMBER** | Project/Workspace | Create, edit, transition, and comment on work items and docs. |
++| **VIEWER** | Project/Workspace | Read-only access to work items, boards, and docs. |
+\ No newline at end of file
+diff --git a/Connecting-Coding-Agents-via-MCP.md b/Connecting-Coding-Agents-via-MCP.md
+index 7c7a867..da479f2 100644
+--- a/Connecting-Coding-Agents-via-MCP.md
++++ b/Connecting-Coding-Agents-via-MCP.md
+@@ -2,7 +2,7 @@
+ 
+ Most issue trackers bolt on the Model Context Protocol (MCP) by wrapping 70 to 120 raw REST endpoints 1:1. Before your coding agent reads its first ticket, that tool list burns 15,000 to 25,000 context tokens, crowds out your code, and tempts the model into multi-step CRUD mistakes.
+ 
+-👍kanban takes the opposite approach. Its coding surface (`/mcp/agent`) exposes just **10 focused tools** under a 2,450-token schema ceiling (~2,378 tokens measured), uses plain ticket keys like `KAN-42` instead of UUIDs, returns compact YAML that cuts response size by ~35% compared to JSON, and gives coding sessions **zero delete or admin tools**.
++👍kanban takes the opposite approach. Its coding surface (`/mcp/agent`) exposes just **9 focused tools** under a 2,450-token schema ceiling (~1,759 tokens measured), uses plain ticket keys like `KAN-42` instead of UUIDs, returns compact YAML that cuts response size by ~35% compared to JSON, and gives coding sessions **zero delete or admin tools**.
+ 
+ ---
+ 
+@@ -102,12 +102,12 @@ Or paste the JSON entry directly:
+ ## Scope Tiers
+ ### The Three Isolated MCP Surfaces
+ 
+-Instead of mixing coding, documentation, and destructive server administration into one bloated endpoint, 👍kanban splits its **25 tools** across three isolated streamable HTTP endpoints (`2025-06-18` MCP specification):
++Instead of mixing coding, documentation, and destructive server administration into one bloated endpoint, 👍kanban splits its **24 tools** across three isolated streamable HTTP endpoints (`2025-06-18` MCP specification):
+ 
+ ```mermaid
+ flowchart TD
+     subgraph Hub["👍kanban Isolated MCP Endpoints"]
+-        Agent["/mcp/agent - 10 Coding & QA Tools - <= 2,450 token budget - Zero delete/admin tools"]
++        Agent["/mcp/agent - 9 Coding & QA Tools - <= 2,450 token budget - Zero delete/admin tools"]
+         Docs["/mcp/docs - 3 Docs & Sticky Tools - <= 1,350 token budget - Search, Create, Diff-Patch"]
+         Admin["/mcp/admin - 12 Admin & Ops Tools - Requires AAL2 - 2-Stage Delete Confirmation"]
+     end
+@@ -125,11 +125,11 @@ flowchart TD
+ 
+ | Endpoint | Tools | Schema Size | Who Uses It | Safety Boundary |
+ | :--- | :---: | :--- | :--- | :--- |
+-| `/mcp/agent` | 10 | ~2,378 tokens (<= 2,450 cap) | Coding, testing, and QA agents | Read/write tickets, comments, links, workpads, and workflow moves. Zero admin or delete tools. |
++| `/mcp/agent` | 9 | ~1,759 tokens (<= 2,450 cap) | Coding, testing, and QA agents | Read/write tickets, comments, links, workpads (via `update_ticket`), and workflow moves. Zero admin or delete tools. |
+ | `/mcp/docs` | 3 | ~993 tokens (<= 1,350 cap) | Documentation and knowledge bots | `search`, `create`, and `update` (including surgical diff-patching) across Docs, Pages, and Stickies. |
+ | `/mcp/admin` | 12 | ~6,167 tokens | DevOps and workspace admins | Requires AAL2 step-up auth plus two-stage cryptographic confirmation for destructive operations. |
+ 
+-See [MCP Tools and Commands](MCP-Tools-and-Commands) for the complete parameter reference across all 25 tools.
++See [MCP Tools and Commands](MCP-Tools-and-Commands) for the complete parameter reference across all 24 tools.
+ 
+ ---
+ 
+@@ -194,9 +194,9 @@ Stop storing long-lived static API keys in CI secrets. Under **Workload Identity
+ ### Configuring a CI/CD Workload Policy
+ 1. Open `/admin/mcp` (or `/settings/mcp`) and click **+ Add Workload Policy**.
+ 2. Pick a preset or enter custom claims:
+-   - **GitHub Actions:** Issuer `https://token.actions.githubusercontent.com`, Subject pattern `repo:my-org/my-repo:ref:refs/heads/main`.
++   - **GitHub Actions:** HTTPS issuer host `token.actions.githubusercontent.com` ([OIDC discovery](https://token.actions.githubusercontent.com/.well-known/openid-configuration)), Subject pattern `repo:my-org/my-repo:ref:refs/heads/main`.
+    - **GitLab CI:** Issuer `https://gitlab.com`, Subject pattern `project_path:my-group/my-project:ref_type:branch:ref:main`.
+-   - **Kubernetes:** Issuer `https://kubernetes.default.svc.cluster.local`, Subject pattern `system:serviceaccount:default:ci-runner`.
++   - **Kubernetes:** Cluster OIDC issuer (`https://oidc.eks.example.com/id/...` or internal `kubernetes.default.svc.cluster.local` over HTTPS), Subject pattern `system:serviceaccount:default:ci-runner`.
+ 3. Choose the target surface (`/mcp/agent` or `/mcp/docs`), allowed project scopes, capability mask, and maximum token TTL (`<= 86400` seconds).
+ 4. Save the policy. Your CI job can now request an ephemeral token per run with zero static passwords.
+ 
+@@ -241,9 +241,9 @@ flowchart TD
+ Coding agents follow a four-step loop on `/mcp/agent`:
+ 
+ 1. `read_ticket(identifier="KAN-42")` to inspect requirements and acceptance criteria.
+-2. `begin_work(identifier="KAN-42", plan_markdown="...")` to claim a 15-minute lease, move the card to `In Progress`, and record the plan.
+-3. `update_workpad(identifier="KAN-42", body_markdown="...")` to log test runs and intermediate notes without spamming human comments.
+-4. `complete_work(identifier="KAN-42", summary_markdown="...", verification_proof={...})` or `transition_ticket(identifier="KAN-42", to_state="Done")` to close the ticket.
++2. `begin_work(identifier="KAN-42", plan="...")` (accepting a single key or batch array up to 25 keys) to claim a 15-minute lease, move the card to `In Progress`, and record the plan.
++3. `update_ticket(identifier="KAN-42", workpad="...")` (or surgical `original_text` / `replacement_text` snippet patching) to log test runs and intermediate notes in the private `🤖 Workpad` without spamming human comments.
++4. `complete_work(identifier="KAN-42", summary="...", verification_proof={...})` (single or batch, waiting up to `45s` proxy-safely for attached gates) or `transition_ticket(identifier="KAN-42", to_state="Done")` to close the ticket.
+ 
+ If a [Workflow QA Gate](Automating-Workflows-and-QA-Gates) is attached to `Done`, the server runs the clean-room reviewer automatically, records its `{passed, comment}` review on the ticket, and returns self-guiding error codes if something needs fixing:
+ 
+diff --git a/Feature-Comparison.md b/Feature-Comparison.md
+index 099ffc7..88c852e 100644
+--- a/Feature-Comparison.md
++++ b/Feature-Comparison.md
+@@ -49,7 +49,7 @@ Vibe Kanban and OpenAI Symphony are permissive `Apache-2.0` (`✅`): Vibe Kanban
+ | Sync Transition Gates | ✅ | 🔐 | 💰 | ❌ | ❌ | ❌ | ✅ | ✅ |
+ | Async :ro Repo Gate | ✅ | ❌ | ❌ | 💸 | ❌ | ❌ | ❌ | ❌ |
+ 
+-Businessmap includes a native OAuth Remote MCP server in its entry Standard plan `AI Tools` (`✅`), Codebeamer announced a read-only `Codebeamer AI MCP Server` preview on December 1, 2026 under its paid Codebeamer AI add-on (`⚠️`), Vibe Kanban bundles `--mcp` directly (`✅` with partial `--mode orchestrator` scoping `⚠️`), and Jira and GitHub ship MCP through separate external connectors or packages (`🆓🔌`) that expose broad JSON schemas rather than low-token YAML intent surfaces (GitHub's `github-mcp-server` supports `--toolsets` filtering `⚠️`). Plane moved `plane-mcp-server` into a private closed-source repository on December 18, 2026 (`makeplane/plane-mcp-server#316` / `#324`), shipping prebuilt `plane-mcp-server` wheels to PyPI (`~30-33` action-dispatch tools) and hosting OAuth MCP at `mcp.plane.so` for Plane Cloud (`🔐`): self-hosted OAuth MCP app registration and bundled `/mcp` deployment require closed-source Plane Commercial Edition (self-hosted AGPLv3 Community Edition lacks OAuth app registration, forcing local `stdio` PAT mode where multiple `/api/v1/` endpoints and PQL filters `404` or silently no-op against CE), while native Plane AI, AI Credits (`0` on Free, `500/seat` on Pro, `1,000/seat` on Business), and native AI Agents require paid subscriptions (`💰` / `💸`). OpenAI Symphony does not expose an MCP server (`❌`): it drives a `codex app-server` subprocess over stdio JSON-RPC (relying on metered OpenAI/Codex billing `💸` or external `codex --oss` Ollama configuration `🆓🔌`), passes through raw host-authenticated tracker tools (`linear_graphql`, `github_api`, `asana_api`) without project-boundary scoping or 2-stage delete gates (`❌`), and runs read-write workspace clones (`approval_policy: never`, `networkAccess: true`). On AI authoring, Atlassian Rovo (`💰` bundled into paid Cloud tiers with pooled monthly Rovo credits and `💸` metered credit overages, excluded on Free), Plane AI (`💰` / `💸`, excluded on Free and AGPLv3 CE), and GitHub Copilot (`🔐` free tier cap / `💸` paid) fairly offer prompt-driven generation, summaries, and chat assistance (with Copilot also providing inline IDE autocomplete), whereas **`👍kanban`** delivers built-in BYOK inline editor ghost-text autocomplete (Sparkle) directly inside ticket, sticky, comment, and doc editors with `<20ms` server-side RLS context assembly (`18ms` `READ ONLY` query) followed by provider-dependent streaming LLM generation (`1,500ms` cloud default, `3,000ms` local Ollama default with `think: false` and `num_ctx: 4096`). For machine-readable discovery and skills, GitHub ships the `gh skill` CLI (`v2.90.0`) alongside `docs.github.com/llms.txt` (`🆓🔌`), while Jira (`atlassian.com/llms.txt`), Vibe Kanban (`vibekanban.com/docs/llms.txt`), OpenAI Symphony (repo-local `.codex/skills/`), and Businessmap (`businessmap.io/llms.txt`) publish vendor-hosted `llms.txt` or repo-skill subsets without per-instance signed catalogs (`⚠️`), Plane pairs vendor-hosted `llms.txt` and `.well-known/agent-card.json` / `mcp.json` manifests with Pro-gated AI Skills (`🔐`), and Codebeamer omits both (`❌`). On synchronous workflow gates, Jira includes built-in blocking workflow validators (Field Required, Regex, Date, Parent, and Permission checks) on Free and Standard with a 10-user Free cap while custom expression or script validators require Forge `jira:workflowValidator` apps or paid ScriptRunner/JMWE (`🔐`), and Businessmap includes synchronous Arrival/Departure Rules and Exit Criteria in Standard (`✅`, whereas event-driven Business Rules automation is an add-on `💸`), alongside Codebeamer (`✅`). None of the other seven holds Kanban transitions in a non-blocking provisional gate while an agent forensically audits a read-only repository mount (`❌`) - GitHub only runs metered or capped post-event Actions or Copilot checks (`💸`). **`👍kanban`** ships three built-in intent-scoped MCP surfaces (`/mcp/agent` with 10 tools under `<= 2,450` estimated schema tokens `[chars/4]`, `/mcp/docs` with 3 tools under `<= 1,350` estimated schema tokens, and 12 isolated `/mcp/admin` governance tools, with configurable `summary`/`standard`/`full` compact YAML detail tiers cutting response payloads `>=78%` and 2-stage `request_delete` -> `execute_delete` confirmation), vendor-neutral BYOK Cloud AI (`openai`, `gemini`) and native air-gapped `ollama`, per-instance `GET /llms.txt`, `/llms-full.txt`, `/llms-skills/{slug}.md`, and `/api/v1/system/skills` with SHA-256 content checksums, `<25ms` synchronous Wasm transition validators, and two-phase non-blocking async agent transition gates (`⏳🤖` -> `✅🤖`/`🛑🤖`) over `:ro` repository mounts (`✅`). In addition, `👍kanban` delivers cached `summary` detail-tier responses for `<50ms` first-token agent reads and dedicated per-issue agent workpad slots with rework circuit breakers.
++Businessmap includes a native OAuth Remote MCP server in its entry Standard plan `AI Tools` (`✅`), Codebeamer announced a read-only `Codebeamer AI MCP Server` preview on December 1, 2026 under its paid Codebeamer AI add-on (`⚠️`), Vibe Kanban bundles `--mcp` directly (`✅` with partial `--mode orchestrator` scoping `⚠️`), and Jira and GitHub ship MCP through separate external connectors or packages (`🆓🔌`) that expose broad JSON schemas rather than low-token YAML intent surfaces (GitHub's `github-mcp-server` supports `--toolsets` filtering `⚠️`). Plane moved `plane-mcp-server` into a private closed-source repository on December 18, 2026 (`makeplane/plane-mcp-server#316` / `#324`), shipping prebuilt `plane-mcp-server` wheels to PyPI (`~30-33` action-dispatch tools) and hosting OAuth MCP at `mcp.plane.so` for Plane Cloud (`🔐`): self-hosted OAuth MCP app registration and bundled `/mcp` deployment require closed-source Plane Commercial Edition (self-hosted AGPLv3 Community Edition lacks OAuth app registration, forcing local `stdio` PAT mode where multiple `/api/v1/` endpoints and PQL filters `404` or silently no-op against CE), while native Plane AI, AI Credits (`0` on Free, `500/seat` on Pro, `1,000/seat` on Business), and native AI Agents require paid subscriptions (`💰` / `💸`). OpenAI Symphony does not expose an MCP server (`❌`): it drives a `codex app-server` subprocess over stdio JSON-RPC (relying on metered OpenAI/Codex billing `💸` or external `codex --oss` Ollama configuration `🆓🔌`), passes through raw host-authenticated tracker tools (`linear_graphql`, `github_api`, `asana_api`) without project-boundary scoping or 2-stage delete gates (`❌`), and runs read-write workspace clones (`approval_policy: never`, `networkAccess: true`). On AI authoring, Atlassian Rovo (`💰` bundled into paid Cloud tiers with pooled monthly Rovo credits and `💸` metered credit overages, excluded on Free), Plane AI (`💰` / `💸`, excluded on Free and AGPLv3 CE), and GitHub Copilot (`🔐` free tier cap / `💸` paid) fairly offer prompt-driven generation, summaries, and chat assistance (with Copilot also providing inline IDE autocomplete), whereas **`👍kanban`** delivers built-in BYOK inline editor ghost-text autocomplete (Sparkle) directly inside ticket, sticky, comment, and doc editors with `<20ms` server-side RLS context assembly (`18ms` `READ ONLY` query) followed by provider-dependent streaming LLM generation (`1,500ms` cloud default, `3,000ms` local Ollama default with `think: false` and `num_ctx: 4096`). For machine-readable discovery and skills, GitHub ships the `gh skill` CLI (`v2.90.0`) alongside `docs.github.com/llms.txt` (`🆓🔌`), while Jira (`atlassian.com/llms.txt`), Vibe Kanban (`vibekanban.com/docs/llms.txt`), OpenAI Symphony (repo-local `.codex/skills/`), and Businessmap (`businessmap.io/llms.txt`) publish vendor-hosted `llms.txt` or repo-skill subsets without per-instance signed catalogs (`⚠️`), Plane pairs vendor-hosted `llms.txt` and `.well-known/agent-card.json` / `mcp.json` manifests with Pro-gated AI Skills (`🔐`), and Codebeamer omits both (`❌`). On synchronous workflow gates, Jira includes built-in blocking workflow validators (Field Required, Regex, Date, Parent, and Permission checks) on Free and Standard with a 10-user Free cap while custom expression or script validators require Forge `jira:workflowValidator` apps or paid ScriptRunner/JMWE (`🔐`), and Businessmap includes synchronous Arrival/Departure Rules and Exit Criteria in Standard (`✅`, whereas event-driven Business Rules automation is an add-on `💸`), alongside Codebeamer (`✅`). None of the other seven holds Kanban transitions in a non-blocking provisional gate while an agent forensically audits a read-only repository mount (`❌`) - GitHub only runs metered or capped post-event Actions or Copilot checks (`💸`). **`👍kanban`** ships three built-in intent-scoped MCP surfaces (`/mcp/agent` with 9 tools under `<= 2,450` estimated schema tokens `[chars/4]`, `/mcp/docs` with 3 tools under `<= 1,350` estimated schema tokens, and 12 isolated `/mcp/admin` governance tools, with configurable `summary`/`standard`/`full` compact YAML detail tiers cutting response payloads `>=78%` and 2-stage `request_delete` -> `execute_delete` confirmation), vendor-neutral BYOK Cloud AI (`openai`, `gemini`) and native air-gapped `ollama`, per-instance `GET /llms.txt`, `/llms-full.txt`, `/llms-skills/{slug}.md`, and `/api/v1/system/skills` with SHA-256 content checksums, `<25ms` synchronous Wasm transition validators, and two-phase non-blocking async agent transition gates (`⏳🤖` -> `✅🤖`/`🛑🤖`) over `:ro` repository mounts (`✅`). In addition, `👍kanban` delivers cached `summary` detail-tier responses for `<50ms` first-token agent reads and dedicated per-issue agent workpad slots with rework circuit breakers.
+ 
+ ---
+ 
+@@ -134,8 +134,8 @@ OpenAI Symphony tracks single-daemon claims in volatile memory (`⚠️`) and re
+ - End-to-end suggestion latency is bounded by the configured LLM provider: `👍kanban` uses realistic provider-aware default timeouts of **`1,500ms` for cloud APIs** (OpenAI, Gemini) and **`3,000ms` for local Ollama** (sending `"think": false` and `options.num_ctx: 4096` to prevent reasoning-token stalls and unnecessary 64k KV-cache allocation). Fast `<150ms` p95 targets apply to deterministic offline fixture benchmarks ([`agent/tests/sparkle/test_latency_budget.py`](https://github.com/ThumbsUp-HQ/kanban/blob/main/agent/tests/sparkle/test_latency_budget.py)).
+ 
+ ### How can security claims like FORCE RLS and zero telemetry be verified instead of trusted?
+-- **Zero Telemetry Enforcement:** `👍kanban` contains zero analytics SDKs or phone-home code. Every browser response sends `Content-Security-Policy` with `default-src 'none'; connect-src 'self' wss:` ([`kanban/security/headers.py`](https://github.com/ThumbsUp-HQ/kanban/blob/main/kanban/security/headers.py)), blocking third-party HTTP/HTTPS fetch and beacon egress (bare `wss:` preserves reverse-proxy WebSocket compatibility while host-pinned `wss://<domain>` can be set at Caddy). Self-hosted server processes contact only external hosts you explicitly configure (OIDC/LDAPS IdPs, BYOK LLM providers, or outbound webhooks), and `KB_AIR_GAP_MODE=true` (`KANBAN_AIR_GAP_MODE=true`) fails closed server-side on cloud LLMs, external media-proxy fetches, non-local Git mirrors, and outbound webhooks.
+-- **Competitor Telemetry & Analytics Nuances (Verified 2026-12-26):** Compared platforms vary by deployment model: **Jira** (`✅`) collects automatic interaction/usage telemetry on Cloud with Data Center opt-out via Administration > System > Usage data sharing; **Plane** (`✅`) ships Cloud analytics/Sentry and self-hosted CE telemetry (`POSTHOG_API_KEY` / God Mode General toggle, disabled in air-gapped commercial editions); **GitHub** (`✅`) collects server-side analytics on GitHub.com and opt-out `gh` CLI telemetry (`GH_TELEMETRY=false`), while GHES (`3.18+`) defaults to local `collectd`/OpenTelemetry with no outbound phone-home; **Businessmap** (`✅`) collects SaaS application/add-in diagnostics and consent-gated web analytics; **Codebeamer** (`✅`) includes built-in System Monitoring, FlexLM/key license usage tracking, and opt-in AI OpenTelemetry; **Vibe Kanban** (`⚠️`, Apache-2.0) integrates PostHog (`POSTHOG_API_KEY`, `POSTHOG_API_ENDPOINT`) disabled when build-time keys are empty and toggleable in Settings; and **OpenAI Symphony** (`⚠️`, Apache-2.0) emits local structured logs and runtime token/rate-limit metrics (`SPEC.md`) without an outbound product analytics SDK.
++- **Zero Telemetry Enforcement:** `👍kanban` contains zero analytics SDKs or phone-home code. Every browser response sends `Content-Security-Policy` with `default-src 'none'` and `connect-src` narrowed to `'self' wss://<authority>` when `KB_PUBLIC_ORIGIN` (or `KB_EXTRA_PUBLIC_ORIGINS`) is configured (`connect-src 'self' wss:` baseline fallback in [`kanban/security/headers.py`](https://github.com/ThumbsUp-HQ/kanban/blob/main/kanban/security/headers.py)), blocking third-party HTTP/HTTPS fetch and beacon egress. Self-hosted server processes contact only external hosts you explicitly configure (OIDC/LDAPS IdPs, BYOK LLM providers, or outbound webhooks), and `KB_AIR_GAP_MODE=true` (`KANBAN_AIR_GAP_MODE=true`) fails closed server-side on cloud LLMs, external media-proxy fetches, non-local Git mirrors, and outbound webhooks.
++- **Competitor Telemetry & Analytics Nuances (Verified 2026-12-26):** This row scores built-in product usage telemetry, analytics SDKs, and vendor usage reporting symmetrically (local application logs, health checks, and in-process token counters do not count as product telemetry). Compared platforms vary by deployment model: **Jira** (`✅`) collects automatic interaction/usage telemetry on Cloud with Data Center opt-out via Administration > System > Advanced > Usage data sharing; **Plane** (`✅`) ships Cloud analytics/Sentry and self-hosted CE OpenTelemetry usage reporting (`is_telemetry_enabled=True` -> `telemetry.plane.so`, toggleable via `/god-mode` General > Chat + telemetry and disabled in air-gapped commercial editions); **GitHub** (`✅`) collects server-side analytics on GitHub.com and opt-out `gh` CLI telemetry (`GH_TELEMETRY=false`), while GHES (`3.18+`) defaults to local OpenTelemetry (retiring `collectd` in `3.23`) with no outbound phone-home; **Businessmap** (`✅`) collects SaaS application/add-in diagnostics and consent-gated web analytics; **Codebeamer** (`✅`) includes built-in System Monitoring, FlexLM/key license usage tracking, and OpenTelemetry Collector export; **Vibe Kanban** (`⚠️`, Apache-2.0) integrates PostHog and Sentry (`posthog-js`, `@sentry/react`, `POSTHOG_API_KEY`, `POSTHOG_API_ENDPOINT`), disabled when build-time keys are empty and toggleable in Settings > General > Telemetry; and **OpenAI Symphony** (`❌`, Apache-2.0) ships zero outbound product analytics SDKs, emitting only local structured runtime logs and in-memory session token/rate-limit state (`SPEC.md` Sections 3.1 and 13.5), symmetric with `👍kanban` (`❌`).
+ - **Database Row-Level Isolation:** Tenant policies live in PostgreSQL migrations ([`database/migrations/sql/`](https://github.com/ThumbsUp-HQ/kanban/tree/main/database/migrations/sql)), execute under the unprivileged `kanban_app` (`NOBYPASSRLS`) role, and are exercised in CI by [`tests/security/`](https://github.com/ThumbsUp-HQ/kanban/tree/main/tests/security) alongside the per-object `🛡️` Effective Access Inspector.
+ 
+ ---
+@@ -152,7 +152,7 @@ Because `👍kanban` makes deliberate, opinionated trade-offs around **zero-trus
+ | Regulated Safety-Critical ALM | ❌ | 💸 | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+ | Customer Helpdesk / ITSM | ❌ | 💸 | 💰 | ❌ | ❌ | ❌ | ❌ | ❌ |
+ | Unreviewed Host Plugins / Iframes | ❌ | 🆓🔌 | ❌ | 🆓🔌 | ✅ | ✅ | ❌ | ⚠️ |
+-| Telemetry & Usage Data Collection | ❌ | ✅ | ✅ | ✅ | ⚠️ | ⚠️ | ✅ | ✅ |
++| Telemetry & Usage Data Collection | ❌ | ✅ | ✅ | ✅ | ⚠️ | ❌ | ✅ | ✅ |
+ 
+ * `🔗` **Companion:** Keep `👍kanban` as your hardened engineering and agentic hub, and bridge the specialized workload via links, safe SVG/PNG exports, REST, webhooks, or `/mcp/agent`.
+ * `🧭` **Dedicated:** Use a purpose-built platform as your primary system of record when this domain governs your daily workflow or regulatory boundary.
+@@ -165,4 +165,4 @@ Because `👍kanban` makes deliberate, opinionated trade-offs around **zero-trus
+ | **4. Safety-Critical ALM** | 🧭 Dedicated | **FOSS:** StrictDoc (`Apache-2.0`), Doorstop, Tuleap. **Commercial:** PTC Codebeamer, Siemens Polarion ALM, Jama Connect | If auditors mandate single-tool DO-178C, ISO 26262, or FDA 21 CFR Part 11 qualification with ReqIF, FMEA, and e-signatures, choose Codebeamer/Polarion directly (or pair Git-backed `StrictDoc` for hybrid software delivery). |
+ | **5. Customer Helpdesk / ITSM** | 🔗 Companion | **FOSS:** Zammad (`AGPLv3`), Chatwoot (`MIT` CE), FreeScout, GLPI. **Commercial:** Jira Service Management, Zendesk, Freshdesk, ServiceNow | Keep public email intake, live chat, telephony/IVR, and SLA portals in Zammad/Chatwoot/JSM; escalate verified engineering bugs into `👍kanban` via REST or `/mcp/agent` `create_ticket` with `🏷️` external tags. |
+ | **6. Unreviewed Host Plugins** | 🧭 Dedicated | **FOSS:** Mattermost Plugins (`Apache-2.0` / `AGPLv3`), Discourse, Jenkins. **Commercial:** Jira Marketplace apps, GitHub Apps, Chrome Extensions | If arbitrary third-party JavaScript or host-level iframe execution inside your project management UI is an architectural prerequisite, choose commercial marketplaces directly; `👍kanban` intentionally restricts custom logic to sandboxed Wasmtime / `nsjail` engines with explicit cryptographic approvals. |
+-| **7. Telemetry & Usage Data Collection** | 🔗 Companion | **FOSS:** OpenTelemetry Collector (`Apache-2.0`), Prometheus + Grafana (`Apache-2.0` / `AGPLv3`), Umami (`MIT`), Plausible CE (`AGPLv3`). **Commercial:** Datadog, PostHog Cloud, Sentry SaaS | Keep `👍kanban` zero-telemetry (`connect-src 'self' wss:` and `KB_AIR_GAP_MODE=true`); collect infrastructure metrics at your reverse proxy or container host via OpenTelemetry/Prometheus, or self-host Umami/Plausible behind your own domain if web analytics are required. |
++| **7. Telemetry & Usage Data Collection** | 🔗 Companion | **FOSS:** OpenTelemetry Collector (`Apache-2.0`), Prometheus + Grafana (`Apache-2.0` / `AGPLv3`), Umami (`MIT`), Plausible CE (`AGPLv3`). **Commercial:** Datadog, PostHog Cloud, Sentry SaaS | Keep `👍kanban` zero-telemetry (`connect-src 'self' wss://<authority>` via `KB_PUBLIC_ORIGIN` and `KB_AIR_GAP_MODE=true`); collect infrastructure metrics at your reverse proxy or container host via OpenTelemetry/Prometheus, or self-host Umami/Plausible behind your own domain if web analytics are required. |
+diff --git a/Home.md b/Home.md
+index e9bc1ce..d17a4b8 100644
+--- a/Home.md
++++ b/Home.md
+@@ -54,7 +54,7 @@ Fly through triage and navigation without touching the mouse:
+ | What Matters | Typical SaaS Trackers | 👍kanban (Apache-2.0) |
+ | :--- | :--- | :--- |
+ | **SSO, LDAP & Passkeys** | Locked behind Enterprise per-seat add-ons | Google/OIDC, Active Directory/LDAPS, Passkeys, and TOTP included free |
+-| **AI Coding Agent Context** | 50 to 120+ raw JSON endpoints burning context tokens | 10 focused coding tools returning compact YAML (`>=78%` smaller) |
++| **AI Coding Agent Context** | 50 to 120+ raw JSON endpoints burning context tokens | 9 focused coding tools returning compact YAML (`>=78%` smaller) |
+ | **Automated QA Gates** | Webhooks or paid marketplace plugins without repo verification | Built-in instant column rules + background read-only Git QA gates |
+ | **Boards, Docs & Stickies** | Split across separate paid products (Jira + Confluence) | Unified workspace where Stickies promote to Docs in one click |
+ | **Data Isolation** | Application-layer checks where bugs can leak rows | Database-enforced PostgreSQL Row-Level Security + `🛡️` Access Inspector |
+@@ -85,7 +85,7 @@ Looking for the full 50-feature side-by-side breakdown (plus honest non-goals)?
+ 1. [Connecting Coding Agents via MCP](Connecting-Coding-Agents-via-MCP) - Setup for Claude Code, Cursor, Codex, Antigravity, Gemini, and CI/CD OIDC.
+ 2. [Using AI Agents and Runners](Using-AI-Agents-and-Runners) - Bring-your-own OpenAI/Gemini or offline Ollama, spending caps, claims, and kill switches.
+ 3. [Automating Workflows and QA Gates](Automating-Workflows-and-QA-Gates) - Instant column rules and read-only AI "Done" gates.
+-4. [MCP Tools and Commands](MCP-Tools-and-Commands) - Cheat sheet for all 25 coding, docs, and admin tools.
++4. [MCP Tools and Commands](MCP-Tools-and-Commands) - Cheat sheet for all 24 coding, docs, and admin tools.
+ 
+ ### 4. Self-Hosting, SSO & Admin
+ 1. [Self-Hosting with Docker, HTTPS Reverse Proxy, and Encrypted Backups](Self-Hosting-Docker-and-Backups) - Single-container launch, Caddy/Nginx HTTPS, encrypted `.kbbak` backups, and Compose export.
+diff --git a/How-Agent-Leases-and-Secret-Scanning-Work.md b/How-Agent-Leases-and-Secret-Scanning-Work.md
+index cba5a14..de7aeed 100644
+--- a/How-Agent-Leases-and-Secret-Scanning-Work.md
++++ b/How-Agent-Leases-and-Secret-Scanning-Work.md
+@@ -70,24 +70,24 @@ RETURNING fencing_token, lease_expires_at;
+ 
+ ## 3. Dedicated Issue Workpads and Rework Circuit Breakers
+ 
+-Silent scratchpads and rework circuit breakers (`database/migrations/sql/p6_10_issue_workpads_and_rework_breaker.up.sql` and `mcp/surfaces/agent/workpad.py`) eliminate comment spam and runaway retry loops.
++Silent scratchpads and rework circuit breakers (`database/migrations/sql/p6_10_issue_workpads_and_rework_breaker.up.sql` and `mcp/surfaces/agent/update_ticket.py`) eliminate comment spam and runaway retry loops.
+ 
+ ### Silent Per-Issue Workpad Slot
+ 
+ Each issue has a dedicated `issue_workpads` record separate from human comments:
+ - **Zero Comment Spam:** Agents write intermediate findings, command outputs, and checklists to `issue_workpads` instead of triggering notification-heavy comment threads.
+-- **MCP Tool:** Exposed on `/mcp/agent` as `update_workpad`.
++- **MCP Tool:** Exposed on `/mcp/agent` via `update_ticket(identifier="KAN-42", workpad="...")` (folding the retired standalone `update_workpad` tool directly into `update_ticket`).
+ - **Payload & Surrogate Bounds:** Workpad payloads are capped at 65,536 bytes (`WORKPAD_PAYLOAD_TOO_LARGE`) and reject UTF-16 lone surrogates (`INVALID_UTF8_SURROGATE`) prior to UTF-8 encoding.
+ - **Web UI Rendering:** Rendered inside a collapsible `🤖 Workpad` drawer in `IssueSurface.tsx`.
+ 
+ ```mermaid
+ sequenceDiagram
+     participant Agent as Autonomous Agent
+-    participant MCP as /mcp/agent (update_workpad)
++    participant MCP as /mcp/agent (update_ticket)
+     participant DB as PostgreSQL (issue_workpads)
+     participant UI as Web UI (IssueSurface.tsx)
+ 
+-    Agent->>MCP: update_workpad(identifier="KAN-42", body="# Scratchpad...")
++    Agent->>MCP: update_ticket(identifier="KAN-42", workpad="# Scratchpad...")
+     MCP->>DB: UPSERT INTO issue_workpads WHERE issue_id = :id
+     DB-->>MCP: Success
+     MCP-->>Agent: {"status": "ok", "revision": 3}
+diff --git a/Keyboard-Shortcuts-and-Command-Palette.md b/Keyboard-Shortcuts-and-Command-Palette.md
+index 1c36c16..8735dc1 100644
+--- a/Keyboard-Shortcuts-and-Command-Palette.md
++++ b/Keyboard-Shortcuts-and-Command-Palette.md
+@@ -82,7 +82,7 @@ With any work item focused, press one key to open its quick-edit popover right a
+ | **Timeline Bar** | **`Shift+ArrowLeft`** / **`Shift+ArrowRight`** | Shrink or extend the due date by 1 day |
+ | **Unscheduled Track** | **`Enter`** or **`Space`** | Schedule the unscheduled Timeline row for today |
+ | **Ticket Drawer / Fullscreen** | **`Cmd+Shift+F`** / **`Ctrl+Shift+F`** | Toggle between the slide-over preview drawer and Fullscreen Issue View (works inside inputs) |
+-| **Ticket Drawer / Fullscreen** | **`Cmd+Shift+C`** / **`Ctrl+Shift+C`** | Copy Markdown link `[KEY](https://...)` for the open ticket |
++| **Ticket Drawer / Fullscreen** | **`Cmd+Shift+C`** / **`Ctrl+Shift+C`** | Copy Markdown link `[KEY](https://kanban.example.com/...)` for the open ticket |
+ | **Fullscreen Issue View** | **`Esc`** | Return to the slide-over preview drawer |
+ 
+ ---
+diff --git a/MCP-Tools-and-Commands.md b/MCP-Tools-and-Commands.md
+index cc96d14..77ee454 100644
+--- a/MCP-Tools-and-Commands.md
++++ b/MCP-Tools-and-Commands.md
+@@ -1,22 +1,22 @@
+ # MCP Tools and Commands
+ 
+-👍kanban exposes **25 intent-driven Model Context Protocol (MCP) tools** across three isolated streamable HTTP endpoints (`2025-06-18` spec): `/mcp/agent` (10 tools), `/mcp/docs` (3 tools), and `/mcp/admin` (12 tools). Every tool accepts human keys like `KAN-42` instead of raw UUIDs, returns compact YAML (stripping nulls and empty lists to save ~35% on tokens), and replies with self-correcting `"Did you mean?"` hints whenever an agent makes a typo.
++👍kanban exposes **24 intent-driven Model Context Protocol (MCP) tools** across three isolated streamable HTTP endpoints (`2025-06-18` spec): `/mcp/agent` (9 tools), `/mcp/docs` (3 tools), and `/mcp/admin` (12 tools). Every tool accepts human keys like `KAN-42` instead of raw UUIDs, returns compact YAML (stripping nulls and empty lists to save ~35% on tokens), and replies with self-correcting `"Did you mean?"` hints whenever an agent makes a typo.
+ 
+ ## The 4-Call Daily Agent Loop
+ 
+ Coding agents do 90% of their daily work on `/mcp/agent` with four commands:
+ 
+-1. `read_ticket(identifier="KAN-42")` - Fetch the spec, acceptance criteria, and comments.
+-2. `begin_work(identifier="KAN-42", plan_markdown="...")` - Claim a 15-minute lease, move the ticket to `In Progress`, and record your plan.
+-3. `update_workpad(identifier="KAN-42", body_markdown="...")` - Save intermediate test logs and scratch notes in the private `🤖 Workpad` without spamming comments.
+-4. `complete_work(identifier="KAN-42", summary_markdown="...", verification_proof={...})` - Attach proof and close the ticket (running any attached QA gate automatically).
++1. `read_ticket(identifier="KAN-42")` - Fetch the spec, acceptance criteria, workpad, and comments.
++2. `begin_work(identifier="KAN-42", plan="...")` - Claim a 15-minute lease (single key or batch array up to 25 keys), move the ticket to `In Progress`, and record your plan.
++3. `update_ticket(identifier="KAN-42", workpad="...")` - Save intermediate test logs and scratch notes in the private `🤖 Workpad` (or apply surgical `original_text` / `replacement_text` snippet edits) without spamming comments.
++4. `complete_work(identifier="KAN-42", summary="...", verification_proof={...})` - Attach proof and close one or a batch of tickets (waiting up to `45s` proxy-safely for any attached QA gate).
+ 
+ ![MCP Access Key and Client Configuration Snippet Modal](images/slice3-mcp-config-snippet-modal.png)
+ 
+ ```mermaid
+ flowchart TD
+     subgraph Surfaces["Three Isolated MCP Endpoints"]
+-        AgentSurf["/mcp/agent (10 Tools) - <= 2,450 token budget - Coding & QA Agents"]
++        AgentSurf["/mcp/agent (9 Tools) - <= 2,450 token budget - Coding & QA Agents"]
+         DocsSurf["/mcp/docs (3 Tools) - <= 1,350 token budget - Docs & Stickies"]
+         AdminSurf["/mcp/admin (12 Tools) - AAL2 Required - Workspace & Ops Admins"]
+     end
+@@ -32,126 +32,95 @@ flowchart TD
+ 
+ ---
+ 
+-## Surface 1: `/mcp/agent` (10 Coding and QA Tools)
++## Surface 1: `/mcp/agent` (9 Coding and QA Tools)
+ 
+ Strictly bounded by the caller's role with zero administrative or destructive tools. CLI mental model: `kanban-cli-agent`.
+ 
+ ### 1. `search_tickets`
+-- **Purpose:** Hybrid or lexical search across project tickets with state, assignee, cycle, module, label, and gate filtering.
++- **Purpose:** Compact 3-parameter Query DSL combining hybrid/lexical search text with structured ticket qualifiers (`lod="summary"` output).
+ - **Required Parameters:** None.
+ - **Optional Parameters:**
+-  - `query` (string): Search text.
+-  - `workspace` (string): Workspace slug or UUID.
+-  - `project` (string): Project key (e.g. `KAN`).
+-  - `states` (array of strings): Specific state names.
+-  - `state_groups` (array of strings): State group filters.
+-  - `include_closed` (boolean): Include completed/cancelled tickets.
+-  - `assignees` (array of strings): User or agent handles.
+-  - `cycle` (string): Cycle slug or UUID.
+-  - `modules` (array of strings): Module slugs.
+-  - `labels` (array of strings): Label names.
+-  - `blocked` (boolean): Filter blocked items.
+-  - `gate_status` (string): `pending`, `approved`, or `rejected`.
+-  - `mode` (string): `lexical` (default) or `hybrid`.
+-  - `lod` (string): `low` (default), `summary`, or `standard`.
++  - `query` (string, max `500` chars): Free-text search terms and inline qualifiers (`project:`/`p:`, `state:`, `-state:`, `stage:`, `priority:`/`pri:`, `assignee:`, `label:`, `cycle:`, `module:`, `gate:pending|approved|rejected`, `parent:`, `is:closed|open|blocked|unblocked|fixture`, `mode:lexical|hybrid`, or `help`).
+   - `limit` (integer): `1` to `50` (default `20`).
+   - `cursor` (string): Pagination cursor.
+-- **Example:** `kanban-cli-agent search_tickets --query="progressive error" --project=KAN`
++- **Example:** `kanban-cli-agent search_tickets --query="p:KAN stage:started assignee:me mode:hybrid"`
+ 
+ ### 2. `read_ticket`
+-- **Purpose:** Retrieve ticket details, canonical Markdown description, workpad/comments, and access visibility.
++- **Purpose:** Retrieve ticket details, canonical Markdown description, `workpad`, comments, and access visibility.
+ - **Required Parameters:**
+-  - `identifier` (string): Ticket key (e.g. `KAN-42`) or UUID.
++  - `identifier` (string): Ticket key (e.g. `KAN-42`), `"help"`, or UUID.
+ - **Optional Parameters:**
+-  - `workspace` (string): Workspace context.
+-  - `lod` (string): `low`, `summary`, `standard` (default), or `full`.
+-  - `comments_limit` (integer): `0` to `50` (default `20`).
++  - `lod` (string): `summary`, `standard` (default), or `full`.
+ - **Example:** `kanban-cli-agent read_ticket --identifier=KAN-19 --lod=standard`
+ 
+ ### 3. `create_ticket`
+ - **Purpose:** Create a single ticket or an atomic parent-child tree (max 50 total nodes, depth <= 6; omit `project` and `parent` inside `children`).
+ - **Required Parameters:**
+   - `project` (string): Target project key (root only; inherited by children).
+-  - `summary` (string): Ticket title.
++  - `summary` (string): Ticket title (`1` to `500` chars).
+ - **Optional Parameters:**
+-  - `description_markdown` (string): Canonical Markdown body.
+-  - `state` (string): Initial state key.
++  - `description` (string): Canonical Markdown body.
++  - `state` (string): Initial state name or slug.
+   - `priority` (string): `urgent`, `high`, `medium`, `low`, `none`.
+-  - `assignees` (array of strings): Assignee handles.
++  - `assignees` (array of strings): Assignee handles or external free-text labels.
+   - `labels` (array of strings): Label names.
+   - `cycle` (string): Cycle slug or UUID.
+-  - `modules` (array of strings): Module slugs.
+   - `parent` (string): Parent issue identifier (root only; omit inside `children`).
+-  - `start_date` / `due_date` (string): ISO 8601 dates.
+   - `children` (array of objects): Nested child tickets (each requires `summary`; must omit `project` and `parent`).
+ - **Example:** `kanban-cli-agent create_ticket --project=KAN --summary="Self-correcting error UX"`
+ 
+ ### 4. `update_ticket`
+-- **Purpose:** Update ticket fields, Markdown description, assignees, labels, or lease status. Use `transition_ticket` for workflow column moves.
++- **Purpose:** Update ticket fields, full or surgical Markdown description snippets, silent per-issue `workpad` notes, assignees, or labels. Use `transition_ticket` for workflow column moves.
+ - **Required Parameters:**
+   - `identifier` (string): Ticket key or UUID.
+ - **Optional Parameters:**
+-  - `if_match` (string): Version ETag lock to prevent lost updates.
+-  - `summary` (string): Updated title.
+-  - `description_markdown` (string): Canonical Markdown content.
+-  - `description_mode` (string): `append` (default) or `replace`.
++  - `summary` (string): Updated title (`1` to `500` chars).
++  - `description` (string): Full replacement canonical Markdown description.
++  - `etag` (string): 12-to-64 hex SHA-256 ETag concurrency guard.
++  - `original_text` / `replacement_text` (string): Surgical snippet replacement inside `description` (with `closest_match` hints on mismatch).
++  - `append` (string): Markdown snippet appended to the end of `description`.
++  - `append_after_snippet` (string): Anchor snippet after which `append` is inserted.
++  - `workpad` (string): Silent per-issue `🤖 Workpad` Markdown scratchpad (max `65,536` bytes; folds in the retired `update_workpad` tool).
+   - `assignees_add` / `assignees_remove` (array of strings): Incremental assignee updates.
+   - `priority` (string): Updated priority.
+-  - `start_date` / `due_date` (string): ISO 8601 dates.
+   - `cycle` (string): Target cycle.
+-  - `modules_add` / `modules_remove` (array of strings): Incremental module updates.
+   - `labels_add` / `labels_remove` (array of strings): Incremental label updates.
+   - `parent` (string): Parent issue identifier.
+-  - `fencing_token` (integer): Monotonic lease fencing token.
+-  - `lease_action` (string): `renew`, `release`, or `keep`.
+-- **Example:** `kanban-cli-agent update_ticket --identifier=KAN-19 --summary="Refined Error UX"`
++- **Example:** `kanban-cli-agent update_ticket --identifier=KAN-19 --workpad="### Checks\n- pytest: 42 passed"`
+ 
+ ### 5. `begin_work`
+-- **Purpose:** Atomically acquire/renew an agent lease, assign the ticket, move it to a started state, bind the active cycle, and post your plan.
++- **Purpose:** Atomically acquire or renew a 15-minute agent lease on one ticket or a batch (`<= 25`), assign the caller, move to an active `started` state, bind the active cycle, and record your plan.
+ - **Required Parameters:**
+-  - `identifier` (string): Ticket key or UUID.
+-  - `plan_markdown` (string): Technical implementation plan.
++  - `identifier` (string or array of strings, max `25`): Single ticket key/UUID or batch list.
+ - **Optional Parameters:**
+-  - `ttl_seconds` (integer): Lease duration (`60` to `7200` seconds).
+-  - `fencing_token` (integer): Existing fencing token when renewing.
+-  - `lease_action` (string): `acquire` or `renew`.
+-  - `use_workpad` (boolean): Store intermediate traces in the silent workpad (default `true`).
+-- **Example:** `kanban-cli-agent begin_work --identifier=KAN-19 --plan-markdown="1. Implement schema validation"`
++  - `plan` (string): Technical implementation plan Markdown (max `65,536` bytes).
++- **Example:** `kanban-cli-agent begin_work --identifier=KAN-19 --plan="1. Implement schema validation"`
+ 
+ ### 6. `transition_ticket`
+-- **Purpose:** Move a ticket between workflow columns, running synchronous Tier A rules and any attached Tier B AI gates.
++- **Purpose:** Move a ticket between workflow columns, running synchronous Tier A rules and waiting up to `45s` (`45,000 ms`, proxy-safe) for any attached Tier B AI gate before returning `{passed, comment}` or `pending_agent_gate`.
+ - **Required Parameters:**
+   - `identifier` (string): Ticket key or UUID.
+   - `to_state` (string): Target state name or slug.
+ - **Optional Parameters:**
+-  - `comment_markdown` (string): Transition note.
+-  - `verification_proof` (object): Structured proof artifacts or test outputs.
+-  - `fencing_token` (integer): Lease fencing token.
+-  - `lease_action` (string): `renew`, `release`, or `keep`.
++  - `comment` (string): Canonical Markdown transition note.
+ - **Example:** `kanban-cli-agent transition_ticket --identifier=KAN-19 --to-state="In Review"`
+ 
+ ### 7. `complete_work`
+-- **Purpose:** Complete one ticket (`identifier`) or a batch (`identifiers`) through any attached clean-room Done gate, record proof, and release the lease.
+-- **Required Parameters:** None enforced statically at JSON Schema level, though callers supply `identifier` or `identifiers` (plus `summary` / `summary_markdown` and `verification_proof` when completing work).
++- **Purpose:** Complete one ticket or a batch (`<= 25`) through any attached clean-room Done gate (with a `45s` / `45,000 ms` proxy-safe synchronous wait), record proof, and release the lease.
++- **Required Parameters:**
++  - `identifier` (string or array of strings, max `25`): Single ticket key/UUID or batch list.
+ - **Optional Parameters:**
+-  - `identifier` (string): Single ticket key or UUID.
+-  - `identifiers` (array of strings): Batch list of ticket keys or UUIDs.
+-  - `summary` / `summary_markdown` (string): Final delivery summary.
+-  - `verification_proof` (object): Test logs, build checks, and screenshot proof paths.
++  - `summary` (string): Final delivery summary Markdown.
++  - `verification_proof` (object): Structured proof paths (`git_diff_patch`, `unit_test_results`, `build_check`, `screenshots`, specialist reviews).
+   - `to_state` (string): Target terminal state (defaults to `Done`).
+-  - `fencing_token` (integer): Lease fencing token.
+-  - `lease_action` (string): `release`, `keep`, or `renew`.
+-- **Example:** `kanban-cli-agent complete_work --identifier=KAN-19 --summary-markdown="Tests passing"`
++- **Example:** `kanban-cli-agent complete_work --identifier=KAN-19 --summary="Tests passing"`
+ 
+ ### 8. `add_comment`
+-- **Purpose:** Post a canonical Markdown comment or threaded reply.
++- **Purpose:** Post a canonical Markdown comment on a ticket.
+ - **Required Parameters:**
+   - `identifier` (string): Ticket key or UUID.
+-  - `body_markdown` (string): Comment body.
+-- **Optional Parameters:**
+-  - `reply_to` (string): Parent comment UUID.
+-  - `ack_mentions` (boolean): Acknowledge mentioned notifications (default `false`).
+-- **Example:** `kanban-cli-agent add_comment --identifier=KAN-19 --body-markdown="PR review complete"`
++  - `body` (string): Canonical Markdown comment body.
++- **Example:** `kanban-cli-agent add_comment --identifier=KAN-19 --body="PR review complete"`
+ 
+ ### 9. `link_objects`
+ - **Purpose:** Add or remove a typed Universal Object Graph relationship between two entities.
+@@ -163,15 +132,6 @@ Strictly bounded by the caller's role with zero administrative or destructive to
+   - `action` (string): `add` (default) or `remove`.
+ - **Example:** `kanban-cli-agent link_objects --source=KAN-19 --target=KAN-25 --link-type="relates_to"`
+ 
+-### 10. `update_workpad`
+-- **Purpose:** Write intermediate reasoning, test results, and scratch notes into the collapsible `🤖 Workpad` slot without spamming human comments.
+-- **Required Parameters:**
+-  - `identifier` (string): Ticket key or UUID.
+-  - `body_markdown` (string): Markdown workpad content (max 65,536 bytes).
+-- **Optional Parameters:**
+-  - `revision` (integer): Optimistic concurrency revision number.
+-- **Example:** `kanban-cli-agent update_workpad --identifier=KAN-19 --body-markdown="### Checks\n- pytest: 42 passed"`
+-
+ ---
+ 
+ ## Surface 2: `/mcp/docs` (3 Docs and Sticky Tools)
+@@ -293,7 +253,7 @@ sequenceDiagram
+ ### 9. `manage_ai_and_agent_runners`
+ - **Purpose:** Register AI providers, set token caps, define autonomous agents, mint single-use runner enrollment tokens, and revoke runners.
+ - **Required:** `action` (`list_providers`, `upsert_provider`, `disable_provider`, `set_budget`, `get_budget_usage`, `upsert_agent_definition`, `list_agent_definitions`, `delete_agent_definition`, `mint_runner_enrollment_token`, `list_remote_runners`, `revoke_remote_runner`, `help`).
+-- **Optional:** `id`, `provider_kind` (`openai`, `ollama`, `gemini`, `fixture`), `display_name`, `base_url`, `model_allowlist`, `residency_tier`, `priority`, `settings`, `api_key`, `is_enabled`, `project_id`, `project`, `project_key`, `provider_config_id`, `period_kind` (`daily`, `monthly`), `token_cap` (`0..10000000000`), `slug`, `agent`, `harness_kind` (`in_app_sdk`, `cli_pipe`, `remote_runner`), `model_id`, `cli_binary_allowlist_id` (`agy`, `codex`, `gemini-cli`, `claude-code`), `cli_args`, `remote_runner_pool_slug`, `repo_access_mode` (`none`, `bare_git_tools`, `ro_vfs_mount`), `mcp_allowed_tools`, `system_instructions_md`, `timeout_ms` (`1000..600000`), `pool_slug`, `ttl_seconds` (`60..900`), `status`, `runner_id`, `confirm`, `lod`.
++- **Optional:** `id`, `provider_kind` (`openai`, `ollama`, `gemini`, `fixture`), `display_name`, `base_url`, `model_allowlist`, `residency_tier`, `priority`, `settings`, `api_key`, `is_enabled`, `project_id`, `project`, `project_key`, `provider_config_id`, `period_kind` (`daily`, `monthly`), `token_cap` (`0..10000000000`), `slug`, `agent`, `harness_kind` (`in_app_sdk`, `cli_pipe`, `remote_runner`), `model_id`, `cli_binary_allowlist_id` (`agy`, `codex`, `gemini-cli`, `claude-code`), `cli_args`, `remote_runner_pool_slug`, `repo_access_mode` (`none`, `bare_git_tools`, `ro_vfs_mount`), `mcp_allowed_tools`, `system_instructions_md`, `timeout_ms` (`1000..3600000`), `pool_slug`, `ttl_seconds` (`60..900`), `status`, `runner_id`, `confirm`, `lod`.
+ 
+ ### 10. `override_ticket_provenance`
+ - **Purpose:** Audited admin overrides for `Created by`, Hard WIP limits, and issue unarchivals with a mandatory `reason`.
+diff --git a/Multi-Container-and-5-Network-Architecture.md b/Multi-Container-and-5-Network-Architecture.md
+index e369b58..96d6276 100644
+--- a/Multi-Container-and-5-Network-Architecture.md
++++ b/Multi-Container-and-5-Network-Architecture.md
+@@ -27,11 +27,11 @@ kanban/
+ |   |-- realtime/            # Distributed WebSocket hub, connection manager, event router
+ |   `-- web/                 # React 19 single-page application (SPA) with Vite and Tailwind
+ |-- database/                # Universal Object Graph, PostgreSQL schemas, and migrations
+-|   |-- migrations/          # 131 Alembic single-head migrations (kanban_migrator)
++|   |-- migrations/          # 135 Alembic single-head migrations (kanban_migrator)
+ |   |-- models/              # 101 SQLAlchemy 2.0 ORM models with FORCE ROW LEVEL SECURITY
+ |   `-- auditor/             # Universal object link integrity auditor and purger
+-|-- mcp/                     # Three-surface Model Context Protocol server (25 tools total)
+-|   |-- surfaces/agent/      # /mcp/agent (10 execution and QA tools)
++|-- mcp/                     # Three-surface Model Context Protocol server (24 tools total)
++|   |-- surfaces/agent/      # /mcp/agent (9 execution and QA tools)
+ |   |-- surfaces/docs/       # /mcp/docs (3 knowledge tools: search, create, update)
+ |   |-- surfaces/admin/      # /mcp/admin (12 governance and lifecycle tools)
+ |   `-- yaml_out.py          # InlineSafeDumper YAML serializer for token efficiency
+@@ -113,11 +113,11 @@ To prevent lateral movement across services, container communication is segmente
+ 
+ | Network Name | Connected Services | Allowed Ingress / Egress | Security Rationale |
+ | :--- | :--- | :--- | :--- |
+-| **`edge_net`** | Reverse proxy, Web application ingress | External HTTP/S (`:80` / `:443`) & Runner mTLS (`:8444`) | Shields backend services from direct exposure; terminates TLS and dedicated mTLS. Drops external `/internal/v1/mcp/*`. |
+-| **`app_net`** | Web application, Redis / cache (optional) | Inter-service caching, session distribution, internal MCP | Segregates application control plane; isolates `/internal/v1/mcp/*` routes from edge ingress. |
+-| **`data_net`** | Web application, PostgreSQL 16 | PostgreSQL TCP (port `5432`) | Strictly internal. The database has zero external routing or internet gateway. |
+-| **`sandbox_net`** | Web application, Custom Script runner | Unix socket / IPC pipe | Completely air-gapped. Scripts have zero route to `data_net` or the internet. |
+-| **`egress_llm_net`** | Web application, LLM egress gateway | Outbound HTTPS to pinned AI API endpoints | Restricts outbound traffic exclusively to configured LLM APIs. |
++| **`edge_net`** | Reverse proxy (Caddy), Web application ingress | External HTTP/S (`:80` / `:443`) & Runner mTLS (`:8444`) | Shields backend services from direct exposure; terminates TLS/mTLS, serves `try_files {path} /index.html` SPA fallback, and drops external `/internal/*` and `/api/v1/internal/*` with `404`. |
++| **`app_net`** | `kanban-api`, out-of-process `mcp-server` | Role-bound internal HMAC (`KB_MCP_MODE=internal_hmac`) & public JWKS verification | Segregates application control plane; `mcp-server` never holds `MASTER_KEK` or connects to `data_net`. |
++| **`data_net`** | `kanban-api`, `agent-runtime`, `outbox-relay`, PostgreSQL 16, Valkey 8 | PostgreSQL TCP (`5432`) & Valkey (`6379`) using `*_FILE` Docker secrets | Strictly internal (`internal: true`). Database, keyring, and Valkey secrets load via `*_FILE` secret pointers (`database/dsn.py`). |
++| **`sandbox_net`** | `kanban-api`, `script-sandbox` (`RemoteSandboxTierBRunner`) | Length-prefixed JSON frame IPC (`KANBAN_SANDBOX_ADDR`) | Completely air-gapped (`internal: true`). Scripts have zero route to `data_net` or the internet and fail closed with `503 SANDBOX_UNAVAILABLE`. |
++| **`egress_llm_net`** | `kanban-api`, `agent-runtime` | Outbound HTTPS to pinned AI API endpoints | Restricts outbound traffic exclusively to configured LLM APIs behind `OutboundSecretScrubber`. |
+ 
+ ### Monotonic CredentialBoundary Across Container Mesh
+ 
+diff --git a/Security-Architecture-and-Threat-Model.md b/Security-Architecture-and-Threat-Model.md
+index 1a7c7fa..15010f2 100644
+--- a/Security-Architecture-and-Threat-Model.md
++++ b/Security-Architecture-and-Threat-Model.md
+@@ -72,15 +72,15 @@ flowchart TD
+         RunnerWS["/api/v1/agent-runners/ws - mTLS Hardware PoP"]
+     end
+ 
+-    subgraph E5["E5: 3-Surface MCP Gateway (create_mcp_app, 25 Tools Total)"]
+-        MCPAgent["/mcp/agent - 10 Execution and QA Tools"]
++    subgraph E5["E5: 3-Surface MCP Gateway (create_mcp_app, 24 Tools Total)"]
++        MCPAgent["/mcp/agent - 9 Execution and QA Tools"]
+         MCPDocs["/mcp/docs - 3 Knowledge Tools: search, create, update"]
+         MCPAdmin["/mcp/admin - 12 Tools, 2-Stage Confirmation"]
+     end
+ 
+     subgraph E6["E6: Sandboxes and Agent Harnesses"]
+         WasmRunner["TierAWasmRunner - Wasmtime Runtime"]
+-        NsjailRunner["TierBNsjailRunner - Linux User Namespaces"]
++        NsjailRunner["TierBNsjailRunner and RemoteSandboxTierBRunner - Namespaces and sandbox_net IPC"]
+         EgressProxy["TokenInjectingEgressProxy - Secret Scrubber"]
+         PdfSanitizer["PDF Sanitizer Subprocess"]
+     end
+@@ -148,14 +148,15 @@ flowchart TD
+ ## 3. Complete Entry Point & Trust Boundary Catalog (E1 - E8)
+ 
+ ### E1 - Reverse Proxy Boundary
+-- **Code & Config:** `deploy/caddy/Caddyfile`, `deploy/standalone/Caddyfile`
++- **Code & Config:** `deploy/caddy/Caddyfile`, `deploy/standalone/Caddyfile`, `kanban/web_static.py`, `kanban/ops/fake_env_decoy.py`
+ - **Network Interfaces:** External TCP `:443` (HTTPS / WSS / HTTP/3), External TCP `:8444` (Dedicated Runner mTLS).
+ - **Security Invariants:**
+   - TLS 1.3 mandatory with modern cipher suites.
+-  - Strict Content-Security-Policy (CSP) with Trusted Types (`require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify`).
++  - Strict Content-Security-Policy (CSP) with Trusted Types (`require-trusted-types-for 'script'; trusted-types kanban-sanitizer kanban-worker dompurify`).
+   - HSTS (`max-age=63072000; includeSubDomains`), `nosniff`, `frame-ancestors 'none'`, and `no-referrer`.
+   - Strips all client-supplied internal identity headers (`X-Client-Cert-*`, `X-KB-Service-Principal`, `X-KB-Internal-*`) on port `:443`.
+   - Drops external requests to `/internal/*` and `/api/v1/internal/*` with HTTP `404`.
++  - Caddy SPA fallback (`try_files {path} /index.html`) pairs with strict dot-segment `404` rejection in `PrecompressedSPAStaticApp` (`kanban/web_static.py`) and an opt-in, rate-limited synthetic `/.env` decoy (`kanban/ops/fake_env_decoy.py`, disabled by default and toggleable in `/admin/diagnostics`).
+   - Port `:8444` enforces mandatory mutual TLS client certificate verification (`client_auth { mode require }`) forwarding exclusively to runner endpoints.
+ 
+ ### E2 - Primary Public Web & REST ASGI Application
+@@ -185,22 +186,24 @@ flowchart TD
+ 
+ ### E5 - 3-Surface Model Context Protocol (MCP) Gateway
+ - **Code & Config:** `mcp/app.py:create_mcp_app`, `mcp/protocol/handler.py`, `mcp/surfaces/`
+-- **Surfaces & Endpoints (25 Tools Total):**
+-  - `/mcp/agent` (and scoped sub-routes `/w/{workspace}/p/{project}`): `10` cohesive execution and QA tools (`search_tickets`, `read_ticket`, `create_ticket`, `update_ticket`, `begin_work`, `transition_ticket`, `complete_work`, `add_comment`, `link_objects`, `update_workpad`) kept compact (~1,760 tokens).
++- **Surfaces & Endpoints (24 Tools Total):**
++  - `/mcp/agent` (and scoped sub-routes `/w/{workspace}/p/{project}`): `9` cohesive execution and QA tools (`search_tickets`, `read_ticket`, `create_ticket`, `update_ticket` including silent `workpad` & surgical snippet patching, `begin_work`, `transition_ticket`, `complete_work`, `add_comment`, `link_objects`) kept compact (~1,759 tokens, `<= 2,450` cap).
+   - `/mcp/docs` (and scoped sub-routes): `3` surgical knowledge tools (`search`, `create`, `update`).
+   - `/mcp/admin` (and scoped sub-routes): `12` intent-based administrative governance tools requiring 2-stage destructive confirmation.
+   - `/.well-known/oauth-protected-resource/*`: RFC 9728 discovery metadata.
+ - **Security Invariants:**
+-  - `McpAuthMiddleware`: Validates Bearer API keys and ephemeral tokens via internal introspection.
++  - `McpAuthMiddleware`: Validates Bearer API keys and ephemeral tokens via internal HMAC introspection (`KB_MCP_MODE=internal_hmac` on `app_net`) and verifies OAuth 2.1 JWTs via public JWKS without holding `MASTER_KEK` on `mcp-server`.
+   - `CredentialBoundary`: Clamps tool availability and data access to key capability mask and allowed projects, enforced natively at both MCP dispatch and PostgreSQL `FORCE ROW LEVEL SECURITY`.
+ 
+ ### E6 - Sandboxes & Agent Harnesses
+ - **Code & Config:** `kanban/sandbox/`, `agent/harnesses/`, `kanban/attachments/pdf.py`
+ - **Engines:**
+   - `TierAWasmRunner` (`wasm_runner.py`): In-process Wasmtime engine executing validated WebAssembly custom field formulas and transition helpers with strict memory and instruction limits.
+-  - `TierBNsjailRunner` (`nsjail_runner.py`): Linux user/net namespace container sandbox with zero network access, read-only mounts, and secret whiteout masks over credentials.
++  - `TierBNsjailRunner` (`nsjail_runner.py`): Local Linux user/net namespace container sandbox with zero network access, read-only mounts, and secret whiteout masks over credentials.
++  - `RemoteSandboxTierBRunner` (`kanban/sandbox/remote_client.py`): Multi-container Tier B IPC client over `internal: true` `sandbox_net` (`KANBAN_SANDBOX_ADDR`) using bounded length-prefixed JSON frames (`65,536`-byte stdout cap) and failing closed with HTTP `503 SANDBOX_UNAVAILABLE`.
+   - `TokenInjectingEgressProxy` (`egress_proxy.py`): Managed HTTP outbound proxy injecting ephemeral secrets for third-party tools while scrubbing credentials from responses.
+   - `cli_pipe.py`: Zero-shell `execve` stdin/stdout harness executing CLI agents (`agy -p`, `codex exec -s read-only -`) using random nonce delimiters (`<<<UNTRUSTED_TICKET_DATA_{nonce}>>>`).
++  - `in_app_sdk.py`: Multi-turn read-only repo & MCP gate harness supporting configurable gate deadlines up to `3,600,000 ms` (`60m`) with a `300,000 ms` (`5m`) final verdict reserve.
+   - `pdf.py`: Subprocess PDF active-content sanitizer running bounded inspection (timeout <= 3.0s) stripping dangerous PDF objects (`/JS`, `/Launch`, `/OpenAction`).
+ 
+ ### E7 - Media Proxy, Attachments & Importers/Exporters
+diff --git a/System-Health-and-Troubleshooting.md b/System-Health-and-Troubleshooting.md
+index 693c76e..dbe10d4 100644
+--- a/System-Health-and-Troubleshooting.md
++++ b/System-Health-and-Troubleshooting.md
+@@ -68,6 +68,7 @@ The **Docker & Runtime** and **Sanitized Configuration** tabs in `/admin/diagnos
+ - **Non-Root Execution:** Confirms the application process runs under non-root UID `65532` (`is_non_root: true`) rather than `root`.
+ - **Cgroup & Resource Limits:** Displays cgroup version (`v2`), memory limit/usage, CPU quota, and PIDs limit (`pids_current` / `pids_limit`).
+ - **Sanitized Config & CSP:** Verifies `KB_PUBLIC_ORIGIN`, `KB_EXTRA_PUBLIC_ORIGINS`, `KB_TRUSTED_PROXIES`, and strict `Content-Security-Policy` headers without ever echoing API secrets, database passwords, or `MASTER_KEK`.
++- **Scanner Decoy & Dot-Segment Hardening:** Dot-prefixed paths (`/.git`, `/.DS_Store`, `/.htaccess`) always return HTTP `404` (`kanban/web_static.py`), while the optional **Serve fake /.env to scanners** toggle (`fake_env_decoy_enabled`, disabled by default) lets a `SERVER_ADMIN` (AAL2) serve a rate-limited, hermetic `<= 4,096`-byte synthetic `/.env` decoy (`kanban/ops/fake_env_decoy.py`) using RFC 5737 / `.invalid` endpoints.
+ - **Liveness Endpoint (`/api/v1/healthz`):** Zero-DB liveness probe returning `{"status": "ok"}` for Docker healthchecks and load balancers.
+ 
+ ![Admin Diagnostics Studio Desktop Dark](images/slice4-diagnostics-1440x900-dark.png)
+diff --git a/Tickets-Subtasks-and-Activity.md b/Tickets-Subtasks-and-Activity.md
+index 17f1d23..2b45483 100644
+--- a/Tickets-Subtasks-and-Activity.md
++++ b/Tickets-Subtasks-and-Activity.md
+@@ -72,7 +72,7 @@ Break large deliverables into trackable child tasks and map dependencies across
+ 
+ - **Parent and Sub-Tasks:** Attach a parent ticket from the right-hand **Parent** field (`+ Add Parent`) or create nested sub-issues (`🔒` badge on parent relationships). Circular parent links are automatically blocked.
+ - **Typed Relationships (`🔗`):** Click the link icon in the ticket header to view **Outbound Links** and **Inbound Links** (`BLOCKS`, `BLOCKED_BY`, `RELATES_TO`, `DUPLICATES`, and linked docs) or add a new link by typing a target key.
+-- **Quick Markdown Citation (`Cmd+Shift+C` / `Ctrl+Shift+C`):** Click `Copy [KEY](https://...) (Cmd+Shift+C)` inside the link popover, or press `Cmd/Ctrl+Shift+C` while viewing a ticket, to copy a ready-to-paste Markdown link straight to your clipboard.
++- **Quick Markdown Citation (`Cmd+Shift+C` / `Ctrl+Shift+C`):** Click `Copy [KEY](https://kanban.example.com/...) (Cmd+Shift+C)` inside the link popover, or press `Cmd/Ctrl+Shift+C` while viewing a ticket, to copy a ready-to-paste Markdown link straight to your clipboard.
+ 
+ ---
+ 
+diff --git a/Using-AI-Agents-and-Runners.md b/Using-AI-Agents-and-Runners.md
+index eb2bb2e..2bbc5a3 100644
+--- a/Using-AI-Agents-and-Runners.md
++++ b/Using-AI-Agents-and-Runners.md
+@@ -41,8 +41,8 @@ Connect your AI models in **AI Providers & Token Caps Studio** (`/admin/ai`). Yo
+ 1. Open `/admin/ai` and click **+ Register Provider** to open the provider editor drawer.
+ 2. Pick a quick preset (**Ollama Local**, **OpenAI**, or **Google Gemini**), or select **Protocol & Provider Engine** manually:
+    - **Local Ollama (Zero Egress):** Point **HTTP Base URL** to `http://127.0.0.1:11434` (or a LAN GPU server). No API key is required for local runtimes. Click **Probe Models** to auto-discover installed models (`nemotron-3-super:latest`, `qwen2.5-coder:32b`, `llama3.3:70b`) and click the model chips to populate your allowlist.
+-   - **Google Gemini (Cloud):** Paste your API key in the **API Secret Key** field at the top of the drawer, keep `https://generativelanguage.googleapis.com`, and click **Probe Models** to verify live connectivity and select models.
+-   - **OpenAI / Compatible:** Use `https://api.openai.com/v1` (or local vLLM, LM Studio, llama.cpp, or LiteLLM proxy URLs), enter your key, and probe available models.
++   - **Google Gemini (Cloud):** Paste your API key in the **API Secret Key** field at the top of the drawer, keep the default Gemini API endpoint (`generativelanguage.googleapis.com` over HTTPS; see [Gemini API docs](https://ai.google.dev/gemini-api/docs)), and click **Probe Models** to verify live connectivity and select models.
++   - **OpenAI / Compatible:** Use the default OpenAI `/v1` base endpoint (`api.openai.com/v1` over HTTPS, or a local `http://127.0.0.1:8000/v1` vLLM, LM Studio, llama.cpp, or LiteLLM proxy URL), enter your key, and probe available models.
+ 3. Expand **Advanced Settings** if you need to adjust sampling parameters, `Context Window (num_ctx)` (for `ollama` providers), or optional mTLS client certificates.
+ 4. Click **Register Provider**, then use the **Up / Down** buttons on the provider cards to set your failover priority order.
+ 
+@@ -109,7 +109,7 @@ Tune model behavior per provider in **Advanced Settings**:
+ | `top_p` | `provider-top-p-input` (`settings.top_p`) | `0.0` to `1.0` | `1.0` | Nucleus sampling probability cutoff. |
+ | `max_tokens` | `provider-max-tokens-input` (`settings.max_tokens`) | `1` to `128000` | `4096` | Maximum output tokens generated per response. |
+ | `num_ctx` | `provider-num-ctx-input` (`settings.num_ctx`, `ollama` only) | `2048` to `262144` (integer, `> max_tokens`) | `65536` | Total prompt, tool, and output context window for Ollama; fallback `KANBAN_OLLAMA_NUM_CTX` or `--num-ctx`. |
+-| `timeout_ms` / `cutoff_timeout_ms` | `provider-timeout-ms-input` (`settings.timeout_ms`, `settings.cutoff_timeout_ms`) | `1000` to `600000` ms | `30000` ms | Hard deadline (up to 10 minutes) before aborting a slow model call. |
++| `timeout_ms` / `cutoff_timeout_ms` | `provider-timeout-ms-input` (`settings.timeout_ms`, `settings.cutoff_timeout_ms`) | `1000` to `3600000` ms | `1800000` ms | Hard deadline (up to 60 minutes) before aborting a slow model call. |
+ | `model_allowlist` | `provider-models-input` | `>= 1` non-empty model IDs | Probed list | Permitted model identifiers for completions and agent definitions. |
+ | `mtls_client_cert_pem` | `provider-mtls-cert-input` (`settings.mtls_client_cert_pem`) | PEM Certificate | Empty | Optional client certificate for mutual TLS provider endpoints. |
+ 
+@@ -155,7 +155,7 @@ Create specialized AI team members (such as `@reality-checker`, `@qa-gatekeeper`
+ 
+ ### Creating and Testing a Custom Agent Role
+ 1. Click **+ Register Agent** in `/admin/agents` (or call `POST /api/v1/workspaces/{ws}/agent-definitions`).
+-2. Give the agent a permanent slug (for example `reality-checker`) and choose its **Harness Kind** (`in_app_sdk`, `cli_pipe`, or `remote_runner`), provider/model, and cutoff timeout (`1,000` to `600,000` ms).
++2. Give the agent a permanent slug (for example `reality-checker`) and choose its **Harness Kind** (`in_app_sdk`, `cli_pipe`, or `remote_runner`), provider/model, and cutoff timeout (`1,000` to `3,600,000` ms).
+ 3. Choose its **Repository Access Mode** and allowed read-only MCP tools (`search_tickets`, `read_ticket`, `search_knowledge`, `read_doc`).
+ 4. Write Markdown **System Instructions** (when left empty or when `reality_checker` is enabled, `InAppSdkHarness` automatically applies `load_reality_checker_guidance()` for strict evidence-based QA).
+ 5. Click **Save Agent**, then click **Test Validation** (calling `POST /api/v1/agent-definitions/{agent}:validate`).
+@@ -257,7 +257,7 @@ uv run kanban-agent-runner run --config ~/.local/state/kanban-runner/runner.toml
+ 
+ ## Multi-Provider Benchmark Cutoff Timeout Guide
+ 
+-Every provider, workflow hook, project default, and agent definition supports a configurable timeout (`1,000` to `600,000` ms, up to 10 minutes). At runtime, `resolve_effective_gate_timeout_ms` (`kanban/workflows/gate_types.py`) resolves precedence strictly as `hook -> project -> agent -> 60,000 ms`, capped by `provider.settings.timeout_ms`.
++Every provider, workflow hook, project default, and agent definition supports a configurable timeout (`1,000` to `3,600,000` ms, up to 60 minutes). At runtime, `resolve_effective_gate_timeout_ms` (`kanban/workflows/gate_types.py`) resolves precedence strictly as `hook -> project -> agent -> 60,000 ms`, capped by `provider.settings.timeout_ms`, while `InAppSdkHarness` (`agent/harnesses/in_app_sdk.py`) reserves up to `300,000` ms (`5` minutes, `MAX_FINAL_VERDICT_RESERVE_MS`) for the tool-disabled final verdict turn so multi-turn repo inspections never starve final verdict synthesis.
+ 
+ When an upstream model exceeds its budget, the worker fails closed (`GATE_TIMEOUT`, `decision="timed_out"`, `outcome_kind="timeout"`, `system_error=False`), posts a `🛑🤖 Gate` timeout note, leaves the ticket in its source state, and leaves `rework_rejection_streak` untouched (infrastructure errors record `system_error=True` with a `⚠️🤖 Gate` warning).
+ 
+diff --git a/Workspace-Project-and-Admin-Settings.md b/Workspace-Project-and-Admin-Settings.md
+index 73dd686..d548d69 100644
+--- a/Workspace-Project-and-Admin-Settings.md
++++ b/Workspace-Project-and-Admin-Settings.md
+@@ -141,7 +141,7 @@ The **General** tab (`Standard -> General`) configures core project identity and
+ - **Project Name & Description:** Display title (1 to 120 characters) and canonical UTF-8 Markdown project brief.
+ - **Enable Modules & Default Modules:** Enables project modules and selects which modules auto-attach to newly created work items.
+ - **Agent-Safe Sequence Numbering (`skip_loaded_sequence_numbers`):** Project-level override skipping distracting sequence numbers (`13`, `69`, `88`, `404`, `420`, `666`, `1337`, `1488`).
+-- **Auto-Archive Days & Default Workflow Gate Timeout:** Optional archival window (1 to 365 days) after completion/cancellation, and project default workflow interceptor deadline (1,000 to 600,000 ms, or inherit agent default).
++- **Auto-Archive Days & Default Workflow Gate Timeout:** Optional archival window (1 to 365 days) after completion/cancellation, and project default workflow interceptor deadline (1,000 to 3,600,000 ms, or inherit agent default).
+ 
+ ### Project Feature Toggles
+ The **Features** tab (`Standard -> Features`) exposes non-destructive tri-state overrides (`Inherit (On/Off)`, `Enabled`, `Disabled`) per project without deleting existing items:
+@@ -258,7 +258,7 @@ Open **Project Settings -> Advanced -> Workflow Automation** (`/projects/:proj/s
+ | `failure_policy` | Action taken if helper times out or rejects | `"fail_closed"`, `"fail_open_warn"` | `"fail_closed"` | Fail-closed guarantees invalid transitions never commit |
+ | `wasm_module_sha256` | SHA-256 digest of sandboxed Wasm module | 64-character lowercase hex string | Required for Wasm | Verifies bytecode authenticity before in-process execution |
+ | `agent` | Identifier of registered autonomous agent | Valid agent slug (e.g. `reality-checker`) | Required for Agent | Binds asynchronous gate to configured LLM or CLI runner harness |
+-| `timeout_ms` | Maximum allowed execution time in milliseconds | Integer between 1000 and 600000 ms (10m) | 60000 for Agent | Resolves `hook -> project -> agent -> 60000`, capped by `provider.settings.timeout_ms` |
++| `timeout_ms` | Maximum allowed execution time in milliseconds | Integer between 1000 and 3600000 ms (60m) | 60000 for Agent | Resolves `hook -> project -> agent -> 60000`, capped by `provider.settings.timeout_ms` (with up to 300000 ms / 5m reserved for final verdict turn) |
+ | `allowed_mutable_fields` | Explicit field allowlist for mutator hooks | List of field names (`labels`, `priority`, `assignees`, `start_date`, `due_date`, `cycle`, `custom_fields.<slug>`) | `[]` (Empty) | Enforces least-privilege mutation; `state` and `description` are forbidden |
+ | `repo_slug` | Identifier for project bare Git mirror | Regex `^[a-z0-9][a-z0-9-]{1,62}$` | Required | Names binding in API; bare mirror stored at `<KANBAN_REPO_MIRROR_DIR>/<workspace_id>/<binding_id>.git` |
+ | `remote_url` | Upstream Git repository clone URL | HTTPS or SSH Git URL | Required | Validated against SSRF policy before initiating background fetch |
+@@ -271,7 +271,7 @@ Open **Project Settings -> Advanced -> Workflow Automation** (`/projects/:proj/s
+ - **name, from_state, to_state:** Names the rule (`qa-done-gatekeeper`) and matches moves from a specific column (or wildcard `null`) into a protected destination column (`Done`).
+ - **hook_kind & failure_policy:** `sync_validator` runs fast in-process checks (<25ms); `sync_mutator` updates safe metadata fields; `agent_interceptor` runs an async AI reviewer against your read-only repo. `fail_closed` blocks incomplete moves; `fail_open_warn` logs warnings without blocking.
+ - **wasm_module_sha256:** Pins the exact SHA-256 hash of compiled Wasm bytecode.
+-- **agent & timeout_ms:** Selects the agent slug and timeout (`1,000` to `600,000` ms, default `60,000` ms, resolved `hook -> project -> agent -> 60000` and capped by provider timeout).
++- **agent & timeout_ms:** Selects the agent slug and timeout (`1,000` to `3,600,000` ms, default `60,000` ms, resolved `hook -> project -> agent -> 60000` and capped by provider timeout, with up to `300,000` ms / `5m` reserved for final verdict synthesis).
+ - **allowed_mutable_fields:** Restricts mutators to `labels`, `priority`, `assignees`, `start_date`, `due_date`, `cycle`, and `custom_fields.<slug>` (never `state` or `description_markdown`).
+ - **repo_slug, remote_url, default_ref, access_mode, credential:** Binds an HTTPS or SSH Git remote (with private-IP SSRF blocking) into `<KANBAN_REPO_MIRROR_DIR>/<workspace_id>/<binding_id>.git` for read-only inspection (`ro_vfs_mount` or `bare_git_tools`).
+ 
+@@ -280,7 +280,7 @@ Open **Project Settings -> Advanced -> Workflow Automation** (`/projects/:proj/s
+ 1. Open `/projects/<PROJECT_KEY>/settings/workflows`.
+ 2. Locate your target transition (for example, `In Review -> Done`) and click **+ Add Hook**.
+ 3. Enter a **Hook Name**, choose **Hook Kind** (`sync_validator`, `sync_mutator`, or `agent_interceptor`), and choose **Failure Policy**.
+-4. Pick the Wasm module, agent definition (with timeout between `1,000` and `600,000` ms), or allowed mutable fields, then save.
++4. Pick the Wasm module, agent definition (with timeout between `1,000` and `3,600,000` ms), or allowed mutable fields, then save.
+ 5. Click **Dry-Run Against Sample Ticket** (or pick an existing issue) and click **Run Dry-Run** to verify timings and verdicts without changing database state.
+ 
+ ### Step-by-Step Guide: Binding Git Repositories
+@@ -449,7 +449,7 @@ Open **Administration -> AI Providers** (`/admin/ai` or `/workspaces/:ws/setting
+ | `base_url` | Upstream API endpoint address | Valid HTTP or HTTPS URL | Provider default | Local Ollama uses `http://127.0.0.1:11434`; cloud requires HTTPS |
+ | `api_key` | Secret cryptographic provider credential | String (Write-only custody) | None | Stored encrypted in PostgreSQL; zero `input[type="password"]` fields in drawer DOM |
+ | `model_allowlist` | Permitted model identifiers for dispatch | Array of strings (`>= 1` non-empty model IDs) | Probed list | Only allowlisted models are accessible for completion and agent execution |
+-| `timeout_ms` / `cutoff_timeout_ms` | Hard ceiling on provider HTTP transactions | Integer between 1000 and 600000 ms (10m) | 30000 ms | Upstream requests exceeding timeout fail closed with `GATE_TIMEOUT` (up to 600s) |
++| `timeout_ms` / `cutoff_timeout_ms` | Hard ceiling on provider HTTP transactions | Integer between 1000 and 3600000 ms (60m) | 1800000 ms | Upstream requests exceeding timeout fail closed with `GATE_TIMEOUT` (up to 3600s) |
+ | `temperature` | Randomness parameter for model sampling | Float between 0.0 and 2.0 | 0.7 | Low values (`0.1` to `0.3`) ensure deterministic verification gate verdicts |
+ | `top_p` | Nucleus sampling probability cutoff | Float between 0.0 and 1.0 | 1.0 | Filters tail tokens; 1.0 evaluates the full cumulative distribution |
+ | `max_tokens` | Maximum generation token ceiling | Integer between 1 and 128000 tokens | 4096 | Constrains generation size to avoid runaway completion loops |
+@@ -464,7 +464,7 @@ Open **Administration -> AI Providers** (`/admin/ai` or `/workspaces/:ws/setting
+ 
+ - **provider_kind, base_url, api_key:** Supports `gemini`, `openai`, and `ollama`. API keys are write-only and encrypted with `MASTER_KEK`.
+ - **model_allowlist & num_ctx:** Only allowlisted models can execute. For Ollama, `num_ctx` (`2,048` to `262,144`, default `65,536` via UI `provider-num-ctx-input`, `settings.num_ctx`, or `KANBAN_OLLAMA_NUM_CTX`) must strictly exceed `max_tokens`.
+-- **timeout_ms & cutoff_timeout_ms:** Hard request timeout (`1,000` to `600,000` ms, default `30,000` ms). Gate timeouts resolve `hook -> project -> agent -> 60000` capped by `provider.settings.timeout_ms`.
++- **timeout_ms & cutoff_timeout_ms:** Hard request timeout (`1,000` to `3,600,000` ms, default `1,800,000` ms). Gate timeouts resolve `hook -> project -> agent -> 60000` capped by `provider.settings.timeout_ms`.
+ - **token_cap & failover order:** Setting `token_cap = 0` enforces an immediate Hard AI Freeze (`BudgetExceeded`); `PUT /api/v1/admin/ai/providers/order` controls failover priority.
+ 
+ ---
+@@ -494,7 +494,7 @@ Open **Administration -> Agents** (`/admin/agents` or `/projects/:proj/settings/
+ | `repo_access_mode` | Repository filesystem access permissions | `none`, `ro_vfs_mount`, `bare_git_tools` | `none` | `ro_vfs_mount` mounts Git repo read-only; prevents code tampering |
+ | `mcp_allowed_tools` | Permitted Model Context Protocol tools | Array of tool names | Basic read set | Restricts capabilities to least-privilege allowlist (`search_tickets`, `read_ticket`, `search_knowledge`, `read_doc`) |
+ | `system_instructions_md`| Persona prompt and operational charter | Canonical UTF-8 Markdown | `load_reality_checker_guidance()` when empty | Directs reasoning behavior and verification requirements |
+-| `timeout_ms` | Maximum execution time before cancellation | Integer between 1000 and 600000 ms (10m) | 60000 ms | Hard cutoff ceiling; uncompleted tasks fail closed safely (up to 600s) |
++| `timeout_ms` | Maximum execution time before cancellation | Integer between 1000 and 3600000 ms (60m) | 60000 ms | Hard cutoff ceiling; uncompleted tasks fail closed safely (up to 3600s) |
+ | `project_id` | Project scoping and tenancy binding | Valid UUID or null | Null (Workspace) | Enforces PostgreSQL `FORCE ROW LEVEL SECURITY` tenant isolation |
+ | `agent_onboarding_prefs`| User preferences for agent onboarding | JSON object | `{}` | Stores execution mode, model strategy, and QA rigor from `/llms.txt` |
+ 
+@@ -562,7 +562,7 @@ Open **Personal MCP Keys & Connected Apps** (`/settings/mcp`) or **Administratio
+ 
+ ### Setting-by-Setting Technical Paragraphs
+ 
+-- **`surface_type`:** Selects `/mcp/agent` (10 coding/QA tools), `/mcp/docs` (3 knowledge tools), or `/mcp/admin` (12 AAL2 admin tools).
++- **`surface_type`:** Selects `/mcp/agent` (9 coding/QA tools), `/mcp/docs` (3 knowledge tools), or `/mcp/admin` (12 AAL2 admin tools).
+ - **`scope_tier` & `capability_mask`:** Pins the key to `personal`, `project`, `workspace`, or `global` scope and caps capabilities (`0` deny-all, `1` read-only, `31` standard member UI default, `7` API default, `255` all).
+ - **`allowed_cidrs`:** Rejects calls outside listed IPv4/IPv6 CIDR blocks with HTTP 403 `FORBIDDEN_CIDR`.
+ 
+@@ -694,6 +694,7 @@ Open **Administration -> Diagnostics** (`/admin/diagnostics`) for live subsystem
+ | `rate_limiter` | Sliding-window rate limiter health | Backend (`memory` / `valkey`), throttle health | Continuous | Protects API endpoints from volumetric denial-of-service |
+ | `realtime_pubsub_probe` | Active PostgreSQL `LISTEN/NOTIFY` latency measurement | Latency milliseconds (target < 1.0ms) | On Demand | Validates database pub/sub bus responsiveness |
+ | `websocket_ws_probe` | Real WebSocket ping/pong frame roundtrip measurement | Latency milliseconds (target < 50ms) | On Demand | Validates client-to-server WebSocket bidirectional messaging |
++| `fake_env_decoy_enabled` | **Serve fake /.env to scanners** honeypot toggle (`kanban/ops/fake_env_decoy.py`) | Boolean (`true` / `false`) | `false` (`404`) | When enabled by a `SERVER_ADMIN` (AAL2), serves a rate-limited `<= 4,096`-byte synthetic `.env` using RFC 5737 / `.invalid` decoys with zero real config reads |
+ 
+ ---
+ 
+diff --git a/_Sidebar.md b/_Sidebar.md
+index 78d4bd2..6181355 100644
+--- a/_Sidebar.md
++++ b/_Sidebar.md
+@@ -30,7 +30,7 @@
+   - [Roles, Team Permissions, and Guest Access](Roles-Permissions-and-Guest-Access)
+   - [Workspace, Project, and Admin Settings Guide](Workspace-Project-and-Admin-Settings)
+   - [System Health Checks, Troubleshooting, and Database Integrity](System-Health-and-Troubleshooting)
+-  - [Environment Variables, Docker Volumes, and Ports Reference](configuration-value-reference)
++  - [Environment Variables, Docker Volumes, and Ports Reference](Configuration-Value-Reference)
+ 
+ - **Security, API & Architecture**
+   - [REST API, Webhooks, and OpenAPI Guide](REST-API-and-OpenAPI-Guide)

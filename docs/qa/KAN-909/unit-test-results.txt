@@ -1,0 +1,38 @@
+=== KAN-909 & KAN-886 Unit & Parity Test Suite ===
+$ KB_TEST_SKIP_PG_CHECK=1 uv run pytest kanban/tests/test_feature_comparison_parity.py scripts/tests/test_sync_wiki_bundle.py kanban/tests/test_wiki_bundle_sync.py kanban/tests/docs/ kanban/tests/test_docs_*.py scripts/tests/test_sync_dockerhub_readme.py --cov=scripts.sync_wiki_bundle --cov=scripts.check_docs_taxonomy --cov-branch --cov-report=term-missing -W error
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-docs-6dec15ff
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 132 items
+
+kanban/tests/test_feature_comparison_parity.py ..........                [  7%]
+scripts/tests/test_sync_wiki_bundle.py ..............                    [ 18%]
+kanban/tests/test_wiki_bundle_sync.py ........                           [ 24%]
+kanban/tests/docs/test_check_docs_taxonomy.py .......................... [ 43%]
+...                                                                      [ 46%]
+kanban/tests/docs/test_engineering_process_docs.py ....                  [ 49%]
+kanban/tests/docs/test_first_run_onboarding.py .......                   [ 54%]
+kanban/tests/docs/test_readme_trust_badges.py .....                      [ 58%]
+kanban/tests/docs/test_wiki_media_audit.py ..............                [ 68%]
+kanban/tests/test_docs_agent_safety_guide.py ....                        [ 71%]
+kanban/tests/test_docs_custom_fields_guide.py ....                       [ 75%]
+kanban/tests/test_docs_diagnostics_guide.py ....                         [ 78%]
+kanban/tests/test_docs_flow_telemetry_guide.py ....                      [ 81%]
+kanban/tests/test_docs_migration_guide.py ......                         [ 85%]
+kanban/tests/test_docs_service_auth_guide.py ....                        [ 88%]
+scripts/tests/test_sync_dockerhub_readme.py ...............              [100%]
+
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+
+Name                             Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------
+scripts/check_docs_taxonomy.py     499     19    232     17    95%   132->138, 158->157, 200->208, 205-206, 240, 254, 312->311, 386, 460->465, 501, 523->540, 556-557, 581-585, 603, 657, 680-682, 701, 743-744, 915
+scripts/sync_wiki_bundle.py        335     10    130     10    96%   30-31, 33, 38, 44, 47, 53, 443->445, 1012, 1107, 1461
+----------------------------------------------------------------------------
+TOTAL                              834     29    362     27    95%
+============================= 132 passed in 15.30s =============================
+EXIT=0

@@ -43,10 +43,10 @@ The platform architecture partitions operations across five distinct network tru
 ```
 
 ### 1.1 Network Boundary Definitions
-- **`edge_net` (Edge & Ingestion Boundary):** Hostile wire: TLS 1.3 termination, strict Content-Security-Policy (CSP), and secure cookies. Request ID stamping (`X-Request-ID`) on every inbound request. Rate limiting per client IP and authenticated principal. Multi-Card authentication: WebAuthn/Passkeys (`rp.name = "👍kanban"`), LDAP over TLS, TOTP, and verified OIDC claims (zero implicit account auto-merging).
-- **`app_net` (Application Boundary):** Least-privilege non-root execution: dropped privileges via `setpriv --reuid=65532 --inh-caps=-all --no-new-privs`. Safe typing, zero compiler/linter warnings, and strict RFC 7807 problem documents. Explicit session binding: Every request entering FastAPI resolves `PrincipalContext` and binds session parameters to PostgreSQL before execution.
-- **`data_net` (Database Boundary):** Dedicated PostgreSQL connection via local Unix domain socket (`listen_addresses = ''`, zero `host` entries in `pg_hba.conf`). Two-tier database roles: `kanban_migrator` (schema DDL only) and `kanban_app` (application queries, stripped of `SUPERUSER`, `CREATEDB`, `CREATEROLE`, and `BYPASSRLS`). 100% of public tenant tables enforce `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`.
-- **`sandbox_net` (Execution Sandbox Boundary):** Isolated sandbox runner (`TierBNsjailRunner`) executing in Linux user namespaces with `CLONE_NEWUSER`, `CLONE_NEWPID`, `CLONE_NEWNS`, and `CLONE_NEWNET`. Zero network egress inside sandboxes (`--disable_clone_newnet=false`, zero network interfaces except loopback). Workspaces mounted with `MS_RDONLY | MS_NOEXEC | MS_NOSUID | MS_NODEV`. Secret whiteout masks applied over sensitive filesystem paths (`.env`, `.git/config`, `id_rsa.pem`, `tls.key`).
+- **`edge_net` (Edge & Ingestion Boundary):** Hostile wire: TLS 1.3 termination, strict Content-Security-Policy (CSP), HSTS, and secure cookies. Request ID stamping (`X-Request-ID`) on every inbound request. Rate limiting per client IP and authenticated principal. Multi-Card authentication: WebAuthn/Passkeys (`rp.name = "👍kanban"`), LDAP over TLS, TOTP, and verified OIDC claims (zero implicit account auto-merging). Caddy SPA fallback (`try_files {path} /index.html` in `deploy/caddy/Caddyfile`) serves compiled static assets while strict dot-segment filtering (`kanban/web_static.py`) rejects hidden paths (`/.git`, `/.DS_Store`) with HTTP `404` (and optional opt-in `/.env` honeypot decoy `kanban/ops/fake_env_decoy.py` remains disabled by default).
+- **`app_net` (Application Boundary):** Least-privilege non-root execution: dropped privileges via `setpriv --reuid=65532 --inh-caps=-all --no-new-privs`. Safe typing, zero compiler/linter warnings, and strict RFC 7807 problem documents. Explicit session binding: Every request entering FastAPI resolves `PrincipalContext` and binds session parameters to PostgreSQL before execution. In the 5-network Compose stack, `mcp-server` runs out-of-process on `app_net` only (`KB_MCP_MODE=internal_hmac`), authenticating to `kanban-api` with a role-bound internal HMAC subkey and verifying OAuth 2.1 access tokens against the public JWKS without holding `MASTER_KEK` or connecting to `data_net`.
+- **`data_net` (Database Boundary):** Dedicated PostgreSQL connection via local Unix domain socket in standalone mode (`listen_addresses = ''`, zero `host` entries in `pg_hba.conf`) or isolated `data_net` TCP in multi-container Compose, loading database, keyring, and Valkey credentials via `*_FILE` Docker secret pointers (`KANBAN_DB_PASSWORD_FILE`, `KANBAN_MIGRATOR_PASSWORD_FILE`, `KANBAN_MASTER_KEK_FILE`, `KANBAN_VALKEY_PASSWORD_FILE` in `database/dsn.py`). Two-tier database roles: `kanban_migrator` (schema DDL only) and `kanban_app` (application queries, stripped of `SUPERUSER`, `CREATEDB`, `CREATEROLE`, and `BYPASSRLS`). 100% of public tenant tables enforce `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`.
+- **`sandbox_net` (Execution Sandbox Boundary):** Isolated sandbox runners (`TierBNsjailRunner` in `kanban/sandbox/nsjail_runner.py` and remote out-of-process `RemoteSandboxTierBRunner` in `kanban/sandbox/remote_client.py` talking to `kanban.sandbox.worker` over `internal: true` `sandbox_net` length-prefixed JSON frame IPC with a `65,536`-byte stdout cap and fail-closed `503 SANDBOX_UNAVAILABLE`). Executes in Linux user namespaces with `CLONE_NEWUSER`, `CLONE_NEWPID`, `CLONE_NEWNS`, and `CLONE_NEWNET`, zero network egress inside sandboxes, `MS_RDONLY | MS_NOEXEC | MS_NOSUID | MS_NODEV` workspace mounts, and secret whiteout masks (`.env`, `.git/config`, `id_rsa.pem`, `tls.key`).
 - **`egress_llm_net` (AI Provider Egress Boundary):** Strictly gated outbound calls to external LLM providers. Scanned by `OutboundSecretScrubber` before dispatch, stripping API keys (`sk-...`, `ghp_...`, `AKIA...`), session HMACs, and private PEM keys. Deterministic response fixtures supported for fully offline verification.
 
 ### 1.2 System-Wide Trust Boundary Architecture
@@ -75,15 +75,15 @@ flowchart TD
         RunnerWS["/api/v1/agent-runners/ws (mTLS Hardware PoP)"]
     end
 
-    subgraph E5["E5: 3-Surface MCP Gateway (create_mcp_app)"]
-        MCPAgent["/mcp/agent (4 Read Tools + Workflow Gates)"]
+    subgraph E5["E5: 3-Surface MCP Gateway (create_mcp_app, 24 Tools Total)"]
+        MCPAgent["/mcp/agent (9 Ticket & Workflow Tools)"]
         MCPDocs["/mcp/docs (3 CLI Tools: search, create, update)"]
         MCPAdmin["/mcp/admin (12 Tools, 2-Stage Confirmation)"]
     end
 
     subgraph E6["E6: Sandboxes & Agent Harnesses"]
         WasmRunner["TierAWasmRunner (Wasmtime Runtime)"]
-        NsjailRunner["TierBNsjailRunner (Linux User Namespaces)"]
+        NsjailRunner["TierBNsjailRunner & RemoteSandboxTierBRunner (sandbox_net IPC)"]
         EgressProxy["TokenInjectingEgressProxy (Secret Scrubber)"]
         PdfSanitizer["PDF Sanitizer Subprocess (KAN-81)"]
     end
@@ -145,7 +145,7 @@ Every cryptographic secret, authentication credential, tenant data structure, an
 | **A2** | **Envelope-Encrypted Tenant Secrets**<br/>`kanban/security/envelope.py`<br/>`database/models/auth.py` | High Tenant Secret | AES-256-GCM authenticated encryption per record using unique Data Encryption Keys (DEKs) wrapped by `MASTER_KEK`. Protects OAuth client secrets, LDAP bind passwords, AI provider keys, mTLS enrollment tokens, and webhook secrets. | Re-encrypted on key rotation. Instant crypto-shredding upon tenant workspace deletion by destroying record DEKs. | Compromise of a single DEK exposes only that specific secret record; adjacent tenant records remain encrypted under independent DEKs. |
 | **A3** | **User Authentication & AAL2 Credentials**<br/>`database/models/auth.py`<br/>`kanban/auth/guards.py`<br/>`kanban/auth/mfa/` | High Identity Asset | Passwords hashed with Argon2id (`m=64MiB`, `t=3`, `p=4`) plus server pepper. WebAuthn Passkeys with hardware COSE public keys and monotonic signature counters (`rp.name = "👍kanban"`, strict ASCII FQDN `rp.id`). TOTP seeds encrypted under AES-256-GCM. OAuth 2.1 authorization codes (S256 PKCE). | Sessions expire on idle timeout or explicit logout. AAL2 elevation valid for max 900 seconds (`ADMIN_AAL2_MAX_AGE_SECONDS`). Recovery codes single-use hashed. | Account takeover bounded by mandatory AAL2 for all `/api/v1/admin/*` routes; stolen password cannot execute administrative actions without second factor. |
 | **A4** | **Scoped MCP API Keys & Ephemeral Tokens**<br/>`database/models/mcp_api_key.py`<br/>`kanban/security/boundary.py` | High Delegated Credential | Tokens hashed with SHA-256 (`token_hash`). Monotonic `Capability(IntFlag)` bitmask ceiling (0x01..0xFF), `SCOPE_CAPABILITY_MAP`, allowed project scope, tool allowlists, and optional `allowed_cidrs`. Explicit `CredentialBoundary` key scoping. | Short-lived ephemeral tokens (TTL <= 15m) tied to specific execution ID; instant revocation via `revoke_ephemeral_tokens_by_execution`. | Monotonic clamp ensures leaked token cannot exceed caller authority or configured CIDR/tool boundaries; PostgreSQL FORCE RLS blocks cross-project access at the row level. |
-| **A5** | **Universal Object Graph & Tenant Content**<br/>`database/models/` (80 ORM models)<br/>`kanban/attachments/pdf.py`<br/>`kanban/security/push_protection.py` | Confidential Tenant Asset | Canonical UTF-8 Markdown only. Strict lone-surrogate rejection (`INVALID_UTF8_SURROGATE`). Pre-persistence Shannon-entropy secret push protection (`KAN-72`). Quarantined CAS attachment storage. Subprocess active-content PDF sanitizer (`KAN-81`). Lease concurrency fencing (`KAN-69`). | Soft-delete with tombstoning followed by cryptographic purge via Invalid Object Link Auditor. Workload OIDC federation (`KAN-74`). DNS-pinned SSRF transport (`KAN-75`). | Cross-tenant bleed prevented by 100% PostgreSQL `FORCE ROW LEVEL SECURITY`. Anti-enumeration timing floors (25ms) normalize unreadable vs non-existent objects. |
+| **A5** | **Universal Object Graph & Tenant Content**<br/>`database/models/` (101 ORM models)<br/>`kanban/attachments/pdf.py`<br/>`kanban/security/push_protection.py` | Confidential Tenant Asset | Canonical UTF-8 Markdown only. Strict lone-surrogate rejection (`INVALID_UTF8_SURROGATE`). Pre-persistence Shannon-entropy secret push protection (`KAN-72`). Quarantined CAS attachment storage. Subprocess active-content PDF sanitizer (`KAN-81`). Lease concurrency fencing (`KAN-69`). | Soft-delete with tombstoning followed by cryptographic purge via Invalid Object Link Auditor. Workload OIDC federation (`KAN-74`). DNS-pinned SSRF transport (`KAN-75`). | Cross-tenant bleed prevented by 100% PostgreSQL `FORCE ROW LEVEL SECURITY`. Anti-enumeration timing floors (25ms) normalize unreadable vs non-existent objects. |
 | **A6** | **Authorization Graph & Forensic Audit Ledger**<br/>`database/models/audit_ledger.py`<br/>`database/session.py`<br/>`kanban/security/audit_crypto_shred.py` | Integrity & Compliance Asset | PostgreSQL Row-Level Security policies (`FORCE RLS`, `NOBYPASSRLS`). Effective Resource Access (`ERA`) cache. Append-only `audit_ledger` and `activity` streams with cryptographic event hashing and tenant-scoped crypto-shredding keys (`KAN-73`). | Immutable append-only ledger. Right-to-be-forgotten / GDPR compliance implemented via targeted DEK shredding without breaking blockchain-like hash continuity. | Unauthorized log modification prevented by immutable database triggers and append-only constraints; attribution guaranteed by cryptographic principal binding. |
 
 ---
@@ -155,19 +155,34 @@ Every cryptographic secret, authentication credential, tenant data structure, an
 Every network port, IPC socket, CLI entry point, and execution harness is categorized into an authoritative tier with explicit authentication, authorization, and isolation invariants:
 
 ### E1 - Reverse Proxy Boundary
-- **Code & Config:** `deploy/caddy/Caddyfile`, `deploy/standalone/Caddyfile`
+- **Code & Config:** `deploy/caddy/Caddyfile`, `deploy/standalone/Caddyfile`, `kanban/web_static.py`, `kanban/ops/fake_env_decoy.py`
 - **Network Interfaces:** External TCP :443 (HTTPS / WSS / HTTP/3), External TCP :8444 (Dedicated Runner mTLS).
 - **Security Invariants:**
   - TLS 1.3 mandatory with modern cipher suites.
-  - Strict Content-Security-Policy (CSP) with Trusted Types (`require-trusted-types-for 'script'; trusted-types kanban-sanitizer dompurify`).
+  - Strict Content-Security-Policy (CSP) with Trusted Types (`require-trusted-types-for 'script'; trusted-types kanban-sanitizer kanban-worker dompurify`).
   - HSTS (`max-age=63072000; includeSubDomains`), `nosniff`, `frame-ancestors 'none'`, and `no-referrer`.
   - Strips all client-supplied internal identity headers (`X-Client-Cert-*`, `X-KB-Service-Principal`, `X-KB-Internal-*`) on port :443.
   - Drops external requests to `/internal/*` and `/api/v1/internal/*` with HTTP 404.
+  - SPA fallback (`try_files {path} /index.html` in `deploy/caddy/Caddyfile`) serves client-side routes cleanly while `PrecompressedSPAStaticApp` (`kanban/web_static.py`) rejects any dot-prefixed path segment (`/.git`, `/.DS_Store`, `/.htaccess`, encoded dot traversals) with HTTP `404` instead of falling back to `index.html`.
+  - Optional synthetic `/.env` scanner decoy (`kanban/ops/fake_env_decoy.py`): disabled (`404`) by default; when explicitly enabled by a `SERVER_ADMIN` (AAL2) under `/admin/diagnostics` (`fake_env_decoy_enabled`), serves a sliding-window rate-limited, hermetic `<= 4,096`-byte honeypot `.env` payload containing HMAC-derived synthetic tokens and RFC 5737 / RFC 2606 `.invalid` hosts with zero filesystem, environment, or keyring reads.
   - Port :8444 enforces mandatory mutual TLS client certificate verification (`client_auth { mode require }`) forwarding exclusively to runner endpoints.
+
+#### Reverse-Proxy Hardening (Caddy, Nginx, OpenResty & Nginx Proxy Manager)
+When placing an external TLS-terminating reverse proxy (such as Nginx, OpenResty, or Nginx Proxy Manager) in front of standalone (`127.0.0.1:8080`) or multi-container `👍kanban`:
+1. **HSTS at Edge & Standalone Proxy:** Configure `Strict-Transport-Security: max-age=63072000; includeSubDomains` at the TLS edge, and set `KB_PUBLIC_ORIGIN=https://<your-domain>` plus `KB_TRUSTED_PROXIES=<proxy_ip>/32` on `👍kanban` so `SecurityHeadersMiddleware` validates `X-Forwarded-Proto: https` strictly from trusted proxy CIDRs.
+2. **Suppress Proxy Version Banners (`server_tokens off`):** Disable version disclosure in Nginx / OpenResty / NPM (`server_tokens off;` and `more_clear_headers Server;` when `headers-more-nginx-module` is loaded).
+3. **Block Internal Routes at the Edge (`404`):** Explicitly deny external ingress to `/api/v1/internal/` and `/internal/` before `proxy_pass` (built into `deploy/caddy/Caddyfile`):
+   ```nginx
+   server_tokens off;
+   add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+
+   location ^~ /api/v1/internal/ { return 404; }
+   location ^~ /internal/        { return 404; }
+   ```
 
 ### E2 - Primary Public Web & REST ASGI Application
 - **Code & Config:** `kanban/app.py:create_app`, `kanban/api/v1/`, `kanban/auth/`
-- **Endpoints:** 244+ OpenAPI 3.1 endpoints across `/api/v1/*`, `/oauth/*`, `/.well-known/*`.
+- **Endpoints:** 332 OpenAPI 3.1 paths (439 operations, 469 schemas) across `/api/v1/*`, `/oauth/*`, `/.well-known/*`.
 - **Security Invariants:**
   - Explicit dependency-level authentication (`Depends(get_principal)`).
   - Every administrative route under `/api/v1/admin/*` MUST declare `Depends(require_admin_aal2)` (`assert_admin_routes_protected`).
@@ -192,13 +207,13 @@ Every network port, IPC socket, CLI entry point, and execution harness is catego
 
 ### E5 - 3-Surface Model Context Protocol (MCP) Gateway
 - **Code & Config:** `mcp/app.py:create_mcp_app`, `mcp/protocol/handler.py`, `mcp/surfaces/`
-- **Surfaces & Endpoints:**
-  - `/mcp/agent` (and scoped sub-routes `/w/{workspace}/p/{project}`): 4 primary read tools (`search_tickets`, `read_ticket`, `search_knowledge`, `read_doc`), workflow transition gates, and agent workpads. Total schema budgeted under 1,800 tokens.
-  - `/mcp/docs` (and scoped sub-routes): 3 surgical tools (`search`, `create`, `update`).
-  - `/mcp/admin` (and scoped sub-routes): 12 intent-based administrative tools requiring 2-stage destructive confirmation.
+- **Surfaces & Endpoints (24 Tools Total):**
+  - `/mcp/agent` (and scoped sub-routes `/w/{workspace}/p/{project}`): 9 ticket execution and workflow QA tools (`search_tickets` 3-param Query DSL, `read_ticket`, `create_ticket`, `update_ticket` including silent `workpad` & surgical snippet patching, `begin_work`, `transition_ticket`, `complete_work` with `45s` proxy-safe gate wait, `add_comment`, `link_objects`) under a `<= 2,450`-token schema budget (~1,759 tokens measured).
+  - `/mcp/docs` (and scoped sub-routes): 3 surgical knowledge & sticky tools (`search`, `create`, `update`) under a `<= 1,350`-token schema budget.
+  - `/mcp/admin` (and scoped sub-routes): 12 intent-based administrative tools requiring AAL2 and 2-stage destructive confirmation.
   - `/.well-known/oauth-protected-resource/*`: RFC 9728 discovery metadata.
 - **Security Invariants:**
-  - `McpAuthMiddleware`: Validates Bearer API keys and ephemeral tokens via internal introspection.
+  - `McpAuthMiddleware`: Validates Bearer API keys and ephemeral tokens via internal HMAC introspection (`KB_MCP_MODE=internal_hmac` on `app_net`) and verifies OAuth 2.1 JWTs against the public JWKS without holding `MASTER_KEK` on `mcp-server`.
   - `CredentialBoundary`: Clamps tool availability and data access to key capability mask and allowed projects.
   - PostgreSQL `FORCE RLS`: Enforces explicit key boundaries (`app_credential_workspaces()`, `app_credential_projects()`) natively at the database row level without stateful taint tracking.
 
@@ -206,9 +221,11 @@ Every network port, IPC socket, CLI entry point, and execution harness is catego
 - **Code & Config:** `kanban/sandbox/`, `agent/harnesses/`, `kanban/attachments/pdf.py`
 - **Engines:**
   - `TierAWasmRunner` (`wasm_runner.py`): In-process Wasmtime engine executing validated WebAssembly custom field formulas and transition helpers with strict memory and instruction limits.
-  - `TierBNsjailRunner` (`nsjail_runner.py`): Linux user/net namespace container sandbox with zero network access, read-only mounts, and secret whiteout masks over credentials.
+  - `TierBNsjailRunner` (`nsjail_runner.py`): Local Linux user/net namespace container sandbox with zero network access, read-only mounts, and secret whiteout masks over credentials.
+  - `RemoteSandboxTierBRunner` (`kanban/sandbox/remote_client.py`): Multi-container Tier B IPC client connecting over `internal: true` `sandbox_net` (`KANBAN_SANDBOX_ADDR`) to `kanban.sandbox.worker` (`USER 10001:10001`) using bounded length-prefixed JSON frames (`65,536`-byte stdout cap), failing closed with HTTP `503 SANDBOX_UNAVAILABLE` and zero in-process fallback when unreachable.
   - `TokenInjectingEgressProxy` (`egress_proxy.py`): Managed HTTP outbound proxy injecting ephemeral secrets for third-party tools while scrubbing credentials from responses.
   - `cli_pipe.py`: Zero-shell `execve` stdin/stdout harness executing CLI agents (`agy -p`, `codex exec -s read-only -`) using random nonce delimiters (`<<<UNTRUSTED_TICKET_DATA_{nonce}>>>`).
+  - `in_app_sdk.py`: Multi-turn read-only repo & MCP gate harness supporting configurable gate deadlines up to `3,600,000 ms` (`60m`, `MAX_GATE_TIMEOUT_MS`) with a `300,000 ms` (`5m`, `MAX_FINAL_VERDICT_RESERVE_MS`) final verdict reserve.
   - `pdf.py`: Subprocess PDF active-content sanitizer running bounded inspection (timeout <= 3.0s) stripping dangerous PDF objects (`/JS`, `/Launch`, `/OpenAction`).
 
 ### E7 - Media Proxy, Attachments & Importers/Exporters
