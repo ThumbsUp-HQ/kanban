@@ -1,62 +1,35 @@
-# API, Security & Infrastructure Specialist Gate Review: KAN-868
-
-> **Round 2 Remediation Status (Pending Fresh Specialist Audit):** Round 1 Clean-Room Reality Checker remediations have been implemented on branch `swarm-b-868-fix-0c4512e0` (based on `main@9e692b67`): bounded `O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK` secret reads + query-string HMAC signing + strict client cert principal matching (`kanban/security/service_auth.py`), real `RespValkeyStreamClient` wiring into `database/outbox/relay.py:main()`, Compose `valkey_acl` + `depends_on: valkey`, exporter `*_FILE` / 32-byte KEK / `KB_PUBLIC_ORIGIN` / `sandbox` profile parity (`kanban/ops/compose_export.py`, `kanban/standalone/compose_export.py`, `kanban/standalone/export_service.py`), and fail-closed `KeyMaterialError`/`SecretFileError` startup + reachable Tier B sandbox probing (`kanban/app.py`). A fresh native `backend-architect` / `security-engineer` specialist audit is pending on this final committed Round 2 branch SHA prior to merge.
+# API, Security & Infrastructure Specialist Review (Round 2) - KAN-868
 
 - **Ticket:** `KAN-868` (`[KB-COMPOSE-MULTICONTAINER-COMPLETE] Wire 5-Network On-Prem Multi-Container Stack (mcp-server internal_hmac/JWKS, RemoteSandboxTierBRunner, *_FILE Secret DSNs & Caddy SPA) and Promote Matrix Row to ✅`)
-- **Prior Reviewed Commit:** `3a10e6577e5e2f3b6b7118876218487b3892496d` (remediated from `961d6fdbe9217a76dda6648d8b3872cdab5639e4`)
-- **Worktree:** `/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-868-5eb7afcb`
-- **Reviewer:** `backend-architect` (Native Custom Subagent)
+- **Reviewer:** `backend-architect` (Native Custom Subagent, Read-Only Audit)
+- **Reviewed Worktree Commit:** `0b87ec53c48821e0b56ceb383cef8f34c6347e1f` (`swarm-b-868-fix-0c4512e0`, Round 2 Remediation)
 
----
+## 1. Round-2 Security, Relay, Exporter & Startup Remediation Verification
 
-## 1. Executive Summary
+1. **Bounded, Symlink-Refusing `*_FILE` Key Reads & Internal Service Auth Hardening (`kanban/security/service_auth.py:67-126`, `L134-269`, `L372-383`, `kanban/security/keys.py:394-456`):**
+   - `derive_internal_service_key()` and `_resolve_root_kek()` route `KANBAN_SERVICE_KEY_FILE` and `KANBAN_MASTER_KEK_FILE` through `_read_and_decode_secret_key_file()` -> `_read_secret_key_file()` / `_decode_key_file_value()`.
+   - Descriptor opens enforce `O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK`, `stat.S_ISREG`, bounded size `<= 4096` bytes (`MAX_SECRET_FILE_BYTES`), permission mask `not (mode & 0o133)` (rejecting execute and group/other write bits while permitting `0600`/`0400` and `0440`/`0444` Docker secret mounts), and `_validate_posix_uid(st)` (`st_uid == 0` for root; `st_uid in (current_uid, 0)` for `65532:65532` containers).
+   - Every failure raises `KeyMaterialError(...) from None` naming only the environment variable pointer with zero filesystem path, secret fragment, or `__cause__` leakage.
+   - `_normalize_path()` and `verify_internal_service_auth()` bind query strings into the canonical HMAC envelope (`?limit=10` tampering rejected with `401`), and `_extract_principal_from_client_cert()` enforces strict CN/SAN domain and SPIFFE boundaries while rejecting multi-principal ambiguity (`kanban/tests/security/test_internal_route_isolation.py:920-1012`).
 
-All findings from the initial architectural review (`961d6fdbe9217a76dda6648d8b3872cdab5639e4`) have been resolved cleanly in `3a10e6577e5e2f3b6b7118876218487b3892496d`:
+2. **OutboxRelay Valkey ACL Wiring & Zero-Dependency RESP2 Stream Client (`database/outbox/relay.py:65-75`, `L322-360`, `database/outbox/valkey_broker.py:465-618`):**
+   - `relay.main()` calls `resolve_relay_valkey_url()` (preferring `KANBAN_VALKEY_URL`, falling back to `resolve_valkey_url_from_acl_file()`), instantiates `RespValkeyStreamClient` (supporting `valkey://` and `valkeys://` with credential-redacting `__repr__`), selects `"production"` broker mode when Valkey is configured, and closes `broker`, `valkey_client`, and `engine` cleanly in `finally:`.
+   - `docker-compose.yml:249-263`, `deploy/compose/docker-compose.yml:250-264`, `kanban/ops/compose_export.py:345-360`, and `kanban/standalone/compose_export.py:300-318` all configure `KANBAN_VALKEY_ACL_FILE: "/run/secrets/valkey_acl"`, `secrets: [kanban_relay_password, valkey_acl]`, and `depends_on: valkey: condition: service_healthy` on `outbox-relay`, with aligned `valkey://` scheme resolution across `kanban-api` and `outbox-relay`.
 
-1. **`kanban/web/src/features/docs-center/wikiManifest.ts` (`L314`) Committed & Indexed:** Verified committed in `3a10e6577e5e2f3b6b7118876218487b3892496d` and present in `docs/qa/KAN-868/git-diff.patch` (`L4482`), `docs/qa/KAN-868/message-to-reality-checker.md` (`L38`), and `docs/qa/KAN-868/changed-files-manifest.txt` (`L38`).
-2. **Hermetic `Makefile` `compose-check` (`Makefile:52-80`):** Extended temporary `0600` secret creation and `cleanup()` teardown to include `auth_pepper.txt`, `session_hmac_key.txt`, and `mcp_gateway_key.txt` matching all 10 file-backed secrets in `docker-compose.yml`.
-3. **Hermetic `wikiManifest.ts` Row Guard (`kanban/tests/test_feature_comparison_parity.py:427-442`):** `test_wiki_manifest_synchronization` directly asserts the promoted `On-Prem Multi-Container` supported status inside `wikiManifest.ts` even when run without an external wiki checkout.
+3. **5-Surface Compose & Exporter Parity (`kanban/standalone/export_service.py`, `kanban/standalone/compose_export.py`, `kanban/ops/compose_export.py`):**
+   - `kanban/standalone/export_service.py` (`L515-768`): configures `KB_PUBLIC_ORIGIN` on `mcp-server`, `profiles: ["sandbox"]` and private `/run/kanban/sandbox` tmpfs on `sandbox`, scoped `KANBAN_SERVICE_KEY_FILE` on `agent-runtime` and `mcp-server` (zero `MASTER_KEK`), and `*_FILE` secret pointers across all services.
+   - `kanban/standalone/compose_export.py` (`L140-425`, `L625-770`): enforces `_MIN_ROOT_KEY_BYTES = 32` via `_decode_root_key()`, removes `KB_MASTER_KEK_B64` from `agent-runtime` (mounting only `agent_runtime_key`), mounts `./init-db-roles.sh` (`0750`), configures Valkey `--aclfile /run/secrets/valkey_acl` (no `nopass`), keeps `.env.production` free of secret values, and writes all 10 `./secrets/*.txt` files atomically with `0600` permissions.
+   - `kanban/ops/compose_export.py` (`L135-455`, `L850-927`): mirrors the full `*_FILE` secret architecture (`10` `0600` `./secrets/*.txt` files, non-secret `.env.production`, `100%` test coverage).
 
-The implementation meets all zero-trust security, cryptographic domain-separation, sandbox isolation, module-layering, and deployment parity invariants.
+4. **Fail-Closed Startup & Reachability-Gated Tier B Sandbox Status (`kanban/app.py:224-280`, `L782-823`):**
+   - `_bootstrap_runtime_state()` catches `(KeyMaterialError, SecretFileError)`, logs a `CRITICAL` diagnostic documenting `UID 65532:65532` / `UID 0` secret ownership rules, and re-raises fail-closed rather than falling through silently.
+   - `_wire_remote_tier_b_runner()` probes actual Unix/TCP endpoint reachability via `_probe_remote_sandbox_reachable(remote_runner.endpoint, timeout_s=0.25)` and sets `app.state.tier_b_sandbox_available = reachable`, ensuring default Compose stacks launched without `--profile sandbox` accurately report `tier_b_sandbox_available = False` while runtime calls fail closed with `503 SANDBOX_UNAVAILABLE`.
 
----
-
-## 2. Detailed Verification Against Security & Architecture Contracts
-
-### 2.1 Stateless `mcp-server` `internal_hmac` Transport & Zero-`MASTER_KEK` JWKS Verification (PASS)
-- **`mcp/settings.py:22` & `mcp/internal_client.py:32-39, 173-174, 279-370, 397, 648-656`:**
-  - `McpSettings.mode` supports `Literal["mtls", "internal_hmac", "standalone_inprocess"] = "mtls"`.
-  - `_build_internal_hmac_client` permits `http://` or `https://` over internal `app_net`, forbids embedded credentials (`username`/`password`), disables redirects (`follow_redirects=False`) and ambient proxy env (`trust_env=False`), skips CSRF token fetches on `_is_internal_service_path`, and signs every upstream request with `X-KB-Internal-Auth` as `principal="mcp-gateway"`.
-  - `fetch_jwks()` streams `/oauth/jwks.json` with `follow_redirects=False` and enforces `MAX_JWKS_RESPONSE_BYTES = 65_536`.
-- **`kanban/security/service_auth.py:57, 104-115`:**
-  - `_SERVICE_KEY_FILE_PRINCIPALS` restricts `KANBAN_SERVICE_KEY_FILE` loading strictly to `{"agent-runtime", "mcp-gateway"}` when `key_material is None`. `kanban-api` always derives `internal-service-v2/<principal>` subkeys from `MASTER_KEK`, preventing cross-principal key replay (`tests/deploy/test_sec_infra_009.py:136-138`).
-  - `kanban/storage_contracts.py` frozen `MASTER_KEK_HKDF_PURPOSES` and `CRYP-01` KAT vectors remain unmodified.
-- **`kanban/api/internal/mcp_introspect.py:119-145`, `kanban/api/v1/__init__.py:9, 202`, `kanban/auth/sessions/csrf.py:75`:**
-  - `mcp_introspect_router` mounts `POST /api/v1/internal/mcp/introspect` with `include_in_schema=False` on both router and route (preserving frozen OpenAPI counts: `332` paths, `439` operations, `469` schemas) and `Depends(verify_internal_auth)`.
-  - Exempted in `CSRF_EXEMPT_PATHS` and blocked externally with `404` at Caddy via `@internal_routes` and `@internal_routes_norm`.
-- **`kanban/oauth/jwt.py:29-34, 64-135, 295-325`, `mcp/jwks_cache.py:1-114`, `mcp/auth.py:132-146, 307-346, 452-465, 668-712`, `mcp/protocol.py:1873, 2216`:**
-  - `peek_unverified_jwt_kid` enforces the `8,192`-byte token cap, 3-segment JWT layout, `alg == "ES256"`, printable `kid` (`1..128` chars), and rejects untrusted key-source headers (`jku`, `x5u`, `x5c`, `jwk`).
-  - `import_public_jwks_key` accepts only public `EC` `P-256` `ES256` `sig` keys and rejects any entry carrying private parameter `"d"`.
-  - `JwksKeyCache` bounds storage to `MAX_CACHED_KEYS = 16` (`JWKS_TTL_S = 300.0`) under `asyncio.Lock()` with `REFRESH_COOLDOWN_S = 10.0` on unknown `kid` misses, failing closed (`401`) on any fetch or key validation error without ever loading `MASTER_KEK`.
-
-### 2.2 `SandboxWorker` TCP Listener & `RemoteSandboxTierBRunner` (PASS)
-- **`kanban/sandbox/worker.py:59-63, 89, 105-116, 454-465, 570-614, 734-743, 796-806`:**
-  - `KANBAN_SANDBOX_TCP_ADDR` is allowlisted in `WORKER_ENV_ALLOWLIST` and validated via `parse_tcp_addr`.
-  - `_write_response` enforces `MAX_RESPONSE_FRAME_BYTES = 131_072`, `_handle_connection` enforces `MAX_REQUEST_PAYLOAD_BYTES = 262_144` and `zeroize_buffer(frame_buf)`, and `serve()` cleans up the Unix socket if TCP bind fails.
-- **`kanban/sandbox/remote_client.py:1-301` & `kanban/app.py:768-811`:**
-  - `RemoteSandboxTierBRunner` checks `0 < resp_len <= 131_072` prior to `reader.readexactly(resp_len)`, never serializes `policy`/`token`/`app` over the wire, bounds decoded stdout to `MAX_STDOUT_BYTES = 65_536`, never echoes worker internal details on `503`, and fails closed with `SandboxUnavailableError` (`503 SANDBOX_UNAVAILABLE`) with zero local execution fallback.
-
-### 2.3 `*_FILE` Secret Loaders, Import Layering & 5-Network Compose Topologies (PASS)
-- **`database/dsn.py`, `database/migrations/env.py`, `database/outbox/relay.py`, `kanban/security/keys.py`, `kanban/settings.py`, `kanban/origin_utils.py`:**
-  - `read_secret_file` and `_read_secret_key_file` open files with `O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK`, enforce `stat.S_ISREG`, `<= 4096` bytes, and `0o133` permission masks on key files, suppress cause chains (`from None`) so secret fragments never leak into tracebacks, and mark `Settings.database_url` and `Settings.valkey_url` `repr=False`.
-  - Moving pure-stdlib origin validators to `kanban/origin_utils.py` and loading `database.dsn` lazily in `kanban/settings.py` preserves `uv run lint-imports` (`2 kept, 0 broken`) with zero `pyproject.toml` modifications.
-- **`deploy/compose/init-db-roles.sh`, `deploy/caddy/Caddyfile`, & All 5 Compose Manifests/Exporters:**
-  - `init-db-roles.sh` enforces `SET log_statement = 'none'`, `SET password_encryption = 'scram-sha-256'`, and `NOSUPERUSER NOBYPASSRLS` on `kanban_app` and `kanban_relay`.
-  - All 5 Compose manifests (`docker-compose.yml`, `deploy/compose/docker-compose.yml`, `kanban/ops/compose_export.py`, `kanban/standalone/compose_export.py`, `kanban/standalone/export_service.py`) keep `mcp-server` strictly on `app_net` with `mcp_gateway_key` (never `data_net`, never `MASTER_KEK`), keep `script-sandbox`/`sandbox` (`10001:10001`) strictly on `sandbox_net` with private `/run/kanban/sandbox` tmpfs (never sharing `STOR-07` `/run/kanban` wholesale), and connect `kanban-api`/`kanban` to `sandbox_net`.
-  - All 3 Caddyfile templates (`deploy/caddy/Caddyfile`, `kanban/ops/compose_export.py`, `kanban/standalone/compose_export.py`) reject `@internal_routes_norm` with `404` before `/api/*` and fall back cleanly to `reverse_proxy kanban-api:8000` when `/srv/www/index.html` is absent.
-
-### 2.4 Matrix Promotion, Documentation Parity & Test Coverage (PASS)
-- `On-Prem Multi-Container` is promoted to `✅` in `docs/FEATURE_COMPARISON.md`, `thumbs-up-kanban.wiki/Feature-Comparison.md`, and `kanban/web/src/features/docs-center/wikiManifest.ts`, with matching updates in `README.md` and `kanban/tests/test_feature_comparison_parity.py`.
-- `225 passed` across all 13 DoD test suites under `-W error` with `97%-100%` changed-line coverage and green static/build gates (`ruff`, `mypy`, `lint-imports`, `check_compose_networks`, `check_no_dashes`, `check_docs_taxonomy`, `make compose-check`, and `pnpm --dir kanban/web run build`).
+5. **OpenAPI Invariance, Wiki Parity, Compose Validation & Proof Packet (`docs/qa/KAN-868/`):**
+   - `POST /api/v1/internal/mcp/introspect` remains `include_in_schema=False` (OpenAPI counts `332` paths, `439` operations, `469` schemas untouched) and Caddy blocks external `/api/v1/internal/*` with `404`.
+   - `docs/qa/KAN-868/wiki-diff.patch` and `wiki-sync-proof.txt` record pushed wiki commit `2f0692a923835b25596d7ffca818c579785466f6` with exact SHA-256 parity (`c847e977c50521cf6422174742b8d15367a89b929e943d0abd6da4557c79beb5`) on `On-Prem Multi-Container -> ✅`.
+   - `docs/qa/KAN-868/unit-test-results.txt` proves `358` Python tests passed (`-W error`, `0` failed, `0` skipped; `98%-100%` coverage across `service_auth.py`, `valkey_broker.py`, `ops/compose_export.py`, `standalone/compose_export.py`, `standalone/export_service.py`, plus full coverage of `KAN-868` hunks in `relay.py` and `app.py`), `75` Vitest tests passed, and `6` Playwright viewport/theme E2E tests passed.
+   - `docs/qa/KAN-868/build-check.txt` proves `ruff`, `mypy` (`1,921` files), `lint-imports` (`2 kept, 0 broken`), `check_no_dashes`, `check_docs_taxonomy`, `make compose-check` (`PASS`), `pnpm lint`, `pnpm build`, and `docker compose config -q` (`exit 0`), while honestly recording the host Docker daemon bridge-subnet pool exhaustion error (`all predefined address pools have been fully subnetted`) during live `docker compose up`.
+   - `docs/qa/KAN-868/message-to-reality-checker.md` provides 6 verified `< 95`-line Turn-1 source slices within actual file bounds and literal paths for all 6 viewport/theme PNG screenshots.
 
 Verdict: APPROVED

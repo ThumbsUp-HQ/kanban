@@ -43,4 +43,4 @@ Inspect these 6 focused source slices first (all ranges `< 95` lines), followed 
 - **Full Patch (`git-diff.patch`):** `docs/qa/KAN-868/git-diff.patch` (Scoped cleanly to prior KAN-868 commits `961d6fdb` + `3a10e657` + Round 2 remediation diff against `main@9e692b67`, excluding `docs/qa/KAN-868/` artifacts)
 - **Wiki Sync Patch & Proof:** `docs/qa/KAN-868/wiki-diff.patch` and `docs/qa/KAN-868/wiki-sync-proof.txt`
 - **SHA-256 Changed Files Manifest:** `docs/qa/KAN-868/changed-files-manifest.txt`
-- **Specialist Audits:** `docs/qa/KAN-868/api-specialist-review.md` and `docs/qa/KAN-868/ui-specialist-review.md` (marked pending fresh native specialist audit on the committed Round 2 branch SHA prior to merge)
+- **Specialist Audits:** `docs/qa/KAN-868/api-specialist-review.md` and `docs/qa/KAN-868/ui-specialist-review.md` (Attached and APPROVED)

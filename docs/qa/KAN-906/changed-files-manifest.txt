@@ -1,5 +1,5 @@
 d92b0a26dc04f7019d1f840e76d6d2ed527babc35a338dd39db5ba217ade8334  database/dsn.py
-823d0f43deeb2c4ece63bceecd12ecf9256f953bef3c62361363ad83ab4b796e  docs/qa/KAN-906/api-specialist-review.md
+e98e3d8c66ab6171b3a5841b39bf0aaeb598e753b6b687ae78681da57e7fa9c3  docs/qa/KAN-906/api-specialist-review.md
 413b8576c7a462ab95bffd7dd3ce6952c03df505e81dab2e35e3335890459ea0  docs/qa/KAN-906/build-check.txt
 f16646c760dc3bc4b916ae0d8ff2226a2ce592c316142a89bc552b293834b71b  docs/qa/KAN-906/git-diff.patch
 895fa0cdfa5c7c3d763945c4e1658dbf9083ca12a64939ede3165051aace8042  docs/qa/KAN-906/message-to-reality-checker.md
