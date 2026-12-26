@@ -1,0 +1,46 @@
+scripts/sync_wiki_bundle.py
+scripts/check_docs_taxonomy.py
+kanban/web/src/features/docs-center/wikiManifest.ts
+kanban/web/public/docs-images/21-mcp-lod-tiers-studio.png (deleted)
+kanban/tests/security/test_security_model_contract.py
+kanban/tests/docs/test_check_docs_taxonomy.py
+scripts/tests/test_sync_wiki_bundle.py
+kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+kanban/web/src/features/docs-center/__tests__/DocsCenterImages.test.tsx
+kanban/tests/test_docs_service_auth_guide.py
+thumbs-up-kanban.wiki/_Sidebar.md
+thumbs-up-kanban.wiki/images/21-mcp-lod-tiers-studio.png (deleted)
+thumbs-up-kanban.wiki/REST-API-and-OpenAPI-Guide.md
+thumbs-up-kanban.wiki/Database-Row-Level-Security-and-Access-Model.md
+thumbs-up-kanban.wiki/Security-Architecture-and-Threat-Model.md
+thumbs-up-kanban.wiki/Workload-OIDC-and-Service-Authentication.md
+thumbs-up-kanban.wiki/Multi-Container-and-5-Network-Architecture.md
+thumbs-up-kanban.wiki/Object-Graph-and-Link-Auditing-Architecture.md
+thumbs-up-kanban.wiki/Real-Time-Updates-and-WebSockets.md
+thumbs-up-kanban.wiki/Markdown-Sanitization-and-Media-Security.md
+thumbs-up-kanban.wiki/Sandboxed-Custom-Scripts-and-JSON-Limits.md
+thumbs-up-kanban.wiki/REST-API-Architecture-and-OpenAPI-Guide.md (deleted)
+thumbs-up-kanban.wiki/Zero-Trust-Security-and-Access-Visibility.md (deleted)
+thumbs-up-kanban.wiki/Security-and-STRIDE-Threat-Matrix.md (deleted)
+thumbs-up-kanban.wiki/Zero-Trust-Service-Auth-and-Workload-OIDC.md (deleted)
+thumbs-up-kanban.wiki/System-Topology-and-Multi-Container-Architecture.md (deleted)
+thumbs-up-kanban.wiki/Universal-Object-Graph-and-Link-Auditor.md (deleted)
+thumbs-up-kanban.wiki/Real-Time-Web-and-WebSocket-Architecture.md (deleted)
+thumbs-up-kanban.wiki/Canonical-Markdown-and-Safe-Media-Pipeline.md (deleted)
+thumbs-up-kanban.wiki/Admin-Custom-Scripted-Fields-and-Sandbox.md (deleted)
+thumbs-up-kanban.wiki/Custom-Scripts-and-JSON-Security-Architecture.md (deleted)
+thumbs-up-kanban.wiki/Architecture-Delta-and-Missing-Features.md (deleted)
+thumbs-up-kanban.wiki/User-Tasks-and-QA-Matrix.md (deleted)
+thumbs-up-kanban.wiki/Clean-DB-Testing-and-Governance-Gates.md (deleted)
+docs/qa/KAN-904/api-specialist-review.md
+docs/qa/KAN-904/build-check.txt
+docs/qa/KAN-904/changed-files-manifest.txt
+docs/qa/KAN-904/git-diff.patch
+docs/qa/KAN-904/message-to-reality-checker.md
+docs/qa/KAN-904/unit-test-results.txt
+docs/qa/KAN-904/screenshots/desktop-1440x900-help-drawer-alias.png
+docs/qa/KAN-904/screenshots/desktop-1440x900-home-pagination.png
+docs/qa/KAN-904/screenshots/desktop-1440x900-home.png
+docs/qa/KAN-904/screenshots/desktop-1440x900-using-ai-agents.png
+docs/qa/KAN-904/screenshots/mobile-390x844-home.png
+docs/qa/KAN-904/screenshots/tablet-768x1024-home.png

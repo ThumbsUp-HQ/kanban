@@ -1,0 +1,19 @@
+kanban/tests/test_docs_diagnostics_guide.py
+scripts/sync_wiki_bundle.py (build_configuration_reference, build_config_chapter)
+thumbs-up-kanban.wiki/Self-Hosting-Docker-and-Backups.md
+thumbs-up-kanban.wiki/SSO-LDAP-Passkeys-and-2FA.md
+thumbs-up-kanban.wiki/Roles-Permissions-and-Guest-Access.md
+thumbs-up-kanban.wiki/Workspace-Project-and-Admin-Settings.md
+thumbs-up-kanban.wiki/System-Health-and-Troubleshooting.md
+thumbs-up-kanban.wiki/Production-Promotion-and-Backup-Runbook.md (deleted)
+thumbs-up-kanban.wiki/Multi-Card-Authentication-Studio.md (deleted)
+thumbs-up-kanban.wiki/Role-and-Permission-Matrix.md (deleted)
+thumbs-up-kanban.wiki/Studio-Configuration-Reference.md (deleted)
+thumbs-up-kanban.wiki/Admin-Diagnostics-and-Link-Inspector-Studio.md (deleted)
+docs/qa/KAN-903/api-specialist-review.md
+docs/qa/KAN-903/build-check.txt
+docs/qa/KAN-903/changed-files-manifest.txt
+docs/qa/KAN-903/git-diff.patch
+docs/qa/KAN-903/message-to-reality-checker.md
+docs/qa/KAN-903/ui-specialist-review.md
+docs/qa/KAN-903/unit-test-results.txt

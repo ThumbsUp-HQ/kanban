@@ -1,0 +1,27 @@
+kanban/tests/test_docs_custom_fields_guide.py
+kanban/tests/test_docs_flow_telemetry_guide.py
+kanban/web/src/app/routes.tsx
+kanban/web/src/app/routes.test.tsx
+kanban/web/src/features/your-work/YourWorkView.tsx
+kanban/web/src/features/your-work/YourWorkView.test.tsx
+thumbs-up-kanban.wiki/Boards-Views-and-Swimlanes.md
+thumbs-up-kanban.wiki/Tickets-Subtasks-and-Activity.md
+thumbs-up-kanban.wiki/Cycles-Sprints-and-Modules.md
+thumbs-up-kanban.wiki/Sticky-Notes-and-Project-Docs.md
+thumbs-up-kanban.wiki/Markdown-Editor-Diagrams-and-AI-Autocomplete.md
+thumbs-up-kanban.wiki/Custom-Fields-and-Calculated-Metrics.md
+thumbs-up-kanban.wiki/Delivery-Analytics-and-Forecasting.md
+thumbs-up-kanban.wiki/Keyboard-Shortcuts-and-Command-Palette.md
+thumbs-up-kanban.wiki/Enterprise-Whitespace-and-Kanban-Board.md (deleted)
+thumbs-up-kanban.wiki/Ticket-Screen-and-Work-Item-Features.md (deleted)
+thumbs-up-kanban.wiki/Hierarchical-Docs-and-Stickies-with-Smart-Promotion.md (deleted)
+thumbs-up-kanban.wiki/Blinking-Cursor-Sparkle-Completion-Engine.md (deleted)
+thumbs-up-kanban.wiki/Guide-Custom-Fields.md (deleted)
+thumbs-up-kanban.wiki/Statistical-Flow-Telemetry-and-Lean-Analytics.md (deleted)
+docs/qa/KAN-901/api-specialist-review.md
+docs/qa/KAN-901/build-check.txt
+docs/qa/KAN-901/changed-files-manifest.txt
+docs/qa/KAN-901/git-diff.patch
+docs/qa/KAN-901/message-to-reality-checker.md
+docs/qa/KAN-901/ui-specialist-review.md
+docs/qa/KAN-901/unit-test-results.txt

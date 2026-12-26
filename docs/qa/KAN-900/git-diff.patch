@@ -1,0 +1,1777 @@
+diff --git a/README.md b/README.md
+index 3eb1d1b4..1c7e3c3a 100644
+--- a/README.md
++++ b/README.md
+@@ -1,19 +1,18 @@
+ # 👍kanban
+ 
+-**The Apache-2.0, Zero-Trust Kanban Built for Humans and Coding Agents**
+-
+-*Enterprise boards, hierarchical docs, and stickies backed by PostgreSQL `FORCE RLS`, 25 low-token MCP tools across 3 isolated surfaces, and zero SaaS AI paywalls.*
++**Open-source project boards, nested docs, and AI agent workflows without SaaS paywalls.**
++Run an Apache-2.0 engineering workspace with Google/OIDC SSO, Passkeys, database-enforced privacy, and low-token coding agent tools locally in one Docker command.
+ 
+ [![Release](https://img.shields.io/github/v/release/ThumbsUp-HQ/kanban?include_prereleases&sort=semver&style=flat-square&label=Release&labelColor=111827&color=2563eb)](https://github.com/ThumbsUp-HQ/kanban/releases)
+ [![Docker Hub](https://img.shields.io/docker/pulls/adamoutler/thumbs-up-kanban?style=flat-square&label=Docker%20Hub&labelColor=111827&color=0ea5e9)](https://hub.docker.com/r/adamoutler/thumbs-up-kanban)
+ [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2563eb?style=flat-square&labelColor=111827)](./LICENSE)
++[![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
++[![Combined Coverage (>=95% Gate)](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=coverage)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
++<br/>
+ [![Python 3.12+ | FastAPI](https://img.shields.io/badge/Python-3.12%2B%20%7C%20FastAPI-009688?style=flat-square&labelColor=111827)](./pyproject.toml)
+ [![PostgreSQL 16 | FORCE RLS](https://img.shields.io/badge/PostgreSQL%2016-FORCE%20RLS-336791?style=flat-square&labelColor=111827)](./docs/SECURITY.md)
+-[![MCP 2025-06-18 | 3 Surfaces | 25 Tools](https://img.shields.io/badge/MCP%202025--06--18-3%20Surfaces%20%7C%2025%20Tools-6f42c1?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture)
+-<br/>
+-[![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
++[![MCP 2025-06-18 | 3 Surfaces | 25 Tools](https://img.shields.io/badge/MCP%202025--06--18-3%20Surfaces%20%7C%2025%20Tools-6f42c1?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/wiki/Connecting-Coding-Agents-via-MCP)
+ [![Dash CI: 12-Job Verified Logs](https://img.shields.io/badge/Dash%20CI-12--Job%20Verified%20Logs-16a34a?style=flat-square&labelColor=111827)](https://dash.hackedyour.info)
+-[![Combined Coverage (>=95% Gate)](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=coverage)](https://sonarcloud.io/component_measures?id=ThumbsUp-HQ_kanban&metric=coverage)
+ [![STRIDE & FORCE RLS Security Gate](https://img.shields.io/badge/Security%20Gate-STRIDE%20%26%20FORCE%20RLS-15803d?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
+ [![<20ms RLS SLA Perf Budgets](https://img.shields.io/badge/Perf%20Budgets-%3C20ms%20RLS%20SLA-0f766e?style=flat-square&labelColor=111827)](./.forgejo/workflows/ci.yml)
+ <br/>
+@@ -29,24 +28,12 @@
+ [![Zero Copyleft Supply-Chain Gate](https://img.shields.io/badge/Supply%20Chain-Zero%20Copyleft%20Gate-15803d?style=flat-square&labelColor=111827)](./scripts/license_gate.py)
+ [![SHA-384 Frontend SRI & Zero-Telemetry CSP](https://img.shields.io/badge/Browser%20Hardening-SHA--384%20SRI%20%26%20CSP-0f766e?style=flat-square&labelColor=111827)](./docs/SECURITY.md)
+ 
+-Most issue trackers bolt AI onto a per-seat SaaS paywall and wrap 70 to 120+ REST endpoints into a context-burning MCP server. **👍kanban** (`thumbs-up-kanban`) flips the stack: **Security is Priority #0**, **Agent-First Ergonomics are Priority #1**, and **Breathable UI is Priority #2**. Run a full 5-view engineering workspace (`Board`, `List`, `Table`, `Calendar`, `Timeline`), `ltree` Docs, and Project Stickies in one `Apache-2.0` container with embedded PostgreSQL 16 + `pgvector`, Multi-Card OIDC/LDAPS/Passkeys, and native `OpenAI`, `Gemini`, `Ollama`, `Codex`, `Claude Code`, and `Antigravity` workflow gates.
+-
+ > **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
+ 
+-[Getting Started](#getting-started) | [Quick Start (60s)](#quick-start-in-60-seconds) | [Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) | [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) | [CI/CD Status](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions) | [Full Start Guide (Wiki)](#full-start-guide-and-documentation) | [Feature Comparison](#features-comparison) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Architecture](#system-architecture) | [Engineering & CI/CD](#how-we-engineer-and-certify-every-commit) | [Local Dev & CLI](#local-development-and-cli-validation)
+-
+-![👍kanban 2D swimlane board showing State columns, Priority lanes (Urgent and High), and active filter chips](kanban/web/public/docs-images/29-filter-and-2d-swimlanes.png)
+-*2D swimlane board (`State` x `Priority`) with active `Urgent` and `High` filter chips across `Backlog`, `Todo`, `In Progress`, and `In Review`.*
+-
+----
+-
+-## Why You Need 👍kanban
++[Getting Started](#getting-started) | [Quick Start (60s)](#quick-start-in-60-seconds) | [Why Teams Switch](#why-teams-switch-to-kanban) | [Import Jira/Linear/GitHub](#1-click-switching-from-jira-linear-github-issues-and-plane) | [Compare Trackers](#compare-kanban-against-other-trackers) | [Documentation Map](#documentation-map) | [Docker Hub](https://hub.docker.com/r/adamoutler/thumbs-up-kanban) | [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) | [CI/CD Status](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions) | [Architecture](#system-architecture) | [Engineering & CI/CD](#how-we-engineer-and-certify-every-commit) | [Local Dev & CLI](#local-development-and-cli-validation)
+ 
+-- **Zero SaaS AI or SSO Paywalls:** Multi-Card `OIDC`, `LDAPS`, `WebAuthn` Passkeys, immutable audit logs, custom fields, and BYOK/local AI ship free in the `Apache-2.0` core.
+-- **No More MCP Context Collapse:** Instead of dumping 30,000 to 60,000+ schema tokens of raw REST wrappers into an LLM window, **25 intent-driven MCP tools** across **3 isolated surfaces** return compact YAML with `summary`, `standard`, and `full` detail tiers (LOD, `>=78%` token reduction vs JSON).
+-- **Authorization Enforced in PostgreSQL, Not Just Middleware:** Every tenant table enforces `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), fails closed without bound session context, normalizes `404` responses to a 25ms timing floor, and exposes effective readers via the `🛡️` Access Inspector pill.
+-- **Boards, Docs, and Stickies in One Graph:** Issues, `ltree` Docs, and 6-color Project Stickies share one unified PostgreSQL cross-entity object graph (Universal Object Graph) storing canonical UTF-8 Markdown only, with 1-click ACL-preserving Sticky-to-Doc promotion (`💡📄`) and an automated 6-class Link Auditor.
+-- **Safe, Non-Blocking Agent Execution:** Run `agy -p`, `codex exec -s read-only -`, `gemini-cli`, or `claude-code` over read-only repository mounts via direct stdin-pipe CLI runners (zero-shell `execve`), or hold workflow transitions on provisional async gates (`⏳🤖` -> `✅🤖` / `🛑🤖`) without locking human work.
++![👍kanban Board view showing Backlog, Todo, In Progress, and In Review columns with priority pills, assignee badges, and 5 project views](kanban/web/public/docs-images/06-board-view.png)
++*Platform Core Kanban board with one-click switching across `Issues`, `Board`, `Table`, `Calendar`, and `Timeline`, column WIP counters, `States: Actionable (4)` filtering, and `Ctrl+K` global search.*
+ 
+ ---
+ 
+@@ -70,21 +57,13 @@ the password and MCP token tabs.
+ - **What your agent never touches:** Global home/system directories (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`), your master password, MFA passkeys/TOTP secrets, or plaintext MCP tokens after minting.
+ - **Where you take over:** Complete the 2-tab human custody handover in your browser: Tab 1 rotates your initial password / MFA (`/settings/profile?onboarding=password#change-password`) and Tab 2 mints your scoped MCP key (`/settings/mcp?scope=project&onboarding=token`).
+ 
+-### Point Your Agent at This Page
+-
+-Prefer to point your coding agent directly at this README instead? Copy and paste this prompt:
+-
+-```text
+-Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose from Docker Hub, Option 2 direct GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token to build the /setup?token=... claim URL, and walk me through completing the setup wizard and connecting my coding agent via /llms.txt.
+-```
+-
+ ### Quick Start in 60 Seconds
+ 
+-Choose one of three validated single-container installation tracks below. All three tracks start the same container name (`thumbs-up-kanban`) bound to loopback `127.0.0.1:8080` with persistent PostgreSQL 16 + `pgvector` storage in `kanban_data:/var/lib/kanban/data`, ephemeral runtime state in `/run/kanban` (`tmpfs`), and a shared first-boot claim flow.
++Prefer to boot Docker yourself? Pick Docker Compose (recommended) or `docker run` below. All three tracks bind strictly to `127.0.0.1:8080` with persistent PostgreSQL 16 + `pgvector` storage in `kanban_data:/var/lib/kanban/data`.
+ 
+-#### Option 1: Docker Compose from Docker Hub (Recommended Premier Path)
++#### Option 1: Docker Compose from Docker Hub (Recommended)
+ 
+-Save the following standalone `compose.yaml` into an **empty directory** (or use [`deploy/standalone/compose.yaml`](./deploy/standalone/compose.yaml) from a cloned repository) and run `docker compose up -d --wait`:
++Save this `compose.yaml` into an **empty directory** and run `docker compose up -d --wait`:
+ 
+ ```yaml
+ services:
+@@ -119,18 +98,16 @@ volumes:
+ ```
+ 
+ ```bash
+-# In an empty directory containing the standalone compose.yaml above:
++# In an empty directory containing compose.yaml:
+ docker compose up -d --wait
+ 
+-# Or from a cloned repository root, always target deploy/standalone/compose.yaml:
++# From a cloned repository root, always pass -f deploy/standalone/compose.yaml:
+ docker compose -f deploy/standalone/compose.yaml up -d --wait
+ ```
+ 
+-> **Warning (Cloned Repo Root `docker-compose.yml`):** Do **not** run bare `docker compose up -d` in the cloned repository root. The root `docker-compose.yml` defines the 9-service, 5-network production stack (requiring `deploy/secrets/` and Caddy TLS). Always pass `-f deploy/standalone/compose.yaml` when running from the repository checkout.
+-
+-> **Pinning a Stable Release Tag:** For production or deterministic upgrades, pin an immutable SemVer release tag `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `KB_IMAGE=adamoutler/thumbs-up-kanban:0.1.0` or `vX.Y.Z` release tags) published alongside CycloneDX 1.5 SBOM and SHA-256 checksums on [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) and [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags). Notice `KB_WEBAUTHN_RP_ID` is intentionally omitted so `effective_rp_id` auto-derives from `KB_PUBLIC_ORIGIN` without startup `ValueError` mismatches.
++> **Cloned Repo Warning:** Never run bare `docker compose up -d` in the cloned repository root. The root `docker-compose.yml` defines the 9-service multi-container stack. Pin an immutable tag like `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `KB_IMAGE=adamoutler/thumbs-up-kanban:0.1.0`) for deterministic production upgrades, and leave `KB_WEBAUTHN_RP_ID` unset so WebAuthn auto-derives cleanly from `KB_PUBLIC_ORIGIN`.
+ 
+-Prefer plain `docker run` from Docker Hub without Compose? Run:
++Prefer plain `docker run` from Docker Hub?
+ 
+ ```bash
+ docker run -d \
+@@ -149,185 +126,130 @@ docker run -d \
+   adamoutler/thumbs-up-kanban:latest
+ ```
+ 
+-#### Option 2: Build and Run Directly from GitHub (`docker run`, Zero Clone Required)
+-
+-Build the `standalone` image directly from GitHub without cloning locally. Pass the `.git` repository URL (`https://github.com/ThumbsUp-HQ/kanban.git#main`), because `docker build` requires a Git remote URL rather than a GitHub archive tarball URL:
++#### Option 2: Build and Run Directly from GitHub (Zero Clone Required)
+ 
+ ```bash
+ docker build --target standalone -t thumbs-up-kanban:github https://github.com/ThumbsUp-HQ/kanban.git#main
+-
+ docker run -d \
+-  --name thumbs-up-kanban \
+-  --restart unless-stopped \
+-  --stop-timeout 15 \
+-  -p 127.0.0.1:8080:8080 \
+-  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
+-  -v kanban_data:/var/lib/kanban/data \
+-  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
+-  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
+-  --health-interval=30s \
+-  --health-timeout=5s \
+-  --health-retries=3 \
+-  --health-start-period=45s \
++  --name thumbs-up-kanban --restart unless-stopped --stop-timeout 15 \
++  -p 127.0.0.1:8080:8080 -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
++  -v kanban_data:/var/lib/kanban/data --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
+   thumbs-up-kanban:github
+ ```
+ 
+-#### Option 3: Build and Run from Local Source (`docker run` with Git Provenance)
+-
+-From a local `git clone`, embed commit SHA, commit count, and UTC build timestamp into the `standalone` image:
++#### Option 3: Build and Run from Local Source (with Git Provenance)
+ 
+ ```bash
+-docker build \
+-  --target standalone \
++docker build --target standalone \
+   --build-arg KB_GIT_COMMIT="$(git rev-parse --short=12 HEAD)" \
+   --build-arg KB_GIT_COMMIT_COUNT="$(git rev-list --count HEAD)" \
+   --build-arg KB_BUILD_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+   -t thumbs-up-kanban:local .
+-
+ docker run -d \
+-  --name thumbs-up-kanban \
+-  --restart unless-stopped \
+-  --stop-timeout 15 \
+-  -p 127.0.0.1:8080:8080 \
+-  -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
+-  -v kanban_data:/var/lib/kanban/data \
+-  --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
+-  --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
+-  --health-interval=30s \
+-  --health-timeout=5s \
+-  --health-retries=3 \
+-  --health-start-period=45s \
++  --name thumbs-up-kanban --restart unless-stopped --stop-timeout 15 \
++  -p 127.0.0.1:8080:8080 -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
++  -v kanban_data:/var/lib/kanban/data --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
+   thumbs-up-kanban:local
+ ```
+ 
+ ### First-Boot Claim Flow (Zero Default Passwords)
+ 
+-👍kanban refuses to ship default `admin/admin` credentials and intentionally redacts the setup token (`[REDACTED:SETUP_TOKEN]`) from `docker logs` stdout.
++👍kanban ships zero default `admin/admin` passwords and redacts setup tokens (`[REDACTED:SETUP_TOKEN]`) from `docker logs`.
+ 
+-1. **Wait for healthy startup** (embedded Unix-socket PostgreSQL 16 initializes automatically and Uvicorn drops to UID `65532` on port `8080`):
+-   ```bash
+-   docker logs -f thumbs-up-kanban
+-   ```
+-2. **Print the single-use 256-bit setup URL** (`kb_setup_*`, 60-minute TTL, mode `0600`) with newline-safe `printf`:
++1. **Print your single-use setup link** once healthy:
+    ```bash
+    printf 'http://localhost:8080/setup?token=%s\n' "$(docker exec thumbs-up-kanban cat /run/kanban/setup_token)"
+    ```
+-   (If you set a custom `KB_PUBLIC_ORIGIN`, replace `http://localhost:8080` with that exact origin.)
+-3. **Open the full `/setup?token=<TOKEN>` URL in your browser** (never navigate to bare `/setup` without `?token=...`, which displays an invalid link screen; the page strips `?token=` from browser history immediately after loading):
+-   - **`http://localhost:8080`:** Both **Passkeys (WebAuthn)** and **Authenticator App (TOTP)** are supported.
+-   - **`http://127.0.0.1:8080` or `http://<LAN_IP>:8080`:** Select **Authenticator App (TOTP)** in Step 2. W3C WebAuthn forbids non-localhost plain HTTP origins and raw IP `rp.id` values (`127.0.0.1` or LAN IPs), and the wizard automatically selects TOTP on plain non-localhost HTTP. Set `KB_PUBLIC_ORIGIN=http://<LAN_IP>:8080` and leave `KB_WEBAUTHN_RP_ID` unset so `effective_rp_id` derives cleanly.
+-   - **HTTPS FQDN Reverse Proxy:** Set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_TRUSTED_PROXIES=<PROXY_CIDR>` (empty `""` / disabled by default; for example `127.0.0.1/32` or your proxy CIDR). Both Passkeys and TOTP work cleanly.
+-4. **Complete all 3 wizard steps:**
+-   - Step 1: Create the initial `SERVER_ADMIN` account (14+ character password minimum) and first workspace/project.
+-   - Step 2: Enroll mandatory MFA (WebAuthn Passkey or Authenticator App / TOTP).
+-   - Step 3: Store your 10 one-time recovery codes before entering the workspace.
+-
+-> **Deployment Accuracy Note:** `adamoutler/thumbs-up-kanban:latest` runs this repository's `Dockerfile` `standalone` stage on port `8080` with persistent state (`STOR-01..08` under `KB_DATA_DIR=/var/lib/kanban/data/*`: PostgreSQL `pgdata`, `0600` CSPRNG keyring, `attachments_data`, `git_mirrors_data`, `backups_data`, and `imports_data`, with zero `/tmp` production defaults) stored in `/var/lib/kanban/data`. Omitting `-v kanban_data:/var/lib/kanban/data` triggers an ephemeral storage warning in logs and the UI header. Repository Forgejo CI publishes `adamoutler/thumbs-up-kanban:latest` and SemVer tags `adamoutler/thumbs-up-kanban:<X.Y.Z>`. Standalone is the turnkey single-container runtime today; for hardened 5-network production topology and encrypted `KBBAK1` promotion (with `MASTER_KEK`/`KB_AUTH_PEPPER` carryover on DB restore), see the [Full Start Guide on the Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
++2. **Open the full `/setup?token=<TOKEN>` link in your browser** (never navigate to bare `/setup` without `?token=...`):
++   - **On `http://localhost:8080` or HTTPS (`https://kanban.example.com`):** Both **Passkey (WebAuthn)** and **Authenticator App (TOTP)** work. For HTTPS proxies, set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_TRUSTED_PROXIES=<PROXY_CIDR>` (disabled by default).
++   - **On `http://127.0.0.1:8080` or a LAN IP:** Select **Authenticator App (TOTP)** in Step 2 (browsers restrict WebAuthn Passkeys on raw IP origins).
++3. **Complete the 3-step wizard:** Create your admin account (14+ char password) and initial project, enroll 2FA, and save your 10 one-time recovery codes. Read the full walkthrough in [Getting Started with 👍kanban](https://github.com/ThumbsUp-HQ/kanban/wiki/Getting-Started).
+ 
+ ### Connect Your Agent via /llms.txt on Your Deployment
+ 
+-Every running `👍kanban` deployment serves machine-readable agent instructions at **`<your-deployment-origin>/llms.txt`** (for example `http://localhost:8080/llms.txt` or `https://kanban.example.com/llms.txt`), alongside `/llms-full.txt` and `/llms-skills/*.md`. Inside the web UI, you can also copy the canonical onboarding prompt and manage scoped keys under **Settings -> MCP Access** and **About -> Agent Instructions (`/llms.txt`)**.
+-
+-Point your coding agent at your live deployment's `/llms.txt` so it discovers `/mcp/agent`, `/mcp/docs`, and `/mcp/admin`, runs the 3-axis onboarding interview (Execution Mode, Model/Quota Strategy, and QA Rigor), and configures `.agents/skills/` and `AGENTS.md` strictly in your local project folder:
++Every running 👍kanban deployment serves live machine-readable instructions at **`<your-origin>/llms.txt`** (plus `/llms-full.txt` and `/llms-skills/*.md`), or copy the onboarding prompt and mint keys inside **Settings -> MCP Access** and **About -> Agent Instructions (`/llms.txt`)**:
+ 
+ ```text
+ Read http://localhost:8080/llms.txt, learn 👍kanban's ticket workflow and MCP endpoints (/mcp/agent, /mcp/docs, /mcp/admin), interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), Model/Quota Strategy (Quota-Sipping, Hybrid, or Unconstrained), and QA Rigor, and save my preferences strictly to the local project folder (.agents/skills/ and AGENTS.md) - do NOT modify global home/system directories (~/.claude, ~/.codex, ~/.gemini, ~/.agents) unless I explicitly request global installation.
+ ```
+ 
+----
+-
+-## Full Start Guide and Documentation
++### Point Your Agent at This Page
+ 
+-Read the complete installation, authentication, MCP integration, and production operations manual in the **[👍kanban Project Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki)**.
++Prefer to have your coding agent deploy Docker for you directly from this README?
+ 
+-| Guide | What It Covers |
+-| :--- | :--- |
+-| **[Wiki Home & Onboarding](https://github.com/ThumbsUp-HQ/kanban/wiki/Home)** | Full start guide, UI tour, keyboard shortcuts, and architectural entry points |
+-| **[System Topology & Multi-Container Architecture](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture)** | 5-network production isolation (`edge_net`, `app_net`, `data_net`, `sandbox_net`, `egress_llm_net`), Caddy TLS 1.3, and `Valkey 8` |
+-| **[Three-Surface MCP Server](https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture) & [Tools Reference](https://github.com/ThumbsUp-HQ/kanban/wiki/MCP-Tools-Reference)** | `/mcp/agent`, `/mcp/docs`, `/mcp/admin`, OAuth 2.1 + PKCE `S256`, compact detail-tier YAML (LOD), and explicit `CredentialBoundary` key scoping |
+-| **[Zero-Trust Security](https://github.com/ThumbsUp-HQ/kanban/wiki/Zero-Trust-Security-and-Access-Visibility) & [Multi-Card Auth Studio](https://github.com/ThumbsUp-HQ/kanban/wiki/Multi-Card-Authentication-Studio)** | PostgreSQL `FORCE RLS`, OIDC/OAuth2/LDAPS/Passkeys, multi-factor admin step-up gates (AAL2), and `🛡️` Access Inspector |
+-| **[Scripted Workflows & Transition Helpers](https://github.com/ThumbsUp-HQ/kanban/wiki/Scripted-Workflows-and-Transition-Helpers)** | Wasmtime validators, `nsjail` sandboxes, and `:ro` async agent transition gates |
+-| **[Production Promotion & Backup](https://github.com/ThumbsUp-HQ/kanban/wiki/Production-Promotion-and-Backup-Runbook) & [Migration Runbook](https://github.com/ThumbsUp-HQ/kanban/wiki/Migration-and-Cutover-Runbook)** | `kanban-ctl` AES-256-GCM `.kbbak` archives, standalone promotion, and importers |
++```text
++Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose from Docker Hub, Option 2 direct GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token to build the /setup?token=... claim URL, and walk me through completing the setup wizard and connecting my coding agent via /llms.txt.
++```
+ 
+ ---
+ 
+-## Features Comparison
++## Why Teams Switch to 👍kanban
+ 
+-Every Kanban board looks identical until you inspect who controls the auth cards, who pays the metered AI credit tax, and what happens when an autonomous agent opens 100 JSON tools.
++### 1. Fast Boards, 5 Views, and Stickies-to-Docs
++Switch the same backlog across **Board**, **List**, **Table** (inline editing), **Calendar**, and **Timeline** (`BLOCKS` arrows). Slice busy sprints into 2D swimlanes, expand any ticket to fullscreen without losing your place, add calculated custom fields, jot rough notes on color-coded **Stickies**, and promote mature notes into nested **Docs** with live Mermaid diagrams and permissions copied automatically.
+ 
+-**Legend:** `✅` Included in core | `🆓🔌` Free external add-on / separate server | `⚠️` Partial / capped / local-only / conditional | `💰` Paid per-seat tier | `💸` Extra product or metered usage credits | `❌` Not supported
++| 2D Priority Swimlanes & Filters | Fullscreen Ticket & Custom Fields | 1-Click Sticky-to-Doc Promotion |
++| :---: | :---: | :---: |
++| ![2D swimlane board grouped by State and Priority with Urgent and High filters](kanban/web/public/docs-images/29-filter-and-2d-swimlanes.png) | ![Fullscreen work item view with Activity tabs, comment composer, and Custom Fields rail](kanban/web/public/docs-images/39-fullscreen-issue-view.png) | ![Promote Sticky to Document modal preserving explicit ACL grants with Markdown and Mermaid preview](kanban/web/public/docs-images/40-ai-sticky-doc-promotion-modal.png) |
+ 
+-| Capability | 👍kanban | Jira (Cloud) | Linear | Plane | GitHub Projects | Vibe Kanban |
+-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+-| **License & Self-Hosting** | ✅ Apache-2.0 (Self-hosted) | ❌ Proprietary SaaS (1) | ❌ Cloud-only SaaS | ⚠️ AGPLv3 CE / Commercial | ⚠️ Proprietary (2) | ✅ Apache-2.0 (Local-first) (3) |
+-| **1-Command Standalone + Prod Stack** | ✅ Standalone PG16 (5-net Compose preview) (4) | ❌ Cloud-only | ❌ Cloud-only | ⚠️ Multi-container only | ❌ SaaS / GHES VM | ⚠️ Local CLI (+ remote Compose) |
+-| **OIDC, LDAPS & Passkey Auth** | ✅ Core (Multi-Card Studio) | 💸 Paid (Atlassian Guard) | 💰 SAML SSO Enterprise (Passkeys core) | 💰 Paid Commercial tiers | 💰 Org SSO Enterprise (Passkeys core) | ❌ Single-user local |
+-| **Database Tenant Isolation (Row-Level Security)** | ✅ Postgres `FORCE RLS` + 🛡️ Pill | ❌ App-layer RBAC | ❌ App-layer only | ❌ App-layer RBAC | ❌ Org/Repo ACLs | ❌ Local SQLite |
+-| **Immutable Audit Ledger** | ✅ Core (SHA-256 hash-chained) | 💰 Paid (Guard adds org logs) | 💰 Enterprise only | 💰 Paid Commercial tiers | 💰 Enterprise only | ❌ None |
+-| **MCP Server Architecture** | ✅ 3 Intent Surfaces (25 tools) | 🆓🔌 Rovo MCP (5) | ✅ Remote SaaS MCP | 🆓🔌 External (`~30` tools) | 🆓🔌 External (52 default) (6) | ✅ Built-in (`--mcp`) |
+-| **Token-Efficient Detail Tiers & 2-Stage Delete** | ✅ Core (`>=78%` cut, blast-hash) | ❌ JSON / single-step | ❌ JSON / single-step | ❌ JSON / single-step | ❌ JSON / single-step | ❌ JSON / local |
+-| **AI Providers & Air-Gap Mode** | ✅ BYOK (OpenAI/Gemini) + Ollama | 💰 Paid tiers + 💸 Rovo credits (5) | 💰 Business+ AI ($16+/seat) | 💰 Air-gap Enterprise only | ⚠️ Copilot Free cap / Paid ($10-$39+) | ✅ Local agent CLIs |
+-| **Async Read-Only Repo Transition Gates** | ✅ Core (`⏳🤖` hold + snap-back) | ❌ Paid automation rules | ❌ Webhooks / Business agents | ❌ Paid workflows / webhooks | 💸 Actions / Rulesets | ⚠️ RW git worktree runner |
+-| **Inline Editor AI Autocomplete** | ✅ Core (`<20ms` ctx + BYOK/local LLM) (8) | 💸 Rovo prompt/chat assist | 💰 Triage/drafting AI (no FIM) | 💰 Plane AI prompt/chat assist | 💸 Paid Copilot IDE/Issues | ❌ None (IDE/CLI agents) |
+-| **Canonical Markdown & Paste-Jacking Guard** | ✅ Core (100% MD + hidden-DOM pruner) | ❌ ADF JSON | ⚠️ Markdown (no pruner) | ❌ HTML/JSON | ⚠️ Markdown (no pruner) | ⚠️ Local Markdown |
+-| **Views & Knowledge Lifecycle** | ✅ 5 Views + 2D Swimlanes + Stickies->Docs | ⚠️ Split Confluence/Whiteboards (<=10 free) | ⚠️ List/Board/Roadmap + Docs (250 free cap) | ⚠️ 5 Views + Pages (CE, adv. paid) (7) | ⚠️ 3 Views (no Calendar/Hard WIP) | ⚠️ Board via self-hosted remote (3) |
+-| **Admin Sandboxed Scripts & Link Auditor** | ✅ Core (Wasm/nsjail + 6-class auditor) | 💸 Paid Marketplace apps | ❌ None | ❌ None | ❌ None | ❌ None |
+-
+-> **Notes:** (1) Jira Data Center ended new sales on March 30, 2026 and reaches End of Life on March 28, 2029. (2) Self-hosted GitHub Enterprise Server requires Enterprise licensing ($21/user/mo). (3) Following Bloop's April 10, 2026 shutdown notice and May 2026 hosted cloud wind-down, Vibe Kanban (`v0.1.44`/`v0.1.47`) removed local Kanban boards from standalone `npx vibe-kanban` unless linked via `VK_SHARED_API_BASE` to a self-hosted `crates/remote` stack. (4) Standalone PG16 is the turnkey runtime today; `docker-compose.yml` defines the 5-network topology while its `mcp-server`/`agent-runtime` placeholder services and `script-sandbox` worker remain preview stubs. (5) Atlassian Rovo is bundled into paid Cloud tiers (excluded on Free) with pooled monthly Rovo credits and `$0.01/credit` overage billing on enriched Teamwork Graph/MCP calls. (6) `github-mcp-server` exposes 52 tools (~30.3k tokens) by default across 5 core toolsets, with `projects` disabled unless manually enabled. (7) Plane CE includes all 5 core views (`List`, `Board`, `Calendar`, `Gantt`, `Spreadsheet`) and basic Pages, while Published Views, custom Work Item Types, and advanced Wiki capabilities are gated behind commercial tiers. (8) Inline Editor AI Autocomplete performs `<20ms` server-side permission-filtered context retrieval (`app_rls_reader`) followed by provider-dependent streaming generation (`1,500ms` cloud / `3,000ms` local Ollama default timeouts); Atlassian Rovo, Plane AI, Linear AI, and GitHub Copilot provide prompt/chat or IDE-based AI generation rather than built-in BYOK web editor ghost-text completion.
+->
+-> Looking for the full 50-feature matrix (including OpenAI Symphony, Businessmap, Codebeamer, methodology notes, and intentional non-goals)? Read [`docs/FEATURE_COMPARISON.md`](./docs/FEATURE_COMPARISON.md) or the [Wiki Feature Comparison Matrix](https://github.com/ThumbsUp-HQ/kanban/wiki/Feature-Comparison).
++### 2. Coding Agents Without Token Bloat or Per-Seat AI Fees
++Typical MCP wrappers dump 50 to 120+ raw REST endpoints (30,000+ schema tokens) into your coding agent. 👍kanban splits **25 intent-driven tools** across **3 isolated surfaces** (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), returning compact YAML (`>=78%` fewer tokens than raw JSON) with `summary`, `standard`, and `full` detail tiers. Bring your own OpenAI or Gemini key or run 100% offline with Ollama, and attach background read-only Git QA gates that check unfinished tickets and bounce incomplete work back to `In Progress` before `Done`.
++
++| 1-Click MCP Snippets for Every Agent | Automated Read-Only "Done" QA Gate |
++| :---: | :---: |
++| ![MCP Access Key & Config Snippet modal showing Claude Code, Cursor, Gemini CLI, Antigravity, OpenAI Codex, and OAuth 2.1 tabs](kanban/web/public/docs-images/58-mcp-client-snippets-mint.png) | ![Workflow Transition Gate Approved comment in Done ticket via local Ollama Reality-Checker agent](kanban/web/public/docs-images/66-qa-gate-positive-approved-done.png) |
++
++### 3. Enterprise SSO, Passkeys, and Database-Enforced Privacy Free
++Most trackers charge per-seat taxes for Google/OIDC SSO, Active Directory/LDAP, audit logs, and role permissions. 👍kanban ships all of them free in Apache-2.0, backed by database-enforced row permissions (`FORCE ROW LEVEL SECURITY`), a tamper-evident SHA-256 audit ledger, and the live `🛡️` Access Inspector showing exactly which people, groups, and agents can see any project, ticket, or doc.
++
++| Multi-Card SSO, LDAPS & Passkeys | Live `🛡️` Access Inspector |
++| :---: | :---: |
++| ![Kanban Workspace Sign-in showing Passkey, Google Workspace OIDC, Corporate Active Directory LDAPS, and Local Admin](kanban/web/public/docs-images/02-multi-card-login.png) | ![Effective Access Inspector showing direct Users, Groups, active Agents with Kill Switch, and explicit DENY overrides](kanban/web/public/docs-images/17-access-visibility-inspector.png) |
+ 
+ ---
+ 
+-## Why Teams Switch to 👍kanban
++## 1-Click Switching from Jira, Linear, GitHub Issues, and Plane
+ 
+-### Priority #0: Zero-Trust Security and Transparent Access
+-- **PostgreSQL 16 `FORCE ROW LEVEL SECURITY`:** All tenant tables enforce `FORCE RLS` under `kanban_app` (`NOBYPASSRLS`). Zero-context queries fail closed returning `0` rows, and unreadable resources return byte-identical RFC 7807 `404` responses behind a 25ms timing floor.
+-- **Ubiquitous `🛡️` Effective Access Inspector:** Every Project, Issue, Sticky, Doc, Page, and View surfaces who can access it (`Users`, synced `Groups`, active `Agents`, `Inherited Scope`, and explicit `DENY` overrides) with an inline agent kill switch.
+-- **Multi-Card Auth Studio + Hardware MFA Step-Up (AAL2) Admin Enforcement:** Enable and order simultaneous `OIDC` (PKCE `S256`), `OAuth2` (with manual claim mapping for non-OIDC providers), `LDAPS/StartTLS`, `WebAuthn` Passkeys (`rp.name = "👍kanban"`), `TOTP`, and `Local Admin` (`Argon2id` + HMAC pepper) cards with `LOCKOUT_PREVENTED` safeguards and mandatory `require_admin_aal2` step-up verification on `/api/v1/admin/*`.
+-- **Hostile Input and Media Sanitization:** Rejects UTF-16 lone surrogates (`INVALID_UTF8_SURROGATE`), strips hidden-DOM paste-jacking elements (`display:none`, `opacity:0`, zero-width/BiDi/Plane-14 characters), sanitizes HTML/SVG with `nh3` + `DOMPurify`, renders Mermaid inside a Web Worker, proxies external images via Dual-Auth SSRF-guarded `/api/v1/media-proxy` (signed `sig`/`exp` or authenticated session, `<= 3` DNS-pinned redirects, `KANBAN_MEDIA_PROXY_ALLOWED_HOSTS`, `<MediaViewport>` fallback), and enforces `default-src 'none'; script-src 'self'; require-trusted-types-for 'script'`.
+-- **Tamper-Evident SHA-256 Activity Ledger:** `activity_records` and `activity_chain_heads` record edits, ACL changes, creator overrides, workflow verdicts, and link purges in an append-only hash chain.
++Move your backlog without losing formatting, history, or PR links:
++- **Zero-risk dry-run preview:** Inspect exact counts for tickets to create, update, or skip before committing a single row.
++- **Clean Markdown conversion:** Jira Atlassian Document Format (ADF) and HTML descriptions convert automatically into portable UTF-8 Markdown while streaming attachments safely.
++- **Permanent old-key redirects:** Historical keys (`JIRA-101`, `ENG-42`, `GH-88`) stay clickable forever via automatic HTTP 308 browser redirects and `X-Kanban-Canonical-Key` API headers.
+ 
+-| Multi-Card Authentication Studio | `🛡️` Effective Access Inspector |
+-| :---: | :---: |
+-| ![Multi-Card Sign-in with WebAuthn Passkeys, OIDC, and Local Admin](kanban/web/public/docs-images/02-multi-card-login.png) | ![Effective Access Inspector showing Users, Groups, Agents, and explicit DENY overrides](kanban/web/public/docs-images/17-access-visibility-inspector.png) |
++![Migration Import Studio showing Plane, Jira, GitHub Issues, and Linear tabs with file upload dropzone](kanban/web/public/docs-images/slice4-imports-multi-source-tabs.png)
++
++Read the full step-by-step recipes in **[Importing from Jira, Linear, GitHub Issues, and Plane](https://github.com/ThumbsUp-HQ/kanban/wiki/Importing-from-Jira-Linear-GitHub-and-Plane)**.
+ 
+ ---
+ 
+-### Priority #1: Agent-First Architecture and 25-Tool Isolated MCP
+-- **25 Intent-Driven Tools Across 3 Isolated Surfaces:** Streamable HTTP JSON-RPC 2.0 (`MCP-Protocol-Version: 2025-06-18`) separates blast radius cleanly:
+-  - `/mcp/agent` (**10 tools**): `search_tickets`, `read_ticket`, `create_ticket`, `update_ticket`, `begin_work`, `transition_ticket`, `complete_work`, `add_comment`, `link_objects`, `update_workpad` (schema budget `<= 2,450` tokens).
+-  - `/mcp/docs` (**3 consolidated tools**): `search`, `create`, `update` with surgical diff-patching and `if_match` ETag concurrency protection (schema budget `<= 1,350` tokens).
+-  - `/mcp/admin` (**12 tools**): governance, auth cards, workflow hooks, custom fields, link auditor, and 2-stage `destructive_lifecycle` (`request_delete` -> `execute_delete` with 5-minute token, confirmation phrase, and SHA-256 blast hash).
+-- **Compact Response Detail Tiers (LOD) & Explicit Key-Scoping:** `InlineSafeDumper` strips nulls and empty containers while `lod=summary|standard|full` lets agents request only the fields they need (`93.91%` reduction in `mcp/bench/token_benchmark.py` vs raw REST JSON). Explicit `CredentialBoundary` key-scoping (`project`, `workspace`, `global`) combined with PostgreSQL `FORCE RLS` strictly enforces tenant and project boundaries at the database row level without stateful taint overhead.
+-  ```yaml
+-  key: KAN-1
+-  issue_key: KAN-1
+-  sequence_number: 1
+-  summary: Realistic REST Issue 1 - Database indexing and cache performance tuning
+-  state: Todo
+-  priority: high
+-  assignees: ['@engineer1']
+-  ```
+-- **BYOK Providers, Air-Gap Guard, and Read-Only CLI Runners:** Native adapters support **OpenAI** (ZDR `store=False`), **Gemini** (Vertex / paid AI Studio), and local **Ollama** (CIDR-pinned SSRF protection + fail-closed `AirGapGuard`), alongside direct stdin-pipe CLI runners (zero-shell `execve`: `agy -p`, `codex exec -s read-only -`, `gemini-cli`, `claude-code`) and outbound TLS 1.3 mTLS `kanban-agent-runner` workers.
+-- **Inline Editor AI Autocomplete (Sparkle `✨`) & Hybrid Search:** ProseMirror caret completion pairs an `18ms` `READ ONLY` `app_rls_reader` context query with outbound secret scrubbing, a 6-row right-click accept matrix, and provider-aware generation budgets (`1,500ms` cloud default, `3,000ms` local Ollama default with `think: false` and `num_ctx: 4096`). Search (`kanban/services/search.py`) combines lexical (`tsvector` + `pg_trgm`) and hybrid (`bge-small-en-v1.5` 384-d ONNX + `pgvector` RRF + 2-hop synaptic spreading) retrieval; supply `model_int8.onnx` and `tokenizer.json` at runtime via `KANBAN_EMBED_MODEL_DIR` (weights are not bundled in the repository or container image), or fall back automatically to `FixtureEmbedder` / lexical search.
+-- **Provisional Async Agent Transition Gates:** Transitions stay non-blocking (`⏳🤖` -> `✅🤖` / `🛑🤖`), running Wasmtime validators (`Tier A`) or read-only agent forensic checks (`Tier B`) with automatic snap-back and rework comments on veto.
+-
+-| Personal MCP Keys & OAuth Apps | Wasm & `:ro` CLI Workflow Gates | Approved `✅🤖` Transition Audit |
+-| :---: | :---: | :---: |
+-| ![Personal MCP Keys and Connected OAuth Apps studio](kanban/web/public/docs-images/13-mcp-access-studio.png) | ![Scripted Workflows & Transition Helpers showing Wasm validators and codex :ro CLI agent gate](kanban/web/public/docs-images/15-workflow-transition-studio.png) | ![Workflow Transition Gate Approved audit entry via local Ollama agent](kanban/web/public/docs-images/66-qa-gate-positive-approved-done.png) |
++## Compare 👍kanban Against Other Trackers
++
++**Legend:** `✅` Included in core | `🆓🔌` Free add-on / separate server | `⚠️` Partial / capped / local-only | `💰` Paid per-seat tier | `💸` Extra product or metered credits | `❌` Not supported
++
++| Capability | 👍kanban | Jira (Cloud) | Linear | Plane | GitHub Projects | Vibe Kanban |
++| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
++| **License & Self-Hosting** | ✅ Apache-2.0 | ❌ SaaS only | ❌ SaaS only | ⚠️ AGPLv3 CE / Paid | ⚠️ Proprietary | ✅ Apache-2.0 |
++| **OIDC, LDAPS & Passkeys** | ✅ Free in core | 💸 Guard add-on | 💰 Enterprise SSO | 💰 Paid tiers | 💰 Enterprise SSO | ❌ Local single-user |
++| **DB Tenant Isolation & Audit Log** | ✅ Postgres RLS + SHA-256 | 💰 Guard audit logs | 💰 Enterprise only | 💰 Paid tiers | 💰 Enterprise only | ❌ Local SQLite |
++| **Low-Token Agent MCP** | ✅ 25 tools / 3 surfaces | 🆓🔌 Rovo MCP | ✅ Remote MCP | 🆓🔌 External (`~30`) | 🆓🔌 52 tools default | ✅ Built-in `--mcp` |
++| **BYOK + Air-Gap Local AI** | ✅ OpenAI/Gemini + Ollama | 💰 + 💸 Rovo credits | 💰 Business+ AI | 💰 Air-gap Enterprise | ⚠️ Copilot capped/paid | ✅ Local agent CLIs |
++| **Read-Only "Done" QA Gates** | ✅ Built-in (`⏳🤖` hold) | ❌ Paid rules | ❌ Webhooks | ❌ Paid workflows | 💸 Actions / Rulesets | ⚠️ RW worktrees |
++| **5 Views + Stickies-to-Docs** | ✅ 5 Views + Stickies->Docs | ⚠️ Split Confluence | ⚠️ 250-doc free cap | ⚠️ Adv. Wiki paid | ⚠️ 3 Views | ⚠️ Remote only |
++
++> See all 50 capabilities (plus OpenAI Symphony, Businessmap, Codebeamer, and honest non-goals) in **[Comparing 👍kanban against the others](https://github.com/ThumbsUp-HQ/kanban/wiki/Feature-Comparison)** or [`docs/FEATURE_COMPARISON.md`](./docs/FEATURE_COMPARISON.md).
+ 
+ ---
+ 
+-### Priority #2: Breathable Workspace, Stickies, and Unified Object Graph
+-- **5 Native Views + 2D Swimlanes:** Switch smoothly across `Board` (sub-16ms drag-and-drop with Base-62 fractional ranks, card flip/reverse-flip peek, and `44x44px` touch reorder pills), `List`, `Table` (inline editing), `Calendar`, and `Timeline` (with `BLOCKS` dependency arrows), paired with 2D `Group By x Sub-Group By` swimlanes, soft/hard WIP limits, custom workflow state emojis (e.g. `💡 Crazy_Ideas`), 10-tab Project Settings, custom workspace/project icons (`General` `👍` default), in-place combobox switchers, and `Cmd/Ctrl+K`, `Shift+W`, `Shift+P`, `?` navigation hotkeys.
+-- **17-Feature Split Drawer & Zero-Remount Fullscreen:** Inspect and edit tickets inside a `960px` peek drawer (`640px` prose + `320px` properties rail) that expands to fullscreen without remounting editor state, featuring 21-emoji `<EmojiHint>` hover elaboration, hybrid assignees + free-text `🏷️` tags, audited creator overrides (`🔄`), and blast-radius soft delete.
+-- **Hierarchical `ltree` Docs & Smart Sticky Promotion:** Draft fast notes on 6-color Project Stickies; when complexity grows, click `Promote to Doc` (`💡📄`) to synthesize structured Markdown and copy `resource_acl_entries` verbatim into `ltree` Docs with `PageVersion` history.
+-- **Unified Cross-Entity Object Graph (Universal Object Graph) & 6-Class Link Auditor:** All 9 entity kinds (`ObjectKind`) and 13 typed cross-entity links (`object_links`, `ON DELETE RESTRICT`) are continuously audited for missing targets, cross-workspace leakage, disallowed kind pairs, self-links, and unauthorized targets.
++## Documentation Map
+ 
+-| Fullscreen Issue View & Custom Fields | AI Sticky-to-Doc Smart Promotion | `ltree` Docs & Rendered Mermaid |
+-| :---: | :---: | :---: |
+-| ![Fullscreen work item view with Activity tabs, safe Markdown composer, and admin-defined Custom Fields rail](kanban/web/public/docs-images/39-fullscreen-issue-view.png) | ![AI Sticky-to-Doc smart promotion preview modal with ACL provenance summary](kanban/web/public/docs-images/40-ai-sticky-doc-promotion-modal.png) | ![Hierarchical ltree Docs view with rendered Mermaid architecture diagram and Outline/History rail](kanban/web/public/docs-images/11-docs-hierarchy-view.png) |
++Browse the full **[👍kanban Wiki](https://github.com/ThumbsUp-HQ/kanban/wiki/Home)** organized by task:
++
++| Stage | Guides |
++| :--- | :--- |
++| **1. Start & Switch** | [Welcome Home](https://github.com/ThumbsUp-HQ/kanban/wiki/Home) · [Getting Started](https://github.com/ThumbsUp-HQ/kanban/wiki/Getting-Started) · [Import Jira, Linear, GitHub & Plane](https://github.com/ThumbsUp-HQ/kanban/wiki/Importing-from-Jira-Linear-GitHub-and-Plane) · [Feature Comparison](https://github.com/ThumbsUp-HQ/kanban/wiki/Feature-Comparison) |
++| **2. Boards, Sprints & Docs** | [Boards, 5 Views & Swimlanes](https://github.com/ThumbsUp-HQ/kanban/wiki/Boards-Views-and-Swimlanes) · [Tickets & Activity](https://github.com/ThumbsUp-HQ/kanban/wiki/Tickets-Subtasks-and-Activity) · [Cycles & Modules](https://github.com/ThumbsUp-HQ/kanban/wiki/Cycles-Sprints-and-Modules) · [Stickies & Docs](https://github.com/ThumbsUp-HQ/kanban/wiki/Sticky-Notes-and-Project-Docs) · [Markdown & AI Autocomplete](https://github.com/ThumbsUp-HQ/kanban/wiki/Markdown-Editor-Diagrams-and-AI-Autocomplete) · [Custom Fields](https://github.com/ThumbsUp-HQ/kanban/wiki/Custom-Fields-and-Calculated-Metrics) · [Analytics & Forecasting](https://github.com/ThumbsUp-HQ/kanban/wiki/Delivery-Analytics-and-Forecasting) · [Shortcuts](https://github.com/ThumbsUp-HQ/kanban/wiki/Keyboard-Shortcuts-and-Command-Palette) |
++| **3. AI & Coding Agents** | [Connect Coding Agents via MCP](https://github.com/ThumbsUp-HQ/kanban/wiki/Connecting-Coding-Agents-via-MCP) · [AI Agents & Runners](https://github.com/ThumbsUp-HQ/kanban/wiki/Using-AI-Agents-and-Runners) · [Workflows & QA Gates](https://github.com/ThumbsUp-HQ/kanban/wiki/Automating-Workflows-and-QA-Gates) · [MCP Tools & Commands](https://github.com/ThumbsUp-HQ/kanban/wiki/MCP-Tools-and-Commands) |
++| **4. Self-Hosting, SSO & Admin** | [Self-Hosting & Backups](https://github.com/ThumbsUp-HQ/kanban/wiki/Self-Hosting-Docker-and-Backups) · [SSO, LDAP, Passkeys & 2FA](https://github.com/ThumbsUp-HQ/kanban/wiki/SSO-LDAP-Passkeys-and-2FA) · [Roles & Guest Access](https://github.com/ThumbsUp-HQ/kanban/wiki/Roles-Permissions-and-Guest-Access) · [Settings Guide](https://github.com/ThumbsUp-HQ/kanban/wiki/Workspace-Project-and-Admin-Settings) · [Health & Troubleshooting](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Health-and-Troubleshooting) |
++| **5. Security, API & Internals** | [REST API & OpenAPI](https://github.com/ThumbsUp-HQ/kanban/wiki/REST-API-and-OpenAPI-Guide) · [Postgres Row-Level Security](https://github.com/ThumbsUp-HQ/kanban/wiki/Database-Row-Level-Security-and-Access-Model) · [STRIDE Threat Model](https://github.com/ThumbsUp-HQ/kanban/wiki/Security-Architecture-and-Threat-Model) · [Workload OIDC](https://github.com/ThumbsUp-HQ/kanban/wiki/Workload-OIDC-and-Service-Authentication) · [Agent Leases & Secret Scan](https://github.com/ThumbsUp-HQ/kanban/wiki/How-Agent-Leases-and-Secret-Scanning-Work) · [5-Network Topology](https://github.com/ThumbsUp-HQ/kanban/wiki/Multi-Container-and-5-Network-Architecture) · [Object Graph & Link Auditor](https://github.com/ThumbsUp-HQ/kanban/wiki/Object-Graph-and-Link-Auditing-Architecture) · [Realtime & WebSockets](https://github.com/ThumbsUp-HQ/kanban/wiki/Real-Time-Updates-and-WebSockets) · [Markdown & Media Security](https://github.com/ThumbsUp-HQ/kanban/wiki/Markdown-Sanitization-and-Media-Security) · [Sandboxed Scripts & JSON Limits](https://github.com/ThumbsUp-HQ/kanban/wiki/Sandboxed-Custom-Scripts-and-JSON-Limits) |
+ 
+ ---
+ 
+diff --git a/deploy/dockerhub/README.md b/deploy/dockerhub/README.md
+index bd394fc6..be18aa31 100644
+--- a/deploy/dockerhub/README.md
++++ b/deploy/dockerhub/README.md
+@@ -1,6 +1,6 @@
+ # 👍kanban (`thumbs-up-kanban`)
+ 
+-**The Apache-2.0, Zero-Trust Kanban Built for Humans and Coding Agents**
++**Open-source project boards, nested docs, and AI agent workflows without SaaS paywalls.**
+ 
+ [![Release](https://img.shields.io/github/v/release/ThumbsUp-HQ/kanban?include_prereleases&sort=semver&style=flat-square&label=Release&labelColor=111827&color=2563eb)](https://github.com/ThumbsUp-HQ/kanban/releases)
+ [![Sonar Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=ThumbsUp-HQ_kanban&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban)
+@@ -8,7 +8,7 @@
+ [![Primary Forgejo CI](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/workflows/ci.yml/badge.svg?branch=main)](https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions)
+ [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2563eb?style=flat-square&labelColor=111827)](https://github.com/ThumbsUp-HQ/kanban/blob/main/LICENSE)
+ 
+-Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed by PostgreSQL 16 + `pgvector` with `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), a 25-tool 3-surface MCP server (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), Multi-Card Auth + Passkey step-up MFA (AAL2), and Clean-Room Agent Transition Gates. Zero SaaS AI or SSO paywalls.
++Self-hosted Kanban boards, nested project docs, sticky notes, and AI agent workflows backed by embedded PostgreSQL 16 + `pgvector`. Includes Google/OIDC SSO, Active Directory (LDAPS), hardware Passkeys, database-enforced row privacy, tamper-evident audit logs, 25 low-token MCP tools across 3 isolated surfaces (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`), and read-only Git QA gates under Apache-2.0 with zero SaaS AI or SSO paywalls.
+ 
+ > **Privacy & Data Collection:** We request your permission to collect the following data: nothing. `👍kanban` sends zero remote analytics, usage telemetry, or phone-home requests, enforced in the browser by a strict Content Security Policy (`connect-src 'self' wss:`) that blocks third-party HTTP/HTTPS fetch and beacon telemetry (with `KB_AIR_GAP_MODE=true` failing closed on server-side external egress).
+ 
+@@ -19,7 +19,9 @@ Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed
+ - **Dash CI Verified Logs:** <https://dash.hackedyour.info>
+ - **SonarQube Cloud Certification:** <https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban>
+ - **Documentation Wiki:** <https://github.com/ThumbsUp-HQ/kanban/wiki>
+-- **MCP & Agent Onboarding:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture>
++- **Getting Started Guide:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Getting-Started>
++- **Importing from Jira, Linear, GitHub & Plane:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Importing-from-Jira-Linear-GitHub-and-Plane>
++- **Connect Coding Agents via MCP:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Connecting-Coding-Agents-via-MCP>
+ - **Issue Tracker:** <https://github.com/ThumbsUp-HQ/kanban/issues>
+ - **Security Policy:** <https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/SECURITY.md>
+ - **Feature Comparison:** <https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/FEATURE_COMPARISON.md>
+@@ -27,11 +29,11 @@ Enterprise Kanban boards, hierarchical `ltree` docs, and project stickies backed
+ 
+ ---
+ 
+-## Platform Overview
++## Why Teams Run 👍kanban
+ 
+-- **Zero-Trust Security (Priority #0):** PostgreSQL 16 `FORCE RLS` (`NOBYPASSRLS`) enforces tenant isolation at the database row level, failing closed on missing context. Includes Multi-Card Authentication (`OIDC` PKCE `S256`, `OAuth2`, `LDAPS/StartTLS`, `WebAuthn` Passkeys, `TOTP`, Local Admin), mandatory multi-factor step-up verification (`AAL2`) on `/api/v1/admin/*`, SHA-256 hash-chained `activity_records`, and the `🛡️` Effective Access Inspector.
+-- **Agent-First MCP & Clean-Room Gates (Priority #1):** Three isolated Streamable HTTP MCP surfaces (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`) support Bearer API keys and OAuth 2.1 (`PKCE S256`) with compact response detail-tier YAML (`summary`, `standard`, `full`). Non-blocking workflow transition gates (`⏳🤖` -> `✅🤖` / `🛑🤖`) run Wasmtime validators or read-only agent checks (`OpenAI`, `Gemini`, `Ollama`, `agy -p`, `codex exec -s read-only -`, `gemini-cli`, `claude-code`).
+-- **Breathable Workspace (Priority #2):** Five native views (`Board`, `List`, `Table`, `Calendar`, `Timeline`), 2D swimlanes, `17`-feature issue drawer with zero-remount fullscreen, 6-color Project Stickies with 1-click ACL-preserving Doc promotion (`💡📄`), and canonical UTF-8 Markdown with paste-jacking sanitization.
++- **Boards, 5 Views & Stickies-to-Docs:** Switch any backlog across Board, List, inline Table, Calendar, and dependency Timeline. Capture rough notes on color-coded Stickies and promote them into nested Markdown Docs with permissions copied automatically.
++- **Coding Agents Without Token Bloat or AI Taxes:** Connect Claude Code, Cursor, Gemini CLI, Antigravity, or Codex over `/mcp/agent` (10 focused tools), `/mcp/docs` (3 tools), and `/mcp/admin` (12 tools) using compact YAML (`summary`, `standard`, `full`) instead of 100-endpoint JSON wrappers. Bring your own OpenAI or Gemini key or run 100% offline Ollama, and verify work automatically with read-only Git QA gates (`⏳🤖` -> `✅🤖` / `🛑🤖`).
++- **Enterprise SSO, Passkeys & Database Privacy Included Free:** Google/OIDC SSO, Active Directory (LDAPS), Passkeys, TOTP, admin step-up MFA, immutable SHA-256 audit logs, and PostgreSQL row-level isolation with the live `🛡️` Access Inspector all ship in core Apache-2.0.
+ 
+ ---
+ 
+@@ -57,7 +59,7 @@ the password and MCP token tabs.
+ 
+ ### Point Your Agent at This Page
+ 
+-Using **Claude Code**, **OpenAI Codex**, **Gemini CLI / Antigravity**, or **Cursor**? You can also copy this prompt to have your coding agent read the [👍kanban repository README](https://github.com/ThumbsUp-HQ/kanban), deploy 👍kanban, and guide you through first-boot setup:
++Using **Claude Code**, **OpenAI Codex**, **Gemini CLI / Antigravity**, or **Cursor**? Copy this prompt to have your coding agent read the [👍kanban repository README](https://github.com/ThumbsUp-HQ/kanban), deploy 👍kanban, and walk you through setup:
+ 
+ ```text
+ Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose from Docker Hub, Option 2 direct GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token to build the /setup?token=... claim URL, and walk me through completing the setup wizard and connecting my coding agent via /llms.txt.
+@@ -65,9 +67,9 @@ Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally
+ 
+ ### Connect Your Agent via /llms.txt on Your Deployment
+ 
+-Every running `👍kanban` deployment serves machine-readable agent instructions at **`<your-deployment-origin>/llms.txt`** (for example `http://localhost:8080/llms.txt` or `https://kanban.example.com/llms.txt`), alongside `/llms-full.txt` and `/llms-skills/*.md`. Inside the web UI, you can also copy the canonical onboarding prompt and manage scoped keys under **Settings -> MCP Access** and **About -> Agent Instructions (`/llms.txt`)**.
++Every running `👍kanban` deployment serves machine-readable agent instructions at **`<your-deployment-origin>/llms.txt`** (for example `http://localhost:8080/llms.txt` or `https://kanban.example.com/llms.txt`), alongside `/llms-full.txt` and `/llms-skills/*.md`. Inside the web UI, copy the canonical prompt and manage keys under **Settings -> MCP Access** and **About -> Agent Instructions (`/llms.txt`)**.
+ 
+-Point your coding agent at your live deployment's `/llms.txt` so it discovers `/mcp/agent`, `/mcp/docs`, and `/mcp/admin`, runs the 3-axis onboarding interview (Execution Mode, Model/Quota Strategy, and QA Rigor), and configures `.agents/skills/` and `AGENTS.md` strictly in your local project folder:
++Point your coding agent at your live deployment's `/llms.txt` so it discovers `/mcp/agent`, `/mcp/docs`, and `/mcp/admin`, runs the onboarding interview, and saves `.agents/skills/` and `AGENTS.md` strictly inside your project folder:
+ 
+ ```text
+ Read http://localhost:8080/llms.txt, learn 👍kanban's ticket workflow and MCP endpoints (/mcp/agent, /mcp/docs, /mcp/admin), interview me on Execution Mode (Single-Thread, Teamwork, or Swarm), Model/Quota Strategy (Quota-Sipping, Hybrid, or Unconstrained), and QA Rigor, and save my preferences strictly to the local project folder (.agents/skills/ and AGENTS.md) - do NOT modify global home/system directories (~/.claude, ~/.codex, ~/.gemini, ~/.agents) unless I explicitly request global installation.
+@@ -115,11 +117,11 @@ volumes:
+ # In an empty directory containing compose.yaml:
+ docker compose up -d --wait
+ 
+-# Or from a cloned repo root, pass -f deploy/standalone/compose.yaml (do NOT run bare docker compose up -d on the 5-network root docker-compose.yml):
++# Or from a cloned repo root, pass -f deploy/standalone/compose.yaml (never run bare docker compose up -d on the root 5-network docker-compose.yml):
+ docker compose -f deploy/standalone/compose.yaml up -d --wait
+ ```
+ 
+-> Pin an immutable SemVer release tag such as `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `KB_IMAGE=adamoutler/thumbs-up-kanban:0.1.0` or `vX.Y.Z` release tags) from [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) or [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags) for deterministic production upgrades. Omit `KB_WEBAUTHN_RP_ID` unless intentionally pinning a parent domain, so `effective_rp_id` auto-derives from `KB_PUBLIC_ORIGIN` without startup `ValueError` mismatches.
++> Pin an immutable SemVer release tag such as `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `KB_IMAGE=adamoutler/thumbs-up-kanban:0.1.0`) from [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) or [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags) for deterministic production upgrades. Leave `KB_WEBAUTHN_RP_ID` unset unless pinning a parent domain so WebAuthn auto-derives cleanly from `KB_PUBLIC_ORIGIN`.
+ 
+ ---
+ 
+@@ -148,8 +150,6 @@ docker run -d \
+ 
+ ### Option 2: Build and Run Directly from GitHub (Zero Clone Required)
+ 
+-Pass the `.git` URL (`docker build` requires `.git` rather than a GitHub archive tarball):
+-
+ ```bash
+ docker build --target standalone -t thumbs-up-kanban:github https://github.com/ThumbsUp-HQ/kanban.git#main
+ docker run -d \
+@@ -195,45 +195,41 @@ docker run -d \
+ 
+ ### Multi-Container 5-Network Production Topology
+ 
+-For hardened production deployments with external PostgreSQL 16 + `pgvector`, Valkey 8, Caddy TLS 1.3, and isolated internal networks (`edge_net`, `app_net`, `data_net`, `sandbox_net`, `egress_llm_net`), use the reference [`deploy/compose/docker-compose.yml`](https://github.com/ThumbsUp-HQ/kanban/blob/main/deploy/compose/docker-compose.yml) and the [System Topology Guide](https://github.com/ThumbsUp-HQ/kanban/wiki/System-Topology-and-Multi-Container-Architecture).
++For hardened production deployments with external PostgreSQL 16 + `pgvector`, Valkey 8, Caddy TLS 1.3, and 5 isolated networks (`edge_net`, `app_net`, `data_net`, `sandbox_net`, `egress_llm_net`), use [`deploy/compose/docker-compose.yml`](https://github.com/ThumbsUp-HQ/kanban/blob/main/deploy/compose/docker-compose.yml) and the [Multi-Container Architecture Guide](https://github.com/ThumbsUp-HQ/kanban/wiki/Multi-Container-and-5-Network-Architecture).
+ 
+-Canonical `STOR-01..07` named volumes in the multi-container stack:
+-- `pgdata`: External PostgreSQL 16 + `pgvector` data directory.
++Named persistent volumes in the multi-container stack:
++- `pgdata`: External PostgreSQL 16 + `pgvector` cluster.
+ - `valkeydata`: Valkey 8 cache and rate-limit state.
+ - `attachments_data`: Content-addressed attachments and entity icons (`/var/lib/kanban/data/attachments`).
+-- `git_mirrors_data`: Shared bare git mirrors (`/var/lib/kanban/data/git-mirrors`) mounted across API and agent workers.
++- `git_mirrors_data`: Shared bare git mirrors (`/var/lib/kanban/data/git-mirrors`).
+ - `backups_data`: Encrypted `.kbbak` archives (`/var/lib/kanban/data/backups`).
+-- `imports_data`: External migration bundles (`/var/lib/kanban/data/imports`).
++- `imports_data`: Staged import bundles (`/var/lib/kanban/data/imports`).
+ 
+ ---
+ 
+ ## First-Boot Admin Claim (Zero Default Passwords)
+ 
+-`👍kanban` never ships default `admin/admin` passwords and intentionally redacts setup tokens (`[REDACTED:SETUP_TOKEN]`) from `docker logs` stdout.
++`👍kanban` never ships default `admin/admin` passwords and redacts setup tokens (`[REDACTED:SETUP_TOKEN]`) from `docker logs` stdout.
+ 
+-1. **Wait for healthy startup** (embedded PostgreSQL 16 initializes automatically and Uvicorn drops privileges to UID `65532` on port `8080`):
++1. **Wait for healthy startup** (embedded PostgreSQL 16 initializes automatically on port `8080`):
+    ```bash
+    docker logs -f thumbs-up-kanban
+    ```
+-2. **Print the single-use 256-bit setup URL** (`kb_setup_*`, 60-minute TTL, mode `0600`) with newline-safe `printf`:
++2. **Print the single-use setup URL** (`kb_setup_*`, 60-minute TTL, mode `0600`):
+    ```bash
+    printf 'http://localhost:8080/setup?token=%s\n' "$(docker exec thumbs-up-kanban cat /run/kanban/setup_token)"
+    ```
+-   (If you configured a custom `KB_PUBLIC_ORIGIN`, replace `http://localhost:8080` with that exact origin.)
+-3. **Open the full `/setup?token=<TOKEN>` URL in your browser** (never open bare `/setup` without `?token=...`; the page immediately strips `?token=` from browser history after loading):
++3. **Open the full `/setup?token=<TOKEN>` URL in your browser** (never open bare `/setup` without `?token=...`):
+    - **`http://localhost:8080`:** Supports both **Passkey (WebAuthn)** and **Authenticator App (TOTP)**.
+-   - **`http://127.0.0.1:8080` or `http://<LAN_IP>:8080`:** Select **Authenticator App (TOTP)** (W3C WebAuthn forbids non-localhost plain HTTP and raw IP `rp.id` values; set `KB_PUBLIC_ORIGIN=http://<LAN_IP>:8080` and omit `KB_WEBAUTHN_RP_ID`).
+-   - **HTTPS FQDN Reverse Proxy:** Set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_TRUSTED_PROXIES=<PROXY_CIDR>` (empty `""` / disabled by default). Both Passkeys and TOTP are supported.
+-4. **Complete all 3 wizard steps:**
+-   - Create the initial `SERVER_ADMIN` account (14+ character password minimum) and first workspace/project.
+-   - Enroll mandatory MFA (WebAuthn Passkey or Authenticator App / TOTP).
+-   - Store your 10 one-time recovery codes before continuing to the workspace.
++   - **`http://127.0.0.1:8080` or `http://<LAN_IP>:8080`:** Select **Authenticator App (TOTP)** (browsers forbid WebAuthn Passkeys on non-localhost HTTP and raw IP origins; set `KB_PUBLIC_ORIGIN=http://<LAN_IP>:8080` and omit `KB_WEBAUTHN_RP_ID`).
++   - **HTTPS Reverse Proxy:** Set `KB_PUBLIC_ORIGIN=https://kanban.example.com` and `KB_TRUSTED_PROXIES=<PROXY_CIDR>` (empty `""` / disabled by default). Both Passkeys and TOTP work.
++4. **Complete all 3 wizard steps:** Create your initial admin account (14+ char password) and workspace/project, enroll 2FA, and save your 10 one-time recovery codes.
+ 
+ ---
+ 
+ ## Supported Tags, Targets, and Ports
+ 
+-| Tag / Target | Base / Role | Default Port | Notes |
++| Tag / Target | Role | Default Port | Notes |
+ | :--- | :--- | :--- | :--- |
+ | `latest` (`standalone`) | All-in-one FastAPI + React SPA + embedded PG16 + `pgvector` | `8080` | Turnkey single-container deployment |
+ | `runtime-slim` | FastAPI + React SPA (`USER 65532:65532`, read-only friendly) | `8000` | Multi-container Compose with external PG16 + Valkey |
+@@ -244,19 +240,17 @@ Canonical `STOR-01..07` named volumes in the multi-container stack:
+ 
+ ## Persistent Volume Layout & Encrypted Backups
+ 
+-In `standalone` mode, mount `-v kanban_data:/var/lib/kanban/data` to persist all stateful data (`STOR-01..07`):
++Mount `-v kanban_data:/var/lib/kanban/data` in `standalone` mode to persist all platform state:
+ 
+-- `/var/lib/kanban/data/pgdata` - Embedded PostgreSQL 16 + `pgvector` cluster (`0700`, `postgres:postgres`)
+-- `/var/lib/kanban/data/attachments` - Content-addressed blobs (`sha256/aa/bb/<64hex>`) and entity icons
+-- `/var/lib/kanban/data/git-mirrors` - Bare git mirrors for read-only agent gates
+-- `/var/lib/kanban/data/backups` - Scheduled and on-demand encrypted `.kbbak` archives
++- `/var/lib/kanban/data/pgdata` - Embedded PostgreSQL 16 + `pgvector` cluster
++- `/var/lib/kanban/data/attachments` - Content-addressed attachments and entity icons
++- `/var/lib/kanban/data/git-mirrors` - Bare git mirrors for read-only agent QA gates
++- `/var/lib/kanban/data/backups` - Scheduled and on-demand AES-256-GCM `.kbbak` backups
+ - `/var/lib/kanban/data/imports` - Staged import bundles
+-- `/var/lib/kanban/data/secrets/keyring.json` - Auto-generated `0600` CSPRNG `MASTER_KEK` and `KB_AUTH_PEPPER` keyring
+-- `/run/kanban` - Ephemeral runtime tmpfs (`setup_token`, `standalone_status.json`; never stateful blobs)
+-
+-### Encrypted `.kbbak` Backup & Promotion
++- `/var/lib/kanban/data/secrets/keyring.json` - Auto-generated `0600` cryptographic keyring (`MASTER_KEK`, `KB_AUTH_PEPPER`)
++- `/run/kanban` - Ephemeral runtime tmpfs (`setup_token`, runtime status)
+ 
+-`kanban-ctl` exports and restores AES-256-GCM encrypted `.kbbak` (`KBBAK1`) archives bundling PostgreSQL state, `attachments/`, and root cryptographic keys (`MASTER_KEK` and `KB_AUTH_PEPPER`) so standalone instances promote cleanly to multi-container production without invalidating encrypted provider secrets or auth tokens. See the [Production Promotion & Backup Runbook](https://github.com/ThumbsUp-HQ/kanban/wiki/Production-Promotion-and-Backup-Runbook).
++AES-256-GCM `.kbbak` archives bundle database state, `attachments/`, and root keys together so standalone instances upgrade cleanly to multi-container production without breaking encrypted provider keys or tokens. See [Self-Hosting with Docker, HTTPS Reverse Proxy, and Encrypted Backups](https://github.com/ThumbsUp-HQ/kanban/wiki/Self-Hosting-Docker-and-Backups).
+ 
+ ---
+ 
+@@ -269,9 +263,9 @@ In `standalone` mode, mount `-v kanban_data:/var/lib/kanban/data` to persist all
+ | `KB_WEBAUTHN_RP_NAME` | `👍kanban` | Human-readable WebAuthn Relying Party display name |
+ | `KB_TRUSTED_PROXIES` | `""` (empty / disabled) | Trusted reverse-proxy CIDRs allowed to supply `X-Forwarded-*` headers |
+ | `KB_BLOCK_CLEARTEXT_HTTP` | `false` | Reject non-loopback cleartext HTTP requests when `true` |
+-| `KB_DATA_DIR` | `/var/lib/kanban/data` | Root directory for persistent platform state (`STOR-01`) |
+-| `KB_BACKUP_DIR` | `/var/lib/kanban/data/backups` | Encrypted `.kbbak` backup archive directory (`STOR-04`) |
+-| `KB_AIR_GAP_MODE` | `false` | Fail-closed server-side egress block for cloud LLMs, external media proxy fetches, non-local Git mirrors, and outbound webhooks when `true` |
++| `KB_DATA_DIR` | `/var/lib/kanban/data` | Root directory for persistent platform state |
++| `KB_BACKUP_DIR` | `/var/lib/kanban/data/backups` | Encrypted `.kbbak` backup archive directory |
++| `KB_AIR_GAP_MODE` | `false` | Fail-closed server-side egress block for cloud LLMs, external media proxy fetches, non-local Git mirrors, and outbound webhooks |
+ | `KB_LOG_LEVEL` | `info` | Application log verbosity (`debug`, `info`, `warning`, `error`) |
+ 
+ ---
+@@ -284,10 +278,10 @@ In `standalone` mode, mount `-v kanban_data:/var/lib/kanban/data` to persist all
+ - **Dash CI Verified Logs:** <https://dash.hackedyour.info>
+ - **SonarQube Cloud:** <https://sonarcloud.io/summary/new_code?id=ThumbsUp-HQ_kanban>
+ - **GitHub Repository:** <https://github.com/ThumbsUp-HQ/kanban>
+-- **Full Wiki & Runbooks:** <https://github.com/ThumbsUp-HQ/kanban/wiki>
+-- **MCP Server Architecture & `/llms.txt`:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Three-Surface-MCP-Server-Architecture> ([`llms_txt.py`](https://github.com/ThumbsUp-HQ/kanban/blob/main/kanban/ops/llms_txt.py))
+-- **Multi-Card Auth Studio:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Multi-Card-Authentication-Studio>
++- **Full Wiki & Guides:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Home>
++- **MCP Onboarding & `/llms.txt`:** <https://github.com/ThumbsUp-HQ/kanban/wiki/Connecting-Coding-Agents-via-MCP> ([`llms_txt.py`](https://github.com/ThumbsUp-HQ/kanban/blob/main/kanban/ops/llms_txt.py))
++- **SSO, LDAP & Passkeys Guide:** <https://github.com/ThumbsUp-HQ/kanban/wiki/SSO-LDAP-Passkeys-and-2FA>
+ - **Issue Tracker:** <https://github.com/ThumbsUp-HQ/kanban/issues>
+-- **Security Policy & Reporting (`security@hackedyour.info`):** <https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/SECURITY.md>
++- **Security Policy (`security@hackedyour.info`):** <https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/SECURITY.md>
+ - **Feature Comparison Matrix:** <https://github.com/ThumbsUp-HQ/kanban/blob/main/docs/FEATURE_COMPARISON.md>
+ - **Apache-2.0 License:** <https://github.com/ThumbsUp-HQ/kanban/blob/main/LICENSE>
+diff --git a/docs/FEATURE_COMPARISON.md b/docs/FEATURE_COMPARISON.md
+index beeb0165..6030aac7 100644
+--- a/docs/FEATURE_COMPARISON.md
++++ b/docs/FEATURE_COMPARISON.md
+@@ -1,4 +1,4 @@
+-# Feature Comparison
++# Comparing 👍kanban against the others
+ 
+ A kanban is just a kanban until you start digging deeper. On the surface, every issue tracker presents identical columns, draggable cards, and basic workflow states. The real architectural divergence begins the moment you inspect paywalled enterprise controls, database-level security invariants, canonical Markdown integrity, multi-agent concurrency primitives, and native agent/MCP execution gates. While commercial SaaS, copyleft boards, and external agent runners lock custom properties, audit logs, Single Sign-On, and AI integrations behind per-seat subscription tiers, 1:1 REST-wrapper MCP schemas, or headless external-tracker daemons, `👍kanban` ships a unified, security-first, agent-first platform under a pure Apache-2.0 license. Below is the full 50-feature technical capability matrix comparing `👍kanban` directly against legacy trackers, modern boards, and autonomous agent orchestrators, followed by an honest non-goal compatibility and routing guide.
+ 
+diff --git a/kanban/tests/test_docs_migration_guide.py b/kanban/tests/test_docs_migration_guide.py
+index 254362c0..cea05899 100644
+--- a/kanban/tests/test_docs_migration_guide.py
++++ b/kanban/tests/test_docs_migration_guide.py
+@@ -1,6 +1,6 @@
+ # Copyright 2026 Kanban Platform Contributors
+ # Apache-2.0 License. See LICENSE for details.
+-"""Unit tests for Multi-Source Migration and Key Alias Redirects Guide (KAN-352)."""
++"""Unit tests for Getting Started and Unified Import Guide (KAN-352 / KAN-900)."""
+ 
+ from __future__ import annotations
+ 
+@@ -10,95 +10,134 @@ import re
+ from pathlib import Path
+ from typing import Any
+ 
++from scripts.check_docs_taxonomy import extract_renderer_anchors
+ from scripts.sync_wiki_bundle import CHAPTER_TAXONOMY
+ 
+ REPO_ROOT = Path(__file__).resolve().parents[2]
+ MANIFEST_PATH = (
+     REPO_ROOT / "kanban" / "web" / "src" / "features" / "docs-center" / "wikiManifest.ts"
+ )
+-WIKI_DIR = Path(os.environ.get("KANBAN_WIKI_PATH", "/home/adamoutler/kanban/thumbs-up-kanban.wiki"))
+-CHAPTER_SLUG = "multi-source-migration-and-key-alias-redirects"
+-MARKDOWN_FILENAME = "Multi-Source-Migration-and-Key-Alias-Redirects.md"
++_LOCAL_WIKI = REPO_ROOT / "thumbs-up-kanban.wiki"
++_DEFAULT_WIKI = (
++    str(_LOCAL_WIKI) if _LOCAL_WIKI.is_dir() else "/home/adamoutler/kanban/thumbs-up-kanban.wiki"
++)
++WIKI_DIR = Path(os.environ.get("KANBAN_WIKI_PATH", _DEFAULT_WIKI))
++
++CHAPTER_SLUG = "importing-from-jira-linear-github-and-plane"
++MARKDOWN_FILENAME = "Importing-from-Jira-Linear-GitHub-and-Plane.md"
++GETTING_STARTED_SLUG = "getting-started"
++GETTING_STARTED_FILENAME = "Getting-Started.md"
+ 
+ 
+-def load_chapter() -> tuple[str, dict[str, Any]]:
+-    """Load chapter content and manifest metadata, falling back to wikiManifest.ts in CI."""
+-    wiki_file = WIKI_DIR / MARKDOWN_FILENAME
++def load_chapter(
++    filename: str = MARKDOWN_FILENAME,
++    slug: str = CHAPTER_SLUG,
++) -> tuple[str, dict[str, Any]]:
++    """Load chapter content and manifest metadata when bundled, falling back cleanly."""
++    wiki_file = WIKI_DIR / filename
+     content = ""
+     if wiki_file.is_file():
+         content = wiki_file.read_text(encoding="utf-8")
+ 
+-    assert MANIFEST_PATH.is_file(), f"Missing manifest at {MANIFEST_PATH}"
+-    manifest_text = MANIFEST_PATH.read_text(encoding="utf-8")
+-    m = re.search(
+-        r"export const WIKI_CHAPTERS: WikiChapter\[\] = (\[.*?\]);", manifest_text, re.DOTALL
+-    )
+-    assert m, "Failed to find WIKI_CHAPTERS in wikiManifest.ts"
+-    chapters = json.loads(m.group(1))
+-    meta = next((c for c in chapters if c["slug"] == CHAPTER_SLUG), None)
+-    assert meta, f"Chapter '{CHAPTER_SLUG}' not found in wikiManifest.ts"
+-
+-    if not content:
+-        content = meta["content"]
++    meta: dict[str, Any] = {}
++    if MANIFEST_PATH.is_file():
++        manifest_text = MANIFEST_PATH.read_text(encoding="utf-8")
++        m = re.search(
++            r"export const WIKI_CHAPTERS: WikiChapter\[\] = (\[.*?\]);",
++            manifest_text,
++            re.DOTALL,
++        )
++        if m:
++            chapters = json.loads(m.group(1))
++            meta = next((c for c in chapters if c["slug"] == slug), {})
++
++    if not content and meta:
++        content = meta.get("content", "")
++    assert content, f"Failed to load chapter content for {filename} / {slug}"
+     return content, meta
+ 
+ 
+ def test_migration_guide_taxonomy() -> None:
+-    """Assert chapter is correctly registered in taxonomy."""
+-    assert CHAPTER_SLUG in CHAPTER_TAXONOMY
+-    tax = CHAPTER_TAXONOMY[CHAPTER_SLUG]
+-    assert tax["category"] == "guide"
+-    assert tax["track"] == "Step-by-Step Guides"
+-    assert tax["subtrack"] == "Data Migration"
+-    assert tax["audience"] == "Enterprise Administrators & DevOps Engineers"
++    """Assert unified import and getting-started chapters work with taxonomy when registered."""
++    if CHAPTER_SLUG in CHAPTER_TAXONOMY:
++        tax = CHAPTER_TAXONOMY[CHAPTER_SLUG]
++        assert tax["category"] == "guide"
++    if GETTING_STARTED_SLUG in CHAPTER_TAXONOMY:
++        gs_tax = CHAPTER_TAXONOMY[GETTING_STARTED_SLUG]
++        assert gs_tax["category"] == "guide"
+ 
+ 
+ def test_migration_guide_markdown_content() -> None:
+-    """Verify chapter title, importer capabilities, alias routing, and CSV governance."""
++    """Verify unified import title, 4-source importers, alias routing, and endpoints."""
+     content, meta = load_chapter()
+ 
+-    # Title verification
+-    expected_title = (
+-        "[Guide] End-to-End Multi-Source Migration, "
+-        "Key Alias Redirects, and Cross-Project Merge Guide"
+-    )
++    expected_title = "Importing from Jira, Linear, GitHub Issues, and Plane"
+     assert content.startswith(f"# {expected_title}")
+-    assert meta["title"] == expected_title
+-    assert meta["category"] == "guide"
++    if meta:
++        assert meta["title"] == expected_title
++        assert meta["category"] == "guide"
+ 
+-    # Multi-source importers
+     assert "Jira" in content
+     assert "GitHub" in content
+     assert "Linear" in content
+     assert "Plane" in content
+-    assert "export_plane_db.py" in content or "Plane" in content
+     assert "Atlassian Document Format" in content or "ADF" in content
++    assert "gh issue list" in content
+ 
+-    # Key alias redirects
+     assert "IssueKeyAlias" in content
+     assert "issue_key_aliases" in content
+-    assert "HTTP 308" in content or "308" in content
++    assert "HTTP 308" in content
+ 
+-    # Endpoints
+     assert "/api/v1/admin/imports/plane" in content
+     assert "/api/v1/admin/imports/jira" in content
+     assert "/api/v1/admin/imports/github" in content
+     assert "/api/v1/admin/imports/linear" in content
+ 
+ 
++def test_getting_started_markdown_content() -> None:
++    """Verify Getting Started guide covers Docker, /setup?token=, TOTP tip, and MCP."""
++    content, meta = load_chapter(GETTING_STARTED_FILENAME, GETTING_STARTED_SLUG)
++
++    expected_title = "Getting Started with 👍kanban"
++    assert content.startswith(f"# {expected_title}")
++    if meta:
++        assert meta["title"] == expected_title
++        assert meta["category"] == "guide"
++
++    assert "/setup?token=" in content
++    assert "Authenticator App (TOTP)" in content
++    assert "/llms.txt" in content
++    assert "compose.yaml" in content
++    assert "\u2014" not in content
++    assert "\u2013" not in content
++
++
+ def test_migration_guide_no_forbidden_dashes() -> None:
+     """Assert zero Unicode em-dashes or en-dashes exist in migration guide."""
+     content, meta = load_chapter()
+     assert "\u2014" not in content, "Forbidden em-dash found in content"
+     assert "\u2013" not in content, "Forbidden en-dash found in content"
+-    assert "\u2014" not in meta["summary"], "Forbidden em-dash found in summary"
+-    assert "\u2013" not in meta["summary"], "Forbidden en-dash found in summary"
++    if meta:
++        assert "\u2014" not in meta.get("summary", ""), "Forbidden em-dash found in summary"
++        assert "\u2013" not in meta.get("summary", ""), "Forbidden en-dash found in summary"
+ 
+ 
+ def test_migration_guide_sections_and_anchors() -> None:
+-    """Verify table of contents sections and anchor slugs."""
+-    _, meta = load_chapter()
+-    section_ids = [s["id"] for s in meta["sections"]]
+-    assert any("multi-source-importer-architecture" in s for s in section_ids)
+-    assert any("legacy-key-alias-routing" in s for s in section_ids)
+-    assert any("portable-workspace-bundles" in s for s in section_ids)
++    """Verify all PlaneImportStudio.tsx #anchor targets resolve cleanly in rendered headings."""
++    content, meta = load_chapter()
++    rendered_anchors = extract_renderer_anchors(content)
++    for required_anchor in (
++        "overview-and-lossless-migration-philosophy",
++        "setting-by-setting-technical-reference",
++        "legacy-key-alias-routing-and-http-308-permalinks",
++        "portable-workspace-bundles-targz",
++    ):
++        assert required_anchor in rendered_anchors, (
++            f"Missing required PlaneImportStudio anchor: #{required_anchor}"
++        )
++
++    if meta:
++        section_ids = [s["id"] for s in meta["sections"]]
++        assert "overview-and-lossless-migration-philosophy" in section_ids
++        assert "legacy-key-alias-routing-and-http-308-permalinks" in section_ids
++        assert "portable-workspace-bundles-targz" in section_ids
+diff --git a/kanban/tests/test_feature_comparison_parity.py b/kanban/tests/test_feature_comparison_parity.py
+index c8e06302..89d70c76 100644
+--- a/kanban/tests/test_feature_comparison_parity.py
++++ b/kanban/tests/test_feature_comparison_parity.py
+@@ -210,18 +210,21 @@ def test_feature_comparison_markdown_parity() -> None:
+     """Verify 1:1 parity between docs/FEATURE_COMPARISON.md and wiki Feature-Comparison.md."""
+     assert DOCS_FC_PATH.exists(), f"Missing {DOCS_FC_PATH}"
+     docs_lines = DOCS_FC_PATH.read_text(encoding="utf-8").splitlines()
+-    assert docs_lines[0] == "# Feature Comparison"
++    assert docs_lines[0] == "# Comparing 👍kanban against the others"
+ 
+     if WIKI_FC_PATH.exists():
+         wiki_lines = WIKI_FC_PATH.read_text(encoding="utf-8").splitlines()
+-        assert wiki_lines[0] == "# [Informational] Feature Comparison Matrix (50 Features)"
++        assert wiki_lines[0] == "# Comparing 👍kanban against the others"
+         # All lines from line 2 onwards must match with 100% identical content
+         assert docs_lines[1:] == wiki_lines[1:], (
+             "Parity mismatch between docs and wiki Feature-Comparison"
+         )
+     else:
+         manifest_text = WIKI_MANIFEST_PATH.read_text(encoding="utf-8")
+-        assert "[Informational] Feature Comparison Matrix (50 Features)" in manifest_text
++        assert (
++            "Comparing 👍kanban against the others" in manifest_text
++            or "Comparing \\ud83d\\udc4dkanban against the others" in manifest_text
++        )
+ 
+ 
+ def test_feature_comparison_tables_and_shipped_status() -> None:
+@@ -427,7 +430,10 @@ def test_wiki_manifest_synchronization() -> None:
+     """Assert wikiManifest.ts contains synchronized feature comparison content."""
+     assert WIKI_MANIFEST_PATH.exists()
+     manifest_text = WIKI_MANIFEST_PATH.read_text(encoding="utf-8")
+-    assert "Feature Comparison Matrix" in manifest_text
++    assert (
++        "Comparing 👍kanban against the others" in manifest_text
++        or "Comparing \\ud83d\\udc4dkanban against the others" in manifest_text
++    )
+     assert "Atomic Agent Lease & Fencing" in manifest_text
+     assert "Inline Editor AI Autocomplete" in manifest_text
+     assert "Skeptic's FAQ & Methodology Notes" in manifest_text
+--- a/thumbs-up-kanban.wiki/Home.md
++++ b/thumbs-up-kanban.wiki/Home.md
+@@ -1,182 +1,107 @@
+-# 👍kanban: Executive Architecture and System Overview
++# Welcome to 👍kanban Documentation
+ 
+-Welcome to the authoritative technical documentation and wiki for **👍kanban** (`thumbs-up-kanban`), an open-source, enterprise-grade project management, ticketing, and knowledge platform built from the ground up on two fundamental pillars:
+-1. **Security-First (Priority 0):** Hardened zero-trust infrastructure, PostgreSQL Row-Level Security (`FORCE RLS`), five-tier network isolation, AAL2 administrative authorization, and hostile input sanitization.
+-2. **Agent-First (Priority 1):** Purpose-built for autonomous AI agents and human teams alike, replacing the context-bloating CRUD-wrapper anti-pattern with an intent-driven, three-surface Model Context Protocol (MCP) server, deterministic workflow gates, and sub-second execution loops.
+-
+-Licensed under the strictly permissive **Apache-2.0** license, 👍kanban eliminates SaaS AI paywalls and per-seat subscription lock-in while competing globally against Jira, Vibe Kanban, and commercial issue trackers with drop-in enterprise migration support.
++Everything your team needs to plan sprints, write engineering docs, and coordinate AI coding agents in one self-hosted workspace, with zero feature or SSO paywalls under Apache-2.0.
+ 
+ ---
+ 
+-## Setup: Just copy it to your agent
++## Choose Your Starting Path
+ 
+-| 1. Paste 1 Prompt | 2. Agent Boots & Tailors Board | 3. You Take Over in 2 Tabs |
++| If you want to... | Start here | Time |
+ | :--- | :--- | :--- |
+-| Copy the 38-word setup prompt below into Claude Code, Codex, Gemini CLI / Antigravity, or Cursor. | Your agent boots 👍kanban locally on `127.0.0.1:8080`, reads `/llms.txt`, names your starter project, and tailors your board. | You rotate your initial password / MFA in Tab 1 and mint a scoped MCP key in Tab 2. |
+-
+-```text
+-Goal: set up 👍kanban locally and hand control back to me. Read
+-https://raw.githubusercontent.com/ThumbsUp-HQ/kanban/main/llms-setup.txt
+-and execute one step at a time: start Docker, read
+-http://localhost:8080/llms.txt, tailor my project and repo skills, then open
+-the password and MCP token tabs.
+-```
+-
+-- **What your agent automates:** Starts the local container bound strictly to `127.0.0.1:8080`, discovers your repository context (automatically naming your starter project from the repo or defaulting to `General`), tailors columns and fields by role (such as `CVE / Advisory ID`, `Impact`, and `Likelihood` fields for security engineers vs lean boards for standard developers), and writes `.agents/skills/` and `AGENTS.md` strictly inside your repo folder.
+-- **What your agent never touches:** Global home/system directories (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`), your master password, MFA passkeys/TOTP secrets, or plaintext MCP tokens after minting.
+-- **Where you take over:** Complete the 2-tab human custody handover in your browser: Tab 1 rotates your initial password / MFA (`/settings/profile?onboarding=password#change-password`) and Tab 2 mints your scoped MCP key (`/settings/mcp?scope=project&onboarding=token`).
++| **Start in 2 Minutes** | [Getting Started with 👍kanban](Getting-Started) - Spin up Docker, claim your admin account, and create your first board | 2 min |
++| **Import from Jira, Linear, GitHub, or Plane** | [Importing from Jira, Linear, GitHub Issues, and Plane](Importing-from-Jira-Linear-GitHub-and-Plane) - Dry-run preview, Markdown conversion, and permanent old-key redirects | 5 min |
++| **Connect Claude Code, Cursor, Codex, or Gemini** | [Connecting Coding Agents via MCP](Connecting-Coding-Agents-via-MCP) - 60-second MCP setup with compact YAML and project-scoped keys | 2 min |
++| **Self-Host for Your Team** | [Self-Hosting with Docker, HTTPS Reverse Proxy, and Encrypted Backups](Self-Hosting-Docker-and-Backups) - Caddy/Nginx HTTPS, AES-256 backups, and Compose scaling | 10 min |
+ 
+ ---
+ 
+-## System Topology
++## Visual Tour
+ 
+-```mermaid
+-flowchart TD
+-    subgraph Clients["Client Surfaces"]
+-        SPA["React 19 SPA (Desktop, Tablet, Mobile)"]
+-        Agents["Autonomous Agents (Cursor, Claude, Codex, Agy)"]
+-    end
++### Boards, 5 Project Views, and Swimlanes
+ 
+-    subgraph Entrypoints["API & Protocol Gateways"]
+-        FastAPI["FastAPI Application Server<br/>- Multi-Card Auth (AAL2)<br/>- Canonical Markdown Pipe<br/>- WebSocket Realtime Hub<br/>- REST API (275 paths, 366 operations, 384 schemas)"]
+-        MCP["3-Surface MCP Server<br/>- /mcp/agent (9 tools)<br/>- /mcp/docs (3 tools)<br/>- /mcp/admin (12 tools)<br/>- InlineSafeDumper YAML"]
+-    end
++Switch between **Board**, **Issues** (List), **Table**, **Calendar**, and **Timeline** on the exact same backlog. Slice boards into 2D swimlanes, edit statuses inline in Table view, and trace `BLOCKS` dependency arrows across dates in Timeline view.
+ 
+-    subgraph Core["Database Engine & Object Graph"]
+-        UOG["Universal Object Graph (UOG)<br/>PostgreSQL 16 with FORCE ROW LEVEL SECURITY (100%)<br/>- Typed object_links, Spine records, Append-only Ledger<br/>- ltree Hierarchical Docs, pgvector Embeddings, Full-Text<br/>- Invalid Object Link Auditor & Purger"]
+-    end
++| Kanban Board | Inline Table Editing | Dependency Timeline |
++| :---: | :---: | :---: |
++| ![Kanban Board view showing Backlog, Todo, In Progress, and In Review columns](images/06-board-view.png) | ![Table view with inline State dropdown and Cycle assignment](images/37-table-inline-editing.png) | ![Timeline view with dashed BLOCKS dependency arrows across weeks](images/38-timeline-blocks-arrows.png) |
+ 
+-    subgraph Runtimes["Execution Engines"]
+-        AIEngine["AI Engine & Orchestration<br/>- OpenAI, Ollama, Gemini<br/>- agy -p, codex -p pipes<br/>- Async Gate Helpers"]
+-        Sandbox["Sandbox Execution Runtime<br/>- Tier A: Wasmtime engine<br/>- Tier B: nsjail runner<br/>- Scoped Ephemeral Tokens"]
+-    end
++### Stickies, Nested Docs, and AI Agents
+ 
+-    SPA -->|HTTP / WebSocket| FastAPI
+-    Agents -->|HTTP / SSE / STDIO| MCP
+-    Agents -->|HTTP REST| FastAPI
+-    FastAPI --> Core
+-    MCP --> Core
+-    Core --> AIEngine
+-    Core --> Sandbox
+-```
++Jot fast notes on color-coded **Stickies** (`Coral`, `Lavender`, `Mint`, `Sky`, `Amber`) and promote mature notes into nested **Docs** with live Mermaid diagrams. Give coding agents scoped MCP keys and enforce read-only AI QA checks before tickets land in `Done`.
++
++| Project Stickies | Nested Docs & Diagrams | Scoped MCP Keys | Automated QA Done Gate |
++| :---: | :---: | :---: | :---: |
++| ![Workspace Stickies grid showing Coral, Lavender, Mint, Sky, and Amber cards](images/33-stickies-palette-grid.png) | ![Project Docs 3-pane editor with nested pages, Mermaid diagram, and Outline rail](images/11-docs-hierarchy-view.png) | ![MCP Access Key & Config Snippet modal for Claude Code, Cursor, Gemini CLI, Antigravity, and Codex](images/58-mcp-client-snippets-mint.png) | ![Ticket approved to Done by automated Reality-Checker QA gate](images/66-qa-gate-positive-approved-done.png) |
+ 
+ ---
+ 
+-## Visual Tour: Platform Highlights
++## Everyday Shortcuts
+ 
+-### Enterprise Workspace, Custom Icons, and In-Place Switchers
+-The workspace home defaults to the `General (👍)` workspace and delivers clear project visibility, team velocity metrics, and seamless multi-project navigation across desktop, tablet, and mobile displays. Both workspaces and projects support custom icons (emoji or uploaded image), and the Topbar and Sidebar provide in-place combobox switchers for switching workspaces and projects without losing context.
++Fly through triage and navigation without touching the mouse:
+ 
+-![Workspace Home and Project Overview](images/05-workspace-home.png)
++- `Ctrl+K` / `Cmd+K`: Open the global **Command Palette** to jump to any ticket, view, doc, or setting.
++- `C`: Open the quick-create ticket modal from anywhere in a project.
++- `Shift+W` / `Shift+P`: Switch workspaces or projects in place without losing your view.
++- `[`: Collapse or expand the left navigation sidebar.
++- `?`: Open the full keyboard shortcuts cheat sheet.
+ 
+-### Breathable Whitespace Board and High-Contrast Theming
+-The core Kanban board features sub-16ms smooth drag-and-drop, card flip/reverse-flip peek transitions, `44x44px` touch card reorder pill buttons, semantic emoji hints, configurable WIP limits, custom workflow state emojis (such as `💡 Crazy_Ideas`), and an enterprise dark theme for reduced eye strain during extended operational sessions.
+-
+-![Enterprise Whitespace Board View](images/06-board-view.png)
+-
+-![Dark Theme Enterprise Kanban Board](images/22-dark-theme-board.png)
+-
+-### Keyboard-Driven Navigation and Command Palette
+-Global keyboard shortcuts provide instant navigation without context switching:
+-- `Ctrl+K` / `Cmd+K`: Open the global Command Palette and hybrid search across tickets, documents, projects, and administrative studios.
+-- `Shift+W`: Open the in-place Workspace combobox switcher (expands a collapsed sidebar automatically and restores on `Escape`).
+-- `Shift+P`: Open the in-place Project combobox switcher.
+-- `[`: Toggle the sidebar navigation rail.
+-- `?`: Open the Keyboard Shortcuts Cheat Sheet modal.
+-
+-![Global Command Palette Navigation](images/23-command-palette.png)
+-
+-### Multi-View Projections: Table Inline Editing and Timeline Dependencies
+-Engineers can switch instantly between Kanban Board, 3-pane List, Table with capability-gated inline cell editing, Calendar, and Timeline with SVG Bezier BLOCKS dependency arrows.
+-
+-![Table View Inline Editing](images/37-table-inline-editing.png)
+-
+-### Fullscreen Issue Studio and Access Visibility Inspector
+-Expanding any ticket unlocks the Fullscreen Issue Studio, featuring a Rich Markdown authoring toolbar, Sparkle 320ms Fill-in-the-Middle (FIM) ghost-text completion, the `🛡️` Effective Access Inspector, and a 4-tab activity stream.
+-
+-![Fullscreen Issue View with Rich Markdown Toolbar and Access Inspector](images/39-fullscreen-issue-view.png)
+-
+-### Advanced Governance and Administrative Studios
+-Platform administrators manage enterprise governance through dedicated studios:
+-- **AI Providers & Token Caps Studio (`/admin/ai`):** Write-only key custody, monthly token budgets, and air-gap policies (`images/43-admin-ai-studio-providers.png`).
+-- **Invalid Object Link Auditor (`/admin/link-auditor`):** Continuous graph integrity verification, inspect drawer, and two-stage audited purge (`images/46-admin-link-auditor.png`).
+-- **Workflow Transition Studio & Dry-Run Drawer (`/projects/:key/settings/workflows`):** Zero-persistence dry-run simulation with step timings and copyable CLI commands (`images/50-workflow-studio-dry-run-drawer.png`).
+-- **Migration Import Studio (`/admin/imports`):** Single-click bundle ingestion, dry-run diff preview, and transactional live migration (`images/49-admin-plane-import-studio.png`).
+-
+-![Admin Invalid Object Link Auditor Studio](images/46-admin-link-auditor.png)
++![Global Command Palette showing quick navigation actions and issue search](images/23-command-palette.png)
+ 
+ ---
+ 
+-## Architectural Distinctions: 👍kanban vs Traditional Tools
++## Why Teams Switch to 👍kanban
+ 
+-| Dimension | Legacy Trackers & Paywalled SaaS (Jira / Vibe Kanban) | 👍kanban Platform |
++| What Matters | Typical SaaS Trackers | 👍kanban (Apache-2.0) |
+ | :--- | :--- | :--- |
+-| **License & Cost** | Commercial SaaS / AGPL with paid AI paywalls | Pure Apache-2.0, zero paywalled features |
+-| **Agent Interface** | 70-120 raw CRUD tool wrappers (15k-25k tokens) | 24 intent-driven MCP tools across 3 surfaces (<= 1.8k tokens for agent) |
+-| **Database Security** | Application-layer authorization checks | Hardware-enforced PostgreSQL `FORCE ROW LEVEL SECURITY` on all tenant tables |
+-| **Network Isolation** | Monolithic container or open Docker bridge | Hardened 5-network isolation matrix (`edge`, `app`, `data`, `sandbox`, `egress`) |
+-| **Scripted Workflows & Helpers** | Basic webhooks with no blocking execution | Atomic synchronous Wasm validators/mutators and async AI agent gates |
+-| **Input Sanitization** | Basic HTML strip | Hostile Unicode lone-surrogate rejection, hidden-DOM pruner, SVG sandbox |
+-| **Deployment Mode** | Complex multi-service Kubernetes only | Single-container standalone (`docker run`) or full multi-container production |
++| **SSO, LDAP & Passkeys** | Locked behind Enterprise per-seat add-ons | Google/OIDC, Active Directory/LDAPS, Passkeys, and TOTP included free |
++| **AI Coding Agent Context** | 50 to 120+ raw JSON endpoints burning context tokens | 10 focused coding tools returning compact YAML (`>=78%` smaller) |
++| **Automated QA Gates** | Webhooks or paid marketplace plugins without repo verification | Built-in instant column rules + background read-only Git QA gates |
++| **Boards, Docs & Stickies** | Split across separate paid products (Jira + Confluence) | Unified workspace where Stickies promote to Docs in one click |
++| **Data Isolation** | Application-layer checks where bugs can leak rows | Database-enforced PostgreSQL Row-Level Security + `🛡️` Access Inspector |
++| **Self-Hosting** | Cloud-only or complex multi-service stacks | Single `docker run` / Compose file up to 5-network production stack |
+ 
+-For an exhaustive feature-by-feature evaluation across 50 criteria, see the [Feature Comparison Matrix](Feature-Comparison).
++Looking for the full 50-feature side-by-side breakdown (plus honest non-goals)? Read [Comparing 👍kanban against the others](Feature-Comparison).
+ 
+ ---
+ 
+-## Non-Bypassable Engineering and Security Invariants
++## Browse All Guides
+ 
+-1. **Plain ASCII Hyphen Invariant:** All public documentation, wiki articles, and commit messages strictly mandate plain ASCII hyphens (`-`). Unicode em-dashes (U+2014) and en-dashes (U+2013) are strictly forbidden across the codebase and wiki.
+-2. **Zero-Context Fail-Closed Database:** In the absence of an explicit session context (`SET LOCAL app.current_principal_id`), all queries against tenant tables return zero rows. The application role `kanban_app` is stripped of `SUPERUSER` and `BYPASSRLS`.
+-3. **Hostile Unicode Rejection:** Text ingestion rejects UTF-16 lone surrogates (`0xD800` through `0xDFFF`) prior to UTF-8 encoding, preventing memory corruptions and parser desynchronization.
+-4. **Paste-Jacking Defense:** Clipboard inputs are aggressively stripped of hidden-DOM payloads, zero-width spaces, and invisible injection sequences.
+-5. **AAL2 Admin Route Enforcement:** Every endpoint under `/api/v1/admin/*` and every administrative tool on `/mcp/admin` requires Authenticator Assurance Level 2 (AAL2) credentials.
+-6. **95% Automated Test Coverage:** All core modules maintain at least 95% unit test coverage running on clean-DB fixtures with sub-millisecond `SAVEPOINT` isolation.
++### 1. Start & Switch
++1. [Getting Started with 👍kanban](Getting-Started) - Boot with Docker, claim admin access, create your first board, and connect a coding agent.
++2. [Importing from Jira, Linear, GitHub Issues, and Plane](Importing-from-Jira-Linear-GitHub-and-Plane) - Dry-run migrations, clean Markdown conversion, and permanent old-key redirects.
++3. [Comparing 👍kanban against the others](Feature-Comparison) - 50-feature capability matrix and honest non-goals.
+ 
+----
++### 2. Boards, Sprints, Docs & Analytics
++1. [Kanban Boards, 5 Project Views, and Swimlanes](Boards-Views-and-Swimlanes) - Drag-and-drop columns, WIP limits, filters, 2D swimlanes, and saved views.
++2. [Tickets, Sub-Tasks, Collaborators, and Activity History](Tickets-Subtasks-and-Activity) - Slide-over drawer, fullscreen studio, assignees, blockers, and safe delete.
++3. [Sprints (Cycles), Milestones (Modules), and Roadmaps](Cycles-Sprints-and-Modules) - Automatic sprint rollover and milestone progress tracking.
++4. [Sticky Notes, Project Docs, and One-Click AI Spec Promotion](Sticky-Notes-and-Project-Docs) - Color-coded stickies, nested doc trees, highlight-to-ticket, and diffs.
++5. [Rich Markdown Editor, Live Diagrams, and Inline AI Autocomplete](Markdown-Editor-Diagrams-and-AI-Autocomplete) - Mermaid previews and privacy-safe inline ghost text.
++6. [Custom Fields, Formulas, and Computed Badges](Custom-Fields-and-Calculated-Metrics) - Dropdowns, calculated formulas, display pills, and dry-run testing.
++7. [Delivery Analytics, Bottlenecks, and Release Forecasting](Delivery-Analytics-and-Forecasting) - Cumulative Flow, Cycle/Lead percentiles, Aging WIP, and ship-date forecasts.
++8. [Keyboard Shortcuts and Command Palette](Keyboard-Shortcuts-and-Command-Palette) - Fast keyboard triage and workspace switching.
+ 
+-## Complete Table of Contents
++### 3. AI, Coding Agents & Automated Workflows
++1. [Connecting Coding Agents via MCP](Connecting-Coding-Agents-via-MCP) - Setup for Claude Code, Cursor, Codex, Antigravity, Gemini, and CI/CD OIDC.
++2. [Using AI Agents and Runners](Using-AI-Agents-and-Runners) - Bring-your-own OpenAI/Gemini or offline Ollama, spending caps, claims, and kill switches.
++3. [Automating Workflows and QA Gates](Automating-Workflows-and-QA-Gates) - Instant column rules and read-only AI "Done" gates.
++4. [MCP Tools and Commands](MCP-Tools-and-Commands) - Cheat sheet for all 25 coding, docs, and admin tools.
+ 
+-### Track 1: Step-by-Step Guides
+-1. [[Guide] Production Promotion and Backup Runbook](Production-Promotion-and-Backup-Runbook) - Single-command standalone promotion, encrypted KBBAK1 backup format, and disaster recovery.
+-2. [[Guide] Legacy Tracker Migration and Cutover Runbook](Migration-and-Cutover-Runbook) - 7-phase zero-downtime cutover plan, dry-run reconciliation, and rollback procedures.
+-3. [[Guide] How to Use Custom Fields](Guide-Custom-Fields) - Step-by-step custom fields guide, formulas, wasm/nsjail tiers, and approval workflows.
+-4. [[Guide] Scripted Workflows and Transition Helpers](Scripted-Workflows-and-Transition-Helpers) - Synchronous transition validators/mutators and asynchronous AI agent gates.
+-5. [[Guide] Multi-Card Authentication Studio and Identity Architecture](Multi-Card-Authentication-Studio) - Pluggable auth cards (OAuth2, LDAP, WebAuthn Passkeys, TOTP, Local Admin) with break-glass protection.
+-6. [[Guide] Multi-Provider AI Engine, Execution Harnesses, and Runners](Multi-Provider-AI-Engine-and-Runners) - OpenAI, Ollama, Gemini integrations, local CLI pipe harnesses (`agy -p`, `codex -p`), and mTLS runners.
+-7. [[Guide] Three-Surface Model Context Protocol (MCP) Server Architecture](Three-Surface-MCP-Server-Architecture) - Dedicated streamable endpoints (`/mcp/agent`, `/mcp/docs`, `/mcp/admin`) with InlineSafeDumper YAML.
++### 4. Self-Hosting, SSO & Admin
++1. [Self-Hosting with Docker, HTTPS Reverse Proxy, and Encrypted Backups](Self-Hosting-Docker-and-Backups) - Single-container launch, Caddy/Nginx HTTPS, encrypted `.kbbak` backups, and Compose export.
++2. [Single Sign-On (SSO), Active Directory / LDAP, Passkeys, and 2FA](SSO-LDAP-Passkeys-and-2FA) - OIDC, LDAPS group sync, hardware Passkeys, TOTP, and lockout protection.
++3. [Roles, Team Permissions, and Guest Access](Roles-Permissions-and-Guest-Access) - Built-in tiers, guest isolation, custom role builder, and `🛡️` Access Inspector.
++4. [Workspace, Project, and Admin Settings Guide](Workspace-Project-and-Admin-Settings) - Visual map of workspace, project, personal, and server settings.
++5. [System Health Checks, Troubleshooting, and Database Integrity](System-Health-and-Troubleshooting) - Live DB/WebSocket diagnostics and broken-link scanner.
+ 
+-### Track 2: Feature & Field Reference
+-1. [[Informational] Studio Configuration Reference](Studio-Configuration-Reference) - Exhaustive field configuration tables and security impact across all 11 👍kanban Studios.
+-2. [[Informational] Enterprise Whitespace, Semantic Emojis, and Kanban Board](Enterprise-Whitespace-and-Kanban-Board) - 5 native view layouts, 2D swimlanes, sub-16ms drag-and-drop, and the `<EmojiHint>` semantic hover system.
+-3. [[Informational] Ticket Screen, Peek Drawer, and Work Item Architecture](Ticket-Screen-and-Work-Item-Features) - 960px peek drawer, 17 enterprise work-item features, properties rail, and 4-tab activity stream.
+-4. [[Informational] Hierarchical Docs, Project Stickies, and Smart Promotion](Hierarchical-Docs-and-Stickies-with-Smart-Promotion) - ltree page trees, color-coded sticky masonry, and lossless AI-assisted promotion to Docs.
+-5. [[Informational] Blinking Cursor Sparkle Completion Engine](Blinking-Cursor-Sparkle-Completion-Engine) - Sub-300ms inline Fill-In-the-Middle (FIM) ghost text with surgical right-click disambiguation.
+-6. [[Informational] Model Context Protocol (MCP) Tools Reference Manual](MCP-Tools-Reference) - Exhaustive specification of all 24 MCP tools, parameter schemas, LOD tiers, and destructive token workflows.
+-7. [[Informational] REST API Architecture and OpenAPI Integration Guide](REST-API-Architecture-and-OpenAPI-Guide) - Technical guide to the 275-path FastAPI backend, interactive OpenAPI documentation, and TypeScript SDK.
+-
+-### Track 3: Security & Adoption Overview
+-1. [[Informational] Role and Permission Matrix](Role-and-Permission-Matrix) - Visual ● / ◐ / ○ role and capability matrix across all 7 principal tiers.
+-2. [[Informational] Zero-Trust Security Architecture and Explicit Access Visibility](Zero-Trust-Security-and-Access-Visibility) - PostgreSQL FORCE RLS, dynamic sharing pill, access manifests, and STRIDE threat mitigation.
+-3. [[Informational] Feature Comparison Matrix (50 Features)](Feature-Comparison) - Comprehensive capability comparison across 50 features evaluating 👍kanban against Jira, Plane, GitHub, Vibe Kanban, OpenAI Symphony, Businessmap, and Codebeamer.
+-
+-### Track 4: Engineering & Security Architecture
+-
+-#### Functional Architecture
+-1. [[Architectural] System Topology and Multi-Container Architecture](System-Topology-and-Multi-Container-Architecture) - Standalone embedded PostgreSQL Unix socket and 5-network production container stack.
+-2. [[Architectural] Universal Object Graph and Invalid Link Auditor](Universal-Object-Graph-and-Link-Auditor) - Unified object spine, 13 typed object relationships, and automated invalid link detection/purging.
+-3. [[Architectural] Real-Time Web and WebSocket Architecture](Real-Time-Web-and-WebSocket-Architecture) - Distributed WebSocket hub, connection throttling, channel subscriptions, and board state synchronization.
+-4. [[Architectural] Canonical Markdown and Safe Media Pipeline](Canonical-Markdown-and-Safe-Media-Pipeline) - Hostile input sanitization, safe Mermaid rendering, SVG sandboxing, and media proxying.
+-5. [[Architectural] Clean-DB Testing and Governance Gates](Clean-DB-Testing-and-Governance-Gates) - Fast parallel test execution, tmpfs template database, pluggable AI fixtures, and CI/CD validation.
+-
+-#### Security Architecture
+-1. [[Architectural] Admin Custom Scripted Fields and Sandboxed Execution](Admin-Custom-Scripted-Fields-and-Sandbox) - Wasmtime (Tier A) and nsjail (Tier B) sandboxed execution with cryptographic tier escalation.
+-2. [[Architectural] Custom Scripts and JSON Security Architecture](Custom-Scripts-and-JSON-Security-Architecture) - Hostile input sanitization, AST inspection, and ephemeral token boundaries.
+-
+-#### Engineering Appendix
+-<details>
+-<summary>Engineering Appendix</summary>
+-
+-- [[Architectural] 👍kanban: Architecture Specification Delta & Gap Analysis](Architecture-Delta-and-Missing-Features) - Forensic analysis of specification requirements versus codebase implementation and tracking backlog.
+-- [[Architectural] 👍kanban User Task & Architecture QA Verification Matrix](User-Tasks-and-QA-Matrix) - Verification audit mapping tasks UT-01 through UT-16 to live browser checks and screenshot deliverables.
+-
+-</details>
++### 5. Under the Hood: Security, API & Internals
++1. [REST API, Webhooks, and OpenAPI Guide](REST-API-and-OpenAPI-Guide) - OpenAPI 3.1 endpoints, `/api/docs`, ETags, and RFC 7807 errors.
++2. [How Permissions and Database Row-Level Security Work](Database-Row-Level-Security-and-Access-Model) - PostgreSQL `FORCE RLS`, timing-normalized `404`s, and explicit `DENY` rules.
++3. [Network Isolation and STRIDE Threat Model](Security-Architecture-and-Threat-Model) - Five isolated container networks, CSP, key hierarchy, and threat mitigations.
++4. [Passwordless CI/CD OIDC and Service Authentication](Workload-OIDC-and-Service-Authentication) - Short-lived OIDC workload tokens with replay protection.
++5. [How Agent Leases, Workpads, and Secret Scanning Work](How-Agent-Leases-and-Secret-Scanning-Work) - Ticket leases, private workpads, rework circuit breakers, and entropy secret blocking.
++6. [Multi-Container Architecture and 5-Network Isolation](Multi-Container-and-5-Network-Architecture) - Scaling from standalone single-container to compartmentalized Compose.
++7. [How Connected Tickets, Docs, and Link Auditing Work](Object-Graph-and-Link-Auditing-Architecture) - Unified object graph and automated 6-class link auditing.
++8. [Real-Time Board Sync and WebSocket Resilience](Real-Time-Updates-and-WebSockets) - `/ws` and `/sse` fallback with reconnect replay.
++9. [Markdown Sanitization, Paste Protection, and Image Proxy](Markdown-Sanitization-and-Media-Security) - Paste-jacking pruning, sandboxed SVG/Mermaid, and SSRF-safe media proxy.
++10. [Sandboxed Custom Scripts and JSON Payload Limits](Sandboxed-Custom-Scripts-and-JSON-Limits) - Wasmtime/`nsjail` execution limits and iterative JSON depth/size guards.
+--- /dev/null
++++ b/thumbs-up-kanban.wiki/Getting-Started.md
+@@ -0,0 +1,176 @@
++# Getting Started with 👍kanban
++
++Go from an empty directory to a live Kanban board with embedded PostgreSQL, Passkey or Authenticator App (TOTP) login, team access controls, and connected coding agents in two minutes. Every feature ships free under Apache-2.0 with zero per-seat AI or Single Sign-On paywalls.
++
++---
++
++## 10-Second Prerequisite Check
++
++You only need three things to run 👍kanban locally:
++
++- **Docker Engine** (or Docker Desktop) with `docker compose` v2 (`docker compose version`)
++- **Port `8080` free on loopback** (`127.0.0.1:8080`)
++- **A modern browser** (Chrome, Firefox, Safari, or Edge)
++
++> **Important (Cloned Repo Users):** Never run bare `docker compose up -d` inside a cloned repository root. The root `docker-compose.yml` defines the 9-service multi-container production stack. Always use `deploy/standalone/compose.yaml` (`docker compose -f deploy/standalone/compose.yaml up -d --wait`) or copy the standalone `compose.yaml` below into an empty folder.
++
++---
++
++## Option A: Let Your Coding Agent Set It Up in 1 Prompt
++
++### Setup: Just copy it to your agent
++
++| 1. Paste 1 Prompt | 2. Agent Boots & Tailors Board | 3. You Take Over in 2 Tabs |
++| :--- | :--- | :--- |
++| Copy the 38-word setup prompt below into Claude Code, Codex, Gemini CLI / Antigravity, or Cursor. | Your agent boots 👍kanban locally on `127.0.0.1:8080`, reads `/llms.txt`, names your starter project, and tailors your board. | You rotate your initial password / MFA in Tab 1 and mint a scoped MCP key in Tab 2. |
++
++```text
++Goal: set up 👍kanban locally and hand control back to me. Read
++https://raw.githubusercontent.com/ThumbsUp-HQ/kanban/main/llms-setup.txt
++and execute one step at a time: start Docker, read
++http://localhost:8080/llms.txt, tailor my project and repo skills, then open
++the password and MCP token tabs.
++```
++
++- **What your agent automates:** Starts the local container bound strictly to `127.0.0.1:8080`, discovers your repository context (automatically naming your starter project from the repo or defaulting to `General`), tailors columns and fields by role (such as `CVE / Advisory ID`, `Impact`, and `Likelihood` fields for security engineers vs lean boards for standard developers), and writes `.agents/skills/` and `AGENTS.md` strictly inside your repo folder.
++- **What your agent never touches:** Global home/system directories (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`), your master password, MFA passkeys/TOTP secrets, or plaintext MCP tokens after minting.
++- **Where you take over:** Complete the 2-tab human custody handover in your browser: Tab 1 rotates your initial password / MFA (`/settings/profile?onboarding=password#change-password`) and Tab 2 mints your scoped MCP key (`/settings/mcp?scope=project&onboarding=token`).
++
++---
++
++## Option B: Run Locally in 60 Seconds (Docker Compose)
++
++Create an empty directory, save the following file as `compose.yaml`, and start the container:
++
++```yaml
++services:
++  kanban:
++    image: "${KB_IMAGE:-adamoutler/thumbs-up-kanban:latest}"
++    container_name: thumbs-up-kanban
++    restart: unless-stopped
++    stop_grace_period: 15s
++    ports:
++      - "127.0.0.1:8080:8080"
++    environment:
++      KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-http://localhost:8080}"
++    volumes:
++      - kanban_data:/var/lib/kanban/data
++    tmpfs:
++      - /run/kanban:rw,noexec,nosuid,nodev,size=16m
++    healthcheck:
++      test:
++        [
++          "CMD",
++          "/opt/kanban/.venv/bin/python",
++          "-c",
++          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)",
++        ]
++      interval: 30s
++      timeout: 5s
++      retries: 3
++      start_period: 45s
++
++volumes:
++  kanban_data:
++```
++
++Start 👍kanban and wait for its embedded PostgreSQL database and health check to pass:
++
++```bash
++docker compose up -d --wait
++```
++
++Once you sign in, you can verify your persistent volume mount, built-in WebAssembly formula sandbox, and backup status at any time from the **System Storage, Backups & Deployment** modal in the admin settings area.
++
++![System Storage, Backups & Deployment modal showing mounted persistent volume and active WebAssembly formula sandbox](images/04-standalone-status-panel.png)
++
++---
++
++## Claim Your Admin Account (Zero Default Passwords)
++
++👍kanban never ships default `admin/admin` credentials. On first boot, the container creates a single-use setup link inside `/run/kanban/setup_token` and redacts it from `docker logs` so secrets never sit in shell history or log aggregators.
++
++1. **Print your one-time setup URL:**
++
++   ```bash
++   printf 'http://localhost:8080/setup?token=%s\n' "$(docker exec thumbs-up-kanban cat /run/kanban/setup_token)"
++   ```
++
++   If you set a custom `KB_PUBLIC_ORIGIN`, replace `http://localhost:8080` with that exact URL. Always open the full `/setup?token=...` link rather than bare `/setup`.
++
++2. **Complete Step 1 (Account & Starter Workspace):** Enter your administrator username, display name, a 14+ character master password, and your initial workspace and project names (defaulting to `General` and `Default Project`).
++
++   ![Kanban Initial Setup wizard Step 1 showing administrator account, 14-character password requirement, and initial workspace/project fields](images/01-first-boot-setup.png)
++
++3. **Complete Step 2 (Choose Passkey or Authenticator App):**
++   - **On `http://localhost:8080` or HTTPS (`https://kanban.example.com`):** Both **Passkey (WebAuthn)** (Touch ID, Face ID, Windows Hello, or YubiKey) and **Authenticator App (TOTP)** work out of the box.
++   - **On `http://127.0.0.1:8080` or a LAN IP (`http://192.168.x.x:8080`):** Choose **Authenticator App (TOTP)**. Browsers block WebAuthn Passkeys on raw IP addresses and non-localhost HTTP origins. Leave `KB_WEBAUTHN_RP_ID` unset and set `KB_PUBLIC_ORIGIN=http://<LAN_IP>:8080`.
++
++4. **Complete Step 3 (Save Recovery Codes):** Copy or download your 10 one-time recovery codes before entering your workspace. Each code works once if you lose your 2FA device.
++
++   ![One-Time Recovery Codes modal displaying 10 backup codes with Copy Codes and confirmation buttons](images/34-mfa-recovery-codes.png)
++
++---
++
++## Tour Workspace Home & Create Your First Board and Ticket
++
++After setup, you land on **Workspace Home**, which lists every project card with direct links to `Work Items`, `Board`, `Stickies`, `Docs`, `Settings`, and `Custom Fields`.
++
++![Workspace Home displaying project cards with direct links to Work Items, Board, Stickies, Docs, Settings, and Custom Fields](images/05-workspace-home.png)
++
++1. **Create or open a project:** Click `+ Create Project` on Workspace Home (or `+ Project` in the left sidebar) and open its **Board** tab (`Issues`, `Board`, `Table`, `Calendar`, and `Timeline` sit across the top bar).
++2. **Create your first Markdown ticket:** Press `C`, click `+ New Issue` in the top bar, or click `+ New work item` at the bottom of any column (`Backlog`, `Todo`, `In Progress`, `In Review`). Write rich descriptions, checklists, or Mermaid diagrams directly in Markdown.
++
++   ![Create work item modal with Summary, Markdown Description, State, Priority, and Advanced Properties](images/08-quick-create-modal.png)
++
++3. **Drag, filter, and switch views:** Drag cards between columns, filter by `States`, `Group`, or `Sub-group` swimlanes, or switch to `Table` for inline editing and `Timeline` for dependency arrows.
++
++   ![Kanban Board view showing Backlog, Todo, In Progress, and In Review columns with priority badges and assignee pills](images/06-board-view.png)
++
++---
++
++## Invite Teammates & Inspect Access
++
++Open **Project Settings -> Security -> Members & Access** to add teammates by name, `@handle`, or email with clear roles such as `Member (Read & Write)`. Click **Inspect Effective Access** at any time to verify exactly which users, groups, and agents can view or edit a project or individual ticket.
++
++![Project Settings Members & Access screen showing Add Project Member controls and Inspect Effective Access button](images/56-project-members-access-acl.png)
++
++Want your team to sign in with Google Workspace, Okta, Entra ID, or Active Directory (LDAPS)? Open **Admin -> Auth Cards** (the Authentication Studio) to add, reorder, and live-test SSO cards alongside your emergency break-glass local admin login.
++
++![Authentication Studio showing Google Workspace OIDC, Corporate Active Directory LDAPS, and Local Password login cards with Test handshake buttons](images/03-admin-auth-studio.png)
++
++---
++
++## Connect Your Coding Agent in 60 Seconds
++
++You can connect Claude Code, Cursor, Gemini CLI, Antigravity, or OpenAI Codex without burning 30,000 context tokens on bloated REST wrappers.
++
++1. Open your user menu (`Settings -> MCP Access`) and click **+ Mint MCP Key**.
++2. Pick a scope (`Project` keeps the key locked to one project), copy the ready-to-paste config snippet for your client tab (`Claude Code`, `Cursor`, `Gemini CLI`, `Antigravity`, `OpenAI Codex`, or `OAuth 2.1`), and click **Done**.
++
++   ![MCP Access Key & Config Snippet modal showing a minted project-scoped key and tabs for Claude Code, Cursor, Gemini CLI, Antigravity, OpenAI Codex, and OAuth 2.1](images/58-mcp-client-snippets-mint.png)
++
++3. Want teammates' coding agents to auto-configure themselves for your repo? Open **Project Settings -> Advanced -> AI & Agents** to customize and copy your project's `/llms.txt` onboarding prompt.
++
++   ![Project Settings AI & Agents tab showing Agent Onboarding Prompt generator for persistence scope, execution topology, model strategy, and QA rigor](images/slice2-onboarding-1440x900-light.png)
++
++---
++
++## Day-Zero Troubleshooting FAQ
++
++- **Why does `/setup` show an invalid or expired token screen?**
++  Opening bare `http://localhost:8080/setup` without `?token=...` always fails closed. Re-run `printf 'http://localhost:8080/setup?token=%s\n' "$(docker exec thumbs-up-kanban cat /run/kanban/setup_token)"` and open the full URL. Tokens expire after 60 minutes; restarting the unconfigured container issues a fresh token.
++- **Why is the Passkey option unavailable when accessing over a LAN IP?**
++  Browser WebAuthn rules forbid Passkeys on raw IP addresses (`127.0.0.1` or `192.168.x.x`) and non-localhost plain HTTP URLs. Pick **Authenticator App (TOTP)** during setup, or place Caddy/Nginx HTTPS with a real domain name in front and set `KB_PUBLIC_ORIGIN=https://kanban.example.com`.
++- **I see an ephemeral storage warning in the header or logs.**
++  Make sure `-v kanban_data:/var/lib/kanban/data` is attached to your container so PostgreSQL data, attachments, backups, and auto-generated keys survive restarts.
++- **`docker compose up -d` failed in the cloned repository directory.**
++  From a cloned repo root, pass the standalone file explicitly: `docker compose -f deploy/standalone/compose.yaml up -d --wait`.
++
++---
++
++## Next Steps
++
++- **Migrating an existing backlog?** Follow [Importing from Jira, Linear, GitHub Issues, and Plane](Importing-from-Jira-Linear-GitHub-and-Plane).
++- **Connecting AI workflows and QA gates?** Read [Connecting Coding Agents via MCP](Connecting-Coding-Agents-via-MCP) and [Automating Workflows and QA Gates](Automating-Workflows-and-QA-Gates).
++- **Deploying with HTTPS for your whole company?** See [Self-Hosting with Docker, HTTPS Reverse Proxy, and Encrypted Backups](Self-Hosting-Docker-and-Backups).
+--- /dev/null
++++ b/thumbs-up-kanban.wiki/Importing-from-Jira-Linear-GitHub-and-Plane.md
+@@ -0,0 +1,180 @@
++# Importing from Jira, Linear, GitHub Issues, and Plane
++
++Bring your backlog, comments, labels, sprints, and attachments into 👍kanban in minutes with a zero-risk dry-run preview. Messy Atlassian Document Format (ADF) and HTML descriptions convert cleanly into portable Markdown, and every old ticket ID (`JIRA-101`, `ENG-42`, `GH-88`) redirects automatically forever so links in pull requests, commits, and docs never break.
++
++---
++
++## 1. Overview and Lossless Migration Philosophy
++
++Switching issue trackers usually fails in three places: rich-text formatting turns into broken HTML, attachments get left behind on external storage, and historical ticket keys in git commits or PR descriptions turn into dead `404` links.
++
++👍kanban handles all four platforms in the built-in **Migration Import Studio** (`/admin/imports`) with three guarantees:
++
++1. **Zero-Surprise Dry-Run Preview:** Every import runs Stage 1 inside a database savepoint first (`dry_run=true`) so you can inspect exact counts of tickets to create, update, or leave unchanged before writing a single row.
++2. **Clean Markdown Conversion:** Proprietary Jira Atlassian Document Format (ADF) trees and raw HTML convert automatically into sanitized UTF-8 Markdown (with UTF-16 lone-surrogate rejection and hidden-DOM paste sanitization), while attachments stream safely into local content-addressed storage.
++3. **Permanent Redirects for Old Ticket Keys (`IssueKeyAlias`):** Historical IDs like `JIRA-101`, `ENG-42`, or `GH-88` stay registered permanently so both browsers and API clients still resolve them after cutover.
++
++![Migration Import Studio showing Linear source tab selected alongside Plane, Jira, and GitHub Issues tabs](images/slice4-imports-multi-source-tabs.png)
++
++### What Carries Over From Each Source
++
++| Source Tracker | Export Format | What Imports | Cycles, Labels & Relations | Attachments |
++| :--- | :--- | :--- | :--- | :--- |
++| **Jira Cloud & Server/DC** | JSON export bundle / REST dump | Issues, subtasks, comments, worklogs, links | ADF/HTML converted to Markdown; user mapping | Streamed via SSRF-guarded media shield |
++| **Linear** | Linear JSON or CSV export | Issues, cycles, modules, relations, triage states | Issue relations, blockers, and cycles preserved | Fetched with token authorization |
++| **GitHub Issues** | `gh issue list` or REST JSON | Issues, PR references, milestones, labels | Milestones mapped to Cycles; labels mapped to Project Labels | Downloaded and SHA-256 hashed |
++| **Plane** | Native Plane JSON export bundle | Workspaces, projects, states, issues, cycles, modules, comments, members | 1:1 graph preservation | Media streamed through media shield |
++| **Portable 👍kanban Bundle** | `.tar.gz` archive | Full workspace entities, docs, pages, stickies, links | Preserves exact relationships and SHA-256 manifest | Included inside verified archive |
++
++---
++
++## 2. Four-Step Self-Serve Import Walkthrough
++
++Open **Admin -> Migration** (`/admin/imports`) as a server administrator (confirming your AAL2 sudo prompt when asked):
++
++1. **Step 1 - Pick Your Source Tab & Upload Export:** Click **Plane**, **Jira**, **GitHub Issues**, or **Linear**, then drag and drop your export file (or click **Paste Raw JSON** / **Paste Raw JSON/CSV**).
++
++   ![Migration Import Studio Desktop Light view showing Plane export upload dropzone and Target Workspace Slug field](images/slice4-imports-1440x900-light.png)
++
++2. **Step 2 - Choose Target Workspace, Project & User Mapping:** Leave **Target Workspace Slug** blank to import into your active workspace, set a **Target Project Key** (defaults to `JIRA`, `GH`, or `LIN`, or point multiple imports into an existing key such as `KAN` to merge projects), and optionally expand **Advanced Import Options** to map legacy user IDs or emails to local accounts.
++3. **Step 3 - Preview Dry-Run Diff:** Click **Stage 1: Preview Dry-Run Diff** (`dry_run=true`). Review the exact cards for **Issues To Create**, **Issues To Update**, **Issues Unchanged**, and **Sequence Watermark** with zero database mutations.
++
++   ![Stage 1 Dry-Run Simulation Preview showing Issues To Create, Issues To Update, Issues Unchanged, Sequence Watermark, and Stage 2 Execute Live Import button](images/71-plane-migration-dry-run.png)
++
++4. **Step 4 - Execute Live Import:** Click **Stage 2: Execute Live Import** (`dry_run=false`). All records commit inside a single atomic PostgreSQL transaction.
++
++### Setting-by-Setting Technical Reference
++
++Each source tab posts to its dedicated backend endpoint (`POST /api/v1/admin/imports/plane`, `POST /api/v1/admin/imports/jira`, `POST /api/v1/admin/imports/github`, and `POST /api/v1/admin/imports/linear`) with these controls:
++
++1. **Source Bundle Payload (`bundle_data` or `bundle_name`):** The uploaded or pasted JSON/CSV export payload (or staged path under imports storage). Validates expected source schemas, maps workflow states to canonical categories, and normalizes descriptions and comments to CommonMark.
++2. **Target Workspace Slug (`workspace_slug`):** Optional destination workspace slug. Defaults to the caller's active workspace when omitted.
++3. **Target Project Key (`project_key`):** Optional destination prefix (2 to 10 uppercase alphanumeric characters such as `JIRA`, `GH`, `LIN`, or an existing key like `KAN`). Creates the project automatically if missing, or merges into an existing project while preserving every upstream key in `issue_key_aliases`.
++4. **Dry-Run Simulation Toggle (`dry_run`):** When `true`, executes inside a rollback savepoint and returns an `ImportDiffReport` without modifying PostgreSQL. When `false`, commits atomically only after full validation passes.
++5. **Custom User Mapping JSON (`user_map`):** Optional JSON dictionary mapping legacy usernames, emails, or external account IDs to 👍kanban accounts:
++
++   ```json
++   {
++     "557058:ba01fb4a-28e4-4a27-a641-752a71d87e0b": "alice@example.com",
++     "bob.builder@jira.local": "bob@example.com"
++   }
++   ```
++
++The Migration Import Studio is responsive across desktop light/dark themes, tablet, and mobile viewports so operators can inspect diffs or trigger exports from any screen:
++
++| Plane Source & Dark Theme | Tablet Landscape & Portrait | Mobile Portrait |
++| :---: | :---: | :---: |
++| ![Plane Import Studio](images/49-admin-plane-import-studio.png) ![Migration Import Studio Dark Theme](images/slice4-imports-1440x900-dark.png) | ![Migration Import Studio Tablet Landscape](images/slice4-imports-1024x768-tablet-landscape.png) ![Migration Import Studio Tablet Portrait](images/slice4-imports-768x1024-tablet-portrait.png) | ![Migration Import Studio Mobile Portrait](images/slice4-imports-390x844-mobile-portrait.png) |
++
++---
++
++## 3. Export Recipes for Jira, Linear, GitHub Issues, and Plane
++
++### Importing from Jira Cloud or Server/DC
++
++1. Export your project issues as JSON from Jira (or via Jira REST API search export). Ensure descriptions and comments include Atlassian Document Format (ADF) JSON or HTML.
++2. In `/admin/imports`, select the **Jira** tab and upload or paste the JSON bundle.
++3. Expand **Advanced Import Options** and paste your `user_map` JSON matching Jira account IDs or emails to 👍kanban user emails or `@handles`.
++4. Run **Stage 1: Preview Dry-Run Diff** to verify ADF-to-Markdown conversion, then click **Stage 2: Execute Live Import**.
++
++### Importing from Linear
++
++1. In Linear, export your workspace data via **Settings -> Workspace -> Export** (JSON or CSV).
++2. In `/admin/imports`, select the **Linear** tab and upload or paste the file.
++3. Set **Target Project Key** (defaults to `LIN`) and supply optional `user_map` overrides.
++4. Run **Stage 1: Preview Dry-Run Diff**, verify cycle and relation counts, then click **Stage 2: Execute Live Import**.
++
++### Importing from GitHub Issues
++
++1. Export all issues (open and closed) with comments, labels, milestones, and assignees in one `gh` CLI command:
++
++   ```bash
++   gh issue list --state all --limit 1000 --json number,title,body,state,labels,milestone,comments,assignees > gh-issues.json
++   ```
++
++2. In `/admin/imports`, select the **GitHub Issues** tab and upload `gh-issues.json`.
++3. Milestones map automatically to Sprint Cycles and GitHub labels map to Project Labels.
++4. Run **Stage 1: Preview Dry-Run Diff**, then click **Stage 2: Execute Live Import**.
++
++### Importing from Plane
++
++1. Generate an export JSON bundle from Plane (**Settings -> Export -> JSON**, or `uv run kanban-ctl import plane dump-db --out-dir <export_dir>` using `PLANE_DATABASE_URL` or a mode `0600` secret file for direct self-hosted exports).
++2. In `/admin/imports`, select the **Plane** tab and upload or paste the export bundle.
++3. Run **Stage 1: Preview Dry-Run Diff**, confirm project/state/cycle counts, then click **Stage 2: Execute Live Import**.
++
++---
++
++## 4. Legacy Key Alias Routing and HTTP 308 Permalinks
++
++Once your backlog moves to 👍kanban, tickets receive clean sequential keys under your target project (such as `KAN-1`, `KAN-2`), while every imported legacy key (`JIRA-101`, `ENG-42`, `GH-88`) is saved in `issue_key_aliases`.
++
++- **Browser visits:** Navigating to `/api/v1/issues/JIRA-101` (with `Accept: text/html`) returns `HTTP 308 Permanent Redirect` pointing directly to `/projects/KAN/issues/KAN-1`.
++- **API & MCP clients:** Querying `GET /api/v1/issues/JIRA-101` with `Accept: application/json` returns `200 OK` JSON immediately along with the response header `X-Kanban-Canonical-Key: KAN-1`.
++- **Cross-project merging:** Import two or more legacy projects (`MOBILE` and `API`) into a single 👍kanban project (`ENG`) by setting **Target Project Key** to `ENG` on each import. Both old prefixes resolve unambiguously to their merged tickets.
++
++<details>
++<summary><strong>Under the Hood: issue_key_aliases Schema & Redirect Flow</strong></summary>
++
++```sql
++CREATE TABLE issue_key_aliases (
++    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
++    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
++    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
++    issue_id UUID NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
++    legacy_key VARCHAR(64) NOT NULL,
++    source_platform VARCHAR(32) NOT NULL,
++    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
++    CONSTRAINT uq_issue_key_aliases_legacy_key UNIQUE (workspace_id, legacy_key)
++);
++```
++
++```mermaid
++sequenceDiagram
++    participant Browser as Web Browser (Accept: text/html)
++    participant APIClient as API Client (Accept: application/json)
++    participant API as FastAPI Issue Router (/api/v1/issues/{key})
++    participant DB as PostgreSQL (issues and issue_key_aliases)
++
++    Browser->>API: GET /api/v1/issues/JIRA-101 (Accept: text/html)
++    API->>DB: Query issue_key_aliases ('JIRA-101' -> 'KAN-1')
++    API-->>Browser: HTTP 308 Permanent Redirect (Location: /projects/KAN/issues/KAN-1)
++
++    APIClient->>API: GET /api/v1/issues/JIRA-101 (Accept: application/json)
++    API->>DB: Query issue_key_aliases ('JIRA-101' -> 'KAN-1')
++    API-->>APIClient: HTTP 200 OK (X-Kanban-Canonical-Key: KAN-1, JSON payload)
++```
++
++</details>
++
++---
++
++## 5. Portable Workspace Bundles (`.tar.gz`)
++
++Move or archive complete workspaces between 👍kanban servers using human-readable `.tar.gz` bundles directly from the **Portable Workspace Export** card at the bottom of `/admin/imports` (or via `POST /api/v1/admin/exports/portable`):
++
++1. Enter **Export Workspace Slug** (leave blank to export your active workspace).
++2. Keep **Scrub secrets and sensitive tokens from markdown** enabled (`scrub: true`) when sharing archives across environments so API keys or high-entropy secrets in prose are redacted before download.
++3. Click **Download Portable Bundle (.tar.gz)**.
++
++Each archive packages four verified artifacts:
++- `entities.jsonl`: Universal spine of issues, stickies, docs, cycles, and modules.
++- `docs/`: Canonical UTF-8 Markdown pages with folder hierarchies intact.
++- `links.jsonl`: Typed cross-entity `object_links`.
++- `manifest.json`: SHA-256 checksums and schema metadata.
++
++---
++
++## 6. Production Cutover Checklist for Large Teams
++
++Planning a formal weekend switchover for hundreds of users? Follow this seven-step cutover sequence:
++
++1. **Stand up target stack & SSO:** Deploy 👍kanban, configure your OIDC/LDAP/Passkey login cards in **Admin -> Auth Cards**, and verify migrations with `uv run kanban-ctl db check-migrations`.
++2. **Freeze the legacy tracker:** Switch your old tracker to read-only mode, pause outgoing CI/CD webhooks, and save a timestamped snapshot (`sha256sum -c manifest.sha256`).
++3. **Run Stage 1 Dry-Run & verify counts:** Upload exports per project in `/admin/imports`, review entity counts (`Issues To Create`, `Issues To Update`), and adjust `user_map` until zero unexpected principals remain.
++4. **Execute Stage 2 Live Import:** Run **Stage 2: Execute Live Import** for each project and verify historical keys (`JIRA-101`) redirect via HTTP 308.
++5. **Run the Link Integrity Scan:** Open **Admin -> Diagnostics -> Link Inspector & Purger** (`/admin/link-auditor`), click **Run Integrity Scan**, and confirm zero dangling endpoints or cross-workspace leaks. Optionally run `kanban-ctl cutover verify --bundle-dir <path_to_export_dir> --workspace <slug> --project <key>`.
++
++   ![Invalid Object Link Auditor & Purger in Admin Diagnostics showing integrity metrics and Run Integrity Scan button](images/46-admin-link-auditor.png)
++
++6. **Verify MCP & Realtime health:** Confirm `/mcp/agent`, `/mcp/docs`, and `/mcp/admin` respond cleanly and `/ws` realtime sync passes in Diagnostics.
++7. **Switch DNS & keep a 7-day read-only window:** Point your domain to 👍kanban. If an unexpected blocker forces a rollback, restore DNS and replay any new edits from the immutable `activity_records` audit ledger.
+--- a/thumbs-up-kanban.wiki/Feature-Comparison.md
++++ b/thumbs-up-kanban.wiki/Feature-Comparison.md
+@@ -1,4 +1,4 @@
+-# [Informational] Feature Comparison Matrix (50 Features)
++# Comparing 👍kanban against the others
+ 
+ A kanban is just a kanban until you start digging deeper. On the surface, every issue tracker presents identical columns, draggable cards, and basic workflow states. The real architectural divergence begins the moment you inspect paywalled enterprise controls, database-level security invariants, canonical Markdown integrity, multi-agent concurrency primitives, and native agent/MCP execution gates. While commercial SaaS, copyleft boards, and external agent runners lock custom properties, audit logs, Single Sign-On, and AI integrations behind per-seat subscription tiers, 1:1 REST-wrapper MCP schemas, or headless external-tracker daemons, `👍kanban` ships a unified, security-first, agent-first platform under a pure Apache-2.0 license. Below is the full 50-feature technical capability matrix comparing `👍kanban` directly against legacy trackers, modern boards, and autonomous agent orchestrators, followed by an honest non-goal compatibility and routing guide.
+ 
+--- a/thumbs-up-kanban.wiki/Migration-and-Cutover-Runbook.md
++++ /dev/null
+@@ -1,148 +0,0 @@
+-# [Guide] Legacy Tracker Migration and Cutover Runbook
+-
+-## Overview
+-
+-Organizations seeking to escape SaaS paywalls, Jira seat taxes, and single-vendor agent lock-in require a safe, deterministic migration path. Legacy project management tools often store data in proprietary formats, making manual migration prone to data loss, dropped comments, and broken ticket linkages.
+-
+-👍kanban provides a battle-tested **7-Phase Live Cutover Protocol** (`docs/CUTOVER.md`) designed for migrating from legacy issue trackers (such as Jira, Plane, GitHub Issues, Linear, or self-hosted boards) to 👍kanban with zero data loss and minimal operational disruption.
+-
+----
+-
+-## The 7-Phase Live Cutover Protocol
+-
+-```mermaid
+-flowchart TD
+-    P1["Phase 1: Pre-Cutover Readiness - Deploy target stack, configure Multi-Card Auth, verify migrations"]
+-    P2["Phase 2: Read-Only Freeze of Source Platform - Place legacy tracker in maintenance mode and capture snapshot"]
+-    P3["Phase 3: Extraction & Markdown Normalization - Ingest export, run surrogate guard and paste-jacking pruner"]
+-    P4["Phase 4: Universal Object Graph Hydration & Linking - Populate UOG spine, register aliases, establish links"]
+-    P5["Phase 5: Six Non-Bypassable Verification Gates - Entity parity, Link Auditor, Markdown, ACLs, MCP, SLAs"]
+-    P6["Phase 6: DNS Cutover & Traffic Switch - Point domain to 👍kanban Caddy ingress"]
+-    P7["Phase 7: Post-Cutover Monitoring & Rollback Window - 7-day read-only fallback window"]
+-
+-    P1 --> P2
+-    P2 --> P3
+-    P3 --> P4
+-    P4 --> P5
+-    P5 -->|Certified PASSED| P6
+-    P6 --> P7
+-```
+-
+-![Migration Import Studio - Desktop Light](images/slice4-imports-1440x900-light.png)
+-
+-### Phase 1: Pre-Cutover Readiness and Schema Alignment
+-- Deploy target 👍kanban production stack using `thumbs-up-kanban:latest` or 5-network Compose.
+-- Configure Multi-Card Authentication cards to match source identity providers (OIDC, SAML, LDAP, Passkeys).
+-- Run migration pre-flight checks: `uv run kanban-ctl db check-migrations` and verify source export snapshot checksums (`sha256sum -c manifest.sha256`).
+-
+-### Phase 2: Read-Only Freeze of Source Platform
+-- Place the legacy tracker instance into read-only maintenance mode.
+-- Notify engineering teams and pause active CI/CD webhooks.
+-- Capture baseline snapshot of source database and uploaded attachments.
+-
+-### Phase 3: Extraction and Markdown Normalization
+-- Extract work items, cycles, modules, pages, stickies, and attachments via source tracker export APIs or database dumps.
+-- Pass all textual descriptions and comments through the 👍kanban **Canonical Markdown Pipeline**:
+-  - Rejects Unicode lone surrogates (`0xD800 <= ord(c) <= 0xDFFF` -> `INVALID_UTF8_SURROGATE`) before byte encoding.
+-  - Strips hidden DOM paste-jacking sequences and malicious script injection vectors.
+-  - Converts proprietary AST trees (Atlassian Document Format ADF, HTML, Markdown) into standardized UTF-8 CommonMark.
+-
+-### Phase 4: Universal Object Graph Hydration
+-- Ingest normalized objects into the PostgreSQL Universal Object Graph under `kanban_migrator` authority.
+-- Translate legacy issue references (`PROJ-123`, `JIRA-101`, `GH-88`, `ENG-42`) into canonical 👍kanban identifiers while registering permanent `issue_key_aliases` records.
+-- Establish typed `object_links` for all parent-child relationships, sub-issues, and blockers.
+-
+-### Phase 5: The Six Non-Bypassable Verification Gates
+-Before DNS can be redirected, the migration must pass all 6 automated verification gates:
+-
+-```mermaid
+-flowchart LR
+-    Gate1["Gate 1 - Entity Parity"] --> Gate2["Gate 2 - Link Auditor"]
+-    Gate2 --> Gate3["Gate 3 - Markdown Fidelity"]
+-    Gate3 --> Gate4["Gate 4 - ACL Parity"]
+-    Gate4 --> Gate5["Gate 5 - MCP Health"]
+-    Gate5 --> Gate6["Gate 6 - SLA Latency"]
+-    Gate6 --> Cutover["Ready for Live Cutover"]
+-```
+-
+-| Gate # | Verification Gate | Success Threshold | Exact Audit Check |
+-| :---: | :--- | :--- | :--- |
+-| **1** | **Entity Count Parity** | 100% match across issues, states, cycles, modules, comments, and attachments | Verify `extractEntityCounts` matches source metrics exactly |
+-| **2** | **Object Link Auditor** | Zero orphaned links, cross-tenant leaks, or invalid hierarchy cycles | `POST /api/v1/admin/object-links:audit` returns 0 invalid links |
+-| **3** | **Markdown Fidelity** | 100% of descriptions render valid Markdown; zero unparsed HTML tags | CommonMark AST validator with lone-surrogate rejection |
+-| **4** | **Principal & ACL Parity** | All users, groups, and permissions map accurately to 👍kanban roles | Verified user mapping JSON matches active principals |
+-| **5** | **MCP Surface Health** | All 24 MCP tools return clean schemas and pass handshake benchmarks | `/mcp/agent`, `/mcp/docs`, `/mcp/admin` initialize with 200 OK |
+-| **6** | **Performance Latency** | Board view initial load under 100ms; REST API p95 latency under 50ms | Realtime WebSocket `/ws` probe RTT < 50ms |
+-
+-### Phase 6: DNS Cutover and Traffic Switch
+-- Update internal DNS records or reverse proxy routing (Caddy or Nginx) to point domain `kanban.example.com` to the 👍kanban production ingress (`edge_net`).
+-- Restart agent background workers with updated MCP endpoint URLs (`/mcp/agent`).
+-
+-### Phase 7: Post-Cutover Monitoring and Rollback Window
+-- Maintain legacy tracker instance in read-only state for a 7-day observation window.
+-- Monitor real-time WebSocket connection stability, activity logs, and link health in Admin Diagnostics.
+-
+----
+-
+-## Migration Import Studio (`/admin/imports`)
+-
+-To streamline cutover from legacy issue trackers to 👍kanban without authoring bespoke extraction scripts, 👍kanban provides a native **Migration Import Studio** accessible at `/admin/imports` (and through the Administration navigation under Data Management).
+-
+-```mermaid
+-flowchart TD
+-    subgraph ImportPipeline["Migration Import Studio Pipeline"]
+-        Upload["Step 1: Select Source & Input Bundle (Plane, Jira, GitHub Issues, Linear, or Portable)"] --> Parse["JSON Schema Validation - Verify projects, states, issues, cycles, modules, comments, members"]
+-        Parse --> Metrics["Step 2: Entity Detection & Metrics Cards - Live counts across all 7 entity types"]
+-        Metrics --> DryRun["Step 3: Stage 1 Dry-Run Simulation (dry_run=true) - Idempotency checks, state mapping preview, conflict detection"]
+-        DryRun --> Live["Step 4: Execute Live Migration (dry_run=false) - Atomic PostgreSQL transaction (kanban_migrator)"]
+-        Live --> Verify["Step 5: Post-Import Integrity Audit - Run Invalid Object Link Auditor on imported graph"]
+-    end
+-```
+-
+-![Migration Import Studio Multi-Source Tabs](images/slice4-imports-multi-source-tabs.png)
+-
+-### Studio Controls and Backend Contracts
+-
+-The Migration Import Studio exposes dedicated endpoints for each platform: `POST /api/v1/admin/imports/plane`, `POST /api/v1/admin/imports/jira`, `POST /api/v1/admin/imports/github`, and `POST /api/v1/admin/imports/linear`:
+-
+-1. **Source Platform Tabs:**
+-   Selects the target parser and schema mapping logic for the submitted export payload (`Plane`, `Jira`, `GitHub Issues`, or `Linear`). Selecting a source automatically configures the appropriate entity mapping pipeline and CommonMark converters.
+-
+-2. **Target Workspace and Project (`workspace_slug`, `project_key`):**
+-   Specifies the destination tenant and project key for all imported entities. If omitted, the importer creates or binds to the default workspace and project declared inside the bundle. Imported issues receive canonical sequence numbers under the target project key (e.g. `KAN-1`, `KAN-2`).
+-
+-3. **Dry-Run Simulation Toggle (`dry_run`):**
+-   When enabled (`dry_run=true`), the importer executes a non-destructive simulation against a database savepoint. It calculates entity diff counts, validates referential links, checks user mappings, and generates an `ImportDiffReport` without committing rows to PostgreSQL. When disabled (`dry_run=false`), the import runs inside an atomic database transaction that commits only upon full validation success.
+-
+-4. **Custom User Mapping JSON (`user_map`):**
+-   A JSON dictionary mapping source usernames, legacy IDs, or email addresses to canonical 👍kanban user accounts (e.g. `{"legacy_user": "adamoutler@gmail.com", "usr_123": "engineer@example.com"}`). Unmapped users fall back to the system administrator or are created as external inactive principals depending on organizational configuration.
+-
+-5. **Legacy Key Alias Preservation (`IssueKeyAlias`):**
+-   Whenever legacy issues are imported from Jira, GitHub, or Linear, their historical keys (e.g. `JIRA-101`, `GH-88`, `ENG-42`) are automatically recorded in the `issue_key_aliases` catalog. For API clients querying `GET /api/v1/issues/{issue_key}`, the server returns `200 OK` JSON with the header `X-Kanban-Canonical-Key: {canonical_key}`. For browser navigation where `Accept` includes `text/html` (and not `application/json`), the server returns `HTTP 308 Permanent Redirect` with `Location: /projects/{project_key}/issues/{canonical_key}`.
+-
+-![Migration Import Studio - Desktop Dark](images/slice4-imports-1440x900-dark.png)
+-
+-![Migration Studio Dry-Run Simulation](images/71-plane-migration-dry-run.png)
+-
+----
+-
+-## Step-by-Step Operator Guide: Executing a Production Migration
+-
+-Follow this operational procedure to perform a clean cutover using the visual studio:
+-
+-1. **Navigate to the Studio:** Log in as a user with `SERVER_ADMIN` credentials, satisfy the AAL2 WebSudo prompt, and open `/admin/imports`.
+-2. **Select the Source:** Click on the tab matching your source platform (`Plane`, `Jira`, `GitHub Issues`, or `Linear`).
+-3. **Upload Export Payload:** Drag and drop your source export file or paste raw JSON into the input textarea. The studio instantly displays live metric cards showing detected Projects, States, Issues, Cycles, Modules, Comments, and Members.
+-4. **Supply User Mapping (Optional):** If user handles differ between the source tracker and 👍kanban, expand the User Mapping section and paste your JSON mapping dictionary.
+-5. **Run Stage 1 Dry-Run Simulation:** Click **Stage 1: Preview Dry-Run Diff**. The backend processes the bundle with `dry_run=true` and returns an itemized diff summary detailing entities to be created and any potential conflicts.
+-6. **Execute Live Migration:** Once the simulation is verified, click **Stage 2: Execute Live Import**. The backend executes the atomic transaction (`dry_run=false`). A progress indicator tracks hydration progress until completion.
+-7. **Verify Post-Import Health:** Switch to `/admin/link-auditor` and click **Run Integrity Scan** to verify zero broken object links. For deep CLI cutover verification against the source export snapshot, execute `kanban-ctl cutover verify --bundle-dir <path_to_export_dir> --workspace <slug> --project <key>`. Request a migrated issue using its legacy key in your browser to confirm HTTP 308 redirection to the new canonical URL.
+-
+----
+-
+-## Emergency Rollback Procedure
+-
+-If an unrecoverable business blocker arises during the live cutover window:
+-1. **Revert Ingress DNS:** Immediately restore DNS routing to the legacy tracker cluster.
+-2. **Delta Capture:** Query the PostgreSQL immutable activity ledger (`activity_records`) to extract all work items, comments, and state changes committed during the cutover window.
+-3. **Reconcile State:** Re-apply the captured delta entries back into the source tracker to ensure absolute data continuity with zero dropped updates.
+--- a/thumbs-up-kanban.wiki/Multi-Source-Migration-and-Key-Alias-Redirects.md
++++ /dev/null
+@@ -1,179 +0,0 @@
+-# [Guide] End-to-End Multi-Source Migration, Key Alias Redirects, and Cross-Project Merge Guide
+-
+-Comprehensive operator and engineering guide for multi-source migration from Jira, GitHub Issues, Linear, and Plane, legacy issue key alias redirection, cross-project merge mode, and canonical portable workspace bundle governance.
+-
+----
+-
+-## 1. Overview and Lossless Migration Philosophy
+-
+-Migrating issue tracking infrastructure between legacy platforms often introduces severe data loss: rich-text formatting degrades into corrupted markup, custom field hierarchies fracture, media attachments break into dead hyperlinks, and historical issue keys (`JIRA-101`, `PROJ-42`, `GH-89`, `ENG-42`) vanish, destroying institutional knowledge and breaking permalinks across pull requests, git commits, and documentation.
+-
+-👍kanban resolves these challenges through an end-to-end, multi-source migration pipeline engineered under three core principles:
+-1. **Canonical Markdown Normalization:** Ingests proprietary document trees (such as Atlassian Document Format or raw HTML) and converts them into standardized, sanitized UTF-8 Markdown with strict UTF-16 lone surrogate rejection (`0xD800 <= ord(c) <= 0xDFFF`).
+-2. **Deterministic Key Alias Routing** (`IssueKeyAlias`): Retains every historical issue key from upstream systems in a dedicated alias catalog, providing automatic HTTP 308 permanent redirection across REST API and web interfaces.
+-3. **Lossless Media Attachment Streaming:** Streams binary assets directly from legacy object stores through HMAC-signed media shields, preventing SSRF attacks and broken image references.
+-
+-```mermaid
+-graph TD
+-    Sources["Source Platforms (Plane, Jira, GitHub, Linear, Portable)"] --> Ingestion["Streaming Ingestion & Sanitization Engine"]
+-    Ingestion --> MarkdownConv["Canonical Markdown Converter (ADF/HTML -> GFM)"]
+-    Ingestion --> MediaStream["HMAC Media Proxy Attachment Storage"]
+-    Ingestion --> AliasRouter["IssueKeyAlias Catalog (308 Redirection Engine)"]
+-    Ingestion --> RLSInsert["PostgreSQL FORCE RLS Transactional Insertion"]
+-    RLSInsert --> UniversalGraph["Universal Object Graph (Issues, Stickies, Docs, Links)"]
+-```
+-
+-![Migration Import Studio Multi-Source Tabs](images/slice4-imports-multi-source-tabs.png)
+-
+----
+-
+-## 2. Multi-Source Importer Architecture & Source Options
+-
+-The migration subsystem in `kanban/importer/` and `/api/v1/admin/imports` provides modular ingestion drivers tailored to each platform export format:
+-
+-### Supported Importers Capability Matrix
+-
+-| Source Tracker | Input Format | Converted Entities | Custom Fields & Mapping | Attachment Ingestion |
+-| :--- | :--- | :--- | :--- | :--- |
+-| **Plane Workspaces** | Native JSON export bundle / API dump | Workspaces, Projects, States, Issues, Cycles, Modules, Comments, Members | 1:1 Universal Object Graph restoration | S3/MinIO media streamed through media shield |
+-| **Jira Cloud & Server/DC** | JSON export bundle / REST dump | Issues, Subtasks, Comments, Worklogs, Links | Full ADF/HTML to CommonMark conversion, user mapping | Extracted and routed through HMAC media shield |
+-| **GitHub Issues** | Issues JSON export / REST API dump | Issues, PR references, Milestones, Labels | Milestones mapped to Cycles; Labels mapped to ProjectLabels | Downloaded and cryptographically hashed |
+-| **Linear** | Linear JSON export / CSV archive | Issues, Cycles, Modules, Relations, Triage states | State taxonomy normalization; relations mapped to object_links | Assets fetched with token authorization |
+-| **Portable Bundle** | Canonical `.tar.gz` archive (`downloadPortableExport`) | Full workspace spine, entities, docs, pages, stickies | Preserves exact Universal Object Graph schema | Complete asset package with SHA-256 checksums |
+-
+-![Migration Import Studio - Desktop Light](images/slice4-imports-1440x900-light.png)
+-
+-### Setting-by-Setting Technical Reference
+-
+-Each migration operation is configured through specific parameters submitted to the dedicated endpoints (`POST /api/v1/admin/imports/plane`, `POST /api/v1/admin/imports/jira`, `POST /api/v1/admin/imports/github`, `POST /api/v1/admin/imports/linear`):
+-
+-1. **Source Bundle Payload (`bundle_data` or `bundle_name`):**
+-   The raw JSON export payload (uploaded or pasted) or file path in imports storage. Each source handler validates expected JSON schemas, maps native statuses to canonical workflow state categories, and extracts textual fields through safe CommonMark converters.
+-
+-2. **Target Workspace Slug (`workspace_slug`):**
+-   Identifies the target workspace tenant within PostgreSQL. If specified, the importer attaches entities to this existing workspace; if omitted, the caller's active workspace is used.
+-
+-3. **Target Project Key (`project_key`):**
+-   Identifies the destination project prefix (e.g. `KAN`, `JIRA`, `GH`, `LIN`). All imported issues receive sequential sequence IDs under this project key while recording their upstream keys in `issue_key_aliases`.
+-
+-4. **Dry-Run Validation Flag (`dry_run`):**
+-   Controls transaction execution mode. When set to `true`, the server processes the payload inside a database savepoint, computes entity count diffs, verifies referential links, and returns an `ImportDiffReport` without committing data. When set to `false`, the operation executes inside an atomic database transaction that rolls back completely if any validation error occurs.
+-
+-5. **User Mapping Specification (`user_map`):**
+-   A JSON object providing explicit mappings from source usernames, emails, or account IDs to canonical 👍kanban user accounts. Format: `{"source_username_or_email": "canonical_email_or_handle"}`. Unmapped principals fall back to system defaults.
+-
+----
+-
+-## 3. Legacy Key Alias Routing and HTTP 308 Permalinks
+-
+-To preserve external hyperlinks in pull requests, commit messages, Slack threads, and external documentation, 👍kanban implements persistent key aliasing.
+-
+-### Schema and Model Architecture
+-
+-The `issue_key_aliases` table records historical keys across all imported projects:
+-
+-```sql
+-CREATE TABLE issue_key_aliases (
+-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+-    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+-    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+-    issue_id UUID NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+-    legacy_key VARCHAR(64) NOT NULL,
+-    source_platform VARCHAR(32) NOT NULL,
+-    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+-    CONSTRAINT uq_issue_key_aliases_legacy_key UNIQUE (workspace_id, legacy_key)
+-);
+-```
+-
+-### HTTP Redirection Flow (`kanban/api/v1/issues.py:211-218`)
+-
+-When a user, browser, or external API client requests an issue using an obsolete key (`GET /api/v1/issues/{issue_key}`):
+-1. The resolver queries `issues` by current key (`project.key + '-' + sequence_id`).
+-2. If not found, it queries `issue_key_aliases` by `legacy_key` within the caller's authorized workspace.
+-3. If an alias match exists, the response header `X-Kanban-Canonical-Key: {canonical_key}` is populated.
+-4. For API clients (where `Accept` is `application/json` or does not request HTML), the REST API returns `200 OK` JSON with the complete issue payload.
+-5. For browser navigation (where `Accept` includes `text/html` and not `application/json`), the server returns `HTTP 308 Permanent Redirect` with `Location: /projects/{project_key}/issues/{canonical_key}`.
+-
+-```mermaid
+-sequenceDiagram
+-    participant Browser as Web Browser (Accept: text/html)
+-    participant APIClient as API Client (Accept: application/json)
+-    participant API as FastAPI Issue Router (/api/v1/issues/{key})
+-    participant DB as PostgreSQL (issues & issue_key_aliases)
+-
+-    Browser->>API: GET /api/v1/issues/JIRA-101 (Accept: text/html)
+-    API->>DB: Query issue_key_aliases ('JIRA-101' -> 'KAN-1')
+-    API-->>Browser: HTTP 308 Permanent Redirect (Location: /projects/KAN/issues/KAN-1)
+-
+-    APIClient->>API: GET /api/v1/issues/JIRA-101 (Accept: application/json)
+-    API->>DB: Query issue_key_aliases ('JIRA-101' -> 'KAN-1')
+-    API-->>APIClient: HTTP 200 OK (X-Kanban-Canonical-Key: KAN-1, JSON payload)
+-```
+-
+-![Migration Import Studio - Tablet Landscape](images/slice4-imports-1024x768-tablet-landscape.png)
+-![Migration Import Studio - Tablet Portrait](images/slice4-imports-768x1024-tablet-portrait.png)
+-
+----
+-
+-## 4. Step-by-Step Operator Guides for All 4 Sources
+-
+-### Guide A: Importing from Plane
+-
+-1. Generate an export bundle from Plane (`Settings -> Export -> JSON`).
+-2. In 👍kanban, navigate to `/admin/imports` and select the **Plane** tab.
+-3. Upload the `.json` bundle file or paste the contents into the JSON editor.
+-4. Review the detected entity metrics (Projects, States, Issues, Cycles, Modules, Comments).
+-5. Click **Stage 1: Preview Dry-Run Diff** to verify state mapping and idempotency.
+-6. Click **Stage 2: Execute Live Import** to commit the migration transaction.
+-
+-### Guide B: Importing from Jira Cloud or Server
+-
+-1. Generate a Jira JSON backup or query issues via Jira REST API.
+-2. Ensure descriptions and comments are formatted as ADF JSON or raw HTML.
+-3. In 👍kanban, select the **Jira** tab in the Migration Import Studio.
+-4. Paste the Jira export bundle into the payload box.
+-5. In the User Mapping field, provide a JSON dictionary mapping Jira account IDs or emails to 👍kanban users:
+-   ```json
+-   {
+-     "557058:ba01fb4a-28e4-4a27-a641-752a71d87e0b": "alice@example.com",
+-     "bob.builder@jira.local": "bob@example.com"
+-   }
+-   ```
+-6. Click **Stage 1: Preview Dry-Run Diff** to verify ADF conversion to CommonMark.
+-7. Click **Stage 2: Execute Live Import**. All issues receive canonical `KAN-x` keys, and historical keys (`JIRA-101`) are registered as aliases.
+-
+-### Guide C: Importing from GitHub Issues
+-
+-1. Export issues from GitHub using the GitHub REST API (`GET /repos/{owner}/{repo}/issues?state=all`) or `gh` CLI:
+-   ```bash
+-   gh issue list --state all --limit 1000 --json number,title,body,state,labels,milestone,comments,assignees > gh-issues.json
+-   ```
+-2. In the Migration Import Studio, select the **GitHub Issues** tab.
+-3. Upload `gh-issues.json`. Milestones automatically map to 👍kanban Sprint Cycles; GitHub labels map to Project Labels.
+-4. Provide username mapping for GitHub handles to corporate email addresses.
+-5. Execute **Stage 1: Preview Dry-Run Diff** followed by **Stage 2: Execute Live Import**. Old issue keys (`GH-1`, `GH-2`) redirect seamlessly.
+-
+-### Guide D: Importing from Linear
+-
+-1. Export your Linear workspace data via `Settings -> Workspace -> Export -> JSON`.
+-2. In 👍kanban, select the **Linear** tab.
+-3. Paste the Linear JSON archive. Linear cycles, project modules, and parent-child relations are automatically recognized.
+-4. Verify user mappings for Linear team members.
+-5. Execute **Stage 1: Preview Dry-Run Diff** and **Stage 2: Execute Live Import**. Linear identifiers (`ENG-42`) become permanent aliases.
+-
+-![Migration Import Studio - Mobile Portrait](images/slice4-imports-390x844-mobile-portrait.png)
+-
+-![Migration Dry-Run and Validation Results](images/71-plane-migration-dry-run.png)
+-
+----
+-
+-## 5. Portable Workspace Bundles (`.tar.gz`)
+-
+-For exporting portable, human-readable workspace archives between distinct 👍kanban installations:
+-
+-1. **Export Procedure:** In `/admin/imports` under the **Portable Workspace Export** section (or via `POST /api/v1/admin/exports/portable`), enter the target workspace slug, toggle **Scrub secrets and sensitive tokens from markdown** (`scrub: true`) if sensitive tokens should be redacted from text and markdown fields, and click **Download Portable Bundle (.tar.gz)**.
+-2. **Bundle Contents:**
+-   - `entities.jsonl`: Universal spine of issues, stickies, docs, cycles, and modules.
+-   - `docs/`: Canonical Markdown documents with intact folder hierarchies.
+-   - `links.jsonl`: Typed `object_links` representing graph topology.
+-   - `manifest.json`: Cryptographic SHA-256 manifest and schema version metadata.

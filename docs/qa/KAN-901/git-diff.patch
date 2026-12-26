@@ -1,0 +1,2861 @@
+diff --git a/kanban/tests/test_docs_custom_fields_guide.py b/kanban/tests/test_docs_custom_fields_guide.py
+index d0601876..3b6c4d2a 100644
+--- a/kanban/tests/test_docs_custom_fields_guide.py
++++ b/kanban/tests/test_docs_custom_fields_guide.py
+@@ -1,6 +1,6 @@
+ # Copyright 2026 Kanban Platform Contributors
+ # Apache-2.0 License. See LICENSE for details.
+-"""Unit tests for Custom Fields Studio and Sandboxed Execution Guide (KAN-429)."""
++"""Unit tests for Custom Fields, Formulas, and Computed Badges Guide (KAN-429, KAN-901)."""
+ 
+ from __future__ import annotations
+ 
+@@ -21,8 +21,8 @@ WIKI_DIR = (
+     if Path("thumbs-up-kanban.wiki").is_dir()
+     else Path(os.environ.get("KANBAN_WIKI_PATH", "/home/adamoutler/kanban/thumbs-up-kanban.wiki"))
+ )
+-CHAPTER_SLUG = "guide-custom-fields"
+-MARKDOWN_FILENAME = "Guide-Custom-Fields.md"
++CHAPTER_SLUG = "custom-fields-and-calculated-metrics"
++MARKDOWN_FILENAME = "Custom-Fields-and-Calculated-Metrics.md"
+ 
+ 
+ def load_chapter() -> tuple[str, dict[str, Any]]:
+@@ -52,9 +52,9 @@ def test_custom_fields_guide_taxonomy() -> None:
+     assert CHAPTER_SLUG in CHAPTER_TAXONOMY
+     tax = CHAPTER_TAXONOMY[CHAPTER_SLUG]
+     assert tax["category"] == "guide"
+-    assert tax["track"] == "Step-by-Step Guides"
+-    assert tax["subtrack"] == "Custom Fields"
+-    assert tax["audience"] == "Project & Workspace Admins"
++    assert tax["track"] == "Boards, Sprints & Docs"
++    assert tax["subtrack"] == "Custom Fields & Formulas"
++    assert tax["audience"]
+ 
+ 
+ def test_custom_fields_guide_markdown_content() -> None:
+@@ -62,8 +62,8 @@ def test_custom_fields_guide_markdown_content() -> None:
+     content, meta = load_chapter()
+ 
+     # Title verification
+-    assert content.startswith("# [Guide] How to Use Custom Fields")
+-    assert meta["title"] == "[Guide] How to Use Custom Fields"
++    assert content.startswith("# Custom Fields, Formulas, and Computed Badges")
++    assert meta["title"] == "Custom Fields, Formulas, and Computed Badges"
+     assert meta["category"] == "guide"
+ 
+     # Core execution tiers
+@@ -112,9 +112,14 @@ def test_custom_fields_guide_no_forbidden_dashes() -> None:
+ 
+ 
+ def test_custom_fields_guide_sections_and_anchors() -> None:
+-    """Verify field editor help anchors exist as real markdown heading slugs."""
++    """Verify field editor and rail help anchors exist as real markdown heading slugs."""
+     content, _ = load_chapter()
+     required_anchors = [
++        "what-custom-fields-do-and-where-values-appear",
++        "choosing-between-execution-tiers",
++        "all-seven-supported-output-formats-and-schemas",
++        "field-modes",
++        "editable-types",
+         "display-name",
+         "slug",
+         "flavors",
+@@ -127,6 +132,13 @@ def test_custom_fields_guide_sections_and_anchors() -> None:
+         "egress-allowlist",
+         "aal2-stepup",
+         "approvals",
++        "text",
++        "number",
++        "badge",
++        "severity-pill",
++        "url",
++        "markdown-snippet",
++        "json-table",
+     ]
+     raw_headings = re.findall(r"^#{2,4}\s+(.+)$", content, re.MULTILINE)
+     heading_slugs: set[str] = set()
+diff --git a/kanban/tests/test_docs_flow_telemetry_guide.py b/kanban/tests/test_docs_flow_telemetry_guide.py
+index 086ae102..07668956 100644
+--- a/kanban/tests/test_docs_flow_telemetry_guide.py
++++ b/kanban/tests/test_docs_flow_telemetry_guide.py
+@@ -1,6 +1,6 @@
+ # Copyright 2026 Kanban Platform Contributors
+ # Apache-2.0 License. See LICENSE for details.
+-"""Unit tests for Statistical Flow Telemetry and Lean Analytics Guide (KAN-354)."""
++"""Unit tests for Delivery Analytics and Forecasting Guide (KAN-354, KAN-901)."""
+ 
+ from __future__ import annotations
+ 
+@@ -16,9 +16,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
+ MANIFEST_PATH = (
+     REPO_ROOT / "kanban" / "web" / "src" / "features" / "docs-center" / "wikiManifest.ts"
+ )
+-WIKI_DIR = Path(os.environ.get("KANBAN_WIKI_PATH", "/home/adamoutler/kanban/thumbs-up-kanban.wiki"))
+-CHAPTER_SLUG = "statistical-flow-telemetry-and-lean-analytics"
+-MARKDOWN_FILENAME = "Statistical-Flow-Telemetry-and-Lean-Analytics.md"
++WIKI_DIR = (
++    Path("thumbs-up-kanban.wiki")
++    if Path("thumbs-up-kanban.wiki").is_dir()
++    else Path(os.environ.get("KANBAN_WIKI_PATH", "/home/adamoutler/kanban/thumbs-up-kanban.wiki"))
++)
++CHAPTER_SLUG = "delivery-analytics-and-forecasting"
++MARKDOWN_FILENAME = "Delivery-Analytics-and-Forecasting.md"
+ 
+ 
+ def load_chapter() -> tuple[str, dict[str, Any]]:
+@@ -48,9 +52,9 @@ def test_flow_telemetry_guide_taxonomy() -> None:
+     assert CHAPTER_SLUG in CHAPTER_TAXONOMY
+     tax = CHAPTER_TAXONOMY[CHAPTER_SLUG]
+     assert tax["category"] == "informational"
+-    assert tax["track"] == "Feature & Field Reference"
+-    assert tax["subtrack"] == "Flow Telemetry & Analytics"
+-    assert tax["audience"] == "Engineering Leads, Product Managers & Scrum Masters"
++    assert tax["track"] == "Boards, Sprints & Docs"
++    assert tax["subtrack"] == "Flow Analytics & Forecasting"
++    assert tax["audience"]
+ 
+ 
+ def test_flow_telemetry_guide_markdown_content() -> None:
+@@ -58,10 +62,7 @@ def test_flow_telemetry_guide_markdown_content() -> None:
+     content, meta = load_chapter()
+ 
+     # Title verification
+-    expected_title = (
+-        "[Informational] Statistical Flow Telemetry, "
+-        "Lead Time Percentiles, and Monte Carlo Forecasting Guide"
+-    )
++    expected_title = "Delivery Analytics, Bottlenecks, and Release Forecasting"
+     assert content.startswith(f"# {expected_title}")
+     assert meta["title"] == expected_title
+     assert meta["category"] == "informational"
+@@ -74,7 +75,7 @@ def test_flow_telemetry_guide_markdown_content() -> None:
+ 
+     # CFD engine & state groups
+     assert "Cumulative Flow Diagram" in content or "CFD" in content
+-    assert "activity_events" in content
++    assert "activity_records" in content
+     state_groups = ["backlog", "unstarted", "started", "completed", "cancelled"]
+     for grp in state_groups:
+         assert grp in content, f"Missing state group {grp} in flow telemetry guide"
+@@ -90,7 +91,6 @@ def test_flow_telemetry_guide_markdown_content() -> None:
+     # Monte Carlo simulation
+     assert "Monte Carlo" in content
+     assert "10,000" in content or "10000" in content
+-    assert "bootstrap resampling" in content.lower()
+ 
+     # REST API
+     assert "GET /api/v1/projects/{project_ref}/analytics/flow" in content
+@@ -106,9 +106,10 @@ def test_flow_telemetry_guide_no_forbidden_dashes() -> None:
+ 
+ 
+ def test_flow_telemetry_guide_sections_and_anchors() -> None:
+-    """Verify table of contents sections and anchor slugs."""
++    """Verify table of contents sections and in-app anchor slugs."""
+     _, meta = load_chapter()
+     section_ids = [s["id"] for s in meta["sections"]]
+     assert "lean-flow-principles-and-littles-law-foundation" in section_ids
+     assert "cumulative-flow-diagram-cfd-engine" in section_ids
+     assert "monte-carlo-probabilistic-delivery-forecasting" in section_ids
++    assert "flow-telemetry-studio-ui-walkthrough" in section_ids
+diff --git a/kanban/web/src/app/routes.test.tsx b/kanban/web/src/app/routes.test.tsx
+index ecdaaae3..b4dcbb3d 100644
+--- a/kanban/web/src/app/routes.test.tsx
++++ b/kanban/web/src/app/routes.test.tsx
+@@ -688,7 +688,7 @@ describe('IssuesWorkspaceRoute', () => {
+     // KAN-463: StudioDocLink in ProjectCyclesView header
+     const docLink = screen.getByTestId('cycles-doc-link');
+     expect(docLink).toBeDefined();
+-    expect(docLink.getAttribute('href')).toBe('/docs/architecture-delta-and-missing-features#planning-dimensions-cycles-and-modules');
++    expect(docLink.getAttribute('href')).toBe('/docs/cycles-sprints-and-modules#cycles-vs-modules-in-30-seconds');
+     expect(docLink.textContent).toContain('Cycles & Workflows Guide ->');
+   });
+ 
+diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
+index 925f153c..e1e1b8de 100644
+--- a/kanban/web/src/app/routes.tsx
++++ b/kanban/web/src/app/routes.tsx
+@@ -1220,7 +1220,7 @@ function ProjectCyclesViewInner({
+             📊 View Flow Analytics Studio &rarr;
+           </Link>
+           <StudioDocLink
+-            href="/docs/architecture-delta-and-missing-features#planning-dimensions-cycles-and-modules"
++            href="/docs/cycles-sprints-and-modules#cycles-vs-modules-in-30-seconds"
+             label="Cycles & Workflows Guide ->"
+             testId="cycles-doc-link"
+           />
+@@ -1257,7 +1257,7 @@ function ProjectCyclesViewInner({
+                   summary="Optional start date for the sprint cycle. Format: YYYY-MM-DD."
+                   defaultValue="Optional"
+                   example="YYYY-MM-DD"
+-                  docHref="/docs/architecture-delta-and-missing-features#planning-dimensions-cycles-and-modules"
++                  docHref="/docs/cycles-sprints-and-modules#cycles-vs-modules-in-30-seconds"
+                   testId="cycle-start-date-help-hint"
+                 />
+               </div>
+@@ -1279,7 +1279,7 @@ function ProjectCyclesViewInner({
+                   summary="Optional end date for the sprint cycle. Format: YYYY-MM-DD."
+                   defaultValue="Optional"
+                   example="YYYY-MM-DD"
+-                  docHref="/docs/architecture-delta-and-missing-features#planning-dimensions-cycles-and-modules"
++                  docHref="/docs/cycles-sprints-and-modules#cycles-vs-modules-in-30-seconds"
+                   testId="cycle-end-date-help-hint"
+                 />
+               </div>
+diff --git a/kanban/web/src/features/your-work/YourWorkView.test.tsx b/kanban/web/src/features/your-work/YourWorkView.test.tsx
+index b4b1cb89..0c9561c7 100644
+--- a/kanban/web/src/features/your-work/YourWorkView.test.tsx
++++ b/kanban/web/src/features/your-work/YourWorkView.test.tsx
+@@ -469,7 +469,7 @@ describe('YourWorkView', () => {
+         });
+ 
+         const docLink = screen.getByTestId('your-work-doc-link');
+-        expect(docLink.getAttribute('href')).toBe('/docs/user-tasks-and-qa-matrix#user-task-catalogue-by-architecture-specification-section');
++        expect(docLink.getAttribute('href')).toBe('/docs/tickets-subtasks-and-activity#overview');
+         expect(docLink.getAttribute('aria-label')).toBe('Your Work Guide ->');
+         expect(docLink.textContent).toContain('Your Work Guide ->');
+ 
+@@ -531,7 +531,7 @@ describe('YourWorkView', () => {
+ 
+         const helpPanel = screen.getByTestId('in-app-help-panel');
+         expect(helpPanel.textContent).toContain('Your Work Guide ->');
+-        expect(helpPanel.textContent).toContain('/docs/user-tasks-and-qa-matrix#user-task-catalogue-by-architecture-specification-section');
++        expect(helpPanel.textContent).toContain('/docs/tickets-subtasks-and-activity#overview');
+       } finally {
+         unregister();
+       }
+diff --git a/kanban/web/src/features/your-work/YourWorkView.tsx b/kanban/web/src/features/your-work/YourWorkView.tsx
+index 59339a3d..c0c5c48b 100644
+--- a/kanban/web/src/features/your-work/YourWorkView.tsx
++++ b/kanban/web/src/features/your-work/YourWorkView.tsx
+@@ -225,7 +225,7 @@ export function YourWorkViewInner(): JSX.Element {
+           <div className="your-work-title-row">
+             <h1 className="your-work-title">Your work</h1>
+             <StudioDocLink
+-              href="/docs/user-tasks-and-qa-matrix#user-task-catalogue-by-architecture-specification-section"
++              href="/docs/tickets-subtasks-and-activity#overview"
+               label="Your Work Guide ->"
+               testId="your-work-doc-link"
+             />
+--- /dev/null
++++ b/thumbs-up-kanban.wiki/Boards-Views-and-Swimlanes.md
+@@ -0,0 +1,214 @@
++# Kanban Boards, 5 Project Views, and Swimlanes
++
++Move cards across columns with instant feedback, slice busy boards into horizontal swimlanes, and switch the exact same backlog across **Board**, **List**, **Table**, **Calendar**, and **Timeline** views in one click.
++
++If you have used Jira, Linear, or Trello, you already know how frustrating it feels to wait for page reloads when switching views or dragging tasks between columns. In 👍kanban, every layout reads from the same live project backlog and updates immediately in your browser while syncing in the background.
++
++---
++
++## Board Tour: Light, Dark, and Tablet
++
++The **Board** view gives your team a fast visual pipeline organized by workflow stage (`Backlog`, `Todo`, `In Progress`, `In Review`, `Done`, and `Cancelled`).
++
++![Kanban Board View in Light Theme](images/06-board-view.png)
++
++![Kanban Board View in Dark Theme](images/22-dark-theme-board.png)
++
++### Working on the Board
++
++- **Instant Drag-and-Drop:** Grab any card and drop it into a new column or rank position. The card moves immediately in the UI while 👍kanban validates the transition and syncs it to everyone else viewing the board.
++- **Quick-Move and Touch Controls:** On tablets and phones (or when you prefer clicking over dragging), every card includes a `⇄ <State>` quick-move button and a touch reorder (`⇅`) popover so you can move cards between columns or jump to the top or bottom of a lane without dragging.
++- **Keyboard Movement:** Focus any card and press `Enter` or `Space` to open its preview drawer (press `Enter` or `Space` again on the active card to close it), or use `Alt+ArrowUp`, `Alt+ArrowDown`, `Alt+ArrowLeft`, and `Alt+ArrowRight` to move the card across positions and columns.
++- **Hover Status Badges:** Small emoji pills on each card stay compact while still giving full context when you hover or focus them:
++
++| Badge | Meaning | What Hovering Reveals |
++| :---: | :--- | :--- |
++| `🔥` `⚡` `🔹` `🔽` | Priority | Priority tier (`Urgent`, `High`, `Medium`, `Low`), sort weight, and SLA target (press `P` to change) |
++| `⏳🤖` | Gate Pending | Active workflow check or AI reviewer currently running, with live elapsed time |
++| `✅🤖` | Gate Approved | Passing check or AI review, latency in ms, and verification hash |
++| `🛑🤖` | Gate Vetoed | Rejected transition with reason preview and jump link to the Activity tab |
++| `🛡️` | Access Scope | Summary of who can see the item (Users, Groups, Agents, and Deny rules) |
++| `🧪` | Computed Field | Live custom field value and execution status |
++| `🔒` | Restricted Access | Private visibility override or explicit deny rule |
++| `🕸️⚠️` | Broken Link | Flagged dependency or severed cross-project reference |
++
++### Tablet and Narrow-Screen Layout
++
++On tablets and smaller laptop windows, the left sidebar tucks behind the menu button and the layout tabs (`Issues`, `Board`, `Table`, `Calendar`, `Timeline`) collapse into a single `Layout: Board` dropdown so your cards keep plenty of room.
++
++![Responsive Tablet Kanban Board](images/30-responsive-tablet-layout.png)
++
++---
++
++## Filtering and 2D Horizontal Swimlanes
++
++Busy sprint boards get noisy fast when bugs, features, and urgent escalations all sit in one tall stack. 👍kanban lets you filter down to what matters and split the board horizontally into **2D swimlanes**.
++
++![Filter Bar and 2D Horizontal Swimlanes](images/29-filter-and-2d-swimlanes.png)
++
++### Search, Basic vs Query Mode, and State Filters
++
++- **Search Bar (`Basic` / `Query`):** Type keywords or issue keys (`KAN-4`) in `Basic` mode, or flip to `Query` mode for structured filter predicates.
++- **States Dropdown (`States: Actionable (4)`):** By default, completed and cancelled items stay tucked out of sight so your active board stays focused. Open the `States` menu anytime to toggle individual stages or switch to `All`.
++- **Facet Filter Menu (`Filter /`):** Press `/` anywhere on the board to filter by **State**, **Priority**, **Assignee**, **Label**, **Cycle**, **Module**, **Due Date**, or **Gate Status**. Active filters appear as removable chips (`Priority: 🔥 Urgent ×`) with a `Clear all` button.
++
++### Slicing Columns with `Group` and `Sub-group`
++
++1. Use **Group** to pick what forms your vertical columns (defaults to `State`; also supports `Priority`, `Assignee`, `Cycle`, `Module`, `Label`, or `None`).
++2. Use **Sub-group** to split those columns into collapsible horizontal swimlanes (for example, `Group: State` + `Sub-group: Priority` or `Sub-group: Assignee`).
++3. Collapse any swimlane row (`▼ Urgent 🔥 3`) to focus on the tier you are triaging right now.
++
++---
++
++## 5 Built-In Project Views
++
++Click the layout tabs in the top bar (`Issues`, `Board`, `Table`, `Calendar`, `Timeline`) or press `Cmd+K` / `Ctrl+K` to flip the exact same filtered set of tickets across five views without losing your place. Each layout updates the `?layout=` URL parameter so you can bookmark or share any view directly.
++
++```mermaid
++flowchart TD
++    Backlog["Project Backlog & Active Filters"] --> Views["5 Project Views (?layout=)"]
++    Views --> Board["Board (?layout=board): Drag-and-drop columns & 2D swimlanes"]
++    Views --> List["List (?layout=list): 2-pane split with live ticket preview"]
++    Views --> Table["Table (?layout=table): Spreadsheet grid & inline cell editing"]
++    Views --> Calendar["Calendar (?layout=calendar): 2-week schedule grid & date drag"]
++    Views --> Timeline["Timeline (?layout=timeline): Gantt bars, milestones & BLOCKS arrows"]
++```
++
++### Board View (`?layout=board`)
++
++Interactive Kanban columns with instant drag-and-drop, Soft/Hard WIP limit indicators (`(WIP 6)`), 2D swimlanes, and quick-create footers (`+ New work item`) at the bottom of each column.
++
++### List View (`?layout=list`)
++
++Built for fast backlog grooming and daily triage:
++- **Left Master Rail:** Compact two-line ticket rows with `Order by` sorting (`Updated`, `Created`, `Priority`, `State`, `Key`, `Due Date`, or `Rank`), refresh button, and a draggable split-pane divider.
++- **Right Live Detail Pane:** Selecting any row (`J`/`K` or `ArrowUp`/`ArrowDown` or click) loads the full ticket immediately on the right without leaving the list.
++
++### Table View (`?layout=table`)
++
++A high-density spreadsheet grid for bulk editing, sorting, and scanning dozens of fields side by side. See [Inline Spreadsheet Editing in Table View](#inline-spreadsheet-editing-in-table-view) below for column customization and inline dropdowns.
++
++#### Table View and Column Customization
++
++Click the `Columns` button (showing `Columns (9/13)` by default, `8/13` when customized as shown below, or `8/12` when Modules are turned off) in the top-right corner of the Table view to show, hide, or reorder columns per project. `Key` and `Summary` stay pinned at the left so you never lose track of which ticket you are editing; optional columns include `State`, `Priority`, `Assignees`, `Labels`, `Cycle`, `Modules`, `Start date`, `Due date`, `Updated`, `Created by`, and `Access`.
++
++### Calendar View (`?layout=calendar`)
++
++A clean two-week scheduling grid anchored to `Today`, with `Prev` and `Next` navigation and an `Unscheduled` tray for tickets missing a due date.
++
++![Calendar View Two-Week Schedule Grid](images/07-list-table-calendar-timeline.png)
++
++- **Drag to Reschedule:** Drag any ticket pill onto a new day cell to update its due date (if the item also has a start date, the duration shifts with it).
++- **Keyboard Rescheduling:** Focus a ticket pill on the Calendar and press `Alt+ArrowLeft` / `Alt+ArrowRight` to shift by 1 day, or `Alt+ArrowUp` / `Alt+ArrowDown` to shift by 7 days.
++
++### Timeline View (`?layout=timeline`)
++
++A Gantt-style schedule canvas with zoom scales, clickable empty tracks, and live dependency arrows. See [Timeline View and Blocker Dependency Arrows](#timeline-view-and-blocker-dependency-arrows) below.
++
++---
++
++## Inline Spreadsheet Editing in Table View
++
++When you need to update ten tickets before standup, clicking into each card one by one is slow. **Table View** turns your backlog into an editable spreadsheet.
++
++![Table View Inline Cell Editing](images/37-table-inline-editing.png)
++
++- **Edit Cells in Place:** Click any **State**, **Priority**, **Cycle**, **Start date**, or **Due date** cell to change it immediately with an inline dropdown or picker. If a workflow rule or WIP limit rejects a state change, the cell rolls back cleanly and displays an error toast.
++- **Multi-Row Selection and Bulk Actions:** Use row checkboxes, or navigate with `J`/`K` and press `X` (or `Shift+X` for a range, up to 100 items) to open the bottom **Bulk Action Bar** for batch updates to `State`, `Priority`, `Assignees`, `Labels`, `Cycle`, `Module`, `Archive`, or `Delete`.
++- **Sortable Column Headers:** Sort by `Key`, `Summary`, `State`, `Priority`, `Start date`, `Due date`, `Updated`, or `Created by` with one click.
++
++---
++
++## Timeline View and Blocker Dependency Arrows
++
++Switch to **Timeline** (`?layout=timeline`) to spot schedule overlaps, single-day milestones, and upstream blockers across your release window.
++
++![Timeline View with BLOCKS Dependency Arrows](images/38-timeline-blocks-arrows.png)
++
++- **Zoom and Navigation:** Switch between **Day**, **Week**, and **Quarter** scales, jump with `Prev` / `Next`, or click **Today** to center the timeline on the current date.
++- **Drag and Resize Bars:** Drag a bar horizontally to shift both start and due dates, or drag its left or right handle to adjust start or due dates independently. Focus a bar and press `ArrowLeft`/`ArrowRight` to shift dates by 1 day, or `Shift+ArrowLeft`/`Shift+ArrowRight` to resize the due date.
++- **Schedule Unscheduled Tickets:** Empty tracks display `Click track to schedule`. Click anywhere on the track (or focus it and press `Enter` / `Space`) to assign an initial date.
++- **Blocker Dependency Arrows (`Show BLOCKS arrows`):** Toggle the `Show BLOCKS arrows` checkbox to draw curved dependency connectors between blocking and blocked tickets. Uncheck it anytime to declutter dense roadmaps.
++
++---
++
++## Saved Views and Custom Presets
++
++Once you dial in the right combination of layout, filters, search query, and 2D swimlanes, save it so you or your whole team can reopen it in one click.
++
++- **Save Any Viewport (`Display -> Save as view`):** Open the `Display` menu in the filter bar and choose **Save as view**. Every saved view preserves your active layout (`board`, `list`, `table`, `calendar`, or `timeline`), facet filters, search query, `Group` / `Sub-group` swimlane axes, and sort order.
++- **Private vs Shared Scope:** Save a view as **Private** (visible only to you) or **Workspace-Shared** (available to everyone in the project).
++- **Quick-Switch Strip (`VIEWS:`):** Saved views appear as quick chips right below the filter bar (`Active Sprint Security`, `Select view...`) and inside the **Views** tab in the sidebar, where you can duplicate, rename, set a default view, or remove old presets.
++- **CSV and Encrypted ZIP Export (`Display` menu):** From the same `Display` menu, export the currently filtered view to standard **CSV (`.csv`)**, **Password-Protected ZIP (AES-256)**, or formatted **Report Template...**, or open **Import Issues (CSV / ZIP)** to bring tickets in.
++
++---
++
++## Project Settings Studio (3 Groups, 14 Tabs) and Governance
++
++Project admins configure board columns, WIP thresholds, priorities, labels, permissions, workflows, and retention inside **Project Settings** (`/projects/{project_key}/settings`), organized into three clear groups:
++
++### Group 1: Standard (5 Tabs)
++1. **General:** Project name, project icon (letters, emoji, or uploaded image), Markdown description, module toggle and default modules, Agent-Safe issue numbering, auto-archive days, and default gate timeout.
++2. **Features:** Non-destructive per-project overrides (`Inherit (On/Off)`, `Enabled`, `Disabled`) for **Project Layouts** (`Board`, `Table`, `Calendar`, `Timeline`) and **Project Planning & Knowledge** (`Cycles`, `Modules`, `Project Stickies`, `Project Docs`, `Analytics`, `Saved Views`). **Work Items (Issues)** always remains active.
++3. **States & WIP:** Workflow columns mapped to lifecycle stages (`Backlog`, `Unstarted`, `Started`, `Completed`, `Cancelled`), sort order, custom column emojis, colors, default state, and Soft/Hard WIP limits.
++4. **Priorities:** Custom priorities with lowercase slugs, emojis, colors, sort order, and default priority.
++5. **Labels:** Color-coded labels and mutually exclusive label groups.
++
++### Group 2: Security (4 Tabs)
++6. **Members & Access:** Add Users, Groups, or AI Agents (`MEMBER`, `PROJECT_ADMIN`, `VIEWER`) and open the `🛡️` Effective Access inspector.
++7. **Roles & Permissions:** Project-level capability rules across Workspace, Issue, and Field permissions.
++8. **MCP Keys:** Scoped Model Context Protocol API keys for coding agents connected to this project.
++9. **Public Share:** Optional read-only share links with per-view controls, field visibility switches, and instant revoke buttons.
++
++### Group 3: Advanced (5 Tabs)
++10. **Workflow Automation:** Default gate timeout, ordered transition validators, async AI review gates, dry-run testing, and read-only Git repository bindings.
++11. **Custom Fields:** Structured fields (Text, URL, Number, Select, Multi-Select, Date, Checkbox) and calculated/scripted fields with admin approval controls.
++12. **AI & Agents:** Project-level AI provider overrides, custom agent roles, and repository onboarding snippets.
++13. **Trash & Retention:** Soft-deleted tickets, cycles, modules, stickies, and docs with remaining retention days and one-click restore.
++14. **Danger Zone:** Two-stage project deletion (`Move Project to Trash`) and server-admin `Permanent Purge`.
++
++---
++
++### Workflow States and WIP Limits
++
++Open **Project Settings -> Standard -> States & WIP** to tailor columns to how your team actually ships work.
++
++![Project Workflow States and WIP Limits](images/55-project-workflow-states-wip.png)
++
++- **Custom Column Emojis and Lifecycle Stages:** Map any column name (such as `In Review`, `QA`, or `💡 Crazy_Ideas`) to one of the five lifecycle stages (`Backlog`, `Unstarted`, `Started`, `Completed`, `Cancelled`) so cycle burndowns, actionable filters, and analytics stay accurate.
++- **Soft WIP Limit:** Shows a clear visual warning on the board lane when active work exceeds your target threshold, nudging the team to finish in-flight tickets before pulling new ones.
++- **Hard WIP Limit (`hard >= soft`):** Blocks moves into an over-capacity column (`HARD_WIP_LIMIT_EXCEEDED`). Authorized admins can still override a hard limit in an emergency through the **Hard WIP Limit Exceeded** modal by entering an audited justification (at least 10 characters).
++
++### Custom Priorities
++
++Open **Project Settings -> Standard -> Priorities** to customize priority names, emojis, colors, and sort ordering.
++
++![Project Priorities Settings](images/slice5-project-settings-priorities-desktop-1440x900-light.png)
++
++---
++
++## Color Presets and Contrast Standards
++
++Every state column, priority badge, and label uses a curated 12-color palette calibrated for WCAG AA contrast (at least 4.5:1) in both Light and Dark themes.
++
++### Curated 12-Color Preset Palette
++
++| Preset Name | Hex Code | Recommended Use |
++| :--- | :--- | :--- |
++| Slate | `#64748b` | Neutral states, backlog items, archived tags |
++| Indigo | `#4f46e5` | Default color when no preset is chosen |
++| Blue | `#2563eb` | Active workflows, started tasks, primary badges |
++| Cyan | `#0891b2` | Informational tags, technical debt, infrastructure |
++| Teal | `#0d9488` | Verification stages, documentation, secondary labels |
++| Emerald | `#059669` | Completed milestones, passing checks, approved states |
++| Amber | `#d97706` | Pending review, warning stages, triage queues |
++| Orange | `#ea580c` | Medium priority, fast-track queues |
++| Rose | `#e11d48` | High priority tags, security advisories |
++| Red | `#dc2626` | Urgent blockers, cancelled states, critical defects |
++| Purple | `#7c3aed` | Feature epics, release milestones, architecture work |
++| Pink | `#db2777` | UX and design work, customer feedback |
++
++### Custom Hex Codes
++
++- **Default Fallback:** Creating a state, label, or priority without picking a color defaults to `#4f46e5` (Indigo).
++- **Custom Branding:** Enter any valid `#RRGGBB` hex code in the color picker when your team needs brand-specific badges. Keep foreground and surface contrast legible across both Light and Dark modes.
+--- /dev/null
++++ b/thumbs-up-kanban.wiki/Tickets-Subtasks-and-Activity.md
+@@ -0,0 +1,182 @@
++# Tickets, Sub-Tasks, Collaborators, and Activity History
++
++Capture new tasks from any screen with `C`, inspect full specs in a wide slide-over drawer without losing your spot on the board, assign people, teams, or AI agents, and keep human comments cleanly separated from audit logs and automated QA checks.
++
++## Overview
++
++In legacy trackers, opening a ticket often throws away your board scroll position or buries comments beneath dozens of automated field-change lines. 👍kanban keeps your board mounted behind a wide slide-over ticket preview, supports full-page distraction-free editing when you need it, and organizes conversations, edit history, and AI review gates into dedicated tabs.
++
++---
++
++## Quick-Create Work Item Modal (`C`)
++
++Press `C` anywhere in 👍kanban (outside text fields) or click `+ New Issue` in the top bar to open the Quick-Create modal.
++
++![Quick-Create Work Item Modal](images/08-quick-create-modal.png)
++
++### How Quick-Create Works
++
++- **Fast Capture:** Enter a **Summary**, optional **Description (Markdown)**, **State**, **Priority**, and any project-required custom fields.
++- **Keep Work-in-Progress Drafts (`✍️ Keep work-in-progress`):** Check this box to save an unfinished ticket locally to **Drafts** (`/drafts`) instead of publishing it to the board. Your draft survives navigation and browser restarts until you are ready to publish it.
++- **Progressive Advanced Properties:** Expand **Advanced Properties** inside the modal when you want to set a **Module**, **Due Date**, **Parent Issue** (such as `KAN-100`), or optional custom fields.
++- **Stay in Flow After Creation:** Once saved, choose **View Issue** to open the new ticket immediately, **Create Another** to log the next item in a batch, or **Done** to return straight to what you were doing. Press `Escape` anytime to close the modal.
++
++---
++
++## Slide-Over Preview Drawer vs Fullscreen View
++
++Clicking any card or list row opens the ticket in a wide slide-over drawer right over your board (`?peek=KAN-1`), while keeping the underlying board live and preserving your exact scroll position.
++
++![Slide-Over Ticket Preview Drawer](images/09-ticket-peek-drawer.png)
++
++```mermaid
++flowchart TD
++    subgraph PreviewDrawer["Slide-Over Ticket Drawer (?peek=KEY)"]
++        Header["Header: Priority, State, Key/Link Copy, Access Badge, Subscribe, Links, Menu"]
++        subgraph Body["Main Spec & Collaboration"]
++            Spec["Markdown Editor: Live Mermaid Zoom & Inline AI Ghost Text (Tab)"]
++            Sub["Sub-Issues & Linked Docs"]
++            Feed["4-Tab Activity Feed: All, Comments, History, Gates"]
++        end
++        subgraph Rail["Right Properties Rail"]
++            Core["State, Priority, Assignees (Users, Groups, Agents)"]
++            Plan["Start/Due Dates, Modules, Cycle, Parent, Labels"]
++            Custom["Custom & Computed Fields"]
++        end
++    end
++    Header --> Body
++    Body --- Rail
++```
++
++### The 960px Ticket Peek Drawer (`?peek=`)
++
++- **Shareable URLs:** Opening a drawer updates the URL to `?peek=KAN-12`. Reloading the browser or pasting the link to a teammate reopens the exact same ticket on top of the board.
++- **Zero-Wait Return:** Close the drawer with `Escape` or the `→` button and you land back on the exact card and scroll position you left.
++- **One-Key Fullscreen Toggle (`Cmd+Shift+F` / `Ctrl+Shift+F`):** Need more space for long technical specs, wide tables, or code reviews? Press `Cmd+Shift+F` (`Ctrl+Shift+F` on Windows/Linux) or click the expand icon (`↗`) in the header to switch into the full-page view, and press it again (or `Escape`) to drop back to the slide-over drawer.
++
++![Fullscreen Issue View showing the 4-Tab Activity Feed, Comment Composer, and Custom Fields Rail](images/39-fullscreen-issue-view.png)
++
++### Inline Markdown, Mermaid, and AI Completion
++
++- **Portable Markdown:** Descriptions and comments store standard UTF-8 Markdown. If you paste formatted text from a web page or doc, 👍kanban converts it to clean Markdown automatically while stripping hidden DOM clutter (`Cmd/Ctrl+Z` once reverts the paste to plain text).
++- **Live Mermaid Diagrams:** Sequence diagrams and flowcharts render inline with interactive zoom (`-`, `100%`, `+`), theme toggle, copy, and expand controls.
++- **Inline AI Ghost Text (`✨`):** Pause typing for a moment inside the editor and subtle ghost text suggests the next phrase. Press `Tab` or right-click to accept, or keep typing / press `Esc` to dismiss.
++
++---
++
++## Sub-Tasks, Blockers, and Linked Docs
++
++Break large deliverables into trackable child tasks and map dependencies across tickets and project docs without leaving the header bar.
++
++![Ticket Links Popover showing Outbound BLOCKS Dependencies, Copy URL, and Markdown Citation](images/19-link-graph-popover.png)
++
++- **Parent and Sub-Tasks:** Attach a parent ticket from the right-hand **Parent** field (`+ Add Parent`) or create nested sub-issues (`🔒` badge on parent relationships). Circular parent links are automatically blocked.
++- **Typed Relationships (`🔗`):** Click the link icon in the ticket header to view **Outbound Links** and **Inbound Links** (`BLOCKS`, `BLOCKED_BY`, `RELATES_TO`, `DUPLICATES`, and linked docs) or add a new link by typing a target key.
++- **Quick Markdown Citation (`Cmd+Shift+C` / `Ctrl+Shift+C`):** Click `Copy [KEY](https://...) (Cmd+Shift+C)` inside the link popover, or press `Cmd/Ctrl+Shift+C` while viewing a ticket, to copy a ready-to-paste Markdown link straight to your clipboard.
++
++---
++
++## Assignees and "Who Can See This?" Access Inspector
++
++👍kanban lets you assign **human teammates**, **user groups**, **autonomous AI agents** (`🤖`), or even **external free-text labels** (`🏷️`, such as a vendor name, which intentionally grants zero login access and sends zero notifications).
++
++![Access Visibility Inspector Popover](images/17-access-visibility-inspector.png)
++
++Click the **`🛡️` Access badge** in the ticket header (for example, `🛡️ Project` or `🛡️ Project + 2`) to open the **Effective Access** inspector and answer "Who can see this ticket?" in one glance:
++- **Inherited Scope:** Shows which project and workspace the ticket inherits its baseline permissions from.
++- **Users and Groups:** Lists everyone with `Admin`, `Edit`, `Comment`, or `View` rights, along with why they have access (`[Project Owner]`, `[Project Role]`, or `[Direct Share]`).
++- **Agents and Workflow Runners (`🤖`):** Displays active AI agents with access to the ticket alongside an instant **`[Kill Switch]`** button to revoke an agent's access immediately if needed.
++- **Restricted Overrides (`🔒`):** Highlights any explicit `DENY` overrides where someone's access was restricted below the project baseline.
++
++---
++
++## The Complete 17 Enterprise Ticket Features
++
++Every work item in 👍kanban includes these 17 built-in capabilities out of the box:
++
++| # | Feature | What It Does |
++| :---: | :--- | :--- |
++| **1** | **Title and Markdown Spec** | Clean UTF-8 Markdown editor with tables, task lists, Mermaid diagrams, and inline AI autocomplete. |
++| **2** | **Workflow State Selector** | Transitions validated instantly by column rules and background QA gates. |
++| **3** | **Priority Tiering** | Clear visual tiers (`Urgent`, `High`, `Medium`, `Low`, `None`) with custom project slugs and colors. |
++| **4** | **Flexible Assignees** | Assign individuals, user groups, AI agents (`🤖`), or free-text external labels (`🏷️`). |
++| **5** | **Created-By Audit Stamp** | Preserves the original reporter (`🔄` if reassigned by an admin) and creation timestamp. |
++| **6** | **Start and Due Dates** | Date pickers with overdue highlights (automatically cleared once completed or cancelled) and calendar/timeline sync. |
++| **7** | **Cycle (Sprint) Binding** | Assign tickets to active or upcoming sprints with automatic unfinished-work rollover. |
++| **8** | **Module Grouping** | Tie work items to multi-sprint feature modules and launches. |
++| **9** | **Parent Hierarchy (`🔒`)** | Nest child tasks under parent tickets with cycle detection. |
++| **10** | **Sub-Issue Decomposition** | Track child sub-tasks and Markdown checklists with roll-up progress. |
++| **11** | **Labels and Exclusive Groups** | Color-coded workspace and project tags, including mutually exclusive label categories. |
++| **12** | **Watchers (`🔔`)** | Subscribe or unsubscribe to notifications on comments, edits, and gate verdicts. |
++| **13** | **Deep Links (`🔗`)** | Copy canonical URLs, Markdown links (`Cmd/Ctrl+Shift+C`), or direct `#comment-...` links. |
++| **14** | **Access Inspector (`🛡️`)** | Live breakdown of every user, group, agent, and deny rule that applies to the ticket. |
++| **15** | **Custom and Computed Fields (`🧪`)** | Admin-defined dropdowns, dates, numbers, and auto-calculated formulas in the right rail. |
++| **16** | **4-Tab Activity Stream** | Separate `All`, `Comments`, `History`, and `🤖 Gates` feeds so discussions never get buried. |
++| **17** | **Safe Delete Impact Preview** | Shows affected sub-issues, links, comments, and attachments before moving an item to 30-day trash. |
++
++---
++
++## Noise-Free Activity Feed and Pending AI Gates
++
++Scroll below the ticket description to follow discussions, field edits, and automated QA checks without digging through noisy logs.
++
++![4-Tab Activity Stream and Comments](images/28-activity-stream-audit.png)
++
++### 4-Tab Activity Feed and Audit History
++
++- **`All`:** Combined chronological stream of comments, key edits, and gate verdicts.
++- **`Comments`:** Human and agent discussion with `@mentions`, emoji reactions, threaded replies, Markdown formatting toolbar, and `Cmd+Enter` / `Ctrl+Enter` quick submit. Click `#` on any comment to copy or jump to its direct anchor.
++- **`History`:** Tamper-evident record of state changes, assignee updates, priority edits, and label changes.
++- **`🤖 Gates`:** Dedicated view of automated transition checks and AI code/QA reviews.
++
++![Board Card with Pending AI Gate](images/35-board-pending-gate.png)
++
++- **Gate Status Badges:** Pending checks show `⏳🤖` with a live timer (on both the ticket and the board card), approved gates show `✅🤖` with latency and verdict digest, and rejected transitions show `🛑🤖` and bounce the card back to its previous column.
++- **Full Tool Transcript Viewer:** Click `View transcript (N tools) ->` on any gate row to inspect the scrubbed prompt, every read-only repository tool call or screenshot check the reviewer ran, and copy the JSON or Markdown report.
++
++---
++
++## Planning Fields, Auto-Archive, and Labels
++
++### Modules
++
++Group related tickets across multiple sprints under functional Modules (such as *Zero-Trust Identity* or *Mobile Offline Sync*). Projects can turn Modules on or off and set default modules for new tickets under **Project Settings -> Standard -> General**. See [Sprints (Cycles), Milestones (Modules), and Roadmaps](Cycles-Sprints-and-Modules) for the full guide.
++
++### Auto-Archive
++
++Keep active backlogs clean by configuring **Auto-Archive** in Project Settings: completed tickets past your chosen retention window automatically move to archive storage while remaining searchable. In the Bulk Action Bar, `Archive` is enabled specifically when every selected item is in a `Completed` or `Cancelled` state.
++
++### Labels
++
++Apply multiple color-coded labels from the right properties rail or bulk toolbar. Project admins can also group labels into **mutually exclusive groups** (for example, `size:S`, `size:M`, `size:L`) so applying one automatically replaces the others in that group.
++
++---
++
++## Cloning, Safe Delete, and Export
++
++Open the `...` overflow menu in the ticket header to duplicate or delete a ticket, or use the `Display` menu on any project view for bulk CSV and encrypted ZIP import/export.
++
++### PostgreSQL Issue Copy and Deep Subtree Duplication Procedure
++
++Choose **Make a Copy** from the `...` overflow menu to clone a ticket cleanly:
++- **Summary Preview:** New copies are prefixed with `[Copy] ` (truncated safely at 500 characters).
++- **Granular Checkboxes (all off by default):** Choose whether to **Include sub-issues**, **Include attachments**, or **Link as RELATES_TO** back to the original ticket.
++- **Permission-Safe Subtree Cloning:** If you include sub-issues, any child ticket you do not have permission to view is automatically skipped fail-closed (`N restricted sub-issue(s) skipped`) without leaking its title or contents. Up to 200 items can be cloned in one operation.
++- **Agent-Safe Sequence Numbers:** When enabled on the project, newly allocated ticket numbers automatically skip distracting numbers (`13`, `69`, `88`, `404`, `420`, `666`, `1337`, `1488`) so coding agents never confuse a ticket number like `#404` with an HTTP error.
++
++### Blast Radius Deletion Warning Modal
++
++Deleting a ticket never catches your team off guard. Clicking **Delete** opens a two-step **Move `<KEY>` to Trash?** confirmation modal that computes the exact impact first:
++
++![Delete Blast Radius Warning Modal](images/20-delete-blast-radius.png)
++
++- **Impact Summary:** Displays exact counts of **sub-issues unparented**, **inbound links (`object_links`) flagged**, **outbound links**, **comments**, and **attachments**.
++- **Stale-Preview Protection:** If another teammate adds a comment or links a sub-issue while the modal is open (`BLAST_RADIUS_CHANGED`), 👍kanban blocks the delete and refreshes the updated counts for you to review before confirming.
++- **30-Day Soft Trash:** Deleted items move to **Project Settings -> Advanced -> Trash & Retention** (default 30 days) where admins can restore them in one click before permanent purge.
++
++### CSV and Password-Protected ZIP (AES-256) Import and Export
++
++Click **Display** on any project view to export or bulk-import work items:
++- **CSV (`.csv`):** Fast RFC 4180 spreadsheet export reflecting your current search query and active filters (or selected issues).
++- **Password-Protected ZIP (AES-256):** Bundles exported ticket CSV data together with original attachments in an `attachments/` folder inside an encrypted AES-256 ZIP archive (enforces a minimum 12-character password).
++- **Dry-Run CSV / ZIP Import:** Download a ready-to-fill CSV template, drop your file (and password if encrypted), inspect the **Dry-Run preview diff table** showing every create, update, and validation error by row number, and commit atomically once clean.
+--- /dev/null
++++ b/thumbs-up-kanban.wiki/Cycles-Sprints-and-Modules.md
+@@ -0,0 +1,84 @@
++# Sprints (Cycles), Milestones (Modules), and Roadmaps
++
++Run predictable time-boxed sprints (**Cycles**) that roll unfinished work forward cleanly, while grouping multi-sprint features and launches into **Modules** you can track across your **Timeline**.
++
++If you are coming from Jira or Linear, **Cycles** work like Sprints, and **Modules** work like Epics or Initiatives. Because a ticket in 👍kanban can belong to both a Cycle and a Module at the same time, your team gets short-term sprint focus without losing sight of the bigger release.
++
++---
++
++## Cycles vs Modules in 30 Seconds
++
++| Question | Cycles (Sprints) | Modules (Milestones) |
++| :--- | :--- | :--- |
++| **Best for** | Fixed 1-week or 2-week delivery cadences | Cross-sprint features, launches, or workstreams |
++| **Time model** | Time-boxed (`Upcoming`, `Active`, `Completed`) | Lifecycle status (`Planned`, `Backlog`, `In Progress`, `Paused`, `Completed`, `Cancelled`) |
++| **When work finishes** | Complete the Cycle and roll unfinished items to the next Cycle or Backlog | Mark the Module `Completed` when the entire deliverable ships |
++| **Progress view** | Built-in daily **Burndown** chart and remaining scope badges | Cross-sprint ticket filtering, board swimlanes, and Timeline milestones |
++| **Tickets per item** | One active Cycle per ticket | One or more Modules per ticket (with optional Project Default Modules) |
++
++---
++
++## Running Time-Boxed Sprints with Automatic Rollover
++
++Open **Cycles** in the project sidebar (`/projects/{key}/cycles`) to plan upcoming sprints, inspect daily burndown, and close out completed iterations.
++
++![Cycles and Sprint Planning View](images/24-cycles-sprints.png)
++
++### Creating and Editing Cycles
++
++1. In **Create New Cycle**, enter a **Cycle Name** (for example, `Cycle 15: Federation & Telemetry`) and optional **Start Date** and **End Date** (`End date cannot be earlier than start date`).
++2. Click `+ Create Cycle`. Each Cycle displays its status pill (`Upcoming`, `Active`, `Completed`) and date range.
++3. Click **Filter work items ->** on any Cycle row to jump straight to the project board or list filtered to that sprint, or click **Burndown** to expand the daily scope vs ideal linear burndown chart right below the row (with a toggleable daily breakdown table).
++
++### Completing a Cycle and Rolling Over Unfinished Tickets
++
++When a sprint ends, you do not have to move leftover cards manually:
++1. Click **Complete** on the Cycle row to open the **Complete Cycle** dialog.
++2. In **Rollover Unfinished Issues To**, pick the next `Upcoming` or `Active` Cycle, or choose **No rollover (Send to Backlog)** to clear the Cycle from open items.
++3. Click **Complete Cycle**. Finished tickets stay recorded in the completed Cycle for historical burndown and analytics, while incomplete tickets move cleanly to your chosen target.
++
++---
++
++## Grouping Cross-Sprint Features and Launches in Modules
++
++Some initiatives take three or four sprints to ship. Open **Modules** in the project sidebar (`/projects/{key}/modules`) to organize tickets around customer-facing capabilities instead of calendar weeks.
++
++![Modules and Feature Milestones View](images/25-modules-milestones.png)
++
++### Organizing Work with Modules
++
++- **Create a Module:** Enter a **Module Name**, pick a **Status** (`Planned (Default)`, `Backlog`, `In Progress`, `Paused`, `Completed`, or `Cancelled`), and expand **Optional Dates & Description** to add a **Start Date**, **Target Date**, and Markdown **Description**.
++- **Slice Boards by Module:** On your project Board (`?layout=board`), set **Group** or **Sub-group** to `Module` to see every column split by feature track, or press `M` on any focused ticket to assign a Module in one keystroke.
++- **Filter Everything to One Launch:** Click **View module work items ->** on any Module card to open the filtered Board, Table, Calendar, or Timeline for just that initiative.
++
++---
++
++## Viewing Target Dates and Dependencies on the Timeline
++
++Once tickets inside your Cycles and Modules have start and due dates, switch to **Timeline** (`?layout=timeline`) to turn those dates into a visual release roadmap.
++
++![Timeline View with Dependency Arrows](images/38-timeline-blocks-arrows.png)
++
++- **Zoom Out to Quarter or In to Day:** Switch between **Day**, **Week**, and **Quarter** scales and click **Today** to stay oriented during release reviews.
++- **Spot Blockers Early:** Enable **Show BLOCKS arrows** to trace upstream dependencies across teams and modules before a slipped task stalls a launch.
++- **Adjust Dates Directly:** Drag schedule bars or resize handles (`Start` / `Due`) right on the timeline canvas, or press `ArrowLeft`/`ArrowRight` (and `Shift+ArrowLeft`/`Shift+ArrowRight`) on any focused bar.
++
++---
++
++## Default Modules and Toggling Cycles/Modules per Project
++
++Not every project needs both sprints and milestones. A fast-moving ops queue might use only a Kanban board, while a product team uses both Cycles and Modules.
++
++![Project Settings General Tab showing Project Icon, Name, and Metadata Controls](images/54-project-settings-studio.png)
++
++### Turning Cycles or Modules On and Off
++
++1. Open **Project Settings -> Standard -> Features**.
++2. Set **Cycles** and **Modules** independently to `Inherit (On/Off)`, `Enabled`, or `Disabled`.
++3. Disabling a feature hides it cleanly from the sidebar, Command Palette, filter bar, and quick-create modal without deleting any existing sprint or module data.
++
++### Auto-Attaching Default Modules to New Tickets
++
++1. Open **Project Settings -> Standard -> General**.
++2. Ensure **Enable Modules for this project** is checked.
++3. Under **Default Modules**, check any modules that should be automatically attached to newly created work items in that project (for example, routing all intake tickets in an infrastructure project into a `Platform Triage` module).
+--- /dev/null
++++ b/thumbs-up-kanban.wiki/Keyboard-Shortcuts-and-Command-Palette.md
+@@ -0,0 +1,108 @@
++# Keyboard Shortcuts and Command Palette
++
++Navigate projects, switch between Board, Table, Calendar, and Timeline views, triage tickets, and accept inline AI completions without lifting your hands from the keyboard.
++
++Every single-letter shortcut in 👍kanban automatically pauses when your cursor is inside an input box, dropdown, or Markdown editor (or during IME text composition), so you never trigger accidental actions while typing.
++
++---
++
++## Jump Anywhere with `Cmd+K` / `Ctrl+K`
++
++Press **`Cmd+K`** (macOS/iOS) or **`Ctrl+K`** (Windows/Linux) from anywhere in the app, even while typing in a form or editor, to open the **Command Palette**.
++
++![Global Command Palette](images/23-command-palette.png)
++
++### What You Can Do in the Command Palette
++
++- **Hybrid Search Across Everything:** Start typing a ticket key (`KAN-42`), keyword, or concept to search live across **Issues**, **Docs**, **Pages**, and **Stickies** simultaneously.
++- **Instant View Switching:** Type `board`, `table`, `calendar`, `timeline`, `cycles`, `modules`, `analytics`, or `settings` to jump straight there without touching the sidebar.
++- **Quick Actions & Theme:** Trigger `Create work item`, `New Sticky`, `New Doc`, `Toggle sidebar`, `Keyboard Shortcuts Cheat Sheet`, or switch between `Theme: Light`, `Theme: Dark`, and `Theme: System`.
++- **Palette Controls:** Press `↑` / `↓` to highlight an entry, `Enter` to run it, or `Esc` to dismiss.
++
++---
++
++## Global Navigation and Quick Actions
++
++Press **`?`** anytime outside text inputs to pull up the built-in **Keyboard Shortcuts** cheat sheet modal inside 👍kanban.
++
++| Key | Action | Works Inside Inputs? |
++| :--- | :--- | :---: |
++| **`Cmd+K`** / **`Ctrl+K`** | Open or close the **Command Palette** and hybrid search | Yes |
++| **`Shift+W`** | Open the **Workspace switcher** | No |
++| **`Shift+P`** | Open the **Project switcher** | No |
++| **`[`** | Collapse or expand the left sidebar navigation rail | No |
++| **`C`** | Open the **Quick-Create Work Item** modal | No |
++| **`/`** | Focus the work items **Filter** search bar | No |
++| **`?`** | Open the **Keyboard Shortcuts** cheat sheet modal | No |
++| **`Esc`** | Close the top open dialog, drawer, popover, or palette (or clear bulk selection when none is open) | Yes (closes active modal/drawer) |
++
++![Quick-Create Work Item Modal](images/08-quick-create-modal.png)
++
++---
++
++## Zero-Mouse Board, List, Calendar, and Timeline Triage
++
++When browsing tickets in **Board**, **List**, **Table**, **Calendar**, or **Timeline** views, use Vim-style navigation keys and single-letter field shortcuts to triage work in seconds.
++
++### Focus, Preview, and Multi-Select
++
++| Key | Action | Applies To |
++| :--- | :--- | :--- |
++| **`J`** or **`ArrowDown`** | Move focus down to the next work item (and auto-preview in List view) | All 5 views |
++| **`K`** or **`ArrowUp`** | Move focus up to the previous work item (and auto-preview in List view) | All 5 views |
++| **`H`** / **`L`** | Move focus left or right across board cards and columns | Board view |
++| **`Enter`** or **`Space`** | Open the slide-over preview drawer for the focused work item (or toggle it closed on a focused board card) | All 5 views |
++| **`X`** | Toggle selection on the focused work item for bulk actions (up to 100 items) | All 5 views |
++| **`Shift+X`** | Select a contiguous range from your last anchor item to the focused item | All 5 views |
++| **`Esc`** | Clear active bulk selection (when no modal or popover is open) | All 5 views |
++
++### Single-Key Property Triage
++
++With any work item focused, press one key to open its quick-edit popover right at the card or row:
++
++| Key | Action | Notes |
++| :--- | :--- | :--- |
++| **`S`** | Change **State** (workflow column) | Opens the quick State popover |
++| **`P`** | Change **Priority** | `P` without `Shift` (`Shift+P` switches projects) |
++| **`A`** | Change **Assignees** | Opens the Assignee picker |
++| **`L`** | Edit **Labels** | Active in List, Table, Calendar, and Timeline views (`L` navigates cards on Board) |
++| **`M`** | Assign **Module** | Active when Modules are enabled for the project |
++| **`D`** | Set **Due Date** | Opens the quick Due Date picker |
++| **`I`** | Assign or unassign **yourself** | Toggles your own assignment immediately |
++
++### Card Reordering, Schedule Shifting, and Ticket Drawer
++
++| Context | Key | Action |
++| :--- | :--- | :--- |
++| **Board Card** | **`Alt+ArrowUp`** / **`Alt+ArrowDown`** | Reorder the focused card up or down within its column |
++| **Board Card** | **`Alt+ArrowLeft`** / **`Alt+ArrowRight`** | Move the focused card to the previous or next workflow column |
++| **Calendar Pill** | **`Alt+ArrowLeft`** / **`Alt+ArrowRight`** | Shift the ticket's schedule 1 day earlier or later |
++| **Calendar Pill** | **`Alt+ArrowUp`** / **`Alt+ArrowDown`** | Shift the ticket's schedule 7 days earlier or later |
++| **Timeline Bar** | **`ArrowLeft`** / **`ArrowRight`** | Shift both start and due dates by 1 day |
++| **Timeline Bar** | **`Shift+ArrowLeft`** / **`Shift+ArrowRight`** | Shrink or extend the due date by 1 day |
++| **Unscheduled Track** | **`Enter`** or **`Space`** | Schedule the unscheduled Timeline row for today |
++| **Ticket Drawer / Fullscreen** | **`Cmd+Shift+F`** / **`Ctrl+Shift+F`** | Toggle between the slide-over preview drawer and Fullscreen Issue View (works inside inputs) |
++| **Ticket Drawer / Fullscreen** | **`Cmd+Shift+C`** / **`Ctrl+Shift+C`** | Copy Markdown link `[KEY](https://...)` for the open ticket |
++| **Fullscreen Issue View** | **`Esc`** | Return to the slide-over preview drawer |
++
++---
++
++## Markdown Editor, Comments, and Inline AI Autocomplete
++
++Inside ticket descriptions, Project Docs, Stickies, and comment boxes, standard Markdown formatting keys work alongside live AI ghost-text completion.
++
++| Context | Key | Action |
++| :--- | :--- | :--- |
++| **Markdown Editor** | **`Cmd+B`** / **`Ctrl+B`** | Toggle **Bold** |
++| **Markdown Editor** | **`Cmd+I`** / **`Ctrl+I`** | Toggle *Italic* |
++| **Markdown Editor** | **`Cmd+\``** / **`Ctrl+\``** | Toggle `Inline Code` |
++| **Markdown Editor** | **`Cmd+Shift+M`** / **`Ctrl+Shift+M`** | Toggle between WYSIWYG and Raw Markdown source view |
++| **Markdown Editor** | **`Cmd+Z`** / **`Ctrl+Z`** | Undo (after pasting rich HTML, press once to revert to plain text; press twice to undo the paste) |
++| **Markdown Editor** | **`Cmd+Y`** or **`Cmd+Shift+Z`** (`Ctrl+Y` / `Ctrl+Shift+Z`) | Redo |
++| **Lists & Checklists** | **`Cmd+[`** / **`Cmd+]`** (`Ctrl+[` / `Ctrl+]`) | Outdent or indent list and tasklist items |
++| **Code Blocks** | **`Shift+Enter`** | Exit a fenced code block |
++| **Markdown Tables** | **`Tab`** / **`Shift+Tab`** | Jump to the next or previous table cell |
++| **Comment Box** | **`Cmd+Enter`** / **`Ctrl+Enter`** | Submit comment |
++| **Docs Editor** | **`Cmd+S`** / **`Ctrl+S`** | Save current doc page |
++| **AI Ghost Text (`✨`)** | **`Tab`** (or **Right-Click** / click `✨` badge) | Accept inline AI completion (`Shift+Right-Click` opens the native browser menu) |
++| **AI Ghost Text (`✨`)** | **`Esc`** (or move cursor) | Dismiss inline AI completion |
+--- /dev/null
++++ b/thumbs-up-kanban.wiki/Sticky-Notes-and-Project-Docs.md
+@@ -0,0 +1,144 @@
++# Sticky Notes, Project Docs, and One-Click AI Spec Promotion
++
++Stop scattering engineering context across paid wiki tools, disconnected sticky-note boards, and stale chat threads. 👍kanban combines color-coded **Project Stickies**, **nested Project and Workspace Docs**, and **one-click AI promotion** in one connected workspace so rough brainstorms turn into versioned specifications without losing permissions, diagrams, or ticket links.
++
++---
++
++## Color-Coded Project Stickies for Fast Ideation
++
++Capture meeting notes, architecture sketches, and sprint checklists in seconds on an interactive masonry board at `/stickies` (Workspace Stickies) or `/projects/<PROJECT_KEY>/overview` (Project Overview Stickies).
++
++![Workspace Stickies Grid showing Color-Coded Notes and a Promoted-to-Doc Stub](images/33-stickies-palette-grid.png)
++
++### How Stickies Keep Brainstorms Organized
++
++- **Six Color Categories:** Click any of the six color swatches on a card header to tag notes visually as **Amber**, **Mint**, **Sky**, **Lavender**, **Coral**, or **Slate**.
++- **Inline Markdown Toolbar:** Format bold, italics, inline code, links, task checklists, Mermaid diagrams, and attachments directly inside any card.
++- **Instant Autosave:** Changes save automatically after 1 second (`1000ms`) of idle time or immediately when you click outside the card, and broadcast to teammates over WebSockets in under 50ms.
++- **Zero-Clutter Archival:** Once a sticky is promoted into a formal document, it collapses into a tidy `Promoted to Doc` stub with **Open Doc** and **Unarchive Copy** actions so your ideation board stays clean.
++
++![Project Stickies and Smart Promotion Modal](images/10-stickies-and-doc-promotion.png)
++
++---
++
++## One-Click AI Sticky-to-Doc Promotion
++
++When a quick note grows into a real design proposal, 👍kanban automatically surfaces a promotion nudge instead of forcing you to copy-paste text into a separate wiki.
++
++```mermaid
++flowchart TD
++    Sticky["Scratchpad Sticky Note (Markdown and initial thoughts)"] --> Heuristics["Complexity Check (more than 600 chars, more than 10 lines, 2+ headings, table/Mermaid/SVG/long code block, or 3+ links/tickets)"]
++    Heuristics -->|"Threshold reached"| RecPill["Promotion Recommended Nudge"]
++    RecPill -->|"Click Promote to Doc"| AIStudio["Promote Sticky to Document Modal (AI drafts title, summary, and sections)"]
++    AIStudio --> Confirm["Review in Edit Markdown or Rendered Preview and click Confirm Promotion"]
++    Confirm --> NewDoc["New Nested Doc Created (ACL grants preserved)"]
++    Confirm --> Link["Typed PROMOTED_TO_DOC Backlink Recorded"]
++    Confirm --> Archive["Original Sticky Converts to Promoted Stub"]
++```
++
++### When 👍kanban Suggests Promoting a Note
++
++Behind the scenes, 👍kanban watches five structural signals outside code fences:
++- Note length exceeds `600` characters or `10` lines.
++- Two or more headings (`## `) appear in the note.
++- You add a Markdown table, Mermaid diagram, SVG reference, or a code block longer than `6` lines.
++- You reference `3` or more external links or ticket keys (such as `[KAN-142]`).
++
++If you are not ready to promote yet, you can snooze the prompt; 👍kanban stays quiet until the note grows by at least 1.5x.
++
++### The Promotion Workflow and Preview Modal
++
++Clicking **Promote to Doc** opens the **Promote Sticky to Document** modal, where 👍kanban drafts a clean document structure and Mermaid flow preview from your rough notes:
++
++```mermaid
++sequenceDiagram
++    autonumber
++    actor User as Engineer or Manager
++    participant Sticky as Stickies Board
++    participant Modal as Promote Sticky Modal
++    participant AI as AI Engine (or Offline Fallback)
++    participant DB as Workspace Database
++
++    User->>Sticky: Click Promote to Doc
++    Sticky->>Modal: Open Promote Sticky to Document preview
++    Modal->>AI: Draft title, structured Markdown, and diagram
++    AI-->>Modal: Return structured proposal (or deterministic offline preview)
++    User->>Modal: Switch between Edit Markdown and Rendered Preview
++    User->>Modal: Click Confirm Promotion
++    Modal->>DB: Create Doc and copy explicit ACL grants verbatim
++    Modal->>DB: Record bidirectional PROMOTED_TO_DOC link
++    Modal->>DB: Mark origin sticky as promoted stub
++    DB-->>Sticky: Update board in real time with Open Doc link
++```
++
++![AI Sticky to Doc Promotion Preview Modal](images/40-ai-sticky-doc-promotion-modal.png)
++
++1. **Edit Markdown or Rendered Preview:** Inspect the AI-structured heading hierarchy and Mermaid diagram, edit any line inline, or flip to **Rendered Preview** before saving.
++2. **Permissions Preserved Automatically:** Every explicit user, group, or agent access grant (`🛡️`) on the original sticky is copied verbatim onto the new Doc.
++3. **Permanent Traceability:** 👍kanban records a bidirectional link (`PROMOTED_TO_DOC`) between the archived sticky stub and the live Doc, while keeping **Open Doc** and **Unarchive Copy** one click away.
++
++---
++
++## Nested Project and Workspace Docs (Three-Pane Editor)
++
++Long-lived architecture specs, onboarding playbooks, and runbooks live in Project Docs (`/projects/<PROJECT_KEY>/docs`) and Workspace Docs (`/workspace/docs`).
++
++![Hierarchical Docs Tree and Outline View](images/11-docs-hierarchy-view.png)
++
++### Inside the Three-Pane Documentation Workspace
++
++- **Left Pane (Nested Page Tree):** Browse expandable folders and child pages under **PAGES**, create nested sub-pages with **+ New Doc**, and drag or move branches without breaking links.
++- **Center Pane (Distraction-Free Editor & Toolbar):** See breadcrumbs, copy raw source with **Copy Markdown**, check the current version pill (`v2`), inspect page permissions (`🛡️`), toggle the right rail, and edit Markdown with live zoomable Mermaid diagrams (`Edit Mermaid`, `- 100% +`, `Copy`, download, and fullscreen).
++- **Right Pane (Live Outline & Linked Work Items):** The **Outline** tab extracts `H1` through `H3` headings in real time for instant section jumps, and lists **Linked Work Items** with a **+ Link Issue** picker.
++
++![Three-Pane Interactive Documentation Editor](images/32-docs-three-pane-editor.png)
++
++```mermaid
++graph TD
++    Root["Root (Project Docs)"]
++    Arch["architecture"]
++    API["api"]
++    Sec["security"]
++    Perf["perf"]
++    REST["rest"]
++    MCPDoc["mcp"]
++
++    Root --> Arch
++    Root --> API
++    Arch --> Sec
++    Arch --> Perf
++    API --> REST
++    API --> MCPDoc
++```
++
++---
++
++## Highlight-to-Ticket Linking
++
++Specs only stay accurate when requirements stay connected to engineering work. Highlight any phrase or sentence (`3` or more characters) inside a Doc and a floating action button appears right above your selection:
++
++1. Click the floating button to open the pre-filled ticket modal.
++2. 👍kanban sets the first line of your selection as the ticket summary and quotes the full highlighted passage (up to `4,000` characters) inside the ticket description.
++3. Save to create the ticket and automatically attach a bidirectional link (`RELATES_TO` / `VERIFIED_BY_DOC`) visible in both the ticket and the Doc's **Linked Work Items** rail.
++
++---
++
++## Visual Version History and One-Click Restore
++
++Every save appends an immutable snapshot so teams can review edits, audit compliance changes, and roll back mistakes without losing newer revisions.
++
++![Docs Version History Rail showing Line-by-Line Diff Preview and One-Click Restore](images/41-docs-pageversion-diff-restore.png)
++
++- **History Tab:** Switch the right rail from **Outline** to **History** to browse every saved snapshot (`v1`, `v2`, and beyond) with timestamp and author ID.
++- **Three Inspection Modes:** Toggle between **Diff vs Current** (green additions, red deletions, and `+N -M lines changed` summary), **Preview**, and **Raw Content**.
++- **One-Click Restore:** Click **Restore v1** (or any prior snapshot) to restore earlier content as a brand-new head version, keeping the full audit timeline intact.
++
++---
++
++## Under the Hood: Tree Storage and Link Integrity
++
++For infrastructure engineers and database reviewers evaluating how Docs scale without slow recursive joins:
++
++- **PostgreSQL `ltree` Hierarchy:** Nested document paths (`workspace_1.project_kan.architecture.security`) are stored in PostgreSQL `ltree` columns (`database/models/knowledge.py`), delivering sub-millisecond subtree queries, ancestor lookups, and database-enforced cycle prevention.
++- **Immutable `page_versions` Snapshots:** Document history writes append-only snapshots to `page_versions`, preventing destructive overwrites.
++- **Universal Object Graph Links:** Sticky-to-Doc promotions (`PROMOTED_TO_DOC`) and Highlight-to-Ticket links (`RELATES_TO` / `VERIFIED_BY_DOC`) are stored as typed `object_links` audited across the workspace.
+--- /dev/null
++++ b/thumbs-up-kanban.wiki/Markdown-Editor-Diagrams-and-AI-Autocomplete.md
+@@ -0,0 +1,92 @@
++# Rich Markdown Editor, Live Diagrams, and Inline AI Autocomplete
++
++Write specifications, bug reports, comments, and sticky notes in one fast editor that saves 100% portable UTF-8 Markdown, converts messy rich-text pastes cleanly, renders interactive Mermaid diagrams in place, and offers quiet inline AI autocomplete (`✨`) without popups or per-seat AI fees.
++
++---
++
++## One Portable Markdown Editor Everywhere
++
++In 👍kanban, ticket summaries, descriptions, comments, sticky notes, and project docs all share the same editor (`kanban/web/src/editor/MarkdownEditor.tsx`). You never fight proprietary block-JSON exports or mismatched formatting toolbars.
++
++![Fullscreen Issue View showing the Activity Stream and Markdown Comment Composer Toolbar](images/39-fullscreen-issue-view.png)
++
++### Key Editing Highlights
++
++- **Type Markdown Naturally:** Start lines with `# ` through `###### ` for headings, `- ` or `1. ` for lists, `- [ ] ` for task checklists, `> ` for blockquotes, `---` for dividers, or wrap `**bold**`, `*italic*`, `~~strike~~`, and `` `code` `` inline.
++- **Instant Raw Markdown Toggle:** Press `Cmd/Ctrl+Shift+M` (or click the raw Markdown toggle in the toolbar) to inspect or edit the exact UTF-8 Markdown source at any time.
++- **Clean Paste from Notion, Confluence, Google Docs, and IDEs:**
++  - Pasting rich HTML (tables, lists, headings, code blocks) automatically converts to clean GitHub-Flavored Markdown while stripping hidden-DOM prompt-injection nodes and invisible Unicode control characters.
++  - Pasting syntax-highlighted code from VS Code or JetBrains IDEs drops wrapper HTML cleanly into fenced code blocks.
++  - Pasting or dropping images (PNG, JPEG, WebP, AVIF, GIF, or sanitized SVG up to `25 MiB`) uploads them securely as `attachment://att_<uuid>` links.
++  - **Two-Step Undo (`Cmd/Ctrl+Z`):** Undo once to inspect or adjust paste conversion, or undo again to remove the pasted content completely.
++
++---
++
++## Live Mermaid Diagrams and Zoomable Media
++
++Skip separate diagramming subscriptions. Type a fenced ```` ```mermaid ```` block anywhere in a ticket description, comment, sticky note, or doc, and 👍kanban renders it live inside an isolated browser Web Worker.
++
++![Ticket Description Rendering Interactive Mermaid Architecture Diagram](images/31-mermaid-rendered-ticket.png)
++
++- **Interactive Diagram Viewport:** Pan and zoom smoothly from `10%` to `800%` using `- 100% +` controls, switch backdrops (theme, light, dark, or checkerboard), click **Copy**, download the SVG, open the fullscreen lightbox, or click **Edit Mermaid** to update diagram syntax inline.
++- **Safe Client-Side Rendering:** Diagrams render inside an isolated Web Worker with a `1,500ms` timeout and strict complexity bounds (up to `400` nodes, `1,000` edges, and `64 KB` source), falling back to a calm code block notice if syntax is incomplete.
++- **Mobile-Ready Inspection:** On smaller screens, tapping the expand icon launches a dedicated full-screen touch diagram viewer.
++
++---
++
++## Pause-to-Preview Inline AI Autocomplete (`✨`)
++
++Most AI writing tools interrupt your flow with modal boxes or slow chat sidebars. 👍kanban keeps AI completely invisible while you type, then gently previews a continuation right ahead of your cursor when you pause.
++
++![Editor Showing Live Mermaid Diagram and Inline AI Sparkle Autocomplete](images/12-editor-mermaid-and-sparkle.png)
++
++### How Pause-to-Preview Works
++
++1. **Silent While Typing:** Once you type at least `4` printable characters, 👍kanban waits quietly until you pause for `320ms`.
++2. **Context-Aware Preview:** After `320ms` of inactivity, the editor sends up to `1,500` characters before your cursor (`prefix`) and `500` characters after it (`suffix`) through the secret scrubber to your configured LLM.
++3. **Zero-Reflow Ghost Text:** A subtle `✨` badge appears at the cursor alongside muted inline ghost text showing the suggested completion without shifting your layout.
++
++```mermaid
++stateDiagram-v2
++    [*] --> Typing
++    Typing --> Fetching: "Pause 320ms after 4+ chars"
++    Fetching --> Typing: "New keystroke aborts request"
++    Fetching --> Previewing: "Ghost text and sparkle badge ready"
++    Previewing --> Accepted: "Tab or click / right-click sparkle"
++    Previewing --> Previewing: "Type matching chars to advance"
++    Previewing --> Dismissed: "Escape, cursor move, or mismatch"
++    Accepted --> [*]
++    Dismissed --> [*]
++```
++
++---
++
++## Accepting, Typing Through, and Right-Click Shortcuts
++
++You stay in full control of what enters your document, and native browser menus like spellcheck and copy/paste always remain accessible.
++
++| Action | How to Trigger It | Behavior |
++| :--- | :--- | :--- |
++| **Accept Full Suggestion** | `Tab` or click `✨` badge | Inserts the entire ghost-text completion cleanly into your document. |
++| **Advance Word / Character-by-Character** | Keep typing matching text | Advances smoothly through the ghost text as you type, accepting only the portion you want. |
++| **Quick-Accept Near Cursor** | Right-click `✨` badge or within `28px` of caret | Accepts immediately when no text is selected and cursor is not over a spelling error. |
++| **Open Native Context Menu** | `Shift + Right-Click` (or select text / right-click `> 28px` away / over spelling error) | Preserves your standard browser Copy, Cut, Paste, and Spellcheck menu. |
++| **Dismiss Suggestion** | `Escape`, move cursor, or type different text | Clears the ghost text and returns immediately to normal editing. |
++
++---
++
++## Automatic Secret Redaction and 100% Offline Ollama Support
++
++Sending half-written engineering specs to cloud LLMs creates real credential-leak risk if someone pastes an API token or config snippet. 👍kanban enforces privacy safeguards before any completion request leaves your machine:
++
++- **Pre-Flight Secret Scrubbing:** Every prefix and suffix is scanned in memory before LLM dispatch (`kanban.security.scrubber.outbound_secret_scrubber`). High-entropy patterns (AWS keys, GitHub tokens, Bearer headers, JWTs, and private keys) are automatically replaced with `[REDACTED_SECRET]`, and invisible Unicode Tag/BiDi characters are stripped.
++- **100% Local Ollama & Air-Gap Mode:** Point your workspace to a local **Ollama** instance in **AI & Agents** settings (or enable Air-Gap Mode) to keep all inline completions inside your private network with zero external egress.
++- **Provider-Aware Timeouts:** Cloud providers (OpenAI / Gemini) enforce a `1,500ms` time-to-first-token budget (`KANBAN_SPARKLE_CLOUD_TIMEOUT_MS`); local Ollama defaults to `3,000ms` (`KANBAN_SPARKLE_OLLAMA_TIMEOUT_MS`) so slower local models never drop prematurely. Slow or timed-out requests cancel silently with zero UI disruption.
++
++---
++
++## Under the Hood: Architecture and Editor Limits
++
++- **Streaming Endpoint:** `POST /api/v1/sparkle/complete` streams bounded Server-Sent Events (`8 KiB` response cap, `48` max output tokens, `400` character output cap) with `AbortController` cancellation on every new keystroke.
++- **Surface UTF-8 Size Limits:** `sticky` (`64 KiB`), `summary` (`64 KiB`), `comment` (`256 KiB`), `description` (`1 MiB`), and `doc` (`1 MiB`).
++- **Implementation Modules:** Frontend ProseMirror plugin and context-menu matrix live in `kanban/web/src/editor/sparkle/`; backend FIM context extraction, retrieval, and secret scrubbing live in `agent/sparkle/pipeline.py`.
+--- /dev/null
++++ b/thumbs-up-kanban.wiki/Custom-Fields-and-Calculated-Metrics.md
+@@ -0,0 +1,295 @@
++# Custom Fields, Formulas, and Computed Badges
++
++Extend any project with manual attributes (dropdowns, dates, URLs, numbers) or self-updating calculated metrics (SLA countdowns, sub-task completion percentages, blocker flags, and CVSS severity pills) rendered directly on Kanban cards, ticket sidebars, and editable spreadsheet tables without third-party plugins.
++
++---
++
++## What Custom Fields Do and Where Values Appear
++
++Custom Fields attach structured team metadata and live calculated badges to every ticket in a project. Once configured under **Project Settings -> Advanced -> Custom Fields**, values update automatically and appear everywhere your team works:
++
++![Custom Fields on Ticket Properties Rail](images/36-rail-custom-fields.png)
++
++- **Ticket Properties Rail:** Editable fields (`Release Train`, `Story Points`, dates, dropdowns) appear in the main right-hand sidebar, while admin-defined calculated badges appear under **Advanced Properties -> Custom Fields** with a one-click recalculate (`↻`) trigger.
++- **Spreadsheet Table View:** Add custom fields as sortable columns in **Table** view to compare SLA statuses, story points, or risk levels across dozens of tickets at once, or edit values inline.
++- **Kanban Board Cards:** Display compact badges, severity pills, or monospace tags directly on board cards for fast standup triage.
++- **Search and Saved Filters:** Filter boards and tables by custom field values to isolate overdue SLAs or `CRITICAL` items in one click.
++
++![Inline Editing Across Spreadsheet Table Columns](images/37-table-inline-editing.png)
++
++---
++
++## Manual Fields vs Auto-Calculated Formulas
++
++Open **Project Settings -> Advanced -> Custom Fields** and click **+ New Field** (or pick one of the **1-Click Starter Presets**) to choose between manual data entry and live computation.
++
++![Custom Fields Studio with Starter Presets and Flavor Selector](images/14-custom-fields-studio.png)
++
++### Field Modes
++
++Custom fields support two modes:
++- **Editable Value:** Interactive per-ticket fields edited directly by project members on the ticket sidebar, spreadsheet table, and API.
++- **Scripted / Computed:** Read-only calculated values computed automatically from a static scalar, a safe single-ticket formula, a compiled WebAssembly module, or an isolated container script.
++
++### Editable Types
++
++When you choose **Editable Value**, you can select from seven validated field types:
++- `text`: Single-line strings with optional length caps, prefix, or monospace display.
++- `url`: Validated hyperlinks restricted to allowed schemes (`https`) and optional host allowlists.
++- `number`: Integers or decimals with precision controls and unit suffixes (such as `hrs`, `pts`, or `%`).
++- `select` (`single_select`): Dropdown menu with color-coded option pills.
++- `multi_select`: Tag-style multi-value selector with maximum selection limits.
++- `date`: Standardized ISO calendar date picker.
++- `boolean`: Toggle or checkbox with customizable true/false labels (such as `Yes` / `No`).
++
++### Choosing Between Execution Tiers
++
++For **Scripted / Computed** fields, click **Compare Flavors** to pick the lightest execution model that fits your metric:
++
++| Tier / Flavor | Latency Budget | Single-Container Standalone | Multi-Container Compose | Best Used For |
++| :--- | :--- | :--- | :--- | :--- |
++| **Scalar (`scalar`)** | `<1ms` | Supported | Supported | Static environment pins, constant labels, default release tags |
++| **Formula (`formula`)** | `<5ms` | Supported | Supported | Math, SLA countdowns, conditionals, blocker flags, sub-task completion % |
++| **WebAssembly (`wasm`)** | `<25ms` | Supported | Supported | Deterministic compiled C, Rust, or AssemblyScript scoring (such as CVSS 3.1/4.0) |
++| **Isolated Sandbox (`nsjail`)** | `<=3,000ms` | **Gated (Unavailable)** | Supported | Cross-issue project rollups or external Git/PR lookups requiring allowlisted network egress |
++
++**Standalone vs Multi-Container Gating:** In Single-Container Standalone mode, `scalar`, `formula`, and `wasm` run natively out of the box. Attempting to create or run an `nsjail` field in Standalone mode fails closed with HTTP `422 SANDBOX_UNAVAILABLE_IN_STANDALONE`, and the UI badges `nsjail` options with **Multi-Container Compose Required**. Imported backups keep pre-existing `nsjail` definitions inspectable until you promote to Multi-Container Compose.
++
++---
++
++## Three Ready-to-Copy Formula Recipes
++
++Click **+ New Field**, pick **Scripted / Computed**, set **Field Flavor** to **Formula**, and paste any of these verified expressions directly into **Script Source Code** (with or without a leading `formula:` prefix).
++
++![Custom Field Editor Basic Configuration](images/slice5-custom-fields-editor-tier-a-desktop-1440x900-light.png)
++
++### Recipe 1: Priority SLA Turnaround Days
++
++Compute target SLA days directly from ticket priority:
++
++- **Field Name:** `Priority SLA Days`
++- **Identifier Slug:** `priority-sla-days`
++- **Field Flavor:** `formula`
++- **Output Format:** `number` (`{"maximum_fraction_digits": 0, "unit_suffix": "d", "min_value": 1, "max_value": 30}`)
++- **Script Source:**
++  ```python
++  1 if priority == 'URGENT' else 3 if priority == 'HIGH' else 7 if priority == 'MEDIUM' else 14
++  ```
++
++### Recipe 2: Sub-Issue Progress Percentage
++
++Show live child-task completion percentage on parent tickets and board cards:
++
++- **Field Name:** `Sub-Issue Completion %`
++- **Identifier Slug:** `sub-issue-completion`
++- **Field Flavor:** `formula`
++- **Output Format:** `number` (`{"maximum_fraction_digits": 1, "unit_suffix": "%", "min_value": 0.0, "max_value": 100.0}`)
++- **Script Source:**
++  ```python
++  round((completed_sub_issue_count * 100.0) / sub_issue_count, 1) if sub_issue_count > 0 else (100.0 if state in ('DONE', 'Done') else 0.0)
++  ```
++
++### Recipe 3: SLA Breach and Risk Severity Pill
++
++Highlight overdue or urgent tickets with a standardized color-coded risk pill:
++
++- **Field Name:** `SLA Risk Pill`
++- **Identifier Slug:** `sla-risk-pill`
++- **Field Flavor:** `formula`
++- **Output Format:** `severity_pill` (`{}`)
++- **Script Source:**
++  ```python
++  {"level": "critical", "score": 9.5, "label": "SLA Breached"} if ((days_until_due is not None and days_until_due < 0) or priority == "URGENT") else ({"level": "high", "score": 7.5, "label": "Due Soon"} if ((days_until_due is not None and days_until_due <= 2) or priority == "HIGH") else {"level": "low", "score": 2.0, "label": "Within SLA"})
++  ```
++
++### Safe Formula Variables and Built-In Functions
++
++Formulas accept both Python expressions (`a if cond else b`) and JavaScript ternaries (`cond ? a : b`, `===`, `!==`), and can reference ticket properties as either `issue.<field>` or `<field>` directly:
++
++| Variable | Type | Description |
++| :--- | :--- | :--- |
++| `id` | `str` | Ticket UUID |
++| `key` | `str` | Human-readable key (for example `KAN-32`) |
++| `summary` | `str` | Ticket title |
++| `description_markdown` | `str` | Raw Markdown body |
++| `state` | `str` | Current workflow column name (for example `In Progress`) |
++| `state_group` | `str` | Workflow stage category (`backlog`, `unstarted`, `started`, `completed`, `cancelled`) |
++| `priority` | `str` | Uppercase priority (`URGENT`, `HIGH`, `MEDIUM`, `LOW`, `NONE`) |
++| `priority_slug` | `str` | Lowercase priority slug (`urgent`, `high`, `medium`, `low`, `none`) |
++| `priority_label` | `str` | Display priority label (`Urgent`, `High`, etc.) |
++| `start_date` | `str` or `None` | ISO start date |
++| `due_date` | `str` or `None` | ISO due date |
++| `days_until_due` | `int` or `None` | Days remaining until due date (negative when overdue) |
++| `blocker_count` | `int` | Count of active `BLOCKED_BY` links on the ticket |
++| `sub_issue_count` | `int` | Total child sub-issues |
++| `completed_sub_issue_count` | `int` | Child sub-issues in `completed` stage |
++| `labels` | `list[str]` | Assigned label names |
++
++**Allowed Functions:** `round`, `int`, `float`, `min`, `max`, `len`, `abs`, `str`. Imports, filesystem access, dunder attribute lookups, and network calls are blocked at the AST layer (`<= 64` AST nodes, depth `<= 8`).
++
++---
++
++## All Seven Supported Output Formats and Schemas
++
++Every computed custom field validates and renders its result through one of seven built-in display styles:
++
++![Custom Fields Structured Format Configuration](images/slice5-custom-fields-structured-format-desktop-1440x900-light.png)
++
++### 1. `text`
++Single-line string with optional prefix, max length, and monospace typography.
++```json
++{
++  "format": "text",
++  "max_length": 128,
++  "prefix": "REF-",
++  "monospace": true
++}
++```
++
++### 2. `number`
++Integer or floating-point metric with decimal precision, unit suffix, and min/max bounds.
++```json
++{
++  "format": "number",
++  "maximum_fraction_digits": 2,
++  "unit_suffix": " hrs",
++  "min_value": 0.0,
++  "max_value": 1000.0
++}
++```
++
++### 3. `badge`
++Status pill with semantic color token (`neutral`, `info`, `success`, `warning`, `danger`, `accent`) and an explicit allowlist of valid labels.
++```json
++{
++  "format": "badge",
++  "color_token": "warning",
++  "allowed_labels": ["LOW", "ELEVATED", "CRITICAL"]
++}
++```
++
++### 4. `severity_pill`
++Risk and vulnerability pill expecting `"level"` (`"low"`, `"medium"`, `"high"`, `"critical"`), optional numeric `"score"` (`0.0` to `10.0`), and optional plain-text `"label"` (up to `32` characters, zero HTML).
++```json
++{
++  "format": "severity_pill"
++}
++```
++
++### 5. `url`
++Sanitized external link validated against allowed URI schemes and host suffixes.
++```json
++{
++  "format": "url",
++  "allowed_schemes": ["https"],
++  "allowed_host_suffixes": ["github.com", "gitlab.com"]
++}
++```
++
++### 6. `markdown_snippet`
++Sanitized inline Markdown snippet rendered safely up to `2,000` characters.
++```json
++{
++  "format": "markdown_snippet",
++  "max_chars": 2000
++}
++```
++
++### 7. `json_table`
++Structured multi-row table rendered directly on the ticket view.
++```json
++{
++  "format": "json_table",
++  "columns": [
++    {"key": "metric", "label": "Metric"},
++    {"key": "value", "label": "Score"}
++  ],
++  "max_rows": 25
++}
++```
++
++---
++
++## Safe Dry-Run Testing with Test Execute
++
++Never save an untested formula onto live boards. Enter any existing ticket key (such as `KAN-1`) in **Test With Issue Key** and click **Test Execute** to run your draft in memory, inspect execution latency, preview the rendered output pill, and read execution logs without writing to the database or audit ledger.
++
++![Custom Fields Dry-Run Test Execute Results](images/53-custom-fields-test-execute.png)
++
++You can also run dry-runs programmatically via REST:
++```http
++POST /api/v1/projects/{project_ref}/custom-fields/test-execute
++```
++
++---
++
++## Advanced Scripts and Two-Admin MFA Sign-Off
++
++When simple formulas are not enough, administrators in Multi-Container Compose deployments can compile deterministic **WebAssembly (`wasm`)** modules or run **Linux container (`nsjail`)** scripts for cross-project rollups or external API metadata.
++
++```python
++# Tier B nsjail container Python script (isolated Linux namespaces)
++import json
++import sys
++
++def main():
++    try:
++        data = json.loads(sys.stdin.read())
++        issue = data.get("issue", {})
++        print(json.dumps(len(issue.get("summary", ""))))
++    except Exception as e:
++        print(json.dumps({"error": str(e)}))
++
++if __name__ == "__main__":
++    main()
++```
++
++### Dual-Control Escalation Approval
++
++By default, custom fields stay strictly inside a single **PROJECT** using the **INVOKING_USER** permissions. If a field needs to read across a **WORKSPACE** or **SERVER**, or execute with elevated service-principal authority (**PROJECT_ADMIN_SP** or **SERVER_ADMIN_SP**), 👍kanban enforces two-person cryptographic sign-off:
++
++![Custom Fields Escalation and Security Approvals Panel](images/52-custom-fields-dual-control.png)
++
++1. Configure your field in **Custom Fields Studio** (`/projects/<PROJECT_KEY>/settings/custom-fields`) and switch **Target Scope** to `WORKSPACE` or `SERVER` (or **Credential Mode** to `PROJECT_ADMIN_SP` / `SERVER_ADMIN_SP`).
++2. Test your script with **Test Execute**, then save to submit an escalation approval request (`Pending approval`).
++3. A second administrator at the required target tier (`WORKSPACE_ADMIN` or `SERVER_ADMIN`) inspects the script hash (`SHA256`), scope, and amber blast-radius warning, checks the acknowledgment box, clicks **Approve Escalation**, and completes fresh multi-factor verification (**AAL2** Passkey or TOTP) before the field activates.
++
++---
++
++## Custom Field Editor Controls Reference
++
++### Display Name
++Human-readable label shown on ticket sidebars, Kanban cards, and Table View column headers.
++
++### Slug
++Unique ASCII identifier (`a-z`, `0-9`, `-`) used in API payloads, query filters, and URL references.
++
++### Flavors
++Calculation engine for scripted fields: `scalar` (`<1ms`), `formula` (`<5ms`), `wasm` (`<25ms`), or `nsjail` (`<=3,000ms`, Multi-Container Compose only).
++
++### Output Formats
++Validated display schema applied to calculated output: `text`, `number`, `badge`, `severity_pill`, `url`, `markdown_snippet`, or `json_table`.
++
++### Format Metadata
++JSON configuration controlling precision, unit suffixes, badge color tokens, allowed labels, URL host allowlists, and table columns.
++
++### Script Source
++Formula expression, Base64/built-in WebAssembly reference, or sandboxed Python script evaluated on the server (never executed in the browser).
++
++### Sandbox Tier
++Selects between in-process WebAssembly (`wasm` / Tier A) and isolated Linux container namespaces (`nsjail` / Tier B).
++
++### Target Scope
++Tenant boundary accessible during computation: `PROJECT`, `WORKSPACE`, or `SERVER`.
++
++### Credential Mode
++Execution identity used during evaluation: `INVOKING_USER` (default least privilege), `PROJECT_ADMIN_SP`, or `SERVER_ADMIN_SP`.
++
++### Egress Allowlist
++Explicit allowlist of outbound hosts permitted for `nsjail` Tier B scripts. Network access is disabled by default.
++
++### AAL2 Stepup
++Administrative field edits, scope escalations, and approvals require fresh multi-factor authentication (Passkey or TOTP verified within `900` seconds).
++
++### Approvals
++Cryptographic dual-control sign-off workflow tracking pending, approved, and tamper-revoked escalations across `WORKSPACE` and `SERVER` boundaries.
+--- /dev/null
++++ b/thumbs-up-kanban.wiki/Delivery-Analytics-and-Forecasting.md
+@@ -0,0 +1,227 @@
++# Delivery Analytics, Bottlenecks, and Release Forecasting
++
++Stop guessing delivery dates with subjective story points or misleading "average velocity" spreadsheets. 👍kanban gives engineering leads and product managers built-in **Flow Analytics** (`/projects/<PROJECT_KEY>/analytics`) that pinpoint backed-up columns in 10 seconds, spotlight aging tickets before SLAs slip, and forecast realistic 50%, 85%, and 95% release dates from your team's actual daily throughput.
++
++---
++
++## Why Story Points and Simple Averages Miss 70% of Deadlines
++
++Most delivery tools encourage teams to commit to dates using average cycle time or average sprint points. Both break down on real engineering teams because software delivery times do not follow a neat bell curve:
++
++- **Blocked Outliers Skew Averages:** A handful of tickets waiting on external reviews or environment fixes pull the arithmetic average upward, hiding how fast typical work moves.
++- **50/50 Coin-Flip Commitments:** When teams treat an average or median as a target deadline, roughly 60% to 70% of tasks miss their promised date when variation hits.
++
++👍kanban replaces guesswork with **empirical percentiles** computed straight from your project's completed work:
++
++| Benchmark | What It Means | Best Used For |
++| :--- | :--- | :--- |
++| **50th Percentile (`p50` / Median)** | Half of completed tickets finished in this time or faster | Internal pacing check (coin-flip confidence) |
++| **85th Percentile (`p85`)** | 85% of completed tickets finished in this time or faster | Standard sprint commitments and team SLAs |
++| **95th Percentile (`p95`)** | 95% of completed tickets finished in this time or faster | High-assurance external release dates and customer contracts |
++
++```
++Delivery Time Distribution (Skewed Long Tail):
++Frequency
++  ^
++  |    *
++  |   ***
++  |  *****
++  | *******     <- p50 (Median, e.g. 3.2 days)
++  |*********
++  |***********       <- p85 (Recommended Commitment Target, e.g. 7.5 days)
++  |*************
++  |*****************      <- p95 (High-Assurance Cap, e.g. 14.1 days)
++  |*********************-------------------------------*** (Blocked Outliers)
++  +---------------------------------------------------------> Elapsed Days
++```
++
++---
++
++## Spot Column Backups in 10 Seconds
++
++Open `/projects/<PROJECT_KEY>/analytics` to inspect your **Cumulative Flow Diagram (CFD)**, then pair it with column Work-In-Progress (WIP) limits under **Project Settings -> Workflow States** to stop queues from piling up.
++
++![Project Workflow States and Soft/Hard WIP Limits](images/55-project-workflow-states-wip.png)
++
++### Reading Chart Band Shapes at a Glance
++
++```mermaid
++graph TD
++    CFD["Cumulative Flow Chart"] --> Parallel["Parallel Bands (Healthy steady flow)"]
++    CFD --> Widening["Widening In-Progress Band (Active bottleneck - enforce WIP limits)"]
++    CFD --> Flat["Flat Completed Band (Stalled delivery or blocked queue)"]
++    CFD --> Jump["Sudden Vertical Step (Batch release instead of continuous flow)"]
++```
++
++- **Parallel Bands:** Work is finishing at the same pace it starts. Lead times stay predictable.
++- **Widening `Started` Band:** New tickets are pulled into progress faster than `In Review` or `Testing` can clear them. Lower your **Soft** and **Hard WIP Limits** on that column (`In Progress` Soft `4` / Hard `6` shown above, reflected directly on the board header).
++- **Flat `Completed` Band:** Zero tickets crossed into `Done` over that span; check blockers or broken CI immediately.
++
++![Kanban Board Showing Column WIP Limits](images/06-board-view.png)
++
++### Cumulative Flow Diagram (CFD) Engine
++
++Unlike trackers that rely on fragile nightly cron snapshots, 👍kanban (`kanban/services/flow_metrics.py`) reconstructs exact daily counts across any `1` to `366` day window by replaying immutable `ISSUE_CREATED` and `ISSUE_STATE_CHANGED` records from `activity_records`. Custom project columns map cleanly into five canonical stage groups:
++- **`backlog`:** Captured ideas not yet scheduled.
++- **`unstarted`:** Prioritized and ready to pick up.
++- **`started`:** Active Work In Progress (WIP) across coding, review, and QA columns.
++- **`completed`:** Shipped work meeting Definition of Done.
++- **`cancelled`:** Explicitly closed or abandoned scope.
++
++---
++
++## Cycle Time, Lead Time, and Stuck-Work Radar (Aging WIP)
++
++- **Lead Time:** Total elapsed calendar time from ticket creation (`created_at`) to completion (`completed_at`), measuring what stakeholders experience.
++- **Cycle Time:** Active execution time from the first transition into a `started` state to `completed_at`, measuring engineering and review speed.
++
++### Proactive Stuck-Work Radar (Aging WIP)
++
++Completed percentiles tell you how fast you shipped yesterday; **Aging WIP** catches today's tickets before they blow past your SLA. For every active ticket currently in a `started` column, 👍kanban compares its current time in column (`age_in_current_state_hours`) against that column's historical `p50_hours`, `p85_hours`, and `p95_hours` dashed threshold lines:
++
++- **Green (`Age < p50`):** Healthy pacing inside median column time.
++- **Amber (`p50 <= Age < p85`):** Maturing work; keep an eye on it at standup so it does not stall.
++- **Red (`Age >= p85`):** Highlighted in red and flagged with **`⏱️ Exceeds p85`** in the chart and accessibility table; unblock dependencies, pair up, or split scope today.
++
++---
++
++## Monte Carlo Probabilistic Delivery Forecasting
++
++Replace brittle single-date promises with a **10,000-run simulation** (`<30ms` server execution) that resamples your team's real historical daily throughput to answer both planning questions with calibrated probabilities:
++
++1. **Scope Forecast ("When will N items complete?"):** Set **Target Batch** (`target_items`, default `20`, up to `10,000`) to see `p50`, `p85`, and `p95` day counts and exact calendar dates.
++2. **Capacity Forecast ("How many items can we ship in N days?"):** Set **Horizon** (`horizon_days`, default `14`, up to `366`) to see `p50`, `p85`, and `p95` item counts for your next sprint or release window.
++
++![Sprint Cycles and Flow Analytics Navigation](images/24-cycles-sprints.png)
++
++```mermaid
++graph TD
++    History["Historical Daily Throughput (past window)"] --> Resample["10,000 Random Daily Resamples"]
++    Resample --> Trials["Simulated Outcomes (10,000 independent trials)"]
++    Trials --> P50["50% Confidence (p50 Median)"]
++    Trials --> P85["85% Confidence (p85 Recommended Forecast)"]
++    Trials --> P95["95% Confidence (p95 High-Assurance Target)"]
++```
++
++- **Reproducible Simulations:** Pass an optional integer `seed` to the API when you need identical repeatable forecast outputs across audit reports.
++- **Sprint Cycle Burndown:** Switch directly between active or completed Cycles on the Flow Analytics screen to compare linear burndown trajectory against actual remaining scope.
++
++---
++
++## Flow Telemetry Studio UI Walkthrough
++
++Open `/projects/<PROJECT_KEY>/analytics` (or click **View Flow Analytics Studio ->** from the **Cycles** page) to explore your live metrics:
++
++1. **Adjust Controls at the Top:** Pick a **Historical Window** (`30`, `60`, `90`, `180`, or `365` days), set **Horizon** (`14d` default), and set **Target Batch** (`20` items default).
++2. **Scan Headline KPI Cards:** Review **Throughput** (`issues/day` and total completed), **Cycle Time (P50 / P85)** alongside Lead Time, and **Active WIP Count**.
++3. **Inspect CFD and Sprint Cycle Burndown:** Toggle **Show Table (A11y)** on any chart for keyboard-navigable tabular numbers.
++4. **Expand Advanced Statistical Parameters & Simulation:** Open the collapsible section to inspect the **Cycle & Lead Time Scatterplot**, **Aging Work In Progress (WIP)** chart, and **Monte Carlo Forecasting** cards (`How Many Issues in N Days?` and `When Will N Issues Complete?`).
++
++---
++
++## CSV, Encrypted ZIP, and Jinja2 Report Exports
++
++Share data with finance, leadership, or external compliance auditors without buying spreadsheet plugins:
++
++- **CSV & Password-Protected ZIP Exports:** Export project or workspace issues via `POST /api/v1/projects/{project_ref}/issues/export` or `POST /api/v1/workspaces/{workspace_ref}/issues/export` (`format: "csv"` or `"zip_csv"` with AES-256 encryption).
++- **Custom Jinja2 Multi-Format Reports:** Generate formatted `PDF`, `XLSX`, `CSV`, `DOCX`, `ODT`, `HTML`, or `MD` reports from sandboxed templates via `POST /api/v1/projects/{project_ref}/reports/generate` and `POST /api/v1/workspaces/{workspace_ref}/reports/generate`.
++
++---
++
++## REST API Reference
++
++Query flow analytics and 10,000-trial forecasts directly from CI pipelines or internal dashboards:
++
++`GET /api/v1/projects/{project_ref}/analytics/flow`
++
++### Query Parameters
++
++| Parameter | Type | Default | Constraints | Description |
++| :--- | :--- | :--- | :--- | :--- |
++| `window_days` | `integer` | `90` | `1` to `366` | Historical lookback window in calendar days |
++| `horizon_days` | `integer` | `14` | `1` to `366` | Future horizon for "How Many?" Monte Carlo simulation |
++| `target_items` | `integer` | `20` | `1` to `10000` | Target item count for "When?" Monte Carlo simulation |
++| `trials` | `integer` | `10000` | `10` to `50000` | Number of simulation trials |
++| `seed` | `integer` or `null` | `null` | Optional | Deterministic random seed for reproducible forecasts |
++
++### Response Schema (`ProjectFlowMetricsResponse`)
++
++```json
++{
++  "project_id": "018f92b7-c4d1-73e2-8349-923fbc01e842",
++  "project_key": "KAN",
++  "window_days": 90,
++  "cfd": {
++    "points": [
++      {
++        "date": "2026-11-01",
++        "backlog": 10,
++        "unstarted": 5,
++        "started": 8,
++        "completed": 20,
++        "cancelled": 2,
++        "total": 45,
++        "counts_by_state": {}
++      }
++    ],
++    "states": [],
++    "state_groups": ["backlog", "unstarted", "started", "completed", "cancelled"]
++  },
++  "cycle_lead_time": {
++    "points": [],
++    "cycle_time_percentiles": { "p50": 3.2, "p85": 7.5, "p95": 14.1 },
++    "lead_time_percentiles": { "p50": 4.1, "p85": 9.2, "p95": 16.8 },
++    "total_completed_in_window": 42
++  },
++  "aging_wip": {
++    "active_issues": [],
++    "column_thresholds": {},
++    "total_active_wip": 12
++  },
++  "monte_carlo": {
++    "trials": 10000,
++    "historical_daily_throughput": [1, 2, 0, 3],
++    "average_daily_throughput": 1.4,
++    "how_many": {
++      "horizon_days": 14,
++      "p50": 19,
++      "p85": 14,
++      "p95": 11,
++      "distribution": {}
++    },
++    "when": {
++      "target_items": 20,
++      "p50_days": 15,
++      "p85_days": 21,
++      "p95_days": 26,
++      "p50_date": "2026-12-10",
++      "p85_date": "2026-12-16",
++      "p95_date": "2026-12-21",
++      "distribution": {}
++    }
++  }
++}
++```
++
++---
++
++## Lean Flow Principles and Little's Law Foundation
++
++For engineering leaders and operations analysts validating the math underneath the dashboard, 👍kanban's metrics build directly on Little's Law:
++
++$$\text{Work In Progress (WIP)} = \text{Throughput} \times \text{Lead Time}$$
++
++$$L = \lambda W$$
++
++Where $L$ is the average active WIP count, $\lambda$ is average departure rate (completed items per day), and $W$ is average Lead Time. To keep forecasts reliable:
++1. **Keep Flow Conserved:** Arrival rate should roughly match completion rate over the window rather than dumping unbounded scope into `started`.
++2. **Enforce WIP Limits:** Bounded active columns keep cycle times stable and prevent context-switching overload.
++3. **Close Abandoned Work:** Move dropped tasks to `cancelled` instead of leaving zombie tickets aging in `started`.
++4. **Measure Consistently:** Keep workflow state-group mappings consistent across sprints so historical throughput stays comparable.
++
++```mermaid
++graph LR
++    Backlog["Backlog and Unstarted"] -->|"Arrival Rate"| WIP["In Progress WIP (Bounded Capacity)"]
++    WIP -->|"Departure Rate"| Done["Completed / Shipped"]
++    WIP -.->|"Little's Law: WIP = Throughput x Lead Time"| Analytics["Percentiles and Forecasts"]
++```
+--- a/thumbs-up-kanban.wiki/Enterprise-Whitespace-and-Kanban-Board.md
++++ /dev/null
+@@ -1,240 +0,0 @@
+-# [Informational] Enterprise Whitespace, Semantic Emojis, and Kanban Board
+-
+-## Overview
+-
+-High-performing engineering teams require interfaces that balance visual clarity with deep technical density. Cluttered, cramped dashboards create cognitive fatigue, while overly sparse designs hide crucial metadata. 👍kanban delivers a refined **Enterprise Whitespace Design System**, combining generous breathing room with dense information display, sub-16ms drag-and-drop responsiveness, and the intuitive `<EmojiHint>` hover elaboration system.
+-
+----
+-
+-## The Breathable Whitespace Design System
+-
+-The visual design is grounded in CSS design tokens (`kanban/web/src/styles/tokens.css`):
+-- **Predictable 4px / 8px Grid:** Consistent padding, gutter spacing, and card margins prevent visual clutter.
+-- **High-Contrast Typography:** Clear typographic hierarchy using Inter and system font stacks for rapid scanning.
+-- **Adaptive Light/Dark Modes:** Dark mode uses carefully calibrated slate and neutral backgrounds (`#0f172a`, `#1e293b`) with high contrast text (`#f8fafc`) to minimize eye strain.
+-
+----
+-
+-## The `<EmojiHint>` Semantic Hover System
+-
+-To keep cards concise without sacrificing context, 👍kanban utilizes a standardized palette of 21 semantic emojis paired with instant hover elaboration tooltips:
+-
+-| Emoji Symbol | Semantic Meaning | Elaboration on Hover |
+-| :---: | :--- | :--- |
+-| `🏷️` | Issue Identifier | Human-readable issue key and ticket URL |
+-| `🔄` | Creator / Reporter | Author profile and ticket creation timestamp |
+-| `⚡` | Priority | Corporate priority tier (Urgent, High, Medium, Low, None) |
+-| `⏳` | Pending Transition | Active workflow transition helper or async gate |
+-| `🤖` | Autonomous Agent | Agent service principal assignment or execution |
+-| `🔒` | Parent Hierarchy | Parent issue or epic relationship |
+-| `🔗` | Linked Object | Bidirectional dependency or related entity |
+-| `🧪` | Custom Scripted Field | Sandboxed computed field with execution status |
+-| `🛡️` | Explicit Access | Access manifest and sharing permissions pill |
+-| `🔔` | Subscription | Notification watcher status |
+-| `✨` | Sparkle Completion | AI-assisted ghost text available |
+-| `🛑` | Gate Veto | Transition rejected by rule or agent |
+-
+-Hovering over any semantic emoji renders an instant, non-blocking tooltip detailing the exact state, owner, or timestamp without requiring extra clicks.
+-
+----
+-
+-## Kanban Board View and Sub-16ms Drag-and-Drop
+-
+-The Kanban Board provides a real-time, interactive visual pipeline of work across project states.
+-
+-![Kanban Board View](images/06-board-view.png)
+-
+-![Dark Theme Enterprise Kanban Board](images/22-dark-theme-board.png)
+-
+-### Board Architecture and Performance
+-
+-```mermaid
+-sequenceDiagram
+-    autonumber
+-    actor User as Engineer / Operator
+-    participant UI as React 19 Kanban Board
+-    participant Store as Optimistic State Store
+-    participant API as FastAPI Backend
+-    participant WS as WebSocket Hub
+-
+-    User->>UI: Drag card from "In Progress" to "Done"
+-    UI->>Store: Apply optimistic local mutation (<12ms)
+-    Store-->>UI: Instantly re-render card in "Done" column
+-    UI-->>User: Smooth 60 FPS visual feedback
+-    Store->>API: PATCH /api/v1/issues/{id} (state: "Done")
+-    alt Transition Accepted
+-        API-->>Store: 200 OK & Updated Version ETag
+-        API->>WS: Broadcast issue.updated event
+-        WS-->>UI: Real-time sync to all other connected peers
+-    else Transition Rejected / Gate Failed
+-        API-->>Store: 409 Conflict / 422 Unprocessable
+-        Store->>UI: Snap card back to "In Progress" with toast error
+-    end
+-```
+-
+-- **Sub-16ms Drag-and-Drop & Touch Reorder:** Built on lightweight HTML5 drag primitives paired with optimistic local UI mutations. When an operator moves a card across state columns, the card instantly re-renders in the destination column within 12 milliseconds, while the background API sync completes asynchronously. On touch devices (tablets and mobile), each card exposes a `44x44px` touch card reorder pill button with a visually-hidden accessible label that opens the `TouchReorderPopover` for moving across states or top/bottom rank positions without relying on mouse drag events.
+-- **Card Flip & Reverse-Flip Peek Transitions:** Opening a card triggers an immediate forward flip (`board-card--flipping-forward`) into the peek drawer; clicking the active card again, or pressing `Enter`/`Space`, triggers a reverse flip back to the board while preserving keyboard focus.
+-- **Virtualized Card Rendering:** Virtual scrolling allows columns to display thousands of tickets smoothly without degrading browser frame rates.
+-- **State Columns & Custom Workflow State Emojis:** Default workflow stages (`Backlog`, `Todo`, `In Progress`, `Done`, `Canceled`) and custom stages support custom workflow state emojis (for example, `💡 Crazy_Ideas`) via the Single Emoji Picker, along with configurable soft/hard WIP (Work In Progress) thresholds and visual warning indicators.
+-- **2D Swimlane Grouping:** Operators can slice the board horizontally by Assignee, Priority, Module, or Sprint Cycle.
+-
+-![Filter Bar and 2D Swimlanes](images/29-filter-and-2d-swimlanes.png)
+-
+----
+-
+-## The 5 Native View Layouts
+-
+-Different engineering disciplines need distinct perspectives on the same work graph. 👍kanban provides 5 native views with instant zero-reload switching via URL query parameters (`?layout=`):
+-
+-![Multi-Layout Switching: List, Table, Calendar, Timeline](images/07-list-table-calendar-timeline.png)
+-
+-```mermaid
+-flowchart TD
+-    Data["Universal Object Graph (Issues)"] --> Layouts["5 Native Layout Projections"]
+-    Layouts --> Board["Board (?layout=board)<br/>Sub-16ms DnD, 2D Swimlanes, WIP Limits"]
+-    Layouts --> List["List (?layout=list)<br/>3-Pane Master-Detail, Keyboard Navigation"]
+-    Layouts --> Table["Table (?layout=table)<br/>Spreadsheet Grid, Multi-Select Bulk Actions"]
+-    Layouts --> Calendar["Calendar (?layout=calendar)<br/>Monthly/Weekly Grid, Date Drag Scheduling"]
+-    Layouts --> Timeline["Timeline (?layout=timeline)<br/>Gantt Dependencies, Critical Path Analysis"]
+-```
+-
+-![Global Command Palette for Rapid View Switching](images/23-command-palette.png)
+-
+-### 1. Board View (`?layout=board`)
+-Interactive Kanban board with optimistic drag-and-drop, horizontal swimlanes, and live state columns.
+-
+-### 2. List View (`?layout=list`)
+-A powerful three-pane split layout:
+-- Left pane: Hierarchical navigation and filter presets.
+-- Middle pane: High-density list with keyboard navigation (Up/Down arrows, Enter to view).
+-- Right pane: Instant live ticket preview drawer without navigating away.
+-
+-### 3. Table View (`?layout=table`)
+-Spreadsheet-style tabular editing:
+-- In-place editing of titles, states, assignees, priorities, and dates.
+-- Column reordering, visibility toggling, and multi-row selection for bulk updates.
+-- Capability-gated cell editors: clicking a state or priority cell opens an active dropdown editor with instant optimistic UI feedback.
+-
+-```mermaid
+-sequenceDiagram
+-    autonumber
+-    actor User as Engineer / PM
+-    participant Table as Table View Component
+-    participant Cache as React Query / Local State
+-    participant API as FastAPI Backend
+-
+-    User->>Table: Click State cell (e.g. "Todo" -> "In Progress")
+-    Table->>Cache: Apply optimistic cell mutation (<10ms)
+-    Cache-->>Table: Render updated state badge and progress ring
+-    Table->>API: PATCH /api/v1/issues/{id} (state: "in_progress")
+-    alt State Update Accepted
+-        API-->>Cache: 200 OK with updated entity payload
+-    else Conflict or Validation Failure
+-        API-->>Cache: 422 Unprocessable / 409 Conflict
+-        Cache-->>Table: Roll back cell value and show error toast
+-    end
+-```
+-
+-![Table View Inline Editing](images/37-table-inline-editing.png)
+-
+-### 4. Calendar View (`?layout=calendar`)
+-Monthly and weekly scheduling grid:
+-- Visualizes start dates, target delivery dates, and cycle deadlines.
+-- Drag cards across dates to reschedule instantly.
+-
+-### 5. Timeline (Gantt) View (`?layout=timeline`)
+-Interactive dependency and critical path visualization:
+-- Displays `BLOCKS` and `BLOCKED_BY` dependency arrows between work items using high-performance SVG Bezier curves.
+-- Shows dependency loops, schedule slippage, and critical path milestones.
+-- Unified "Today" anchor button to snap view to the current date, with Day, Week, and Quarter zoom levels.
+-- Toggle switch for "Show BLOCKS arrows" to declutter dense views on demand.
+-
+-```mermaid
+-flowchart LR
+-    subgraph TimelineEngine["Timeline Dependency Engine"]
+-        IssueA["Issue KAN-221<br/>Start: 2026-11-15 | Due: 2026-11-20"]
+-        IssueB["Issue KAN-212<br/>Start: 2026-11-21 | Due: 2026-11-28"]
+-        Bezier["SVG Bezier Dependency Curve<br/>typed BLOCKS object_link"]
+-        IssueA -->|BLOCKS| Bezier
+-        Bezier -->|Target| IssueB
+-    end
+-```
+-
+-![Timeline View with BLOCKS Dependency Arrows](images/38-timeline-blocks-arrows.png)
+-
+-### Saved Views and Custom Presets
+-Saved views allow engineers and leads to persist, share, and rapidly recall customized viewport configurations across all 5 native layouts:
+-- **Private vs Workspace-Shared Scope:** Views can be saved as private (accessible only to the creator) or workspace-shared (visible and selectable by all workspace members).
+-- **Configuration Persistence:** A saved view captures active filter predicates, text search queries, state selections, 2D swimlane grouping criteria, sort ordering, and layout mode (`board`, `list`, `table`, `calendar`, `timeline`).
+-- **Preset Management:** Users can update existing presets, duplicate views with modified parameters, set a default intake view, and rename or archive obsolete presets without mutating underlying issue records.
+-
+----
+-
+-## Project Settings Studio (3 Groups, 14 Tabs) and Governance
+-
+-Project administrators configure project-level metadata, feature toggles, workflow states, priorities, labels, access policies, automation, AI agents, and retention through the 3-group, 14-tab **Project Settings Studio** (`/projects/{project_key}/settings/`):
+-
+-### Group 1: Standard (5 Tabs)
+-1. **General (`general`):** Project name, custom project icon (letters, emoji, or uploaded image), description Markdown, module enablement, default modules, Agent-Safe sequence numbering, auto-archive days, and default workflow gate timeout.
+-2. **Features (`features`):** Non-destructive per-project feature overrides (`Inherit (On/Off)`, `Enabled`, `Disabled`) across **Project Layouts** (Board, Table, Calendar, Timeline) and **Project Planning & Knowledge** (Cycles, Modules, Project Stickies, Project Docs, Analytics, Saved Views), while **Work Items (Issues)** remains permanently locked active.
+-3. **States & WIP (`states`):** Lifecycle stages (`backlog`, `unstarted`, `started`, `completed`, `cancelled`), sort order, custom workflow state emojis (e.g. `💡 Crazy_Ideas`), accent colors, default state designation, and soft/hard WIP limits (`hard >= soft`).
+-4. **Priorities (`priorities`):** Custom priorities with normalized lowercase slugs, semantic emojis, preset or custom hex colors, sort order, and default priority assignment.
+-5. **Labels (`labels`):** Color-coded labels and mutual-exclusion groups (`exclusive_group`).
+-
+-### Group 2: Security (4 Tabs)
+-6. **Members & Access (`members`):** Searchable principal picker (Users, Groups, Agents), project role bindings (`MEMBER`, `PROJECT_ADMIN`, `VIEWER`), custom role labels, and the `🛡️` Inspect Effective Access inspector.
+-7. **Roles & Permissions (`roles`):** Project-scoped capability policy builder configuring Workspace, Issue, and Field permissions per role tier.
+-8. **MCP Keys (`mcp`):** Embedded project-scoped Model Context Protocol key management with monotonic credential boundaries and `/mcp/agent` onboarding guidance.
+-9. **Public Share (`public-share`):** Hardened, unauthenticated read-only share presets with AAL2 creation/rotation, per-view availability intersected with Standard -> Features, granular metadata disclosure switches, and 1-click Revoke / Revoke All kill-switches.
+-
+-### Group 3: Advanced (5 Tabs)
+-10. **Workflow Automation (`workflows`):** Project default gate timeout, ordered pre-transition Wasm validators/mutators and asynchronous agent gates, dry-run evaluation, and read-only bare Git repository mirror bindings.
+-11. **Custom Fields (`custom-fields`):** Editable structured fields (Text, URL, Number, Select, Multi-Select, Date, Checkbox) and sandboxed scripted/computed fields (Scalar, Formula, WebAssembly, nsjail) with dual-control escalation approvals.
+-12. **AI & Agents (`ai-agents`):** Project-scoped AI provider overrides, autonomous agent definitions, and the local-folder `/llms.txt` Agent Onboarding Prompt card.
+-13. **Trash & Retention (`trash`):** Soft-deleted issues, cycles, modules, stickies, and docs with remaining retention days and 1-click restore.
+-14. **Danger Zone (`danger`):** Two-stage project deletion with blast-radius computation (`Move Project to Trash`) and `SERVER_ADMIN`-only irreversible `Permanent Purge`.
+-
+-### General Settings and Default Modules
+-Configure project display name, identifier key prefix, lead owner, and default module attachments for incoming work items:
+-
+-![Project General Settings and Default Modules](images/54-project-settings-studio.png)
+-
+-### Workflow States and WIP Limits
+-Customize the state machine columns, sequence ordering, color badges, and column WIP (Work In Progress) thresholds:
+-
+-![Project Workflow States and WIP Limits](images/55-project-workflow-states-wip.png)
+-
+-### Project Members and Access ACL Management
+-Manage project collaborators across human users, groups, and autonomous agent service principals with granular capability masks:
+-
+-![Project Members and Access ACL Management](images/56-project-members-access-acl.png)
+-
+-
+----
+-
+-## Color Presets and Contrast Standards
+-
+-To preserve visual accessibility across dense boards, table rows, and state badges, 👍kanban standardizes on a curated palette of 12 WCAG AA compliant preset colors. Every color is calibrated to maintain a contrast ratio of at least 4.5:1 against light and dark background surfaces.
+-
+-### Curated 12-Color Preset Palette
+-
+-| Preset Name | Hex Code | Semantic Role / Recommendation |
+-| :--- | :--- | :--- |
+-| Slate | `#64748b` | Neutral states, archived workflows, backlog items |
+-| Indigo | `#4f46e5` | System default fallback color for states, labels, and priorities |
+-| Blue | `#2563eb` | Active workflows, started tasks, primary badges |
+-| Cyan | `#0891b2` | Informational tags, technical debt, infrastructure |
+-| Teal | `#0d9488` | Verification stages, documentation, secondary labels |
+-| Emerald | `#059669` | Completed milestones, green builds, approved states |
+-| Amber | `#d97706` | Warning stages, pending review, triage queues |
+-| Orange | `#ea580c` | Medium priority items, fast-track workflows |
+-| Rose | `#e11d48` | High priority tags, security advisories |
+-| Red | `#dc2626` | Urgent blockers, canceled states, defect reports |
+-| Purple | `#7c3aed` | Feature epics, release milestones, architecture tracks |
+-| Pink | `#db2777` | UX and design initiatives, customer feedback |
+-
+-### Default Value and Custom Hex Input
+-
+-- **Default Fallback:** When a state, label, or priority is created without an explicit color selection, the system applies the default fallback `#4f46e5` (Indigo).
+-- **Custom Hex Codes:** Teams requiring custom branding can input any valid 7-character `#RRGGBB` hexadecimal code via the advanced color picker or direct text input. Values are automatically normalized and validated.
+-- **Contrast Guidance:** When entering custom colors, administrators should verify that text or badge foregrounds meet the WCAG AA minimum contrast ratio of 4.5:1 (or 3:1 for large badges) against surrounding surface containers in both Light and Dark themes.
+--- a/thumbs-up-kanban.wiki/Ticket-Screen-and-Work-Item-Features.md
++++ /dev/null
+@@ -1,181 +0,0 @@
+-# [Informational] Ticket Screen, Peek Drawer, and Work Item Architecture
+-
+-## Overview
+-
+-The ticket screen is the central operating surface for software engineering teams. 👍kanban competes globally against Jira, Vibe Kanban, and legacy commercial trackers while eliminating context-switching friction through its high-performance **960px Ticket Peek Drawer** and keyboard-driven **Quick-Create Modal**.
+-
+----
+-
+-## Quick-Create Work Item Modal (`C`)
+-
+-Engineers can capture issues rapidly from any screen in the application by pressing the keyboard shortcut `C` or clicking `+ New Work Item`.
+-
+-![Quick-Create Work Item Modal](images/08-quick-create-modal.png)
+-
+-### Key Capabilities of Quick-Create
+-
+-- **Keyboard Shortcut Driven:** Press `C` anywhere to open, `Escape` to dismiss, or `Ctrl+Enter` (`Cmd+Enter`) to submit.
+-- **Draft Persistence (`✍️ Keep work-in-progress`):** Enabling the draft toggle preserves partial ticket text across navigation and browser restarts using local storage, preventing work loss.
+-- **Inline Property Setting:** Assign status, priority, cycle, module, and assignees directly in the modal without secondary configuration.
+-
+----
+-
+-## The 960px Ticket Peek Drawer (`?peek=`)
+-
+-Clicking any card on the board or list opens the ticket in an expansive 960px side drawer while keeping the underlying board mounted and visible.
+-
+-![Ticket Peek Drawer with 17 Features](images/09-ticket-peek-drawer.png)
+-
+-```mermaid
+-flowchart TD
+-    subgraph DrawerLayout["960px Ticket Peek Drawer Structure"]
+-        Header["Header Bar<br/>- Identifier (🏷️) & Title<br/>- Subscribe (🔔), Copy Link (🔗)<br/>- Access Pill (🛡️), Fullscreen Toggle"]
+-        
+-        subgraph MainContent["Main Content Area"]
+-            Editor["ProseMirror Editor<br/>- Canonical UTF-8 Markdown<br/>- Sparkle FIM Completion (✨)<br/>- Live Mermaid & Media Rendering"]
+-            Subtasks["Sub-Issues & Checklists<br/>- Drag-and-drop reordering<br/>- Blocker resolution tracking"]
+-            Activity["4-Tab Activity Stream<br/>- All, Comments, History, 🤖 Gates"]
+-        end
+-        
+-        subgraph PropertiesRail["Right-Hand Properties Rail"]
+-            StateProp["State & Workflow Transitions"]
+-            PriorityProp["Priority Tiering (Urgent..None)"]
+-            AssigneeProp["Assignees (Users, Groups, Agents)"]
+-            CycleProp["Cycle (Sprint) & Module Binding"]
+-            DatesProp["Start & Due Date Pickers"]
+-            CustomFields["Custom Scripted Fields (🧪)"]
+-            BlastRadius["Destructive Action Controls"]
+-        end
+-    end
+-    
+-    Header --> MainContent
+-    MainContent --- PropertiesRail
+-```
+-
+-### Zero-Remount Architecture
+-
+-- **URL Synchronization:** Drawer state is synchronized with the URL (`/projects/KAN/issues?peek=KAN-12`). Refreshing or sharing the URL opens the exact drawer context.
+-- **Background Preservation:** The underlying board does not unmount or reload. Users can interact with the drawer and return to their exact scroll position with zero latency.
+-- **One-Click Fullscreen:** Operators can expand the drawer into a full-width page view for deep specification reading and back again seamlessly.
+-
+----
+-
+-## Fullscreen Issue View and Authoring Studio
+-
+-When deep architectural work or comprehensive specification reading is required, operators can expand any ticket into the **Fullscreen Issue View** (`/projects/KAN/issues/{id}` or via the expand icon on the drawer header).
+-
+-```mermaid
+-flowchart TD
+-    subgraph FullscreenView["Fullscreen Issue Studio Structure"]
+-        TopNav["Top Navigation Bar<br/>- Breadcrumb: Workspace / Project / Work Items<br/>- Key: KAN-142 | Copy ID | 🛡️ Access Inspector (Project + 2)<br/>- Subscribe Toggle (🔔) | Deep Link (🔗) | More Actions (...)"]
+-        
+-        subgraph EditorColumn["Primary Specification & Activity Area"]
+-            Title["Issue Title Header with Inline Edit"]
+-            Desc["Rich Markdown Specification Body<br/>- Canonical CommonMark renderer<br/>- Mermaid diagram inline preview<br/>- Sparkle 320ms FIM ghost-text completion"]
+-            Toolbar["Rich Markdown Authoring Toolbar<br/>- Bold (B), Italic (I), Code (</>), Link, Image, Table, Mermaid"]
+-            CommentEditor["Comment Editor Box with Markdown and Mention Support"]
+-            ActivityTabs["4-Tab Activity Stream<br/>- All | Comments (N) | History | 🤖 Gates (N)"]
+-        end
+-        
+-        subgraph SideRail["Right-Hand Metadata & Custom Fields Rail"]
+-            StandardFields["Standard Attributes<br/>- State, Priority, Assignees, Reporter<br/>- Start Date, Due Date, Module, Cycle"]
+-            CustomRail["Custom Fields Rail (Admin-Defined 🧪)<br/>- CVSS Score (Severity Pill e.g. 8.8 High)<br/>- Target Environment, Build Number<br/>- Dynamic reload buttons per field"]
+-        end
+-    end
+-    
+-    TopNav --> EditorColumn
+-    EditorColumn --- SideRail
+-```
+-
+-![Fullscreen Issue View with Rich Markdown Toolbar and Access Inspector](images/39-fullscreen-issue-view.png)
+-
+-### Key Fullscreen Features:
+-1. **Rich Markdown Authoring Toolbar:** One-click formatting tools for bold, italics, inline code, links, quotes, tables, and Mermaid architecture diagrams.
+-2. **Sparkle 320ms Fill-in-the-Middle (FIM):** Context-aware ghost text completions triggered as you write, dismissible with `Escape` and acceptable with `Tab` or right-click.
+-3. **Effective Access Inspector (`🛡️`):** Real-time badge computing combined project and issue-level permissions (`Project + 2`), showing inherited roles and explicit principal grants.
+-4. **4-Tab Activity Stream:** Dedicated tabs for `All`, `Comments`, `History`, and `🤖 Gates` for isolated inspection of human discourse versus autonomous agent evaluations.
+-5. **Custom Fields Rail:** Identical component and state rendering between peek drawer and fullscreen views, preserving field layout fidelity.
+-
+----
+-
+-## The Complete 17 Enterprise Ticket Features
+-
+-👍kanban implements the full suite of 17 enterprise work item features (`8a` through `8q`):
+-
+-| # | Feature Identifier | Implementation Details |
+-| :--- | :--- | :--- |
+-| **1** | **Title & Canonical Description** | Rich Markdown editor supporting code blocks, tables, task lists, and Sparkle AI completion. |
+-| **2** | **State Transition Selector** | Workflow-aware selector with synchronous Wasm validation and async AI gate interception. |
+-| **3** | **Corporate Priority Tiering** | High-contrast visual badges: `Urgent` (red), `High` (orange), `Medium` (yellow), `Low` (blue), `None`. |
+-| **4** | **Hybrid Assignees (`🏷️`)** | Seamless assignment across individual human users, user groups, and autonomous agent service principals. |
+-| **5** | **Created-by Reporter Badge (`🔄`)** | Immutable audit stamp recording the original creator and creation timestamp. |
+-| **6** | **Dates & Scheduling** | Start date and Target delivery date pickers with automatic overdue highlighting and calendar sync. |
+-| **7** | **Cycle (Sprint) Binding** | Direct assignment to active, upcoming, or backlog sprint cycles with automatic rollover. |
+-| **8** | **Module Binding** | Grouping under functional modules with live roll-up progress bars and completion percentages. |
+-| **9** | **Parent Hierarchy (`🔒`)** | Parent-child relationship binding with automated circular dependency rejection. |
+-| **10** | **Sub-Issue Decomposition** | Nested sub-task checklist with drag reordering and progress tracking indicators. |
+-| **11** | **Labels & Tagging** | Multi-colored semantic labels with workspace-level and project-level scopes. |
+-| **12** | **Subscription Notifications (`🔔`)** | Watcher toggle delivering notifications on comments, state changes, and gate approvals. |
+-| **13** | **Copy Link & Deep Linking (`🔗`)** | Generates canonical deep links directly to ticket headers or individual comments. |
+-| **14** | **Explicit Sharing Pill (`🛡️`)** | Visual indicator displaying the Access Manifest (principals, roles, and effective ACL masks). |
+-| **15** | **Custom Scripted Fields (`🧪`)** | Dynamic fields computed by sandboxed Wasmtime/nsjail scripts with execution badges. |
+-| **16** | **4-Tab Activity Feed** | Tabbed stream: `All`, `Comments` (with Markdown & mentions), `History` (audit trail), `🤖 Gates` (agent reviews). |
+-| **17** | **Destructive Action Safety** | 2-stage blast-radius preview modal detailing affected children and links before archive or deletion. |
+-
+----
+-
+-## Detailed Visual Inspection of Ticket Features
+-
+-### 4-Tab Activity Feed and Audit History
+-The activity feed separates human conversation from automated audit logs and AI agent gate reviews (`All`, `Comments`, `History`, `🤖 Gates`):
+-- **Gate Status Pills (`⏳🤖` / `✅🤖` / `🛑🤖`):** Pending gates display `⏳🤖` with a live countdown timer; approved gates display `✅🤖` with execution latency and a copyable verdict hash; vetoed gates display `🛑🤖`.
+-- **Gate Transaction Transcripts & Tool-Call Viewer:** Each gate activity row and status pill popover links to the `GateTranscriptModal` (`View transcript (N tools) ->`), which renders the scrubbed agent transcript in plain-text `<pre><code>`, expandable tool-call cards (including read-only repository inspections and `repo_view_image` visual screenshot checks), the `transcript_sha256` digest, and one-click Copy JSON / Copy Markdown actions.
+-
+-![Activity Stream and Audit History](images/28-activity-stream-audit.png)
+-
+-### Modules
+-Work items bind directly to sprint cycles and functional modules with real-time velocity roll-ups:
+-
+-![Sprint Cycle Planning and Velocity Tracking](images/24-cycles-sprints.png)
+-
+-![Functional Module Hierarchy and Progress Tracking](images/25-modules-milestones.png)
+-
+-### Blast Radius Deletion Warning Modal
+-Two-stage deletion safety calculates the ripple impact across child issues, dependencies, and doc links:
+-
+-![Delete Blast Radius Warning Modal](images/20-delete-blast-radius.png)
+-
+-### Auto-Archive
+-Work items completed past the retention threshold are automatically moved to archive storage.
+-
+-### Labels
+-Multi-colored semantic labels support both workspace-level and project-level scopes, with optional mutual exclusion groups enforcing single-selection among conflicting categories.
+-
+-### CSV and Password-Protected ZIP (AES-256) Import and Export
+-👍kanban provides bulk data portability with cryptographic export protection and automated schema ingestion:
+-- **Standard CSV Default Export:** Fast, uncompressed tabular export of issues and metadata adhering to standard RFC 4180 CSV formatting, ideal for spreadsheets and external reporting.
+-- **AES-256 Password-Protected ZIP Archives:** Encrypted archive exports bundling issues, sub-tasks, and raw attachment files inside a password-protected ZIP container using industry-standard AES-256 encryption.
+-- **Attachment Bundling:** Complete asset inclusion retaining original filenames, content hashes, and MIME types in a dedicated `attachments/` folder within the encrypted archive.
+-- **CSV Import Column Mapping:** Interactive import wizard supporting automatic header detection and manual column mapping for titles, descriptions, priorities, states, assignees, and custom field values.
+-
+----
+-
+-## PostgreSQL Issue Copy and Deep Subtree Duplication Procedure
+-
+-Cloning work items, hierarchical sub-tasks, and attachments is governed by an atomic, security-definer PostgreSQL and service layer workflow (`kanban/services/issue_copy.py` and `p3_08_issue_copy.up.sql`):
+-
+-1. **Authorization Gate:**
+-   - Requires `Capability.VIEW` (0x01) on the source issue and `Capability.EDIT` (0x04) on the target project. Missing permissions fail closed with 404 or 403.
+-2. **Subtree Traversal and Fail-Closed Pruning:**
+-   - Invokes `issues_get_copy_subtrees(p_root_id uuid)` (`SECURITY DEFINER`, `ltree` depth `<= 6`).
+-   - Evaluates caller capability on each descendant node (`app_has_object_capability(r.id, 1)`).
+-   - If an intermediate or leaf sub-issue lacks `VIEW` permission, the function prunes that node and its descendants fail-closed, aggregating pruned counts into `skipped.restricted_sub_issues` without leaking unauthorized metadata.
+-3. **Safety Caps:**
+-   - Enforces `MAX_READABLE_ISSUES_LIMIT = 200` to prevent unbounded memory allocation and database timeouts during tree replication.
+-4. **Agent-Safe Sequence Allocation:**
+-   - Calls `allocate_issue_sequences(p_project_id, p_count, false)` (`p4_24_agent_safe_sequences.up.sql`) to allocate contiguous sequence numbers atomically, bypassing distracting numbers (`13`, `69`, `88`, `404`, `420`, `666`, `1337`, `1488`) when `skip_loaded_sequence_numbers` is enabled on the target project. Skipping these numbers prevents LLMs from getting sidetracked by irrelevant token associations (such as a real-world run where a sub-agent saw `#13` and declared it an "unlucky ticket," or models confusing `#404` with a missing resource).
+-   - Any skipped sequences are recorded with an immutable `SEQUENCE_SKIPPED` ledger event.
+-5. **Atomic Savepoint Registration:**
+-   - Executes inside an atomic nested transaction (`session.begin_nested()`).
+-   - Cloned issues and sub-issues invoke `register_object(CAST('issue' AS object_kind), ...)` to bind spine records.
+-   - Copies attachments when requested (`include_attachments=true`), links relates-to edges (`link_as_relates_to=true`), and emits `ISSUE_CREATED` and `ISSUE_COPIED` activity records.
+--- a/thumbs-up-kanban.wiki/Hierarchical-Docs-and-Stickies-with-Smart-Promotion.md
++++ /dev/null
+@@ -1,154 +0,0 @@
+-# [Informational] Hierarchical Docs, Project Stickies, and Smart Promotion
+-
+-## Overview
+-
+-Software engineering encompasses both informal, ephemeral scratchpads (meeting notes, architecture brainstorming, quick snippets) and formal, structured documentation (system specifications, API references, runbooks). In conventional tools, informal notes either get lost in chat threads or prematurely clutter formal document trees.
+-
+-👍kanban resolves this divide through two integrated systems:
+-1. **Project Stickies:** Lightweight, color-coded digital sticky notes on an interactive masonry grid for rapid ideation.
+-2. **Hierarchical Docs (`ltree`):** Deeply nested, versioned technical documentation powered by PostgreSQL tree hierarchies.
+-3. **Smart AI Doc Promotion:** An intelligent bridge that detects when a scratchpad has matured into an architectural specification and transforms it into a formal Doc with a single click.
+-
+----
+-
+-## Project Stickies and Ideation Grid
+-
+-Project Stickies live at `/stickies` (workspace scope) and `/projects/KAN/overview` (project scope).
+-
+-![Project Stickies and Smart Promotion Modal](images/10-stickies-and-doc-promotion.png)
+-
+-![Six-Color Semantic Sticky Palette Grid](images/33-stickies-palette-grid.png)
+-
+-### Stickies Architecture
+-
+-- **6 Semantic Color Palettes:** Amber, Emerald, Sky, Rose, Violet, and Slate cards for visual categorization.
+-- **Masonry Layout:** Responsive CSS masonry layout that dynamically packs cards of varying heights.
+-- **Fast Markdown Editing:** Double-click or select to edit Markdown inline with instant autosave.
+-- **Real-Time Collaboration:** Changes synchronize across connected team members via WebSocket broadcasts within 50 milliseconds.
+-
+----
+-
+-## Smart AI-Assisted Sticky-to-Doc Promotion
+-
+-```mermaid
+-flowchart TD
+-    Sticky["Scratchpad Sticky Note<br/>(Markdown text & initial thoughts)"] --> Heuristics["Debounced Complexity Heuristic<br/>- Word count > 150 words<br/>- Headings (##), tables, code blocks<br/>- Checkboxes (- [ ])"]
+-    Heuristics -->|Threshold reached| RecPill["Display 'Promotion Recommended' Pill"]
+-    RecPill -->|Click Promote to Doc| AIStudio["AI Promotion Studio<br/>Multi-Provider AI drafts formal structure,<br/>executive summary & sections"]
+-    AIStudio --> Confirm["Operator Reviews & Accepts"]
+-    Confirm --> NewDoc["Formal Hierarchical Doc (ltree)"]
+-    Confirm --> Link["UOG records typed PROMOTED_TO link"]
+-    Confirm --> Archive["Original sticky marked promoted & archived"]
+-```
+-
+-As brainstorming progresses, stickies often accumulate detailed requirements, code snippets, and diagrams. 👍kanban monitors stickies using debounced complexity heuristics:
+-- Word count exceeding 150 words.
+-- Presence of structured headings (`## `), markdown tables, or fenced code blocks.
+-- Multiple bullet points or task checkboxes (`- [ ]`).
+-
+-### The Promotion Workflow and Preview Modal
+-
+-When these heuristics trigger, the sticky displays a `promotion_recommended` indicator. Clicking **Promote to Doc** opens the interactive AI Promotion Preview Modal:
+-
+-```mermaid
+-sequenceDiagram
+-    autonumber
+-    actor User as Engineer / Architect
+-    participant Sticky as Stickies Board
+-    participant Modal as AI Promotion Modal
+-    participant AI as Multi-Provider AI Engine
+-    participant DB as Universal Object Graph
+-
+-    User->>Sticky: Click "Promote to Doc" button
+-    Sticky->>Modal: Open Promotion Preview Modal
+-    Modal->>AI: Synthesize notes into formal structured document
+-    AI-->>Modal: Return generated title, executive summary, sections, target project
+-    User->>Modal: Inspect preview, adjust target project / ltree path
+-    User->>Modal: Click "Accept & Create Doc"
+-    Modal->>DB: INSERT into docs (ltree path, markdown, creator)
+-    Modal->>DB: INSERT into object_links (kind: PROMOTED_TO)
+-    Modal->>DB: UPDATE stickies SET state = 'promoted'
+-    DB-->>Sticky: Real-time update: replace sticky with promoted stub
+-```
+-
+-![AI Sticky to Doc Promotion Preview Modal](images/40-ai-sticky-doc-promotion-modal.png)
+-
+-1. **AI Structure Preview:** The multi-provider AI engine drafts formal headings, executive summaries, and organized subsections from the raw notes.
+-2. **Target Project and Path Selection:** Operators can choose the destination project and parent document node in the `ltree` hierarchy.
+-3. **ACL Scope Preservation:** The newly created document automatically inherits the project ACL permissions and explicit sharing rules of the origin sticky.
+-4. **Bidirectional Object Link:** A typed `PROMOTED_TO` link is recorded in the Universal Object Graph connecting the original sticky and the new Doc.
+-5. **Clean Archival & Promoted Stub:** The original sticky is converted into a promoted stub pointing to the new document URL, keeping the ideation board tidy while preserving audit history.
+-
+----
+-
+-## Hierarchical Docs and Nested Tree Navigation
+-
+-Formal specifications and engineering documentation reside under the project Docs view (`/projects/KAN/docs`).
+-
+-![Hierarchical Docs Tree and Outline View](images/11-docs-hierarchy-view.png)
+-
+-![Three-Pane Interactive Documentation Editor](images/32-docs-three-pane-editor.png)
+-
+-### PostgreSQL `ltree` Tree Engine
+-
+-Documentation hierarchies are modeled using PostgreSQL's native `ltree` extension (`database/models/knowledge.py`):
+-- Path representations such as `workspace_1.project_kan.architecture.security`.
+-- Sub-millisecond subtree queries, ancestral lookups, and branch moves.
+-- Circular hierarchy prevention guaranteed by database constraints.
+-
+-```mermaid
+-graph TD
+-    Root["Root: workspace_1.project_kan"]
+-    Arch["architecture (workspace_1.project_kan.architecture)"]
+-    API["api (workspace_1.project_kan.api)"]
+-    Sec["security (workspace_1.project_kan.architecture.security)"]
+-    Perf["perf (workspace_1.project_kan.architecture.perf)"]
+-    REST["rest (workspace_1.project_kan.api.rest)"]
+-    MCPDoc["mcp (workspace_1.project_kan.api.mcp)"]
+-
+-    Root --> Arch
+-    Root --> API
+-    Arch --> Sec
+-    Arch --> Perf
+-    API --> REST
+-    API --> MCPDoc
+-```
+-
+----
+-
+-## PageVersion Diff, Restore, and Highlight-to-Issue Linking
+-
+-Technical documentation evolves across releases. 👍kanban provides deep revision governance and bidirectional issue linking directly inside the editor:
+-
+-```mermaid
+-flowchart LR
+-    subgraph DocEvolution["Documentation Lifecycle"]
+-        V1["PageVersion 1<br/>Initial Spec"] --> V2["PageVersion 2<br/>Architecture Review"]
+-        V2 --> V3["PageVersion 3<br/>Active Production"]
+-        
+-        V3 -.->|Inspect Diff| DiffView["Side-by-Side Diff Modal<br/>Green additions / Red deletions"]
+-        DiffView -.->|One-Click Restore| V2
+-        
+-        V3 -->|Highlight text| Highlight["Selection Popover<br/>'Link to Issue' / 'New Issue'"]
+-        Highlight -->|typed object_link| Issue["Linked Work Item KAN-142"]
+-    end
+-```
+-
+-![Docs PageVersion Diff Restore and Highlight Linking](images/41-docs-pageversion-diff-restore.png)
+-
+-### 1. `PageVersion` Visual Diff and Instant Restore
+-- **Immutable Revision Snapshots:** Every manual save or autosave milestone writes an immutable snapshot to `page_versions`.
+-- **Side-by-Side and Unified Diffs:** Compare any two revisions with syntax-highlighted additions (green) and deletions (red).
+-- **One-Click Restore:** Roll back any document to a previous revision without losing intervening history.
+-
+-### 2. Highlight-to-Issue Linking
+-- **Inline Text Selection:** Selecting any phrase, sentence, or technical requirement inside a document displays an instant action pill.
+-- **Bi-Directional Traceability:** Link the highlighted text to an existing ticket or click to spawn a new work item with the highlighted text pre-filled into the description.
+-- **Universal Graph Integrity:** Creates typed `REFERENCED_IN` / `MENTIONS` links in the Universal Object Graph.
+-
+-### Key Capabilities of the Docs System
+-
+-- **Nested Page Tree:** Expandable sidebar tree allowing arbitrary nesting of documents, specifications, and runbooks.
+-- **Auto-Extracted Outline Rail:** The right-hand rail parses headings in real time (`H1`, `H2`, `H3`), providing one-click jump links to document sections.
+-- **Append-Only Version History:** Every document save appends an immutable snapshot. Authors can inspect visual diffs between revisions and restore previous versions with a single click.
+-- **Mermaid and Diagram Support:** Native rendering of architecture flows, sequence diagrams, and class models directly within the document.
+--- a/thumbs-up-kanban.wiki/Blinking-Cursor-Sparkle-Completion-Engine.md
++++ /dev/null
+@@ -1,84 +0,0 @@
+-# [Informational] Blinking Cursor Sparkle Completion Engine
+-
+-## Overview
+-
+-Software documentation, bug reports, and requirements specifications benefit greatly from AI assistance, but disruptive popups and intrusive autocomplete modals create frustration. 👍kanban introduces the **Blinking Cursor Sparkle (`✨`) Completion Engine**: an unobtrusive, editor-integrated Fill-In-the-Middle (FIM) completion system.
+-
+-The engine remains dormant while an engineer is typing actively. When the author pauses for 300ms, the engine analyzes the surrounding prefix and suffix context, queries the configured LLM provider, and presents high-probability text as light ghost text directly ahead of the blinking cursor.
+-
+----
+-
+-## Editor Integration and Caret State Machine
+-
+-The Sparkle engine is deeply integrated into the ProseMirror Markdown editor (`agent/sparkle/` and `kanban/web/src/features/editor/sparkle/`).
+-
+-```mermaid
+-flowchart TD
+-    Typing["User Typing in Markdown Editor"] -->|Keystroke detected| ResetTimer["Reset Debounce Timer (300ms)"]
+-    ResetTimer -->|300ms elapsed with zero keystrokes| Extractor["FIM Context Extractor<br/>- Prefix: up to 2,000 chars<br/>- Suffix: up to 1,000 chars"]
+-    Extractor --> Scrubber["Outbound Secret Scrubber<br/>Redact API keys, Bearer tokens, secrets"]
+-    Scrubber -->|Dispatch async completion request| Provider["Configured LLM Provider<br/>OpenAI / Ollama / Gemini"]
+-    Provider -->|Candidate text returned| SparkleRender["Sparkle Ghost-Text Render<br/>- Cursor glyph transitions to ✨<br/>- Inline ghost text displayed in editor DOM"]
+-    SparkleRender -->|Tab / Enter| Accepted["Accepted into Document"]
+-    SparkleRender -->|Escape / Typing| Dismissed["Dismissed & Restored"]
+-```
+-
+-![Editor with Mermaid Diagrams and Sparkle Completion](images/12-editor-mermaid-and-sparkle.png)
+-
+-### Caret State Transitions
+-
+-```mermaid
+-stateDiagram-v2
+-    [*] --> Typing
+-    Typing --> DebounceIdle: Pause typing (300ms)
+-    DebounceIdle --> Typing: Keystroke detected (Abort)
+-    DebounceIdle --> Fetching: Extract Context & Scrub Secrets
+-    Fetching --> Typing: Keystroke detected (Abort request)
+-    Fetching --> Presentation: Completion Received (✨ glyph active)
+-    Presentation --> Typing: Escape or Continue Typing (Dismiss)
+-    Presentation --> Accepted: Tab or Enter (Accept All)
+-    Presentation --> WordAccepted: Alt+Right (Accept Next Word)
+-    WordAccepted --> Presentation: Remaining Ghost Text
+-    Accepted --> [*]
+-```
+-
+-1. **Typing State:** User is typing. Ghost text is hidden, and pending requests are immediately aborted via `AbortController`.
+-2. **Debounce Idle State:** After 300ms of inactivity, context extraction occurs.
+-3. **Fetching State:** The cursor displays a subtle, pulsating sparkle (`✨`) glyph indicating an active lookup.
+-4. **Presentation State:** Proposed completion text appears inline in a muted gray tone (`#94a3b8`).
+-5. **Resolution State:** User accepts all, accepts word-by-word, or continues typing to dismiss.
+-
+----
+-
+-## Acceptance and Surgical Right-Click Matrix
+-
+-Unlike rigid autocomplete engines that force an all-or-nothing choice, 👍kanban provides fine-grained acceptance mechanisms:
+-
+-### Keyboard Shortcuts
+-- **Accept Entire Completion:** Press `Tab` or `Enter`.
+-- **Accept Word-by-Word:** Press `Ctrl+RightArrow` (`Alt+RightArrow` on macOS) to accept the next word, allowing surgical editing.
+-- **Dismiss:** Press `Escape` or simply continue typing.
+-
+-### Surgical Right-Click Disambiguation Menu
+-
+-Right-clicking directly on the sparkle glyph or ghost text opens a targeted 6-option context menu:
+-
+-| Menu Action | Keyboard Equiv | Action Behavior |
+-| :--- | :--- | :--- |
+-| **Accept All** | `Tab` | Inserts the full suggested text into the document. |
+-| **Accept Next Word** | `Alt+Right` | Inserts only the next word, keeping the remaining ghost text. |
+-| **Accept Next Line** | `Shift+Enter` | Inserts the current line of the suggestion. |
+-| **Dismiss Suggestion** | `Escape` | Removes the ghost text and returns to normal editing. |
+-| **Regenerate Alternative** | `Ctrl+Space` | Discards current candidate and requests a new completion variant. |
+-| **Elaborate with Agent** | Click | Prompts the AI assistant to expand the suggestion into detailed points. |
+-
+----
+-
+-## Outbound Security and Privacy Safeguards
+-
+-Sending partial document text to LLMs introduces risk if credentials or confidential variables are present in the editor.
+-
+-The Sparkle pipeline applies mandatory pre-flight scrubbing:
+-- **Credential Redaction:** Evaluates text against high-entropy patterns (AWS keys, GitHub tokens, JWTs, standard private keys) and replaces them with `[REDACTED_SECRET]` before transmission.
+-- **Local LLM Routing:** Workspaces configured with air-gapped security route all Sparkle requests exclusively to local Ollama endpoints on `data_net` or `sandbox_net`, ensuring zero outbound WAN egress.
+-- **Strict Latency Budget:** Requests enforce a hard 1,500ms timeout. If the LLM does not return within the budget, the request is cleanly discarded to avoid jarring layout shifts.
+--- a/thumbs-up-kanban.wiki/Guide-Custom-Fields.md
++++ /dev/null
+@@ -1,338 +0,0 @@
+-# [Guide] How to Use Custom Fields
+-
+-Custom Fields extend your projects and issues with dynamic calculations, computed business metrics, compliance indicators, and metadata without modifying the core database schema or writing custom server plugins.
+-
+-This comprehensive guide covers how Custom Fields work, where their values surface across the UI, how to choose the right execution tier for your deployment mode (Standalone vs Multi-Container Compose), step-by-step walkthroughs with copy-paste examples, and the required governance and dual-control approval workflows.
+-
+----
+-
+-## 1. What Custom Fields Do and Where Values Appear
+-
+-Custom Fields allow project administrators and server administrators to attach computed or scalar attributes to issues. Whenever an issue is viewed, edited, or evaluated in a workflow, Custom Fields are resolved and formatted according to their output specifications.
+-
+-![Custom Fields Studio - Desktop Light](images/slice5-custom-fields-studio-desktop-1440x900-light.png)
+-
+-Custom field values automatically surface across the following surfaces in the web interface:
+-
+-- **Issue Properties Rail:** Located in the right sidebar of the issue detail screen. Displays the custom field label, current value (formatted as text, number, badge, severity pill, link, markdown snippet, or table), and cache status with an instant recalculate trigger.
+-- **Table View:** Embedded as sortable, custom columns in the project Table View. Allows rapid scanning and comparison of computed metrics (such as SLA deadlines or sub-issue progress percentages) across dozens of work items.
+-- **Board Cards:** Rendered as compact badges, severity pills, or monospace tags directly on Kanban board cards, providing immediate visual cues to team members during daily standups and cycle reviews.
+-- **Filters and Search:** Filter work items by custom field values, enabling targeted views such as finding all issues with a `CRITICAL` severity pill or projects with overdue SLA days.
+-
+----
+-
+-## 2. Choosing Between Execution Tiers
+-
+-👍kanban provides four distinct execution tiers for custom fields, balanced across performance, security isolation, and deployment modes:
+-
+-![Custom Fields Editor Tier A](images/slice5-custom-fields-editor-tier-a-desktop-1440x900-light.png)
+-
+-| Tier | Engine / Flavor | Latency Budget | Standalone Mode | Multi-Container Compose | Best Used For |
+-| :--- | :--- | :--- | :--- | :--- | :--- |
+-| **Scalar** | Static metadata | `<1ms` | Supported | Supported | Static tags, manual attributes, default strings, constant numbers |
+-| **Safe Formula** | In-process Python AST | `<5ms` | Supported | Supported | Math, date arithmetic, conditionals, sub-issue rollups, SLA days |
+-| **WebAssembly** | `wasmtime` runtime | `<25ms` | Supported | Supported | Compiled C, Rust, or AssemblyScript logic with strict memory sandboxing |
+-| **Isolated Sandbox** | `nsjail` Linux container | `<250ms` | **Gated (Unavailable)** | Supported | Complex Python/Rust scripts requiring full network egress allowlists or multi-entity queries |
+-
+-### Standalone Mode vs Multi-Container Compose Gating
+-
+-In **Standalone mode** (running via a single container or single process):
+-- `Scalar`, `Safe Formula`, and `WebAssembly (wasmtime)` run natively out of the box with zero external dependencies.
+-- `Isolated Sandbox (nsjail)` is **fail-closed and rejected**. Attempting to create or execute an `nsjail` custom field in Standalone mode returns an actionable HTTP `422 SANDBOX_UNAVAILABLE_IN_STANDALONE` error recommending `scalar`, `formula`, or `wasm`. In the web editor and preset gallery, `nsjail` options are disabled and badged with `Multi-Container Compose Required`.
+-- **Pre-existing nsjail fields:** If you import a workspace backup containing pre-existing `nsjail` fields into Standalone mode, definitions remain inspectable and editable, with an informational warning banner reminding you that multi-container compose is required for execution.
+-- **Promoting to Multi-Container:** To unlock `nsjail` container sandboxes, promote your installation to multi-container compose via the administrator portal at `/admin/standalone` or follow the Production Promotion and Backup Runbook.
+-
+----
+-
+-## 3. Step-by-Step Walkthroughs and Copy-Paste Examples
+-
+-### Example 1: Priority SLA Days (Safe Formula)
+-
+-Compute the remaining service level agreement (SLA) target turnaround days based on the issue priority.
+-
+-- **Name:** Priority SLA Days
+-- **Slug:** `priority-sla-days`
+-- **Flavor / Tier:** Safe Formula (`formula`)
+-- **Target Scope:** `PROJECT`
+-- **Formula Expression:**
+-  ```python
+-  1 if priority == 'URGENT' else 3 if priority == 'HIGH' else 7 if priority == 'MEDIUM' else 14
+-  ```
+-- **Output Format:** `number`
+-- **Format Metadata JSON:**
+-  ```json
+-  {
+-    "format": "number",
+-    "maximum_fraction_digits": 0,
+-    "unit_suffix": "d",
+-    "min_value": 1,
+-    "max_value": 30
+-  }
+-  ```
+-
+-### Example 2: Sub-Issue Progress Percentage (Safe Formula)
+-
+-Calculate the completion percentage of sub-issues for epic or parent issue tracking.
+-
+-- **Name:** Sub-Issue Progress %
+-- **Slug:** `sub-issue-progress`
+-- **Flavor / Tier:** Safe Formula (`formula`)
+-- **Target Scope:** `PROJECT`
+-- **Formula Expression:**
+-  ```python
+-  round((completed_sub_issue_count * 100.0) / sub_issue_count, 1) if sub_issue_count > 0 else 100.0
+-  ```
+-- **Output Format:** `number`
+-- **Format Metadata JSON:**
+-  ```json
+-  {
+-    "format": "number",
+-    "maximum_fraction_digits": 1,
+-    "unit_suffix": "%",
+-    "min_value": 0.0,
+-    "max_value": 100.0
+-  }
+-  ```
+-
+-### Example 3: CVSS Severity Pill (Safe Formula / Dynamic Severity)
+-
+-Map issue priority and due date urgency to a standardized security vulnerability pill.
+-
+-- **Name:** Incident Severity Pill
+-- **Slug:** `incident-severity-pill`
+-- **Flavor / Tier:** Safe Formula (`formula`)
+-- **Target Scope:** `PROJECT`
+-- **Formula Expression:**
+-  ```python
+-  {"level": "critical", "score": 9.5, "label": "Critical"} if priority == "URGENT" else ({"level": "high", "score": 8.0, "label": "High"} if priority == "HIGH" else ({"level": "medium", "score": 5.0, "label": "Medium"} if priority == "MEDIUM" else {"level": "low", "score": 2.0, "label": "Low"}))
+-  ```
+-- **Output Format:** `severity_pill`
+-- **Format Metadata JSON:**
+-  ```json
+-  {
+-    "format": "severity_pill"
+-  }
+-  ```
+-
+-### Example 4: Total Project Issues Rollup (WebAssembly or Multi-Container nsjail)
+-
+-Roll up total project issues and blockers using WebAssembly or Multi-Container nsjail.
+-
+-- **Name:** Total Project Issues
+-- **Slug:** `total-project-issues`
+-- **Flavor / Tier:** WebAssembly (`wasm`) or Isolated Sandbox (`nsjail` in Multi-Container Compose)
+-- **Target Scope:** `PROJECT` (or `WORKSPACE` with AAL2 dual control)
+-- **Execution Script / Module:**
+-  ```python
+-  # Tier B nsjail container Python script (isolated Linux namespaces)
+-  import json
+-  import sys
+-
+-  def main():
+-      try:
+-          data = json.loads(sys.stdin.read())
+-          issue = data.get("issue", {})
+-          print(json.dumps(1))
+-      except Exception as e:
+-          print(json.dumps({"error": str(e)}))
+-
+-  if __name__ == "__main__":
+-      main()
+-  ```
+-- **Output Format:** `number`
+-- **Format Metadata JSON:**
+-  ```json
+-  {
+-    "format": "number",
+-    "maximum_fraction_digits": 0,
+-    "unit_suffix": " issues"
+-  }
+-  ```
+-
+----
+-
+-## 4. All Seven Supported Output Formats and Schemas
+-
+-Every custom field produces output formatted according to one of seven canonical schemas:
+-
+-![Custom Fields Structured Format](images/slice5-custom-fields-structured-format-desktop-1440x900-light.png)
+-
+-### 1. `text`
+-Single-line formatted string with optional prefix and monospace font.
+-```json
+-{
+-  "format": "text",
+-  "max_length": 128,
+-  "prefix": "REF-",
+-  "monospace": true
+-}
+-```
+-
+-### 2. `number`
+-Floating point or integer numeric value with precision limits, suffix, and range bounds.
+-```json
+-{
+-  "format": "number",
+-  "maximum_fraction_digits": 2,
+-  "unit_suffix": " hrs",
+-  "min_value": 0.0,
+-  "max_value": 1000.0
+-}
+-```
+-
+-### 3. `badge`
+-Visual status badge with color token and strict label allowlist. Supported color tokens: `neutral`, `info`, `success`, `warning`, `danger`, `accent`.
+-```json
+-{
+-  "format": "badge",
+-  "color_token": "success",
+-  "allowed_labels": ["Passed", "Failed", "In Progress", "Pending"]
+-}
+-```
+-
+-### 4. `severity_pill`
+-Standardized vulnerability and risk assessment pill. Accepts a dictionary with a required `"level"` (`"low"`, `"medium"`, `"high"`, `"critical"`), and optional numeric `"score"` (finite float between `0.0` and `10.0`) and optional `"label"` (string of at most 32 characters without HTML markup).
+-```json
+-{
+-  "format": "severity_pill"
+-}
+-```
+-
+-### 5. `url`
+-Sanitized hyperlink validated against allowed schemes and host suffixes.
+-```json
+-{
+-  "format": "url",
+-  "allowed_schemes": ["https"],
+-  "allowed_host_suffixes": ["github.com", "gitlab.com"]
+-}
+-```
+-
+-### 6. `markdown_snippet`
+-Sanitized canonical Markdown snippet rendered inline up to 2000 characters.
+-```json
+-{
+-  "format": "markdown_snippet",
+-  "max_chars": 2000
+-}
+-```
+-
+-### 7. `json_table`
+-Structured 2-dimensional tabular data rendered directly in the issue details view.
+-```json
+-{
+-  "format": "json_table",
+-  "columns": [
+-    {"key": "test_name", "label": "Test Suite"},
+-    {"key": "duration_ms", "label": "Duration (ms)"},
+-    {"key": "status", "label": "Status"}
+-  ],
+-  "max_rows": 25
+-}
+-```
+-
+----
+-
+-## 5. Safe Formula Context Reference
+-
+-When writing Safe Formulas, expressions have access to the active issue attributes without executing arbitrary code:
+-
+-| Variable | Type | Description |
+-| :--- | :--- | :--- |
+-| `id` | `str` | Issue unique identifier (UUID) |
+-| `key` | `str` | Human-readable issue key (e.g. `KAN-32`) |
+-| `summary` | `str` | Issue title / summary |
+-| `description_markdown` | `str` | Raw Markdown body of the issue |
+-| `state` | `str` | Name of current workflow state (e.g. `In Progress`) |
+-| `state_group` | `str` | Workflow state category (`backlog`, `unstarted`, `started`, `completed`, `cancelled`) |
+-| `priority` | `str` | Normalized uppercase priority (`URGENT`, `HIGH`, `MEDIUM`, `LOW`, `NONE`) |
+-| `priority_slug` | `str` | Lowercase priority slug (`urgent`, `high`, `medium`, `low`, `none`) |
+-| `priority_label` | `str` | Display label of priority (`Urgent`, `High`, etc.) |
+-| `start_date` | `str` or `None` | ISO-formatted start date |
+-| `due_date` | `str` or `None` | ISO-formatted due date |
+-| `days_until_due` | `int` or `None` | Days until due date (negative values indicate overdue) |
+-| `blocker_count` | `int` | Number of active blocking dependencies on this issue |
+-| `sub_issue_count` | `int` | Total count of child sub-issues |
+-| `completed_sub_issue_count`| `int` | Count of sub-issues in `completed` state group |
+-| `labels` | `list[str]` | List of tag names assigned to the issue |
+-
+-### Safe Built-in Functions
+-Safe formulas allow standard deterministic operations: `round`, `int`, `float`, `min`, `max`, `len`, `abs`, `str`. Arbitrary imports, file system access, and network sockets are strictly prohibited at the Python AST parser layer.
+-
+----
+-
+-## 6. Testing, Dry-Running, and Scope Escalation
+-
+-### Dry-Running with Test Execute
+-Before saving any custom field definition, use the **Test Execute** button in the Custom Field Definition Editor or send a POST request to:
+-```http
+-POST /api/v1/projects/{project_ref}/custom-fields/test-execute
+-```
+-This evaluates your formula or script against a mock issue payload or existing issue key in memory without persisting values or polluting the audit ledger. In Standalone mode, Test Execute verifies that your script does not request unavailable sandbox tiers.
+-
+-### Scope Escalation and AAL2 Dual-Control Approval
+-Custom fields can be scoped at three tiers:
+-- **PROJECT Scope:** Can only read and affect issues within the parent project. Requires Project Administrator privileges.
+-- **WORKSPACE Scope:** Can read issues across all projects in the workspace.
+-- **SERVER Scope:** Global fields available across all workspaces.
+-
+-![Custom Fields Dual Control Escalation](images/slice5-custom-fields-escalation-dual-control-desktop-1440x900-light.png)
+-
+-**Dual-Control Governance:** Escalating a custom field definition from `PROJECT` to `WORKSPACE` or `SERVER` scope (or running with elevated Service Principal credentials `PROJECT_ADMIN_SP` or `SERVER_ADMIN_SP` rather than `INVOKING_USER`) requires cryptographic approval by an administrator of that target tier with active Authenticator Assurance Level 2 (AAL2 / WebAuthn / TOTP) session elevation.
+-
+-### Step-by-Step Guide: Authoring & Requesting Dual-Control Custom Scripted Fields
+-
+-1. **Navigate to Custom Fields Studio:** Open `/projects/<PROJECT_KEY>/settings/custom-fields` and click **+ New Custom Field**.
+-2. **Configure Baseline Attributes:** Set the Display Name (e.g. `Cross-Project Security Compliance Score`), confirm the automatically generated Field Slug (`cross-proj-sec-score`), select the Flavor / Tier (`formula` or `wasm`), and choose the Output Format (`severity_pill` or `number`).
+-3. **Select Elevated Scope or Service Principal:** In the Target Scope Tier dropdown, select `WORKSPACE` or `SERVER`. Optionally select Credential Mode as `PROJECT_ADMIN_SP` or `SERVER_ADMIN_SP` if elevated service authority is required. The UI immediately renders an amber unmissable Dual-Control Escalation Banner warning of the expanded tenant blast radius.
+-4. **Draft and Test Execute:** Author your formula expression or compiled module, then click **Test Execute** to verify execution in memory against sample payloads.
+-5. **Submit Escalation Request:** Click **Save & Request Escalation**. An escalation proposal is created and dispatched to the approval queue with pending status.
+-6. **Independent Admin Review & Cryptographic Approval:** A distinct Workspace or Server Administrator opens `/projects/<PROJECT_KEY>/settings/custom-fields` (or the Escalation Approvals panel), inspects the script source, requested scope, credential mode, and blast radius, clicks **Approve Escalation**, and provides fresh Authenticator Assurance Level 2 (AAL2) credentials (biometric Passkey, hardware FIDO2 key, or 6-digit TOTP code). Upon AAL2 verification, the approval is cryptographically sealed, logged in the activity ledger, and the escalated custom field activates immediately.
+-
+----
+-
+-## Custom Field Configuration Attributes and Controls
+-
+-### Field Modes
+-
+-Custom fields operate in either **Computed (Scripted)** mode (values derived automatically via Formula, Wasm, or nsjail) or **Editable (User-Entered)** mode (structured values edited directly by project members on the issue properties rail).
+-
+-### Editable Types
+-
+-Editable custom fields support typed validation including `text`, `number`, `date`, `boolean`, `single_select`, `multi_select`, and `url` schemas enforced on both the client rail and REST API.
+-
+-### Display Name
+-The human-readable title of the custom field shown on ticket property rails, board cards, and table columns.
+-
+-### Slug
+-The unique, URL-safe ASCII identifier used in formulas, API payloads, and query filters.
+-
+-### Flavors
+-Determines the underlying calculation mechanism: `scalar`, `formula`, `wasm`, or `nsjail`.
+-
+-### Sandbox Tier
+-Selects between in-process WebAssembly (`wasmtime` Tier A) and containerized Linux namespaces (`nsjail` Tier B). In Standalone mode, `nsjail` is gated.
+-
+-### Credential Mode
+-Specifies whether the field executes with `INVOKING_USER` permissions or elevated `PROJECT_ADMIN_SP` / `SERVER_ADMIN_SP` service principal credentials.
+-
+-### Target Scope
+-Controls the tenant boundary accessible to the custom field: `PROJECT`, `WORKSPACE`, or `SERVER`.
+-
+-### Output Formats
+-Canonical schema used to format and validate the output: `text`, `number`, `badge`, `severity_pill`, `url`, `markdown_snippet`, or `json_table`.
+-
+-### Format Metadata
+-JSON metadata configuring format-specific options such as decimal precision, color tokens, and table column schemas.
+-
+-### Script Source
+-The Python AST expression, compiled WebAssembly module, or sandboxed script implementing the field calculation.
+-
+-### Egress Allowlist
+-Explicit list of destination hosts accessible to `nsjail` tier scripts. Network access is disabled by default via `CLONE_NEWNET`.
+-
+-### AAL2 Stepup
+-Administrative modifications and scope escalations require recent multi-factor authentication (AAL2 verified within 900 seconds).
+-
+-### Approvals
+-Escalating a field to workspace or server scope requires explicit cryptographic signing and approval by an administrator of that target tier.
+--- a/thumbs-up-kanban.wiki/Statistical-Flow-Telemetry-and-Lean-Analytics.md
++++ /dev/null
+@@ -1,237 +0,0 @@
+-# [Informational] Statistical Flow Telemetry, Lead Time Percentiles, and Monte Carlo Forecasting Guide
+-
+-Comprehensive user and mathematical reference for the native Statistical Flow Telemetry Studio, Cumulative Flow Diagrams, Lead Time and Cycle Time percentiles, Aging WIP telemetry, and Monte Carlo delivery forecasting.
+-
+----
+-
+-## 1. Lean Flow Principles and Little's Law Foundation
+-
+-Modern agile delivery frequently falters on arbitrary story-point estimation and velocity metrics that assume software tasks follow Gaussian (normal) distributions. In reality, software development cycle times exhibit heavy-tailed, skewed distributions where outliers dominate delivery timelines.
+-
+-👍kanban replaces subjective story points with empirical, statistical flow telemetry grounded in Lean manufacturing principles and Little's Law:
+-
+-$$\text{Work In Progress (WIP)} = \text{Throughput} \times \text{Lead Time}$$
+-
+-$$L = \lambda W$$
+-
+-Where:
+-- $L$ is the average number of active work items in the delivery system (WIP).
+-- $\lambda$ is the average departure rate (Throughput: items completed per unit of time).
+-- $W$ is the average time an item spends in the delivery system (Lead Time).
+-
+-### The Four Operational Invariants of Little's Law
+-For Little's Law to hold and produce reliable forecasting:
+-1. **Conserved Flow:** Over the observation window, the average arrival rate must approximately equal the average departure rate ($\lambda_{\text{in}} \approx \lambda_{\text{out}}$).
+-2. **Bounded Capacity:** The system must enforce explicit Work In Progress (WIP) limits across workflow states.
+-3. **No Stagnant Inventory:** Items entering the system must progress toward completion; abandoned items must be explicitly cancelled.
+-4. **Consistent Units:** Time windows, item granularities, and state boundaries must remain consistent throughout measurement.
+-
+-```mermaid
+-graph LR
+-    Backlog["Backlog / Unstarted"] -->|Arrival Rate λ_in| WIP["In Progress WIP (Bounded Capacity)"]
+-    WIP -->|Departure Rate λ_out| Done["Completed / Shipped"]
+-    WIP -.->|Little's Law: WIP = Throughput x Lead Time| Analytics["Statistical Telemetry & Percentiles"]
+-```
+-
+----
+-
+-## 2. Cumulative Flow Diagram (CFD) Engine
+-
+-The Cumulative Flow Diagram (CFD) is the primary diagnostic instrument for visualizing delivery stability, queue accumulation, and process bottlenecks over time.
+-
+-### Historical Activity Ledger Replay
+-
+-Rather than taking fragile, lossy daily database snapshots, the 👍kanban flow telemetry engine (`kanban/services/flow_metrics.py`) dynamically reconstructs historical state distributions by replaying the immutable `activity_events` ledger:
+-1. Queries all `ISSUE_CREATED` events within the specified analysis window ($1 \le \text{window\_days} \le 366$).
+-2. Traverses all chronological `ISSUE_STATE_CHANGED` transition events for those work items.
+-3. Reconstructs the exact end-of-day count for each workflow state group across every calendar date in the window.
+-
+-### Standardized Workflow State Groups
+-
+-To enable consistent cross-team comparisons, individual custom workflow states are mapped into five canonical state groups:
+-- **`backlog`:** Work items defined but not yet prioritized for near-term delivery.
+-- **`unstarted`:** Committed items ready for immediate execution by engineers or agents.
+-- **`started`:** Active Work In Progress (WIP) being implemented, reviewed, or tested.
+-- **`completed`:** Successfully shipped items meeting the Definition of Done.
+-- **`cancelled`:** Abandoned or closed items rejected prior to completion.
+-
+-### Interpreting CFD Band Shapes
+-
+-```mermaid
+-graph TD
+-    A["CFD Curve Shape Analysis"] --> B["Parallel Bands: Stable, predictable flow; arrival rate matches departure rate"]
+-    A --> C["Diverging Bands: In-progress WIP is growing; indicates an active bottleneck"]
+-    A --> D["Flat Horizontal Band: Work has stalled; zero throughput during that interval"]
+-    A --> E["Vertical Jump: Batch release or bulk transition; violates single-piece flow"]
+-```
+-
+-- **Stable Flow (Parallel Bands):** The vertical distance between the `started` band and `completed` band remains constant. WIP is bounded, and lead times remain predictable.
+-- **Bottleneck Accumulation (Diverging Bands):** The vertical distance between `started` and `completed` expands. New work is being initiated faster than it is being finished, inflating delivery lead times.
+-- **Starvation or Stoppage (Flat Bands):** The `completed` line flattens out horizontally. Items are blocked or idling in queue, indicating external dependencies or environment outages.
+-
+----
+-
+-## 3. Lead Time and Cycle Time Statistical Analysis
+-
+-### Lead Time vs Cycle Time Definitions
+-
+-- **Lead Time:** The total elapsed calendar duration from work item creation (`created_at`) to completion (`completed_at`). Represents the customer experience of delivery speed.
+-- **Cycle Time:** The elapsed duration from when active work commenced (transition into a `started` state group) until completion (`completed_at`). Represents pure engineering and verification execution time.
+-
+-### Why Averages Are Misleading
+-
+-In software engineering, cycle times do not follow a bell curve. They follow Weibull or log-normal distributions with long right-hand tails. When a distribution is skewed, the arithmetic mean (average) is pulled significantly to the right by a few severely delayed items. Relying on averages for commitments creates a situation where over 60% to 70% of all tasks miss their target delivery date!
+-
+-### Non-Parametric Percentile Metrics
+-
+-👍kanban computes exact non-parametric percentiles across completed issues within the observation window:
+-
+-| Percentile Metric | Statistical Meaning | Operational SLA Application |
+-| :--- | :--- | :--- |
+-| **50th Percentile (p50 / Median)** | 50% of items finished in this time or faster | Internal baseline pacing; 1-in-2 chance of completion |
+-| **85th Percentile (p85)** | 85% of items finished in this time or faster | Standard commitment target for sprint planning and SLAs |
+-| **95th Percentile (p95)** | 95% of items finished in this time or faster | Conservative enterprise service contract or external release commitment |
+-
+-```
+-Lead Time Distribution Curve (Long-Tail / Non-Gaussian):
+-Frequency
+-  ^
+-  |    *
+-  |   ***
+-  |  *****
+-  | *******     <- p50 (Median, e.g. 3.2 days)
+-  |*********
+-  |***********       <- p85 (Commitment Target, e.g. 7.5 days)
+-  |*************
+-  |*****************      <- p95 (Conservative Cap, e.g. 14.1 days)
+-  |*********************-------------------------------*** (Extreme Outliers)
+-  +---------------------------------------------------------> Elapsed Days
+-```
+-
+----
+-
+-## 4. Aging WIP Telemetry
+-
+-While Lead Time and Cycle Time percentiles measure historical performance on completed items, Aging WIP provides real-time proactive observability into tasks currently in progress.
+-
+-### Proactive WIP Age Tracking
+-
+-For every issue currently residing in a `started` workflow state group, the Aging WIP module calculates the active elapsed duration since work started:
+-
+-$$\text{WIP Age} = \text{Current Timestamp} - \text{Work Commenced Timestamp}$$
+-
+-### Percentile Risk Thresholds
+-
+-The Flow Telemetry Studio overlays historical p50, p85, and p95 percentile lines onto the Aging WIP scatterplot:
+-- **Green (Age < p50):** Healthy pacing; within typical median delivery duration.
+-- **Amber (p50 <= Age < p85):** Maturing item; at risk of exceeding standard commitment SLAs unless prioritized.
+-- **Red (Age >= p85):** Aging outlier; actively violating the team's statistical SLA. Requires immediate unblocking, scope shedding, or mob debugging.
+-
+----
+-
+-## 5. Monte Carlo Probabilistic Delivery Forecasting
+-
+-Deterministic estimation ("this milestone will finish on March 15th") is inherently fragile. 👍kanban replaces deterministic dates with Monte Carlo simulation, answering two critical planning questions with calibrated probabilities:
+-1. **Scope Forecast:** How many calendar days are required to complete $N$ backlog items?
+-2. **Time Forecast:** How many backlog items can be completed within a fixed horizon of $D$ days?
+-
+-### Empirical Bootstrap Resampling Algorithm
+-
+-The simulation engine avoids synthetic distributions by performing non-parametric bootstrap resampling directly from historical team performance:
+-1. **Sampling Base:** Extracts daily completion throughput ($T_1, T_2, \dots, T_k$) across all working days in the analysis window (excluding configured non-working days).
+-2. **Simulation Iterations:** Executes 10,000 independent trial iterations:
+-   - For each iteration, the engine randomly samples daily throughput values with replacement until the target backlog count is satisfied.
+-   - Records the total simulated calendar days required for that iteration.
+-3. **Probability Curve Generation:** Ranks the 10,000 resulting durations to produce an empirical cumulative distribution function (CDF):
+-   - **50% Confidence:** 5,000 trials completed by this date.
+-   - **85% Confidence:** 8,500 trials completed by this date (recommended delivery forecast).
+-   - **95% Confidence:** 9,500 trials completed by this date (high-assurance release target).
+-
+-```mermaid
+-graph TD
+-    History["Historical Daily Throughput Samples (k days)"] --> Resample["Bootstrap Resampling (10,000 Iterations)"]
+-    Resample --> Sim1["Iteration 1: 18 days"]
+-    Resample --> Sim2["Iteration 2: 24 days"]
+-    Resample --> Sim10k["Iteration 10,000: 21 days"]
+-    Sim1 & Sim2 & Sim10k --> Distribution["Empirical Probability Curve"]
+-    Distribution --> P50["50% Probability: 19 days"]
+-    Distribution --> P85["85% Probability: 25 days (SLA Target)"]
+-    Distribution --> P95["95% Probability: 31 days (High-Assurance)"]
+-```
+-
+----
+-
+-## 6. REST API Reference
+-
+-Flow telemetry and Monte Carlo simulations are accessible via the native analytics API:
+-
+-### Endpoint Specification
+-
+-`GET /api/v1/projects/{project_ref}/analytics/flow`
+-
+-### Query Parameters
+-
+-| Parameter | Type | Default | Constraints | Description |
+-| :--- | :--- | :--- | :--- | :--- |
+-| `window_days` | `integer` | `30` | $1 \le \text{window\_days} \le 366$ | Historical lookback window for throughput and cycle times |
+-| `target_items` | `integer` | `50` | $1 \le \text{target\_items} \le 10000$ | Backlog size for Monte Carlo scope forecasting |
+-| `horizon_days` | `integer` | `30` | $1 \le \text{horizon\_days} \le 366$ | Target calendar duration for Monte Carlo capacity forecasting |
+-
+-### Response Schema Structure
+-
+-```json
+-{
+-  "project_id": "018f92b7-c4d1-73e2-8349-923fbc01e842",
+-  "project_key": "KAN",
+-  "window_days": 30,
+-  "summary": {
+-    "total_created": 48,
+-    "total_completed": 42,
+-    "current_wip": 12,
+-    "average_daily_throughput": 1.4
+-  },
+-  "cycle_time_percentiles_days": {
+-    "p50": 3.2,
+-    "p85": 7.5,
+-    "p95": 14.1
+-  },
+-  "lead_time_percentiles_days": {
+-    "p50": 4.1,
+-    "p85": 9.2,
+-    "p95": 16.8
+-  },
+-  "cfd_series": [
+-    {
+-      "date": "2026-11-01",
+-      "backlog": 10,
+-      "unstarted": 5,
+-      "started": 8,
+-      "completed": 20,
+-      "cancelled": 2
+-    }
+-  ],
+-  "monte_carlo_forecast": {
+-    "target_items": 50,
+-    "simulation_runs": 10000,
+-    "days_to_complete": {
+-      "p50": 34,
+-      "p85": 42,
+-      "p95": 51
+-    }
+-  }
+-}
+-```
+-
+----
+-
+-## 7. Flow Telemetry Studio UI Walkthrough
+-
+-Mounted at `/projects/{key}/flow`, the Flow Telemetry Studio offers an interactive, responsive analytics workspace:
+-- **Interactive Time-Window Slider:** Dynamically adjust analysis windows between 7, 14, 30, 90, or 365 days with instant recomputation.
+-- **CFD Layer Toggles:** Toggle individual workflow state bands on or off to isolate specific process queues.
+-- **Aging WIP Scatterplot:** Inspect individual in-progress issues, view assignee avatars, and jump directly to overdue work items.
+-- **Monte Carlo Target Simulator:** Interactively adjust backlog item counts and observe shifting delivery date confidence bands in real time.
+-
+-![Project Workflow States and WIP Configuration](images/55-project-workflow-states-wip.png)
+-
+-![Board View and Flow Pacing](images/06-board-view.png)

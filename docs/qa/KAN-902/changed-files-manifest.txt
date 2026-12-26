@@ -1,0 +1,19 @@
+kanban/tests/docs/test_wiki_media_audit.py
+kanban/tests/test_docs_agent_safety_guide.py
+thumbs-up-kanban.wiki/Connecting-Coding-Agents-via-MCP.md
+thumbs-up-kanban.wiki/Using-AI-Agents-and-Runners.md
+thumbs-up-kanban.wiki/Automating-Workflows-and-QA-Gates.md
+thumbs-up-kanban.wiki/MCP-Tools-and-Commands.md
+thumbs-up-kanban.wiki/How-Agent-Leases-and-Secret-Scanning-Work.md
+thumbs-up-kanban.wiki/Three-Surface-MCP-Server-Architecture.md (deleted)
+thumbs-up-kanban.wiki/Multi-Provider-AI-Engine-and-Runners.md (deleted)
+thumbs-up-kanban.wiki/Scripted-Workflows-and-Transition-Helpers.md (deleted)
+thumbs-up-kanban.wiki/MCP-Tools-Reference.md (deleted)
+thumbs-up-kanban.wiki/Agent-Lease-Fencing-Workpads-and-Push-Protection.md (deleted)
+docs/qa/KAN-902/api-specialist-review.md
+docs/qa/KAN-902/build-check.txt
+docs/qa/KAN-902/changed-files-manifest.txt
+docs/qa/KAN-902/git-diff.patch
+docs/qa/KAN-902/message-to-reality-checker.md
+docs/qa/KAN-902/ui-specialist-review.md
+docs/qa/KAN-902/unit-test-results.txt

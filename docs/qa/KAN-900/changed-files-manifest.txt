@@ -1,0 +1,18 @@
+README.md
+deploy/dockerhub/README.md
+docs/FEATURE_COMPARISON.md
+kanban/tests/test_docs_migration_guide.py
+kanban/tests/test_feature_comparison_parity.py
+thumbs-up-kanban.wiki/Home.md
+thumbs-up-kanban.wiki/Getting-Started.md
+thumbs-up-kanban.wiki/Importing-from-Jira-Linear-GitHub-and-Plane.md
+thumbs-up-kanban.wiki/Feature-Comparison.md
+thumbs-up-kanban.wiki/Migration-and-Cutover-Runbook.md (deleted)
+thumbs-up-kanban.wiki/Multi-Source-Migration-and-Key-Alias-Redirects.md (deleted)
+docs/qa/KAN-900/api-specialist-review.md
+docs/qa/KAN-900/build-check.txt
+docs/qa/KAN-900/changed-files-manifest.txt
+docs/qa/KAN-900/git-diff.patch
+docs/qa/KAN-900/message-to-reality-checker.md
+docs/qa/KAN-900/ui-specialist-review.md
+docs/qa/KAN-900/unit-test-results.txt
