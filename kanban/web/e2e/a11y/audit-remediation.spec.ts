@@ -289,8 +289,23 @@ test.describe('KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation', () => {
 
       await expect(page.locator('h1')).toHaveCount(1);
 
+      const statusLegend = page.locator('.kb-doc-status-legend').first();
+      await expect(statusLegend).toBeVisible();
+      await expect(statusLegend.locator('summary')).toContainText('Status symbol legend');
+
+      // Scroll legend into view using scroll-margin-top so legend + scroll cue + table all clear the sticky header
+      await statusLegend.evaluate((el) => {
+        el.scrollIntoView({ behavior: 'auto', block: 'start' });
+      });
+      await page.waitForTimeout(60);
+
+      const headerBox = await page.locator('.kb-docs-header').boundingBox();
+      const legendBox = await statusLegend.boundingBox();
+      if (headerBox && legendBox) {
+        expect(legendBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height - 1);
+      }
+
       const firstTableRegion = page.locator('.kb-doc-table-container').first();
-      await firstTableRegion.scrollIntoViewIfNeeded();
       await expect(firstTableRegion).toHaveAttribute('role', 'region');
       await expect(firstTableRegion).toHaveAttribute('tabindex', '0');
 
@@ -302,11 +317,6 @@ test.describe('KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation', () => {
       const tokenBox = await firstStatusToken.boundingBox();
       expect(tokenBox?.width ?? 0).toBeGreaterThanOrEqual(24);
       expect(tokenBox?.height ?? 0).toBeGreaterThanOrEqual(24);
-
-      // Single collapsible Status Symbol Legend above comparison table
-      const statusLegend = page.locator('.kb-doc-status-legend').first();
-      await expect(statusLegend).toBeVisible();
-      await expect(statusLegend.locator('summary')).toContainText('Status symbol legend');
 
       // Column 1 sticky positioning check
       const col1Sticky = await firstTh.evaluate((el) => getComputedStyle(el).position);
@@ -332,12 +342,13 @@ test.describe('KAN-908 WCAG 2.2 AA, CLS, ARIA & SEO Audit Remediation', () => {
             selector: '.kb-doc-status-legend',
             label: 'Single-tab-stop Status Symbol Legend',
             badgeAnchor: 'right',
-            badgeOffset: { dx: 8, dy: 0 },
+            badgeOffset: { dx: -26, dy: 6 },
           },
           {
             selector: '.kb-doc-table-container',
             label: `Sticky col-1 table region (${theme})`,
-            badgeOffset: { dx: 0, dy: -22 },
+            badgeAnchor: 'right',
+            badgeOffset: { dx: -26, dy: -22 },
           },
         ],
       });

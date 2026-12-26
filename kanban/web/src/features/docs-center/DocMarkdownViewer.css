@@ -247,6 +247,7 @@
   padding: 0.375rem 0.75rem;
   font-size: 0.8125rem;
   color: var(--fg-secondary);
+  scroll-margin-top: var(--docs-header-h, 5rem);
 }
 
 .kb-doc-status-legend__summary {
@@ -259,6 +260,7 @@
   align-items: center;
   gap: 0.375rem;
   border-radius: 4px;
+  scroll-margin-top: var(--docs-header-h, 5rem);
 }
 
 .kb-doc-status-legend__summary:focus-visible {
@@ -308,6 +310,7 @@
   margin: 0;
   border: 1px solid var(--border-subtle);
   border-radius: 6px;
+  scroll-margin-top: var(--docs-header-h, 5rem);
   background-color: var(--bg-surface);
   background-image:
     linear-gradient(to right, var(--bg-surface), transparent),
@@ -507,7 +510,10 @@
   .kb-doc-h3,
   .kb-doc-h4,
   .kb-doc-h5,
-  .kb-doc-h6 {
+  .kb-doc-h6,
+  .kb-doc-status-legend,
+  .kb-doc-status-legend__summary,
+  .kb-doc-table-container {
     scroll-margin-top: var(--docs-header-h, 12.5rem);
   }
 

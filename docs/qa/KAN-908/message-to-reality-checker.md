@@ -52,8 +52,7 @@ Inspect these 6 focused source slices first (all ranges `< 95` lines), followed 
 ## Supporting Proof Artifacts & Specialist Status
 
 - **Unit Test Results:** `docs/qa/KAN-908/unit-test-results.txt` (R2 targeted 14 Vitest files / 296 tests passed, including updated `DocsA11yAudit.test.tsx` 11/11 and `DocsMobileDiagramViewer.test.tsx`; full R1 suite was 350/350 files, 5,321 tests passed)
-- **Build, Lint & Security Gates:** `docs/qa/KAN-908/build-check.txt` (`tsc -b --noEmit` EXIT=0, `eslint` EXIT=0 after fixing 2 unnecessary `?? ''` in `audit-remediation.spec.ts`, `vite build` EXIT=0, Playwright 18/18 passed EXIT=0, `check_no_dashes --all` EXIT=0, `secret_scan_gate.py --full-history` EXIT=0)
+- **Build, Lint & Security Gates:** `docs/qa/KAN-908/build-check.txt` (`tsc -b --noEmit` EXIT=0, full `eslint . --max-warnings 0` EXIT=0, `vite build` EXIT=0, Playwright 18/18 passed EXIT=0, `check_no_dashes --all` EXIT=0, `secret_scan_gate.py --full-history` EXIT=0)
 - **Full Patch (`git-diff.patch`):** `docs/qa/KAN-908/git-diff.patch`
 - **SHA-256 Manifest:** `docs/qa/KAN-908/changed-files-manifest.txt`
-- **Specialist Reviews:** `docs/qa/KAN-908/api-specialist-review.md` (`N/A - Frontend A11y/UI Ticket`) and `docs/qa/KAN-908/ui-specialist-review.md` (Pending Round 2 native `accessibility-auditor` + `ui-designer` review)
-- **Note on `02-docs-feature-comparison-dark-mobile.png`:** Playwright called `firstTableRegion.scrollIntoViewIfNeeded()`, which tucked `.kb-doc-status-legend` behind the sticky mobile header during capture; legend visibility and content are verified by `expect(statusLegend).toBeVisible()` on the page and by `DocsA11yAudit.test.tsx`.
+- **Specialist Reviews:** `docs/qa/KAN-908/api-specialist-review.md` (`N/A - Frontend A11y/UI Ticket`) and `docs/qa/KAN-908/ui-specialist-review.md` (`accessibility-auditor` APPROVED Round 2; Pending Round 3 native `ui-designer` review)
