@@ -1,0 +1,16 @@
+## Turn-1 Primary Source Files
+- `kanban/web/src/features/settings/personalSettingsApi.ts` (L269-L315): `OnboardingLevel`, `PlanningSubagentsMode`, `ExecutionTopology`, `PersistenceScope`, extended `AgentOnboardingPrefs`, and `UpdateUserPreferencesRequest`.
+- `kanban/web/src/features/settings/agentOnboardingPrompt.ts` (L1-L367): `LEVEL_DEFAULTS`, `ONBOARDING_LEVEL_META`, `resolveEffectiveCastConfig` (including legacy hydration), `countLevelOverrides`, `buildCastQueryString`, `RECONFIGURE_REMINDER`, and `buildAgentOnboardingPrompt`.
+- `kanban/web/src/features/settings/AgentOnboardingPromptCard.tsx` (L1-L120, L350-L790): Exported `AgentOnboardingPromptCardProps` (for `KAN-897` `SetupClaimPage.tsx` Step 4), `role="radiogroup"` 4-level cards with arrow-key navigation and pure-CSS `.kb-token-meter--1..4`, interactive 6-row comparison table, `<AdvancedSection title="Customize Level & Individual Switches">` with `Customized` badge and `Reset to Level N defaults`, `<Callout variant="tip" testId="onboarding-reconfigure-notice">`, and `?` / `<StudioDocLink>` docs anchors.
+- `kanban/web/src/features/settings/AgentOnboardingPromptCard.css` (L75-L420): Pure-CSS 4-bar token meter, responsive 4-level card grid, collapsible `< 640px` comparison table with `overflow-x: auto` and sticky first column, `>= 44x44px` touch targets, and WCAG AA light/dark tokens.
+- `kanban/web/src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx` (L700-L941): 27 tests covering 4-level radio cards, arrow keys, zero inline `style` assertions, comparison table, `Customized` badge, legacy hydration, reconfigure callout, docs anchors, and reusable props.
+- `kanban/web/src/features/docs-center/wikiManifest.ts` (L1154-L1160): Synchronized via `uv run python -m scripts.sync_wiki_bundle` from `/home/adamoutler/kanban/thumbs-up-kanban.wiki/Using-AI-Agents-and-Runners.md` (`#automation-levels-and-token-budgets` and `#customizing-skills-subagents-and-closing-gates`).
+
+## Verification Proof Summary (KAN-896)
+1. **Unit Tests & Coverage (`docs/qa/KAN-896/unit-test-results.txt`):** `pnpm --dir kanban/web test:unit AgentOnboardingPromptCard agentOnboardingPrompt --coverage` passed 35/35 tests (`99.52%` Statements, `95.47%` Branches, `98.03%` Functions, `99.51%` Lines).
+2. **Typecheck, Lint, Build, Docs Taxonomy & No-Dashes (`docs/qa/KAN-896/build-check.txt`):** `tsc -b --noEmit`, `eslint . --max-warnings 0`, `vite build`, `scripts.check_docs_taxonomy` (0 violations), and `scripts.check_no_dashes --all` all passed with exit code 0.
+3. **Playwright Visual Proofs (`docs/qa/KAN-896/screenshots/`):**
+   - `desktop-1440x900-light-cards-table.png`: 4-level radio cards, pure-CSS token meters, 6-row comparison table, reconfigure callout (`scrollWidth === 1440`).
+   - `desktop-1440x900-dark-customized.png`: Dark mode with expanded `Customize Level & Individual Switches`, `planning_subagents=none`, `Customized (1)` badge, open `?` popover, and `/llms.txt?level=level_4_factory&planning_subagents=none`.
+   - `mobile-390x844-light.png`: Mobile light mode with `Customize Level` expanded (`Customized (1)`), `>= 44px` touch targets, zero horizontal overflow (`scrollWidth === 390`).
+   - `mobile-390x844-dark.png`: Mobile dark mode with collapsible comparison table expanded and sticky first column (`scrollWidth === 390`).

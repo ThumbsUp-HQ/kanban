@@ -8,6 +8,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AgentOnboardingPromptCard } from '../AgentOnboardingPromptCard';
+import {
+  buildAgentOnboardingPrompt,
+  buildCastQueryString,
+  countLevelOverrides,
+  resolveEffectiveCastConfig,
+} from '../agentOnboardingPrompt';
 import * as personalSettingsApi from '../personalSettingsApi';
 import * as clipboardUtil from '../../../utils/clipboard';
 import { registerShellPanel, ShellPanelsProvider } from '../../../app/shellPanels';
@@ -234,6 +240,13 @@ describe('AgentOnboardingPromptCard component', () => {
           model_strategy: 'quota_sipping_flash',
           qa_rigor: 'strict_forensic',
           custom_notes: '',
+          level: 'level_4_factory',
+          install_ticket_skill: true,
+          install_manager_skill: true,
+          planning_subagents: 'multi',
+          enable_closing_gates: true,
+          execution_topology: 'teamwork',
+          persistence_scope: 'local_only',
         },
       });
       expect(screen.getByTestId('onboarding-save-success')).toBeDefined();
@@ -610,7 +623,7 @@ describe('AgentOnboardingPromptCard component', () => {
         const docLink = screen.getByTestId('agent-onboarding-doc-link');
         expect(docLink).toBeDefined();
         expect(docLink.getAttribute('href')).toBe(
-          '/docs/multi-provider-ai-engine-and-runners#guide-e-using-the-local-folder-llmstxt-onboarding-prompt',
+          '/docs/using-ai-agents-and-runners#guide-e-using-the-local-folder-llmstxt-onboarding-prompt',
         );
         expect(docLink.getAttribute('aria-label')).toBe('Agent Onboarding Documentation');
         expect(docLink.textContent).toContain('Documentation ->');
@@ -655,7 +668,7 @@ describe('AgentOnboardingPromptCard component', () => {
         const helpPanel = screen.getByTestId('in-app-help-panel');
         expect(helpPanel).toBeDefined();
         expect(helpPanel.textContent).toContain(
-          '/docs/multi-provider-ai-engine-and-runners#guide-e-using-the-local-folder-llmstxt-onboarding-prompt',
+          '/docs/using-ai-agents-and-runners#guide-e-using-the-local-folder-llmstxt-onboarding-prompt',
         );
         expect(helpPanel.textContent).toContain('Agent Onboarding Documentation');
 
@@ -698,6 +711,246 @@ describe('AgentOnboardingPromptCard component', () => {
       // No forbidden unicode dashes
       expect(css).not.toContain('\u2014');
       expect(css).not.toContain('\u2013');
+    });
+  });
+
+  describe('4-Level Configurator, Comparison Table, Customize Panel & Built-In Docs (KAN-896)', () => {
+    it('supports 4-level radio group selection and arrow-key navigation', () => {
+      renderCard();
+
+      const radioGroup = screen.getByTestId('onboarding-level-radiogroup');
+      expect(radioGroup.getAttribute('role')).toBe('radiogroup');
+
+      const l1 = screen.getByTestId('level-card-level_1_manual');
+      const l2 = screen.getByTestId('level-card-level_2_exec');
+      const l3 = screen.getByTestId('level-card-level_3_plan_exec');
+      const l4 = screen.getByTestId('level-card-level_4_factory');
+
+      expect(l4.getAttribute('aria-checked')).toBe('true');
+      expect(l1.getAttribute('aria-checked')).toBe('false');
+
+      // ArrowRight wraps from Level 4 to Level 1
+      l4.focus();
+      fireEvent.keyDown(l4, { key: 'ArrowRight' });
+      expect(l1.getAttribute('aria-checked')).toBe('true');
+      expect(screen.getByTestId('agent-onboarding-prompt-preview').textContent).toContain(
+        '/llms.txt?level=level_1_manual',
+      );
+
+      // ArrowDown advances to Level 2
+      fireEvent.keyDown(l1, { key: 'ArrowDown' });
+      expect(l2.getAttribute('aria-checked')).toBe('true');
+      expect(screen.getByTestId('agent-onboarding-prompt-preview').textContent).toContain(
+        '/llms.txt?level=level_2_exec',
+      );
+
+      // ArrowLeft goes back to Level 1, Home/End jump to 1/4
+      fireEvent.keyDown(l2, { key: 'ArrowLeft' });
+      expect(l1.getAttribute('aria-checked')).toBe('true');
+
+      fireEvent.keyDown(l1, { key: 'End' });
+      expect(l4.getAttribute('aria-checked')).toBe('true');
+
+      fireEvent.keyDown(l4, { key: 'ArrowUp' });
+      expect(l3.getAttribute('aria-checked')).toBe('true');
+
+      fireEvent.keyDown(l3, { key: 'Home' });
+      expect(l1.getAttribute('aria-checked')).toBe('true');
+
+      // Non-navigation key is a no-op
+      fireEvent.keyDown(l1, { key: 'Tab' });
+      expect(l1.getAttribute('aria-checked')).toBe('true');
+
+      // Admin workflow link when projectKey is omitted
+      expect(screen.getByTestId('closing-gates-workflow-link').getAttribute('href')).toBe(
+        '/admin/workflows',
+      );
+    });
+
+    it('renders interactive 4-level comparison table and mobile toggle', () => {
+      renderCard();
+
+      const table = screen.getByTestId('level-comparison-table');
+      expect(table.textContent).toContain('Token Usage');
+      expect(table.textContent).toContain('Human Intervention');
+      expect(table.textContent).toContain('Workflow Flexibility');
+      expect(table.textContent).toContain('Skills Included');
+      expect(table.textContent).toContain('Sub-Agent Fan-Out');
+      expect(table.textContent).toContain('Closing Gates');
+
+      fireEvent.click(screen.getByTestId('comparison-col-level_2_exec'));
+      expect(screen.getByTestId('level-card-level_2_exec').getAttribute('aria-checked')).toBe('true');
+
+      const toggleBtn = screen.getByTestId('level-comparison-toggle');
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+      fireEvent.click(toggleBtn);
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+      expect(screen.getByTestId('level-comparison-container').className).toContain(
+        'kb-comparison-table-scroll--open',
+      );
+    });
+
+    it('supports individual overrides, Customized badge, and Reset to Level defaults', () => {
+      renderCard('KAN');
+
+      expect(screen.queryByTestId('customized-badge')).toBeNull();
+      const resetBtn = screen.getByTestId<HTMLButtonElement>('reset-level-defaults-btn');
+      expect(resetBtn.disabled).toBe(true);
+
+      // Toggle planning subagents to Off (none)
+      fireEvent.click(screen.getByTestId('pref-planning-subagents-none'));
+      expect(screen.getByTestId('customized-badge').textContent).toContain('Customized (1)');
+      expect(resetBtn.disabled).toBe(false);
+      expect(screen.getByTestId('agent-onboarding-prompt-preview').textContent).toContain(
+        '/llms.txt?level=level_4_factory&planning_subagents=none',
+      );
+
+      // Toggle ticket skill, manager skill, and closing gates
+      fireEvent.click(screen.getByTestId('pref-install-ticket-skill'));
+      fireEvent.click(screen.getByTestId('pref-install-manager-skill'));
+      fireEvent.click(screen.getByTestId('pref-enable-closing-gates'));
+      expect(screen.getByTestId('customized-badge').textContent).toContain('Customized (4)');
+
+      const workflowLink = screen.getByTestId('closing-gates-workflow-link');
+      expect(workflowLink.getAttribute('href')).toBe('/projects/KAN/settings?tab=workflows');
+
+      // Reset to Level 4 defaults
+      fireEvent.click(resetBtn);
+      expect(screen.queryByTestId('customized-badge')).toBeNull();
+      expect(resetBtn.disabled).toBe(true);
+    });
+
+    it('renders reconfigure callout and new built-in docs anchors', () => {
+      renderCard();
+
+      const notice = screen.getByTestId('onboarding-reconfigure-notice');
+      expect(notice.textContent).toContain('point me at the llms.txt at anytime to reconfigure');
+
+      const preview = screen.getByTestId('agent-onboarding-prompt-preview');
+      expect(preview.textContent).toContain('Point me at /llms.txt at any time to reconfigure');
+
+      // Check ? help popovers for levels and customize panel
+      fireEvent.click(screen.getByTestId('onboarding-levels-help'));
+      expect(screen.getByTestId('onboarding-levels-help-doc-link').getAttribute('href')).toBe(
+        '/docs/using-ai-agents-and-runners#automation-levels-and-token-budgets',
+      );
+
+      fireEvent.click(screen.getByTestId('customize-level-help'));
+      expect(screen.getByTestId('customize-level-help-doc-link').getAttribute('href')).toBe(
+        '/docs/using-ai-agents-and-runners#customizing-skills-subagents-and-closing-gates',
+      );
+    });
+
+    it('hydrates legacy preferences without level deterministically and supports reusable SetupClaimPage props', () => {
+      const legacySingle = resolveEffectiveCastConfig({
+        scope: 'global_allowed',
+        execution_mode: 'single_thread',
+        model_strategy: 'hybrid',
+        qa_rigor: 'standard',
+        custom_notes: '',
+      });
+      expect(legacySingle.level).toBe('level_2_exec');
+      expect(legacySingle.persistence_scope).toBe('global_allowed');
+      expect(legacySingle.enable_closing_gates).toBe(false);
+
+      const legacyTeam = resolveEffectiveCastConfig({
+        scope: 'local_only',
+        execution_mode: 'teamwork',
+        model_strategy: 'hybrid',
+        qa_rigor: 'standard',
+        custom_notes: '',
+      });
+      expect(legacyTeam.level).toBe('level_3_plan_exec');
+
+      expect(resolveEffectiveCastConfig(null).level).toBe('level_4_factory');
+      const explicitCast = resolveEffectiveCastConfig({
+        scope: 'local_only',
+        execution_mode: 'swarm',
+        model_strategy: 'quota_sipping_flash',
+        qa_rigor: 'strict_forensic',
+        custom_notes: '',
+        level: 'level_3_plan_exec',
+        install_ticket_skill: false,
+        install_manager_skill: false,
+        planning_subagents: 'none',
+        enable_closing_gates: true,
+        execution_topology: 'swarm',
+        persistence_scope: 'global_allowed',
+      });
+      expect(explicitCast).toEqual({
+        level: 'level_3_plan_exec',
+        install_ticket_skill: false,
+        install_manager_skill: false,
+        planning_subagents: 'none',
+        enable_closing_gates: true,
+        execution_topology: 'swarm',
+        persistence_scope: 'global_allowed',
+      });
+
+      const legacyNoRigor = resolveEffectiveCastConfig({
+        scope: 'local_only',
+        execution_mode: 'single_thread',
+      });
+      expect(legacyNoRigor.level).toBe('level_2_exec');
+      expect(legacyNoRigor.enable_closing_gates).toBe(false);
+
+      expect(buildCastQueryString(null)).toBe('');
+      expect(buildCastQueryString({ level: 'level_4_factory' })).toBe('');
+      expect(buildCastQueryString({ level: 'level_3_plan_exec' })).toBe('?level=level_3_plan_exec');
+      expect(
+        buildCastQueryString({ level: 'level_4_factory', planning_subagents: 'none' }),
+      ).toBe('?level=level_4_factory&planning_subagents=none');
+      expect(countLevelOverrides(legacySingle)).toBe(1);
+
+      const promptL1 = buildAgentOnboardingPrompt({
+        origin: 'https://kanban.example.com',
+        level: 'level_1_manual',
+      });
+      expect(promptL1).toContain('https://kanban.example.com/llms.txt?level=level_1_manual');
+      expect(promptL1).toContain('Point me at /llms.txt at any time to reconfigure');
+
+      const promptReminderOnly = buildAgentOnboardingPrompt({
+        origin: 'https://kanban.example.com',
+        includeReconfigureReminder: true,
+      });
+      expect(promptReminderOnly).toContain('Point me at /llms.txt at any time to reconfigure');
+
+      const onConfigChange = vi.fn();
+      render(
+        <QueryClientProvider client={queryClient}>
+          <AgentOnboardingPromptCard
+            initialLevel="level_3_plan_exec"
+            hideSaveButton
+            compact
+            onConfigChange={onConfigChange}
+          />
+        </QueryClientProvider>,
+      );
+
+      expect(screen.queryByTestId('save-agent-onboarding-prefs-btn')).toBeNull();
+      expect(screen.getByTestId('agent-onboarding-prompt-card').className).toContain(
+        'kb-agent-onboarding-card--compact',
+      );
+      expect(onConfigChange).toHaveBeenCalled();
+      const lastCallArg = onConfigChange.mock.calls.at(-1)?.[0] as
+        | { llmsUrl: string }
+        | undefined;
+      expect(lastCallArg?.llmsUrl).toContain('/llms.txt?level=level_3_plan_exec');
+    });
+
+    it('enforces dark-mode parity, token-meter contrast, and 44px mobile touch target on workflow gate link', () => {
+      const cssPath = path.resolve(__dirname, '../AgentOnboardingPromptCard.css');
+      const css = fs.readFileSync(cssPath, 'utf8');
+
+      expect(css).toMatch(/\.kb-workflow-gate-link:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus-ring/);
+      expect(css).toMatch(/@media\s*\(max-width:\s*767px\),\s*\(pointer:\s*coarse\)\s*\{[^}]*\.kb-workflow-gate-link\s*\{[^}]*min-height:\s*var\(--tap-min,\s*44px\)/);
+
+      expect(css).toMatch(/\[data-theme="dark"\]\s+\.kb-token-meter--1[\s\S]*?background:\s*var\(--kb-color-primary-light,\s*#60a5fa\)/);
+      expect(css).toMatch(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{[\s\S]*?:root:not\(\[data-theme="light"\]\)\s+\.kb-level-card--selected/);
+      expect(css).toMatch(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{[\s\S]*?:root:not\(\[data-theme="light"\]\)\s+\.kb-comparison-col--active/);
+      expect(css).toMatch(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{[\s\S]*?:root:not\(\[data-theme="light"\]\)\s+\.kb-comparison-col-btn--active/);
+      expect(css).toMatch(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{[\s\S]*?:root:not\(\[data-theme="light"\]\)\s+\.kb-workflow-gate-link/);
+      expect(css).toMatch(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{[\s\S]*?:root:not\(\[data-theme="light"\]\)\s+\.kb-token-meter--4/);
     });
   });
 });

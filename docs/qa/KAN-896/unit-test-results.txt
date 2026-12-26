@@ -1,0 +1,24 @@
+
+> @kanban/web@0.1.0 test:unit /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-896-a70e6180/kanban/web
+> vitest run AgentOnboardingPromptCard agentOnboardingPrompt --coverage --coverage.include=src/features/settings/AgentOnboardingPromptCard.tsx --coverage.include=src/features/settings/agentOnboardingPrompt.ts
+
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-896-a70e6180/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/settings/__tests__/agentOnboardingPrompt.test.ts (8 tests) 8ms
+ ✓ src/features/settings/__tests__/AgentOnboardingPromptCard.test.tsx (28 tests) 1227ms
+
+ Test Files  2 passed (2)
+      Tests  36 passed (36)
+   Start at  08:28:34
+   Duration  2.48s (environment 43%, tests 43%, import 7%, transform 5%, worker 2%)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   99.52 |    95.47 |   98.03 |   99.51 |                   
+ ...PromptCard.tsx |   99.29 |    92.42 |   97.82 |   99.27 | 403               
+ ...rdingPrompt.ts |     100 |    98.49 |     100 |     100 | 218,285           
+-------------------|---------|----------|---------|---------|-------------------
