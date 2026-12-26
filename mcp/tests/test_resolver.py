@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mcp.errors import KbMcpError, McpErrorCode
-from mcp.resolver import EntityResolver, ResolvedRef
+from mcp.resolver import EntityResolver, ResolvedRef, canonicalize_principal_ref
 
 
 class DummyApiClient:
@@ -154,3 +154,81 @@ async def test_resolver_alias_resolves_canonical_key() -> None:
     res = await resolver.resolve("issue", "JIRA-101")
     assert res.id == "44444444-4444-4444-4444-444444444444"
     assert res.canonical_key == "CORE-1"
+
+
+def test_canonicalize_principal_ref_variants() -> None:
+    """Verify canonicalize_principal_ref normalizes me, UUID, email, and @handle."""
+    uid = "11111111-2222-3333-4444-555555555555"
+    assert canonicalize_principal_ref("@me") == "me"
+    assert canonicalize_principal_ref("me") == "me"
+    assert canonicalize_principal_ref(" ME ") == "me"
+    assert canonicalize_principal_ref(uid.upper()) == uid
+    assert canonicalize_principal_ref(f"@{uid.upper()}") == uid
+    assert canonicalize_principal_ref("@user@domain.tld") == "user@domain.tld"
+    assert canonicalize_principal_ref("user@domain.tld") == "user@domain.tld"
+    assert canonicalize_principal_ref("alice") == "@alice"
+    assert canonicalize_principal_ref("@alice") == "@alice"
+    assert canonicalize_principal_ref("@@alice") == "@alice"
+    assert canonicalize_principal_ref("   ") == ""
+
+
+@pytest.mark.asyncio
+async def test_resolver_canonicalizes_user_refs_before_cache_and_api() -> None:
+    """Verify EntityResolver deduplicates @me/me, @email/email, and handle/@handle."""
+    uid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    client = DummyApiClient(
+        {
+            ("user", "me", None): {
+                "id": uid,
+                "kind": "user",
+                "key": "@adam",
+                "title": "Adam",
+            },
+            ("user", "adam@example.com", None): {
+                "id": uid,
+                "kind": "user",
+                "key": "@adam",
+                "title": "Adam",
+            },
+            ("user", "@adam", None): {
+                "id": uid,
+                "kind": "user",
+                "key": "@adam",
+                "title": "Adam",
+            },
+            ("user", uid, None): {
+                "id": uid,
+                "kind": "user",
+                "key": "@adam",
+                "title": "Adam",
+            },
+        }
+    )
+    resolver = EntityResolver(client)  # type: ignore[arg-type]
+
+    r1 = await resolver.resolve("user", "@me")
+    r2 = await resolver.resolve("user", "me")
+    assert r1 == r2
+    assert client.call_count == 1
+    assert client.calls[0]["params"]["ref"] == "me"
+
+    r3, r4 = await resolver.resolve_many(
+        [
+            ("user", "@adam@example.com", None),
+            ("user", "adam@example.com", None),
+        ]
+    )
+    assert r3 == r4
+    assert client.call_count == 2
+    assert client.calls[1]["params"]["ref"] == "adam@example.com"
+
+    r5 = await resolver.resolve("user", "adam")
+    r6 = await resolver.resolve("user", "@adam")
+    assert r5 == r6
+    assert client.call_count == 3
+    assert client.calls[2]["params"]["ref"] == "@adam"
+
+    r7 = await resolver.resolve("user", f"@{uid.upper()}")
+    assert r7.id == uid
+    assert client.call_count == 4
+    assert client.calls[3]["params"]["ref"] == uid

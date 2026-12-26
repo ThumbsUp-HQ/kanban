@@ -1,0 +1,66 @@
+# KAN-878 Principal Round-Trip Canonicalization & Live Help Discovery Samples
+
+principal_canonicalization:
+  - input: "@me"
+    canonicalize_principal_ref: "me"
+    resolved_handle: "@adminglobal"
+  - input: "11111111-2222-3333-4444-555555555555"
+    canonicalize_principal_ref: "11111111-2222-3333-4444-555555555555"
+  - input: "@11111111-2222-3333-4444-555555555555"
+    canonicalize_principal_ref: "11111111-2222-3333-4444-555555555555"
+  - input: "@alice.cooper@acme.test"
+    canonicalize_principal_ref: "alice.cooper@acme.test"
+    resolved_handle: "@alicec"
+  - input: "qa-bot"
+    canonicalize_principal_ref: "@qa-bot"
+    resolved_handle: "@qa-bot"
+    principal_type: "AGENT"
+  - input: "@@alice"
+    format_principal_handle: "@alice"
+
+help_overview_small_workspace:
+  tool: create_ticket
+  projects:
+    - key: P0
+      name: Proj 0
+      states: [Backlog, Done]
+      labels: [bug]
+      cycles:
+        - name: Cycle 1
+          status: active
+    - key: P1
+      name: Proj 1
+      states: [Backlog, Done]
+  priorities: [urgent, high, medium, low, none]
+  params:
+    project: KAN
+    summary: str
+    priority: urgent | high | medium | low | none
+
+help_overview_large_workspace:
+  tool: search_tickets
+  project: help
+  projects:
+    - key: P0
+      name: Proj 0
+    - key: P1
+      name: Proj 1
+  priorities: [urgent, high, medium, low, none]
+  hint: Pass project='<KEY>' for states and labels
+  params:
+    query: str
+    project: KAN
+    lod: summary | standard | full
+
+help_specific_project:
+  tool: create_ticket
+  project: KAN
+  states: [Todo, In Progress]
+  priorities: [urgent, high, medium, low, none]
+  cycles:
+    - name: Cycle 4
+      status: active
+  params:
+    project: KAN
+    summary: str
+    priority: urgent | high | medium | low | none

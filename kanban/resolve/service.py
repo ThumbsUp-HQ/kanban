@@ -12,12 +12,12 @@ from sqlalchemy import func, select
 
 from database.models.issue_alias import IssueKeyAlias
 from database.models.issues import Issue
-from database.models.principals import Principal, User
 from database.models.projects import Cycle, Module, Project, ProjectLabel, WorkflowState
 from database.models.repo_binding import ProjectRepoBinding
 from database.models.spine import Workspace
 from kanban.api.problems import FieldError, ProblemException, not_found
 from kanban.services.features import get_project_effective_features
+from kanban.services.principals import resolve_workspace_principal
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -435,73 +435,22 @@ class ResolutionService:
         caller_principal_id: uuid.UUID | None,
         caller_workspace_id: uuid.UUID | None,
     ) -> list[ResolvedRef]:
-        # 'me' resolves to the caller principal
-        if ref.lower() == "me":
-            if caller_principal_id is None:
-                return []
-            stmt_caller = select(Principal).where(Principal.id == caller_principal_id)
-            caller = (await session.execute(stmt_caller)).scalar_one_or_none()
-            if caller is not None:
-                return [
-                    ResolvedRef(
-                        id=caller.id,
-                        kind="user",
-                        key=f"@{caller.display_name.lower().replace(' ', '')}",
-                        title=caller.display_name,
-                    )
-                ]
-            return []
-
-        if is_uuid and uuid_val is not None:
-            stmt_uuid = (
-                select(User, Principal.display_name)
-                .join(Principal, User.id == Principal.id)
-                .where(User.id == uuid_val)
-            )
-            if caller_workspace_id is not None:
-                stmt_uuid = stmt_uuid.where(User.workspace_id == caller_workspace_id)
-            row_uuid = (await session.execute(stmt_uuid)).first()
-            if row_uuid is not None:
-                user, display_name = row_uuid
-                return [
-                    ResolvedRef(
-                        id=user.id,
-                        kind="user",
-                        key=f"@{display_name.lower().replace(' ', '')}",
-                        title=display_name,
-                    )
-                ]
-            return []
-
-        # Handle @handle or email or exact display_name
-        stmt_users = select(User, Principal.display_name).join(Principal, User.id == Principal.id)
-        if caller_workspace_id is not None:
-            stmt_users = stmt_users.where(User.workspace_id == caller_workspace_id)
-
-        clean_ref = ref.removeprefix("@")
-        lower_ref = clean_ref.lower()
-
-        if ref.startswith("@"):
-            stmt_users = stmt_users.where(
-                func.lower(func.replace(Principal.display_name, " ", "")) == lower_ref
-            )
-        elif "@" in ref:
-            stmt_users = stmt_users.where(func.lower(User.email) == ref.lower())
-        else:
-            stmt_users = stmt_users.where(
-                (func.lower(func.replace(Principal.display_name, " ", "")) == lower_ref)
-                | (func.lower(Principal.display_name) == ref.lower())
-            )
-
-        rows = (await session.execute(stmt_users)).all()
+        del is_uuid, uuid_val
+        matches = await resolve_workspace_principal(
+            session,
+            caller_workspace_id,
+            ref,
+            caller_principal_id=caller_principal_id,
+        )
         return [
             ResolvedRef(
-                id=u.id,
+                id=m.id,
                 kind="user",
-                key=f"@{disp.lower().replace(' ', '')}",
-                title=disp,
+                key=m.handle or m.display_name,
+                title=m.display_name,
+                canonical_key=m.handle or None,
             )
-            for u, disp in rows
+            for m in matches
         ]
 
     async def _resolve_state(

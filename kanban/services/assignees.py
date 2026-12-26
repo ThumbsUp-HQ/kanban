@@ -4,14 +4,11 @@
 
 from __future__ import annotations
 
-import uuid
 from typing import TYPE_CHECKING, Any, Final, NoReturn
 
 from sqlalchemy import delete, func, select, text
 
 from database.models.issues import IssueAssignee
-from database.models.principals import Principal, User
-from database.models.spine import ObjectRecord
 from kanban.api.problems import ProblemException, not_found
 from kanban.api.v1.schemas.assignees import (
     FREE_TEXT_HINT,
@@ -28,9 +25,15 @@ from kanban.security.granular_permissions import GranularPermission, require_per
 from kanban.security.permissions import Capability, require_capability
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.issue_keys import resolve_issue_ref
+from kanban.services.principals import (
+    format_principal_handle,
+    resolve_single_workspace_principal,
+)
 from kanban.services.projects import get_project_or_404
 
 if TYPE_CHECKING:
+    import uuid
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from database.models.issues import Issue
@@ -68,73 +71,15 @@ async def _add_principal_assignee(
     principal_val: str | uuid.UUID,
 ) -> PrincipalAssigneeResponse:
     """Validate, link, and log a principal assignee."""
-    target_id: uuid.UUID
-    if isinstance(principal_val, uuid.UUID):
-        target_id = principal_val
-    else:
-        raw_str = str(principal_val).strip()
-        try:
-            target_id = uuid.UUID(raw_str)
-        except ValueError:
-            clean_handle = raw_str.lstrip("@")
-            obj_row = (
-                await session.execute(
-                    select(ObjectRecord.id).where(
-                        ObjectRecord.workspace_id == caller.workspace_id,
-                        ObjectRecord.object_type == "user",
-                        ObjectRecord.canonical_key == clean_handle,
-                        ObjectRecord.deleted_at.is_(None),
-                    )
-                )
-            ).first()
-            if obj_row is not None:
-                target_id = obj_row[0]
-            else:
-                compact_name = func.lower(func.replace(Principal.display_name, " ", ""))
-                p_user = (
-                    (
-                        await session.execute(
-                            select(Principal.id)
-                            .join(User, User.id == Principal.id)
-                            .where(
-                                Principal.workspace_id == caller.workspace_id,
-                                Principal.status == "ACTIVE",
-                                (
-                                    (compact_name == clean_handle.lower())
-                                    | (func.lower(Principal.display_name) == clean_handle.lower())
-                                    | (func.lower(User.email) == raw_str.lower())
-                                    | (
-                                        func.lower(User.email)
-                                        == f"{clean_handle.lower()}@example.com"
-                                    )
-                                    | (
-                                        func.split_part(func.lower(User.email), "@", 1)
-                                        == clean_handle.lower()
-                                    )
-                                ),
-                            )
-                        )
-                    )
-                    .scalars()
-                    .first()
-                )
-                if p_user is None:
-                    _assignee_not_eligible()
-                target_id = p_user
-
-    # Verify principal exists, is in same workspace, active, and USER or AGENT
-    p_row = (
-        await session.execute(
-            select(Principal).where(
-                Principal.id == target_id,
-                Principal.workspace_id == caller.workspace_id,
-                Principal.status == "ACTIVE",
-                Principal.principal_type.in_(["USER", "AGENT"]),
-            )
-        )
-    ).scalar_one_or_none()
-    if p_row is None:
+    resolved = await resolve_single_workspace_principal(
+        session,
+        issue.workspace_id,
+        principal_val,
+        caller_principal_id=caller.principal_id,
+    )
+    if resolved is None:
         _assignee_not_eligible()
+    target_id = resolved.id
 
     # Check capability-gated helper for project VIEW bit set and DENY bit clear
     era_row = (
@@ -170,17 +115,6 @@ async def _add_principal_assignee(
             detail="Principal is already assigned to this issue",
         )
 
-    # Lookup handle for response
-    handle_row = (
-        await session.execute(
-            select(ObjectRecord.canonical_key).where(
-                ObjectRecord.id == target_id,
-                ObjectRecord.workspace_id == caller.workspace_id,
-            )
-        )
-    ).first()
-    handle_val = handle_row[0] if handle_row else p_row.display_name.lower().replace(" ", "")
-
     ins_res = await session.execute(
         text(
             "INSERT INTO issue_assignees (workspace_id, issue_id, principal_id) "
@@ -188,7 +122,7 @@ async def _add_principal_assignee(
             "RETURNING id"
         ),
         {
-            "workspace_id": caller.workspace_id,
+            "workspace_id": issue.workspace_id,
             "issue_id": issue.id,
             "principal_id": target_id,
         },
@@ -198,7 +132,7 @@ async def _add_principal_assignee(
 
     await record_activity(
         session,
-        workspace_id=caller.workspace_id,
+        workspace_id=issue.workspace_id,
         object_id=issue.id,
         actor_principal_id=caller.principal_id,
         event_type=ActivityEventType.ASSIGNEE_ADDED,
@@ -210,9 +144,9 @@ async def _add_principal_assignee(
         kind="principal",
         principal=PrincipalSummary(
             id=target_id,
-            handle=handle_val,
-            display_name=p_row.display_name,
-            type=p_row.principal_type,
+            handle=resolved.handle,
+            display_name=resolved.display_name,
+            type=resolved.principal_type,
         ),
     )
 
@@ -272,7 +206,7 @@ async def _add_free_text_assignee(
             "RETURNING id"
         ),
         {
-            "workspace_id": caller.workspace_id,
+            "workspace_id": issue.workspace_id,
             "issue_id": issue.id,
             "free_text": cleaned,
         },
@@ -282,7 +216,7 @@ async def _add_free_text_assignee(
 
     await record_activity(
         session,
-        workspace_id=caller.workspace_id,
+        workspace_id=issue.workspace_id,
         object_id=issue.id,
         actor_principal_id=caller.principal_id,
         event_type=ActivityEventType.ASSIGNEE_ADDED,
@@ -366,7 +300,7 @@ async def remove_assignee(
             select(IssueAssignee).where(
                 IssueAssignee.id == assignee_id,
                 IssueAssignee.issue_id == issue.id,
-                IssueAssignee.workspace_id == caller.workspace_id,
+                IssueAssignee.workspace_id == issue.workspace_id,
             )
         )
     ).scalar_one_or_none()
@@ -389,7 +323,7 @@ async def remove_assignee(
 
     await record_activity(
         session,
-        workspace_id=caller.workspace_id,
+        workspace_id=issue.workspace_id,
         object_id=issue.id,
         actor_principal_id=caller.principal_id,
         event_type=ActivityEventType.ASSIGNEE_REMOVED,
@@ -479,7 +413,10 @@ async def get_issue_assignees(
                     kind="principal",
                     principal=PrincipalSummary(
                         id=row["principal_id"],
-                        handle=row["handle"] or "",
+                        handle=format_principal_handle(
+                            canonical_key=row["handle"],
+                            display_name=row["display_name"],
+                        ),
                         display_name=row["display_name"] or "",
                         type=row["principal_type"] or "USER",
                     ),

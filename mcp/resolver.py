@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
@@ -17,7 +18,36 @@ if TYPE_CHECKING:
 __all__ = [
     "EntityResolver",
     "ResolvedRef",
+    "canonicalize_principal_ref",
 ]
+
+_RFC4122_UUID_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
+def canonicalize_principal_ref(ref: str) -> str:
+    """Canonicalize principal references for request-cache lookup and /api/v1/resolve.
+
+    Rules:
+      - ``@me`` / ``me`` -> ``"me"``
+      - UUID (with or without leading ``@``) -> lowercase UUID
+      - ``@user@domain.tld`` / ``user@domain.tld`` -> ``"user@domain.tld"``
+      - ``handle`` / ``@handle`` -> ``"@handle"``
+    """
+    raw = str(ref).strip()
+    if not raw:
+        return ""
+    stripped = raw.lstrip("@")
+    if not stripped:
+        return ""
+    if stripped.lower() == "me":
+        return "me"
+    if _RFC4122_UUID_RE.match(stripped):
+        return stripped.lower()
+    if "@" in stripped:
+        return stripped
+    return f"@{stripped}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,13 +85,14 @@ class EntityResolver:
         workspace: str | None = None,
     ) -> ResolvedRef:
         """Resolve a single entity reference with request-scoped memoization."""
-        cache_key = (kind, ref, project, workspace)
+        canon_ref = canonicalize_principal_ref(ref) if kind == "user" else ref
+        cache_key = (kind, canon_ref, project, workspace)
         if cache_key in self._cache:
             return self._cache[cache_key]
 
         params: dict[str, str] = {
             "kind": kind,
-            "ref": ref,
+            "ref": canon_ref,
         }
         if project is not None:
             params["project"] = project
@@ -96,7 +127,10 @@ class EntityResolver:
         items: Sequence[tuple[str, str, str | None]],
     ) -> list[ResolvedRef]:
         """Resolve a batch of entity references, deduplicating identical lookups."""
-        unique_queries = list(dict.fromkeys(items))
+        canon_items = [
+            (k, canonicalize_principal_ref(r) if k == "user" else r, p) for k, r, p in items
+        ]
+        unique_queries = list(dict.fromkeys(canon_items))
         tasks = [self.resolve(k, r, p) for k, r, p in unique_queries]
         await asyncio.gather(*tasks)
-        return [self._cache[(k, r, p, None)] for k, r, p in items]
+        return [self._cache[(k, r, p, None)] for k, r, p in canon_items]

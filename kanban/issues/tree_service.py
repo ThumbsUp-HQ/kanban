@@ -7,12 +7,12 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from database.models.base import LinkKind, ObjectKind
 from database.models.issues import Issue, IssueAssignee, IssueLabel, IssueModule
-from database.models.principals import Principal, User
+from database.models.principals import Principal
 from database.models.projects import (
     Cycle,
     Module,
@@ -40,6 +40,7 @@ from kanban.security.permissions import Capability, require_capability
 from kanban.security.push_protection import enforce_secret_push_protection
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.board_rank import allocate_initial_board_rank
+from kanban.services.principals import resolve_single_workspace_principal
 from kanban.services.projects import get_project_or_404
 
 if TYPE_CHECKING:
@@ -179,11 +180,12 @@ async def _resolve_parent(
     parent_ref: str | uuid.UUID,
 ) -> Issue:
     """Resolve an existing parent issue within the current project and workspace."""
+    del caller
     stmt = (
         select(Issue)
         .join(ObjectRecord, ObjectRecord.id == Issue.id)
         .where(
-            Issue.workspace_id == caller.workspace_id,
+            Issue.workspace_id == project.workspace_id,
             Issue.project_id == project.id,
             ObjectRecord.deleted_at.is_(None),
         )
@@ -285,16 +287,21 @@ def _resolve_single_label(
 
 async def _is_principal_eligible_for_project(
     session: AsyncSession,
-    caller: PrincipalContext,
+    workspace_or_caller: uuid.UUID | PrincipalContext,
     project_id: uuid.UUID,
     principal_id: uuid.UUID,
 ) -> bool:
     """Verify principal is an active USER/AGENT with non-denied project VIEW."""
+    workspace_id = (
+        workspace_or_caller
+        if isinstance(workspace_or_caller, uuid.UUID)
+        else workspace_or_caller.workspace_id
+    )
     p_row = (
         await session.execute(
             select(Principal.id).where(
                 Principal.id == principal_id,
-                Principal.workspace_id == caller.workspace_id,
+                Principal.workspace_id == workspace_id,
                 Principal.status == "ACTIVE",
                 Principal.principal_type.in_(["USER", "AGENT"]),
             )
@@ -640,67 +647,30 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
 
         for raw_a in node.assignees:
             a_str = str(raw_a).strip()
-            clean_handle = a_str.lstrip("@")
-            found_user_id: uuid.UUID | None = None
             is_uuid_input = False
-
-            # 1. Try UUID lookup
             try:
-                u_candidate = uuid.UUID(a_str)
+                uuid.UUID(a_str)
                 is_uuid_input = True
-                p_row = (
-                    await session.execute(
-                        select(Principal.id).where(
-                            Principal.id == u_candidate,
-                            Principal.workspace_id == caller.workspace_id,
-                            Principal.status == "ACTIVE",
-                            Principal.principal_type.in_(["USER", "AGENT"]),
-                        )
-                    )
-                ).scalar_one_or_none()
-                if p_row is not None:
-                    found_user_id = p_row
             except ValueError:
                 pass
 
-            # 2. Try User & Principal lookup (bypasses object-level RLS, safe across workspace)
-            if found_user_id is None and not is_uuid_input:
-                compact_name = func.lower(func.replace(Principal.display_name, " ", ""))
-                p_user = (
-                    (
-                        await session.execute(
-                            select(Principal.id)
-                            .join(User, User.id == Principal.id)
-                            .where(
-                                Principal.workspace_id == caller.workspace_id,
-                                Principal.status == "ACTIVE",
-                                Principal.principal_type.in_(["USER", "AGENT"]),
-                                (
-                                    (compact_name == clean_handle.lower())
-                                    | (func.lower(Principal.display_name) == clean_handle.lower())
-                                    | (func.lower(User.email) == a_str.lower())
-                                    | (
-                                        func.lower(User.email)
-                                        == f"{clean_handle.lower()}@example.com"
-                                    )
-                                    | (
-                                        func.split_part(func.lower(User.email), "@", 1)
-                                        == clean_handle.lower()
-                                    )
-                                ),
-                            )
-                        )
-                    )
-                    .scalars()
-                    .first()
-                )
-                if p_user is not None:
-                    found_user_id = p_user
+            resolved = await resolve_single_workspace_principal(
+                session,
+                project.workspace_id,
+                a_str,
+                caller_principal_id=caller.principal_id,
+            )
+            found_user_id = resolved.id if resolved is not None else None
 
-            # 3. If string was a UUID, started with '@', or user exists: verify canonical access
-            if found_user_id is not None or is_uuid_input or a_str.startswith("@"):
+            # 3. If UUID, '@' prefix, 'me', or principal exists: verify canonical access
+            if (
+                found_user_id is not None
+                or is_uuid_input
+                or a_str.startswith("@")
+                or a_str.lower() == "me"
+            ):
                 if found_user_id is None or not await _is_principal_eligible_for_project(
-                    session, caller, project.id, found_user_id
+                    session, project.workspace_id, project.id, found_user_id
                 ):
                     msg_ineligible = (
                         f"The specified principal '{a_str}' is not eligible "
@@ -789,7 +759,7 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
             if skipped_seqs:
                 await record_activity(
                     session,
-                    workspace_id=caller.workspace_id,
+                    workspace_id=project.workspace_id,
                     object_id=project.id,
                     actor_principal_id=caller.principal_id,
                     event_type=ActivityEventType.SEQUENCE_SKIPPED,
@@ -820,7 +790,7 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                             ")"
                         ),
                         {
-                            "ws": caller.workspace_id,
+                            "ws": project.workspace_id,
                             "proj": project.id,
                             "key": canonical_key,
                             "title": data["summary"],
@@ -831,7 +801,7 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
 
                 issue = Issue(
                     id=issue_id,
-                    workspace_id=caller.workspace_id,
+                    workspace_id=project.workspace_id,
                     project_id=project.id,
                     sequence_id=seq_id,
                     summary=data["summary"],
@@ -861,7 +831,7 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                             IssueModule(
                                 issue_id=issue_id,
                                 module_id=mid,
-                                workspace_id=caller.workspace_id,
+                                workspace_id=project.workspace_id,
                             )
                         )
 
@@ -871,7 +841,7 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                         IssueLabel(
                             issue_id=issue_id,
                             label_id=lid,
-                            workspace_id=caller.workspace_id,
+                            workspace_id=project.workspace_id,
                         )
                     )
 
@@ -879,7 +849,7 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                 for p_id in data["principals"]:
                     session.add(
                         IssueAssignee(
-                            workspace_id=caller.workspace_id,
+                            workspace_id=project.workspace_id,
                             issue_id=issue_id,
                             principal_id=p_id,
                         )
@@ -887,7 +857,7 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                 for ft in data["free_texts"]:
                     session.add(
                         IssueAssignee(
-                            workspace_id=caller.workspace_id,
+                            workspace_id=project.workspace_id,
                             issue_id=issue_id,
                             free_text_assignee=ft,
                         )
@@ -896,7 +866,7 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                 # Insert PARENT_OF link if issue has parent
                 if curr_parent_id is not None and curr_parent_key is not None:
                     link = ObjectLink(
-                        workspace_id=caller.workspace_id,
+                        workspace_id=project.workspace_id,
                         source_id=curr_parent_id,
                         source_type=ObjectKind.ISSUE,
                         target_id=issue_id,
@@ -914,7 +884,7 @@ async def create_issue_tree(  # noqa: C901, PLR0912, PLR0915
                 # Activity
                 await record_activity(
                     session,
-                    workspace_id=caller.workspace_id,
+                    workspace_id=project.workspace_id,
                     object_id=issue_id,
                     actor_principal_id=caller.principal_id,
                     event_type=ActivityEventType.ISSUE_CREATED,

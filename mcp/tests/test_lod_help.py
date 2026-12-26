@@ -11,7 +11,7 @@ import pytest
 
 from mcp.app import create_mcp_app
 from mcp.errors import KbMcpError, McpErrorCode
-from mcp.help import build_help
+from mcp.help import WorkspaceHelpCache, build_help
 from mcp.lod import (
     Lod,
     _compact_access_manifest,
@@ -25,6 +25,7 @@ from mcp.lod import (
 )
 from mcp.registry import Surface, ToolRegistry, ToolSpec, create_placeholder_tool
 from mcp.settings import McpSettings
+from mcp.surfaces.agent.read_ticket import _extract_principal_name, _format_comment_author
 from mcp.yaml_out import dump_yaml
 
 
@@ -766,3 +767,206 @@ def test_lod_coverage_boosters() -> None:
     assert prov_mod is not None
     assert prov_mod["creator_modified_by"] == "@lead"
     assert prov_mod["source"] == "import_job"
+
+
+def test_workspace_help_cache_lru_ttl_and_isolation() -> None:
+    """Verify WorkspaceHelpCache enforces TTL, LRU eviction, and deepcopy isolation."""
+    now = [100.0]
+    cache = WorkspaceHelpCache(max_entries=2, ttl_s=10.0, clock=lambda: now[0])
+
+    k1 = cache.make_key("ws-a", "kan", "tok-1")
+    k2 = cache.make_key("ws-a", "ops", "tok-1")
+    k3 = cache.make_key("ws-a", "sec", "tok-1")
+
+    cache.set(k1, {"project": "KAN", "states": ["Todo"]})
+    got = cache.get(k1)
+    assert got == {"project": "KAN", "states": ["Todo"]}
+    assert got is not None
+    got["states"].append("Mutated")
+    assert cache.get(k1) == {"project": "KAN", "states": ["Todo"]}
+
+    cache.set(k2, {"project": "OPS"})
+    # Access k1 so k2 becomes LRU
+    assert cache.get(k1) is not None
+    cache.set(k3, {"project": "SEC"})
+    assert cache.get(k2) is None
+    assert cache.get(k1) is not None
+    assert cache.get(k3) is not None
+
+    # TTL expiration
+    now[0] += 10.0
+    assert cache.get(k1) is None
+
+
+@pytest.mark.asyncio
+async def test_build_help_workspace_overview_and_caching() -> None:
+    """Verify build_help(project=None/'help') <=8 vs >8 projects, caching, and error bypass."""
+    calls: list[str] = []
+
+    class OverviewClient:
+        def __init__(self, count: int) -> None:
+            self.count = count
+
+        async def request(
+            self,
+            _method: str,
+            path: str,
+            *,
+            params: dict[str, str] | None = None,
+            subject_token: str | None = None,
+            mcp_session_id: str | None = None,
+        ) -> Any:  # noqa: ANN401
+            del params, subject_token, mcp_session_id
+            calls.append(path)
+            if path == "/api/v1/projects":
+                return {
+                    "items": [
+                        {"identifier": f"P{i}", "name": f"Proj {i}"} for i in range(self.count)
+                    ]
+                }
+            if path.endswith("/states"):
+                return [{"name": "Backlog"}, {"name": "Done"}]
+            if path.endswith("/priorities"):
+                return [{"name": "urgent"}, {"name": "high"}, {"name": "medium"}]
+            if path.endswith("/labels"):
+                return [{"name": "bug"}] if path.startswith("/api/v1/projects/P0/") else []
+            if path.endswith("/cycles"):
+                return [{"name": "Cycle 1", "status": "active"}, {"name": "Old", "status": "done"}]
+            return {}
+
+    cache = WorkspaceHelpCache(max_entries=16, ttl_s=60.0)
+    small_client = OverviewClient(2)
+
+    h_small = await build_help(
+        "create_ticket",
+        project=None,
+        client=small_client,  # type: ignore[arg-type]
+        subject_token="tok-a",  # noqa: S106
+        workspace_scope="ws1",
+        cache=cache,
+    )
+    assert h_small["tool"] == "create_ticket"
+    assert len(h_small["projects"]) == 2
+    assert h_small["projects"][0]["states"] == ["Backlog", "Done"]
+    assert h_small["projects"][0]["labels"] == ["bug"]
+    assert len(h_small["projects"][0]["cycles"]) == 1
+    assert "labels" not in h_small["projects"][1]
+    assert h_small["priorities"] == ["urgent", "high", "medium"]
+
+    call_count_after_first = len(calls)
+    h_cached = await build_help(
+        "update_ticket",
+        project="help",
+        client=small_client,  # type: ignore[arg-type]
+        subject_token="tok-a",  # noqa: S106
+        workspace_scope="ws1",
+        cache=cache,
+        params_summary={"custom": "yes"},
+    )
+    assert len(calls) == call_count_after_first  # Served from cache!
+    assert h_cached["tool"] == "update_ticket"
+    assert h_cached["params"] == {"custom": "yes"}
+
+    # subject_token=None bypasses shared cache
+    await build_help(
+        "create_ticket",
+        project=None,
+        client=small_client,  # type: ignore[arg-type]
+        subject_token=None,
+        workspace_scope="ws1",
+        cache=cache,
+    )
+    assert len(calls) > call_count_after_first
+
+    # > 8 projects returns compact project list + hint
+    big_client = OverviewClient(10)
+    h_big = await build_help(
+        "search_tickets",
+        project="help",
+        client=big_client,  # type: ignore[arg-type]
+        subject_token="tok-b",  # noqa: S106
+        workspace_scope="ws1",
+        cache=cache,
+    )
+    assert len(h_big["projects"]) == 10
+    assert "states" not in h_big["projects"][0]
+    assert h_big["hint"] == "Pass project='<KEY>' for states and labels"
+
+
+@pytest.mark.asyncio
+async def test_build_help_specific_project_multi_endpoint_and_no_error_cache() -> None:
+    """Verify specific project fetches sub-endpoints concurrently and never caches errors."""
+
+    class MultiEndpointClient:
+        def __init__(self, *, fail_states: bool = False, modules_enabled: bool = True) -> None:
+            self.fail_states = fail_states
+            self.modules_enabled = modules_enabled
+            self.calls: list[str] = []
+
+        async def request(
+            self,
+            _method: str,
+            path: str,
+            *,
+            params: dict[str, str] | None = None,
+            subject_token: str | None = None,
+            mcp_session_id: str | None = None,
+        ) -> Any:  # noqa: ANN401
+            del params, subject_token, mcp_session_id
+            self.calls.append(path)
+            if path == "/api/v1/projects/KAN/states" and self.fail_states:
+                raise KbMcpError(McpErrorCode.UPSTREAM_ERROR, "500 Internal Error")
+            routes: dict[str, Any] = {
+                "/api/v1/resolve": {"key": "KAN"},
+                "/api/v1/projects/KAN": {"key": "KAN", "modules_enabled": self.modules_enabled},
+                "/api/v1/projects/KAN/states": [{"name": "Todo"}, {"name": "In Progress"}],
+                "/api/v1/projects/KAN/priorities": [{"name": "urgent"}, {"name": "low"}],
+                "/api/v1/projects/KAN/labels": [],
+                "/api/v1/projects/KAN/cycles": [{"name": "Cycle 4", "status": "active"}],
+                "/api/v1/projects/KAN/modules": [{"name": "Core"}],
+            }
+            return routes.get(path, {})
+
+    cache = WorkspaceHelpCache(max_entries=16, ttl_s=60.0)
+    err_client = MultiEndpointClient(fail_states=True)
+    h_err = await build_help(
+        "create_ticket",
+        project="KAN",
+        client=err_client,  # type: ignore[arg-type]
+        subject_token="tok-err",  # noqa: S106
+        workspace_scope="ws1",
+        cache=cache,
+    )
+    assert h_err["project"] == "KAN"
+    # Error response must NOT be cached
+    assert cache.get(cache.make_key("ws1", "KAN", "tok-err")) is None
+
+    ok_client = MultiEndpointClient(fail_states=False, modules_enabled=False)
+    h_ok = await build_help(
+        "create_ticket",
+        project="KAN",
+        client=ok_client,  # type: ignore[arg-type]
+        subject_token="tok-ok",  # noqa: S106
+        workspace_scope="ws1",
+        cache=cache,
+    )
+    assert h_ok["states"] == ["Todo", "In Progress"]
+    assert h_ok["priorities"] == ["urgent", "low"]
+    assert "labels" not in h_ok  # Empty array stripped
+    assert "modules" not in h_ok  # modules_enabled=False
+    assert len(h_ok["cycles"]) == 1
+    assert cache.get(cache.make_key("ws1", "KAN", "tok-ok")) is not None
+
+
+def test_read_ticket_canonical_handle_formatting() -> None:
+    """Verify read_ticket principal and comment-author helpers never emit @@ or @<uuid>."""
+    uid = "11111111-2222-3333-4444-555555555555"
+    assert _extract_principal_name({"handle": "@@alice"}) == "@alice"
+    assert _extract_principal_name({"handle": "alice"}) == "@alice"
+    assert _extract_principal_name({"handle": None, "display_name": "Bob Ross"}) == "@bobross"
+    assert _extract_principal_name({"id": uid}) == uid
+
+    assert _format_comment_author({"handle": "@@alice"}) == "@alice"
+    assert _format_comment_author({"id": uid}) == uid
+    assert _format_comment_author(uid) == uid
+    assert _format_comment_author("@@bob") == "@bob"

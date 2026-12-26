@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any, Final
 
 from kanban.security.scrubber import scrub_text
@@ -93,13 +94,37 @@ def _validate_read_arguments(arguments: dict[str, Any]) -> None:
         raise KbMcpError(McpErrorCode.VALIDATION_FAILED, msg)
 
 
+_UUID_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
+def _format_canonical_handle(raw: str) -> str:
+    """Format a handle string as canonical single-'@' @handle, never @@handle or @<uuid>."""
+    cleaned = raw.strip()
+    if not cleaned:
+        return ""
+    stripped = cleaned.lstrip("@")
+    if not stripped:
+        return ""
+    if _UUID_RE.match(stripped):
+        return stripped.lower()
+    if "@" in stripped:
+        return stripped
+    return f"@{stripped}"
+
+
 def _extract_principal_name(principal: dict[str, Any]) -> str | None:
-    """Extract display name from a principal dictionary."""
+    """Extract canonical @handle from a principal dictionary."""
     h = principal.get("handle")
     if h:
-        return str(h) if str(h).startswith("@") else f"@{h}"
+        formatted = _format_canonical_handle(str(h))
+        if formatted and not _UUID_RE.match(formatted):
+            return formatted
     if principal.get("display_name"):
-        return f"@{principal['display_name'].lower().replace(' ', '')}"
+        compact = str(principal["display_name"]).strip().lower().replace(" ", "").lstrip("@")
+        if compact and not _UUID_RE.match(compact) and "@" not in compact:
+            return f"@{compact}"
     if principal.get("id"):
         return str(principal["id"])
     return None
@@ -117,8 +142,7 @@ def _extract_assignee_name(item: object) -> str | None:
     if isinstance(principal, dict):
         return _extract_principal_name(principal)
     if item.get("handle"):
-        h = item["handle"]
-        return str(h) if str(h).startswith("@") else f"@{h}"
+        return _format_canonical_handle(str(item["handle"]))
     return None
 
 
@@ -224,13 +248,24 @@ async def _load_links(issue_key: str, ctx: McpRequestContext) -> dict[str, Any] 
 
 
 def _format_comment_author(author: object) -> str:
-    """Format comment author as clean @handle string."""
+    """Format comment author as canonical single-'@' @handle (never @@handle or @<uuid>)."""
     if isinstance(author, dict):
-        h = author.get("handle") or author.get("name") or author.get("id") or ""
-        s = str(h).strip()
-        return s if s.startswith("@") else f"@{s}"
+        h = author.get("handle")
+        if h:
+            formatted = _format_canonical_handle(str(h))
+            if formatted and not _UUID_RE.match(formatted):
+                return formatted
+        name = author.get("display_name") or author.get("name")
+        if name:
+            compact = str(name).strip().lower().replace(" ", "").lstrip("@")
+            if compact and not _UUID_RE.match(compact) and "@" not in compact:
+                return f"@{compact}"
+        uid = author.get("id")
+        if uid:
+            return _format_canonical_handle(str(uid))
+        return ""
     s = str(author or "").strip()
-    return s if s.startswith("@") else f"@{s}"
+    return _format_canonical_handle(s)
 
 
 def _compact_single_comment(item: dict[str, Any]) -> dict[str, Any]:

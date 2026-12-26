@@ -1,0 +1,9 @@
+ kanban/issues/tree_service.py     | 106 ++++-----
+ kanban/resolve/service.py         |  77 ++-----
+ kanban/services/assignees.py      | 117 +++-------
+ mcp/help.py                       | 449 +++++++++++++++++++++++++++++++++-----
+ mcp/resolver.py                   |  42 +++-
+ mcp/surfaces/agent/read_ticket.py |  55 ++++-
+ mcp/tests/test_lod_help.py        | 206 ++++++++++++++++-
+ mcp/tests/test_resolver.py        |  80 ++++++-
+ 8 files changed, 838 insertions(+), 294 deletions(-)
