@@ -131,8 +131,9 @@ def test_readme_four_row_certification_badge_matrix() -> None:
     """Verify README renders 5 core badges above the fold and 3 detail rows under engineering."""
     text = ROOT_README.read_text(encoding="utf-8")
     above_fold_rows = extract_badge_matrix_rows(text.split("---", 1)[0])
-    assert len(above_fold_rows) == 1 and len(above_fold_rows[0]) == 5, (
-        f"Expected strictly 5 core badges above the fold, got {above_fold_rows}"
+    assert len(above_fold_rows) == 1, f"Expected 1 above-the-fold row, got {above_fold_rows}"
+    assert len(above_fold_rows[0]) == 5, (
+        f"Expected strictly 5 core badges above the fold, got {above_fold_rows[0]}"
     )
 
     rows = extract_badge_matrix_rows(text)
