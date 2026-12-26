@@ -1212,9 +1212,41 @@ describe('AdminDiagnosticsStudio Component', () => {
       expect(cssContent).toContain('overflow-wrap: anywhere');
     });
 
-    it('renders Security & Origin Audit tab with OriginSecurityPolicyPanel', async () => {
-      vi.mocked(apiFetch).mockImplementation((_method, path) => {
+    it('renders Security & Hardening tab with OriginSecurityPolicyPanel and Scanner & Probe Defenses', async () => {
+      let decoyEnabled = false;
+      vi.mocked(apiFetch).mockImplementation((method, path, options) => {
         if ((path as string) === '/api/v1/auth/me') return Promise.resolve(mockAdminUser);
+        if ((path as string) === '/api/v1/admin/system-settings') {
+          if (method === 'PATCH') {
+            const parsed = JSON.parse((options as { body?: string } | undefined)?.body ?? '{}') as {
+              fake_env_decoy_enabled?: boolean;
+            };
+            if (typeof parsed.fake_env_decoy_enabled === 'boolean') {
+              decoyEnabled = parsed.fake_env_decoy_enabled;
+            }
+          }
+          return Promise.resolve({
+            enable_issue_export: true,
+            enable_issue_import: true,
+            deployment_mode: 'production',
+            air_gap_mode: false,
+            webauthn_multi_origin_policy: 'allow',
+            extra_public_origins: ['https://kanban.adamoutler.com'],
+            env_extra_origins: [],
+            active_extra_origins: ['https://kanban.adamoutler.com'],
+            primary_origin: 'https://k.hackedyour.info',
+            primary_rp_id: 'k.hackedyour.info',
+            derived_origins: [],
+            request_telemetry: {
+              detected_origin: 'https://k.hackedyour.info',
+              derived_rp_id: 'k.hackedyour.info',
+              whitelist_match: true,
+              rejection_reason: null,
+            },
+            fake_env_decoy_enabled: decoyEnabled,
+            persisted: true,
+          });
+        }
         if ((path as string) === '/api/v1/admin/diagnostics') {
           return Promise.resolve({
             ...mockDiagnosticsData,
@@ -1233,6 +1265,7 @@ describe('AdminDiagnosticsStudio Component', () => {
               derived_rp_id: 'k.hackedyour.info',
               whitelist_match: true,
               rejection_reason: null,
+              fake_env_decoy_enabled: decoyEnabled,
               persisted: true,
             },
           });
@@ -1253,6 +1286,133 @@ describe('AdminDiagnosticsStudio Component', () => {
         expect(screen.getByTestId('panel-security')).toBeDefined();
       });
       expect(screen.getByTestId('origin-security-policy-panel')).toBeDefined();
+      expect(screen.getByTestId('tab-security').textContent).toContain('Security & Hardening');
+      expect(screen.getByTestId('scanner-probe-defenses-section')).toBeDefined();
+
+      const toggle = screen.getByTestId<HTMLInputElement>('fake-env-decoy-toggle');
+      expect(toggle.id).toBe('fake-env-decoy-toggle');
+      expect(toggle.getAttribute('aria-describedby')).toBe('fake-env-decoy-help');
+      expect(toggle.checked).toBe(false);
+      expect(screen.getByText('Serve fake /.env to scanners')).toBeDefined();
+
+      fireEvent.click(toggle);
+      await waitFor(() => {
+        expect(toggle.checked).toBe(true);
+      });
+      expect(screen.getByTestId('fake-env-decoy-status').textContent).toContain('enabled');
+    });
+
+    it('handles fake-env-decoy PATCH AAL2 cancellation, errors, and workspace-admin readonly state', async () => {
+      const { Aal2StepUpCancelledError } = await import('../../api/client');
+      let patchCallCount = 0;
+      vi.mocked(apiFetch).mockImplementation((method, path) => {
+        if ((path as string) === '/api/v1/auth/me') return Promise.resolve(mockAdminUser);
+        if ((path as string) === '/api/v1/admin/system-settings') {
+          if (method === 'PATCH') {
+            patchCallCount += 1;
+            if (patchCallCount === 1) {
+              return Promise.reject(new Aal2StepUpCancelledError());
+            }
+            return Promise.reject(new Error('DECOY_PATCH_FAILED'));
+          }
+          return Promise.resolve({
+            enable_issue_export: true,
+            enable_issue_import: true,
+            deployment_mode: 'production',
+            air_gap_mode: false,
+            webauthn_multi_origin_policy: 'deny',
+            extra_public_origins: [],
+            env_extra_origins: [],
+            active_extra_origins: [],
+            primary_origin: 'https://k.hackedyour.info',
+            primary_rp_id: 'k.hackedyour.info',
+            derived_origins: [],
+            request_telemetry: {
+              detected_origin: 'https://k.hackedyour.info',
+              derived_rp_id: 'k.hackedyour.info',
+              whitelist_match: true,
+              rejection_reason: null,
+            },
+            fake_env_decoy_enabled: false,
+            persisted: true,
+          });
+        }
+        if ((path as string) === '/api/v1/admin/diagnostics') {
+          return Promise.resolve(mockDiagnosticsData);
+        }
+        return Promise.resolve({});
+      });
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { unmount } = render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/admin/diagnostics?tab=security']}>
+            <AdminDiagnosticsStudio defaultTab="health" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('fake-env-decoy-toggle')).toBeDefined();
+      });
+
+      const toggle = screen.getByTestId<HTMLInputElement>('fake-env-decoy-toggle');
+      fireEvent.click(toggle);
+      await waitFor(() => {
+        expect(patchCallCount).toBe(1);
+      });
+      expect(screen.queryByTestId('fake-env-decoy-error')).toBeNull();
+      expect(toggle.checked).toBe(false);
+
+      fireEvent.click(toggle);
+      await waitFor(() => {
+        expect(screen.getByTestId('fake-env-decoy-error').textContent).toContain('DECOY_PATCH_FAILED');
+      });
+      unmount();
+
+      // Workspace admin sees read-only disabled checkbox
+      vi.mocked(apiFetch).mockImplementation((_method, path) => {
+        if ((path as string) === '/api/v1/auth/me') {
+          return Promise.resolve({ ...mockAdminUser, is_server_admin: false, is_workspace_admin: true });
+        }
+        if ((path as string) === '/api/v1/admin/diagnostics') {
+          return Promise.resolve({
+            ...mockDiagnosticsData,
+            origin_policy: {
+              policy: 'deny',
+              primary_origin: 'https://k.hackedyour.info',
+              primary_rp_id: 'k.hackedyour.info',
+              env_extra_origins: [],
+              db_extra_origins: [],
+              active_extra_origins: [],
+              derived_origins: [],
+              detected_origin: 'https://k.hackedyour.info',
+              derived_rp_id: 'k.hackedyour.info',
+              whitelist_match: true,
+              rejection_reason: null,
+              fake_env_decoy_enabled: true,
+              persisted: true,
+            },
+          });
+        }
+        return Promise.resolve({});
+      });
+
+      const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc2}>
+          <MemoryRouter initialEntries={['/admin/diagnostics?tab=security']}>
+            <AdminDiagnosticsStudio defaultTab="health" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('fake-env-decoy-readonly-badge')).toBeDefined();
+      });
+      const roToggle = screen.getByTestId<HTMLInputElement>('fake-env-decoy-toggle');
+      expect(roToggle.disabled).toBe(true);
+      expect(roToggle.checked).toBe(true);
     });
 
     it('lazy-loads SecurityLemmaStudio on /admin/lemmas and tab-lemmas, preserves 4 header actions, and blocks non-admins with S3.4 404 (KAN-859)', async () => {

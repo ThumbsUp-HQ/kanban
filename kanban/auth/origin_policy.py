@@ -18,7 +18,7 @@ import logging
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlsplit
 
@@ -64,6 +64,8 @@ class OriginPolicySnapshot:
     persisted: bool
     enable_issue_export: bool
     enable_issue_import: bool
+    fake_env_decoy_enabled: bool = False
+    fake_env_decoy_salt: str = field(default="", repr=False)
     updated_at: datetime | None = None
     updated_by_principal_id: uuid.UUID | None = None
 
@@ -78,6 +80,8 @@ class _CachedDbRow:
     enable_issue_import: bool
     policy: MultiOriginPolicy | None
     db_extra_origins: tuple[str, ...]
+    fake_env_decoy_enabled: bool
+    fake_env_decoy_salt: str = field(repr=False)
     updated_at: datetime | None
     updated_by_principal_id: uuid.UUID | None
     loaded_at_monotonic: float
@@ -248,6 +252,8 @@ def _build_snapshot(  # noqa: PLR0913  # Internal snapshot builder taking explic
     enable_issue_import: bool,
     policy: MultiOriginPolicy | None,
     db_extra_origins: tuple[str, ...],
+    fake_env_decoy_enabled: bool = False,
+    fake_env_decoy_salt: str = "",
     updated_at: datetime | None = None,
     updated_by_principal_id: uuid.UUID | None = None,
 ) -> OriginPolicySnapshot:
@@ -287,6 +293,8 @@ def _build_snapshot(  # noqa: PLR0913  # Internal snapshot builder taking explic
         persisted=persisted,
         enable_issue_export=enable_issue_export,
         enable_issue_import=enable_issue_import,
+        fake_env_decoy_enabled=fake_env_decoy_enabled,
+        fake_env_decoy_salt=fake_env_decoy_salt,
         updated_at=updated_at,
         updated_by_principal_id=updated_by_principal_id,
     )
@@ -300,6 +308,8 @@ def update_origin_policy_cache(  # noqa: PLR0913  # Explicit keyword-only cache 
     enable_issue_import: bool,
     policy: MultiOriginPolicy,
     db_extra_origins: Sequence[str],
+    fake_env_decoy_enabled: bool = False,
+    fake_env_decoy_salt: str = "",
     updated_at: datetime | None = None,
     updated_by_principal_id: uuid.UUID | None = None,
 ) -> OriginPolicySnapshot:
@@ -313,6 +323,8 @@ def update_origin_policy_cache(  # noqa: PLR0913  # Explicit keyword-only cache 
         enable_issue_import=enable_issue_import,
         policy=policy,
         db_extra_origins=clean_db,
+        fake_env_decoy_enabled=fake_env_decoy_enabled,
+        fake_env_decoy_salt=fake_env_decoy_salt,
         updated_at=updated_at,
         updated_by_principal_id=updated_by_principal_id,
         loaded_at_monotonic=time.monotonic(),
@@ -327,6 +339,8 @@ def update_origin_policy_cache(  # noqa: PLR0913  # Explicit keyword-only cache 
         enable_issue_import=enable_issue_import,
         policy=policy,
         db_extra_origins=clean_db,
+        fake_env_decoy_enabled=fake_env_decoy_enabled,
+        fake_env_decoy_salt=fake_env_decoy_salt,
         updated_at=updated_at,
         updated_by_principal_id=updated_by_principal_id,
     )
@@ -347,6 +361,8 @@ def get_origin_policy_snapshot(settings: Settings | None = None) -> OriginPolicy
             enable_issue_import=cached.enable_issue_import,
             policy=cached.policy,
             db_extra_origins=cached.db_extra_origins,
+            fake_env_decoy_enabled=cached.fake_env_decoy_enabled,
+            fake_env_decoy_salt=cached.fake_env_decoy_salt,
             updated_at=cached.updated_at,
             updated_by_principal_id=cached.updated_by_principal_id,
         )
@@ -404,6 +420,8 @@ async def load_origin_policy_snapshot(
                 enable_issue_import=cached.enable_issue_import,
                 policy=cached.policy,
                 db_extra_origins=cached.db_extra_origins,
+                fake_env_decoy_enabled=cached.fake_env_decoy_enabled,
+                fake_env_decoy_salt=cached.fake_env_decoy_salt,
                 updated_at=cached.updated_at,
                 updated_by_principal_id=cached.updated_by_principal_id,
             )
@@ -426,6 +444,8 @@ async def load_origin_policy_snapshot(
             enable_issue_import=bool(cfg.enable_issue_import),
             policy=None,
             db_extra_origins=(),
+            fake_env_decoy_enabled=False,
+            fake_env_decoy_salt="",
             updated_at=None,
             updated_by_principal_id=None,
             loaded_at_monotonic=time.monotonic(),
@@ -453,6 +473,8 @@ async def load_origin_policy_snapshot(
         enable_issue_import=bool(row.get("enable_issue_import")),
         policy=policy_val,
         db_extra_origins=clean_db,
+        fake_env_decoy_enabled=bool(row.get("fake_env_decoy_enabled", False)),
+        fake_env_decoy_salt=str(row.get("fake_env_decoy_salt") or ""),
         updated_at=row.get("updated_at"),
         updated_by_principal_id=row.get("updated_by_principal_id"),
     )

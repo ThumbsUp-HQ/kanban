@@ -10,8 +10,12 @@ import asyncio
 import contextlib
 import importlib
 import logging
+import math
 import os
+import threading
+import time
 import uuid
+from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -20,7 +24,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from fastapi import APIRouter, FastAPI, Request, Response, WebSocket
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -46,7 +50,7 @@ from kanban.api.problems import (
     unhandled_exception_handler,
     validation_exception_handler,
 )
-from kanban.api.request_id import RequestIdMiddleware
+from kanban.api.request_id import RequestIdMiddleware, get_request_id
 from kanban.api.sse import handle_sse_endpoint
 from kanban.api.v1 import build_v1_router
 from kanban.api.v1.oauth import OAuth2Error, oauth_root_router
@@ -58,18 +62,21 @@ from kanban.api_docs import (
     get_swagger_ui_html,
 )
 from kanban.auth.identity_service import DatabaseIdentityResolver
+from kanban.auth.origin_policy import get_origin_policy_snapshot
 from kanban.auth.sessions.csrf import CsrfMiddleware
 from kanban.auth.sessions.resolver import SessionCookieResolver
 from kanban.auth.sessions.service import SessionService
 from kanban.auth.setup import mint_setup_token_if_uninitialized
 from kanban.jobs import JobScheduler
 from kanban.jobs import registry as jobs_registry
-from kanban.logging import configure_logging
+from kanban.logging import configure_logging, sanitize_log_text
+from kanban.ops.fake_env_decoy import generate_fake_env_payload
 from kanban.ops.openapi_builder import setup_custom_openapi
 from kanban.ops.sbom import PLATFORM_VERSION
 from kanban.ops.storage_audit import run_startup_storage_audit
 from kanban.realtime.hub import RealtimeHub
 from kanban.sandbox.nsjail_runner import TierBNsjailRunner
+from kanban.security.client_ip import resolve_client_ip
 from kanban.security.envelope import StaticKekProvider
 from kanban.security.headers import SecurityHeadersMiddleware
 from kanban.security.keys import load_key_material
@@ -92,6 +99,46 @@ _FAVICON_SVG: Final[str] = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
     '<text y=".9em" font-size="90">👍</text></svg>'
 )
+_FAKE_ENV_LIMIT: Final[int] = 30
+_FAKE_ENV_WINDOW_SECONDS: Final[float] = 60.0
+_FAKE_ENV_MAX_TRACKED_IPS: Final[int] = 4096
+
+
+class _FakeEnvSlidingWindowLimiter:
+    """Bounded per-IP sliding-window rate limiter for /.env scanner probes."""
+
+    def __init__(
+        self,
+        *,
+        limit: int = _FAKE_ENV_LIMIT,
+        window_seconds: float = _FAKE_ENV_WINDOW_SECONDS,
+        max_clients: int = _FAKE_ENV_MAX_TRACKED_IPS,
+    ) -> None:
+        self._limit = limit
+        self._window_seconds = window_seconds
+        self._max_clients = max_clients
+        self._buckets: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def check(self, client_ip: str, now: float | None = None) -> tuple[bool, int]:
+        """Record a probe for ``client_ip`` and return ``(allowed, retry_after_seconds)``."""
+        current = time.monotonic() if now is None else now
+        cutoff = current - self._window_seconds
+        with self._lock:
+            bucket = self._buckets.get(client_ip)
+            if bucket is None:
+                if len(self._buckets) >= self._max_clients:
+                    oldest_key = next(iter(self._buckets))
+                    self._buckets.pop(oldest_key, None)
+                bucket = deque()
+                self._buckets[client_ip] = bucket
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if len(bucket) >= self._limit:
+                retry_after = max(1, math.ceil(self._window_seconds - (current - bucket[0])))
+                return False, retry_after
+            bucket.append(current)
+            return True, 0
 
 
 def _mount_api_docs_and_manifest(app: FastAPI) -> None:
@@ -438,6 +485,86 @@ def _ensure_rate_limiter(app: FastAPI) -> object | None:
     return owned_rate_limiter
 
 
+def _start_fake_env_generator_thread(app: FastAPI) -> None:
+    """Spawn non-blocking daemon thread populating ``app.state.fake_env_payload``."""
+    decoy_snapshot = get_origin_policy_snapshot(getattr(app.state, "settings", None))
+    decoy_salt = decoy_snapshot.fake_env_decoy_salt if decoy_snapshot.persisted else ""
+    if decoy_snapshot.persisted:
+        app.state.fake_env_decoy_enabled = decoy_snapshot.fake_env_decoy_enabled
+
+    def _populate_fake_env_payload() -> None:
+        try:
+            payload = generate_fake_env_payload(decoy_salt)
+            if getattr(app.state, "fake_env_payload", None) is None:
+                app.state.fake_env_payload = payload
+        except Exception:
+            logger.debug("Background fake /.env decoy generation skipped", exc_info=True)
+
+    threading.Thread(
+        target=_populate_fake_env_payload,
+        daemon=True,
+        name="fake-env-generator",
+    ).start()
+
+
+def _mount_fake_env_decoy_route(app: FastAPI) -> None:
+    """Mount optional synthetic /.env decoy endpoint ahead of SPA static catch-all."""
+
+    @app.api_route("/.env", methods=["GET", "HEAD"], include_in_schema=False)
+    async def fake_env_decoy_endpoint(request: Request) -> Response:
+        limiter = getattr(request.app.state, "fake_env_rate_limiter", None)
+        if not isinstance(limiter, _FakeEnvSlidingWindowLimiter):
+            limiter = _FakeEnvSlidingWindowLimiter()
+            request.app.state.fake_env_rate_limiter = limiter
+
+        client_ip = resolve_client_ip(request.scope)
+        allowed, retry_after = limiter.check(client_ip)
+        req_id = get_request_id()
+        ua = sanitize_log_text((request.headers.get("user-agent") or "")[:128])
+        if not allowed:
+            logger.warning(
+                "Scanner probe to /.env rate-limited [req=%s] ip=%s method=%s ua=%s",
+                req_id,
+                client_ip,
+                request.method,
+                ua or "-",
+            )
+            raise ProblemException(
+                code="RATE_LIMITED",
+                status=429,
+                title="Rate Limit Exceeded",
+                detail="Rate limit exceeded for /.env",
+                headers={"Retry-After": str(retry_after), "Cache-Control": "no-store"},
+            )
+
+        enabled = bool(getattr(request.app.state, "fake_env_decoy_enabled", False))
+        payload = getattr(request.app.state, "fake_env_payload", None)
+        logger.warning(
+            "Scanner probe to /.env [req=%s] ip=%s method=%s decoy_enabled=%s ua=%s",
+            req_id,
+            client_ip,
+            request.method,
+            enabled,
+            ua or "-",
+        )
+        if not enabled or payload is None:
+            return PlainTextResponse("Not Found", status_code=404)
+
+        payload_bytes = payload.encode("utf-8") if isinstance(payload, str) else bytes(payload)
+        headers = {
+            "Content-Length": str(len(payload_bytes)),
+            "Cache-Control": "no-store",
+            "X-Robots-Tag": "noindex, nofollow",
+            "X-Content-Type-Options": "nosniff",
+        }
+        return Response(
+            content=b"" if request.method == "HEAD" else payload_bytes,
+            status_code=200,
+            media_type="text/plain; charset=utf-8",
+            headers=headers,
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Manage application lifespan, starting background workers and draining on shutdown."""
@@ -469,6 +596,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.achievement_evaluator_worker = evaluator_worker
     if should_run and session_target is not None:
         evaluator_worker.start(session_target)
+
+    _start_fake_env_generator_thread(app)
 
     try:
         yield
@@ -667,6 +796,9 @@ def create_app(  # noqa: PLR0915
     app.state.tier_b_sandbox_available = bool(
         standalone_status.get("tier_b_sandbox_available", True)
     )
+    app.state.fake_env_payload = None
+    app.state.fake_env_decoy_enabled = False
+    app.state.fake_env_rate_limiter = _FakeEnvSlidingWindowLimiter()
 
     # Register RFC 7807 problem exception handlers
     app.add_exception_handler(ProblemException, problem_exception_handler)  # type: ignore[arg-type]
@@ -813,6 +945,9 @@ def create_app(  # noqa: PLR0915
     from kanban.ops.security_txt import mount_security_txt_route  # noqa: PLC0415
 
     mount_security_txt_route(app)
+
+    # Optional synthetic /.env decoy endpoint (disabled by default; KAN-866)
+    _mount_fake_env_decoy_route(app)
 
     # SPA Static assets mounted at root
     app.mount("/", PrecompressedSPAStaticApp(dist_dir=settings.web_dist))

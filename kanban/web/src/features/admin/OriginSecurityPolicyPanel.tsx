@@ -37,6 +37,7 @@ export interface OriginPolicySnapshotPayload {
   derived_rp_id: string;
   whitelist_match: boolean;
   rejection_reason?: string | null;
+  fake_env_decoy_enabled?: boolean;
   persisted: boolean;
 }
 

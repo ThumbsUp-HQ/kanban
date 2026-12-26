@@ -14844,6 +14844,11 @@
             "title": "Env Extra Origins",
             "type": "array"
           },
+          "fake_env_decoy_enabled": {
+            "default": false,
+            "title": "Fake Env Decoy Enabled",
+            "type": "boolean"
+          },
           "persisted": {
             "default": false,
             "title": "Persisted",
@@ -24656,6 +24661,11 @@
             "title": "Extra Public Origins",
             "type": "array"
           },
+          "fake_env_decoy_enabled": {
+            "default": false,
+            "title": "Fake Env Decoy Enabled",
+            "type": "boolean"
+          },
           "persisted": {
             "default": false,
             "title": "Persisted",
@@ -24753,6 +24763,17 @@
               }
             ],
             "title": "Extra Public Origins"
+          },
+          "fake_env_decoy_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fake Env Decoy Enabled"
           },
           "webauthn_multi_origin_policy": {
             "anyOf": [
@@ -29684,9 +29705,9 @@
   },
   "info": {
     "title": "\ud83d\udc4dkanban API",
-    "version": "0.2.3379",
-    "x-build-commit": "803cfabe2898",
-    "x-openapi-bundle-hash": "563ab456d40199d7a5f853d0148e726e93d53dae52bc33eeb48d30033be3b522"
+    "version": "0.2.3381",
+    "x-build-commit": "69d27a2cbd94",
+    "x-openapi-bundle-hash": "2eed4dca9d207f00a4eab9742d72c2bcf734cbdea6440266bcf77b3c6aa988a5"
   },
   "openapi": "3.1.0",
   "paths": {

@@ -57,6 +57,18 @@ class SystemSettings(Base):
         default=list,
         server_default=text("'[]'::jsonb"),
     )
+    fake_env_decoy_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    fake_env_decoy_salt: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        default="",
+        server_default=text("''"),
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

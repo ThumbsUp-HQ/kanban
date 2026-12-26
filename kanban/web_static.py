@@ -87,11 +87,12 @@ class PrecompressedSPAStaticApp:
         self._etag_cache: dict[tuple[Path, str], tuple[int, int, str]] = {}
 
     def _is_safe_path(self, unquoted_path: str) -> bool:
-        """Verify path does not contain null bytes, backslashes, or directory traversal."""
+        """Verify path does not contain null bytes, backslashes, traversal, or dot segments."""
+        segments = [seg for seg in unquoted_path.split("/") if seg]
         return not (
             "\x00" in unquoted_path
             or "\\" in unquoted_path
-            or any(seg == ".." for seg in unquoted_path.split("/"))
+            or any(seg == ".." or seg.startswith(".") for seg in segments)
         )
 
     def _resolve_file(self, unquoted_path: str, raw_path: str) -> tuple[Path | None, bool]:
@@ -144,7 +145,7 @@ class PrecompressedSPAStaticApp:
             for p in disallowed_prefixes
         )
 
-        if "." in last_segment or is_reserved:
+        if "." in last_segment or any(seg.startswith(".") for seg in segments) or is_reserved:
             return None
 
         index_path = self.dist_dir / "index.html"

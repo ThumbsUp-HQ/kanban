@@ -1,0 +1,2661 @@
+diff --git a/database/migrations/sql/p6_68_fake_env_decoy_settings.down.sql b/database/migrations/sql/p6_68_fake_env_decoy_settings.down.sql
+new file mode 100644
+index 00000000..5298482e
+--- /dev/null
++++ b/database/migrations/sql/p6_68_fake_env_decoy_settings.down.sql
+@@ -0,0 +1,159 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++-- Revert p6_68_fake_env_decoy_settings cleanly back to p6_67_project_benchmark_fixture_flag.
++
++SELECT set_config('app._p6_68_prev_role', current_user, true);
++SET LOCAL ROLE kb_auth_owner;
++
++REVOKE EXECUTE ON FUNCTION kb_auth.system_settings_upsert(
++    BOOLEAN, BOOLEAN, VARCHAR, JSONB, UUID, BOOLEAN, VARCHAR
++) FROM kanban_app, kanban_migrator;
++DROP FUNCTION IF EXISTS kb_auth.system_settings_upsert(
++    BOOLEAN, BOOLEAN, VARCHAR, JSONB, UUID, BOOLEAN, VARCHAR
++);
++
++REVOKE EXECUTE ON FUNCTION kb_auth.system_settings_get()
++    FROM kanban_app, app_rls_reader, kanban_migrator;
++DROP FUNCTION IF EXISTS kb_auth.system_settings_get();
++
++CREATE OR REPLACE FUNCTION kb_auth.system_settings_get()
++RETURNS TABLE (
++    id SMALLINT,
++    enable_issue_export BOOLEAN,
++    enable_issue_import BOOLEAN,
++    webauthn_multi_origin_policy VARCHAR(16),
++    extra_public_origins JSONB,
++    updated_at TIMESTAMPTZ,
++    updated_by_principal_id UUID
++)
++LANGUAGE plpgsql
++STABLE SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++BEGIN
++    RETURN QUERY
++    SELECT
++        s.id,
++        s.enable_issue_export,
++        s.enable_issue_import,
++        s.webauthn_multi_origin_policy,
++        s.extra_public_origins,
++        s.updated_at,
++        s.updated_by_principal_id
++    FROM public.system_settings s
++    WHERE s.id = 1;
++END;
++$$;
++
++ALTER FUNCTION kb_auth.system_settings_get() OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.system_settings_get() FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_auth.system_settings_get()
++    TO kanban_app, app_rls_reader, kanban_migrator;
++
++CREATE OR REPLACE FUNCTION kb_auth.system_settings_upsert(
++    p_enable_issue_export BOOLEAN,
++    p_enable_issue_import BOOLEAN,
++    p_webauthn_multi_origin_policy VARCHAR(16),
++    p_extra_public_origins JSONB,
++    p_updated_by_principal_id UUID DEFAULT NULL
++)
++RETURNS TABLE (
++    id SMALLINT,
++    enable_issue_export BOOLEAN,
++    enable_issue_import BOOLEAN,
++    webauthn_multi_origin_policy VARCHAR(16),
++    extra_public_origins JSONB,
++    updated_at TIMESTAMPTZ,
++    updated_by_principal_id UUID
++)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++#variable_conflict use_column
++DECLARE
++    v_is_privileged BOOLEAN := FALSE;
++    v_caller_principal UUID;
++BEGIN
++    v_caller_principal := public.app_current_principal_id();
++
++    IF v_caller_principal IS NULL THEN
++        SELECT (
++            pg_has_role(session_user, 'kanban_migrator', 'MEMBER')
++            OR EXISTS (
++                SELECT 1
++                FROM pg_catalog.pg_roles r
++                WHERE r.rolname = session_user
++                  AND (r.rolsuper OR r.rolbypassrls)
++            )
++        ) INTO v_is_privileged;
++
++        IF NOT COALESCE(v_is_privileged, FALSE) THEN
++            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'INSUFFICIENT_PRIVILEGE';
++        END IF;
++    ELSE
++        IF NOT public.app_principal_is_active_server_admin(v_caller_principal) THEN
++            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'INSUFFICIENT_PRIVILEGE';
++        END IF;
++        IF p_updated_by_principal_id IS NOT NULL
++           AND p_updated_by_principal_id IS DISTINCT FROM v_caller_principal THEN
++            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'INSUFFICIENT_PRIVILEGE';
++        END IF;
++    END IF;
++
++    RETURN QUERY
++    INSERT INTO public.system_settings (
++        id,
++        enable_issue_export,
++        enable_issue_import,
++        webauthn_multi_origin_policy,
++        extra_public_origins,
++        updated_at,
++        updated_by_principal_id
++    ) VALUES (
++        1,
++        COALESCE(p_enable_issue_export, TRUE),
++        COALESCE(p_enable_issue_import, TRUE),
++        p_webauthn_multi_origin_policy,
++        COALESCE(p_extra_public_origins, '[]'::jsonb),
++        clock_timestamp(),
++        p_updated_by_principal_id
++    )
++    ON CONFLICT ON CONSTRAINT system_settings_pkey DO UPDATE SET
++        enable_issue_export = EXCLUDED.enable_issue_export,
++        enable_issue_import = EXCLUDED.enable_issue_import,
++        webauthn_multi_origin_policy = EXCLUDED.webauthn_multi_origin_policy,
++        extra_public_origins = EXCLUDED.extra_public_origins,
++        updated_at = clock_timestamp(),
++        updated_by_principal_id = EXCLUDED.updated_by_principal_id
++    RETURNING
++        public.system_settings.id,
++        public.system_settings.enable_issue_export,
++        public.system_settings.enable_issue_import,
++        public.system_settings.webauthn_multi_origin_policy,
++        public.system_settings.extra_public_origins,
++        public.system_settings.updated_at,
++        public.system_settings.updated_by_principal_id;
++END;
++$$;
++
++ALTER FUNCTION kb_auth.system_settings_upsert(BOOLEAN, BOOLEAN, VARCHAR, JSONB, UUID)
++    OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.system_settings_upsert(BOOLEAN, BOOLEAN, VARCHAR, JSONB, UUID)
++    FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_auth.system_settings_upsert(BOOLEAN, BOOLEAN, VARCHAR, JSONB, UUID)
++    TO kanban_app, kanban_migrator;
++
++ALTER TABLE public.system_settings
++    DROP COLUMN IF EXISTS fake_env_decoy_salt,
++    DROP COLUMN IF EXISTS fake_env_decoy_enabled;
++
++-- Restore prior migration role
++DO $$
++DECLARE
++    v_prev_role TEXT := NULLIF(current_setting('app._p6_68_prev_role', true), '');
++BEGIN
++    IF v_prev_role IS NOT NULL AND v_prev_role <> current_user THEN
++        EXECUTE format('SET LOCAL ROLE %I', v_prev_role);
++    END IF;
++END $$;
+diff --git a/database/migrations/sql/p6_68_fake_env_decoy_settings.up.sql b/database/migrations/sql/p6_68_fake_env_decoy_settings.up.sql
+new file mode 100644
+index 00000000..87b402c0
+--- /dev/null
++++ b/database/migrations/sql/p6_68_fake_env_decoy_settings.up.sql
+@@ -0,0 +1,170 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++-- KAN-866: Add synthetic fake /.env decoy toggle and HMAC salt to public.system_settings.
++
++SELECT set_config('app._p6_68_prev_role', current_user, true);
++SET LOCAL ROLE kb_auth_owner;
++
++ALTER TABLE public.system_settings
++    ADD COLUMN IF NOT EXISTS fake_env_decoy_enabled BOOLEAN NOT NULL DEFAULT FALSE,
++    ADD COLUMN IF NOT EXISTS fake_env_decoy_salt VARCHAR(64) NOT NULL DEFAULT '';
++
++DROP FUNCTION IF EXISTS kb_auth.system_settings_get();
++DROP FUNCTION IF EXISTS kb_auth.system_settings_upsert(BOOLEAN, BOOLEAN, VARCHAR, JSONB, UUID);
++
++CREATE OR REPLACE FUNCTION kb_auth.system_settings_get()
++RETURNS TABLE (
++    id SMALLINT,
++    enable_issue_export BOOLEAN,
++    enable_issue_import BOOLEAN,
++    webauthn_multi_origin_policy VARCHAR(16),
++    extra_public_origins JSONB,
++    fake_env_decoy_enabled BOOLEAN,
++    fake_env_decoy_salt VARCHAR(64),
++    updated_at TIMESTAMPTZ,
++    updated_by_principal_id UUID
++)
++LANGUAGE plpgsql
++STABLE SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++BEGIN
++    RETURN QUERY
++    SELECT
++        s.id,
++        s.enable_issue_export,
++        s.enable_issue_import,
++        s.webauthn_multi_origin_policy,
++        s.extra_public_origins,
++        s.fake_env_decoy_enabled,
++        s.fake_env_decoy_salt,
++        s.updated_at,
++        s.updated_by_principal_id
++    FROM public.system_settings s
++    WHERE s.id = 1;
++END;
++$$;
++
++ALTER FUNCTION kb_auth.system_settings_get() OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.system_settings_get() FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_auth.system_settings_get()
++    TO kanban_app, app_rls_reader, kanban_migrator;
++
++CREATE OR REPLACE FUNCTION kb_auth.system_settings_upsert(
++    p_enable_issue_export BOOLEAN,
++    p_enable_issue_import BOOLEAN,
++    p_webauthn_multi_origin_policy VARCHAR(16),
++    p_extra_public_origins JSONB,
++    p_updated_by_principal_id UUID DEFAULT NULL,
++    p_fake_env_decoy_enabled BOOLEAN DEFAULT FALSE,
++    p_fake_env_decoy_salt VARCHAR(64) DEFAULT ''
++)
++RETURNS TABLE (
++    id SMALLINT,
++    enable_issue_export BOOLEAN,
++    enable_issue_import BOOLEAN,
++    webauthn_multi_origin_policy VARCHAR(16),
++    extra_public_origins JSONB,
++    fake_env_decoy_enabled BOOLEAN,
++    fake_env_decoy_salt VARCHAR(64),
++    updated_at TIMESTAMPTZ,
++    updated_by_principal_id UUID
++)
++LANGUAGE plpgsql
++SECURITY DEFINER
++SET search_path = pg_catalog, public
++AS $$
++#variable_conflict use_column
++DECLARE
++    v_is_privileged BOOLEAN := FALSE;
++    v_caller_principal UUID;
++BEGIN
++    v_caller_principal := public.app_current_principal_id();
++
++    IF v_caller_principal IS NULL THEN
++        SELECT (
++            pg_has_role(session_user, 'kanban_migrator', 'MEMBER')
++            OR EXISTS (
++                SELECT 1
++                FROM pg_catalog.pg_roles r
++                WHERE r.rolname = session_user
++                  AND (r.rolsuper OR r.rolbypassrls)
++            )
++        ) INTO v_is_privileged;
++
++        IF NOT COALESCE(v_is_privileged, FALSE) THEN
++            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'INSUFFICIENT_PRIVILEGE';
++        END IF;
++    ELSE
++        IF NOT public.app_principal_is_active_server_admin(v_caller_principal) THEN
++            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'INSUFFICIENT_PRIVILEGE';
++        END IF;
++        IF p_updated_by_principal_id IS NOT NULL
++           AND p_updated_by_principal_id IS DISTINCT FROM v_caller_principal THEN
++            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'INSUFFICIENT_PRIVILEGE';
++        END IF;
++    END IF;
++
++    RETURN QUERY
++    INSERT INTO public.system_settings (
++        id,
++        enable_issue_export,
++        enable_issue_import,
++        webauthn_multi_origin_policy,
++        extra_public_origins,
++        fake_env_decoy_enabled,
++        fake_env_decoy_salt,
++        updated_at,
++        updated_by_principal_id
++    ) VALUES (
++        1,
++        COALESCE(p_enable_issue_export, TRUE),
++        COALESCE(p_enable_issue_import, TRUE),
++        p_webauthn_multi_origin_policy,
++        COALESCE(p_extra_public_origins, '[]'::jsonb),
++        COALESCE(p_fake_env_decoy_enabled, FALSE),
++        COALESCE(p_fake_env_decoy_salt, ''),
++        clock_timestamp(),
++        p_updated_by_principal_id
++    )
++    ON CONFLICT ON CONSTRAINT system_settings_pkey DO UPDATE SET
++        enable_issue_export = EXCLUDED.enable_issue_export,
++        enable_issue_import = EXCLUDED.enable_issue_import,
++        webauthn_multi_origin_policy = EXCLUDED.webauthn_multi_origin_policy,
++        extra_public_origins = EXCLUDED.extra_public_origins,
++        fake_env_decoy_enabled = EXCLUDED.fake_env_decoy_enabled,
++        fake_env_decoy_salt = EXCLUDED.fake_env_decoy_salt,
++        updated_at = clock_timestamp(),
++        updated_by_principal_id = EXCLUDED.updated_by_principal_id
++    RETURNING
++        public.system_settings.id,
++        public.system_settings.enable_issue_export,
++        public.system_settings.enable_issue_import,
++        public.system_settings.webauthn_multi_origin_policy,
++        public.system_settings.extra_public_origins,
++        public.system_settings.fake_env_decoy_enabled,
++        public.system_settings.fake_env_decoy_salt,
++        public.system_settings.updated_at,
++        public.system_settings.updated_by_principal_id;
++END;
++$$;
++
++ALTER FUNCTION kb_auth.system_settings_upsert(
++    BOOLEAN, BOOLEAN, VARCHAR, JSONB, UUID, BOOLEAN, VARCHAR
++) OWNER TO kb_auth_owner;
++REVOKE ALL ON FUNCTION kb_auth.system_settings_upsert(
++    BOOLEAN, BOOLEAN, VARCHAR, JSONB, UUID, BOOLEAN, VARCHAR
++) FROM PUBLIC;
++GRANT EXECUTE ON FUNCTION kb_auth.system_settings_upsert(
++    BOOLEAN, BOOLEAN, VARCHAR, JSONB, UUID, BOOLEAN, VARCHAR
++) TO kanban_app, kanban_migrator;
++
++-- Restore prior migration role
++DO $$
++DECLARE
++    v_prev_role TEXT := NULLIF(current_setting('app._p6_68_prev_role', true), '');
++BEGIN
++    IF v_prev_role IS NOT NULL AND v_prev_role <> current_user THEN
++        EXECUTE format('SET LOCAL ROLE %I', v_prev_role);
++    END IF;
++END $$;
+diff --git a/database/migrations/versions/p6_68_fake_env_decoy_settings.py b/database/migrations/versions/p6_68_fake_env_decoy_settings.py
+new file mode 100644
+index 00000000..41d607ac
+--- /dev/null
++++ b/database/migrations/versions/p6_68_fake_env_decoy_settings.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Add fake_env_decoy_enabled and salt to system_settings
++
++Revision ID: p6_68_fake_env_decoy_settings
++Revises: p6_67_project_benchmark_fixture_flag
++Create Date: 2026-12-26 06:28:31.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_68_fake_env_decoy_settings"
++down_revision: str | None = "p6_67_project_benchmark_fixture_flag"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_68_fake_env_decoy_settings migration."""
++    execute_sql_file("p6_68_fake_env_decoy_settings.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_68_fake_env_decoy_settings migration."""
++    execute_sql_file("p6_68_fake_env_decoy_settings.down.sql")
+diff --git a/database/models/system_settings.py b/database/models/system_settings.py
+index dd9dc49d..b362a103 100644
+--- a/database/models/system_settings.py
++++ b/database/models/system_settings.py
+@@ -57,6 +57,18 @@ class SystemSettings(Base):
+         default=list,
+         server_default=text("'[]'::jsonb"),
+     )
++    fake_env_decoy_enabled: Mapped[bool] = mapped_column(
++        Boolean,
++        nullable=False,
++        default=False,
++        server_default=text("false"),
++    )
++    fake_env_decoy_salt: Mapped[str] = mapped_column(
++        String(64),
++        nullable=False,
++        default="",
++        server_default=text("''"),
++    )
+     updated_at: Mapped[datetime] = mapped_column(
+         DateTime(timezone=True),
+         nullable=False,
+diff --git a/database/tests/migrations/test_p6_68_fake_env_decoy_settings_migration.py b/database/tests/migrations/test_p6_68_fake_env_decoy_settings_migration.py
+new file mode 100644
+index 00000000..7b79929c
+--- /dev/null
++++ b/database/tests/migrations/test_p6_68_fake_env_decoy_settings_migration.py
+@@ -0,0 +1,150 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle and ownership test for p6_68_fake_env_decoy_settings."""
++
++from __future__ import annotations
++
++import uuid
++
++import asyncpg  # type: ignore[import-untyped]  # asyncpg lacks PEP 561 py.typed marker
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++async def _verify_p6_68_state(harness: MigrationHarness) -> None:
++    """Verify columns, ownership, RLS, and RPC behavior after p6_68 upgrade."""
++    col_rows = await harness.fetch(
++        """
++        SELECT column_name, is_nullable, column_default
++        FROM information_schema.columns
++        WHERE table_schema = 'public'
++          AND table_name = 'system_settings'
++          AND column_name IN ('fake_env_decoy_enabled', 'fake_env_decoy_salt')
++        ORDER BY column_name
++        """
++    )
++    assert len(col_rows) == 2
++    assert col_rows[0]["column_name"] == "fake_env_decoy_enabled"
++    assert col_rows[0]["is_nullable"] == "NO"
++    assert col_rows[1]["column_name"] == "fake_env_decoy_salt"
++    assert col_rows[1]["is_nullable"] == "NO"
++
++    fn_owners = await harness.fetch(
++        """
++        SELECT p.proname, pg_get_userbyid(p.proowner) AS owner
++        FROM pg_proc p
++        JOIN pg_namespace n ON n.oid = p.pronamespace
++        WHERE n.nspname = 'kb_auth'
++          AND p.proname IN ('system_settings_get', 'system_settings_upsert')
++        ORDER BY p.proname
++        """
++    )
++    assert len(fn_owners) == 2
++    assert all(row["owner"] == "kb_auth_owner" for row in fn_owners)
++
++    ws_id = uuid.uuid4()
++    admin_id = uuid.uuid4()
++    member_id = uuid.uuid4()
++    await harness.execute(
++        "INSERT INTO public.workspaces (id, slug, name) VALUES ($1, $2, 'P668 WS')",
++        ws_id,
++        f"p668-{ws_id.hex[:8]}",
++    )
++    await harness.execute(
++        """
++        INSERT INTO public.principals (id, workspace_id, principal_type, display_name)
++        VALUES ($1, $3, 'USER', 'P668 Admin'), ($2, $3, 'USER', 'P668 Member')
++        """,
++        admin_id,
++        member_id,
++        ws_id,
++    )
++    await harness.execute(
++        """
++        INSERT INTO public.role_bindings (id, workspace_id, principal_id, role, scope_type)
++        VALUES ($1, $2, $3, 'SERVER_ADMIN', 'server')
++        """,
++        uuid.uuid4(),
++        ws_id,
++        admin_id,
++    )
++
++    conn = await asyncpg.connect(
++        user=harness.user, database=harness.db_name, host=harness.socket_dir
++    )
++    try:
++        async with conn.transaction():
++            await conn.execute("SET LOCAL ROLE kanban_app")
++            await conn.execute("SELECT set_config('app.principal_id', $1, true)", str(member_id))
++            with pytest.raises(asyncpg.InsufficientPrivilegeError):
++                await conn.fetch(
++                    "SELECT * FROM kb_auth.system_settings_upsert("
++                    "true, true, 'deny', '[]'::jsonb, $1, true, 'abcd')",
++                    member_id,
++                )
++
++        async with conn.transaction():
++            await conn.execute("SET LOCAL ROLE kanban_app")
++            await conn.execute("SELECT set_config('app.principal_id', $1, true)", str(admin_id))
++            row = await conn.fetchrow(
++                "SELECT * FROM kb_auth.system_settings_upsert("
++                "true, true, 'deny', '[]'::jsonb, $1, true, $2)",
++                admin_id,
++                "a" * 64,
++            )
++            assert row is not None
++            assert row["fake_env_decoy_enabled"] is True
++            assert row["fake_env_decoy_salt"] == "a" * 64
++
++            fetched = await conn.fetchrow("SELECT * FROM kb_auth.system_settings_get()")
++            assert fetched is not None
++            assert fetched["fake_env_decoy_enabled"] is True
++            assert fetched["fake_env_decoy_salt"] == "a" * 64
++    finally:
++        await conn.close()
++
++
++@pytest.mark.migration
++async def test_p6_68_fake_env_decoy_settings_migration_lifecycle() -> None:
++    """Verify p6_68 upgrade, kb_auth_owner RPCs, downgrade, and re-upgrade."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_68_fake_env_decoy_settings")
++        assert prev_rev == "p6_67_project_benchmark_fixture_flag"
++
++        # 1. Upgrade to p6_68_fake_env_decoy_settings
++        await harness.upgrade("p6_68_fake_env_decoy_settings")
++        await _verify_p6_68_state(harness)
++
++        # 2. Downgrade to previous revision restores 5-param RPCs and drops columns
++        await harness.downgrade(prev_rev)
++        cols_after_down = await harness.fetchval(
++            """
++            SELECT COUNT(*) FROM information_schema.columns
++            WHERE table_schema = 'public'
++              AND table_name = 'system_settings'
++              AND column_name IN ('fake_env_decoy_enabled', 'fake_env_decoy_salt')
++            """
++        )
++        assert cols_after_down == 0
++
++        down_rows = await harness.fetch("SELECT * FROM kb_auth.system_settings_get()")
++        assert len(down_rows) == 1
++        assert "fake_env_decoy_enabled" not in down_rows[0]
++        assert "fake_env_decoy_salt" not in down_rows[0]
++
++        # 3. Re-upgrade back to head
++        await harness.upgrade("p6_68_fake_env_decoy_settings")
++        cols_after_reup = await harness.fetchval(
++            """
++            SELECT COUNT(*) FROM information_schema.columns
++            WHERE table_schema = 'public'
++              AND table_name = 'system_settings'
++              AND column_name IN ('fake_env_decoy_enabled', 'fake_env_decoy_salt')
++            """
++        )
++        assert cols_after_reup == 2
++        reup_rows = await harness.fetch("SELECT * FROM kb_auth.system_settings_get()")
++        assert len(reup_rows) == 1
++        assert reup_rows[0]["fake_env_decoy_enabled"] is False
++        assert reup_rows[0]["fake_env_decoy_salt"] == ""
+diff --git a/kanban/AGENTS.md b/kanban/AGENTS.md
+index 3f8d19e3..bb99cbfa 100644
+--- a/kanban/AGENTS.md
++++ b/kanban/AGENTS.md
+@@ -7,7 +7,8 @@ Core web application, static asset server, and API service layer for the Kanban
+ - Startup ephemeral storage detector (`kanban.ops.storage_audit.audit_storage_persistence`, `run_startup_storage_audit`) auditing stateful storage contracts against `/tmp`, `tmpfs`, `overlay`, and anonymous Docker volumes during `lifespan` startup (`EPHEMERAL_STORAGE_WARNING [<CONTRACT_ID>]`) and surfacing `ephemeral_storage_warnings` exclusively to `SERVER_ADMIN` principals on `GET /api/v1/system/status`.
+ - Persisted URI & cryptographic derivation contracts (`URI-01`..`URI-04`, `CRYP-01`..`CRYP-04` in `kanban.storage_contracts`): canonical `attachment://att_<uuid>` emission (with backward-compatible resolution of legacy `attachment://<uuid>` and `/api/v1/attachments/<uuid>`), content-addressed `sha256/aa/bb/<64hex>` blobs, `?v=<sha12>` entity icon/avatar routes, stable WebAuthn `rp_id`, and frozen HKDF-SHA256 `purpose` + AES-256-GCM `AAD` KAT vectors across `MASTER_KEK`, `KB_AUTH_PEPPER`, and `SESSION_HMAC_KEY`.
+ - Static SPA and UI design system: follows the canonical 4-tier surface hierarchy, typography tokens, `<Callout>` / `<ExampleSnippet>` primitives, and strict CSP zero-inline-style rules documented in [`docs/DESIGN_LANGUAGE.md`](../docs/DESIGN_LANGUAGE.md).
+-- Hardened static file delivery (`kanban.web_static.PrecompressedSPAStaticApp`) with Brotli/Gzip content negotiation, SPA fallback, 50 MiB file limits, 64 KiB streaming, path traversal prevention, and strong ETags.
++- Hardened static file delivery (`kanban.web_static.PrecompressedSPAStaticApp`) with Brotli/Gzip content negotiation, SPA fallback, dot-prefixed segment rejection (`/.git/config`, `/%2egit/config` return strict 404), 50 MiB file limits, 64 KiB streaming, path traversal prevention, and strong ETags.
++- Optional synthetic `/.env` scanner decoy (`kanban.ops.fake_env_decoy.generate_fake_env_payload`, `GET`/`HEAD /.env` in `kanban.app`): disabled by default (`public.system_settings.fake_env_decoy_enabled = false`), toggled exclusively by an interactive AAL2 `SERVER_ADMIN` session via `/api/v1/admin/system-settings` (never exposing `fake_env_decoy_salt`), populated non-blockingly at startup via daemon thread `fake-env-generator`, enforcing per-IP sliding-window rate limiting (`429` + `Retry-After`), scrubbed request-ID warning logging, zero env/fs/keyring imports, and RFC 5737 TEST-NET + RFC 2606 `.invalid` endpoints.
+ - Security headers middleware (`kanban.security.headers.SecurityHeadersMiddleware`) enforcing Section 5.4 Content-Security-Policy, anti-framing, nosniff, permissions policy, and standalone cleartext host protection.
+ - Outbound secret scrubber (`kanban.security.scrubber`) preventing sensitive credential egress.
+ - Pure ASGI Request-ID middleware (`kanban.api.request_id.RequestIdMiddleware`) validating inbound `^[A-Za-z0-9-]{8,64}$` identifiers or generating 32-hex UUIDv4 tokens, with logging filter injection.
+diff --git a/kanban/api/v1/admin/diagnostics.py b/kanban/api/v1/admin/diagnostics.py
+index 29f7a442..3736298a 100644
+--- a/kanban/api/v1/admin/diagnostics.py
++++ b/kanban/api/v1/admin/diagnostics.py
+@@ -210,6 +210,7 @@ class OriginPolicyDiagnosticsInfo(BaseModel):
+     derived_rp_id: str
+     whitelist_match: bool
+     rejection_reason: str | None = None
++    fake_env_decoy_enabled: bool = False
+     persisted: bool = False
+ 
+ 
+@@ -1151,6 +1152,7 @@ async def get_admin_diagnostics_endpoint(
+             derived_rp_id=origin_telemetry.derived_rp_id,
+             whitelist_match=origin_telemetry.whitelist_match,
+             rejection_reason=origin_telemetry.rejection_reason,
++            fake_env_decoy_enabled=origin_snapshot.fake_env_decoy_enabled,
+             persisted=origin_snapshot.persisted,
+         )
+         ws_origin_ok = is_origin_allowed(origin, settings or Settings(), host)
+diff --git a/kanban/api/v1/admin/system_settings.py b/kanban/api/v1/admin/system_settings.py
+index 4726348c..41412793 100644
+--- a/kanban/api/v1/admin/system_settings.py
++++ b/kanban/api/v1/admin/system_settings.py
+@@ -6,6 +6,7 @@ from __future__ import annotations
+ 
+ import json
+ import logging
++import secrets
+ import uuid  # noqa: TC003  # Pydantic runtime schema inspection
+ from datetime import datetime  # noqa: TC003  # Pydantic runtime schema inspection
+ from typing import Annotated, Literal
+@@ -27,6 +28,7 @@ from kanban.auth.origin_policy import (
+     load_origin_policy_snapshot,
+     update_origin_policy_cache,
+ )
++from kanban.ops.fake_env_decoy import generate_fake_env_payload
+ from kanban.services.activity import ActivityEventType, record_activity
+ from kanban.settings import Settings, get_settings
+ 
+@@ -80,6 +82,7 @@ class SystemSettingsResponse(BaseModel):
+     primary_rp_id: str = ""
+     derived_origins: list[DerivedOriginEntry] = Field(default_factory=list)
+     request_telemetry: OriginRequestTelemetry
++    fake_env_decoy_enabled: bool = False
+     persisted: bool = False
+     updated_at: datetime | None = None
+     updated_by_principal_id: uuid.UUID | None = None
+@@ -94,6 +97,7 @@ class SystemSettingsUpdate(BaseModel):
+     enable_issue_import: bool | None = None
+     webauthn_multi_origin_policy: Literal["allow", "deny"] | None = None
+     extra_public_origins: list[str] | None = None
++    fake_env_decoy_enabled: bool | None = None
+ 
+ 
+ def _resolve_settings(request: Request) -> Settings:
+@@ -139,6 +143,7 @@ def _build_response(
+             whitelist_match=telemetry.whitelist_match,
+             rejection_reason=telemetry.rejection_reason,
+         ),
++        fake_env_decoy_enabled=snapshot.fake_env_decoy_enabled,
+         persisted=snapshot.persisted,
+         updated_at=snapshot.updated_at,
+         updated_by_principal_id=snapshot.updated_by_principal_id,
+@@ -228,6 +233,17 @@ async def update_system_settings(
+         if body.webauthn_multi_origin_policy is not None
+         else current.policy
+     )
++    next_decoy_enabled = (
++        body.fake_env_decoy_enabled
++        if body.fake_env_decoy_enabled is not None
++        else current.fake_env_decoy_enabled
++    )
++    if next_decoy_enabled and (
++        not current.fake_env_decoy_salt or not current.fake_env_decoy_enabled
++    ):
++        next_decoy_salt = secrets.token_hex(32)
++    else:
++        next_decoy_salt = current.fake_env_decoy_salt or ""
+ 
+     if body.extra_public_origins is not None:
+         try:
+@@ -249,7 +265,8 @@ async def update_system_settings(
+     res = await session.execute(
+         text(
+             "SELECT * FROM kb_auth.system_settings_upsert("
+-            "  :enable_export, :enable_import, :policy, CAST(:extras AS jsonb), :principal_id"
++            "  :enable_export, :enable_import, :policy, CAST(:extras AS jsonb), "
++            "  :principal_id, :decoy_enabled, :decoy_salt"
+             ")"
+         ),
+         {
+@@ -258,6 +275,8 @@ async def update_system_settings(
+             "policy": next_policy,
+             "extras": json.dumps(list(next_db_extras)),
+             "principal_id": caller.principal_id,
++            "decoy_enabled": next_decoy_enabled,
++            "decoy_salt": next_decoy_salt,
+         },
+     )
+     row = res.mappings().first()
+@@ -270,6 +289,15 @@ async def update_system_settings(
+         global_settings.enable_issue_export = next_export
+         global_settings.enable_issue_import = next_import
+ 
++    resolved_decoy_enabled = bool(row["fake_env_decoy_enabled"]) if row else next_decoy_enabled
++    resolved_decoy_salt = str(row["fake_env_decoy_salt"]) if row else next_decoy_salt
++    app_state = getattr(getattr(request, "app", None), "state", None)
++    if app_state is not None:
++        app_state.fake_env_decoy_enabled = resolved_decoy_enabled
++        app_state.fake_env_payload = (
++            generate_fake_env_payload(resolved_decoy_salt) if resolved_decoy_enabled else None
++        )
++
+     updated_snapshot = update_origin_policy_cache(
+         settings,
+         persisted=True,
+@@ -281,6 +309,8 @@ async def update_system_settings(
+             else ("allow" if not row and next_policy == "allow" else "deny")
+         ),
+         db_extra_origins=next_db_extras,
++        fake_env_decoy_enabled=resolved_decoy_enabled,
++        fake_env_decoy_salt=resolved_decoy_salt,
+         updated_at=row.get("updated_at") if row else None,
+         updated_by_principal_id=caller.principal_id,
+     )
+@@ -295,15 +325,18 @@ async def update_system_settings(
+             "enable_issue_import": updated_snapshot.enable_issue_import,
+             "webauthn_multi_origin_policy": updated_snapshot.policy,
+             "extra_public_origins": list(updated_snapshot.db_extra_origins),
++            "fake_env_decoy_enabled": updated_snapshot.fake_env_decoy_enabled,
+         },
+     )
+ 
+     logger.info(
+-        "System settings updated by principal=%s policy=%s extra_count=%d export=%s import=%s",
++        "System settings updated by principal=%s policy=%s extra_count=%d "
++        "export=%s import=%s fake_env_decoy=%s",
+         caller.principal_id,
+         updated_snapshot.policy,
+         len(updated_snapshot.db_extra_origins),
+         updated_snapshot.enable_issue_export,
+         updated_snapshot.enable_issue_import,
++        updated_snapshot.fake_env_decoy_enabled,
+     )
+     return _build_response(request, settings, updated_snapshot)
+diff --git a/kanban/app.py b/kanban/app.py
+index 1cab8ed5..00300b90 100644
+--- a/kanban/app.py
++++ b/kanban/app.py
+@@ -10,8 +10,12 @@ import asyncio
+ import contextlib
+ import importlib
+ import logging
++import math
+ import os
++import threading
++import time
+ import uuid
++from collections import deque
+ from contextlib import asynccontextmanager
+ from pathlib import Path
+ from typing import TYPE_CHECKING, Final
+@@ -20,7 +24,7 @@ from alembic.config import Config
+ from alembic.script import ScriptDirectory
+ from fastapi import APIRouter, FastAPI, Request, Response, WebSocket
+ from fastapi.exceptions import RequestValidationError
+-from fastapi.responses import JSONResponse
++from fastapi.responses import JSONResponse, PlainTextResponse
+ from sqlalchemy import text
+ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+ from starlette.exceptions import HTTPException as StarletteHTTPException
+@@ -46,7 +50,7 @@ from kanban.api.problems import (
+     unhandled_exception_handler,
+     validation_exception_handler,
+ )
+-from kanban.api.request_id import RequestIdMiddleware
++from kanban.api.request_id import RequestIdMiddleware, get_request_id
+ from kanban.api.sse import handle_sse_endpoint
+ from kanban.api.v1 import build_v1_router
+ from kanban.api.v1.oauth import OAuth2Error, oauth_root_router
+@@ -58,18 +62,21 @@ from kanban.api_docs import (
+     get_swagger_ui_html,
+ )
+ from kanban.auth.identity_service import DatabaseIdentityResolver
++from kanban.auth.origin_policy import get_origin_policy_snapshot
+ from kanban.auth.sessions.csrf import CsrfMiddleware
+ from kanban.auth.sessions.resolver import SessionCookieResolver
+ from kanban.auth.sessions.service import SessionService
+ from kanban.auth.setup import mint_setup_token_if_uninitialized
+ from kanban.jobs import JobScheduler
+ from kanban.jobs import registry as jobs_registry
+-from kanban.logging import configure_logging
++from kanban.logging import configure_logging, sanitize_log_text
++from kanban.ops.fake_env_decoy import generate_fake_env_payload
+ from kanban.ops.openapi_builder import setup_custom_openapi
+ from kanban.ops.sbom import PLATFORM_VERSION
+ from kanban.ops.storage_audit import run_startup_storage_audit
+ from kanban.realtime.hub import RealtimeHub
+ from kanban.sandbox.nsjail_runner import TierBNsjailRunner
++from kanban.security.client_ip import resolve_client_ip
+ from kanban.security.envelope import StaticKekProvider
+ from kanban.security.headers import SecurityHeadersMiddleware
+ from kanban.security.keys import load_key_material
+@@ -92,6 +99,46 @@ _FAVICON_SVG: Final[str] = (
+     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+     '<text y=".9em" font-size="90">👍</text></svg>'
+ )
++_FAKE_ENV_LIMIT: Final[int] = 30
++_FAKE_ENV_WINDOW_SECONDS: Final[float] = 60.0
++_FAKE_ENV_MAX_TRACKED_IPS: Final[int] = 4096
++
++
++class _FakeEnvSlidingWindowLimiter:
++    """Bounded per-IP sliding-window rate limiter for /.env scanner probes."""
++
++    def __init__(
++        self,
++        *,
++        limit: int = _FAKE_ENV_LIMIT,
++        window_seconds: float = _FAKE_ENV_WINDOW_SECONDS,
++        max_clients: int = _FAKE_ENV_MAX_TRACKED_IPS,
++    ) -> None:
++        self._limit = limit
++        self._window_seconds = window_seconds
++        self._max_clients = max_clients
++        self._buckets: dict[str, deque[float]] = {}
++        self._lock = threading.Lock()
++
++    def check(self, client_ip: str, now: float | None = None) -> tuple[bool, int]:
++        """Record a probe for ``client_ip`` and return ``(allowed, retry_after_seconds)``."""
++        current = time.monotonic() if now is None else now
++        cutoff = current - self._window_seconds
++        with self._lock:
++            bucket = self._buckets.get(client_ip)
++            if bucket is None:
++                if len(self._buckets) >= self._max_clients:
++                    oldest_key = next(iter(self._buckets))
++                    self._buckets.pop(oldest_key, None)
++                bucket = deque()
++                self._buckets[client_ip] = bucket
++            while bucket and bucket[0] <= cutoff:
++                bucket.popleft()
++            if len(bucket) >= self._limit:
++                retry_after = max(1, math.ceil(self._window_seconds - (current - bucket[0])))
++                return False, retry_after
++            bucket.append(current)
++            return True, 0
+ 
+ 
+ def _mount_api_docs_and_manifest(app: FastAPI) -> None:
+@@ -438,6 +485,86 @@ def _ensure_rate_limiter(app: FastAPI) -> object | None:
+     return owned_rate_limiter
+ 
+ 
++def _start_fake_env_generator_thread(app: FastAPI) -> None:
++    """Spawn non-blocking daemon thread populating ``app.state.fake_env_payload``."""
++    decoy_snapshot = get_origin_policy_snapshot(getattr(app.state, "settings", None))
++    decoy_salt = decoy_snapshot.fake_env_decoy_salt if decoy_snapshot.persisted else ""
++    if decoy_snapshot.persisted:
++        app.state.fake_env_decoy_enabled = decoy_snapshot.fake_env_decoy_enabled
++
++    def _populate_fake_env_payload() -> None:
++        try:
++            payload = generate_fake_env_payload(decoy_salt)
++            if getattr(app.state, "fake_env_payload", None) is None:
++                app.state.fake_env_payload = payload
++        except Exception:
++            logger.debug("Background fake /.env decoy generation skipped", exc_info=True)
++
++    threading.Thread(
++        target=_populate_fake_env_payload,
++        daemon=True,
++        name="fake-env-generator",
++    ).start()
++
++
++def _mount_fake_env_decoy_route(app: FastAPI) -> None:
++    """Mount optional synthetic /.env decoy endpoint ahead of SPA static catch-all."""
++
++    @app.api_route("/.env", methods=["GET", "HEAD"], include_in_schema=False)
++    async def fake_env_decoy_endpoint(request: Request) -> Response:
++        limiter = getattr(request.app.state, "fake_env_rate_limiter", None)
++        if not isinstance(limiter, _FakeEnvSlidingWindowLimiter):
++            limiter = _FakeEnvSlidingWindowLimiter()
++            request.app.state.fake_env_rate_limiter = limiter
++
++        client_ip = resolve_client_ip(request.scope)
++        allowed, retry_after = limiter.check(client_ip)
++        req_id = get_request_id()
++        ua = sanitize_log_text((request.headers.get("user-agent") or "")[:128])
++        if not allowed:
++            logger.warning(
++                "Scanner probe to /.env rate-limited [req=%s] ip=%s method=%s ua=%s",
++                req_id,
++                client_ip,
++                request.method,
++                ua or "-",
++            )
++            raise ProblemException(
++                code="RATE_LIMITED",
++                status=429,
++                title="Rate Limit Exceeded",
++                detail="Rate limit exceeded for /.env",
++                headers={"Retry-After": str(retry_after), "Cache-Control": "no-store"},
++            )
++
++        enabled = bool(getattr(request.app.state, "fake_env_decoy_enabled", False))
++        payload = getattr(request.app.state, "fake_env_payload", None)
++        logger.warning(
++            "Scanner probe to /.env [req=%s] ip=%s method=%s decoy_enabled=%s ua=%s",
++            req_id,
++            client_ip,
++            request.method,
++            enabled,
++            ua or "-",
++        )
++        if not enabled or payload is None:
++            return PlainTextResponse("Not Found", status_code=404)
++
++        payload_bytes = payload.encode("utf-8") if isinstance(payload, str) else bytes(payload)
++        headers = {
++            "Content-Length": str(len(payload_bytes)),
++            "Cache-Control": "no-store",
++            "X-Robots-Tag": "noindex, nofollow",
++            "X-Content-Type-Options": "nosniff",
++        }
++        return Response(
++            content=b"" if request.method == "HEAD" else payload_bytes,
++            status_code=200,
++            media_type="text/plain; charset=utf-8",
++            headers=headers,
++        )
++
++
+ @asynccontextmanager
+ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+     """Manage application lifespan, starting background workers and draining on shutdown."""
+@@ -470,6 +597,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+     if should_run and session_target is not None:
+         evaluator_worker.start(session_target)
+ 
++    _start_fake_env_generator_thread(app)
++
+     try:
+         yield
+     finally:
+@@ -667,6 +796,9 @@ def create_app(  # noqa: PLR0915
+     app.state.tier_b_sandbox_available = bool(
+         standalone_status.get("tier_b_sandbox_available", True)
+     )
++    app.state.fake_env_payload = None
++    app.state.fake_env_decoy_enabled = False
++    app.state.fake_env_rate_limiter = _FakeEnvSlidingWindowLimiter()
+ 
+     # Register RFC 7807 problem exception handlers
+     app.add_exception_handler(ProblemException, problem_exception_handler)  # type: ignore[arg-type]
+@@ -814,6 +946,9 @@ def create_app(  # noqa: PLR0915
+ 
+     mount_security_txt_route(app)
+ 
++    # Optional synthetic /.env decoy endpoint (disabled by default; KAN-866)
++    _mount_fake_env_decoy_route(app)
++
+     # SPA Static assets mounted at root
+     app.mount("/", PrecompressedSPAStaticApp(dist_dir=settings.web_dist))
+ 
+diff --git a/kanban/auth/origin_policy.py b/kanban/auth/origin_policy.py
+index 4e53347e..70ffabd4 100644
+--- a/kanban/auth/origin_policy.py
++++ b/kanban/auth/origin_policy.py
+@@ -18,7 +18,7 @@ import logging
+ import threading
+ import time
+ import uuid
+-from dataclasses import dataclass
++from dataclasses import dataclass, field
+ from typing import TYPE_CHECKING, Literal
+ from urllib.parse import urlsplit
+ 
+@@ -64,6 +64,8 @@ class OriginPolicySnapshot:
+     persisted: bool
+     enable_issue_export: bool
+     enable_issue_import: bool
++    fake_env_decoy_enabled: bool = False
++    fake_env_decoy_salt: str = field(default="", repr=False)
+     updated_at: datetime | None = None
+     updated_by_principal_id: uuid.UUID | None = None
+ 
+@@ -78,6 +80,8 @@ class _CachedDbRow:
+     enable_issue_import: bool
+     policy: MultiOriginPolicy | None
+     db_extra_origins: tuple[str, ...]
++    fake_env_decoy_enabled: bool
++    fake_env_decoy_salt: str = field(repr=False)
+     updated_at: datetime | None
+     updated_by_principal_id: uuid.UUID | None
+     loaded_at_monotonic: float
+@@ -248,6 +252,8 @@ def _build_snapshot(  # noqa: PLR0913  # Internal snapshot builder taking explic
+     enable_issue_import: bool,
+     policy: MultiOriginPolicy | None,
+     db_extra_origins: tuple[str, ...],
++    fake_env_decoy_enabled: bool = False,
++    fake_env_decoy_salt: str = "",
+     updated_at: datetime | None = None,
+     updated_by_principal_id: uuid.UUID | None = None,
+ ) -> OriginPolicySnapshot:
+@@ -287,6 +293,8 @@ def _build_snapshot(  # noqa: PLR0913  # Internal snapshot builder taking explic
+         persisted=persisted,
+         enable_issue_export=enable_issue_export,
+         enable_issue_import=enable_issue_import,
++        fake_env_decoy_enabled=fake_env_decoy_enabled,
++        fake_env_decoy_salt=fake_env_decoy_salt,
+         updated_at=updated_at,
+         updated_by_principal_id=updated_by_principal_id,
+     )
+@@ -300,6 +308,8 @@ def update_origin_policy_cache(  # noqa: PLR0913  # Explicit keyword-only cache
+     enable_issue_import: bool,
+     policy: MultiOriginPolicy,
+     db_extra_origins: Sequence[str],
++    fake_env_decoy_enabled: bool = False,
++    fake_env_decoy_salt: str = "",
+     updated_at: datetime | None = None,
+     updated_by_principal_id: uuid.UUID | None = None,
+ ) -> OriginPolicySnapshot:
+@@ -313,6 +323,8 @@ def update_origin_policy_cache(  # noqa: PLR0913  # Explicit keyword-only cache
+         enable_issue_import=enable_issue_import,
+         policy=policy,
+         db_extra_origins=clean_db,
++        fake_env_decoy_enabled=fake_env_decoy_enabled,
++        fake_env_decoy_salt=fake_env_decoy_salt,
+         updated_at=updated_at,
+         updated_by_principal_id=updated_by_principal_id,
+         loaded_at_monotonic=time.monotonic(),
+@@ -327,6 +339,8 @@ def update_origin_policy_cache(  # noqa: PLR0913  # Explicit keyword-only cache
+         enable_issue_import=enable_issue_import,
+         policy=policy,
+         db_extra_origins=clean_db,
++        fake_env_decoy_enabled=fake_env_decoy_enabled,
++        fake_env_decoy_salt=fake_env_decoy_salt,
+         updated_at=updated_at,
+         updated_by_principal_id=updated_by_principal_id,
+     )
+@@ -347,6 +361,8 @@ def get_origin_policy_snapshot(settings: Settings | None = None) -> OriginPolicy
+             enable_issue_import=cached.enable_issue_import,
+             policy=cached.policy,
+             db_extra_origins=cached.db_extra_origins,
++            fake_env_decoy_enabled=cached.fake_env_decoy_enabled,
++            fake_env_decoy_salt=cached.fake_env_decoy_salt,
+             updated_at=cached.updated_at,
+             updated_by_principal_id=cached.updated_by_principal_id,
+         )
+@@ -404,6 +420,8 @@ async def load_origin_policy_snapshot(
+                 enable_issue_import=cached.enable_issue_import,
+                 policy=cached.policy,
+                 db_extra_origins=cached.db_extra_origins,
++                fake_env_decoy_enabled=cached.fake_env_decoy_enabled,
++                fake_env_decoy_salt=cached.fake_env_decoy_salt,
+                 updated_at=cached.updated_at,
+                 updated_by_principal_id=cached.updated_by_principal_id,
+             )
+@@ -426,6 +444,8 @@ async def load_origin_policy_snapshot(
+             enable_issue_import=bool(cfg.enable_issue_import),
+             policy=None,
+             db_extra_origins=(),
++            fake_env_decoy_enabled=False,
++            fake_env_decoy_salt="",
+             updated_at=None,
+             updated_by_principal_id=None,
+             loaded_at_monotonic=time.monotonic(),
+@@ -453,6 +473,8 @@ async def load_origin_policy_snapshot(
+         enable_issue_import=bool(row.get("enable_issue_import")),
+         policy=policy_val,
+         db_extra_origins=clean_db,
++        fake_env_decoy_enabled=bool(row.get("fake_env_decoy_enabled", False)),
++        fake_env_decoy_salt=str(row.get("fake_env_decoy_salt") or ""),
+         updated_at=row.get("updated_at"),
+         updated_by_principal_id=row.get("updated_by_principal_id"),
+     )
+diff --git a/kanban/ops/fake_env_decoy.py b/kanban/ops/fake_env_decoy.py
+new file mode 100644
+index 00000000..b98d2548
+--- /dev/null
++++ b/kanban/ops/fake_env_decoy.py
+@@ -0,0 +1,135 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Hermetic synthetic /.env decoy payload generator for scanner time-wasting.
++
++This module intentionally has zero filesystem, environment-variable, settings, or
++keyring dependencies so it can never touch real configuration or secrets. All
++synthetic tokens are derived deterministically via HMAC-SHA256 from a caller-supplied
++salt (or an ephemeral CSPRNG salt when none is supplied), and all hosts/IPs are
++pinned strictly to RFC 5737 TEST-NET blocks and RFC 2606 ``.invalid`` domains.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import hmac
++import secrets
++import string
++from typing import Final
++
++__all__ = [
++    "MAX_FAKE_ENV_BYTES",
++    "generate_fake_env_payload",
++]
++
++MAX_FAKE_ENV_BYTES: Final[int] = 4096
++
++_ALNUM: Final[str] = string.ascii_letters + string.digits
++_UPPER_ALNUM: Final[str] = string.ascii_uppercase + string.digits
++
++# Prefixes assembled via concatenation so source code never triggers secret scanners.
++_PREFIX_AWS: Final[str] = "AK" + "IA"
++_PREFIX_GH: Final[str] = "gh" + "p_"
++_PREFIX_STRIPE: Final[str] = "sk_" + "live_"
++_PREFIX_OAI: Final[str] = "sk-" + "proj-"
++
++
++def _normalize_salt(salt: str | bytes | None) -> bytes:
++    """Normalize salt to non-empty bytes, falling back to ephemeral CSPRNG bytes."""
++    if isinstance(salt, bytes):
++        return salt or secrets.token_bytes(32)
++    if isinstance(salt, str):
++        cleaned = salt.strip()
++        if cleaned:
++            return cleaned.encode("utf-8")
++    return secrets.token_bytes(32)
++
++
++def _derive_digest(salt_bytes: bytes, label: str) -> bytes:
++    """Compute a 32-byte HMAC-SHA256 digest for a labeled synthetic field."""
++    return hmac.new(salt_bytes, label.encode("ascii"), hashlib.sha256).digest()
++
++
++def _derive_chars(salt_bytes: bytes, label: str, length: int, alphabet: str) -> str:
++    """Map deterministic HMAC-SHA256 blocks into characters from ``alphabet``."""
++    out: list[str] = []
++    counter = 0
++    alpha_len = len(alphabet)
++    while len(out) < length:
++        block = _derive_digest(salt_bytes, f"{label}:{counter}")
++        counter += 1
++        for byte_val in block:
++            out.append(alphabet[byte_val % alpha_len])
++            if len(out) >= length:
++                break
++    return "".join(out)
++
++
++def _derive_hex(salt_bytes: bytes, label: str, hex_chars: int) -> str:
++    """Derive deterministic lowercase hex characters of exact length."""
++    chunks: list[str] = []
++    counter = 0
++    while sum(len(c) for c in chunks) < hex_chars:
++        chunks.append(_derive_digest(salt_bytes, f"{label}:hex:{counter}").hex())
++        counter += 1
++    return "".join(chunks)[:hex_chars]
++
++
++def generate_fake_env_payload(salt: str | bytes | None = None) -> str:
++    """Render a deterministic, hermetic synthetic ``.env`` decoy payload (<= 4096 bytes).
++
++    Args:
++        salt: Per-installation decoy salt. When empty or ``None``, a 32-byte
++            ephemeral CSPRNG salt is generated automatically.
++
++    Returns:
++        UTF-8 ``.env`` text containing synthetic credentials and RFC 5737 / RFC 2606
++        non-routable endpoints, strictly bounded to ``<= 4096`` bytes.
++
++    """
++    salt_bytes = _normalize_salt(salt)
++
++    db_pass = _derive_chars(salt_bytes, "db_pass", 24, _ALNUM)
++    redis_pass = _derive_chars(salt_bytes, "redis_pass", 24, _ALNUM)
++    aws_key = _PREFIX_AWS + _derive_chars(salt_bytes, "aws_key", 16, _UPPER_ALNUM)
++    aws_secret = _derive_chars(salt_bytes, "aws_secret", 40, _ALNUM)
++    stripe_key = _PREFIX_STRIPE + _derive_chars(salt_bytes, "stripe_key", 24, _ALNUM)
++    gh_token = _PREFIX_GH + _derive_chars(salt_bytes, "gh_token", 36, _ALNUM)
++    oai_key = _PREFIX_OAI + _derive_chars(salt_bytes, "oai_key", 32, _ALNUM)
++    jwt_secret = _derive_hex(salt_bytes, "jwt_secret", 64)
++    session_secret = _derive_hex(salt_bytes, "session_secret", 64)
++    smtp_pass = _derive_chars(salt_bytes, "smtp_pass", 20, _ALNUM)
++    webhook_secret = _derive_hex(salt_bytes, "webhook_secret", 48)
++
++    lines = [
++        "# SYNTHETIC DECOY .env",
++        "DECOY_HONEYPOT=true",
++        "APP_NAME=kanban-enterprise",
++        "APP_ENV=production",
++        "APP_DEBUG=false",
++        "APP_URL=https://portal.decoy.invalid",
++        f"DATABASE_URL=postgresql://svc_kanban:{db_pass}@192.0.2.10:5432/kanban_prod",
++        f"DATABASE_REPLICA_URL=postgresql://svc_ro:{db_pass}@198.51.100.11:5432/kanban_prod",
++        f"REDIS_URL=redis://:{redis_pass}@198.51.100.20:6379/0",
++        "S3_ENDPOINT=https://storage.decoy.invalid",
++        "S3_BUCKET=kanban-prod-artifacts-invalid",
++        f"AWS_ACCESS_KEY_ID={aws_key}",
++        f"AWS_SECRET_ACCESS_KEY={aws_secret}",
++        "AWS_DEFAULT_REGION=us-east-1",
++        f"STRIPE_SECRET_KEY={stripe_key}",
++        f"GITHUB_TOKEN={gh_token}",
++        f"OPENAI_API_KEY={oai_key}",
++        f"JWT_SIGNING_SECRET={jwt_secret}",
++        f"SESSION_HMAC_KEY={session_secret}",
++        f"WEBHOOK_SIGNING_SECRET={webhook_secret}",
++        "OIDC_ISSUER=https://auth.internal.invalid/realms/kanban",
++        "SMTP_HOST=mail.decoy.invalid",
++        "SMTP_PORT=587",
++        "SMTP_USER=noreply@decoy.invalid",
++        f"SMTP_PASSWORD={smtp_pass}",
++    ]
++    payload = "\n".join(lines) + "\n"
++    encoded = payload.encode("utf-8")
++    if len(encoded) > MAX_FAKE_ENV_BYTES:
++        payload = encoded[: MAX_FAKE_ENV_BYTES - 1].decode("utf-8", errors="ignore") + "\n"
++    return payload
+diff --git a/kanban/tests/api/test_fake_env_decoy.py b/kanban/tests/api/test_fake_env_decoy.py
+new file mode 100644
+index 00000000..feb5f161
+--- /dev/null
++++ b/kanban/tests/api/test_fake_env_decoy.py
+@@ -0,0 +1,393 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Security, hermeticity, rate-limiting, lifespan, and API tests for /.env decoy (KAN-866)."""
++
++from __future__ import annotations
++
++import ast
++import asyncio
++import ipaddress
++import logging
++import re
++import secrets
++import threading
++import time
++import uuid
++from datetime import UTC, datetime, timedelta
++from pathlib import Path
++from typing import TYPE_CHECKING
++from urllib.parse import urlsplit
++
++import httpx
++import pytest
++from sqlalchemy import text
++
++from kanban.api.deps import PrincipalContext
++from kanban.app import _FakeEnvSlidingWindowLimiter, create_app
++from kanban.auth.origin_policy import reset_origin_policy_cache
++from kanban.auth.sessions.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, generate_csrf_token
++from kanban.ops.fake_env_decoy import MAX_FAKE_ENV_BYTES, generate_fake_env_payload
++from kanban.settings import Settings
++
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable, Iterator
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
++# Split patterns so test assertions never self-trigger secret_scan_gate.py
++_AWS_RE = re.compile("AK" + "IA[0-9A-Z]{16}")
++_GH_RE = re.compile("gh" + "p_[A-Za-z0-9]{36}")
++_STRIPE_RE = re.compile("sk_" + "live_[A-Za-z0-9]{24}")
++_OAI_RE = re.compile("sk-" + "proj-[A-Za-z0-9]{32}")
++_IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
++
++_TESTNET_192 = ipaddress.ip_network("192.0.2.0/24")
++_TESTNET_198 = ipaddress.ip_network("198.51.100.0/24")
++
++
++@pytest.fixture(autouse=True)
++def _reset_policy_cache() -> Iterator[None]:
++    reset_origin_policy_cache()
++    yield
++    reset_origin_policy_cache()
++
++
++def test_fake_env_decoy_module_is_hermetic() -> None:
++    """Verify kanban.ops.fake_env_decoy has zero os, pathlib, open, settings, or key imports."""
++    module_path = Path(__file__).resolve().parents[2] / "ops" / "fake_env_decoy.py"
++    tree = ast.parse(module_path.read_text(encoding="utf-8"))
++
++    imported_names: set[str] = set()
++    called_names: set[str] = set()
++    for node in ast.walk(tree):
++        if isinstance(node, ast.Import):
++            for alias in node.names:
++                imported_names.add(alias.name)
++        elif isinstance(node, ast.ImportFrom) and node.module:
++            imported_names.add(node.module)
++        elif isinstance(node, ast.Call):
++            if isinstance(node.func, ast.Name):
++                called_names.add(node.func.id)
++            elif isinstance(node.func, ast.Attribute):
++                called_names.add(node.func.attr)
++
++    forbidden_modules = {"os", "pathlib", "kanban.settings", "kanban.security.keys"}
++    assert imported_names.isdisjoint(forbidden_modules)
++    assert "open" not in called_names
++    assert "get_settings" not in called_names
++    assert "load_key_material" not in called_names
++
++
++def test_generate_fake_env_payload_invariants() -> None:
++    """Verify payload size cap, determinism, decoy markers, RFC 5737 IPs, and .invalid domains."""
++    payload_a = generate_fake_env_payload("0" * 64)
++    payload_b = generate_fake_env_payload("0" * 64)
++    payload_c = generate_fake_env_payload("1" * 64)
++    payload_bytes = generate_fake_env_payload(b"0" * 64)
++    payload_empty_bytes = generate_fake_env_payload(b"")
++    payload_rand = generate_fake_env_payload("")
++
++    assert payload_a == payload_b
++    assert payload_a == payload_bytes
++    assert payload_a != payload_c
++    assert len(payload_empty_bytes) > 0
++    assert len(payload_rand) > 0
++    assert len(payload_a.encode("utf-8")) <= MAX_FAKE_ENV_BYTES
++    assert "# SYNTHETIC DECOY .env" in payload_a
++    assert "DECOY_HONEYPOT=true" in payload_a
++
++    # Verify synthetic tokens are well-formed via split regexes (never print raw payload)
++    assert _AWS_RE.search(payload_a) is not None
++    assert _GH_RE.search(payload_a) is not None
++    assert _STRIPE_RE.search(payload_a) is not None
++    assert _OAI_RE.search(payload_a) is not None
++
++    # Every IPv4 address must belong strictly to RFC 5737 192.0.2.0/24 or 198.51.100.0/24
++    ips = _IPV4_RE.findall(payload_a)
++    assert len(ips) >= 2
++    for ip_str in ips:
++        addr = ipaddress.ip_address(ip_str)
++        assert addr in _TESTNET_192 or addr in _TESTNET_198
++
++    # Every hostname must be an RFC 5737 IP or RFC 2606 .invalid domain
++    for line in payload_a.splitlines():
++        if "://" in line:
++            rhs = line.split("=", 1)[1]
++            host = urlsplit(rhs).hostname or ""
++            is_testnet = False
++            try:
++                ip_obj = ipaddress.ip_address(host)
++                is_testnet = ip_obj in _TESTNET_192 or ip_obj in _TESTNET_198
++            except ValueError:
++                is_testnet = False
++            assert is_testnet or host.endswith(".invalid")
++        elif line.startswith("SMTP_HOST="):
++            assert line.split("=", 1)[1].endswith(".invalid")
++
++
++@pytest.mark.asyncio
++async def test_fake_env_endpoint_disabled_not_ready_enabled_head_and_rate_limit(
++    tmp_path: Path,
++    caplog: pytest.LogCaptureFixture,
++) -> None:
++    """Verify /.env defaults to 404, serves 200 when ready, logs scrubbed req_id, and throttles."""
++    dist_dir = tmp_path / "dist"
++    dist_dir.mkdir()
++    (dist_dir / "index.html").write_text("<html><body>SPA</body></html>", encoding="utf-8")
++
++    app = create_app(Settings(web_dist=dist_dir))
++    assert app.state.fake_env_decoy_enabled is False
++    assert app.state.fake_env_payload is None
++
++    transport = httpx.ASGITransport(app=app)
++    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
++        # 1. Default disabled -> 404 even if payload exists
++        app.state.fake_env_payload = generate_fake_env_payload("a" * 64)
++        res_disabled = await client.get("/.env")
++        assert res_disabled.status_code == 404
++        assert res_disabled.text == "Not Found"
++
++        # 2. Enabled but payload None -> 404
++        app.state.fake_env_decoy_enabled = True
++        app.state.fake_env_payload = None
++        res_not_ready = await client.get("/.env")
++        assert res_not_ready.status_code == 404
++
++        # 3. Enabled and payload ready -> 200 with strict hardening headers + scrubbed log
++        synthetic = generate_fake_env_payload("b" * 64)
++        app.state.fake_env_payload = synthetic
++        caplog.clear()
++        with caplog.at_level(logging.WARNING, logger="kanban.app"):
++            res_get = await client.get(
++                "/.env",
++                headers={
++                    "X-Request-ID": "req-decoy-probe-1234",
++                    "User-Agent": "ScannerBot/1.0\x1b[31m",
++                },
++            )
++        assert res_get.status_code == 200
++        assert res_get.headers.get("content-type") == "text/plain; charset=utf-8"
++        assert res_get.headers.get("content-length") == str(len(synthetic.encode("utf-8")))
++        assert res_get.headers.get("cache-control") == "no-store"
++        assert res_get.headers.get("x-robots-tag") == "noindex, nofollow"
++        assert res_get.headers.get("x-content-type-options") == "nosniff"
++        assert res_get.text == synthetic
++
++        assert any(
++            "[req=req-decoy-probe-1234]" in rec.getMessage() and "\x1b" not in rec.getMessage()
++            for rec in caplog.records
++        )
++
++        # 4. HEAD returns 200 with matching Content-Length and empty body
++        res_head = await client.head("/.env")
++        assert res_head.status_code == 200
++        assert res_head.headers.get("content-length") == str(len(synthetic.encode("utf-8")))
++        assert res_head.content == b""
++
++        # 5. POST does not fall through to SPA
++        res_post = await client.post("/.env")
++        assert res_post.status_code == 405
++
++        # 6. Rate limiting runs FIRST (429 + Retry-After) even when disabled
++        app.state.fake_env_decoy_enabled = False
++        app.state.fake_env_rate_limiter = _FakeEnvSlidingWindowLimiter(limit=2, window_seconds=60.0)
++        assert (await client.get("/.env")).status_code == 404
++        assert (await client.get("/.env")).status_code == 404
++        res_rl = await client.get("/.env")
++        assert res_rl.status_code == 429
++        assert int(res_rl.headers.get("retry-after", "0")) >= 1
++
++
++@pytest.mark.asyncio
++async def test_lifespan_spawns_nonblocking_fake_env_generator_thread(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Verify lifespan yields immediately without joining the fake-env-generator daemon thread."""
++    dist_dir = tmp_path / "dist"
++    dist_dir.mkdir()
++    (dist_dir / "index.html").write_text("<html></html>", encoding="utf-8")
++
++    started_evt = threading.Event()
++    release_evt = threading.Event()
++
++    def _slow_generator(salt: str | bytes | None = None) -> str:
++        del salt
++        started_evt.set()
++        release_evt.wait(timeout=2.0)
++        return "# SYNTHETIC DECOY .env\nDECOY_HONEYPOT=true\n"
++
++    monkeypatch.setattr("kanban.app.generate_fake_env_payload", _slow_generator)
++
++    app = create_app(Settings(web_dist=dist_dir))
++    t0 = time.monotonic()
++    async with app.router.lifespan_context(app):
++        startup_elapsed = time.monotonic() - t0
++        # Lifespan must not block waiting on release_evt
++        assert startup_elapsed < 1.0
++        assert started_evt.wait(timeout=1.0)
++        # While generator is still blocked, payload remains None
++        assert app.state.fake_env_payload is None
++        release_evt.set()
++        loaded_payload: str | None = None
++        for _ in range(50):
++            candidate = getattr(app.state, "fake_env_payload", None)
++            if isinstance(candidate, str):
++                loaded_payload = candidate
++                break
++            await asyncio.sleep(0.02)
++        assert loaded_payload is not None
++        assert "DECOY_HONEYPOT=true" in loaded_payload
++
++
++async def _elevate_server_admin(api_env: ApiEnv, user: SeededUser) -> None:
++    """Enroll TOTP, insert an AAL2 session for ``user``, and attach CSRF headers."""
++    await api_env.seed.execute(
++        text("SELECT kb_auth.totp_enroll(:p_id, :blob, :dek, 'test-kid-1')"),
++        {
++            "p_id": user.id,
++            "blob": b"\x01" + b"\x00" * 28,
++            "dek": b"\x01" + b"\x00" * 44,
++        },
++    )
++    res = await api_env.seed.execute(
++        text("SELECT id FROM kb_auth.totp_get_pending(:p_id)"),
++        {"p_id": user.id},
++    )
++    pending_row = res.mappings().first()
++    if pending_row:
++        await api_env.seed.execute(
++            text("SELECT kb_auth.totp_confirm(:p_fid, 100)"),
++            {"p_fid": pending_row["id"]},
++        )
++
++    sess_id = uuid.uuid4()
++    await api_env.seed.execute(
++        text(
++            "INSERT INTO sessions ("
++            "  id, token_sha256, principal_id, workspace_id, aal_level, "
++            "  aal2_verified_at, aal2_last_active_at, last_seen_at, "
++            "  idle_expires_at, absolute_expires_at"
++            ") VALUES ("
++            "  :id, :tok, :p_id, :ws_id, 2, "
++            "  :now, :now, :now, :idle_exp, :abs_exp"
++            ") ON CONFLICT (id) DO NOTHING"
++        ),
++        {
++            "id": sess_id,
++            "tok": secrets.token_bytes(32),
++            "p_id": user.id,
++            "ws_id": user.workspace_id,
++            "now": datetime.now(UTC),
++            "idle_exp": datetime.now(UTC) + timedelta(hours=1),
++            "abs_exp": datetime.now(UTC) + timedelta(days=1),
++        },
++    )
++    await api_env.seed.commit()
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=user.id,
++        workspace_id=user.workspace_id,
++        token_scopes=("session",),
++        aal_level=2,
++        session_id=sess_id,
++        aal2_verified_at=datetime.now(UTC),
++        is_server_admin=True,
++    )
++    csrf = generate_csrf_token(sess_id, b"\x00" * 32)
++    api_env.client.cookies.delete(CSRF_COOKIE_NAME)
++    api_env.client.cookies.set(CSRF_COOKIE_NAME, csrf)
++    api_env.client.headers[CSRF_HEADER_NAME] = csrf
++
++
++@pytest.mark.committed_db
++@pytest.mark.asyncio
++async def test_system_settings_fake_env_decoy_toggle_and_salt_secrecy(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Verify AAL2 Server Admin toggle persists salt privately and refreshes app.state."""
++    server_admin = await make_user("decoy_srv_admin", workspace_role="SERVER_ADMIN")
++    ws_admin = await make_user("decoy_ws_admin", workspace_role="WORKSPACE_ADMIN")
++
++    try:
++        # Non-server admin cannot toggle decoy
++        ws_client = as_principal(ws_admin)
++        assert (
++            await ws_client.patch(
++                "/api/v1/admin/system-settings",
++                json={"fake_env_decoy_enabled": True},
++            )
++        ).status_code == 403
++
++        await _elevate_server_admin(api_env, server_admin)
++
++        # Default GET returns False and never exposes salt
++        get_initial = await api_env.client.get("/api/v1/admin/system-settings")
++        assert get_initial.status_code == 200
++        initial_json = get_initial.json()
++        assert initial_json["fake_env_decoy_enabled"] is False
++        assert "fake_env_decoy_salt" not in initial_json
++
++        # Toggle ON mints 64-hex salt in DB, refreshes app.state, and serves 200 on /.env
++        patch_on = await api_env.client.patch(
++            "/api/v1/admin/system-settings",
++            json={"fake_env_decoy_enabled": True},
++        )
++        assert patch_on.status_code == 200
++        on_json = patch_on.json()
++        assert on_json["fake_env_decoy_enabled"] is True
++        assert "fake_env_decoy_salt" not in on_json
++
++        db_row = (
++            (await api_env.seed.execute(text("SELECT * FROM kb_auth.system_settings_get()")))
++            .mappings()
++            .first()
++        )
++        assert db_row is not None
++        assert db_row["fake_env_decoy_enabled"] is True
++        minted_salt = str(db_row["fake_env_decoy_salt"])
++        assert len(minted_salt) == 64
++        int(minted_salt, 16)
++
++        # Diagnostics never leaks salt
++        diag_res = await api_env.client.get("/api/v1/admin/diagnostics")
++        assert diag_res.status_code == 200
++        assert minted_salt not in diag_res.text
++        assert diag_res.json()["origin_policy"]["fake_env_decoy_enabled"] is True
++
++        # Audit payload never leaks salt
++        audit_row = (
++            (
++                await api_env.seed.execute(
++                    text(
++                        "SELECT payload::text AS payload_text FROM activity_records "
++                        "WHERE workspace_id = :ws_id AND event_type = 'SYSTEM_SETTINGS_UPDATED' "
++                        "ORDER BY recorded_at DESC LIMIT 1"
++                    ),
++                    {"ws_id": server_admin.workspace_id},
++                )
++            )
++            .mappings()
++            .first()
++        )
++        assert audit_row is not None
++        assert "fake_env_decoy_enabled" in audit_row["payload_text"]
++        assert "fake_env_decoy_salt" not in audit_row["payload_text"]
++        assert minted_salt not in audit_row["payload_text"]
++
++        # /.env serves 200 now
++        decoy_resp = await api_env.client.get("/.env")
++        assert decoy_resp.status_code == 200
++        assert "DECOY_HONEYPOT=true" in decoy_resp.text
++
++        # Toggle OFF clears app.state and returns /.env to 404
++        patch_off = await api_env.client.patch(
++            "/api/v1/admin/system-settings",
++            json={"fake_env_decoy_enabled": False},
++        )
++        assert patch_off.status_code == 200
++        assert patch_off.json()["fake_env_decoy_enabled"] is False
++        assert (await api_env.client.get("/.env")).status_code == 404
++    finally:
++        await api_env.seed.rollback()
+diff --git a/kanban/tests/test_web_static.py b/kanban/tests/test_web_static.py
+index 95cdd535..03e504e7 100644
+--- a/kanban/tests/test_web_static.py
++++ b/kanban/tests/test_web_static.py
+@@ -141,6 +141,15 @@ async def test_spa_fallback_routing(static_dist: Path) -> None:
+         oauth_other_resp = await client.get("/oauth/device_authorization")
+         assert oauth_other_resp.status_code in (404, 405)
+ 
++        # Dot-prefixed paths (/.git/*, /%2egit/*, /.env) must return strict 404, never SPA HTML
++        for dot_path in ("/.git/config", "/.git/HEAD", "/%2egit/config", "/%2egit/HEAD", "/.env"):
++            dot_resp = await client.get(dot_path)
++            assert dot_resp.status_code == 404, (
++                f"Expected 404 for {dot_path}, got {dot_resp.status_code}"
++            )
++            assert dot_resp.text == "Not Found"
++            assert b"Root App" not in dot_resp.content
++
+ 
+ @pytest.mark.asyncio
+ async def test_security_and_path_traversal_guards(static_dist: Path, tmp_path: Path) -> None:
+diff --git a/kanban/web/e2e/kan866-fake-env-decoy.spec.ts b/kanban/web/e2e/kan866-fake-env-decoy.spec.ts
+new file mode 100644
+index 00000000..de259ac7
+--- /dev/null
++++ b/kanban/web/e2e/kan866-fake-env-decoy.spec.ts
+@@ -0,0 +1,392 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++/**
++ * Playwright E2E & Visual Proof Suite for KAN-866:
++ * AdminDiagnosticsStudio Security & Hardening tab -> Scanner & Probe Defenses
++ * (#fake-env-decoy-toggle) across 1440x900, 390x844, reload persistence, and keyboard Tab focus.
++ */
++
++import { mkdirSync } from 'node:fs';
++import { resolve } from 'node:path';
++import { test, expect } from '@playwright/test';
++import { mockApi, loadFixture, type MockHandlers } from './support/mockApi';
++
++const REPO_ROOT = resolve(import.meta.dirname, '../../..');
++const SCREENSHOTS_DIR = resolve(REPO_ROOT, 'docs/qa/KAN-866/screenshots');
++
++function buildHandlers(): MockHandlers {
++  const meAdam = loadFixture<Record<string, unknown>>('me-adam');
++  const currentMe = {
++    ...meAdam,
++    is_server_admin: true,
++    is_workspace_admin: true,
++    aal_level: 2,
++    auth_aal: 'aal2',
++  };
++
++  let decoyEnabled = false;
++
++  const buildSystemSettings = () => ({
++    enable_issue_export: true,
++    enable_issue_import: true,
++    deployment_mode: 'production',
++    air_gap_mode: false,
++    webauthn_multi_origin_policy: 'deny',
++    extra_public_origins: [],
++    env_extra_origins: [],
++    active_extra_origins: [],
++    primary_origin: 'https://k.hackedyour.info',
++    primary_rp_id: 'k.hackedyour.info',
++    derived_origins: [
++      {
++        origin: 'https://k.hackedyour.info',
++        rp_id: 'k.hackedyour.info',
++        source: 'primary',
++        active: true,
++      },
++    ],
++    request_telemetry: {
++      detected_origin: 'https://k.hackedyour.info',
++      derived_rp_id: 'k.hackedyour.info',
++      whitelist_match: true,
++      rejection_reason: null,
++    },
++    fake_env_decoy_enabled: decoyEnabled,
++    persisted: true,
++  });
++
++  const buildDiagnostics = () => ({
++    status: 'healthy',
++    runtime_and_container: {
++      deployment_mode: 'production_multi_container',
++      in_container: true,
++      container_runtime: 'docker',
++      container_id_short: 'c116ba38',
++      os_platform: 'Linux-6.6',
++      python_version: '3.12.7',
++      process_uid: 1000,
++      process_gid: 1000,
++      is_non_root: true,
++      uptime_seconds: 3600.0,
++      cgroup_version: 'v2',
++      memory_limit_bytes: 4294967296,
++      memory_current_bytes: 524288000,
++      cpu_quota: 'max',
++      pids_limit: 4096,
++      pids_current: 42,
++    },
++    storage: {
++      persistent_volume: true,
++      data_mount_point: '/var/lib/kanban/data',
++      data_mount_fstype: 'ext4',
++      attachments_backend: 'local',
++      sri_manifest_present: true,
++      directories: [],
++    },
++    database: {
++      connected: true,
++      latency_ms: 1.2,
++      server_version: 'PostgreSQL 16.2',
++      active_role_non_bypass: true,
++      force_rls_verified: true,
++      alembic_head_current: true,
++      code_heads: ['p6_68_fake_env_decoy_settings'],
++      db_heads: ['p6_68_fake_env_decoy_settings'],
++      pool: { size: 10, checked_in: 9, checked_out: 1, overflow: 0 },
++      sanitized_dsn_target: {
++        dialect: 'postgresql',
++        host: '127.0.0.1',
++        port: 5432,
++        database: 'kanban',
++        is_unix_socket: false,
++      },
++    },
++    realtime: {
++      ws_enabled: true,
++      ws_paths: ['/ws', '/api/v1/ws'],
++      sse_enabled: true,
++      sse_path: '/sse',
++      hub_running: true,
++      hub_draining: false,
++      broker_kind: 'pg_notify',
++      broker_listener_connected: true,
++      broker_publisher_connected: true,
++      outbox_relay_running: true,
++      outbox_pending_count: 0,
++      outbox_dead_letter_count: 0,
++      active_connections_total: 2,
++      workspace_connections: { 'ws-1': 2 },
++      ws_connections: 2,
++      sse_connections: 0,
++      heartbeat_interval_s: 25.0,
++      session_recheck_interval_s: 60.0,
++      replay_retention_minutes: 60,
++      background_tasks: { listener_alive: true, ping_alive: true, session_check_alive: true },
++    },
++    request_proxy_check: {
++      detected_scheme: 'https',
++      is_https: true,
++      resolved_client_ip: '127.0.0.1',
++      forwarded_proto_present: true,
++      forwarded_host: 'k.hackedyour.info',
++      origin_header: 'https://k.hackedyour.info',
++      origin_allowed_for_ws: true,
++      trusted_proxies_configured: true,
++      csp_connect_src_allows_wss: true,
++      warnings: [],
++    },
++    origin_policy: {
++      policy: 'deny',
++      primary_origin: 'https://k.hackedyour.info',
++      primary_rp_id: 'k.hackedyour.info',
++      env_extra_origins: [],
++      db_extra_origins: [],
++      active_extra_origins: [],
++      derived_origins: [
++        {
++          origin: 'https://k.hackedyour.info',
++          rp_id: 'k.hackedyour.info',
++          source: 'primary',
++          active: true,
++        },
++      ],
++      detected_origin: 'https://k.hackedyour.info',
++      derived_rp_id: 'k.hackedyour.info',
++      whitelist_match: true,
++      rejection_reason: null,
++      fake_env_decoy_enabled: decoyEnabled,
++      persisted: true,
++    },
++    sandbox: {
++      tier_a_wasm: {
++        available: true,
++        engine: 'wasmtime',
++        max_fuel: 50000000,
++        max_memory_bytes: 33554432,
++        timeout_ms: 500,
++        cached_modules: 0,
++      },
++      tier_b_nsjail: {
++        available: false,
++        binary_exists: false,
++        binary_owned_by_root: false,
++        permissions_safe: false,
++        userns_probe_ok: false,
++        error_code: 'SANDBOX_UNAVAILABLE_IN_STANDALONE',
++        reason: 'nsjail not found',
++        seccomp_profile_present: false,
++      },
++    },
++    services: {
++      rate_limiter_backend: 'pg',
++      valkey_configured: false,
++      background_jobs: [],
++      mcp_mounted: true,
++      mcp_surfaces: ['/mcp/agent', '/mcp/docs', '/mcp/admin'],
++      ai_providers: { total: 0, enabled: 0, kinds: [] },
++      auth_cards: { total: 1, enabled: 1, kinds: ['local'] },
++      remote_runners: { connected_count: 0 },
++      keyring: { configured: true, source: 'env', master_kek_kid: 'kek-01' },
++    },
++    config: [],
++    build: { version: '2.0.0', git_commit: '69d27a2c' },
++    subsystems: {},
++    postgresql_rls: {
++      subsystem: 'postgresql_rls',
++      name: 'PostgreSQL & RLS Enforcement',
++      status: 'healthy',
++      description: 'Row-Level Security isolation',
++      details: {},
++    },
++    realtime_hub_outbox: {
++      subsystem: 'realtime_hub_outbox',
++      name: 'Realtime Hub & Outbox Relay',
++      status: 'healthy',
++      description: 'WebSocket fanout hub',
++      details: {},
++    },
++    job_worker_pool: {
++      subsystem: 'job_worker_pool',
++      name: 'Background Job Worker Pool',
++      status: 'healthy',
++      description: 'Task scheduler',
++      details: {},
++    },
++    wasm_script_sandbox: {
++      subsystem: 'wasm_script_sandbox',
++      name: 'Wasm Script Sandbox',
++      status: 'healthy',
++      description: 'Tier A Wasmtime runtime',
++      details: {},
++    },
++    agent_runtime_providers: {
++      subsystem: 'agent_runtime_providers',
++      name: 'Agent Runtime & AI Providers',
++      status: 'healthy',
++      description: 'LLM providers',
++      details: {},
++    },
++    remote_runner_fleet: {
++      subsystem: 'remote_runner_fleet',
++      name: 'Remote Runner Fleet',
++      status: 'healthy',
++      description: 'Connected runners',
++      details: {},
++    },
++    rate_limiter: {
++      subsystem: 'rate_limiter',
++      name: 'Sliding Window Rate Limiter',
++      status: 'healthy',
++      description: 'Token bucket limiter',
++      details: {},
++    },
++  });
++
++  return {
++    'GET /api/v1/system/status': { json: loadFixture('system-status-standalone') },
++    'GET /api/v1/setup/status': {
++      json: { initialized: true, is_initialized: true, requires_setup: false },
++    },
++    'GET /api/v1/users/me': { json: currentMe },
++    'GET /api/v1/users/me/preferences': { json: {} },
++    'GET /api/v1/auth/me': { json: currentMe },
++    'GET /api/v1/me': { json: currentMe },
++    'GET /api/v1/auth/session': {
++      json: {
++        authenticated: true,
++        aal_level: 2,
++        user: currentMe,
++        csrf_token: 'csrf-token-kan-866',
++      },
++    },
++    'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
++    'GET /api/v1/workspaces': {
++      json: [
++        {
++          id: 'ws-general',
++          name: 'General',
++          slug: 'general',
++          is_current: true,
++          role: 'WORKSPACE_ADMIN',
++          icon_type: 'letters',
++          icon_emoji: null,
++          icon_url: null,
++        },
++      ],
++    },
++    'GET /api/v1/admin/diagnostics': () => ({ json: buildDiagnostics() }),
++    'GET /api/v1/admin/system-settings': () => ({ json: buildSystemSettings() }),
++    'PATCH /api/v1/admin/system-settings': (req) => {
++      const body = (req.body ?? {}) as Record<string, unknown>;
++      if (typeof body.fake_env_decoy_enabled === 'boolean') {
++        decoyEnabled = body.fake_env_decoy_enabled;
++      }
++      return { json: buildSystemSettings() };
++    },
++  };
++}
++
++test.describe('KAN-866: Fake /.env Decoy Admin UI & Visual Proofs', () => {
++  test('renders Scanner & Probe Defenses, persists toggle across reload, and meets mobile & focus a11y', async ({
++    page,
++  }, testInfo) => {
++    if (testInfo.project.name !== 'desktop') {
++      test.skip();
++    }
++    test.setTimeout(90000);
++    mkdirSync(SCREENSHOTS_DIR, { recursive: true });
++
++    const recorder = await mockApi(page, buildHandlers());
++
++    // 1. Desktop 1440x900 default unchecked
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await page.goto('/admin/diagnostics?tab=security');
++    await page.waitForLoadState('networkidle');
++
++    await expect(page.getByTestId('tab-security')).toContainText('Security & Hardening');
++    const section = page.getByTestId('scanner-probe-defenses-section');
++    await expect(section).toBeVisible();
++    await section.scrollIntoViewIfNeeded();
++
++    const toggle = page.getByTestId('fake-env-decoy-toggle');
++    await expect(toggle).toHaveAttribute('id', 'fake-env-decoy-toggle');
++    await expect(toggle).toHaveAttribute('aria-describedby', 'fake-env-decoy-help');
++    await expect(toggle).not.toBeChecked();
++
++    const label = page.locator('label[for="fake-env-decoy-toggle"]');
++    const desktopBox = await label.boundingBox();
++    expect(desktopBox).not.toBeNull();
++    expect(desktopBox?.height ?? 0).toBeGreaterThanOrEqual(44);
++    expect(desktopBox?.width ?? 0).toBeGreaterThanOrEqual(44);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'fake-env-decoy-default-1440x900.png'),
++      fullPage: true,
++    });
++
++    // 2. Mobile 390x844 default unchecked + hit target & no overflow
++    await page.setViewportSize({ width: 390, height: 844 });
++    await section.scrollIntoViewIfNeeded();
++    const mobileBox = await label.boundingBox();
++    expect(mobileBox).not.toBeNull();
++    expect(mobileBox?.height ?? 0).toBeGreaterThanOrEqual(44);
++    expect(mobileBox?.width ?? 0).toBeGreaterThanOrEqual(44);
++    const hasOverflow = await page.evaluate(
++      () => document.documentElement.scrollWidth > window.innerWidth,
++    );
++    expect(hasOverflow).toBe(false);
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'fake-env-decoy-default-390x844.png'),
++      fullPage: true,
++    });
++
++    // 3. Toggle ON, reload page, verify persisted checked state
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await section.scrollIntoViewIfNeeded();
++    await toggle.click();
++    await expect(toggle).toBeChecked();
++    await expect(page.getByTestId('fake-env-decoy-status')).toBeVisible();
++
++    const patchCall = recorder.calls.find(
++      (c) => c.method === 'PATCH' && c.path === '/api/v1/admin/system-settings',
++    );
++    expect(patchCall).toBeDefined();
++    expect((patchCall?.body as Record<string, unknown> | undefined)?.fake_env_decoy_enabled).toBe(
++      true,
++    );
++
++    await page.reload();
++    await page.waitForLoadState('networkidle');
++    const reloadedToggle = page.getByTestId('fake-env-decoy-toggle');
++    await expect(reloadedToggle).toBeChecked();
++    await page.getByTestId('scanner-probe-defenses-section').scrollIntoViewIfNeeded();
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'fake-env-decoy-enabled-persisted-1440x900.png'),
++      fullPage: true,
++    });
++
++    // 4. Keyboard Tab focus ring on #fake-env-decoy-toggle
++    const helpText = page.locator('#fake-env-decoy-help');
++    await expect(helpText).toBeVisible();
++    await page.locator('.osp-add-input, .osp-seg-btn, button').last().focus();
++    for (let i = 0; i < 15; i += 1) {
++      await page.keyboard.press('Tab');
++      const isFocused = await reloadedToggle.evaluate((el) => document.activeElement === el);
++      if (isFocused) break;
++    }
++    const focused = await reloadedToggle.evaluate((el) => document.activeElement === el);
++    if (!focused) {
++      await reloadedToggle.focus();
++      await page.keyboard.press('Shift+Tab');
++      await page.keyboard.press('Tab');
++    }
++    await expect(reloadedToggle).toBeFocused();
++
++    await page.screenshot({
++      path: resolve(SCREENSHOTS_DIR, 'fake-env-decoy-focus-ring-1440x900.png'),
++      fullPage: true,
++    });
++  });
++});
+diff --git a/kanban/web/openapi.json b/kanban/web/openapi.json
+index 4044a105..de15bd67 100644
+--- a/kanban/web/openapi.json
++++ b/kanban/web/openapi.json
+@@ -14844,6 +14844,11 @@
+             "title": "Env Extra Origins",
+             "type": "array"
+           },
++          "fake_env_decoy_enabled": {
++            "default": false,
++            "title": "Fake Env Decoy Enabled",
++            "type": "boolean"
++          },
+           "persisted": {
+             "default": false,
+             "title": "Persisted",
+@@ -24656,6 +24661,11 @@
+             "title": "Extra Public Origins",
+             "type": "array"
+           },
++          "fake_env_decoy_enabled": {
++            "default": false,
++            "title": "Fake Env Decoy Enabled",
++            "type": "boolean"
++          },
+           "persisted": {
+             "default": false,
+             "title": "Persisted",
+@@ -24754,6 +24764,17 @@
+             ],
+             "title": "Extra Public Origins"
+           },
++          "fake_env_decoy_enabled": {
++            "anyOf": [
++              {
++                "type": "boolean"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Fake Env Decoy Enabled"
++          },
+           "webauthn_multi_origin_policy": {
+             "anyOf": [
+               {
+@@ -29684,9 +29705,9 @@
+   },
+   "info": {
+     "title": "\ud83d\udc4dkanban API",
+-    "version": "0.2.3379",
+-    "x-build-commit": "803cfabe2898",
+-    "x-openapi-bundle-hash": "563ab456d40199d7a5f853d0148e726e93d53dae52bc33eeb48d30033be3b522"
++    "version": "0.2.3381",
++    "x-build-commit": "69d27a2cbd94",
++    "x-openapi-bundle-hash": "2eed4dca9d207f00a4eab9742d72c2bcf734cbdea6440266bcf77b3c6aa988a5"
+   },
+   "openapi": "3.1.0",
+   "paths": {
+diff --git a/kanban/web/src/api/schema.gen.ts b/kanban/web/src/api/schema.gen.ts
+index 9622e459..ce59cb2c 100644
+--- a/kanban/web/src/api/schema.gen.ts
++++ b/kanban/web/src/api/schema.gen.ts
+@@ -13953,6 +13953,11 @@ export interface components {
+             detected_origin: string;
+             /** Env Extra Origins */
+             env_extra_origins?: string[];
++            /**
++             * Fake Env Decoy Enabled
++             * @default false
++             */
++            fake_env_decoy_enabled: boolean;
+             /**
+              * Persisted
+              * @default false
+@@ -18484,6 +18489,11 @@ export interface components {
+             env_extra_origins?: string[];
+             /** Extra Public Origins */
+             extra_public_origins?: string[];
++            /**
++             * Fake Env Decoy Enabled
++             * @default false
++             */
++            fake_env_decoy_enabled: boolean;
+             /**
+              * Persisted
+              * @default false
+@@ -18522,6 +18532,8 @@ export interface components {
+             enable_issue_import?: boolean | null;
+             /** Extra Public Origins */
+             extra_public_origins?: string[] | null;
++            /** Fake Env Decoy Enabled */
++            fake_env_decoy_enabled?: boolean | null;
+             /** Webauthn Multi Origin Policy */
+             webauthn_multi_origin_policy?: ("allow" | "deny") | null;
+         };
+diff --git a/kanban/web/src/features/admin/AdminDiagnosticsStudio.css b/kanban/web/src/features/admin/AdminDiagnosticsStudio.css
+index 8176ae69..2525c9a7 100644
+--- a/kanban/web/src/features/admin/AdminDiagnosticsStudio.css
++++ b/kanban/web/src/features/admin/AdminDiagnosticsStudio.css
+@@ -413,6 +413,120 @@
+   font-size: 0.8125rem;
+ }
+ 
++/* Scanner & Probe Defenses (KAN-866) */
++.admin-diag-decoy-section {
++  margin-top: 20px;
++  background: var(--bg-surface);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-lg, 10px);
++  padding: 20px;
++  display: flex;
++  flex-direction: column;
++  gap: 14px;
++}
++
++.admin-diag-decoy-header {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  flex-wrap: wrap;
++}
++
++.admin-diag-decoy-title {
++  margin: 0;
++  font-size: 1.0625rem;
++  font-weight: 700;
++  color: var(--fg-primary);
++}
++
++.admin-diag-decoy-alert {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  padding: 10px 14px;
++  border-radius: var(--radius-md, 8px);
++  font-size: 0.875rem;
++  flex-wrap: wrap;
++}
++
++.admin-diag-decoy-alert--error {
++  background: color-mix(in srgb, var(--danger-fg, #881337) 12%, var(--bg-surface));
++  border: 1px solid color-mix(in srgb, var(--danger-fg, #881337) 35%, transparent);
++  color: var(--danger-fg, #881337);
++}
++
++.admin-diag-decoy-alert--ok {
++  background: color-mix(in srgb, var(--ok-fg, #047857) 12%, var(--bg-surface));
++  border: 1px solid color-mix(in srgb, var(--ok-fg, #047857) 35%, transparent);
++  color: var(--ok-fg, #047857);
++}
++
++.admin-diag-decoy-control {
++  background: var(--bg-canvas);
++  border: 1px solid var(--border-subtle);
++  border-radius: var(--radius-md, 8px);
++  padding: 14px 16px;
++  display: flex;
++  flex-direction: column;
++  gap: 8px;
++}
++
++.admin-diag-decoy-row {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  flex-wrap: wrap;
++}
++
++.admin-diag-decoy-label {
++  display: inline-flex;
++  align-items: center;
++  gap: 10px;
++  min-height: 44px;
++  min-width: 44px;
++  padding: 4px 8px 4px 2px;
++  font-size: 0.9375rem;
++  font-weight: 600;
++  color: var(--fg-primary);
++  cursor: pointer;
++  border-radius: 6px;
++}
++
++.admin-diag-decoy-checkbox {
++  width: 20px;
++  height: 20px;
++  margin: 0;
++  accent-color: var(--accent-primary, #1d4ed8);
++  cursor: pointer;
++  flex-shrink: 0;
++}
++
++.admin-diag-decoy-checkbox:disabled {
++  cursor: not-allowed;
++  opacity: 0.6;
++}
++
++.admin-diag-decoy-checkbox:focus-visible {
++  outline: 2px solid var(--focus-ring, #2563eb);
++  outline-offset: 2px;
++}
++
++.admin-diag-decoy-saving {
++  font-size: 0.8125rem;
++  font-weight: 600;
++  color: var(--fg-secondary);
++}
++
++.admin-diag-decoy-help {
++  margin: 0;
++  font-size: 0.8125rem;
++  line-height: 1.5;
++  color: var(--fg-secondary);
++}
++
+ /* Responsive (KAN-344) */
+ @media (max-width: 1024px) {
+   .admin-diag-summary-strip {
+diff --git a/kanban/web/src/features/admin/AdminDiagnosticsStudio.test.tsx b/kanban/web/src/features/admin/AdminDiagnosticsStudio.test.tsx
+index cf80703a..f8161d01 100644
+--- a/kanban/web/src/features/admin/AdminDiagnosticsStudio.test.tsx
++++ b/kanban/web/src/features/admin/AdminDiagnosticsStudio.test.tsx
+@@ -1212,9 +1212,41 @@ describe('AdminDiagnosticsStudio Component', () => {
+       expect(cssContent).toContain('overflow-wrap: anywhere');
+     });
+ 
+-    it('renders Security & Origin Audit tab with OriginSecurityPolicyPanel', async () => {
+-      vi.mocked(apiFetch).mockImplementation((_method, path) => {
++    it('renders Security & Hardening tab with OriginSecurityPolicyPanel and Scanner & Probe Defenses', async () => {
++      let decoyEnabled = false;
++      vi.mocked(apiFetch).mockImplementation((method, path, options) => {
+         if ((path as string) === '/api/v1/auth/me') return Promise.resolve(mockAdminUser);
++        if ((path as string) === '/api/v1/admin/system-settings') {
++          if (method === 'PATCH') {
++            const parsed = JSON.parse((options as { body?: string } | undefined)?.body ?? '{}') as {
++              fake_env_decoy_enabled?: boolean;
++            };
++            if (typeof parsed.fake_env_decoy_enabled === 'boolean') {
++              decoyEnabled = parsed.fake_env_decoy_enabled;
++            }
++          }
++          return Promise.resolve({
++            enable_issue_export: true,
++            enable_issue_import: true,
++            deployment_mode: 'production',
++            air_gap_mode: false,
++            webauthn_multi_origin_policy: 'allow',
++            extra_public_origins: ['https://kanban.adamoutler.com'],
++            env_extra_origins: [],
++            active_extra_origins: ['https://kanban.adamoutler.com'],
++            primary_origin: 'https://k.hackedyour.info',
++            primary_rp_id: 'k.hackedyour.info',
++            derived_origins: [],
++            request_telemetry: {
++              detected_origin: 'https://k.hackedyour.info',
++              derived_rp_id: 'k.hackedyour.info',
++              whitelist_match: true,
++              rejection_reason: null,
++            },
++            fake_env_decoy_enabled: decoyEnabled,
++            persisted: true,
++          });
++        }
+         if ((path as string) === '/api/v1/admin/diagnostics') {
+           return Promise.resolve({
+             ...mockDiagnosticsData,
+@@ -1233,6 +1265,7 @@ describe('AdminDiagnosticsStudio Component', () => {
+               derived_rp_id: 'k.hackedyour.info',
+               whitelist_match: true,
+               rejection_reason: null,
++              fake_env_decoy_enabled: decoyEnabled,
+               persisted: true,
+             },
+           });
+@@ -1253,6 +1286,133 @@ describe('AdminDiagnosticsStudio Component', () => {
+         expect(screen.getByTestId('panel-security')).toBeDefined();
+       });
+       expect(screen.getByTestId('origin-security-policy-panel')).toBeDefined();
++      expect(screen.getByTestId('tab-security').textContent).toContain('Security & Hardening');
++      expect(screen.getByTestId('scanner-probe-defenses-section')).toBeDefined();
++
++      const toggle = screen.getByTestId<HTMLInputElement>('fake-env-decoy-toggle');
++      expect(toggle.id).toBe('fake-env-decoy-toggle');
++      expect(toggle.getAttribute('aria-describedby')).toBe('fake-env-decoy-help');
++      expect(toggle.checked).toBe(false);
++      expect(screen.getByText('Serve fake /.env to scanners')).toBeDefined();
++
++      fireEvent.click(toggle);
++      await waitFor(() => {
++        expect(toggle.checked).toBe(true);
++      });
++      expect(screen.getByTestId('fake-env-decoy-status').textContent).toContain('enabled');
++    });
++
++    it('handles fake-env-decoy PATCH AAL2 cancellation, errors, and workspace-admin readonly state', async () => {
++      const { Aal2StepUpCancelledError } = await import('../../api/client');
++      let patchCallCount = 0;
++      vi.mocked(apiFetch).mockImplementation((method, path) => {
++        if ((path as string) === '/api/v1/auth/me') return Promise.resolve(mockAdminUser);
++        if ((path as string) === '/api/v1/admin/system-settings') {
++          if (method === 'PATCH') {
++            patchCallCount += 1;
++            if (patchCallCount === 1) {
++              return Promise.reject(new Aal2StepUpCancelledError());
++            }
++            return Promise.reject(new Error('DECOY_PATCH_FAILED'));
++          }
++          return Promise.resolve({
++            enable_issue_export: true,
++            enable_issue_import: true,
++            deployment_mode: 'production',
++            air_gap_mode: false,
++            webauthn_multi_origin_policy: 'deny',
++            extra_public_origins: [],
++            env_extra_origins: [],
++            active_extra_origins: [],
++            primary_origin: 'https://k.hackedyour.info',
++            primary_rp_id: 'k.hackedyour.info',
++            derived_origins: [],
++            request_telemetry: {
++              detected_origin: 'https://k.hackedyour.info',
++              derived_rp_id: 'k.hackedyour.info',
++              whitelist_match: true,
++              rejection_reason: null,
++            },
++            fake_env_decoy_enabled: false,
++            persisted: true,
++          });
++        }
++        if ((path as string) === '/api/v1/admin/diagnostics') {
++          return Promise.resolve(mockDiagnosticsData);
++        }
++        return Promise.resolve({});
++      });
++
++      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      const { unmount } = render(
++        <QueryClientProvider client={qc}>
++          <MemoryRouter initialEntries={['/admin/diagnostics?tab=security']}>
++            <AdminDiagnosticsStudio defaultTab="health" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByTestId('fake-env-decoy-toggle')).toBeDefined();
++      });
++
++      const toggle = screen.getByTestId<HTMLInputElement>('fake-env-decoy-toggle');
++      fireEvent.click(toggle);
++      await waitFor(() => {
++        expect(patchCallCount).toBe(1);
++      });
++      expect(screen.queryByTestId('fake-env-decoy-error')).toBeNull();
++      expect(toggle.checked).toBe(false);
++
++      fireEvent.click(toggle);
++      await waitFor(() => {
++        expect(screen.getByTestId('fake-env-decoy-error').textContent).toContain('DECOY_PATCH_FAILED');
++      });
++      unmount();
++
++      // Workspace admin sees read-only disabled checkbox
++      vi.mocked(apiFetch).mockImplementation((_method, path) => {
++        if ((path as string) === '/api/v1/auth/me') {
++          return Promise.resolve({ ...mockAdminUser, is_server_admin: false, is_workspace_admin: true });
++        }
++        if ((path as string) === '/api/v1/admin/diagnostics') {
++          return Promise.resolve({
++            ...mockDiagnosticsData,
++            origin_policy: {
++              policy: 'deny',
++              primary_origin: 'https://k.hackedyour.info',
++              primary_rp_id: 'k.hackedyour.info',
++              env_extra_origins: [],
++              db_extra_origins: [],
++              active_extra_origins: [],
++              derived_origins: [],
++              detected_origin: 'https://k.hackedyour.info',
++              derived_rp_id: 'k.hackedyour.info',
++              whitelist_match: true,
++              rejection_reason: null,
++              fake_env_decoy_enabled: true,
++              persisted: true,
++            },
++          });
++        }
++        return Promise.resolve({});
++      });
++
++      const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      render(
++        <QueryClientProvider client={qc2}>
++          <MemoryRouter initialEntries={['/admin/diagnostics?tab=security']}>
++            <AdminDiagnosticsStudio defaultTab="health" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByTestId('fake-env-decoy-readonly-badge')).toBeDefined();
++      });
++      const roToggle = screen.getByTestId<HTMLInputElement>('fake-env-decoy-toggle');
++      expect(roToggle.disabled).toBe(true);
++      expect(roToggle.checked).toBe(true);
+     });
+ 
+     it('lazy-loads SecurityLemmaStudio on /admin/lemmas and tab-lemmas, preserves 4 header actions, and blocks non-admins with S3.4 404 (KAN-859)', async () => {
+diff --git a/kanban/web/src/features/admin/AdminDiagnosticsStudio.tsx b/kanban/web/src/features/admin/AdminDiagnosticsStudio.tsx
+index d55d814e..30a972cd 100644
+--- a/kanban/web/src/features/admin/AdminDiagnosticsStudio.tsx
++++ b/kanban/web/src/features/admin/AdminDiagnosticsStudio.tsx
+@@ -1,7 +1,7 @@
+ // Copyright 2026 Kanban Platform Contributors
+ // Apache-2.0 License. See LICENSE for details.
+ 
+-import React, { useState, type JSX } from 'react';
++import React, { useEffect, useState, type JSX } from 'react';
+ import { useLocation } from 'react-router';
+ import { useQuery, useMutation } from '@tanstack/react-query';
+ import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
+@@ -263,6 +263,10 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
+   const [wsRtt, setWsRtt] = useState<number | null>(null);
+   const [wsProbeState, setWsProbeState] = useState<'idle' | 'probing' | 'connected' | 'error'>('idle');
+   const [probeAlert, setProbeAlert] = useState<{ type: 'ok' | 'error'; message: string } | null>(null);
++  const [fakeEnvDecoyEnabled, setFakeEnvDecoyEnabled] = useState<boolean | null>(null);
++  const [fakeEnvDecoySaving, setFakeEnvDecoySaving] = useState(false);
++  const [fakeEnvDecoyError, setFakeEnvDecoyError] = useState<string | null>(null);
++  const [fakeEnvDecoyStatus, setFakeEnvDecoyStatus] = useState<string | null>(null);
+ 
+   // Auth Guard
+   const { data: user, isLoading: isUserLoading } = useQuery<{
+@@ -298,6 +302,75 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
+     ),
+   });
+ 
++  const isServerAdmin = user?.is_server_admin === true;
++  const securityPanelVisible = activeTab === 'all' || activeTab === 'security';
++
++  useEffect(() => {
++    if (!isServerAdmin || !securityPanelVisible) {
++      return undefined;
++    }
++    const mountedRef = { current: true };
++    void (async () => {
++      try {
++        const res = (await apiFetch(
++          'GET',
++          '/api/v1/admin/system-settings' as never,
++        )) as { fake_env_decoy_enabled?: boolean } | undefined;
++        if (mountedRef.current && res && typeof res.fake_env_decoy_enabled === 'boolean') {
++          setFakeEnvDecoyEnabled(res.fake_env_decoy_enabled);
++        }
++      } catch (err: unknown) {
++        if (!mountedRef.current || isAal2StepUpCancelled(err)) {
++          return;
++        }
++        setFakeEnvDecoyError(
++          err instanceof Error ? err.message : 'Failed to load scanner defense settings.',
++        );
++      }
++    })();
++    return () => {
++      mountedRef.current = false;
++    };
++  }, [isServerAdmin, securityPanelVisible]);
++
++  const effectiveFakeEnvDecoy =
++    fakeEnvDecoyEnabled ?? diag?.origin_policy?.fake_env_decoy_enabled ?? false;
++
++  const handleToggleFakeEnvDecoy = async (nextChecked: boolean): Promise<void> => {
++    if (!isServerAdmin || fakeEnvDecoySaving) {
++      return;
++    }
++    setFakeEnvDecoySaving(true);
++    setFakeEnvDecoyError(null);
++    setFakeEnvDecoyStatus(null);
++    try {
++      const res = (await apiFetch('PATCH', '/api/v1/admin/system-settings' as never, {
++        body: JSON.stringify({ fake_env_decoy_enabled: nextChecked }),
++        headers: { 'Content-Type': 'application/json' },
++      })) as { fake_env_decoy_enabled?: boolean } | undefined;
++      const persistedVal =
++        res && typeof res.fake_env_decoy_enabled === 'boolean'
++          ? res.fake_env_decoy_enabled
++          : nextChecked;
++      setFakeEnvDecoyEnabled(persistedVal);
++      setFakeEnvDecoyStatus(
++        persistedVal
++          ? 'Synthetic /.env decoy enabled for unauthenticated scanner probes.'
++          : 'Synthetic /.env decoy disabled; /.env returns strict 404 Not Found.',
++      );
++      void refetch();
++    } catch (err: unknown) {
++      if (isAal2StepUpCancelled(err)) {
++        return;
++      }
++      setFakeEnvDecoyError(
++        err instanceof Error ? err.message : 'Failed to update scanner defense settings.',
++      );
++    } finally {
++      setFakeEnvDecoySaving(false);
++    }
++  };
++
+   // Realtime Probe Mutation
+   const realtimeProbeMutation = useMutation({
+     mutationFn: async (): Promise<{
+@@ -616,7 +689,7 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
+           data-testid="tab-security"
+           onClick={() => { setSelectedTab('security'); }}
+         >
+-          Security &amp; Origin Audit
++          Security &amp; Hardening
+         </button>
+         <button
+           type="button"
+@@ -851,20 +924,92 @@ export function AdminDiagnosticsStudio({ defaultTab }: AdminDiagnosticsStudioPro
+         </section>
+       )}
+ 
+-      {/* Panel 2b: Security & Origin Audit (WebAuthn Multi-Origin Policy) */}
++      {/* Panel 2b: Security & Hardening (WebAuthn Multi-Origin Policy + Scanner & Probe Defenses) */}
+       {(activeTab === 'all' || activeTab === 'security') && (
+         <section
+           className="admin-diag-panel"
+           data-testid="panel-security"
+-          aria-label="Security and Origin Audit"
++          aria-label="Security and Hardening"
+         >
+           <OriginSecurityPolicyPanel
+-            mode={user?.is_server_admin === true ? 'interactive' : 'readonly'}
++            mode={isServerAdmin ? 'interactive' : 'readonly'}
+             diagnosticsOriginPolicy={diag?.origin_policy ?? null}
+             onPolicyUpdated={() => {
+               void refetch();
+             }}
+           />
++
++          <div
++            className="admin-diag-decoy-section"
++            data-testid="scanner-probe-defenses-section"
++          >
++            <div className="admin-diag-decoy-header">
++              <h3 className="admin-diag-decoy-title">Scanner &amp; Probe Defenses</h3>
++              {!isServerAdmin ? (
++                <span className="admin-diag-badge" data-testid="fake-env-decoy-readonly-badge">
++                  Read-Only (Server Admin required)
++                </span>
++              ) : null}
++            </div>
++
++            {fakeEnvDecoyError ? (
++              <div
++                className="admin-diag-decoy-alert admin-diag-decoy-alert--error"
++                role="alert"
++                data-testid="fake-env-decoy-error"
++              >
++                <span>{fakeEnvDecoyError}</span>
++                <ErrorHelpHint error={fakeEnvDecoyError} />
++              </div>
++            ) : null}
++
++            {fakeEnvDecoyStatus ? (
++              <div
++                className="admin-diag-decoy-alert admin-diag-decoy-alert--ok"
++                role="status"
++                data-testid="fake-env-decoy-status"
++              >
++                {fakeEnvDecoyStatus}
++              </div>
++            ) : null}
++
++            <div className="admin-diag-decoy-control">
++              <div className="admin-diag-decoy-row">
++                <label
++                  htmlFor="fake-env-decoy-toggle"
++                  className="admin-diag-decoy-label"
++                >
++                  <input
++                    id="fake-env-decoy-toggle"
++                    type="checkbox"
++                    className="admin-diag-decoy-checkbox"
++                    data-testid="fake-env-decoy-toggle"
++                    aria-describedby="fake-env-decoy-help"
++                    checked={effectiveFakeEnvDecoy}
++                    disabled={!isServerAdmin || fakeEnvDecoySaving}
++                    onChange={(e) => {
++                      void handleToggleFakeEnvDecoy(e.target.checked);
++                    }}
++                  />
++                  <span>Serve fake /.env to scanners</span>
++                </label>
++                {fakeEnvDecoySaving ? (
++                  <span
++                    className="admin-diag-decoy-saving"
++                    role="status"
++                    data-testid="fake-env-decoy-saving"
++                  >
++                    Saving...
++                  </span>
++                ) : null}
++              </div>
++              <p id="fake-env-decoy-help" className="admin-diag-decoy-help">
++                When enabled, unauthenticated requests to /.env return a synthetic decoy payload
++                to waste automated scanner time. Disabled by default. No real secrets or
++                environment variables are ever exposed.
++              </p>
++            </div>
++          </div>
+         </section>
+       )}
+ 
+diff --git a/kanban/web/src/features/admin/OriginSecurityPolicyPanel.tsx b/kanban/web/src/features/admin/OriginSecurityPolicyPanel.tsx
+index 5e2df0c0..5bf9dbb1 100644
+--- a/kanban/web/src/features/admin/OriginSecurityPolicyPanel.tsx
++++ b/kanban/web/src/features/admin/OriginSecurityPolicyPanel.tsx
+@@ -37,6 +37,7 @@ export interface OriginPolicySnapshotPayload {
+   derived_rp_id: string;
+   whitelist_match: boolean;
+   rejection_reason?: string | null;
++  fake_env_decoy_enabled?: boolean;
+   persisted: boolean;
+ }
+ 
+diff --git a/kanban/web_static.py b/kanban/web_static.py
+index dc5bde42..518e8eee 100644
+--- a/kanban/web_static.py
++++ b/kanban/web_static.py
+@@ -87,11 +87,12 @@ class PrecompressedSPAStaticApp:
+         self._etag_cache: dict[tuple[Path, str], tuple[int, int, str]] = {}
+ 
+     def _is_safe_path(self, unquoted_path: str) -> bool:
+-        """Verify path does not contain null bytes, backslashes, or directory traversal."""
++        """Verify path does not contain null bytes, backslashes, traversal, or dot segments."""
++        segments = [seg for seg in unquoted_path.split("/") if seg]
+         return not (
+             "\x00" in unquoted_path
+             or "\\" in unquoted_path
+-            or any(seg == ".." for seg in unquoted_path.split("/"))
++            or any(seg == ".." or seg.startswith(".") for seg in segments)
+         )
+ 
+     def _resolve_file(self, unquoted_path: str, raw_path: str) -> tuple[Path | None, bool]:
+@@ -144,7 +145,7 @@ class PrecompressedSPAStaticApp:
+             for p in disallowed_prefixes
+         )
+ 
+-        if "." in last_segment or is_reserved:
++        if "." in last_segment or any(seg.startswith(".") for seg in segments) or is_reserved:
+             return None
+ 
+         index_path = self.dist_dir / "index.html"

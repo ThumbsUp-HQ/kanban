@@ -210,6 +210,7 @@ class OriginPolicyDiagnosticsInfo(BaseModel):
     derived_rp_id: str
     whitelist_match: bool
     rejection_reason: str | None = None
+    fake_env_decoy_enabled: bool = False
     persisted: bool = False
 
 
@@ -1151,6 +1152,7 @@ async def get_admin_diagnostics_endpoint(
             derived_rp_id=origin_telemetry.derived_rp_id,
             whitelist_match=origin_telemetry.whitelist_match,
             rejection_reason=origin_telemetry.rejection_reason,
+            fake_env_decoy_enabled=origin_snapshot.fake_env_decoy_enabled,
             persisted=origin_snapshot.persisted,
         )
         ws_origin_ok = is_origin_allowed(origin, settings or Settings(), host)
