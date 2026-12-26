@@ -1,0 +1,47 @@
+$ KB_TEST_DB_PREFIX=kb_perf_trees uv run coverage run --branch --source=kanban.issues -m pytest kanban/tests/api/test_issue_trees.py kanban/tests/api/test_sec_domain_013.py kanban/tests/api/test_sec_domain_009.py kanban/tests/resolve/test_principal_resolution.py kanban/tests/services/test_agent_safe_sequences.py -v -W error
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-perf-trees-93320f7c/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-perf-trees-93320f7c
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 27 items
+
+kanban/tests/api/test_issue_trees.py::test_case_1_positive_tree_creation PASSED [  3%]
+kanban/tests/api/test_issue_trees.py::test_case_2_atomicity_and_security PASSED [  7%]
+kanban/tests/api/test_issue_trees.py::test_case_4_boundary_conditions PASSED [ 11%]
+kanban/tests/api/test_issue_trees.py::test_case_5_modules_defaults_and_disabled PASSED [ 14%]
+kanban/tests/api/test_issue_trees.py::test_case_6_hostile_input_sanitization PASSED [ 18%]
+kanban/tests/api/test_issue_trees.py::test_tree_service_helpers_and_error_mappers PASSED [ 22%]
+kanban/tests/api/test_issue_trees.py::test_tree_service_edge_cases_and_references PASSED [ 25%]
+kanban/tests/api/test_issue_trees.py::test_tree_service_uuid_resolutions_and_joins PASSED [ 29%]
+kanban/tests/api/test_issue_trees.py::test_tree_service_direct_uuid_objects PASSED [ 33%]
+kanban/tests/api/test_issue_trees.py::test_kan917_batch_assignee_resolution_query_count_and_modes PASSED [ 37%]
+kanban/tests/api/test_issue_trees.py::test_kan917_assignee_parity_deny_traversal_order_free_text_and_409 PASSED [ 40%]
+kanban/tests/api/test_sec_domain_013.py::test_sec_domain_013_case1_authorized_happy_path_non_regression PASSED [ 44%]
+kanban/tests/api/test_sec_domain_013.py::test_sec_domain_013_case2_explicit_deny_and_group_closure_bypass_closed PASSED [ 48%]
+kanban/tests/api/test_sec_domain_013.py::test_sec_domain_013_case3_mode_parity_and_assignees_consistency PASSED [ 51%]
+kanban/tests/api/test_sec_domain_013.py::test_sec_domain_013_case4_savepoint_force_rls_and_concurrency_boundaries PASSED [ 55%]
+kanban/tests/api/test_sec_domain_009.py::test_sec_domain_009_case1_authorized_happy_path PASSED [ 59%]
+kanban/tests/api/test_sec_domain_009.py::test_sec_domain_009_case2_bypass_and_secret_scrub_closure PASSED [ 62%]
+kanban/tests/api/test_sec_domain_009.py::test_sec_domain_009_case3_mode_and_report_preview_parity PASSED [ 66%]
+kanban/tests/api/test_sec_domain_009.py::test_sec_domain_009_case4_bounds_surrogates_and_rls_isolation PASSED [ 70%]
+kanban/tests/resolve/test_principal_resolution.py::test_format_principal_handle_canonical_symmetry PASSED [ 74%]
+kanban/tests/resolve/test_principal_resolution.py::test_resolve_workspace_principal_six_tiers_and_agent PASSED [ 77%]
+kanban/tests/resolve/test_principal_resolution.py::test_global_token_assignees_and_tree_service_workspace_scoping PASSED [ 81%]
+kanban/tests/services/test_agent_safe_sequences.py::test_activity_event_type_registration PASSED [ 85%]
+kanban/tests/services/test_agent_safe_sequences.py::test_create_issue_skips_loaded_and_records_activity PASSED [ 88%]
+kanban/tests/services/test_agent_safe_sequences.py::test_create_issue_does_not_skip_when_disabled PASSED [ 92%]
+kanban/tests/services/test_agent_safe_sequences.py::test_create_issue_tree_batch_sequence_and_skip_activity PASSED [ 96%]
+kanban/tests/services/test_agent_safe_sequences.py::test_copy_issue_batch_sequence_and_skip_activity PASSED [100%]
+
+============================= 27 passed in 32.61s ==============================
+EXIT=0
+$ uv run coverage report --include="kanban/issues/tree_service.py" -m
+Name                            Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------
+kanban/issues/tree_service.py     361      9    150      7    97%   168->exit, 436, 459, 511, 573, 610, 962-964, 967
+---------------------------------------------------------------------------
+TOTAL                             361      9    150      7    97%
+EXIT=0

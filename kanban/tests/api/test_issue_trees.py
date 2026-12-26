@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 
 if TYPE_CHECKING:
     import uuid
@@ -880,3 +880,324 @@ async def test_tree_service_direct_uuid_objects(
     with pytest.raises(ProblemException) as exc:
         await create_issue_tree(api_env.seed, caller, "DIR", bad_assignees_node)
     assert exc.value.code == "ASSIGNEE_LIMIT"
+
+
+async def _post_tree_and_capture_sql(
+    client: httpx.AsyncClient,
+    sync_engine: Any,
+    path: str,
+    payload: dict[str, Any],
+) -> tuple[dict[str, Any], list[str]]:
+    """POST an issue-tree payload while capturing all executed SQL statements."""
+    captured_sql: list[str] = []
+
+    def _on_before_cursor_execute(
+        _conn: object,
+        _cursor: object,
+        statement: str,
+        _parameters: object,
+        _context: object,
+        _executemany: object,
+    ) -> None:
+        captured_sql.append(statement)
+
+    event.listen(sync_engine, "before_cursor_execute", _on_before_cursor_execute)
+    try:
+        resp = await client.post(path, json=payload)
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", _on_before_cursor_execute)
+    assert resp.status_code == 201, resp.text
+    return resp.json(), captured_sql
+
+
+def _count_resolve_queries(stmts: list[str]) -> tuple[int, int, int, int]:
+    """Count principal resolution, view-filter, and active-principal queries before issue inserts."""
+    pre_write_stmts: list[str] = []
+    for stmt in stmts:
+        if "allocate_issue_sequences" in stmt.lower():
+            break
+        pre_write_stmts.append(stmt)
+    else:
+        msg = "Expected allocate_issue_sequences in captured SQL statements"
+        raise AssertionError(msg)
+
+    resolve_count = 0
+    view_filter_count = 0
+    active_batch_count = 0
+    for stmt in pre_write_stmts:
+        norm = " ".join(stmt.lower().split())
+        if "filter_principals_with_object_view" in norm:
+            resolve_count += 1
+            view_filter_count += 1
+        elif "from principals" in norm:
+            resolve_count += 1
+            if "principals.id in (" in norm:
+                active_batch_count += 1
+    return resolve_count, view_filter_count, active_batch_count, len(pre_write_stmts)
+
+
+@pytest.mark.asyncio
+async def test_kan917_batch_assignee_resolution_query_count_and_modes(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """KAN-917: 10-node tree with same 5 assignees uses constant principal resolution queries."""
+    admin = await make_user("bat_admin", workspace_role="WORKSPACE_ADMIN")
+    u_uuid = await make_user("bat_uuid", workspace_role="WORKSPACE_MEMBER")
+    u_handle = await make_user("bat_handle", workspace_role="WORKSPACE_MEMBER")
+    u_email = await make_user("bat_email", workspace_role="WORKSPACE_MEMBER")
+    proj_id = await make_project(
+        "BAT",
+        created_by=admin,
+        roles={
+            admin: "PROJECT_ADMIN",
+            u_uuid: "MEMBER",
+            u_handle: "MEMBER",
+            u_email: "MEMBER",
+        },
+    )
+    client = as_principal(admin)
+
+    assignees_5 = [
+        "me",
+        str(u_uuid.id),
+        f"@{u_handle.handle}",
+        f"{u_email.handle}@example.com",
+        "Vendor QA",
+    ]
+
+    app_transport = cast("Any", api_env.client._transport)  # noqa: SLF001
+    sync_engine = app_transport.app.state.session_factory.engine.sync_engine
+
+    payload_1 = {"summary": "Single Node", "assignees": assignees_5}
+    data_1, sql_1 = await _post_tree_and_capture_sql(
+        client, sync_engine, "/api/v1/projects/BAT/issue-trees", payload_1
+    )
+    assert data_1["created"] == 1
+    q_resolve_1, q_view_1, q_active_1, pre_write_1 = _count_resolve_queries(sql_1)
+
+    # 10-node tree (1 root + 3 children + 6 grandchildren) with the same 5 assignees
+    payload_10 = {
+        "summary": "Root 10",
+        "assignees": assignees_5,
+        "children": [
+            {
+                "summary": f"Child {i}",
+                "assignees": assignees_5,
+                "children": [
+                    {"summary": f"Grandchild {i}.{j}", "assignees": assignees_5} for j in range(2)
+                ],
+            }
+            for i in range(3)
+        ],
+    }
+    data_10, sql_10 = await _post_tree_and_capture_sql(
+        client, sync_engine, "/api/v1/projects/BAT/issue-trees", payload_10
+    )
+    assert data_10["created"] == 10
+    q_resolve_10, q_view_10, q_active_10, pre_write_10 = _count_resolve_queries(sql_10)
+
+    assert q_resolve_10 == q_resolve_1
+    assert pre_write_10 == pre_write_1
+    assert q_view_1 <= 1
+    assert q_view_10 <= 1
+    assert q_view_1 == 1
+    assert q_view_10 == 1
+    assert q_active_1 == 1
+    assert q_active_10 == 1
+
+    # Verify all 10 newly created issues have all 4 principal assignees + 1 free-text assignee
+    created_ids = [data_10["root"]["id"], *(c["id"] for c in data_10["children"])]
+    assert len(created_ids) == 10
+    rows = (
+        await api_env.seed.execute(
+            text(
+                "SELECT issue_id, principal_id, free_text_assignee "
+                "FROM issue_assignees WHERE issue_id = ANY(:ids)"
+            ),
+            {"ids": created_ids},
+        )
+    ).all()
+    expected_pids = {admin.id, u_uuid.id, u_handle.id, u_email.id}
+    by_issue: dict[str, tuple[set[Any], list[str]]] = {}
+    for iss_id, pid, ft in rows:
+        key = str(iss_id)
+        pids, fts = by_issue.setdefault(key, (set(), []))
+        if pid is not None:
+            pids.add(pid)
+        if ft is not None:
+            fts.append(ft)
+    assert len(by_issue) == 10
+    for pids, fts in by_issue.values():
+        assert pids == expected_pids
+        assert fts == ["Vendor QA"]
+
+    # Free-text-only multi-node tree executes zero filter_principals_with_object_view calls
+    payload_ft_only = {
+        "summary": "FT Root",
+        "assignees": ["Vendor Alpha"],
+        "children": [{"summary": "FT Child", "assignees": ["Vendor Alpha"]}],
+    }
+    data_ft, sql_ft = await _post_tree_and_capture_sql(
+        client, sync_engine, "/api/v1/projects/BAT/issue-trees", payload_ft_only
+    )
+    assert data_ft["created"] == 2
+    _, q_view_ft, q_active_ft, _ = _count_resolve_queries(sql_ft)
+    assert q_view_ft == 0
+    assert q_active_ft == 0
+    assert proj_id is not None
+
+
+@pytest.mark.asyncio
+async def test_kan917_assignee_parity_deny_traversal_order_free_text_and_409(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., httpx.AsyncClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """KAN-917: Parity for explicit DENY, traversal order, repeated invalid free-text, me, 409."""
+    import uuid as _uuid
+
+    from kanban.api.deps import PrincipalContext
+    from kanban.api.problems import ProblemException
+    from kanban.api.v1.schemas.issue_trees import IssueTreeNode
+    from kanban.issues import tree_service
+    from kanban.issues.tree_service import _is_principal_eligible_for_project, create_issue_tree
+    from kanban.tests.security.helpers import add_acl_entry, rebuild_era
+
+    admin = await make_user("par_admin", workspace_role="WORKSPACE_ADMIN")
+    alice = await make_user("par_alice", workspace_role="WORKSPACE_MEMBER")
+    denied = await make_user("par_denied", workspace_role="WORKSPACE_MEMBER")
+    ambig1 = await make_user("par_ambig1", workspace_role="WORKSPACE_MEMBER")
+    ambig2 = await make_user("par_ambig2", workspace_role="WORKSPACE_MEMBER")
+    proj_id = await make_project(
+        "PAR",
+        created_by=admin,
+        roles={
+            admin: "PROJECT_ADMIN",
+            alice: "MEMBER",
+            denied: "MEMBER",
+            ambig1: "MEMBER",
+            ambig2: "MEMBER",
+        },
+    )
+    await add_acl_entry(
+        api_env.seed,
+        admin.workspace_id,
+        proj_id,
+        denied.id,
+        effect="DENY",
+        capability_mask=1,
+        created_by_id=admin.id,
+    )
+    await api_env.seed.execute(
+        text("UPDATE users SET email = 'sharedprefix@one.example' WHERE id = :id"),
+        {"id": ambig1.id},
+    )
+    await api_env.seed.execute(
+        text("UPDATE users SET email = 'sharedprefix@two.example' WHERE id = :id"),
+        {"id": ambig2.id},
+    )
+    await rebuild_era(api_env.seed, admin.workspace_id)
+    await api_env.seed.commit()
+
+    client = as_principal(admin)
+
+    # 1. Explicit DENY via @handle respects node/assignee traversal order (beats later @nonexistent)
+    r_deny_order = await client.post(
+        "/api/v1/projects/PAR/issue-trees",
+        json={
+            "summary": "Root",
+            "assignees": ["@par_alice"],
+            "children": [
+                {"summary": "Child 1", "assignees": ["@par_alice", "@par_denied"]},
+                {"summary": "Child 2", "assignees": ["@nonexistent"]},
+            ],
+        },
+    )
+    assert r_deny_order.status_code == 422
+    assert r_deny_order.json()["code"] == "ASSIGNEE_NOT_ELIGIBLE"
+    assert r_deny_order.json()["hint"] == "@par_denied"
+
+    # 2. Explicit DENY via UUID and email
+    r_deny_uuid = await client.post(
+        "/api/v1/projects/PAR/issue-trees",
+        json={"summary": "Deny UUID", "assignees": [str(denied.id)]},
+    )
+    assert r_deny_uuid.status_code == 422
+    assert r_deny_uuid.json()["code"] == "ASSIGNEE_NOT_ELIGIBLE"
+    assert r_deny_uuid.json()["hint"] == str(denied.id)
+
+    deny_email = f"{denied.handle}@example.com"
+    r_deny_email = await client.post(
+        "/api/v1/projects/PAR/issue-trees",
+        json={"summary": "Deny Email", "assignees": [deny_email]},
+    )
+    assert r_deny_email.status_code == 422
+    assert r_deny_email.json()["code"] == "ASSIGNEE_NOT_ELIGIBLE"
+    assert r_deny_email.json()["hint"] == deny_email
+
+    # 3. Repeated invalid free-text across multiple nodes
+    bad_ft = "v" * 121
+    r_bad_ft = await client.post(
+        "/api/v1/projects/PAR/issue-trees",
+        json={
+            "summary": "Bad FT Root",
+            "assignees": [bad_ft],
+            "children": [
+                {"summary": "Bad FT C1", "assignees": [bad_ft]},
+                {"summary": "Bad FT C2", "assignees": [bad_ft]},
+            ],
+        },
+    )
+    assert r_bad_ft.status_code == 422
+    assert r_bad_ft.json()["code"] == "FREE_TEXT_INVALID"
+
+    # 4. > 10 free-text assignees limit
+    r_ft_limit = await client.post(
+        "/api/v1/projects/PAR/issue-trees",
+        json={"summary": "Too Many FT", "assignees": [f"Vendor {i}" for i in range(11)]},
+    )
+    assert r_ft_limit.status_code == 422
+    assert r_ft_limit.json()["code"] == "ASSIGNEE_LIMIT"
+
+    # 5. 409 Ambiguity preserved
+    r_ambig = await client.post(
+        "/api/v1/projects/PAR/issue-trees",
+        json={"summary": "Ambiguous", "assignees": ["sharedprefix"]},
+    )
+    assert r_ambig.status_code == 409
+    assert r_ambig.json()["code"] == "AMBIGUOUS_IDENTIFIER"
+
+    # 6. Direct helper parity: UUID workspace_id & PrincipalContext + ineligible "me"
+    assert await _is_principal_eligible_for_project(
+        api_env.seed, admin.workspace_id, proj_id, alice.id
+    )
+    assert not await _is_principal_eligible_for_project(
+        api_env.seed, admin.workspace_id, proj_id, denied.id
+    )
+    alice_ctx = PrincipalContext(
+        principal_id=alice.id, workspace_id=admin.workspace_id, token_scopes=("session",)
+    )
+    assert await _is_principal_eligible_for_project(api_env.seed, alice_ctx, proj_id, alice.id)
+
+    async def _noop_async(*_a: Any, **_kw: Any) -> None:
+        return None
+
+    monkeypatch.setattr(tree_service, "require_capability", _noop_async)
+    monkeypatch.setattr(tree_service, "require_permissions", _noop_async)
+    ghost_ctx = PrincipalContext(
+        principal_id=_uuid.uuid4(), workspace_id=admin.workspace_id, token_scopes=("session",)
+    )
+    with pytest.raises(ProblemException) as exc_me:
+        await create_issue_tree(
+            api_env.seed,
+            ghost_ctx,
+            "PAR",
+            IssueTreeNode(summary="Ineligible Me", assignees=["me"]),
+        )
+    assert exc_me.value.code == "ASSIGNEE_NOT_ELIGIBLE"
+    assert exc_me.value.extra == {"hint": "me"}
