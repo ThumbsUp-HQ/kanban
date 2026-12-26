@@ -476,9 +476,14 @@ services:
     environment:
       POSTGRES_DB: kanban
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
     volumes:
       - kanban_db_data:/var/lib/postgresql/data
+    secrets:
+      - postgres_password
+      - kanban_app_password
+      - kanban_migrator_password
+      - kanban_relay_password
     networks:
       - data_net
     healthcheck:
@@ -506,7 +511,13 @@ services:
         condition: service_healthy
     command: ["alembic", "upgrade", "head"]
     environment:
-      KANBAN_MIGRATOR_DATABASE_URL: "postgresql+asyncpg://kanban_migrator:${KANBAN_MIGRATOR_DB_PASSWORD}@postgres:5432/kanban"
+      KANBAN_DB_HOST: "postgres"
+      KANBAN_DB_PORT: "5432"
+      KANBAN_DB_NAME: "kanban"
+      KANBAN_DB_USER: "kanban_migrator"
+      KANBAN_MIGRATOR_PASSWORD_FILE: "/run/secrets/kanban_migrator_password"
+    secrets:
+      - kanban_migrator_password
     networks:
       - data_net
 
@@ -549,10 +560,14 @@ services:
       - "8080"
       - "--no-proxy-headers"
     environment:
-      KANBAN_DATABASE_URL: "postgresql+asyncpg://kanban_app:${KANBAN_APP_DB_PASSWORD}@postgres:5432/kanban"
-      KANBAN_MASTER_KEK: "${MASTER_KEK}"
-      KANBAN_AUTH_PEPPER: "${AUTH_PEPPER}"
-      KANBAN_SESSION_HMAC_KEY: "${SESSION_HMAC_KEY}"
+      KANBAN_DB_HOST: "postgres"
+      KANBAN_DB_PORT: "5432"
+      KANBAN_DB_NAME: "kanban"
+      KANBAN_DB_USER: "kanban_app"
+      KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_app_password"
+      KANBAN_MASTER_KEK_FILE: "/run/secrets/master_kek"
+      KANBAN_AUTH_PEPPER_FILE: "/run/secrets/auth_pepper"
+      KANBAN_SESSION_HMAC_KEY_FILE: "/run/secrets/session_hmac_key"
       KANBAN_PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://localhost:8080}"
       KB_TRUSTED_PROXIES: "${KB_TRUSTED_PROXIES:-172.28.0.10/32,127.0.0.1/32}"
       KANBAN_AIR_GAP_MODE: "${AIR_GAP_MODE:-false}"
@@ -563,6 +578,11 @@ services:
       KANBAN_IMPORTS_DIR: "/var/lib/kanban/data/imports"
       # Remote script sandbox over the private internal sandbox_net (zero local fallback).
       KANBAN_SANDBOX_ADDR: "sandbox:8765"
+    secrets:
+      - kanban_app_password
+      - master_kek
+      - auth_pepper
+      - session_hmac_key
     networks:
       - edge_net
       - app_net
@@ -589,7 +609,13 @@ services:
         condition: service_completed_successfully
     command: ["python", "-m", "database.outbox.relay"]
     environment:
-      KANBAN_RELAY_DATABASE_URL: "postgresql+asyncpg://kanban_relay:${KANBAN_RELAY_DB_PASSWORD}@postgres:5432/kanban"
+      KANBAN_DB_HOST: "postgres"
+      KANBAN_DB_PORT: "5432"
+      KANBAN_DB_NAME: "kanban"
+      KANBAN_DB_USER: "kanban_relay"
+      KANBAN_DB_PASSWORD_FILE: "/run/secrets/kanban_relay_password"
+    secrets:
+      - kanban_relay_password
     networks:
       - data_net
 
@@ -651,6 +677,7 @@ services:
       - "8000"
       - "--no-proxy-headers"
     environment:
+      KB_PUBLIC_ORIGIN: "${PUBLIC_BASE_URL:-http://localhost:8080}"
       KANBAN_API_BASE_URL: "http://kanban:8080"
       KB_TRUSTED_PROXIES: "${KB_TRUSTED_PROXIES:-172.28.0.10/32,127.0.0.1/32}"
       # Stateless gateway: calls the API with scoped internal HMAC (mcp-gateway subkey only).
@@ -665,6 +692,8 @@ services:
   sandbox:
     image: thumbs-up-kanban:sandbox
     container_name: kanban-sandbox
+    profiles:
+      - sandbox
     restart: unless-stopped
     read_only: true
     user: "10001:10001"
@@ -709,6 +738,20 @@ networks:
       com.kanban.egress_policy: "allowlisted-llm-providers-only"
 
 secrets:
+  postgres_password:
+    file: ./secrets/postgres_password.txt
+  kanban_app_password:
+    file: ./secrets/kanban_app_password.txt
+  kanban_migrator_password:
+    file: ./secrets/kanban_migrator_password.txt
+  kanban_relay_password:
+    file: ./secrets/kanban_relay_password.txt
+  master_kek:
+    file: ./secrets/master_kek.txt
+  auth_pepper:
+    file: ./secrets/auth_pepper.txt
+  session_hmac_key:
+    file: ./secrets/session_hmac_key.txt
   agent_runtime_key:
     file: ./secrets/agent_runtime_key.txt
   mcp_gateway_key:
@@ -774,6 +817,8 @@ from kanban.security.keys import derive_subkey
 kr = json.load(open('/var/lib/kanban/data/secrets/keyring.json'))
 print('MASTER_KEK=' + kr['MASTER_KEK'])
 print('AUTH_PEPPER=' + kr['KB_AUTH_PEPPER'])
+open('secrets/master_kek.txt', 'w').write(kr['MASTER_KEK'] + '\\n')
+open('secrets/auth_pepper.txt', 'w').write(kr['KB_AUTH_PEPPER'] + '\\n')
 kek = base64.urlsafe_b64decode(kr['MASTER_KEK'] + '=' * (-len(kr['MASTER_KEK']) % 4))
 agent_key = base64.urlsafe_b64encode(
     derive_subkey(kek, 'internal-service-v2/agent-runtime')
@@ -784,16 +829,26 @@ mcp_key = base64.urlsafe_b64encode(
 ).decode().rstrip('=')
 open('secrets/mcp_gateway_key.txt', 'w').write(mcp_key + '\\n')
 " > .env
-chmod 600 secrets/agent_runtime_key.txt secrets/mcp_gateway_key.txt
+chmod 600 secrets/master_kek.txt secrets/auth_pepper.txt \\
+  secrets/agent_runtime_key.txt secrets/mcp_gateway_key.txt
 
 # Generate fresh rotated SESSION_HMAC_KEY and least-privilege database role passwords
-python3 -c "import secrets, base64; print('SESSION_HMAC_KEY=' + \
-base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip('='))" >> .env
-python3 -c "import secrets; print('POSTGRES_PASSWORD=' + secrets.token_hex(24))" >> .env
-python3 -c "import secrets; print('KANBAN_APP_DB_PASSWORD=' + secrets.token_hex(24))" >> .env
-python3 -c "import secrets; print('KANBAN_MIGRATOR_DB_PASSWORD=' + secrets.token_hex(24))" >> .env
-python3 -c "import secrets; print('KANBAN_RELAY_DB_PASSWORD=' + secrets.token_hex(24))" >> .env
-chmod 600 .env
+python3 -c "import secrets, base64
+s = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip('=')
+open('secrets/session_hmac_key.txt', 'w').write(s + '\\n')
+print('SESSION_HMAC_KEY=' + s)" >> .env
+python3 -c "import secrets
+for name, env_var in [
+    ('postgres_password', 'POSTGRES_PASSWORD'),
+    ('kanban_app_password', 'KANBAN_APP_DB_PASSWORD'),
+    ('kanban_migrator_password', 'KANBAN_MIGRATOR_DB_PASSWORD'),
+    ('kanban_relay_password', 'KANBAN_RELAY_DB_PASSWORD'),
+]:
+    pw = secrets.token_hex(24)
+    open(f'secrets/{name}.txt', 'w').write(pw + '\\n')
+    print(f'{env_var}={pw}')
+" >> .env
+chmod 600 .env secrets/*.txt
 ```
 
 #### Step 2: Create Full Encrypted Backup Including Attachments & Keyring

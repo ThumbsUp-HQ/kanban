@@ -215,12 +215,12 @@
   background: var(--bg-hover);
   color: var(--fg-primary);
   font-weight: 600;
-  padding: 0.625rem 0.875rem;
+  padding: 0.5rem 0.625rem;
   border-bottom: 1px solid var(--border-strong);
 }
 
 .kb-doc-td {
-  padding: 0.625rem 0.875rem;
+  padding: 0.5rem 0.625rem;
   border-bottom: 1px solid var(--border-subtle);
   color: var(--fg-secondary);
 }

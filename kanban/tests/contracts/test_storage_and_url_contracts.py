@@ -447,6 +447,7 @@ def _assert_agent_runtime_parity(
         "docker-compose.yml",
         "deploy/compose/docker-compose.yml",
         "kanban/ops/compose_export.py",
+        "kanban/standalone/compose_export.py",
         "kanban/standalone/export_service.py",
     }:
         assert "KANBAN_SERVICE_KEY_FILE" in agent_env, (

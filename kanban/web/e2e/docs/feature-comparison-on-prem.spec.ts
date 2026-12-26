@@ -35,9 +35,30 @@ async function openFeatureComparison(page: Page, theme: 'light' | 'dark'): Promi
   await expect(cells.nth(1)).toHaveText('✅');
 }
 
+async function computeRowBadgeOffset(
+  page: Page,
+  projectName: string,
+): Promise<{ dx: number; dy: number }> {
+  const rowBox = await page.locator(ROW_SELECTOR).first().boundingBox();
+  const statusBox = await page.locator(`${ROW_SELECTOR} td:nth-child(2)`).first().boundingBox();
+  if (projectName === 'desktop' && rowBox && rowBox.x >= 32) {
+    return { dx: -28, dy: Math.max(0, Math.round((rowBox.height - 22) / 2)) };
+  }
+  if (rowBox && statusBox) {
+    // Place badge in the trailing gap before the 👍kanban status cell so it never occludes
+    // "On-Prem Multi-Container" text or overflows the mobile/tablet viewport.
+    return {
+      dx: Math.round(statusBox.x - rowBox.x - 14),
+      dy: -11,
+    };
+  }
+  return { dx: -28, dy: 0 };
+}
+
 test.describe('Docs Center: On-Prem Multi-Container feature comparison row', () => {
   test('light theme shows the supported status for the 👍kanban column', async ({ page }, testInfo) => {
     await openFeatureComparison(page, 'light');
+    const badgeOffset = await computeRowBadgeOffset(page, testInfo.project.name);
     await annotatedScreenshot(page, testInfo, {
       name: '01-feature-comparison-on-prem-light',
       annotations: [
@@ -45,6 +66,7 @@ test.describe('Docs Center: On-Prem Multi-Container feature comparison row', () 
           selector: ROW_SELECTOR,
           label: 'On-Prem Multi-Container | ✅',
           note: 'Promoted from unsupported to supported',
+          badgeOffset,
         },
       ],
     });
@@ -52,6 +74,7 @@ test.describe('Docs Center: On-Prem Multi-Container feature comparison row', () 
 
   test('dark theme shows the supported status for the 👍kanban column', async ({ page }, testInfo) => {
     await openFeatureComparison(page, 'dark');
+    const badgeOffset = await computeRowBadgeOffset(page, testInfo.project.name);
     await annotatedScreenshot(page, testInfo, {
       name: '02-feature-comparison-on-prem-dark',
       annotations: [
@@ -59,6 +82,7 @@ test.describe('Docs Center: On-Prem Multi-Container feature comparison row', () 
           selector: ROW_SELECTOR,
           label: 'On-Prem Multi-Container | ✅',
           note: 'Dark theme',
+          badgeOffset,
         },
       ],
     });

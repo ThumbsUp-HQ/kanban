@@ -1,7 +1,9 @@
 # API, Security & Infrastructure Specialist Gate Review: KAN-868
 
+> **Round 2 Remediation Status (Pending Fresh Specialist Audit):** Round 1 Clean-Room Reality Checker remediations have been implemented on branch `swarm-b-868-fix-0c4512e0` (based on `main@9e692b67`): bounded `O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK` secret reads + query-string HMAC signing + strict client cert principal matching (`kanban/security/service_auth.py`), real `RespValkeyStreamClient` wiring into `database/outbox/relay.py:main()`, Compose `valkey_acl` + `depends_on: valkey`, exporter `*_FILE` / 32-byte KEK / `KB_PUBLIC_ORIGIN` / `sandbox` profile parity (`kanban/ops/compose_export.py`, `kanban/standalone/compose_export.py`, `kanban/standalone/export_service.py`), and fail-closed `KeyMaterialError`/`SecretFileError` startup + reachable Tier B sandbox probing (`kanban/app.py`). A fresh native `backend-architect` / `security-engineer` specialist audit is pending on this final committed Round 2 branch SHA prior to merge.
+
 - **Ticket:** `KAN-868` (`[KB-COMPOSE-MULTICONTAINER-COMPLETE] Wire 5-Network On-Prem Multi-Container Stack (mcp-server internal_hmac/JWKS, RemoteSandboxTierBRunner, *_FILE Secret DSNs & Caddy SPA) and Promote Matrix Row to ✅`)
-- **Reviewed Commit:** `3a10e6577e5e2f3b6b7118876218487b3892496d` (remediated from `961d6fdbe9217a76dda6648d8b3872cdab5639e4`)
+- **Prior Reviewed Commit:** `3a10e6577e5e2f3b6b7118876218487b3892496d` (remediated from `961d6fdbe9217a76dda6648d8b3872cdab5639e4`)
 - **Worktree:** `/home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-868-5eb7afcb`
 - **Reviewer:** `backend-architect` (Native Custom Subagent)
 

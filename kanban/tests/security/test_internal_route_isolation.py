@@ -42,6 +42,8 @@ from kanban.tests.security.helpers import (
 )
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -846,3 +848,165 @@ def test_case_4_service_auth_unit_and_x509_client_cert_branches(
     assert (
         verify_internal_service_auth(req_fb, allowed_principals=("mcp-gateway",)) == "mcp-gateway"
     )
+
+
+def test_case_5_service_auth_bounded_secret_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Case 5: Secret file O_NOFOLLOW bounds, mode/UID checks, and zero leakage."""
+    from kanban.security.keys import KeyMaterialError  # noqa: PLC0415
+
+    for var in (
+        "KANBAN_KEYRING_FILE",
+        "KB_KEYRING_PATH",
+        "KANBAN_MASTER_KEK",
+        "KB_MASTER_KEK_B64",
+        "KANBAN_MASTER_KEK_FILE",
+        "KANBAN_SERVICE_KEY_FILE",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    valid_key_b64 = _b64(b"\x33" * 32)
+    valid_svc_file = tmp_path / "svc_key.txt"
+    valid_svc_file.write_text(valid_key_b64 + "\n", encoding="utf-8")
+    valid_svc_file.chmod(0o400)
+    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(valid_svc_file))
+    assert derive_internal_service_key("mcp-gateway") == b"\x33" * 32
+
+    sym_svc = tmp_path / "svc_link.txt"
+    sym_svc.symlink_to(valid_svc_file)
+    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(sym_svc))
+    with pytest.raises(KeyMaterialError, match="symlink") as sym_exc:
+        derive_internal_service_key("mcp-gateway")
+    assert str(sym_svc) not in str(sym_exc.value)
+    assert sym_exc.value.__cause__ is None
+
+    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(tmp_path))
+    with pytest.raises(KeyMaterialError, match="regular file"):
+        derive_internal_service_key("mcp-gateway")
+
+    oversize = tmp_path / "oversize.txt"
+    oversize.write_text("A" * 5000, encoding="utf-8")
+    oversize.chmod(0o600)
+    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(oversize))
+    with pytest.raises(KeyMaterialError, match="exceeds 4096"):
+        derive_internal_service_key("mcp-gateway")
+
+    unsafe = tmp_path / "unsafe.txt"
+    unsafe.write_text(valid_key_b64, encoding="utf-8")
+    unsafe.chmod(0o666)
+    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(unsafe))
+    with pytest.raises(KeyMaterialError, match="unsafe permissions"):
+        derive_internal_service_key("mcp-gateway")
+
+    bad_val = tmp_path / "bad_val.txt"
+    bad_val.write_text("SECRET_FRAGMENT_NOT_BASE64!", encoding="utf-8")
+    bad_val.chmod(0o600)
+    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(bad_val))
+    with pytest.raises(KeyMaterialError) as bad_exc:
+        derive_internal_service_key("mcp-gateway")
+    assert "SECRET_FRAGMENT_NOT_BASE64" not in str(bad_exc.value)
+    assert bad_exc.value.__cause__ is None
+
+
+def test_case_5b_service_auth_kek_file_and_uid_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Case 5b: UID mismatch check and KANBAN_MASTER_KEK_FILE O_NOFOLLOW bounds."""
+    from kanban.security import keys as keys_mod  # noqa: PLC0415
+    from kanban.security.keys import KeyMaterialError  # noqa: PLC0415
+
+    for var in (
+        "KANBAN_KEYRING_FILE",
+        "KB_KEYRING_PATH",
+        "KANBAN_MASTER_KEK",
+        "KB_MASTER_KEK_B64",
+        "KANBAN_MASTER_KEK_FILE",
+        "KANBAN_SERVICE_KEY_FILE",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    valid_svc_file = tmp_path / "svc_key.txt"
+    valid_svc_file.write_text(_b64(b"\x33" * 32) + "\n", encoding="utf-8")
+    valid_svc_file.chmod(0o400)
+
+    def _reject_uid(_st: object) -> None:
+        msg = "Key file owner mismatch"
+        raise KeyMaterialError(msg)
+
+    monkeypatch.setattr(keys_mod, "_validate_posix_uid", _reject_uid)
+    monkeypatch.setenv("KANBAN_SERVICE_KEY_FILE", str(valid_svc_file))
+    with pytest.raises(KeyMaterialError, match="owner mismatch"):
+        derive_internal_service_key("mcp-gateway")
+    monkeypatch.undo()
+
+    monkeypatch.delenv("KANBAN_SERVICE_KEY_FILE", raising=False)
+    kek_sym = tmp_path / "kek_sym.txt"
+    kek_sym.symlink_to(valid_svc_file)
+    monkeypatch.setenv("KANBAN_MASTER_KEK_FILE", str(kek_sym))
+    with pytest.raises(KeyMaterialError, match="symlink") as kek_exc:
+        derive_internal_service_key("kanban-api")
+    assert str(kek_sym) not in str(kek_exc.value)
+    assert kek_exc.value.__cause__ is None
+
+
+def test_case_6_service_auth_query_signing_and_cert_matching() -> None:
+    """Case 6: Query-string signing tampering and tightened cert principal matching."""
+    km = KeyMaterial(master_kek=b"a" * 32, auth_pepper=b"b" * 32, session_hmac_key=b"c" * 32)
+    q_hdr = create_internal_service_auth_header(
+        principal="mcp-gateway",
+        method="GET",
+        path="/internal/v1/mcp/introspect?limit=10",
+        body_bytes=b"",
+        key_material=km,
+    )
+    req_q_ok = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/internal/v1/mcp/introspect",
+            "query_string": b"limit=10",
+            "headers": [(b"x-kb-internal-auth", q_hdr.encode("ascii"))],
+        }
+    )
+    assert (
+        verify_internal_service_auth(req_q_ok, allowed_principals=("mcp-gateway",), key_material=km)
+        == "mcp-gateway"
+    )
+    req_q_tampered = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/internal/v1/mcp/introspect",
+            "query_string": b"limit=999",
+            "headers": [(b"x-kb-internal-auth", q_hdr.encode("ascii"))],
+        }
+    )
+    with pytest.raises(ProblemException) as q_exc:
+        verify_internal_service_auth(
+            req_q_tampered, allowed_principals=("mcp-gateway",), key_material=km
+        )
+    assert q_exc.value.status == 401
+
+    for spoofed in (
+        {"cn": "mcp-gateway.attacker.com"},
+        {"san": ["https://attacker.example/sa/mcp-gateway"]},
+        {"san": ["evil:mcp-gateway"]},
+        {"cn": "mcp-gateway", "san": ["agent-runtime"]},
+    ):
+        req_spoof = Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/internal/v1/mcp/introspect",
+                "headers": [],
+                "client_cert": spoofed,
+            }
+        )
+        with pytest.raises(ProblemException) as cert_exc:
+            verify_internal_service_auth(
+                req_spoof, allowed_principals=("mcp-gateway", "agent-runtime")
+            )
+        assert cert_exc.value.status == 401

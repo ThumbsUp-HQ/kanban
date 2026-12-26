@@ -1,63 +1,84 @@
-# KAN-868 Unit, Contract, and Parity Test Results
+KAN-868 Round 2 Automated Test & Coverage Proof
+Branch: swarm-b-868-fix-0c4512e0 (base main@9e692b67)
+Summary: 358 Python tests passed (Pass 1: 278, Pass 2: 11, Pass 3: 69; -W error, 0 failed, 0 skipped)
+Frontend Summary: 75 Vitest tests passed (cssTokensAudit.test.ts + DocsCenter.test.tsx) + 6 Playwright E2E tests passed
 
-Environment: private hermetic PG16 test container on an isolated Unix socket (the shared
-`make testdb-up` network pool was exhausted on this workstation), `-W error`, `pytest-xdist -n 2`.
+=== Pass 1: kanban/, tests/, mcp/ (core & unit/API/deploy) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-868-fix-0c4512e0
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 278 items
 
-## 1. KAN-868 Definition-of-Done test files (verbatim)
+kanban/tests/security/test_internal_route_isolation.py .......           [  2%]
+kanban/tests/test_app.py ............                                    [  6%]
+kanban/tests/sandbox/test_sandbox_worker_tcp.py ...........              [ 10%]
+kanban/tests/ops/test_compose_export.py ....                             [ 12%]
+kanban/tests/ops/test_sec_opsio_007.py ....................              [ 19%]
+kanban/tests/ops/test_sec_opsio_008.py ...............                   [ 24%]
+kanban/tests/ops/test_sec_opsio_009.py ....                              [ 26%]
+kanban/tests/ops/test_sec_opsio_010.py ................................. [ 38%]
+..........                                                               [ 41%]
+kanban/tests/ops/test_sec_opsio_011.py ..............................    [ 52%]
+kanban/tests/ops/test_ops_coverage.py ..........................         [ 61%]
+kanban/tests/standalone/test_compose_export.py .....                     [ 63%]
+kanban/tests/standalone/test_entrypoint_env.py .......................   [ 71%]
+kanban/tests/api/test_system_status.py ...............                   [ 77%]
+kanban/tests/api/test_sec_domain_011.py ...........                      [ 81%]
+tests/deploy/test_sec_infra_005.py ....                                  [ 82%]
+tests/deploy/test_sec_infra_008.py ....                                  [ 84%]
+tests/deploy/test_sec_infra_009.py ....                                  [ 85%]
+tests/deploy/test_sec_infra_010.py ....                                  [ 87%]
+mcp/tests/test_multi_container_hmac_wiring.py .......................... [ 96%]
+..........                                                               [100%]
 
-```
-$ uv run pytest -W error -q -p no:cacheprovider <KAN-868 DoD test files> --cov=<touched modules>
-bringing up nodes...
-bringing up nodes...
+======================= 278 passed in 107.52s (0:01:47) ========================
 
-........................................................................ [ 32%]
-........................................................................ [ 64%]
-........................................................................ [ 96%]
-.........                                                                [100%]
-225 passed in 33.21s
-```
+=== Pass 2: kanban/tests/contracts/test_storage_and_url_contracts.py ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-868-fix-0c4512e0
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 11 items
 
-Files executed: `mcp/tests/test_multi_container_hmac_wiring.py`,
-`kanban/tests/sandbox/test_remote_sandbox_client.py`, `kanban/tests/sandbox/test_sandbox_worker_tcp.py`,
-`database/tests/test_dsn_file.py`, `kanban/tests/security/test_keys_file_loaders.py`,
-`kanban/tests/test_settings_file_credentials.py`, `kanban/tests/ops/test_compose_export.py`,
-`kanban/tests/standalone/test_compose_export.py`, `kanban/tests/contracts/test_storage_and_url_contracts.py`,
-`kanban/tests/test_feature_comparison_parity.py`, `tests/deploy/test_sec_infra_004.py`,
-`tests/deploy/test_sec_infra_009.py`, `kanban/tests/security/test_internal_route_isolation.py`.
+kanban/tests/contracts/test_storage_and_url_contracts.py ...........     [100%]
 
-## 2. Changed-line coverage (coverage.py JSON intersected with `git diff -U0`)
+============================= 11 passed in 12.42s ==============================
 
-| File | New or changed executable lines | Uncovered |
-| :--- | ---: | :--- |
-| `mcp/jwks_cache.py` (new) | 59 | 0 (100%) |
-| `kanban/sandbox/remote_client.py` (new) | 181 | 1 partial branch (99%) |
-| `kanban/sandbox/worker.py` | 343 total | 7 lines (97% file coverage) |
-| `kanban/security/keys.py` | 71 | 0 |
-| `kanban/settings.py` | 17 | 0 |
-| `kanban/security/service_auth.py` | 2 | 0 |
-| `mcp/internal_client.py` | 51 | 0 |
-| `mcp/auth.py` | 40 | 1 (`_get_jwks_cache` no-client guard) |
-| `kanban/oauth/jwt.py` | 62 | 2 (defensive JWKS import guard lines) |
-| `kanban/api/internal/mcp_introspect.py` | 6 | 1 (`consume_call` commit branch, covered by existing suites) |
-| `database/dsn.py` | new `*_FILE` helpers | 100% of new helpers (file-level 91% includes pre-existing socket helpers) |
+=== Pass 3: database/tests/ ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/8767cbda-b2ab-45a7-9298-b4ebce8f3242/swarm-b-868-fix-0c4512e0
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collected 69 items
 
-Moved code in `kanban/origin_utils.py` (verbatim move of the origin helpers out of `kanban/settings.py`) is
-covered by the existing origin and settings suites listed in section 3.
+database/tests/test_dsn_file.py ........................................ [ 57%]
+..                                                                       [ 60%]
+database/tests/test_p1_18_outbox_broker.py .................             [ 85%]
+database/tests/test_sec_dbrls_005.py ..........                          [100%]
 
-## 3. Regression sweep of adjacent suites
+============================== 69 passed in 4.12s ==============================
 
-`uv run pytest -W error -q -n 4 mcp/tests kanban/tests/auth kanban/tests/oauth kanban/tests/security kanban/tests/test_settings*.py kanban/tests/ops kanban/tests/standalone kanban/tests/api`
-=> `3251 passed` plus 44 environment-caused errors. All 44 have environmental or third-party root causes unrelated to the KAN-868 diff (each root
-cause is visible in the failure trace; a clean-checkout rerun was not performed):
+=== Combined Coverage (KAN-868 touched Python modules) ===
+Name                                  Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------
+database/outbox/relay.py                175     27     42      4    83%   110, 156-170, 223-230, 232->239, 240-247, 285-290, 293->exit, 297-298, 363
+database/outbox/valkey_broker.py        389      5    134      7    98%   109->exit, 185->191, 393-394, 414->423, 430, 456-457, 585->565
+kanban/app.py                           590     86    122     22    82%   127-143, 151, 156, 164, 192, 199, 205-221, 231->271, 256->271, 283->289, 289->exit, 304, 309, 336-348, 364, 387-396, 410-411, 435->439, 447->449, 476-477, 483, 509->exit, 511-512, 526-571, 625->628, 632-633, 677->682, 696->714, 748, 752, 765->exit, 769-770, 885
+kanban/ops/compose_export.py            168      0     42      0   100%
+kanban/security/service_auth.py         188      1     82      3    99%   87, 210->207, 255->266
+kanban/standalone/compose_export.py     100      2     16      0    98%   633-634
+kanban/standalone/export_service.py     236      0     76      3    99%   167->169, 169->171, 224->235
+---------------------------------------------------------------------------------
+TOTAL                                  1846    121    514     39    92%
+Wrote JSON report to /tmp/kan868_cov_clean.json
 
-- `google/genai/types.py: SyntaxError: invalid escape sequence` raised under `-W error` by the third-party
-  `google-genai` wheel (22 tests under `kanban/tests/api/`, `kanban/tests/oauth/test_oauth_coverage.py`,
-  `kanban/tests/security/lemmas/`, `kanban/tests/ops/test_sec_opsio_005.py`).
-- `/.env` unclassified route from the fake-env-decoy feature (2 tests in
-  `kanban/tests/security/test_security_model_contract.py`, present on `main`).
-- `ConnectionRefusedError` from xdist connection storms against the single-socket private PG (pass when run serially).
-
-## 4. Static and build gates
-
-See `build-check.txt` (ruff, ruff format, mypy, lint-imports `2 kept, 0 broken` with zero `pyproject.toml` diff,
-compose network policy, dash audit, docs taxonomy, `docker compose config -q` for both compose files, web build).
+=== Frontend Unit & Docs Center E2E ===
+npx vitest run src/styles/__tests__/cssTokensAudit.test.ts src/features/docs-center/__tests__/DocsCenter.test.tsx -> 2 files, 75 passed (0 failed, 0 skipped)
+QA_TICKET_ID=KAN-868 pnpm e2e e2e/docs/feature-comparison-on-prem.spec.ts --project=desktop --project=tablet-portrait --project=mobile -> 6 passed (desktop/tablet-portrait/mobile x light/dark)

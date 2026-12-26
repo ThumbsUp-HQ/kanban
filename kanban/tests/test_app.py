@@ -12,6 +12,7 @@ from starlette.routing import Mount
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from database.dsn import SecretFileError
 from database.session import RLSRoleViolationError, RLSSessionFactory
 from kanban.api.v1.oauth import OAuth2Error
 from kanban.app import (
@@ -21,6 +22,7 @@ from kanban.app import (
     create_app,
     lifespan,
 )
+from kanban.security.keys import KeyMaterialError
 from kanban.settings import Settings
 
 if TYPE_CHECKING:
@@ -164,8 +166,16 @@ def _make_mock_session_factory() -> MagicMock:
 
 
 @pytest.mark.asyncio
-async def test_app_lifespan_and_bootstrap_coverage(test_settings: Settings) -> None:
+async def test_app_lifespan_and_bootstrap_coverage(
+    test_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Test application lifespan context and bootstrap state coverage."""
+    monkeypatch.setattr(
+        "kanban.app.load_key_material",
+        lambda _s: MagicMock(
+            master_kek_kid="kid1", master_kek=b"0" * 32, session_hmac_key=b"1" * 32
+        ),
+    )
     app = create_app(test_settings)
 
     # Lifespan startup with realtime hub, owned engine, and background jobs enabled
@@ -245,6 +255,21 @@ async def test_app_lifespan_and_bootstrap_coverage(test_settings: Settings) -> N
     app_err.state.mcp_app = None
     with patch("importlib.import_module", side_effect=ImportError("No module")):
         _mount_mcp_surfaces(app_err)
+
+
+def test_bootstrap_runtime_state_fails_closed_on_secret_errors(test_settings: Settings) -> None:
+    """_bootstrap_runtime_state fails closed loudly on KeyMaterialError and SecretFileError."""
+    for secret_err in (
+        KeyMaterialError("Key file for KANBAN_MASTER_KEK_FILE has unsafe permissions"),
+        SecretFileError("KANBAN_DB_PASSWORD_FILE: cannot open secret file (EACCES)"),
+    ):
+        app_secret_fail = create_app(test_settings)
+        app_secret_fail.state.settings = MagicMock(database_url="postgresql+asyncpg://localhost/db")
+        with (
+            patch("kanban.app.load_key_material", side_effect=secret_err),
+            pytest.raises(type(secret_err)),
+        ):
+            _bootstrap_runtime_state(app_secret_fail)
 
 
 @pytest.mark.asyncio

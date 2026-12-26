@@ -136,9 +136,14 @@ def test_category1_valid_rfc_domains_and_carryover_export(
     env_map = _parse_env_file(summary.env_path)
     assert env_map["KB_DOMAIN"] == valid_domain
     assert env_map["KB_PUBLIC_ORIGIN"] == f"https://{valid_domain}"
-    assert env_map["KB_MASTER_KEK_B64"] == kek_b64
-    assert env_map["KB_AUTH_PEPPER_B64"] == pepper_b64
-    assert env_map["KB_SESSION_HMAC_KEY_B64"] != old_sess_b64
+    assert "KB_MASTER_KEK_B64" not in env_map
+    assert (out_dir / "secrets" / "master_kek.txt").read_text(encoding="utf-8").strip() == kek_b64
+    assert (out_dir / "secrets" / "auth_pepper.txt").read_text(
+        encoding="utf-8"
+    ).strip() == pepper_b64
+    assert (out_dir / "secrets" / "session_hmac_key.txt").read_text(
+        encoding="utf-8"
+    ).strip() != old_sess_b64
 
 
 # ---------------------------------------------------------------------------
@@ -313,7 +318,7 @@ def test_category3_valkey_auth_healthcheck_and_mode_parity(tmp_path: Path) -> No
     assert hc_test != ["CMD", "valkey-cli", "ping"]
 
     # Verify the exact POSIX sed command in the emitted healthcheck extracts the
-    # generated Valkey password cleanly and matches .env.production and .env.api.
+    # generated Valkey password cleanly and matches *_FILE ACL wiring (zero .env.* secrets).
     acl_path = out_dir / "secrets" / "valkey_acl.txt"
     acl_text = acl_path.read_text(encoding="utf-8")
     assert acl_text.startswith("user default on >")
@@ -328,11 +333,18 @@ def test_category3_valkey_auth_healthcheck_and_mode_parity(tmp_path: Path) -> No
         text=True,
         check=True,
     ).stdout.rstrip("\r\n")
-    prod_env = _parse_env_file(summary.env_path)
-    api_env = _parse_env_file(out_dir / ".env.api")
-    assert extracted_pw == prod_env["VALKEY_PASSWORD"]
     assert len(extracted_pw) >= 32
-    assert api_env["KANBAN_VALKEY_URL"] == f"valkey://default:{extracted_pw}@valkey:6379/0"
+    assert acl_text.strip() == f"user default on >{extracted_pw} ~* &* +@all"
+    for split_env in (".env.api", ".env.migrate", ".env.relay"):
+        assert not (out_dir / split_env).exists()
+    assert (
+        compose_cfg["services"]["kanban-api"]["environment"]["KANBAN_VALKEY_ACL_FILE"]
+        == "/run/secrets/valkey_acl"
+    )
+    assert (
+        compose_cfg["services"]["outbox-relay"]["environment"]["KANBAN_VALKEY_ACL_FILE"]
+        == "/run/secrets/valkey_acl"
+    )
 
     # Re-exporting over the same valid directory succeeds and preserves valid structure
     summary2 = export_production_bundle(out_dir, domain="valkey.kanban.example")
@@ -392,7 +404,7 @@ def test_category4_atomic_0600_from_os_open_under_umask_0000_and_concurrency(
     finally:
         os.umask(old_umask)
 
-    # 4 env files (.env.production, .env.api, .env.migrate, .env.relay) + 7 secrets/*.txt = 11 files
+    # 1 non-secret .env.production + 10 secrets/*.txt = 11 atomic 0600 files
     assert len(birth_modes) == 11
     for path_str, flags, req_mode, birth_mode in birth_modes:
         assert (flags & expected_flags) == expected_flags, f"Missing atomic flags on {path_str}"
@@ -405,15 +417,16 @@ def test_category4_atomic_0600_from_os_open_under_umask_0000_and_concurrency(
     assert stat.S_IMODE((out_dir / "secrets").stat().st_mode) == 0o700
     for target in (
         out_dir / ".env.production",
-        out_dir / ".env.api",
-        out_dir / ".env.migrate",
-        out_dir / ".env.relay",
         out_dir / "secrets" / "postgres_password.txt",
         out_dir / "secrets" / "kanban_app_password.txt",
         out_dir / "secrets" / "kanban_migrator_password.txt",
         out_dir / "secrets" / "kanban_relay_password.txt",
         out_dir / "secrets" / "agent_runtime_key.txt",
+        out_dir / "secrets" / "mcp_gateway_key.txt",
         out_dir / "secrets" / "valkey_acl.txt",
+        out_dir / "secrets" / "master_kek.txt",
+        out_dir / "secrets" / "auth_pepper.txt",
+        out_dir / "secrets" / "session_hmac_key.txt",
     ):
         assert stat.S_IMODE(target.stat().st_mode) == 0o600
 

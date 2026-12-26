@@ -96,14 +96,18 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
     assert agent_env == {
         "KANBAN_API_BASE_URL": "http://kanban-api:8000",
         "KANBAN_REPO_MIRROR_DIR": "/var/lib/kanban/data/git-mirrors",
-        "KB_MASTER_KEK_B64": "${KB_MASTER_KEK_B64}",
+        "KANBAN_SERVICE_KEY_FILE": "/run/secrets/agent_runtime_key",
     }
+    assert "agent_runtime_key" in set(services["agent-runtime"].get("secrets") or [])
     assert "env_file" not in services["agent-runtime"]
     for forbidden_secret in (
         "POSTGRES_PASSWORD",
         "KANBAN_APP_PASSWORD",
         "KANBAN_MIGRATOR_PASSWORD",
         "VALKEY_PASSWORD",
+        "KB_MASTER_KEK_B64",
+        "KANBAN_MASTER_KEK",
+        "KANBAN_MASTER_KEK_FILE",
         "KB_AUTH_PEPPER_B64",
         "KB_SESSION_HMAC_KEY_B64",
     ):
@@ -121,9 +125,20 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
 
     assert "postgres" in services
     assert set(services["postgres"]["networks"]) == {"data_net"}
+    assert services["postgres"]["environment"]["POSTGRES_PASSWORD_FILE"] == (
+        "/run/secrets/postgres_password"
+    )
+    assert "./init-db-roles.sh:/docker-entrypoint-initdb.d/01-kanban-roles.sh:ro" in (
+        services["postgres"].get("volumes") or []
+    )
+    assert (out_dir / "init-db-roles.sh").is_file()
 
     assert "valkey" in services
     assert set(services["valkey"]["networks"]) == {"data_net"}
+    assert "--aclfile" in services["valkey"]["command"]
+    assert "valkey_acl" in set(services["valkey"].get("secrets") or [])
+    assert "valkey_acl" in set(services["outbox-relay"].get("secrets") or [])
+    assert services["outbox-relay"]["depends_on"]["valkey"]["condition"] == "service_healthy"
 
     # 2. Verify Caddyfile content
     assert summary.caddyfile_path.is_file()
@@ -169,7 +184,7 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
     assert services["kanban-api"]["environment"]["KANBAN_SANDBOX_ADDR"] == "script-sandbox:8765"
     assert services["script-sandbox"]["environment"]["KANBAN_SANDBOX_TCP_ADDR"] == "0.0.0.0:8765"
 
-    # 3. Verify .env.production permissions and secret carryover / rotation
+    # 3. Verify .env.production holds non-secret metadata only and secrets/* hold *_FILE values
     assert summary.env_path.is_file()
     mode = stat.S_IMODE(summary.env_path.stat().st_mode)
     assert mode == 0o600
@@ -182,21 +197,29 @@ def test_compose_export_with_keyring_carryover(tmp_path: Path) -> None:  # noqa:
             env_vars[k.strip()] = v.strip()
 
     assert env_vars["KB_DOMAIN"] == domain
-    # Preserved secrets
-    assert env_vars["KB_MASTER_KEK_B64"] == master_kek
-    assert env_vars["KB_AUTH_PEPPER_B64"] == auth_pepper
     assert env_vars["KB_TRUSTED_PROXIES"] == "172.28.0.0/16"
+    for plaintext_secret_key in (
+        "KB_MASTER_KEK_B64",
+        "KB_AUTH_PEPPER_B64",
+        "KB_SESSION_HMAC_KEY_B64",
+        "POSTGRES_PASSWORD",
+        "KANBAN_APP_PASSWORD",
+        "KANBAN_MIGRATOR_PASSWORD",
+        "KANBAN_RELAY_PASSWORD",
+        "VALKEY_PASSWORD",
+    ):
+        assert plaintext_secret_key not in env_vars
 
-    # Rotated session key: MUST be distinct from old_session_key!
-    assert "KB_SESSION_HMAC_KEY_B64" in env_vars
-    assert env_vars["KB_SESSION_HMAC_KEY_B64"] != old_session_key
-    assert len(env_vars["KB_SESSION_HMAC_KEY_B64"]) >= 32
-
-    # Freshly generated database passwords
-    assert "POSTGRES_PASSWORD" in env_vars
-    assert "KANBAN_APP_PASSWORD" in env_vars
-    assert "KANBAN_MIGRATOR_PASSWORD" in env_vars
-    assert "VALKEY_PASSWORD" in env_vars
+    secrets_dir = out_dir / "secrets"
+    assert (secrets_dir / "master_kek.txt").read_text(encoding="utf-8").strip() == master_kek
+    assert (secrets_dir / "auth_pepper.txt").read_text(encoding="utf-8").strip() == auth_pepper
+    session_val = (secrets_dir / "session_hmac_key.txt").read_text(encoding="utf-8").strip()
+    assert session_val != old_session_key
+    assert len(session_val) >= 32
+    assert (
+        (secrets_dir / "valkey_acl.txt").read_text(encoding="utf-8").startswith("user default on >")
+    )
+    assert (secrets_dir / "agent_runtime_key.txt").read_text(encoding="utf-8").strip()
 
 
 def test_compose_export_without_keyring(tmp_path: Path) -> None:
@@ -214,10 +237,74 @@ def test_compose_export_without_keyring(tmp_path: Path) -> None:
     assert mode == 0o600
 
     env_content = summary.env_path.read_text(encoding="utf-8")
-    assert "KB_MASTER_KEK_B64=" in env_content
-    assert "KB_AUTH_PEPPER_B64=" in env_content
-    assert "KB_SESSION_HMAC_KEY_B64=" in env_content
     assert "KB_TRUSTED_PROXIES=172.28.0.0/16" in env_content
+    assert "KB_MASTER_KEK_B64=" not in env_content
+    for secret_name in (
+        "master_kek.txt",
+        "auth_pepper.txt",
+        "session_hmac_key.txt",
+        "postgres_password.txt",
+        "kanban_app_password.txt",
+        "kanban_migrator_password.txt",
+        "kanban_relay_password.txt",
+        "agent_runtime_key.txt",
+        "mcp_gateway_key.txt",
+        "valkey_acl.txt",
+    ):
+        assert (out_dir / "secrets" / secret_name).is_file()
+
+
+def test_compose_export_rejects_short_16_byte_root_key(tmp_path: Path) -> None:
+    """Root keys shorter than 32 bytes are rejected and fresh 32-byte keys minted."""
+    import pytest  # noqa: PLC0415
+
+    short_kr = tmp_path / "short_keyring.json"
+    short_kr.write_text(
+        json.dumps(
+            {
+                "MASTER_KEK": (base64.urlsafe_b64encode(b"\x11" * 16).decode("ascii").rstrip("=")),
+                "KB_AUTH_PEPPER": (
+                    base64.urlsafe_b64encode(b"\x22" * 32).decode("ascii").rstrip("=")
+                ),
+            }
+        ),
+        encoding="utf-8",
+    )
+    summary = export_production_bundle(
+        out_dir=tmp_path / "short_out",
+        keyring_path=short_kr,
+        domain="localhost",
+    )
+    assert summary.carried_over_secrets is False
+    minted_kek = (tmp_path / "short_out" / "secrets" / "master_kek.txt").read_text().strip()
+    assert len(base64.urlsafe_b64decode(minted_kek + "=" * (-len(minted_kek) % 4))) == 32
+
+    # Malformed non-base64url KEK also falls back cleanly
+    bad_b64_kr = tmp_path / "bad_b64_keyring.json"
+    bad_b64_kr.write_text(
+        json.dumps({"MASTER_KEK": "not!valid!b64", "KB_AUTH_PEPPER": "abc"}),
+        encoding="utf-8",
+    )
+    assert (
+        export_production_bundle(
+            out_dir=tmp_path / "bad_b64_out", keyring_path=bad_b64_kr
+        ).carried_over_secrets
+        is False
+    )
+
+    # Symlinked output directory and symlinked secrets directory fail closed
+    real_dir = tmp_path / "real_dir"
+    real_dir.mkdir()
+    sym_out = tmp_path / "sym_out"
+    sym_out.symlink_to(real_dir)
+    with pytest.raises(ValueError, match="symlinked directory"):
+        export_production_bundle(out_dir=sym_out)
+
+    sym_sec_out = tmp_path / "sym_sec_out"
+    sym_sec_out.mkdir()
+    (sym_sec_out / "secrets").symlink_to(real_dir)
+    with pytest.raises(ValueError, match="symlinked directory"):
+        export_production_bundle(out_dir=sym_sec_out)
 
 
 def test_compose_export_nonexistent_or_corrupt_keyring(tmp_path: Path) -> None:

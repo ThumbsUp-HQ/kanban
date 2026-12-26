@@ -266,7 +266,54 @@ def test_case_1_happy_path_exports_pass_network_and_scoped_auth(
 # ---------------------------------------------------------------------------
 
 
-def test_case_2_blocks_secret_over_sharing_superuser_db_wildcard_proxy_and_unhardened_containers(  # noqa: PLR0915
+def _assert_service_file_pointers(label: str, cfg: dict[str, Any], api_name: str) -> None:
+    """Assert services use least-privilege *_FILE pointers instead of raw passwords."""
+    api_env = cfg["services"][api_name]["environment"]
+    assert api_env["KANBAN_DB_USER"] == "kanban_app", f"{label} wrong DB user"
+    assert api_env["KANBAN_DB_PASSWORD_FILE"] == "/run/secrets/kanban_app_password"
+    assert api_env["KANBAN_MASTER_KEK_FILE"] == "/run/secrets/master_kek"
+    assert api_env["KANBAN_AUTH_PEPPER_FILE"] == "/run/secrets/auth_pepper"
+    assert api_env["KANBAN_SESSION_HMAC_KEY_FILE"] == "/run/secrets/session_hmac_key"
+
+    mig_env = cfg["services"]["kanban-migrate"]["environment"]
+    assert mig_env["KANBAN_DB_USER"] == "kanban_migrator"
+    assert mig_env["KANBAN_MIGRATOR_PASSWORD_FILE"] == "/run/secrets/kanban_migrator_password"
+
+    relay_env = cfg["services"]["outbox-relay"]["environment"]
+    assert relay_env["KANBAN_DB_USER"] == "kanban_relay"
+    assert relay_env["KANBAN_DB_PASSWORD_FILE"] == "/run/secrets/kanban_relay_password"
+
+
+def _assert_aux_services_isolated(label: str, cfg: dict[str, Any]) -> None:
+    """Assert auxiliary services never mount .env.production or receive root/foreign secrets."""
+    aux_services = ("agent-runtime", "mcp-server", "outbox-relay", "kanban-migrate")
+    services = cfg["services"]
+    for svc_name in aux_services:
+        assert svc_name in services, f"{label} missing {svc_name}"
+        svc = services[svc_name]
+        env_files = [str(f) for f in (svc.get("env_file") or [])]
+        assert ".env.production" not in env_files, (
+            f"{label} {svc_name} mounts monolithic .env.production"
+        )
+        env_map = svc.get("environment") or {}
+        if isinstance(env_map, dict):
+            disallowed = (
+                FORBIDDEN_ROOT_SECRETS_IN_AUX + PER_SERVICE_FORBIDDEN_ROLE_PASSWORDS[svc_name]
+            )
+            for forbidden in disallowed:
+                assert forbidden not in env_map, (
+                    f"{label} {svc_name} leaks {forbidden} in environment"
+                )
+                for env_val in env_map.values():
+                    assert f"${{{forbidden}" not in str(env_val), (
+                        f"{label} {svc_name} interpolates {forbidden}"
+                    )
+        svc_secrets = set(svc.get("secrets") or [])
+        assert "master_kek" not in svc_secrets
+        assert "postgres_password" not in svc_secrets
+
+
+def test_case_2_blocks_secret_over_sharing_superuser_db_wildcard_proxy_and_unhardened_containers(
     tmp_path: Path,
 ) -> None:
     """Enforce least-privilege secrets, kanban_app DB role, pinned images, and hardening."""
@@ -280,76 +327,18 @@ def test_case_2_blocks_secret_over_sharing_superuser_db_wildcard_proxy_and_unhar
     standalone_cfg = yaml.safe_load(standalone_raw)
 
     # 2a. Auxiliary containers MUST NOT mount monolithic .env.production or receive root secrets
-    aux_services = ("agent-runtime", "mcp-server", "outbox-relay", "kanban-migrate")
-    for label, cfg in (
-        ("compose_export.py", ops_cfg),
-        ("export_service.py", standalone_cfg),
-    ):
-        services = cfg["services"]
-        for svc_name in aux_services:
-            assert svc_name in services, f"{label} missing {svc_name}"
-            svc = services[svc_name]
-            env_files = [str(f) for f in (svc.get("env_file") or [])]
-            assert ".env.production" not in env_files, (
-                f"{label} {svc_name} mounts monolithic .env.production"
-            )
-            env_map = svc.get("environment") or {}
-            if isinstance(env_map, dict):
-                disallowed = (
-                    FORBIDDEN_ROOT_SECRETS_IN_AUX + PER_SERVICE_FORBIDDEN_ROLE_PASSWORDS[svc_name]
-                )
-                for forbidden in disallowed:
-                    assert forbidden not in env_map, (
-                        f"{label} {svc_name} leaks {forbidden} in environment"
-                    )
-                    for env_val in env_map.values():
-                        assert f"${{{forbidden}" not in str(env_val), (
-                            f"{label} {svc_name} interpolates {forbidden}"
-                        )
-            svc_secrets = set(svc.get("secrets") or [])
-            assert "master_kek" not in svc_secrets
-            assert "postgres_password" not in svc_secrets
+    _assert_aux_services_isolated("compose_export.py", ops_cfg)
+    _assert_aux_services_isolated("export_service.py", standalone_cfg)
 
-    # Verify split per-service .env.* files in compose_export.py strictly scope credentials
-    api_env_file = _parse_env_file(bundle_dir / ".env.api")
-    assert api_env_file["KANBAN_DATABASE_URL"].startswith("postgresql+asyncpg://kanban_app:")
-    assert "KB_MASTER_KEK_B64" in api_env_file
-    assert "KB_AUTH_PEPPER_B64" in api_env_file
-    assert "KB_SESSION_HMAC_KEY_B64" in api_env_file
-    assert "POSTGRES_PASSWORD" not in api_env_file
-    assert "KANBAN_MIGRATOR_PASSWORD" not in api_env_file
-    assert "KANBAN_RELAY_PASSWORD" not in api_env_file
-
-    mig_env_file = _parse_env_file(bundle_dir / ".env.migrate")
-    assert set(mig_env_file.keys()) == {"KANBAN_MIGRATOR_DATABASE_URL"}
-    assert mig_env_file["KANBAN_MIGRATOR_DATABASE_URL"].startswith(
-        "postgresql+asyncpg://kanban_migrator:"
-    )
-
-    relay_env_file = _parse_env_file(bundle_dir / ".env.relay")
-    assert set(relay_env_file.keys()) == {"KANBAN_RELAY_DATABASE_URL"}
-    assert relay_env_file["KANBAN_RELAY_DATABASE_URL"].startswith(
-        "postgresql+asyncpg://kanban_relay:"
-    )
+    # Verify zero plaintext .env.* secret files in compose_export.py; all credentials use *_FILE
+    for split_env in (".env.api", ".env.migrate", ".env.relay"):
+        assert not (bundle_dir / split_env).exists()
+    for svc_name, svc_cfg in ops_cfg["services"].items():
+        assert not svc_cfg.get("env_file"), f"compose_export.py {svc_name} must not mount env_file"
 
     # 2b. kanban / kanban-api connects strictly as kanban_app (never postgres superuser)
-    standalone_kanban_env = standalone_cfg["services"]["kanban"]["environment"]
-    assert standalone_kanban_env["KANBAN_DATABASE_URL"].startswith(
-        "postgresql+asyncpg://kanban_app:"
-    )
-    assert "${POSTGRES_USER" not in standalone_kanban_env["KANBAN_DATABASE_URL"]
-    assert "${POSTGRES_PASSWORD" not in standalone_kanban_env["KANBAN_DATABASE_URL"]
-
-    standalone_mig_env = standalone_cfg["services"]["kanban-migrate"]["environment"]
-    assert standalone_mig_env["KANBAN_MIGRATOR_DATABASE_URL"].startswith(
-        "postgresql+asyncpg://kanban_migrator:"
-    )
-    assert "${POSTGRES_USER" not in standalone_mig_env["KANBAN_MIGRATOR_DATABASE_URL"]
-
-    standalone_relay_env = standalone_cfg["services"]["outbox-relay"]["environment"]
-    assert standalone_relay_env["KANBAN_RELAY_DATABASE_URL"].startswith(
-        "postgresql+asyncpg://kanban_relay:"
-    )
+    _assert_service_file_pointers("compose_export.py", ops_cfg, "kanban-api")
+    _assert_service_file_pointers("export_service.py", standalone_cfg, "kanban")
 
     # 2c. Zero wildcard proxy flags, zero broad 172.28.0.0/16 proxy trust, zero unpinned infra
     for label, raw_text, cfg in (
@@ -393,16 +382,22 @@ def test_case_3_mode_compatibility_carryover_vs_fresh_and_runbook_parity(
     assert fresh_summary.carried_over_secrets is False
 
     fresh_prod = _parse_env_file(fresh_summary.env_path)
-    fresh_api = _parse_env_file(fresh_dir / ".env.api")
-    assert fresh_api["KB_MASTER_KEK_B64"] == fresh_prod["KB_MASTER_KEK_B64"]
-    assert fresh_api["KB_AUTH_PEPPER_B64"] == fresh_prod["KB_AUTH_PEPPER_B64"]
-    assert fresh_api["KB_SESSION_HMAC_KEY_B64"] == fresh_prod["KB_SESSION_HMAC_KEY_B64"]
     assert fresh_prod["KB_TRUSTED_PROXIES"] == "172.28.0.10/32,127.0.0.1/32"
+    for secret_key in (
+        "KB_MASTER_KEK_B64",
+        "KB_AUTH_PEPPER_B64",
+        "KB_SESSION_HMAC_KEY_B64",
+        "POSTGRES_PASSWORD",
+        "KANBAN_APP_PASSWORD",
+        "KANBAN_MIGRATOR_PASSWORD",
+        "KANBAN_RELAY_PASSWORD",
+        "VALKEY_PASSWORD",
+    ):
+        assert secret_key not in fresh_prod
 
-    # Derived agent_runtime_key matches fresh MASTER_KEK
-    fresh_kek_raw = base64.urlsafe_b64decode(
-        fresh_prod["KB_MASTER_KEK_B64"] + "=" * (-len(fresh_prod["KB_MASTER_KEK_B64"]) % 4)
-    )
+    # Derived agent_runtime_key matches fresh MASTER_KEK in secrets/master_kek.txt
+    fresh_kek_b64 = (fresh_dir / "secrets" / "master_kek.txt").read_text(encoding="utf-8").strip()
+    fresh_kek_raw = base64.urlsafe_b64decode(fresh_kek_b64 + "=" * (-len(fresh_kek_b64) % 4))
     expected_fresh_agent_key = (
         base64.urlsafe_b64encode(derive_subkey(fresh_kek_raw, "internal-service-v2/agent-runtime"))
         .decode("ascii")
@@ -414,11 +409,16 @@ def test_case_3_mode_compatibility_carryover_vs_fresh_and_runbook_parity(
 
     # All generated role passwords are distinct 256-bit secrets
     role_passwords = {
-        fresh_prod["POSTGRES_PASSWORD"],
-        fresh_prod["KANBAN_APP_PASSWORD"],
-        fresh_prod["KANBAN_MIGRATOR_PASSWORD"],
-        fresh_prod["KANBAN_RELAY_PASSWORD"],
-        fresh_prod["VALKEY_PASSWORD"],
+        (fresh_dir / "secrets" / "postgres_password.txt").read_text(encoding="utf-8").strip(),
+        (fresh_dir / "secrets" / "kanban_app_password.txt").read_text(encoding="utf-8").strip(),
+        (fresh_dir / "secrets" / "kanban_migrator_password.txt")
+        .read_text(encoding="utf-8")
+        .strip(),
+        (fresh_dir / "secrets" / "kanban_relay_password.txt").read_text(encoding="utf-8").strip(),
+        (fresh_dir / "secrets" / "valkey_acl.txt")
+        .read_text(encoding="utf-8")
+        .split(">", 1)[1]
+        .split()[0],
     }
     assert len(role_passwords) == 5
 
@@ -451,15 +451,16 @@ def test_case_4_atomic_0600_secret_files_symlink_rejection_and_concurrency(
     assert stat.S_IMODE((umask_dir / "secrets").stat().st_mode) == 0o700
     expected_0600_files = [
         umask_dir / ".env.production",
-        umask_dir / ".env.api",
-        umask_dir / ".env.migrate",
-        umask_dir / ".env.relay",
         umask_dir / "secrets" / "postgres_password.txt",
         umask_dir / "secrets" / "kanban_app_password.txt",
         umask_dir / "secrets" / "kanban_migrator_password.txt",
         umask_dir / "secrets" / "kanban_relay_password.txt",
         umask_dir / "secrets" / "agent_runtime_key.txt",
+        umask_dir / "secrets" / "mcp_gateway_key.txt",
         umask_dir / "secrets" / "valkey_acl.txt",
+        umask_dir / "secrets" / "master_kek.txt",
+        umask_dir / "secrets" / "auth_pepper.txt",
+        umask_dir / "secrets" / "session_hmac_key.txt",
     ]
     for sec_file in expected_0600_files:
         assert sec_file.is_file(), f"Missing secret file {sec_file}"
@@ -467,24 +468,24 @@ def test_case_4_atomic_0600_secret_files_symlink_rejection_and_concurrency(
             f"Expected 0600 mode on {sec_file}, got {oct(stat.S_IMODE(sec_file.stat().st_mode))}"
         )
 
-    # Symlinked secrets directory or split env file fails closed
+    # Symlinked secrets directory or secret file fails closed
     sym_sec_bundle = tmp_path / "sym_secrets_bundle"
     sym_sec_bundle.mkdir()
     (sym_sec_bundle / "secrets").symlink_to(tmp_path / "victim_dir")
     with pytest.raises(ValueError, match="symlinked directory"):
         export_production_bundle(sym_sec_bundle)
 
-    sym_api_bundle = tmp_path / "sym_api_bundle"
-    sym_api_bundle.mkdir()
-    (sym_api_bundle / ".env.api").symlink_to(tmp_path / "victim_api")
+    sym_key_bundle = tmp_path / "sym_key_bundle"
+    (sym_key_bundle / "secrets").mkdir(parents=True)
+    (sym_key_bundle / "secrets" / "master_kek.txt").symlink_to(tmp_path / "victim_key")
     with pytest.raises(ValueError, match="symlinked path"):
-        export_production_bundle(sym_api_bundle)
+        export_production_bundle(sym_key_bundle)
 
     # Concurrent exports remain isolated and error-free
     def _run_export(idx: int) -> bool:
         out = tmp_path / f"concurrent_{idx}"
         res = export_production_bundle(out, domain=f"node-{idx}.kanban.local")
-        return res.compose_path.is_file() and (out / ".env.api").is_file()
+        return res.compose_path.is_file() and (out / "secrets" / "master_kek.txt").is_file()
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         outcomes = list(pool.map(_run_export, range(8)))

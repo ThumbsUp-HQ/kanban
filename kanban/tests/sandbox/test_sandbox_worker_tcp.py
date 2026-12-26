@@ -274,7 +274,7 @@ async def test_cli_tcp_addr_argument_and_invalid_addr(
 def test_create_app_wires_remote_runner_when_addr_set(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """KANBAN_SANDBOX_ADDR swaps in the remote runner and marks Tier B available."""
+    """KANBAN_SANDBOX_ADDR swaps in the remote runner and reflects endpoint reachability."""
     (tmp_path / "index.html").write_text("<!doctype html>", encoding="utf-8")
     settings = Settings(web_dist=tmp_path, deployment_mode="production")
 
@@ -282,12 +282,57 @@ def test_create_app_wires_remote_runner_when_addr_set(
     local_app = create_app(settings)
     assert isinstance(local_app.state.tier_b_runner, TierBNsjailRunner)
 
+    # Unreachable TCP sandbox (e.g. default Compose without --profile sandbox): fail closed
+    # on Tier B execution while accurately reporting tier_b_sandbox_available = False.
     monkeypatch.setenv(SANDBOX_ADDR_ENV_VAR, "script-sandbox:8123")
     remote_app = create_app(settings)
     assert isinstance(remote_app.state.tier_b_runner, RemoteSandboxTierBRunner)
-    assert remote_app.state.tier_b_sandbox_available is True
+    assert remote_app.state.tier_b_sandbox_available is False
     assert remote_app.state.tier_b_runner.endpoint.host == "script-sandbox"
+
+    # Reachable Unix socket sandbox: reports tier_b_sandbox_available = True.
+    import socket as stdlib_socket  # noqa: PLC0415
+
+    sock_path = tmp_path / "sandbox.sock"
+    with stdlib_socket.socket(stdlib_socket.AF_UNIX, stdlib_socket.SOCK_STREAM) as srv:
+        srv.bind(str(sock_path))
+        srv.listen(1)
+        monkeypatch.setenv(SANDBOX_ADDR_ENV_VAR, f"unix:{sock_path}")
+        reachable_app = create_app(settings)
+        assert isinstance(reachable_app.state.tier_b_runner, RemoteSandboxTierBRunner)
+        assert reachable_app.state.tier_b_sandbox_available is True
+
+    # Reachable TCP probe path (mocked connection so --disable-socket stays respected).
+    monkeypatch.setenv(SANDBOX_ADDR_ENV_VAR, "script-sandbox:8765")
+    with patch("kanban.app._probe_remote_sandbox_reachable", return_value=True):
+        tcp_reachable_app = create_app(settings)
+        assert tcp_reachable_app.state.tier_b_sandbox_available is True
 
     monkeypatch.setenv(SANDBOX_ADDR_ENV_VAR, "bad addr")
     with pytest.raises(ValueError, match="host:port"):
         create_app(settings)
+
+
+def test_probe_remote_sandbox_reachable_edge_cases() -> None:
+    """Verify _probe_remote_sandbox_reachable handles live TCP and malformed endpoints."""
+    import socket as stdlib_socket  # noqa: PLC0415
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from kanban.app import _probe_remote_sandbox_reachable  # noqa: PLC0415
+
+    assert _probe_remote_sandbox_reachable(SimpleNamespace(kind="unix", path="")) is False
+    assert (
+        _probe_remote_sandbox_reachable(SimpleNamespace(kind="tcp", host="", port="bad")) is False
+    )
+    assert _probe_remote_sandbox_reachable(SimpleNamespace(kind="other")) is False
+
+    with stdlib_socket.socket(stdlib_socket.AF_INET, stdlib_socket.SOCK_STREAM) as srv:
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        assert (
+            _probe_remote_sandbox_reachable(
+                SimpleNamespace(kind="tcp", host="127.0.0.1", port=port)
+            )
+            is True
+        )
